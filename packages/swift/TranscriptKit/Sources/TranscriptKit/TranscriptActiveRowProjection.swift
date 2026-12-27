@@ -43,7 +43,6 @@ extension TranscriptAssistantRowProjection {
       to: &rows
     )
     if !projectedContent && rows.isEmpty { rows.append(activeFallbackRow(for: item)) }
-    appendRetryIfNeeded(item, to: &rows)
     return rows
   }
 }

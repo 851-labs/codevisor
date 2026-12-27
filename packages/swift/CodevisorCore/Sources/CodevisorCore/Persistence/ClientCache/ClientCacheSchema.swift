@@ -4,13 +4,17 @@ enum ClientCacheSchema {
   static let version = 2
 
   static let tables = [
-    "cache_queued_sends", "cache_attachments", "cache_bot_messages", "cache_transcript_items", "cache_transcripts",
+    "cache_transcript_activity", "cache_queued_sends", "cache_attachments", "cache_bot_messages",
+    "cache_transcript_items", "cache_transcripts",
     "cache_checkouts", "cache_panes", "cache_chats", "cache_workspaces", "cache_projects", "cache_machines",
   ]
 
   static func prepare(_ database: ClientDatabase) throws -> Bool {
     try database.run(createMetadataSql, bindings: [])
-    guard try storedVersion(in: database) != version else { return false }
+    guard try storedVersion(in: database) != version else {
+      try database.execute(ClientCacheTables.activitySql)
+      return false
+    }
 
     try rebuild(database)
     return true
@@ -22,6 +26,7 @@ enum ClientCacheSchema {
         try database.execute(dropTableSql(table))
       }
       try database.execute(ClientCacheTables.createSql)
+      try database.execute(ClientCacheTables.activitySql)
       try database.run(writeVersionSql, bindings: [.text(versionKey), .text(String(version))])
     }
   }

@@ -93,7 +93,8 @@ public final class SessionModel {
   public internal(set) var isLoadingOlderBotMessages = false
   public internal(set) var modelFallback: SessionModelFallback?
   public internal(set) var isTakingLongerThanExpected = false
-  @ObservationIgnored var streamSynchronization: SessionStreamSynchronization = .caughtUp
+  let transcriptSync: TranscriptSync
+  var streamSynchronization: SessionStreamSynchronization = .caughtUp
   let connectionRecovery: SessionConnectionRecovery
   let promptQueue: SessionPromptQueue
   let updateRoutes = SessionUpdateRoutes()
@@ -214,6 +215,7 @@ public final class SessionModel {
     self.sessionId = sessionId
     self.modeState = modeState
     self.configuration = SessionConfigOptions(options: configOptions, transport: serverTransport)
+    self.transcriptSync = TranscriptSync(scheduler: connectionRecoveryScheduler)
     self.transcriptDetails = TranscriptDetailsLoader(transport: serverTransport)
     self.now = now
     self.stalledTurnWatch = SessionStalledTurnWatch(scheduler: quietTurnScheduler)
@@ -288,7 +290,7 @@ public final class SessionModel {
       await loadPromptQueue(deferred: defersPromptQueue)
       return .loaded
     } catch {
-      return historyLoadOutcome(for: error)
+      return .failure(for: error)
     }
   }
 
@@ -302,13 +304,14 @@ public final class SessionModel {
   private func reloadHistory(
     from first: TranscriptHistoryPage, with fetch: SessionHistoryFetch, preservingContent: Bool
   ) async throws {
-    var page = try await fetch.completePage(first)
-    if preservingContent { page = try await fetch.hydratingDetails(of: page, shownIn: conversation) }
     try Task.checkCancellation()
-
+    let shown = preservingContent ? conversation : []
+    let page = fetch.preservingContent(in: first, shown: shown)
+    let requested = transcriptSync.prepareForRefresh()
     showHistory(page, preservingContent: preservingContent)
     await followLiveStream(preservingContent: preservingContent)
-    transcriptDetails.restoreActive(in: conversation)
+    transcriptDetails.restoreActivity(in: first, shown: shown, requested: requested)
+    completeBodies(in: conversation)
   }
 
   private func showHistory(_ page: TranscriptHistoryPage, preservingContent: Bool) {
@@ -365,22 +368,6 @@ public final class SessionModel {
   private func followLiveStream(preservingContent: Bool) async {
     if preservingContent { applySynchronization(.catchingUp) }
     await startConsumer()
-  }
-
-  private func historyLoadOutcome(for error: any Error) -> SessionHistoryLoadOutcome {
-    if isTaskCancellation(error) { return .cancelled }
-    let retryable: Bool
-    if let serverError = error as? CodevisorServerClientError {
-      switch serverError {
-      case let .httpStatus(status, _):
-        retryable = status == 408 || status == 425 || status == 429 || status >= 500
-      case .invalidURL, .invalidResponse, .invalidDate, .invalidUUID:
-        retryable = false
-      }
-    } else {
-      retryable = true
-    }
-    return .failed(message: serverErrorMessage(error), retryable: retryable)
   }
 
   private func loadPromptQueue(deferred: Bool) async {

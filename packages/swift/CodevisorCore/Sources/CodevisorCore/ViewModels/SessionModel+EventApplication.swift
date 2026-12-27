@@ -18,10 +18,11 @@ extension SessionModel {
   }
 
   @discardableResult
-  func finish(_ stop: SessionTurnStop, chatItemId: UUID? = nil) -> Bool {
-    guard closeSettledTurn(chatItemId, stop) else {
+  func finish(_ stop: SessionTurnStop, chatItemId: UUID? = nil, at stamp: Date? = nil) -> Bool {
+    let endedAt = stamp ?? now()
+    guard closeSettledTurn(chatItemId, stop, at: endedAt) else {
       if !stop.parksQuestion { pendingQuestion = nil }
-      closeActiveTurn(stop)
+      closeActiveTurn(stop, at: endedAt)
       return false
     }
     guard !activeTurnIsGenerating else { return true }
@@ -86,9 +87,10 @@ extension SessionModel {
       applyUserMessage(remote, at: stamp)
     case let .finished(stopReason, stopDetail, stopKind, retryable, chatItemId):
       let stop = SessionTurnStop.finished(stopReason, detail: stopDetail, kind: stopKind, retryable: retryable)
-      finishTurn(stop, chatItemId: chatItemId)
+      finishTurn(stop, chatItemId: chatItemId, at: stamp)
     case let .failed(message, retryable, chatItemId, stopKind):
-      applyFailure(message, kind: stopKind, retryable: retryable, chatItemId: chatItemId)
+      errorMessage = message
+      finishTurn(.failed(message, kind: stopKind, retryable: retryable), chatItemId: chatItemId, at: stamp)
     case let .authenticationRequired(message):
       requireAuthentication(message)
     case let .retrying(retry):
@@ -140,14 +142,9 @@ extension SessionModel {
     if promotedFromQueue, !remote.isEvent { onQueuedPromptPromoted?(remote.echoId) }
   }
 
-  private func finishTurn(_ stop: SessionTurnStop, chatItemId: UUID?) {
-    let activeTurnContinues = finish(stop, chatItemId: chatItemId)
+  private func finishTurn(_ stop: SessionTurnStop, chatItemId: UUID?, at stamp: Date?) {
+    let activeTurnContinues = finish(stop, chatItemId: chatItemId, at: stamp)
     if !activeTurnContinues { endTurn() }
-  }
-
-  private func applyFailure(_ message: String, kind: String?, retryable: Bool, chatItemId: UUID?) {
-    errorMessage = message
-    finishTurn(.failed(message, kind: kind, retryable: retryable), chatItemId: chatItemId)
   }
 
   private func requireAuthentication(_ message: String) {
@@ -172,22 +169,22 @@ extension SessionModel {
     onPlanApprovalChanged?(required)
   }
 
-  private func closeSettledTurn(_ chatItemId: UUID?, _ stop: SessionTurnStop) -> Bool {
+  private func closeSettledTurn(_ chatItemId: UUID?, _ stop: SessionTurnStop, at endedAt: Date) -> Bool {
     guard let chatItemId,
       activeItem?.id != chatItemId,
       let index = settledIndexById[chatItemId],
       case .assistant(var settled) = settledConversation[index]
     else { return false }
 
-    stop.close(&settled.turn, endedAt: now())
+    stop.close(&settled.turn, endedAt: endedAt)
     settledConversation[index] = .assistant(settled)
     return true
   }
 
-  private func closeActiveTurn(_ stop: SessionTurnStop) {
+  private func closeActiveTurn(_ stop: SessionTurnStop, at endedAt: Date) {
     guard case .assistant(var message) = activeItem else { return }
 
-    stop.close(&message.turn, endedAt: now())
+    stop.close(&message.turn, endedAt: endedAt)
     activeItem = .assistant(message)
   }
 

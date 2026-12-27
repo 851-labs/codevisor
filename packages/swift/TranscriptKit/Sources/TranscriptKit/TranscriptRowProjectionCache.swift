@@ -123,7 +123,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
     case botMessage(String)
     case botTimestamp(String)
     case botAuthorName(String)
-    case incomplete(UUID)
     case delivery(UUID)
     case botTyping
     case setupRequest(String)
@@ -174,7 +173,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
       case let .botMessage(id): "bot:\(id)"
       case let .botTimestamp(id): "bot:\(id):timestamp"
       case let .botAuthorName(id): "bot:\(id):author"
-      case let .incomplete(id): "message:\(id.uuidString):incomplete"
       case let .delivery(id): "message:\(id.uuidString):delivery"
       case .botTyping: "special:bot-typing"
       case let .setupRequest(id): "setup-request:\(id)"
@@ -202,7 +200,7 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
         .assistantChrome, .assistantMarkdown, .assistantAttachment, .assistantPluginApps, .compactionMarker,
         .forkMarker, .eventMarker, .botMessage, .botTimestamp, .botAuthorName:
         true
-      case .incomplete, .delivery, .botTyping, .active, .activePlanning, .activePlanHeader, .activePlanMarkdown,
+      case .delivery, .botTyping, .active, .activePlanning, .activePlanHeader, .activePlanMarkdown,
         .activeResult, .activeWorkedHeader, .activeWorkedItem, .activeChrome,
         .activeMarkdown, .activeAttachment, .activePluginApps, .setupRequest, .interaction, .setup, .setupAfter,
         .backgroundTask, .updateGate, .connecting, .sandboxPower, .error,
@@ -223,7 +221,7 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
 
     public var messageID: UUID? {
       switch self {
-      case let .incomplete(id), let .message(id), let .assistantPlanning(id), let .activePlanning(id),
+      case let .message(id), let .assistantPlanning(id), let .activePlanning(id),
         let .plan(id), let .planHeader(id), let .activePlanHeader(id),
         let .planMarkdown(id, _, _), let .activePlanMarkdown(id, _, _),
         let .assistantResult(id), let .activeResult(id), let .active(id):
@@ -268,7 +266,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
     case botMessage(TranscriptBotMessage, TranscriptBotMessageContent, isGroupTail: Bool)
     case botTimestamp(Date)
     case botAuthorName(String)
-    case incomplete(UUID)
     case delivery(UUID, TranscriptDelivery)
     case botTyping
     case setupRequest(TranscriptSetupRequest, inBotConversation: Bool)

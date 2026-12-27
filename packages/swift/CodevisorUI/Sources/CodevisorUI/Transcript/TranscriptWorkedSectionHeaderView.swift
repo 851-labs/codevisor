@@ -82,7 +82,8 @@ public enum TranscriptWorkedRowsVisibility {
         result.append(row)
       case .earlierHistoryToggle, .earlierHistory, .content:
         let revealsEarlier = revealedEarlierHistory.contains(membership.identity)
-        if isVisible(membership.role, revealsEarlier: revealsEarlier), expansion[membership.identity] ?? true {
+        if isVisible(row, role: membership.role, revealsEarlier: revealsEarlier), expansion[membership.identity] ?? true
+        {
           result.append(row)
         } else if case let .markdownChunk(chunk) = row.content, chunk.lifecycle == .receiving {
           hiddenStreamIDs.append(chunk.animationStreamID)
@@ -119,8 +120,11 @@ public enum TranscriptWorkedRowsVisibility {
     disclosure.isExpanded(section.kind.earlierHistoryDisclosureKey(messageID: section.messageID), default: false)
   }
 
-  private static func isVisible(_ role: TranscriptWorkedSectionRowRole, revealsEarlier: Bool) -> Bool {
-    switch role {
+  private static func isVisible(
+    _ row: TranscriptPresentationRow, role: TranscriptWorkedSectionRowRole, revealsEarlier: Bool
+  ) -> Bool {
+    if case let .workedLine(line) = row.content, case .earlierHistory(_, .some) = line.content { return true }
+    return switch role {
     case .earlierHistoryToggle: !revealsEarlier
     case .earlierHistory: revealsEarlier
     case .header, .content: true
@@ -239,7 +243,6 @@ public struct TranscriptWorkedDisclosureIndicator: View {
   public let deferredDetailItemID: String?
 
   @Environment(\.transcriptController) private var transcriptController
-  @State private var loadingItemID: String?
 
   public init(expanded: Bool, deferredDetailItemID: String?) {
     self.expanded = expanded
@@ -247,29 +250,12 @@ public struct TranscriptWorkedDisclosureIndicator: View {
   }
 
   public var body: some View {
-    Group {
-      if loadingItemID == deferredDetailItemID, deferredDetailItemID != nil {
-        ProgressView()
-          .progressViewStyle(.circular)
-          .controlSize(.mini)
-          .tint(.secondary)
-          .accessibilityLabel("Loading worked details")
-      } else {
-        TranscriptDisclosureChevron(expanded: expanded)
+    TranscriptDisclosureChevron(expanded: expanded)
+      .frame(width: 10, height: 10)
+      .task(id: loadRequest) {
+        guard let itemID = loadRequest else { return }
+        transcriptController?.loadRecentActivity(itemID)
       }
-    }
-    .frame(width: 10, height: 10)
-    .task(id: loadRequest) {
-      guard let itemID = loadRequest, let transcriptController else {
-        loadingItemID = nil
-        return
-      }
-      loadingItemID = itemID
-      _ = await transcriptController.loadTranscriptDetails(itemID)
-      if loadingItemID == itemID {
-        loadingItemID = nil
-      }
-    }
   }
 
   private var loadRequest: String? {

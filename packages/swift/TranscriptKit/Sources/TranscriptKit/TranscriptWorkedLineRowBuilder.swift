@@ -28,10 +28,10 @@ struct TranscriptWorkedLineRowBuilder {
       of: message, lifecycle: lifecycle)
   }
 
-  func earlierHistoryToggle(count: Int) -> TranscriptPresentationRow {
+  func earlierHistoryToggle(count: Int, itemID: String?) -> TranscriptPresentationRow {
     row(
       itemID: WorkedItem.earlierHistoryLineID,
-      content: .earlierHistory(count: count),
+      content: .earlierHistory(count: count, itemID: itemID),
       isFirst: true,
       isLast: false,
       estimatedHeight: Self.lineHeight,
@@ -120,7 +120,8 @@ struct TranscriptWorkedLineRowBuilder {
       }
     case .thinking:
       hasher.combine(WorkedItem.thinkingLineID)
-    case let .earlierHistory(count):
+    case let .earlierHistory(count, itemID):
+      hasher.combine(itemID)
       hasher.combine(count)
     }
     return hasher.finalize()

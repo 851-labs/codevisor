@@ -5,7 +5,7 @@ public struct TranscriptWorkedLine: Sendable, Equatable {
   public enum Content: Sendable, Equatable {
     case item(WorkedItem)
     case thinking
-    case earlierHistory(count: Int)
+    case earlierHistory(count: Int, itemID: String?)
   }
 
   public let reference: TranscriptWorkedItemReference

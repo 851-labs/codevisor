@@ -463,7 +463,7 @@ public struct ServerSessionOpenResponse: Decodable, Sendable {
   public var conversation: ServerBotConversationPage?
 }
 
-public struct ServerTranscriptEntry: Decodable, Equatable, Sendable {
+public struct ServerTranscriptEntry: Codable, Equatable, Sendable {
   public var key: String
   public var position: Int
   public var revision: Int
@@ -477,7 +477,7 @@ public struct ServerTranscriptEntry: Decodable, Equatable, Sendable {
   }
 }
 
-public struct ServerTranscriptItemDetails: Decodable, Equatable, Sendable {
+public struct ServerTranscriptItemDetails: Codable, Equatable, Sendable {
   public var itemId: String
   public var revision: Int
   public var eventCursor: Int

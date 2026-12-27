@@ -56,6 +56,7 @@ public struct ToolCallRawSection: Sendable, Equatable, Identifiable {
 
 public extension ToolCall {
   var hasPresentableDetails: Bool {
+    if detailResource != nil { return true }
     if kind == .execute {
       return !(content?.isEmpty ?? true) || rawOutput != nil
         || shellCommand.map { !title.hasSuffix($0) } == true

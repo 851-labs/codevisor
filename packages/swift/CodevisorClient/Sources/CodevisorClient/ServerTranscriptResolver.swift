@@ -23,8 +23,18 @@ struct ServerTranscriptResolver: Sendable {
     }
   }
 
-  func completeItem(_ item: ConversationItem) async throws -> ConversationItem {
-    try await resolve(item, content: ServerTranscriptContent(transport: transport))
+  func completeItem(_ item: ConversationItem, before: String?, limit: Int) async throws -> ConversationItem {
+    let content = ServerTranscriptContent(transport: transport)
+    do {
+      return try await resolve(item, content: content)
+    } catch let ServerTranscriptContent.LoadError.changed(resource) {
+      try Task.checkCancellation()
+      let page = try await transport.client.transcriptPage(id: transport.sessionId, before: before, limit: limit)
+      guard let refreshed = transport.historyPage(from: page).conversation.first(where: { $0.id == item.id }),
+        refreshed != item
+      else { throw ServerTranscriptContent.LoadError.changed(resource) }
+      return try await resolve(refreshed, content: content)
+    }
   }
 
   func transcriptDetailEvents(

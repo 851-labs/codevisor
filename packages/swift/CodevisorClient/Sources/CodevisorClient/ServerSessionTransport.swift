@@ -11,6 +11,7 @@ public struct ServerSessionTransport: Sendable {
   let client: any CodevisorServerClienting
   let sessionId: UUID
   public var onPageReceived: PageReceiver?
+  public var onRecentActivity: (@Sendable (ServerTranscriptItemDetails) -> Void)?
 
   public init(client: any CodevisorServerClienting, sessionId: UUID) {
     self.client = client
@@ -57,8 +58,10 @@ public struct ServerSessionTransport: Sendable {
     try await resolver.completeHistoryPage(page, before: before, limit: limit)
   }
 
-  public func completeHistoryItem(_ item: ConversationItem) async throws -> ConversationItem {
-    try await resolver.completeItem(item)
+  public func completeHistoryItem(
+    _ item: ConversationItem, before: String? = nil, limit: Int = 32
+  ) async throws -> ConversationItem {
+    try await resolver.completeItem(item, before: before, limit: limit)
   }
 
   public func transcriptBodyPage(
@@ -66,6 +69,31 @@ public struct ServerSessionTransport: Sendable {
   ) async throws -> ServerTranscriptBodyPage {
     try await client.transcriptBodyPage(
       id: sessionId, itemId: resource.itemId, key: resource.entryKey, field: field, position: position)
+  }
+
+  @concurrent
+  public func activityPage(
+    itemId: String, before: String? = nil
+  ) async throws -> (details: ServerTranscriptItemDetails, events: [ServerSessionStreamEvent]) {
+    let cursor = before ?? "latest"
+    let page = try await client.transcriptItemDetails(id: sessionId, itemId: itemId, after: cursor)
+    try Task.checkCancellation()
+    guard page.itemId == itemId, page.previousBefore != cursor else { throw CodevisorServerClientError.invalidResponse }
+    if before == nil { onRecentActivity?(page) }
+    return (page, activityEvents(page))
+  }
+
+  public func activityEvents(_ page: ServerTranscriptItemDetails) -> [ServerSessionStreamEvent] {
+    ServerTranscriptHistoryMapper.detailEvents(from: page, sessionId: sessionId)
+  }
+
+  @concurrent
+  public func completeTool(_ call: ToolCall) async throws -> ToolCall {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    let payload = try decoder.decode(JSONValue.self, from: encoder.encode(call))
+    let complete = try await ServerTranscriptContent(transport: self).payload(payload)
+    return try decoder.decode(ToolCall.self, from: encoder.encode(complete))
   }
 
   @concurrent

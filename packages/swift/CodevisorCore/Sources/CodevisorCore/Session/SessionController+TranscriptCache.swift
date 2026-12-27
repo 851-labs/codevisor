@@ -92,6 +92,15 @@ extension SessionController {
     model != nil && model === cachedTranscriptModel
   }
 
+  public enum TranscriptSyncStatus { case reconnecting, syncing }
+
+  public var transcriptSyncStatus: TranscriptSyncStatus? {
+    guard presentedThread == nil, transcriptSandboxPower == nil, !isAwaitingInitialHistory else { return nil }
+    if isReconnectingCachedTranscript || model?.streamSynchronization == .reconnecting { return .reconnecting }
+    if model?.streamSynchronization == .catchingUp || model?.transcriptSync.isBusy == true { return .syncing }
+    return nil
+  }
+
   public var isReconnectingCachedTranscript: Bool {
     guard showsCachedTranscript, presentedThread == nil, transcriptSandboxPower == nil else { return false }
     guard !isAwaitingInitialHistory else { return false }
@@ -137,12 +146,25 @@ extension SessionController {
     cacheRecorder?.recordQueuedSends(sends.unsent)
   }
 
+  func transcriptDidDisappear() {
+    guard let model else { return }
+    model.viewDidDisappear()
+    if !model.isViewVisible, model.isSending, !showsCachedTranscript { refreshCachedTranscript(of: model) }
+  }
+
   func refreshCachedTranscript(of model: SessionModel) {
     guard let recorder = cacheRecorder else { return }
 
     Task { [weak model] in
       guard let transport = model?.transport else { return }
-      guard (try? await transport.transcriptPage(limit: SessionModel.initialTranscriptPageSize)) != nil else { return }
+      guard let page = try? await transport.transcriptPage(limit: SessionModel.initialTranscriptPageSize) else {
+        return
+      }
+      if case let .assistant(message) = page.conversation.last, message.turn.isGenerating,
+        let itemID = message.turn.deferredDetailItemId
+      {
+        _ = try? await transport.activityPage(itemId: itemID)
+      }
       guard let model else { return }
       recorder.audit(model)
     }

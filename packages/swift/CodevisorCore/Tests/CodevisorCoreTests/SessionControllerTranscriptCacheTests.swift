@@ -69,6 +69,48 @@ struct SessionControllerTranscriptCacheTests {
     #expect(!fixture.controller.isReconnectingCachedTranscript)
   }
 
+  @Test("Reopening shows the last activity offline and the pill follows connection priority")
+  func cachedActivityAndSyncStatus() async throws {
+    let fixture = try Fixture()
+    defer { fixture.tearDown() }
+    let itemID = UUID().uuidString
+    let raw = fixture.cacheFixture.page(1...1, cursor: 2, hasMore: false, ids: [1: itemID])
+    let json = String(decoding: raw, as: UTF8.self)
+      .replacingOccurrences(of: fixture.cacheFixture.chatId.uuidString, with: fixture.sessionId.uuidString)
+      .replacingOccurrences(of: "\"isGenerating\": false", with: "\"isGenerating\": true")
+      .replacingOccurrences(of: "\"hasDetails\": false", with: "\"hasDetails\": true")
+    let recorder = SessionCacheRecorder(cache: fixture.cache, machineId: "local", chatId: fixture.sessionId)
+    fixture.cache.recordTranscriptPage(Data(json.utf8), before: nil, chat: recorder.chat)
+    let transport = recorder.recordingPages(of: .init(client: fixture.client, sessionId: fixture.sessionId))
+    fixture.client.transcriptDetailsByItem[itemID] = ServerTranscriptItemDetails(
+      itemId: itemID, revision: 2, eventCursor: 2,
+      entries: [
+        ServerTranscriptEntry(
+          key: "tool:test", position: 1, revision: 1,
+          payload: .object([
+            "sessionUpdate": .string("tool_call"), "toolCallId": .string("test"),
+            "title": .string("Inspect work"), "status": .string("in_progress"),
+          ]))
+      ], previousBefore: "earlier")
+    _ = try await transport.activityPage(itemId: itemID)
+    await fixture.cache.flush()
+    let reopened = SessionCacheRecorder(
+      cache: try fixture.cacheFixture.makeCache(), machineId: "local", chatId: fixture.sessionId)
+    let page = await reopened.cachedPage(through: transport)
+    guard case let .assistant(message) = page?.conversation.last else { Issue.record("Missing cached turn"); return }
+    #expect(message.turn.toolCalls.map(\.toolCallId) == ["test"])
+    #expect(message.turn.earlierDetailCursor == "earlier")
+    #expect(fixture.client.transcriptDetailRequestCount == 1)
+
+    let model = try await fixture.controller.connect(harnessId: "codex")
+    model.apply(.synchronization(.catchingUp))
+    #expect(fixture.controller.transcriptSyncStatus == .syncing)
+    model.apply(.synchronization(.reconnecting))
+    #expect(fixture.controller.transcriptSyncStatus == .reconnecting)
+    model.apply(.synchronization(.caughtUp))
+    #expect(fixture.controller.transcriptSyncStatus == nil)
+  }
+
   @Test("A failed open still shows the saved page")
   func failedOpenShowsSavedPage() async throws {
     let fixture = try Fixture()

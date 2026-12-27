@@ -1,6 +1,10 @@
 import CodevisorCore
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var transcriptSyncTitle = "Reconnecting…"
+}
+
 public struct TranscriptReconnectStatus<Content: View>: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var revealedChat: ObjectIdentifier?
@@ -15,10 +19,11 @@ public struct TranscriptReconnectStatus<Content: View>: View {
   }
 
   public var body: some View {
-    let isReconnecting = isReady && controller.isReconnectingCachedTranscript
-    let chat = isReconnecting ? ObjectIdentifier(controller) : nil
+    let status = isReady ? controller.transcriptSyncStatus : nil
+    let chat = status == nil ? nil : ObjectIdentifier(controller)
     let isVisible = chat != nil && chat == revealedChat
     content(isVisible)
+      .environment(\.transcriptSyncTitle, status == .syncing ? "Syncing…" : "Reconnecting…")
       .animation(Motion.indicator(reduceMotion: reduceMotion), value: isVisible)
       .task(id: chat) {
         revealedChat = nil

@@ -200,6 +200,7 @@ extension SessionModel {
 
   public func shutdown() {
     connectionRecovery.stop()
+    transcriptSync.cancelAll()
     transcriptDetails.cancelAll()
     consumerTask?.cancel()
     consumerTask = nil

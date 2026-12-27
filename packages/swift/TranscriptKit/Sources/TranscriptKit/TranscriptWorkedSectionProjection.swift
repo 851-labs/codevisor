@@ -26,7 +26,7 @@ enum TranscriptWorkedSectionProjection {
     let identity = TranscriptWorkedSectionIdentity(messageID: message.id, kind: kind)
     appendHeader(message, kind: kind, items: items, lifecycle: lifecycle, identity: identity, to: &rows)
 
-    if deferredDetailID != nil {
+    if deferredDetailID != nil && !message.turn.isGenerating {
       return true
     }
 
@@ -81,8 +81,10 @@ enum TranscriptWorkedSectionProjection {
     let hasThinking = lifecycle == .receiving && message.turn.showsWorkedThinkingLine(kind)
     let earlierCount = items.earlierHistoryCount
     let lines = TranscriptWorkedLineRowBuilder(message: message, kind: kind, lifecycle: lifecycle, identity: identity)
-    if earlierCount > 0 {
-      rows.append(lines.earlierHistoryToggle(count: earlierCount))
+    let remote = message.turn.earlierDetailCursor != nil
+    let itemID = remote ? message.turn.deferredDetailItemId : nil
+    if earlierCount > 0 || itemID != nil {
+      rows.append(lines.earlierHistoryToggle(count: earlierCount, itemID: itemID))
     }
     for (index, item) in items.enumerated() {
       let isFirst = index == 0

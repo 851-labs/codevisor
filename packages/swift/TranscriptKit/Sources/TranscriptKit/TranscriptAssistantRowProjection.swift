@@ -47,18 +47,12 @@ extension AssistantMessage {
 }
 
 enum TranscriptAssistantRowProjection {
-  static func appendRetryIfNeeded(_ item: ConversationItem, to rows: inout [TranscriptPresentationRow]) {
-    guard item.hasIncompleteContent else { return }
-    rows.append(.init(id: .incomplete(item.id), content: .incomplete(item.id), estimatedHeight: 36))
-  }
-
   static func appendSettled(
     _ item: ConversationItem,
     waitingOnBackgroundTask: String?,
     presentsStopDetail: Bool = true,
     to rows: inout [TranscriptPresentationRow]
   ) {
-    defer { appendRetryIfNeeded(item, to: &rows) }
     guard case let .assistant(original) = item else {
       if TranscriptForkRowProjection.append(item, to: &rows) { return }
       if TranscriptEventRowProjection.append(item, to: &rows) { return }

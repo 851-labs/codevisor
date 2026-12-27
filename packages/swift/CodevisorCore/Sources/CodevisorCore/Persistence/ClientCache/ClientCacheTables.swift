@@ -1,4 +1,15 @@
 enum ClientCacheTables {
+  static let activitySql = """
+    CREATE TABLE IF NOT EXISTS cache_transcript_activity (
+        machine_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        cursor INTEGER NOT NULL,
+        payload BLOB NOT NULL,
+        PRIMARY KEY (machine_id, chat_id),
+        FOREIGN KEY (machine_id, chat_id) REFERENCES cache_transcripts (machine_id, chat_id) ON DELETE CASCADE
+    );
+    """
+
   static let createSql = """
     CREATE TABLE cache_machines (
         machine_id TEXT PRIMARY KEY,
