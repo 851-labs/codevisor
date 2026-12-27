@@ -187,7 +187,9 @@ priv fn unclaimed(s: State, workspace: str, session: str) -> bool {
 fn focus_opened(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu == .Commands || s.menu == .GoToLine || s.menu == .Rename || s.menu == .Archive || s.menu == .Updates { return }
     let .Some(generation) = s.focus_launch else { return }
-    if generation == s.generation && s.active_draft is .Some(i) && editable(s, .Some(i), .None) {
+    if generation == s.generation && choosing_tab(s) {
+        cmds.focus(tab_search())
+    } else if generation == s.generation && s.active_draft is .Some(i) && editable(s, .Some(i), .None) {
         cmds.focus(draft_id(.Some(i)))
     } else if generation == s.generation && s.split is .Some && source_index(s) is .Some && !previewing(s) && !find_open(s) {
         cmds.focus(source_editor_id(s).child("input"))

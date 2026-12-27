@@ -2,6 +2,7 @@ namespace codevisor
 
 enum Msg {
     CloseWindow
+    NewTab { generation: u64, action: TabAction }
     Source { stamp: SourceStamp, action: SourceAction }
     ResolveSourceClose { discard: bool }
     Settings { action: SettingsAction }
@@ -183,6 +184,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if !main_allows(s, msg) { return move cmds }
     match move msg {
         .CloseWindow => s.settings.close_main = true
+        .NewTab { generation, action } => open_tab_action(mut s, generation, move action, mut cmds)
         .Source { stamp, action } => source_action(mut s, stamp, move action, mut cmds)
         .ResolveSourceClose { discard } => resolve_source_close(mut s, discard, mut cmds)
         .Settings { action } => settings_main(mut s, action)
@@ -473,6 +475,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
 }
 
 fn composition_blocks(m: Msg) -> bool {
+    if m is .NewTab { action, .. } { return !(action is .Edit) }
     if m is .Find { action, .. } { return !(action is .Edit) }
     if m is .GoToLine { action, .. } { return !(action is .Edit) }
     m is .Send || m is .Start || m is .Tile || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||

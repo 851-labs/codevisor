@@ -74,6 +74,8 @@ node apps/desktop/dev.mjs frame --worktree --tab "archive:$PANE_ID" --output tmp
 node apps/desktop/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply-rust.png
 ```
 
+Add `--new-tab tab`, `--new-tab right` or `--new-tab below` to a worktree chat or file frame to capture the inline New Tab picker. The frame uses an isolated local layout and skips plugin discovery. For example, `node apps/desktop/dev.mjs frame --worktree --tab "$SESSION_ID" --new-tab right --output tmp/evidence/picker-rust.png` captures a chat with a focused picker beside it.
+
 For a side-by-side view, choose an open local chat or file and another open file in the same workspace. The frame uses the real split layout and starts with the left pane focused. At widths below 960 points, `--inspector` opens the Files drawer over the right side.
 
 ```sh

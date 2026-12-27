@@ -30,6 +30,7 @@ namespace codevisor
     metal: str = ""
     page: Option<Reply> = .None
     split: Option<Reply> = .None
+    new_tab: str = ""
     preview: bool = false
     activity: Option<Reply> = .None
     tools: bool = false
@@ -121,6 +122,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
     if frame.split is .Some(other) && !install_frame_split(mut s, frame, other) { return false }
+    if !frame.new_tab.is_empty() && !tab_frame(mut s, frame) { return false }
     if frame.go_to_line { return frame.find is .None && viewing_file(s) && editor_capture(s, frame) }
     if frame.find is .Some(query) { return find_capture(s, frame, query) }
     if frame.archive is .Some { return prepare_palette(mut s, frame) }
@@ -311,6 +313,7 @@ fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     if frame.parameters { let _ = scene.eph.focus_to(parameter_search()) }
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
     if frame.palette { let _ = scene.eph.focus_to(command_search()) }
+    if !frame.new_tab.is_empty() { let _ = scene.eph.focus_to(tab_search()) }
     if frame.updates { let _ = scene.eph.focus_to(updates_done()) }
     if frame.rename { let _ = scene.eph.focus_to(rename_field()) }
     if frame.archive is .Some { let _ = scene.eph.focus_to(archive_cancel()) }

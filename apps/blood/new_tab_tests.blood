@@ -1,0 +1,253 @@
+namespace codevisor
+
+priv fn picker_workspace() -> State {
+    let w = Workspace {
+        id: "workspace", name: "Code", project: "Project"
+        home: .Some(Tab { id: "home", title: "Main", folder: "tree:1" })
+        tabs: [
+            Tab { id: "file:old", title: "Old.txt", kind: "file", folder: "tree:1" },
+            Tab { id: "side", title: "Side discussion", folder: "tree:1" },
+            Tab { id: "browser:url", title: "Local page", kind: "browser", detail: "https://localhost" },
+            Tab { id: "terminal:local", title: "Shell", kind: "terminal", detail: "idle" }
+        ]
+    }
+    let s = State { navigation: Navigation { workspaces: [move w] } }
+    assert place_page(mut s, Reply { route: "home", ok: true, lines: [Line { user: true, text: "Original" }] })
+    s.drafts[0].field.insert("Unsent draft")
+    move s
+}
+
+priv fn tab_input(mut s: State, move action: TabAction) {
+    let event = Msg.NewTab { generation: s.generation, action: move action }
+    let _ = on(mut s, move event, ui.Cmds.new<Msg>())
+}
+
+priv fn pick_visible(mut s: State, title: str) {
+    let .Some(menu) = s.reader.blank else { assert false; return }
+    for i in 0..menu.visible.len() {
+        if menu.choices[menu.visible[i]].title == title {
+            let version = menu.version
+            tab_input(mut s, .Pick { version, index: i })
+            return
+        }
+    }
+    assert false
+}
+
+test "Command T moves keyboard focus to a centered local picker and preserves the original draft" {
+    let s = picker_workspace()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let _ = scene.eph.focus_to(draft_id(.Some(0)))
+    let cmd = ui.Mods { cmd: true }
+    scene.input_with(mut s, .Key { key: .Char { ch: 't' }, mods: cmd }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.focused() == tab_search() && s.active_draft is .None
+    let .Some(card) = scene.rect_of(tab_card()) else { assert false; return }
+    assert card.w == 220.0 && card.x == 665.0 && card.y == 368.0
+    let .Some(first) = scene.rect_of(tab_card().child("results").child("row-0")) else { assert false; return }
+    assert first.w == 210.0 && first.h == 24.0 && first.x == card.x + 5.0 && first.y == card.y + 37.0
+    assert s.drafts.len() == 1 && s.drafts[0].field.value() == "Unsent draft"
+    scene.input_with(mut s, .Commit { text: "open Fi" }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(tab_card()) is .Some(filtered) && filtered.h == card.h && filtered.y == card.y
+    assert s.reader.blank is .Some(menu) && menu.visible.len() == 1 && menu.choices[menu.visible[0]].title == "File"
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.reader.blank is .Some(menu) && menu.query.is_empty() && menu.cursor == menu.visible.len() - 1
+    scene.input_with(mut s, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { ctrl: true } }, draw, on)
+    assert s.reader.blank is .Some(menu) && menu.cursor == 0
+    scene.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: cmd }, draw, on)
+    assert !choosing_tab(s) && !s.settings.close_main && s.navigation.workspaces[0].tabs.len() == 4
+    assert s.reader.wanted == "home" && s.active_draft == .Some(0) && s.drafts[0].field.value() == "Unsent draft"
+}
+
+test "split keyboard commands retain the anchor and closing the picker refocuses the draft" {
+    for vertical in [false, true] {
+        let s = picker_workspace()
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let mods = ui.Mods { cmd: true, shift: vertical }
+        scene.input_with(mut s, .Key { key: .Char { ch: 'd' }, mods }, draw, on)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert split_peer(s) is .Some(peer) && peer.tab is .None && s.layouts.len() == 1
+        assert scene.focused() == tab_search()
+        let .Some(card) = scene.rect_of(tab_card()) else { assert false; return }
+        let .Some(leaf) = scene.rect_of(center_id()) else { assert false; return }
+        if vertical { assert leaf.y == 436.5 && leaf.h == 383.5 }
+        else { assert leaf.x == 775.5 && leaf.w == 504.5 }
+        assert card.x == std.f32.round(leaf.x + (leaf.w - card.w) * 0.5)
+        assert card.y == std.f32.round(leaf.y + (leaf.h - card.h + 28.0) * 0.5)
+        scene.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }, draw, on)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert s.split is .None && s.layouts.is_empty() && scene.focused() == draft_id(.Some(0))
+        assert s.reader.reply is .Some(page) && page.lines[0].text == "Original"
+    }
+}
+
+test "file browsing sends only registered folder keys and replaces the split picker in place" {
+    let s = picker_workspace()
+    assert add_new_tab(mut s, .Right)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err
+    pick_visible(mut s, "File")
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(root) && root == "tree:1"
+    tab_input(mut s, .Edit { text: "source" })
+    let folder = Tab { id: "tree:3", title: "Source", kind: "folder" }
+    assert replies.try_send(Reply { route: "tree:1", ok: true, entries: [move folder] }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    pick_visible(mut s, "Source")
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(sub) && sub == "tree:3"
+    let entry = Tab { id: "preview:7", title: "Example.md", format: "md", kind: "file" }
+    assert replies.try_send(Reply { route: "tree:3", ok: true, entries: [move entry] }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    let before = s.generation
+    adjust_split(mut s, before, 0.625)
+    pick_visible(mut s, "Example.md")
+    assert s.reader.wanted == "preview:7" && s.tab == .Some(4) && !choosing_tab(s)
+    assert s.navigation.workspaces[0].tabs.len() == 5 && !s.navigation.workspaces[0].tabs[4].temporary
+    assert s.split is .Some(pair) && pair.peer.wanted == "home" && pair.fraction == 0.625
+    assert s.drafts.len() == 1 && s.drafts[0].field.value() == "Unsent draft"
+    assert s.layouts.len() == 1 && s.layouts[0].companion == "preview:7"
+    let _ = on(mut s, .NewTab { generation: before, action: .Back }, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "preview:7"
+}
+
+test "an abandoned directory read neither leaks into a chat nor consumes its reply" {
+    let s = picker_workspace()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "File")
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "tree:1"
+    show_workspace(mut s, 0, .Some(1))
+    assert replies.try_send(Reply { ok: true, route: "tree:1" }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .None && s.reader.pending
+    assert requests.try_recv() is .Ok(route) && route == "side"
+    assert replies.try_send(Reply { ok: true, route: "side" }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(page) && page.route == "side" && page.ok
+}
+
+test "an existing choice activates only the matching tab without a duplicate or a stale click" {
+    let s = picker_workspace()
+    assert add_new_tab(mut s, .Tab)
+    let .Some(page) = s.reader.blank else { assert false; return }
+    let version = page.version
+    tab_input(mut s, .Edit { text: "Browser" })
+    tab_input(mut s, .Pick { index: 0, version })
+    assert s.reader.blank is .Some(menu) && menu.stage == .Options
+    pick_visible(mut s, "Browser")
+    pick_visible(mut s, "Local page")
+    assert s.tab == .Some(2) && s.navigation.workspaces[0].tabs.len() == 4
+    assert s.active_draft is .None && s.reader.wanted.is_empty()
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Terminal")
+    pick_visible(mut s, "Shell")
+    assert s.tab == .Some(3) && !choosing_tab(s)
+    assert s.navigation.workspaces[0].tabs.len() == 4
+}
+
+test "a new tab cannot be created in archives or while composing marked text" {
+    let s = picker_workspace()
+    s.sources.interaction.marked = "候補"
+    tab_input(mut s, .Open { placement: .Right })
+    assert s.split is .None && !choosing_tab(s)
+    s.sources.interaction.marked = ""
+    s.navigation.workspaces[0].archived = true
+    assert !add_new_tab(mut s, .Tab) && !add_new_tab(mut s, .Below)
+    assert s.navigation.workspaces[0].tabs.len() == 4
+}
+
+test "a short vertical split fits a whole file row and leaves room to return to options" {
+    for scale in [1.0f32, 2.0f32] {
+        let s = picker_workspace()
+        s.density = scale
+        assert add_new_tab(mut s, .Below)
+        pick_visible(mut s, "File")
+        let .Some(menu) = std.mem.replace(mut s.reader.blank, .None) else { assert false; return }
+        menu.accept(Reply { ok: true, route: "tree:1", entries: [
+            Tab { id: "preview:8", kind: "file", title: "Alpha.txt" },
+            Tab { id: "preview:9", kind: "file", title: "Beta.txt" }
+        ] })
+        s.reader.blank = .Some(move menu)
+        let scene = ui.Scene.new<Msg>(420.0, 320.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let .Some(card) = scene.rect_of(tab_card()) else { assert false; return }
+        let .Some(leaf) = scene.rect_of(center_id()) else { assert false; return }
+        let .Some(back) = scene.rect_of(tab_card().child("back")) else { assert false; return }
+        let .Some(results) = scene.rect_of(tab_card().child("results")) else { assert false; return }
+        assert card.y >= leaf.y + PANE_HEADER && card.bottom() <= leaf.bottom()
+        assert card.y * scale == std.f32.round(card.y * scale)
+        assert back.h == 24.0 && back.bottom() == results.y && results.h >= 24.0
+        tab_input(mut s, .Back)
+        assert s.reader.blank is .Some(page) && page.stage == .Options
+    }
+}
+
+test "switching to an existing side conversation keeps both drafts independent" {
+    let s = picker_workspace()
+    assert add_new_tab(mut s, .Right)
+    pick_visible(mut s, "Side Chat")
+    pick_visible(mut s, "Side discussion")
+    assert s.reader.wanted == "side" && s.tab == .Some(1)
+    assert s.split is .Some(pair) && pair.peer.wanted == "home"
+    assert s.navigation.workspaces[0].tabs.len() == 4 && s.layouts.len() == 1
+    assert s.active_draft == .Some(1) && s.drafts[1].field.value().is_empty()
+    s.drafts[1].field.insert("Other message")
+    s.reader.reply = .Some(Reply { ok: true, route: "side" })
+    assert focus_other(mut s, true)
+    assert s.reader.wanted == "home" && s.active_draft == .Some(0)
+    assert s.drafts[0].field.value() == "Unsent draft" && s.drafts[1].field.value() == "Other message"
+}
+
+test "a new split during a chat refresh drains the previous page before loading the chosen folder" {
+    let s = picker_workspace()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    s.reader.refresh = true
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(chat) && chat == "home"
+    assert add_new_tab(mut s, .Below)
+    assert s.reader.pending && s.reader.superseded
+    assert s.split is .Some(pair) && !pair.peer.pending && pair.peer.wanted == "home"
+    pick_visible(mut s, "File")
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err
+    assert replies.try_send(Reply { route: "home", ok: true }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(folder) && folder == "tree:1"
+    assert replies.try_send(Reply { route: "tree:1", ok: false }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.blank is .Some(error) && error.failed && error.choices.is_empty()
+    tab_input(mut s, .Retry)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(retry) && retry == "tree:1"
+    assert replies.try_send(Reply { route: "tree:1", ok: true }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.blank is .Some(menu) && !menu.failed && menu.loading.is_empty()
+    assert focus_other(mut s, true)
+    assert s.reader.wanted == "home" && !s.reader.pending && s.reader.refresh
+    assert s.reader.reply is .Some(initial) && initial.lines[0].text == "Original"
+}

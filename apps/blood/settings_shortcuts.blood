@@ -25,7 +25,10 @@ priv fn shortcut_groups() -> Vec<ShortcutGroup> {
             Shortcut { title: "Archive Workspace", keys: "⇧⌘A", context: "Opens a review for eligible local workspaces in live mode" }
         ] },
         ShortcutGroup { title: "Tabs & Splits", rows: [
-            Shortcut { title: "Close File Tab", keys: CLOSE_KEYS, context: "In Code, closes the window when no file tab is active" },
+            Shortcut { title: "New Tab", keys: "⌘T" },
+            Shortcut { title: "Close Tab", keys: CLOSE_KEYS, context: "Closes a file or new tab. Otherwise closes the window" },
+            Shortcut { title: "Split Right", keys: "⌘D" },
+            Shortcut { title: "Split Below", keys: "⇧⌘D" },
             Shortcut { title: "Select Tab 1–9", keys: "⌘1–⌘9" },
             Shortcut { title: "Focus Other Pane", keys: "⌥⌘[ / ⌥⌘]", context: "When a split is open" },
             Shortcut { title: "Previous Sidebar Item", keys: PREVIOUS_ITEM_KEYS, context: "Previous tab in the workspace when the sidebar is hidden" },

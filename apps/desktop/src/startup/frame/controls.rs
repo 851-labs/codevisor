@@ -6,6 +6,35 @@ use same_file::Handle;
 use serde::{Deserialize, Deserializer};
 use std::path::Path;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NewTab {
+    Tab,
+    Right,
+    Below,
+}
+
+pub(super) fn new_tab<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NewTab>, D::Error> {
+    match String::deserialize(input)?.as_str() {
+        "tab" => Ok(Some(NewTab::Tab)),
+        "right" => Ok(Some(NewTab::Right)),
+        "below" => Ok(Some(NewTab::Below)),
+        _ => Err(serde::de::Error::custom(
+            "Choose --new-tab tab, right or below.",
+        )),
+    }
+}
+
+pub(super) fn target_uuid<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<uuid::Uuid>, D::Error> {
+    let value = String::deserialize(input)?;
+    let id = uuid::Uuid::try_parse(&value).map_err(serde::de::Error::custom)?;
+    if !value.eq_ignore_ascii_case(&id.to_string()) {
+        return Err(serde::de::Error::custom("Expected a hyphenated UUID."));
+    }
+    Ok(Some(id))
+}
+
 pub(super) fn tool_result<'de, D: Deserializer<'de>>(
     input: D,
 ) -> Result<Option<FrameToolResult>, D::Error> {
@@ -65,7 +94,11 @@ impl Frame {
     }
 
     pub(crate) fn uses_snapshot(&self) -> bool {
-        self.bots || self.archive.is_some() || self.split_with.is_some()
+        self.bots || self.archive.is_some() || self.changes_layout()
+    }
+
+    pub(super) fn changes_layout(&self) -> bool {
+        self.split_with.is_some() || self.new_tab.is_some()
     }
 
     pub(crate) fn wants_overlay(&self) -> bool {
@@ -102,8 +135,8 @@ impl Frame {
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
-        if let Some(right) = self.split_with {
-            self.validate_split(right)?;
+        if self.changes_layout() {
+            self.validate_layout()?;
         }
         if let Some(query) = &self.find {
             self.validate_find(query)?;
@@ -162,13 +195,22 @@ impl Frame {
         self.validate_panels()
     }
 
-    fn validate_split(&self, right: uuid::Uuid) -> Result<()> {
+    fn validate_layout(&self) -> Result<()> {
+        ensure!(
+            self.new_tab.is_none() || self.split_with.is_none(),
+            "--new-tab cannot be used with --split-with."
+        );
+        let mode = if self.new_tab.is_some() {
+            "--new-tab"
+        } else {
+            "--split-with"
+        };
         let primary = self
             .tab
             .xor(self.file)
-            .context("--split-with requires one chat or file tab.")?;
+            .with_context(|| format!("{mode} requires one chat or file tab."))?;
         ensure!(
-            primary != right,
+            Some(primary) != self.split_with,
             "Choose distinct IDs for --tab and --split-with."
         );
         ensure!(
@@ -178,7 +220,7 @@ impl Frame {
                 && self.archive.is_none()
                 && self.project.is_none()
                 && self.launch.is_none(),
-            "--split-with requires a plain local chat or source file without overlays."
+            "{mode} requires a plain local chat or source file without overlays."
         );
         Ok(())
     }

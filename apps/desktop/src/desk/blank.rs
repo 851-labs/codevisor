@@ -1,3 +1,5 @@
+#[cfg(all(test, feature = "ui-frames"))]
+mod interaction;
 mod opening;
 use super::{
     Desk, Direction,
@@ -11,9 +13,9 @@ use crate::{
 };
 use desktop_core::Client;
 use desktop_inspector::tool_icons::{self, ToolIcon};
-use desktop_ui::{Spinner, column, muted, run};
+use desktop_ui::{Spinner, column, material, muted, run, system_icon};
 use gpui::{App, Context, Entity, EventEmitter, Focusable, Render, Window, prelude::*, px};
-use gpui_component::ActiveTheme;
+
 use gpui_kit_assets::IconName;
 pub(super) use opening::Openings;
 use serde::Deserialize;
@@ -121,19 +123,25 @@ impl Blank {
         let items = actions
             .iter()
             .map(|(command, title, icon)| {
-                let aliases = match command {
-                    Command::SideChat => "new chat",
-                    Command::Browser => "new browser",
-                    Command::Terminal => "new terminal",
-                    Command::File => "open file",
-                    Command::Changes => "review changes diff",
+                let (name, aliases) = match command {
+                    Command::SideChat => ("text.bubble", "new chat"),
+                    Command::Browser => ("globe", "new browser"),
+                    Command::Terminal => ("terminal", "new terminal"),
+                    Command::File => ("doc.text.magnifyingglass", "open file"),
+                    Command::Changes => ("plusminus", "review changes diff"),
                     #[cfg(feature = "screen")]
-                    Command::Screen => "open desktop screen sharing",
+                    Command::Screen => ("display", "open desktop screen sharing"),
                     #[cfg(feature = "screen")]
-                    Command::Simulator => "open simulator",
-                    _ => "",
+                    Command::Simulator => ("iphone", "open simulator"),
+                    _ => return Item::new(*title, "").icon(*icon),
                 };
-                Item::new(*title, "").icon(*icon).terms(aliases)
+                let icon = *icon;
+                Item::new(*title, "").terms(aliases).artwork(move |size| {
+                    system_icon(name, icon, size as u8)
+                        .points(13)
+                        .natural_size()
+                        .into_any_element()
+                })
             })
             .collect();
         let labels = desktop_ui::choices::Labels {
@@ -168,7 +176,7 @@ impl Blank {
     }
 
     pub(super) fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
-        if self.client.is_runner() {
+        if self.client.is_runner() || self.client.is_worktree_preview() {
             return;
         }
         let client = self.client.clone();
@@ -203,12 +211,16 @@ impl Blank {
 }
 
 impl Render for Blank {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let half_pixel = px(0.5 / window.scale_factor());
         let center = column()
             .size_full()
             .items_center()
             .justify_center()
-            .p(px(20.));
+            .pl(px(20.) + half_pixel)
+            .pt(px(20.) + half_pixel)
+            .pr(px(20.) - half_pixel)
+            .pb(px(20.) - half_pixel);
         if let Some(progress) = self.progress {
             return center
                 .track_focus(&self.picker.read(cx).focus_handle(cx))
@@ -217,22 +229,16 @@ impl Render for Blank {
                 .child(muted(progress.label(), cx))
                 .into_any_element();
         }
+        let rows = self.actions.len() + self.plugins.len();
+        let card = column()
+            .w_full()
+            .max_w(px(220.))
+            .h(px((41. + rows as f32 * 24.).min(430.)))
+            .max_h_full()
+            .rounded(px(18.))
+            .child(self.picker.clone());
         center
-            .child(
-                column()
-                    .w_full()
-                    .max_w(px(220.))
-                    .h(px(42.
-                        + (self.actions.len() + self.plugins.len()).min(9) as f32
-                            * 24.))
-                    .max_h_full()
-                    .rounded(px(18.))
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .shadow_md()
-                    .child(self.picker.clone()),
-            )
+            .child(material::inline_card(card, cx))
             .when(self.retry, |center| {
                 center.child(muted("Couldn’t open this tab. Try again.", cx).mt(px(12.)))
             })

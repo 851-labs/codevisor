@@ -196,7 +196,7 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     if follow_history(mut reading, mut s, mut scene) || sidebar || files || editor || companion || source || ring || anchored || selection {
         kind = scene.step_host_with(s, mut window, draw)
     }
-    if follow_commands(mut s, mut scene) || follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }
+    if follow_commands(mut s, mut scene) || follow_tab(mut s, mut scene) || follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }
     kind
 }
 

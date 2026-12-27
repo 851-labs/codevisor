@@ -1,0 +1,200 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum TabPlacement { Tab, Right, Below }
+@derive(Copy, Eq) enum TabStage { Options, Chats, Browser, Terminal, Files }
+
+enum TabAction {
+    Open { placement: TabPlacement }
+    Edit { text: str }
+    Move { next: bool }
+    Edge { last: bool }
+    Hover { version: u64, index: u64 }
+    Pick { version: u64, index: u64 }
+    Back
+    Retry
+}
+
+struct TabOption {
+    title: str
+    glyph: str
+    alias: str = ""
+    stage: TabStage = .Options
+    destination: Option<Tab> = .None
+}
+
+struct TabPage {
+    folder: str
+    stage: TabStage = .Options
+    choices: Vec<TabOption> = []
+    visible: Vec<u64> = []
+    folders: Vec<str> = []
+    loading: str = ""
+    failed: bool = false
+    truncated: bool = false
+    cursor: u64 = 0
+    query: str = ""
+    reveal: bool = false
+    version: u64 = 0
+}
+
+fn choosing_tab(s: State) -> bool {
+    s.reader.blank is .Some
+}
+
+fn TabPage.filter(mut page: TabPage, move text: str) {
+    page.query = move text
+    page.version += 1
+    page.cursor = 0
+    page.reveal = true
+    page.visible.clear()
+    let query = std.text.trim(page.query)
+    for i in 0..page.choices.len() {
+        let row = page.choices[i]
+        if matches(row.title, query) || matches(row.alias, query) { page.visible.push(i) }
+    }
+}
+
+fn TabPage.request(mut page: TabPage) {
+    page.failed = false
+    page.truncated = false
+    page.choices.clear()
+    if !page.folders.is_empty() { page.loading = page.folders[page.folders.len() - 1].clone() }
+    page.filter("")
+}
+
+fn TabPage.accept(mut page: TabPage, reply: Reply) {
+    if page.loading.is_empty() { return }
+    page.failed = !reply.ok || reply.route != page.loading
+    page.loading = ""
+    if page.failed { return }
+    page.truncated = reply.truncated
+    for entry in reply.entries {
+        let folder = entry.kind == "folder" && entry.id.starts_with("tree:")
+        let file = entry.kind == "file" && (entry.id.starts_with("preview:") || entry.id.starts_with("file:"))
+        if (!folder && !file) || entry.unsupported || entry.title.is_empty() { continue }
+        let tab = entry.clone()
+        tab.folder = page.folder.clone()
+        page.choices.push(TabOption {
+            title: entry.title.clone(), glyph: if folder { "folder" } else { "doc.richtext" }
+            destination: .Some(move tab)
+        })
+    }
+    let query = page.query.clone()
+    page.filter(move query)
+}
+
+fn TabPage.step(mut page: TabPage, next: bool) {
+    let count = page.visible.len()
+    if count == 0 { return }
+    page.cursor = if next { (page.cursor + 1) % count } else { (page.cursor + count - 1) % count }
+    page.reveal = true
+}
+
+fn new_tab_page(w: Workspace, folder: str, companion: str) -> TabPage {
+    let page = TabPage { folder: folder.clone() }
+    for stage in [TabStage.Chats, TabStage.Browser, TabStage.Terminal, TabStage.Files] {
+        if stage == .Files {
+            if !folder.is_empty() {
+                page.choices.push(TabOption { stage, title: "File", glyph: "doc.text.magnifyingglass", alias: "Open File" })
+            }
+            continue
+        }
+        let choices = tab_targets(w, stage, folder, companion)
+        if choices.is_empty() { continue }
+        if stage == .Chats {
+            page.choices.push(TabOption { stage, title: "Side Chat", glyph: "text.bubble", alias: "Chat" })
+        } else if stage == .Browser {
+            page.choices.push(TabOption { stage, title: "Browser", glyph: "globe" })
+        } else {
+            page.choices.push(TabOption { stage, title: "Terminal", glyph: "terminal" })
+        }
+    }
+    page.filter("")
+    move page
+}
+
+fn tab_targets(w: Workspace, stage: TabStage, folder: str, companion: str) -> Vec<TabOption> {
+    let rows = Vec.new<TabOption>()
+    let (kind, glyph) = match stage {
+        .Chats => ("chat", "text.bubble")
+        .Browser => ("browser", "globe")
+        .Terminal => ("terminal", "terminal")
+        _ => return move rows
+    }
+    for tab in w.tabs {
+        if tab.id.is_empty() || tab.id == companion || tab.kind != kind || tab.unsupported || tab.temporary { continue }
+        if !companion.is_empty() && (tab.folder != folder || kind != "chat") { continue }
+        rows.push(TabOption { title: tab.title.clone(), alias: tab.detail.clone(), glyph: glyph.clone(), destination: .Some(tab.clone()) })
+    }
+    move rows
+}
+
+fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) { return }
+    if action is .Open { placement } {
+        if add_new_tab(mut s, placement) { focus_opened(mut s, mut cmds) }
+        return
+    }
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    let w = s.navigation.workspaces[i]
+    if w.archived || w.tabs[j].kind != "new-tab" || w.tabs[j].id != s.reader.wanted { return }
+    let .Some(page) = std.mem.replace(mut s.reader.blank, .None) else { return }
+    let peer = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
+    let selection: Option<Tab> = .None
+    match move action {
+        .Open { .. } => {}
+        .Edit { text } => page.filter(move text)
+        .Move { next } => page.step(next)
+        .Edge { last } => {
+            page.cursor = if last && !page.visible.is_empty() { page.visible.len() - 1 } else { 0u64 }
+            page.reveal = true
+        }
+        .Hover { index, version } => {
+            if version == page.version && index < page.visible.len() {
+                page.cursor = index
+                page.reveal = false
+            }
+        }
+        .Back => {
+            if !page.query.is_empty() { page.filter("") }
+            else if page.folders.len() > 1 {
+                let _ = page.folders.pop() ?? ""
+                page.request()
+                s.reader.superseded = s.reader.pending
+            } else if page.stage != .Options {
+                let version = page.version + 1
+                page = new_tab_page(w, page.folder, peer)
+                page.version = version
+                s.reader.superseded = s.reader.pending
+            }
+            cmds.focus(tab_search())
+        }
+        .Retry => {
+            if page.failed { page.request() }
+            cmds.focus(tab_search())
+        }
+        .Pick { version, index } => {
+            if version == page.version && index < page.visible.len() {
+                let row = page.choices[page.visible[index]]
+                if row.destination is .Some(tab) {
+                    if tab.kind == "folder" {
+                        page.folders.push(tab.id.clone())
+                        page.request()
+                    } else { selection = .Some(tab.clone()) }
+                } else if row.stage == .Files {
+                    page.stage = .Files
+                    page.folders.push(page.folder.clone())
+                    page.request()
+                } else {
+                    page.stage = row.stage
+                    page.choices = tab_targets(w, page.stage, page.folder, peer)
+                    page.filter("")
+                }
+                cmds.focus(tab_search())
+            }
+        }
+    }
+    s.reader.blank = .Some(move page)
+    if selection is .Some(target) { convert_tab(mut s, move target, mut cmds) }
+}

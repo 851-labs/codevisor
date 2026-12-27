@@ -9,6 +9,8 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     scroll::Scrollbar,
 };
+mod inline;
+pub use inline::{highlight, inline_search};
 mod popover;
 pub use popover::{PopupPicker, anchored};
 mod movement;
@@ -105,10 +107,12 @@ pub struct Picker {
     input: Entity<InputState>,
     items: Vec<Item>,
     matches: Vec<usize>,
+    query: gpui::SharedString,
     cursor: usize,
     revision: u64,
     scroll: UniformListScrollHandle,
     inline_keys: Option<Subscription>,
+    parked: gpui::Point<gpui::Pixels>,
 }
 
 impl EventEmitter<Pick> for Picker {}
@@ -179,6 +183,11 @@ impl Picker {
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 let query = this.input.read(cx).value();
+                if this.query == query {
+                    return;
+                }
+                this.query = query.clone();
+                this.revision = this.revision.wrapping_add(1);
                 this.matches = rank(&this.items, &query);
                 this.select(0);
                 cx.notify();
@@ -193,9 +202,11 @@ impl Picker {
             matches: (0..items.len()).collect(),
             items,
             cursor: 0,
+            query: Default::default(),
             revision: 0,
             scroll: Default::default(),
             inline_keys: None,
+            parked: window.mouse_position(),
         }
     }
 
@@ -204,7 +215,13 @@ impl Picker {
         self
     }
 
-    fn navigate(&mut self, movement: Movement, _: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn navigate(
+        &mut self,
+        movement: Movement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.parked = window.mouse_position();
         let next = movement.cycle(self.cursor, self.matches.len());
         if next != self.cursor {
             self.select(next);
@@ -230,6 +247,16 @@ impl Picker {
             return;
         }
         match key.keystroke.key.as_str() {
+            "escape" if self.inline_keys.is_some() => {
+                if !self.input.read(cx).value().is_empty() {
+                    self.input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.query = Default::default();
+                    self.revision = self.revision.wrapping_add(1);
+                    self.matches = (0..self.items.len()).collect();
+                    self.select(0);
+                }
+            }
             "escape" => cx.emit(Pick::Cancel),
             "up" if self.inline_keys.is_none() && count > 0 => {
                 self.select(Movement::Up.cycle(self.cursor, count))
@@ -303,24 +330,42 @@ impl Render for Picker {
             cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
                 let focused = this.input.read(cx).focus_handle(cx).is_focused(window);
                 range
-                    .map(|index| this.item(index, focused, cx).into_any_element())
+                    .map(|index| {
+                        if this.inline_keys.is_some() {
+                            this.inline_row(index, cx).into_any_element()
+                        } else {
+                            this.item(index, focused, cx).into_any_element()
+                        }
+                    })
                     .collect()
             }),
         )
         .track_scroll(&self.scroll)
         .size_full();
+        let inline = self.inline_keys.is_some();
+        let search = if inline {
+            inline_search(&self.input, self.labels.search, cx)
+        } else {
+            search_field(&self.input, self.labels.search, cx)
+        };
         column()
             .size_full()
-            .p(px(5.))
+            .pt(px(5.))
+            .px(px(5.))
+            .pb(px(if inline { 4. } else { 5. }))
             .gap(px(4.))
             .capture_key_down(cx.listener(Self::key))
-            .child(search_field(&self.input, self.labels.search, cx))
+            .child(search)
             .child(
                 column()
+                    .id("choice-results")
                     .relative()
                     .min_h_0()
                     .flex_1()
                     .w_full()
+                    .when(inline, |d| {
+                        d.role(Role::ListBox).aria_label("New tab options")
+                    })
                     .when(count > 0, |d| {
                         d.child(choices).child(Scrollbar::vertical(&self.scroll))
                     })

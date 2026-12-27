@@ -247,6 +247,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
 }
 
 struct Reader {
+    blank: Option<TabPage> = .None
     line: u64 = 0
     wanted: str = ""
     pending: bool = false
@@ -262,6 +263,7 @@ struct Reader {
 
 fn request(mut s: State) {
     leave_split(mut s)
+    s.reader.blank = .None
     defer reopen_split(mut s)
     s.sources.interaction = SourceInteraction {}
     record_destination(mut s)
@@ -300,8 +302,9 @@ fn request(mut s: State) {
     }
     if s.tab is .Some(j) {
         let tab = s.navigation.workspaces[i].tabs[j]
-        if tab.kind == "file" || tab.kind == "chat" {
+        if tab.kind == "file" || tab.kind == "chat" || tab.kind == "new-tab" {
             s.reader.wanted = tab.id.clone()
+            if tab.kind == "new-tab" { install_tab_page(mut s) }
         }
     } else if s.navigation.workspaces[i].home is .Some(home) {
         s.reader.wanted = home.id.clone()
@@ -309,6 +312,7 @@ fn request(mut s: State) {
 }
 
 fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if r.blank is .Some { pump_tab(mut r, requests, replies, tick, mut cmds); return }
     if r.pending {
         if !tick { return }
         if replies.try_recv() is .Ok(reply) {

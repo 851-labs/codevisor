@@ -23,16 +23,16 @@ fn card_background(colors: Palette) -> ui.Style {
     }
 }
 
-fn card_lighting(colors: Palette, face: ui.Rect, density: f32, mut v: ui.View<Msg>) {
+fn card_lighting(colors: Palette, face: ui.Rect, density: f32, mut v: ui.View<Msg>, radius: f32 = CARD_RADIUS) {
     if face.w <= 0.0 || face.h <= 0.0 { return }
     let edge = card_rim(face, density)
     let rim = if colors.dark { ink(colors.border) } else { ink(0xe7e7e7) }
     let side = if colors.dark { ink(colors.border) } else { ink(0xb8b8b8) }
-    let _ = v.paint_rect(ui.PaintRect { at: edge, radius: CARD_RADIUS + 0.5, fill: rim })
+    let _ = v.paint_rect(ui.PaintRect { at: edge, radius: radius + 0.5, fill: rim })
     let edge_side = ui.Rect.new(edge.x, face.y, edge.w, face.h)
-    let _ = v.paint_rect(ui.PaintRect { at: edge_side, radius: CARD_RADIUS, fill: side })
+    let _ = v.paint_rect(ui.PaintRect { at: edge_side, radius, fill: side })
     let pad = ui.Insets.xy(face.x, face.y)
-    let clip = v.style(ui.Style { radius: CARD_RADIUS, clip_children: true, bg: .Some(ink(colors.card)) })
+    let clip = v.style(ui.Style { radius, clip_children: true, bg: .Some(ink(colors.card)) })
     v.col("recess", ui.Box { h: .Fill, pad }) { mut v =>
         v.stack("paper", ui.Box { h: .Fill, style: clip }) { mut v =>
             let shade = ink(colors.card_top)

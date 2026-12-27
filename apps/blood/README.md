@@ -69,6 +69,10 @@ Media and Links show the first 60 items at most. They display file metadata and 
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
 
+Use ⌘T to open New Tab in the current workspace. In an eligible chat or kept file, ⌘D opens the picker on the right and ⇧⌘D opens it below. Filter by typing, move with the arrows and press Return to choose. Escape clears the search or goes back one level. ⌘W closes the picker.
+
+Choose **File** to browse the current checkout or **Side Chat** to switch to another existing chat. A standalone picker also lists existing browser and terminal summaries when available. These choices work locally and leave server tabs unchanged.
+
 To read two tabs together, open ⌘K in a local chat or file and choose **Split Right with** or **Split Below with**. The command lists other open files in the same workspace and checkout. Keep a temporary file open first. Drag the divider or use its accessibility controls to resize. Click a pane or press ⌥⌘[ or ⌥⌘] to move focus. The pane actions menu offers swap, rotation and separation.
 
 Each split occupies one sidebar and numbered tab position. Blood remembers up to 64 pairs while the window is open. Only the focused pane accepts typing and live updates. A chat refreshes when you return to it. Closing a file preserves its neighbor. Blood still prompts before dropping an unsaved draft.
@@ -169,6 +173,8 @@ mkdir -p tmp/evidence
 node apps/blood/dev.mjs frame --output tmp/evidence/new.png
 node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
 ```
+
+Add `--new-tab tab`, `--new-tab right` or `--new-tab below` to a worktree chat or file frame to capture the focused picker. These options use the window’s local layout.
 
 To capture a chat beside a file, use `node apps/blood/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-blood.png`. For two files, replace the session ID with `file:$LEFT_PANE_ID`. Choose distinct tabs in the same checkout. The left pane starts focused. You can combine this with `--inspector`, `--hide-sidebar` and `--variant`.
 

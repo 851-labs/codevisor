@@ -1,0 +1,153 @@
+namespace codevisor
+
+fn pump_tab(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(page) = std.mem.replace(mut r.blank, .None) else { return }
+    if r.pending && tick && replies.try_recv() is .Ok(reply) {
+        r.pending = false
+        if !r.superseded { page.accept(reply) }
+    }
+    if !r.pending {
+        r.superseded = false
+        if !page.loading.is_empty() {
+            r.pending = requests.try_send(page.loading.clone()) is .Ok
+            if !r.pending { page.accept(Reply { ok: false, route: "" }) }
+        }
+    }
+    if r.pending { cmds.after(std.time.millis(32), .Poll) }
+    r.blank = .Some(move page)
+}
+
+fn tab_card() -> ui.Id {
+    center_id().child("new-tab").child("place").child("card")
+}
+
+fn tab_search() -> ui.Id {
+    tab_card().child("filter").child("search")
+}
+
+fn follow_tab(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu != .Closed || !choosing_tab(s) { return false }
+    let .Some(page) = std.mem.replace(mut s.reader.blank, .None) else { return false }
+    let i = page.cursor
+    let reveal = page.reveal && i < page.visible.len()
+    page.reveal = false
+    s.reader.blank = .Some(move page)
+    if !reveal { return false }
+    reveal_row(tab_card().child("results"), "row-${i}", 0.0, i == 0, mut scene) ?? false
+}
+
+fn tab_picker_keys(s: State, mut v: ui.View<Msg>) {
+    let .Some(page) = s.reader.blank else { return }
+    let generation = s.generation
+    let ctrl = ui.Mods { ctrl: true }
+    v.on_key(.Escape, ui.Mods {}, .NewTab { generation, action: .Back })
+    if page.failed {
+        v.on_key(.Enter, ui.Mods {}, .NewTab { generation, action: .Retry })
+        return
+    }
+    if page.cursor >= page.visible.len() { return }
+    let action = TabAction.Pick { index: page.cursor, version: page.version }
+    v.on_key(.Enter, ui.Mods {}, .NewTab { generation, action: move action })
+    v.on_key(.Down, ui.Mods {}, .NewTab { generation, action: .Move { next: true } })
+    v.on_key(.Up, ui.Mods {}, .NewTab { generation, action: .Move { next: false } })
+    v.on_key(.Home, ui.Mods {}, .NewTab { generation, action: .Edge { last: false } })
+    v.on_key(.End, ui.Mods {}, .NewTab { generation, action: .Edge { last: true } })
+    v.on_key(.Char { ch: 'n' }, ctrl, .NewTab { generation, action: .Move { next: true } })
+    v.on_key(.Char { ch: 'j' }, ctrl, .NewTab { generation, action: .Move { next: true } })
+    v.on_key(.Char { ch: 'p' }, ctrl, .NewTab { generation, action: .Move { next: false } })
+    v.on_key(.Char { ch: 'k' }, ctrl, .NewTab { generation, action: .Move { next: false } })
+}
+
+priv fn tab_inset(space: f32, card: f32, end: bool, density: f32) -> f32 {
+    let origin = if end { -space } else { 0.0f32 }
+    let offset = (space - card) * 0.5 + origin
+    ui.nonneg_f32(std.f32.floor(offset * density + 0.5) / density - origin)
+}
+
+fn tab_page(s: State, page: TabPage, room: f32, passive: bool, mut v: ui.View<Msg>) {
+    let stage = page.stage != .Options
+    let width = std.num.min(if stage { 360.0f32 } else { 220.0f32 }, std.num.max(84.0f32, room - 40.0))
+    let available = pane_room(s, v.height(), passive)
+    let ideal = if stage { 335.0f32 } else { 41.0f32 + 24.0f32 * page.choices.len().to_f32() }
+    let required = if stage { 89.0f32 } else { 65.0f32 }
+    let height = std.num.min(ideal, std.num.max(required, available - 40.0))
+    let second = s.split is .Some(pair) && pair.second != passive
+    let right = second && s.split is .Some(pair) && pair.axis == .Across
+    let left = tab_inset(room, width, right, s.density)
+    let top = tab_inset(available, height, second && !right, s.density)
+    let colors = s.colors
+    let generation = s.generation
+    let pixel = 1.0 / s.density
+    let inset = ui.Insets { left: ui.nonneg_f32(left - pixel), top: ui.nonneg_f32(top - pixel) }
+    let area = ui.Box { w: .Fixed(width + 2.0 * pixel), h: .Fixed(height + 2.0 * pixel) }
+    v.stack("new-tab", ui.Box { h: .Fill, pad: inset }) { mut v =>
+        let surface = area
+        surface.style = v.style(ui.Style {
+            radius: 18.0 + pixel, shadow_alpha: soft_shadow(ink(colors.surface), 0.115), shadow_blur: 35.0, shadow_dy: 6.0
+            bg: .Some(ink(colors.card))
+        })
+        v.stack("surface", surface) { mut v =>
+            card_lighting(colors, ui.Rect.new(pixel, pixel, width, height), s.density, mut v, 18.0)
+        }
+        area.pad = ui.Insets.xy(pixel, pixel)
+        v.stack("place", area) { mut v =>
+            let style = v.style(ui.Style { radius: 18.0, clip_children: true })
+            let pad = ui.Insets { top: 5.0, left: 5.0, right: 5.0, bottom: 4.0 }
+            v.col("card", ui.Box { h: .Fill, pad, style }) { mut v =>
+                chooser_search(s, page.query, .NewTab { passive }, mut v)
+                v.spacer("gap", .Fill, .Fixed(4.0))
+                if stage {
+                    let title = if page.truncated { "Back · Partial list" } else { "Back" }
+                    let button = v.style(ui.Style {
+                        bg: .Some(ui.Color.clear()), radius: 5.0
+                        hover_bg: .Some(ink(colors.hover)), color: .Some(ink(colors.action))
+                        font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left)
+                        pad: ui.Insets { left: 11.0 }
+                    })
+                    v.button_box("back", title, .Fill, .Fixed(24.0), button, .NewTab { generation, action: .Back })
+                }
+                if page.failed {
+                    sheet_button(colors, "retry", "Try Again", width - 10.0, false, .NewTab { generation, action: .Retry }, mut v)
+                } else if page.visible.is_empty() {
+                    let status = if !page.loading.is_empty() { "Loading…" } else { "No matching options" }
+                    v.row("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        compact(mut v, "title", status, 13.0, ui.FACE_REGULAR, width - 24.0, colors.choice_hint)
+                    }
+                } else {
+                    v.scroll("results", ui.Box { h: .Fill }) { mut v =>
+                        for i in 0..page.visible.len() {
+                            tab_option(s, page, i, width - 10.0, mut v)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn tab_option(s: State, page: TabPage, index: u64, width: f32, mut v: ui.View<Msg>) {
+    let item = page.choices[page.visible[index]]
+    let active = index == page.cursor
+    let version = page.version
+    let generation = s.generation
+    let primary = if active { 0xffffff } else { s.colors.label }
+    let hint = if active { 0xffffff } else { s.colors.inactive }
+    let style = v.style(ui.Style {
+        bg: .Some(if active { ink(command_accent(s.colors)) } else { ui.Color.clear() })
+        radius: 5.0, clip_children: true
+    })
+    let pad = ui.Insets { left: 10.0, right: 11.0 }
+    v.row("row-${index}", ui.Box { h: .Fixed(24.0), pad, align: .Center, gap: 7.0, style }) { mut v =>
+        v.on_click(.NewTab { generation, action: .Pick { version, index } })
+        describe_choice(mut v, item.title, active)
+        if s.command_icons.lookup(item.glyph, active) is .Some(icon) {
+            v.image("icon", ui.Size { w: 18.0, h: 18.0 }, icon)
+            v.decorative()
+        } else { symbol(mut v, "icon", item.glyph, 13.0, 18.0, hint) }
+        compact(mut v, "title", item.title, 13.0, ui.FACE_REGULAR, width - 46.0, primary)
+    }
+    v.on_input(|move event| {
+        if event.kind is .Move && !active { return .Send(.NewTab { generation, action: .Hover { version, index } }) }
+        .Pass
+    })
+}

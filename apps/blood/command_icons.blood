@@ -12,6 +12,7 @@ struct CommandImages {
     search: ui.ImageId = ui.ImageId.none()
     glyphs: Vec<ChoiceImages> = []
     visible: bool = false
+    new_tab: bool = false
 }
 
 fn CommandImages.lookup(images: CommandImages, name: str, active: bool) -> Option<ui.ImageId> {
@@ -45,7 +46,8 @@ priv fn collect_glyphs(choices: Vec<CommandChoice>, images: CommandImages) -> Ve
 }
 
 fn prepare_command_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
-    if s.menu != .Commands {
+    let tab = choosing_tab(s) && s.menu != .Commands
+    if !tab && s.menu != .Commands {
         s.command_icons.visible = false
         return false
     }
@@ -62,9 +64,10 @@ fn prepare_command_images(mut s: State, mut window: ui.Window) -> bool needs { u
         let search = template_image(mut window, "magnifyingglass", style, colors.search_hint, coverage, s.command_icons.search)
         s.command_icons = CommandImages { scale, dark: colors.dark, search }
     }
-    if s.command_icons.visible { return false }
+    if s.command_icons.visible && tab == s.command_icons.new_tab { return false }
+    s.command_icons.new_tab = tab
     s.command_icons.visible = true
-    let names = collect_glyphs(s.commands.choices, s.command_icons)
+    let names = if tab { tab_glyphs(s.command_icons) } else { collect_glyphs(s.commands.choices, s.command_icons) }
     if names.is_empty() { return replaced }
     let plain = template_coverage(ink(colors.card), ink(colors.inactive))
     let active = template_coverage(ink(command_accent(colors)), ink(0xffffff))
@@ -75,6 +78,15 @@ fn prepare_command_images(mut s: State, mut window: ui.Window) -> bool needs { u
         s.command_icons.glyphs.push(ChoiceImages { name: name.clone(), primary, highlighted })
     }
     true
+}
+
+priv fn tab_glyphs(images: CommandImages) -> Vec<str> {
+    let names = Vec.new<str>()
+    for glyph in ["text.bubble", "globe", "terminal", "doc.text.magnifyingglass", "folder", "doc.richtext"] {
+        if images.glyphs.len() + names.len() >= 48 { break }
+        if images.lookup(glyph, false) is .None { names.push(glyph.clone()) }
+    }
+    move names
 }
 
 test "command symbol preparation reuses artwork and keeps custom destinations outside the cache" {

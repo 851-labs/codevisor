@@ -99,6 +99,7 @@ fn navigation_keys(s: State, visible: bool, mut v: ui.View<Msg>) {
         bot_keys(s, mut v)
         return
     }
+    new_tab_keys(s, mut v)
     split_keys(s, mut v)
     let brackets = ui.Mods { cmd: true, shift: true }
     v.key(.Up, arrows, .Navigate { step: .Sidebar { next: false } })
