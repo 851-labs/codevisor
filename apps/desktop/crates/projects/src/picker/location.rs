@@ -320,6 +320,31 @@ impl RunLocation {
             _ => &self.search,
         }
     }
+
+    #[cfg(feature = "ui-frames")]
+    pub(super) fn frame_search(
+        &self,
+        project: &Project,
+        selection: &crate::Selection,
+    ) -> anyhow::Result<&Entity<InputState>> {
+        anyhow::ensure!(
+            matches!(self.panel, Panel::Options)
+                && self.options.direct
+                && self.error.is_none()
+                && matches!(&self.options.subject, Subject::Project(draft)
+                    if draft.project.same_project(project)
+                        && draft.selection() == *selection
+                        && !draft.remember
+                        && draft.changes().is_none())
+                && self
+                    .options
+                    .rows()
+                    .map(|(_, location)| location)
+                    .eq([Location::ProjectDirectory, Location::NewWorktree]),
+            "The run-location menu changed during capture."
+        );
+        Ok(&self.search)
+    }
 }
 
 impl MenuHost for RunLocation {

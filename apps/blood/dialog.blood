@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy) enum SearchSource { Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Harnesses, Commands }
+@derive(Copy) enum SearchSource { Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Harnesses, Commands }
 
 priv fn arrow_message(commands: bool, next: bool) -> Msg {
     if commands { .Commands { action: .Move { next } } } else { .MovePicker { next } }
@@ -18,7 +18,7 @@ fn chooser_keys(mut v: ui.View<Msg>, commands: bool) {
 
 fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg>) {
     let commands = source is .Commands
-    let projects = source is .Projects
+    let projects = source is .Projects || source is .Locations
     let field = if commands && !s.colors.dark {
         let gradient = ui.Gradient { from: ink(0xe0e0e0), to: ink(0xe6e6e6), vertical: true }
         v.style(ui.Style { radius: 14.0, gradient: .Some(gradient) })
@@ -45,6 +45,9 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
         if source is .Commands {
             v.field("search", "Search commands and workspaces…", query, spec, |move text| .Commands { action: .Filter { query: move text } })
             command_keys(s.commands, mut v)
+        } else if source is .Locations {
+            v.field("search", "Search", query, spec, |move text| .Filter { query: move text })
+            location_keys(s, mut v)
         } else if source is .Projects { rows } {
             v.field("search", "Search", query, spec, |move text| .Filter { query: move text })
             project_keys(mut v, s, rows)

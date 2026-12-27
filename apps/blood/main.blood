@@ -53,6 +53,7 @@ enum Msg {
     ChangeHarness { id: str, revision: str }
     ConfirmHarness { revision: str }
     Project { index: Option<u64> }
+    ChooseLocation { project: str, worktree: bool }
     ProjectStar { id: str, favorite: bool }
     FocusProjectStar
     ManageProjects
@@ -123,6 +124,7 @@ struct State {
     jump_requested: bool = false
     link_target: str = ""
     project: Option<u64> = .None
+    locations: Vec<LocationChoice> = []
     project_query: str = ""
     project_star: Option<ProjectWrite> = .None
     project_icons: ProjectIcons = ProjectIcons {}
@@ -206,7 +208,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Mode { bots } => switch_mode(mut s, bots, mut cmds)
         .Open { menu } => open_menu(mut s, menu, mut cmds)
         .Filter { query } => {
-            if s.menu == .Projects || s.menu == .Models {
+            if s.menu == .Projects || s.menu == .Models || s.menu == .Locations {
                 s.query = move query
                 highlight_picker(mut s, .None)
             }
@@ -241,13 +243,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Dismiss => dismiss_menu(mut s, mut cmds)
         .ProjectStar { id, favorite } => change_project_star(mut s, id, favorite, mut cmds)
         .FocusProjectStar => focus_project_star(s, mut cmds)
-        .ManageProjects => {
-            if s.menu != .Projects || s.opening is .Some { return move cmds }
-            s.picker = Picker {}
-            s.menu = .ProjectOverview
-            s.project_query = ""
-            cmds.focus(overview_search())
-        }
+        .ChooseLocation { project, worktree } => choose_location(mut s, project, worktree, mut cmds)
+        .ManageProjects => manage_project(mut s, mut cmds)
         .FilterProjects { query } => if s.menu == .ProjectOverview { s.project_query = move query }
         .Project { index } => {
             if s.menu != .Projects || s.opening is .Some { return move cmds }
@@ -312,12 +309,13 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if s.opening is .Some && menu != .File && menu != .Attach { return }
     if menu == .Attach && !can_pick(s, s.active_draft) { return }
+    if menu == .Locations && git_project(s) is .None { return }
     if s.menu == menu { dismiss_menu(mut s, mut cmds); return }
     s.picker = Picker {}
     s.menu = menu
-    if s.menu is .Projects {
+    if s.menu == .Projects || s.menu == .Locations {
         s.query = ""
-        cmds.focus(project_search())
+        cmds.focus(if menu == .Projects { project_search() } else { location_search() })
     }
     if s.menu is .Models {
         s.query = ""

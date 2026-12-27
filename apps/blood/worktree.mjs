@@ -5,6 +5,7 @@ import { conversation } from "./conversation.mjs"
 import { following } from "./delivery.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
+import { frameFolder } from "./frame-locations.mjs"
 import { harnessPanel } from "./harness-panel.mjs"
 import { readDetails } from "./info-panel.mjs"
 import { Inspector } from "./inspector.mjs"
@@ -58,7 +59,13 @@ async function read(port, route, limit = 16 * 1024 * 1024, signal = AbortSignal.
     redirect: "error",
     signal
   })
-  if (!response.ok) throw new Error("Worktree request failed")
+  const setup = /^projects\/[a-z0-9_-]+\/worktree-setups\/[a-z0-9_-]+$/i.test(route)
+  if (!response.ok || (setup && response.status !== 200)) {
+    await response.body?.cancel()
+    const error = new Error("Worktree request failed")
+    if (setup) error.status = response.status
+    throw error
+  }
   return readJson(response, limit)
 }
 
@@ -144,6 +151,7 @@ export async function worktree(
     throw new Error("Machine changed while loading workspaces")
   const { routes, ...view } = projectNavigation(after, navigation)
   view.projects = localProjects(after, navigation)
+  const selected = frameFolder(frame, after, navigation, view, checkedRead)
   const stars = projectStars({
     repo,
     info: after,
@@ -237,10 +245,10 @@ export async function worktree(
     const prompt = path.startsWith("sessions/") && path.endsWith("/prompt")
     let allowed = [200, 201]
     if (method === "PATCH" || path === "sessions/wait" || path.endsWith("/archive")) allowed = [200]
-    else if (prompt) allowed = [202]
+    else if (prompt || /^projects\/[a-z0-9_-]+\/worktree-setups$/i.test(path)) allowed = [202]
     if (!allowed.includes(response.status)) {
       await response.body?.cancel()
-      throw new Error("No worktree confirmation")
+      throw Object.assign(new Error("No worktree confirmation"), { status: response.status })
     }
     const data = await readJson(response, prompt ? 64 * 1024 : 1024 * 1024)
     await checkMachine()
@@ -395,7 +403,8 @@ export async function worktree(
     if (id === "@sidebar" && sidebar) return sidebar.poll()
     if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
     if (id === "@models" && frame) {
-      const result = await frameCapabilities(checkedRead, frame)
+      await selected?.verify()
+      const result = await frameCapabilities(checkedRead, frame, selected?.path)
       return { route: id, ok: true, catalog: projectCatalog(result) }
     }
     if (id === "@models") {
@@ -464,7 +473,7 @@ export async function worktree(
     snapshot: { ...view, workspaces: archiveRows },
     initialUpdates: initialUpdates && verifiedUpdates(initialUpdates).catch(() => undefined),
     files,
-    verify: checkMachine,
+    verify: selected?.verify ?? checkMachine,
     picture: pictures.load,
     original: pictures.original,
     open,

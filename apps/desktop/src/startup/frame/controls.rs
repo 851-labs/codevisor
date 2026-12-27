@@ -1,13 +1,65 @@
 use super::{Desk, Frame};
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
+use desktop_projects::ProjectDirectory;
+use same_file::Handle;
+use std::path::Path;
+
+pub(super) struct ProjectFolder {
+    directory: ProjectDirectory,
+    handle: Handle,
+}
+
+impl ProjectFolder {
+    pub(super) fn open(directory: &ProjectDirectory) -> Result<Self> {
+        Ok(Self {
+            handle: Self::checked(directory)?,
+            directory: directory.clone(),
+        })
+    }
+
+    pub(super) fn verify(&self) -> Result<()> {
+        ensure!(
+            Self::checked(&self.directory)? == self.handle,
+            "The registered project folder was replaced."
+        );
+        Ok(())
+    }
+
+    fn checked(directory: &ProjectDirectory) -> Result<Handle> {
+        let path = Path::new(&directory.path);
+        ensure!(
+            path.is_absolute()
+                && path.parent().is_some()
+                && path.is_dir()
+                && path.canonicalize()?.as_os_str() == path.as_os_str(),
+            "Expected an existing, canonical local project folder."
+        );
+        let git = path.ancestors().any(|parent| {
+            parent
+                .join(".git")
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_dir() || meta.is_file())
+        });
+        ensure!(git == directory.is_git, "The project's Git status changed.");
+        Handle::from_path(path).context("Could not open the registered project folder.")
+    }
+}
 
 impl Frame {
+    pub(crate) fn verify_frame_folder(&self, directory: &ProjectDirectory) -> Result<()> {
+        self.project_folder
+            .as_ref()
+            .filter(|folder| folder.directory == *directory)
+            .context("The selected project folder changed.")?
+            .verify()
+    }
+
     pub(crate) fn uses_snapshot(&self) -> bool {
         self.bots || self.archive.is_some()
     }
 
     pub(crate) fn wants_overlay(&self) -> bool {
-        self.projects || self.opens_desk_overlay()
+        self.projects || self.locations || self.opens_desk_overlay()
     }
 
     pub(super) fn opens_desk_overlay(&self) -> bool {
@@ -15,10 +67,11 @@ impl Frame {
     }
 
     pub(crate) fn wants_picker(&self) -> bool {
-        self.models || self.projects
+        self.models || self.projects || self.locations
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
+        self.validate_project()?;
         if self.projects {
             ensure!(
                 !self.models && self.attachment.is_none(),
@@ -57,6 +110,32 @@ impl Frame {
         self.validate_panels()
     }
 
+    fn validate_project(&self) -> Result<()> {
+        if self.locations {
+            ensure!(self.project.is_some(), "--locations requires --project.");
+            ensure!(
+                !self.models && !self.projects,
+                "--locations cannot be combined with --models or --projects."
+            );
+        }
+        if self.project.is_some() {
+            ensure!(
+                self.tab.is_none()
+                    && self.file.is_none()
+                    && self.archive.is_none()
+                    && !self.bots
+                    && self.thread.is_none()
+                    && !self.opens_desk_overlay()
+                    && !self.other_code_controls()
+                    && self.attachment.is_none()
+                    && !self.sidebar_drawer
+                    && !self.info,
+                "--project requires New Chat without other views or overlays."
+            );
+        }
+        Ok(())
+    }
+
     fn plain_view(&self) -> bool {
         !self.code_controls()
             && self.thread.is_none()
@@ -66,10 +145,13 @@ impl Frame {
     }
 
     fn code_controls(&self) -> bool {
+        self.wants_picker() || self.other_code_controls()
+    }
+
+    fn other_code_controls(&self) -> bool {
         self.worked.is_some()
             || self.above_bottom != 0
             || self.tools
-            || self.wants_picker()
             || self.opening
             || self.lightbox
             || self.preview

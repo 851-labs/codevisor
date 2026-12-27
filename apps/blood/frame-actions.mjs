@@ -1,3 +1,4 @@
+import { selectFrameProject } from "./frame-locations.mjs"
 import { selectedTab } from "./launch-tab.mjs"
 
 export const sharedFlags = [
@@ -52,6 +53,7 @@ export function showsUpdates(values) {
 
 export async function frameActions(values, frame, open) {
   const { navigation } = frame
+  selectFrameProject(values, frame)
   if (values.archive) {
     validateAction(values, "archive")
     const tab = selectedTab(values, navigation)
@@ -101,6 +103,7 @@ export async function frameActions(values, frame, open) {
       ...sharedFlags,
       "no-build",
       "projects",
+      "project",
       "harness",
       "model",
       "effort",

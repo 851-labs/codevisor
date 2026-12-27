@@ -142,7 +142,7 @@ priv fn overview_metadata(color: u32, project: Project, mut v: ui.View<Msg>) {
         return
     }
 
-    let location = if project.worktree { "New worktree" } else { "Project directory" }
+    let location = location_title(project.worktree)
     overview_detail(color, "locations", "Git repository · ${locations}", mut v)
     overview_detail(color, "default", "Default run location · ${location}", mut v)
 }

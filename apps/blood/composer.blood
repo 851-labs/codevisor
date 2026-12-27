@@ -27,26 +27,32 @@ fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
 }
 
 fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
+    let location = git_project(s) is .Some
+    let machine = s.navigation.has_sandbox_choices && !s.navigation.machine.is_empty()
+    let room = if machine && location { std.num.max(26.0, (width - 224.0) * 0.5) } else { width * 0.4 }
     let tint = ui.Gradient { from: ink(s.colors.location_top), to: ink(s.colors.glass), vertical: true }
     let options = v.style(ui.Style { gradient: .Some(tint), shadow_alpha: 0.08, border: .Some(ink(s.colors.location_border)), ..glass(s.colors, 15.0) })
-    v.row("options", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: if s.navigation.has_sandbox_choices { 6.0 } else { 1.0 }, right: 3.0 }, gap: 4.0, style: options }) { mut v =>
-        if s.navigation.has_sandbox_choices && !s.navigation.machine.is_empty() {
-            weighted_symbol(mut v, "machine", s.navigation.symbol, 19.0, 18.0, 1, s.colors.subtitle)
-            compact(mut v, "host", s.navigation.machine, 12.0, ui.FACE_MEDIUM, width * 0.4, s.colors.label)
+    v.row("options", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 1.0, right: 3.0 }, style: options }) { mut v =>
+        if machine {
+            v.row("machine-choice", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(5.0, 0.0) }) { mut v =>
+                weighted_symbol(mut v, "machine", s.navigation.symbol, 19.0, 18.0, 1, s.colors.subtitle)
+                compact(mut v, "host", s.navigation.machine, 12.0, ui.FACE_MEDIUM, room, s.colors.label)
+            }
             let rule = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
             v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: rule })
         }
-        v.row("project", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 5.0, align: .Center, pad: ui.Insets { left: 6.0, right: 7.0 } }) { mut v =>
+        v.row("project", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 5.0, align: .Center, pad: ui.Insets { left: 6.0, right: if location { 5.0 } else { 7.0 } } }) { mut v =>
             v.on_click(.Open { menu: .Projects })
             v.describe_click_label("Project")
             let glyph = if s.project is .Some(_) { "folder.fill" } else { "folder" }
             s.project_icons.trigger.draw(mut v, "folder", 16.0, glyph, s.colors.subtitle)
             if s.project is .Some(i) {
-                compact(mut v, "name", s.navigation.projects[i].name, 12.0, ui.FACE_REGULAR, width * 0.4, s.colors.label)
+                compact(mut v, "name", s.navigation.projects[i].name, 12.0, ui.FACE_REGULAR, room, s.colors.label)
             } else {
                 label(mut v, "name", "No project", 12.0, ui.FACE_REGULAR, s.colors.label)
             }
         }
+        if location { location_button(s, mut v) }
     }
 }
 
