@@ -1,16 +1,15 @@
 use super::{
     Action, Desk, Row,
-    activity::{Status, WorkspaceActivity},
+    activity::{LeadingIcon, Status, WorkspaceActivity},
     keyboard::{Controls, RowControls, SidebarButton, Slot},
     rows::{LEADING, Label, Trailing, action_button},
 };
 use desktop_core::navigation::{Pane, PullRequest, Workspace};
 use desktop_ui::SystemIcon;
 use gpui::{
-    App, Context, Div, FontWeight, HighlightStyle, Hsla, MouseButton, Role, Stateful, StyledText,
-    Window, div, prelude::*, px,
+    App, Context, Div, FontWeight, HighlightStyle, Hsla, MouseButton, Stateful, StyledText, Window,
+    div, prelude::*, px,
 };
-use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 
 #[cfg(test)]
@@ -162,33 +161,17 @@ impl WorkspaceRow<'_> {
     }
 
     fn mark(&self, cx: &App) -> gpui::AnyElement {
-        let unread = matches!(self.activity, WorkspaceActivity::Chat(chat)
-            if (chat.unread_count > 0 || chat.display_state() == "unread") &&
-                (chat.is_detached || chat.created_by_agent_id.is_none() || chat.created_by_agent_machine_id.is_none()));
-        match self.status {
-            Some(Status::SettingUp | Status::Working(_)) => super::rows::starting(cx),
-            Some(status) if status != Status::Waiting || !unread => {
-                status.icon().color(status.color(cx)).into_any_element()
-            }
-            _ if unread => div()
-                .id("unread")
-                .role(Role::Status)
-                .aria_label("Unread")
-                .rounded_full()
-                .size(px(10.))
-                .bg(cx.theme().primary)
-                .into_any_element(),
-            _ if self.workspace.is_archived => LEADING
+        match self.activity.leading_icon(self.status) {
+            LeadingIcon::Symbol(status) => status.icon().color(status.color(cx)).into_any_element(),
+            LeadingIcon::Indicator(indicator) => Desk::chat_indicator(indicator, cx),
+            LeadingIcon::Harness(id) => desktop_icons::chat(id),
+            LeadingIcon::WorkingTerminal => super::rows::starting(cx),
+            LeadingIcon::Workspace if self.workspace.is_archived => LEADING
                 .symbol("archivebox", IconName::Archive)
                 .into_any_element(),
-            _ => match self.activity {
-                WorkspaceActivity::Chat(session) => {
-                    desktop_icons::harness(&session.harness_id, 15.).into_any_element()
-                }
-                _ => LEADING
-                    .symbol("square.grid.2x2.fill", IconName::Grid2x2)
-                    .into_any_element(),
-            },
+            LeadingIcon::Workspace => LEADING
+                .symbol("square.grid.2x2.fill", IconName::Grid2x2)
+                .into_any_element(),
         }
     }
 

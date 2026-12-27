@@ -1,0 +1,176 @@
+import { projectNavigation, unique, workspaceSessions } from "./workspaces.mjs"
+
+const route = "@sidebar"
+
+function indexed(rows) {
+  return new Map(unique(rows ?? []).map((row) => [row.id, row]))
+}
+
+function checkoutKey(checkouts, w, pane, session) {
+  const id = pane?.checkoutId ?? session?.checkoutId ?? w.defaultCheckoutId
+  if (!id) return ""
+  const checkout = checkouts.get(id)
+  if (
+    !checkout?.createdAt ||
+    checkout.retiredAt ||
+    checkout.serverId !== w.serverId ||
+    checkout.projectId !== w.projectId ||
+    (session?.checkoutId && session.checkoutId !== id)
+  )
+    return undefined
+  return [id, checkout.createdAt, checkout.path, checkout.worktreeId]
+}
+
+function identities(navigation, workspaces, routes, server) {
+  const listed = indexed(navigation.workspaces)
+  const panes = indexed(navigation.panes)
+  const checkouts = indexed(navigation.checkouts)
+  const { mainChat, sessions } = workspaceSessions(navigation, server)
+  const byId = new Map()
+  for (const row of workspaces) {
+    const w = listed.get(row.id)
+    if (!w?.createdAt) continue
+    const terminals = new Map()
+    const chats = new Map()
+    const main = mainChat(w, row.home)
+    for (const tab of row.home ? [row.home, ...row.tabs] : row.tabs) {
+      if (tab.kind === "terminal") {
+        const pane = panes.get(tab.id.slice("terminal:".length))
+        const checkout = checkoutKey(checkouts, w, pane)
+        if (pane?.createdAt && checkout !== undefined)
+          terminals.set(
+            tab.id,
+            JSON.stringify([pane.createdAt, pane.resourceId, pane.resourceServerId, checkout])
+          )
+      } else if (!tab.kind || tab.kind === "chat") {
+        const target = routes.get(tab.id)
+        const pane = panes.get(target?.pane)
+        const session = sessions.get(tab.id)
+        const checkout = checkoutKey(checkouts, w, pane, session)
+        if (target && pane?.createdAt && checkout !== undefined)
+          chats.set(tab.id, {
+            route: target,
+            key: JSON.stringify([pane.createdAt, checkout, session?.cwd])
+          })
+      }
+    }
+    const root = main && !row.home ? checkoutKey(checkouts, w, null, main) : ""
+    byId.set(row.id, {
+      key: JSON.stringify([w.serverId, w.projectId, w.createdAt]),
+      main:
+        root === undefined
+          ? undefined
+          : JSON.stringify([w.mainSessionId, main?.id, main?.createdAt, row.home?.id, root]),
+      hasChat: Boolean(main),
+      terminals,
+      chats
+    })
+  }
+  return byId
+}
+
+function cursor(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid event cursor")
+  return value
+}
+
+export function watchSidebar({ navigation, info, view, routes, verifyTab, get, clock = Date.now }) {
+  let through = navigation.eventCursor
+  let result
+  let generation = 0
+  let reload = false
+  const known = identities(navigation, view.workspaces, routes, info.id)
+  function register(row, listing) {
+    const record = identities(listing, [row], routes, info.id).get(row.id)
+    if (record) known.set(row.id, record)
+    generation++
+    result = undefined
+    reload = true
+  }
+  function sameChat(expected, current) {
+    if (
+      !expected ||
+      expected.key !== current?.key ||
+      routes.get(expected.route.id) !== expected.route
+    )
+      return false
+    try {
+      verifyTab(expected.route, current.route)
+      verifyTab(current.route, expected.route)
+      return true
+    } catch {
+      return false
+    }
+  }
+  function changes(listing) {
+    const fresh = projectNavigation(info, listing)
+    const observed = identities(listing, fresh.workspaces, fresh.routes, info.id)
+    const sidebar = []
+    for (const row of fresh.workspaces) {
+      const old = known.get(row.id)
+      const current = observed.get(row.id)
+      if (!old || old.key !== current?.key) continue
+      const tabs = []
+      let workingTerminal = false
+      for (const tab of row.tabs) {
+        if (
+          tab.kind === "terminal" &&
+          tab.detail &&
+          old.terminals.has(tab.id) &&
+          current.terminals.get(tab.id) === old.terminals.get(tab.id)
+        ) {
+          tabs.push({ id: tab.id, detail: tab.detail })
+          workingTerminal ||= tab.detail === "working"
+        } else if (tab.mark && sameChat(old.chats.get(tab.id), current.chats.get(tab.id))) {
+          tabs.push({ id: tab.id, mark: tab.mark })
+        }
+      }
+      const entry = { id: row.id, tabs }
+      const matches =
+        old.main &&
+        old.main === current.main &&
+        (row.home
+          ? sameChat(old.chats.get(row.home.id), current.chats.get(row.home.id))
+          : current.hasChat || row.status !== "working" || workingTerminal)
+      if (matches) {
+        entry.status = row.status
+        entry.mark = row.mark
+        entry.working_since_ms = row.working_since_ms
+        entry.home = row.home?.mark
+      }
+      if (tabs.length || entry.status || entry.mark || entry.home) sidebar.push(entry)
+    }
+    return sidebar
+  }
+  async function read() {
+    const latest = cursor((await get("events/cursor")).cursor)
+    if (latest < through) throw new Error("Event cursor moved backwards")
+    if (latest === through && !reload) return { unchanged: true, through }
+    const listing = await get("navigation")
+    if (cursor(listing.eventCursor) < latest) throw new Error("Stale navigation")
+    return { sidebar: changes(listing), through: listing.eventCursor }
+  }
+  function poll() {
+    if (!result) {
+      const revision = generation
+      result = { route, ok: true, waiting: true }
+      read().then(
+        (reply) => {
+          if (revision !== generation) return
+          through = reply.through
+          reload = false
+          result = { route, ok: true, ...reply, observed_ms: clock() }
+        },
+        () => {
+          if (revision !== generation) return
+          reload = true
+          result = { route, ok: false }
+        }
+      )
+    }
+    const reply = result
+    if (!reply.waiting) result = undefined
+    return reply
+  }
+  return { poll, register }
+}

@@ -73,14 +73,17 @@ mod tests {
     }
 
     #[test]
-    fn elapsed_shows_seconds_across_minute_and_hour_boundaries() {
+    fn elapsed_shows_the_two_most_significant_units() {
         for (now, expected) in [
             (-700, "0s"),
             (59_999, "59s"),
             (60_000, "1m 0s"),
             (3_599_999, "59m 59s"),
-            (3_600_000, "60m 0s"),
-            (3_940_000, "65m 40s"),
+            (3_600_000, "1h 0m"),
+            (3_940_000, "1h 5m"),
+            (86_399_999, "23h 59m"),
+            (86_400_000, "1d 0h"),
+            (187_200_000, "2d 4h"),
         ] {
             let mut clock = clock(now);
             let since = 0;

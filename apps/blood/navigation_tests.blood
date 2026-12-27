@@ -71,6 +71,12 @@ test "elapsed labels use completed turn times" {
     assert worked(0) == "Worked for a moment"
     assert worked(7) == "Worked for 7s"
     assert worked(65) == "Worked for 1m 5s"
+    assert worked(3599) == "Worked for 59m 59s"
+    assert worked(3600) == "Worked for 1h 0m"
+    assert worked(3940) == "Worked for 1h 5m"
+    assert worked(86399) == "Worked for 23h 59m"
+    assert worked(86400) == "Worked for 1d 0h"
+    assert worked(187200) == "Worked for 2d 4h"
 }
 
 test "desktop composer stays centered with and without the sidebar" {

@@ -445,10 +445,11 @@ pub(crate) fn worked(turn: &Turn, implementation: bool, now: DateTime<Utc>) -> S
 }
 
 pub fn worked_duration(seconds: i64) -> String {
-    if seconds < 60 {
-        format!("{seconds}s")
-    } else {
-        format!("{}m {}s", seconds / 60, seconds % 60)
+    match seconds.max(0) {
+        s @ 0..60 => format!("{s}s"),
+        s @ 60..3_600 => format!("{}m {}s", s / 60, s % 60),
+        s @ 3_600..86_400 => format!("{}h {}m", s / 3_600, s / 60 % 60),
+        s => format!("{}d {}h", s / 86_400, s / 3_600 % 24),
     }
 }
 

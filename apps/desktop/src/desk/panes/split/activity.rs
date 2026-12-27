@@ -1,3 +1,4 @@
+use super::Desk;
 use desktop_core::navigation::{AgentPaneStatus, Session};
 use desktop_ui::row;
 use gpui::{Animation, AnimationExt, AnyElement, App, Role, div, prelude::*, px};
@@ -6,11 +7,17 @@ use std::time::Duration;
 
 pub(super) fn chat(session: &Session, cx: &App) -> AnyElement {
     if let Some(status) = session.pane_status() {
-        return indicator(status, "chat", cx);
+        return Desk::chat_indicator(status, cx);
     }
     slot()
-        .child(desktop_icons::harness(&session.harness_id, 13.))
+        .child(desktop_icons::chat(&session.harness_id))
         .into_any_element()
+}
+
+impl Desk {
+    pub(in crate::desk) fn chat_indicator(status: AgentPaneStatus, cx: &App) -> AnyElement {
+        indicator(status, "chat", cx)
+    }
 }
 
 fn slot() -> gpui::Div {
