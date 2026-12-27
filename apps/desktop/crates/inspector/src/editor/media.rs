@@ -203,7 +203,7 @@ impl Source {
 }
 
 #[cfg(test)]
-fn file_snapshot(path: &str, version: &str, text: Option<&str>) -> Snapshot {
+pub(super) fn file_snapshot(path: &str, version: &str, text: Option<&str>) -> Snapshot {
     Snapshot {
         path: path.into(),
         content: text.map(str::to_owned),

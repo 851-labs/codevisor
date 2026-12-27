@@ -12,6 +12,13 @@ pub(super) struct SharedBuffer {
 }
 
 impl SharedBuffer {
+    pub fn has_text(&self) -> bool {
+        self.buffer
+            .base
+            .as_ref()
+            .is_some_and(|s| s.content.is_some())
+    }
+
     pub fn restore(&mut self, draft: Draft) {
         self.buffer.recover(draft.base, &draft.text);
         self.replace(draft.text);
@@ -57,8 +64,10 @@ impl SharedBuffer {
         } else if deleted {
             self.seen = false;
         }
-        if self.buffer.receive(version, response, &self.text) {
-            self.install();
+        let was_text = self.has_text();
+        let replace = self.buffer.receive(version, response, &self.text);
+        if replace || was_text != self.has_text() {
+            self.install(was_text);
         }
         deleted
     }
@@ -69,20 +78,21 @@ impl SharedBuffer {
     }
 
     pub fn resolve(&mut self, keep: bool) {
+        let was_text = self.has_text();
         self.buffer.resolve(keep, &self.text);
         if !keep {
-            self.install();
+            self.install(was_text);
         }
     }
 
-    fn install(&mut self) {
+    fn install(&mut self, was_text: bool) {
         let value = self
             .buffer
             .base
             .as_ref()
             .and_then(|s| s.content.as_deref())
             .unwrap_or_default();
-        if self.text != value {
+        if was_text != self.has_text() || self.text != value {
             self.replace(Rope::from(value));
         }
     }

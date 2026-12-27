@@ -3,25 +3,33 @@ namespace codevisor
 fn file_controls(s: State, mut v: ui.View<Msg>) {
     let preview = can_preview(s)
     let width: f32 = if preview { 82.0 } else { 42.0 }
-    let style = v.style(toolbar_surface(s.colors, 19.0))
-    v.row("actions", ui.Box { w: .Fixed(width), h: .Fixed(38.0), align: .Center, justify: .End, style }) { mut v =>
-        if preview {
-            let rendered = previewing(s)
-            let button = IconButton {
-                title: if rendered { "Show Source" } else { "Show Preview" }
-                glyph: if rendered { "chevron.left.forwardslash.chevron.right" } else { "eye" }
-                size: 34.0
-                width: 40.0
-                face: 22.0
-                side: 28.0
-                weight: if rendered { 0 } else { 1 }
-                color: s.colors.primary
-            }
-            icon_button(mut v, "preview", button, .PreviewFile { route: s.reader.wanted.clone() })
+    let plate = toolbar_plate(s.colors, mut v, false, 36.0)
+    v.stack("actions", ui.Box { w: .Fixed(width), h: .Fixed(38.0) }) { mut v =>
+        plate.button(mut v, width, 38.0)
+        v.row("items", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 2.5 } }) { mut v =>
+            file_action_items(s, preview, mut v)
         }
-        let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 38.0, face: 17.0, side: 22.0, weight: 1, color: s.colors.primary }
-        icon_button(mut v, "more", more, .Open { menu: .File })
     }
+}
+
+fn file_action_items(s: State, preview: bool, mut v: ui.View<Msg>) {
+    if preview {
+        let rendered = previewing(s)
+        let button = IconButton {
+            title: if rendered { "Show Source" } else { "Show Preview" }
+            glyph: if rendered { "chevron.left.forwardslash.chevron.right" } else { "eye" }
+            size: 34.0
+            width: 39.0
+            face: 22.0
+            side: 28.0
+            image: s.toolbar_icons.preview.image
+            weight: if rendered { 0 } else { 1 }
+            color: s.colors.primary
+        }
+        icon_button(mut v, "preview", button, .PreviewFile { route: s.reader.wanted.clone() })
+    }
+    let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 36.0, face: 16.5, side: 24.0, image: s.toolbar_icons.actions.image, weight: 1, color: s.colors.primary }
+    icon_button(mut v, "more", more, .Open { menu: .File })
 }
 
 fn copy_item(colors: Palette, mut v: ui.View<Msg>, title: str, glyph: str, text: str) {

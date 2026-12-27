@@ -6,6 +6,7 @@ use crate::{
 };
 use desktop_ui::{Activate, row};
 use gpui::{AnyElement, Context, KeyDownEvent, Role, Window, prelude::*, px};
+use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 
 impl Desk {
@@ -114,12 +115,13 @@ impl Desk {
                 "Back to conversation",
                 "chevron.backward",
                 IconName::ChevronLeft,
+                cx.theme().background,
                 cx,
             )
         } else if sidebar.can_create_bot()
             && (self.workspace().is_some() || sidebar.has_conversations())
         {
-            toolbar_button("bot-page-navigation", "New Bot", cx)
+            toolbar_button("bot-page-navigation", "New Bot", cx.theme().background, cx)
                 .child(desktop_icons::new_bot(19.).text_color(desktop_ui::material::label(cx)))
         } else {
             return None;

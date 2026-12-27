@@ -5,13 +5,20 @@ use gpui::{App, FontWeight, Hsla, RenderImage, Window, prelude::*};
 use gpui_component::{Icon, IconNamed};
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sizing {
+    Fit,
+    Natural,
+    Physical,
+}
+
 #[derive(IntoElement)]
 pub struct SystemIcon {
     name: &'static str,
     fallback: Icon,
     side: u8,
     points: f32,
-    natural: bool,
+    sizing: Sizing,
     weight: FontWeight,
     color: Option<Hsla>,
 }
@@ -22,7 +29,7 @@ pub fn system_icon(name: &'static str, fallback: impl IconNamed, side: u8) -> Sy
         fallback: crate::icon(fallback, side.into()),
         side,
         points: side.into(),
-        natural: false,
+        sizing: Sizing::Fit,
         weight: FontWeight::NORMAL,
         color: None,
     }
@@ -50,8 +57,25 @@ impl SystemIcon {
     }
 
     pub fn natural_size(mut self) -> Self {
-        self.natural = true;
+        self.sizing = Sizing::Natural;
         self
+    }
+
+    pub fn physical_size(mut self) -> Self {
+        self.sizing = Sizing::Physical;
+        self
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn raster(&self, edge: u32) -> (u8, f32) {
+        if self.sizing == Sizing::Physical
+            && self.side != 0
+            && let Ok(side) = u8::try_from(edge)
+        {
+            (side, self.points * f32::from(side) / f32::from(self.side))
+        } else {
+            (self.side, self.points)
+        }
     }
 
     pub fn weight(mut self, weight: FontWeight) -> Self {
@@ -76,7 +100,7 @@ impl RenderOnce for SystemIcon {
                 .into_any_element();
         }
         #[cfg(not(target_os = "macos"))]
-        let _ = (self.name, self.side, self.natural, cx);
+        let _ = (self.name, self.side, self.sizing, cx);
         self.fallback.text_color(color).into_any_element()
     }
 }
@@ -87,12 +111,22 @@ mod tests {
     use gpui_component::IconName;
 
     #[test]
+    fn toolbar_symbols_rasterize_at_backing_resolution_with_the_same_logical_slot() {
+        let icon = system_icon("sidebar.leading", IconName::PanelLeft, 24).points(16.5);
+        assert_eq!(icon.raster(48), (24, 16.5));
+        let icon = icon.physical_size();
+        assert_eq!(icon.raster(48), (48, 33.));
+        assert_eq!(icon.raster(24), (24, 16.5));
+        assert_eq!(icon.side, 24);
+    }
+
+    #[test]
     fn native_points_do_not_change_the_slot_or_the_portable_fallback() {
         let initial = system_icon("magnifyingglass", IconName::Search, 10);
         assert_eq!(initial.points, 10.);
-        assert!(!initial.natural);
+        assert_eq!(initial.sizing, Sizing::Fit);
         let resized = initial.points(9.5).natural_size();
-        assert!(resized.natural);
+        assert_eq!(resized.sizing, Sizing::Natural);
         assert_eq!(resized.side, 10);
         assert_eq!(resized.points, 9.5);
         let resized = resized

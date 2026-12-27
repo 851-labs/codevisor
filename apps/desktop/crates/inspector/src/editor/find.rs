@@ -3,6 +3,7 @@ mod frame;
 mod index;
 mod matches;
 mod navigation;
+mod pane;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -15,15 +16,14 @@ use gpui_component::{
 use index::Request;
 use matches::{Matches, Options, Replacement};
 use navigation::Navigation;
+use session::SavedFind;
 use std::ops::Range;
 use std::sync::Arc;
 
 pub(super) struct Find {
+    settings: Settings,
     query: Entity<InputState>,
     replacement: Entity<InputState>,
-    options: Options,
-    open: bool,
-    replace: bool,
     indexed: Option<Arc<Request>>,
     running: Option<Task<()>>,
     navigation: Navigation,
@@ -33,10 +33,30 @@ pub(super) struct Find {
     error: Option<&'static str>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Settings {
+    options: Options,
+    open: bool,
+    replace: bool,
+}
+
 impl Find {
-    fn new(editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Source>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find in file"));
-        let replacement = cx.new(|cx| InputState::new(window, cx).placeholder("Replace with"));
+    fn new(
+        saved: SavedFind,
+        editor: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<Source>,
+    ) -> Self {
+        let query = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Find in file")
+                .default_value(saved.query)
+        });
+        let replacement = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Replace with")
+                .default_value(saved.replacement)
+        });
         cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.refresh_find(cx);
@@ -57,13 +77,11 @@ impl Find {
             state.create_range_decorations_collection(vec![], cx)
         });
         Self {
+            settings: saved.settings,
             query,
             replacement,
             marks,
             marked_rows: None,
-            open: false,
-            replace: false,
-            options: Options::default(),
             indexed: None,
             running: None,
             navigation: Navigation::Idle,
@@ -116,39 +134,34 @@ impl Find {
 
 impl Source {
     pub(crate) fn find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_find(cx) || !self.current_page(cx) || window.has_active_prompt() {
+        if !self.can_open_find(window, cx) {
             return;
         }
         self.show_source();
         let editable = self.editable(cx);
         let search = self
             .search
-            .get_or_insert_with(|| Find::new(&self.editor, window, cx));
-        search.open = true;
-        search.replace = replace && editable;
+            .get_or_insert_with(|| Find::new(SavedFind::default(), &self.editor, window, cx));
         let editor = self.editor.read(cx);
-        let range = editor.selected_range();
-        let same_line = editor.text().offset_to_point(range.start).row
-            == editor.text().offset_to_point(range.end).row;
-        let selected = (same_line && !range.is_empty()).then(|| editor.selected_text().to_string());
+        let seed =
+            search
+                .settings
+                .show(replace && editable, editor.text(), editor.selected_range());
         search.query.update(cx, |state, cx| {
-            if let Some(selected) = selected.filter(|value| !value.contains(['\r', '\n'])) {
+            if let Some(selected) = seed {
                 state.set_value(selected, window, cx);
             }
             state.focus(window, cx);
             state.select_all(window, cx);
         });
-        self.editor.update(cx, |editor, cx| {
-            editor.set_selection_focus(Some(self.focus.clone()), cx)
-        });
-        self.refresh_find(cx);
+        self.bind_find(cx);
         cx.notify();
     }
 
     pub(super) fn active_find(&self, cx: &App) -> Option<&Find> {
         self.search
             .as_ref()
-            .filter(|s| s.open && !self.show_line && self.can_find(cx))
+            .filter(|s| s.settings.open && !self.show_line && self.can_find(cx))
     }
 
     pub(super) fn has_matches(&self, cx: &App) -> bool {
@@ -158,8 +171,8 @@ impl Source {
     }
 
     pub(super) fn close_find(&mut self, cx: &mut Context<Self>) {
-        if let Some(search) = self.search.as_mut().filter(|s| s.open) {
-            search.open = false;
+        if let Some(search) = self.search.as_mut().filter(|s| s.settings.open) {
+            search.settings.open = false;
             search.clear(cx);
             self.editor
                 .update(cx, |editor, cx| editor.set_selection_focus(None, cx));
@@ -224,7 +237,7 @@ impl Source {
             return;
         }
         self.refresh_find(cx);
-        let Some(search) = self.search.as_mut().filter(|s| s.replace) else {
+        let Some(search) = self.search.as_mut().filter(|s| s.settings.replace) else {
             return;
         };
         let Some(hits) = search.matches.as_ref().filter(|hits| hits.len() > 0) else {

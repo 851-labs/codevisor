@@ -205,33 +205,45 @@ pub fn toolbar_surface<T: Styled>(body: T, backdrop: Option<Hsla>, cx: &App) -> 
         ])
 }
 
+pub fn toolbar_plate(backdrop: Hsla, cx: &App) -> Div {
+    let plate = gpui::div().absolute().inset_0().m(px(1.));
+    polished(plate, backdrop, cx)
+}
+
 pub fn sliding_selection(body: Div, backdrop: Hsla, cx: &App) -> Div {
+    polished(body.overflow_hidden(), backdrop, cx)
+}
+
+fn polished(body: Div, backdrop: Hsla, cx: &App) -> Div {
     let dark = cx.theme().is_dark();
-    let highlight = |opacity| backdrop.blend(white().opacity(opacity));
-    let (top, center, bottom) = if dark {
-        (0.06, 0.085, 0.105)
+    let tone = |gray| Hsla::from(rgb(gray)).opacity(0.6);
+    let (center, lower, gloss, rim, edge) = if dark {
+        (
+            white().opacity(0.075),
+            white().opacity(0.115),
+            0.05,
+            0.12,
+            0.34,
+        )
     } else {
-        (0.46, 0.20, 0.53)
+        (tone(0xf3f3f3), tone(0xfcfcfc), 0.54, 0.91, 0.085)
     };
-    let gradient = gpui::linear_gradient(
+    let surface = gpui::linear_gradient(
         180.,
-        gpui::linear_color_stop(highlight(center), 0.38),
-        gpui::linear_color_stop(highlight(bottom), 1.),
+        gpui::linear_color_stop(backdrop.blend(center), 0.28),
+        gpui::linear_color_stop(backdrop.blend(lower), 0.68),
     );
     let sheen = gpui::linear_gradient(
         180.,
-        gpui::linear_color_stop(white().opacity(top), 0.),
-        gpui::linear_color_stop(white().opacity(0.), 0.36),
+        gpui::linear_color_stop(white().opacity(gloss), 0.),
+        gpui::linear_color_stop(white().opacity(0.), 0.32),
     );
-    let edge = black().opacity(if dark { 0.36 } else { 0.09 });
-    let halo = black().opacity(if dark { 0.16 } else { 0.026 });
-    let rim = white().opacity(if dark { 0.13 } else { 0.88 });
+    let halo = black().opacity(if dark { 0.16 } else { 0.02 });
     body.rounded_full()
-        .overflow_hidden()
-        .bg(gradient)
+        .bg(surface)
         .shadow(vec![
             BoxShadow::new(px(0.), px(4.), halo).blur_radius(px(8.)),
-            BoxShadow::new(px(0.), px(0.), edge).spread_radius(px(0.75)),
+            BoxShadow::new(px(0.), px(0.), black().opacity(edge)).spread_radius(px(0.5)),
         ])
         .child(
             gpui::div()
@@ -240,7 +252,7 @@ pub fn sliding_selection(body: Div, backdrop: Hsla, cx: &App) -> Div {
                 .rounded_full()
                 .bg(sheen)
                 .border_1()
-                .border_color(rim),
+                .border_color(white().opacity(rim)),
         )
 }
 

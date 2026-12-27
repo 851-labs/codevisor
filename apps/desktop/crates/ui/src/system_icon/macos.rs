@@ -56,15 +56,16 @@ pub(super) fn render(
     window: &Window,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
+    let edge = (f32::from(icon.side) * window.scale_factor()).round() as u32;
+    let (side, points) = icon.raster(edge);
     let artwork = Artwork::Symbol(Symbol {
         name: icon.name,
-        side: icon.side,
-        point_bits: icon.points.to_bits(),
-        natural: icon.natural,
+        side,
+        point_bits: points.to_bits(),
+        natural: icon.sizing != super::Sizing::Fit,
         weight: icon.weight.0 as u16,
         color: color.to_rgb().into(),
     });
-    let edge = (f32::from(icon.side) * window.scale_factor()).round() as u32;
     cached(Key { edge, artwork }, cx)
 }
 

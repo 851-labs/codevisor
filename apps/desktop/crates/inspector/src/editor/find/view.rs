@@ -61,7 +61,7 @@ impl Source {
             .capture_action(cx.listener(|this, _: &IndentInline, w, cx| this.switch_field(w, cx)))
             .capture_action(cx.listener(|this, _: &OutdentInline, w, cx| this.switch_field(w, cx)))
             .child(self.query_row(search, editable, cx))
-            .when(editable && search.replace, |bar| {
+            .when(search.settings.replacing(editable), |bar| {
                 bar.child(self.replacement_row(search, cx))
             })
             .when_some(search.error, |bar, error| bar.child(muted(error, cx)))
@@ -136,8 +136,9 @@ impl Source {
 
     fn switch_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.can_use_find(window, cx)
-            && self.editable(cx)
-            && let Some(search) = self.active_find(cx).filter(|s| s.replace)
+            && let Some(search) = self
+                .active_find(cx)
+                .filter(|s| s.settings.replacing(self.editable(cx)))
         {
             let query = search.query.focus_handle(cx);
             if query.is_focused(window) {
@@ -158,11 +159,13 @@ impl Source {
             return;
         };
         match target {
-            OptionButton::MatchCase => search.options.exact = !search.options.exact,
-            OptionButton::WholeWord => search.options.word = !search.options.word,
+            OptionButton::MatchCase => {
+                search.settings.options.exact = !search.settings.options.exact
+            }
+            OptionButton::WholeWord => search.settings.options.word = !search.settings.options.word,
             OptionButton::Replace if editable => {
-                search.replace = !search.replace;
-                let field = if search.replace {
+                search.settings.replace = !search.settings.replace;
+                let field = if search.settings.replace {
                     &search.replacement
                 } else {
                     &search.query
@@ -189,7 +192,7 @@ impl Find {
     }
 
     fn disclosure(&self, cx: &Context<Source>) -> Stateful<Div> {
-        controls::disclosure(self.replace, cx).on_activate(
+        controls::disclosure(self.settings.replace, cx).on_activate(
             cx.listener(|this, _, win, cx| this.toggle_find(OptionButton::Replace, win, cx)),
         )
     }
@@ -208,12 +211,12 @@ impl Find {
         row()
             .flex_none()
             .child(
-                option_button("find-case", "Match case", self.options.exact, cx)
+                option_button("find-case", "Match case", self.settings.options.exact, cx)
                     .child(desktop_ui::icon(IconName::CaseSensitive, 14.))
                     .on_activate(toggle(OptionButton::MatchCase)),
             )
             .child(
-                option_button("find-word", "Whole word", self.options.word, cx)
+                option_button("find-word", "Whole word", self.settings.options.word, cx)
                     .child(desktop_ui::icon(IconName::WholeWord, 14.))
                     .on_activate(toggle(OptionButton::WholeWord)),
             )

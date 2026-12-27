@@ -115,6 +115,7 @@ struct State {
     section_icons: SectionIcons = SectionIcons {}
     machine_icon: TemplateImage = TemplateImage {}
     update_icon: TemplateImage = TemplateImage {}
+    toolbar_icons: ToolbarIcons = ToolbarIcons {}
     updates: UpdatesPanel = UpdatesPanel {}
     command_icons: CommandImages = CommandImages {}
     density: f32 = 1.0

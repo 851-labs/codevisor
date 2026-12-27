@@ -6,7 +6,22 @@ use std::ops::Range;
 const CAPACITY: usize = 32;
 
 #[derive(Default)]
-pub(crate) struct Sessions(Vec<(String, Session)>);
+pub(crate) struct Sessions {
+    files: Vec<(String, Session)>,
+    find: Option<SavedFind>,
+}
+
+#[derive(Default)]
+pub(super) struct SavedFind {
+    pub(super) query: SharedString,
+    pub(super) replacement: SharedString,
+    pub(super) settings: find::Settings,
+}
+
+struct Restored {
+    file: Option<Session>,
+    find: Option<SavedFind>,
+}
 
 pub(super) struct Session {
     pub(super) preview: bool,
@@ -26,8 +41,14 @@ impl Sessions {
         cx: &mut Context<FilePane>,
     ) -> Entity<Source> {
         let document = Documents::open(profile, client, location, cx);
-        let session = self.resume(&location.path);
-        let source = cx.new(|cx| Source::new(document, session, window, cx));
+        let restored = self.resume(&location.path);
+        let source = cx.new(|cx| {
+            let mut source = Source::new(document, restored.file, window, cx);
+            if let Some(find) = restored.find {
+                source.restore_find(find, window, cx);
+            }
+            source
+        });
         let mut previous = source.read(cx).status(cx);
         cx.observe(&source, move |_, source, cx| {
             let next = source.read(cx).status(cx);
@@ -41,24 +62,36 @@ impl Sessions {
     }
 
     pub(crate) fn remember(&mut self, source: &Source, cx: &App) {
-        self.save(source.location.path.clone(), Session::capture(source, cx));
+        self.save(
+            source.location.path.clone(),
+            Session::capture(source, cx),
+            source.pane_find(cx),
+        );
     }
 
-    fn save(&mut self, path: String, session: Session) {
-        self.0.retain(|(p, _)| !FilePane::same_path(p, &path));
-        self.0.push((path, session));
+    fn save(&mut self, path: String, session: Session, find: Option<SavedFind>) {
+        self.find = find;
+        self.files.retain(|(p, _)| !FilePane::same_path(p, &path));
+        self.files.push((path, session));
     }
 
-    fn resume(&mut self, path: &str) -> Option<Session> {
+    fn resume(&mut self, path: &str) -> Restored {
+        Restored {
+            file: self.take_file(path),
+            find: self.find.take(),
+        }
+    }
+
+    fn take_file(&mut self, path: &str) -> Option<Session> {
         if let Some(index) = self
-            .0
+            .files
             .iter()
             .position(|(p, _)| FilePane::same_path(p, path))
         {
-            return Some(self.0.remove(index).1);
+            return Some(self.files.remove(index).1);
         }
-        if self.0.len() >= CAPACITY {
-            self.0.remove(0);
+        if self.files.len() >= CAPACITY {
+            self.files.remove(0);
         }
         None
     }
@@ -179,7 +212,7 @@ impl Source {
 
 #[cfg(test)]
 mod tests {
-    use super::{Session, Sessions, Viewport, shift};
+    use super::{SavedFind, Session, Sessions, Viewport, shift};
     use gpui::{ScrollHandle, point, px};
 
     fn session(offset: usize, preview: bool) -> Session {
@@ -202,17 +235,31 @@ mod tests {
     fn returning_to_a_file_restores_only_that_panes_session() {
         let mut left = Sessions::default();
         let mut right = Sessions::default();
-        left.save(r"C:\work\note.md".into(), session(17, true));
-        right.save(r"C:\work\note.md".into(), session(6, false));
-        assert!(left.resume("C:/work/other.md").is_none());
-        left.save("C:/work/other.md".into(), session(4, false));
-        let note = left.resume("c:/Work/Note.md").unwrap();
+        let find = SavedFind {
+            query: "pearl".into(),
+            replacement: "shell".into(),
+            ..SavedFind::default()
+        };
+        left.save(r"C:\work\note.md".into(), session(17, true), Some(find));
+        right.save(r"C:\work\note.md".into(), session(6, false), None);
+        let next = left.resume("C:/work/other.md");
+        assert!(next.file.is_none());
+        let mut find = next.find.unwrap();
+        assert_eq!(find.query, "pearl");
+        assert_eq!(find.replacement, "shell");
+        find.query = "wave".into();
+        left.save("C:/work/other.md".into(), session(4, false), Some(find));
+        let restored = left.resume("c:/Work/Note.md");
+        assert_eq!(restored.find.unwrap().query, "wave");
+        let note = restored.file.unwrap();
         assert!(note.preview && note.wrap && !note.numbers);
         assert_eq!(note.markup_scroll.offset().y, px(-300.));
         let viewport = note.viewport.unwrap();
         assert_eq!(viewport.selections, vec![(17..20, true), (1..1, false)]);
         assert_eq!(viewport.offset, point(px(-10.), px(-120.)));
-        let other = right.resume("C:/work/note.md").unwrap();
+        let other = right.resume("C:/work/note.md");
+        assert!(other.find.is_none());
+        let other = other.file.unwrap();
         assert!(!other.preview);
         assert_eq!(other.viewport.unwrap().selections[0].0, 6..9);
     }
@@ -221,13 +268,13 @@ mod tests {
     fn a_return_visit_at_capacity_protects_the_resumed_file_from_eviction() {
         let mut history = Sessions::default();
         for n in 0..32 {
-            history.save(n.to_string(), session(n, false));
+            history.save(n.to_string(), session(n, false), None);
         }
-        let first = history.resume("0").unwrap();
-        history.save("0".into(), first);
-        assert!(history.resume("new").is_none());
-        assert!(history.resume("1").is_none());
-        assert!(history.resume("0").is_some());
+        let first = history.resume("0").file.unwrap();
+        history.save("0".into(), first, None);
+        assert!(history.resume("new").file.is_none());
+        assert!(history.resume("1").file.is_none());
+        assert!(history.resume("0").file.is_some());
     }
 
     #[test]

@@ -47,7 +47,7 @@ priv fn chat_find_bar_id() -> ui.Id {
 }
 
 priv fn file_actions_button() -> ui.Id {
-    content_id().child("main").child("header").child("actions").child("more").child("button")
+    content_id().child("main").child("header").child("actions").child("items").child("more").child("button")
 }
 
 test "Command F edits the chat query and Escape restores the selected draft text" {

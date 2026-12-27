@@ -163,7 +163,7 @@ pub(super) fn disclosure(expanded: bool, cx: &App) -> Stateful<Div> {
     let surface = button_fill(cx);
     let button = toggle("find-replace", hint, cx)
         .role(Role::Button)
-        .aria_label("Show Replace")
+        .aria_label(hint)
         .aria_expanded(expanded)
         .child(symbol(name, fallback))
         .text_color(material::label(cx).opacity(0.9))
