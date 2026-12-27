@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum Menu { Closed, Projects, Locations, ProjectOverview, Models, Effort, File, Harnesses, Attach, Commands, Rename, Archive, Updates }
+@derive(Copy, Eq) enum Menu { Closed, Projects, Locations, ProjectOverview, Models, Parameters, File, Harnesses, Attach, Commands, Rename, Archive, Updates }
 @derive(Copy, Eq) struct Choice { provider: u64, model: u64 }
 @derive(std.Json) struct Provider {
     id: str
@@ -8,6 +8,9 @@ namespace codevisor
     models: Vec<OptionItem>
     efforts: Vec<OptionItem>
     effort: str
+    configured: str = ""
+    effort_title: str = "Reasoning"
+    parameters: Vec<ModelParameter> = []
 }
 
 @derive(std.Json) struct OptionItem { id: str, name: str }
@@ -52,15 +55,18 @@ fn select_model(mut s: State, choice: Choice) {
     if choice.model >= s.navigation.catalog[choice.provider].models.len() { return }
     if s.model is .Some(old) && old.provider == choice.provider {
         s.model = .Some(choice)
+        inspect_parameters(mut s)
         return
     }
     s.model = .Some(choice)
+    s.parameter_picks.clear()
     s.effort = .None
     for i in 0..s.navigation.catalog[choice.provider].efforts.len() {
         if s.navigation.catalog[choice.provider].efforts[i].id == s.navigation.catalog[choice.provider].effort {
             s.effort = .Some(i)
         }
     }
+    inspect_parameters(mut s)
 }
 
 fn model_label(s: State, harness: str, name: str, mut v: ui.View<Msg>) {
@@ -70,8 +76,9 @@ fn model_label(s: State, harness: str, name: str, mut v: ui.View<Msg>) {
     compact(mut v, "label", name, 12.0, ui.FACE_REGULAR, 148.0, s.colors.label)
 }
 
-fn model_box() -> ui.Box {
-    ui.Box { h: .Fill, w: .Hug, gap: 6.0, pad: ui.Insets { right: 3.0 }, align: .Center }
+fn model_box(settings: bool = false) -> ui.Box {
+    let left: f32 = if settings { 7.0 } else { 5.0 }
+    ui.Box { h: .Fill, w: .Hug, gap: 6.0, pad: ui.Insets { left, right: 6.0 }, align: .Center }
 }
 
 fn model_controls(s: State, mut v: ui.View<Msg>) {
@@ -84,14 +91,21 @@ fn model_controls(s: State, mut v: ui.View<Msg>) {
             label(mut v, "label", "Select a model", 12.0, ui.FACE_MEDIUM, s.colors.body)
         }
     }
-    if s.model is .Some(choice) && !s.navigation.catalog[choice.provider].efforts.is_empty() {
-        v.row("reasoning", model_box()) { mut v =>
-            v.on_click(.Open { menu: .Effort })
-            if s.effort is .Some(i) {
-                compact(mut v, "effort", s.navigation.catalog[choice.provider].efforts[i].name, 12.0, ui.FACE_REGULAR, 70.0, s.colors.inactive)
-            } else {
-                label(mut v, "effort", "Reasoning", 12.0, ui.FACE_REGULAR, s.colors.effort)
-            }
+    if s.inspection.status == .Failed {
+        v.row("retry", model_box()) { mut v =>
+            v.on_click(.RetryParameters)
+            v.describe_click_label("Retry loading model parameters")
+            label(mut v, "label", "Retry", 12.0, ui.FACE_REGULAR, s.colors.accent)
+        }
+    } else if !parameters_ready(s) {
+        ui.kit.spinner(mut v, "loading-parameters", 12.0, ink(s.colors.subtitle))
+    } else if has_parameters(s) {
+        let summary = parameter_summary(s)
+        v.row("reasoning", model_box(true)) { mut v =>
+            v.on_click(.Open { menu: .Parameters })
+            v.describe_click_label("Model parameters")
+            v.describe(0u8, "Model parameters, ${summary}")
+            compact(mut v, "effort", summary, 12.0, ui.FACE_REGULAR, 124.0, s.colors.inactive)
         }
     }
 }
@@ -172,12 +186,11 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
     }
     let style = selection(colors, mut v, active)
     let i = choice.model
-    v.row("${provider.id}:${provider.models[i].id}", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 7.0 }, style }) { mut v =>
+    v.row("${provider.id}:${provider.models[i].id}", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 11.0 }, style }) { mut v =>
         v.on_click(.SelectModel { choice })
-        v.describe_click_label(provider.models[i].name)
-        if s.model == .Some(choice) {
-            weighted_symbol(mut v, "check", "checkmark", 14.0, 24.0, 1, colors.body)
-        } else { v.spacer("spacing", .Fixed(24.0), .Fill) }
+        let checked = s.model == .Some(choice)
+        describe_choice(mut v, provider.models[i].name, checked)
+        choice_check(s, checked, mut v)
         single_line(mut v, "title", provider.models[i].name, 13.0, width - 65.0, colors.title)
         let id = v.scope_id()
         if s.navigation.can_favorite && s.favorite is .None && (active || v.hover_within(id)) {
@@ -188,23 +201,6 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
                 size: 22.0, face: 12.0, side: 14.0, color: colors.body
             }
             icon_button(mut v, "favorite", button, favorite_action(provider, choice, !favorite))
-        }
-    }
-}
-
-fn effort_menu(s: State, height: f32, mut v: ui.View<Msg>) {
-    let .Some(choice) = s.model else { return }
-    let count = s.navigation.catalog[choice.provider].efforts.len()
-    let h = count.to_f32() * 26.0 + 12.0
-    let limit = if h > height { height } else { h }
-    let style = picker_panel(s.colors, mut v, 12.0)
-    v.scroll("efforts", ui.Box { w: .Fixed(190.0), h: .Fixed(limit), pad: ui.Insets.all(6.0), style }) { mut v =>
-        for i in 0..count {
-            let item = selection(s.colors, mut v, s.effort == .Some(i))
-            v.row_ix(i, ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: item }) { mut v =>
-                v.on_click(.Reasoning { index: i })
-                compact(mut v, "name", s.navigation.catalog[choice.provider].efforts[i].name, 13.0, ui.FACE_REGULAR, 158.0, s.colors.body)
-            }
         }
     }
 }

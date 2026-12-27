@@ -45,7 +45,7 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
             v.on_click(.Open { menu: .Projects })
             v.describe_click_label("Project")
             let glyph = if s.project is .Some(_) { "folder.fill" } else { "folder" }
-            s.project_icons.trigger.draw(mut v, "folder", 16.0, glyph, s.colors.subtitle)
+            s.picker_icons.trigger.draw(mut v, "folder", 16.0, glyph, s.colors.subtitle)
             if s.project is .Some(i) {
                 compact(mut v, "name", s.navigation.projects[i].name, 12.0, ui.FACE_REGULAR, room, s.colors.label)
             } else {
@@ -109,8 +109,9 @@ fn show_composer_notice(s: State, notice: ComposerNotice, limit: f32, mut v: ui.
 }
 
 priv fn composer_tools(s: State, field: Prompt, width: f32, send: str, mut v: ui.View<Msg>) {
-    v.row("tools", ui.Box { h: .Fixed(26.0), gap: 10.0, align: .Center }) { mut v =>
+    v.row("tools", ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
         pick_control(s, mut v)
+        v.spacer("after-attach", .Fixed(5.0), .Fill)
         if s.active_draft is .Some && s.reader.reply is .Some(reply) {
             session_options(s, reply, mut v)
         } else {

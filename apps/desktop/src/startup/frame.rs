@@ -63,6 +63,8 @@ pub(crate) struct Frame {
     #[serde(default)]
     pub models: bool,
     #[serde(default)]
+    pub parameters: bool,
+    #[serde(default)]
     pub projects: bool,
     #[serde(default, deserialize_with = "target_uuid")]
     pub project: Option<uuid::Uuid>,
@@ -73,7 +75,7 @@ pub(crate) struct Frame {
     #[serde(skip)]
     pub project_launcher: OnceCell<gpui::EntityId>,
     #[serde(skip)]
-    pub project_picker: OnceCell<gpui::EntityId>,
+    pub new_chat_picker: OnceCell<gpui::EntityId>,
     #[serde(default)]
     pub opening: bool,
     pub attachment: Option<PathBuf>,
@@ -388,6 +390,9 @@ impl Frame {
 
     fn set_appearance(&self, cx: &mut gpui::App) {
         crate::appearance::set(if self.dark { "dark" } else { "light" }, cx);
+        gpui_component::Theme::update(cx, |theme| {
+            theme.cursor_blink = gpui_component::input::CursorBlink::steady();
+        });
         desktop_ui::material::settle_scrollbars(cx);
     }
 
@@ -450,10 +455,11 @@ impl Frame {
         })?;
         let mut desk = desk.context("Missing worktree window")??;
         app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));
+        if self.wants_picker() || self.opens_desk_overlay() {
+            app.update_window(window.into(), |_, window, _| window.activate_window())?;
+            app.run_until_parked();
+        }
         app.update_window(window.into(), |_, window, cx| {
-            if self.rename {
-                window.activate_window();
-            }
             window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
         })?;
         self.timing("initialize", start);

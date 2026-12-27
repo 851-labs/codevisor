@@ -18,6 +18,7 @@ const options = new Set([
   "locations",
   "projects",
   "draft-stdin",
+  "parameters",
   "models",
   "harness",
   "model",

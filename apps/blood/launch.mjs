@@ -11,6 +11,7 @@ import {
   workspaceBody
 } from "./launch-workspace.mjs"
 import { WorktreeSetup } from "./launch-worktree.mjs"
+import { offeredParameters } from "./model-scope.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 
@@ -29,15 +30,25 @@ function offered(request, catalog) {
   const matches = catalog.filter((p) => p.id === request.harness)
   return (
     matches.length === 1 &&
+    offeredParameters(matches[0], request.parameters) &&
     matches[0].models.some((m) => m.id === request.model) &&
     (!request.effort || matches[0].efforts.some((e) => e.id === request.effort))
   )
 }
 
 function requestKey(request) {
-  const { ticket, project, harness, model, effort } = request
+  const { ticket, project, harness, model, effort, parameters = [] } = request
   const location = request.run_location === undefined ? "projectDirectory" : request.run_location
-  return { ticket, project, location, harness, model, effort, prompt: promptInput(request) }
+  return {
+    ticket,
+    project,
+    location,
+    harness,
+    model,
+    effort,
+    parameters,
+    prompt: promptInput(request)
+  }
 }
 
 class WorkspaceConflict extends Error {}
@@ -125,7 +136,7 @@ export class Launcher {
         return rejected
     } else {
       if (request.retry) return rejected
-      if (!offered(key, this.#api.catalog()))
+      if (!offered(key, this.#api.catalog(key)))
         return this.#finish(key, { delivery: "blocked", reason: "model" })
       this.#current = {
         key,

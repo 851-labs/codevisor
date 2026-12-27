@@ -1,0 +1,92 @@
+namespace codevisor
+
+fn parameter_search() -> ui.Id {
+    picker_id().child("parameters").child("filter").child("search")
+}
+
+fn parameter_keys(s: State, mut v: ui.View<Msg>) {
+    chooser_keys(mut v, false)
+    let .Some(choice) = s.model else { return }
+    let .Some(i) = s.picker.active else { return }
+    let rows = parameter_rows(s, s.query)
+    if i < rows.len() {
+        let msg = parameter_action(s.navigation.catalog[choice.provider], choice.model, rows[i])
+        v.on_key(.Enter, ui.Mods {}, move msg)
+    }
+}
+
+fn parameter_size(s: State) -> ui.Size {
+    let rows = parameter_rows(s, "")
+    let height = 41.0 + rows.len().to_f32() * 24.0
+    for i in 0..rows.len() {
+        if rows[i].heading { height += if i == 0 { 27.0 } else { 38.0 } }
+    }
+    ui.Size { w: 220.0, h: std.num.min(430.0, height) }
+}
+
+fn parameter_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
+    let .Some(choice) = s.model else { return }
+    let panel = picker_panel(s.colors, mut v, 14.0)
+    let rows = parameter_rows(s, s.query)
+    let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
+    v.col("parameters", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
+        chooser_search(s, s.query, .Parameters, mut v)
+        v.spacer("before", .Fill, .Fixed(4.0))
+        if rows.is_empty() {
+            v.row("empty", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                label(mut v, "hint", "No matching parameters", 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+            }
+        } else {
+            v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
+                for i in 0..rows.len() {
+                    let row = rows[i]
+                    if i != 0 && row.heading { choice_divider(i, s.colors, mut v) }
+                    parameter_item(s, choice, row, s.picker.active == .Some(i), rect.w, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn parameter_key(row: ParameterRow) -> str {
+    "option-${row.group}-${row.index}"
+}
+
+priv fn parameter_item(s: State, choice: Choice, row: ParameterRow, active: bool, width: f32, mut v: ui.View<Msg>) {
+    let provider = s.navigation.catalog[choice.provider]
+    let group = row.group
+    if row.heading {
+        let pad = ui.Insets { left: 31.0, top: 4.0 }
+        v.row("field-${group}", ui.Box { h: .Fixed(27.0), align: .Center, pad }) { mut v =>
+            let heading = if group == 0 { provider.effort_title.clone() } else { provider.parameters[group - 1].name.clone() }
+            compact(mut v, "title", heading, 12.0, ui.FACE_REGULAR, width - 49.0, s.colors.group_title)
+        }
+    }
+    let style = selection(s.colors, mut v, active)
+    let pad = ui.Insets { left: 11.0 }
+    v.row(parameter_key(row), ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
+        let title = if group == 0 { provider.efforts[row.index].name.clone() } else {
+            provider.parameters[group - 1].options[row.index].name.clone()
+        }
+        v.on_click(parameter_action(provider, choice.model, row))
+        describe_choice(mut v, title, row.checked)
+        choice_check(s, row.checked, mut v)
+        single_line(mut v, "title", title, 13.0, width - 49.0, s.colors.title)
+    }
+}
+
+fn follow_parameter(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !s.picker.reveal { return false }
+    s.picker.reveal = false
+    let rows = parameter_rows(s, s.query)
+    let target = s.picker.active
+    if target is .None {
+        for j in 0..rows.len() {
+            if rows[j].checked { target = .Some(j); break }
+        }
+    }
+    let .Some(i) = target else { return false }
+    if i >= rows.len() { return false }
+    let port = picker_id().child("parameters").child("results:${s.query}")
+    reveal_row(port, parameter_key(rows[i]), 0.0, i == 0, mut scene) ?? false
+}

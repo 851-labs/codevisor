@@ -59,7 +59,7 @@ impl Frame {
     }
 
     pub(crate) fn wants_overlay(&self) -> bool {
-        self.projects || self.locations || self.opens_desk_overlay()
+        self.parameters || self.projects || self.locations || self.opens_desk_overlay()
     }
 
     pub(super) fn opens_desk_overlay(&self) -> bool {
@@ -67,11 +67,11 @@ impl Frame {
     }
 
     pub(crate) fn wants_picker(&self) -> bool {
-        self.models || self.projects || self.locations
+        self.models || self.parameters || self.projects || self.locations
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
-        self.validate_project()?;
+        self.validate_new_chat()?;
         if self.projects {
             ensure!(
                 !self.models && self.attachment.is_none(),
@@ -110,7 +110,17 @@ impl Frame {
         self.validate_panels()
     }
 
-    fn validate_project(&self) -> Result<()> {
+    fn validate_new_chat(&self) -> Result<()> {
+        if self.parameters {
+            ensure!(
+                self.launch.is_some(),
+                "--parameters requires --harness and --model."
+            );
+            ensure!(
+                !self.models && !self.projects && !self.locations,
+                "--parameters cannot be combined with --models, --projects or --locations."
+            );
+        }
         if self.locations {
             ensure!(self.project.is_some(), "--locations requires --project.");
             ensure!(
@@ -118,7 +128,12 @@ impl Frame {
                 "--locations cannot be combined with --models or --projects."
             );
         }
-        if self.project.is_some() {
+        if self.parameters || self.project.is_some() {
+            let flag = if self.parameters {
+                "--parameters"
+            } else {
+                "--project"
+            };
             ensure!(
                 self.tab.is_none()
                     && self.file.is_none()
@@ -130,7 +145,7 @@ impl Frame {
                     && self.attachment.is_none()
                     && !self.sidebar_drawer
                     && !self.info,
-                "--project requires New Chat without other views or overlays."
+                "{flag} requires New Chat without other views or overlays."
             );
         }
         Ok(())

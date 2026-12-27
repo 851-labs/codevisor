@@ -1,0 +1,264 @@
+namespace codevisor
+
+priv fn parameter_sample() -> State {
+    let s = picker_sample()
+    s.discovery = Discovery.Offline
+    s.navigation.launch = "offline"
+    s.navigation.catalog[0].configured = "one"
+    s.model = .Some(Choice { provider: 0, model: 0 })
+    move s
+}
+
+priv fn six_efforts() -> State {
+    let s = parameter_sample()
+    s.navigation.catalog[0].effort_title = "Thinking"
+    s.navigation.catalog[0].efforts = [
+        OptionItem { id: "none", name: "Off" },
+        OptionItem { id: "minimal", name: "Minimal" },
+        OptionItem { id: "low", name: "Low" },
+        OptionItem { id: "medium", name: "Medium" },
+        OptionItem { id: "high", name: "High" },
+        OptionItem { id: "xhigh", name: "Maximum" }
+    ]
+    s.navigation.catalog[0].effort = "medium"
+    s.effort = .Some(3)
+    move s
+}
+
+priv fn sample_speed() -> ModelParameter {
+    ModelParameter {
+        field: "service_tier", name: "Speed", current: "standard", speed: true
+        options: [OptionItem { id: "standard", name: "Regular" }, OptionItem { id: "priority", name: "Fast" }]
+    }
+}
+
+priv fn mixed_parameters() -> State {
+    let s = six_efforts()
+    let length = ModelParameter {
+        field: "verbosity", name: "Response length", current: "standard"
+        options: [OptionItem { id: "standard", name: "Balanced" }, OptionItem { id: "long_form", name: "Detailed" }]
+    }
+    s.navigation.catalog[0].parameters = [sample_speed(), move length]
+    move s
+}
+
+priv fn open_sample_parameters(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Parameters) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == .Parameters && scene.focused() == parameter_search()
+    let .Some(panel) = scene.rect_of(picker_id().child("parameters")) else { assert false; return }
+    let .Some(search) = scene.rect_of(parameter_search()) else { assert false; return }
+    assert search.w > 0.0 && search.h > 0.0
+    assert search.x >= panel.x && search.x + search.w <= panel.x + panel.w
+    assert search.y >= panel.y && search.y + search.h <= panel.y + panel.h
+}
+
+priv fn search_sample_parameters(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell, move query: str) {
+    open_sample_parameters(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: move query }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+}
+
+priv fn check_parameter_draft(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == .Closed && scene.rect_of(picker_id().child("parameters")) is .None
+    assert scene.focused() == draft_id(.None) && s.draft.value() == "Keep this"
+}
+
+priv fn parameter_button(scene: ui.Scene<Msg>, title: str) -> Option<ui.Rect> {
+    let .Some(panel) = scene.rect_of(picker_id().child("parameters")) else { assert false; return .None }
+    for id in scene.slab.v.decl.id {
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        if node.role != .Button || !scene.a11y.speak(id).contains(title) { continue }
+        let .Some(rect) = scene.rect_of(id) else { continue }
+        if panel.contains(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5) { return .Some(rect) }
+    }
+    .None
+}
+
+priv fn parameter_click(mut s: State, mut scene: ui.Scene<Msg>, rect: ui.Rect) {
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+}
+
+test "six effort buttons fit below the search field in a 220 by 212 parameter panel" {
+    let s = six_efforts()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    open_sample_parameters(mut s, mut scene, mut shell)
+
+    let .Some(anchor) = scene.rect_of(picker_anchor(.Parameters)) else { assert false; return }
+    let .Some(panel) = scene.rect_of(picker_id().child("parameters")) else { assert false; return }
+    let .Some(search) = scene.rect_of(parameter_search()) else { assert false; return }
+    let .Some(model) = scene.rect_of(picker_anchor(.Models)) else { assert false; return }
+    assert model.x + model.w == anchor.x
+    assert model.h == 26.0 && anchor.h == model.h && anchor.y == model.y
+    assert panel.w == 220.0 && panel.h == 212.0
+    assert panel.y >= anchor.y + anchor.h || panel.y + panel.h <= anchor.y
+    let bottom = search.y + search.h
+    for effort in s.navigation.catalog[0].efforts {
+        let .Some(row) = parameter_button(scene, effort.name) else { assert false; return }
+        assert row.x >= panel.x && row.x + row.w <= panel.x + panel.w
+        assert row.h > 0.0 && row.y >= bottom
+        bottom = row.y + row.h
+    }
+    assert bottom <= panel.y + panel.h
+}
+
+test "the minimum window shrinks the panel and reveals the last effort without wrapping" {
+    let s = six_efforts()
+    let size = ui.Size { w: 420.0, h: 320.0 }
+    let scene = ui.Scene.new<Msg>(size.w, size.h)
+    let shell = ui.FakeShell {}
+    open_sample_parameters(mut s, mut scene, mut shell)
+    let .Some(panel) = scene.rect_of(picker_id().child("parameters")) else { assert false; return }
+    assert panel.h < 212.0
+    assert panel.x >= 8.0 && panel.x + panel.w <= size.w - 8.0
+    assert panel.y >= 8.0 && panel.y + panel.h <= size.h - 8.0
+
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    assert s.picker.active == .Some(5)
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.picker.active == .Some(5)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { ctrl: true } }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.picker.active == .Some(5) && s.effort == .Some(3)
+    let .Some(search) = scene.rect_of(parameter_search()) else { assert false; return }
+    let .Some(last) = parameter_button(scene, "Maximum") else { assert false; return }
+    assert last.y >= search.y + search.h && last.y + last.h <= panel.y + panel.h
+    parameter_click(mut s, mut scene, last)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert s.effort == .Some(5) && parameter_summary(s) == "Maximum"
+}
+
+test "Return requires a highlight and parameter shortcuts move it without changing effort" {
+    let s = six_efforts()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    open_sample_parameters(mut s, mut scene, mut shell)
+    assert s.picker.active is .None
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == .Parameters && scene.focused() == parameter_search()
+    assert s.picker.active is .None && s.effort == .Some(3) && s.opening is .None
+
+    let ctrl = ui.Mods { ctrl: true }
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.picker.active == .Some(0)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'n' }, mods: ctrl }, draw, on)
+    assert s.picker.active == .Some(1)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'j' }, mods: ctrl }, draw, on)
+    assert s.picker.active == .Some(2)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ctrl }, draw, on)
+    assert s.picker.active == .Some(1)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'p' }, mods: ctrl }, draw, on)
+    assert s.picker.active == .Some(0)
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    assert s.picker.active == .Some(0)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'p' }, mods: ctrl }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.picker.active == .Some(0) && s.effort == .Some(3)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert s.effort == .Some(0) && s.parameter_picks.is_empty()
+}
+
+test "an empty search loses its previous highlight and Escape restores the draft caret" {
+    let s = six_efforts()
+    s.draft.select(4, 4)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    search_sample_parameters(mut s, mut scene, mut shell, "Max")
+    assert s.picker.active == .Some(0) && parameter_button(scene, "Maximum") is .Some
+    scene.input_with(mut s, .Commit { text: "xyz" }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.picker.active is .None && parameter_button(scene, "Maximum") is .None
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Parameters && s.effort == .Some(3) && s.opening is .None
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Parameters && scene.focused() == parameter_search() && s.picker.active is .None
+    assert s.opening is .None && s.effort == .Some(3)
+
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "!" }, draw, on)
+    assert s.draft.value() == "Keep! this"
+}
+
+test "a search by effort heading shows just that group and an outside click discards the highlight" {
+    let s = mixed_parameters()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    search_sample_parameters(mut s, mut scene, mut shell, "Thinking")
+    assert parameter_button(scene, "Off") is .Some && parameter_button(scene, "Maximum") is .Some
+    assert parameter_button(scene, "Fast") is .None && parameter_button(scene, "Balanced") is .None
+    assert s.picker.active == .Some(0)
+    let .Some(model) = scene.rect_of(picker_anchor(.Models)) else { assert false; return }
+    parameter_click(mut s, mut scene, model)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert s.effort == .Some(3) && s.model == .Some(Choice { provider: 0, model: 0 })
+}
+
+test "standard speed alone offers Options and can be changed without reasoning choices" {
+    let s = parameter_sample()
+    s.navigation.catalog[0].parameters = [sample_speed()]
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    assert parameter_summary(s) == "Options"
+    open_sample_parameters(mut s, mut scene, mut shell)
+    let .Some(fast) = parameter_button(scene, "Fast") else { assert false; return }
+    parameter_click(mut s, mut scene, fast)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert s.effort is .None && parameter_summary(s) == "Fast"
+    assert s.parameter_picks.len() == 1
+    assert s.parameter_picks[0].field == "service_tier" && s.parameter_picks[0].value == "priority"
+
+    open_sample_parameters(mut s, mut scene, mut shell)
+    let .Some(regular) = parameter_button(scene, "Regular") else { assert false; return }
+    parameter_click(mut s, mut scene, regular)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert parameter_summary(s) == "Options"
+}
+
+priv fn has_parameter_pick(picks: Vec<ParameterPick>, field: str, value: str) -> bool {
+    for pick in picks {
+        if pick.field == field && pick.value == value { return true }
+    }
+    false
+}
+
+test "filtered choices preserve effort and send raw parameter values separately from it" {
+    let s = mixed_parameters()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    assert parameter_summary(s) == "Medium · Balanced"
+    search_sample_parameters(mut s, mut scene, mut shell, "Maximum")
+    assert parameter_button(scene, "Maximum") is .Some && parameter_button(scene, "High") is .None
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert s.effort == .Some(5) && parameter_summary(s) == "Maximum · Balanced"
+
+    search_sample_parameters(mut s, mut scene, mut shell, "priority")
+    assert parameter_button(scene, "Fast") is .Some && parameter_button(scene, "Regular") is .None
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert s.effort == .Some(5) && parameter_summary(s) == "Maximum · Fast · Balanced"
+
+    search_sample_parameters(mut s, mut scene, mut shell, "Response length")
+    assert parameter_button(scene, "Balanced") is .Some && parameter_button(scene, "Fast") is .None
+    let .Some(detailed) = parameter_button(scene, "Detailed") else { assert false; return }
+    parameter_click(mut s, mut scene, detailed)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert s.effort == .Some(5) && parameter_summary(s) == "Maximum · Fast · Detailed"
+
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let .Some(job) = s.opening else { assert false; return }
+    assert job.request.effort == "xhigh" && job.request.parameters.len() == 2
+    assert has_parameter_pick(job.request.parameters, "service_tier", "priority")
+    assert has_parameter_pick(job.request.parameters, "verbosity", "long_form")
+}

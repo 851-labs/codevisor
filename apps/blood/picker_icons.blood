@@ -1,0 +1,43 @@
+namespace codevisor
+
+struct PickerIcons {
+    trigger: TemplateImage = TemplateImage {}
+    location: TemplateImage = TemplateImage {}
+    branch: TemplateImage = TemplateImage {}
+    folder: TemplateImage = TemplateImage {}
+    none: TemplateImage = TemplateImage {}
+    check: TemplateImage = TemplateImage {}
+    manage: TemplateImage = TemplateImage {}
+    search: TemplateImage = TemplateImage {}
+}
+
+fn prepare_picker_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    if s.workspace is .Some || s.bots { return false }
+    let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
+    let style = SymbolStyle { points: 12.0, weight: 0u8, side: 16, scale }
+    let symbol = if s.project is .Some { "folder.fill" } else { "folder" }
+    let c = s.colors
+    let changed = s.picker_icons.trigger.prepare(mut window, symbol, style, c.glass, c.subtitle)
+    if git_project(s) is .Some {
+        let place = location_symbol(wants_worktree(s))
+        changed = s.picker_icons.location.prepare(mut window, place, style, c.glass, c.subtitle) || changed
+    }
+    if s.menu != .Projects && s.menu != .Locations && s.menu != .Models && s.menu != .Parameters { return changed }
+    let check = SymbolStyle { side: 14, weight: 2u8, ..style }
+    changed = s.picker_icons.check.prepare(mut window, "checkmark", check, c.popover, c.title) || changed
+    let search = SymbolStyle { points: 13.0, side: 18, ..style }
+    changed = s.picker_icons.search.prepare(mut window, "magnifyingglass", search, c.search, c.search_icon) || changed
+    if s.menu != .Projects && s.menu != .Locations { return changed }
+    if s.menu == .Locations {
+        changed = s.picker_icons.branch.prepare(mut window, location_symbol(true), style, c.popover, c.group_title) || changed
+    }
+    changed = s.picker_icons.folder.prepare(mut window, "folder.fill", style, c.popover, c.group_title) || changed
+    changed = s.picker_icons.none.prepare(mut window, "folder", style, c.popover, c.group_title) || changed
+    s.picker_icons.manage.prepare(mut window, "gearshape.fill", style, c.popover, c.group_title) || changed
+}
+
+fn choice_check(s: State, checked: bool, mut v: ui.View<Msg>) {
+    if checked { s.picker_icons.check.draw(mut v, "check", 14.0, "checkmark", s.colors.title) }
+    else { v.spacer("spacing", .Fixed(14.0), .Fill) }
+    v.spacer("gap", .Fixed(6.0), .Fill)
+}

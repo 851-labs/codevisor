@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy) enum SearchSource { Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Harnesses, Commands }
+@derive(Copy) enum SearchSource { Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Parameters, Harnesses, Commands }
 
 priv fn arrow_message(commands: bool, next: bool) -> Msg {
     if commands { .Commands { action: .Move { next } } } else { .MovePicker { next } }
@@ -19,15 +19,18 @@ fn chooser_keys(mut v: ui.View<Msg>, commands: bool) {
 fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg>) {
     let commands = source is .Commands
     let projects = source is .Projects || source is .Locations
-    let field = if commands && !s.colors.dark {
-        let gradient = ui.Gradient { from: ink(0xe0e0e0), to: ink(0xe6e6e6), vertical: true }
+    let parameter = source is .Parameters
+    let catalog = parameter || source is .Models
+    let field = if (commands || catalog) && !s.colors.dark {
+        let gradient = if commands { ui.Gradient { from: ink(0xe0e0e0), to: ink(0xe6e6e6), vertical: true } }
+        else { ui.Gradient { from: ink(0xdddddd), to: ink(0xe1e1e1), vertical: true } }
         v.style(ui.Style { radius: 14.0, gradient: .Some(gradient) })
     } else { v.style(ui.Style { radius: 14.0, bg: .Some(ink(s.colors.search)) }) }
-    let inset: f32 = if projects { 29.0 } else if commands { 10.0 } else { 8.0 }
-    let gap: f32 = if projects { 9.0 } else if commands { 6.0 } else { 8.0 }
-    let side: f32 = if projects { 16.0 } else if commands { 18.0 } else { 15.0 }
-    v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap, pad: ui.Insets { left: inset, right: if projects { 0.0 } else { inset } }, style: field }) { mut v =>
-        if projects { s.project_icons.search.draw(mut v, "icon", side, "magnifyingglass", s.colors.search_icon) }
+    let inset: f32 = if projects { 29.0 } else if catalog { 6.0 } else if commands { 10.0 } else { 8.0 }
+    let gap: f32 = if projects { 9.0 } else if parameter { 7.0 } else if catalog { 8.0 } else if commands { 6.0 } else { 8.0 }
+    let side: f32 = if projects { 16.0 } else if commands || catalog { 18.0 } else { 15.0 }
+    v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap, pad: ui.Insets { left: inset, bottom: if catalog { 2.0 } else { 0.0 }, right: if projects || parameter { 0.0 } else { inset } }, style: field }) { mut v =>
+        if projects || catalog { s.picker_icons.search.draw(mut v, "icon", side, "magnifyingglass", s.colors.search_icon) }
         else if commands && !s.command_icons.search.is_none() {
             v.col("prefix", ui.Box { w: .Fixed(side), h: .Fixed(side + 2.0) }) { mut v =>
                 v.image("icon", ui.Size { w: side, h: side }, s.command_icons.search)
@@ -38,13 +41,16 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
             bg: .Some(ui.Color.clear())
             color: .Some(ink(if query.is_empty() { s.colors.search_hint } else { s.colors.search_text }))
             caret_ink: .Some(ink(s.colors.accent))
-            pad: ui.Insets { left: 1.0, bottom: if projects { 4.0 } else { 2.0 } }
+            pad: ui.Insets { left: if catalog { 0.0 } else { 1.0 }, bottom: if projects { 4.0 } else if catalog { 0.0 } else { 2.0 } }
             font: ui.Font.sized(13.0, ui.FACE_REGULAR)
         })
         let spec = ui.FieldSpec { h: .Fixed(18.0), style: search }
         if source is .Commands {
             v.field("search", "Search commands and workspaces…", query, spec, |move text| .Commands { action: .Filter { query: move text } })
             command_keys(s.commands, mut v)
+        } else if source is .Parameters {
+            v.field("search", "Search", query, spec, |move text| .Filter { query: move text })
+            parameter_keys(s, mut v)
         } else if source is .Locations {
             v.field("search", "Search", query, spec, |move text| .Filter { query: move text })
             location_keys(s, mut v)

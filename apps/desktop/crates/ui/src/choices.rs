@@ -30,7 +30,7 @@ pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::
             system_icon("magnifyingglass", IconName::Search, 16)
                 .points(13)
                 .natural_size()
-                .color(group_label(cx)),
+                .color(crate::material::label(cx).opacity(0.6)),
         )
         .aria_label(label)
         .small()
@@ -46,7 +46,7 @@ pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::
         .max_h(px(28.))
         .rounded_full()
         .border(px(0.5))
-        .border_color(cx.theme().border)
+        .border_color(cx.theme().border.opacity(0.55))
         .bg(cx
             .theme()
             .foreground

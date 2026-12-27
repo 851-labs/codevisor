@@ -1,15 +1,16 @@
 import { spawnSync } from "node:child_process"
 import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import { setTimeout as delay } from "node:timers/promises"
 
 import { frameVariants } from "../desktop/dev-variants.mjs"
 import { frameActions, sharedFlags, showsUpdates } from "./frame-actions.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
+import { selectModel } from "./model-selection.mjs"
 import { imagePacket } from "./picture-wire.mjs"
-import { validId } from "./records.mjs"
 import { Selections } from "./staging.mjs"
 import { launchPacket } from "./typography.mjs"
+
+export { selectModel }
 
 export const frameOptions = {
   worktree: { type: "boolean", multiple: true },
@@ -19,6 +20,7 @@ export const frameOptions = {
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
+  parameters: { type: "boolean", multiple: true },
   projects: { type: "boolean", multiple: true },
   project: { type: "string", multiple: true },
   locations: { type: "boolean", multiple: true },
@@ -90,56 +92,6 @@ async function readDraft(input) {
     bytes.push(chunk)
   }
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(bytes))
-}
-
-export async function selectModel(values, frame, open) {
-  const preset =
-    values.harness !== undefined || values.model !== undefined || values.effort !== undefined
-  if (preset || values.models) {
-    if (
-      !values.worktree ||
-      values.tab != null ||
-      values.inspector ||
-      values.preview ||
-      values.worked != null ||
-      values.follow != null ||
-      (preset &&
-        (!validId(values.harness) ||
-          !values.model?.trim() ||
-          values.model.length > 256 ||
-          /\p{Cc}/u.test(values.model)))
-    )
-      throw new Error("Choose a harness and model together on worktree New Chat.")
-    const end = performance.now() + 48000
-    let reply = await open("@models")
-    while (reply?.waiting && performance.now() < end) {
-      await delay(100)
-      reply = await open("@models")
-    }
-    const catalog = reply?.catalog
-    if (!reply?.ok || reply.waiting || reply.route !== "@models" || !Array.isArray(catalog))
-      throw new Error("Model discovery failed.")
-    if (values.models) {
-      if (!catalog.some((provider) => provider.models?.length > 0))
-        throw new Error("No worktree models available.")
-      frame.models = true
-    }
-    frame.navigation = { ...frame.navigation, catalog }
-    if (!preset) return
-    const matches = catalog.filter((p) => p.id === values.harness)
-    if (matches.length !== 1 || matches[0].models.filter((m) => m.id === values.model).length !== 1)
-      throw new Error("Choose an available worktree model.")
-    if (values.effort !== undefined) {
-      if (
-        !values.effort.trim() ||
-        matches[0].efforts.filter((e) => e.id === values.effort).length !== 1
-      )
-        throw new Error("Choose an available reasoning level.")
-      frame.effort = values.effort
-    }
-    frame.harness = values.harness
-    frame.model = values.model
-  }
 }
 
 async function botFrame(values, frame, open) {

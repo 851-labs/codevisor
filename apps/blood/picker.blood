@@ -7,7 +7,7 @@ namespace codevisor
 }
 
 fn has_picker(menu: Menu) -> bool {
-    menu == .Models || menu == .Effort || menu == .Projects || menu == .Locations || menu == .Attach
+    menu == .Models || menu == .Parameters || menu == .Projects || menu == .Locations || menu == .Attach
 }
 
 fn picker_id() -> ui.Id {
@@ -35,7 +35,7 @@ fn picker_anchor(menu: Menu) -> ui.Id {
     let form = content_id().child("main").child("form")
     if menu == .Projects { return form.child("options").child("project") }
     if menu == .Locations { return form.child("options").child("location") }
-    form.child("card").child("content").child("tools").child(if menu == .Effort { "reasoning" } else { "model" })
+    form.child("card").child("content").child("tools").child(if menu == .Parameters { "reasoning" } else { "model" })
 }
 
 fn attachment_anchor(target: Option<u64>) -> ui.Id {
@@ -55,9 +55,6 @@ fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     let anchor = if s.menu == .Attach {
         scene.rect_of(attachment_trigger(s))
     } else { scene.rect_of(picker_anchor(s.menu)) }
-    if s.menu == .Models && anchor is .Some(chip) {
-        anchor = .Some(ui.Rect { w: chip.w - 2.0, ..chip })
-    }
     if s.picker.anchor == anchor { return false }
     s.picker.anchor = anchor
     s.picker.reveal = true
@@ -81,10 +78,7 @@ fn picker_bounds(anchor: Option<ui.Rect>, size: ui.Size, desired: ui.Size, gap: 
 fn preferred_picker(s: State) -> ui.Size {
     if s.menu == .Locations { return ui.Size { w: 220.0, h: 122.0 } }
     if s.menu == .Attach { return ui.Size { w: 172.0, h: 64.0 } }
-    if s.menu == .Effort && s.model is .Some(choice) {
-        let count = s.navigation.catalog[choice.provider].efforts.len()
-        return ui.Size { w: 190.0, h: count.to_f32() * 26.0 + 12.0 }
-    }
+    if s.menu == .Parameters { return parameter_size(s) }
 
     let rows = ordered_models(s.navigation, "")
     let height: f32 = if rows.choices.is_empty() { 106.0 } else { 42.0 + rows.choices.len().to_f32() * 24.0 }
@@ -98,10 +92,10 @@ fn preferred_picker(s: State) -> ui.Size {
 
 fn show_picker(s: State, mut v: ui.View<Msg>) {
     let preferred = if s.menu == .Projects { project_size(s.navigation, mut v) } else { preferred_picker(s) }
-    let run = s.menu == .Projects || s.menu == .Locations
-    let gap: f32 = if run { 13.0 } else { 12.0 }
+    let chip = s.menu == .Projects || s.menu == .Locations || s.menu == .Parameters
+    let gap: f32 = if chip { 13.0 } else { 12.0 }
     let rect = picker_bounds(s.picker.anchor, ui.Size { w: v.width(), h: v.height() }, preferred, gap)
-    if run { rect.x = std.f32.floor(rect.x) }
+    if s.menu == .Projects || s.menu == .Locations { rect.x = std.f32.floor(rect.x) }
     let cover = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("picker", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
@@ -113,7 +107,7 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
             v.rect("shadow", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), style: shadow })
             match s.menu {
                 .Models => model_menu(s, rect.h, rect.w, mut v)
-                .Effort => effort_menu(s, rect.h, mut v)
+                .Parameters => parameter_menu(s, rect, mut v)
                 .Projects => project_menu(s, rect, mut v)
                 .Locations => location_menu(s, rect, mut v)
                 .Attach => attachment_menu(s, mut v)
@@ -160,6 +154,9 @@ fn highlight_picker(mut s: State, direction: Option<bool>) {
     } else if s.menu == .Locations {
         let count = available_locations(s.query).len()
         highlight_results(mut s, count, true, direction)
+    } else if s.menu == .Parameters {
+        let count = parameter_rows(s, s.query).len()
+        highlight_results(mut s, count, false, direction)
     } else { highlight_model(mut s, direction) }
 }
 
@@ -200,6 +197,7 @@ fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelKeys) {
 }
 
 fn follow_model(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu == .Parameters { return follow_parameter(mut s, mut scene) }
     if s.menu != .Models || !s.picker.reveal { return false }
     s.picker.reveal = false
     let rows = ordered_models(s.navigation, s.query)

@@ -73,6 +73,8 @@ fn session_options(s: State, reply: Reply, mut v: ui.View<Msg>) {
         model_label(s, reply.harness, reply.model, mut v)
     }
     if !reply.effort.is_empty() {
-        compact(mut v, "effort", reply.effort, 12.0, ui.FACE_REGULAR, 70.0, s.colors.inactive)
+        v.row("reasoning", model_box(true)) { mut v =>
+            compact(mut v, "effort", reply.effort, 12.0, ui.FACE_REGULAR, 70.0, s.colors.inactive)
+        }
     }
 }

@@ -37,6 +37,8 @@ fn take_catalog(mut s: State) {
     s.model = .None
     s.effort = .None
     s.discovery = .Idle
+    s.inspection = ParameterInspection { enabled: s.inspection.enabled }
+    s.parameter_picks.clear()
 }
 
 fn replace_catalog(mut s: State, catalog: Vec<Provider>) {

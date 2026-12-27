@@ -7,6 +7,7 @@ namespace codevisor
     harness: str
     model: str
     effort: str
+    parameters: Vec<ParameterPick> = []
     text: str
     files: Vec<str> = []
     retry: bool = false
@@ -29,7 +30,7 @@ fn ready_start(s: State) -> bool {
 }
 
 fn ready_opening_draft(s: State) -> bool {
-    if s.opening is .Some || s.menu != .Closed || s.flight is .Some { return false }
+    if s.opening is .Some || s.menu != .Closed || s.flight is .Some || !parameters_ready(s) { return false }
     if !editable(s, .None, .None) || s.draft.doc.len() > 8192 || preparing_files(s, .None) { return false }
     if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return false }
     let text = std.text.trim(s.draft.value())
@@ -51,6 +52,7 @@ fn start_chat(mut s: State, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) 
 }
 
 fn begin_opening(mut s: State, choice: Choice, ticket: str) -> bool {
+    if !parameters_ready(s) { return false }
     if choice.provider >= s.navigation.catalog.len() { return false }
     let provider = s.navigation.catalog[choice.provider]
     if choice.model >= provider.models.len() { return false }
@@ -62,6 +64,7 @@ fn begin_opening(mut s: State, choice: Choice, ticket: str) -> bool {
         harness: provider.id.clone()
         model: provider.models[choice.model].id.clone()
         effort: if s.effort is .Some(i) { provider.efforts[i].id.clone() } else { "" }
+        parameters: s.parameter_picks.clone()
         text: s.draft.submission()
         files: s.draft.files.clone()
     }
