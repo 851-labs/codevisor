@@ -164,6 +164,15 @@ Use `--preview` for a Markdown file. To exercise an assistant or Markdown link, 
 
 Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. Add `--tools` to expand its tool groups too. The viewer checks the turn's revision before displaying details. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Rust accepts the same options.
 
-Use `--timings` to report initialization, preparation, and rendering with file output. Worktree renders recheck the server and installation before publishing the PNG. A failed check leaves the destination untouched.
+Capture several display settings with one worktree read. Each `--variant` adds a sibling PNG with its size, scale and theme in the name, such as `picker-blood-620x540-1x-dark.png`. Omitted scale and theme inherit from the first image.
+
+```sh
+node apps/blood/dev.mjs frame --worktree --projects --output tmp/evidence/picker-blood.png \
+  --variant 620x540:dark --variant 1280x820@2x --variant 959x638 --variant 960x638
+```
+
+Both clients accept up to eight distinct views and 67,108,864 physical pixels in total. Use fresh output paths. A failed render publishes no images. The client rechecks the server and installation before publishing each PNG. On a later verification or filename conflict, previously published images remain in place.
+
+Use `--timings` to report initialization, preparation, rendering and file output.
 
 The default is `--size 1280x820 --scale 1`. Use `--scale 2` for a Retina reference. For comparisons, use the [desktop screenshot tool](../desktop/README.md#compare-with-swift). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.

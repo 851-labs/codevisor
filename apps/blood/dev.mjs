@@ -7,8 +7,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { filePalette, pageArt } from "./artwork.mjs"
-import { showsUpdates } from "./frame-actions.mjs"
-import { frameOptions, renderFrame, selectModel } from "./frame.mjs"
+import { frameOptions, frameWorktree, renderFrame, selectModel } from "./frame.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
@@ -46,6 +45,7 @@ if (values["manage-harnesses"] && !values.worktree)
   throw new Error("Use --manage-harnesses only with --worktree.")
 if (command === "run" && (values.live || values.tab !== undefined) && !values.worktree)
   throw new Error("Use --worktree to open a tab or enable live sends.")
+const frame = command === "frame" && frameWorktree(values)
 const repo = resolve(cwd, "../..")
 
 async function harnessArt() {
@@ -119,8 +119,8 @@ if (["check", "test", "lint"].includes(command)) {
     if (values.worktree) {
       const { worktree } = await import("./worktree.mjs")
       client = await worktree(repo, {
-        frame: command === "frame" ? values : undefined,
-        reportUpdates: command === "run" || showsUpdates(values),
+        ...frame,
+        reportUpdates: command === "run" || frame.reportUpdates,
         live: command === "run" && values.live === true,
         manageHarnesses: command === "run" && values["manage-harnesses"] === true
       })

@@ -1,5 +1,6 @@
 mod controls;
 mod settle;
+mod variants;
 
 use crate::{
     desk::{Connection, Desk},
@@ -13,10 +14,6 @@ use desktop_inspector::InspectorTab;
 use desktop_notifications::ChatNotificationManager;
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_component::Root;
-use image::{
-    ImageEncoder as _,
-    codecs::png::{CompressionType, FilterType, PngEncoder},
-};
 use serde::Deserialize;
 use settle::FrameDesk;
 pub(crate) use settle::{FrameOverlay, FramePalette, FrameRename};
@@ -34,7 +31,7 @@ const MAX_FRAME_BYTES: usize = 8 * 1024;
 const MAX_DRAFT_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_BYTES: usize = MAX_FRAME_BYTES + 6 * MAX_DRAFT_BYTES;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LaunchChoice {
     pub harness: String,
@@ -42,7 +39,7 @@ pub(crate) struct LaunchChoice {
     pub effort: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Frame {
     port: u16,
@@ -95,6 +92,8 @@ pub(crate) struct Frame {
     scale: u8,
     output: PathBuf,
     dimensions: desktop_ui::Dimensions,
+    #[serde(default)]
+    variants: Vec<variants::Variant>,
 }
 
 #[derive(Deserialize)]
@@ -157,21 +156,35 @@ pub fn render() -> Result<()> {
         )
     };
     runtime.block_on(writer.finish());
-    spec.publish(&result?, || {
-        runtime.block_on(async {
-            if let Some(expected) = cursor {
+    let images = result?;
+    let save = Instant::now();
+    for (index, image) in images.into_iter().enumerate() {
+        let publish = image.publish(|| {
+            runtime.block_on(async {
+                if let Some(expected) = cursor {
+                    client
+                        .get::<EventCursor>("/v1/events/cursor")
+                        .await
+                        .context("Cannot confirm the worktree revision.")?
+                        .verify(expected)?;
+                }
                 client
-                    .get::<EventCursor>("/v1/events/cursor")
+                    .verify_connection()
                     .await
-                    .context("Cannot confirm the worktree revision.")?
-                    .verify(expected)?;
-            }
-            client
-                .verify_connection()
-                .await
-                .context("The worktree machine changed before capture finished.")
-        })
-    })
+                    .context("The worktree machine changed before capture finished.")
+            })
+        });
+        if index == 0 {
+            publish?;
+        } else {
+            publish.with_context(|| {
+                format!("Could not save variant {index}. {index} image(s) already saved.")
+            })?;
+        }
+    }
+    spec.timing("publish", save);
+    spec.timing("total", start);
+    Ok(())
 }
 
 impl Frame {
@@ -244,9 +257,7 @@ impl Frame {
 
     fn validate(&self) -> Result<()> {
         ensure!(
-            (420..=2560).contains(&self.width)
-                && (320..=1600).contains(&self.height)
-                && (1..=2).contains(&self.scale),
+            variants::valid_size(self.width, self.height, self.scale),
             "Invalid frame dimensions."
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
@@ -328,11 +339,7 @@ impl Frame {
             "Choose a Worked section first."
         );
         ensure!(self.above_bottom <= 4096, "Invalid scroll distance.");
-        ensure!(
-            self.output.extension().is_some_and(|e| e == "png") && !self.output.try_exists()?,
-            "Expected a new PNG file."
-        );
-        Ok(())
+        self.validate_displays()
     }
 
     async fn connection(&self) -> Result<Connection> {
@@ -350,13 +357,18 @@ impl Frame {
         })
     }
 
+    fn set_appearance(&self, cx: &mut gpui::App) {
+        crate::appearance::set(if self.dark { "dark" } else { "light" }, cx);
+        desktop_ui::material::settle_scrollbars(cx);
+    }
+
     fn render(
         &self,
         profile: Profile,
         connection: Connection,
         navigation: Option<Navigation>,
         runtime: &Runtime,
-    ) -> Result<image::RgbaImage> {
+    ) -> Result<Vec<variants::Image>> {
         let start = Instant::now();
         let mut app = HeadlessAppContext::with_platform(
             gpui_platform::current_platform(true).text_system(),
@@ -373,8 +385,7 @@ impl Frame {
             #[cfg(target_os = "linux")]
             crate::confirm::prompt::install(cx);
             crate::desk::menu::install(cx);
-            crate::appearance::set(if self.dark { "dark" } else { "light" }, cx);
-            desktop_ui::material::settle_scrollbars(cx);
+            self.set_appearance(cx);
         });
         let mut desk = None;
         let bounds = size(px(f32::from(self.width)), px(f32::from(self.height)));
@@ -413,42 +424,7 @@ impl Frame {
             window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
         })?;
         self.timing("initialize", start);
-        let start = Instant::now();
-        desk.settle(&mut app, window, runtime)?;
-        self.timing("settle", start);
-        let start = Instant::now();
-        let image = app.capture_screenshot(window.into())?;
-        desk.check()?;
-        self.timing("render", start);
-        Ok(image)
-    }
-
-    fn publish(&self, image: &image::RgbaImage, verify: impl FnOnce() -> Result<()>) -> Result<()> {
-        let start = Instant::now();
-        let scale = u32::from(self.scale);
-        ensure!(
-            image.dimensions()
-                == (
-                    u32::from(self.width) * scale,
-                    u32::from(self.height) * scale
-                ),
-            "Unexpected frame size."
-        );
-        let mut file = tempfile::Builder::new()
-            .suffix(".png")
-            .tempfile_in(self.output.parent().context("Missing output directory")?)?;
-        PngEncoder::new_with_quality(&mut file, CompressionType::Fast, FilterType::Sub)
-            .write_image(
-                image,
-                image.width(),
-                image.height(),
-                image::ExtendedColorType::Rgba8,
-            )?;
-        file.as_file_mut().sync_all()?;
-        verify()?;
-        file.persist_noclobber(&self.output)?;
-        self.timing("save", start);
-        Ok(())
+        self.capture(&mut app, window, &mut desk, runtime)
     }
 }
 

@@ -58,7 +58,6 @@ pub(crate) struct FrameRename {
 
 pub(super) struct FrameDesk<'a> {
     view: Entity<Desk>,
-    spec: &'a Frame,
     draft: Option<FrameDraft<'a>>,
     overlay: Option<FrameOverlay>,
     status: Rc<Cell<Capture>>,
@@ -126,7 +125,6 @@ impl<'a> FrameDesk<'a> {
         }
         Self {
             view,
-            spec,
             draft,
             overlay: None,
             status,
@@ -141,15 +139,19 @@ impl<'a> FrameDesk<'a> {
         Ok(())
     }
 
-    fn ready(&mut self, window: &mut Window, cx: &mut App) -> Result<bool> {
+    pub(super) fn apply_display(
+        &self,
+        spec: &Frame,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        self.view
+            .update(cx, |desk, cx| desk.apply_frame_display(spec, window, cx))
+    }
+
+    fn ready(&mut self, spec: &Frame, window: &mut Window, cx: &mut App) -> Result<bool> {
         self.view.update(cx, |desk, cx| {
-            desk.frame_ready(
-                self.spec,
-                self.draft.as_mut(),
-                self.overlay.as_ref(),
-                window,
-                cx,
-            )
+            desk.frame_ready(spec, self.draft.as_mut(), self.overlay.as_ref(), window, cx)
         })
     }
 
@@ -157,6 +159,7 @@ impl<'a> FrameDesk<'a> {
         &mut self,
         app: &mut HeadlessAppContext,
         handle: WindowHandle<Root>,
+        spec: &Frame,
     ) -> Result<()> {
         app.run_until_parked();
         self.check()?;
@@ -165,7 +168,7 @@ impl<'a> FrameDesk<'a> {
             "No verified bot roster was received."
         );
         let current =
-            app.update_window(handle.into(), |_, window, cx| self.ready(window, cx))??;
+            app.update_window(handle.into(), |_, window, cx| self.ready(spec, window, cx))??;
         ensure!(current, "The requested view changed during capture.");
         self.check()
     }
@@ -175,9 +178,9 @@ impl<'a> FrameDesk<'a> {
         app: &mut HeadlessAppContext,
         handle: WindowHandle<Root>,
         runtime: &Runtime,
+        spec: &Frame,
     ) -> Result<()> {
         let started = Instant::now();
-        let spec = self.spec;
         let mut settled = 0;
         let mut work = FrameWork::default();
         loop {
@@ -188,7 +191,7 @@ impl<'a> FrameDesk<'a> {
             work.tasks += parked - pass;
             self.check()?;
             let ready = app.update_window(handle.into(), |_, window, cx| {
-                let ready = self.ready(window, cx)?;
+                let ready = self.ready(spec, window, cx)?;
                 let checked = Instant::now();
                 work.check += checked - parked;
                 window.simulate_next_frame(cx);
@@ -201,7 +204,7 @@ impl<'a> FrameDesk<'a> {
             settled = if ready { settled + 1 } else { 0 };
             if settled >= READY_FRAMES {
                 if spec.uses_snapshot() || spec.wants_overlay() {
-                    self.verify_view(app, handle)?;
+                    self.verify_view(app, handle, spec)?;
                 }
                 if spec.opens_desk_overlay() && self.overlay.is_none() {
                     self.overlay = Some(app.update_window(handle.into(), |_, window, cx| {

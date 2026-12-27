@@ -2,6 +2,7 @@ mod archive;
 mod info;
 mod palette;
 mod rename;
+mod variants;
 
 use super::*;
 use serde_json::{Value, json};
@@ -191,14 +192,20 @@ fn bots_cannot_publish_after_an_event_or_a_revision_rollback() {
     for cursor in [8, 10] {
         assert!(
             frame
-                .publish(&pixels, || EventCursor { cursor }.verify(9))
+                .stage(&pixels)
+                .unwrap()
+                .publish(|| EventCursor { cursor }.verify(9))
                 .is_err()
         );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
     assert!(serde_json::from_value::<EventCursor>(json!({})).is_err());
     let current: EventCursor = serde_json::from_value(json!({"cursor":9})).unwrap();
-    frame.publish(&pixels, || current.verify(9)).unwrap();
+    frame
+        .stage(&pixels)
+        .unwrap()
+        .publish(|| current.verify(9))
+        .unwrap();
     assert!(frame.output.is_file());
 }
 
@@ -256,29 +263,6 @@ fn direct_drawer_requests_reject_docked_widths_hidden_sidebars_and_competing_vie
         read(&input).unwrap().inspector_tab(),
         Some(InspectorTab::Files)
     );
-}
-
-#[test]
-fn a_changed_server_cannot_publish_a_frame_or_leave_a_partial_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let frame = read(&request(&dir)).unwrap();
-    let pixels = image::RgbaImage::new(980, 670);
-    let result = frame.publish(&pixels, || anyhow::bail!("installation changed"));
-    assert_eq!(result.unwrap_err().to_string(), "installation changed");
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-}
-
-#[test]
-fn a_verified_frame_round_trips_every_channel_and_cannot_replace_an_existing_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let frame = read(&request(&dir)).unwrap();
-    let pixels = image::RgbaImage::from_fn(980, 670, |x, y| {
-        image::Rgba([x as u8, y as u8, 173, (x + y) as u8])
-    });
-    frame.publish(&pixels, || Ok(())).unwrap();
-    let next = image::RgbaImage::new(980, 670);
-    assert!(frame.publish(&next, || Ok(())).is_err());
-    assert_eq!(image::open(&frame.output).unwrap().into_rgba8(), pixels);
 }
 
 #[test]

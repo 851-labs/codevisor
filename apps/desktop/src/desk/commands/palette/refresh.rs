@@ -1,4 +1,4 @@
-use super::{Catalog, Desk, Overlay, Palette, PaletteScope, Target};
+use super::{Catalog, Command, Desk, Overlay, Palette, PaletteScope, Side, Target};
 use crate::desk::fleet::PeerAction;
 use gpui::{Context, Entity, Window, prelude::*};
 use std::{cell::Cell, rc::Rc};
@@ -12,6 +12,9 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> (Entity<Palette>, Targets) {
         let mut catalog = self.palette_catalog(window, cx);
+        let mut panels = panel_commands(&catalog.targets, |side| {
+            self.panels.visible(side, &self.state)
+        });
         let prefix = catalog.sections.len();
         let start = catalog.targets.len();
         self.workspace_destinations(&mut catalog, cx);
@@ -31,7 +34,17 @@ impl Desk {
                 let mut replacement = Catalog::new(desk.client.is_runner());
                 desk.workspace_destinations(&mut replacement, cx);
                 let mut old = active.take();
-                let selected = picker.read(cx).selected_index();
+                let changes: Vec<_> = panels
+                    .iter_mut()
+                    .filter_map(|panel| {
+                        let visible = desk.panels.visible(panel.side, &desk.state);
+                        panel.update(visible)
+                    })
+                    .collect();
+                let selected = picker
+                    .read(cx)
+                    .selected_index()
+                    .filter(|index| !changes.iter().any(|panel| panel.index == *index));
                 let update = refresh_pin(&mut old, |pin| pin.membership(desk, cx));
                 let keep = preserved(
                     start,
@@ -46,6 +59,11 @@ impl Desk {
                     if let Some((index, pinned)) = update {
                         picker.replace_choice(index, super::super::catalog::pin_choice(pinned, cx));
                     }
+                    for panel in changes {
+                        let (choice, _) =
+                            super::super::catalog::panel_toggle(panel.side, panel.visible, cx);
+                        picker.replace_choice(panel.index, choice);
+                    }
                     picker.update_workspaces(prefix, replacement.sections, keep, window, cx)
                 });
             },
@@ -53,6 +71,42 @@ impl Desk {
         .detach();
         (picker, targets)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PanelCommand {
+    index: usize,
+    side: Side,
+    visible: bool,
+}
+
+impl PanelCommand {
+    fn update(&mut self, visible: bool) -> Option<Self> {
+        if self.visible == visible {
+            return None;
+        }
+        self.visible = visible;
+        Some(*self)
+    }
+}
+
+fn panel_commands(targets: &[Target], visible: impl Fn(Side) -> bool) -> Vec<PanelCommand> {
+    targets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, target)| {
+            let side = match target {
+                Target::Command(Command::ToggleSidebar) => Side::Sidebar,
+                Target::Command(Command::ToggleInspector) => Side::Inspector,
+                _ => return None,
+            };
+            Some(PanelCommand {
+                index,
+                side,
+                visible: visible(side),
+            })
+        })
+        .collect()
 }
 
 fn after_update(selected: Option<usize>, update: Option<(usize, bool)>) -> Option<usize> {
@@ -104,10 +158,33 @@ fn preserved(
 #[cfg(test)]
 mod tests {
     use super::super::Target;
-    use super::{after_update, preserved, refresh_pin};
+    use super::{Command, Side, after_update, panel_commands, preserved, refresh_pin};
     use crate::desk::fleet::{PeerAction, PeerTarget};
     use crate::desk::sidebar::WorkspacePin;
     use desktop_core::Client;
+
+    #[test]
+    fn crossing_a_docking_threshold_only_reverses_the_affected_panel_command() {
+        let catalog = [
+            Target::Command(Command::NewChat),
+            Target::Command(Command::ToggleSidebar),
+            Target::Workspace("Show Inspector".into()),
+            Target::Command(Command::ToggleInspector),
+        ];
+        let mut panels = panel_commands(&catalog, |side| side == Side::Sidebar);
+        assert_eq!(panels.len(), 2);
+        assert_eq!(panels[0].index, 1);
+        assert_eq!(panels[1].index, 3);
+        assert!(panels[1].update(false).is_none());
+        let change = panels[0].update(false).unwrap();
+        assert_eq!(change.side.action_title(change.visible), "Show Sidebar");
+        assert!(panels[0].update(false).is_none());
+        let change = panels[0].update(true).unwrap();
+        assert_eq!(change.side.action_title(change.visible), "Hide Sidebar");
+        let change = panels[1].update(true).unwrap();
+        assert_eq!(change.side.action_title(change.visible), "Hide Inspector");
+        assert_eq!(panel_commands(&catalog[..3], |_| false).len(), 1);
+    }
 
     #[test]
     fn reversing_a_pin_command_requires_fresh_selection_without_moving_other_targets() {

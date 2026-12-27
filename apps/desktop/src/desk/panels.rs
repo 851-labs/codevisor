@@ -212,6 +212,7 @@ impl Desk {
     pub(super) fn resize_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panels.update(window.viewport_size().width.into()) && self.visible {
             self.update_inspector(window, cx);
+            self.refresh_palette_workspaces(cx);
             cx.notify();
         }
     }
