@@ -4,10 +4,10 @@ use desktop_ui::{
     choices::{self, PickerTrigger},
     icon, material, row,
 };
-use gpui::{App, ElementId, Entity, StyleRefinement, Window, div, prelude::*, px, relative};
+use gpui::{App, ElementId, Entity, StyleRefinement, Window, div, prelude::*, px};
 use gpui_kit_assets::IconName;
 
-use super::{ModelPicker, PickerEvent, PickerKind};
+use super::{ChipLayout, ModelPicker, PickerEvent, PickerKind};
 
 impl choices::PopupPicker for ModelPicker {
     fn popup_width(&self, _: &Window, _: &App) -> gpui::Pixels {
@@ -42,6 +42,7 @@ impl PickerChip<'_> {
         self,
         picker: Option<&Entity<ModelPicker>>,
         disabled: bool,
+        layout: ChipLayout,
         cx: &App,
         change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
@@ -70,7 +71,7 @@ impl PickerChip<'_> {
             Self::Mode(_) => label.child(icon(IconName::SlidersHorizontal, 14.).text_color(muted)),
             _ => label.text_color(muted),
         };
-        let label = label.when(kind != PickerKind::Modes, |row| {
+        let label = label.when(layout.show_title(&self), |row| {
             row.child(div().min_w_0().truncate().child(title.to_owned()))
         });
         let trigger = material::picker_button(id, cx)
@@ -93,18 +94,14 @@ impl PickerChip<'_> {
                 }
             }
         });
-        let max_width = if kind == PickerKind::Models {
-            0.58
-        } else {
-            0.38
-        };
+        let max_width = layout.width(&self);
         let id = ElementId::from((ElementId::from("model-picker"), id));
         let popover = material::picker_popover(id.clone(), cx)
             .trigger_style(
                 StyleRefinement::default()
                     .mx(px(-5.))
-                    .min_w_0()
-                    .max_w(relative(max_width)),
+                    .flex_none()
+                    .max_w(max_width),
             )
             .trigger(trigger)
             .open(open)

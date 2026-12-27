@@ -1,8 +1,8 @@
 use gpui::{App, Context, Entity, Window, prelude::*};
 
 use super::{
-    ActiveHarness, ManageHarnesses, Model, ModelPicker, ModelPreferences, PickerChip, PickerEvent,
-    PickerKind, PickerMenu,
+    ActiveHarness, ChipLayout, ManageHarnesses, Model, ModelPicker, ModelPreferences, PickerChip,
+    PickerEvent, PickerKind, PickerMenu,
 };
 use crate::{ChatPane, action::Action, config::Pick, model_change::ModelChange};
 
@@ -12,11 +12,17 @@ impl ChatPane {
             && self.outbox.read(cx).entries.is_empty()
     }
 
-    pub(crate) fn model_chip(&self, chip: PickerChip<'_>, cx: &Context<Self>) -> impl IntoElement {
+    pub(crate) fn model_chip(
+        &self,
+        chip: PickerChip<'_>,
+        layout: ChipLayout,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let kind = chip.kind();
         chip.popover(
             self.menu.picker.as_ref(),
             self.busy.is_some() || self.scope.is_none(),
+            layout,
             cx,
             cx.listener(move |this, open, window, cx| {
                 if *open {
