@@ -8,6 +8,12 @@ mod draft;
 mod files;
 mod fleet;
 mod following;
+#[cfg(all(
+    debug_assertions,
+    feature = "ui-frames",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod frame;
 mod machine_picker;
 mod menus;
 mod pending;

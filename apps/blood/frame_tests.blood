@@ -1,5 +1,30 @@
 namespace codevisor
 
+test "frames exercise the same insertion and history as a live draft" {
+    let s = State {}
+    let frame = Frame { navigation: Navigation {}, draft: "one\r\n  two\n🌱" }
+    assert prepare_frame(mut s, frame)
+    assert s.draft.value() == "one\n  two\n🌱"
+    s.draft.apply(.Undo)
+    assert s.draft.value().is_empty()
+}
+
+test "New Chat comparisons select the exact harness, model and available effort" {
+    let provider = Provider { id: "garden", name: "Garden", models: [OptionItem { id: "a", name: "A" }], efforts: [OptionItem {id: "low", name: "Low"}, OptionItem { id: "high", name: "High" }], effort: "low" }
+    let frame = Frame { navigation: Navigation { catalog: [move provider] }, harness: "garden", model: "a", effort: "high" }
+    let s = State { navigation: frame.navigation.clone() }
+    assert prepare_frame(mut s, frame)
+    assert s.model == .Some(Choice { provider: 0, model: 0 })
+    assert s.effort == .Some(1)
+    assert s.menu == .Closed
+    frame.effort = "unsupported"
+    assert !prepare_frame(mut s, frame)
+    frame.effort = ""
+    assert prepare_frame(mut s, frame)
+    frame.harness = "other"
+    assert !prepare_frame(mut s, frame)
+}
+
 test "a headless frame uses the same selected chat and file panel as a live window" {
     let first = Tab { id: "main", title: "A" }
     let second = Tab { id: "side", title: "B", folder: "tree:1" }

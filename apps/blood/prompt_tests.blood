@@ -1,0 +1,73 @@
+namespace codevisor
+
+test "multiline composer keeps keyboard focus through wrapping, undo and arrow navigation" {
+    let s = State { sidebar: false }
+    let scene = ui.Scene.new<Msg>(820.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let id = draft_id(.None)
+    assert scene.rect_of(id) is .Some
+    scene.input_with(mut s, .Focus { id }, draw, on)
+    scene.input_with(mut s, .Commit { text: "a 🌿" }, draw, on)
+    assert s.draft.value() == "a 🌿"
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { opt: true } }, draw, on)
+    assert s.draft.value() == "a 🌿\n"
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Commit { text: "b" }, draw, on)
+    assert s.draft.value() == "a 🌿\nb"
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    assert s.draft.selection.caret == 1
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Commit { text: "!" }, draw, on)
+    assert s.draft.value() == "a! 🌿\nb"
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.draft.value() == "a 🌿\nb"
+}
+
+test "multiline insertion keeps indentation and Unicode with a single paste undo" {
+    let p = Prompt.new("a=b")
+    p.select(2, 1)
+    p.insert("\r\n\t🌿 你好\r\n")
+    assert p.value() == "a\n\t🌿 你好\nb"
+    assert p.selection.caret == p.value().len() - 1
+    p.apply(.Undo)
+    assert p.value() == "a=b"
+    p.apply(.Redo)
+    assert p.value() == "a\n\t🌿 你好\nb"
+}
+
+test "Select All operates on the entire draft even when only the last lines fit" {
+    let s = State { sidebar: false }
+    let scene = ui.Scene.new<Msg>(480.0, 360.0)
+    let shell = ui.FakeShell {}
+    let draft = "first\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth\nlast"
+    s.draft.insert(draft)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let id = draft_id(.None)
+    scene.input_with(mut s, .Focus { id }, draw, on)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.draft.selected() == draft
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Commit { text: "replacement" }, draw, on)
+    assert s.draft.value() == "replacement"
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.draft.value() == draft
+}
+
+test "replacement respects graphemes and never consumes the selection for a rejected paste" {
+    let p = Prompt.new("1👩‍💻2")
+    p.select(1, 1)
+    p.remove(true)
+    assert p.value() == "12"
+    p.apply(.Undo)
+    p.select(0, 1)
+    p.insert("\u{0001}")
+    assert p.value() == "1👩‍💻2" && p.selected() == "1"
+    p.select(p.value().len() - 1, p.value().len() - 1)
+    p.remove(false)
+    assert p.value() == "12"
+}

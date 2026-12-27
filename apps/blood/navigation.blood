@@ -29,6 +29,7 @@ namespace codevisor
     catalog: Vec<Provider> = []
     checkout: str = ""
     machine: str = ""
+    has_sandbox_choices: bool = false
     symbol: str = "desktopcomputer"
     projects: Vec<Project> = []
     workspaces: Vec<Workspace> = []

@@ -91,6 +91,51 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
   })
 })
 
+test("New Chat forwards exact discovery IDs and only requests effort when supplied", (t) => {
+  const [, out] = paths(t)
+  const args = ["--worktree", "--output", out, "--harness", "studio", "--model", "lab/spark-1.3"]
+  const choice = { harness: "studio", model: "lab/spark-1.3" }
+  assert.deepEqual(frameOptions(args, local).spec.launch, choice)
+
+  const { spec } = frameOptions([...args, "--hide-sidebar", "--effort", "max"], local)
+  assert.equal(spec.sidebar, false)
+  assert.deepEqual(spec.launch, { ...choice, effort: "max" })
+})
+
+test("New Chat rejects incomplete, repeated or invalid choices and tab controls", (t) => {
+  const [, out] = paths(t)
+  const options = (...flags) => frameOptions(["--worktree", "--output", out, ...flags], local)
+  const pair = ["--harness", "studio", "--model", "spark"]
+  for (const flags of [
+    ["--harness", "studio"],
+    ["--model", "spark"],
+    ["--effort", "max"],
+    ["--model", "spark", "--effort", "max"]
+  ]) {
+    assert.throws(() => options(...flags), /--harness .*--model/)
+  }
+  for (const flag of ["--harness", "--model", "--effort"]) {
+    const selected = [...pair, "--effort", "max"]
+    assert.throws(() => options(...selected, flag, "other"), /one nonempty ID/)
+    for (const id of ["", "a b", "a\u0000b", "a".repeat(513)]) {
+      const invalid = selected.with(selected.indexOf(flag) + 1, id)
+      assert.throws(() => options(...invalid), /one nonempty ID/)
+    }
+  }
+  for (const target of [tab, "file:" + tab]) {
+    assert.throws(() => options(...pair, "--tab", target), /New Chat/)
+  }
+  for (const flags of [
+    ["--preview"],
+    ["--inspector"],
+    ["--worked", tab],
+    ["--tools"],
+    ["--above-bottom", "0"]
+  ]) {
+    assert.throws(() => options(...pair, ...flags))
+  }
+})
+
 test("custom frame layouts reject directories and oversized inputs before building", (t) => {
   const [dir, out] = paths(t)
   const large = join(dir, "large.json")

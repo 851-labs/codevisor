@@ -1,7 +1,10 @@
 use super::{Content, Desk, Destination};
-use crate::startup::frame::Frame;
+use crate::{shell::Routes, startup::frame::Frame};
 use anyhow::{Context as _, Result, ensure};
-use desktop_core::navigation::{Navigation, Workspace};
+use desktop_core::{
+    Client,
+    navigation::{Machine, Navigation, Workspace},
+};
 use gpui::{Context, Window};
 use std::path::{Component, Path};
 use uuid::Uuid;
@@ -23,6 +26,10 @@ impl Desk {
             _ => None,
         };
         if !self.visible {
+            if target.is_none() {
+                let routes = worktree_routes(&self.client, &self.machine)?;
+                self.set_routes(routes, &[], window, cx);
+            }
             self.visible = true;
             self.state.sidebar = spec.sidebar;
             self.state.inspector = spec.inspector;
@@ -32,10 +39,12 @@ impl Desk {
         }
         let Some(target) = target else {
             ensure!(
-                self.state.selected.is_none(),
+                self.state.selected.is_none() && self.selected_launch().is_none(),
                 "New Chat is no longer selected."
             );
-            return Ok(self.home.read(cx).models_ready());
+            return self
+                .home
+                .update(cx, |home, cx| home.prepare_frame(spec.launch.as_ref(), cx));
         };
         ensure!(
             self.destination().as_ref() == Some(&target),
@@ -72,6 +81,20 @@ impl Desk {
         };
         Ok(!loading_files && ready)
     }
+}
+
+fn worktree_routes(client: &Client, machine: &Machine) -> Result<Routes> {
+    ensure!(
+        client.is_worktree_preview()
+            && client.verified_server_id() == Some(machine.id.as_str())
+            && client.machine_scope(machine).is_some(),
+        "Expected the verified worktree machine."
+    );
+    Ok(Routes {
+        local: Some(client.clone()),
+        peers: vec![(machine.id.clone(), client.clone())],
+        ..Default::default()
+    })
 }
 
 fn file_destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
@@ -225,6 +248,30 @@ mod tests {
             "panes":[{"id":"page","workspaceId":"w","providerId":"codevisor","paneType":"chat",
                 "title":"Tab","resourceKind":"session","resourceId":Uuid::nil(),"revision":1,"createdAt":"1"}]
         })).unwrap()
+    }
+
+    #[test]
+    fn new_chat_routes_only_the_bound_read_only_worktree_installation() {
+        let mut machine: Machine = serde_json::from_value(json!({
+            "id":"dev", "machineId":"installation", "name":"Studio", "version":"1", "platform":"linux"
+        })).unwrap();
+        let preview = Client::read_only_worktree(1375, 27, "boot".into()).unwrap();
+        assert!(worktree_routes(&preview, &machine).is_err());
+        preview.bind_local(&machine).unwrap();
+        let routes = worktree_routes(&preview, &machine).unwrap();
+        assert_eq!(routes.peers.len(), 1);
+        assert!(routes.approved("dev", &preview));
+        assert!(routes.lookup("dev").unwrap().is_worktree_preview());
+        assert_eq!(
+            routes.local.unwrap().connection_id(),
+            preview.connection_id()
+        );
+
+        let writable = Client::worktree(1375, 27, "boot".into()).unwrap();
+        writable.bind_local(&machine).unwrap();
+        assert!(worktree_routes(&writable, &machine).is_err());
+        machine.machine_id = Some("replacement".into());
+        assert!(worktree_routes(&preview, &machine).is_err());
     }
 
     #[test]

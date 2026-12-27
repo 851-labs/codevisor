@@ -38,7 +38,7 @@ test "the draft and selected project survive a trip through a workspace" {
     let workspace = Workspace { name: "Build", project: "Code", id: "w" }
     let project = Project { name: "Code", id: "p" }
     let nav = Navigation { projects: [move project], workspaces: [move workspace] }
-    let state = State { navigation: move nav, draft: ui.TextField { value: "Draft" } }
+    let state = State { navigation: move nav, draft: Prompt.new("Draft") }
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
@@ -55,7 +55,7 @@ test "the draft and selected project survive a trip through a workspace" {
     assert state.workspace == .Some(0)
     scene.input_with(mut state, .Activate { id: list.child("new") }, draw, on)
     assert state.workspace is .None
-    assert state.draft.value == "Draft"
+    assert state.draft.value() == "Draft"
     assert state.project == .Some(0)
 }
 
@@ -96,7 +96,7 @@ test "browser and terminal tabs reject late chat replies and preserve the main d
     let s = State { navigation: Navigation { workspaces: [move w] }, workspace: .Some(0) }
     request(mut s)
     s.reader.pending = true
-    s.drafts[0].field.value = "unsent"
+    s.drafts[0].field = Prompt.new("unsent")
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
     let list = ui.key("root").child("sidebar").child("workspaces")
@@ -116,5 +116,5 @@ test "browser and terminal tabs reject late chat replies and preserve the main d
     scene.input_with(mut s, .Activate { id: list.child("ws") }, draw, on)
     assert s.reader.wanted == "main"
     assert s.active_draft == .Some(0)
-    assert s.drafts[0].field.value == "unsent"
+    assert s.drafts[0].field.value() == "unsent"
 }

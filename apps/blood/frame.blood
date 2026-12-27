@@ -2,6 +2,10 @@ namespace codevisor
 
 @derive(std.Json) struct Frame {
     navigation: Navigation
+    harness: str = ""
+    model: str = ""
+    effort: str = ""
+    draft: str = ""
     metal: str = ""
     page: Option<Reply> = .None
     preview: bool = false
@@ -44,7 +48,37 @@ fn place_page(mut s: State, page: Reply) -> bool {
 
 fn prepare_frame(mut s: State, frame: Frame) -> bool {
     s.sidebar = frame.sidebar
+    if !frame.harness.is_empty() || !frame.model.is_empty() || !frame.effort.is_empty() {
+        if frame.page is .Some(_) || frame.harness.is_empty() || frame.model.is_empty() { return false }
+        let found: Option<Choice> = .None
+        for i in 0..s.navigation.catalog.len() {
+            let provider = s.navigation.catalog[i]
+            if provider.id != frame.harness { continue }
+            for j in 0..provider.models.len() {
+                if provider.models[j].id != frame.model { continue }
+                if found is .Some(_) { return false }
+                found = .Some(Choice { provider: i, model: j })
+            }
+        }
+        let .Some(choice) = found else { return false }
+        let _ = on(mut s, .SelectModel { choice }, ui.Cmds.new<Msg>())
+        if s.model != found { return false }
+        if !frame.effort.is_empty() {
+            let levels = s.navigation.catalog[choice.provider].efforts
+            let index = for j in 0..levels.len() {
+                if levels[j].id == frame.effort { break j }
+            } else { return false }
+            let _ = on(mut s, .Reasoning { index }, ui.Cmds.new<Msg>())
+            if s.effort != .Some(index) { return false }
+        }
+    }
     if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if !frame.draft.is_empty() {
+        if frame.draft.len() > 65536 || !frame.follow.is_empty() { return false }
+        let line = DraftLine { target: s.active_draft, revision: 0, start: 0, end: 0 }
+        if !active_line(s, line) { return false }
+        let _ = on(mut s, .DraftKey { line, key: .Insert { text: frame.draft.clone() } }, ui.Cmds.new<Msg>())
+    }
     if frame.preview {
         let _ = on(mut s, .PreviewFile { route: s.reader.wanted.clone() }, ui.Cmds.new<Msg>())
         if !previewing(s) { return false }

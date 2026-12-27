@@ -1,0 +1,94 @@
+namespace codevisor
+
+struct Prompt {
+    doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
+    selection: ui.FieldSelection = ui.FieldSelection {}
+}
+
+fn Prompt.new(move value: str) -> Prompt {
+    Prompt { doc: ui.doc.Document.new(move value, ui.doc.HistoryLimit {}) }
+}
+
+fn Prompt.value(p: Prompt) -> view str from { p } { p.doc.text() }
+
+fn Prompt.selected(p: Prompt) -> view str from { p } {
+    let a = p.selection.anchor
+    let b = p.selection.caret
+    p.value()[std.num.min(a, b)..std.num.max(a, b)]
+}
+
+fn Prompt.select(mut p: Prompt, anchor: u64, caret: u64) {
+    let a = ui.doc.boundary(p.value(), anchor, .Before)
+    let b = ui.doc.boundary(p.value(), caret, .Before)
+    p.selection = ui.FieldSelection { anchor: a, caret: b }
+}
+
+fn Prompt.apply(mut p: Prompt, edit: ui.doc.Edit) {
+    let rev = p.doc.rev()
+    if p.doc.apply(rev, edit) is .Some(delta) {
+        let at = delta.at + delta.inserted_len
+        let caret = ui.doc.boundary(p.value(), at, .After)
+        p.selection = ui.FieldSelection { anchor: caret, caret }
+    }
+}
+
+fn clean_insertion(value: str) -> str {
+    let text = ""
+    let at = 0u64
+    let cr = false
+    while at < value.len() {
+        let c = std.text.decode_char(value, at)
+        at += c.len
+        if c.c == 10u32 && cr { cr = false; continue }
+        cr = c.c == 13u32
+        if cr || c.c == 10u32 || c.c == 0x2028 || c.c == 0x2029 || c.c == 0x85 {
+            text.push("\n")
+        } else if c.c == 9u32 || (c.c >= 32 && (c.c < 127 || c.c >= 160)) {
+            text.push_char(c.c)
+        }
+    }
+    move text
+}
+
+fn Prompt.replace(mut p: Prompt, text: str) {
+    let s = ui.doc.Selection { anchor: p.selection.anchor, caret: p.selection.caret }
+    if text.len() + p.value().len() - p.selected().len() > 65536 { return }
+    if p.selected() == text {
+        let end = std.num.max(s.anchor, s.caret)
+        p.select(end, end)
+        return
+    }
+    p.apply(.Replace { selection: s, text: text.clone() })
+}
+
+fn Prompt.insert(mut p: Prompt, text: str) {
+    if text.len() > 65536 { return }
+    let value = clean_insertion(text)
+    if !value.is_empty() { p.replace(value) }
+}
+
+fn Prompt.remove(mut p: Prompt, forward: bool) {
+    let at = p.selection.caret
+    if at == p.selection.anchor {
+        if forward && at < p.value().len() {
+            p.selection.caret = ui.doc.boundary(p.value(), at + 1, .After)
+        } else if !forward && at > 0 {
+            p.selection.caret = ui.doc.boundary(p.value(), at - 1, .Before)
+        } else { return }
+    }
+    p.replace("")
+}
+
+fn Prompt.change(mut p: Prompt, change: ui.FieldChange) {
+    if change.basis is .Some(rev) && rev != p.doc.rev() { return }
+    if change.operation is .Undo { p.apply(.Undo); return }
+    if change.operation is .Redo { p.apply(.Redo); return }
+    p.select(change.selection.anchor, change.selection.caret)
+    match change.operation {
+        .Backspace => p.remove(false)
+        .ForwardDelete => p.remove(true)
+        .Cut => p.replace("")
+        .Type | .Commit | .Paste => p.insert(change.text)
+        _ => {}
+    }
+}

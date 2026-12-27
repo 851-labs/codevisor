@@ -11,6 +11,11 @@ enum Parameter {
 }
 
 impl Setting {
+    #[cfg(feature = "ui-frames")]
+    pub fn frame_effort(&self) -> bool {
+        self.parameter() && self.kind() == Parameter::Reasoning
+    }
+
     pub(crate) fn parameter(&self) -> bool {
         !self.model() && !self.mode() && !self.options.is_empty()
     }

@@ -4,7 +4,7 @@ priv fn drafting() -> State {
     let chat = Tab { id: "main", title: "Main" }
     let side = Tab { id: "side", title: "Side" }
     let workspace = Workspace { name: "Example", project: "Project", id: "w", home: .Some(move chat), tabs: [move side] }
-    State { navigation: Navigation { workspaces: [move workspace] }, draft: ui.TextField { value: "Unsent" } }
+    State { navigation: Navigation { workspaces: [move workspace] }, draft: Prompt.new("Unsent") }
 }
 
 priv fn arrive(mut s: State) {
@@ -14,6 +14,29 @@ priv fn arrive(mut s: State) {
 
 priv fn type_change(text: str) -> ui.FieldChange {
     ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() }
+}
+
+test "delayed line changes cannot paste or cut into a different or newer draft" {
+    let s = drafting()
+    s.workspace = .Some(0)
+    arrive(mut s)
+    let target = s.active_draft
+    let line = DraftLine { target, revision: 0, start: 0, end: 0 }
+    assert active_line(s, line)
+    s.tab = .Some(0)
+    arrive(mut s)
+    assert !active_line(s, line)
+    let _ = on(mut s, .DraftKey { line, key: .Insert { text: "Late" } }, ui.Cmds.new<Msg>())
+    assert s.drafts[0].field.value().is_empty() && s.drafts[1].field.value().is_empty()
+    s.tab = .None
+    arrive(mut s)
+    let delayed = projected_change(line, ui.FieldSelection {}, type_change("Old"))
+    edit_draft(mut s, target, type_change("Today"))
+    s.drafts[0].field.select(0, 5)
+    let _ = on(mut s, move delayed, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .DraftKey { line, key: .Cut }, ui.Cmds.new<Msg>())
+    assert s.drafts[0].field.selected() == "Today"
+    assert s.draft.value() == "Unsent"
 }
 
 test "new chat and each visited conversation keep separate text, selection and undo" {
@@ -33,12 +56,12 @@ test "new chat and each visited conversation keep separate text, selection and u
     arrive(mut s)
     assert s.active_draft == .Some(0)
     assert s.drafts.len() == 2
-    assert s.drafts[0].field.value == "One"
+    assert s.drafts[0].field.value() == "One"
     assert s.drafts[0].field.selection.caret == 3
     edit_draft(mut s, .Some(0), ui.FieldChange { operation: .Undo, selection: ui.FieldSelection {} })
-    assert s.drafts[0].field.value == ""
-    assert s.drafts[1].field.value == "Two"
-    assert s.draft.value == "Unsent"
+    assert s.drafts[0].field.value() == ""
+    assert s.drafts[1].field.value() == "Two"
+    assert s.draft.value() == "Unsent"
 }
 
 test "the composer is not editable during loading, after rejection or through a different chat" {
@@ -53,7 +76,7 @@ test "the composer is not editable during loading, after rejection or through a 
     s.bots = true
     request(mut s)
     edit_draft(mut s, .Some(0), type_change("Hidden"))
-    assert s.drafts[0].field.value.is_empty()
+    assert s.drafts[0].field.value().is_empty()
 }
 
 test "the composer border frames the transcript column at the measured Swift inset" {

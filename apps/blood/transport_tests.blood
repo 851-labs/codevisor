@@ -46,7 +46,7 @@ test "a mismatched reply is rejected without retrying in a loop" {
 }
 
 test "model discovery preserves typed filters and ignores late catalog updates after navigation" {
-    let s = State { menu: .Models, query: "near", discovery: .Loading, draft: ui.TextField { value: "Keep" } }
+    let s = State { menu: .Models, query: "near", discovery: .Loading, draft: Prompt.new("Keep") }
     let cmds = ui.Cmds.new<Msg>()
     s.reader.wanted = "@models"
     s.reader.reply = .Some(Reply { route: "@models", ok: true, waiting: true })
@@ -61,7 +61,7 @@ test "model discovery preserves typed filters and ignores late catalog updates a
     assert s.discovery == .Ready
     assert s.navigation.catalog.len() == 1
     assert s.query == "near"
-    assert s.draft.value == "Keep"
+    assert s.draft.value() == "Keep"
     assert s.model is .None
     s.reader.wanted = "session"
     s.reader.reply = .Some(Reply { route: "session", ok: true })

@@ -2,7 +2,21 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { acceptsBoot } from "./records.mjs"
-import { projectCatalog, projectNavigation } from "./worktree.mjs"
+import { hasSandboxChoices, projectCatalog, projectNavigation } from "./worktree.mjs"
+
+test("one worktree machine needs a verified alternative for a run location label", () => {
+  const entry = { id: "example", provider: "org.example", name: "Example" }
+  assert.equal(hasSandboxChoices({ profiles: [entry] }), true)
+  for (const profiles of [
+    undefined,
+    [],
+    [null],
+    [entry, { ...entry, id: "EXAMPLE" }],
+    [{ ...entry, provider: "." }],
+    [{ ...entry, name: " " }]
+  ])
+    assert.equal(hasSandboxChoices({ profiles }), false)
+})
 
 const boot = { bootId: "boot", pid: 7, port: 3333 }
 const health = { ok: true, database: "ready", processId: 7, bootId: "boot", version: "dev" }
