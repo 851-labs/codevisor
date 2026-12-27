@@ -7,6 +7,42 @@ export function buildEnvironment(source) {
   return env
 }
 
+const desktop = "codevisor-desktop"
+const uiLibraries = [
+  "desktop-ui",
+  "desktop-chat",
+  "desktop-browser",
+  "desktop-transcript",
+  "desktop-inspector"
+]
+
+export function uiTestArgs(args) {
+  const command = ["test", "--locked", "--all-features"]
+  const separator = args.indexOf("--")
+  const end = separator < 0 ? args.length : separator
+  const options = args.slice(0, end)
+  const index = options.findIndex((arg) => arg === "--only" || arg.startsWith("--only="))
+  if (index === -1) {
+    const suites = [desktop, ...uiLibraries]
+    return [...command, "--bins", "--lib", ...suites.flatMap((name) => ["-p", name]), ...args]
+  }
+
+  const inline = options[index] !== "--only"
+  const name = inline ? options[index].slice("--only=".length) : options[index + 1]
+  if (![desktop, ...uiLibraries, "desktop-media", "desktop-core"].includes(name))
+    throw new Error("Choose one desktop UI test package after --only.")
+  options.splice(index, inline ? 1 : 2)
+  if (
+    options.some((arg) =>
+      /^(?:-p|--(?:only|package|workspace|all|all-targets|bins?|lib|tests?)(?:$|=))/.test(arg)
+    )
+  )
+    throw new Error("Use --only without other package or target selectors.")
+
+  const target = name === desktop ? ["--bins"] : ["--lib", "-p", name]
+  return [...command, "-p", desktop, ...target, ...options, ...args.slice(end)]
+}
+
 export function softwareRendering(environment, arch = process.arch, exists = existsSync) {
   const backend = environment.GDK_BACKEND?.split(",")[0].trim()
   const preferX11 = environment.DISPLAY && (!backend || backend === "*" || backend === "x11")

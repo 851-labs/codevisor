@@ -8,8 +8,65 @@ import {
   buildEnvironment,
   developmentCloud,
   macInfoPlist,
-  softwareRendering
+  softwareRendering,
+  uiTestArgs
 } from "../dev-config.mjs"
+
+const testOptions = ["test", "--locked", "--all-features"]
+const desktop = "codevisor-desktop"
+const libraries = [
+  "desktop-ui",
+  "desktop-chat",
+  "desktop-browser",
+  "desktop-transcript",
+  "desktop-inspector"
+]
+
+test("the default UI command retains the desktop and library suites and extra Cargo arguments", () => {
+  const extra = ["-p", "desktop-media", "a_filter", "--", "--only"]
+  assert.deepEqual(uiTestArgs(extra), [
+    ...testOptions,
+    "--bins",
+    "--lib",
+    ...[desktop, ...libraries].flatMap((name) => ["-p", name]),
+    ...extra
+  ])
+})
+
+test("focused suites keep the desktop feature graph and only run the requested test target", () => {
+  assert.deepEqual(uiTestArgs(["--only", desktop]), [...testOptions, "-p", desktop, "--bins"])
+  for (const name of [...libraries, "desktop-core", "desktop-media"]) {
+    const args = ["--offline", "--only", name, "copy", "--", "--exact", "--nocapture"]
+    const expected = [
+      ...testOptions,
+      "-p",
+      desktop,
+      "--lib",
+      "-p",
+      name,
+      "--offline",
+      "copy",
+      "--",
+      "--exact",
+      "--nocapture"
+    ]
+    assert.deepEqual(uiTestArgs(args), expected)
+    assert.deepEqual(uiTestArgs(["--only=" + name, "--offline", ...args.slice(3)]), expected)
+  }
+})
+
+test("conflicting, missing and unrecognized UI test suites fail before starting Cargo", () => {
+  for (const args of [
+    ["--only"],
+    ["--only", "unknown"],
+    ["--only="],
+    ["--only", desktop, "--only=desktop-browser"],
+    ["--only", "desktop-chat", "--bins"],
+    ["--workspace", "--only", desktop],
+    ["--only", desktop, "-p", "desktop-ui"]
+  ])
+    assert.throws(() => uiTestArgs(args), /--only/)
+})
 
 test("the worktree launcher discovers only the local development Cloud origin", (t) => {
   const repo = mkdtempSync(join(tmpdir(), "rust-dev-cloud-"))
