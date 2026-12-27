@@ -1,4 +1,4 @@
-use desktop_ui::{Spinner, column, icon, muted, row};
+use desktop_ui::{Spinner, choices, column, icon, muted, row, system_icon};
 use gpui::{
     App, Div, ElementId, Entity, FontWeight, Pixels, Role, Stateful, Window, div, prelude::*, px,
 };
@@ -20,7 +20,25 @@ pub(crate) fn sheet() -> Div {
 }
 
 pub(crate) fn menu_sheet() -> Div {
-    sheet().gap(px(4.)).p(px(5.)).text_size(px(13.))
+    sheet().gap(px(4.)).p(px(5.)).pb(px(4.)).text_size(px(13.))
+}
+
+pub fn project_symbol(image: IconName) -> &'static str {
+    match image {
+        IconName::Folders => "folder",
+        IconName::GitBranchPlus => "arrow.trianglehead.branch",
+        IconName::GitBranch => "arrow.triangle.branch",
+        IconName::Settings => "gearshape.fill",
+        IconName::Plus => "plus",
+        _ => "folder.fill",
+    }
+}
+
+fn menu_image(image: IconName, cx: &App) -> impl IntoElement + use<> {
+    system_icon(project_symbol(image), image, 16)
+        .points(12)
+        .natural_size()
+        .color(choices::group_label(cx))
 }
 
 pub(crate) fn menu_choice(
@@ -38,13 +56,23 @@ pub(crate) fn menu_choice(
         .pl(px(11.))
         .pr(px(2.))
         .when(active, |view| view.aria_active_descendant())
+        .when(!active, |view| view.text_color(choices::menu_label(cx)))
         .child(
-            div()
-                .w(px(12.))
+            row()
+                .w(px(14.))
+                .mr(px(-2.))
                 .flex_none()
-                .when(selected, |view| view.child(icon(IconName::Check, 12.))),
+                .justify_center()
+                .when(selected, |view| {
+                    view.child(
+                        system_icon("checkmark", IconName::Check, 14)
+                            .points(12)
+                            .natural_size()
+                            .color(choices::menu_label(cx)),
+                    )
+                }),
         )
-        .child(icon(image, 16.).text_color(cx.theme().muted_foreground))
+        .child(menu_image(image, cx))
 }
 
 pub(crate) fn menu_action(
@@ -59,8 +87,9 @@ pub(crate) fn menu_action(
         .flex_1()
         .pl(px(31.))
         .gap(px(8.))
-        .child(icon(image, 16.).text_color(cx.theme().muted_foreground))
-        .child(title)
+        .when(!active, |view| view.text_color(choices::menu_label(cx)))
+        .child(menu_image(image, cx))
+        .child(div().min_w_0().truncate().child(title))
 }
 
 pub(crate) fn heading(title: impl Into<gpui::SharedString>) -> Div {

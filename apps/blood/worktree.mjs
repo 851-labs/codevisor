@@ -11,6 +11,8 @@ import { Inspector } from "./inspector.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { pinPanel } from "./pin-panel.mjs"
+import { localProjects } from "./project-choices.mjs"
+import { projectStars } from "./project-stars.mjs"
 import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
@@ -141,6 +143,15 @@ export async function worktree(
   if (before.id !== after.id || before.machineId !== after.machineId)
     throw new Error("Machine changed while loading workspaces")
   const { routes, ...view } = projectNavigation(after, navigation)
+  view.projects = localProjects(after, navigation)
+  const stars = projectStars({
+    repo,
+    info: after,
+    navigation,
+    view,
+    preferences,
+    get: frame ? undefined : checkedRead
+  })
   view.observed_ms = Date.now()
   view.has_sandbox_choices = profiles
   if (reportUpdates) view.has_updates = true
@@ -463,6 +474,7 @@ export async function worktree(
     archive: actions?.archive,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : pins.change,
+    star: frame ? undefined : stars.change,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {
       stop.abort()

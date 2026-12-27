@@ -94,6 +94,22 @@ export async function frameActions(values, frame, open) {
     validatePalette(values)
     frame.palette = true
   }
+  if (values.projects) {
+    if (!singleFlag(values.projects) || !singleFlag(values.worktree))
+      throw new Error("Use --projects once with --worktree.")
+    const allowed = new Set([
+      ...sharedFlags,
+      "no-build",
+      "projects",
+      "harness",
+      "model",
+      "effort",
+      "draft-stdin"
+    ])
+    const conflict = Object.keys(values).find((flag) => !allowed.has(flag) && values[flag] != null)
+    if (conflict) throw new Error(`--projects cannot be used with --${conflict}.`)
+    frame.projects = true
+  }
   if (values.updates) {
     if (!singleFlag(values.updates) || !singleFlag(values.worktree))
       throw new Error("Use --updates once with --worktree.")

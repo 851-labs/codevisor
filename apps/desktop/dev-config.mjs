@@ -14,7 +14,8 @@ const uiLibraries = [
   "desktop-chat",
   "desktop-browser",
   "desktop-transcript",
-  "desktop-inspector"
+  "desktop-inspector",
+  "desktop-projects"
 ]
 
 export function uiTestArgs(args) {

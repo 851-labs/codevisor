@@ -50,7 +50,7 @@ export async function runReader(
   cwd,
   input,
   open,
-  { submit, start, favorite, pin, rename, archive, toggle, files, picture, original, close }
+  { submit, start, favorite, pin, star, rename, archive, toggle, files, picture, original, close }
 ) {
   const child = spawn(program, ["--reader"], { cwd, stdio: ["pipe", "pipe", "inherit"] })
   const done = once(child, "close").then(async (result) => {
@@ -84,11 +84,15 @@ export async function runReader(
         child.stdin.write(JSON.stringify(reply) + "\n")
         continue
       }
-      if (/^@(toggle|pin|rename|archive):/.test(route)) {
+      if (/^@(toggle|pin|project-star|rename|archive):/.test(route)) {
         const key = route.split(":", 1)[0]
-        const change = { "@toggle": toggle, "@pin": pin, "@rename": rename, "@archive": archive }[
-          key
-        ]
+        const change = {
+          "@toggle": toggle,
+          "@pin": pin,
+          "@project-star": star,
+          "@rename": rename,
+          "@archive": archive
+        }[key]
         const reply = (await change?.(route)) ?? { route: key, ok: false }
         if (child.stdin.destroyed) break
         child.stdin.write(JSON.stringify(reply) + "\n")

@@ -62,6 +62,7 @@ ui-frames = [
   "gpui_platform/test-support",
   "desktop-bots/ui-frames",
   "desktop-chat/ui-frames",
+  "desktop-projects/ui-frames",
   "dep:image"
 ]
 relay = ["desktop-account/relay"]

@@ -1,3 +1,5 @@
+mod sizing;
+
 use desktop_ui::{column, icon, row};
 use gpui::{Context, IntoElement, Render, Role, SharedString, Window, div, list, prelude::*, px};
 use gpui_component::{
@@ -40,10 +42,10 @@ impl ProjectPicker {
                 row()
                     .gap_1()
                     .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(search(&self.search, cx).aria_label("Search projects")),
+                        div().min_w_0().flex_1().child(
+                            desktop_ui::choices::search_field(&self.search, "Search projects", cx)
+                                .pl(px(29.)),
+                        ),
                     )
                     .when(self.combined() || partial || self.error.is_some(), |view| {
                         view.child(
@@ -273,7 +275,19 @@ impl ProjectPicker {
             })
             .when(!active, |star| star.opacity(0.))
             .hover(|style| style.bg(cx.theme().foreground.opacity(0.10)))
-            .child(icon(image, 13.))
+            .child(
+                desktop_ui::system_icon(
+                    if matches!(image, IconName::StarOff) {
+                        "star.slash"
+                    } else {
+                        "star"
+                    },
+                    image,
+                    14,
+                )
+                .points(12)
+                .natural_size(),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.toggle(&key, window, cx);
@@ -288,10 +302,11 @@ impl ProjectPicker {
         };
         let active = self.choices.matches.target() == Some(Target::Footer);
         row()
+            .group("project-footer")
             .flex_none()
             .border_t_1()
             .border_color(cx.theme().border)
-            .pt(px(5.))
+            .pt(px(4.))
             .child(
                 menu_action("project-action", title, image, active, cx)
                     .on_hover(
@@ -306,15 +321,16 @@ impl ProjectPicker {
                 |view| {
                     let target = self.routes.current.clone();
                     view.child(
-                        tool("add-project", IconName::Plus, "Add Project…").on_click(cx.listener(
-                            move |this, _, _, cx| {
+                        tool("add-project", IconName::Plus, "Add Project…")
+                            .when(!active, |button| button.opacity(0.))
+                            .group_hover("project-footer", |button| button.opacity(1.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 if matches!(this.page, Page::Projects)
                                     && target.same(&this.routes.current)
                                 {
                                     this.emit_add_target(cx);
                                 }
-                            },
-                        )),
+                            })),
                     )
                 },
             )

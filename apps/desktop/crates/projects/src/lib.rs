@@ -23,6 +23,7 @@ pub use picker::ProjectPicker;
 pub use preferences::ProjectPreferences;
 pub use routes::RepositoryHost;
 pub use session_import::offer_session_import;
+pub use widgets::project_symbol;
 pub use worktree::{
     PreparedWorktree, WorktreeAttempt, WorktreeLog, WorktreeSetupFailure, prepare,
     prepare_worktree, prepare_worktree_with_log,

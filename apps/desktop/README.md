@@ -50,7 +50,7 @@ On macOS and Linux, use `node apps/desktop/dev.mjs run-ui` when alternating betw
 
 The `transcript` group adjusts line height, paragraph and heading spacing, the gap before a list, list indentation and code panels. Spacing supports fractional logical pixels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
 
-Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, browser and inspector suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
+Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, browser, inspector and project suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
 
 ```sh
 node apps/desktop/dev.mjs test-ui --only desktop-transcript copy_confirms
@@ -58,7 +58,7 @@ node apps/desktop/dev.mjs test-ui --only codevisor-desktop
 node apps/desktop/dev.mjs test-ui --only desktop-media
 ```
 
-The focused command accepts the six default packages, `desktop-media` and `desktop-core`. On macOS, run media separately when iterating on the app. Its PDF tests enable embedded fonts and character maps that otherwise cause Cargo to build additional variants of the chat and desktop test executables.
+The focused command accepts the default packages, `desktop-media` and `desktop-core`. On macOS, run media separately when iterating on the app. Its PDF tests enable embedded fonts and character maps that otherwise cause Cargo to build additional variants of the chat and desktop test executables.
 
 On macOS and Linux, the debug frame command uses GPUI's offscreen renderer with a temporary profile and a read-only connection to the checkout's running `bun run dev` server. It opens no app window and requests no screen recording permission. Native window controls, backdrop materials, focus and hover can differ from a visible app. Interactive plugins remain unloaded. Their cards show the plugin and tool names from the transcript.
 
@@ -83,6 +83,8 @@ Use `--rename` with a single local chat or file tab in either client’s worktre
 Use `--palette` in either client's worktree frame to open the real command palette over New Chat, a local chat, a file or the Bots view. The capture waits for the underlying content and never activates a result. Omit draft, thread, drawer, inspector and other overlay options.
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
+
+Use `--projects` on a New Chat worktree frame in either client to inspect the project chooser. You can supply a draft and a model selection. The picker stays anchored to its button as the composer changes size.
 
 If the frame specifies a model, the renderer can inspect only its harness. Add `--models` to open the picker and discover all available harnesses. The renderer checks that the selected option or first available row is visible. You can combine it with a draft or a model choice.
 

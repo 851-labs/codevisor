@@ -54,32 +54,45 @@ priv fn replace_template(mut window: ui.Window, name: str, style: SymbolStyle, c
     window.replace_image(slot, pixels, edge, edge)
 }
 
-struct SidebarImage {
+struct TemplateImage {
     side: u64 = 0
     name: str = ""
     scale: u64 = 0
-    dark: bool = false
+    backdrop: u32 = 0
+    tint: u32 = 0
+    points: f32 = 0.0
+    weight: u8 = 0u8
     image: ui.ImageId = ui.ImageId.none()
 }
 
-priv fn SidebarImage.prepare(mut icon: SidebarImage, mut window: ui.Window, name: str, side: u64, scale: u64, colors: Palette) -> bool needs { ui.WindowHost, SystemAppearance } {
-    if icon.scale == scale && icon.dark == colors.dark && icon.name == name && icon.side == side { return false }
-    let style = SymbolStyle { scale, points: 12.0, side, weight: 0u8 }
-    let coverage = template_coverage(ink(colors.panel), ink(colors.secondary_label))
-    let image = template_image(mut window, name, style, colors.secondary_label, coverage, icon.image)
-    icon = SidebarImage { name: name.clone(), side, scale, dark: colors.dark, image }
+fn TemplateImage.prepare(mut icon: TemplateImage, mut window: ui.Window, name: str, style: SymbolStyle, backdrop: u32, tint: u32) -> bool needs { ui.WindowHost, SystemAppearance } {
+    if icon.scale == style.scale && icon.tint == tint && icon.backdrop == backdrop &&
+        icon.name == name && icon.side == style.side && icon.points == style.points && icon.weight == style.weight { return false }
+    let coverage = template_coverage(ink(backdrop), ink(tint))
+    let image = template_image(mut window, name, style, tint, coverage, icon.image)
+    icon = TemplateImage { name: name.clone(), side: style.side, scale: style.scale, points: style.points, weight: style.weight, tint, backdrop, image }
     true
+}
+
+fn TemplateImage.draw(icon: TemplateImage, mut v: ui.View<Msg>, key: str, side: f32, fallback: str, tint: u32) {
+    if icon.image.is_none() || icon.name != fallback {
+        symbol(mut v, key, fallback, 12.0, side, tint)
+    } else {
+        v.image(key, ui.Size { w: side, h: side }, icon.image)
+        v.decorative()
+    }
 }
 
 fn prepare_sidebar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
     if s.drawer != .Sidebar && (!s.sidebar || s.compact_sidebar) { return false }
     let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
+    let style = SymbolStyle { scale, points: 12.0, side: 16, weight: 0u8 }
     let changed = false
     if !s.navigation.machine.is_empty() && !s.navigation.workspaces.is_empty() {
-        changed = s.machine_icon.prepare(mut window, s.navigation.symbol, 16, scale, s.colors)
+        changed = s.machine_icon.prepare(mut window, s.navigation.symbol, style, s.colors.panel, s.colors.secondary_label)
     }
     if updates_visible(s.navigation) {
-        changed = s.update_icon.prepare(mut window, "arrow.down.circle", 14, scale, s.colors) || changed
+        changed = s.update_icon.prepare(mut window, "arrow.down.circle", SymbolStyle { side: 14, ..style }, s.colors.panel, s.colors.secondary_label) || changed
     }
     changed
 }

@@ -1,0 +1,101 @@
+namespace codevisor
+
+fn project_size(nav: Navigation, mut v: ui.View<Msg>) -> ui.Size {
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let width = v.measure_text("Manage projects…", font)
+    let rows = ordered_projects(nav, "")
+    for choice in rows.choices {
+        width = std.num.max(width, v.measure_text(choice.title(nav), font))
+        if width >= 288.0 { break }
+    }
+    let count = rows.choices.len()
+    let height = 74.0 + count.to_f32() * 24.0
+    if rows.favorites > 0 && rows.favorites < count { height += 11.0 }
+    if nav.project_star_error { height += 22.0 }
+    ui.Size { w: std.num.clamp(std.f32.ceil(width) + 114.0, 220.0, 402.0), h: std.num.min(430.0, height) }
+}
+
+fn choice_divider(i: u64, colors: Palette, mut v: ui.View<Msg>) {
+    v.col("divider-${i}", ui.Box { h: .Fixed(11.0), pad: ui.Insets { left: 31.0, right: 11.0, top: 5.0, bottom: 5.0 } }) { mut v =>
+        let line = v.style(ui.Style { bg: .Some(ink(colors.separator)) })
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+    }
+}
+
+fn project_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
+    let panel = picker_panel(s.colors, mut v, 14.0)
+    let rows = ordered_projects(s.navigation, s.query)
+    let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
+    v.col("projects", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
+        chooser_search(s, s.query, .Projects { rows: rows.keys(s) }, mut v)
+        v.spacer("before", .Fill, .Fixed(4.0))
+        if s.navigation.project_star_error {
+            v.row("error", ui.Box { h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
+                label(mut v, "message", "Couldn’t load favorites", 12.0, ui.FACE_REGULAR, s.colors.body)
+            }
+        }
+        if rows.choices.is_empty() {
+            v.row("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                label(mut v, "hint", "No matching projects", 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+            }
+        } else {
+            v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
+                for i in 0..rows.choices.len() {
+                    if i > 0 && i == rows.favorites { choice_divider(i, s.colors, mut v) }
+                    let active = s.picker.active == .Some(i)
+                    project_item(s, rows.choices[i], active, i < rows.favorites, rect.w, mut v)
+                }
+            }
+        }
+        project_footer(s, rows.choices.len(), mut v)
+    }
+}
+
+priv fn project_item(s: State, choice: ProjectOption, active: bool, favorite: bool, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let style = selection(c, mut v, active)
+    let pad = ui.Insets { left: 11.0, right: 2.0 }
+    let name = choice.title(s.navigation)
+    v.row(choice.key(s.navigation), ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
+        v.on_click(.Project { index: choice.index })
+        v.describe_click_label(name)
+        if s.project == choice.index {
+            s.project_icons.check.draw(mut v, "check", 14.0, "checkmark", c.title)
+        } else { v.spacer("spacing", .Fixed(14.0), .Fill) }
+        v.spacer("gap", .Fixed(6.0), .Fill)
+        if choice.index is .None { s.project_icons.none.draw(mut v, "icon", 16.0, "folder", c.group_title) }
+        else { s.project_icons.folder.draw(mut v, "icon", 16.0, "folder.fill", c.group_title) }
+        v.spacer("after", .Fixed(8.0), .Fill)
+        project_label(name, width - 90.0, c.title, mut v)
+        let id = v.scope_id()
+        if s.navigation.can_star_projects && s.project_star is .None && (active || v.hover_within(id)) {
+            let action = if favorite { "Remove from Favorites" } else { "Add to Favorites" }
+            let button = IconButton {
+                title: "${action} — ${name}"
+                glyph: if favorite { "star.slash" } else { "star" }
+                size: 22.0, face: 12.0, side: 14.0, color: c.body
+            }
+            icon_button(mut v, "favorite", button, .ProjectStar { id: choice.id(s.navigation), favorite: !favorite })
+        }
+    }
+}
+
+priv fn project_label(name: str, width: f32, color: u32, mut v: ui.View<Msg>) {
+    v.col("title", ui.Box { w: .Fixed(width), h: .Fixed(18.0) }) { mut v =>
+        single_line(mut v, "label", name, 13.0, width, color)
+    }
+}
+
+priv fn project_footer(s: State, index: u64, mut v: ui.View<Msg>) {
+    v.spacer("list-end", .Fill, .Fixed(4.0))
+    let line = v.style(ui.Style { bg: .Some(ink(s.colors.separator)) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    v.spacer("bottom-gap", .Fill, .Fixed(4.0))
+    let item = selection(s.colors, mut v, s.picker.active == .Some(index))
+    v.row("manage", ui.Box { h: .Fixed(24.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 31.0 }, style: item }) { mut v =>
+        v.on_click(.ManageProjects)
+        v.describe_click_label("Manage projects…")
+        s.project_icons.manage.draw(mut v, "gear", 16.0, "gearshape.fill", s.colors.group_title)
+        project_label("Manage projects…", 140.0, s.colors.title, mut v)
+    }
+}

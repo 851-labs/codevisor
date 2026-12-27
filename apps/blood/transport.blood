@@ -49,6 +49,7 @@ namespace codevisor
     favorites: Vec<Favorite> = []
     favorite: bool = false
     pinned: Vec<str> = []
+    project_stars: Vec<str> = []
     pin_error: bool = false
     harnesses: Vec<HarnessStatus> = []
     bots: Vec<BotRow> = []
@@ -101,6 +102,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
             continue
         }
         let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
+            else if route.starts_with("@project-star:") { "@project-star" }
             else if route.starts_with("@pin:") { "@pin" }
             else if route.starts_with("@rename:") { "@rename" }
             else if route.starts_with("@archive:") { "@archive" }

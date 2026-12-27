@@ -1,0 +1,25 @@
+namespace codevisor
+
+struct ProjectIcons {
+    trigger: TemplateImage = TemplateImage {}
+    folder: TemplateImage = TemplateImage {}
+    none: TemplateImage = TemplateImage {}
+    check: TemplateImage = TemplateImage {}
+    manage: TemplateImage = TemplateImage {}
+    search: TemplateImage = TemplateImage {}
+}
+
+fn prepare_project_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    if s.workspace is .Some || s.bots { return false }
+    let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
+    let style = SymbolStyle { points: 12.0, weight: 0u8, side: 16, scale }
+    let symbol = if s.project is .Some { "folder.fill" } else { "folder" }
+    let c = s.colors
+    let changed = s.project_icons.trigger.prepare(mut window, symbol, style, c.glass, c.subtitle)
+    if s.menu != .Projects { return changed }
+    changed = s.project_icons.folder.prepare(mut window, "folder.fill", style, c.popover, c.group_title) || changed
+    changed = s.project_icons.none.prepare(mut window, "folder", style, c.popover, c.group_title) || changed
+    changed = s.project_icons.check.prepare(mut window, "checkmark", SymbolStyle { side: 14, ..style }, c.popover, c.title) || changed
+    changed = s.project_icons.manage.prepare(mut window, "gearshape.fill", style, c.popover, c.group_title) || changed
+    s.project_icons.search.prepare(mut window, "magnifyingglass", SymbolStyle { points: 13.0, ..style }, c.search, c.group_title) || changed
+}

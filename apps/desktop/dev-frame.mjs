@@ -32,6 +32,7 @@ function parseFrameArgs(args) {
       attachment: { type: "string", multiple: true },
       lightbox: { type: "boolean", multiple: true },
       models: { type: "boolean", multiple: true },
+      projects: { type: "boolean" },
       harness: { type: "string", multiple: true },
       model: { type: "string", multiple: true },
       effort: { type: "string", multiple: true },
@@ -71,6 +72,7 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  if (flags.projects) validateFlags(tokens, "--projects", projectFlags)
   if (tabs?.some((tab) => tab.startsWith("archive:"))) {
     validateSingleTab(flags, tokens, "--tab archive:<pane UUID>", archiveFlags)
   }
@@ -152,6 +154,7 @@ export function frameOptions(args, record) {
       ...(attachment ? { attachment } : {}),
       ...(values.lightbox ? { lightbox: true } : {}),
       ...(models ? { models: true } : {}),
+      ...(values.projects ? { projects: true } : {}),
       ...(launch ? { launch } : {}),
       ...(values.preview ? { preview: true } : {}),
       worked: values.worked,
@@ -185,9 +188,8 @@ function worktreePort(origin) {
   return Number(match[1])
 }
 
-const overlayFlags = [
+const displayFlags = [
   "worktree",
-  "tab",
   "size",
   "hide-sidebar",
   "scale",
@@ -197,12 +199,19 @@ const overlayFlags = [
   "no-build"
 ]
 
+const overlayFlags = [...displayFlags, "tab"]
+const choiceFlags = ["harness", "model", "effort"]
+const projectFlags = new Set([...displayFlags, "projects", "draft-stdin", ...choiceFlags])
 const archiveFlags = new Set(overlayFlags)
 const renameFlags = new Set([...overlayFlags, "rename"])
-const paletteFlags = new Set([...overlayFlags, "palette", "bots", "harness", "model", "effort"])
+const paletteFlags = new Set([...overlayFlags, "palette", "bots", ...choiceFlags])
 
 function validateSingleTab(flags, tokens, mode, allowed) {
   if (flags.tab?.length !== 1) throw new Error(`${mode} requires one --tab.`)
+  validateFlags(tokens, mode, allowed)
+}
+
+function validateFlags(tokens, mode, allowed) {
   const seen = new Set()
   for (const { kind, name } of tokens) {
     if (kind !== "option") continue

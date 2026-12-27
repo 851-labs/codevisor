@@ -1,12 +1,27 @@
-mod placement;
-
 use std::rc::Rc;
 
-use desktop_ui::{choices::PickerTrigger, icon, material, row};
+use desktop_ui::{
+    choices::{self, PickerTrigger},
+    icon, material, row,
+};
 use gpui::{App, ElementId, Entity, StyleRefinement, Window, div, prelude::*, px, relative};
 use gpui_kit_assets::IconName;
 
 use super::{ModelPicker, PickerEvent, PickerKind};
+
+impl choices::PopupPicker for ModelPicker {
+    fn popup_width(&self, _: &Window, _: &App) -> gpui::Pixels {
+        self.width
+    }
+
+    fn constrain_height(&mut self, height: Option<gpui::Pixels>) {
+        self.available_height = height;
+    }
+
+    fn reveal_after_layout(&mut self, window: &Window) {
+        ModelPicker::reveal_after_layout(self, window)
+    }
+}
 
 pub enum PickerChip<'a> {
     Model(Option<(&'a str, &'a str)>),
@@ -94,6 +109,6 @@ impl PickerChip<'_> {
             .trigger(trigger)
             .open(open)
             .on_open_change(move |open, window, cx| change(open, window, cx));
-        placement::anchored(id, popover, picker.cloned())
+        choices::anchored(id, popover, picker.cloned())
     }
 }

@@ -18,6 +18,7 @@ export const frameOptions = {
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
+  projects: { type: "boolean", multiple: true },
   palette: { type: "boolean", multiple: true },
   rename: { type: "boolean", multiple: true },
   updates: { type: "boolean", multiple: true },

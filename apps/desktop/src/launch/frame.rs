@@ -1,4 +1,4 @@
-use super::{Catalog, Launcher, ModelSelection};
+use super::{Catalog, Control, Launcher, Menu, ModelSelection};
 use crate::startup::frame::{Frame, LaunchChoice};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::{
@@ -50,7 +50,7 @@ impl Launcher {
             "The worktree launch machine is unavailable."
         );
         ensure!(
-            self.client.is_worktree_preview()
+            spec.matches_worktree(&self.client)
                 && self.client.verified_server_id() == Some(self.draft.machine.as_str())
                 && self.draft.target.pane().is_none()
                 && (self.draft.slot.is_none() || spec.opening && self.following_active()),
@@ -100,10 +100,14 @@ impl Launcher {
             cx.notify();
             return Ok(false);
         }
-        if spec.models {
-            return self.show_frame_models(window, cx);
+        if !spec.wants_picker() {
+            return Ok(true);
         }
-        Ok(true)
+        ensure!(!self.catalog.stale(), "The New Chat model catalog changed.");
+        if spec.projects {
+            return self.show_frame_projects(spec, window, cx);
+        }
+        self.show_frame_models(window, cx)
     }
 
     fn prepare_frame_choice(
@@ -121,7 +125,6 @@ impl Launcher {
     }
 
     fn show_frame_models(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<bool> {
-        ensure!(!self.catalog.stale(), "The New Chat model catalog changed.");
         if let Some(picker) = self.model_picker() {
             return picker
                 .read(cx)
@@ -134,6 +137,29 @@ impl Launcher {
             "The New Chat model chooser is unavailable."
         );
         Ok(false)
+    }
+
+    fn show_frame_projects(
+        &mut self,
+        spec: &Frame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        if spec.project_picker.get().is_none() {
+            ensure!(self.menu.is_none(), "Another New Chat menu is open.");
+            self.open_picker(Control::Project, window, cx);
+        }
+        let Some(Menu::Picker(Control::Project, picker)) = &self.menu else {
+            anyhow::bail!("The New Chat project picker is unavailable.");
+        };
+        let id = picker.entity_id();
+        ensure!(
+            *spec.project_picker.get_or_init(|| id) == id,
+            "The New Chat project picker changed during capture."
+        );
+        picker
+            .read(cx)
+            .projects_frame_ready(&self.client, window, cx)
     }
 }
 

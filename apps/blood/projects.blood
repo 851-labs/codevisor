@@ -1,0 +1,94 @@
+namespace codevisor
+
+@derive(Copy, Eq) struct ProjectOption { index: Option<u64> }
+
+struct ProjectRows {
+    choices: Vec<ProjectOption>
+    favorites: u64
+}
+
+@derive(Copy) struct ProjectKeys { active: Option<ProjectOption>, count: u64 }
+
+fn project_search() -> ui.Id {
+    picker_id().child("projects").child("filter").child("search")
+}
+
+fn project_port(query: str) -> ui.Id {
+    picker_id().child("projects").child("results:${query}")
+}
+
+fn ProjectOption.id(choice: ProjectOption, nav: Navigation) -> str {
+    if choice.index is .Some(i) { nav.projects[i].id.clone() } else { "" }
+}
+
+fn ProjectOption.key(choice: ProjectOption, nav: Navigation) -> str {
+    if choice.index is .Some(i) { "project:${nav.projects[i].id}" } else { "no-project" }
+}
+
+fn ProjectOption.title(choice: ProjectOption, nav: Navigation) -> str {
+    if choice.index is .Some(i) { nav.projects[i].name.clone() } else { "No project" }
+}
+
+fn project_option(nav: Navigation, id: str) -> Option<ProjectOption> {
+    if id.is_empty() { return .Some(ProjectOption { index: .None }) }
+    for i in 0..nav.projects.len() {
+        if !nav.projects[i].unavailable && nav.projects[i].id == id {
+            return .Some(ProjectOption { index: .Some(i) })
+        }
+    }
+    .None
+}
+
+fn ordered_projects(nav: Navigation, raw: str) -> ProjectRows {
+    let query = std.text.trim(raw)
+    let choices = Vec.new<ProjectOption>()
+    for id in nav.project_stars {
+        let .Some(choice) = project_option(nav, id) else { continue }
+        if matches(choice.title(nav), query) && !choices.contains(choice) { choices.push(choice) }
+    }
+    let favorites = choices.len()
+    if !has_pin(nav.project_stars, "") && matches("No project", query) {
+        choices.push(ProjectOption { index: .None })
+    }
+    for i in 0..nav.projects.len() {
+        let p = nav.projects[i]
+        if p.unavailable || !matches(p.name, query) || has_pin(nav.project_stars, p.id) { continue }
+        choices.push(ProjectOption { index: .Some(i) })
+    }
+    ProjectRows { choices: move choices, favorites }
+}
+
+fn ProjectRows.keys(rows: ProjectRows, s: State) -> ProjectKeys {
+    let count = rows.choices.len()
+    let active: Option<ProjectOption> = if s.picker.active is .Some(i) && i < count { .Some(rows.choices[i]) } else { .None }
+    ProjectKeys { active, count }
+}
+
+fn project_keys(mut v: ui.View<Msg>, s: State, rows: ProjectKeys) {
+    chooser_keys(mut v, false)
+    if rows.active is .Some(choice) {
+        v.on_key(.Enter, ui.Mods {}, .Project { index: choice.index })
+        if s.navigation.can_star_projects && s.project_star is .None {
+            let id = choice.id(s.navigation)
+            let favorite = !has_pin(s.navigation.project_stars, id)
+            v.on_key(.Tab, ui.Mods {}, .FocusProjectStar)
+            v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, .ProjectStar { id: move id, favorite })
+        }
+    } else if s.picker.active == .Some(rows.count) {
+        v.on_key(.Enter, ui.Mods {}, .ManageProjects)
+    }
+}
+
+fn follow_project(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu != .Projects || !s.picker.reveal { return false }
+    s.picker.reveal = false
+    let rows = ordered_projects(s.navigation, s.query)
+    for i in 0..rows.choices.len() {
+        let choice = rows.choices[i]
+        if s.picker.active is .Some(j) {
+            if j != i { continue }
+        } else if choice.index != s.project { continue }
+        return reveal_row(project_port(s.query), choice.key(s.navigation), 0.0, i == 0, mut scene) ?? false
+    }
+    false
+}

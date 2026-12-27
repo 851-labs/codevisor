@@ -179,6 +179,7 @@ if (["check", "test", "lint"].includes(command)) {
             start: client.start,
             favorite: picker.change,
             pin: client.pin,
+            star: client.star,
             rename: client.rename,
             archive: client.archive,
             toggle: client.toggle

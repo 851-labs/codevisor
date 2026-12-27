@@ -1,10 +1,8 @@
 use super::{Control, Launcher, Menu};
 use desktop_chat::model_picker::PickerTrigger;
 use desktop_ui::{material, row, system_icon};
-use gpui::{
-    Anchor, App, Context, Div, Focusable, Role, SharedString, StyleRefinement, div, prelude::*, px,
-};
-use gpui_component::{ActiveTheme, popover::Popover, tooltip::Tooltip};
+use gpui::{App, Context, Div, Role, SharedString, StyleRefinement, div, prelude::*, px};
+use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
 impl Launcher {
@@ -71,35 +69,28 @@ impl Launcher {
         )
     }
 
-    fn run_picker(&self, control: Control, cx: &Context<Self>) -> Popover {
+    fn run_picker(&self, control: Control, cx: &Context<Self>) -> impl IntoElement + use<> {
         let picker = match &self.menu {
             Some(Menu::Picker(active, picker)) if *active == control => Some(picker),
             _ => None,
         };
-        let (id, width, height) = match control {
-            Control::Project => ("project-picker", 280., 292.),
-            Control::Location => ("location-picker", 220., 132.),
+        let id = match control {
+            Control::Project => "project-picker",
+            Control::Location => "location-picker",
         };
         let bounds = StyleRefinement::default().mx(px(-5.)).my(px(-3.)).min_w_0();
-        material::picker_popover(id, cx)
-            .anchor(Anchor::BottomCenter)
-            .w(px(width))
-            .h(px(height))
+        let popover = material::picker_popover(id, cx)
             .trigger_style(bounds)
             .trigger(self.trigger(control, cx))
             .open(picker.is_some())
-            .when_some(picker, |popup, picker| {
-                popup
-                    .track_focus(&picker.focus_handle(cx))
-                    .child(picker.clone())
-            })
             .on_open_change(cx.listener(move |this, open, window, cx| {
                 if *open {
                     this.open_picker(control, window, cx);
                 } else if matches!(this.menu, Some(Menu::Picker(active, _)) if active == control) {
                     this.close_picker(cx);
                 }
-            }))
+            }));
+        desktop_ui::choices::anchored(id.into(), popover, picker.cloned())
     }
 
     fn trigger(&self, control: Control, cx: &Context<Self>) -> PickerTrigger {
@@ -112,17 +103,19 @@ impl Launcher {
             Control::Location => ("location", "Run location", "Where this chat's commands run"),
         };
         let (image, text) = match (control, self.draft.target.selection()) {
-            (Control::Project, None) => (IconName::Folder, "No project"),
+            (Control::Project, None) => (IconName::Folders, "No project"),
             (Control::Project, Some(project)) => (IconName::Folder, project.name.as_str()),
             (Control::Location, Some(project)) if project.new_worktree => {
                 (IconName::GitBranchPlus, "New worktree")
             }
             (Control::Location, _) => (IconName::Folder, "Project directory"),
         };
-        let text = match (control, self.draft.target.missing()) {
-            (Control::Project, Some(missing)) => missing.name.as_str(),
-            (Control::Location, Some(missing)) if missing.new_worktree => "New worktree",
-            _ => text,
+        let (image, text) = match (control, self.draft.target.missing()) {
+            (Control::Project, Some(missing)) => (IconName::Folder, missing.name.as_str()),
+            (Control::Location, Some(missing)) if missing.new_worktree => {
+                (IconName::GitBranchPlus, "New worktree")
+            }
+            _ => (image, text),
         };
         let value: SharedString = text.to_owned().into();
         let button = material::picker_button(id, cx)
@@ -148,10 +141,7 @@ impl Launcher {
 }
 
 fn run_label(image: IconName, value: SharedString, cx: &App) -> Div {
-    let name = match image {
-        IconName::GitBranchPlus => "arrow.triangle.branch",
-        _ => "folder",
-    };
+    let name = desktop_projects::project_symbol(image);
     material::control(cx)
         .gap(px(6.))
         .child(
@@ -163,6 +153,7 @@ fn run_label(image: IconName, value: SharedString, cx: &App) -> Div {
                 .child(
                     system_icon(name, image, 16)
                         .points(12)
+                        .natural_size()
                         .color(material::secondary(cx)),
                 ),
         )

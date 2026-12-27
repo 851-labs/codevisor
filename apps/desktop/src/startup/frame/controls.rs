@@ -7,10 +7,24 @@ impl Frame {
     }
 
     pub(crate) fn wants_overlay(&self) -> bool {
+        self.projects || self.opens_desk_overlay()
+    }
+
+    pub(super) fn opens_desk_overlay(&self) -> bool {
         self.palette || self.rename
     }
 
+    pub(crate) fn wants_picker(&self) -> bool {
+        self.models || self.projects
+    }
+
     pub(super) fn validate_controls(&self) -> Result<()> {
+        if self.projects {
+            ensure!(
+                !self.models && self.attachment.is_none(),
+                "--projects cannot be combined with --models or --attachment."
+            );
+        }
         if self.archive.is_some() {
             ensure!(
                 self.tab.is_none()
@@ -55,7 +69,7 @@ impl Frame {
         self.worked.is_some()
             || self.above_bottom != 0
             || self.tools
-            || self.models
+            || self.wants_picker()
             || self.opening
             || self.lightbox
             || self.preview
@@ -100,8 +114,8 @@ impl Frame {
                 "The sidebar drawer requires the sidebar enabled and the inspector closed."
             );
             ensure!(
-                !self.models && !self.lightbox,
-                "The sidebar drawer cannot open with the model chooser or lightbox."
+                !self.wants_picker() && !self.lightbox,
+                "The sidebar drawer cannot open with a New Chat picker or lightbox."
             );
         }
         Ok(())

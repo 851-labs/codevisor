@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum Menu { Closed, Projects, Models, Effort, File, Harnesses, Attach, Commands, Rename, Archive, Updates }
+@derive(Copy, Eq) enum Menu { Closed, Projects, ProjectOverview, Models, Effort, File, Harnesses, Attach, Commands, Rename, Archive, Updates }
 @derive(Copy, Eq) struct Choice { provider: u64, model: u64 }
 @derive(std.Json) struct Provider {
     id: str
@@ -152,10 +152,7 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
                     let choice = results[i]
                     let section = rows.heading(i)
                     if i != 0 && section {
-                        v.col("divider-${i}", ui.Box { h: .Fixed(11.0), pad: ui.Insets { left: 31.0, right: 11.0, top: 5.0, bottom: 5.0 } }) { mut v =>
-                            let line = v.style(ui.Style { bg: .Some(ink(s.colors.separator)) })
-                            v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
-                        }
+                        choice_divider(i, s.colors, mut v)
                     }
                     model_item(s, choice, section, s.picker.active == .Some(i), i < rows.favorites, width, mut v)
                 }
