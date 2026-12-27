@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { resolveConfiguration } from "./launch-config.mjs"
+import { frameCapabilities, resolveConfiguration } from "./launch-config.mjs"
 
 async function configuration(get, folder, selected) {
   return (await resolveConfiguration(get, folder, selected)).config
@@ -224,4 +224,49 @@ test("a failed identity check during inspection aborts the launch without a fall
     return { harnesses: [muse()] }
   }
   await assert.rejects(configuration(get, path, { ...choice, model: "lite" }), failure)
+})
+
+test("an explicit New Chat frame only inspects the selected harness", async () => {
+  const row = muse()
+  const { get, requests } = replies([row])
+  const result = await frameCapabilities(get, { ...choice, effort: "high" })
+  assert.deepEqual(requests, [{ harnessId: "muse-code" }])
+  assert.deepEqual(result, { harnesses: [row] })
+})
+
+test("a frame of the chooser keeps every provider and resolves model-specific effort", async () => {
+  const other = capability("garden", field("model", "model", "rose", "rose"))
+  const initial = muse()
+  const selected = muse("lite", "minimal")
+  for (const row of [initial, selected]) row.configOptions[0].id = "provider.model"
+  const { get, requests } = replies([other, initial], [selected])
+  const options = { ...choice, model: "lite", effort: "low", models: true }
+  const result = await frameCapabilities(get, options)
+  assert.deepEqual(requests, [{}, { harnessId: choice.harness, "config.provider.model": "lite" }])
+  assert.deepEqual(result, { harnesses: [other, selected] })
+  assert.equal(initial.configOptions[0].currentValue, "spark")
+  const unselected = replies([other, initial])
+  assert.deepEqual(await frameCapabilities(unselected.get, { models: true }), {
+    harnesses: [other, initial]
+  })
+  assert.deepEqual(unselected.requests, [{}])
+})
+
+test("frame discovery rejects stale effort, ambiguous results, and account replacement", async () => {
+  const changed = muse("lite", "minimal")
+  changed.harness.auth = { activeAccountId: "another-account" }
+  const duplicate = muse()
+  duplicate.configOptions[0].options.push({ value: "lite" })
+  for (const [first, second, reason] of [
+    [[muse()], [changed], /account changed/],
+    [[duplicate], [], /unavailable/],
+    [[muse(), muse()], [], /identify the selected harness/],
+    [[{ ...muse(), inspectionFailed: true }], [], /inspect the selected harness/],
+    [[muse()], [muse()], /confirm the selected model/],
+    [[muse()], [muse("lite", "minimal")], /effort is unavailable/]
+  ]) {
+    const { get } = replies(first, second)
+    const options = { harness: choice.harness, model: "lite", effort: "high" }
+    await assert.rejects(frameCapabilities(get, options), reason)
+  }
 })

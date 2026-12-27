@@ -15,6 +15,23 @@ enum FrameStep {
 }
 
 impl Launcher {
+    pub(crate) fn load_frame_models(&mut self, spec: &Frame, cx: &mut Context<Self>) {
+        if !spec.models
+            && let Some(choice) = spec.launch.as_ref()
+            && self.client.is_worktree_preview()
+            && let Some(query) = Catalog::preferred_directory(
+                &self.client,
+                self.cwd(),
+                &(choice.harness.clone(), choice.model.clone()),
+                cx,
+            )
+        {
+            self.request_models(query, false, cx);
+        } else {
+            self.reload(cx);
+        }
+    }
+
     pub(crate) fn prepare_frame(
         &mut self,
         spec: &Frame,
@@ -297,8 +314,33 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(capability()["configOptions"][0].clone());
-        for entry in [disabled, failed, missing, duplicate, fields] {
+        let mut conflicting = capability();
+        let mut collision = effort();
+        collision["id"] = conflicting["configOptions"][0]["id"].clone();
+        conflicting["configOptions"]
+            .as_array_mut()
+            .unwrap()
+            .push(collision);
+        for entry in [disabled, failed, missing, duplicate, fields, conflicting] {
             assert!(pick(vec![entry]).is_err());
+        }
+    }
+
+    #[test]
+    fn explicit_frames_require_consistent_account_markers_when_present() {
+        let active = json!({"id":"a","label":"Primary","isActive":true});
+        let other = json!({"id":"b","label":"Secondary","isActive":true});
+        for (auth, valid) in [
+            (json!({"accounts":[active]}), true),
+            (json!({"activeAccountId":"a","accounts":[active]}), true),
+            (json!({"activeAccountId":"b","accounts":[active]}), false),
+            (json!({"accounts":[active,other]}), false),
+            (json!({"activeAccountId":" "}), false),
+        ] {
+            let mut entry = capability();
+            entry["harness"]["auth"] = auth;
+            let step = ModelSelection::Empty.frame_step(&catalog(vec![entry]), Some(&choice(None)));
+            assert_eq!(step.is_ok(), valid);
         }
     }
 

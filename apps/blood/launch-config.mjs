@@ -24,6 +24,28 @@ export async function resolveConfiguration(get, path, choice) {
   }
 }
 
+export async function frameCapabilities(get, { harness, model, effort, models }) {
+  if (!harness && !model) return get("capabilities")
+  if (!identifier(harness) || !identifier(model)) throw new Error("Choose a harness and model.")
+  const query = new URLSearchParams({ harnessId: harness })
+  const catalog = await get(models ? "capabilities" : `capabilities?${query}`)
+  const initial = checkedScope(catalog, harness)
+  const field = offeredField(initial.options, "model", model)
+  let selected = initial
+  if (field.currentValue !== model) {
+    query.set(`config.${field.id}`, model)
+    selected = await confirm(get, query, initial.account, [
+      { kind: "model", id: field.id, value: model }
+    ])
+  }
+  if (effort !== undefined) offeredField(selected.options, "effort", effort)
+  return {
+    harnesses: catalog.harnesses.map((row) =>
+      row.harness.id === harness ? { ...row, configOptions: selected.options } : row
+    )
+  }
+}
+
 async function confirm(get, query, account, picks) {
   const scope = await inspect(get, query)
   if (scope.account !== account) throw new Error("The active harness account changed.")
@@ -37,9 +59,11 @@ async function confirm(get, query, account, picks) {
 }
 
 async function inspect(get, query) {
-  const catalog = await get(`capabilities?${query}`)
+  return checkedScope(await get(`capabilities?${query}`), query.get("harnessId"))
+}
+
+function checkedScope(catalog, id) {
   if (!Array.isArray(catalog?.harnesses)) throw new Error("Could not read harness capabilities.")
-  const id = query.get("harnessId")
   const matches = catalog.harnesses.filter((row) => row?.harness?.id === id)
   if (matches.length !== 1) throw new Error("Could not identify the selected harness.")
 

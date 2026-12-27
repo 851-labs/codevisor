@@ -106,7 +106,7 @@ Omit `--tab` for New Chat. For real data use `--worktree` with an active local s
 
 Comparison frames default to light regardless of the desktop appearance. Pass `--dark` in either client for a dark frame.
 
-For matching New Chat frames in both clients, pass `--worktree --harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the local development machine. Append `--models` to open the chooser. You can also pass `--worktree --models` alone to see the unselected state. To render a multiline draft in Blood, pipe UTF-8 text to `frame --draft-stdin` on New Chat or a chat tab. The frame never submits a message.
+For matching New Chat frames in both clients, pass `--worktree --harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the local development machine. Frames with an explicit selection request the chosen harness and its model-specific settings. Append `--models` to open the chooser and discover all providers. You can also pass `--worktree --models` alone to see the unselected state. To render a multiline draft in Blood, pipe UTF-8 text to `frame --draft-stdin` on New Chat or a chat tab. The frame never submits a message.
 
 Use `node apps/blood/dev.mjs frame --worktree --harnesses --output tmp/evidence/harnesses.png` to capture the read-only Harnesses panel.
 
