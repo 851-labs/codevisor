@@ -18,6 +18,7 @@ unsafe extern "C" {
         points: f64,
         scale: f64,
         weight: u16,
+        natural: bool,
     ) -> bool;
     fn CVDrawFolderIcon(pixels: *mut u8, edge: u32, scale: f64) -> bool;
 }
@@ -38,7 +39,8 @@ enum Artwork {
 struct Symbol {
     name: &'static str,
     side: u8,
-    points: u8,
+    point_bits: u32,
+    natural: bool,
     weight: u16,
     color: u32,
 }
@@ -57,7 +59,8 @@ pub(super) fn render(
     let artwork = Artwork::Symbol(Symbol {
         name: icon.name,
         side: icon.side,
-        points: icon.points,
+        point_bits: icon.points.to_bits(),
+        natural: icon.natural,
         weight: icon.weight.0 as u16,
         color: color.to_rgb().into(),
     });
@@ -119,9 +122,10 @@ impl Symbol {
                 name.as_ptr(),
                 bitmap.as_mut_ptr(),
                 edge,
-                self.points.into(),
+                f32::from_bits(self.point_bits).into(),
                 f64::from(edge) / f64::from(self.side),
                 self.weight,
+                self.natural,
             )
         };
         drawn && tint(bitmap, self.color)

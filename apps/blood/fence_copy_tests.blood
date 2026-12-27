@@ -8,7 +8,7 @@ priv fn copy_input(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.C
     on(mut s, move msg, move cmds)
 }
 
-priv fn copy_node(scene: ui.Scene<Msg>, id: ui.Id) -> str {
+fn declared_text(scene: ui.Scene<Msg>, id: ui.Id) -> str {
     let decl = scene.slab.v.decl
     let .Some(node) = decl.find(id) else { assert false; return "" }
     let at = decl.text_at[node.to_u64()].to_u64()
@@ -21,8 +21,8 @@ priv fn copy_button_id(body: ui.Id, index: u64) -> ui.Id {
 }
 
 priv fn check_copy_button(scene: ui.Scene<Msg>, button: ui.Id, title: str, glyph: str) {
-    assert copy_node(scene, button.child("caption").child("action")) == title
-    assert copy_node(scene, button.child("symbol").child("icon")) == glyph
+    assert declared_text(scene, button.child("caption").child("action")) == title
+    assert declared_text(scene, button.child("symbol").child("icon")) == glyph
 }
 
 test "keyboard copy confirms only the chosen reply fence and restarts its own deadline" {

@@ -43,7 +43,7 @@ bool CVDrawFolderIcon(uint8_t *pixels, uint32_t edge, double scale) {
 }
 
 bool CVDrawSystemIcon(const char *name, uint8_t *pixels, uint32_t edge,
-                      double points, double scale, uint16_t weight) {
+                      double points, double scale, uint16_t weight, bool natural) {
     if (![NSThread isMainThread] || !edge || !points || !scale) return false;
     if (@available(macOS 11.0, *)) {
         @autoreleasepool {
@@ -58,7 +58,7 @@ bool CVDrawSystemIcon(const char *name, uint8_t *pixels, uint32_t edge,
             NSImage *icon = [base imageWithSymbolConfiguration:config];
             NSSize size = icon.size;
             if (size.width <= 0 || size.height <= 0) return false;
-            CGFloat factor = MIN(scale, edge / MAX(size.width, size.height));
+            CGFloat factor = natural ? scale : MIN(scale, edge / MAX(size.width, size.height));
             return DrawIcon(icon, pixels, edge, 1, CenteredRect(size, factor, edge));
         }
     }

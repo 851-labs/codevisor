@@ -76,6 +76,42 @@ test("file-only workspaces retain pane order, with no paths or contents in the U
   assert.deepEqual(darkFiles[entries[0].art - 1], [])
 })
 
+test("3D model files use the cube in tabs and Files even when the catalog has artwork", async () => {
+  const repo = fileURLToPath(new URL("../../", import.meta.url))
+  const tabs = [
+    "glb",
+    "GLTF",
+    "obj",
+    "stl",
+    "Ply",
+    "fbx",
+    "usd",
+    "usda",
+    "usdc",
+    "usdz",
+    "3mf"
+  ].map((ext) => ({
+    kind: "file",
+    title: "Sample.v2." + ext
+  }))
+  const { decorate } = await filePalette(repo, [{ tabs }])
+  for (const tab of tabs) {
+    assert.equal(tab.model_file, true)
+    assert.equal(tab.art, undefined)
+  }
+  const entries = [
+    { kind: "file", title: "Nested.obj", art: 1 },
+    { kind: "file", title: "Scene.obj.rs" },
+    { kind: "folder", title: "Models.obj" }
+  ]
+  decorate(entries)
+  assert.equal(entries[0].model_file, true)
+  assert.equal(entries[0].art, undefined)
+  assert.equal(entries[1].model_file, false)
+  assert.ok(entries[1].art)
+  assert.equal(entries[2].model_file, undefined)
+})
+
 test("the exact path must be local to one registered project checkout", () => {
   for (const change of [
     { resourceId: resolve("sample-other", "doc.txt") },

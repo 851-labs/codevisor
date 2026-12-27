@@ -91,11 +91,7 @@ impl Desk {
                 .as_deref()
                 .filter(|path| !path.is_empty() && !path.ends_with(['/', '\\']))
         {
-            use desktop_inspector::preview::Kind;
             let name = desktop_inspector::FilePane::file_name(path);
-            if Kind::media(&name) == Some(Kind::Model) {
-                return pane_glyph("cube", IconName::Box, size);
-            }
             return desktop_icons::file(&name, size, cx);
         }
         let (name, fallback) = pane_symbol(&pane.pane_type);

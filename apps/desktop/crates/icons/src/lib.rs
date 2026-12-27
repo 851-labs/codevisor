@@ -66,11 +66,33 @@ fn asset(path: &str, dark: bool) -> Option<&'static Asset> {
     ASSETS.get(&format!("file-{kind}"))
 }
 
+enum FileArt {
+    Model,
+    Catalog(&'static Asset),
+    Document,
+}
+
+fn file_art(path: &str, dark: bool) -> FileArt {
+    if let Some((_, extension)) = path.rsplit_once('.')
+        && desktop_core::is_model_extension(extension)
+    {
+        return FileArt::Model;
+    }
+    asset(path, dark).map_or(FileArt::Document, FileArt::Catalog)
+}
+
 pub fn file(path: &str, size: f32, cx: &App) -> AnyElement {
-    let Some(asset) = asset(path, cx.theme().is_dark()) else {
-        return Icon::new(IconName::FileText)
-            .size(px(size))
-            .into_any_element();
+    let system = |name, fallback: IconName| {
+        let side = size.round() as u8;
+        desktop_ui::system_icon(name, fallback, side)
+            .points(side.saturating_sub(1).max(1))
+            .natural_size()
+            .into_any_element()
+    };
+    let asset = match file_art(path, cx.theme().is_dark()) {
+        FileArt::Model => return system("cube", IconName::Box),
+        FileArt::Document => return system("text.document", IconName::FileText),
+        FileArt::Catalog(asset) => asset,
     };
     if asset.template {
         return Icon::default()
@@ -176,6 +198,36 @@ mod tests {
             machine(None),
             Symbol::System("desktopcomputer", IconName::Monitor)
         );
+    }
+
+    #[test]
+    fn model_icons_override_associations_across_appearances() {
+        for dark in [false, true] {
+            for path in [
+                "Mesh.OBJ",
+                "solid.stl",
+                "Scene.gltf",
+                "assembly.3MF",
+                "cube.ply",
+                "A.usd",
+                "B.usda",
+                "C.usdc",
+                "D.usdz",
+                "design.fbx",
+                r"C:\Saved\v2.glb",
+            ] {
+                assert!(matches!(file_art(path, dark), FileArt::Model), "{path}");
+            }
+            assert!(matches!(
+                file_art("scene.obj.rs", dark),
+                FileArt::Catalog(_)
+            ));
+            assert!(matches!(
+                file_art("/dir.stl/notes.txt", dark),
+                FileArt::Document
+            ));
+            assert!(matches!(file_art("model", dark), FileArt::Document));
+        }
     }
 
     #[test]

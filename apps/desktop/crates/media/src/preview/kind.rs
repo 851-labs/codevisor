@@ -18,8 +18,7 @@ impl Kind {
             "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "ico" | "tiff" | "tif" | "avif"
             | "heic" | "heif" | "jfif" | "apng" | "pnm" | "ppm" | "pgm" | "pbm" => Self::Image,
             "pdf" => Self::Pdf,
-            "glb" | "gltf" | "obj" | "stl" | "ply" | "fbx" | "usd" | "usda" | "usdc" | "usdz"
-            | "3mf" => Self::Model,
+            extension if desktop_core::is_model_extension(extension) => Self::Model,
             "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "mpg" | "mpeg" | "3gp" | "ogv" => {
                 Self::Video
             }
