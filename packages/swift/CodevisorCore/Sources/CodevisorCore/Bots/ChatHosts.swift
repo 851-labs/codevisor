@@ -24,6 +24,17 @@ public struct ChatHosts {
     return .own
   }
 
+  public func ownWorkspaceItem(of chat: ChatSession) -> WorkspaceSidebarItem? {
+    guard let workspaceId = workspaces.workspaceId(forSession: chat.id), host(of: chat) == .own else { return nil }
+    guard
+      let item = projectList.navigationStore?.workspaceEntries.sidebar.first(where: {
+        $0.id == workspaceId && $0.serverId == chat.serverId
+      }), projectList.mainChat(of: item)?.id == chat.id
+    else { return nil }
+
+    return item
+  }
+
   public func botShowing(_ chat: ChatSession) -> Bot? {
     var current = chat
     var seen: Set<UUID> = [chat.id]

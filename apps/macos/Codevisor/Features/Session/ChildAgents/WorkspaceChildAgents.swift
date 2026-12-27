@@ -55,19 +55,11 @@ struct WorkspaceChildAgents {
           open(chat)
         }
       }
-      if let item = ownItem(of: chat), let listItem = content.listItem(for: item) {
+      if let item = environment.chatHosts.ownWorkspaceItem(of: chat), let listItem = content.listItem(for: item) {
         return workspaceAgent(chat, item: item, listItem: listItem, content: content, status: status)
       }
       return chatAgent(chat, details: content.details(for: chat, status: status))
     }
-  }
-
-  private func ownItem(of chat: ChatSession) -> WorkspaceSidebarItem? {
-    guard let workspaceId = environment.workspaces.workspaceId(forSession: chat.id) else { return nil }
-    let item = environment.navigationStore.workspaceEntries.sidebar.first {
-      $0.id == workspaceId && $0.serverId == chat.serverId
-    }
-    return item.flatMap { environment.projectList.mainChat(of: $0)?.id == chat.id ? $0 : nil }
   }
 
   private func workspaceAgent(
