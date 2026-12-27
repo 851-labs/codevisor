@@ -14,12 +14,16 @@ struct SessionCacheRecorder: Sendable {
     transport.onPageReceived = { [cache, chat] data, before in
       cache.recordTranscriptPage(data, before: before, chat: chat)
     }
+    transport.onRecentActivity = { [cache, chat] page in
+      cache.recordActivity(page, chat: chat)
+    }
     return transport
   }
 
   func cachedPage(through transport: ServerSessionTransport) async -> TranscriptHistoryPage? {
     guard let data = await cache.transcriptPage(of: chat) else { return nil }
-    guard let page = await Self.decodePage(data, through: transport) else {
+    let activity = await cache.recentActivity(of: chat)
+    guard let page = await Self.decodePage(data, activity: activity, through: transport) else {
       cache.forgetTranscript(chat)
       return nil
     }
@@ -44,11 +48,21 @@ struct SessionCacheRecorder: Sendable {
 
   @concurrent
   private static func decodePage(
-    _ data: Data, through transport: ServerSessionTransport
+    _ data: Data, activity: ServerTranscriptItemDetails?, through transport: ServerSessionTransport
   ) async -> TranscriptHistoryPage? {
     guard let page = try? JSONDecoder().decode(ServerTranscriptPage.self, from: data) else { return nil }
 
-    return transport.historyPage(from: page)
+    var history = transport.historyPage(from: page)
+    guard let activity,
+      let index = history.conversation.firstIndex(where: { $0.id == UUID(uuidString: activity.itemId) }),
+      case var .assistant(message) = history.conversation[index],
+      message.turn.deferredDetailItemId == activity.itemId,
+      message.turn.isGenerating || message.turn.detailRevision == activity.revision
+    else { return history }
+    message.turn = TranscriptDetailsLoader.applying(
+      activity, events: transport.activityEvents(activity), to: message.turn)
+    history.conversation[index] = .assistant(message)
+    return history
   }
 
   @MainActor

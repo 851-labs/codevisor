@@ -54,7 +54,7 @@ public struct AssistantTurn: Sendable, Equatable {
   public var pluginApps: [CodevisorExecutionApp] = []
   public var deferredDetailItemId: String?
   public var hasDeferredWorkedDetails: Bool
-  public var failedToLoadDetails = false
+  public var earlierDetailCursor: String?
   public var detailRevision: Int
   public var hasHydratedWorkedDetails: Bool
   public var nextTextId: Int
@@ -307,6 +307,10 @@ public struct AssistantTurn: Sendable, Equatable {
 
   public static func formatWorkedDuration(_ interval: TimeInterval) -> String {
     let seconds = max(0, Int(interval.rounded(.down)))
+    let minutes = seconds / 60
+    let hours = minutes / 60
+    if hours >= 24 { return "\(hours / 24)d \(hours % 24)h" }
+    if hours > 0 { return "\(hours)h \(minutes % 60)m" }
     return seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
   }
 

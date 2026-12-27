@@ -33,6 +33,7 @@ extension SessionModelTests {
       Issue.record("expected assistant")
       return
     }
+    #expect(message.turn.endedAt == ServerTimestamp.date(from: "2026-06-30T00:00:00.000Z"))
     #expect(message.turn.stopDetail == "The Claude API was overloaded.")
     #expect(message.turn.retryable)
     #expect(message.turn.isGenerating == false)
@@ -64,6 +65,7 @@ extension SessionModelTests {
       Issue.record("expected assistant")
       return
     }
+    #expect(message.turn.endedAt == ServerTimestamp.date(from: "2026-06-30T00:00:00.000Z"))
     #expect(message.turn.stopDetail == "The provider connection failed.")
     #expect(message.turn.retryable)
     #expect(model.errorMessage == "The provider connection failed.")

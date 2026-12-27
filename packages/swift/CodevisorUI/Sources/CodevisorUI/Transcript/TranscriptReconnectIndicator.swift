@@ -1,6 +1,7 @@
 import SwiftUI
 
 public struct TranscriptReconnectIndicator: View {
+  @Environment(\.transcriptSyncTitle) private var status
   private let glassNamespace: Namespace.ID?
 
   public init(glassNamespace: Namespace.ID? = nil) {
@@ -21,12 +22,12 @@ public struct TranscriptReconnectIndicator: View {
     .composerGlassSurface(shape: Capsule(), id: .reconnecting, in: glassNamespace, transition: .identity)
     .allowsHitTesting(false)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Reconnecting…")
+    .accessibilityLabel(status)
     .transition(.opacity)
   }
 
   private var title: Text {
-    let title = Text("Reconnecting…")
+    let title = Text(status)
     guard glassNamespace == nil else { return title }
     return title.font(.subheadline.weight(.medium))
   }

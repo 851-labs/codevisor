@@ -81,7 +81,8 @@ struct ServerSessionEventStream: Sendable {
   ) -> ServerSessionStreamEnvelope {
     let createdAt: Date?
     switch update {
-    case .userMessage, .assistantItemStarted, .update(.question), .update(.questionResolved), .update(.planDocument):
+    case .userMessage, .assistantItemStarted, .finished, .failed, .update(.question), .update(.questionResolved),
+      .update(.planDocument):
       createdAt = ServerTimestamp.date(from: event.createdAt)
     default:
       createdAt = nil

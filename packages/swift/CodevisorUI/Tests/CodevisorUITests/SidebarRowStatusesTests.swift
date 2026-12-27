@@ -193,9 +193,11 @@ struct SidebarRowStatusesTests {
     #expect(SidebarRowStatus.failed.tone == .failure)
   }
 
-  @Test func elapsedTimeShowsTheSameSecondsAsTheTranscript() {
+  @Test func elapsedTimeUsesTheTwoLargestUnitsForLongTurns() {
     #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(42)) == "42s")
     #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(185)) == "3m 5s")
-    #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(3_900)) == "65m 0s")
+    #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(3_900)) == "1h 5m")
+    #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(18_714)) == "5h 11m")
+    #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(187_200)) == "2d 4h")
   }
 }

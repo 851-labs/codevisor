@@ -108,8 +108,16 @@ public struct ToolCallRow: View {
 
 struct ToolCallDetails: View {
   let call: ToolCall
+  @Environment(\.transcriptController) private var controller
 
   var body: some View {
+    details.task(id: call.detailResource) {
+      if call.detailResource != nil { controller?.loadToolDetails(call) }
+    }
+  }
+
+  @ViewBuilder
+  private var details: some View {
     if hasOnlyDiffContent {
       VStack(alignment: .leading, spacing: 8) {
         ForEach(Array((call.content ?? []).enumerated()), id: \.offset) { _, content in

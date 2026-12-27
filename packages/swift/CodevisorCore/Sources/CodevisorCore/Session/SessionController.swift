@@ -30,7 +30,7 @@ final public class SessionController {
     present: { [weak self] in self?.model?.flushPendingEvents() },
     preferPending: { [weak self] in self?.model?.preferPresentationFrameIfPending() },
     onAppear: { [weak self] in self?.model?.viewDidAppear() },
-    onDisappear: { [weak self] in self?.model?.viewDidDisappear() }
+    onDisappear: { [weak self] in self?.transcriptDidDisappear() }
   )
 
   public var composerPrompt = TranscriptQuotedPrompt() { didSet { composerDidChange() } }

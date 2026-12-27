@@ -1,4 +1,5 @@
 import Foundation
+import CodevisorTestSupport
 import Testing
 import ACPKit
 
@@ -182,6 +183,7 @@ extension SessionModelTests {
     client.transcriptDetailsByItem[itemId] = details(revision: 3, toolCallId: "second-edit")
     await model.reconcileFromServer()
 
+    await awaitObserved { !model.transcriptSync.isBusy }
     #expect(client.transcriptDetailRequestCount == 2)
     #expect(model.serverEventCursor == 3)
     guard case let .assistant(message)? = model.conversation.last else {
@@ -209,7 +211,10 @@ extension SessionModelTests {
     await model.loadHistoryForInitialDisplay()
     #expect(client.transcriptDetailRequestCount == 0)
     #expect(model.serverEventCursor == 2)
-    #expect(await model.transcriptDetails.load(itemId: page.items[0].id) == false)
+    await awaitObserved { scheduler.pendingCount == 1 || !model.transcriptSync.isBusy }
+    #expect(scheduler.pendingCount == 1)
+    #expect(model.transcriptSync.isBusy)
+    #expect(model.errorMessage == nil)
     client.transcriptDetailsByItem[page.items[0].id] = ServerTranscriptItemDetails(
       itemId: page.items[0].id, revision: 2, eventCursor: 2,
       entries: [
@@ -218,7 +223,9 @@ extension SessionModelTests {
           payload: toolCallEnvelope(id: 2, sessionId: sessionId, toolCallId: "historical-tool", status: "completed")
             .payload)
       ])
-    #expect(await model.transcriptDetails.load(itemId: page.items[0].id))
+    scheduler.advance()
+    await awaitObserved { !model.transcriptSync.isBusy }
+    #expect(client.transcriptDetailCursors == ["latest", "latest"])
     guard case let .assistant(message) = model.activeItem else {
       Issue.record("Expected recovered active turn"); return
     }

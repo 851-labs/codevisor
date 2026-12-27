@@ -27,16 +27,106 @@ final class TranscriptDetailsLoader {
     self.transport = transport
   }
 
-  func restoreActive(in conversation: [ConversationItem]) {
-    for item in conversation {
-      guard case let .assistant(message) = item, message.turn.isGenerating else { continue }
-      loadDeferred(of: message)
+  func restoreActivity(in page: TranscriptHistoryPage, shown: [ConversationItem], requested: Set<String>) {
+    var opened: [UUID: Int] = [:]
+    for case let .assistant(message) in shown where message.turn.hasHydratedWorkedDetails {
+      opened[message.id] = message.turn.detailRevision
+    }
+    for case let .assistant(message) in page.conversation {
+      guard let itemID = message.turn.deferredDetailItemId else { continue }
+      let changed = opened[message.id].map { $0 != message.turn.detailRevision } ?? false
+      if message.turn.isGenerating || changed || requested.contains(itemID) {
+        loadRecent(itemId: itemID, summary: message)
+      }
     }
   }
 
   func loadDeferred(of message: AssistantMessage) {
     guard !message.turn.hasHydratedWorkedDetails, let itemID = message.turn.deferredDetailItemId else { return }
-    _ = startLoad(itemId: itemID)
+    loadRecent(itemId: itemID)
+  }
+
+  func loadRecent(itemId: String, summary: AssistantMessage? = nil) {
+    guard let location = location(of: itemId, in: model), case let .assistant(current) = location.item else { return }
+    if summary == nil && current.turn.hasHydratedWorkedDetails { return }
+    loadPage(itemId: itemId, before: nil, replacing: current, summary: summary)
+  }
+
+  func loadEarlier(itemId: String) {
+    guard let location = location(of: itemId, in: model), case let .assistant(current) = location.item,
+      let cursor = current.turn.earlierDetailCursor
+    else { return }
+    loadPage(itemId: itemId, before: cursor, replacing: current, summary: nil)
+  }
+
+  private func loadPage(
+    itemId: String, before: String?, replacing previous: AssistantMessage, summary: AssistantMessage?
+  ) {
+    let request: TranscriptSync.Request = before == nil ? .activity(itemId) : .earlier(itemId)
+    model?.transcriptSync.start(request) { [weak self, transport] in
+      guard let self, self.location(of: itemId, in: self.model) != nil else { return }
+      let (details, events) = try await transport.activityPage(itemId: itemId, before: before)
+      try Task.checkCancellation()
+      guard let model = self.model, let location = self.location(of: itemId, in: model),
+        case let .assistant(current) = location.item
+      else { return }
+      if let before, before != current.turn.earlierDetailCursor { return }
+      guard details.revision >= current.turn.detailRevision else { throw CodevisorServerClientError.invalidResponse }
+      let overlaps = Self.overlapsLoadedHistory(details, previous: previous.turn)
+      var base = current.turn
+      if let summary, current == previous, current.turn.hasHydratedWorkedDetails, !overlaps {
+        base = summary.turn
+      }
+      var turn = Self.applying(details, events: events, to: base)
+      if before == nil, overlaps {
+        turn.earlierDetailCursor = current.turn.earlierDetailCursor
+        turn.deferredDetailItemId = turn.earlierDetailCursor == nil ? nil : itemId
+      }
+      self.publish(turn, id: current.id, itemID: itemId, location: location, model: model)
+    }
+  }
+
+  private static func overlapsLoadedHistory(
+    _ page: ServerTranscriptItemDetails, previous: AssistantTurn
+  ) -> Bool {
+    guard page.previousBefore != nil, previous.hasHydratedWorkedDetails,
+      let start = page.entries.first?.position
+    else { return false }
+    return previous.entryPositions.values.contains(start)
+  }
+
+  nonisolated static func applying(
+    _ page: ServerTranscriptItemDetails, events: [ServerSessionStreamEvent], to original: AssistantTurn
+  ) -> AssistantTurn {
+    var turn = hydratedTurn(original, events: events)
+    turn.detailRevision = max(original.detailRevision, page.revision)
+    turn.earlierDetailCursor = page.previousBefore
+    turn.deferredDetailItemId = page.previousBefore == nil ? nil : page.itemId
+    return turn
+  }
+
+  func loadTool(_ call: ToolCall) {
+    guard let resource = call.detailResource else { return }
+    model?.transcriptSync.start(.tool(resource.itemId, resource.entryKey)) { [weak self, transport] in
+      guard let self, self.tool(call, stillUses: resource) else { return }
+      let full = try await transport.completeTool(call)
+      try Task.checkCancellation()
+      guard let model = self.model, self.tool(call, stillUses: resource),
+        let index = model.conversation.firstIndex(where: { $0.id == UUID(uuidString: resource.itemId) }),
+        case var .assistant(message) = model.item(at: index)
+      else { return }
+      let thinking = message.turn.isThinking
+      TranscriptReducer.apply(.toolCall(full), to: &message.turn)
+      message.turn.isThinking = thinking
+      model.setItem(.assistant(message), at: index)
+    }
+  }
+
+  private func tool(_ call: ToolCall, stillUses resource: ToolDetailResource) -> Bool {
+    guard let id = UUID(uuidString: resource.itemId),
+      case let .assistant(message) = model?.conversation.first(where: { $0.id == id })
+    else { return false }
+    return message.turn.allToolCalls.contains { $0.toolCallId == call.toolCallId && $0.detailResource == resource }
   }
 
   @discardableResult
@@ -84,11 +174,6 @@ final class TranscriptDetailsLoader {
       try Task.checkCancellation()
       return hydrate(itemId, with: events, revision: details.revision, in: model)
     } catch {
-      guard !isTaskCancellation(error), !Task.isCancelled, let location = location(of: itemId, in: model),
-        case var .assistant(message) = location.item
-      else { return false }
-      message.turn.failedToLoadDetails = true
-      install(.assistant(message), at: location.storage, in: model)
       return false
     }
   }
@@ -101,13 +186,19 @@ final class TranscriptDetailsLoader {
 
     var turn = Self.hydratedTurn(original.turn, events: events)
     turn.detailRevision = max(turn.detailRevision, revision)
-    if !turn.isGenerating { cache[itemId] = CachedDetails(revision: revision, turn: turn) }
-    install(.assistant(AssistantMessage(id: original.id, turn: turn)), at: location.storage, in: model)
+    publish(turn, id: original.id, itemID: itemId, location: location, model: model)
     return true
   }
 
+  private func publish(_ turn: AssistantTurn, id: UUID, itemID: String, location: Location, model: SessionModel) {
+    if !turn.isGenerating { cache[itemID] = CachedDetails(revision: turn.detailRevision, turn: turn) }
+    let item = ConversationItem.assistant(AssistantMessage(id: id, turn: turn))
+    install(item, at: location.storage, in: model)
+    model.completeBodies(in: [item])
+  }
+
   private func restoreIfCached(itemId: String) -> Bool {
-    guard let cached = cache[itemId] else { return false }
+    guard let cached = cache[itemId], cached.turn.earlierDetailCursor == nil else { return false }
     guard let model, let location = location(of: itemId, in: model) else { return true }
     guard case let .assistant(original) = location.item, cached.revision == original.turn.detailRevision
     else { return false }
@@ -126,7 +217,8 @@ final class TranscriptDetailsLoader {
     model.updateRoutes.recordToolCalls(of: message)
   }
 
-  private func location(of itemId: String, in model: SessionModel) -> Location? {
+  private func location(of itemId: String, in model: SessionModel?) -> Location? {
+    guard let model else { return nil }
     if let index = model.settledConversation.firstIndex(where: { Self.defers($0, to: itemId) }) {
       return Location(storage: .settled(index), item: model.settledConversation[index])
     }
@@ -167,7 +259,7 @@ final class TranscriptDetailsLoader {
     }
   }
 
-  private nonisolated static func keepLiveState(of original: AssistantTurn, in turn: inout AssistantTurn) {
+  nonisolated static func keepLiveState(of original: AssistantTurn, in turn: inout AssistantTurn) {
     turn.isGenerating = original.isGenerating
     turn.startedAt = original.startedAt
     turn.endedAt = original.endedAt
@@ -184,7 +276,7 @@ final class TranscriptDetailsLoader {
   private nonisolated static func markHydrated(_ turn: inout AssistantTurn, detailRevision: Int) {
     turn.deferredDetailItemId = nil
     turn.hasDeferredWorkedDetails = false
-    turn.failedToLoadDetails = false
+    turn.earlierDetailCursor = nil
     turn.detailRevision = detailRevision
     turn.hasHydratedWorkedDetails = true
   }

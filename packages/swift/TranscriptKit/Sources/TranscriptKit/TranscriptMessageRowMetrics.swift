@@ -55,6 +55,7 @@ enum TranscriptMessageRowMetrics {
       hasher.combine(turn.isGenerating)
       hasher.combine(turn.detailRevision)
       hasher.combine(turn.hasDeferredWorkedDetails)
+      hasher.combine(turn.earlierDetailCursor)
       hasher.combine(turn.contextCompactionStatus?.rawValue)
       hasher.combine(turn.planDocument?.utf8.count ?? 0)
       hasher.combine(turn.stopDetail?.utf8.count ?? 0)

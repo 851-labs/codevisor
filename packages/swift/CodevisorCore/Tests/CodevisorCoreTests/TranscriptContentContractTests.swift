@@ -75,7 +75,7 @@ struct TranscriptContentContractTests {
             key: "tool:read", position: 0, revision: 1,
             payload: .object([
               "sessionUpdate": .string("tool_call"), "toolCallId": .string("read-\(itemID)"),
-              "title": .string("Read source"), "status": .string("completed"),
+              "title": .string("Read source"), "status": .string("completed"), "statePosition": .number(0),
             ]))
         ])
     }
@@ -146,11 +146,14 @@ struct TranscriptContentContractTests {
     prompt.textResource = try resource(name: "text", encoding: "text", count: 1, size: 24)
     let reply = transcriptStateItem(sessionId: sessionID, text: "Answer")
     client.initialTranscriptPage = ServerTranscriptPage(items: [prompt, reply], hasMore: false, eventCursor: 3)
+    let clock = ManualSessionConnectionRecoveryScheduler()
     let model = SessionModel(
-      serverTransport: .init(client: client, sessionId: sessionID), sessionId: sessionID.uuidString)
+      serverTransport: .init(client: client, sessionId: sessionID), sessionId: sessionID.uuidString,
+      connectionRecoveryScheduler: clock.scheduler)
     defer { model.shutdown() }
 
     await model.loadHistoryForInitialDisplay()
+    await awaitObserved { clock.pendingCount == 1 }
     #expect(model.errorMessage == nil)
     #expect(model.conversation.count == 2)
     #expect(model.serverEventCursor == 3)
@@ -160,33 +163,155 @@ struct TranscriptContentContractTests {
     client.transcriptBodyHandler = { _, _, _, position in
       try Self.block(position: position, text: "Preview text", revision: 1)
     }
-    await model.retryTranscriptContent(id: failed.id)
+    #expect(model.transcriptSync.isBusy)
+    clock.advance()
+    await awaitObserved { !model.transcriptSync.isBusy }
     #expect(model.conversation.first?.userPrompt?.text == "Preview text")
     #expect(model.conversation.first?.hasIncompleteContent == false)
     #expect(model.conversation.last?.id.uuidString == reply.id)
   }
 
-  @Test func unavailableWorkedDetailsCanBeRetriedOnTheirOwnTurn() async throws {
+  @Test func changedBodyMetadataIsRefreshedWithoutReplacingOtherMessages() async throws {
+    let sessionID = UUID()
+    let client = FakeSessionServerClient(sessionId: sessionID)
+    var prompt = transcriptStateItem(sessionId: sessionID, role: .user, text: "Preview")
+    prompt.textResource = try resource(name: "text", encoding: "text", count: 1, size: 24)
+    let reply = transcriptStateItem(sessionId: sessionID, text: "Answer")
+    let transport = ServerSessionTransport(client: client, sessionId: sessionID)
+    let preview = transport.historyPage(from: .init(items: [prompt, reply], hasMore: false, eventCursor: 1))
+    prompt.textResource = nil
+    prompt.text = "Updated prompt"
+    client.initialTranscriptPage = .init(items: [prompt], hasMore: false, eventCursor: 2)
+    let model = SessionModel(serverTransport: transport, sessionId: sessionID.uuidString)
+    defer { model.shutdown() }
+    await model.loadHistoryForInitialDisplay(preloaded: preview)
+    await awaitObserved { !model.transcriptSync.isBusy }
+    #expect(model.conversation.first?.userPrompt?.text == "Updated prompt")
+    #expect(model.conversation.last?.id.uuidString == reply.id)
+    #expect(model.serverEventCursor == 1)
+  }
+
+  @Test func latestActivityLoadsBeforeEarlierStepsAndSurvivesFailure() async throws {
+    let sessionID = UUID()
+    let client = FakeSessionServerClient(sessionId: sessionID)
+    let reply = transcriptStateItem(sessionId: sessionID, text: "Answer", hasDetails: true)
+    let itemID = reply.id
+    client.initialTranscriptPage = ServerTranscriptPage(items: [reply], hasMore: false, eventCursor: 1)
+    let clock = ManualSessionConnectionRecoveryScheduler()
+    let model = SessionModel(
+      serverTransport: .init(client: client, sessionId: sessionID), sessionId: sessionID.uuidString,
+      connectionRecoveryScheduler: clock.scheduler)
+    defer { model.shutdown() }
+
+    await model.loadHistoryForInitialDisplay()
+    #expect(client.transcriptDetailCursors.isEmpty)
+    client.transcriptDetailHandler = { _, cursor in
+      guard cursor == "latest" else { throw CodevisorServerClientError.httpStatus(503, "") }
+      var latest = readDetails(itemID: itemID, revision: 1, toolCallID: "recent")
+      latest.entries[0].position = 8
+      latest.entries[0].payload = .object([
+        "sessionUpdate": .string("tool_call"), "toolCallId": .string("recent"),
+        "title": .string("Recent"), "statePosition": .number(8),
+      ])
+      latest.previousBefore = "before"
+      return latest
+    }
+    model.transcriptDetails.loadRecent(itemId: itemID)
+    await awaitObserved { !model.transcriptSync.isBusy }
+    #expect(client.transcriptDetailCursors == ["latest"])
+    let visible = try #require(model.activeItem)
+    let rows = TranscriptActiveRowProjection.rows(for: visible)
+    #expect(rows.contains { $0.workedSection?.role == .earlierHistoryToggle })
+
+    model.transcriptDetails.loadEarlier(itemId: itemID)
+    model.transcriptDetails.loadEarlier(itemId: itemID)
+    await awaitObserved { clock.pendingCount == 1 }
+    #expect(model.activeItem == visible)
+    #expect(model.errorMessage == nil)
+    client.transcriptDetailHandler = nil
+    client.transcriptDetailsByItem[itemID] = readDetails(itemID: itemID, revision: 1, toolCallID: "older")
+    clock.advance()
+    await awaitObserved { !model.transcriptSync.isBusy }
+    #expect(client.transcriptDetailCursors == ["latest", "before", "before"])
+    guard case let .assistant(message) = model.activeItem else { Issue.record("Missing reply"); return }
+    #expect(message.turn.toolCalls.map(\.toolCallId) == ["older", "recent"])
+    #expect(message.turn.earlierDetailCursor == nil)
+  }
+
+  @Test func finishingWhileOfflinePreservesEarlierStepsAlreadyOpened() async throws {
+    let sessionID = UUID()
+    let client = FakeSessionServerClient(sessionId: sessionID)
+    var reply = transcriptStateItem(sessionId: sessionID, hasDetails: true, generating: true)
+    let id = reply.id
+    client.initialTranscriptPage = .init(items: [reply], hasMore: false, eventCursor: 1)
+    var latest = readDetails(itemID: id, revision: 1, toolCallID: "recent")
+    latest.entries[0].position = 8
+    latest.entries[0].payload = .object([
+      "sessionUpdate": .string("tool_call"), "toolCallId": .string("recent"),
+      "title": .string("Recent"), "statePosition": .number(8),
+    ])
+    latest.previousBefore = "before"
+    client.transcriptDetailsByItem[id] = latest
+    let model = SessionModel(
+      serverTransport: .init(client: client, sessionId: sessionID), sessionId: sessionID.uuidString)
+    defer { model.shutdown() }
+    await model.loadHistoryForInitialDisplay()
+    await awaitObserved { !model.transcriptSync.isBusy }
+    client.transcriptDetailsByItem[id] = readDetails(itemID: id, revision: 1, toolCallID: "older")
+    model.transcriptDetails.loadEarlier(itemId: id)
+    await awaitObserved { !model.transcriptSync.isBusy }
+
+    reply.isGenerating = false
+    reply.revision = 2
+    reply.text = "All checks complete."
+    client.initialTranscriptPage = .init(items: [reply], hasMore: false, eventCursor: 2)
+    latest.revision = 2
+    client.transcriptDetailsByItem[id] = latest
+    await model.reconcileFromServer()
+    await awaitObserved { !model.transcriptSync.isBusy }
+    guard case let .assistant(message) = model.activeItem else { Issue.record("Missing reply"); return }
+    #expect(!message.turn.isGenerating)
+    #expect(message.turn.toolCalls.map(\.toolCallId) == ["older", "recent"])
+    #expect(message.turn.earlierDetailCursor == nil)
+    guard case let .text(_, answer) = message.turn.finalText else { Issue.record("Missing result"); return }
+    #expect(answer == "All checks complete.")
+  }
+
+  @Test func openingActivityDefersLargeToolOutputUntilRequested() async throws {
     let sessionID = UUID()
     let client = FakeSessionServerClient(sessionId: sessionID)
     let reply = transcriptStateItem(sessionId: sessionID, text: "Answer", hasDetails: true)
     client.initialTranscriptPage = ServerTranscriptPage(items: [reply], hasMore: false, eventCursor: 1)
-    client.transcriptDetailHandler = { _, _ in throw CodevisorServerClientError.httpStatus(404, "") }
     let model = SessionModel(
       serverTransport: .init(client: client, sessionId: sessionID), sessionId: sessionID.uuidString)
     defer { model.shutdown() }
-
+    let output: JSONValue = .object(["text": .string("Original output")])
+    let encoded = String(decoding: try JSONEncoder().encode(output), as: UTF8.self)
+    var resource = try resource(name: "rawOutput", encoding: "json", count: 1, size: encoded.utf8.count)
+    resource.itemId = reply.id
+    var page = readDetails(itemID: reply.id, revision: 1, toolCallID: "read")
+    let metadata = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(resource))
+    page.entries[0].payload = .object([
+      "sessionUpdate": .string("tool_call"), "toolCallId": .string("read"), "title": .string("Read"),
+      "isSnapshot": .bool(true), "status": .string("completed"), "detailResource": metadata,
+    ])
+    client.transcriptDetailsByItem[reply.id] = page
+    client.transcriptBodyHandler = { _, _, _, position in
+      try Self.block(position: position, text: encoded, revision: 1)
+    }
     await model.loadHistoryForInitialDisplay()
-    #expect(await model.transcriptDetails.load(itemId: reply.id) == false)
-    let failed = try #require(model.activeItem)
-    #expect(model.errorMessage == nil)
-    #expect(failed.hasIncompleteContent)
-    client.transcriptDetailHandler = nil
-    client.transcriptDetailsByItem[reply.id] = readDetails(itemID: reply.id, revision: 1, toolCallID: "read")
-    await model.retryTranscriptContent(id: failed.id)
-    #expect(model.activeItem?.hasIncompleteContent == false)
+    model.transcriptDetails.loadRecent(itemId: reply.id)
+    await awaitObserved { !model.transcriptSync.isBusy }
     guard case let .assistant(message) = model.activeItem else { Issue.record("Missing reply"); return }
-    #expect(message.turn.toolCalls.map(\.toolCallId) == ["read"])
+    let call = try #require(message.turn.toolCalls.first)
+    #expect(call.detailResource == resource)
+    #expect(client.transcriptBodyRequests.isEmpty)
+    model.transcriptDetails.loadTool(call)
+    await awaitObserved { !model.transcriptSync.isBusy }
+    guard case let .assistant(updated) = model.activeItem else { Issue.record("Missing reply"); return }
+    #expect(updated.turn.toolCalls.first?.rawOutput == output)
+    #expect(updated.turn.toolCalls.first?.detailResource == nil)
+    #expect(client.transcriptBodyRequests == [0])
   }
 
   @Test func replacedBodyCannotMixGenerations() async throws {
@@ -287,7 +412,7 @@ private func readDetails(itemID: String, revision: Int, toolCallID: String) -> S
         key: "tool:read", position: 0, revision: revision,
         payload: .object([
           "sessionUpdate": .string("tool_call"), "toolCallId": .string(toolCallID),
-          "title": .string("Read source"), "status": .string("completed"),
+          "title": .string("Read source"), "status": .string("completed"), "statePosition": .number(0),
         ]))
     ])
 }

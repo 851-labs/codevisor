@@ -329,8 +329,8 @@ public final class SubagentMirror {
     let newestFirst = active + parent.settledConversation.reversed()
     let lastSeen = newestFirst.filter { $0.id == spawningMessageId }
     for item in lastSeen + newestFirst.filter({ $0.id != spawningMessageId }) {
-      guard case let .assistant(message) = item, message.turn.hasDeferredWorkedDetails,
-        let itemId = message.turn.deferredDetailItemId, !requestedDetailItemIds.contains(itemId)
+      guard case let .assistant(message) = item, let itemId = message.turn.deferredDetailItemId,
+        !requestedDetailItemIds.contains(itemId)
       else { continue }
       return itemId
     }

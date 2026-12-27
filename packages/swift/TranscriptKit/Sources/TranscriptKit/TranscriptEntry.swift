@@ -96,7 +96,7 @@ public enum ConversationItem: Identifiable, Sendable, Equatable {
     case let .user(message): return message.textResource != nil
     case let .assistant(message):
       let turn = message.turn
-      return turn.failedToLoadDetails || turn.planResource != nil
+      return turn.planResource != nil
         || turn.textStates.contains { $0.key.hasPrefix(":") && $0.value.resource != nil }
     }
   }

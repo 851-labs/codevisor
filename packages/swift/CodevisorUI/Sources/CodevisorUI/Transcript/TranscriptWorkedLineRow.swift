@@ -8,9 +8,9 @@ struct TranscriptWorkedLineRow: View {
     switch line.content {
     case .thinking:
       WorkedTimelineThinking(isFirst: line.isFirst)
-    case let .earlierHistory(count):
+    case let .earlierHistory(count, itemID):
       WorkedTimelineEarlierHistory(
-        count: count,
+        count: count, itemID: itemID,
         messageID: line.reference.messageID,
         kind: line.reference.section
       )

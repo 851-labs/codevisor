@@ -39,6 +39,18 @@ struct TranscriptCacheTables: Sendable {
     return try TranscriptPagePayload.assemble(head: head, items: items.map(\.payload), nextBefore: items.first?.before)
   }
 
+  func saveActivity(_ page: ServerTranscriptItemDetails, chat: CachedChatKey) throws {
+    guard let data = try? JSONEncoder().encode(page), data.count <= 256 * 1024 else { return }
+    try database.run(
+      Self.saveActivitySql, bindings: [.integer(Int64(page.eventCursor)), .blob(data)] + chat.bindings)
+  }
+
+  func activity(of chat: CachedChatKey) throws -> ServerTranscriptItemDetails? {
+    guard let data = try database.queryRows(Self.activitySql, bindings: chat.bindings, read: { $0.data(0) }).first
+    else { return nil }
+    return try? JSONDecoder().decode(ServerTranscriptItemDetails.self, from: data)
+  }
+
   func markOpened(_ chat: CachedChatKey, at now: Date) throws {
     try database.run(Self.markOpenedSql, bindings: [.integer(Int64(now.timeIntervalSince1970))] + chat.bindings)
   }
@@ -116,6 +128,14 @@ struct TranscriptCacheTables: Sendable {
       .integer(seconds), .integer(opened ? 1 : 0),
     ]
   }
+
+  private static let saveActivitySql = """
+    INSERT INTO cache_transcript_activity (machine_id, chat_id, cursor, payload)
+    SELECT machine_id, chat_id, ?, ? FROM cache_transcripts WHERE machine_id = ? AND chat_id = ?
+    ON CONFLICT(machine_id, chat_id) DO UPDATE SET cursor = excluded.cursor, payload = excluded.payload
+    WHERE excluded.cursor >= cache_transcript_activity.cursor
+    """
+  private static let activitySql = "SELECT payload FROM cache_transcript_activity WHERE machine_id = ? AND chat_id = ?"
 
   private static let upsertTranscriptSql = """
     INSERT INTO cache_transcripts (machine_id, chat_id, event_cursor, head, runtime, fetched_at, opened_at)

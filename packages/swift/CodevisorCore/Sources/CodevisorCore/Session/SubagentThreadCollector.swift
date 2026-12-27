@@ -47,7 +47,7 @@ enum SubagentThreadCollector {
       }
       return
     }
-    if turn.hasDeferredWorkedDetails, !turn.hasHydratedWorkedDetails, let itemId = turn.deferredDetailItemId {
+    if let itemId = turn.deferredDetailItemId {
       thread.summarizedItemIds.append(itemId)
     }
     appendSentMessages(agent, from: turn, into: &thread)

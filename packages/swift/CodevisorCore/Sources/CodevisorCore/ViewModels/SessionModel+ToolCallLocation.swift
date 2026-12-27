@@ -13,9 +13,7 @@ extension SessionModel {
 
   private var summarizedTurnItemIdsNewestFirst: [String] {
     conversation.reversed().compactMap { item in
-      guard case let .assistant(message) = item, message.turn.hasDeferredWorkedDetails,
-        !message.turn.hasHydratedWorkedDetails
-      else { return nil }
+      guard case let .assistant(message) = item else { return nil }
       return message.turn.deferredDetailItemId
     }
   }

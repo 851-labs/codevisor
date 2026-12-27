@@ -70,6 +70,17 @@ public final class ClientCache: Sendable {
     }
   }
 
+  func recordActivity(_ page: ServerTranscriptItemDetails, chat: CachedChatKey) {
+    enqueueInOrder("activity.\(chat.machineId).\(chat.chatId)") { cache in
+      try cache.transcripts.saveActivity(page, chat: chat)
+      cache.noteWrite()
+    }
+  }
+
+  func recentActivity(of chat: CachedChatKey) async -> ServerTranscriptItemDetails? {
+    await work.perform { [self] in try? transcripts.activity(of: chat) }
+  }
+
   func recordBotConversation(_ update: BotConversationUpdate, chat: CachedChatKey) {
     enqueueInOrder("bot.\(chat.machineId).\(chat.chatId)") { cache in
       try cache.botMessages.write(update, chat: chat)

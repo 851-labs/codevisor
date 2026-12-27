@@ -195,8 +195,16 @@ extension SessionController {
     await model?.transcriptDetails.load(itemId: itemId) ?? false
   }
 
-  public func retryTranscriptContent(id: UUID) async {
-    await model?.retryTranscriptContent(id: id)
+  public func loadRecentActivity(_ itemId: String) {
+    model?.transcriptDetails.loadRecent(itemId: itemId)
+  }
+
+  public func loadEarlierActivity(_ itemId: String) {
+    model?.transcriptDetails.loadEarlier(itemId: itemId)
+  }
+
+  public func loadToolDetails(_ call: ToolCall) {
+    model?.transcriptDetails.loadTool(call)
   }
 
   public func transcriptBodyPage(
