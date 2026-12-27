@@ -13,39 +13,31 @@ use desktop_settings::SettingsTab;
 use gpui::{App, Window};
 use gpui_kit_assets::IconName as I;
 
+type CommandSection<'a> = (&'a str, Vec<Entry>);
+
+struct InspectorCommands {
+    visible: bool,
+    harness: Option<String>,
+}
+
 impl Desk {
     pub(super) fn palette_catalog(&self, window: &mut Window, cx: &mut App) -> Catalog {
         let mut catalog = Catalog::new(self.client.is_runner());
         let state = self.menu_state(cx);
         let workspace = self.workspace().filter(|ws| !ws.is_archived);
-        if let Some(ws) = workspace.filter(|_| self.bots.is_none()) {
+        let active = workspace.filter(|_| self.bots.is_none()).map(|ws| {
             let pin =
                 (!quiet(self.nav.main_session(ws))).then(|| self.state.pinned.contains(&ws.id));
-            catalog.section(workspace_title(ws), workspace_commands(&ws.id, pin, cx));
+            (workspace_title(ws), workspace_commands(&ws.id, pin, cx))
+        });
+        let sidebar = self.panels.visible(Side::Sidebar, &self.state);
+        let inspector = workspace.map(|_| self.inspector_commands(cx));
+        for (title, entries) in opening_sections(active, sidebar, inspector, cx) {
+            catalog.section(title, entries);
         }
-        catalog.section("General", general(cx));
-        catalog.section(
-            "Navigation",
-            navigation(self.bots.is_some())
-                .filter(|(action, _, _)| state.allows(*action))
-                .map(|(action, title, icon)| command(action, title, icon, cx)),
-        );
-        catalog.section("View", self.view_commands(workspace.is_some(), cx));
-        if let Some(pane) = self.current().filter(|p| self.can_rename_chat(p, cx)) {
-            catalog.section(
-                "Chat",
-                [(
-                    Choice::new("Rename Chat…", I::Pencil),
-                    Target::RenameChat(pane.id.clone()),
-                )],
-            );
-        }
-        if workspace.is_some() {
-            let owner = self.current().and_then(|pane| self.chat_owner(pane, cx));
-            let harness = owner.as_ref().map(|(_, chat)| chat.harness_id.as_str());
-            catalog.section("Inspector", inspector_tabs(harness));
-        }
+
         self.pane_commands(&mut catalog, window, cx);
+        catalog.section("Chat", self.rename_chat_command(cx));
         if self.layout().is_some() {
             catalog.section(
                 "Tabs & Splits",
@@ -56,6 +48,15 @@ impl Desk {
                 }),
             );
         }
+        catalog.section(
+            "Navigation",
+            navigation(self.bots.is_some())
+                .filter(|(action, _, _)| state.allows(*action))
+                .map(|(action, title, icon)| command(action, title, icon, cx)),
+        );
+        let (shortcuts, target) = keyboard_shortcuts(cx);
+        catalog.section("Help", [(shortcuts.alias("General"), target)]);
+
         catalog.developer(
             self.features
                 .read(cx)
@@ -67,22 +68,57 @@ impl Desk {
         catalog
     }
 
-    fn view_commands(&self, has_workspace: bool, cx: &App) -> Vec<Entry> {
-        let mut entries = Vec::new();
-        for (side, action, name, icon) in [
-            (Side::Sidebar, ToggleSidebar, "Sidebar", I::PanelLeft),
-            (Side::Inspector, ToggleInspector, "Inspector", I::PanelRight),
-        ] {
-            if side == Side::Inspector && !has_workspace {
-                continue;
-            }
-            let visible = self.panels.visible(side, &self.state);
-            let verb = if visible { "Hide" } else { "Show" };
-            let (item, target) = command(action, &format!("{verb} {name}"), icon, cx);
-            entries.push((item.alias(&format!("Toggle {name}")), target));
+    fn inspector_commands(&self, cx: &App) -> InspectorCommands {
+        let owner = self.current().and_then(|pane| self.chat_owner(pane, cx));
+        InspectorCommands {
+            visible: self.panels.visible(Side::Inspector, &self.state),
+            harness: owner.map(|(_, chat)| chat.harness_id),
         }
-        entries
     }
+
+    fn rename_chat_command(&self, cx: &App) -> Option<Entry> {
+        let pane = self
+            .current()
+            .filter(|pane| self.can_rename_chat(pane, cx))?;
+        Some((
+            Choice::new("Rename Chat…", I::Pencil),
+            Target::RenameChat(pane.id.clone()),
+        ))
+    }
+}
+
+pub(super) fn application(projects: bool, cx: &App) -> impl Iterator<Item = Entry> + use<> {
+    shared_commands(projects, cx).chain([keyboard_shortcuts(cx)])
+}
+
+fn opening_sections<'a>(
+    workspace: Option<CommandSection<'a>>,
+    sidebar_visible: bool,
+    inspector: Option<InspectorCommands>,
+    cx: &App,
+) -> impl Iterator<Item = CommandSection<'a>> + use<'a> {
+    let mut view = vec![panel_toggle(Side::Sidebar, sidebar_visible, cx)];
+    let tabs: Option<CommandSection<'a>> = inspector.map(|panel| {
+        view.push(panel_toggle(Side::Inspector, panel.visible, cx));
+        (
+            "Inspector",
+            inspector_tabs(panel.harness.as_deref()).collect(),
+        )
+    });
+
+    workspace
+        .into_iter()
+        .chain([("General", general(cx)), ("View", view)])
+        .chain(tabs)
+}
+
+fn panel_toggle(side: Side, visible: bool, cx: &App) -> Entry {
+    let (action, alias, icon) = match side {
+        Side::Sidebar => (ToggleSidebar, "Toggle Sidebar", I::PanelLeft),
+        Side::Inspector => (ToggleInspector, "Toggle Inspector", I::PanelRight),
+    };
+    let (item, target) = command(action, side.action_title(visible), icon, cx);
+    (item.alias(alias), target)
 }
 
 fn workspace_commands(id: &str, pin: Option<bool>, cx: &App) -> Vec<Entry> {
@@ -103,16 +139,17 @@ fn workspace_commands(id: &str, pin: Option<bool>, cx: &App) -> Vec<Entry> {
     entries
 }
 
-fn general(cx: &App) -> impl Iterator<Item = Entry> + use<> {
+fn general(cx: &App) -> Vec<Entry> {
     [
         command(NewChat, "New Chat", I::SquarePen, cx),
         command(NewBot, "New Bot…", I::Bot, cx),
     ]
     .into_iter()
-    .chain(application(true, cx))
+    .chain(shared_commands(true, cx))
+    .collect()
 }
 
-pub(super) fn application(projects: bool, cx: &App) -> impl Iterator<Item = Entry> + use<> {
+fn shared_commands(projects: bool, cx: &App) -> impl Iterator<Item = Entry> + use<> {
     let (settings, target) = command(Settings, "Settings…", I::Settings, cx);
     projects
         .then(|| command(NewProject, "New Project…", I::FolderPlus, cx))
@@ -120,18 +157,21 @@ pub(super) fn application(projects: bool, cx: &App) -> impl Iterator<Item = Entr
         .chain([
             (settings.alias("Preferences").alias("Prefs"), target),
             command(
-                ShowSettings(SettingsTab::Shortcuts),
-                "Keyboard Shortcuts…",
-                I::Keyboard,
-                cx,
-            ),
-            command(
                 ShowSettings(SettingsTab::Updates),
                 "Check for Updates…",
                 I::CircleArrowDown,
                 cx,
             ),
         ])
+}
+
+fn keyboard_shortcuts(cx: &App) -> Entry {
+    command(
+        ShowSettings(SettingsTab::Shortcuts),
+        "Keyboard Shortcuts…",
+        I::Keyboard,
+        cx,
+    )
 }
 
 fn navigation(bots: bool) -> impl Iterator<Item = (super::Command, &'static str, I)> {
@@ -225,6 +265,81 @@ fn layout_commands(cx: &App) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ui-frames")]
+    #[test]
+    fn file_palette_opens_with_the_named_workspace_general_view_and_inspector() {
+        gpui::TestAppContext::single().update(|cx| {
+            let active = ("Prawn", workspace_commands("ws", Some(false), cx));
+            let inspector = InspectorCommands {
+                visible: false,
+                harness: None,
+            };
+            let sections =
+                opening_sections(Some(active), true, Some(inspector), cx).collect::<Vec<_>>();
+            assert_eq!(
+                sections.iter().map(|(title, _)| *title).collect::<Vec<_>>(),
+                ["Prawn", "General", "View", "Inspector"]
+            );
+            let targets = sections
+                .into_iter()
+                .flat_map(|(_, entries)| entries)
+                .map(|(_, target)| target)
+                .collect::<Vec<_>>();
+            assert!(matches!(
+                targets.as_slice(),
+                [
+                    Target::Command(Pin),
+                    Target::Rename(id),
+                    Target::Command(Archive),
+                    Target::Command(NewChat),
+                    Target::Command(NewBot),
+                    Target::Command(NewProject),
+                    Target::Command(Settings),
+                    Target::Command(ShowSettings(SettingsTab::Updates)),
+                    Target::Command(ToggleSidebar),
+                    Target::Command(ToggleInspector),
+                    Target::Inspector(InspectorTab::Info),
+                    Target::Inspector(InspectorTab::Machine),
+                    ..
+                ] if id == "ws"
+            ));
+        });
+    }
+
+    #[cfg(feature = "ui-frames")]
+    #[test]
+    fn without_a_workspace_only_the_sidebar_toggle_remains_in_view() {
+        gpui::TestAppContext::single().update(|cx| {
+            let mut sections = opening_sections(None, false, None, cx);
+            assert_eq!(sections.next().unwrap().0, "General");
+            let (title, view) = sections.next().unwrap();
+            assert_eq!(title, "View");
+            assert!(matches!(
+                view.as_slice(),
+                [(_, Target::Command(ToggleSidebar))]
+            ));
+            assert!(sections.next().is_none());
+        });
+    }
+
+    #[test]
+    fn file_inspector_goes_from_info_to_machine_while_chat_keeps_its_harness() {
+        use InspectorTab::*;
+        let tabs = |harness| {
+            inspector_tabs(harness)
+                .map(|(_, target)| match target {
+                    Target::Inspector(tab) => tab,
+                    _ => panic!("Expected an inspector target"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tabs(None), [Info, Machine, Media, Links, Files]);
+        assert_eq!(
+            tabs(Some("codex")),
+            [Info, Harness, Machine, Media, Links, Files]
+        );
+    }
 
     #[test]
     fn navigation_entries_follow_the_visible_mode() {

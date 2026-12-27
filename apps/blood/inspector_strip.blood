@@ -83,7 +83,11 @@ fn shown_section(s: State) -> Section {
     active_section(s.files_panel)
 }
 
-priv fn Section.title(tab: Section) -> str {
+fn Section.available(tab: Section, s: State) -> bool {
+    (tab != .Harness || s.files_panel.harness) && (tab != .Files || !s.bots)
+}
+
+fn Section.title(tab: Section) -> str {
     match tab {
         .Info => "Info"
         .Harness => "Harness"
@@ -118,14 +122,14 @@ struct SectionStrip {
     view: StripViewport
 }
 
-priv fn section_strip(mut v: ui.View<Msg>, active: Section, harness: bool, files: bool, width: f32, rail: ui.Id) -> SectionStrip {
+priv fn section_strip(mut v: ui.View<Msg>, s: State, width: f32, rail: ui.Id) -> SectionStrip {
+    let active = shown_section(s)
     let tabs = Vec.new<SectionFrame>()
     let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
     let current = 0u64
     let x = 10.0f32
     for section in SECTIONS {
-        if section == .Harness && !harness { continue }
-        if section == .Files && !files { continue }
+        if !section.available(s) { continue }
         if section == active { current = tabs.len() }
         let title = section.title()
         let icon = section.symbol_size(section == active).to_f32()
@@ -214,7 +218,7 @@ fn sections(s: State, width: f32, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("sections", ui.Box { h: .Fixed(44.0), style: clip }) { mut v =>
         let rail = v.scope_id().child("track").child("body").child("labels")
-        let strip = section_strip(mut v, shown_section(s), s.files_panel.harness, !s.bots, width, rail)
+        let strip = section_strip(mut v, s, width, rail)
         let selected = strip.tabs[strip.current].frame
         let position = strip.view.resolve(selected, s.files_panel.strip)
         strip.view = strip_present(mut v, position)

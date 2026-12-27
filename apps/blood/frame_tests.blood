@@ -17,12 +17,85 @@ test "New Chat comparisons select the exact harness, model and available effort"
     assert s.model == .Some(Choice { provider: 0, model: 0 })
     assert s.effort == .Some(1)
     assert s.menu == .Closed
+    let selected = State { navigation: frame.navigation.clone() }
+    frame.palette = true
+    assert prepare_frame(mut selected, frame)
+    assert selected.menu == .Commands && selected.effort == .Some(1)
+    assert selected.model == .Some(Choice { provider: 0, model: 0 })
+    frame.palette = false
     frame.effort = "unsupported"
     assert !prepare_frame(mut s, frame)
     frame.effort = ""
     assert prepare_frame(mut s, frame)
     frame.harness = "other"
     assert !prepare_frame(mut s, frame)
+}
+
+test "a compact New Chat palette focuses the visible search and leaves the composer untouched" {
+    let frame = Frame { navigation: Navigation {}, palette: true, width: 640, height: 520 }
+    let s = State {}
+    assert prepare_frame(mut s, frame)
+    assert s.menu == .Commands && s.drawer == .Closed && s.compact_sidebar
+    let scene = frame_scene(frame)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.focused() == command_search() && scene.rect_of(command_search()) is .Some
+    assert s.workspace is .None && s.reader.wanted.is_empty() && s.draft.value().is_empty()
+}
+
+test "the palette opens over the requested conversation or loaded file" {
+    let main = Tab { id: "chat", title: "Main" }
+    let file = Tab { id: "file:notes", kind: "file", title: "Notes.md", format: "md" }
+    let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(move main), tabs: [move file] }
+    let frame = Frame {
+        navigation: Navigation { workspaces: [move ws] }
+        palette: true, sidebar: false
+        page: .Some(Reply { route: "chat", ok: true })
+    }
+    let chat = State { navigation: frame.navigation.clone() }
+    assert prepare_frame(mut chat, frame)
+    assert chat.menu == .Commands && chat.reader.wanted == "chat" && chat.active_draft is .Some
+    assert !chat.sidebar && chat.workspace == .Some(0) && chat.tab is .None
+
+    frame.page = .Some(Reply { route: "file:notes", ok: true })
+    let missing = State { navigation: frame.navigation.clone() }
+    assert !prepare_frame(mut missing, frame) && missing.menu == .Closed
+    frame.page = .Some(Reply { route: "file:notes", ok: true, document: .Some("") })
+    let loaded = State { navigation: frame.navigation.clone() }
+    assert prepare_frame(mut loaded, frame)
+    assert loaded.menu == .Commands && viewing_file(loaded) && !previewing(loaded)
+    assert loaded.reader.wanted == "file:notes" && loaded.active_draft is .None
+}
+
+test "a Bots palette requires a ready conversation and keeps Code workspaces" {
+    let bot = BotRow { id: "echo", name: "Echo" }
+    let ws = Workspace { id: "w", name: "Work", project: "Garden" }
+    let frame = Frame {
+        navigation: Navigation { bot_access: true, workspaces: [move ws] }
+        palette: true
+        bots: .Some(Reply { route: "@bots", ok: true, bots: [move bot] })
+        page: .Some(Reply { route: "bot:echo", ok: true, waiting: true })
+    }
+    let waiting = State { navigation: frame.navigation.clone() }
+    assert !prepare_frame(mut waiting, frame) && waiting.menu == .Closed
+    frame.page = .Some(Reply { route: "bot:echo", ok: true })
+    let s = State { navigation: frame.navigation.clone() }
+    assert prepare_frame(mut s, frame)
+    assert s.bots && s.menu == .Commands && s.directory.selected == "echo"
+    assert s.reader.wanted == "bot:echo" && s.navigation.workspaces[0].id == "w"
+}
+
+test "palette packets cannot open a drawer, insert a draft or stage an attachment" {
+    let frame = Frame { navigation: Navigation {}, palette: true, width: 640, sidebar_drawer: true }
+    let s = State {}
+    assert !prepare_frame(mut s, frame) && s.drawer == .Closed
+    frame.sidebar_drawer = false
+    frame.draft = "Hello"
+    assert !prepare_frame(mut s, frame) && s.draft.value().is_empty()
+    frame.draft = ""
+    frame.assets = [SelectedFile { id: "notes", name: "notes.txt" }]
+    assert !prepare_frame(mut s, frame) && s.attachments.cards.is_empty()
+    assert s.menu == .Closed
 }
 
 test "a headless frame uses the same selected chat and file panel as a live window" {

@@ -19,6 +19,7 @@ fn model_search() -> ui.Id {
 }
 
 fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu == .Commands { dismiss_commands(mut s, mut cmds); return }
     if s.menu == .Harnesses {
         if !leave_harnesses(mut s, mut cmds) { return }
         cmds.focus(draft_id(s.active_draft))
@@ -164,13 +165,7 @@ fn highlight_model(mut s: State, direction: Option<bool>) {
 @derive(Copy) struct ModelKeys { active: Option<Choice>, count: u64 }
 
 fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelKeys) {
-    let ctrl = ui.Mods { ctrl: true }
-    v.on_key(.Down, ui.Mods {}, .MoveModel { next: true })
-    v.on_key(.Up, ui.Mods {}, .MoveModel { next: false })
-    v.on_key(.Char { ch: 'n' }, ctrl, .MoveModel { next: true })
-    v.on_key(.Char { ch: 'j' }, ctrl, .MoveModel { next: true })
-    v.on_key(.Char { ch: 'p' }, ctrl, .MoveModel { next: false })
-    v.on_key(.Char { ch: 'k' }, ctrl, .MoveModel { next: false })
+    chooser_keys(mut v, false)
     if rows.active is .Some(choice) {
         v.on_key(.Enter, ui.Mods {}, .SelectModel { choice })
         if s.navigation.can_favorite && s.favorite is .None {

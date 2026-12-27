@@ -23,6 +23,7 @@ function parseFrameArgs(args) {
     options: {
       worktree: { type: "boolean", multiple: true },
       bots: { type: "boolean", multiple: true },
+      palette: { type: "boolean", multiple: true },
       thread: { type: "string", multiple: true },
       tab: { type: "string", multiple: true },
       opening: { type: "boolean", multiple: true },
@@ -68,6 +69,7 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  const palette = paletteRequested(flags)
   const bots = botsRequested(flags)
   const thread = botThread(flags)
   const port = worktreePort(record.origin)
@@ -135,6 +137,7 @@ export function frameOptions(args, record) {
       pid,
       bootId,
       ...(bots ? { bots } : {}),
+      ...(palette ? { palette } : {}),
       ...(thread ? { thread } : {}),
       ...(file ? { file } : { tab: values.tab }),
       ...(values.opening ? { opening: true } : {}),
@@ -166,6 +169,34 @@ function worktreePort(origin) {
   if (!match || Number(match[1]) > 65535 || new URL(origin).origin !== origin)
     throw new Error("Invalid worktree origin.")
   return Number(match[1])
+}
+
+const paletteFlags = new Set([
+  "worktree",
+  "palette",
+  "bots",
+  "tab",
+  "harness",
+  "model",
+  "effort",
+  "size",
+  "hide-sidebar",
+  "scale",
+  "dark",
+  "timings",
+  "output",
+  "no-build"
+])
+
+function paletteRequested(flags) {
+  if (!flags.palette) return false
+  if (flags.palette.length !== 1) throw new Error("Use --palette once.")
+  if (flags.worktree.length !== 1) throw new Error("Use --worktree once with --palette.")
+  if (flags.tab?.length > 1) throw new Error("Choose one --tab for --palette.")
+  for (const flag of Object.keys(flags)) {
+    if (!paletteFlags.has(flag)) throw new Error(`--palette cannot be used with --${flag}.`)
+  }
+  return true
 }
 
 function botsRequested(flags) {

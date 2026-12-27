@@ -70,6 +70,7 @@ fn workspace_keys(mut v: ui.View<Msg>, field: bool) {
     let forward = ui.KeyIn.Char { ch: ']' }
     let arrows = ui.Mods { cmd: true, opt: true }
     if field {
+        v.on_key(.Char { ch: 'k' }, command, .Commands { action: .Toggle })
         v.on_key(back, command, .Navigate { step: .History { next: false } })
         v.on_key(forward, command, .Navigate { step: .History { next: true } })
         v.on_key(.Left, arrows, .Mode { bots: true })
@@ -161,6 +162,17 @@ fn navigate(mut s: State, step: Step, mut cmds: ui.Cmds<Msg>) {
         dismiss_drawer(mut s)
         show_workspace(mut s, i, to.tab)
     } else { show_composer(mut s, mut cmds) }
+}
+
+fn switch_mode(mut s: State, bots: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || bots == s.bots { return }
+    s.bots = bots
+    if bots { load_bots(mut s.directory, s.navigation.bot_access) }
+    request(mut s)
+    if !bots && s.drawer == .Closed {
+        if s.workspace is .None { cmds.focus(draft_id(.None)) }
+        else { s.focus_launch = .Some(s.generation) }
+    }
 }
 
 fn show_composer(mut s: State, mut cmds: ui.Cmds<Msg>) {

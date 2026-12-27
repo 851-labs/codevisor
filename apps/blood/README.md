@@ -39,6 +39,8 @@ Click a relative Markdown link in a chat to preview a text file in the same veri
 
 On macOS the launcher uses Blood's shader reload API to tune glyph coverage for the native font. It checks the two Metal source files in the pinned UI package before loading them, leaving the package unchanged. Other package versions, unavailable sources and large initial snapshots use the standard Blood renderer.
 
+Press Command-K to search commands and workspaces. Type a command, section, workspace or project name. Use the arrow keys or Control-N/J and Control-P/K to move, then Return to choose. Escape or a second Command-K dismisses the palette. Opening a workspace returns to its last visited tab in this window.
+
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.
 
 Press Command-Option-Up or Command-Option-Down to step through New Chat, workspaces and visible tabs. With the sidebar visible, Command-Shift-[ and Command-Shift-] follow the same order. With it hidden, they cycle through tabs in the current workspace. Command-1 through Command-9 select tabs directly, starting with the main chat. Click a section heading to collapse or expand it. The active workspace and selected tab stay visible.
@@ -117,6 +119,8 @@ mkdir -p tmp/evidence
 node apps/blood/dev.mjs frame --output tmp/evidence/new.png
 node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
 ```
+
+Add `--palette` to a worktree frame for New Chat, a local chat, a file tab or the Bots view to open the command palette without running a command. Use it separately from inspector, drawer, preview, thread, draft and model picker options.
 
 Omit `--tab` for New Chat. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel or `--info` for Info. The Info panel also works with `--bots` and an optional `--thread <uuid>`. In the app, expand Details to see the project, available Git metadata, workspace size and machine. Click a row to copy its value. To compare compact drawers, use `--size 640x600` with `--sidebar-drawer`, `--inspector` or `--info`. The sidebar collapses below 720 points and the inspector below 960. Narrowing a live window leaves the document visible until you ask for a drawer with ⌘B or ⌥⌘B. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
 

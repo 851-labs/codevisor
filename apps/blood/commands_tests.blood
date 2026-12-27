@@ -1,0 +1,278 @@
+namespace codevisor
+
+priv fn command_state() -> State {
+    let w = Workspace {
+        id: "first", name: "First", project: "Garden"
+        home: .Some(Tab { id: "home", title: "Home", harness: "local", folder: "tree:1" })
+        tabs: [
+            Tab { id: "side", title: "Planning", folder: "tree:1" },
+            Tab { id: "file:notes", title: "Notes.md", kind: "file", format: "md", folder: "tree:1" }
+        ]
+    }
+    let other = Workspace {
+        id: "second", name: "Paper ☆", project: "Stationery"
+        home: .Some(Tab { id: "other", title: "Paper", folder: "tree:2" })
+    }
+    State { navigation: Navigation { workspaces: [move w, move other], bot_access: true } }
+}
+
+priv fn command_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    if retain_prompt_selection(mut s, mut scene) || follow_commands(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
+}
+
+priv fn filtered_menu(mut s: State, text: str) {
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Commands { action: .Filter { query: text.clone() } }, ui.Cmds.new<Msg>())
+}
+
+priv fn pick_command(mut s: State, text: str) {
+    filtered_menu(mut s, text)
+    assert s.commands.visible.len() == 1
+    let action = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed
+}
+
+test "Command K preserves an edited draft, filters a section and restores the insertion point on Escape" {
+    let s = command_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Focus { id: draft_id(.None) }, draw, on)
+    scene.input_with(mut s, .Commit { text: "Hello" }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Left }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.draft.selection.caret == 4
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.menu == .Commands && scene.focused() == command_search()
+    assert s.draft.selection.caret == 4
+    scene.input_with(mut s, .Commit { text: " Go TO WorKspace " }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.commands.visible.len() == 2 && s.commands.cursor == 0
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.menu == .Closed && scene.focused() == draft_id(.None)
+    assert s.draft.selection.caret == 4
+    scene.input_with(mut s, .Commit { text: "!" }, draw, on)
+    assert s.draft.value() == "Hell!o" && s.workspace is .None
+}
+
+test "project and Unicode searches activate the intended workspace and previous tab" {
+    let s = command_state()
+    show_workspace(mut s, 0, .Some(1))
+    pick_command(mut s, "staTIon")
+    assert s.workspace == .Some(1) && s.tab is .None && s.reader.wanted == "other"
+    pick_command(mut s, "Garden")
+    assert s.workspace == .Some(0) && s.tab == .Some(1) && s.reader.wanted == "file:notes"
+    pick_command(mut s, "☆")
+    assert s.reader.wanted == "other"
+    pick_command(mut s, "Back")
+    assert s.reader.wanted == "file:notes"
+    pick_command(mut s, "Forward")
+    assert s.reader.wanted == "other"
+}
+
+test "search navigation clamps at both ends and Enter executes the chosen action only once" {
+    let s = command_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "Go to Workspace" }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let ctrl = ui.Mods { ctrl: true }
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    assert s.commands.cursor == 0
+    let down: [u32; 2] = ['n', 'j']
+    let up: [u32; 2] = ['p', 'k']
+    for key in down {
+        scene.input_with(mut s, .Key { key: .Char { ch: key }, mods: ctrl }, draw, on)
+        assert s.commands.cursor == 1
+    }
+    for key in up {
+        scene.input_with(mut s, .Key { key: .Char { ch: key }, mods: ctrl }, draw, on)
+        assert s.commands.cursor == 0
+    }
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert scene.focused() == command_search()
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Closed && s.reader.wanted == "other" && s.generation == 1
+}
+
+test "stale and ambiguous palette results never run a replacement command" {
+    let s = command_state()
+    filtered_menu(mut s, "stationery")
+    let version = s.commands.version
+    s.commands.filter("Hide Sidebar")
+    let _ = on(mut s, .Commands { action: .Run { version, index: 0 } }, ui.Cmds.new<Msg>())
+    assert s.sidebar && s.menu == .Commands
+    s.commands.filter("Stationery")
+    s.navigation.workspaces[1].id = "replacement"
+    let action = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.workspace is .None && s.menu == .Closed
+    filtered_menu(mut s, "Stationery")
+    let other = s.navigation.workspaces[1].clone()
+    s.navigation.workspaces.push(move other)
+    let select = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move select }, ui.Cmds.new<Msg>())
+    assert s.workspace is .None
+}
+
+test "a new pane, changed label or hidden inspector invalidates a previous snapshot" {
+    let s = command_state()
+    show_workspace(mut s, 0, .Some(1))
+    filtered_menu(mut s, "Close Tab")
+    let version = s.commands.version
+    request(mut s)
+    let _ = on(mut s, .Commands { action: .Run { version, index: 0 } }, ui.Cmds.new<Msg>())
+    assert s.navigation.workspaces[0].tabs.len() == 2
+    filtered_menu(mut s, "Hide Sidebar")
+    resize_panels(mut s, 420.0)
+    let stale = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move stale }, ui.Cmds.new<Msg>())
+    assert s.drawer == .Closed
+    filtered_menu(mut s, "show info")
+    s.files_panel.root = ""
+    let wrong = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move wrong }, ui.Cmds.new<Msg>())
+    assert !s.files_panel.visible && s.drawer == .Closed
+}
+
+test "inspector commands expose real capabilities and select the requested section immediately" {
+    let s = command_state()
+    show_workspace(mut s, 0, .Some(1))
+    resize_panels(mut s, 420.0)
+    filtered_menu(mut s, "Show Harness")
+    assert s.commands.visible.is_empty()
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    pick_command(mut s, "show info inspector")
+    assert s.drawer == .Inspector && s.files_panel.read.wanted == "info:tree:1"
+    pick_command(mut s, "show files")
+    assert s.files_panel.read.wanted == "tree:1" && shown_section(s) == .Files
+    pick_command(mut s, "Toggle Inspector")
+    assert s.drawer == .Closed
+    pick_command(mut s, "planning")
+    assert s.tab == .Some(0) && s.reader.wanted == "side"
+    pick_command(mut s, "Show Harness")
+    assert s.drawer == .Inspector && shown_section(s) == .Harness
+}
+
+test "an empty search never falls through to the composer and toggling always clears the filter" {
+    let s = command_state()
+    s.draft = Prompt.new("waiting")
+    let scene = ui.Scene.new<Msg>(720.0, 620.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    let cmd = ui.Mods { cmd: true }
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: cmd }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let .Some(before) = scene.rect_of(command_id()) else { assert false; return }
+    scene.input_with(mut s, .Commit { text: "unmatched query" }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let .Some(after) = scene.rect_of(command_id()) else { assert false; return }
+    assert after.h < before.h && after.y == before.y
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.commands.visible.is_empty() && s.menu == .Commands
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: cmd }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.menu == .Closed && s.draft.value() == "waiting"
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: cmd }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.commands.query == "" && s.commands.cursor == 0 && s.commands.visible.len() >= 3
+}
+
+test "compact palettes reveal keyboard targets and let the user scroll away independently" {
+    let s = command_state()
+    resize_panels(mut s, 420.0)
+    show_workspace(mut s, 0, .None)
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let .Some(rect) = scene.rect_of(command_id()) else { assert false; return }
+    assert rect.x == 8.0 && rect.w == 404.0 && rect.y + rect.h <= 312.0
+    let port = command_id().child("results")
+    let .Some(bounds) = scene.rect_of(port) else { assert false; return }
+    let count = s.commands.visible.len()
+    for i in 0..count {
+        scene.input_with(mut s, .Key { key: .Down }, draw, on)
+        command_step(mut s, mut scene, mut shell)
+    }
+    assert s.commands.cursor == count - 1 && scene.focused() == command_search()
+    let key = port.child("row-${count - 1}")
+    let .Some(last) = scene.rect_of(key) else { assert false; return }
+    assert last.y >= bounds.y && last.y + last.h <= bounds.y + bounds.h + 0.5
+    scene.input_with(mut s, .Wheel { x: bounds.x + 32.0, y: bounds.y + 30.0, dy: -75.0 }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let .Some(moved) = scene.rect_of(key) else { assert false; return }
+    assert moved.y > last.y && s.commands.cursor == count - 1
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let .Some(previous) = scene.rect_of(port.child("row-${count - 2}")) else { assert false; return }
+    assert previous.y + previous.h <= bounds.y + bounds.h + 0.5
+}
+
+test "hover follows the pointer and a single click activates the displayed command" {
+    let s = command_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let port = command_id().child("results")
+    let .Some(row) = scene.rect_of(port.child("row-1")) else { assert false; return }
+    let x = row.x + 16.0
+    let y = row.y + 12.0
+    scene.input_with(mut s, .Move { x, y }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.commands.cursor == 1 && scene.focused() == command_search()
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.menu == .Closed && !s.sidebar
+}
+
+test "a click outside a palette cannot activate the sidebar beneath it" {
+    let s = command_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let id = content_id().child("sidebar").child("header").child("toggle").child("button")
+    let .Some(rect) = scene.rect_of(id) else { assert false; return }
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.menu == .Closed && s.sidebar
+}
+
+test "the shared composer retains a grapheme selection from a later wrapped row across a focus change" {
+    let s = command_state()
+    s.sidebar = false
+    let text = "A long line to make sure the prompt wraps across the narrow pane and still tracks the rest of the line. 👩🏾‍💻"
+    s.draft = Prompt.new(text.clone())
+    s.draft.select(text.len(), text.len())
+    let scene = ui.Scene.new<Msg>(420.0, 420.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Focus { id: draft_id(.None) }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Left, mods: ui.Mods { shift: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.draft.selected() == "👩🏾‍💻"
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "OK" }, draw, on)
+    assert s.draft.value().ends_with("line. OK")
+}
