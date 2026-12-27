@@ -17,6 +17,14 @@ use std::{
 };
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LaunchChoice {
+    pub harness: String,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Frame {
     port: u16,
@@ -24,6 +32,7 @@ pub(crate) struct Frame {
     boot_id: String,
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
+    pub launch: Option<LaunchChoice>,
     #[serde(default)]
     pub preview: bool,
     pub worked: Option<uuid::Uuid>,
@@ -71,6 +80,23 @@ impl Frame {
             "Preview needs a file."
         );
         ensure!(self.tab.is_none() || self.file.is_none(), "Choose one tab.");
+        if let Some(choice) = &self.launch {
+            ensure!(
+                self.tab.is_none() && self.file.is_none(),
+                "Model options require New Chat."
+            );
+            for id in [&choice.harness, &choice.model]
+                .into_iter()
+                .chain(&choice.effort)
+            {
+                ensure!(
+                    !id.is_empty()
+                        && id.encode_utf16().count() <= 512
+                        && !id.chars().any(|c| c.is_whitespace() || c.is_control()),
+                    "Invalid New Chat choice ID."
+                );
+            }
+        }
         ensure!(
             self.tab.is_some() || self.file.is_some() || !self.inspector,
             "The inspector needs a tab."
@@ -201,6 +227,47 @@ impl Frame {
             let step = Duration::from_millis(32);
             app.advance_clock(step);
             std::thread::sleep(step);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn renderer_accepts_complete_new_chat_choices_only_without_a_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = json!({
+            "port":1375, "pid":27, "bootId":"boot", "sidebar":false, "inspector":false,
+            "tools":false, "aboveBottom":0, "dark":false, "width":980, "height":670, "scale":1,
+            "output":dir.path().join("frame.png"),
+            "dimensions":serde_json::from_str::<Value>(include_str!("../../dimensions.json")).unwrap()
+        });
+        let validate =
+            |input: Value| -> Result<()> { serde_json::from_value::<Frame>(input)?.validate() };
+        validate(input.clone()).unwrap();
+        let mut request = input;
+        request["launch"] = json!({"harness":"studio","model":"small"});
+        validate(request.clone()).unwrap();
+        request["launch"]["effort"] = json!("max");
+        validate(request.clone()).unwrap();
+        for tab in ["tab", "file"] {
+            let mut conflict = request.clone();
+            conflict[tab] = json!(uuid::Uuid::nil());
+            assert!(validate(conflict).is_err());
+        }
+        for choice in [
+            json!({"model":"small"}),
+            json!({"harness":"studio"}),
+            json!({"effort":"max"}),
+            json!({"harness":"studio","model":""}),
+            json!({"harness":"studio","model":"small","effort":" max"}),
+            json!({"harness":"studio","model":"small","setting":"max"}),
+        ] {
+            request["launch"] = choice;
+            assert!(validate(request.clone()).is_err());
         }
     }
 }

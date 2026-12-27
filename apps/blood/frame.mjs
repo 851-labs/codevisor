@@ -2,11 +2,17 @@ import { spawnSync } from "node:child_process"
 import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 
+import { validId } from "./records.mjs"
 import { launchPacket } from "./typography.mjs"
 
 export const frameOptions = {
   tab: { type: "string" },
+  harness: { type: "string" },
+  model: { type: "string" },
+  effort: { type: "string" },
+  "draft-stdin": { type: "boolean" },
   preview: { type: "boolean" },
   follow: { type: "string" },
   worked: { type: "string" },
@@ -19,7 +25,19 @@ export const frameOptions = {
   output: { type: "string" }
 }
 
-export async function frameData(values, navigation, open) {
+async function readDraft(input) {
+  if (input.isTTY) throw new Error("Pipe the UTF-8 draft to standard input.")
+  const bytes = []
+  let size = 0
+  for await (const chunk of input) {
+    size += chunk.length
+    if (size > 65536) throw new Error("Use at most 64 KiB of draft text.")
+    bytes.push(chunk)
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(bytes))
+}
+
+export async function frameData(values, navigation, open, input = process.stdin) {
   const [w, h] = values.size.split("x").map(Number)
   if (values.size !== w + "x" + h || !Number.isInteger(w) || !Number.isInteger(h))
     throw new Error("Use a window size such as 1280x820")
@@ -32,6 +50,11 @@ export async function frameData(values, navigation, open) {
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
   }
+  if (values["draft-stdin"]) {
+    if (values.preview || values.follow != null)
+      throw new Error("Draft text needs a visible composer.")
+    frame.draft = await readDraft(input)
+  }
   const offset = values["above-bottom"]
   if (offset != null) {
     if (!/^\d{1,4}$/.test(offset) || Number(offset) > 4096)
@@ -41,6 +64,44 @@ export async function frameData(values, navigation, open) {
   }
   if (values.tools && !values.worked)
     throw new Error("Choose an activity with --worked before expanding its tools.")
+  if (values.harness !== undefined || values.model !== undefined || values.effort !== undefined) {
+    if (
+      !values.worktree ||
+      values.tab != null ||
+      values.inspector ||
+      values.preview ||
+      values.worked != null ||
+      values.follow != null ||
+      !validId(values.harness) ||
+      !values.model?.trim() ||
+      values.model.length > 256 ||
+      /\p{Cc}/u.test(values.model)
+    )
+      throw new Error("Choose a harness and model together on worktree New Chat.")
+    const end = performance.now() + 48000
+    let reply = await open("@models")
+    while (reply?.waiting && performance.now() < end) {
+      await delay(100)
+      reply = await open("@models")
+    }
+    const catalog = reply?.catalog
+    if (!reply?.ok || reply.waiting || reply.route !== "@models" || !Array.isArray(catalog))
+      throw new Error("Model discovery failed.")
+    const matches = catalog.filter((p) => p.id === values.harness)
+    if (matches.length !== 1 || matches[0].models.filter((m) => m.id === values.model).length !== 1)
+      throw new Error("Choose an available worktree model.")
+    if (values.effort !== undefined) {
+      if (
+        !values.effort.trim() ||
+        matches[0].efforts.filter((e) => e.id === values.effort).length !== 1
+      )
+        throw new Error("Choose an available reasoning level.")
+      frame.effort = values.effort
+    }
+    frame.navigation = { ...navigation, catalog }
+    frame.harness = values.harness
+    frame.model = values.model
+  }
   if (
     values.tab == null &&
     !values.inspector &&
@@ -60,6 +121,8 @@ export async function frameData(values, navigation, open) {
   if (candidates.length !== 1 || !["file", "chat"].includes(tab.kind ?? "chat"))
     throw new Error("Choose one active chat or file")
   if (offset != null && tab.kind === "file") throw new Error("Scrolling needs a chat tab.")
+  if (values["draft-stdin"] && tab.kind === "file")
+    throw new Error("Draft text needs a visible composer.")
   if (values.preview) {
     if (tab.kind !== "file" || !["md", "markdown", "mdx"].includes(tab.format))
       throw new Error("Preview needs an open Markdown file.")

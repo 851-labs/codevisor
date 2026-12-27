@@ -1,0 +1,65 @@
+namespace codevisor
+
+struct DraftLayout {
+    rows: Vec<Run>
+    active: u64
+    first: u64
+    count: u64
+    extra: f32
+}
+
+fn draft_layout(mut v: ui.View<Msg>, p: Prompt, width: f32) -> DraftLayout {
+    let full = p.doc.to_str()
+    let lines = full.split("\n")
+    let start = 0u64
+    let rows = Vec.new<Run>()
+    let active = 0u64
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    for i in 0..lines.len() {
+        let spans = prompt_rows(mut v, lines[i], font, std.num.max(20.0, width - 30.0))
+        for span in spans {
+            let at = start + span.start
+            if at <= p.selection.caret { active = rows.len() }
+            rows.push(Run { start: at, end: start + span.end })
+        }
+        start += lines[i].len() + 1
+    }
+    if rows.is_empty() { rows.push(Run { start: 0, end: 0 }) }
+    let max_rows: u64 = if v.height() < 450.0 { 3 } else { 7 }
+    let count = std.num.min(max_rows, rows.len())
+    let first = std.num.min(rows.len() - count, if active > 2 { active - 2 } else { 0 })
+    let extra = std.num.max(0.0, count.to_f32() * 17.0 - 30.0)
+    DraftLayout { rows: move rows, active, first, count, extra }
+}
+
+priv fn vertical(mut v: ui.View<Msg>, source: DraftLine, p: Prompt, dest: Run, key: ui.KeyIn) {
+    let advance = p.selection.caret - source.start
+    let at = ui.doc.boundary(p.value(), std.num.min(dest.end, dest.start + advance), .Before)
+    v.on_key(key, ui.Mods {}, .DraftKey { line: source, key: .Move { at, extend: false } })
+    v.on_key(key, ui.Mods { shift: true }, .DraftKey { line: source, key: .Move { at, extend: true } })
+}
+
+fn prompt_view(mut v: ui.View<Msg>, target: Option<u64>, p: Prompt, layout: DraftLayout, style: ui.StyleId) {
+    let selection = p.selection
+    let height: f32 = if layout.count == 1 { 30.0 } else { 17.0 }
+    for i in layout.first..layout.first + layout.count {
+        let span = layout.rows[i]
+        let start = span.start
+        let end = span.end
+        let active = i == layout.active
+        let projected = ui.FieldSelection {
+            anchor: line_offset(start, end, selection.anchor)
+            caret: line_offset(start, end, selection.caret)
+        }
+        let line = DraftLine { target, start, end, revision: p.doc.rev() }
+        let input = ui.TextField { value: p.value()[start..end].clone(), selection: projected, rev: line.revision }
+        let title = if p.doc.len() == 0 { "Do something" } else { "" }
+        let id = if active { "input" } else { "draft-line-${i}" }
+        v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(height), style }, |move c| projected_change(line, selection, move c))
+        if active {
+            bind_editor_keys(mut v, p, line)
+            if i > 0 { vertical(mut v, line, p, layout.rows[i - 1], .Up) }
+            if i + 1 < layout.rows.len() { vertical(mut v, line, p, layout.rows[i + 1], .Down) }
+        }
+    }
+}

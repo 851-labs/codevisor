@@ -20,6 +20,8 @@ enum Msg {
     Project { index: Option<u64> }
     Dismiss
     Edit { target: Option<u64>, change: ui.FieldChange }
+    PasteDraft { line: DraftLine }
+    DraftKey { line: DraftLine, key: DraftKey }
     CopyCode { text: str }
     Follow { route: str, href: str }
     DismissLink
@@ -35,7 +37,7 @@ enum Msg {
 struct State {
     sidebar: bool = true
     bots: bool = false
-    draft: ui.TextField = ui.TextField {}
+    draft: Prompt = Prompt.new("")
     drafts: Vec<ChatDraft> = []
     active_draft: Option<u64> = .None
     navigation: Navigation = Navigation {}
@@ -148,9 +150,16 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.tab = .None
             request(mut s)
             s.menu = .Closed
-            cmds.focus(ui.key("root").child("main").child("form").child("card").child("content").child("input"))
+            cmds.focus(draft_id(.None))
         }
-        .Edit { target, change } => edit_draft(mut s, target, change)
+        .Edit { target, change } => {
+            if change.operation is .Select && editable(s, target, change.basis) {
+                cmds.focus(draft_id(target))
+            }
+            edit_draft(mut s, target, change)
+        }
+        .PasteDraft { .. } => {}
+        .DraftKey { line, key } => draft_key(mut s, line, key, mut cmds)
     }
     move cmds
 }

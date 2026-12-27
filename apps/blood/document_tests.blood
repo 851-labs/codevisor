@@ -3,7 +3,7 @@ namespace codevisor
 test "a file-only workspace never automatically requests a document" {
     let file = Tab { id: "file:p", title: "Readme.md", kind: "file", format: "md" }
     let ws = Workspace { name: "Build", project: "Project", id: "w", tabs: [move file] }
-    let state = State { navigation: Navigation { workspaces: [move ws] }, draft: ui.TextField { value: "Keep this" } }
+    let state = State { navigation: Navigation { workspaces: [move ws] }, draft: Prompt.new("Keep this") }
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
@@ -47,7 +47,7 @@ test "a file-only workspace never automatically requests a document" {
     scene.input_with(mut state, .Activate { id: list.child("new") }, draw, on)
     assert !viewing_file(state)
     assert state.reader.reply is .None
-    assert state.draft.value == "Keep this"
+    assert state.draft.value() == "Keep this"
 }
 
 test "a preview link keeps the active checkout, line and chat draft across navigation" {
@@ -55,7 +55,7 @@ test "a preview link keeps the active checkout, line and chat draft across navig
     let b = Tab { id: "file:b", kind: "file", title: "B.md", format: "md", folder: "tree:1", preview: true }
     let link = FileLink { href: "B.md#L3", tab: b.clone(), line: 3 }
     let ws = Workspace { id: "w", name: "Docs", project: "Garden", tabs: [move a, move b] }
-    let s = State { navigation: Navigation { workspaces: [move ws] }, workspace: .Some(0), tab: .Some(0), draft: ui.TextField { value: "Later" } }
+    let s = State { navigation: Navigation { workspaces: [move ws] }, workspace: .Some(0), tab: .Some(0), draft: Prompt.new("Later") }
     request(mut s)
     s.reader.reply = .Some(Reply { route: "file:a", ok: true, document: .Some("[Open](B.md#L3)"), links: [move link] })
     follow(mut s, "file:a", "B.md#L3")
@@ -74,7 +74,7 @@ test "a preview link keeps the active checkout, line and chat draft across navig
     assert s.navigation.workspaces[0].tabs.len() == 2
     assert s.navigation.workspaces[0].tabs[0].preview
     assert !s.navigation.workspaces[0].tabs[1].preview
-    assert s.draft.value == "Later"
+    assert s.draft.value() == "Later"
 }
 
 test "a late file reply cannot replace a selected side conversation" {

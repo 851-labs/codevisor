@@ -21,7 +21,7 @@ test "switching providers resets reasoning and preserves the typed prompt" {
     }
     let s = State {
         navigation: Navigation { catalog: [move a, move b] }
-        draft: ui.TextField { value: "Keep this" }
+        draft: Prompt.new("Keep this")
     }
     select_model(mut s, Choice { provider: 0, model: 0 })
     assert s.effort == .Some(1)
@@ -31,7 +31,7 @@ test "switching providers resets reasoning and preserves the typed prompt" {
     select_model(mut s, Choice { provider: 1, model: 0 })
     assert s.effort is .None
     assert s.model == .Some(Choice { provider: 1, model: 0 })
-    assert s.draft.value == "Keep this"
+    assert s.draft.value() == "Keep this"
 }
 
 test "filtered model ids and provider names return stable positions" {

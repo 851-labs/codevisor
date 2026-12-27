@@ -1,0 +1,238 @@
+use super::{Catalog, Launcher, ModelSelection};
+use crate::startup::frame::LaunchChoice;
+use anyhow::{Context as _, Result, ensure};
+use desktop_chat::{Setting, model_picker::PickerEvent};
+use gpui::Context;
+
+#[derive(Debug, PartialEq)]
+enum FrameStep {
+    Wait,
+    Pick(PickerEvent),
+    Ready,
+}
+
+impl Launcher {
+    pub(crate) fn prepare_frame(
+        &mut self,
+        choice: Option<&LaunchChoice>,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        self.load_pending_machines(cx);
+        if self.fleet.loading_catalog() || !self.models_ready() {
+            return Ok(false);
+        }
+        ensure!(
+            matches!(self.fleet.catalog.machines.as_slice(), [machine]
+                if machine.is_current && machine.id == self.draft.machine
+                    && machine.connection_id == Some(self.client.connection_id())),
+            "The worktree launch machine is unavailable."
+        );
+        if choice.is_some() {
+            ensure!(
+                self.error.is_none() && !self.configuration_locked() && self.routed(),
+                "Could not load the requested New Chat model settings."
+            );
+        }
+        match self.selection.frame_step(&self.catalog, choice)? {
+            FrameStep::Ready => return Ok(true),
+            FrameStep::Wait => {}
+            FrameStep::Pick(PickerEvent::Model(model)) => self.resolve_model(model, true, cx),
+            FrameStep::Pick(setting) => self.configure(&setting, cx),
+        }
+        Ok(false)
+    }
+}
+
+impl ModelSelection {
+    fn frame_step(&self, catalog: &Catalog, choice: Option<&LaunchChoice>) -> Result<FrameStep> {
+        let Some(choice) = choice else {
+            return Ok(FrameStep::Ready);
+        };
+        let requested = catalog
+            .frame_model(&choice.harness, &choice.model)
+            .context("Expected one available model matching --harness and --model.")?;
+        match self {
+            Self::Empty | Self::Prepared { .. } => {
+                Ok(FrameStep::Pick(PickerEvent::Model(requested)))
+            }
+            Self::Resolving { .. } => Ok(FrameStep::Wait),
+            Self::Retry { .. } => anyhow::bail!("The requested New Chat model did not resolve."),
+            Self::Ready {
+                model,
+                scoped,
+                config,
+            } => {
+                ensure!(*model == requested, "The selected New Chat model changed.");
+                if let Some(scoped) = scoped {
+                    scoped
+                        .frame_model(&choice.harness, &choice.model)
+                        .context("Could not verify the requested model in its settings.")?;
+                }
+                match &choice.effort {
+                    Some(value) => effort_step(config.options(), value),
+                    None => Ok(FrameStep::Ready),
+                }
+            }
+        }
+    }
+}
+
+fn effort_step(options: &[Setting], value: &str) -> Result<FrameStep> {
+    let mut fields = options.iter().filter(|setting| setting.frame_effort());
+    let field = fields
+        .next()
+        .context("The selected model has no effort setting.")?;
+    ensure!(
+        fields.next().is_none() && options.iter().filter(|s| s.id == field.id).count() == 1,
+        "The selected model has ambiguous effort settings."
+    );
+    ensure!(
+        field
+            .options
+            .iter()
+            .filter(|option| option.value == value)
+            .count()
+            == 1,
+        "Expected one available --effort choice ID for the selected model."
+    );
+    if field.current_value == value {
+        return Ok(FrameStep::Ready);
+    }
+    Ok(FrameStep::Pick(PickerEvent::Setting {
+        id: field.id.clone(),
+        value: value.to_owned(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desktop_chat::composer::ComposerConfig;
+    use serde_json::{Value, json};
+
+    fn choice(effort: Option<&str>) -> LaunchChoice {
+        LaunchChoice {
+            harness: "studio".into(),
+            model: "lab/spark-1.3".into(),
+            effort: effort.map(str::to_owned),
+        }
+    }
+
+    fn capability() -> Value {
+        json!({
+            "harness":{"id":"studio","enabled":true},
+            "configOptions":[
+                {"id":"provider.model","category":"model","name":"Model","currentValue":"small",
+                 "options":[{"name":"Small","value":"small"},{"name":"Spark","value":"lab/spark-1.3"}]}
+            ]
+        })
+    }
+
+    fn catalog(harnesses: Vec<Value>) -> Catalog {
+        serde_json::from_value(json!({"harnesses":harnesses})).unwrap()
+    }
+
+    fn effort() -> Value {
+        json!({"id":"tokens","category":"thought_level","name":"Reasoning","currentValue":"high",
+            "options":[{"name":"High","value":"high"},{"name":"Max","value":"max"}]})
+    }
+
+    #[test]
+    fn new_chat_waits_for_the_requested_models_own_settings_before_choosing_effort() {
+        let base = catalog(vec![capability()]);
+        let initial = ModelSelection::Prepared {
+            harness: "studio".into(),
+            config: ComposerConfig::before_model(&base, "studio", &Default::default()).unwrap(),
+        };
+        assert_eq!(initial.frame_step(&base, None).unwrap(), FrameStep::Ready);
+        let request = choice(Some("max"));
+        let step = initial.frame_step(&base, Some(&request)).unwrap();
+        let FrameStep::Pick(PickerEvent::Model(model)) = step else {
+            panic!("Expected a model pick");
+        };
+        assert_eq!(model.name, "Spark");
+        assert_eq!(model.field.as_deref(), Some("provider.model"));
+        let pending = ModelSelection::Resolving {
+            model: model.clone(),
+            retry: Some(Default::default()),
+            _task: gpui::Task::ready(()),
+        };
+        assert_eq!(
+            pending.frame_step(&base, Some(&request)).unwrap(),
+            FrameStep::Wait
+        );
+
+        let mut response = capability();
+        response["configOptions"][0]["currentValue"] = json!("lab/spark-1.3");
+        response["configOptions"]
+            .as_array_mut()
+            .unwrap()
+            .push(effort());
+        let scoped = catalog(vec![response]);
+        let config =
+            ComposerConfig::resolve_draft(&base, Some(&scoped), &model, &mut Default::default())
+                .unwrap();
+        let ready = ModelSelection::Ready {
+            model,
+            config,
+            scoped: Some(scoped),
+        };
+        let step = |effort| ready.frame_step(&base, Some(&choice(effort)));
+        assert_eq!(step(None).unwrap(), FrameStep::Ready);
+        assert_eq!(step(Some("high")).unwrap(), FrameStep::Ready);
+        assert_eq!(
+            step(Some("max")).unwrap(),
+            FrameStep::Pick(PickerEvent::Setting {
+                id: "tokens".into(),
+                value: "max".into(),
+            })
+        );
+        assert!(step(Some("Max")).is_err());
+    }
+
+    #[test]
+    fn missing_unavailable_and_ambiguous_models_never_fall_back_to_the_current_model() {
+        let request = choice(None);
+        let pick = |entries| ModelSelection::Empty.frame_step(&catalog(entries), Some(&request));
+        let mut other = capability();
+        other["harness"]["id"] = json!("other");
+        assert!(pick(vec![other.clone(), capability()]).is_ok());
+        assert!(pick(vec![other]).is_err());
+        assert!(pick(vec![capability(), capability()]).is_err());
+
+        let mut disabled = capability();
+        disabled["harness"]["enabled"] = json!(false);
+        let mut failed = capability();
+        failed["inspectionFailed"] = json!(true);
+        let mut missing = capability();
+        missing["configOptions"][0]["options"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        let mut duplicate = capability();
+        duplicate["configOptions"][0]["options"][0]["value"] = json!("lab/spark-1.3");
+        let mut fields = capability();
+        fields["configOptions"]
+            .as_array_mut()
+            .unwrap()
+            .push(capability()["configOptions"][0].clone());
+        for entry in [disabled, failed, missing, duplicate, fields] {
+            assert!(pick(vec![entry]).is_err());
+        }
+    }
+
+    #[test]
+    fn effort_cannot_select_an_unrelated_or_ambiguous_option() {
+        let mut speed = effort();
+        speed["category"] = json!("speed");
+        speed["id"] = json!("speed");
+        let mut second = effort();
+        second["id"] = json!("effort");
+        let mut repeated = effort();
+        repeated["options"][0]["value"] = json!("max");
+        for fields in [vec![speed], vec![effort(), second], vec![repeated]] {
+            let settings: Vec<Setting> = serde_json::from_value(json!(fields)).unwrap();
+            assert!(effort_step(&settings, "max").is_err());
+        }
+    }
+}

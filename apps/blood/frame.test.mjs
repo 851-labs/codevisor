@@ -9,6 +9,50 @@ const navigation = {
 }
 const values = { size: "1280x820", scale: "1" }
 
+test("frame drafts require explicit bounded UTF-8 input and an editable destination", async () => {
+  const args = { ...values, "draft-stdin": true }
+  const data = Buffer.from("1\n  🌱\n3")
+  assert.equal((await frameData(values, navigation, assert.fail, [data])).draft, undefined)
+  assert.equal(
+    (await frameData(args, navigation, assert.fail, [data.subarray(0, 5), data.subarray(5)])).draft,
+    data.toString()
+  )
+  for (const input of [{ isTTY: true }, [Buffer.alloc(65536), data], [Buffer.from([255])]])
+    await assert.rejects(frameData(args, navigation, assert.fail, input), /UTF-8|encoded|64 KiB/)
+  await assert.rejects(
+    frameData({ ...args, tab: "file:pane", worktree: true }, navigation, assert.fail, [data]),
+    /composer/
+  )
+})
+
+test("explicit New Chat frames use a verified discovery result without silently substituting a model", async () => {
+  const catalog = [{ id: "gardener", models: [{ id: "rose" }], efforts: [{ id: "max" }] }]
+  const args = { ...values, worktree: true, harness: "gardener", model: "rose", effort: "max" }
+  const open = (route) => ({ route, ok: true, catalog })
+  const frame = await frameData(args, navigation, open)
+  assert.equal(frame.model, args.model)
+  assert.equal(frame.effort, args.effort)
+  assert.equal(frame.navigation.catalog, catalog)
+  assert.equal(navigation.catalog, undefined)
+  for (const change of [
+    { tab: "chat" },
+    { worktree: false },
+    { model: "" },
+    { harness: undefined }
+  ])
+    await assert.rejects(frameData({ ...args, ...change }, navigation, assert.fail), /together/)
+  for (const change of [{ harness: "other" }, { model: "other" }, { effort: "other" }])
+    await assert.rejects(frameData({ ...args, ...change }, navigation, open), /available/)
+  await assert.rejects(
+    frameData(args, navigation, () => open("@wrong")),
+    /discovery/
+  )
+  await assert.rejects(
+    frameData(args, navigation, (route) => ({ ...open(route), catalog: [...catalog, ...catalog] })),
+    /available/
+  )
+})
+
 test("preview is limited to Markdown tabs, with explicit in-folder link selection", async () => {
   const options = { ...values, tab: tab.id, worktree: true, preview: true }
   await assert.rejects(frameData(options, navigation, assert.fail), /Markdown/)

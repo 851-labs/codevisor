@@ -73,6 +73,19 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
                 if m is .CopyCode { text } && !text.is_empty() {
                     let _ = ui.engine.host_clipboard_write(host, text)
                 }
+                if m is .PasteDraft { line } && active_line(s, line) {
+                    if ui.engine.host_clipboard_read(host) is .Some(text) {
+                        draft_key(mut s, line, .Insert { text: text.clone() }, mut cmds)
+                    }
+                    return move cmds
+                }
+                if m is .DraftKey { line, key } && key is .Cut {
+                    if !active_line(s, line) { return move cmds }
+                    let copied = if line.target is .Some(i) {
+                        ui.engine.host_clipboard_write(host, s.drafts[i].field.selected())
+                    } else { ui.engine.host_clipboard_write(host, s.draft.selected()) }
+                    if !copied { return move cmds }
+                }
                 let tick = m is .Poll
                 let next = on(mut s, move m, move cmds)
                 read_views(mut s, requests, replies, tick, mut next)

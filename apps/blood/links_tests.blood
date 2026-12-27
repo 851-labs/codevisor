@@ -29,7 +29,7 @@ priv fn linked() -> State {
     let ws = Workspace { id: "workspace", name: "Garden", project: "Notes", home: .Some(move home) }
     let s = State { workspace: .Some(0), navigation: Navigation { workspaces: [move ws] } }
     request(mut s)
-    s.drafts[0].field = ui.TextField { value: "Keep this" }
+    s.drafts[0].field = Prompt.new("Keep this")
     install_link(mut s, "tree:0")
     move s
 }
@@ -51,11 +51,11 @@ test "activating an assistant label opens the right tab and preserves the underl
     assert scene.rect_of(target) is .Some
     scene.input_with(mut s, .Activate { id: target }, draw, on)
     assert viewing_file(s) && s.reader.wanted == "preview:1" && s.reader.line == 3
-    assert s.active_draft is .None && s.drafts[0].field.value == "Keep this"
+    assert s.active_draft is .None && s.drafts[0].field.value() == "Keep this"
     s.tab = .None
     request(mut s)
     install_link(mut s, "tree:0")
-    assert s.active_draft == .Some(0) && s.drafts[0].field.value == "Keep this"
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "Keep this"
     follow(mut s, "chat", "Plant.md#L3")
     assert s.navigation.workspaces[0].tabs.len() == 1
 }

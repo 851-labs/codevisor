@@ -229,17 +229,44 @@ export function verifyTab(expected, fresh) {
     throw new Error("Workspace tab no longer available")
 }
 
+function sandboxId(id) {
+  return typeof id === "string" && /^[a-z0-9._-]+$/i.test(id) && id !== "." && id !== ".."
+}
+
+export function hasSandboxChoices(listing) {
+  if (!Array.isArray(listing?.profiles) || !listing.profiles.length) return false
+  const seen = new Set()
+  return listing.profiles.every((profile) => {
+    if (
+      !sandboxId(profile?.id) ||
+      !sandboxId(profile.provider) ||
+      typeof profile.name !== "string" ||
+      !profile.name.trim() ||
+      /\p{Cc}/u.test(profile.name)
+    )
+      return false
+    const id = profile.id.toLowerCase()
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+}
+
 export async function worktree(repo) {
   const record = worktreeRecord(repo)
   const before = await verify(record)
-  const [navigation, sections] = await Promise.all([
+  const [navigation, sections, profiles] = await Promise.all([
     read(record.port, "navigation"),
-    read(record.port, "sync/workspace-sections").catch(() => null)
+    read(record.port, "sync/workspace-sections").catch(() => null),
+    read(record.port, "sandbox-profiles", 1024 * 1024)
+      .then(hasSandboxChoices)
+      .catch(() => false)
   ])
   const after = await verify(record)
   if (before.id !== after.id || before.machineId !== after.machineId)
     throw new Error("Machine changed while loading workspaces")
   const { routes, ...view } = projectNavigation(after, navigation)
+  view.has_sandbox_choices = profiles
   view.workspaces = groupedWorkspaces(view.workspaces, sections)
   const inspector = new Inspector(view.workspaces, routes)
   async function checkMachine() {

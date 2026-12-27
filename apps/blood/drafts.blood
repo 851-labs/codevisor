@@ -2,15 +2,10 @@ namespace codevisor
 
 struct ChatDraft {
     route: str
-    field: ui.TextField = ui.TextField {}
+    field: Prompt = Prompt.new("")
 }
 
 fn switch_draft(mut s: State) {
-    if s.active_draft is .Some(i) {
-        s.drafts[i].field.blur()
-    } else {
-        s.draft.blur()
-    }
     s.active_draft = .None
     if s.bots || s.reader.wanted.is_empty() || viewing_file(s) { return }
     for i in 0..s.drafts.len() {
@@ -23,14 +18,22 @@ fn switch_draft(mut s: State) {
     s.drafts.push(ChatDraft { route: s.reader.wanted.clone() })
 }
 
-fn edit_draft(mut s: State, target: Option<u64>, change: ui.FieldChange) {
-    if s.bots || s.active_draft != target { return }
+fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {
+    if s.bots || s.active_draft != target { return false }
     if target is .Some(i) {
-        let .Some(reply) = s.reader.reply else { return }
-        if !reply.ok || reply.route != s.reader.wanted || reply.route != s.drafts[i].route { return }
-        let _ = s.drafts[i].field.apply_change(change)
-    } else if s.workspace is .None {
-        let _ = s.draft.apply_change(change)
+        let .Some(reply) = s.reader.reply else { return false }
+        if i >= s.drafts.len() || !reply.ok || reply.route != s.reader.wanted || reply.route != s.drafts[i].route { return false }
+        return revision is .None || revision == .Some(s.drafts[i].field.doc.rev())
+    }
+    s.workspace is .None && (revision is .None || revision == .Some(s.draft.doc.rev()))
+}
+
+fn edit_draft(mut s: State, target: Option<u64>, change: ui.FieldChange) {
+    if !editable(s, target, change.basis) { return }
+    if target is .Some(i) {
+        s.drafts[i].field.change(change)
+    } else {
+        s.draft.change(change)
     }
 }
 
@@ -38,8 +41,9 @@ fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
     let .Some(i) = s.active_draft else { return }
     if s.drafts[i].route != reply.route { return }
     let pad = ui.Insets { bottom: 15.0 }
-    v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Fixed(105.0), pad }) { mut v =>
-        composer(s, s.drafts[i].field, mut v)
+    v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad }) { mut v =>
+        let layout = draft_layout(mut v, s.drafts[i].field, width + 2.0)
+        composer(s, s.drafts[i].field, layout, mut v)
     }
 }
 

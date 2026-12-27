@@ -3,12 +3,17 @@ import { existsSync, linkSync, lstatSync, readFileSync, renameSync, rmSync } fro
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
+const maxChoiceLength = 512
+
 export function frameOptions(args, record) {
   const { values } = parseArgs({
     args,
     options: {
       worktree: { type: "boolean" },
       tab: { type: "string" },
+      harness: { type: "string", multiple: true },
+      model: { type: "string", multiple: true },
+      effort: { type: "string", multiple: true },
       preview: { type: "boolean" },
       worked: { type: "string" },
       tools: { type: "boolean" },
@@ -26,6 +31,7 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  const launch = newChatChoice(values)
   const file = values.tab?.startsWith("file:") ? values.tab.slice(5) : undefined
   for (const [option, id] of [
     ["tab", file ?? values.tab],
@@ -67,6 +73,7 @@ export function frameOptions(args, record) {
       pid,
       bootId,
       ...(file ? { file } : { tab: values.tab }),
+      ...(launch ? { launch } : {}),
       ...(values.preview ? { preview: true } : {}),
       worked: values.worked,
       tools: !!values.tools,
@@ -119,4 +126,28 @@ export function renderFrame(args, record, cwd, binary, compile) {
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error("Could not render the worktree frame.")
   console.log(spec.output)
+}
+
+function newChatChoice({ tab, harness, model, effort }) {
+  const requested = harness || model || effort
+  if (!requested) return undefined
+  if (tab !== undefined) throw new Error("New Chat model options cannot be used with --tab.")
+  const paired = harness && model
+  if (!paired) {
+    throw new Error("For New Chat, use --harness <id> --model <id> [--effort <id>].")
+  }
+  const choice = { harness: choiceId("harness", harness), model: choiceId("model", model) }
+  if (effort) choice.effort = choiceId("effort", effort)
+  return choice
+}
+
+function choiceId(option, ids) {
+  const [id] = ids
+  const valid = ids.length === 1 && id.length > 0 && id.length <= maxChoiceLength
+  if (!valid || /[\p{White_Space}\p{Cc}]/u.test(id)) {
+    throw new Error(
+      `Expected one nonempty ID of up to ${maxChoiceLength} characters without whitespace for --${option}.`
+    )
+  }
+  return id
 }

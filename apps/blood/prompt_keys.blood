@@ -1,0 +1,99 @@
+namespace codevisor
+
+@derive(Copy) struct DraftLine {
+    target: Option<u64>
+    revision: u64
+    start: u64
+    end: u64
+}
+
+enum DraftKey {
+    Insert { text: str }
+    All
+    Cut
+    Undo
+    Redo
+    Back
+    Forward
+    Move { at: u64, extend: bool }
+}
+
+fn draft_id(target: Option<u64>) -> ui.Id {
+    let key = if target is .Some(i) { "draft-${i}" } else { "form" }
+    ui.key("root").child("main").child(key).child("card").child("content").child("input")
+}
+
+fn active_line(s: State, line: DraftLine) -> bool {
+    editable(s, line.target, .Some(line.revision))
+}
+
+fn draft_key(mut s: State, line: DraftLine, key: DraftKey, mut cmds: ui.Cmds<Msg>) {
+    if !active_line(s, line) { return }
+    if line.target is .Some(i) {
+        prompt_key(mut s.drafts[i].field, key)
+    } else {
+        prompt_key(mut s.draft, key)
+    }
+    cmds.focus(draft_id(line.target))
+}
+
+priv fn prompt_key(mut p: Prompt, key: DraftKey) {
+    match key {
+        .Insert { text } => p.insert(text)
+        .All => {
+            let end = p.doc.len()
+            p.select(0, end)
+        }
+        .Move { at, extend } => {
+            let anchor = if extend { p.selection.anchor } else { at }
+            p.select(anchor, at)
+        }
+        .Undo => p.apply(.Undo)
+        .Redo => p.apply(.Redo)
+        .Back => p.remove(false)
+        .Forward => p.remove(true)
+        .Cut => p.replace("")
+    }
+}
+
+fn line_offset(start: u64, end: u64, offset: u64) -> u64 {
+    if offset <= start { 0 } else { std.num.min(offset, end) - start }
+}
+
+fn projected_change(line: DraftLine, selection: ui.FieldSelection, move change: ui.FieldChange) -> Msg {
+    let a = line.start + change.selection.anchor
+    let b = line.start + change.selection.caret
+    let crosses = selection.anchor < line.start || selection.anchor > line.end
+    if change.operation is .Select || !crosses {
+        change.selection = ui.FieldSelection { anchor: a, caret: b }
+    } else { change.selection = selection }
+    change.basis = .Some(line.revision)
+    .Edit { target: line.target, change: move change }
+}
+
+fn bind_editor_keys(mut v: ui.View<Msg>, p: Prompt, line: DraftLine) {
+    let cmd = ui.Mods { cmd: true }
+    v.on_key(.Enter, ui.Mods { shift: true }, .DraftKey { line, key: .Insert { text: "\n" } })
+    v.on_key(.Enter, ui.Mods { opt: true }, .DraftKey { line, key: .Insert { text: "\n" } })
+    v.on_key(.Char { ch: 'v' }, cmd, .PasteDraft { line })
+    v.on_key(.Char { ch: 'a' }, cmd, .DraftKey { line, key: .All })
+    v.on_key(.Char { ch: 'z' }, cmd, .DraftKey { line, key: .Undo })
+    v.on_key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .DraftKey { line, key: .Redo })
+    if !p.selection.empty() {
+        v.on_key(.Char { ch: 'c' }, cmd, .CopyCode { text: "${p.selected()}" })
+        v.on_key(.Char { ch: 'x' }, cmd, .DraftKey { line, key: .Cut })
+    }
+    let caret = p.selection.caret
+    if caret == line.start && caret > 0 {
+        v.on_key(.Backspace, ui.Mods {}, .DraftKey { line, key: .Back })
+        let at = ui.doc.boundary(p.value(), caret - 1, .Before)
+        v.on_key(.Left, ui.Mods {}, .DraftKey { line, key: .Move { at, extend: false } })
+        v.on_key(.Left, ui.Mods { shift: true }, .DraftKey { line, key: .Move { at, extend: true } })
+    }
+    if caret == line.end && caret < p.doc.len() {
+        v.on_key(.Delete, ui.Mods {}, .DraftKey { line, key: .Forward })
+        let at = ui.doc.boundary(p.value(), caret + 1, .After)
+        v.on_key(.Right, ui.Mods {}, .DraftKey { line, key: .Move { at, extend: false } })
+        v.on_key(.Right, ui.Mods { shift: true }, .DraftKey { line, key: .Move { at, extend: true } })
+    }
+}

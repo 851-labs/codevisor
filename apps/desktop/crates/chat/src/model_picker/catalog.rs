@@ -67,6 +67,35 @@ impl Catalog {
         }
     }
 
+    #[cfg(feature = "ui-frames")]
+    pub fn frame_model(&self, harness: &str, value: &str) -> Option<Model> {
+        let mut matches = self
+            .harnesses
+            .iter()
+            .filter(|cap| cap.harness.id == harness);
+        let cap = matches.next()?;
+        if matches.next().is_some()
+            || !self.current()
+            || cap.inspection_failed
+            || !cap.harness.available()
+        {
+            return None;
+        }
+        let mut fields = cap.config_options.iter().filter(|field| field.model());
+        let field = fields.next()?;
+        if fields.next().is_some()
+            || field
+                .options
+                .iter()
+                .filter(|choice| choice.value == value)
+                .count()
+                != 1
+        {
+            return None;
+        }
+        Model::from_setting(harness, field, value)
+    }
+
     pub fn can_restore_on_switch(
         &self,
         carried: Option<&str>,
