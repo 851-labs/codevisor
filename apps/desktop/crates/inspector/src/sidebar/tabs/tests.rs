@@ -17,6 +17,15 @@ fn first_and_last_keys_use_only_available_inspector_tabs() {
 }
 
 #[test]
+fn enter_and_space_reactivate_only_the_current_available_tab() {
+    let tabs = Available::new(false, false);
+    for key in ["enter", "space"] {
+        assert_eq!(tabs.step(Tab::Media, key), Some(Tab::Media));
+        assert_eq!(tabs.step(Tab::Harness, key), None);
+    }
+}
+
+#[test]
 fn arrow_keys_follow_the_visible_tabs_and_stop_at_each_end() {
     let tabs = Available::new(false, false);
     assert_eq!(tabs.resolve(Tab::Harness), Tab::Info);

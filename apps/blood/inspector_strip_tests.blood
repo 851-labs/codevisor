@@ -1,0 +1,168 @@
+namespace codevisor
+
+priv fn strip_session() -> State {
+    let chat = Tab { id: "chat", title: "Chat", folder: "tree:1", harness: "codex" }
+    let file = Tab { id: "file:a", title: "A.txt", kind: "file", folder: "tree:1" }
+    let other = Tab { id: "side", title: "Side", folder: "tree:1" }
+    let ws = Workspace { id: "test", name: "Example", project: "Home", home: .Some(move chat), tabs: [move file, move other] }
+    let s = State { navigation: Navigation { workspaces: [move ws] }, workspace: .Some(0) }
+    request(mut s)
+    toggle_files(mut s)
+    s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true })
+    finish_files(mut s.files_panel)
+    move s
+}
+
+priv fn strip_key() -> ui.Id {
+    content_id().child("inspector").child("sections").child("track").child("body").child("labels")
+}
+
+test "segmented strip insets page and snap for long short and fully visible content" {
+    let port = StripViewport { width: 260.0, extent: 452.0 }
+    let first = Segment { x: 10.0, w: 60.0 }
+    let last = Segment { x: 376.0, w: 66.0 }
+    assert port.reveal(first).offset == 0.0
+    assert port.reveal(last).offset == 192.0
+    assert port.page(true).offset == 192.0 && port.page(true).page(false) == port
+    assert port.scroll(1.0).overflow(false) == false && port.scroll(1.1).overflow(false)
+    assert !port.scroll(191.0).overflow(true) && port.scroll(190.9).overflow(true)
+    let long = StripViewport { extent: 608.0, ..port }
+    assert long.page(true).offset == 180.0
+    assert long.page(true).reveal(Segment { x: 100.0, w: 30.0 }).offset == 60.0
+    assert long.reveal(Segment { x: 210.0, w: 60.0 }).offset == 50.0
+    let short = StripViewport { extent: 282.0, ..port }
+    assert short.page(true).offset == 22.0 && short.page(true).page(false) == short
+    let fits = StripViewport { extent: 240.0, ..port }
+    assert fits.reveal(first) == fits && fits.page(true) == fits
+    assert !fits.overflow(false) && !fits.overflow(true)
+}
+
+test "manual movement survives redraw until a structural change hides the selection" {
+    let view = StripViewport { width: 260.0, extent: 370.0 }
+    let position = StripPosition { target: view.scroll(28.0), manual: true }
+    let selected = Segment { x: 376.0, w: 66.0 }
+    let previous = view.resolve(Segment { x: 294.0, w: 66.0 }, .Some(position))
+    assert previous.manual && previous.target == position.target
+    let extended = StripViewport { extent: 452.0, ..view }
+    let revealed = extended.resolve(selected, .Some(position))
+    assert !revealed.manual && revealed.target.offset == 192.0
+    let wide = StripViewport { width: 400.0, ..extended }
+    assert wide.resolve(selected, .Some(revealed)).target.offset == 52.0
+}
+
+test "Harness visibility follows the selected chat without changing its preferred tab" {
+    let s = strip_session()
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let harness = strip_key().child("Harness")
+    select_section(mut s.files_panel, .Harness)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert shown_section(s) == .Harness && scene.rect_of(harness) is .Some
+    show_workspace(mut s, 0, .Some(0))
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.section == .Harness && shown_section(s) == .Info
+    assert scene.rect_of(harness) is .None
+    assert scene.rect_of(content_id().child("inspector").child("overview").child("workspace")) is .Some
+    show_workspace(mut s, 0, .Some(1))
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert shown_section(s) == .Harness && scene.rect_of(harness) is .Some
+}
+
+test "keyboard movement reveals clipped segments and keeps focus for the next key" {
+    let s = strip_session()
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let tabs = strip_key()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: tabs.child("Files") }, draw, on)
+    for title in ["Links", "Media", "Machine", "Harness", "Info", "Info"] {
+        scene.input_with(mut s, .Key { key: .Left }, draw, on)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.focused() == tabs.child(title)
+    }
+    assert s.files_panel.section == .Info
+    for title in ["Harness", "Machine", "Media", "Links", "Files", "Files"] {
+        scene.input_with(mut s, .Key { key: .Right }, draw, on)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.focused() == tabs.child(title)
+    }
+    assert s.files_panel.section == .Files && s.files_panel.read.wanted.is_empty()
+}
+
+test "pointer presses change section once and an explicit Files reselect refreshes its root" {
+    let s = strip_session()
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    for title in ["Links", "Files", "Files"] {
+        let .Some(rect) = scene.rect_of(strip_key().child(title)) else { assert false; return }
+        let x = rect.x + rect.w / 2.0
+        let y = rect.y + rect.h / 2.0
+        let previous = s.files_panel.section
+        scene.input_with(mut s, .Down { x, y }, draw, on)
+        scene.input_with(mut s, .Up { x, y }, draw, on)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        if title == "Links" {
+            assert s.files_panel.section == .Links && s.files_panel.read.wanted == "links:tree:1"
+        } else {
+            assert s.files_panel.section == .Files
+            if previous == .Links { assert s.files_panel.read.wanted.is_empty() }
+            else { assert s.files_panel.read.wanted == "tree:1" }
+        }
+    }
+}
+
+test "wheel scrolls through intermediate offsets without changing the selection" {
+    let s = strip_session()
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let files = strip_key().child("Files")
+    let .Some(row) = scene.rect_of(files) else { assert false; return }
+    let x = row.x + 21.0
+    let y = row.y + 10.0
+    scene.input_with(mut s, .Wheel { x, y, dy: -26.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(after) = scene.rect_of(files) else { assert false; return }
+    assert after.x == row.x + 26.0
+    assert s.files_panel.section == .Files && s.files_panel.read.wanted.is_empty()
+}
+
+test "dragging away and back to Files selects tabs without reloading" {
+    let s = strip_session()
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(files) = scene.rect_of(strip_key().child("Files")) else { assert false; return }
+    let .Some(links) = scene.rect_of(strip_key().child("Links")) else { assert false; return }
+    let x = files.x + files.w / 2.0
+    let y = files.y + 10.0
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Move { x: links.x + links.w / 2.0, y }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.section == .Links
+    scene.input_with(mut s, .Move { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.files_panel.section == .Files
+    assert s.files_panel.press is .None && s.files_panel.read.wanted.is_empty()
+}
+
+test "cancelling or ending a Files press outside the strip does not reload" {
+    let s = strip_session()
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    for cancel in [false, true] {
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let .Some(files) = scene.rect_of(strip_key().child("Files")) else { assert false; return }
+        let x = files.x + files.w / 2.0
+        let y = files.y + 10.0
+        scene.input_with(mut s, .Down { x, y }, draw, on)
+        assert s.files_panel.press is .Some
+        if cancel { scene.input_with(mut s, .Cancel, draw, on) }
+        else { scene.input_with(mut s, .Up { x, y: y + 50.0 }, draw, on) }
+        assert s.files_panel.press is .None && s.files_panel.read.wanted.is_empty()
+    }
+}

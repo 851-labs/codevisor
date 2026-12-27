@@ -36,7 +36,7 @@ struct Slide {
     to: Position,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 struct Selection {
     viewport: Viewport,
     tab: Tab,
@@ -115,23 +115,13 @@ impl Scroll {
         now: Instant,
         animate: bool,
     ) -> Position {
-        let target = |offset| Position {
-            offset: viewport.reveal(offset, frame),
-            indicator: frame,
-        };
-        let previous = self.selection.replace(Selection {
+        let selection = Selection {
             viewport,
             tab,
             frame,
-        });
-        let Some(old) = previous.filter(|old| old.viewport.width == viewport.width) else {
-            self.slide = None;
-            return target(offset);
         };
-        if old.tab == tab {
-            if old.frame != frame || old.viewport != viewport {
-                self.slide = None;
-            }
+        let previous = self.selection.replace(selection);
+        if previous == Some(selection) {
             return self.current(
                 Position {
                     offset,
@@ -141,10 +131,18 @@ impl Scroll {
                 animate,
             );
         }
-        if !animate {
+
+        let target = |offset| Position {
+            offset: viewport.reveal(offset, frame),
+            indicator: frame,
+        };
+        let can_slide =
+            |old: &Selection| animate && old.tab != tab && old.viewport.width == viewport.width;
+        let Some(old) = previous.filter(can_slide) else {
             self.slide = None;
             return target(offset);
-        }
+        };
+
         let from = self.current(
             Position {
                 offset,
@@ -226,6 +224,7 @@ impl Slide {
 
 #[cfg(test)]
 mod tests {
+    use super::super::TabStrip;
     use super::*;
 
     fn viewport(width: f32, content: f32) -> Viewport {
@@ -278,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn inserting_harness_keeps_the_offset_when_files_remains_selected() {
+    fn inserting_harness_reveals_offscreen_files_at_the_same_width() {
         let mut scroll = Scroll::default();
         let now = Instant::now();
         let initial = scroll.layout(
@@ -290,14 +289,63 @@ mod tests {
             true,
         );
         assert_eq!(initial.offset, px(100.));
+
         let chat = viewport(260., 446.);
         let files = frame(376., 60.);
+        assert!(files.left > initial.offset + chat.width);
         let moved = scroll.layout(chat, initial.offset, Tab::Files, files, now, true);
         assert_eq!(moved.indicator, files);
-        assert_eq!(moved.offset, initial.offset);
+        assert_eq!(moved.offset, px(186.));
         assert!(chat.overflow(moved.offset, Edge::Leading));
-        assert!(chat.overflow(moved.offset, Edge::Trailing));
+        assert!(!chat.overflow(moved.offset, Edge::Trailing));
         assert!(!scroll.moving());
+
+        let manual = scroll.layout(chat, px(32.), Tab::Files, files, now, true);
+        assert_eq!(manual.offset, px(32.));
+    }
+
+    #[test]
+    fn removing_harness_reveals_info_even_when_its_frame_stays_put() {
+        let mut scroll = Scroll::default();
+        let now = Instant::now();
+        let chat = viewport(260., 446.);
+        let info = frame(10., 60.);
+        scroll.layout(chat, px(0.), Tab::Info, info, now, false);
+        let manual = scroll.layout(chat, px(100.), Tab::Info, info, now, false);
+        assert_eq!(manual.offset, px(100.));
+
+        let workspace = viewport(260., 360.);
+        let restored = scroll.layout(workspace, manual.offset, Tab::Info, info, now, false);
+        assert_eq!(restored.offset, px(0.));
+        assert!(!scroll.moving());
+    }
+
+    #[test]
+    fn reactivating_files_cancels_paging_and_reveals_once_with_or_without_motion() {
+        let now = Instant::now();
+        let view = viewport(260., 446.);
+        let files = frame(376., 60.);
+        for (animate, page_offset) in [(true, 93.), (false, 0.)] {
+            let mut tabs = TabStrip::default();
+            let layout = |tabs: &mut TabStrip, offset, time| {
+                tabs.scroll
+                    .layout(view, offset, Tab::Files, files, time, animate)
+            };
+            let selected = layout(&mut tabs, px(0.), now);
+            tabs.scroll.page(Edge::Leading, selected.offset, now);
+            let halfway = now + SLIDE / 2;
+            let paged = layout(&mut tabs, selected.offset, halfway);
+            assert_eq!(paged.offset, px(page_offset));
+
+            tabs.reveal_selected();
+            let revealed = layout(&mut tabs, paged.offset, halfway);
+            assert_eq!(revealed.offset, px(186.));
+            assert_eq!(revealed.indicator, files);
+            assert!(!tabs.scroll.moving());
+
+            let manual = layout(&mut tabs, px(32.), now + SLIDE);
+            assert_eq!(manual.offset, px(32.));
+        }
     }
 
     #[test]
@@ -332,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_scroll_survives_repaints_until_selection_or_width_changes() {
+    fn manual_scroll_survives_repaints_and_yields_to_resize_or_selection() {
         let mut scroll = Scroll::default();
         let now = Instant::now();
         let view = viewport(260., 446.);

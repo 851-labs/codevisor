@@ -283,10 +283,15 @@ impl Inspector {
     }
 
     pub fn select(&mut self, tab: InspectorTab, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.tab;
+        if self.tab == tab {
+            self.tabs.reveal_selected();
+            cx.notify();
+            return;
+        }
+
         self.show(tab, window, cx);
-        if previous != self.tab {
-            cx.emit(self.tab);
+        if self.tab == tab {
+            cx.emit(tab);
         }
     }
 

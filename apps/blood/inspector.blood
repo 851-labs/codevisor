@@ -11,7 +11,8 @@ struct FileRow {
 struct FilesPanel {
     root: str = ""
     section: Section = .Files
-    leading: bool = false
+    strip: Option<StripPosition> = .None
+    press: Option<StripPress> = .None
     gallery: Vec<Tab> = []
     more: bool = false
     visible: bool = false
@@ -47,11 +48,12 @@ fn sync_files(mut s: State) {
     if next != s.files_panel.root {
         let pending = s.files_panel.read.pending
         let section = s.files_panel.section
-        let leading = s.files_panel.leading
-        s.files_panel = FilesPanel { root: move next, section, leading, read: Reader { pending, superseded: pending } }
+        s.files_panel = FilesPanel { root: move next, section, read: Reader { pending, superseded: pending } }
         if s.drawer == .Inspector { s.drawer = .Closed }
         sync_inspector(mut s)
     }
+    s.files_panel.strip = .None
+    s.files_panel.press = .None
     if viewing_file(s) && !s.files_panel.root.is_empty() {
         select_file(mut s.files_panel.selection, s.reader.wanted)
         s.files_panel.reveal = true
@@ -88,6 +90,7 @@ fn sync_inspector(mut s: State) {
     if visible == s.files_panel.visible { return }
     s.files_panel.visible = visible
     if !visible {
+        s.files_panel.press = .None
         clear_tree_focus(mut s.files_panel)
         want(mut s.files_panel, "")
     } else {

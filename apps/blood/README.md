@@ -41,6 +41,8 @@ Press Command-Option-Up or Command-Option-Down to step through New Chat, workspa
 
 At narrow widths, Command-B opens the sidebar in a drawer below 720 points. The inspector uses a trailing drawer below 960 points. Press Escape or click outside a drawer to dismiss it.
 
+Click or drag across the inspector tabs to switch sections. When a tab has focus, Left and Right select the adjacent section. Use the scroll wheel or the arrows at either edge to reveal more tabs without changing the selection.
+
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.
 
 Files reuses one temporary preview per workspace. Double-click a file or its selected sidebar tab to keep it open. Use Command-W or the sidebar close button to close a file. Opening, keeping and closing these read-only tabs changes the current Blood window only. Restarting reloads the server’s tabs.

@@ -1,0 +1,110 @@
+namespace codevisor
+
+priv const SEGMENT_MOVE: motion.Spring = motion.Spring { duration: 0.28, bounce: 0.0 }
+priv const SEGMENT_SLIDE: motion.Token = motion.Token { enter: SEGMENT_MOVE, exit: SEGMENT_MOVE }
+priv const SEGMENT_INSET: f32 = 40.0
+
+@derive(Copy, Eq) struct Segment {
+    x: f32
+    w: f32
+}
+
+@derive(Copy, Eq) struct StripViewport {
+    width: f32
+    extent: f32
+    offset: f32 = 0.0
+}
+
+@derive(Copy) struct StripPosition {
+    target: StripViewport
+    manual: bool = false
+}
+
+fn StripViewport.limit(view: StripViewport) -> f32 {
+    std.num.max(0.0, view.extent - view.width)
+}
+
+fn StripViewport.overflow(view: StripViewport, trailing: bool) -> bool {
+    let left = if trailing { view.limit() - view.offset } else { view.offset }
+    left > 1.0
+}
+
+fn StripViewport.scroll(view: StripViewport, to: f32) -> StripViewport {
+    let offset = std.num.max(0.0, std.num.min(to, view.limit()))
+    StripViewport { offset, ..view }
+}
+
+priv fn StripViewport.snap(view: StripViewport, to: f32) -> StripViewport {
+    let last = view.limit()
+    let snap = std.num.min(SEGMENT_INSET, last / 2.0)
+    view.scroll(if to < snap { 0.0 } else if to > last - snap { last } else { to })
+}
+
+fn StripViewport.page(view: StripViewport, trailing: bool) -> StripViewport {
+    let page = std.num.max(view.width - 2.0 * SEGMENT_INSET, 0.0)
+    view.snap(if trailing { view.offset + page } else { view.offset - page })
+}
+
+fn StripViewport.reveal(view: StripViewport, item: Segment) -> StripViewport {
+    let left = item.x - SEGMENT_INSET
+    let right = item.x + item.w + SEGMENT_INSET - view.width
+    if left < view.offset { return view.snap(left) }
+    if right > view.offset { return view.snap(right) }
+    view
+}
+
+fn StripViewport.resolve(view: StripViewport, selection: Segment, saved: Option<StripPosition>) -> StripPosition {
+    if saved is .Some(pos) && pos.target.width == view.width && pos.target.extent == view.extent { return pos }
+    StripPosition { target: view.reveal(selection) }
+}
+
+fn strip_present(mut v: ui.View<Msg>, pos: StripPosition) -> StripViewport {
+    let view = pos.target
+    if pos.manual { return view }
+    view.scroll(v.spring("offset", view.offset, SEGMENT_SLIDE))
+}
+
+fn strip_indicator(mut v: ui.View<Msg>, item: Segment, colors: Palette) {
+    let x = v.spring("indicator-x", item.x, SEGMENT_SLIDE)
+    let width = v.spring("indicator-width", item.w, SEGMENT_SLIDE)
+    let inset = ui.Insets { top: 8.0 - SLIDING_EDGE, left: x - SLIDING_EDGE }
+    v.col("position", ui.Box { h: .Fill, pad: inset }) { mut v =>
+        sliding_selection(mut v, "indicator", colors, width, 27.0)
+    }
+}
+
+priv fn fade(mut v: ui.View<Msg>, background: u32, from: f32, to: f32, key: str) {
+    let tint = ui.Gradient { from: ui.Color.from_rgb(background, from), to: ui.Color.from_rgb(background, to) }
+    let style = v.style(ui.Style { gradient: .Some(tint) })
+    v.rect(key, ui.Box { w: .Fixed(SEGMENT_INSET / 2.0), h: .Fill, style })
+    v.decorative()
+}
+
+fn strip_edge(mut v: ui.View<Msg>, colors: Palette, view: StripViewport, trailing: bool, move action: Msg) {
+    let visible = view.overflow(trailing)
+    let key = if trailing { "next" } else { "previous" }
+    let opacity = v.spring(key, if visible { 1.0 } else { 0.0 }, motion.SWIFT)
+    if opacity <= 0.0 { return }
+    let left = if trailing { view.width - SEGMENT_INSET } else { 0.0 }
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left } }) { mut v =>
+        let style = v.style(ui.Style { opacity })
+        v.stack("edge", ui.Box { w: .Fixed(SEGMENT_INSET), h: .Fill, style }) { mut v =>
+            v.row("fade", ui.Box.fill()) { mut v =>
+                fade(mut v, colors.panel, if trailing { 0.0 } else { 0.94 }, 0.86, "outer")
+                fade(mut v, colors.panel, 0.86, if trailing { 0.94 } else { 0.0 }, "inner")
+            }
+            if visible {
+                let pad = ui.Insets { left: if trailing { 14.0 } else { 6.0 }, top: 9.0 }
+                v.col("inset", ui.Box { h: .Fill, pad }) { mut v =>
+                    let arrow = IconButton {
+                        title: if trailing { "Scroll Tabs Right" } else { "Scroll Tabs Left" }
+                        glyph: if trailing { "chevron.right" } else { "chevron.left" }
+                        width: 20.0, size: 26.0, face: 11.0, side: 14.0, weight: 3
+                        color: colors.label
+                    }
+                    icon_button(mut v, "scroll", arrow, move action)
+                }
+            }
+        }
+    }
+}

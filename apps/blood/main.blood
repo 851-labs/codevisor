@@ -13,8 +13,7 @@ enum Msg {
     ToggleSidebar
     ResizePanels { width: f32 }
     ToggleFiles
-    Inspect { section: Section }
-    ScrollSections
+    Inspect { action: StripAction }
     Tree { row: TreeRow, action: TreeAction }
     ReloadFiles
     Mode { bots: bool }
@@ -154,8 +153,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 cmds.after(std.time.millis(0), .Poll)
             }
         }
-        .Inspect { section } => select_section(mut s.files_panel, section)
-        .ScrollSections => s.files_panel.leading = !s.files_panel.leading
+        .Inspect { action } => inspect_action(mut s, action, mut cmds)
         .Tree { row, action } => tree_action(mut s, row, move action, mut cmds)
         .ReloadFiles => reload_files(mut s.files_panel)
         .Mode { bots } => {
