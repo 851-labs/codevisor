@@ -200,8 +200,9 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, mut v: ui.View<Msg>) {
         describe_choice(mut v, tab.title, current)
         v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             tab_icon(tab, s, mut v)
+            let face = if tab.temporary { s.typefaces.italic } else { ui.FACE_REGULAR }
             if close {
-                single_line(mut v, "title", tab.title, 13.0, 174.0, s.colors.label)
+                truncated(mut v, "title", tab.title, 13.0, face, 174.0, s.colors.label)
                 let button = IconButton {
                     title: "Close ${tab.title}"
                     glyph: "xmark"
@@ -209,7 +210,7 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, mut v: ui.View<Msg>) {
                 }
                 icon_button(mut v, "close", button, .CloseDocument { workspace: s.navigation.workspaces[i].id.clone(), route: tab.id.clone() })
             } else {
-                compact(mut v, "title", tab.title, 13.0, ui.FACE_REGULAR, 197.0, s.colors.label)
+                compact(mut v, "title", tab.title, 13.0, face, 197.0, s.colors.label)
             }
         }
     }

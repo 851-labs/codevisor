@@ -1,6 +1,6 @@
 use gpui::{App, FontFeatures, SharedString};
 #[cfg(target_os = "macos")]
-use gpui::{Global, font};
+use gpui::{FontWeight, Global, font, px};
 use gpui_component::ActiveTheme;
 use std::sync::LazyLock;
 
@@ -19,18 +19,23 @@ pub fn register(cx: &mut App) {
         return;
     }
     let system = cx.text_system();
-    let family = std::fs::read("/System/Library/Fonts/SFNSMono.ttf")
-        .ok()
-        .and_then(|bytes| system.add_fonts(vec![bytes.into()]).ok())
-        .and_then(|()| {
-            let mut face = font(".SF NS Mono");
-            face.features = TABULAR_DIGITS.clone();
-            let id = system.resolve_font(&face);
+    let mut face = font(".AppleSystemUIFontMonospaced");
+    face.features = TABULAR_DIGITS.clone();
+    let id = system.resolve_font(&face);
+    face.weight = FontWeight::BOLD;
+    let bold = system.resolve_font(&face);
+    let width = system.layout_width(id, px(13.), '0');
+    let family = (id != bold
+        && width > px(0.)
+        && [id, bold].into_iter().all(|id| {
             system
                 .get_font_for_id(id)
-                .filter(|resolved| resolved.family == face.family)
-        })
-        .map(|face| face.family);
+                .is_some_and(|resolved| resolved.family == face.family)
+                && ['0', 'i', 'W']
+                    .iter()
+                    .all(|&ch| system.layout_width(id, px(13.), ch) == width)
+        }))
+    .then_some(face.family);
     cx.set_global(SourceFont(family));
 }
 

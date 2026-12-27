@@ -8,6 +8,7 @@ import { parseArgs } from "node:util"
 
 import { filePalette, pageArt } from "./artwork.mjs"
 import { frameOptions, renderFrame, selectModel } from "./frame.mjs"
+import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
 import { runReader } from "./reader.mjs"
@@ -41,7 +42,7 @@ if (values.light && values.dark) throw new Error("Choose either --light or --dar
 if (values["manage-harnesses"] && !values.worktree)
   throw new Error("Use --manage-harnesses only with --worktree.")
 if (command === "run" && (values.live || values.tab !== undefined) && !values.worktree)
-  throw new Error("Use --worktree to open a chat or enable live sends.")
+  throw new Error("Use --worktree to open a tab or enable live sends.")
 const repo = resolve(cwd, "../..")
 
 async function harnessArt() {
@@ -149,16 +150,7 @@ if (["check", "test", "lint"].includes(command)) {
         await renderFrame(binary, cwd, values, navigation, { open, metal, verify: client?.verify })
       } else {
         let page
-        if (values.tab !== undefined) {
-          const tabs = navigation.workspaces.flatMap((w) => [w.home, ...w.tabs])
-          const matches = tabs.filter(
-            (t) => t && t.id === values.tab && (t.kind ?? "chat") === "chat"
-          )
-          if (matches.length !== 1) throw new Error("Choose an open worktree chat.")
-          page = await open(values.tab)
-          if (!page.ok || page.route !== values.tab)
-            throw new Error("The selected chat is unavailable.")
-        }
+        if (values.tab !== undefined) page = await openTab(selectedTab(values, navigation), open)
         const launchOptions = { navigation, page }
         if (values.attachment) {
           launchOptions.assets = []

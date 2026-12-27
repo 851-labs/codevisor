@@ -3,6 +3,7 @@ import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } fro
 import { dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
+import { openTab, selectedTab } from "./launch-tab.mjs"
 import { imagePacket } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
 import { Selections } from "./staging.mjs"
@@ -213,14 +214,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
     return frame
   if (values.worked != null && values.follow != null)
     throw new Error("Choose one activity or file link")
-  if (!values.worktree || !values.tab)
-    throw new Error("Choose a worktree tab with --worktree --tab")
-  const candidates = navigation.workspaces
-    .flatMap((workspace) => [workspace.home, ...workspace.tabs])
-    .filter((tab) => tab?.id === values.tab)
-  const [tab] = candidates
-  if (candidates.length !== 1 || !["file", "chat"].includes(tab.kind ?? "chat"))
-    throw new Error("Choose one active chat or file")
+  const tab = selectedTab(values, navigation)
   if (offset != null && tab.kind === "file") throw new Error("Scrolling needs a chat tab.")
   if (values["draft-stdin"] && tab.kind === "file")
     throw new Error("Draft text needs a visible composer.")
@@ -232,8 +226,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
   if (tab.kind === "file" && values.follow != null && !values.preview)
     throw new Error("Open the Markdown preview before following a file link.")
   if (values.inspector && !tab.folder) throw new Error("This tab has no local checkout")
-  frame.page = await open(tab.id)
-  if (!frame.page.ok || frame.page.route !== tab.id) throw new Error("This tab is unavailable")
+  frame.page = await openTab(tab, open)
   if (values.worked != null) {
     const hits = frame.page.lines?.filter(
       (line) => !line.user && line.detail?.split(":")[2] === values.worked

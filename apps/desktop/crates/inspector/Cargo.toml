@@ -15,6 +15,7 @@ desktop-media.workspace = true
 gpui.workspace = true
 gpui-component = { workspace = true, features = ["syntect"] }
 gpui-kit-assets.workspace = true
+markdown = "1"
 percent-encoding = "2"
 regex = "1"
 reqwest.workspace = true

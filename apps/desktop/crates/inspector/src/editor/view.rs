@@ -10,7 +10,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName as I;
 
 const VERTICAL_INSET: Pixels = px(16.);
-const NUMBER_TO_TEXT: Pixels = px(18.);
+const NUMBER_TO_TEXT: Pixels = px(19.);
 const FOLD_COLUMN: Pixels = px(18.);
 
 fn gutter(theme: &Theme) -> GutterStyle {
@@ -234,6 +234,7 @@ impl Source {
             .text_size(px(13.))
             .line_height(px(16.))
             .gutter_style(gutter(theme))
+            .ml(FOLD_COLUMN - NUMBER_TO_TEXT)
             .py(VERTICAL_INSET - InputSize::default().input_py())
             .h(relative(1.))
             .w_full()

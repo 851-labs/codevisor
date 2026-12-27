@@ -45,7 +45,7 @@ fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
                     answer(s, mut v, source, width, reply.route, owner)
                 }
             } else {
-                source_view(s.colors, reply.route, source, markdown_file(tab), s.reader.line, available, mut v)
+                source_view(s, reply.route, source, markdown_file(tab), s.reader.line, available, mut v)
             }
             if s.menu is .File { file_menu(s.colors, tab, source, mut v) }
         }
@@ -61,12 +61,19 @@ fn reveal_start(line: u64, count: u64) -> u64 {
     if line > 5 && line <= count { line - 5 } else { 0 }
 }
 
-fn source_view(colors: Palette, route: str, source: str, markdown: bool, line: u64, available: f32, mut v: ui.View<Msg>) {
+fn source_number_width(digits: f32) -> f32 {
+    std.num.max(24.0, std.f32.ceil(digits) + 4.0)
+}
+
+fn source_view(state: State, route: str, source: str, markdown: bool, line: u64, available: f32, mut v: ui.View<Msg>) {
+    let colors = state.colors
     let lines = source.split("\n")
-    let gutter = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(ink(colors.file_detail)) })
-    let styles = source_styles(colors, mut v)
-    let pad = ui.Insets { left: 3.0, right: 16.0, top: 16.0, bottom: 16.0 }
-    let width: f32 = if lines.len() > 999 { 32.0 } else { 24.0 }
+    let numbers = ui.Font.aligned(11.0, ui.FACE_TABULAR_MONO, .Right)
+    let gutter = v.style(ui.Style { font: numbers, color: .Some(ink(colors.file_detail)) })
+    let styles = source_styles(colors, state.typefaces, mut v)
+    let pad = ui.Insets { left: 2.0, right: 16.0, top: 16.0, bottom: 16.0 }
+    let count = lines.len()
+    let width = source_number_width(v.measure_text("${count}", numbers))
     let first = reveal_start(line, lines.len())
     let active = v.style(ui.Style { bg: .Some(ink(colors.file_line)), radius: 3.0 })
     let scroll = if line == 0 { route.clone() } else { "${route}-L${line}" }
@@ -79,20 +86,12 @@ fn source_view(colors: Palette, route: str, source: str, markdown: bool, line: u
                 label(mut v, "show", "Show previous lines", 12.0, ui.FACE_REGULAR, colors.action)
             }
         }
-        let fence = ""
+        let fence = SourceFence {}
         for i in 0..lines.len() {
-            let in_code = !fence.is_empty()
-            if markdown {
-                if in_code && lines[i].starts_with(fence) {
-                    fence = ""
-                } else if !in_code && (lines[i].starts_with("```") || lines[i].starts_with("~~~")) {
-                    fence = lines[i][0..3].clone()
-                }
-            }
+            let highlight = markdown && source_markup(mut fence, lines[i])
             if i < first { continue }
-            let highlight = markdown && !in_code && fence.is_empty()
             let style = if line == i + 1 { active } else { ui.StyleId.none() }
-            v.row_ix(i, ui.Box { gap: 18.0, style }) { mut v =>
+            v.row_ix(i, ui.Box { gap: 19.0, style }) { mut v =>
                 let number = i + 1
                 v.text_box("number", "${number}", .Fixed(width), .Fixed(16.0), gutter)
                 source_line(mut v, lines[i], highlight, available - width - 37.0, styles)

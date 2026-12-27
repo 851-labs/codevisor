@@ -8,39 +8,6 @@ namespace codevisor
     tone: SourceInk
 }
 
-fn accents(text: str) -> Vec<Fragment> {
-    let spans = Vec.new<Fragment>()
-    let n = text.len()
-    let i = 0u64
-    while i < n && text.byte(i) == '#' { i += 1 }
-    if i > 0 && i <= 6 && i + 1 < n && text.byte(i) == ' ' {
-        spans.push(Fragment { start: i + 1, end: n, tone: .Heading })
-        return move spans
-    }
-    let literal = false
-    while i < n && spans.len() < 32 {
-        let ch = text.byte(i)
-        i += 1
-        if ch == 92u8 {
-            if i < n { i += 1 }
-            continue
-        }
-        if ch == 96u8 { literal = !literal }
-        if literal || ch != '[' { continue }
-        let title = i
-        while i < n && text.byte(i) != ']' { i += 1 }
-        if i + 1 >= n || text.byte(i + 1) != '(' { continue }
-        let end = i
-        i += 2
-        let target = i
-        while i < n && text.byte(i) != ')' { i += 1 }
-        if i == n { break }
-        if title < end { spans.push(Fragment { start: title, end, tone: .Link }) }
-        if target < i { spans.push(Fragment { start: target, end: i, tone: .Link }) }
-    }
-    move spans
-}
-
 @derive(Copy) struct SourceStyles {
     font: ui.Font
     plain: ui.StyleId
@@ -48,21 +15,18 @@ fn accents(text: str) -> Vec<Fragment> {
     link: ui.StyleId
 }
 
-fn source_styles(colors: Palette, mut v: ui.View<Msg>) -> SourceStyles {
-    let font = ui.Font { line_height: 16.0, ..ui.Font.sized(13.0, ui.FACE_MONO) }
+fn source_styles(colors: Palette, faces: Typefaces, mut v: ui.View<Msg>) -> SourceStyles {
+    let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_MONO) }
     let plain = v.style(ui.Style { font, color: .Some(ink(colors.primary)) })
-    let title = v.style(ui.Style { font, color: .Some(ink(colors.number)) })
+    let heading = ui.Font { face: faces.mono_bold, ..font }
+    let title = v.style(ui.Style { font: heading, color: .Some(ink(colors.number)) })
     let link = v.style(ui.Style { font, color: .Some(ink(colors.link)) })
     SourceStyles { font, plain, title, link }
 }
 
 fn source_line(mut v: ui.View<Msg>, text: str, markdown: bool, available: f32, styles: SourceStyles) {
-    if !markdown || text.len() > 512 || v.measure_text(text, styles.font) + 4.0 > available {
-        v.text_box("source", text, .Fill, .Hug, styles.plain)
-        return
-    }
-    let spans = accents(text)
-    if spans.is_empty() {
+    let spans = if markdown { accents(text) } else { Vec.new<Fragment>() }
+    if spans.is_empty() || v.measure_text(text, styles.font) + 4.0 > available {
         v.text_box("source", text, .Fill, .Hug, styles.plain)
         return
     }
@@ -78,4 +42,27 @@ fn source_line(mut v: ui.View<Msg>, text: str, markdown: bool, available: f32, s
         }
         if pos < text.len() { v.text("rest", text[pos..text.len()], styles.plain) }
     }
+}
+
+@derive(Copy) struct SourceFence {
+    marker: u8 = 0
+    width: u64 = 0
+}
+
+fn source_markup(mut fence: SourceFence, line: str) -> bool {
+    let indent = leading(line, ' ')
+    if indent > 3 || line.len() == indent { return false }
+    let body = line[indent..line.len()]
+    let width = fence_width(body)
+    if fence.width > 0 {
+        if width >= fence.width && body.byte(0) == fence.marker && std.text.trim(body[width..body.len()]).is_empty() {
+            fence.width = 0
+        }
+        return false
+    }
+    if width == 0 { return true }
+    if body.byte(0) == 96u8 && body[width..body.len()].contains("`") { return true }
+    fence.marker = body.byte(0)
+    fence.width = width
+    false
 }

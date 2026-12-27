@@ -1,0 +1,180 @@
+namespace codevisor
+
+priv const ACCENT_BYTES: u64 = 1024
+priv const ACCENT_LIMIT: u64 = 32
+priv const BACKTICK: u8 = 96
+priv const BACKSLASH: u8 = 92
+
+fn accents(text: str) -> Vec<Fragment> {
+    if text.len() > ACCENT_BYTES || text.contains("\n") { return [] }
+    let end = if text.ends_with("\r") { text.len() - 1 } else { text.len() }
+    let line = text[0..end]
+    let indent = leading(line, ' ')
+    if indent == end || indent > 3 || line.byte(indent) == 9u8 || line.contains("\r") { return [] }
+
+    let hashes = leading(line[indent..end], '#')
+    let marker = indent + hashes
+    if hashes == 0 || hashes > 6 || marker == end || !source_space(line.byte(marker)) {
+        return inline_accents(line, indent, false)
+    }
+
+    let start = skip_spaces(line, marker)
+    inline_accents(line[0..heading_end(line, start)], start, true)
+}
+
+priv fn heading_end(text: str, start: u64) -> u64 {
+    let end = text.len()
+    while end > start && source_space(text.byte(end - 1)) { end -= 1 }
+    let hashes = end
+    while hashes > start && text.byte(hashes - 1) == '#' { hashes -= 1 }
+    if hashes == start { return start }
+    if hashes == end || !source_space(text.byte(hashes - 1)) { return end }
+    while hashes > start && source_space(text.byte(hashes - 1)) { hashes -= 1 }
+    hashes
+}
+
+priv fn inline_accents(text: str, start: u64, heading: bool) -> Vec<Fragment> {
+    if !heading && !text.contains("](") { return [] }
+    let spans = Vec.new<Fragment>()
+    let brackets = Vec.new<u64>()
+    let plain = start
+    let i = start
+    while i < text.len() && spans.len() < ACCENT_LIMIT {
+        let ch = text.byte(i)
+        if ch == BACKTICK {
+            i = after_code(text, i)
+            continue
+        }
+        if ch == '!' && i + 1 < text.len() && text.byte(i + 1) == '[' {
+            brackets.push(i)
+            i += 2
+            continue
+        }
+        if ch == '[' { brackets.push(i) }
+        let close = i
+        i = source_step(text, i)
+        if ch != ']' || brackets.is_empty() { continue }
+
+        let last = brackets.len() - 1
+        let open = brackets[last]
+        brackets.truncate(last)
+        if i == text.len() || text.byte(i) != '(' { continue }
+        let .Some(target) = source_target(text, i + 1) else { continue }
+
+        if heading { accent_words(mut spans, text, plain, open, .Heading) }
+        let label = if text.byte(open) == '!' { open + 2 } else { open + 1 }
+        accent_words(mut spans, text, label, close, .Link)
+        add_accent(mut spans, target.start, target.end, .Link)
+        brackets.clear()
+        i = target.after
+        plain = i
+    }
+    if heading { accent_words(mut spans, text, plain, text.len(), .Heading) }
+    move spans
+}
+
+priv fn accent_words(mut spans: Vec<Fragment>, text: str, start: u64, end: u64, tone: SourceInk) {
+    let first = start
+    let i = start
+    while i < end {
+        if text.byte(i) == BACKTICK {
+            add_accent(mut spans, first, i, tone)
+            i = after_code(text, i)
+            first = i
+        } else {
+            i = source_step(text, i)
+        }
+    }
+    add_accent(mut spans, first, end, tone)
+}
+
+priv fn add_accent(mut spans: Vec<Fragment>, start: u64, end: u64, tone: SourceInk) {
+    if start >= end || spans.len() >= ACCENT_LIMIT { return }
+    spans.push(Fragment { start, end, tone })
+}
+
+priv fn after_code(text: str, at: u64) -> u64 {
+    let ticks = leading(text[at..text.len()], BACKTICK)
+    let i = at + ticks
+    while i < text.len() {
+        if text.byte(i) != BACKTICK { i += 1; continue }
+        let width = leading(text[i..text.len()], BACKTICK)
+        i += width
+        if width == ticks { break }
+    }
+    i
+}
+
+@derive(Copy) struct SourceDestination {
+    start: u64
+    end: u64
+    after: u64
+}
+
+priv fn source_target(text: str, at: u64) -> Option<SourceDestination> {
+    let first = skip_spaces(text, at)
+    if first == text.len() { return .None }
+    let angle = text.byte(first) == '<'
+    let limit = if angle { delimited_end(text, first, '>') } else { bare_end(text, first) }
+    let .Some(end) = limit else { return .None }
+
+    let start = if angle { first + 1 } else { first }
+    let next = if angle { end + 1 } else { end }
+    let .Some(after) = after_link(text, next) else { return .None }
+    .Some(SourceDestination { start, end, after })
+}
+
+priv fn bare_end(text: str, start: u64) -> Option<u64> {
+    let depth = 0u64
+    let i = start
+    while i < text.len() {
+        let ch = text.byte(i)
+        if depth == 0 && (ch == ')' || source_space(ch)) { return .Some(i) }
+        if ch <= 32u8 || ch == 127u8 || ch == '<' || ch == '>' { return .None }
+        if ch == '(' { depth += 1 }
+        if ch == ')' { depth -= 1 }
+        i = source_step(text, i)
+    }
+    .None
+}
+
+priv fn after_link(text: str, at: u64) -> Option<u64> {
+    let first = skip_spaces(text, at)
+    if first == text.len() { return .None }
+    let ch = text.byte(first)
+    if ch == ')' { return .Some(first + 1) }
+    if first == at || !(ch == 34u8 || ch == 39u8 || ch == '(') { return .None }
+
+    let close: u8 = if ch == '(' { ')' } else { ch }
+    let .Some(end) = delimited_end(text, first, close) else { return .None }
+    let last = skip_spaces(text, end + 1)
+    if last == text.len() || text.byte(last) != ')' { return .None }
+    .Some(last + 1)
+}
+
+priv fn delimited_end(text: str, open: u64, close: u8) -> Option<u64> {
+    let i = open + 1
+    while i < text.len() {
+        let ch = text.byte(i)
+        if ch == close { return .Some(i) }
+        if ch == text.byte(open) { return .None }
+        i = source_step(text, i)
+    }
+    .None
+}
+
+priv fn source_step(text: str, at: u64) -> u64 {
+    if text.byte(at) == BACKSLASH && at + 1 < text.len() {
+        let next = text.byte(at + 1)
+        if next >= 32u8 && next < 127u8 { return at + 2 }
+    }
+    at + 1
+}
+
+priv fn source_space(ch: u8) -> bool { ch == ' ' || ch == 9u8 }
+
+priv fn skip_spaces(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() && source_space(text.byte(i)) { i += 1 }
+    i
+}
