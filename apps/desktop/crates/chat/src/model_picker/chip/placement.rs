@@ -22,7 +22,7 @@ pub(super) fn anchored(
 ) -> impl IntoElement {
     PickerPopover {
         id,
-        popover: Some(popover.offset(GAP)),
+        popover: Some(popover),
         picker,
     }
 }
@@ -74,11 +74,17 @@ fn position(
     });
 
     popover
+        .offset(tip_gap(window.rem_size()))
         .anchor(placement.map_or(Anchor::TopCenter, |p| p.anchor))
         .boundary(boundary)
         .w(width)
         .track_focus(&picker.focus_handle(cx))
         .child(picker.clone())
+}
+
+fn tip_gap(rem: Pixels) -> Pixels {
+    let arrow_depth = rem * 0.375;
+    (GAP - arrow_depth).max(px(0.))
 }
 
 type TriggerBounds = Entity<Cell<Option<Bounds<Pixels>>>>;

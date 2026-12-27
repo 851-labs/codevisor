@@ -1,0 +1,113 @@
+namespace codevisor
+
+@derive(std.Json) struct Favorite { harness: str, model: str }
+@derive(std.Json) struct FavoriteChange { harness: str, model: str, favorite: bool }
+struct FavoriteWrite { change: FavoriteChange, pending: bool = false }
+
+struct ModelRows {
+    choices: Vec<Choice>
+    favorites: u64 = 0
+}
+
+fn ModelRows.heading(rows: ModelRows, i: u64) -> bool {
+    i >= rows.favorites && (i == rows.favorites || rows.choices[i].provider != rows.choices[i - 1].provider)
+}
+
+fn ModelRows.active(rows: ModelRows, s: State) -> Option<Choice> {
+    if s.picker.active is .Some(i) && i < rows.choices.len() { return .Some(rows.choices[i]) }
+    .None
+}
+
+fn is_favorite(keys: Vec<Favorite>, harness: str, model: str) -> bool {
+    for key in keys {
+        if key.harness == harness && key.model == model { return true }
+    }
+    false
+}
+
+fn ordered_models(nav: Navigation, query: str) -> ModelRows {
+    let all = filtered_models(nav.catalog, query)
+    if nav.favorites.is_empty() { return ModelRows { choices: move all } }
+    let choices = Vec.new<Choice>()
+    for key in nav.favorites {
+        for choice in all {
+            let p = nav.catalog[choice.provider]
+            if key.harness != p.id || key.model != p.models[choice.model].id { continue }
+            choices.push(choice)
+            break
+        }
+    }
+    let favorites = choices.len()
+    for choice in all {
+        let p = nav.catalog[choice.provider]
+        if !is_favorite(nav.favorites, p.id, p.models[choice.model].id) { choices.push(choice) }
+    }
+    ModelRows { choices: move choices, favorites }
+}
+
+fn favorite_action(provider: Provider, choice: Choice, favorite: bool) -> Msg {
+    .Favorite { choice, harness: provider.id.clone(), model: provider.models[choice.model].id.clone(), favorite }
+}
+
+fn focus_favorite(s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some { return }
+    let .Some(choice) = ordered_models(s.navigation, s.query).active(s) else { return }
+    let p = s.navigation.catalog[choice.provider]
+    let port = picker_id().child("models").child("results:${s.query}")
+    cmds.focus(port.child("${p.id}:${p.models[choice.model].id}").child("favorite").child("button"))
+}
+
+fn save_favorite(mut s: State, choice: Choice, harness: str, model: str, favorite: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some || s.opening is .Some { return }
+    if choice.provider >= s.navigation.catalog.len() { return }
+    let p = s.navigation.catalog[choice.provider]
+    if p.id != harness || choice.model >= p.models.len() || p.models[choice.model].id != model { return }
+    if favorite == is_favorite(s.navigation.favorites, harness, model) { return }
+    let rows = ordered_models(s.navigation, s.query)
+    for i in 0..rows.choices.len() {
+        if rows.choices[i] != choice { continue }
+        s.picker.active = .Some(i)
+        let change = FavoriteChange { harness: harness.clone(), model: model.clone(), favorite }
+        s.favorite = .Some(FavoriteWrite { change: move change })
+        cmds.focus(model_search())
+        return
+    }
+}
+
+fn favorite_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(write) = s.favorite else { return }
+    if !write.pending {
+        let json = std.json.encode<FavoriteChange>(write.change)
+        if requests.try_send("@favorite:${json}") is .Ok {
+            s.favorite = .Some(FavoriteWrite { change: write.change.clone(), pending: true })
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        s.navigation.favorite_error = true
+        s.favorite = .None
+        return
+    }
+    if !tick { return }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return
+    }
+    let change = write.change
+    let confirmed = reply.ok && reply.route == "@favorite" && reply.harness == change.harness &&
+        reply.model == change.model && reply.favorite == change.favorite &&
+        is_favorite(reply.favorites, change.harness, change.model) == change.favorite
+    s.navigation.favorite_error = !confirmed
+    s.favorite = .None
+    if !confirmed { return }
+    let active = ordered_models(s.navigation, s.query).active(s)
+    s.navigation.favorites = move reply.favorites
+    if s.menu != .Models || active is .None { return }
+    let rows = ordered_models(s.navigation, s.query)
+    for i in 0..rows.choices.len() {
+        if active == .Some(rows.choices[i]) {
+            s.picker.active = .Some(i)
+            s.picker.reveal = true
+            return
+        }
+    }
+}

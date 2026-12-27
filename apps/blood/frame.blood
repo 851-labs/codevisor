@@ -1,6 +1,7 @@
 namespace codevisor
 
 @derive(std.Json) struct Frame {
+    dark: bool = false
     navigation: Navigation
     harness: str = ""
     model: str = ""
@@ -151,11 +152,11 @@ fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.s
     let width = frame.width.to_f32()
     let height = frame.height.to_f32()
     let scale = if frame.scale == 1 { ui.BackingScale.Scale1x } else { ui.BackingScale.Retina2x }
-    let window = ui.Window.open(width, height, "Codevisor Blood", .Light, .Headless { scale })
+    let window = ui.Window.open(width, height, "Codevisor Blood", if frame.dark { .Dark } else { .Light }, .Headless { scale })
     if !window.is_open() { return 2u8 }
     defer window.close()
     if !ready_type(mut window, frame.metal) { return 5u8 }
-    let state = initial(mut window, frame.navigation.clone(), .Offline)
+    let state = initial(mut window, frame.navigation.clone(), .Offline, frame.dark)
     if !prepare_frame(mut state, frame) { return 3u8 }
     let scene = ui.Scene.new<Msg>(width, height)
     if frame.models { let _ = scene.eph.focus_to(model_search()) }

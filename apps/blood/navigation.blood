@@ -25,8 +25,12 @@ namespace codevisor
     artwork: Vec<Vec<u8>> = []
     harnesses: Vec<str> = []
     files: Vec<Vec<u8>> = []
+    dark_files: Vec<Vec<u8>> = []
     pages: Vec<Vec<u8>> = []
     catalog: Vec<Provider> = []
+    favorites: Vec<Favorite> = []
+    can_favorite: bool = false
+    favorite_error: bool = false
     checkout: str = ""
     launch: str = ""
     machine: str = ""
@@ -63,17 +67,17 @@ fn destination_title(s: State) -> str {
     "New chat"
 }
 
-fn workspace_view(workspace: Workspace, mut v: ui.View<Msg>) {
+fn workspace_view(colors: Palette, workspace: Workspace, mut v: ui.View<Msg>) {
     v.col("workspace", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-        symbol(mut v, "folder", "folder", 26.0, 34.0, 0x999999)
-        label(mut v, "project", workspace.project, 15.0, ui.FACE_SEMIBOLD, 0x242424)
-        label(mut v, "summary", "Workspace preview", 13.0, ui.FACE_REGULAR, 0x777777)
+        symbol(mut v, "folder", "folder", 26.0, 34.0, colors.empty_folder)
+        label(mut v, "project", workspace.project, 15.0, ui.FACE_SEMIBOLD, colors.body)
+        label(mut v, "summary", "Workspace preview", 13.0, ui.FACE_REGULAR, colors.secondary)
     }
 }
 
-fn selection(mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
-    let bg = if active { ink(0xd0d1d2) } else { ui.Color.clear() }
-    v.style(ui.Style { radius: 8.5, bg: .Some(bg), hover_bg: .Some(ink(0xdedfe0)), clip_children: true })
+fn selection(colors: Palette, mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
+    let bg = if active { ink(colors.selected) } else { ui.Color.clear() }
+    v.style(ui.Style { radius: 8.5, bg: .Some(bg), hover_bg: .Some(ink(colors.hover)), clip_children: true })
 }
 
 fn workspace_list(s: State, mut v: ui.View<Msg>) {
@@ -85,19 +89,19 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 label(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, 0x000000)
             }
         }
-        let active = selection(mut v, s.workspace is .None)
+        let active = selection(s.colors, mut v, s.workspace is .None)
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             v.on_click(.Compose)
-            symbol(mut v, "compose", "square.and.pencil", 13.0, 18.0, 0x747474)
-            label(mut v, "label", "New chat", 13.0, ui.FACE_MEDIUM, 0x000000)
+            symbol(mut v, "compose", "square.and.pencil", 13.0, 18.0, s.colors.start_status)
+            label(mut v, "label", "New chat", 13.0, ui.FACE_MEDIUM, s.colors.label)
         }
         for i in 0..s.navigation.workspaces.len() {
             if !s.navigation.workspaces[i].heading.is_empty() {
                 v.row_ix(i, ui.Box { h: .Fixed(31.0), align: .End, pad: ui.Insets { left: 12.0, bottom: 6.0 } }) { mut v =>
-                    compact(mut v, "name", s.navigation.workspaces[i].heading, 11.0, ui.FACE_MEDIUM, 224.0, 0x9a9a9a)
+                    compact(mut v, "name", s.navigation.workspaces[i].heading, 11.0, ui.FACE_MEDIUM, 224.0, s.colors.panel_heading)
                 }
             }
-            let style = selection(mut v, s.workspace == .Some(i) && s.tab is .None)
+            let style = selection(s.colors, mut v, s.workspace == .Some(i) && s.tab is .None)
             let badge = !s.navigation.machine.is_empty()
             let room: f32 = if badge { 182.0 } else { 205.0 }
             v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(41.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
@@ -105,22 +109,22 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 v.describe_click_label(s.navigation.workspaces[i].name)
                 workspace_icon(s, i, mut v)
                 v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
-                    compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, 0x000000)
-                    single_line(mut v, "project", subtitle(s.navigation.workspaces[i]), 11.0, room, 0x858585)
+                    compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, s.colors.label)
+                    single_line(mut v, "project", subtitle(s.navigation.workspaces[i]), 11.0, room, s.colors.subtitle)
                 }
                 if badge {
-                    symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, 0x858585)
+                    symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, s.colors.subtitle)
                     v.describe_image("On ${s.navigation.machine}")
                 }
             }
             for j in 0..s.navigation.workspaces[i].tabs.len() {
-                let active = selection(mut v, s.workspace == .Some(i) && s.tab == .Some(j))
+                let active = selection(s.colors, mut v, s.workspace == .Some(i) && s.tab == .Some(j))
                 v.row(s.navigation.workspaces[i].tabs[j].id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
                     v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(s.navigation.workspaces[i].tabs[j].id.clone()) })
                     v.describe_click_label(s.navigation.workspaces[i].tabs[j].title)
                     v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
                         tab_icon(s.navigation.workspaces[i].tabs[j], s, mut v)
-                        compact(mut v, "title", s.navigation.workspaces[i].tabs[j].title, 13.0, ui.FACE_REGULAR, 197.0, 0x000000)
+                        compact(mut v, "title", s.navigation.workspaces[i].tabs[j].title, 13.0, ui.FACE_REGULAR, 197.0, s.colors.label)
                     }
                 }
             }
@@ -138,25 +142,25 @@ fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>) {
         tab_icon(home, s, mut v)
         return
     }
-    symbol(mut v, "workspace", "square.grid.2x2", 13.0, 18.0, 0x858585)
+    symbol(mut v, "workspace", "square.grid.2x2", 13.0, 18.0, s.colors.subtitle)
 }
 
-fn project_item(mut v: ui.View<Msg>, key: str, title: str, index: Option<u64>, selected: bool) {
-    let style = selection(mut v, selected)
+fn project_item(colors: Palette, mut v: ui.View<Msg>, key: str, title: str, index: Option<u64>, selected: bool) {
+    let style = selection(colors, mut v, selected)
     v.row(key, ui.Box { h: .Fixed(26.0), style, pad: ui.Insets.xy(8.0, 0.0), align: .Center }) { mut v =>
         v.on_click(.Project { index })
         v.describe_click_label(title)
-        single_line(mut v, "item", title, 13.0, 228.0, 0x242424)
+        single_line(mut v, "item", title, 13.0, 228.0, colors.body)
     }
 }
 
 fn project_menu(s: State, height: f32, mut v: ui.View<Msg>) {
-    let style = picker_panel(mut v, 12.0)
+    let style = picker_panel(s.colors, mut v, 12.0)
     v.scroll("projects", ui.Box { w: .Fixed(260.0), h: .Fixed(height), pad: ui.Insets.all(6.0), style }) { mut v =>
-        project_item(mut v, "no-project", "No project", .None, s.project is .None)
+        project_item(s.colors, mut v, "no-project", "No project", .None, s.project is .None)
         for i in 0..s.navigation.projects.len() {
             if s.navigation.projects[i].unavailable { continue }
-            project_item(mut v, s.navigation.projects[i].id, s.navigation.projects[i].name, .Some(i), s.project == .Some(i))
+            project_item(s.colors, mut v, s.navigation.projects[i].id, s.navigation.projects[i].name, .Some(i), s.project == .Some(i))
         }
     }
 }

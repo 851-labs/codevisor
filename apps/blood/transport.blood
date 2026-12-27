@@ -29,6 +29,8 @@ namespace codevisor
     lines: Vec<Line> = []
     document: Option<str> = .None
     catalog: Vec<Provider> = []
+    favorites: Vec<Favorite> = []
+    favorite: bool = false
     waiting: bool = false
     entries: Vec<Tab> = []
     links: Vec<FileLink> = []
@@ -56,13 +58,14 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     loop {
         let route = requests.recv() ?? ""
         if route.is_empty() { break }
-        let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" } else { route.clone() }
+        let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
+            else if route.starts_with("@favorite:") { "@favorite" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
         let _ = replies.send(move reply)
     }
 }
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, SystemAppearance } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
@@ -81,6 +84,11 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.favorite is .Some(write) && (write.pending || (!busy_start(s) && s.flight is .None)) &&
+        !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
+        favorite_tick(mut s, requests, replies, tick, mut cmds)
+        if s.favorite is .Some { return }
+    }
     if busy_start(s) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
         opening_tick(mut s, requests, replies, tick, mut cmds)
         if busy_start(s) { return }
@@ -102,6 +110,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     pump(mut s.reader, requests, replies, tick, mut cmds)
     finish_catalog(mut s, mut cmds)
     if !s.reader.pending {
+        if s.favorite is .Some {
+            favorite_tick(mut s, requests, replies, false, mut cmds)
+            return
+        }
         focus_opened(mut s, mut cmds)
         if busy_start(s) {
             opening_tick(mut s, requests, replies, false, mut cmds)
@@ -189,12 +201,17 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
 }
 
-fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost } {
+fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost, SystemAppearance } {
     let host = window.host_handle()
     let reading = Reading {}
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
+    let next_appearance = 0u64
     while window.is_open() {
+        if state.automatic_appearance && ui.WindowHost.now_ns() >= next_appearance {
+            next_appearance = ui.WindowHost.now_ns() + 500000000u64
+            apply_appearance(mut state, mut scene, mut window, SystemAppearance.dark() == 1)
+        }
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
         let active = scene.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {

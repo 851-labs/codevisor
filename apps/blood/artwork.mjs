@@ -14,6 +14,37 @@ function iconKey(aliases, title) {
   return ""
 }
 
+async function renderIcon(sharp, folder, name, template) {
+  if (!name || !/^[a-z0-9_-]+\.svg$/i.test(name)) return []
+  try {
+    const image = sharp(join(folder, name), { density: 192 })
+      .resize(32, 32, { fit: "contain", background: "#0000" })
+      .ensureAlpha()
+    if (template) image.extractChannel("alpha")
+    return Array.from(await image.raw().toBuffer())
+  } catch {
+    return []
+  }
+}
+
+async function fileVariants(sharp, resources, type) {
+  const folder = join(resources, "FileIcons.xcassets", "file_type_" + type + ".imageset")
+  try {
+    const manifest = JSON.parse(readFileSync(join(folder, "Contents.json"), "utf8"))
+    const primary = manifest.images.find((entry) => !entry.appearances?.length)
+    const dark = manifest.images.find((entry) =>
+      entry.appearances?.some((a) => a.appearance === "luminosity" && a.value === "dark")
+    )
+    const template = manifest.properties?.["template-rendering-intent"] === "template"
+    return await Promise.all([
+      renderIcon(sharp, folder, primary?.filename, template),
+      renderIcon(sharp, folder, dark?.filename, template)
+    ])
+  } catch {
+    return [[], []]
+  }
+}
+
 export async function filePalette(repo, workspaces) {
   const tabs = workspaces.flatMap((workspace) => workspace.tabs.filter((t) => t.kind === "file"))
   const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
@@ -55,25 +86,14 @@ export async function filePalette(repo, workspaces) {
     }
   }
   decorate(tabs)
-  const files = await Promise.all(
-    Array.from(icons.keys(), async (type) => {
-      try {
-        const folder = join(resources, "FileIcons.xcassets", "file_type_" + type + ".imageset")
-        const manifest = JSON.parse(readFileSync(join(folder, "Contents.json"), "utf8"))
-        const name = manifest.images[0].filename
-        if (!/^[a-z0-9_-]+\.svg$/i.test(name)) return []
-        const image = sharp(join(folder, name), { density: 192 })
-          .resize(32, 32, { fit: "contain", background: "#0000" })
-          .ensureAlpha()
-        if (manifest.properties?.["template-rendering-intent"] === "template")
-          image.extractChannel("alpha")
-        return Array.from(await image.raw().toBuffer())
-      } catch {
-        return []
-      }
-    })
+  const variants = await Promise.all(
+    Array.from(icons.keys(), (type) => fileVariants(sharp, resources, type))
   )
-  return { files, decorate }
+  return {
+    files: variants.map(([light]) => light),
+    darkFiles: variants.map(([, dark]) => dark),
+    decorate
+  }
 }
 
 async function pageIcon(reference, fetchIcon) {

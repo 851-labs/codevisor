@@ -25,7 +25,7 @@ pub fn group_label(cx: &gpui::App) -> gpui::Hsla {
 pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::App) -> Input {
     Input::new(input)
         .prefix(
-            system_icon("magnifyingglass", IconName::Search, 15)
+            system_icon("magnifyingglass", IconName::Search, 16)
                 .points(13)
                 .color(group_label(cx)),
         )
@@ -34,11 +34,16 @@ pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::
         .bordered(false)
         .focus_bordered(false)
         .flex_none()
-        .pl(px(11.))
+        .pl(px(6.))
+        .gap(px(9.))
+        .pt(px(0.))
+        .pb(px(2.))
         .text_size(px(13.))
         .min_h(px(28.))
         .max_h(px(28.))
         .rounded_full()
+        .border(px(0.5))
+        .border_color(cx.theme().border)
         .bg(cx
             .theme()
             .foreground

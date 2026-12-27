@@ -59,7 +59,7 @@ test("file-only workspaces retain pane order, with no paths or contents in the U
   assert.equal(routes.get(view.tabs[0].id).checkout, "root")
   assert.equal(JSON.stringify(snapshot).includes(checkout.path), false)
   const repo = fileURLToPath(new URL("../../", import.meta.url))
-  const { files: icons, decorate } = await filePalette(repo, snapshot.workspaces)
+  const { files: icons, darkFiles, decorate } = await filePalette(repo, snapshot.workspaces)
   assert.equal(icons[view.tabs[0].art - 1].length, 1024)
   const entries = ["Other.md", "Main.rs", "Mark.png", "Playback.mp4"].map((title) => ({
     kind: "file",
@@ -69,6 +69,11 @@ test("file-only workspaces retain pane order, with no paths or contents in the U
   assert.equal(entries[0].art, view.tabs[0].art)
   assert.equal(new Set(entries.map((e) => e.art)).size, 4)
   for (const entry of entries) assert.ok(icons[entry.art - 1].length)
+  assert.equal(icons.length, darkFiles.length)
+  const rust = entries[1].art - 1
+  assert.equal(darkFiles[rust].length, 4096)
+  assert.notDeepEqual(icons[rust], darkFiles[rust])
+  assert.deepEqual(darkFiles[entries[0].art - 1], [])
 })
 
 test("the exact path must be local to one registered project checkout", () => {

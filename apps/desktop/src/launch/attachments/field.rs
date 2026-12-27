@@ -65,6 +65,7 @@ impl Attachments {
     }
 
     pub(in crate::launch) fn ready_for_chat(&mut self) -> Option<oneshot::Receiver<()>> {
+        self.close_opening_preview();
         if !self.pending() {
             return None;
         }
@@ -87,12 +88,16 @@ impl Attachments {
         if self.opening != Some(id) {
             return false;
         }
+        self.close_opening_preview();
         self.ready = None;
         self.opening = None;
         true
     }
 
     pub(super) fn resume_chat(&mut self) {
+        if self.ready.is_some() && !self.staging() && !self.picking {
+            self.close_opening_preview();
+        }
         if !self.pending()
             && let Some(sender) = self.ready.take()
         {

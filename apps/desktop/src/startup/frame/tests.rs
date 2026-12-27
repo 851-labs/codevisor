@@ -177,3 +177,24 @@ fn opening_requires_a_nonblank_new_chat_draft_and_selected_model() {
         assert!(read(&conflict).is_err());
     }
 }
+
+#[test]
+fn a_local_attachment_can_open_the_real_preview_without_a_text_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("sample.PNG");
+    let mut input = request(&dir);
+    input["attachment"] = json!(image);
+    assert!(read(&input).is_err());
+    std::fs::write(&image, b"").unwrap();
+    assert!(read(&input).is_err());
+    std::fs::write(&image, b"selected").unwrap();
+    assert_eq!(read(&input).unwrap().attachment.as_ref(), Some(&image));
+    input["lightbox"] = json!(true);
+    assert!(read(&input).is_err());
+    input["opening"] = json!(true);
+    input["launch"] = json!({"harness":"studio","model":"small"});
+    assert!(read(&input).unwrap().lightbox);
+    input["attachment"] = Value::Null;
+    input["draft"] = json!("text");
+    assert!(read(&input).is_err());
+}

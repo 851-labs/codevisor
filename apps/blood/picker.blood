@@ -63,11 +63,12 @@ fn preferred_picker(s: State) -> ui.Size {
         for p in s.navigation.projects { if !p.unavailable { count += 1 } }
         return ui.Size { w: 260.0, h: std.num.min(430.0, count.to_f32() * 26.0 + 12.0) }
     }
-    let rows = filtered_models(s.navigation.catalog, s.query)
-    let height: f32 = if rows.is_empty() { 106.0 } else { 69.0 + rows.len().to_f32() * 24.0 }
-    for i in 1..rows.len() {
-        if rows[i - 1].provider != rows[i].provider { height += 38.0 }
+    let rows = ordered_models(s.navigation, "")
+    let height: f32 = if rows.choices.is_empty() { 106.0 } else { 42.0 + rows.choices.len().to_f32() * 24.0 }
+    for i in 0..rows.choices.len() {
+        if rows.heading(i) { height += if i == 0 { 27.0 } else { 38.0 } }
     }
+    if s.navigation.favorite_error { height += 22.0 }
     ui.Size { w: 402.0, h: std.num.min(430.0, height) }
 }
 
@@ -90,8 +91,8 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-fn picker_panel(mut v: ui.View<Msg>, radius: f32) -> ui.StyleId {
-    v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(ink(0xfefefe)), ..glass(radius) })
+fn picker_panel(colors: Palette, mut v: ui.View<Msg>, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(ink(colors.popover)), ..glass(colors, radius) })
 }
 
 fn highlight_model(mut s: State, direction: Option<bool>) {
@@ -101,14 +102,14 @@ fn highlight_model(mut s: State, direction: Option<bool>) {
     s.picker.active = if count == 0 { .None }
     else if direction is .Some(next) {
         if active is .Some(i) && i < count {
-            if next { .Some((i + 1) % count) }
-            else { .Some(if i == 0 { count - 1 } else { i - 1 }) }
+            if next { .Some(if i + 1 < count { i + 1 } else { i }) }
+            else { .Some(if i == 0 { 0 } else { i - 1 }) }
         } else { .Some(if next { 0 } else { count - 1 }) }
     } else if !s.query.is_empty() { .Some(0) } else { .None }
     s.picker.reveal = true
 }
 
-fn model_keys(mut v: ui.View<Msg>, accept: Option<Choice>) {
+fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelRows) {
     let ctrl = ui.Mods { ctrl: true }
     v.on_key(.Down, ui.Mods {}, .MoveModel { next: true })
     v.on_key(.Up, ui.Mods {}, .MoveModel { next: false })
@@ -116,13 +117,22 @@ fn model_keys(mut v: ui.View<Msg>, accept: Option<Choice>) {
     v.on_key(.Char { ch: 'j' }, ctrl, .MoveModel { next: true })
     v.on_key(.Char { ch: 'p' }, ctrl, .MoveModel { next: false })
     v.on_key(.Char { ch: 'k' }, ctrl, .MoveModel { next: false })
-    if accept is .Some(choice) { v.on_key(.Enter, ui.Mods {}, .SelectModel { choice }) }
+    if rows.active(s) is .Some(choice) {
+        v.on_key(.Enter, ui.Mods {}, .SelectModel { choice })
+        if s.navigation.can_favorite && s.favorite is .None {
+            let p = s.navigation.catalog[choice.provider]
+            let favorite = !is_favorite(s.navigation.favorites, p.id, p.models[choice.model].id)
+            v.on_key(.Tab, ui.Mods {}, .FocusFavorite)
+            v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, favorite_action(p, choice, favorite))
+        }
+    }
 }
 
 fn follow_model(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if s.menu != .Models || !s.picker.reveal { return false }
     s.picker.reveal = false
-    let choices = filtered_models(s.navigation.catalog, s.query)
+    let rows = ordered_models(s.navigation, s.query)
+    let choices = rows.choices
     let target = s.picker.active
     if target is .None && s.model is .Some(current) {
         for j in 0..choices.len() {

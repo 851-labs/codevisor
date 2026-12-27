@@ -41,18 +41,18 @@ fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
                 let width = std.num.min(860.0, available - 56.0)
                 let inset = (available - width) * 0.5
                 v.scroll("preview-${reply.route}", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 28.0) }) { mut v =>
-                    answer(mut v, source, width, reply.route)
+                    answer(s.colors, mut v, source, width, reply.route)
                 }
             } else {
-                source_view(reply.route, source, markdown_file(tab), s.reader.line, available, mut v)
+                source_view(s.colors, reply.route, source, markdown_file(tab), s.reader.line, available, mut v)
             }
-            if s.menu is .File { file_menu(tab, source, mut v) }
+            if s.menu is .File { file_menu(s.colors, tab, source, mut v) }
         }
-        if !s.link_target.is_empty() { link_actions(mut v, s.link_target, available - 48.0) }
+        if !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, available - 48.0) }
     } else {
         let status = if s.reader.reply is .None { "Loading file…" } else { "Text preview unavailable" }
-        reader_status(status, mut v)
-        if s.menu is .File { file_menu(tab, "", mut v) }
+        reader_status(s.colors, status, mut v)
+        if s.menu is .File { file_menu(s.colors, tab, "", mut v) }
     }
 }
 
@@ -60,22 +60,22 @@ fn reveal_start(line: u64, count: u64) -> u64 {
     if line > 5 && line <= count { line - 5 } else { 0 }
 }
 
-fn source_view(route: str, source: str, markdown: bool, line: u64, available: f32, mut v: ui.View<Msg>) {
+fn source_view(colors: Palette, route: str, source: str, markdown: bool, line: u64, available: f32, mut v: ui.View<Msg>) {
     let lines = source.split("\n")
-    let gutter = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(ink(0x898989)) })
-    let styles = source_styles(mut v)
+    let gutter = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(ink(colors.file_detail)) })
+    let styles = source_styles(colors, mut v)
     let pad = ui.Insets { left: 3.0, right: 16.0, top: 16.0, bottom: 16.0 }
     let width: f32 = if lines.len() > 999 { 32.0 } else { 24.0 }
     let first = reveal_start(line, lines.len())
-    let active = v.style(ui.Style { bg: .Some(ink(0xe5f1ff)), radius: 3.0 })
+    let active = v.style(ui.Style { bg: .Some(ink(colors.file_line)), radius: 3.0 })
     let scroll = if line == 0 { route.clone() } else { "${route}-L${line}" }
     v.scroll(scroll, ui.Box { h: .Fill, pad }) { mut v =>
         if first > 0 {
             v.row("previous", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
                 v.on_click(.EntireFile { route: route.clone() })
                 v.describe_click_label("Show previous lines")
-                symbol(mut v, "arrow", "chevron.up", 10.0, 14.0, 0x007aff)
-                label(mut v, "show", "Show previous lines", 12.0, ui.FACE_REGULAR, 0x007aff)
+                symbol(mut v, "arrow", "chevron.up", 10.0, 14.0, colors.action)
+                label(mut v, "show", "Show previous lines", 12.0, ui.FACE_REGULAR, colors.action)
             }
         }
         let fence = ""

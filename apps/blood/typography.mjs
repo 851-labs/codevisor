@@ -52,6 +52,10 @@ export function macTypography(compiler, cwd) {
 export function launchPacket(settings, metal) {
   const packet = JSON.stringify({ ...settings, metal })
   if (Buffer.byteLength(packet) + 1 < 2 ** 20) return packet
+  if (settings.navigation?.dark_files?.length) {
+    const navigation = { ...settings.navigation, dark_files: undefined }
+    return launchPacket({ ...settings, navigation }, metal)
+  }
   const fallback = JSON.stringify({ ...settings, metal: "" })
   if (Buffer.byteLength(fallback) + 1 >= 2 ** 20) throw new Error("Worktree snapshot too large")
   return fallback

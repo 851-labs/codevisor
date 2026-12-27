@@ -13,6 +13,8 @@ node apps/blood/dev.mjs run
 
 The default launch opens an offline New Chat window. The build goes to `tmp/blood/build`. On macOS the development bundle identity is specific to this checkout.
 
+The window follows the macOS or Windows app appearance. Linux uses the `GTK_THEME` environment override when available. Pass `--light` or `--dark` to `run` to fix the appearance for the window. The setting lasts for that launch only.
+
 For a comparison against Swift, start `bun run dev` in the checkout. In another terminal, run the following command.
 
 ```sh
@@ -47,11 +49,13 @@ Use the eye button to switch a Markdown file between numbered source and a forma
 
 Use Command-B for the sidebar and Command-N to return to your draft. Choose a project and a model, type to filter models, then use the arrow keys or Control-N and Control-P to highlight a result. Return accepts the highlighted model. Escape dismisses the menu and returns to the draft. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list or catalog.
 
+In the model picker, click the star beside a model or highlight it and press Command-Shift-F. Tab and Space also toggle the highlighted model’s star. Favorites appear first in saved order and keep the current selection unchanged. Blood stores up to 64 favorites per checkout in `tmp/blood/profile/model-picker.json`. Frames can display saved favorites. Only the interactive client can change them.
+
 Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Command-A selects the entire draft. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
 
 Browser and terminal tabs show a snapshot from launch. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Editing files, attachments, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, continuous synchronization and settings are still missing. The app currently uses a light theme.
+Editing files, attachments, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, continuous synchronization and settings are still missing.
 
 ## Start or continue a development chat
 
@@ -83,6 +87,8 @@ node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-s
 ```
 
 Omit `--tab` for New Chat. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
+
+Comparison frames default to light regardless of the desktop appearance. Pass `--dark` in either client for a dark frame.
 
 For matching New Chat frames in both clients, pass `--worktree --harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the local development machine. Append `--models` to open the chooser. You can also pass `--worktree --models` alone to see the unselected state. To render a multiline draft in Blood, pipe UTF-8 text to `frame --draft-stdin` on New Chat or a chat tab. The frame never submits a message.
 

@@ -3,7 +3,7 @@ namespace codevisor
 fn file_controls(s: State, mut v: ui.View<Msg>) {
     let preview = can_preview(s)
     let width: f32 = if preview { 82.0 } else { 42.0 }
-    let style = v.style(toolbar_surface(19.0))
+    let style = v.style(toolbar_surface(s.colors, 19.0))
     v.row("actions", ui.Box { w: .Fixed(width), h: .Fixed(38.0), align: .Center, justify: .End, style }) { mut v =>
         if preview {
             let rendered = previewing(s)
@@ -14,36 +14,37 @@ fn file_controls(s: State, mut v: ui.View<Msg>) {
                 width: 40.0
                 face: 22.0
                 side: 28.0
+                color: s.colors.primary
             }
             icon_button(mut v, "preview", button, .PreviewFile { route: s.reader.wanted.clone() })
         }
-        let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 40.0, face: 17.0, side: 22.0, weight: 1 }
+        let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 40.0, face: 17.0, side: 22.0, weight: 1, color: s.colors.primary }
         icon_button(mut v, "more", more, .Open { menu: .File })
     }
 }
 
-fn copy_item(mut v: ui.View<Msg>, title: str, glyph: str, text: str) {
+fn copy_item(colors: Palette, mut v: ui.View<Msg>, title: str, glyph: str, text: str) {
     v.row(title, ui.Box { h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
         v.on_click(.CopyCode { text: text.clone() })
         v.describe_click_label(title)
-        symbol(mut v, "symbol", glyph, 13.0, 16.0, 0x393939)
-        label(mut v, "title", title, 13.0, ui.FACE_REGULAR, 0x272727)
+        symbol(mut v, "symbol", glyph, 13.0, 16.0, colors.file_symbol)
+        label(mut v, "title", title, 13.0, ui.FACE_REGULAR, colors.primary)
     }
 }
 
-fn file_menu(tab: Tab, source: str, mut v: ui.View<Msg>) {
-    let style = v.style(glass(12.0))
+fn file_menu(colors: Palette, tab: Tab, source: str, mut v: ui.View<Msg>) {
+    let style = v.style(glass(colors, 12.0))
     v.rect("dismiss", ui.Box { h: .Fill })
     v.on_click(.Dismiss)
     v.col("popover", ui.Box { h: .Fill, align: .End, pad: ui.Insets.xy(7.0, 1.0) }) { mut v =>
         v.col("file-menu", ui.Box { w: .Fixed(184.0), pad: ui.Insets.all(6.0), style }) { mut v =>
             v.row("status", ui.Box { h: .Fixed(22.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                symbol(mut v, "lock", "lock", 11.0, 16.0, 0x767676)
-                label(mut v, "label", "Read-only preview", 12.0, ui.FACE_REGULAR, 0x757575)
+                symbol(mut v, "lock", "lock", 11.0, 16.0, colors.choice_hint)
+                label(mut v, "label", "Read-only preview", 12.0, ui.FACE_REGULAR, colors.muted)
             }
-            hairline(mut v)
-            copy_item(mut v, "Copy File Name", "doc", tab.title)
-            if !source.is_empty() { copy_item(mut v, "Copy Contents", "doc.on.doc", source) }
+            hairline(colors, mut v)
+            copy_item(colors, mut v, "Copy File Name", "doc", tab.title)
+            if !source.is_empty() { copy_item(colors, mut v, "Copy Contents", "doc.on.doc", source) }
         }
     }
 }

@@ -23,6 +23,8 @@ enum Msg {
     Reasoning { index: u64 }
     Filter { query: str }
     MoveModel { next: bool }
+    Favorite { choice: Choice, harness: str, model: str, favorite: bool }
+    FocusFavorite
     Project { index: Option<u64> }
     Dismiss
     Edit { target: Option<u64>, change: ui.FieldChange }
@@ -41,6 +43,8 @@ enum Msg {
 }
 
 struct State {
+    colors: Palette = Palette {}
+    automatic_appearance: bool = false
     compact_inspector: bool = false
     compact_sidebar: bool = false
     sidebar_drawer: bool = false
@@ -70,6 +74,7 @@ struct State {
     project: Option<u64> = .None
     menu: Menu = .Closed
     picker: Picker = Picker {}
+    favorite: Option<FavoriteWrite> = .None
     discovery: Discovery = .Offline
     query: str = ""
     model: Option<Choice> = .None
@@ -128,6 +133,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             highlight_model(mut s, .None)
         }
         .MoveModel { next } => highlight_model(mut s, .Some(next))
+        .Favorite { choice, harness, model, favorite } => save_favorite(mut s, choice, harness, model, favorite, mut cmds)
+        .FocusFavorite => focus_favorite(s, mut cmds)
         .SelectModel { choice } => {
             if s.opening is .Some { return move cmds }
             select_model(mut s, choice)
@@ -220,7 +227,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     let inset: f32 = if visible { 270.0 } else { 0.0 }
     let detail: f32 = if inspector && !drawer { 260.0 } else { 0.0 }
     let main_width = width - inset - detail
-    let root = v.style(ui.Style { bg: .Some(ink(0xffffff)) })
+    let root = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
     v.row("content", ui.Box { h: .Fill, style: root }) { mut v =>
         if visible { sidebar(s, false, mut v) }
         v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
@@ -232,7 +239,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
                     } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
                         pane_details(s.navigation.workspaces[index].tabs[j], s, main_width, mut v)
                     } else if s.reader.wanted.is_empty() {
-                        workspace_view(s.navigation.workspaces[index], mut v)
+                        workspace_view(s.colors, s.navigation.workspaces[index], mut v)
                     } else {
                         conversation(s, main_width, mut v)
                     }
@@ -252,14 +259,15 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }
 
-fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discovery) -> State needs { ui.WindowHost } {
-    let icons = upload_icons(mut window, navigation.artwork)
-    let files = upload_icons(mut window, navigation.files)
-    let pages = upload_icons(mut window, navigation.pages)
-    State { navigation: move navigation, icons: move icons, files: move files, pages: move pages, discovery }
+fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discovery, dark: bool) -> State needs { ui.WindowHost } {
+    let icons = load_icons(mut window, navigation.artwork, [], dark, [])
+    let files = load_icons(mut window, navigation.files, navigation.dark_files, dark, [])
+    let pages = load_icons(mut window, navigation.pages, [], dark, [])
+    State { colors: palette(dark), navigation: move navigation, icons: move icons, files: move files, pages: move pages, discovery }
 }
 
 @derive(std.Json) struct Launch {
+    dark: Option<bool> = .None
     navigation: Navigation = Navigation {}
     page: Option<Reply> = .None
     harness: str = ""
@@ -282,14 +290,16 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             (std.json.decode<Launch>(input)?, args[0] == "--reader")
         } else { (Launch {}, false) }
     }
-    provide { ui.WindowHost } {
+    provide { ui.WindowHost, SystemAppearance } {
         let mode = ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 320.0 }
-        let window = ui.Window.open(1280.0, 820.0, "Codevisor Blood", .Light, mode)
+        let dark = if launch.dark is .Some(value) { value } else { SystemAppearance.dark() == 1 }
+        let window = ui.Window.open(1280.0, 820.0, "Codevisor Blood", if dark { .Dark } else { .Light }, mode)
         if !window.is_open() { return 2u8 }
         defer window.close()
         if !launch.metal.is_empty() { let _ = window.reload_shaders(launch.metal) }
         let discovery = if live { Discovery.Idle } else { Discovery.Offline }
-        let state = initial(mut window, move launch.navigation, discovery)
+        let state = initial(mut window, move launch.navigation, discovery, dark)
+        state.automatic_appearance = launch.dark is .None
         if !preset(mut state, launch.harness, launch.model, launch.effort) { return 3u8 }
         if launch.page is .Some(page) && (!live || !place_page(mut state, page)) { return 3u8 }
         let scene = ui.Scene.new<Msg>(1280.0, 820.0)

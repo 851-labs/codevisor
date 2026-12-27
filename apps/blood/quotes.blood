@@ -72,9 +72,9 @@ priv fn quote_lines(mut v: ui.View<Msg>, line: Line, width: f32) -> Vec<RowRuns>
     move layout.rows
 }
 
-priv fn quote_badge(mut v: ui.View<Msg>, mark: QuoteMark, index: u64, route: str, row: u64, width: f32) {
+priv fn quote_badge(colors: Palette, mut v: ui.View<Msg>, mark: QuoteMark, index: u64, route: str, row: u64, width: f32) {
     let size = badge_size(mut v, mark.label, width)
-    let badge = v.style(ui.Style { radius: 5.0, bg: .Some(ink(0xd5d5d5)), clip_children: true })
+    let badge = v.style(ui.Style { radius: 5.0, bg: .Some(ink(colors.quote)), clip_children: true })
     let side = std.num.min(14.0, size)
     let pad = ui.Insets.xy(std.num.min(6.0, (size - side) * 0.5), 0.0)
     v.row("badge-${index}", ui.Box { w: .Fixed(size), h: .Fixed(16.0), pad, gap: 4.0, align: .Center, style: badge }) { mut v =>
@@ -82,19 +82,19 @@ priv fn quote_badge(mut v: ui.View<Msg>, mark: QuoteMark, index: u64, route: str
             v.on_click(.RevealQuote { route: route.clone(), row, source: mark.source.clone() })
             v.describe_click_label("Show quoted message: ${mark.label}")
         }
-        symbol(mut v, "icon", "text.quote", std.num.min(12.0, side), side, 0x6f6f6f)
+        symbol(mut v, "icon", "text.quote", std.num.min(12.0, side), side, colors.quote_icon)
         if size > 30.0 {
-            compact(mut v, "label", mark.label, 12.0, ui.FACE_MEDIUM, size - 30.0, 0x242424)
+            compact(mut v, "label", mark.label, 12.0, ui.FACE_MEDIUM, size - 30.0, colors.body)
         }
     }
 }
 
-fn quoted_bubble(mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {
+fn quoted_bubble(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {
     let room = std.num.max(1.0, width - 64.0)
     let rows = quote_lines(mut v, line, room)
     let font = quote_font()
-    let text = v.style(ui.Style { font, color: .Some(ink(0x242424)) })
-    let bubble = bubble_style(mut v)
+    let text = v.style(ui.Style { font, color: .Some(ink(colors.body)) })
+    let bubble = bubble_style(colors, mut v)
     let clipped = v.style(ui.Style { clip_children: true })
     let widest: f32 = 0.0
     for i in 0..rows.len() { widest = std.num.max(widest, rows[i].width) }
@@ -105,7 +105,7 @@ fn quoted_bubble(mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u
                 for j in 0..rows[i].spans.len() {
                     let span = rows[i].spans[j]
                     if span.style is .Badge { index } {
-                        quote_badge(mut v, line.quotes[index], index, route, row, content)
+                        quote_badge(colors, mut v, line.quotes[index], index, route, row, content)
                     } else if rows[i].spans.len() == 1 {
                         v.text_box("text-${j}", line.text[span.start..span.end], .Fill, .Fixed(16.0), text)
                     } else {

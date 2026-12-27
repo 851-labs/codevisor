@@ -4,12 +4,7 @@ use desktop_ui::{material, row, system_icon};
 use gpui::{
     Anchor, App, Context, Div, Focusable, Role, SharedString, StyleRefinement, div, prelude::*, px,
 };
-use gpui_component::{
-    ActiveTheme, Sizable,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
-    popover::Popover,
-    tooltip::Tooltip,
-};
+use gpui_component::{ActiveTheme, popover::Popover, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
 impl Launcher {
@@ -86,11 +81,8 @@ impl Launcher {
             Control::Location => ("location-picker", 220., 132.),
         };
         let bounds = StyleRefinement::default().mx(px(-5.)).my(px(-3.)).min_w_0();
-        Popover::new(id)
+        material::picker_popover(id, cx)
             .anchor(Anchor::BottomCenter)
-            .arrow(true)
-            .p_0()
-            .rounded(px(14.))
             .w(px(width))
             .h(px(height))
             .trigger_style(bounds)
@@ -133,17 +125,9 @@ impl Launcher {
             _ => text,
         };
         let value: SharedString = text.to_owned().into();
-        let hover = cx.theme().foreground.opacity(0.06);
-        let button = Button::new(id)
-            .custom(ButtonCustomVariant::new(cx).hover(hover).active(hover))
-            .small()
-            .h(px(26.))
+        let button = material::picker_button(id, cx)
             .pl(px(7.))
             .pr(px(6.))
-            .min_w_0()
-            .max_w_full()
-            .rounded(px(13.))
-            .active(|button| button.opacity(0.8))
             .accessibility_id(id)
             .accessibility_label(label)
             .tooltip(help)

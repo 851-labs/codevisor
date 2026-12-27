@@ -17,7 +17,7 @@ fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
     v.spacer("above", .Fill, .Fixed(lift))
     v.col("form", ui.Box { w: .Fixed(form_width(available)) }) { mut v =>
         let heading = ui.Font.aligned(26.0, ui.FACE_SEMIBOLD, .Center)
-        let style = v.style(ui.Style { font: heading, color: .Some(ink(0x272727)) })
+        let style = v.style(ui.Style { font: heading, color: .Some(ink(s.colors.primary)) })
         v.text_box("heading", "What should we build?", .Fill, .Fixed(30.0), style)
         v.spacer("before", .Fill, .Fixed(21.0))
         composer(s, s.draft, layout, mut v)
@@ -27,42 +27,42 @@ fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
 }
 
 fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
-    let tint = ui.Gradient { from: ink(0xf9f9f9), to: ink(0xfdfdfd), vertical: true }
-    let options = v.style(ui.Style { gradient: .Some(tint), shadow_alpha: 0.08, border: .Some(ink(0xcccccc)), ..glass(15.0) })
+    let tint = ui.Gradient { from: ink(s.colors.location_top), to: ink(s.colors.glass), vertical: true }
+    let options = v.style(ui.Style { gradient: .Some(tint), shadow_alpha: 0.08, border: .Some(ink(s.colors.location_border)), ..glass(s.colors, 15.0) })
     v.row("options", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), gap: 4.0, style: options }) { mut v =>
         if s.navigation.has_sandbox_choices && !s.navigation.machine.is_empty() {
-            weighted_symbol(mut v, "machine", s.navigation.symbol, 19.0, 18.0, 1, 0x858585)
-            compact(mut v, "host", s.navigation.machine, 12.0, ui.FACE_MEDIUM, width * 0.4, 0x000000)
-            let rule = v.style(ui.Style { bg: .Some(ink(0xe6e6e6)) })
+            weighted_symbol(mut v, "machine", s.navigation.symbol, 19.0, 18.0, 1, s.colors.subtitle)
+            compact(mut v, "host", s.navigation.machine, 12.0, ui.FACE_MEDIUM, width * 0.4, s.colors.label)
+            let rule = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
             v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: rule })
         }
         v.row("project", ui.Box { w: .Hug, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
             if !s.navigation.projects.is_empty() { v.on_click(.Open { menu: .Projects }) }
             let glyph = if s.project is .Some(_) { "folder.fill" } else { "folder" }
-            weighted_symbol(mut v, "folder", glyph, 17.0, 16.0, 1, 0x858585)
+            weighted_symbol(mut v, "folder", glyph, 17.0, 16.0, 1, s.colors.subtitle)
             if s.project is .Some(i) {
-                compact(mut v, "name", s.navigation.projects[i].name, 12.0, ui.FACE_MEDIUM, width * 0.4, 0x000000)
+                compact(mut v, "name", s.navigation.projects[i].name, 12.0, ui.FACE_MEDIUM, width * 0.4, s.colors.label)
             } else {
-                label(mut v, "name", "No project", 12.0, ui.FACE_MEDIUM, 0x000000)
+                label(mut v, "name", "No project", 12.0, ui.FACE_MEDIUM, s.colors.label)
             }
         }
     }
 }
 
 fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
-    let gradient = ui.Gradient { from: ink(0xf8f8f8), to: ink(0xfefefe), vertical: true }
-    let card = v.style(ui.Style { bg: .Some(ink(0xfefefe)), shadow_alpha: 0.10, clip_children: true, ..glass(25.0) })
+    let gradient = ui.Gradient { from: ink(s.colors.card_top), to: ink(s.colors.card), vertical: true }
+    let card = v.style(ui.Style { bg: .Some(ink(s.colors.card)), shadow_alpha: 0.10, clip_children: true, ..glass(s.colors, 25.0) })
     let sheen = v.style(ui.Style { gradient: .Some(gradient) })
     v.stack("card", ui.Box { h: .Fixed(90.0 + layout.extra), style: card }) { mut v =>
         v.rect("sheen", ui.Box { h: .Fixed(25.0), style: sheen })
         let inset: f32 = if s.active_draft is .Some { 13.0 } else { 12.0 }
         v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 12.0) }) { mut v =>
-            let color = if field.value().is_empty() { ink(0xb2b2b2) } else { ink(0x4c4c4c) }
+            let color = if field.value().is_empty() { ink(s.colors.placeholder) } else { ink(s.colors.input) }
             let input = v.style(ui.Style {
                 bg: .Some(ui.Color.clear())
                 pad: ui.Insets.zero()
                 color: .Some(color)
-                caret_ink: .Some(ink(0x087fff))
+                caret_ink: .Some(ink(s.colors.accent))
                 font: ui.Font.sized(13.0, ui.FACE_REGULAR)
             })
             let target = s.active_draft
@@ -71,7 +71,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
             prompt_view(mut v, target, field, layout, input, send)
             v.spacer("to-controls", .Fill, .Fixed(9.0))
             v.row("tools", ui.Box { h: .Fixed(26.0), gap: 10.0, align: .Center }) { mut v =>
-                weighted_symbol(mut v, "attach", "plus", 14.0, 26.0, 1, 0x989898)
+                weighted_symbol(mut v, "attach", "plus", 14.0, 26.0, 1, s.colors.inactive)
                 if target is .Some && s.reader.reply is .Some(reply) {
                     session_options(s, reply, mut v)
                 } else {
@@ -80,16 +80,16 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
                 v.space()
                 if !field.value().is_empty() && send.is_empty() && s.opening is .None {
                     let caption = if (target is .Some || !s.navigation.launch.is_empty()) && field.doc.len() > 8192 { "Over 8 KiB" } else { "Draft only" }
-                    label(mut v, "notice", caption, 11.0, ui.FACE_REGULAR, 0x757575)
+                    label(mut v, "notice", caption, 11.0, ui.FACE_REGULAR, s.colors.muted)
                 }
-                let fill = if send.is_empty() { ink(0xf4f4f4) } else { ink(0x1987ff) }
+                let fill = if send.is_empty() { ink(s.colors.disabled) } else { ink(s.colors.send) }
                 let button = IconButton {
                     title: "Send message"
                     glyph: "arrow.up"
                     face: 12.0
                     side: 16.0
                     weight: 3
-                    color: if send.is_empty() { 0xc6c6c6 } else { 0xffffff }
+                    color: if send.is_empty() { s.colors.disabled_label } else { 0xffffff }
                     surface: v.style(ui.Style { radius: 13.0, bg: .Some(fill) })
                     enabled: !send.is_empty()
                 }

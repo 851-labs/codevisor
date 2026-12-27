@@ -122,10 +122,10 @@ fn echoed_in(page: Reply, request: Submission) -> bool {
     false
 }
 
-fn outgoing_row(mut v: ui.View<Msg>, out: Outgoing, index: u64, empty: bool, width: f32) {
+fn outgoing_row(colors: Palette, mut v: ui.View<Msg>, out: Outgoing, index: u64, empty: bool, width: f32) {
     let style = ui.Box { align: .End, pad: ui.Insets { top: 33.0 }, gap: 6.0 }
     v.col("outgoing", style) { mut v =>
-        v.memo2("message", out.request.text, width, user_bubble)
+        v.memo2("message", out.request.text, (width, colors.dark), cached_user_bubble)
         let note = match out.progress {
             .Sending => "Sending…"
             .Accepted => "Sent"
@@ -139,9 +139,9 @@ fn outgoing_row(mut v: ui.View<Msg>, out: Outgoing, index: u64, empty: bool, wid
             .Unknown => "Retry"
         }
         v.row("status", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 8.0, align: .Center }) { mut v =>
-            label(mut v, "note", note, 11.0, ui.FACE_REGULAR, 0x757575)
+            label(mut v, "note", note, 11.0, ui.FACE_REGULAR, colors.muted)
             if !action.is_empty() {
-                label(mut v, "action", action, 12.0, ui.FACE_MEDIUM, 0x087fff)
+                label(mut v, "action", action, 12.0, ui.FACE_MEDIUM, colors.accent)
                 if out.progress == .Blocked && !empty {
                     v.on_click(.CopyCode { text: out.request.text.clone() })
                 } else {

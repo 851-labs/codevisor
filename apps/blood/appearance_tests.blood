@@ -1,0 +1,44 @@
+namespace codevisor
+
+priv fn appearance_node(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Style {
+    let .Some(index) = scene.slab.v.decl.find(id) else { assert false; return ui.Style {} }
+    scene.slab.v.decl.style_of(index.to_u64())
+}
+
+test "theme changes repaint memoized chat text without resetting the editor" {
+    let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(Tab { id: "chat", title: "Notes" }) }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move ws] } }
+    let lines: Vec<Line> = [Line { user: true, text: "Question" }, Line { user: false, text: "Answer" }]
+    assert place_page(mut s, Reply { ok: true, route: "chat", lines: move lines })
+    let .Some(i) = s.active_draft else { assert false; return }
+    s.drafts[i].field.insert("My follow-up")
+    s.drafts[i].field.select(3, 9)
+    let scene = ui.Scene.new<Msg>(850.0, 600.0)
+    let host = ui.FakeShell {}
+    let window = ui.Window.headless(.Light)
+    let prompt = history_id("chat").index(0).child("bubble")
+    let answer_text = history_id("chat").index(1).child("answer").child("body").index(0).child("row").child("run-0")
+    for step in 0..3 {
+        let dark = step == 1
+        provide { ui.WindowHost } {
+            apply_appearance(mut s, mut scene, mut window, dark)
+        }
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let expected = palette(dark)
+        assert appearance_node(scene, content_id()).bg == .Some(ink(expected.surface))
+        assert appearance_node(scene, prompt).bg == .Some(ink(expected.bubble))
+        assert appearance_node(scene, prompt.child("body-0-0")).color == .Some(ink(expected.body))
+        assert appearance_node(scene, answer_text).color == .Some(ink(expected.primary))
+        assert s.drafts[i].field.selected() == "follow"
+    }
+}
+
+test "template masks use the current tint without changing transparency" {
+    let mask: Vec<u8> = [0u8, 32u8, 255u8]
+    let light = tint_mask(mask, false)
+    let dark = tint_mask(mask, true)
+    assert dark.len() == 12 && light.len() == 12 && dark[0] > light[0]
+    for i in 0..mask.len() {
+        assert light[i * 4 + 3] == mask[i] && dark[i * 4 + 3] == mask[i]
+    }
+}

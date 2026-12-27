@@ -36,10 +36,14 @@ impl Launcher {
             self.client.is_worktree_preview()
                 && self.client.verified_server_id() == Some(self.draft.machine.as_str())
                 && self.draft.target.pane().is_none()
-                && self.draft.slot.is_none(),
+                && (self.draft.slot.is_none() || spec.opening && self.following_active()),
             "Expected a worktree New Chat composer."
         );
         if spec.opening && self.following_active() {
+            ensure!(self.draft.slot.is_some(), "Opening draft was not reserved.");
+            if spec.lightbox {
+                return self.frame_lightbox(window, cx);
+            }
             let next = self
                 .following
                 .as_ref()
@@ -63,11 +67,17 @@ impl Launcher {
         {
             return Ok(false);
         }
+        if let Some(path) = &spec.attachment
+            && !self.frame_attachment(path, window, cx)?
+        {
+            return Ok(false);
+        }
         if spec.opening {
             ensure!(
                 self.can_submit(cx) && self.selection.ready() && !self.show_commands(),
                 "The opening message is unavailable."
             );
+            ensure!(self.begin_send(cx), "The opening draft could not be saved.");
             self.sending = Some(gpui::Task::ready(()));
             self.begin_following(None, window, cx);
             cx.notify();

@@ -78,7 +78,7 @@ priv fn draw_narrow_prompt(s: State, mut v: ui.View<Msg>) {
     let .Some(page) = s.reader.reply else { return }
     let width = v.width()
     v.col("root", ui.Box {}) { mut v =>
-        message_row(mut v, page.lines[2], width, page.route, s.activity, 2)
+        message_row(Palette {}, mut v, page.lines[2], width, page.route, s.activity, 2)
     }
 }
 

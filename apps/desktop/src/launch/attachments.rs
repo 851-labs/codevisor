@@ -1,6 +1,7 @@
 mod copying;
 mod field;
 mod gallery;
+mod opening;
 mod picker;
 mod thumbnail;
 use copying::{Copying, Job};
@@ -37,6 +38,9 @@ pub(super) struct Attachments {
     loading: RefCell<HashMap<StagedFile, Task<()>>>,
     previews: HashMap<StagedFile, (PathBuf, Preview)>,
     pub preview: Option<Entity<TranscriptPane>>,
+    opening_preview: Option<opening::OpeningPreview>,
+    #[cfg(feature = "ui-frames")]
+    frame_row: RefCell<Option<gpui::WeakEntity<()>>>,
 }
 
 #[derive(Clone)]
@@ -57,10 +61,12 @@ impl Attachments {
         }
     }
 
+    fn same_session(&self, owner: &Owner, draft: &ActiveDraft) -> bool {
+        Arc::ptr_eq(&self.session, &owner.session) && owner.directory == draft.store.attachments
+    }
+
     fn current(&self, owner: &Owner, draft: &ActiveDraft) -> bool {
-        Arc::ptr_eq(&self.session, &owner.session)
-            && owner.directory == draft.store.attachments
-            && draft.owns_attachments()
+        self.same_session(owner, draft) && draft.owns_attachments()
     }
 
     fn finish_preview(
@@ -87,11 +93,13 @@ impl Attachments {
 }
 
 impl ActiveDraft {
+    fn owns_files(&self, saved: &super::LaunchDraft) -> bool {
+        saved.files == self.files && saved.next.staged_files().eq(self.next.staged_files())
+    }
+
     pub(super) fn owns_attachments(&self) -> bool {
         match self.saved() {
-            Some(saved) => {
-                saved.files == self.files && saved.next.staged_files().eq(self.next.staged_files())
-            }
+            Some(saved) => self.owns_files(&saved),
             None => {
                 self.slot.is_none()
                     && self.files.is_empty()
@@ -246,6 +254,9 @@ impl Launcher {
         }
         pending.keep();
         if !files.is_empty() {
+            if field == Field::Opening {
+                self.attachments.close_opening_preview();
+            }
             self.attachments
                 .scroll
                 .scroll_to_item(field.files(&self.draft).len() - 1);

@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn picker_sample() -> State {
+fn picker_sample() -> State {
     let a = Provider {
         name: "First", id: "a"
         models: [OptionItem { name: "One", id: "one" }, OptionItem { name: "Two", id: "two" }]
@@ -16,7 +16,7 @@ priv fn picker_sample() -> State {
     move state
 }
 
-priv fn picker_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+fn picker_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     if place_picker(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
     if follow_model(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
@@ -42,7 +42,7 @@ test "a chooser follows its trigger and leaves the heading and editor fixed at a
     }
 }
 
-test "keyboard navigation wraps across sections without changing model until Return" {
+test "menu navigation stops at its ends without changing model until Return" {
     let s = picker_sample()
     let scene = ui.Scene.new<Msg>(420.0, 320.0)
     let shell = ui.FakeShell {}
@@ -57,6 +57,10 @@ test "keyboard navigation wraps across sections without changing model until Ret
     let .Some(row) = scene.rect_of(port.child("b:three")) else { assert false; return }
     assert row.y >= frame.y && row.y + row.h <= frame.y + frame.h
     scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.picker.active == .Some(2)
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
     assert s.picker.active == .Some(0)
     picker_step(mut s, mut scene, mut shell)
     let ctrl = ui.Mods { ctrl: true }

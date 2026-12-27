@@ -370,3 +370,47 @@ test("the opening state needs a New Chat draft and a chosen model", (t) => {
     assert.throws(() => render(...valid, ...flags))
   }
 })
+
+test("attachment-only opening frames select one local image without reading stdin", (t) => {
+  const [dir, output] = paths(t)
+  const image = join(dir, "input.jpg")
+  writeFileSync(image, "local")
+  const render = (...flags) => frameOptions(["--worktree", "--output", output, ...flags], local)
+  const selected = ["--opening", "--harness", "studio", "--model", "small"]
+  const attach = ["--attachment", image]
+  const frame = render(...selected, ...attach, "--lightbox")
+  assert.equal(frame.spec.attachment, image)
+  assert.equal(frame.spec.lightbox, true)
+  assert.equal(JSON.parse(frameInput(frame, {}, -1)).draft, undefined)
+  assert.equal(render(...attach).spec.attachment, image)
+  assert.throws(() => render(...attach, "--tab", tab))
+  assert.throws(() => render(...attach, ...attach))
+  assert.throws(() => render(...attach, "--lightbox"))
+  assert.throws(() => render(...selected, "--draft-stdin", "--lightbox"))
+  assert.throws(() => render(...selected, ...attach, "--lightbox", "--lightbox"))
+})
+
+test(
+  "frame attachment validation rejects redirected, empty, missing and oversized input",
+  {
+    skip: !["darwin", "linux"].includes(process.platform)
+  },
+  (t) => {
+    const [dir, output] = paths(t)
+    const file = join(dir, "local.png")
+    const link = join(dir, "copy.png")
+    const rejected = (path) =>
+      assert.throws(
+        () => frameOptions(["--worktree", "--output", output, "--attachment", path], local),
+        /PNG or JPEG/
+      )
+    rejected(file)
+    writeFileSync(file, "")
+    rejected(file)
+    writeFileSync(file, "image")
+    symlinkSync(file, link)
+    rejected(link)
+    writeFileSync(file, Buffer.alloc(8 * 1024 * 1024 + 1))
+    rejected(file)
+  }
+)

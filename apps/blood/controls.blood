@@ -19,7 +19,7 @@ struct IconButton {
     face: f32
     side: f32
     weight: u8 = 0
-    color: u32 = 0x272727
+    color: u32
     surface: ui.StyleId = ui.StyleId.none()
     enabled: bool = true
 }
@@ -37,24 +37,24 @@ fn icon_button(mut v: ui.View<Msg>, key: str, b: IconButton, move msg: Msg) {
     }
 }
 
-fn glass(radius: f32) -> ui.Style {
+fn glass(colors: Palette, radius: f32) -> ui.Style {
     ui.Style {
         radius
-        bg: .Some(ink(0xfdfdfd))
+        bg: .Some(ink(colors.glass))
         border_w: 1.0
-        border: .Some(ink(0xe0e0e0))
+        border: .Some(ink(colors.border))
         shadow_blur: 12.0
         shadow_alpha: 0.06
         shadow_dy: 6.0
     }
 }
 
-fn toolbar_surface(radius: f32) -> ui.Style {
+fn toolbar_surface(colors: Palette, radius: f32) -> ui.Style {
     ui.Style {
         radius
-        bg: .Some(ui.Color.from_rgb(0xf7f7f7, 0.55))
+        bg: .Some(ui.Color.from_rgb(colors.toolbar, 0.55))
         border_w: 1.0
-        border: .Some(ui.Color.from_rgb(0x000000, 0.29))
+        border: .Some(ui.Color.from_rgb(colors.label, if colors.dark { 0.17 } else { 0.29 }))
         shadow_blur: 10.0
         shadow_alpha: 0.045
         shadow_dy: 4.0
@@ -66,9 +66,9 @@ fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u
     v.text(key, text, style)
 }
 
-fn empty_state(mut v: ui.View<Msg>, glyph: str, title: str, description: str, width: f32) {
+fn empty_state(colors: Palette, mut v: ui.View<Msg>, glyph: str, title: str, description: str, width: f32) {
     let font = ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center)
-    let body = v.style(ui.Style { color: .Some(ink(0x878787)), font })
+    let body = v.style(ui.Style { color: .Some(ink(colors.secondary_label)), font })
     let limit = std.num.min(320.0, width - 36.0)
     let lines = Vec.new<str>()
     let line = ""
@@ -82,9 +82,9 @@ fn empty_state(mut v: ui.View<Msg>, glyph: str, title: str, description: str, wi
     }
     lines.push(move line)
     v.col("empty", ui.Box { align: .Center, pad: ui.Insets { bottom: 19.0 } }) { mut v =>
-        symbol(mut v, "symbol", glyph, 40.0, 48.0, 0xa0a0a0)
+        symbol(mut v, "symbol", glyph, 40.0, 48.0, colors.blank_icon)
         v.spacer("above", .Fill, .Fixed(24.0))
-        label(mut v, "heading", title, 15.0, ui.FACE_SEMIBOLD, 0x878787)
+        label(mut v, "heading", title, 15.0, ui.FACE_SEMIBOLD, colors.secondary_label)
         v.spacer("below", .Fill, .Fixed(6.0))
         for i in 0..lines.len() {
             v.text_box("description-${i}", lines[i], .Fixed(limit), .Fixed(20.0), body)
@@ -125,11 +125,11 @@ fn truncated(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, widt
     v.text_box(key, "${prefix}…", .Fixed(width), .Fixed(height), style)
 }
 
-fn panel_toggle(mut v: ui.View<Msg>) {
-    panel_button(mut v, false)
+fn panel_toggle(colors: Palette, mut v: ui.View<Msg>) {
+    panel_button(colors, mut v, false)
 }
 
-fn panel_button(mut v: ui.View<Msg>, trailing: bool) {
+fn panel_button(colors: Palette, mut v: ui.View<Msg>, trailing: bool) {
     let button = IconButton {
         title: if trailing { "Toggle inspector" } else { "Toggle sidebar" }
         glyph: if trailing { "sidebar.trailing" } else { "sidebar.leading" }
@@ -137,32 +137,32 @@ fn panel_button(mut v: ui.View<Msg>, trailing: bool) {
         face: 22.0
         side: 26.0
         weight: 2
-        color: 0x000000
-        surface: v.style(toolbar_surface(19.0))
+        color: colors.label
+        surface: v.style(toolbar_surface(colors, 19.0))
     }
     icon_button(mut v, "toggle", button, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
 }
 
-priv fn mode_option(mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {
-    let bg = if selected { ink(0xddddde) } else { ui.Color.clear() }
+priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {
+    let bg = if selected { ink(colors.segment) } else { ui.Color.clear() }
     let style = v.style(ui.Style { bg: .Some(bg), radius: 15.0 })
     v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Mode { bots })
         let weight = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
-        label(mut v, "name", title, 13.0, weight, 0x000000)
+        label(mut v, "name", title, 13.0, weight, colors.label)
     }
 }
 
 fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
-    let side = panel_surface(drawer, mut v)
+    let side = panel_surface(s.colors, drawer, mut v)
     v.col("sidebar", ui.Box { w: .Fixed(270.0), h: .Fill, style: side }) { mut v =>
         v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
-            let mode = v.style(ui.Style { bg: .Some(ink(0xf2f3f4)), radius: 19.0, border_w: 1.0, border: .Some(ink(0xc9caca)) })
+            let mode = v.style(ui.Style { bg: .Some(ink(s.colors.segmented)), radius: 19.0, border_w: 1.0, border: .Some(ink(s.colors.segment_rim)) })
             v.row("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0), pad: ui.Insets.all(5.0), gap: 6.0, style: mode }) { mut v =>
-                mode_option(mut v, "Bots", true, s.bots)
-                mode_option(mut v, "Code", false, !s.bots)
+                mode_option(s.colors, mut v, "Bots", true, s.bots)
+                mode_option(s.colors, mut v, "Code", false, !s.bots)
             }
-            panel_toggle(mut v)
+            panel_toggle(s.colors, mut v)
         }
         if !s.bots { workspace_list(s, mut v) }
     }
@@ -177,7 +177,7 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
     v.row("header", ui.Box { h: .Fixed(52.0), pad: ui.Insets { left, right: 7.0, bottom }, gap, align: .Center }) { mut v =>
         if !visible {
             v.spacer("traffic", .Fixed(83.0 - gap), .Fill)
-            panel_toggle(mut v)
+            panel_toggle(s.colors, mut v)
             if file { v.spacer("indent", .Fixed(19.0 - 2.0 * gap), .Fill) }
         }
         let title = destination_title(s)
@@ -185,13 +185,13 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
         let inset: f32 = buttons + if visible { 28.0 } else { 156.0 }
         if file {
             let reserved: f32 = if can_preview(s) { 93.0 } else { 53.0 }
-            compact(mut v, "title", title, 13.0, ui.FACE_BOLD, std.num.min(260.0, available - inset - reserved), 0x272727)
+            compact(mut v, "title", title, 13.0, ui.FACE_BOLD, std.num.min(260.0, available - inset - reserved), s.colors.primary)
         } else {
-            let color: u32 = if s.workspace is .Some { 0x4d4d4d } else { 0x272727 }
+            let color: u32 = if s.workspace is .Some { s.colors.title } else { s.colors.primary }
             compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, color)
         }
         if inspector || file { v.space() }
         if file { file_controls(s, mut v) }
-        if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(mut v, true) } }
+        if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(s.colors, mut v, true) } }
     }
 }

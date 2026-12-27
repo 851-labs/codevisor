@@ -40,11 +40,8 @@ impl Launcher {
             }),
         );
         Some(
-            Popover::new("machine-picker")
+            desktop_ui::material::picker_popover("machine-picker", cx)
                 .anchor(Anchor::BottomCenter)
-                .arrow(true)
-                .p_0()
-                .rounded(px(14.))
                 .w(px(336.))
                 .h(px(picker.map_or(400., |view| view.read(cx).height())))
                 .trigger_style(StyleRefinement::default().mx(px(-5.)).my(px(-3.)).min_w_0())

@@ -77,7 +77,8 @@ impl Launcher {
             )
     }
 
-    pub(in crate::launch) fn following_view(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(in crate::launch) fn following_view(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        self.validate_opening_preview(cx);
         let writing = self.following_active();
         let next = self.following.as_ref()?;
         let pending = &self.draft.next;
