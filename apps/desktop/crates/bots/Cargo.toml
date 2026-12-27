@@ -5,6 +5,9 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+ui-frames = []
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true

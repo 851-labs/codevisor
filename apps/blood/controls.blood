@@ -218,7 +218,7 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
             }
             if !drawer { panel_button(s.colors, mut v, .HideSidebar) }
         }
-        if !s.bots { workspace_list(s, mut v) }
+        if s.bots { bot_list(s, mut v) } else { workspace_list(s, mut v) }
     }
 }
 

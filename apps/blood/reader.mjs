@@ -100,6 +100,8 @@ export async function runReader(
       }
       if (
         route !== "@sidebar" &&
+        route !== "@bots" &&
+        !/^bot:[a-z0-9_-]{1,128}$/i.test(route) &&
         route !== "@models" &&
         route !== "@harnesses" &&
         route !== "@harness-refresh" &&

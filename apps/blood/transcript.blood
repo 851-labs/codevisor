@@ -93,18 +93,22 @@ fn turn_gap(lines: Vec<Line>, i: u64) -> f32 {
 }
 
 fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, s: State) {
-    let pending = s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
-    let padding = ui.Insets { top: 28.0, bottom: if pending || reply.lines.is_empty() || reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
+    let pending = !s.bots && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
+    let padding = ui.Insets { top: if s.bots { bot_clearance(s.sidebar && !sidebar_collapsed(s, v.width())) } else { 28.0 }, bottom: if s.bots { 28.0 } else if pending || reply.lines.is_empty() || reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(width), h: .Fill, pad: padding }) { mut v =>
         for i in 0..reply.lines.len() {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
-            let pad = ui.Insets { top: turn_gap(reply.lines, i) }
+            let gap = if s.bots { bot_gap(reply.lines, i) } else { turn_gap(reply.lines, i) }
+            let stamped = s.bots && !reply.lines[i].stamp.is_empty()
+            if stamped { bot_stamp(s.colors, mut v, reply.lines[i].stamp, width, gap, i) }
+            let pad = ui.Insets { top: if stamped { 0.0 } else { gap } }
             let style = if s.highlight is .Some(h) && h.route == reply.route && h.source == reply.lines[i].message {
                 v.style(ui.Style { bg: .Some(ink(s.colors.highlight)), radius: 8.0 })
             } else { ui.StyleId.none() }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
                 let line = reply.lines[i]
-                if line.user && !line.files.is_empty() {
+                if s.bots { bot_message(s, mut v, line, width, reply.route, i) }
+                else if line.user && !line.files.is_empty() {
                     v.col("user", ui.Box { w: .Fixed(width), align: .End, gap: 8.0 }) { mut v =>
                         received_files(s, reply.route, line, width, mut v)
                         if !line.text.is_empty() { message_row(s, mut v, line, width, reply.route, i) }
@@ -115,8 +119,9 @@ fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, s: State) {
         if pending && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
             outgoing_row(s, mut v, out, i, restorable(s.drafts[i].field, out.request.text, out.request.files) && !preparing_files(s, .Some(i)), width)
         } else if reply.following {
-            v.spacer("before-working", .Fill, .Fixed(19.0))
-            label(mut v, "working", "Working…", 12.0, ui.FACE_REGULAR, s.colors.detail)
+            v.spacer("before-working", .Fill, .Fixed(if s.bots { 12.0 } else { 19.0 }))
+            if s.bots { typing_bubble(s.colors, mut v) }
+            else { label(mut v, "working", "Working…", 12.0, ui.FACE_REGULAR, s.colors.detail) }
         }
     }
 }

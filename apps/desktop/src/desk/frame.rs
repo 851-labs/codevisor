@@ -1,3 +1,6 @@
+mod bots;
+mod conversation;
+
 use super::{Content, Desk, Destination, panels::Side};
 use crate::{shell::Routes, startup::frame::Frame};
 use anyhow::{Context as _, Result, ensure};
@@ -21,7 +24,11 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool> {
-        let ready = self.frame_content_ready(spec, draft, window, cx)?;
+        let ready = if spec.bots {
+            self.bots_frame_ready(spec, window, cx)?
+        } else {
+            self.frame_content_ready(spec, draft, window, cx)?
+        };
         let sidebar = spec.sidebar_drawer || self.panels.visible(Side::Sidebar, &self.state);
         if !ready || (sidebar && self.update_fetch.is_some()) {
             return Ok(false);
@@ -305,6 +312,26 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn only_the_unique_local_bot_home_can_be_rendered_as_a_conversation() {
+        let mut nav = ordinary();
+        let id = Uuid::nil().to_string();
+        nav.workspaces[0].main_session_id = Some(id.clone());
+        let active = |nav: &Navigation| super::conversation::verified_home(nav, "dev", &id).is_ok();
+        assert!(!active(&nav));
+        nav.projects[0].is_bot = true;
+        assert!(active(&nav));
+        assert!(super::destination(&nav, "dev", Uuid::nil()).is_err());
+        nav.panes[0].resource_server_id = Some("peer".into());
+        assert!(!active(&nav));
+        nav.panes[0].resource_server_id = None;
+        nav.sessions[0].is_archived = true;
+        assert!(!active(&nav));
+        nav.sessions[0].is_archived = false;
+        nav.sessions.push(nav.sessions[0].clone());
+        assert!(!active(&nav));
+    }
+
     fn ordinary() -> Navigation {
         serde_json::from_value(json!({
             "eventCursor": 1,
@@ -320,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn new_chat_routes_only_the_bound_read_only_worktree_installation() {
+    fn frames_route_only_the_bound_read_only_worktree_installation() {
         let mut machine: Machine = serde_json::from_value(json!({
             "id":"dev", "machineId":"installation", "name":"Studio", "version":"1", "platform":"linux"
         })).unwrap();

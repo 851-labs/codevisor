@@ -1,3 +1,4 @@
+use crate::render::MessageStyle;
 use desktop_media::document::code;
 use gpui::{App, Overflow, SharedString, StyleRefinement, prelude::*, px};
 use gpui_base::text::TextViewStyle;
@@ -6,7 +7,18 @@ use gpui_component::{ActiveTheme, text::TextView};
 #[cfg(all(test, feature = "ui-frames"))]
 mod tests;
 
-pub(super) fn style(view: TextViewStyle, cx: &App) -> TextViewStyle {
+pub(super) fn for_message(view: TextViewStyle, message: MessageStyle, cx: &App) -> TextViewStyle {
+    if message != MessageStyle::BotBlock {
+        return style(view, cx);
+    }
+    let clear = gpui::transparent_black();
+    let table = view.table().clone().border_0().bg(clear);
+    view.with_code_background(clear)
+        .with_code_block(code::frame(cx).mt_0())
+        .with_table(table)
+}
+
+fn style(view: TextViewStyle, cx: &App) -> TextViewStyle {
     let background = if cx.theme().is_dark() {
         cx.theme().muted
     } else {

@@ -1,3 +1,4 @@
+use crate::render::MessageStyle;
 use gpui::{App, IntoElement, Window, prelude::*, px};
 use gpui_base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node,
@@ -10,7 +11,7 @@ mod tests;
 
 pub(super) const LEADING: &str = "![](codevisor-quote-open)";
 pub(super) const TRAILING: &str = "![](codevisor-quote-close)";
-struct QuoteIcon;
+struct QuoteIcon(MessageStyle);
 
 pub(crate) fn enabled(row: &crate::rows::Row) -> bool {
     matches!(row.kind, crate::rows::Kind::User)
@@ -20,9 +21,20 @@ pub(crate) fn enabled(row: &crate::rows::Row) -> bool {
 }
 
 pub(crate) fn extensions() -> MarkdownExtensions {
-    static EXTENSIONS: LazyLock<MarkdownExtensions> =
-        LazyLock::new(|| MarkdownExtensions::default().plugin(QuoteIcon));
-    EXTENSIONS.clone()
+    for_message(MessageStyle::Prompt)
+}
+
+pub(crate) fn for_message(style: MessageStyle) -> MarkdownExtensions {
+    static STANDARD: LazyLock<MarkdownExtensions> =
+        LazyLock::new(|| MarkdownExtensions::default().plugin(QuoteIcon(MessageStyle::Prompt)));
+    static OUTGOING: LazyLock<MarkdownExtensions> = LazyLock::new(|| {
+        MarkdownExtensions::default().plugin(QuoteIcon(MessageStyle::BotOutgoing))
+    });
+    if style == MessageStyle::BotOutgoing {
+        OUTGOING.clone()
+    } else {
+        STANDARD.clone()
+    }
 }
 
 impl MarkdownPlugin for QuoteIcon {
@@ -51,7 +63,7 @@ impl MarkdownPlugin for QuoteIcon {
                 box_.child(
                     desktop_ui::system_icon("text.quote", IconName::Quote, 14)
                         .points(11)
-                        .color(desktop_ui::material::label(cx).opacity(0.6)),
+                        .color(self.0.ink(desktop_ui::material::label(cx)).opacity(0.6)),
                 )
             })
     }

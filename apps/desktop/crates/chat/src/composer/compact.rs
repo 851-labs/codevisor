@@ -1,10 +1,17 @@
 use crate::{BotState, ChatPane, controls};
 use desktop_ui::row;
-use gpui::{Context, Div, prelude::*, px};
+use gpui::{App, Context, Div, prelude::*, px};
 use gpui_component::ActiveTheme;
 
 const DIAMETER: f32 = 36.;
 const GAP: f32 = 10.;
+const SURFACE_BORDER: f32 = 1.;
+const FIELD_INSET: f32 = 14.;
+const TEXT_INSET: f32 = 10.;
+const EDITOR_BOX_PADDING: f32 = 4.;
+const EDITOR_SPACING: f32 = TEXT_INSET - EDITOR_BOX_PADDING;
+const ACTION_GAP: f32 = 8.;
+const ACTION_ROW_HEIGHT: f32 = DIAMETER - 2. * SURFACE_BORDER;
 pub(super) const INSET: f32 = DIAMETER + GAP;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,20 +63,10 @@ impl ChatPane {
     }
 
     pub(super) fn bot_composer(&self, input: Div, cx: &mut Context<Self>) -> Div {
-        let send = self.has_draft(cx) || self.saving();
-        let field = controls::surface(cx)
-            .flex_row()
-            .flex_1()
-            .items_end()
-            .min_h(px(DIAMETER))
-            .rounded(px(DIAMETER / 2.))
-            .pl(px(14.))
-            .pr(px(if send { 4. } else { 14. }))
-            .pt(px(if self.files.is_empty() { 4. } else { 14. }))
-            .pb(px(4.))
-            .gap(px(8.))
-            .child(input.flex_1())
-            .when(send, |d| d.child(self.actions(cx)));
+        let show_actions = self.has_draft(cx) || self.saving();
+        let actions = show_actions.then(|| self.actions(cx));
+        let field = slim_field(input, !self.files.is_empty(), actions, cx);
+
         row()
             .w_full()
             .min_w_0()
@@ -87,6 +84,33 @@ impl ChatPane {
             .child(field)
     }
 }
+
+fn slim_field(input: Div, has_chips: bool, actions: Option<Div>, cx: &App) -> Div {
+    let top = if has_chips {
+        FIELD_INSET
+    } else {
+        EDITOR_SPACING
+    };
+    let stack = input
+        .flex_1()
+        .gap(px(EDITOR_SPACING))
+        .pt(px(top - SURFACE_BORDER))
+        .pb(px(EDITOR_SPACING - SURFACE_BORDER));
+
+    controls::surface(cx)
+        .flex_row()
+        .flex_1()
+        .items_end()
+        .min_h(px(DIAMETER))
+        .rounded(px(DIAMETER / 2.))
+        .px(px(FIELD_INSET - SURFACE_BORDER))
+        .gap(px(ACTION_GAP))
+        .child(stack)
+        .children(actions.map(|buttons| buttons.h(px(ACTION_ROW_HEIGHT))))
+}
+
+#[cfg(all(test, feature = "ui-frames"))]
+mod field_tests;
 
 #[cfg(test)]
 mod tests {

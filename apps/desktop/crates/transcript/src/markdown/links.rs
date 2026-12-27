@@ -1,4 +1,4 @@
-use crate::TranscriptPane;
+use crate::{TranscriptPane, render::MessageStyle};
 use gpui::{
     App, Bounds, Context, Entity, Hsla, IntoElement, Pixels, Point, SharedString, Styled, Task,
     UnderlineStyle, Window, canvas, point, px,
@@ -50,12 +50,12 @@ impl Labels {
     }
 }
 
-fn color(cx: &App) -> Hsla {
-    if cx.theme().is_dark() {
+fn color(style: MessageStyle, cx: &App) -> Hsla {
+    style.ink(if cx.theme().is_dark() {
         cx.theme().link
     } else {
         gpui::rgb(0x0068da).into()
-    }
+    })
 }
 
 impl Links {
@@ -97,32 +97,41 @@ impl Links {
         ));
     }
 
-    pub(super) fn native_color(&self, cx: &App) -> Hsla {
+    pub(super) fn native_color(&self, style: MessageStyle, cx: &App) -> Hsla {
         if self.labels.highlights.is_empty() {
-            color(cx)
+            color(style, cx)
         } else {
             gpui::transparent_black()
         }
     }
 
-    pub(super) fn highlights(&self, user: bool, cx: &App) -> impl Iterator<Item = RangeHighlight> {
-        let color = color(cx);
-        let text = cx.theme().foreground;
+    pub(super) fn highlights(
+        &self,
+        style: MessageStyle,
+        cx: &App,
+    ) -> impl Iterator<Item = RangeHighlight> {
+        let color = color(style, cx);
+        let text = style.ink(cx.theme().foreground);
         self.labels
             .highlights
             .iter()
             .zip(self.labels.entries.iter())
             .map(move |(range, label)| {
-                let ink = if label.quote(user) { text } else { color };
+                let ink = if label.quote(style.is_user()) {
+                    text
+                } else {
+                    color
+                };
                 RangeHighlight::new(range.clone(), gpui::transparent_black()).with_foreground(ink)
             })
     }
 
     pub(super) fn badges(
         &self,
-        user: bool,
+        style: MessageStyle,
         state: &Entity<TextViewState>,
     ) -> Option<impl IntoElement + use<>> {
+        let user = style.is_user();
         if !user
             || self.labels.highlights.is_empty()
             || !self.labels.entries.iter().any(|label| label.quote(user))
@@ -136,7 +145,7 @@ impl Links {
                 |_, _, _| (),
                 move |_, _, window, cx| {
                     let view = state.read(cx);
-                    let tint = desktop_ui::material::label(cx).opacity(0.12);
+                    let tint = style.ink(desktop_ui::material::label(cx)).opacity(0.12);
                     for label in labels.iter().filter(|label| label.quote(user)) {
                         for line in label_lines(view, &label.source) {
                             let mut pill = line;
@@ -193,6 +202,7 @@ impl Links {
 
     pub(super) fn underline(
         &self,
+        style: MessageStyle,
         state: &Entity<TextViewState>,
     ) -> Option<impl IntoElement + use<>> {
         if self.hovered.is_none() || self.labels.highlights.is_empty() {
@@ -213,7 +223,7 @@ impl Links {
                     }) else {
                         return;
                     };
-                    paint_underline(view, &label.source, color(cx), window);
+                    paint_underline(view, &label.source, color(style, cx), window);
                 },
             )
             .absolute()
@@ -363,6 +373,33 @@ fn label_lines(view: &TextViewState, range: &Range<usize>) -> Vec<Bounds<Pixels>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ui-frames")]
+    #[test]
+    fn mapped_quoted_text_and_links_stay_white_only_on_outgoing_bot_bubbles() {
+        use gpui::AppContext as _;
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            gpui_component::init(cx);
+            let source = "[Quoted](codevisor-quote:0) [Open](https://example.org)";
+            let state = cx.new(|cx| TextViewState::markdown(source, cx));
+            let text = state.read(cx).rendered_text();
+            let links = Links {
+                labels: rendered_labels(&text),
+                ..Links::default()
+            };
+            let colors = |style| {
+                links
+                    .highlights(style, cx)
+                    .map(|hit| hit.foreground().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let link = Hsla::from(gpui::rgb(0x0068da));
+            assert_eq!(colors(MessageStyle::BotOutgoing), [gpui::white(); 2]);
+            assert_eq!(colors(MessageStyle::Prompt), [cx.theme().foreground, link]);
+            assert_eq!(colors(MessageStyle::BotIncoming), [link; 2]);
+        });
+    }
 
     #[test]
     fn quote_badges_only_style_generated_user_links() {

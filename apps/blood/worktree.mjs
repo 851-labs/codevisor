@@ -1,4 +1,5 @@
 import { activityTarget, readActivity } from "./activity.mjs"
+import { botDirectory } from "./bots.mjs"
 import { conversation } from "./conversation.mjs"
 import { following } from "./delivery.mjs"
 import { discoverModels } from "./discovery.mjs"
@@ -248,12 +249,16 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     refresh
   })
   view.has_harnesses = true
+  const bots = botDirectory(after, checkedRead)
+  view.bot_access = true
   const pictures = chatPictures(record.port, stop.signal, checkMachine, async (expected) => {
     const fresh = projectNavigation(after, await read(record.port, "navigation"))
     verifyTab(expected, fresh.routes.get(expected.id))
     return read(record.port, "sessions/" + expected.id)
   })
   async function open(id) {
+    if (id === "@bots") return bots.load()
+    if (id.startsWith("bot:")) return bots.conversation(id.slice(4))
     if (id === "@sidebar" && sidebar) return sidebar.poll()
     if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
     if (id === "@models" && frame) {

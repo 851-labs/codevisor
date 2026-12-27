@@ -59,7 +59,9 @@ impl Desk {
             sidebar.set_activation_guard(move |cx| {
                 owner
                     .read_with(cx, |desk, cx| {
-                        desk.bots.is_some() && desk.can_use_sidebar(cx)
+                        !desk.client.is_worktree_preview()
+                            && desk.bots.is_some()
+                            && desk.can_use_sidebar(cx)
                     })
                     .unwrap_or(false)
             });
@@ -69,6 +71,9 @@ impl Desk {
                 .collect();
             sidebar.set_routes(routes, cx)
         });
+        if client.is_worktree_preview() {
+            return sidebar;
+        }
         cx.subscribe_in(&sidebar, w, |this, _, event, w, cx| {
             this.bot_event(event, w, cx)
         })

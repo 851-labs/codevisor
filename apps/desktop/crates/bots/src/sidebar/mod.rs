@@ -4,6 +4,8 @@ mod destinations;
 mod dialogs;
 mod documents;
 mod drag;
+#[cfg(any(feature = "ui-frames", test))]
+mod frame;
 mod loading;
 mod menu;
 mod navigation;

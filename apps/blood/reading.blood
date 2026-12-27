@@ -15,7 +15,9 @@ struct Reading {
 }
 
 fn history_id(route: str) -> ui.Id {
-    content_id().child("main").child("messages").child("history-${route}")
+    let main = content_id().child("main")
+    let surface = if route.starts_with("bot:") { main.child("bot").child("body") } else { main }
+    surface.child("messages").child("history-${route}")
 }
 
 fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
@@ -99,16 +101,19 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
 
 fn workspace_list_id(s: State) -> ui.Id {
     let parent = if s.drawer == .Sidebar { ui.key("root").child("drawer").child("place") } else { content_id() }
-    parent.child("sidebar").child("workspaces")
+    parent.child("sidebar").child(if s.bots { "bots" } else { "workspaces" })
 }
 
 fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
     let port = workspace_list_id(s)
-    if s.bots || (s.drawer != .Sidebar && (!s.sidebar || s.compact_sidebar)) {
+    if s.drawer != .Sidebar && (!s.sidebar || s.compact_sidebar) {
         reading.sidebar = ""
         return false
     }
-    let key = if s.workspace is .Some(i) {
+    let key = if s.bots {
+        if s.directory.phase != .Ready || s.directory.selected.is_empty() { reading.sidebar = ""; return false }
+        "bot:${s.directory.selected}"
+    } else if s.workspace is .Some(i) {
         let w = s.navigation.workspaces[i]
         if s.tab is .Some(j) { w.tabs[j].id } else { w.id }
     } else { "new" }

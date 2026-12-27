@@ -1,0 +1,88 @@
+namespace codevisor
+
+struct BotImages {
+    dirty: bool = false
+    crew: ui.ImageId = ui.ImageId.none()
+    figures: Vec<ui.ImageId> = []
+    portrait: ui.ImageId = ui.ImageId.none()
+    owner: str = ""
+}
+
+fn BotImages.figure(images: BotImages, i: u64) -> ui.ImageId {
+    if i >= images.figures.len() { return ui.ImageId.none() }
+    images.figures[i]
+}
+
+fn bot_pixels(text: str, size: u64) -> Vec<u8> {
+    if size == 0 || size > 608 * 304 * 4 || text.len() != (size + 2) / 3 * 4 { return [] }
+    let data = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? Vec.new<u8>()
+    if data.len() != size { return [] }
+    move data
+}
+
+priv fn texture(mut window: ui.Window, base64: str, w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
+    let data = bot_pixels(base64, w * h * 4)
+    if data.is_empty() { return ui.ImageId.none() }
+    window.upload_image(data, w, h)
+}
+
+priv fn replace_list(mut list: BotList, mut window: ui.Window) needs { ui.WindowHost } {
+    for image in list.images.figures {
+        if !image.is_none() { window.release_image(image) }
+    }
+    list.images.figures.clear()
+    if !list.images.crew.is_none() { window.release_image(list.images.crew) }
+    list.images.crew = texture(mut window, list.crew, 608, 304)
+    list.crew = ""
+    for i in 0..list.rows.len() {
+        let side = list.rows[i].side
+        let image = if side <= 96 && side > 0 {
+            texture(mut window, list.rows[i].figure, side, side)
+        } else { ui.ImageId.none() }
+        list.images.figures.push(image)
+        list.rows[i].figure = ""
+    }
+    list.images.dirty = false
+}
+
+fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let changed = s.directory.images.dirty
+    if changed { replace_list(mut s.directory, mut window) }
+    if !s.directory.images.portrait.is_none() && (changed || !s.bots || s.directory.images.owner != s.reader.wanted) {
+        window.release_image(s.directory.images.portrait)
+        s.directory.images.portrait = ui.ImageId.none()
+        changed = true
+    }
+    if s.bots && s.reader.reply is .Some(page) && page.ok && page.route == s.reader.wanted && !page.portrait.is_empty() {
+        let portrait = texture(mut window, page.portrait, 88, 88)
+        if !s.directory.images.portrait.is_none() { window.release_image(s.directory.images.portrait) }
+        s.directory.images.portrait = portrait
+        s.directory.images.owner = page.route.clone()
+        if std.mem.replace(mut s.reader.reply, .None) is .Some(result) {
+            let saved = move result
+            saved.portrait = ""
+            s.reader.reply = .Some(move saved)
+        }
+        changed = true
+    }
+    changed
+}
+
+fn empty_bots(colors: Palette, crew: ui.ImageId, width: f32, mut v: ui.View<Msg>) {
+    let text = "Bots are assistants that stick around. Give each one a name and a look, then message it any time."
+    let w = std.num.min(360.0, width)
+    let font = ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
+    let style = v.style(ui.Style { color: .Some(ink(colors.secondary_label)), font })
+    v.col("empty", ui.Box { align: .Center }) { mut v =>
+        if !crew.is_none() {
+            v.image("crew", ui.Size { w: 304.0, h: 152.0 }, crew)
+        } else { symbol(mut v, "symbol", "sparkles", 40.0, 48.0, colors.blank_icon) }
+        v.spacer("above", .Fill, .Fixed(18.0))
+        label(mut v, "heading", "No Bots Yet", 17.0, ui.FACE_BOLD, colors.primary)
+        v.spacer("below", .Fill, .Fixed(8.0))
+        let rows = prompt_rows(mut v, text, font, w)
+        for i in 0..rows.len() {
+            v.text_box("line-${i}", text[rows[i].start..rows[i].end], .Fixed(w), .Fixed(16.0), style)
+        }
+    }
+}

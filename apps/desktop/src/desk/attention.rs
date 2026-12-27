@@ -69,7 +69,8 @@ impl Desk {
         let Some(owner) = self.machine_for(client.connection_id()) else {
             return;
         };
-        if session.is_archived
+        if client.is_worktree_preview()
+            || session.is_archived
             || session.server_id.as_ref().is_some_and(|id| id != &owner.id)
             || self.manual_unread.as_ref().is_some_and(|mark| {
                 mark.matches(

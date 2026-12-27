@@ -2,10 +2,12 @@ namespace codevisor
 
 @derive(std.Json) struct Line {
     user: bool
+    notice: bool = false
     seconds: i64 = -1
     text: str
     detail: str = ""
     message: str = ""
+    stamp: str = ""
     outgoing: str = ""
     files: Vec<ChatFile> = []
     quotes: Vec<QuoteMark> = []
@@ -38,6 +40,9 @@ namespace codevisor
     favorites: Vec<Favorite> = []
     favorite: bool = false
     harnesses: Vec<HarnessStatus> = []
+    bots: Vec<BotRow> = []
+    crew: str = ""
+    portrait: str = ""
     enabled: Option<bool> = .None
     revision: str = ""
     observed_ms: i64 = 0
@@ -153,6 +158,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     pump(mut s.reader, requests, replies, tick, mut cmds)
     finish_catalog(mut s, mut cmds)
     finish_harnesses(mut s)
+    if finish_bots(mut s) { pump(mut s.reader, requests, replies, false, mut cmds) }
     if !s.reader.pending {
         if ready_for_files(s.attachments) {
             stage_tick(mut s, requests, replies, false, mut cmds)
@@ -221,7 +227,10 @@ fn request(mut s: State) {
     s.reader.reply = .None
     defer switch_draft(mut s)
     defer sync_files(mut s)
-    if s.bots { return }
+    if s.bots {
+        s.reader.wanted = bot_target(s)
+        return
+    }
     let .Some(i) = s.workspace else { return }
     if s.tab is .Some(j) {
         let tab = s.navigation.workspaces[i].tabs[j]

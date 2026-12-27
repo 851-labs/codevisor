@@ -16,6 +16,7 @@ export const frameOptions = {
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
+  bots: { type: "boolean", multiple: true },
   harnesses: { type: "boolean", multiple: true },
   opening: { type: "boolean", multiple: true },
   lightbox: { type: "boolean", multiple: true },
@@ -97,6 +98,37 @@ export async function selectModel(values, frame, open) {
   }
 }
 
+async function botFrame(values, frame, open) {
+  const allowed = new Set([
+    "dark",
+    "size",
+    "scale",
+    "bots",
+    "hide-sidebar",
+    "sidebar-drawer",
+    "timings",
+    "output"
+  ])
+  const conflict = Object.keys(frameOptions).some(
+    (flag) => !allowed.has(flag) && values[flag] != null
+  )
+  if (!frame.navigation.bot_access || values.bots.length !== 1 || conflict)
+    throw new Error("Use --bots once with --worktree and layout options only.")
+  frame.navigation = { checkout: frame.navigation.checkout, bot_access: true }
+  const bots = await open("@bots")
+  if (!bots.ok || bots.route !== "@bots" || !Array.isArray(bots.bots))
+    throw new Error("The bot list is unavailable.")
+  frame.bots = bots
+  const selected = bots.bots.find((row) => !row.archived)
+  if (selected) {
+    const route = "bot:" + selected.id
+    frame.page = await open(route)
+    if (!frame.page.ok || frame.page.route !== route)
+      throw new Error("The bot conversation is unavailable.")
+  }
+  return frame
+}
+
 export async function frameData(values, navigation, open, input = process.stdin) {
   const [w, h] = values.size.split("x").map(Number)
   if (values.size !== w + "x" + h || !Number.isInteger(w) || !Number.isInteger(h))
@@ -126,6 +158,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
       )
     frame.sidebar_drawer = true
   }
+  if (values.bots) return botFrame(values, frame, open)
   if (values["draft-stdin"]) {
     if (values.preview || values.follow != null)
       throw new Error("Draft text needs a visible composer.")

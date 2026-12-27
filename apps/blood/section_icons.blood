@@ -43,7 +43,8 @@ fn SectionIcons.current(icons: SectionIcons, scale: u64, dark: bool) -> bool {
 
 fn prepare_panel_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
     let machine = prepare_machine_icon(mut s, mut window)
-    prepare_section_icons(mut s, mut window) || machine
+    let bots = prepare_bot_images(mut s, mut window)
+    prepare_section_icons(mut s, mut window) || machine || bots
 }
 
 fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {

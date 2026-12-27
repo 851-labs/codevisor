@@ -1,0 +1,85 @@
+namespace codevisor
+
+fn bot_list(s: State, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 8.0, right: 8.0, top: 8.0, bottom: 8.0 }
+    v.scroll("bots", ui.Box { h: .Fill, pad }) { mut v =>
+        if !s.navigation.checkout.is_empty() {
+            v.col("development", ui.Box { pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                checkout_badge(s, mut v)
+            }
+        }
+        for i in 0..s.directory.rows.len() {
+            let row = s.directory.rows[i]
+            if !row.heading.is_empty() {
+                sidebar_heading(s, i, row.heading, row.section, bot_expanded(s.directory, row.section), mut v)
+            }
+            if !bot_visible(s.directory, i) { continue }
+            let current = s.directory.selected == row.id
+            let style = selection(s.colors, mut v, current)
+            let picture = s.directory.images.figure(i)
+            let gap: f32 = if picture.is_none() { 6.0 } else { 2.0 }
+            let inset = ui.Insets { right: 10.0 }
+            v.row("bot:${row.id}", ui.Box { h: .Fixed(80.0), pad: inset, gap, align: .Center, style }) { mut v =>
+                v.on_click(.Bot { action: .Select { id: row.id.clone() } })
+                let unread = row.unread && !current
+                let text = bot_summary(row)
+                let prefix = if unread { "Unread, " } else { "" }
+                let archived = if row.archived { "Archived, " } else { "" }
+                describe_choice(mut v, "${archived}${prefix}${row.name}, ${text}", current)
+                if unread {
+                    let dot = v.style(ui.Style { bg: .Some(ink(s.colors.action)), radius: 5.0 })
+                    v.rect("unread", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: dot })
+                } else { v.spacer("inset", .Fixed(10.0), .Fixed(10.0)) }
+                if picture.is_none() { bot_avatar(row, 40.0, mut v) }
+                else {
+                    v.col("avatar", ui.Box { w: .Fixed(48.0), h: .Fixed(56.0) }) { mut v =>
+                        v.image("figure", ui.Size { w: 48.0, h: 48.0 }, picture)
+                    }
+                }
+                v.col("labels", ui.Box { h: .Fixed(50.0) }) { mut v =>
+                    truncated(mut v, "name", row.name, 13.0, ui.FACE_SEMIBOLD, 182.0, s.colors.primary)
+                    v.spacer("gap", .Fill, .Fixed(2.0))
+                    if row.status == "working" { typing_bubble(s.colors, mut v) }
+                    else { bot_preview(s.colors, row.status, text, mut v) }
+                }
+            }
+            v.spacer("gap-${i}", .Fill, .Fixed(2.0))
+        }
+    }
+}
+
+fn bot_summary(row: BotRow) -> str {
+    if row.status == "working" { return "Working" }
+    if row.status == "waiting" { return "Needs your input" }
+    if row.status == "failed" { return "Something went wrong" }
+    if row.preview.is_empty() { return "No messages yet" }
+    row.preview.clone()
+}
+
+priv fn bot_preview(colors: Palette, status: str, text: str, mut v: ui.View<Msg>) {
+    let tint = if status == "waiting" { if colors.dark { 0xff9f0a } else { 0xff9500 } }
+        else if status == "failed" { colors.destructive }
+        else { colors.secondary_label }
+    let rows = prompt_rows(mut v, text, ui.Font.sized(13.0, ui.FACE_REGULAR), 182.0)
+    if rows.is_empty() { return }
+    single_line(mut v, "preview", text[rows[0].start..rows[0].end], 13.0, 182.0, tint)
+    if rows.len() > 1 { single_line(mut v, "more", text[rows[1].start..], 13.0, 182.0, tint) }
+}
+
+fn bot_avatar(row: BotRow, size: f32, mut v: ui.View<Msg>) {
+    let gradient = ui.Gradient { from: ink(0xa6abb8), to: ink(0x858a94), vertical: true }
+    let style = v.style(ui.Style { radius: size * 0.5, gradient: .Some(gradient) })
+    v.row("avatar", ui.Box { w: .Fixed(size), h: .Fixed(size), style, justify: .Center, align: .Center }) { mut v =>
+        weighted_symbol(mut v, "symbol", row.symbol, size * 0.45, size * 0.67, 1, 0xffffff)
+    }
+}
+
+fn typing_bubble(colors: Palette, mut v: ui.View<Msg>) {
+    let style = bubble_style(colors, mut v)
+    v.row("typing", ui.Box { w: .Fixed(60.0), h: .Fixed(32.0), gap: 4.0, align: .Center, justify: .Center, style }) { mut v =>
+        let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors.secondary, 0.6)), radius: 4.0 })
+        for i in 0..3 {
+            v.rect("dot-${i}", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+        }
+    }
+}
