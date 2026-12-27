@@ -33,7 +33,13 @@ test "a file-only workspace never automatically requests a document" {
     scene.input_with(mut state, .Activate { id: preview }, draw, on)
     assert previewing(state)
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(main.child("document").child("preview-file:p").child("body")) is .Some
+    let body = main.child("document").child("preview-file:p").child("body")
+    let .Some(page) = scene.rect_of(body) else { assert false; return }
+    assert page.x == 345.0 && page.w == 860.0 && page.y == 80.0
+    let small = ui.Scene.new<Msg>(820.0, 620.0)
+    let _ = small.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let .Some(narrow) = small.rect_of(body) else { assert false; return }
+    assert narrow.x == 298.0 && narrow.w == 494.0 && narrow.y == 80.0
     scene.input_with(mut state, .Activate { id: preview }, draw, on)
     assert !previewing(state)
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
