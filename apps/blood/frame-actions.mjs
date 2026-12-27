@@ -51,8 +51,34 @@ export function showsUpdates(values) {
   return Number.isInteger(width) && width >= 720 && width <= 2560
 }
 
+function validateParameters(values) {
+  if (
+    !singleFlag(values.parameters) ||
+    !singleFlag(values.worktree) ||
+    !values.harness ||
+    !values.model
+  )
+    throw new Error("Use --parameters once with --worktree, --harness and --model.")
+  const allowed = new Set([
+    ...sharedFlags,
+    "no-build",
+    "project",
+    "parameters",
+    "draft-stdin",
+    "harness",
+    "model",
+    "effort"
+  ])
+  const conflict = Object.keys(values).find((flag) => !allowed.has(flag) && values[flag] != null)
+  if (conflict) throw new Error(`--parameters cannot be used with --${conflict}.`)
+}
+
 export async function frameActions(values, frame, open) {
   const { navigation } = frame
+  if (values.parameters) {
+    validateParameters(values)
+    frame.parameters = true
+  }
   selectFrameProject(values, frame)
   if (values.archive) {
     validateAction(values, "archive")

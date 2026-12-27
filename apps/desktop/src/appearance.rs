@@ -85,7 +85,7 @@ fn apply(theme: &mut Theme, window: Option<Hsla>) {
     theme.link = rgb(if dark { 0x409cff } else { 0x0064d2 }).into();
     theme.link_hover = theme.link;
     theme.link_active = theme.link;
-    theme.caret = theme.foreground;
+    theme.caret = theme.link;
     theme.selection = rgba(if dark { 0x3392ff44 } else { 0x0366d625 }).into();
 
     surfaces(theme, window);

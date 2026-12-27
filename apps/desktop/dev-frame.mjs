@@ -34,6 +34,7 @@ function parseFrameArgs(args) {
       attachment: { type: "string", multiple: true },
       lightbox: { type: "boolean", multiple: true },
       models: { type: "boolean", multiple: true },
+      parameters: { type: "boolean" },
       projects: { type: "boolean" },
       project: { type: "string" },
       locations: { type: "boolean" },
@@ -77,7 +78,7 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
-  validateProjectFlags(flags, tokens)
+  validateNewChatFlags(flags, tokens)
   if (tabs?.some((tab) => tab.startsWith("archive:"))) {
     validateSingleTab(flags, tokens, "--tab archive:<pane UUID>", archiveFlags)
   }
@@ -161,6 +162,7 @@ export function frameOptions(args, record) {
       ...(attachment ? { attachment } : {}),
       ...(values.lightbox ? { lightbox: true } : {}),
       ...(models ? { models: true } : {}),
+      ...(values.parameters ? { parameters: true } : {}),
       ...(values.projects ? { projects: true } : {}),
       ...(values.project ? { project: values.project } : {}),
       ...(values.locations ? { locations: true } : {}),
@@ -215,16 +217,19 @@ const displayFlags = [
 
 const overlayFlags = [...displayFlags, "tab"]
 const choiceFlags = ["harness", "model", "effort"]
-const projectFlags = [...displayFlags, "project", "draft-stdin", ...choiceFlags]
-const selectedProjectFlags = new Set([...projectFlags, "models"])
-const projectPickerFlags = new Set([...projectFlags, "projects"])
-const locationPickerFlags = new Set([...projectFlags, "locations"])
+const newChatFlags = [...displayFlags, "project", "draft-stdin", ...choiceFlags]
+const selectedProjectFlags = new Set([...newChatFlags, "models"])
+const parameterPickerFlags = new Set([...newChatFlags, "parameters"])
+const projectPickerFlags = new Set([...newChatFlags, "projects"])
+const locationPickerFlags = new Set([...newChatFlags, "locations"])
 const archiveFlags = new Set(overlayFlags)
 const renameFlags = new Set([...overlayFlags, "rename"])
 const paletteFlags = new Set([...overlayFlags, "palette", "bots", ...choiceFlags])
 
-function validateProjectFlags(flags, tokens) {
-  if (flags.locations) {
+function validateNewChatFlags(flags, tokens) {
+  if (flags.parameters) {
+    validateFlags(tokens, "--parameters", parameterPickerFlags)
+  } else if (flags.locations) {
     if (flags.project === undefined) throw new Error("--locations requires --project.")
     validateFlags(tokens, "--locations", locationPickerFlags)
   } else if (flags.projects) {
@@ -404,13 +409,14 @@ function readDraft(stdin) {
   return bytes.toString("utf8")
 }
 
-function newChatChoice({ tab, harness, model, effort }) {
-  const requested = harness || model || effort
+function newChatChoice({ tab, harness, model, effort, parameters }) {
+  const requested = harness || model || effort || parameters
   if (!requested) return undefined
   if (tab !== undefined) throw new Error("New Chat model options cannot be used with --tab.")
   const paired = harness && model
   if (!paired) {
-    throw new Error("For New Chat, use --harness <id> --model <id> [--effort <id>].")
+    const target = parameters ? "--parameters" : "New Chat"
+    throw new Error(`For ${target}, use --harness <id> --model <id> [--effort <id>].`)
   }
   const choice = { harness: choiceId("harness", harness), model: choiceId("model", model) }
   if (effort) choice.effort = choiceId("effort", effort)

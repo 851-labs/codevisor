@@ -11,8 +11,9 @@ import { projectCatalog, projectNavigation, verifyTab } from "./worktree.mjs"
 export const serverId = "local"
 export const createdAt = "2026-02-16T09:00:00Z"
 
-export function fixture(t, files, { harness = "local-1", ...options } = {}) {
+export function fixture(t, files, { harness = "local-1", parameters = [], ...options } = {}) {
   const data = launchState(t, options, harness)
+  data.models.harnesses[0].configOptions.push(...structuredClone(parameters))
   const { live, routes, ticket } = connect(data, files)
   const choice = {
     project: "project",

@@ -118,6 +118,7 @@ export async function runReader(
         route !== "@bots" &&
         !/^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) &&
         route !== "@models" &&
+        !(route.startsWith("@parameters:") && Buffer.byteLength(route) <= 4096) &&
         route !== "@harnesses" &&
         route !== "@updates" &&
         route !== "@harness-refresh" &&

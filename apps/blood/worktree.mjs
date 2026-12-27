@@ -10,49 +10,22 @@ import { harnessPanel } from "./harness-panel.mjs"
 import { readDetails } from "./info-panel.mjs"
 import { Inspector } from "./inspector.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
+import { projectCatalog } from "./model-catalog.mjs"
+import { modelScope } from "./model-scope.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { pinPanel } from "./pin-panel.mjs"
 import { localProjects } from "./project-choices.mjs"
 import { projectStars } from "./project-stars.mjs"
-import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
+import { acceptsBoot, worktreeRecord } from "./records.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { projectUpdates } from "./updates.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
-import { display, projectNavigation, unique } from "./workspaces.mjs"
+import { projectNavigation } from "./workspaces.mjs"
 
-export { projectNavigation }
-
-function choices(field) {
-  const items = new Map()
-  for (const option of field?.options ?? []) {
-    const id = option.value
-    if (typeof id !== "string" || !id || id.length > 256 || items.has(id)) continue
-    items.set(id, { id, name: display(option.name) || display(id) })
-    if (items.size === 512) break
-  }
-  return [...items.values()]
-}
-
-export function projectCatalog(capabilities) {
-  const result = []
-  for (const { harness, configOptions } of capabilities.harnesses ?? []) {
-    if (harness?.readiness?.state !== "ready" || !validId(harness.id)) continue
-    const models = choices(configOptions?.find((field) => field.category === "model"))
-    if (!models.length) continue
-    const level = configOptions.find((field) => field.category === "thought_level")
-    result.push({
-      id: harness.id,
-      name: display(harness.name) || harness.id,
-      models,
-      efforts: choices(level),
-      effort: display(level?.currentValue)
-    })
-  }
-  return unique(result)
-}
+export { projectCatalog, projectNavigation }
 
 async function read(port, route, limit = 16 * 1024 * 1024, signal = AbortSignal.timeout(5000)) {
   const response = await fetch("http://127.0.0.1:" + port + "/v1/" + route, {
@@ -299,6 +272,12 @@ export async function worktree(
       get: checkedRead
     })
   }
+  const settings = modelScope({
+    info: after,
+    navigation,
+    projects: view.projects,
+    get: checkedRead
+  })
   let catalog
   let actions
   if (live) {
@@ -315,7 +294,7 @@ export async function worktree(
       verifyTab,
       sidebar,
       pins,
-      catalog: () => catalog,
+      catalog: (key) => settings.catalog(key, catalog),
       get: checkedRead,
       rename,
       retired: archives.routes,
@@ -329,6 +308,7 @@ export async function worktree(
     : discoverModels(async () => projectCatalog(await checkedRead("capabilities")))
   function refresh() {
     catalog = undefined
+    settings.refresh()
     models?.refresh()
   }
   async function saveHarness(path, body) {
@@ -402,6 +382,11 @@ export async function worktree(
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
     if (id === "@sidebar" && sidebar) return sidebar.poll()
     if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
+    if (!frame && id.startsWith("@parameters:")) {
+      const reply = settings.open(id, catalog)
+      if (reply.ok && !reply.waiting) await checkMachine()
+      return reply
+    }
     if (id === "@models" && frame) {
       await selected?.verify()
       const result = await frameCapabilities(checkedRead, frame, selected?.path)

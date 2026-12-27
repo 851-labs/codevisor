@@ -59,7 +59,12 @@ bool CVDrawSystemIcon(const char *name, uint8_t *pixels, uint32_t edge,
             NSSize size = icon.size;
             if (size.width <= 0 || size.height <= 0) return false;
             CGFloat factor = natural ? scale : MIN(scale, edge / MAX(size.width, size.height));
-            return DrawIcon(icon, pixels, edge, 1, CenteredRect(size, factor, edge));
+            NSRect target = CenteredRect(size, factor, edge);
+            if (natural) {
+                target.origin.x = ceil(target.origin.x);
+                target.origin.y = floor(target.origin.y);
+            }
+            return DrawIcon(icon, pixels, edge, 1, target);
         }
     }
     return false;

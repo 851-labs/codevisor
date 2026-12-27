@@ -6,6 +6,7 @@ namespace codevisor
     harness: str = ""
     model: str = ""
     models: bool = false
+    parameters: bool = false
     projects: bool = false
     project: str = ""
     locations: bool = false
@@ -86,8 +87,8 @@ fn preset(mut s: State, harness: str, model: str, effort: str) -> bool {
             let index = for j in 0..levels.len() {
                 if levels[j].id == effort { break j }
             } else { return false }
-            let _ = on(mut s, .Reasoning { index }, ui.Cmds.new<Msg>())
-            if s.effort != .Some(index) { return false }
+            s.effort = .Some(index)
+            remember_parameters(mut s, harness, model, ParameterPick { field: "", value: effort.clone() })
         }
     }
     true
@@ -98,7 +99,8 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     resize_panels(mut s, frame.width.to_f32())
     if (frame.projects || frame.locations) && frame.models { return false }
     if frame.locations && (frame.project.is_empty() || frame.projects) { return false }
-    if (frame.projects || !frame.project.is_empty()) && (
+    if frame.parameters && (frame.harness.is_empty() || frame.model.is_empty() || frame.models || frame.projects || frame.locations) { return false }
+    if (frame.parameters || frame.projects || !frame.project.is_empty()) && (
         frame.opening || frame.palette || frame.rename || frame.updates || frame.archive is .Some ||
         frame.harnesses is .Some || frame.page is .Some || frame.bots is .Some || frame.sidebar_drawer ||
         frame.folder is .Some || frame.info is .Some || frame.preview || !frame.assets.is_empty()
@@ -140,6 +142,11 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         let .Some(choice) = s.model else { return false }
         if frame.models || frame.page is .Some || !s.navigation.launch.is_empty() || !ready_opening_draft(s) { return false }
         if !begin_opening(mut s, choice, "") { return false }
+    }
+    if frame.parameters {
+        if s.menu != .Closed || !has_parameters(s) { return false }
+        let _ = on(mut s, .Open { menu: .Parameters }, ui.Cmds.new<Msg>())
+        if s.menu != .Parameters { return false }
     }
     if frame.locations {
         if s.menu != .Closed || git_project(s) is .None { return false }
@@ -265,6 +272,7 @@ fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     if frame.projects { let _ = scene.eph.focus_to(project_search()) }
     if frame.locations { let _ = scene.eph.focus_to(location_search()) }
     if frame.models { let _ = scene.eph.focus_to(model_search()) }
+    if frame.parameters { let _ = scene.eph.focus_to(parameter_search()) }
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
     if frame.palette { let _ = scene.eph.focus_to(command_search()) }
     if frame.updates { let _ = scene.eph.focus_to(updates_done()) }

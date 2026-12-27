@@ -1,0 +1,165 @@
+namespace codevisor
+
+priv fn staged_scope() -> State {
+    let s = picker_sample()
+    s.inspection.enabled = true
+    s.navigation.launch = "ticket"
+    s.discovery = .Ready
+    s.navigation.catalog[0].efforts = [
+        OptionItem { id: "low", name: "Low" },
+        OptionItem { id: "high", name: "High" }
+    ]
+    s.navigation.catalog[0].effort = "low"
+    move s
+}
+
+priv fn scoped_model(s: State, model: str, level: str) -> Provider {
+    let p = s.navigation.catalog[0].clone()
+    p.configured = model.clone()
+    p.effort = level.clone()
+    p.parameters = [ModelParameter {
+        field: "speed", name: "Speed", current: "standard", speed: true
+        options: [OptionItem { id: "standard", name: "Normal" }, OptionItem { id: "quick", name: "Fast" }]
+    }]
+    move p
+}
+
+priv fn resolve_scope(mut s: State, move p: Provider) {
+    request_parameters(mut s, true)
+    let route = s.reader.wanted.clone()
+    assert route.starts_with("@parameters:")
+    s.reader.reply = .Some(Reply { route: move route, ok: true, catalog: [move p] })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+}
+
+priv fn select_scope(mut s: State, model: u64) {
+    let _ = on(mut s, .SelectModel { choice: Choice { provider: 0, model } }, ui.Cmds.new<Msg>())
+}
+
+test "startup model settings wait for a confirmed choice before offering submission" {
+    let s = staged_scope()
+    assert preset(mut s, "a", "one", "high")
+    assert !parameters_ready(s) && !ready_start(s)
+    assert !begin_opening(mut s, Choice { provider: 0, model: 0 }, "ticket")
+    let _ = on(mut s, .Open { menu: .Parameters }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed
+    request_parameters(mut s, false)
+    assert s.reader.wanted == s.inspection.route && !s.reader.wanted.is_empty()
+    s.reader.reply = .Some(Reply { route: s.reader.wanted.clone(), ok: true, waiting: true })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+    assert s.reader.wanted.is_empty() && s.inspection.status == .Checking && !ready_start(s)
+    request_parameters(mut s, false)
+    assert s.reader.wanted.is_empty()
+    let result = scoped_model(s, "one", "low")
+    resolve_scope(mut s, move result)
+    assert parameters_ready(s) && parameter_summary(s) == "High"
+    assert s.draft.value() == "Keep this" && s.reader.wanted.is_empty()
+}
+
+test "a late response cannot put another model's settings on a newer choice" {
+    let s = staged_scope()
+    select_scope(mut s, 0)
+    request_parameters(mut s, false)
+    let old = s.reader.wanted.clone()
+    select_scope(mut s, 1)
+    assert old != s.inspection.route
+    s.reader.reply = .Some(Reply { route: old.clone(), ok: true, catalog: [scoped_model(s, "one", "high")] })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+    assert !parameters_ready(s) && s.inspection.status == .Queued && s.reader.wanted.is_empty()
+    let result = scoped_model(s, "two", "low")
+    resolve_scope(mut s, move result)
+    assert parameters_ready(s) && parameter_summary(s) == "Low"
+    assert s.model == .Some(Choice { provider: 0, model: 1 })
+}
+
+test "an unexpected or unavailable setting can be retried without losing the draft" {
+    let s = staged_scope()
+    select_scope(mut s, 0)
+    let wrong = scoped_model(s, "two", "high")
+    resolve_scope(mut s, move wrong)
+    assert s.inspection.status == .Failed && !parameters_ready(s)
+    let _ = on(mut s, .RetryParameters, ui.Cmds.new<Msg>())
+    assert s.inspection.status == .Queued
+    let correct = scoped_model(s, "one", "high")
+    resolve_scope(mut s, move correct)
+    assert parameter_summary(s) == "High" && s.draft.value() == "Keep this"
+}
+
+priv fn change_model_setting(mut s: State, field: str, value: str) {
+    let _ = on(mut s, .Open { menu: .Parameters }, ui.Cmds.new<Msg>())
+    assert s.menu == .Parameters
+    let intent = Msg.SetParameter { harness: "a", model: "one", pick: ParameterPick { field: field.clone(), value: value.clone() } }
+    let _ = on(mut s, move intent, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed
+}
+
+test "switching models restores only remembered values still offered by that model" {
+    let s = staged_scope()
+    select_scope(mut s, 0)
+    let one = scoped_model(s, "one", "low")
+    resolve_scope(mut s, one.clone())
+    change_model_setting(mut s, "speed", "quick")
+    change_model_setting(mut s, "", "high")
+    assert parameter_summary(s) == "High · Fast"
+    select_scope(mut s, 1)
+    let two = scoped_model(s, "two", "low")
+    resolve_scope(mut s, two.clone())
+    assert parameter_summary(s) == "Low" && s.parameter_picks.is_empty()
+    select_scope(mut s, 0)
+    resolve_scope(mut s, one.clone())
+    assert parameter_summary(s) == "High · Fast"
+    select_scope(mut s, 1)
+    resolve_scope(mut s, move two)
+    select_scope(mut s, 0)
+    one.efforts = [OptionItem { id: "low", name: "Low" }]
+    one.parameters = []
+    resolve_scope(mut s, move one)
+    assert parameter_summary(s) == "Low" && s.parameter_picks.is_empty()
+}
+
+test "retry retains the exact draft parameters until the original launch is resolved" {
+    let s = staged_scope()
+    select_scope(mut s, 0)
+    let result = scoped_model(s, "one", "low")
+    resolve_scope(mut s, move result)
+    change_model_setting(mut s, "speed", "quick")
+    assert begin_opening(mut s, Choice { provider: 0, model: 0 }, "ticket")
+    let .Some(active) = s.opening else { assert false; return }
+    s.opening = .Some(Opening { request: active.request.clone(), stage: .Interrupted })
+    s.parameter_picks.clear()
+    resume_start(mut s, "ticket")
+    let .Some(retry) = s.opening else { assert false; return }
+    assert retry.request.retry && retry.request.parameters.len() == 1
+    assert retry.request.parameters[0].field == "speed" && retry.request.parameters[0].value == "quick"
+}
+
+test "the reader dispatches the most recent model inspection as soon as a superseded read ends" {
+    let s = staged_scope()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    select_scope(mut s, 0)
+    let original = s.inspection.route.clone()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == original
+    select_scope(mut s, 1)
+    let latest = s.inspection.route.clone()
+    assert original != latest
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok(_))
+    let obsolete = Reply { route: move original, ok: true, catalog: [scoped_model(s, "one", "high")] }
+    assert replies.try_send(move obsolete) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(second) && second == latest
+    assert !parameters_ready(s)
+    let active = Reply { route: move latest, ok: true, catalog: [scoped_model(s, "two", "low")] }
+    assert replies.try_send(move active) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert parameters_ready(s) && s.navigation.catalog[0].configured == "two"
+    assert !(requests.try_recv() is .Ok(_))
+}

@@ -167,7 +167,7 @@ if (["check", "test", "lint"].includes(command)) {
             launchOptions.assets.push(await client.files.stage(resolve(path)))
         }
         if (values.light || values.dark) launchOptions.dark = !!values.dark
-        await selectModel(values, launchOptions, open)
+        await selectModel(values, launchOptions, open, { interactive: true })
         const input = launchPacket(launchOptions, metal)
         if (client)
           await runReader(binary, cwd, input, open, {

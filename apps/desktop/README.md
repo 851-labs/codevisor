@@ -99,6 +99,8 @@ Add `--project "$PROJECT_ID"` to select an available local project by UUID in ei
 
 If the frame specifies a model, the renderer can inspect only its harness. Add `--models` to open the picker and discover all available harnesses. The renderer checks that the selected option or first available row is visible. You can combine it with a draft or a model choice.
 
+To inspect the selected model’s parameter picker in either client, use `--harness <id> --model <id> --parameters`. The model must offer at least one parameter with choices. Add `--effort <id>` to check a specific reasoning level.
+
 In the app, starred models appear first. Other models keep their provider order. Type `is:recent` in the search field to find recently selected models, optionally followed by a model name.
 
 Use `--bots` for the first active worktree bot. Add `--thread <uuid>` to open a thread linked from its loaded conversation. Both accept window and sidebar options and wait for the conversation and visible artwork. Add `--draft-stdin`, `--attachment <path>`, or both to inspect the compact composer of an active bot. These options require a bot home and cannot be used with `--thread`. An empty roster shows the Bots home unless a thread or draft was requested. This requires a verified local development server. The frame neither marks the chat read nor sends messages. A capture can contain private bot conversations.

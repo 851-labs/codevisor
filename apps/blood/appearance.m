@@ -67,8 +67,9 @@ uint64_t codevisor_symbol_icon(const uint8_t *name, uint64_t count, float points
             NSImage *icon = [base imageWithSymbolConfiguration:config];
             NSSize natural = icon.size;
             if (!(natural.width > 0 && natural.height > 0)) return 0;
-            NSRect rect = NSMakeRect((size - natural.width) / 2, (size - natural.height) / 2,
-                                     natural.width, natural.height);
+            CGFloat x = ceil((side - natural.width * scale) / 2) / scale;
+            CGFloat y = floor((side - natural.height * scale) / 2) / scale;
+            NSRect rect = NSMakeRect(x, y, natural.width, natural.height);
             return DrawImage(icon, rect, rgba, side, scale);
         }
     }

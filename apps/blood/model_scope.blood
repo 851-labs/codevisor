@@ -1,0 +1,138 @@
+namespace codevisor
+
+@derive(std.Json) struct ModelQuery {
+    harness: str
+    model: str
+    project: str
+}
+
+@derive(Copy, Eq) enum ParameterStatus { Idle, Queued, Checking, Ready, Failed }
+
+struct ParameterInspection {
+    enabled: bool = false
+    status: ParameterStatus = .Idle
+    route: str = ""
+}
+
+fn parameters_ready(s: State) -> bool {
+    s.inspection.status == .Idle || s.inspection.status == .Ready
+}
+
+fn inspect_parameters(mut s: State) {
+    if !s.inspection.enabled || s.opening is .Some { return }
+    let .Some(choice) = s.model else { return }
+    if choice.provider >= s.navigation.catalog.len() { return }
+    let provider = s.navigation.catalog[choice.provider]
+    if choice.model >= provider.models.len() { return }
+    let project = if s.project is .Some(i) {
+        if i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable { return }
+        s.navigation.projects[i].id.clone()
+    } else { "" }
+    let json = std.json.encode<ModelQuery>(ModelQuery {
+        harness: provider.id.clone()
+        model: provider.models[choice.model].id.clone()
+        project: move project
+    })
+    let route = "@parameters:${json}"
+    if s.inspection.route == route && s.inspection.status != .Failed { return }
+    s.inspection = ParameterInspection { enabled: true, status: .Queued, route: move route }
+}
+
+fn request_parameters(mut s: State, tick: bool) {
+    if !s.inspection.enabled || s.workspace is .Some || s.bots || s.opening is .Some { return }
+    if s.reader.pending || !s.reader.wanted.is_empty() || s.reader.reply is .Some { return }
+    if s.menu == .Harnesses || s.model is .None { return }
+    if s.inspection.status == .Queued || (tick && s.inspection.status == .Checking) {
+        s.reader.wanted = s.inspection.route.clone()
+    }
+}
+
+fn finish_parameters(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.reader.wanted.starts_with("@parameters:") { return }
+    let .Some(reply) = std.mem.replace(mut s.reader.reply, .None) else { return }
+    let active = s.reader.wanted == s.inspection.route
+    s.reader.wanted = ""
+    if !active || s.bots || s.workspace is .Some || s.opening is .Some { return }
+    s.inspection.status = .Failed
+    if !reply.ok || reply.route != s.inspection.route { return }
+    if reply.waiting {
+        s.inspection.status = .Checking
+        cmds.after(std.time.millis(160), .Poll)
+        return
+    }
+    let .Some(choice) = s.model else { return }
+    if choice.provider >= s.navigation.catalog.len() || reply.catalog.len() != 1 { return }
+    let previous = s.navigation.catalog[choice.provider]
+    let resolved = reply.catalog[0]
+    if choice.model >= previous.models.len() || resolved.id != previous.id { return }
+    let model = previous.models[choice.model].id
+    if resolved.configured != model || model.is_empty() { return }
+    let found = false
+    for entry in resolved.models {
+        if entry.id == model {
+            if found { return }
+            found = true
+        }
+    }
+    if !found { return }
+    let saved = model_preferences(s, previous.id, model)
+    let wanted = saved.effort.clone()
+    let effort: Option<u64> = .None
+    for i in 0..resolved.efforts.len() {
+        if resolved.efforts[i].id == resolved.effort { effort = .Some(i) }
+        if !wanted.is_empty() && resolved.efforts[i].id == wanted { effort = .Some(i); break }
+    }
+    let picks = Vec.new<ParameterPick>()
+    for pick in saved.picks {
+        for field in resolved.parameters {
+            if field.field != pick.field || field.current == pick.value { continue }
+            for option in field.options {
+                if option.id == pick.value { picks.push(pick.clone()); break }
+            }
+        }
+    }
+    s.navigation.catalog[choice.provider] = Provider {
+        id: previous.id.clone()
+        name: previous.name.clone()
+        models: previous.models.clone()
+        configured: resolved.configured.clone()
+        effort_title: resolved.effort_title.clone()
+        effort: resolved.effort.clone()
+        efforts: resolved.efforts.clone()
+        parameters: resolved.parameters.clone()
+    }
+    s.parameter_picks = move picks
+    s.effort = effort
+    s.inspection.status = .Ready
+}
+
+struct ModelPreferences {
+    harness: str
+    model: str
+    effort: str = ""
+    picks: Vec<ParameterPick> = []
+}
+
+priv fn model_preferences(s: State, harness: str, model: str) -> ModelPreferences {
+    for pref in s.preferences {
+        if pref.harness == harness && pref.model == model { return pref.clone() }
+    }
+    ModelPreferences { harness: harness.clone(), model: model.clone() }
+}
+
+fn remember_parameters(mut s: State, harness: str, model: str, pick: ParameterPick) {
+    if !s.inspection.enabled { return }
+    let next = model_preferences(s, harness, model)
+    if pick.field.is_empty() { next.effort = pick.value.clone() }
+    else { next.picks = s.parameter_picks.clone() }
+    for i in 0..s.preferences.len() {
+        if s.preferences[i].harness == harness && s.preferences[i].model == model {
+            s.preferences[i] = move next
+            return
+        }
+    }
+    if s.preferences.len() >= 128 {
+        let _ = s.preferences.remove(0) ?? ModelPreferences { harness: "", model: "" }
+    }
+    s.preferences.push(move next)
+}

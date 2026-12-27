@@ -114,6 +114,9 @@ impl Launcher {
             return Ok(true);
         }
         ensure!(!self.catalog.stale(), "The New Chat model catalog changed.");
+        if spec.parameters {
+            return self.show_frame_parameters(spec, window, cx);
+        }
         if spec.projects || spec.locations {
             return self.show_frame_projects(spec, window, cx);
         }
@@ -149,6 +152,33 @@ impl Launcher {
         Ok(false)
     }
 
+    fn show_frame_parameters(
+        &mut self,
+        spec: &Frame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        ensure!(
+            self.selection.ready() && self.draft.store.memory_only(),
+            "Expected a resolved New Chat model in an isolated frame."
+        );
+        if spec.new_chat_picker.get().is_none() {
+            ensure!(self.menu.is_none(), "Another New Chat menu is open.");
+            self.show_picker(PickerKind::Parameters, window, cx);
+        }
+        let picker = self
+            .model_picker()
+            .context("The New Chat parameter picker is unavailable.")?;
+        let id = picker.entity_id();
+        ensure!(
+            *spec.new_chat_picker.get_or_init(|| id) == id,
+            "The New Chat parameter picker changed during capture."
+        );
+        picker
+            .read(cx)
+            .prepare_parameters_frame(self.selection.options(), window, cx)
+    }
+
     fn show_frame_projects(
         &mut self,
         spec: &Frame,
@@ -160,7 +190,7 @@ impl Launcher {
         } else {
             Control::Project
         };
-        if spec.project_picker.get().is_none() {
+        if spec.new_chat_picker.get().is_none() {
             ensure!(self.menu.is_none(), "Another New Chat menu is open.");
             if spec.project.is_some() {
                 self.open_frame_project_picker(control, window, cx)?;
@@ -173,7 +203,7 @@ impl Launcher {
         };
         let id = picker.entity_id();
         ensure!(
-            *active == control && *spec.project_picker.get_or_init(|| id) == id,
+            *active == control && *spec.new_chat_picker.get_or_init(|| id) == id,
             "The New Chat project picker changed during capture."
         );
         if spec.locations {

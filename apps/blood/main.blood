@@ -40,9 +40,10 @@ enum Msg {
     Recover { index: u64, ticket: str }
     KeepEdit { index: u64, ticket: str }
     CheckModels
+    RetryParameters
     Open { menu: Menu }
     SelectModel { choice: Choice }
-    Reasoning { index: u64 }
+    SetParameter { harness: str, model: str, pick: ParameterPick }
     Filter { query: str }
     MovePicker { next: bool }
     Favorite { choice: Choice, harness: str, model: str, favorite: bool }
@@ -127,7 +128,7 @@ struct State {
     locations: Vec<LocationChoice> = []
     project_query: str = ""
     project_star: Option<ProjectWrite> = .None
-    project_icons: ProjectIcons = ProjectIcons {}
+    picker_icons: PickerIcons = PickerIcons {}
     commands: CommandMenu = CommandMenu {}
     menu: Menu = .Closed
     picker: Picker = Picker {}
@@ -141,6 +142,9 @@ struct State {
     query: str = ""
     model: Option<Choice> = .None
     effort: Option<u64> = .None
+    parameter_picks: Vec<ParameterPick> = []
+    preferences: Vec<ModelPreferences> = []
+    inspection: ParameterInspection = ParameterInspection {}
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -208,7 +212,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Mode { bots } => switch_mode(mut s, bots, mut cmds)
         .Open { menu } => open_menu(mut s, menu, mut cmds)
         .Filter { query } => {
-            if s.menu == .Projects || s.menu == .Models || s.menu == .Locations {
+            if has_picker(s.menu) && s.menu != .Attach {
                 s.query = move query
                 highlight_picker(mut s, .None)
             }
@@ -233,13 +237,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             select_model(mut s, choice)
             dismiss_menu(mut s, mut cmds)
         }
-        .Reasoning { index } => {
-            if s.opening is .Some { return move cmds }
-            if s.model is .Some(choice) && index < s.navigation.catalog[choice.provider].efforts.len() {
-                s.effort = .Some(index)
-            }
-            dismiss_menu(mut s, mut cmds)
-        }
+        .SetParameter { harness, model, pick } => choose_parameter(mut s, harness, model, pick, mut cmds)
         .Dismiss => dismiss_menu(mut s, mut cmds)
         .ProjectStar { id, favorite } => change_project_star(mut s, id, favorite, mut cmds)
         .FocusProjectStar => focus_project_star(s, mut cmds)
@@ -250,6 +248,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if s.menu != .Projects || s.opening is .Some { return move cmds }
             if index is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return move cmds }
             s.project = index
+            inspect_parameters(mut s)
             dismiss_menu(mut s, mut cmds)
         }
         .Navigate { step } => navigate(mut s, step, mut cmds)
@@ -290,6 +289,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Send { index, revision, ticket } => send_draft(mut s, index, revision, ticket, mut cmds)
         .Recover { index, ticket } => recover_draft(mut s, index, ticket, mut cmds)
         .KeepEdit { index, ticket } => keep_edit(mut s, index, ticket, mut cmds)
+        .RetryParameters => if s.inspection.status == .Failed && s.menu == .Closed { inspect_parameters(mut s) }
         .CheckModels => {
             if s.discovery == .Loading { check_models(mut s) }
         }
@@ -309,6 +309,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if s.opening is .Some && menu != .File && menu != .Attach { return }
     if menu == .Attach && !can_pick(s, s.active_draft) { return }
+    if menu == .Parameters && (!has_parameters(s) || !parameters_ready(s)) { return }
     if menu == .Locations && git_project(s) is .None { return }
     if s.menu == menu { dismiss_menu(mut s, mut cmds); return }
     s.picker = Picker {}
@@ -316,6 +317,10 @@ fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if s.menu == .Projects || s.menu == .Locations {
         s.query = ""
         cmds.focus(if menu == .Projects { project_search() } else { location_search() })
+    }
+    if s.menu == .Parameters {
+        s.query = ""
+        cmds.focus(parameter_search())
     }
     if s.menu is .Models {
         s.query = ""
@@ -457,6 +462,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         let scale = SystemAppearance.scale(window.host_handle()) * window.ui_scale()
         let state = initial(mut window, move launch.navigation, discovery, dark, scale)
         state.attachments.enabled = live
+        state.inspection.enabled = live
         state.automatic_appearance = launch.dark is .None
         if !preset(mut state, launch.harness, launch.model, launch.effort) { return 3u8 }
         if launch.page is .Some(page) && (!live || !place_page(mut state, page)) { return 3u8 }

@@ -186,14 +186,21 @@ impl ModelPicker {
             .option(index, label.clone(), cx)
             .aria_selected(entry.selected)
             .aria_value(if favorite { "Favorite" } else { "" })
-            .child(div().w(px(14.)).flex_none().when(entry.selected, |d| {
-                d.child(
-                    system_icon("checkmark", IconName::Check, 14)
-                        .points(12)
-                        .weight(FontWeight::SEMIBOLD)
-                        .color(choices::menu_label(cx)),
-                )
-            }))
+            .child(
+                div()
+                    .w(px(14.))
+                    .pb(px(2.))
+                    .flex_none()
+                    .when(entry.selected, |d| {
+                        d.child(
+                            system_icon("checkmark", IconName::Check, 14)
+                                .points(12)
+                                .weight(FontWeight::SEMIBOLD)
+                                .natural_size()
+                                .color(choices::menu_label(cx)),
+                        )
+                    }),
+            )
             .child(div().min_w_0().truncate().child(entry.title.clone()))
             .child(div().flex_1())
             .when_some(entry.subtitle(), |d, subtitle| {

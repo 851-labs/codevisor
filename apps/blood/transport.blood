@@ -175,10 +175,17 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         finish_files(mut s.files_panel)
         if s.files_panel.read.pending { return }
     }
+    let inspecting = s.reader.wanted.starts_with("@parameters:")
     pump(mut s.reader, requests, replies, tick, mut cmds)
+    finish_parameters(mut s, mut cmds)
     finish_catalog(mut s, mut cmds)
     finish_harnesses(mut s)
     if finish_bots(mut s) { pump(mut s.reader, requests, replies, false, mut cmds) }
+    request_parameters(mut s, tick && !inspecting)
+    if !s.reader.pending && s.reader.wanted.starts_with("@parameters:") {
+        pump(mut s.reader, requests, replies, false, mut cmds)
+        finish_parameters(mut s, mut cmds)
+    }
     if !s.reader.pending {
         if s.bots {
             let old = s.active_draft
@@ -238,6 +245,7 @@ struct Reader {
 
 fn request(mut s: State) {
     record_destination(mut s)
+    if s.inspection.status == .Checking { s.inspection.status = .Queued }
     close_picture(mut s)
     if s.menu is .File { s.menu = .Closed }
     let pending = s.activity.read.pending
@@ -323,6 +331,13 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
     let next_appearance = 0u64
+    if live && state.inspection.status == .Queued {
+        ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move m, move cmds| {
+            let next = on(mut s, move m, move cmds)
+            read_views(mut s, requests, replies, true, mut next)
+            move next
+        })
+    }
     while window.is_open() {
         update_textures(mut state.attachments, mut window)
         let scale = SystemAppearance.scale(host) * window.ui_scale()
