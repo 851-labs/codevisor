@@ -7,6 +7,7 @@ namespace codevisor
     model: str = ""
     models: bool = false
     harnesses: Option<Reply> = .None
+    assets: Vec<SelectedFile> = []
     opening: bool = false
     effort: str = ""
     draft: str = ""
@@ -84,6 +85,11 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     if frame.page is .Some && !frame.harness.is_empty() { return false }
     if !preset(mut s, frame.harness, frame.model, frame.effort) { return false }
     if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    for file in frame.assets {
+        if !frame.follow.is_empty() || !editable(s, s.active_draft, .None) { return false }
+        let target = s.active_draft
+        if !attach_card(mut s, target, file.clone()) { return false }
+    }
     if !frame.draft.is_empty() {
         if frame.draft.len() > 65536 || !frame.follow.is_empty() { return false }
         let line = DraftLine { target: s.active_draft, revision: 0, start: 0, end: 0 }
@@ -168,6 +174,7 @@ fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.s
     if !ready_type(mut window, frame.metal) { return 5u8 }
     let state = initial(mut window, frame.navigation.clone(), .Offline, frame.dark)
     if !prepare_frame(mut state, frame) { return 3u8 }
+    update_textures(mut state.attachments, mut window)
     let scene = ui.Scene.new<Msg>(width, height)
     if frame.models { let _ = scene.eph.focus_to(model_search()) }
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }

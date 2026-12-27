@@ -7,6 +7,7 @@ namespace codevisor
     model: str
     effort: str
     text: str
+    files: Vec<str> = []
     retry: bool = false
 }
 
@@ -28,10 +29,10 @@ fn ready_start(s: State) -> bool {
 
 fn ready_opening_draft(s: State) -> bool {
     if s.opening is .Some || s.menu != .Closed || s.flight is .Some { return false }
-    if !editable(s, .None, .None) || s.draft.doc.len() > 8192 { return false }
+    if !editable(s, .None, .None) || s.draft.doc.len() > 8192 || preparing_files(s, .None) { return false }
     if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return false }
     let text = std.text.trim(s.draft.value())
-    !text.is_empty() && !text.starts_with("/")
+    (!text.is_empty() || !s.draft.files.is_empty()) && !text.starts_with("/")
 }
 
 fn send_action(target: Option<u64>, revision: u64, ticket: str) -> Msg {
@@ -59,7 +60,8 @@ fn begin_opening(mut s: State, choice: Choice, ticket: str) -> bool {
         harness: provider.id.clone()
         model: provider.models[choice.model].id.clone()
         effort: if s.effort is .Some(i) { provider.efforts[i].id.clone() } else { "" }
-        text: s.draft.doc.to_str()
+        text: s.draft.submission()
+        files: s.draft.files.clone()
     }
     s.opening = .Some(Opening { request: move start })
     s.draft = Prompt {}
@@ -77,10 +79,10 @@ fn resume_start(mut s: State, ticket: str) {
 fn restore_start(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
     let .Some(o) = s.opening else { return }
     if o.stage != .Declined || o.request.ticket != ticket || !editable(s, .None, .None) { return }
-    let body = if s.draft.doc.len() == 0 { o.request.text.clone() } else { "${o.request.text}\n" }
-    if body.len() + s.draft.doc.len() > 65536 { return }
-    s.draft.select(0, 0)
-    s.draft.insert(body)
+    if !restorable(s.draft, o.request.text, o.request.files) || preparing_files(s, .None) { return }
+    let text = o.request.text.clone()
+    let files = o.request.files.clone()
+    restore_attachments(mut s.draft, text, files)
     s.opening = .None
     cmds.focus(draft_id(.None))
 }
@@ -112,7 +114,14 @@ fn finish_start(mut s: State, reply: Reply) {
            !workspace.id.is_empty() && !home.id.is_empty() && home.harness == o.request.harness &&
            unclaimed(s, workspace.id, home.id) {
             let progress = if reply.delivery == "accepted" { Progress.Accepted } else if reply.delivery == "blocked" { Progress.Blocked } else { Progress.Unknown }
-            let send = Submission { session: home.id.clone(), ticket: move key, text: o.request.text.clone(), retry: false }
+            let send = Submission {
+                session: home.id.clone()
+                ticket: move key
+                text: o.request.text.clone()
+                files: o.request.files.clone()
+                retry: false
+            }
+            transfer_attachment_batch(mut s.attachments, s.drafts.len())
             let draft = move s.draft
             s.draft = Prompt {}
             s.drafts.push(ChatDraft {

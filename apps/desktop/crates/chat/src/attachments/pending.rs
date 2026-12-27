@@ -13,6 +13,7 @@ enum Original {
 
 pub(crate) struct PendingFile<'a> {
     pub name: &'a str,
+    pub image: Option<&'a std::sync::Arc<gpui::RenderImage>>,
     pub target: Option<PendingTarget>,
 }
 
@@ -25,19 +26,27 @@ pub(crate) struct PendingTarget {
 
 impl Message<'_> {
     pub(crate) fn pending_file<'a>(&'a self, index: usize, cx: &'a App) -> Option<PendingFile<'a>> {
-        let (name, original) = if self.chips.is_empty() {
+        let (name, image, original) = if self.chips.is_empty() {
             let file = self.attachments.get(index)?;
-            (file.name.as_str(), Some(Original::uploaded(file)))
+            let image = self
+                .posters
+                .get(index)
+                .map(|poster| poster.read(cx))
+                .filter(|chip| chip.matches_upload(file))
+                .and_then(Chip::image);
+            (file.name.as_str(), image, Some(Original::uploaded(file)))
         } else {
             let entity = self.chips.get(index)?;
             let file = entity.read(cx);
             (
                 file.display_name(),
+                file.image(),
                 file.pending_original(entity.entity_id()),
             )
         };
         Some(PendingFile {
             name,
+            image,
             target: original.map(|original| PendingTarget {
                 message: self.id.to_owned(),
                 index,
@@ -54,6 +63,10 @@ impl Original {
 }
 
 impl Chip {
+    fn matches_upload(&self, attachment: &Attachment) -> bool {
+        self.attachment() == Some(attachment)
+    }
+
     fn pending_original(&self, entity: EntityId) -> Option<Original> {
         if let Some(file) = self.attachment() {
             return Some(Original::uploaded(file));
@@ -121,6 +134,23 @@ impl PendingTarget {
 mod tests {
     use super::*;
     use crate::{attachments::FileStore, staging::StagedFile};
+
+    #[test]
+    fn accepted_posters_must_still_refer_to_the_verified_upload() {
+        let mut chip = Chip::interrupted("mountain.png".into());
+        let file = chip.pending_attachment("bubble", 0);
+        assert!(!chip.matches_upload(&file));
+        chip.state = Transfer::Ready(file.clone());
+        assert!(chip.matches_upload(&file));
+        assert!(!chip.matches_upload(&Attachment {
+            file_id: "another".into(),
+            ..file.clone()
+        }));
+        assert!(!chip.matches_upload(&Attachment {
+            size_bytes: file.size_bytes + 1,
+            ..file
+        }));
+    }
 
     #[test]
     fn same_names_do_not_redirect_pending_clicks_across_staging_upload_and_retry() {

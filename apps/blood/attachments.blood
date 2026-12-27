@@ -1,0 +1,161 @@
+namespace codevisor
+
+@derive(std.Json) struct SelectedFile {
+    id: str
+    name: str
+    width: u64 = 0
+    height: u64 = 0
+    rgba: str = ""
+}
+
+struct Attachment {
+    file: SelectedFile
+    image: ui.ImageId = ui.ImageId.none()
+}
+
+struct FileBatch {
+    target: Option<u64>
+    paths: Vec<str> = []
+    index: u64 = 0
+    choose: bool = true
+    images: bool = false
+}
+
+struct Attachments {
+    enabled: bool = false
+    cards: Vec<Attachment> = []
+    sent: Vec<SentPicture> = []
+    victim: u64 = 0
+    batch: Option<FileBatch> = .None
+    release: Vec<str> = []
+    textures: Vec<ui.ImageId> = []
+    pending: bool = false
+    retiring: bool = false
+    warning: str = ""
+    owner: Option<u64> = .None
+}
+
+fn file_count(s: State, target: Option<u64>) -> u64 {
+    if target is .Some(i) {
+        if i >= s.drafts.len() { return 10 }
+        return s.drafts[i].field.files.len()
+    }
+    s.draft.files.len()
+}
+
+fn preparing_files(s: State, target: Option<u64>) -> bool {
+    s.attachments.batch is .Some(batch) && batch.target == target
+}
+
+fn can_pick(s: State, target: Option<u64>) -> bool {
+    s.attachments.enabled && s.attachments.batch is .None && s.menu == .Closed &&
+        editable(s, target, .None) && file_count(s, target) < 10
+}
+
+fn choose_files(mut s: State, target: Option<u64>, images: bool) {
+    if !can_pick(s, target) { return }
+    s.attachments.owner = target
+    s.attachments.warning = ""
+    s.attachments.batch = .Some(FileBatch { target, images })
+}
+
+fn attach_card(mut s: State, target: Option<u64>, move file: SelectedFile) -> bool {
+    if file.id.is_empty() || file.name.is_empty() || file_count(s, target) >= 10 { return false }
+    for item in s.attachments.cards {
+        if item.file.id == file.id { return false }
+    }
+    if target is .Some(i) {
+        s.drafts[i].field.files.push(file.id.clone())
+    } else {
+        s.draft.files.push(file.id.clone())
+    }
+    s.attachments.cards.push(Attachment { file: move file })
+    true
+}
+
+fn free_attachment(mut tray: Attachments, id: str) {
+    for i in 0..tray.cards.len() {
+        if tray.cards[i].file.id != id { continue }
+        let image = tray.cards[i].image
+        if !image.is_none() { tray.textures.push(image) }
+        let _ = tray.cards.remove(i) ?? Attachment { file: SelectedFile { id: "", name: "" } }
+        tray.release.push(id.clone())
+        return
+    }
+}
+
+fn page_files(mut field: Prompt, next: bool) {
+    if field.files.is_empty() { field.lead = 0; return }
+    field.lead = std.num.min(field.lead, field.files.len() - 1)
+    if next && field.lead + 1 < field.files.len() { field.lead += 1 }
+    if !next && field.lead > 0 { field.lead -= 1 }
+}
+
+fn take_attachment(mut field: Prompt, id: str) -> bool {
+    for i in 0..field.files.len() {
+        if field.files[i] == id {
+            let _ = field.files.remove(i) ?? ""
+            if field.lead > 0 && (i < field.lead || field.lead >= field.files.len()) { field.lead -= 1 }
+            return true
+        }
+    }
+    false
+}
+
+fn remove_attachment(mut s: State, target: Option<u64>, id: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || !editable(s, target, .None) { return }
+    let removed = if target is .Some(i) {
+        take_attachment(mut s.drafts[i].field, id)
+    } else { take_attachment(mut s.draft, id) }
+    if removed {
+        free_attachment(mut s.attachments, id)
+        cmds.focus(draft_id(target))
+    }
+}
+
+fn restorable(field: Prompt, text: str, files: Vec<str>) -> bool {
+    let gap: u64 = if text.is_empty() || field.doc.len() == 0 { 0 } else { 1 }
+    text.len() + gap + field.doc.len() <= 65536 && field.files.len() + files.len() <= 10
+}
+
+fn restore_attachments(mut field: Prompt, text: str, files: Vec<str>) {
+    if !text.is_empty() {
+        let body = if field.doc.len() == 0 { text.clone() } else { "${text}\n" }
+        field.select(0, 0)
+        field.insert(body)
+    }
+    let all = files.clone()
+    for id in field.files { all.push(id.clone()) }
+    field.files = move all
+}
+
+fn transfer_attachment_batch(mut tray: Attachments, draft: u64) {
+    if tray.owner is .None { tray.owner = .Some(draft) }
+    if tray.batch is .Some(batch) && batch.target is .None {
+        let next = batch.clone()
+        next.target = .Some(draft)
+        tray.batch = .Some(move next)
+    }
+}
+
+fn selection_pixels(file: SelectedFile) -> Vec<u8> {
+    if file.width == 0 || file.height == 0 || file.width > 320 || file.height > 280 ||
+        file.rgba.is_empty() || file.rgba.len() > 478000 { return [] }
+    let bytes = std.bytes.of_str(file.rgba)
+    let decoded = std.enc.base64_decode_vec(bytes, .Standard) ?? Vec.new<u8>()
+    if decoded.len() != file.width * file.height * 4 { return [] }
+    move decoded
+}
+
+fn update_textures(mut tray: Attachments, mut window: ui.Window) needs { ui.WindowHost } {
+    for image in tray.textures { window.release_image(image) }
+    if !tray.textures.is_empty() { tray.textures = [] }
+    for i in 0..tray.cards.len() {
+        if tray.cards[i].file.rgba.is_empty() { continue }
+        let pixels = selection_pixels(tray.cards[i].file)
+        let w = tray.cards[i].file.width
+        let h = tray.cards[i].file.height
+        tray.cards[i].file.rgba = ""
+        if !pixels.is_empty() { tray.cards[i].image = window.upload_image(pixels, w, h) }
+    }
+}

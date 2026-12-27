@@ -88,11 +88,17 @@ fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, s: State) {
                 v.style(ui.Style { bg: .Some(ink(s.colors.highlight)), radius: 8.0 })
             } else { ui.StyleId.none() }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
-                message_row(s.colors, mut v, reply.lines[i], width, reply.route, s.activity, i)
+                let line = reply.lines[i]
+                if line.user && !line.files.is_empty() {
+                    v.col("user", ui.Box { w: .Fixed(width), align: .End, gap: 8.0 }) { mut v =>
+                        received_files(s, reply.route, line, width, mut v)
+                        if !line.text.is_empty() { message_row(s.colors, mut v, line, width, reply.route, s.activity, i) }
+                    }
+                } else { message_row(s.colors, mut v, line, width, reply.route, s.activity, i) }
             }
         }
         if pending && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
-            outgoing_row(s.colors, mut v, out, i, s.drafts[i].field.doc.len() == 0, width)
+            outgoing_row(s, mut v, out, i, restorable(s.drafts[i].field, out.request.text, out.request.files) && !preparing_files(s, .Some(i)), width)
         } else if reply.following {
             v.spacer("before-working", .Fill, .Fixed(19.0))
             label(mut v, "working", "Working…", 12.0, ui.FACE_REGULAR, s.colors.detail)

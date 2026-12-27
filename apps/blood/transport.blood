@@ -7,11 +7,13 @@ namespace codevisor
     detail: str = ""
     message: str = ""
     outgoing: str = ""
+    files: Vec<ChatFile> = []
     quotes: Vec<QuoteMark> = []
     apps: Vec<PluginLabel> = []
 }
 
 @derive(std.Json) struct Reply {
+    asset: Option<SelectedFile> = .None
     route: str
     ok: bool
     next: str = ""
@@ -20,6 +22,7 @@ namespace codevisor
     reason: str = ""
     ticket: str = ""
     confirmed: str = ""
+    edited: str = ""
     delivery: str = ""
     following: bool = false
     cursor: u64 = 0
@@ -41,10 +44,10 @@ namespace codevisor
     truncated: bool = false
 }
 
-fn packet() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn packet(limit: u64) -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let data = std.bytes.Bytes.new()
-    while data.len() < 1048576 {
-        let count = std.sys.Stdio.read_in_max(mut data, 1048576 - data.len())?
+    while data.len() < limit {
+        let count = std.sys.Stdio.read_in_max(mut data, limit - data.len())?
         if count == 0 { return data.to_str()? }
         if data.byte(data.len() - 1) == 10u8 { return data.to_str()? }
     }
@@ -54,7 +57,7 @@ fn packet() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malforme
 fn query(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let bytes = std.bytes.of_str("${route}\n")
     std.sys.Stdio.write_out(bytes)?
-    std.json.decode<Reply>(packet()?)?
+    std.json.decode<Reply>(packet(1048576)?)?
 }
 
 fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) needs { std.sys.Stdio } {
@@ -62,13 +65,13 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
         let route = requests.recv() ?? ""
         if route.is_empty() { break }
         let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
-            else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
+            else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
         let _ = replies.send(move reply)
     }
 }
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, SystemAppearance } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, SystemAppearance, ui.desktop.Host } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
@@ -87,6 +90,10 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.attachments.pending {
+        stage_tick(mut s, requests, replies, tick, mut cmds)
+        if s.attachments.pending { return }
+    }
     if changing_harness(s) {
         harness_tick(mut s, requests, replies, tick, mut cmds)
         if changing_harness(s) { return }
@@ -104,6 +111,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         delivery_tick(mut s, requests, replies, tick, mut cmds)
         if s.flight is .Some { return }
     }
+    if ready_for_files(s.attachments) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
+        stage_tick(mut s, requests, replies, false, mut cmds)
+        if s.attachments.pending { return }
+    }
     if s.activity.read.pending {
         pump(mut s.activity.read, requests, replies, tick, mut cmds)
         finish_activity(mut s.activity)
@@ -118,6 +129,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     finish_catalog(mut s, mut cmds)
     finish_harnesses(mut s)
     if !s.reader.pending {
+        if ready_for_files(s.attachments) {
+            stage_tick(mut s, requests, replies, false, mut cmds)
+            if s.attachments.pending { return }
+        }
         if s.favorite is .Some {
             favorite_tick(mut s, requests, replies, false, mut cmds)
             return
@@ -132,6 +147,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             return
         }
         follow_chat(mut s, mut cmds)
+        if ready_for_files(s.attachments) {
+            stage_tick(mut s, requests, replies, false, mut cmds)
+            if s.attachments.pending { return }
+        }
         next_activity(mut s.activity)
         if !s.activity.read.wanted.is_empty() {
             pump(mut s.activity.read, requests, replies, false, mut cmds)
@@ -209,13 +228,21 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
 }
 
-fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost, SystemAppearance } {
+fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost, SystemAppearance, ui.desktop.Host } {
     let host = window.host_handle()
     let reading = Reading {}
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
     let next_appearance = 0u64
     while window.is_open() {
+        update_textures(mut state.attachments, mut window)
+        let picker = state.attachments.batch is .Some(batch) && batch.choose
+        let source = state.active_draft
+        let generation = state.generation
+        if picker {
+            pick_files(mut state)
+            scene.invalidate()
+        }
         if state.automatic_appearance && ui.WindowHost.now_ns() >= next_appearance {
             next_appearance = ui.WindowHost.now_ns() + 500000000u64
             apply_appearance(mut state, mut scene, mut window, SystemAppearance.dark() == 1)
@@ -251,5 +278,6 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             move next
         })
         if !alive { break }
+        if picker { restore_picker_focus(state, mut scene, source, generation) }
     }
 }

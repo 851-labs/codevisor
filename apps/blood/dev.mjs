@@ -28,6 +28,7 @@ if (command === "run")
     light: { type: "boolean" },
     dark: frameOptions.dark,
     live: { type: "boolean" },
+    attachment: frameOptions.attachment,
     "manage-harnesses": { type: "boolean" },
     tab: frameOptions.tab,
     harness: frameOptions.harness,
@@ -35,6 +36,8 @@ if (command === "run")
     effort: frameOptions.effort
   })
 const { values } = parseArgs({ args: options, options: flags })
+if (values.attachment && (!values.worktree || values.attachment.length > 10))
+  throw new Error("Choose up to ten local --attachment paths with --worktree.")
 if (values.light && values.dark) throw new Error("Choose either --light or --dark.")
 if (values["manage-harnesses"] && !values.worktree)
   throw new Error("Use --manage-harnesses only with --worktree.")
@@ -154,11 +157,18 @@ if (["check", "test", "lint"].includes(command)) {
             throw new Error("The selected chat is unavailable.")
         }
         const launchOptions = { navigation, page }
+        if (values.attachment) {
+          launchOptions.assets = []
+          for (const path of values.attachment)
+            launchOptions.assets.push(await client.files.stage(resolve(path)))
+        }
         if (values.light || values.dark) launchOptions.dark = !!values.dark
         await selectModel(values, launchOptions, open)
         const input = launchPacket(launchOptions, metal)
         if (client)
           await runReader(binary, cwd, input, open, {
+            files: client.files,
+            close: () => client.close(),
             submit: client.submit,
             start: client.start,
             favorite: picker.change,
@@ -167,7 +177,7 @@ if (["check", "test", "lint"].includes(command)) {
         else run(binary, ["--snapshot"], input)
       }
     } finally {
-      client?.close()
+      await client?.close()
     }
   }
 } else {

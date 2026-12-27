@@ -6,6 +6,7 @@ import { test } from "node:test"
 
 import { Inspector } from "./inspector.mjs"
 import { liveActions } from "./live.mjs"
+import { attachments, duringUpload, fileIds, stagedFiles } from "./prompt-fixture.mjs"
 import { opening } from "./reader.mjs"
 import { projectCatalog, projectNavigation, verifyTab } from "./worktree.mjs"
 
@@ -19,6 +20,14 @@ const provider = {
   ]
 }
 const models = { harnesses: [provider] }
+
+function loseReply() {
+  throw Error("lost response")
+}
+
+function writes(f) {
+  return f.log.map((entry) => entry.route)
+}
 
 function present(body) {
   const { id, projectId, workspaceId, title } = body.session
@@ -76,7 +85,7 @@ function deferred(session) {
   }
 }
 
-function fixture(t) {
+function fixture(t, files) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "blood-launch-")))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = join(root, "project")
@@ -98,17 +107,16 @@ function fixture(t) {
   }
   const info = { id: serverId }
   const { routes, ...view } = projectNavigation(info, nav)
-  const before = structuredClone(view)
   const inspector = new Inspector(view.workspaces, routes)
   const log = []
-  const data = { nav, models: structuredClone(models), log, path, queue: [], view, before }
+  const data = { nav, models: structuredClone(models), log, path, queue: [], snapshots: [] }
   async function get(route) {
     if (route === "projects") return nav.projects
     if (route.startsWith("capabilities?")) {
       if (data.inspect) await data.inspect()
       return data.models
     }
-    if (route === "navigation") return nav
+    if (route === "navigation") return structuredClone(data.snapshots.shift() ?? nav)
     if (route === "sessions/" + data.session?.id) return data.page
     if (route === "sessions/" + data.session?.id + "/queue") return data.queue
     throw Error("Unexpected read")
@@ -124,9 +132,11 @@ function fixture(t) {
       return scratch
     }
     if (route === "workspaces") {
+      if (data.failCreate) throw Error("workspace not created")
       const response = present(body)
       const { workspace, session, pane } = response
       data.session = session
+      nav.eventCursor++
       nav.workspaces = [workspace]
       nav.sessions = [session]
       nav.panes = [pane]
@@ -155,6 +165,7 @@ function fixture(t) {
     projectNavigation,
     verifyTab,
     catalog: () => projectCatalog(models),
+    files,
     get,
     post
   })
@@ -185,10 +196,7 @@ test("a verified project opens once across duplicate Return and receipt replay",
   const reply = await flight
   assert.equal(reply.delivery, "accepted")
   assert.deepEqual(await f.start({ retry: true }), reply)
-  assert.deepEqual(
-    f.log.map((e) => e.route),
-    ["workspaces", "sessions/" + f.session.id + "/prompt"]
-  )
+  assert.deepEqual(writes(f), ["workspaces", "sessions/" + f.session.id + "/prompt"])
   assert.equal(reply.workspace.home.id, f.session.id)
   assert.ok(reply.workspace.home.folder.startsWith("tree:"))
   assert.notEqual(reply.next, f.choice.ticket)
@@ -198,30 +206,200 @@ test("a verified project opens once across duplicate Return and receipt replay",
   assert.notEqual(f.log[1].body.clientActionId, f.choice.ticket)
 })
 
-test("No project creates one scratch project and reuses the complete create body after lost response", async (t) => {
-  const f = fixture(t)
-  f.create = () => {
-    throw Error("unavailable")
+test("a file-only launch opens one chat across duplicate sends and replays", async (t) => {
+  const files = stagedFiles()
+  const f = fixture(t, files)
+  const request = { files: fileIds, text: "" }
+  const start = () => f.start(request)
+
+  const reply = await duringUpload(files, start, async () => {
+    assert.deepEqual(await start(), { route: "@launch", ok: false })
+    assert.deepEqual(writes(f), ["workspaces"])
+  })
+
+  assert.equal(reply.delivery, "accepted")
+  assert.equal(reply.workspace.home.title, "New session")
+  assert.equal(reply.workspace.name, "New session")
+  assert.equal(f.log[0].body.pane.title, "New session")
+  assert.equal(f.log[0].body.session.title, "New session")
+  assert.equal(f.log[1].body.text, "")
+  assert.equal(f.log[1].body.messageId, f.choice.ticket)
+  assert.deepEqual(f.log[1].body.attachments, attachments)
+
+  files.valid = () => false
+  assert.deepEqual(await f.start({ ...request, retry: true }), reply)
+  assert.equal((await f.start({ ...request, files: fileIds.toReversed() })).ok, false)
+  assert.deepEqual(files.uploads, [fileIds])
+  assert.equal(f.log.length, 2)
+})
+
+test("a missing upload service or missing staged file prevents scratch creation", async (t) => {
+  for (const service of [undefined, stagedFiles()]) {
+    const f = fixture(t, service)
+    const files = [fileIds[0], attachments[1].fileId]
+    assert.equal((await f.start({ project: "", files })).delivery, "blocked")
+    assert.deepEqual(f.log, [])
   }
+})
+
+test("unmatched retries and malformed file prompts cannot create a chat", async (t) => {
+  const files = stagedFiles()
+  const f = fixture(t, files)
+  assert.deepEqual(await f.start({ retry: true, files: fileIds }), { route: "@launch", ok: false })
+  let ticket = f.choice.ticket
+  for (const prompt of [
+    { text: "", files: [] },
+    { text: " \t\n", files: fileIds },
+    { files: [fileIds[0], fileIds[0]] },
+    { files: fileIds, attachments }
+  ]) {
+    const reply = await f.start({ ticket, project: "", ...prompt })
+    assert.equal(reply.delivery, "blocked")
+    ticket = reply.next
+  }
+  assert.deepEqual(f.log, [])
+  assert.deepEqual(files.uploads, [])
+})
+
+test("files removed during model inspection prevent the workspace write", async (t) => {
+  const files = stagedFiles()
+  const f = fixture(t, files)
+  f.inspect = () => {
+    files.valid = () => false
+  }
+  assert.equal((await f.start({ files: fileIds })).delivery, "blocked")
+  assert.deepEqual(f.log, [])
+  assert.deepEqual(files.uploads, [])
+})
+
+test("a lost workspace reply preserves the ticket and ordered files", async (t) => {
+  const files = stagedFiles()
+  const f = fixture(t, files)
+  f.create = loseReply
+  const request = { ...f.choice, files: [...fileIds] }
+  const lost = await f.live.start(request)
+  assert.equal(lost.delivery, "unknown")
+  assert.equal(lost.reason, "workspace")
+  assert.equal(lost.next, undefined)
+  request.files.splice(0, fileIds.length, ...fileIds.toReversed())
+  const retry = { ...request, retry: true }
+  assert.equal((await f.live.start(retry)).ok, false)
+  assert.equal((await f.start({ retry: true })).ok, false)
+
+  f.create = undefined
+  const valid = files.valid
+  files.valid = () => false
+  assert.equal((await f.start({ retry: true, files: fileIds })).delivery, "unknown")
+  assert.equal(f.log.length, 1)
+  files.valid = valid
+  const reply = await f.start({ retry: true, files: fileIds })
+  assert.equal(reply.delivery, "accepted")
+  assert.equal(reply.workspace.home.id, f.log[0].body.session.id)
+  assert.deepEqual(await f.start({ retry: true, files: fileIds }), reply)
+  assert.deepEqual(writes(f), ["workspaces", "sessions/" + f.session.id + "/prompt"])
+  assert.equal(f.log[1].body.messageId, f.choice.ticket)
+  assert.equal(f.log[1].body.text, f.choice.text)
+  assert.deepEqual(f.log[1].body.attachments, attachments)
+  assert.deepEqual(files.uploads, [fileIds])
+})
+
+for (const [change, interrupt] of [
+  ["closing the chat", (f) => f.routes.delete(f.session.id)],
+  ["a pending approval", (f) => Object.assign(f.page, { pendingPlanApproval: true })],
+  ["a different harness account", (f) => Object.assign(f.session, { harnessAccountId: "other" })]
+]) {
+  test(change + " during upload blocks the first prompt", async (t) => {
+    const files = stagedFiles()
+    const f = fixture(t, files)
+    const start = () => f.start({ files: fileIds })
+    const reply = await duringUpload(files, start, () => interrupt(f))
+    assert.equal(reply.delivery, "blocked")
+    assert.equal(reply.workspace.home.id, f.session.id)
+    assert.deepEqual(files.uploads, [fileIds])
+    assert.deepEqual(writes(f), ["workspaces"])
+  })
+}
+
+test("first prompt retry in the chat keeps the files and action ID", async (t) => {
+  const files = stagedFiles()
+  const f = fixture(t, files)
+  f.prompt = loseReply
+  const reply = await f.start({ files: fileIds })
+  assert.equal(reply.delivery, "unknown")
+  f.prompt = undefined
+  const retry = { ...f.choice, session: f.session.id, files: fileIds, retry: true }
+  assert.equal(await f.live.delivery.submit({ ...retry, files: fileIds.toReversed() }), "blocked")
+  assert.equal(await f.live.delivery.submit(retry), "accepted")
+  assert.equal(f.log.length, 3)
+  assert.deepEqual(f.log[1].body.attachments, attachments)
+  assert.deepEqual(f.log[1], f.log[2])
+  assert.deepEqual(files.uploads, [fileIds])
+})
+
+test("recovery reopens the original scratch chat without another creation", async (t) => {
+  const f = fixture(t)
+  f.create = loseReply
   const unknown = await f.start({ project: "" })
   assert.equal(unknown.delivery, "unknown")
   assert.equal((await f.start({ project: "", retry: true, text: "wrong retry" })).ok, false)
   f.create = undefined
   const result = await f.start({ project: "", retry: true })
   assert.equal(result.delivery, "accepted")
-  assert.deepEqual(
-    f.log.map((e) => e.route),
-    ["projects/scratch", "workspaces", "workspaces", "sessions/" + f.session.id + "/prompt"]
-  )
-  assert.deepEqual(f.log[1], f.log[2])
+  const prompt = "sessions/" + f.session.id + "/prompt"
+  assert.deepEqual(writes(f), ["projects/scratch", "workspaces", prompt])
+  assert.equal(result.workspace.id, f.log[1].body.workspace.id)
   assert.equal(f.log[1].body.workspace.projectId, f.log[0].body.id)
 })
 
+test("only fresh, complete absence lets a failed creation retry the original body", async (t) => {
+  const f = fixture(t)
+  f.nav.checkouts.push({ id: "checkout", path: f.path, serverId, createdAt, projectId: "project" })
+  f.failCreate = true
+  const lost = await f.start()
+  assert.equal(lost.delivery, "unknown")
+  f.failCreate = false
+  for (const change of [{ eventCursor: f.nav.eventCursor - 1 }, { panes: undefined }]) {
+    f.snapshots.push({ ...f.nav, ...change })
+    assert.deepEqual(await f.start({ retry: true }), lost)
+    assert.equal(f.log.length, 1)
+  }
+
+  const reply = await f.start({ retry: true })
+  assert.equal(reply.delivery, "accepted")
+  assert.deepEqual(f.log[1], f.log[0])
+  assert.equal(f.log[2].body.messageId, f.choice.ticket)
+})
+
+for (const [key, change] of Object.entries({
+  panes: { revision: 2 },
+  checkouts: { createdAt: "2026-02-17T09:00:00Z" },
+  workspaces: { createdAt: "2026-02-17T09:00:00Z" },
+  sessions: { harnessAccountId: "another" }
+})) {
+  test("changed " + key + " block recovery before registration or upload", async (t) => {
+    const files = stagedFiles()
+    const f = fixture(t, files)
+    f.create = loseReply
+    assert.equal((await f.start({ files: fileIds })).delivery, "unknown")
+    f.snapshots.push(structuredClone(f.nav))
+    f.nav.eventCursor++
+    Object.assign(f.nav[key][0], change)
+    const retry = { retry: true, files: fileIds }
+    const result = await f.start(retry)
+    assert.equal(result.delivery, "blocked")
+    assert.equal(result.reason, "workspace")
+    assert.ok(result.next)
+    assert.equal(result.workspace, undefined)
+    assert.deepEqual(await f.start(retry), result)
+    assert.equal(f.routes.size, 0)
+    assert.deepEqual(writes(f), ["workspaces"])
+    assert.deepEqual(files.uploads, [])
+  })
+}
+
 test("a lost scratch response reuses the same reserved folder", async (t) => {
   const f = fixture(t)
-  f.scratch = () => {
-    throw Error("response lost")
-  }
+  f.scratch = loseReply
   assert.equal((await f.start({ project: "" })).delivery, "unknown")
   const result = await f.start({ project: "", retry: true })
   assert.equal(result.delivery, "accepted")
@@ -244,9 +422,7 @@ test("an uncertain opening prompt is reconciled against the queue without creati
 
 test("a manual retry after a failed first POST uses the same action and message IDs", async (t) => {
   const f = fixture(t)
-  f.prompt = () => {
-    throw Error("not received")
-  }
+  f.prompt = loseReply
   const reply = await f.start()
   assert.equal(reply.delivery, "unknown")
   f.prompt = undefined
@@ -279,14 +455,30 @@ test("a replaced checkout during inspection prevents workspace creation", async 
   assert.equal(f.log.length, 0)
 })
 
-test("opening refuses to send into a queue changed between workspace creation and delivery", async (t) => {
+test("new and recovered chats refuse to send into a changed queue", async (t) => {
+  for (const retry of [false, true]) {
+    const f = fixture(t)
+    f.create = ({ session }) => {
+      f.queue.push({ id: "another", sessionId: session.id, text: "pending" })
+      if (retry) loseReply()
+    }
+    if (retry) assert.equal((await f.start()).delivery, "unknown")
+    const reply = await f.start({ retry })
+    assert.equal(reply.delivery, "blocked")
+    assert.equal(reply.workspace.home.id, f.session.id)
+    assert.deepEqual(writes(f), ["workspaces"])
+  }
+})
+
+test("a confirmed creation waits for navigation to reflect the write", async (t) => {
   const f = fixture(t)
-  f.create = ({ session }) =>
-    f.queue.push({ id: "another", sessionId: session.id, text: "pending" })
-  const reply = await f.start()
-  assert.equal(reply.delivery, "blocked")
-  assert.ok(reply.workspace)
-  assert.equal(f.log.length, 1)
+  const before = structuredClone(f.nav)
+  f.create = () => f.snapshots.push(before)
+  const stale = await f.start()
+  assert.equal(stale.delivery, "unknown")
+  assert.equal(stale.next, undefined)
+  assert.equal((await f.start({ retry: true })).delivery, "accepted")
+  assert.deepEqual(writes(f), ["workspaces", "sessions/" + f.session.id + "/prompt"])
 })
 
 test("a provider-specific model field is kept through workspace creation", async (t) => {

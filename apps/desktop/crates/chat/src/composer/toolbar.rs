@@ -3,21 +3,15 @@ use crate::{
     ChatPane,
     action::Action,
     controls::{self, spacer, tool},
-    menu::Kind,
     model_picker::PickerChip,
     submission::Busy,
 };
 use desktop_ui::row;
-use gpui::{Context, Div, Stateful, div, prelude::*, px};
+use gpui::{Context, Div, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 
 impl ChatPane {
-    pub(super) fn attach_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-        tool("attach", IconName::Plus, "Attach", cx)
-            .on_click(cx.listener(|this, _, w, cx| this.open(Kind::Attach, w, cx)))
-    }
-
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let mut bar = row()
             .w_full()
@@ -172,10 +166,7 @@ impl ChatPane {
             (IconName::ArrowUp, "Send (↩)")
         };
         let enabled = self.enabled(cx)
-            || (self.busy.is_none()
-                && !self.loading_commands()
-                && !self.menu.rows.is_empty()
-                && self.menu.kind == Some(Kind::Slash));
+            || (self.busy.is_none() && !self.loading_commands() && self.menu.has_commands());
         controls.child(
             controls::submit("submit", symbol, help, enabled, cx).when(enabled, |s| {
                 s.on_click(cx.listener(move |this, _, w, cx| {

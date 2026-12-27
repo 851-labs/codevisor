@@ -16,7 +16,7 @@ mod interaction;
 mod keyboard;
 mod markdown;
 mod media;
-pub use media::{ComposerFile, StagedAttachments};
+pub use media::{ComposerFile, StagedAttachments, message_attachment};
 mod model;
 mod output;
 mod patch;

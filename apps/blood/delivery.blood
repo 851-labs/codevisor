@@ -4,10 +4,11 @@ namespace codevisor
     session: str
     ticket: str
     text: str
+    files: Vec<str> = []
     retry: bool
 }
 
-@derive(Copy, Eq) enum Progress { Sending, Accepted, Blocked, Unknown }
+@derive(Copy, Eq) enum Progress { Sending, Accepted, Blocked, Unknown, Edited }
 
 struct Outgoing {
     request: Submission
@@ -24,9 +25,9 @@ fn ready_prompt(s: State, i: u64) -> bool {
     let .Some(page) = s.reader.reply else { return false }
     if page.ticket.is_empty() || page.following || s.reader.pending || s.reader.refresh { return false }
     let draft = s.drafts[i]
-    if draft.delivery is .Some || draft.field.doc.len() > 8192 { return false }
+    if draft.delivery is .Some || draft.field.doc.len() > 8192 || preparing_files(s, .Some(i)) { return false }
     let text = std.text.trim(draft.field.value())
-    !text.is_empty() && !text.starts_with("/")
+    (!text.is_empty() || !draft.field.files.is_empty()) && !text.starts_with("/")
 }
 
 fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
@@ -35,15 +36,29 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
     let request = Submission {
         session: s.drafts[i].route.clone()
         ticket: ticket.clone()
-        text: s.drafts[i].field.doc.to_str()
+        text: s.drafts[i].field.submission()
+        files: s.drafts[i].field.files.clone()
         retry: false
     }
     s.drafts[i].delivery = .Some(Outgoing { request: move request })
     s.flight = .Some(Flight { index: i })
     let length = s.drafts[i].field.doc.len()
+    s.drafts[i].field.files = []
+    s.drafts[i].field.lead = 0
     s.drafts[i].field.select(0, length)
     s.drafts[i].field.replace("")
     s.jump_requested = true
+    cmds.focus(draft_id(.Some(i)))
+}
+
+fn keep_edit(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
+    if busy_start(s) || s.flight is .Some || !editable(s, .Some(i), .None) { return }
+    let .Some(out) = s.drafts[i].delivery else { return }
+    if out.progress != .Edited || out.request.ticket != ticket || out.request.session != s.reader.wanted { return }
+    let files = out.request.files.clone()
+    for id in files { free_attachment(mut s.attachments, id) }
+    s.drafts[i].delivery = .None
+    s.reader.refresh = true
     cmds.focus(draft_id(.Some(i)))
 }
 
@@ -51,10 +66,11 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
     if busy_start(s) || s.flight is .Some || !editable(s, .Some(i), .None) { return }
     let .Some(out) = s.drafts[i].delivery else { return }
     if out.request.ticket != ticket || out.request.session != s.reader.wanted { return }
-    if out.progress == .Blocked {
-        if s.drafts[i].field.doc.len() != 0 { return }
+    if out.progress == .Blocked || out.progress == .Edited {
+        if !restorable(s.drafts[i].field, out.request.text, out.request.files) || preparing_files(s, .Some(i)) { return }
         let text = out.request.text.clone()
-        s.drafts[i].field.insert(text)
+        let files = out.request.files.clone()
+        restore_attachments(mut s.drafts[i].field, text, files)
         s.drafts[i].delivery = .None
         s.reader.refresh = true
     } else if out.progress == .Accepted {
@@ -64,6 +80,7 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
             session: out.request.session.clone()
             ticket: ticket.clone()
             text: out.request.text.clone()
+            files: out.request.files.clone()
             retry: true
         }
         s.drafts[i].delivery = .Some(Outgoing { request: move request })
@@ -103,6 +120,7 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
             session: delivery.request.session.clone()
             ticket: move ticket
             text: delivery.request.text.clone()
+            files: delivery.request.files.clone()
             retry: delivery.request.retry
         }
         s.drafts[i].delivery = .Some(Outgoing { request: move request, progress: result })
@@ -115,34 +133,39 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
 
 fn echoed_in(page: Reply, request: Submission) -> bool {
     if request.ticket.is_empty() || request.session != page.route { return false }
-    if page.confirmed == request.ticket { return true }
-    for line in page.lines {
-        if line.user && line.outgoing == request.ticket && line.text == request.text { return true }
-    }
-    false
+    page.confirmed == request.ticket
 }
 
-fn outgoing_row(colors: Palette, mut v: ui.View<Msg>, out: Outgoing, index: u64, empty: bool, width: f32) {
-    let style = ui.Box { align: .End, pad: ui.Insets { top: 33.0 }, gap: 6.0 }
+fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, can_restore: bool, width: f32) {
+    let colors = s.colors
+    let style = ui.Box { align: .End, pad: ui.Insets { top: 33.0 }, gap: 8.0 }
     v.col("outgoing", style) { mut v =>
-        v.memo2("message", out.request.text, (width, colors.dark), cached_user_bubble)
+        message_files(s, out.request.files, width, mut v)
+        if !out.request.text.is_empty() { v.memo2("message", out.request.text, (width, colors.dark), cached_user_bubble) }
         let note = match out.progress {
             .Sending => "Sending…"
             .Accepted => "Sent"
             .Blocked => "Not sent · Chat changed"
             .Unknown => "Delivery unconfirmed"
+            .Edited => "Message edited"
         }
         let action = match out.progress {
             .Sending => ""
             .Accepted => "Refresh"
-            .Blocked => if empty { "Restore draft" } else { "Copy message" }
+            .Blocked => if can_restore { "Restore draft" } else if out.request.text.is_empty() { "" } else { "Copy message" }
+            .Edited => if can_restore { "Restore original" } else { "" }
             .Unknown => "Retry"
         }
         v.row("status", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 8.0, align: .Center }) { mut v =>
             label(mut v, "note", note, 11.0, ui.FACE_REGULAR, colors.muted)
+            if out.progress == .Edited {
+                label(mut v, "keep", "Keep edit", 12.0, ui.FACE_MEDIUM, colors.accent)
+                v.on_click(.KeepEdit { index, ticket: out.request.ticket.clone() })
+                v.describe_click_label("Keep edit")
+            }
             if !action.is_empty() {
                 label(mut v, "action", action, 12.0, ui.FACE_MEDIUM, colors.accent)
-                if out.progress == .Blocked && !empty {
+                if out.progress == .Blocked && !can_restore {
                     v.on_click(.CopyCode { text: out.request.text.clone() })
                 } else {
                     v.on_click(.Recover { index, ticket: out.request.ticket.clone() })
@@ -160,7 +183,12 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let watching = page.following
     if s.drafts[i].delivery is .Some(out) {
         if echoed_in(page, out.request) {
+            let ids = out.request.files.clone()
+            let ticket = out.request.ticket.clone()
+            finish_attachments(mut s.attachments, page, ticket, ids)
             s.drafts[i].delivery = .None
+        } else if page.edited == out.request.ticket && out.progress != .Edited {
+            s.drafts[i].delivery = .Some(Outgoing { request: out.request.clone(), progress: .Edited })
         } else if out.progress == .Accepted || out.progress == .Unknown {
             watching = watching || s.reader.rechecks < 12
         }

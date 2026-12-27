@@ -4,7 +4,7 @@ use crate::{
     outbox::{Message, Notice},
     upload::RUNNER_ATTACHMENTS_UNAVAILABLE,
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Activate, column, icon, muted, row};
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, div, prelude::*, px,
 };
@@ -24,7 +24,7 @@ enum DeliveryAction {
 }
 
 impl ChatPane {
-    pub(super) fn pending_messages(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn pending_messages(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if self.bot.conversation() {
             return None;
         }
@@ -41,7 +41,11 @@ impl ChatPane {
                 .aria_label("Pending messages")
                 .w_full()
                 .min_w_0()
-                .max_h(px(220.))
+                .min_h_0()
+                .max_w(px(880.))
+                .px(px(24.))
+                .mb(px(8.))
+                .max_h(gpui::relative(0.75))
                 .overflow_y_scroll()
                 .track_scroll(&outbox.scroll)
                 .gap(px(14.))
@@ -265,34 +269,26 @@ fn attachment(
     } else {
         format!("{} is unavailable", file.name)
     };
-    Some(
-        row()
-            .id(("attachment", index))
-            .aria_label(label)
-            .when(file.target.is_none(), |item| item.opacity(0.55))
-            .when_some(file.target, |item, target| {
-                item.role(gpui::Role::Button)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(cx.theme().foreground.opacity(0.1)))
-                    .on_click(cx.listener(move |pane, _, window, cx| target.open(pane, window, cx)))
-            })
-            .min_w_0()
-            .max_w_full()
-            .rounded(px(16.))
-            .bg(cx.theme().muted)
-            .px(px(12.))
-            .py(px(7.))
-            .gap(px(6.))
-            .child(icon(IconName::File, 18.).text_color(cx.theme().muted_foreground))
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(px(212.))
-                    .truncate()
-                    .text_ellipsis_middle()
-                    .child(file.name.to_owned()),
-            ),
+    let name = file.name.to_owned();
+    let tile = desktop_transcript::message_attachment(
+        ("attachment", index).into(),
+        file.name,
+        file.image,
+        cx,
     )
+    .aria_label(label)
+    .tooltip(move |window, cx| {
+        gpui_component::tooltip::Tooltip::new(name.clone()).build(window, cx)
+    })
+    .when(file.target.is_none(), |item| item.opacity(0.55))
+    .when_some(file.target, |item, target| {
+        item.role(gpui::Role::Button)
+            .tab_index(0)
+            .cursor_pointer()
+            .focus_visible(|s| s.border_2().border_color(cx.theme().ring))
+            .on_activate(cx.listener(move |pane, _, window, cx| target.open(pane, window, cx)))
+    });
+    Some(tile)
 }
 
 fn attachment_count(count: usize, cx: &App) -> Div {

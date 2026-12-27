@@ -25,7 +25,7 @@ Add `--no-build` to reuse an existing client binary when only the worktree serve
 
 The launcher reads the checkout's server port record and verifies the local process, boot, health and machine identity. It requests navigation and workspace sections and starts model discovery in the background. You can navigate while the picker loads or type a search before the models arrive. Reopen the picker to retry a failed lookup.
 
-Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It omits live generation, raw tool output, attachments and attributed messages. The default worktree connection is read-only.
+Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It shows attachment names on user messages and omits live generation, raw tool output and attributed messages. The default worktree connection is read-only.
 
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold text, inline code and fenced code. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
 
@@ -65,13 +65,17 @@ The panel is read-only by default. Run `node apps/blood/dev.mjs run --worktree -
 
 ## Start or continue a development chat
 
-Run `node apps/blood/dev.mjs run --worktree --live` to permit sending text to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
+Run `node apps/blood/dev.mjs run --worktree --live` to permit sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
 
 In New Chat, choose a model and optionally a reasoning level. You can also pass `--harness <id> --model <id>` and optional `--effort <id>` to start with those choices. Choose an existing local project to work in its project directory, or leave No project selected to create a scratch folder. Blood verifies the chosen configuration in that directory before creating the workspace. You can type a follow-up during setup. Retry keeps the original identifiers if a creation response is lost. A successful creation adds a real workspace to the sidebar.
 
-To continue a conversation, choose an idle local chat with an established session and a completed response. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, busy, requires approval or cannot be verified. This mode supports local text chats. Bot conversations, remote machines, slash commands and attachment uploads are unavailable.
+To continue a conversation, choose an idle local chat with an established session and a completed response. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, busy, requires approval or cannot be verified. This mode supports local chats. Bot conversations, remote machines and slash commands are unavailable.
 
-The composer stays editable while the response is pending. The active conversation refreshes until the reply settles or polling reaches its limit. If delivery is uncertain, Retry checks for the original message and keeps the original identifiers. It can resubmit the message when the chat is unchanged. A blocked submission can be restored to an empty draft. Unsent drafts and retry information last only until you close the app.
+Choose **+ → Files** to attach up to ten files, or **Photos** to filter the system file picker for images. A message can contain files alone. The client holds a temporary copy of each selection until you remove it, delivery is confirmed or the app closes. Uploads require `--live` and an explicit send. Retrying uses verified upload receipts from this run. The upload includes the file name and contents. The selected folder path stays local. Both clients shorten uploaded names over 210 UTF-8 bytes to leave room for server processing.
+
+Use `--attachment <path>` on a worktree run or frame to open with a file already attached. Repeat it for more files. Frames accept up to 32 MiB per file and never upload. Add `--opening` to a New Chat frame with `--harness` and `--model` to inspect pending messages.
+
+The composer stays editable while the response is pending. The active conversation refreshes until the reply settles or polling reaches its limit. If delivery is uncertain, Retry checks for the original message and keeps the original identifiers. It can resubmit the message when the chat is unchanged. Restoring a blocked submission places the original text and attachments before any new edits, subject to the draft limits. If a queued message was edited elsewhere, choose Keep edit to use the delivered version or Restore original to put your version back into the draft. Unsent drafts and retry information last only until you close the app.
 
 ## Verify a change
 

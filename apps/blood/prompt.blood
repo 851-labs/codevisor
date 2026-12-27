@@ -1,6 +1,8 @@
 namespace codevisor
 
 struct Prompt {
+    files: Vec<str> = []
+    lead: u64 = 0
     doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
     selection: ui.FieldSelection = ui.FieldSelection {}
 }
@@ -10,6 +12,11 @@ fn Prompt.new(move value: str) -> Prompt {
 }
 
 fn Prompt.value(p: Prompt) -> view str from { p } { p.doc.text() }
+
+fn Prompt.submission(p: Prompt) -> str {
+    if !p.files.is_empty() && std.text.trim(p.value()).is_empty() { return "" }
+    p.doc.to_str()
+}
 
 fn Prompt.selected(p: Prompt) -> view str from { p } {
     let a = p.selection.anchor

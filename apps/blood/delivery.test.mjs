@@ -6,6 +6,7 @@ import { test } from "node:test"
 
 import { chat, messageId, select, sessionId } from "./delivery-fixture.mjs"
 import { Delivery, plainPrompt } from "./delivery.mjs"
+import { attachments, fileIds } from "./prompt-fixture.mjs"
 import { submission } from "./reader.mjs"
 
 const text = "  Review the changes.\n\tKeep the λ symbol.  "
@@ -31,6 +32,31 @@ deliveryTest("one POST uses the offered ticket and a separate action ID", async 
   assert.equal(await submit({ ...request, text: text.trim() }), "blocked")
   assert.equal(checks.length, 1)
   assert.equal(posts.length, 1)
+})
+
+deliveryTest("an empty file list works without a file service", async (fixture) => {
+  const { request, submit, posts, checks } = fixture
+  assert.equal(await submit({ ...request, files: fileIds }), "blocked")
+  assert.equal(await submit({ ...request, attachments }), "blocked")
+  assert.equal(await submit({ ...request, files: [] }), "accepted")
+  assert.equal(await submit(request), "accepted")
+  assert.equal(checks.length, 1)
+  assert.equal(posts.length, 1)
+  assert.equal(Object.hasOwn(posts[0].body, "attachments"), false)
+})
+
+deliveryTest("an echo with files cannot confirm a text-only send", async (fixture) => {
+  await loseReceipt(fixture)
+  const retry = { ...fixture.request, retry: true }
+  const item = echo(fixture)
+  item.attachments = attachments
+  assert.equal(await fixture.submit(retry), "unknown")
+  assert.equal(fixture.offer(), undefined)
+  item.attachments = null
+  assert.equal(await fixture.submit(retry), "accepted")
+  item.attachments = []
+  assert.match(fixture.offer(), uuid)
+  assert.equal(fixture.posts.length, 1)
 })
 
 for (const field of ["sessionId", "queueItemId"]) {

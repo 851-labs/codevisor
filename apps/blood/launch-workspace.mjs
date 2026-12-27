@@ -1,7 +1,7 @@
 import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
-import { plainPrompt } from "./delivery.mjs"
+import { promptInput } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 
 export function workspaceBody(plan) {
@@ -19,13 +19,30 @@ export function verifyWorkspace(plan, response) {
   verifyPane(response.pane, expected.pane, plan, checkoutId, response.session.createdAt)
 }
 
-export function verifyOpening(plan, navigation, page, queue) {
-  if (!snapshot(navigation) || !snapshot(page)) throw new Error("Invalid opening snapshot")
-  const chat = openingChat(plan, navigation)
-  verifyWorkspace(plan, chat)
-  verifyProject(plan, navigation.projects)
-  verifyCheckout(plan, navigation.checkouts, chat.session.checkoutId)
+export function inspectWorkspace(plan, navigation, cursor = 0) {
+  const matches = openingMatches(plan, navigation)
+  const observed = Object.values(matches).some((rows) => rows.length > 0)
+  if (!completeNavigation(navigation) || navigation.eventCursor < cursor)
+    return { kind: "unknown", observed }
 
+  verifyProject(plan, navigation.projects)
+  if (!observed) return { kind: "absent", checkout: projectCheckout(plan, navigation.checkouts) }
+  if (matches.checkout.length) throw new Error("Launch identifier used by a checkout")
+
+  const chat = {}
+  for (const kind of ["workspace", "session", "pane"]) {
+    const rows = matches[kind]
+    if (rows.length !== 1) throw new Error(`Expected one opening ${kind}`)
+    chat[kind] = rows[0]
+  }
+  verifyWorkspace(plan, chat)
+  const checkout = projectCheckout(plan, navigation.checkouts, chat.session.checkoutId)
+  return { kind: "existing", chat, checkout }
+}
+
+export function verifyOpening(plan, navigation, page, queue, cursor = 0) {
+  const { chat } = inspectWorkspace(plan, navigation, cursor)
+  if (!chat || !snapshot(page)) throw new Error("Invalid opening snapshot")
   if (!isDeepStrictEqual(page.session, chat.session)) throw new Error("Opening session changed")
   verifyEmptyPage(plan, page)
   if (!emptyList(queue)) throw new Error("Opening prompt queue is not empty")
@@ -61,7 +78,7 @@ function expectedChat(plan) {
 }
 
 function verifyPlan(plan) {
-  const { server, project, workspace, session, harness, name, path, scratch, config, text } = plan
+  const { server, project, workspace, session, harness, name, path, scratch, config } = plan
   if (![server, project, harness, workspace, session].every(validId))
     throw new Error("Invalid launch identity")
   const distinct = uuid.test(workspace) && uuid.test(session) && workspace !== session
@@ -70,7 +87,7 @@ function verifyPlan(plan) {
   const local = typeof scratch === "boolean" && nonempty(name) && projectPath(path)
   if (!local) throw new Error("Invalid launch project")
   if (!selections(config, plan.modelField)) throw new Error("Invalid launch configuration")
-  if (!plainPrompt(text)) throw new Error("Expected an ordinary text prompt")
+  if (!promptInput(plan)) throw new Error("Expected an ordinary prompt")
 }
 
 function nonempty(value) {
@@ -88,6 +105,7 @@ function selections(config, modelField = "model") {
 }
 
 function chatTitle(text) {
+  if (text === "") return "New session"
   const [line] = text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "").split("\n", 1)
   let count = 0
   for (const { index } of graphemes.segment(line)) {
@@ -162,27 +180,53 @@ function verifyPane(pane, expected, plan, checkoutId, createdAt) {
     metadata: undefined,
     terminalActivity: undefined,
     liveTitle: undefined,
+    revision: 1,
+    updatedAt: undefined,
     checkoutId,
     createdAt
   })
   if (pane.resourceServerId !== undefined && pane.resourceServerId !== plan.server)
     throw new Error("Chat pane is on another server")
-  if (!Number.isSafeInteger(pane.revision) || pane.revision < 1)
-    throw new Error("Invalid opening pane revision")
 }
 
 function snapshot(value) {
   return record(value) && Number.isSafeInteger(value.eventCursor) && value.eventCursor >= 0
 }
 
-function openingChat({ workspace, session }, navigation) {
-  const ownsChat = (row) => sameId(row.id, workspace) || sameId(row.mainSessionId, session)
-  const inWorkspace = (row) => sameId(row.id, session) || sameId(row.workspaceId, workspace)
-  const pointsHere = (row) => row.resourceKind === "session" && sameId(row.resourceId, session)
+function completeNavigation(navigation) {
+  if (!snapshot(navigation) || navigation.deleted !== undefined) return false
+  const { projects, workspaces, sessions, panes, checkouts } = navigation
+  return (
+    listed(projects) &&
+    listed(workspaces, ["mainSessionId", "defaultCheckoutId"]) &&
+    listed(sessions, ["workspaceId", "checkoutId"]) &&
+    listed(panes, ["resourceId", "checkoutId"]) &&
+    panes.every((row) => nonempty(row.workspaceId)) &&
+    listed(checkouts, ["retiredAt"]) &&
+    checkouts.every((row) => nonempty(row.serverId) && nonempty(row.path))
+  )
+}
+
+function listed(rows, references = []) {
+  if (!Array.isArray(rows)) return false
+  for (const row of rows) {
+    if (!record(row) || !nonempty(row.id)) return false
+    if (references.some((key) => row[key] !== undefined && !nonempty(row[key]))) return false
+  }
+  return true
+}
+
+function openingMatches({ workspace, session }, navigation) {
+  const reserved = (value) => sameId(value, workspace) || sameId(value, session)
+  function matching(rows, fields) {
+    if (!Array.isArray(rows)) return []
+    return rows.filter((row) => fields.some((key) => reserved(row?.[key])))
+  }
   return {
-    workspace: only(navigation.workspaces, ownsChat, "workspace"),
-    session: only(navigation.sessions, inWorkspace, "session"),
-    pane: only(navigation.panes, (row) => inWorkspace(row) || pointsHere(row), "pane")
+    workspace: matching(navigation?.workspaces, ["id", "mainSessionId", "defaultCheckoutId"]),
+    session: matching(navigation?.sessions, ["id", "workspaceId", "checkoutId"]),
+    pane: matching(navigation?.panes, ["id", "workspaceId", "resourceId", "checkoutId"]),
+    checkout: matching(navigation?.checkouts, ["id"])
   }
 }
 
@@ -201,11 +245,15 @@ function verifyProject(plan, projects) {
   if (!validId(local.id)) throw new Error("Invalid project location")
 }
 
-function verifyCheckout({ server, project, path }, checkouts, id) {
+function projectCheckout({ server, project, path }, checkouts, id) {
   const live = (row) => sameId(row.serverId, server) && row.path === path && row.retiredAt == null
+  id ??= checkouts.find(live)?.id
+  if (id === undefined) return undefined
+  if (!validId(id)) throw new Error("Invalid project checkout")
   const checkout = only(checkouts, (row) => sameId(row.id, id) || live(row), "checkout")
   verifyRow("checkout", checkout, { id, projectId: project, serverId: server, path })
   if (checkout.retiredAt !== undefined) throw new Error("Project checkout was retired")
+  return { id, createdAt: checkout.createdAt }
 }
 
 function sameId(value, id) {

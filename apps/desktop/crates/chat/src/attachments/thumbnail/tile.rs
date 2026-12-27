@@ -42,9 +42,13 @@ impl RenderOnce for AttachmentTile {
         div()
             .id(self.id)
             .track_focus(focus)
+            .group("attachment-tile")
             .relative()
             .flex_none()
             .child(self.face)
-            .children(self.remove)
+            .children(
+                self.remove
+                    .map(|button| button.when(focused, |button| button.opacity(1.))),
+            )
     }
 }

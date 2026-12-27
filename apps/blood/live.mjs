@@ -13,10 +13,12 @@ export function liveActions({
   projectNavigation,
   verifyTab,
   catalog,
+  files,
   get,
   post
 }) {
   const delivery = new Delivery({
+    files,
     async check(route) {
       if (routes.get(route.id) !== route) throw new Error("Chat closed")
       const chat = "sessions/" + route.id
@@ -25,6 +27,7 @@ export function liveActions({
         get(chat),
         get(chat + "/queue")
       ])
+      if (routes.get(route.id) !== route) throw new Error("Chat closed")
       verifyTab(route, projectNavigation(info, listing).routes.get(route.id))
       return { navigation: listing, page, queue }
     },
@@ -37,6 +40,7 @@ export function liveActions({
     get,
     post,
     catalog,
+    files,
     delivery,
     projects: launchProjects(view.projects, server, navigation),
     register(plan, listing) {

@@ -11,8 +11,10 @@ import {
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative } from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 
 import { frameData, publishFrame } from "./frame.mjs"
+import { launchPacket } from "./typography.mjs"
 
 test("frame publication rechecks the server after rendering and never replaces a file", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "blood-frame-test-"))
@@ -318,4 +320,33 @@ test("read-only opening frames cannot carry a send ticket or conflict with the p
     frameData(args, navigation, assert.fail, [Buffer.alloc(8193, 97)]),
     /opening/
   )
+})
+
+test("frame attachments include only bounded display data, with separate limits on navigation", async () => {
+  const path = fileURLToPath(new URL("../www/public/codevisor-icon.png", import.meta.url))
+  const args = { ...values, worktree: true, attachment: [path, path, path] }
+  const settings = await frameData(args, navigation, assert.fail)
+  assert.equal(settings.assets.length, 3)
+  assert.equal(new Set(settings.assets.map((a) => a.id)).size, 3)
+  for (const asset of settings.assets) {
+    assert.equal(asset.name, "codevisor-icon.png")
+    assert.ok(asset.width > 0 && asset.width <= 320 && asset.height > 0 && asset.height <= 280)
+    assert.equal(Buffer.from(asset.rgba, "base64").length, asset.width * asset.height * 4)
+  }
+  const packet = launchPacket(settings, "metal")
+  assert.ok(Buffer.byteLength(packet) > 2 ** 20)
+  assert.equal(packet.includes(path), false)
+  assert.equal(JSON.parse(packet).metal, "metal")
+  assert.throws(() => launchPacket({ ...settings, navigation: "a".repeat(2 ** 20) }, ""), /large/)
+  assert.throws(
+    () => launchPacket({ assets: [{ width: 1, height: 1, rgba: "a".repeat(500) }] }, ""),
+    /thumbnail/
+  )
+  for (const change of [
+    { worktree: false },
+    { attachment: [] },
+    { attachment: Array(11).fill(path) },
+    { preview: true }
+  ])
+    await assert.rejects(frameData({ ...args, ...change }, navigation, assert.fail), /attachment/)
 })

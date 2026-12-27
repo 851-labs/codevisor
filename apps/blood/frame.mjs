@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
 import { validId } from "./records.mjs"
+import { Selections } from "./staging.mjs"
 import { launchPacket } from "./typography.mjs"
 
 export const frameOptions = {
@@ -15,6 +16,7 @@ export const frameOptions = {
   models: { type: "boolean" },
   harnesses: { type: "boolean", multiple: true },
   opening: { type: "boolean", multiple: true },
+  attachment: { type: "string", multiple: true },
   effort: { type: "string" },
   "draft-stdin": { type: "boolean" },
   preview: { type: "boolean" },
@@ -110,17 +112,37 @@ export async function frameData(values, navigation, open, input = process.stdin)
       throw new Error("Draft text needs a visible composer.")
     frame.draft = await readDraft(input)
   }
+  if (values.attachment) {
+    if (
+      !values.worktree ||
+      values.preview ||
+      values.follow != null ||
+      values.harnesses ||
+      values.attachment.length < 1 ||
+      values.attachment.length > 10
+    )
+      throw new Error("Use one to ten --attachment paths in a worktree composer.")
+    const files = new Selections({ maxBytes: 32 * 1024 * 1024 })
+    try {
+      frame.assets = []
+      for (const path of values.attachment) frame.assets.push(await files.stage(resolve(path)))
+    } finally {
+      await files.close()
+    }
+  }
   if (values.opening) {
     if (
       values.opening.length !== 1 ||
       values.models ||
       !values.harness ||
       !values.model ||
-      !frame.draft?.trim() ||
-      Buffer.byteLength(frame.draft) > 8192 ||
+      (!frame.draft?.trim() && !frame.assets?.length) ||
+      Buffer.byteLength(frame.draft ?? "") > 8192 ||
       navigation.launch
     ) {
-      throw new Error("Use --opening once with --draft-stdin, --harness and --model in New Chat.")
+      throw new Error(
+        "Use --opening once with --harness, --model and either --draft-stdin or --attachment in New Chat."
+      )
     }
     frame.opening = true
   }

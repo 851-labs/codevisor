@@ -1,3 +1,4 @@
+mod attach;
 mod commands;
 mod compact;
 mod drop_target;
@@ -14,6 +15,7 @@ pub use crate::queue::{opening_row, queue_rows, queue_surface};
 pub use crate::quotes::{QuoteLinks, clipboard as quote_clipboard, paste as paste_quote};
 pub use crate::slash::ComposerSkills;
 pub use crate::upload::MAX_FILES;
+pub use attach::AttachButton;
 pub use commands::{ComposerConfig, Selection, Suggestions};
 pub use drop_target::{drop_overlay, dropped_paths};
 #[cfg(target_os = "linux")]
@@ -231,14 +233,22 @@ impl Render for ChatPane {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
-                focus::transcript_surface(cx)
-                    .relative()
+                column()
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .overflow_hidden()
-                    .child(self.transcript.clone())
-                    .children(self.live_preview(cx)),
+                    .items_center()
+                    .child(
+                        focus::transcript_surface(cx)
+                            .relative()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(self.transcript.clone())
+                            .children(self.live_preview(cx)),
+                    )
+                    .children(self.pending_messages(cx)),
             )
             .child(dock)
             .children(self.setup_sheet(cx))
@@ -343,7 +353,7 @@ impl ChatPane {
         let card = card
             .relative()
             .flex_none()
-            .when(self.menu.visible() || self.loading_commands(), |s| {
+            .when(self.menu.has_commands() || self.loading_commands(), |s| {
                 s.child(self.popup(cx))
             });
         self.bindings(card, cx)

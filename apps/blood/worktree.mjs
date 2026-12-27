@@ -7,6 +7,7 @@ import { harnessPanel } from "./harness-panel.mjs"
 import { chatCheckout, Inspector } from "./inspector.mjs"
 import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
+import { Selections } from "./staging.mjs"
 
 function unique(rows) {
   const byId = new Map()
@@ -288,12 +289,38 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
       throw new Error("Worktree machine changed")
   }
   const stop = new AbortController()
+  const files = new Selections({
+    maxBytes: after.maxUploadBytes,
+    send: live ? upload : undefined
+  })
+  async function upload({ name, sizeBytes, mimeType }, body) {
+    stop.signal.throwIfAborted()
+    await checkMachine()
+    const path = "http://127.0.0.1:" + record.port + "/v1/files?name=" + encodeURIComponent(name)
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": mimeType, "Content-Length": String(sizeBytes) },
+      body,
+      duplex: "half",
+      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(120000)]),
+      redirect: "error"
+    })
+    if (response.status !== 201) {
+      await response.body?.cancel()
+      throw new Error("Upload declined")
+    }
+    const data = await readJson(response, 65536)
+    await checkMachine()
+    stop.signal.throwIfAborted()
+    return data
+  }
   let catalog
   let actions
   if (live) {
     const { liveActions } = await import("./live.mjs")
     actions = liveActions({
       info: after,
+      files,
       navigation,
       view,
       routes,
@@ -421,6 +448,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
         await checkMachine()
         return older
       })
+      reply.edited = delivery.edited(expected)
       reply.ticket = delivery.offer(expected, listing, page)
       reply.following = following(page)
       reply.cursor =
@@ -434,12 +462,16 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
   }
   return {
     snapshot: view,
+    files,
     verify: checkMachine,
     open,
     favicon,
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
     toggle: manageHarnesses ? harnesses.change : undefined,
-    close: () => stop.abort()
+    async close() {
+      stop.abort()
+      await files.close()
+    }
   }
 }

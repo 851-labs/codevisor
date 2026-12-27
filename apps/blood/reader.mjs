@@ -3,6 +3,7 @@ import { once } from "node:events"
 import { createInterface } from "node:readline"
 
 import { validId } from "./records.mjs"
+import { selection } from "./staging.mjs"
 
 export async function submission(line, submit) {
   const failed = { route: "@send", ok: false }
@@ -35,9 +36,18 @@ export async function opening(line, start) {
   }
 }
 
-export async function runReader(program, cwd, input, open, { submit, start, favorite, toggle }) {
+export async function runReader(
+  program,
+  cwd,
+  input,
+  open,
+  { submit, start, favorite, toggle, files, close }
+) {
   const child = spawn(program, ["--reader"], { cwd, stdio: ["pipe", "pipe", "inherit"] })
-  const done = once(child, "close")
+  const done = once(child, "close").then(async (result) => {
+    await close?.()
+    return result
+  })
   const ids = createInterface({ input: child.stdout, crlfDelay: Infinity })
   child.stdin.on("error", (error) => {
     if (error.code !== "EPIPE") console.error("Unable to deliver worktree data")
@@ -45,6 +55,12 @@ export async function runReader(program, cwd, input, open, { submit, start, favo
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
+      if (route.startsWith("@stage:")) {
+        const reply = await selection(route, files)
+        if (child.stdin.destroyed) break
+        child.stdin.write(JSON.stringify(reply) + "\n")
+        continue
+      }
       if (route.startsWith("@toggle:")) {
         const reply = (await toggle?.(route)) ?? { route: "@toggle", ok: false }
         if (child.stdin.destroyed) break

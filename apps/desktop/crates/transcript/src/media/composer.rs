@@ -68,12 +68,7 @@ impl ComposerFile {
             match source {
                 Thumbnail::Model(poster) => poster.load(&client).await,
                 Thumbnail::Media(Source::Device(file), _) => {
-                    let edge = if kind.is_picture() {
-                        THUMBNAIL_EDGE
-                    } else {
-                        POSTER_EDGE
-                    };
-                    file.thumbnail(kind, edge).await
+                    file.thumbnail(kind, POSTER_EDGE).await
                 }
                 Thumbnail::Media(source @ Source::File(_), _)
                     if matches!(kind, Kind::Video | Kind::Pdf) =>

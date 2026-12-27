@@ -1,3 +1,5 @@
+mod local_image;
+
 use super::{
     DeviceFile, Kind, Source,
     device::{ATTACHMENT_LIMIT, Input},
@@ -50,15 +52,11 @@ impl DeviceFile {
         if kind == Kind::Pdf {
             return super::pdf::poster(self, edge).await;
         }
+        if kind == Kind::Image {
+            return local_image::thumbnail(self, edge).await;
+        }
         let data = self.bytes(POSTER_LIMIT).await?;
-        tokio::task::spawn_blocking(move || {
-            if kind == Kind::Svg {
-                picture::vector(&data, edge)
-            } else {
-                picture::thumbnail(&data, edge)
-            }
-        })
-        .await?
+        tokio::task::spawn_blocking(move || picture::vector(&data, edge)).await?
     }
 }
 

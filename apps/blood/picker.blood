@@ -7,7 +7,7 @@ namespace codevisor
 }
 
 fn has_picker(menu: Menu) -> bool {
-    menu == .Models || menu == .Effort || menu == .Projects
+    menu == .Models || menu == .Effort || menu == .Projects || menu == .Attach
 }
 
 fn picker_id() -> ui.Id {
@@ -33,9 +33,16 @@ fn picker_anchor(menu: Menu) -> ui.Id {
     form.child("card").child("content").child("tools").child(if menu == .Effort { "reasoning" } else { "model" })
 }
 
+fn attachment_anchor(target: Option<u64>) -> ui.Id {
+    let key = if target is .Some(i) { "draft-${i}" } else { "form" }
+    content_id().child("main").child(key).child("card").child("content").child("tools").child("attach")
+}
+
 fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if !has_picker(s.menu) { return false }
-    let anchor = scene.rect_of(picker_anchor(s.menu))
+    let anchor = if s.menu == .Attach {
+        scene.rect_of(attachment_anchor(s.active_draft))
+    } else { scene.rect_of(picker_anchor(s.menu)) }
     if s.menu == .Models && anchor is .Some(chip) {
         anchor = .Some(ui.Rect { w: chip.w - 2.0, ..chip })
     }
@@ -60,6 +67,7 @@ fn picker_bounds(anchor: Option<ui.Rect>, size: ui.Size, desired: ui.Size) -> ui
 }
 
 fn preferred_picker(s: State) -> ui.Size {
+    if s.menu == .Attach { return ui.Size { w: 172.0, h: 64.0 } }
     if s.menu == .Effort && s.model is .Some(choice) {
         let count = s.navigation.catalog[choice.provider].efforts.len()
         return ui.Size { w: 190.0, h: count.to_f32() * 26.0 + 12.0 }
@@ -94,6 +102,7 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
                 .Models => model_menu(s, rect.h, rect.w, mut v)
                 .Effort => effort_menu(s, rect.h, mut v)
                 .Projects => project_menu(s, rect.h, mut v)
+                .Attach => attachment_menu(s, mut v)
                 _ => {}
             }
         }
