@@ -18,10 +18,10 @@ public enum SidebarItemAvailability: Hashable, Sendable {
 
   public init(_ listing: Listing, on machine: Machine) {
     switch (listing, machine) {
-    case (_, .unknown), (_, .unreachable), (.hidden, _): self = .gone
+    case (_, .unknown), (.hidden, _): self = .gone
     case (.listed, _): self = .available
     case (.missing, .connecting): self = .pending
-    case (.missing, .reachable): self = .gone
+    case (.missing, .reachable), (.missing, .unreachable): self = .gone
     }
   }
 }
