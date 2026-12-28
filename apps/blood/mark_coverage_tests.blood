@@ -1,0 +1,125 @@
+namespace codevisor
+
+struct MarkProbe {
+    view: ui.View<Msg> = ui.View.new<Msg>(4, 24.0, 24.0)
+}
+
+fn mark_probe(name: str, weight: u8 = 0) -> MarkProbe {
+    let probe = MarkProbe {}
+    weighted_symbol(mut probe.view, "glyph", name, 19.0, 24.0, weight, 0x123456)
+    assert probe.view.decl.icons.is_empty()
+    for canvas in probe.view.decl.canvases { assert canvas.dropped == 0 }
+    move probe
+}
+
+fn MarkProbe.covers(probe: MarkProbe, x: f32, y: f32) -> bool {
+    let point = ui.canvas.Pt.new(x, y)
+    for item in probe.view.decl.tris {
+        if mark_triangle_covers(item.tri, point) { return true }
+    }
+    for stroke in probe.view.decl.strokes {
+        if mark_stroke_covers(stroke, point) { return true }
+    }
+    false
+}
+
+priv fn mark_edge_side(a: [f32; 2], b: [f32; 2], p: ui.canvas.Pt) -> f32 {
+    (b[0] - a[0]) * (p.y - a[1]) - (b[1] - a[1]) * (p.x - a[0])
+}
+
+priv fn mark_triangle_covers(tri: ui.engine.TriInst, p: ui.canvas.Pt) -> bool {
+    let a = std.simd.f32x2.to_array(tri.a)
+    let b = std.simd.f32x2.to_array(tri.b)
+    let c = std.simd.f32x2.to_array(tri.c)
+    let ab = mark_edge_side(a, b, p)
+    let bc = mark_edge_side(b, c, p)
+    let ca = mark_edge_side(c, a, p)
+    let clockwise = ab >= 0.0 && bc >= 0.0 && ca >= 0.0
+    let counterclockwise = ab <= 0.0 && bc <= 0.0 && ca <= 0.0
+    clockwise || counterclockwise
+}
+
+priv fn mark_stroke_covers(stroke: ui.engine.StrokeInst, p: ui.canvas.Pt) -> bool {
+    let ctrl = std.simd.f32x4.to_array(stroke.ctrl)
+    let end = std.simd.f32x4.to_array(stroke.end_w)
+    let radius = end[2]
+    if std.simd.u32x4.to_array(stroke.meta)[3] == ui.engine.STROKE_ARC {
+        let center = ui.canvas.Pt.new(ctrl[0], ctrl[1])
+        return (ui.canvas.Pt.dist(p, center) - end[0]).abs() <= radius
+    }
+
+    let steps = 32u64
+    for i in 0..(steps + 1) {
+        let t = i.to_f32() / steps.to_f32()
+        let u: f32 = 1.0 - t
+        let x = u * u * ctrl[0] + 2.0 * u * t * ctrl[2] + t * t * end[0]
+        let y = u * u * ctrl[1] + 2.0 * u * t * ctrl[3] + t * t * end[1]
+        if ui.canvas.Pt.dist(p, ui.canvas.Pt.new(x, y)) <= radius { return true }
+    }
+    false
+}
+
+test "previous and next tab have full shafts and opposing arrowheads inside the frame" {
+    let left = mark_probe("arrow.left.square")
+    let right = mark_probe("arrow.right.square")
+    assert left.covers(3.5, 12.0) && right.covers(20.5, 12.0)
+    assert left.covers(15.5, 12.0) && right.covers(8.5, 12.0)
+    for y in [10.0f32, 14.0f32] {
+        assert left.covers(9.3, y) && !left.covers(14.7, y)
+        assert right.covers(14.7, y) && !right.covers(9.3, y)
+    }
+}
+
+test "new tab places a plus on the front square and close tab crosses a single square" {
+    let add = mark_probe("plus.square.on.square")
+    assert add.covers(10.0, 3.0) && add.covers(12.0, 8.0)
+    assert add.covers(14.5, 17.0) && add.covers(17.0, 14.5)
+    assert !add.covers(12.0, 12.0)
+
+    let close = mark_probe("xmark.square")
+    assert close.covers(12.0, 3.5) && close.covers(12.0, 12.0)
+    assert close.covers(9.0, 9.0) && close.covers(15.0, 9.0)
+    assert !close.covers(12.0, 8.0)
+}
+
+test "float shows window controls and return points out of the lower right inset" {
+    let floating = mark_probe("macwindow.on.rectangle")
+    for x in [10.6f32, 14.0f32, 17.4f32] { assert floating.covers(x, 7.0) }
+    assert floating.covers(12.0, 15.8) && floating.covers(12.0, 20.3)
+    assert !floating.covers(12.0, 18.0)
+
+    let dock = mark_probe("pip.exit")
+    assert dock.covers(16.0, 12.5) && !dock.covers(16.0, 16.0)
+    assert dock.covers(10.0, 10.7) && dock.covers(7.1, 11.3) && dock.covers(10.7, 8.0)
+}
+
+test "go to line puts a forward triangle beside the first text line" {
+    let go = mark_probe("text.line.first.and.arrowtriangle.forward")
+    assert go.covers(4.0, 4.5) && go.covers(4.0, 7.7)
+    assert !go.covers(9.5, 6.1) && go.covers(15.0, 6.1)
+    assert go.covers(5.0, 12.4) && go.covers(5.0, 18.7)
+}
+
+test "download leaves space above its baseline even in bold" {
+    let download = mark_probe("arrow.down.to.line", 3)
+    assert download.covers(12.0, 15.5) && !download.covers(12.0, 18.0)
+    assert download.covers(6.0, 20.5) && download.covers(18.0, 20.5)
+}
+
+test "the Codevisor silhouette keeps its split top, visor opening and arched base in bold" {
+    let logo = mark_probe("codevisor.mark", 3)
+    assert logo.covers(6.5, 7.0) && logo.covers(17.0, 7.0)
+    assert !logo.covers(11.8, 7.0) && !logo.covers(19.0, 10.7)
+    assert logo.covers(6.0, 19.0) && logo.covers(18.0, 19.0)
+    assert !logo.covers(12.0, 19.0)
+}
+
+test "network servers have three open nodes with gaps between the connecting dots" {
+    let network = mark_probe("point.3.connected.trianglepath.dotted", 3)
+    assert network.covers(12.0, 7.0) && !network.covers(12.0, 4.9)
+    for x in [4.7f32, 19.3f32] {
+        assert network.covers(x, 16.5) && !network.covers(x, 18.6)
+    }
+    assert network.covers(9.2, 10.1) && network.covers(14.8, 10.1)
+    assert network.covers(10.2, 18.6) && !network.covers(12.0, 18.6)
+}

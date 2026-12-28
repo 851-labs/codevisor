@@ -48,7 +48,7 @@ test "sidebar status glyphs and chat markers keep the leading slot fixed in eith
         s.colors = palette(dark)
         scene.invalidate()
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-        assert declared_text(scene, row.child("working")) == "⠋"
+        expect_working(scene, row.child("working"), ink(s.colors.muted), "124")
         let sub = row.child("detail").child("subtitle")
         assert declared_text(scene, sub.child("status")) == "Working 3m 4s"
         assert declared_text(scene, sub.child("project")) == " · Demo"
@@ -142,13 +142,13 @@ test "the sidebar clock respects reduce motion and only redraws visible time cha
     defer std.sync.Channel.release(move requests)
     defer std.sync.Channel.release(move replies)
     let _ = sidebar_tick(mut s, requests, replies, 1250)
-    assert braille(s.pulse.frame) == "⠋"
+    assert s.pulse.frame == 0
     assert !sidebar_tick(mut s, requests, replies, 1374)
     assert sidebar_tick(mut s, requests, replies, 1375)
-    assert braille(s.pulse.frame) == "⠙"
+    assert s.pulse.frame == 1
     s.pulse.reduced = true
     assert sidebar_tick(mut s, requests, replies, 1380)
-    assert braille(s.pulse.frame) == "⠋"
+    assert s.pulse.frame == 0
     assert !sidebar_tick(mut s, requests, replies, 2249)
     assert sidebar_tick(mut s, requests, replies, 2250)
     assert status_text(s.navigation.workspaces[0], s.navigation.observed_ms) == "Working 3m 5s"

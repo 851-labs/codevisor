@@ -141,12 +141,12 @@ fn idle_reader(s: State) -> bool {
 fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64) -> bool {
     let before = s.navigation.observed_ms
     let first = s.pulse.last == 0
-    let tick = now / 125 != s.pulse.last / 125
+    let tick = now / WORKING_FRAME_MS != s.pulse.last / WORKING_FRAME_MS
     if first { s.pulse.due = now + 3000 }
     if !first && now >= s.pulse.last && before > 0 {
         s.navigation.observed_ms += (now - s.pulse.last).to_i64()
     }
-    s.pulse.last = now
+    let animate = step_working_frame(mut s.pulse, now)
     let changed = false
     let corrected = false
     if s.pulse.pending {
@@ -183,9 +183,6 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         s.pulse.pending = requests.try_send("@sidebar") is .Ok
         if !s.pulse.pending { s.pulse.due = now + 1000 }
     }
-    let frame = if s.pulse.reduced { 0u64 } else { (now / 125) % 10 }
-    let animate = frame != s.pulse.frame
-    s.pulse.frame = frame
     if !changed && !tick && !animate && !corrected { return false }
     let redraw = changed || redraw_activity(s, s.pulse.painted_ms, animate)
     s.pulse.painted_ms = s.navigation.observed_ms

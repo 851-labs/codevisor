@@ -1,0 +1,75 @@
+namespace codevisor
+
+fn expect_working(scene: ui.Scene<Msg>, id: ui.Id, tint: ui.Color, dots: str, density: f32 = 1.0) {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return }
+    assert rect.w == 18.0 && rect.h == 18.0 && declared_text(scene, id).is_empty()
+    assert scene.a11y.node(id) is .None && scene.control(id) is .None
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(id) else { assert false; return }
+    for record in decl.canvases {
+        if record.node != node { continue }
+        assert record.dropped == 0 && !record.drifts && (record.to - record.from).to_u64() == dots.len()
+        for j in 0..dots.len() {
+            let stroke = decl.strokes[record.from.to_u64() + j]
+            let rgba = std.simd.f16x4.to_array(stroke.ink)
+            assert rgba[0] == tint.r.to_f16() && rgba[1] == tint.g.to_f16()
+            assert rgba[2] == tint.b.to_f16() && rgba[3] == tint.a.to_f16()
+            let point = std.simd.f32x4.to_array(stroke.ctrl)
+            let width = std.simd.f32x4.to_array(stroke.end_w)[2] * 2.0
+            let pos = dots.byte(j) - 49u8
+            let first = if density == 2.0 { ui.canvas.Pt.new(6.86, 6.0) } else { ui.canvas.Pt.new(7.11, 6.5) }
+            let x = first.x + if pos >= 3 { 3.33f32 } else { 0.0f32 }
+            let y = first.y + (pos.to_u64() % 3).to_f32() * 3.34
+            assert (point[0] - x).abs() < 0.05 && (point[1] - y).abs() < 0.05
+            assert width > 1.8 && width < 1.95
+        }
+        return
+    }
+    assert false
+}
+
+priv fn draw_dot_sample(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        working_mark(s, ink(0x757575), mut v)
+    }
+}
+
+test "working uses the ten Swift dot patterns at both densities and freezes for limited motion" {
+    let patterns = ["124", "145", "1456", "456", "3456", "356", "236", "1236", "123", "1234"]
+    let scene = ui.Scene.new<Msg>(18.0, 18.0)
+    let s = State {}
+    let shell = ui.FakeShell {}
+    for density in [1.0f32, 2.0f32] {
+        s.density = density
+        for pref in [ui.MotionPref.Full, ui.MotionPref.Instant, ui.MotionPref.Reduced] {
+            scene.prefer(pref)
+            for i in 0..11 {
+                s.pulse.frame = i
+                scene.invalidate()
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_dot_sample)
+                let dots = if pref == .Full { patterns[i % 10].clone() } else { "124" }
+                expect_working(scene, ui.key("root").child("working"), ink(0x757575), dots, density)
+            }
+        }
+    }
+}
+
+test "the workspace owns the working label while its leading mark stays decorative in both themes" {
+    let workspace = Workspace { id: "sample", name: "Sample", project: "", mark: "working", status: "working" }
+    let s = State { navigation: Navigation { workspaces: [move workspace] } }
+    let row = workspace_list_id(s).child("sample")
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    scene.prefer(.Instant)
+    for dark in [false, true] {
+        s.colors = palette(dark)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        expect_working(scene, row.child("working"), ink(s.colors.muted), "124")
+        let .Some(node) = scene.a11y.node(row) else { assert false; return }
+        let start = node.value_at.to_u64()
+        let bytes = scene.a11y.curr.name_bytes()
+        assert (std.bytes.to_str(bytes[start..(start + node.value_len.to_u64())]) ?? "") == "Sample, Working"
+        assert scene.a11y.speak(row).contains("Sample, Working")
+    }
+}

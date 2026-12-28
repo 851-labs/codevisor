@@ -168,7 +168,7 @@ fn new_tab_commands(s: State, mut items: Vec<CommandChoice>) {
     for placement in [TabPlacement.Tab, TabPlacement.Right, TabPlacement.Below] {
         if !tab_available(s, placement) { continue }
         let (title, keys, glyph) = match placement {
-            .Tab => ("New Tab", "⌘T", "plus")
+            .Tab => ("New Tab", "⌘T", "plus.square.on.square")
             .Right => ("Split Right", "⌘D", "rectangle.split.2x1")
             .Below => ("Split Below", "⇧⌘D", "rectangle.split.1x2")
         }

@@ -1,0 +1,48 @@
+namespace codevisor
+
+priv const SIDEBAR_SOURCE_OPACITY: f32 = 0.4
+const SIDEBAR_SETTLE_MS: u64 = 250
+
+fn drag_opacity(s: State, kind: SidebarKind, id: str, mut v: ui.View<Msg>) -> f32 {
+    let lifted = s.lift is .Some(lift) && lift.moving && lift.item.kind == kind && lift.item.id == id
+    let target: f32 = if lifted { SIDEBAR_SOURCE_OPACITY } else { 1.0 }
+    if !animate_sidebar_lift(s, v) { return target }
+
+    let key = match kind {
+        .Section => "lift:section:${id}"
+        .Workspace => "lift:workspace:${id}"
+        .Tab => "lift:tab:${id}"
+    }
+    std.num.clamp(v.spring(key, target, SWIFT_QUICK), SIDEBAR_SOURCE_OPACITY, 1.0)
+}
+
+fn sidebar_lift_box(s: State, mut v: ui.View<Msg>) -> ui.Box {
+    let animate = animate_sidebar_lift(s, v)
+    let dropping = s.lift is .Some(lift) && lift.event.kind == .End
+    let style = v.style(ui.Style {
+        blocks_input: false, fade_enter: animate, fade_exit: animate && dropping
+        transition: if animate { .Curve(SWIFT_QUICK.enter) } else { .Snap }
+    })
+    ui.Box { h: .Fill, style }
+}
+
+fn toggle_sidebar_heading(mut s: State, key: str) {
+    let guarded = key.starts_with("section:") || key.starts_with("project:") || key == "machine:local"
+    if guarded && !sidebar_allows_toggle(s) { return }
+    toggle_section(mut s, key)
+}
+
+fn expire_sidebar_drop(mut s: State, now: u64) {
+    let .Some(dropped) = s.sidebar_drop_ns else { return }
+    let elapsed_ms = std.u64.saturating_sub(now, dropped) / 1_000_000
+    if elapsed_ms >= SIDEBAR_SETTLE_MS { s.sidebar_drop_ns = .None }
+}
+
+priv fn animate_sidebar_lift(s: State, v: ui.View<Msg>) -> bool {
+    !s.pulse.reduced && v.springs.pref == .Full && v.now_ns != 0
+}
+
+priv fn sidebar_allows_toggle(s: State) -> bool {
+    if s.lift is .Some(lift) && lift.moving { return false }
+    s.sidebar_drop_ns is .None
+}

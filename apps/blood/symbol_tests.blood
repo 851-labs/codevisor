@@ -66,3 +66,28 @@ test "workspace details distinguish Git branches from worktrees and reflect the 
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     expect_mark(scene, machine, "laptopcomputer", 13.0, 0, .Some(tint))
 }
+
+test "bold stop has a solid center and leaves the corners and outer margin clear" {
+    let stop = mark_probe("stop.fill", 3)
+    assert stop.covers(12.0, 12.0)
+    for edge in [4.0f32, 20.0f32] {
+        assert stop.covers(edge, 12.0) && stop.covers(12.0, edge)
+        assert !stop.covers(edge, edge)
+    }
+    assert !stop.covers(2.0, 12.0) && !stop.covers(22.0, 12.0)
+}
+
+test "regular and bold question bubbles keep the hook, dot and frame separate in both polarities" {
+    for weight in [0u8, 3u8] {
+        let outline = mark_probe("questionmark.bubble", weight)
+        let filled = mark_probe("questionmark.bubble.fill", weight)
+        assert !outline.covers(6.0, 10.0) && filled.covers(6.0, 10.0)
+        assert outline.covers(14.7, 8.5) && !filled.covers(14.7, 8.5)
+        for y in [6.6f32, 11.2f32, 15.0f32] {
+            assert outline.covers(12.0, y) && !filled.covers(12.0, y)
+        }
+        for y in [4.9f32, 12.9f32, 13.5f32, 16.8f32] {
+            assert !outline.covers(12.0, y) && filled.covers(12.0, y)
+        }
+    }
+}

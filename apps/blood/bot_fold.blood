@@ -1,0 +1,69 @@
+namespace codevisor
+
+@derive(Copy) struct BotPlacement {
+    height: f32
+    gap: f32
+    opacity: f32
+    enabled: bool
+}
+
+priv const BOT_ROW_HEIGHT: f32 = 80.0
+priv const BOT_ROW_STRIDE: f32 = BOT_ROW_HEIGHT + 2.0
+
+@derive(Copy, Eq) priv struct BotFold {
+    visible: bool
+    progress: f32
+}
+
+fn bot_placements(list: BotList, reduced: bool, mut v: ui.View<Msg>) -> Vec<BotPlacement> {
+    if list.rows.is_empty() { return [] }
+    let animate = !reduced && v.now_ns != 0 && v.springs.pref == .Full
+    let frames = Vec.with_capacity<BotPlacement>(list.rows.len())
+    let block = bot_fold(list, 0, animate, mut v)
+    for i in 1..list.rows.len() {
+        let next = bot_fold(list, i, animate, mut v)
+        let same_section = list.rows[i].heading.is_empty() && list.rows[i].section == list.rows[i - 1].section
+        if same_section && block == next { continue }
+
+        block.place(mut frames, i)
+        block = next
+    }
+    block.place(mut frames, list.rows.len())
+    move frames
+}
+
+fn BotPlacement.row(frame: BotPlacement, mut v: ui.View<Msg>, key: str, box: ui.Box, contents: |mut ui.View<Msg>| -> ()) {
+    let row = box.with_h(.Fixed(BOT_ROW_HEIGHT))
+    if frame.height == BOT_ROW_HEIGHT {
+        v.row(key, row) { mut v => contents(mut v) }
+        return
+    }
+
+    v.col(key, ui.Box { h: .Fixed(frame.height), style: box.style }) { mut v =>
+        v.row("contents", row.with_style(ui.StyleId.none())) { mut v => contents(mut v) }
+    }
+}
+
+priv fn bot_fold(list: BotList, i: u64, animate: bool, mut v: ui.View<Msg>) -> BotFold {
+    let row = list.rows[i]
+    let visible = bot_visible(list, i)
+    let target: f32 = if visible { 1.0 } else { 0.0 }
+    if !animate || row.section.is_empty() { return BotFold { visible, progress: target } }
+
+    let progress = v.spring("bot-fold:${row.section}:${row.id}", target, SWIFT_REFLOW)
+    BotFold { visible, progress: ui.clamp01(progress) }
+}
+
+priv fn BotFold.place(block: BotFold, mut frames: Vec<BotPlacement>, end: u64) {
+    let first = frames.len()
+    let extent = (end - first).to_f32() * BOT_ROW_STRIDE * block.progress
+    for i in first..end {
+        let top = (i - first).to_f32() * BOT_ROW_STRIDE
+        let shown = std.num.clamp(extent - top, 0.0, BOT_ROW_STRIDE)
+        frames.push(BotPlacement {
+            height: std.num.min(shown, BOT_ROW_HEIGHT)
+            gap: ui.nonneg_f32(shown - BOT_ROW_HEIGHT)
+            opacity: block.progress, enabled: block.visible
+        })
+    }
+}

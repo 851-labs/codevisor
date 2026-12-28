@@ -1,0 +1,99 @@
+namespace codevisor
+
+struct SidebarRowList {
+    reduced: bool
+    spacing: f32 = 1.0
+    folding: Vec<SidebarFoldRow> = []
+}
+
+@derive(Copy, Eq) priv struct SidebarVisibility {
+    visible: bool
+    progress: f32
+}
+
+@derive(Copy) priv struct SidebarFoldRow {
+    clip: u64
+    visibility: SidebarVisibility
+    height: f32
+}
+
+fn SidebarRowList.gap(list: SidebarRowList, mut v: ui.View<Msg>) {
+    if list.spacing > 0.0 {
+        v.hstack_box(ui.Box { h: .Fixed(list.spacing) }) { mut _v => }
+    }
+}
+
+fn SidebarRowList.row(mut list: SidebarRowList, key: str, visible: bool, mut v: ui.View<Msg>, content: |mut ui.View<Msg>| -> ()) {
+    let visibility = list.visibility(key, visible, mut v)
+    if !visible && visibility.progress == 0.0 { return }
+
+    let clip = sidebar_row_clip(key, list.spacing, visibility, mut v)
+    let .Some(row) = draw_in_list_scope(clip, mut v, content) else { return }
+    if visibility.progress == 1.0 { return }
+    if v.decl.h[row] is .Fixed { pt } {
+        list.folding.push(SidebarFoldRow { clip, visibility, height: list.spacing + pt })
+    }
+}
+
+fn SidebarRowList.layout(list: SidebarRowList, mut v: ui.View<Msg>) {
+    let rows = list.folding
+    let first = 0u64
+    while first < rows.len() {
+        let end = first + 1
+        let height = rows[first].height
+        while end < rows.len() && rows[end].follows(rows[end - 1], v) {
+            height += rows[end].height
+            end += 1
+        }
+
+        let remaining = height * rows[first].visibility.progress
+        for i in first..end {
+            let shown = std.num.min(remaining, rows[i].height)
+            v.decl.h[rows[i].clip] = .Fixed(shown)
+            remaining -= shown
+        }
+        first = end
+    }
+}
+
+priv fn SidebarRowList.visibility(list: SidebarRowList, key: str, visible: bool, mut v: ui.View<Msg>) -> SidebarVisibility {
+    let target: f32 = if visible { 1.0 } else { 0.0 }
+    if list.reduced || v.springs.pref != .Full {
+        return SidebarVisibility { visible, progress: target }
+    }
+    let token = if v.now_ns == 0 { motion.INSTANT } else { SWIFT_REFLOW }
+    let progress = v.spring("fold:${key}", target, token)
+    SidebarVisibility { visible, progress: if v.now_ns == 0 { target } else { ui.clamp01(progress) } }
+}
+
+priv fn sidebar_row_clip(key: str, spacing: f32, visibility: SidebarVisibility, mut v: ui.View<Msg>) -> u64 {
+    let clip = v.node_count()
+    let anchor = v.scope_id().child(key)
+    let style = if visibility.progress < 1.0 {
+        v.style(ui.Style { clip_children: true, opacity: visibility.progress })
+    } else { ui.StyleId.none() }
+    let box = ui.Box { pad: ui.Insets { top: spacing }, style }
+    v.col_at("fold", anchor.bits, box) { mut _v => }
+    if !visibility.visible {
+        v.describe(ui.DISABLED, "")
+        v.decorative()
+    }
+    clip
+}
+
+priv fn draw_in_list_scope(clip: u64, mut v: ui.View<Msg>, content: |mut ui.View<Msg>| -> ()) -> Option<u64> {
+    let row = v.node_count()
+    content(mut v)
+    if row == v.node_count() {
+        v.decl.h[clip] = .Fixed(0.0)
+        return .None
+    }
+
+    v.decl.parent[row] = clip.to_u32()
+    v.decl.end[clip] = v.node_count().to_u32()
+    .Some(row)
+}
+
+priv fn SidebarFoldRow.follows(row: SidebarFoldRow, previous: SidebarFoldRow, v: ui.View<Msg>) -> bool {
+    row.visibility == previous.visibility && row.clip == v.decl.end[previous.clip].to_u64()
+}

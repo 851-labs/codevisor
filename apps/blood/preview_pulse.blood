@@ -1,0 +1,105 @@
+namespace codevisor
+
+fn refresh_preview_pulse(mut room: PreviewRoom, mut s: State, now: u64) -> bool {
+    if !s.demonstration { return false }
+
+    let animate = step_working_frame(mut s.pulse, now)
+    let working = preview_working_routes(room, now)
+    let redraw = false
+    for i in 0..s.navigation.workspaces.len() {
+        if refresh_preview_workspace(mut s, i, working, animate) { redraw = true }
+    }
+    redraw
+}
+
+priv fn preview_working_routes(room: PreviewRoom, now: u64) -> Vec<str> {
+    let routes = Vec.new<str>()
+    for chat in room.chats {
+        let .Some(turn) = chat.pending else { continue }
+        if std.u64.saturating_sub(now, turn.sent) < PREVIEW_REPLY_MS {
+            routes.push(chat.route())
+        }
+    }
+    move routes
+}
+
+priv fn refresh_preview_workspace(mut s: State, i: u64, working: Vec<str>, animate: bool) -> bool {
+    let redraw = false
+    if preview_home_changed(mut s.navigation.workspaces[i], working, animate) {
+        redraw = preview_mark_visible(s, i, .None)
+    }
+
+    for j in 0..s.navigation.workspaces[i].tabs.len() {
+        if !preview_tab_changed(mut s.navigation.workspaces[i].tabs[j], working, animate) { continue }
+        if !redraw && preview_mark_visible(s, i, .Some(j)) { redraw = true }
+    }
+    for j in 0..s.navigation.workspaces[i].closed.len() {
+        let _ = preview_tab_changed(mut s.navigation.workspaces[i].closed[j].tab, working, false)
+    }
+    redraw
+}
+
+priv fn preview_home_changed(mut w: Workspace, working: Vec<str>, animate: bool) -> bool {
+    let .Some(home) = w.home else { return false }
+    if home.kind != "chat" { return false }
+    let busy = working.contains(home.id)
+    let mark = if busy { "working" } else { "" }
+    let changed = false
+    if home.mark != mark {
+        let next = home.clone()
+        next.mark = mark.clone()
+        w.home = .Some(move next)
+        changed = true
+    }
+    if w.mark != mark || w.status != mark {
+        w.mark = mark.clone()
+        w.status = mark.clone()
+        changed = true
+    }
+    changed || (busy && animate)
+}
+
+priv fn preview_tab_changed(mut tab: Tab, working: Vec<str>, animate: bool) -> bool {
+    if tab.kind != "chat" { return false }
+    let busy = working.contains(tab.id)
+    let mark = if busy { "working" } else { "" }
+    if tab.mark == mark { return busy && animate }
+    tab.mark = move mark
+    true
+}
+
+priv fn preview_mark_visible(s: State, i: u64, tab: Option<u64>) -> bool {
+    if !s.pulse.active || s.bots { return false }
+    if preview_sidebar_mark_visible(s, i, tab) { return true }
+    if tab is .None && preview_command_mark_visible(s, i) { return true }
+    if s.workspace != .Some(i) { return false }
+
+    let .Some(pair) = s.split else { return false }
+    if pair.floating is .Some { return false }
+    let .Some(peer) = split_peer(s) else { return false }
+    tab == s.tab || tab == peer.tab
+}
+
+priv fn preview_sidebar_mark_visible(s: State, i: u64, tab: Option<u64>) -> bool {
+    if !sidebar_in_use(s) { return false }
+    let rows = workspace_rows(s, i)
+    if !rows.visible { return false }
+    let .Some(j) = tab else { return true }
+    if !rows.shows(j) { return false }
+    if s.layouts.is_empty() { return true }
+    for seat in tab_seats(s, i, true) {
+        if !seat.home && seat.tab == tab { return true }
+    }
+    false
+}
+
+priv fn preview_command_mark_visible(s: State, i: u64) -> bool {
+    if s.menu != .Commands { return false }
+    for index in s.commands.visible {
+        let item = s.commands.choices[index]
+        if item.target == .Workspace && item.icon == .Some(i) && item.owner == s.navigation.workspaces[i].id {
+            return true
+        }
+    }
+    false
+}

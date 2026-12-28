@@ -1,0 +1,125 @@
+namespace codevisor
+
+priv const BOT_TEST_REFLOW: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+
+test "a bot section folds from the bottom, releases its controls immediately and reverses with its current velocity" {
+    let app = disclosure_scene(garden_state())
+    let list = workspace_list_id(app.state)
+    let header = list.index(1)
+    let first = list.child("bot:b")
+    let second = list.child("bot:c")
+    let archive = list.index(3)
+    let top = app.rect(first)
+    let bottom = app.rect(second)
+    let below = app.rect(archive)
+    app.input(.Focus { id: first })
+    assert app.scene.focused() == first && app.scene.a11y.node(first) is .Some
+
+    app.input(.Activate { id: header })
+    assert app.rect(first) == top && app.rect(second) == bottom
+    assert app.scene.focused() != first && app.scene.control(header) is .Some
+    for id in [first, second] {
+        assert app.scene.control(id) is .None && app.scene.a11y.node(id) is .None
+    }
+
+    app.disclosure_frame(40)
+    let closing = motion.sample(BOT_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04)
+    let clipped = app.rect(second)
+    assert app.rect(first) == top && clipped.y == bottom.y
+    assert (clipped.h - (164.0 * closing.x - 82.0)).abs() < 0.01
+    assert (app.rect(archive).y - clipped.bottom()).abs() < 0.01
+    for id in [first, second] {
+        assert (activity_opacity(app.scene, id) - closing.x).abs() < 0.001
+    }
+
+    app.input(.Activate { id: header })
+    assert app.rect(second) == clipped
+    assert app.scene.control(second) is .Some && app.scene.a11y.node(second) is .Some
+    app.disclosure_frame(80)
+    let opening = motion.sample(BOT_TEST_REFLOW, closing.x, closing.v, 1.0, 0.04)
+    assert (app.rect(archive).y - top.y - 164.0 * opening.x).abs() < 0.01
+    assert (activity_opacity(app.scene, first) - opening.x).abs() < 0.001
+    app.disclosure_frame(600)
+    assert app.rect(second) == bottom && app.rect(archive) == below
+    assert activity_opacity(app.scene, second) == 1.0
+}
+
+test "a selected bot stays full size until selection leaves its folding section" {
+    let app = disclosure_scene(garden_state())
+    let list = workspace_list_id(app.state)
+    let first = list.child("bot:b")
+    let selected = list.child("bot:c")
+    let top = app.rect(first).y
+    app.input(.Activate { id: selected })
+    app.input(.Activate { id: list.index(1) })
+    app.disclosure_frame(40)
+    let retained = app.rect(selected)
+    let closing = motion.sample(BOT_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04).x
+    assert (retained.y - top - 82.0 * closing).abs() < 0.01
+    assert retained.h == 80.0 && activity_opacity(app.scene, selected) == 1.0
+    assert app.scene.control(selected) is .Some && app.scene.control(first) is .None
+    assert app.scene.a11y.node(selected) is .Some(node) && node.flags & ui.SELECTED != 0
+
+    app.input(.Activate { id: list.child("bot:a") })
+    assert app.rect(selected) == retained && app.scene.control(selected) is .None
+    app.disclosure_frame(80)
+    let earlier = motion.sample(BOT_TEST_REFLOW, 1.0, 0.0, 0.0, 0.08).x
+    assert (app.rect(selected).y - top - 82.0 * earlier).abs() < 0.01
+    assert (app.rect(selected).h - 82.0 * closing).abs() < 0.01
+    app.disclosure_frame(600)
+    assert app.scene.rect_of(first) is .None && app.scene.rect_of(selected) is .None
+    assert app.rect(list.index(3)).y == top
+}
+
+test "Archived reveals from rest with its own opacity and accepts clicks only inside the revealed portion" {
+    let app = disclosure_scene(garden_state())
+    let list = workspace_list_id(app.state)
+    let header = list.index(3)
+    let old = list.child("bot:d")
+    assert app.scene.rect_of(old) is .None
+    app.input(.Activate { id: header })
+    app.disclosure_frame(50)
+    let opening = motion.sample(BOT_TEST_REFLOW, 0.0, 0.0, 1.0, 0.05).x
+    let row = app.rect(old)
+    assert row.y == app.rect(header).bottom() && (row.h - 82.0 * opening).abs() < 0.01
+    assert (activity_opacity(app.scene, old) - 0.6 * opening).abs() < 0.001
+
+    let x = row.x + row.w * 0.5
+    app.input(.Down { x, y: row.y + 70.0 })
+    app.input(.Up { x, y: row.y + 70.0 })
+    assert app.state.directory.selected == "a"
+    let y = app.middle(old)
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.state.directory.selected == "d"
+    app.disclosure_frame(600)
+    assert app.rect(old).h == 80.0 && activity_opacity(app.scene, old) == 0.6
+}
+
+test "Reduce Motion and instant scenes settle an interrupted bot fold without replaying it" {
+    for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
+        let app = disclosure_scene(garden_state())
+        let list = workspace_list_id(app.state)
+        let header = list.index(1)
+        let first = list.child("bot:b")
+        let second = list.child("bot:c")
+        let full = app.rect(second)
+        app.input(.Activate { id: header })
+        app.disclosure_frame(40)
+        assert app.rect(second).h < full.h
+
+        app.state.pulse.reduced = pref == .Full
+        app.scene.prefer(pref)
+        app.scene.invalidate()
+        app.redraw()
+        assert app.scene.rect_of(first) is .None && app.scene.rect_of(second) is .None
+        app.input(.Activate { id: header })
+        assert app.rect(second) == full && app.scene.control(second) is .Some
+
+        app.state.pulse.reduced = false
+        app.scene.prefer(.Full)
+        app.scene.invalidate()
+        app.disclosure_frame(41)
+        assert app.rect(second) == full && activity_opacity(app.scene, second) == 1.0
+    }
+}

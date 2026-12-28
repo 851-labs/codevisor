@@ -203,7 +203,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     defer stop_gestures(window)
     state.html.enabled = live && HtmlHost.available() == 1
     defer stop_html(host)
-    let status_mark = mark_path("chevron.left.forwardslash.chevron.right")
+    let status_mark = mark_path("codevisor.mark")
     SettingsHost.configure(host, std.bytes.of_str(status_mark))
     defer SettingsHost.release(host)
     state.settings.server.connected = live
@@ -237,6 +237,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             let stamp = ui.WindowHost.now_ns() / 1000000
             pipe.tick(requests, replies, stamp)
             if refresh_preview_peer(mut pipe.room, mut state, stamp) { scene.invalidate() }
+            if refresh_preview_pulse(mut pipe.room, mut state, stamp) { scene.invalidate() }
             local = .Some(move pipe)
         }
         retire_file_images(mut state)

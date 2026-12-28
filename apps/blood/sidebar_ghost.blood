@@ -4,7 +4,8 @@ fn sidebar_ghost(s: State, lift: SidebarLift, mut v: ui.View<Msg>) {
     let frame = lift.event.rect
     let width = sidebar_width(s, v.width())
     let top = std.num.clamp(frame.y + lift.event.dy, 0.0, std.num.max(0.0, v.height() - frame.h))
-    v.stack("sidebar-lift", ui.Box.fill()) { mut v =>
+    let box = sidebar_lift_box(s, mut v)
+    v.stack("sidebar-lift", box) { mut v =>
         v.decorative()
         let pad = ui.Insets { left: frame.x, top }
         v.stack("place", ui.Box { h: .Fill, pad }) { mut v =>

@@ -126,7 +126,7 @@ priv fn image_items(s: State) -> Vec<FileItem> {
     let generation = s.generation
     let entries = Vec.new<FileItem>()
     if s.transfers.native {
-        entries.push(FileItem { title: "Download", glyph: "arrow.down.circle", action: .TransferImage { generation, key: key.to_owned(), action: .Download } })
+        entries.push(FileItem { title: "Download", glyph: "arrow.down.to.line", action: .TransferImage { generation, key: key.to_owned(), action: .Download } })
     }
     entries.push(FileItem { title: "Save As…", glyph: "square.and.arrow.down", action: .TransferImage { generation, key: key.to_owned(), action: .Save } })
     entries.push(FileItem { title: "Copy", glyph: "doc.on.doc", action: .TransferImage { generation, key: key.to_owned(), action: .Copy } })
@@ -138,7 +138,7 @@ priv fn image_items(s: State) -> Vec<FileItem> {
 
 priv fn source_items(s: State, index: Option<u64>, mut items: Vec<FileItem>) {
     if can_prompt_line(s) {
-        items.push(FileItem { title: "Go to Line…", glyph: "number", action: .GoToLine { generation: s.generation, action: .Open } })
+        items.push(FileItem { title: "Go to Line…", glyph: GO_TO_LINE_GLYPH, action: .GoToLine { generation: s.generation, action: .Open } })
     }
     for toggle in source_toggles(s, index) {
         let action = Msg.Source { stamp: toggle.stamp, action: toggle.setting.action() }

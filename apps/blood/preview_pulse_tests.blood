@@ -1,0 +1,135 @@
+namespace codevisor
+
+priv fn pulse_preview_state() -> State {
+    let s = preview_state()
+    s.demonstration = true
+    move s
+}
+
+priv fn send_pulse_prompt(mut room: PreviewRoom, index: u64, now: u64) {
+    let send = sample_submission(room.chats[index].page(), "Show the tests")
+    let reply = submit_preview(mut room, send, now)
+    assert reply.ok && reply.delivery == "accepted"
+}
+
+test "the preview workspace and home share the ten frame clock until the local answer arrives" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    assert !refresh_preview_pulse(mut room, mut s, 1199)
+    send_pulse_prompt(mut room, 0, 1200)
+    assert refresh_preview_pulse(mut room, mut s, 1200)
+    assert s.navigation.workspaces[0].mark == "working"
+    assert s.navigation.workspaces[0].home is .Some(home) && home.mark == "working"
+    assert status_text(s.navigation.workspaces[0], 0) == "Working"
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]).is_empty()
+    assert s.pulse.frame == 9
+    assert !refresh_preview_pulse(mut room, mut s, 1249)
+    assert refresh_preview_pulse(mut room, mut s, 1250)
+    assert s.pulse.frame == 0
+    assert refresh_preview_pulse(mut room, mut s, 1375)
+    assert s.pulse.frame == 1
+
+    let answer = preview_reply(mut room, "chat-0", 2000)
+    assert answer.ok && !answer.following
+    assert refresh_preview_pulse(mut room, mut s, 2000)
+    assert s.navigation.workspaces[0].mark.is_empty() && s.navigation.workspaces[0].status.is_empty()
+    assert s.navigation.workspaces[0].home is .Some(done) && done.mark.is_empty()
+    assert !refresh_preview_pulse(mut room, mut s, 2125)
+    assert !s.pulse.pending
+}
+
+test "side activity expires independently without consuming an inactive turn or disturbing the focused draft" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    let .Some(i) = s.active_draft else { assert false; return }
+    s.drafts[i].field.insert("Next question")
+    let generation = s.generation
+    let ticket = composer_ticket(s)
+    send_pulse_prompt(mut room, 1, 100)
+    let cursor = room.chats[1].page_cursor()
+    assert refresh_preview_pulse(mut room, mut s, 100)
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]) == "working"
+    assert s.navigation.workspaces[0].mark.is_empty() && s.navigation.workspaces[0].status.is_empty()
+    assert s.navigation.workspaces[0].home is .Some(home) && home.mark.is_empty()
+
+    assert refresh_preview_pulse(mut room, mut s, 500)
+    assert room.chats[1].page_cursor() == cursor
+    assert refresh_preview_pulse(mut room, mut s, 899)
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]) == "working"
+    assert refresh_preview_pulse(mut room, mut s, 900)
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]).is_empty()
+    assert room.chats[1].pending is .Some && room.chats[1].page_cursor() == cursor
+    assert s.generation == generation && s.workspace == .Some(0) && s.tab is .None
+    assert s.reader.wanted == "chat-0" && s.active_draft == .Some(i)
+    assert s.drafts[i].field.value() == "Next question" && composer_ticket(s) == ticket
+    let page = preview_reply(mut room, "chat-1", 901)
+    assert page.ok && !page.following && page.cursor > cursor
+}
+
+test "reduced preview motion resets once and still redraws overlapping turn boundaries" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    send_pulse_prompt(mut room, 0, 250)
+    assert refresh_preview_pulse(mut room, mut s, 250)
+    assert s.pulse.frame == 2
+    s.pulse.reduced = true
+    assert refresh_preview_pulse(mut room, mut s, 251)
+    assert s.pulse.frame == 0
+    assert !refresh_preview_pulse(mut room, mut s, 375)
+    send_pulse_prompt(mut room, 1, 500)
+    assert refresh_preview_pulse(mut room, mut s, 500)
+    assert !refresh_preview_pulse(mut room, mut s, 1049)
+    assert refresh_preview_pulse(mut room, mut s, 1050)
+    assert s.navigation.workspaces[0].mark.is_empty()
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]) == "working"
+    assert s.pulse.frame == 0
+    assert refresh_preview_pulse(mut room, mut s, 1300)
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]).is_empty()
+}
+
+test "hidden preview rows keep their marks current without requesting animation" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    s.sidebar = false
+    send_pulse_prompt(mut room, 1, 0)
+    assert !refresh_preview_pulse(mut room, mut s, 0)
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]) == "working"
+    assert !refresh_preview_pulse(mut room, mut s, 125)
+    s.sidebar = true
+    s.compact_sidebar = true
+    assert !refresh_preview_pulse(mut room, mut s, 250)
+    s.drawer = .Sidebar
+    assert refresh_preview_pulse(mut room, mut s, 375)
+    s.collapsed = ["list"]
+    assert !refresh_preview_pulse(mut room, mut s, 500)
+    s.collapsed = []
+    s.bots = true
+    assert !refresh_preview_pulse(mut room, mut s, 625)
+    s.bots = false
+    s.pulse.active = false
+    assert !refresh_preview_pulse(mut room, mut s, 750)
+    assert !refresh_preview_pulse(mut room, mut s, 800)
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]).is_empty()
+}
+
+test "a visible split peer keeps its activity clock with the sidebar closed" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    assert add_new_tab(mut s, .Right)
+    s.sidebar = false
+    send_pulse_prompt(mut room, 0, 0)
+    assert refresh_preview_pulse(mut room, mut s, 0)
+    assert refresh_preview_pulse(mut room, mut s, 125)
+    assert s.split is .Some(pair) && pair.peer.wanted == "chat-0" && pair.selected == s.reader.wanted
+    assert choosing_tab(s)
+}
+
+test "preview pulses leave connected sidebar state alone" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    send_pulse_prompt(mut room, 0, 0)
+    s.navigation.workspaces[0].mark = "unread"
+    assert !refresh_preview_pulse(mut room, mut s, 250)
+    assert s.navigation.workspaces[0].mark == "unread"
+    assert s.pulse.frame == 0 && s.pulse.last == 0
+}

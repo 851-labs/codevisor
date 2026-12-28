@@ -224,14 +224,14 @@ fn split_commands(s: State, mut items: Vec<CommandChoice>) {
         })
         if pair.floating is .Some {
             items.push(CommandChoice {
-                group: "Split", title: "Return to Workspace", glyph: "rectangle.inset.filled"
+                group: "Split", title: "Return to Workspace", glyph: "pip.exit"
                 target: .Arrange { action: .Dock }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
             })
             return
         }
         if can_float(s) {
             items.push(CommandChoice {
-                group: "Split", title: "Float", glyph: "rectangle.inset.topright.fill"
+                group: "Split", title: "Float", glyph: "macwindow.on.rectangle"
                 target: .Arrange { action: .Float }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
             })
         }

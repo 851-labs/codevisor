@@ -1,0 +1,222 @@
+namespace codevisor
+
+priv const SIDEBAR_TEST_REFLOW: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+
+priv fn SidebarTest.exposed_row(app: SidebarTest, id: ui.Id) -> ui.Rect {
+    let .Some(node) = app.scene.slab.v.decl.find(id) else { assert false; return ui.Rect.zero() }
+    ui.engine.clip_to(app.scene.slab.shown.clip[node.to_u64()], app.rect(id))
+}
+
+test "a mixed workspace and tab block clips from the bottom and reverses without moving its contents" {
+    let s = section_scene()
+    s.navigation.workspaces[1].tabs = [Tab { id: "notes", title: "Notes" }, Tab { id: "tasks", title: "Tasks" }]
+    let app = disclosure_scene(move s)
+    let list = workspace_list_id(app.state)
+    let header = list.index(1)
+    let below = list.index(2)
+    let root = list.child("b")
+    let notes = list.child("notes")
+    let tasks = list.child("tasks")
+    let top = app.rect(header).bottom()
+    let full = app.rect(below)
+    let title = app.rect(notes.child("tab").child("title"))
+    assert full.y == top + 101.0
+
+    app.input(.Focus { id: header })
+    app.input(.Key { key: .Enter })
+    assert app.rect(below) == full && app.scene.focused() == header
+    for id in [root, notes, tasks] {
+        assert app.scene.control(id) is .None && app.scene.a11y.node(id) is .None
+    }
+    app.disclosure_frame(40)
+    let closing = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04)
+    let edge = top + 100.0 * closing.x
+    assert app.exposed_row(root).h == 41.0
+    assert app.rect(notes.child("tab").child("title")) == title
+    assert (app.exposed_row(notes).bottom() - edge).abs() < 0.01
+    assert app.exposed_row(tasks).h == 0.0
+    assert (app.rect(below).y - edge - 1.0).abs() < 0.01
+    assert (activity_opacity(app.scene, root) - closing.x).abs() < 0.001
+    assert (activity_opacity(app.scene, notes) - closing.x).abs() < 0.001
+
+    let clipped = app.exposed_row(notes)
+    app.input(.Key { key: .Enter })
+    assert app.exposed_row(notes) == clipped && app.scene.control(notes) is .Some
+    assert app.scene.control(tasks) is .None
+    app.disclosure_frame(80)
+    let opening = motion.sample(SIDEBAR_TEST_REFLOW, closing.x, closing.v, 1.0, 0.04)
+    assert (app.rect(below).y - top - 1.0 - 100.0 * opening.x).abs() < 0.01
+    assert (activity_opacity(app.scene, notes) - opening.x).abs() < 0.001
+    app.disclosure_frame(600)
+    assert app.rect(below) == full && app.scene.control(tasks) is .Some && app.scene.focused() == header
+}
+
+test "a selected workspace and tab split the folding rows and keyboard navigation skips the exits" {
+    let s = section_scene()
+    s.navigation.workspaces.push(Workspace { id: "prior", project: "", name: "Earlier", section: "section:a" })
+    s.navigation.section_order = ["prior", "a", "b", "c"]
+    s.navigation.workspaces[0].tabs.push(Tab { id: "later", title: "Later" })
+    let app = disclosure_scene(move s)
+    let list = workspace_list_id(app.state)
+    let header = list.index(3)
+    let root = list.child("a")
+    let selected = list.child("side")
+    let start = app.rect(header).bottom()
+    app.input(.Focus { id: selected })
+    app.input(.Activate { id: header })
+    app.disclosure_frame(40)
+
+    let closing = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04).x
+    let retained = app.rect(root)
+    assert (retained.y - start - 1.0 - 29.0 * closing).abs() < 0.01
+    assert app.exposed_row(root).h == 41.0 && app.exposed_row(selected).h == 28.0
+    assert app.rect(selected).y == retained.bottom() + 1.0
+    assert (app.rect(list.index(1)).y - app.rect(selected).bottom() - 1.0 - 29.0 * closing).abs() < 0.01
+    assert app.scene.focused() == selected && activity_opacity(app.scene, selected) == 1.0
+    assert app.scene.a11y.node(selected) is .Some(node) && node.flags & ui.SELECTED != 0
+    assert app.scene.control(list.child("later")) is .None
+
+    app.input(.Key { key: .Down, mods: ui.Mods { cmd: true, opt: true } })
+    assert app.state.workspace == .Some(1) && app.state.tab is .None
+    assert app.rect(root) == retained && app.scene.control(selected) is .None
+    app.disclosure_frame(600)
+    assert app.scene.rect_of(root) is .None && app.scene.rect_of(selected) is .None
+    assert app.rect(list.index(1)).y == start + 1.0
+}
+
+test "a closing row refreshes live but its pin, drag and activation stop immediately" {
+    let app = disclosure_scene(section_scene())
+    let list = workspace_list_id(app.state)
+    let row = list.child("b")
+    let pin = row.child("pin").child("button")
+    app.move_to(row)
+    app.input(.Focus { id: row })
+    assert app.scene.focused() == row && app.scene.control(pin) is .Some
+    let y = app.middle(row)
+    app.input(.Activate { id: list.index(1) })
+    assert app.scene.focused() != row && app.scene.control(pin) is .None
+    app.input(.Activate { id: pin })
+    app.input(.Activate { id: row })
+    app.input(.Down { x: 100.0, y })
+    assert !app.scene.is_dragging() && app.state.lift is .None
+    app.input(.Up { x: 100.0, y })
+    assert app.state.pin is .None && app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+
+    app.state.navigation.workspaces[1].name = "Renamed"
+    app.state.navigation.workspaces.swap(1, 2)
+    app.scene.invalidate()
+    app.disclosure_frame(40)
+    let closing = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04).x
+    assert (activity_opacity(app.scene, row) - closing).abs() < 0.001
+    assert declared_text(app.scene, row.child("detail").child("name")) == "Renamed"
+    assert app.exposed_row(row).h > 0.0 && app.scene.a11y.node(row) is .None
+    app.disclosure_frame(600)
+    assert app.scene.rect_of(row) is .None
+}
+
+test "a parent fold leaves a closing machine group on its own spring and reveals only the heading" {
+    let app = disclosure_scene(grouping_example())
+    let list = workspace_list_id(app.state)
+    let header = list.index(1)
+    let group = list.child("machine:local")
+    let first = list.child("one")
+    let slot = app.rect(group)
+    app.input(.Activate { id: group })
+    app.disclosure_frame(40)
+    let before = app.rect(list.index(4))
+    app.input(.Activate { id: header })
+    assert app.rect(list.index(4)) == before && app.scene.control(group) is .None
+    app.disclosure_frame(80)
+    let earlier = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.08).x
+    let later = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04).x
+    assert (activity_opacity(app.scene, first) - earlier).abs() < 0.001
+    assert (activity_opacity(app.scene, group) - later).abs() < 0.001
+    assert app.rect(first.child("row")).x == 18.0
+    app.disclosure_frame(600)
+    assert app.scene.rect_of(group) is .None && app.scene.rect_of(first) is .None
+
+    app.input(.Activate { id: header })
+    app.disclosure_frame(650)
+    let reveal = motion.sample(SIDEBAR_TEST_REFLOW, 0.0, 0.0, 1.0, 0.05).x
+    assert (app.exposed_row(group).h - (27.0 * reveal - 1.0)).abs() < 0.01
+    assert app.scene.control(group) is .Some && app.scene.rect_of(first) is .None
+    let edge = app.exposed_row(group).bottom()
+    assert app.scene.pick(.Control, 100.0, edge - 1.0) is .Some(hit) && hit.target.owner.key == group.bits
+    assert !(app.scene.pick(.Control, 100.0, edge + 1.0) is .Some(hit) && hit.target.owner.key == group.bits)
+    app.input(.Focus { id: group })
+    app.disclosure_frame(1200)
+    assert app.scene.focused() == group && app.rect(group) == slot
+    app.input(.Key { key: .Enter })
+    app.disclosure_frame(1800)
+    assert app.scene.control(first) is .Some && app.scene.focused() == group
+}
+
+test "archive pages reveal from the top and retire Show More without exposing archived tabs" {
+    let app = disclosure_scene(with_archives(11))
+    let list = workspace_list_id(app.state)
+    let header = list.index(1)
+    let more = list.child("more-archives")
+    let first = list.child("old-1")
+    let last = list.child("old-11")
+    app.input(.Activate { id: header })
+    app.disclosure_frame(40)
+    let opening = motion.sample(SIDEBAR_TEST_REFLOW, 0.0, 0.0, 1.0, 0.04).x
+    assert (activity_opacity(app.scene, first.child("archive")) - 0.6 * opening).abs() < 0.001
+    assert app.scene.control(first) is .Some && app.scene.control(more) is .None
+    assert app.scene.rect_of(last) is .None && app.scene.rect_of(list.child("archive:term-1")) is .None
+    app.disclosure_frame(600)
+    let button = app.rect(more)
+    app.input(.Activate { id: more })
+    assert app.rect(more) == button && app.scene.control(more) is .None
+    app.disclosure_frame(640)
+    assert (app.exposed_row(last).h - (42.0 * opening - 1.0)).abs() < 0.01
+    assert (app.rect(more).y - button.y - 42.0 * opening).abs() < 0.01
+    assert app.scene.a11y.node(more) is .None && app.scene.control(last) is .Some
+    app.disclosure_frame(1200)
+    assert app.scene.rect_of(more) is .None && app.exposed_row(last).h == 41.0
+}
+
+test "a pinned section folds on the first timed toggle after a clockless draw" {
+    let s = section_scene()
+    s.navigation.pinned = ["b"]
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.redraw()
+    let list = workspace_list_id(app.state)
+    let pinned = list.child("b")
+    let header = list.index(1)
+    assert app.scene.a11y.speak(header).contains("Pinned")
+    app.disclosure_frame(0)
+    app.input(.Activate { id: header })
+    app.disclosure_frame(40)
+    let closing = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04).x
+    assert (app.exposed_row(pinned).h - (42.0 * closing - 1.0)).abs() < 0.01
+    assert app.scene.control(pinned) is .None && app.scene.control(list.child("a")) is .Some
+    app.disclosure_frame(600)
+    assert app.scene.rect_of(pinned) is .None && app.rect(list.index(0)).y == app.rect(header).bottom() + 1.0
+}
+
+test "reducing motion mid-fold clears the clip immediately and never replays it" {
+    for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
+        let app = disclosure_scene(section_scene())
+        let list = workspace_list_id(app.state)
+        let header = list.index(1)
+        let row = list.child("b")
+        let original = app.rect(row)
+        app.input(.Activate { id: header })
+        app.disclosure_frame(40)
+        assert app.exposed_row(row).h < original.h
+        app.state.pulse.reduced = pref == .Full
+        app.scene.prefer(pref)
+        app.scene.invalidate()
+        app.redraw()
+        assert app.scene.rect_of(row) is .None
+        assert app.rect(list.index(2)).y == app.rect(header).bottom() + 1.0
+        app.input(.Activate { id: header })
+        assert app.exposed_row(row) == original && app.scene.control(row) is .Some
+        app.state.pulse.reduced = false
+        app.scene.prefer(.Full)
+        app.scene.invalidate()
+        app.disclosure_frame(41)
+        assert app.exposed_row(row) == original && activity_opacity(app.scene, row) == 1.0
+    }
+}

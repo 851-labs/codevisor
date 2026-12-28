@@ -1,5 +1,7 @@
 namespace codevisor
 
+const GO_TO_LINE_GLYPH: str = "text.line.first.and.arrowtriangle.forward"
+
 enum LineAction { Open, Edit { change: ui.FieldChange }, Go }
 
 struct LinePrompt {
@@ -21,7 +23,7 @@ fn can_prompt_line(s: State) -> bool {
 fn line_command(s: State, mut items: Vec<CommandChoice>) {
     if !can_prompt_line(s) { return }
     items.push(CommandChoice {
-        group: "Find", title: "Go to Line…", glyph: "number", keys: "⌃G"
+        group: "Find", title: "Go to Line…", glyph: GO_TO_LINE_GLYPH, keys: "⌃G"
         target: .GoToLine, route: s.reader.wanted.clone()
     })
 }

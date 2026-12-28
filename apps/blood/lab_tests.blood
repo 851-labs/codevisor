@@ -373,3 +373,29 @@ test "Reduce Motion lets the timeline inspect stills without starting playback o
     let _ = lab_on(mut app.lab, move stale, ui.Cmds.new<Msg>())
     assert app.lab.flight.elapsed == 0
 }
+
+test "square search counts the stacked tab once and keeps the tab actions in name order" {
+    let app = lab_test(.Marks)
+    let workspace = ui.key("lab").child("workspace")
+    let search = workspace.child("bar").child("lookup").child("input")
+    app.input(.Focus { id: search })
+    app.input(.Commit { text: ".square" })
+
+    let grid = workspace.child("marks")
+    let navigation = grid.child("Navigation")
+    let tabs = grid.child("Tabs and windows")
+    assert declared_text(app.scene, navigation.child("heading").child("count")) == "2"
+    assert declared_text(app.scene, tabs.child("heading").child("count")) == "4"
+
+    let row = tabs.child("row-0")
+    let previous = work_rect(app.scene, row.child("arrow.left.square"))
+    let next = work_rect(app.scene, row.child("arrow.right.square"))
+    let add = row.child("plus.square.on.square")
+    let stacked = work_rect(app.scene, add)
+    let close = work_rect(app.scene, row.child("xmark.square"))
+    assert previous.right() <= next.x && next.right() <= stacked.x && stacked.right() <= close.x
+    assert app.scene.rect_of(row.child("pip.exit")) is .None
+
+    app.press(add.child("button"))
+    assert app.lab.marks.expanded && app.lab.marks.selected == "plus.square.on.square"
+}

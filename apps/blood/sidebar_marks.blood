@@ -92,19 +92,11 @@ priv fn status_symbol(mark: str) -> str {
     ""
 }
 
-fn braille(frame: u64) -> str {
-    let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-    frames[frame % 10].clone()
-}
-
 fn indicator(s: State, mark: str, mut v: ui.View<Msg>) -> bool {
     if mark.is_empty() { return false }
     let colors = s.colors
     if mark == "working" {
-        let font = ui.Font.aligned(14.0, ui.FACE_MONO, .Center)
-        let style = v.style(ui.Style { font, color: .Some(ink(colors.muted)) })
-        v.text_box("working", braille(s.pulse.frame), .Fixed(18.0), .Fixed(18.0), style)
-        v.decorative()
+        working_mark(s, ink(colors.muted), mut v)
         return true
     }
     if mark == "error" || mark == "unread" || mark == "actionRequired" {

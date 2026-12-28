@@ -45,11 +45,18 @@ function clean(text) {
 
 const gateway =
   /^(?:mcp__codevisor__|codevisor__|codevisor[._]|mcp__herdman__|herdman[._])(execute|skills)$/
+const integrationIcon = "puzzlepiece.extension"
+const settledStatuses = new Set(["completed", "failed", "cancelled"])
+const builtinIcons = new Map([
+  ["browser", "globe"],
+  ["computer", "display"],
+  ["codevisor", "codevisor.mark"]
+])
 
 function integration(payload, title, failed) {
   const key = title.toLowerCase()
   if (key.replaceAll("_", "") === "toolsearch")
-    return { integration: "search", text: "Searched available tools" }
+    return { integration: "search", text: "Searched available tools", icon: "magnifyingglass" }
 
   const operation = gateway.exec(key)?.[1]
   const execution = payload._meta?.codevisorExecution ?? payload.meta?.codevisorExecution
@@ -75,10 +82,38 @@ function skillSummary(payload, skill, failed, explicit) {
 function workflowSummary(payload, execution, failed) {
   const detail = payload.rawInput?.description ?? execution?.description
   const text = typeof detail === "string" ? clean(detail.split(/\r?\n/, 1)[0]) : ""
-  const workflow = { integration: "execute", state: execution?.state }
+  const icon = workflowIcon(execution, payload.status)
+  const workflow = { integration: "execute", state: execution?.state, icon }
   if (!text) return { ...workflow, text: "Ran an integration workflow" }
   const error = failed || execution?.state === "failed"
   return { ...workflow, text: text + (error ? " — failed" : ""), standalone: true }
+}
+
+function workflowIcon(execution, status) {
+  const icon = executionIcon(execution?.icon)
+  const active = executionIcon(execution?.activeIcon)
+  if (settledStatuses.has(status)) return icon ?? active
+  return active ?? icon
+}
+
+function executionIcon(ref) {
+  switch (ref?.kind) {
+    case "site":
+      return nonemptyString(ref.origin) ? "globe" : undefined
+    case "mcp":
+      return nonemptyString(ref.serverId) ? "point.3.connected.trianglepath.dotted" : undefined
+    case "app":
+      return nonemptyString(ref.bundleId) ? "display" : undefined
+    case "builtin":
+      if (typeof ref.id !== "string") return undefined
+      return builtinIcons.get(ref.id) ?? integrationIcon
+    default:
+      return undefined
+  }
+}
+
+function nonemptyString(value) {
+  return typeof value === "string" && value.length > 0
 }
 
 function describe(counts) {
@@ -119,7 +154,7 @@ function standalone(call) {
 
 function toolLabel(call, groupKind) {
   const label = { text: call.text, failed: call.failed }
-  if (call.integration) label.icon = call.icon ?? "puzzlepiece.extension"
+  if (call.integration) label.icon = call.icon ?? integrationIcon
   else if (!call.untyped && call.kind !== groupKind) label.kind = call.kind
   if (call.result) label.result = call.result
   return label
