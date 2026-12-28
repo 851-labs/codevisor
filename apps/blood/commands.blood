@@ -139,10 +139,10 @@ fn CommandMenu.filter(mut menu: CommandMenu, move text: str) {
     menu.visible.clear()
     menu.cursor = 0
     menu.reveal = true
-    let query = std.text.trim(menu.query)
+    let query = PickerSearch.new(std.text.trim(menu.query))
     for i in 0..menu.choices.len() {
         let row = menu.choices[i]
-        if matches(row.title, query) || matches(row.group, query) || matches(row.detail, query) || matches(row.alias, query) {
+        if query.matches(row.title) || query.matches(row.group) || query.matches(row.detail) || query.matches(row.alias) {
             menu.visible.push(i)
         }
     }

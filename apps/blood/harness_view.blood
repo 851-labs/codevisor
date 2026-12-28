@@ -44,10 +44,11 @@ fn harness_dialog(s: State, mut v: ui.View<Msg>) {
 priv fn harness_list(s: State, width: f32, mut v: ui.View<Msg>) {
     let panel = s.management
     let filtered = Vec.new<u64>()
+    let query = PickerSearch.new(panel.query)
     if panel.phase == .Ready {
         for i in 0..panel.entries.len() {
             let h = panel.entries[i]
-            if matches(h.name, panel.query) || matches(h.id, panel.query) { filtered.push(i) }
+            if query.matches(h.name) || query.matches(h.id) { filtered.push(i) }
         }
     }
     if filtered.is_empty() {

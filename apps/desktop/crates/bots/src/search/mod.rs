@@ -1,6 +1,7 @@
 mod view;
 
 use crate::{MachineFavorites, art::Artwork, mascot::Mascot};
+use desktop_ui::choices::search_key;
 use gpui::{
     App, Context, Entity, EventEmitter, Focusable, Global, KeyBinding, ScrollStrategy,
     UniformListScrollHandle, Window, prelude::*,
@@ -11,7 +12,6 @@ use gpui_component::{
     popover::Popover,
 };
 use gpui_kit_assets::IconName;
-use icu_normalizer::{DecomposingNormalizer, properties::CanonicalCombiningClassMapBorrowed};
 use std::collections::HashMap;
 
 pub(crate) struct SearchMenu {
@@ -207,7 +207,10 @@ enum Movement {
 
 impl Results {
     fn new(kind: Kind, choices: Vec<Choice>) -> Self {
-        let terms = choices.iter().map(|choice| fold(&choice.label())).collect();
+        let terms = choices
+            .iter()
+            .map(|choice| search_key(&choice.label()))
+            .collect();
         let mut results = Self {
             choices,
             favorites: Vec::new(),
@@ -248,7 +251,10 @@ impl Results {
             .highlighted
             .and_then(|i| self.choice(i))
             .map(|choice| choice.id.clone());
-        self.terms = choices.iter().map(|choice| fold(&choice.label())).collect();
+        self.terms = choices
+            .iter()
+            .map(|choice| search_key(&choice.label()))
+            .collect();
         self.choices = choices;
         self.rebuild();
         if let Some(id) = selected
@@ -274,7 +280,7 @@ impl Results {
     }
 
     fn rebuild(&mut self) {
-        let query = fold(&self.query);
+        let query = search_key(&self.query);
         let all =
             query.is_empty() || matches!(self.kind, Kind::Bots) && "go to bot".contains(&query);
         self.rows.clear();
@@ -321,18 +327,6 @@ impl Results {
             self.highlighted = Some(row);
         }
     }
-}
-
-fn fold(text: &str) -> String {
-    if text.is_ascii() {
-        return text.to_ascii_lowercase();
-    }
-    let classes = CanonicalCombiningClassMapBorrowed::new();
-    DecomposingNormalizer::new_nfd()
-        .normalize_iter(text.chars())
-        .filter(|&c| classes.get_u8(c) == 0)
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 #[cfg(test)]

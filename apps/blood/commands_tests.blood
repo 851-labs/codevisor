@@ -34,6 +34,29 @@ priv fn pick_command(mut s: State, text: str) {
     assert s.menu == .Closed
 }
 
+test "searching a folded workspace or project name preserves its display name and route" {
+    let s = command_state()
+    s.navigation.workspaces[0].name = "Việt Nam"
+    s.navigation.workspaces[0].project = "Straße"
+    s.navigation.workspaces[1].name = "VIE\u{302}\u{323}T file"
+    filtered_menu(mut s, "viet")
+    assert s.commands.visible.len() == 2 && s.commands.cursor == 0
+    let first = s.commands.choices[s.commands.visible[0]]
+    assert first.title == "Việt Nam" && first.detail == "Straße" && first.owner == "first"
+    let _ = on(mut s, .Commands { action: .Filter { query: "nam strasse" } }, ui.Cmds.new<Msg>())
+    assert s.commands.visible.is_empty()
+    let _ = on(mut s, .Commands { action: .Filter { query: "STRASSE" } }, ui.Cmds.new<Msg>())
+    assert s.commands.visible.len() == 1
+    assert s.commands.choices[s.commands.visible[0]].owner == "first"
+    let _ = on(mut s, .Commands { action: .Filter { query: "VIỆT" } }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Commands { action: .Move { next: true } }, ui.Cmds.new<Msg>())
+    let current = s.commands.version
+    let chosen = s.commands.cursor
+    assert chosen == 1
+    let _ = on(mut s, .Commands { action: .Run { version: current, index: chosen } }, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "other" && s.workspace == .Some(1)
+}
+
 test "adding a trailing space cannot send Return to a different workspace" {
     let s = command_state()
     filtered_menu(mut s, "Go to Workspace")

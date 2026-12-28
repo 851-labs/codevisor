@@ -1,10 +1,30 @@
 namespace codevisor
 
 test "search folds ASCII without splitting unicode names" {
-    assert matches("Dream 北 /V2", "北 /v2")
-    assert !matches("Dream 北", "North")
-    assert !matches("x", "xy")
-    assert matches("any", "")
+    assert PickerSearch.new("北 /v2").matches("Dream 北 /V2")
+    assert !PickerSearch.new("North").matches("Dream 北")
+    assert !PickerSearch.new("xy").matches("x")
+    assert PickerSearch.new("").matches("any")
+}
+
+test "picker searches fold accents and case without losing distinct letters or symbols" {
+    assert PickerSearch.new("cafe").matches("Café noir")
+    assert PickerSearch.new("café").matches("CAFE\u{301} noir")
+    assert PickerSearch.new("VIET").matches("Việt Nam")
+    assert PickerSearch.new("VIỆT").matches("vie\u{302}\u{323}t")
+    assert PickerSearch.new("cong tac").matches("Cộng tác")
+    assert PickerSearch.new("strasse").matches("Straße")
+    assert PickerSearch.new("ΚΟΣΜΟΣ").matches("Κόσμος")
+    assert PickerSearch.new("бот еж").matches("Бот Ёж")
+    assert PickerSearch.new("ISTANBUL").matches("İstanbul")
+    assert PickerSearch.new("🧑‍💻 cafe").matches("🧑‍💻 Café")
+    assert PickerSearch.new("łodz").matches("Łódź")
+    assert !PickerSearch.new("lodz").matches("Łódź")
+    assert !PickerSearch.new("\u{301}").matches("Settings")
+    assert PickerSearch.new("\u{301}\u{301}").matches("\u{301}")
+    assert !PickerSearch.new("ō").matches("ø")
+    assert !PickerSearch.new("나").matches("가")
+    assert !PickerSearch.new("clairé").matches("Éclair")
 }
 
 test "switching providers resets reasoning and preserves the typed prompt" {

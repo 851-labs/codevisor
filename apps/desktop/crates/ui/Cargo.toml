@@ -16,6 +16,7 @@ gpui.workspace = true
 gpui-base.workspace = true
 gpui-component.workspace = true
 desktop-core.workspace = true
+icu_normalizer = "2"
 serde.workspace = true
 anyhow.workspace = true
 image = { version = "0.25", default-features = false, features = ["gif", "png", "webp"] }

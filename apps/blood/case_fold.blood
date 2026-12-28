@@ -1,0 +1,85 @@
+namespace codevisor
+
+@derive(Copy) struct CaseFold {
+    values: [u32; 3]
+    count: u64
+}
+
+fn case_fold(c: std.text.Char) -> CaseFold {
+    if c < 0x00df { return simple_fold(c) }
+    if c >= 0x1f50 && c <= 0x1ffc { return greek_fold(c) }
+
+    match c {
+        0x00df | 0x1e9e => expanded_fold('s', 's')
+        0x0130 => expanded_fold('i', 0x0307)
+        0x0149 => expanded_fold(0x02bc, 'n')
+        0x01f0 => expanded_fold('j', 0x030c)
+        0x0390 => expanded_fold(0x03b9, 0x0308, 0x0301)
+        0x03b0 => expanded_fold(0x03c5, 0x0308, 0x0301)
+        0x0587 => expanded_fold(0x0565, 0x0582)
+        0x1e96 => expanded_fold('h', 0x0331)
+        0x1e97 => expanded_fold('t', 0x0308)
+        0x1e98 => expanded_fold('w', 0x030a)
+        0x1e99 => expanded_fold('y', 0x030a)
+        0x1e9a => expanded_fold('a', 0x02be)
+        0xfb00 => expanded_fold('f', 'f')
+        0xfb01 => expanded_fold('f', 'i')
+        0xfb02 => expanded_fold('f', 'l')
+        0xfb03 => expanded_fold('f', 'f', 'i')
+        0xfb04 => expanded_fold('f', 'f', 'l')
+        0xfb05 | 0xfb06 => expanded_fold('s', 't')
+        0xfb13 => expanded_fold(0x0574, 0x0576)
+        0xfb14 => expanded_fold(0x0574, 0x0565)
+        0xfb15 => expanded_fold(0x0574, 0x056b)
+        0xfb16 => expanded_fold(0x057e, 0x0576)
+        0xfb17 => expanded_fold(0x0574, 0x056d)
+        _ => simple_fold(c)
+    }
+}
+
+priv fn simple_fold(c: std.text.Char) -> CaseFold {
+    CaseFold { values: [std.text.fold_char(c), 0, 0], count: 1 }
+}
+
+priv fn expanded_fold(first: u32, second: u32, third: u32 = 0) -> CaseFold {
+    CaseFold { values: [first, second, third], count: if third == 0 { 2 } else { 3 } }
+}
+
+priv fn greek_fold(c: std.text.Char) -> CaseFold {
+    if c >= 0x1f80 && c <= 0x1faf {
+        let base: u32 = if c < 0x1f90 { 0x1f00 } else if c < 0x1fa0 { 0x1f20 } else { 0x1f60 }
+        return expanded_fold(base + c % 8, 0x03b9)
+    }
+
+    match c {
+        0x1f50 => expanded_fold(0x03c5, 0x0313)
+        0x1f52 => expanded_fold(0x03c5, 0x0313, 0x0300)
+        0x1f54 => expanded_fold(0x03c5, 0x0313, 0x0301)
+        0x1f56 => expanded_fold(0x03c5, 0x0313, 0x0342)
+        0x1fb2 => expanded_fold(0x1f70, 0x03b9)
+        0x1fb3 | 0x1fbc => expanded_fold(0x03b1, 0x03b9)
+        0x1fb4 => expanded_fold(0x03ac, 0x03b9)
+        0x1fb6 => expanded_fold(0x03b1, 0x0342)
+        0x1fb7 => expanded_fold(0x03b1, 0x0342, 0x03b9)
+        0x1fc2 => expanded_fold(0x1f74, 0x03b9)
+        0x1fc3 | 0x1fcc => expanded_fold(0x03b7, 0x03b9)
+        0x1fc4 => expanded_fold(0x03ae, 0x03b9)
+        0x1fc6 => expanded_fold(0x03b7, 0x0342)
+        0x1fc7 => expanded_fold(0x03b7, 0x0342, 0x03b9)
+        0x1fd2 => expanded_fold(0x03b9, 0x0308, 0x0300)
+        0x1fd3 => expanded_fold(0x03b9, 0x0308, 0x0301)
+        0x1fd6 => expanded_fold(0x03b9, 0x0342)
+        0x1fd7 => expanded_fold(0x03b9, 0x0308, 0x0342)
+        0x1fe2 => expanded_fold(0x03c5, 0x0308, 0x0300)
+        0x1fe3 => expanded_fold(0x03c5, 0x0308, 0x0301)
+        0x1fe4 => expanded_fold(0x03c1, 0x0313)
+        0x1fe6 => expanded_fold(0x03c5, 0x0342)
+        0x1fe7 => expanded_fold(0x03c5, 0x0308, 0x0342)
+        0x1ff2 => expanded_fold(0x1f7c, 0x03b9)
+        0x1ff3 | 0x1ffc => expanded_fold(0x03c9, 0x03b9)
+        0x1ff4 => expanded_fold(0x03ce, 0x03b9)
+        0x1ff6 => expanded_fold(0x03c9, 0x0342)
+        0x1ff7 => expanded_fold(0x03c9, 0x0342, 0x03b9)
+        _ => simple_fold(c)
+    }
+}

@@ -87,28 +87,13 @@ priv fn catalog_controls(s: State) -> ModelControls {
     .Model
 }
 
-fn matches(text: str, query: str) -> bool {
-    if query.is_empty() { return true }
-    if query.len() > text.len() { return false }
-    for start in 0..(text.len() - query.len() + 1) {
-        let identical = for j in 0..query.len() {
-            if lower(text.byte(start + j)) != lower(query.byte(j)) { break false }
-        } else { true }
-        if identical { return true }
-    }
-    false
-}
-
-priv fn lower(b: u8) -> u8 {
-    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
-}
-
-fn filtered_models(catalog: Vec<Provider>, query: str) -> Vec<Choice> {
+fn filtered_models(catalog: Vec<Provider>, text: str) -> Vec<Choice> {
+    let query = PickerSearch.new(text)
     let results = Vec.new<Choice>()
     for i in 0..catalog.len() {
-        let all = matches(catalog[i].name, query)
+        let all = query.matches(catalog[i].name)
         for j in 0..catalog[i].models.len() {
-            if all || matches(catalog[i].models[j].name, query) || matches(catalog[i].models[j].id, query) {
+            if all || query.matches(catalog[i].models[j].name) || query.matches(catalog[i].models[j].id) {
                 results.push(Choice { provider: i, model: j })
             }
         }

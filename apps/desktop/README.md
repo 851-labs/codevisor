@@ -113,7 +113,7 @@ Pass `--timings` to `frame` to print elapsed milliseconds for connection, initia
 
 Use `--rename` with a single local chat or file tab in either client’s worktree frame to inspect the focused Rename Workspace dialog. The renderer verifies the selected name without submitting it. Omit palette, drafts, inspector, drawer, custom layout and other overlaid content.
 
-Use `--palette` in either client's worktree frame to open the real command palette over New Chat, a local chat, a file or the Bots view. Add `--palette-query "side"` to filter the visible results by up to 256 UTF-8 bytes on one line. The palette includes active local bots and their available portraits, even when you start from Code. The capture waits for the underlying content and never activates a result. Omit draft, thread, drawer, inspector and other overlay options.
+Use `--palette` in either client's worktree frame to open the real command palette over New Chat, a local chat, a file or the Bots view. Add `--palette-query "side"` to filter the visible results by up to 256 UTF-8 bytes on one line. Search ignores case and common accents, so `viet` finds `Việt` and `strasse` finds `Straße`. The palette includes active local bots and their available portraits, even when you start from Code. The capture waits for the underlying content and never activates a result. Omit draft, thread, drawer, inspector and other overlay options.
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 

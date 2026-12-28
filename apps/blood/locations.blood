@@ -36,10 +36,10 @@ fn location_symbol(worktree: bool) -> str {
 }
 
 fn available_locations(raw: str) -> Vec<bool> {
-    let query = std.text.trim(raw)
+    let query = PickerSearch.new(std.text.trim(raw))
     let choices = Vec.new<bool>()
-    if matches(location_title(false), query) { choices.push(false) }
-    if matches(location_title(true), query) { choices.push(true) }
+    if query.matches(location_title(false)) { choices.push(false) }
+    if query.matches(location_title(true)) { choices.push(true) }
     move choices
 }
 

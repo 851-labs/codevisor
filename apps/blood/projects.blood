@@ -40,19 +40,19 @@ fn project_option(nav: Navigation, id: str) -> Option<ProjectOption> {
 }
 
 fn ordered_projects(nav: Navigation, raw: str) -> ProjectRows {
-    let query = std.text.trim(raw)
+    let query = PickerSearch.new(std.text.trim(raw))
     let choices = Vec.new<ProjectOption>()
     for id in nav.project_stars {
         let .Some(choice) = project_option(nav, id) else { continue }
-        if matches(choice.title(nav), query) && !choices.contains(choice) { choices.push(choice) }
+        if query.matches(choice.title(nav)) && !choices.contains(choice) { choices.push(choice) }
     }
     let favorites = choices.len()
-    if !has_pin(nav.project_stars, "") && matches("No project", query) {
+    if !has_pin(nav.project_stars, "") && query.matches("No project") {
         choices.push(ProjectOption { index: .None })
     }
     for i in 0..nav.projects.len() {
         let p = nav.projects[i]
-        if p.unavailable || !matches(p.name, query) || has_pin(nav.project_stars, p.id) { continue }
+        if p.unavailable || !query.matches(p.name) || has_pin(nav.project_stars, p.id) { continue }
         choices.push(ProjectOption { index: .Some(i) })
     }
     ProjectRows { choices: move choices, favorites }
