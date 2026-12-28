@@ -25,6 +25,10 @@ export async function localServer(t, { rename, routes = {} } = {}) {
   const pages = new Map([
     ["/v1/health", health],
     ["/v1/info", info],
+    [
+      "/v1/machines",
+      { machines: [{ id: info.id, name: info.name, online: true, isCurrent: true }] }
+    ],
     ["/v1/navigation", navigation],
     ["/v1/capabilities", { harnesses: [] }],
     ["/v1/sync/workspace-sections", {}],

@@ -1,5 +1,6 @@
 use super::*;
 
+mod automatic;
 mod sandboxes;
 mod saved;
 
@@ -30,6 +31,7 @@ impl Host {
     fn source(&self) -> Source<'_> {
         Source {
             machine: &self.machine,
+            local: None,
             sandbox: self.sandbox.as_ref(),
             nav: &self.nav,
             state: &self.state,
@@ -163,7 +165,10 @@ fn an_unfinished_send_replaces_only_its_matching_row_and_keeps_the_subtree_in_pl
 fn choosing_flat_is_distinct_from_automatic_grouping_as_the_fleet_changes() {
     let mut home = Host::new("mac", 2);
     let linux = Host::new("linux", 2);
-    assert_eq!(home.state.effective_grouping(1), Grouping::Flat);
+    assert_eq!(
+        home.state.effective_grouping(&[home.source()], &[]),
+        Grouping::Flat
+    );
     let list = home.list(&linux);
     assert_eq!(
         list.groups
@@ -182,7 +187,10 @@ fn choosing_flat_is_distinct_from_automatic_grouping_as_the_fleet_changes() {
             .collect::<Vec<_>>(),
         [("linux", "0"), ("mac", "0"), ("linux", "1"), ("mac", "1")]
     );
-    assert_eq!(home.state.effective_grouping(1), Grouping::Flat);
+    assert_eq!(
+        home.state.effective_grouping(&[home.source()], &[]),
+        Grouping::Flat
+    );
 }
 
 #[test]

@@ -1,0 +1,63 @@
+namespace codevisor
+
+@derive(std.Json) struct SidebarSection { key: str, title: str }
+
+struct SidebarBucket {
+    key: str
+    title: str
+    slot: u64 = 0
+    rows: Vec<u64> = []
+}
+
+priv fn section_index(groups: Vec<SidebarBucket>, key: str) -> Option<u64> {
+    for j in 0..groups.len() {
+        if groups[j].key == key { return .Some(j) }
+    }
+    .None
+}
+
+fn sidebar_sections(s: State) -> Vec<SidebarBucket> {
+    let nav = s.navigation
+    let custom = Vec.new<SidebarBucket>()
+    let count = nav.workspaces.len()
+    for section in nav.sections {
+        if !section.key.starts_with("section:") || section_index(custom, section.key) is .Some { continue }
+        let slot = count + custom.len()
+        custom.push(SidebarBucket { key: section.key.clone(), title: section.title.clone(), slot })
+    }
+    let pinned = SidebarBucket { key: "pinned", title: "Pinned" }
+    let listing = SidebarBucket { key: "list", title: sidebar_section_title(s, "list") }
+    let archived = SidebarBucket { key: "archived", title: "Archived" }
+    let active = false
+    let has_sections = !nav.sections.is_empty()
+    for i in sidebar_order(s) {
+        let w = nav.workspaces[i]
+        if w.archived {
+            archived.rows.push(i)
+            continue
+        }
+        active = true
+        let key = w.section
+        if !key.is_empty() { has_sections = true }
+        if key != "list" && section_index(custom, key) is .None {
+            let slot = count + custom.len()
+            custom.push(SidebarBucket { key: key.clone(), title: section_title(nav, key), slot })
+        }
+        if workspace_section(nav, i) == "pinned" {
+            pinned.rows.push(i)
+        } else if key == "list" {
+            listing.rows.push(i)
+        } else if section_index(custom, key) is .Some(j) {
+            custom[j].rows.push(i)
+        }
+    }
+    let result = Vec.new<SidebarBucket>()
+    if active {
+        if !pinned.rows.is_empty() { result.push(move pinned) }
+        listing.slot = count + custom.len()
+        for bucket in custom { result.push(bucket.clone()) }
+        if has_sections { result.push(move listing) }
+    }
+    if !archived.rows.is_empty() { result.push(move archived) }
+    move result
+}

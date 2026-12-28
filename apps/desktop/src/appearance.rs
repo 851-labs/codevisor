@@ -35,6 +35,33 @@ pub fn selected(cx: &App) -> Hsla {
     theme.sidebar.blend(theme.sidebar_accent)
 }
 
+pub fn sidebar_detail(cx: &App, active: bool) -> Hsla {
+    let theme = cx.theme();
+    let bg = if active { selected(cx) } else { sidebar(cx) };
+    sidebar_tint(bg, theme.is_dark(), false)
+}
+
+pub fn sidebar_heading(cx: &App) -> Hsla {
+    sidebar_tint(sidebar(cx), cx.theme().is_dark(), true)
+}
+
+fn sidebar_tint(surface: Hsla, dark: bool, heading: bool) -> Hsla {
+    let amount = match (dark, heading) {
+        (true, _) => 0.30,
+        (false, true) => -0.30,
+        (false, false) => -0.40,
+    };
+    let Rgba { r, g, b, .. } = surface.into();
+    let shift = |v: f32| (v + amount).clamp(0., 1.);
+    Rgba {
+        r: shift(r),
+        g: shift(g),
+        b: shift(b),
+        a: 1.,
+    }
+    .into()
+}
+
 pub struct SidebarInk {
     pub secondary: Hsla,
     pub attention: Hsla,
@@ -314,6 +341,28 @@ mod tests {
             let selection = system.selection(&theme);
             assert_eq!(selection.inactive, Hsla::from(rgb(native)));
             assert_eq!(selection.focused, Hsla::from(rgb(0x123456)));
+        }
+    }
+
+    #[test]
+    fn sidebar_decoration_tracks_the_row_material_in_both_appearances() {
+        for (background, dark, heading, target) in [
+            (0x23263c, true, true, 0x707388),
+            (0x23263c, true, false, 0x707388),
+            (0x3f4155, true, false, 0x8b8da1),
+            (0xecedee, false, true, 0x9fa0a1),
+            (0xecedee, false, false, 0x868788),
+            (0xd0d1d2, false, false, 0x6a6b6c),
+        ] {
+            let actual: Rgba = sidebar_tint(rgb(background).into(), dark, heading).into();
+            let expected = rgb(target);
+            for (got, want) in [
+                (actual.r, expected.r),
+                (actual.g, expected.g),
+                (actual.b, expected.b),
+            ] {
+                assert!((got - want).abs() <= 1.1 / 255.);
+            }
         }
     }
 

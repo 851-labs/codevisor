@@ -1,0 +1,236 @@
+namespace codevisor
+
+priv fn grouping_example() -> State {
+    let nav = Navigation {
+        machine: "Studio", symbol: "macstudio", grouping: "machine"
+        workspaces: [
+            Workspace { id: "custom", project: "One", name: "Pinned project", heading: "Arrival", section: "section:a" },
+            Workspace {
+                id: "one", project: "One", name: "First", heading: "Workspaces", section: "list"
+                project_group: "a", project_title: "One", pinnable: true
+                tabs: [Tab { id: "child", title: "Notes" }, Tab { id: "sibling", title: "Tasks" }]
+            },
+            Workspace { id: "two", project: "Two", name: "Second", section: "list", project_group: "b", project_title: "Two" },
+            Workspace { id: "three", project: "Repo", name: "Last", section: "list", project_group: "a", project_title: "One" },
+            Workspace { id: "old", project: "One", name: "Old", section: "archived", heading: "Archived", archived: true, archive_rank: 1 }
+        ]
+    }
+    State { navigation: move nav }
+}
+
+test "Machines heading names the local machine and indents roots and tabs below it" {
+    let s = grouping_example()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let list = workspace_list_id(s)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let heading = list.child("machine:local")
+    assert scene.a11y.speak(list.index(1)).contains("Machines")
+    if std.os.macos() { assert scene.a11y.speak(heading).contains("This Mac") }
+    let group = scene.rect_of(heading) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    let first = scene.rect_of(list.child("one").child("row")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert group.x == 10.0 && group.h == 26.0 && first.x == 18.0
+    assert scene.rect_of(list.index(1)) is .Some(r) && r.h == 32.0 && group.y == r.bottom() + 1.0
+    assert first.y == group.bottom() + 1.0
+    assert scene.rect_of(list.child("child").child("tab")) is .Some(r) && r.x == 26.0
+    assert scene.rect_of(list.child("one").child("row").child("machine")) is .None
+    assert scene.rect_of(list.child("custom").child("machine")) is .Some
+    scene.input_with(mut s, .Activate { id: heading }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(list.child("custom")) is .Some && scene.rect_of(list.child("one")) is .None
+    assert scene.rect_of(list.child("two")) is .None
+}
+
+test "Grouping a sidebar orders by first unpinned project without rearranging route or selection indices" {
+    let s = grouping_example()
+    set_preference(mut s.settings, .Group { by: .Project })
+    let order = sidebar_order(s)
+    assert order.len() == 5 && order[0] == 0 && order[1] == 1 && order[2] == 3 && order[3] == 2 && order[4] == 4
+    assert s.navigation.workspaces[2].id == "two"
+    s.navigation.pinned = ["one"]
+    let pinned = sidebar_order(s)
+    assert pinned[0] == 1 && pinned[1] == 0 && pinned[2] == 2 && pinned[3] == 3
+    s.navigation.pinned = []
+    s.navigation.workspaces[2].project_rank = 1
+    let ranked = sidebar_order(s)
+    assert ranked[1] == 2 && ranked[2] == 1 && ranked[3] == 3
+}
+
+test "Collapsed project retains its selection and keyboard traversal follows onscreen project order" {
+    let s = grouping_example()
+    s.workspace = .Some(1)
+    s.tab = .Some(0)
+    set_preference(mut s.settings, .Group { by: .Project })
+    toggle_section(mut s, "project:a")
+    let rows = workspace_rows(s, 1)
+    assert rows.visible && !rows.expanded && rows.shows(0) && !rows.shows(1)
+    assert !workspace_rows(s, 3).visible && workspace_rows(s, 2).visible
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let list = workspace_list_id(s)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(list.child("child")) is .Some && scene.rect_of(list.child("sibling")) is .None
+    assert scene.rect_of(list.child("three")) is .None && scene.rect_of(list.child("two")) is .Some
+    scene.input_with(mut s, .Key { key: .Down, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    assert s.workspace == .Some(2)
+    toggle_section(mut s, "project:a")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Up, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    assert s.workspace == .Some(3)
+}
+
+test "Collapsing the list removes group headings and restores the selected machine badge" {
+    let s = grouping_example()
+    s.workspace = .Some(1)
+    toggle_section(mut s, "list")
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let list = workspace_list_id(s)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(list.child("machine:local")) is .None
+    assert scene.rect_of(list.child("one")) is .Some(r) && r.x == 10.0
+    assert scene.rect_of(list.child("one").child("machine")) is .Some
+    assert scene.rect_of(list.child("two")) is .None
+}
+
+test "A saved grouping overrides discovery and does not change the active route" {
+    let s = grouping_example()
+    assert sidebar_grouping(s) == .Machine
+    set_preference(mut s.settings, .Group { by: .Flat })
+    assert sidebar_grouping(s) == .Flat
+    set_preference(mut s.settings, .Group { by: .Automatic })
+    assert sidebar_grouping(s) == .Machine
+    s.navigation.grouping = "broken"
+    assert sidebar_grouping(s) == .Flat
+    s.settings.persist = true
+    set_preference(mut s.settings, .Group { by: .Project })
+    assert s.settings.write is .Some(w) && w.key == "sidebar_grouping" && w.value == "project"
+    assert sidebar_grouping(s) == .Flat
+}
+
+test "Sidebar secondary click opens Grouping without navigating, supports arrows and Escape" {
+    let s = grouping_example()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let button = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 1u32 << ui.engine.BUTTON_SHIFT
+        a: 1600, b: 2208, t_ns: 10000000
+    }
+    assert ui.engine.dispatch_host_event_with(button, mut scene, mut s, draw, on)
+    let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, t_ns: 20000000, ..button }
+    assert ui.engine.dispatch_host_event_with(up, mut scene, mut s, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.menu == .Grouping && s.workspace is .None
+    let key = ui.key("root").child("grouping").child("place").child("menu")
+    assert scene.a11y.speak(key.child("machine")).contains("Machine")
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Closed && sidebar_grouping(s) == .Project && s.workspace is .None
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let _ = on(mut s, .SidebarMenu { action: .Open { x: 256.0, y: 816.0 } }, ui.Cmds.new<Msg>())
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(key) is .Some(r) && r.bottom() <= 812.0
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.menu == .Closed && sidebar_grouping(s) == .Project
+}
+
+test "Grouping commands preserve navigation, do not run stale menu choices, and are absent from Bots" {
+    let s = grouping_example()
+    let _ = on(mut s, .SidebarMenu { action: .Select { by: .Flat } }, ui.Cmds.new<Msg>())
+    assert sidebar_grouping(s) == .Machine
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    s.commands.filter("Group Workspaces by Project")
+    assert s.commands.visible.len() == 1
+    let action = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && sidebar_grouping(s) == .Project && s.generation == 0
+    s.bots = true
+    for item in command_catalog(s) { assert !(item.target is .Grouping) }
+}
+
+test "Pinning the last workspace leaves its section and the grouping heading visible" {
+    let s = grouping_example()
+    for i in 0..4 { s.navigation.workspaces[i].pinnable = true }
+    s.navigation.pinned = ["one", "two", "three", "custom"]
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let list = workspace_list_id(s)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.a11y.speak(list.index(1)).contains("Pinned")
+    assert scene.a11y.speak(list.index(5)).contains("Arrival")
+    assert scene.a11y.speak(list.index(6)).contains("Machines")
+    assert scene.a11y.speak(list.index(4)).contains("Archived")
+    assert scene.rect_of(list.child("machine:local")) is .None
+    scene.input_with(mut s, .Activate { id: list.index(6) }, draw, on)
+    assert !section_open(s, "list") && section_open(s, "pinned")
+    assert workspace_rows(s, 1).visible
+}
+
+test "The group compose action follows the project identity and leaves a draft unsent and focused" {
+    let s = grouping_example()
+    s.navigation.projects = [Project { id: "other", name: "One" }, Project { id: "verified", name: "One" }]
+    s.navigation.workspaces[1].group_project = "verified"
+    set_preference(mut s.settings, .Group { by: .Project })
+    s.workspace = .Some(0)
+    s.draft = Prompt.new("Keep these notes")
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let heading = workspace_list_id(s).child("project:a")
+    let button = heading.child("new").child("button")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(button) is .None
+    let .Some(row) = scene.rect_of(heading) else { assert false; return }
+    scene.input_with(mut s, .Move { x: row.x + 50.0, y: row.y + 10.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(target) = scene.rect_of(button) else { assert false; return }
+    assert scene.a11y.speak(button).contains("New chat in One")
+    let x = target.x + 9.0
+    let y = target.y + 9.0
+    scene.input_with(mut s, .Move { x, y }, draw, on)
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.workspace is .None && s.project == .Some(1) && s.opening is .None
+    assert s.draft.value() == "Keep these notes" && section_open(s, "project:a")
+    assert scene.focused() == draft_id(.None)
+}
+
+test "The local machine action resets the project and ignores stale or hidden group targets" {
+    let s = grouping_example()
+    s.navigation.projects = [Project { id: "other", name: "One" }]
+    s.workspace = .Some(0)
+    s.project = .Some(0)
+    let cmds = ui.Cmds.new<Msg>()
+    let action = SidebarAction.NewChat { index: 1, key: "machine:local", project: "", generation: s.generation }
+    assert composition_blocks(.SidebarMenu { action: action.clone() })
+    toggle_section(mut s, "list")
+    sidebar_action(mut s, action.clone(), mut cmds)
+    assert s.workspace == .Some(0) && s.project == .Some(0)
+    toggle_section(mut s, "list")
+    sidebar_action(mut s, action.clone(), mut cmds)
+    assert s.workspace is .None && s.project is .None
+    s.workspace = .Some(1)
+    sidebar_action(mut s, action.clone(), mut cmds)
+    assert s.workspace == .Some(1)
+    set_preference(mut s.settings, .Group { by: .Project })
+    assert group_chat_target(s, 1, "project:a") is .None
+    s.navigation.workspaces[1].group_project = "other"
+    assert group_chat_target(s, 1, "project:a") is .Some(id) && id == "other"
+    s.navigation.projects[0].unavailable = true
+    assert group_chat_target(s, 1, "project:a") is .None
+}
+
+test "Only archives retain their heading when no active workspace remains" {
+    let s = grouping_example()
+    s.navigation.sections = [SidebarSection { key: "section:empty", title: "Empty" }]
+    let rows = sidebar_sections(s)
+    assert rows.len() == 4 && rows[0].title == "Empty" && rows[0].rows.is_empty()
+    s.navigation.workspaces = [s.navigation.workspaces[4].clone()]
+    let remaining = sidebar_sections(s)
+    assert remaining.len() == 1 && remaining[0].key == "archived"
+    s.navigation.workspaces = []
+    assert sidebar_sections(s).is_empty()
+}

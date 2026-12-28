@@ -58,7 +58,7 @@ test "sidebar status glyphs and chat markers keep the leading slot fixed in eith
         let .Some(red) = scene.rect_of(ring) else { assert false; return }
         assert blue.w == 10.0 && blue.h == 10.0 && red.w == 10.0 && red.h == 10.0
         assert red.x == blue.x
-        assert appearance_node(scene, unread).bg == .Some(ink(s.colors.action))
+        assert appearance_node(scene, unread).bg == .Some(ink(if dark { 0x28b8ff } else { 0x007aff }))
         assert appearance_node(scene, ring).border_w == 1.25
         assert appearance_node(scene, ring).border == .Some(ink(s.colors.destructive))
         let .Some(title) = scene.rect_of(chat.child("title")) else { assert false; return }

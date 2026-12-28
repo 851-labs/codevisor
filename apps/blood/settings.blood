@@ -5,11 +5,12 @@ namespace codevisor
     ask_quit: bool = true
     ask_working: bool = true
     appearance: str = "system"
+    sidebar_grouping: str = "automatic"
 }
 
 @derive(std.Json) struct PreferenceWrite { key: str, value: str }
 
-@derive(Copy, Eq) enum PreferenceKey { MenuBar, Quit, Working, System, Light, Dark }
+@derive(Copy, Eq) enum PreferenceKey { MenuBar, Quit, Working, System, Light, Dark, Group { by: SidebarGrouping } }
 @derive(Copy, Eq) enum ExitChoice { None, Working, Quit, Unsaved, Confirmed }
 
 @derive(Copy, Eq) enum SettingsAction {
@@ -88,11 +89,13 @@ priv fn preference_change(p: GeneralPreferences, key: PreferenceKey) -> Preferen
         .System => PreferenceWrite { key: "appearance", value: "system" }
         .Light => PreferenceWrite { key: "appearance", value: "light" }
         .Dark => PreferenceWrite { key: "appearance", value: "dark" }
+        .Group { by } => PreferenceWrite { key: "sidebar_grouping", value: by.value() }
     }
 }
 
 priv fn value_matches(p: GeneralPreferences, change: PreferenceWrite) -> bool {
     let value = change.value
+    if change.key == "sidebar_grouping" { return p.sidebar_grouping == value && sidebar_choice(value).value() == value }
     if change.key == "appearance" { return valid_appearance(value) && p.appearance == value }
     if value != "true" && value != "false" { return false }
     let enabled = value == "true"
@@ -114,6 +117,7 @@ fn set_preference(mut settings: SettingsState, key: PreferenceKey) {
             .MenuBar => settings.prefs.menu_bar = !settings.prefs.menu_bar
             .Quit => settings.prefs.ask_quit = !settings.prefs.ask_quit
             .Working => settings.prefs.ask_working = !settings.prefs.ask_working
+            .Group { .. } => settings.prefs.sidebar_grouping = move write.value
             _ => settings.prefs.appearance = move write.value
         }
     }

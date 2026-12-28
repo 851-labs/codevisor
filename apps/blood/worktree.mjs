@@ -19,11 +19,12 @@ import { pinPanel } from "./pin-panel.mjs"
 import { localProjects } from "./project-choices.mjs"
 import { acceptsBoot, worktreeRecord } from "./records.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
-import { groupedWorkspaces } from "./sections.mjs"
+import { workspaceSections } from "./sections.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
 import { safeProjectPath } from "./settings-projects.mjs"
 import { sideTargets } from "./side-targets.mjs"
-import { watchSidebar } from "./sidebar.mjs"
+import { assignProjectGroups, sidebarGrouping } from "./sidebar-groups.mjs"
+import { readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { projectUpdates } from "./updates.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
@@ -91,10 +92,8 @@ export async function worktree(
         () => undefined
       )
     : undefined
-  const [navigation, sections, preferences, profiles] = await Promise.all([
-    read(record.port, "navigation"),
-    read(record.port, "sync/workspace-sections").catch(() => null),
-    read(record.port, "sync/client-preferences", 2 * 1024 * 1024).catch(() => null),
+  const [{ navigation, sections, preferences, roster }, profiles] = await Promise.all([
+    readSidebar(record.port, frame),
     read(record.port, "sandbox-profiles", 1024 * 1024)
       .then(hasSandboxChoices)
       .catch(() => false)
@@ -107,6 +106,8 @@ export async function worktree(
   const selected = frameFolder(frame, after, navigation, view, checkedRead)
   view.observed_ms = Date.now()
   view.has_sandbox_choices = profiles
+  view.grouping = sidebarGrouping(after, preferences, roster)
+  assignProjectGroups(view.workspaces, after, navigation, preferences, view.projects)
   if (reportUpdates) view.has_updates = true
   const pins = pinPanel({
     info: after,
@@ -116,7 +117,7 @@ export async function worktree(
     store: workspacePins(repo),
     get: frame ? undefined : checkedRead
   })
-  view.workspaces = groupedWorkspaces(view.workspaces, sections)
+  Object.assign(view, workspaceSections(view.workspaces, sections))
   const inspector = new Inspector(view.workspaces, routes)
   if (frame?.["open-image"]) installImageTab(frame, inspector, view.workspaces, routes)
   const images = inspectorImages({
@@ -265,6 +266,7 @@ export async function worktree(
       routes,
       inspector,
       sections,
+      preferences,
       projectNavigation,
       verifyTab,
       sidebar,

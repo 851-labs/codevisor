@@ -61,6 +61,10 @@ With `--live`, choose **Rename Workspace…** in Command-K. Type the new name an
 
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.
 
+Right-click the workspace list to group by Project, Machine, or None. Command-K also offers these choices and **Use Automatic Sidebar Grouping**. Your override stays in this checkout’s Blood profile. Automatic follows the saved client preference, then defaults to Machine when the verified local server reports more than one persistent machine. This reads the local machine list without connecting to peers. Only local workspaces are shown.
+
+Hover over a group and click the compose icon to open New Chat. A project group needs a unique match in the local project picker. Starting from the machine heading clears the project. The draft stays editable until you send it.
+
 Press Command-Option-Up or Command-Option-Down to step through New Chat, workspaces and visible tabs. With the sidebar visible, Command-Shift-[ and Command-Shift-] follow the same order. With it hidden, they cycle through tabs in the current workspace. Command-1 through Command-9 select tabs directly, starting with the main chat. Click a section heading to collapse or expand it. The active workspace and selected tab stay visible.
 
 At narrow widths, Command-B opens the sidebar in a drawer below 720 points. The inspector uses a trailing drawer below 960 points. Press Escape or click outside a drawer to dismiss it.

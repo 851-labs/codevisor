@@ -37,7 +37,7 @@ fn updates_visible(nav: Navigation) -> bool {
 fn updates_footer(s: State, mut v: ui.View<Msg>) {
     if !updates_visible(s.navigation) { return }
     let .Some(report) = s.navigation.updates else { return }
-    let tint = s.colors.secondary_label
+    let tint = sidebar_detail(s.colors, false)
     let rule = ink(s.colors.panel).over_srgb(ink(s.colors.label), 0.098)
     let divider = v.style(ui.Style { bg: .Some(rule) })
     v.rect("updates-divider", ui.Box { h: .Fixed(1.0), style: divider })

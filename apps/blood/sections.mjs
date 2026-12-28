@@ -25,42 +25,48 @@ function latest(document) {
   return records
 }
 
-export function groupedWorkspaces(workspaces, document) {
+function section(title, position) {
+  const name = typeof title === "string" ? title.trim() : ""
+  if (!name || name.length > 128 || /[\p{Cc}\p{Cs}]/u.test(name)) return undefined
+  if (typeof position !== "string" || !/^[0-9a-f]{1,256}$/.test(position)) return undefined
+  return { name, position, rows: [] }
+}
+
+export function workspaceSections(workspaces, document) {
   const records = latest(document)
-  function current(key) {
-    const item = records.get(key)
-    return item && !item.deleted ? item.value : undefined
-  }
   const groups = new Map()
+  for (const [key, item] of records) {
+    if (!key.startsWith("section:") || item.deleted) continue
+    const group = section(item.value?.name, item.value?.position)
+    if (group) groups.set(key, group)
+  }
   const rest = []
   for (const workspace of workspaces) {
-    const membership = current("member:" + workspace.id.toLowerCase())
-    const id = typeof membership?.section === "string" ? membership.section.toLowerCase() : ""
-    const entry = current("section:" + id)
-    const name = typeof entry?.name === "string" ? entry.name.trim() : ""
-    if (
-      !name ||
-      name.length > 128 ||
-      /\p{Cc}/u.test(name) ||
-      typeof entry.position !== "string" ||
-      !/^[0-9a-f]{1,256}$/.test(entry.position)
-    ) {
-      rest.push(workspace)
-      continue
-    }
-    if (!groups.has(id)) groups.set(id, { id, name, position: entry.position, rows: [] })
-    groups.get(id).rows.push(workspace)
+    const membership = records.get("member:" + workspace.id.toLowerCase())
+    const id = membership?.deleted ? null : membership?.value?.section
+    const group = typeof id === "string" ? groups.get("section:" + id.toLowerCase()) : null
+    const rows = group?.rows ?? rest
+    rows.push(workspace)
   }
-  const sorted = Array.from(groups.values()).toSorted((a, b) => {
-    if (a.position === b.position) return a.id.localeCompare(b.id)
-    return a.position < b.position ? -1 : 1
+  const sorted = Array.from(groups).toSorted(([a, left], [b, right]) => {
+    if (left.position === right.position) return a.localeCompare(b)
+    return left.position < right.position ? -1 : 1
   })
+  const sections = []
   const result = []
-  for (const group of [...sorted, { name: "Workspaces", rows: rest }]) {
-    const section = group.id ? `section:${group.id}` : "list"
+  for (const [key, group] of [...sorted, ["list", { name: "Workspaces", rows: rest }]]) {
+    if (key !== "list" && (group.rows.length || sections.length < 128)) {
+      sections.push({ key, title: group.name })
+    }
     for (const [index, w] of group.rows.entries()) {
-      result.push(index === 0 ? { ...w, section, heading: group.name } : { ...w, section })
+      result.push(
+        index === 0 ? { ...w, section: key, heading: group.name } : { ...w, section: key }
+      )
     }
   }
-  return result
+  return { workspaces: result, sections }
+}
+
+export function groupedWorkspaces(workspaces, document) {
+  return workspaceSections(workspaces, document).workspaces
 }

@@ -5,6 +5,7 @@ import { Delivery } from "./delivery.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { Launcher } from "./launch.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
+import { assignProjectGroups } from "./sidebar-groups.mjs"
 
 export function liveActions({
   folders,
@@ -15,6 +16,7 @@ export function liveActions({
   routes,
   inspector,
   sections,
+  preferences,
   projectNavigation,
   verifyTab,
   sidebar,
@@ -57,7 +59,8 @@ export function liveActions({
   })
   const server = info.id
   const listed = new Set(view.workspaces.map((w) => w.id))
-  function activeOrder(fresh, id) {
+  function activeOrder(fresh, id, listing) {
+    assignProjectGroups(fresh.workspaces, info, listing, preferences, view.projects)
     return groupedWorkspaces(
       fresh.workspaces.filter((w) => listed.has(w.id) || w.id === id),
       sections
@@ -73,7 +76,7 @@ export function liveActions({
   }
   function replace(id, listing, archived) {
     const fresh = archived ? archiveViews(info, listing) : projectNavigation(info, listing)
-    const order = archived ? fresh.workspaces : activeOrder(fresh, id)
+    const order = archived ? fresh.workspaces : activeOrder(fresh, id, listing)
     const index = order.findIndex((row) => row.id === id)
     const workspace = order[index]
     if (!workspace) throw new Error("Workspace no longer listed")
@@ -123,7 +126,7 @@ export function liveActions({
     register(plan, listing) {
       const fresh = projectNavigation(info, listing)
       const route = fresh.routes.get(plan.session)
-      const order = activeOrder(fresh, plan.workspace)
+      const order = activeOrder(fresh, plan.workspace, listing)
       const index = order.findIndex((w) => w.id === plan.workspace)
       const workspace = order[index]
       if (

@@ -261,7 +261,7 @@ impl WorkspaceRow<'_> {
         });
         controls
             .primary(line, cx)
-            .children(trailing.layout(reveal, ws.is_archived))
+            .children(trailing.workspace(reveal, ws.is_archived))
     }
 }
 
@@ -332,7 +332,7 @@ impl Subtitle {
         Self { text, prefix }
     }
 
-    pub fn render(self, cx: &App) -> Div {
+    pub fn render(self, cx: &App, selected: bool) -> Div {
         let highlights = self.prefix.map(|(n, color)| {
             (
                 0..n,
@@ -344,10 +344,10 @@ impl Subtitle {
             )
         });
         div()
-            .text_size(px(10.))
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(9.8))
+            .font_weight(FontWeight::SEMIBOLD)
             .line_height(px(13.))
-            .text_color(cx.global::<crate::appearance::SidebarInk>().secondary)
+            .text_color(crate::appearance::sidebar_detail(cx, selected))
             .truncate()
             .child(StyledText::new(self.text).with_highlights(highlights))
     }

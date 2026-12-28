@@ -1,5 +1,5 @@
 use super::{Desk, groups::Source};
-use crate::profile::{Grouping, ServerState};
+use crate::profile::{Grouping, ServerState, sidebar::workspaces::Offer};
 use desktop_core::{ConnectionId, sections::Sections};
 use gpui::{App, Context};
 
@@ -45,12 +45,20 @@ impl Desk {
             .find(|desk| desk.client.connection_id() == connection)
     }
 
+    pub(super) fn unambiguous_member(&self, id: &str, cx: &App) -> bool {
+        !self.sidebar_desks(cx).any(|desk| {
+            desk.client.connection_id() != self.client.connection_id()
+                && desk.nav.workspace(id).is_some()
+        })
+    }
+
     pub(super) fn sidebar_sources<'a>(&'a self, cx: &'a App) -> Vec<Source<'a>> {
         self.sidebar_desks(cx)
             .map(|desk| Source {
                 nav: &desk.nav,
                 state: &desk.state,
                 machine: &desk.machine,
+                local: desk.sidebar_local(),
                 sandbox: desk.sandbox_group(),
                 sections: &desk.sections.data,
             })
@@ -74,20 +82,9 @@ impl Desk {
     }
 
     pub(super) fn sidebar_grouping(&self, cx: &App) -> Grouping {
-        let live: std::collections::HashSet<_> = self
-            .sidebar_desks(cx)
-            .map(|desk| desk.machine.id.as_str())
-            .collect();
-        let saved = self
-            .workspace_offers()
-            .iter()
-            .filter(|offer| {
-                !offer.rows().is_empty() && !live.contains(offer.owner().server.as_str())
-            })
-            .count();
         self.sidebar_host(cx)
             .state
-            .effective_grouping(live.len() + saved)
+            .effective_grouping(&self.sidebar_sources(cx), self.workspace_offers())
     }
 
     pub(super) fn edit_sidebar(
@@ -115,11 +112,25 @@ impl Desk {
 }
 
 impl ServerState {
-    pub(super) fn effective_grouping(&self, machines: usize) -> Grouping {
-        if !self.grouping_explicit && self.grouping == Grouping::Flat && machines >= 2 {
+    pub(super) fn effective_grouping(&self, sources: &[Source<'_>], offers: &[Offer]) -> Grouping {
+        if self.grouping_explicit || self.grouping != Grouping::Flat {
+            return self.grouping;
+        }
+        let Some(active) = sources.first() else {
+            return Grouping::Flat;
+        };
+        let server = &active.machine.id;
+        let multiple = sources.iter().any(|source| {
+            source.machine.id != *server
+                || source.local.as_ref().is_some_and(|local| local.multiple)
+        });
+        let offline = offers
+            .iter()
+            .any(|offer| offer.owner().server != *server && !offer.rows().is_empty());
+        if multiple || offline {
             Grouping::Machine
         } else {
-            self.grouping
+            Grouping::Flat
         }
     }
 }

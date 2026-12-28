@@ -45,7 +45,7 @@ impl RowIcon {
             .flex_none()
             .size(px(self.slot.into()))
             .justify_center()
-            .text_color(material::secondary(cx))
+            .text_color(appearance::sidebar_detail(cx, false))
             .child(mark)
     }
 }
@@ -82,14 +82,18 @@ impl Label<'_> {
             .min_w_0()
             .gap(px(GAP))
             .when(self.archived, |d| d.opacity(ARCHIVED_OPACITY))
-            .child(LEADING.frame(mark, cx))
+            .child(
+                LEADING
+                    .frame(mark, cx)
+                    .text_color(appearance::sidebar_detail(cx, selected)),
+            )
             .child(
                 column()
                     .flex_1()
                     .min_w_0()
                     .gap(px(2.))
                     .child(title)
-                    .children(subtitle.map(|s| s.render(cx))),
+                    .children(subtitle.map(|s| s.render(cx, selected))),
             );
         row()
             .id(id)
@@ -138,6 +142,13 @@ pub(in crate::desk::sidebar) struct Trailing {
 }
 
 impl Trailing {
+    pub fn workspace(mut self, reveal: Reveal, archived: bool) -> impl Iterator<Item = Div> {
+        if self.link.is_none() && self.properties.is_none() {
+            self.properties = Some(group());
+        }
+        self.layout(reveal, archived)
+    }
+
     pub fn link(&mut self, link: Stateful<Div>) {
         self.link = Some(group().child(link));
     }
@@ -224,6 +235,23 @@ mod tests {
             assert_eq!(slots(true, reveal), [false, true]);
             assert_eq!(slots(false, reveal), [true]);
         }
+    }
+
+    #[test]
+    fn workspace_has_one_trailing_gap_with_or_without_a_badge() {
+        let slots = |row: Trailing, reveal| {
+            row.workspace(reveal, false)
+                .filter_map(|slot| in_flow(slot).then_some(()))
+                .count()
+        };
+        let mut linked = Trailing::default();
+        linked.link(div().id("pr"));
+        assert_eq!(slots(Trailing::default(), Reveal::Idle), 1);
+        assert_eq!(slots(linked, Reveal::Idle), 1);
+        let mut details = Trailing::default();
+        details.property(div());
+        details.action(div());
+        assert_eq!(slots(details, Reveal::Pointer), 1);
     }
 
     #[test]

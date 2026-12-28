@@ -9,7 +9,8 @@ const prefix = route + ":"
 const maxRequestBytes = 256
 const requestFields = ["key", "value"]
 const defaults = { menu_bar: false, ask_quit: true, ask_working: true, appearance: "system" }
-const preferenceKeys = Object.keys(defaults)
+const requiredKeys = Object.keys(defaults)
+const preferenceKeys = new Set([...requiredKeys, "sidebar_grouping"])
 const appearances = ["system", "light", "dark"]
 const switches = [true, false]
 
@@ -73,13 +74,16 @@ function missingProfile(repo, profile) {
 }
 
 function validPreferences(profile) {
-  if (Object.keys(profile).length !== preferenceKeys.length) return false
-  return preferenceKeys.every(
-    (key) => Object.hasOwn(profile, key) && choices(key).includes(profile[key])
+  return (
+    requiredKeys.every((key) => Object.hasOwn(profile, key)) &&
+    Object.keys(profile).every(
+      (key) => preferenceKeys.has(key) && choices(key).includes(profile[key])
+    )
   )
 }
 
 function choices(key) {
+  if (key === "sidebar_grouping") return ["automatic", "flat", "project", "machine"]
   return key === "appearance" ? appearances : switches
 }
 
@@ -95,7 +99,7 @@ function parseRequest(line) {
   if (outsideStrings.match(/:/g)?.length !== requestFields.length) return undefined
 
   const { key, value } = request
-  if (!preferenceKeys.includes(key)) return undefined
+  if (!preferenceKeys.has(key)) return undefined
   const choice = choices(key).find((option) => String(option) === value)
   if (choice === undefined) return undefined
   return { key, value: choice }

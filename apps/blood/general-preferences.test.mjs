@@ -234,3 +234,28 @@ test("an unavailable or replaced checkout fails closed", (t) => {
   assertUnavailable(store)
   assert.deepEqual(readdirSync(repo), [])
 })
+
+test("a sidebar grouping override leaves older saved settings intact", (t) => {
+  const { seed, store, path } = fixture(t)
+  seed(JSON.stringify(customized))
+  assert.deepEqual(store.load(), { preferences: customized, preferences_error: false })
+  for (const choice of ["flat", "machine", "project", "automatic"]) {
+    const preferences = { ...customized, sidebar_grouping: choice }
+    assert.deepEqual(
+      store.change(request("sidebar_grouping", choice)),
+      accepted("sidebar_grouping", preferences)
+    )
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), preferences)
+    assert.deepEqual(store.load().preferences, preferences)
+  }
+  for (const invalid of ["", "true", "None", "Machine", "custom", false, null]) {
+    assert.deepEqual(store.change(request("sidebar_grouping", invalid)), rejected)
+  }
+  assert.equal(store.load().preferences.sidebar_grouping, "automatic")
+})
+
+test("unknown grouping choices cannot silently replace saved settings", (t) => {
+  const { seed, store } = fixture(t)
+  seed(JSON.stringify({ ...defaults, sidebar_grouping: "other" }))
+  assertUnavailable(store)
+})
