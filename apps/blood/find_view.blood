@@ -81,7 +81,7 @@ priv fn file_find_query(s: State, room: f32, mut v: ui.View<Msg>) {
     let surface = find_icon_surface("close", file_button_style(s.colors, true), mut v)
     let button = IconButton {
         title: "Close Find", glyph: "xmark", size: 21.0, width: FILE_FIND_CLOSE
-        face: 13.0, side: 16.0, color: s.colors.body, surface, image: s.find_icons.close.image
+        face: 13.0, side: 16.0, color: s.colors.body, surface
     }
     icon_button(mut v, "close", button, .Find { generation, action: .Dismiss })
 }
@@ -122,7 +122,7 @@ priv fn find_disclosure(s: State, width: f32, mut v: ui.View<Msg>) {
         v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
         v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let glyph = if expanded { "chevron.down" } else { "chevron.right" }
-            s.find_icons.disclosure.draw(mut v, "icon", 18.0, glyph, s.colors.body)
+            symbol(mut v, "icon", glyph, 13.0, 18.0, s.colors.body)
         }
         v.decorative()
     }
@@ -134,7 +134,7 @@ priv fn chat_find_content(s: State, room: f32, mut v: ui.View<Msg>) {
     let lens_gap = 5.0f32
     let with_lens = buttons + CHAT_FIND_LENS + lens_gap
     if room >= with_lens {
-        s.find_icons.search.draw(mut v, "lens", CHAT_FIND_LENS, "magnifyingglass", s.colors.muted)
+        weighted_symbol(mut v, "lens", "magnifyingglass", 13.0, CHAT_FIND_LENS, 1, s.colors.muted)
         v.decorative()
         v.spacer("after-lens", .Fixed(lens_gap), .Fill)
     }
@@ -168,13 +168,10 @@ priv fn chat_find_status(s: State, room: f32, mut v: ui.View<Msg>) {
 
 priv fn chat_find_button(s: State, key: str, title: str, glyph: str, enabled: bool, move action: FindAction, mut v: ui.View<Msg>) {
     let color = if action is .Dismiss { s.colors.composer_icon } else { s.colors.label }
-    let image = if action is .Dismiss { s.find_icons.close.image }
-        else if action is .Step { next: true } { s.find_icons.next.image }
-        else { s.find_icons.previous.image }
     let style = ui.Style { corners: .Circle, hover_bg: .Some(ink(s.colors.button_hover)) }
     let button = IconButton {
         title: title.clone(), glyph: glyph.clone(), size: CHAT_FIND_BUTTON
-        face: 12.0, side: 16.0, weight: 2, enabled, image
+        face: 12.0, side: 16.0, weight: 2, enabled
         color: if enabled { color } else { s.colors.muted }
         surface: if enabled { find_icon_surface(key, style, mut v) } else { ui.StyleId.none() }
     }

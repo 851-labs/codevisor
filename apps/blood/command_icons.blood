@@ -1,112 +1,38 @@
 namespace codevisor
 
-struct ChoiceImages {
-    name: str
-    primary: ui.ImageId
-    highlighted: ui.ImageId
-}
-
-struct CommandImages {
-    scale: u64 = 0
-    dark: bool = false
-    search: ui.ImageId = ui.ImageId.none()
-    glyphs: Vec<ChoiceImages> = []
-    visible: bool = false
-    new_tab: bool = false
-}
-
-fn CommandImages.lookup(images: CommandImages, name: str, active: bool) -> Option<ui.ImageId> {
-    for entry in images.glyphs {
-        if entry.name != name { continue }
-        let image = if active { entry.highlighted } else { entry.primary }
-        if !image.is_none() { return .Some(image) }
-    }
-    .None
-}
-
 fn command_accent(colors: Palette) -> u32 {
     if colors.dark { 0x0282ff } else { 0x0278fc }
 }
 
-priv fn collect_glyphs(choices: Vec<CommandChoice>, images: CommandImages) -> Vec<str> {
-    let names = Vec.new<str>()
-    for choice in choices {
-        if images.glyphs.len() + names.len() >= 48 { break }
-        if choice.icon is .Some || choice.glyph.is_empty() { continue }
-        let exists = for glyph in images.glyphs {
-            if glyph.name == choice.glyph { break true }
-        } else { false }
-        if exists { continue }
-        let duplicate = for name in names {
-            if name == choice.glyph { break true }
-        } else { false }
-        if !duplicate { names.push(choice.glyph.clone()) }
-    }
-    move names
+fn command_detail_ink(colors: Palette, active: bool) -> u32 {
+    if active { 0xffffff } else { colors.command_detail }
 }
 
-fn prepare_command_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
-    let tab = choosing_tab(s) && s.menu != .Commands
-    if !tab && s.menu != .Commands {
-        s.command_icons.visible = false
-        return false
-    }
-    let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
-    let colors = s.colors
-    let replaced = s.command_icons.scale != scale || s.command_icons.dark != colors.dark
-    if replaced {
-        for entry in s.command_icons.glyphs {
-            if !entry.primary.is_none() { window.release_image(entry.primary) }
-            if !entry.highlighted.is_none() { window.release_image(entry.highlighted) }
+fn command_glyph(s: State, item: CommandChoice, tint: u32, mut v: ui.View<Msg>) {
+    if item.icon is .Some(i) {
+        if item.target == .Workspace && i < s.navigation.workspaces.len() && s.navigation.workspaces[i].id == item.owner {
+            workspace_icon(s, i, mut v)
+            return
         }
-        let style = SymbolStyle { scale, side: 18, points: 13.0, weight: 0u8 }
-        let coverage = template_coverage(ink(colors.search), ink(colors.search_hint))
-        let search = template_image(mut window, "magnifyingglass", style, colors.search_hint, coverage, s.command_icons.search)
-        s.command_icons = CommandImages { scale, dark: colors.dark, search }
+        if item.target == .Bot && command_avatar(s, i, item.route, mut v) { return }
     }
-    if s.command_icons.visible && tab == s.command_icons.new_tab { return false }
-    s.command_icons.new_tab = tab
-    s.command_icons.visible = true
-    let names = if tab { tab_glyphs(s.command_icons) } else { collect_glyphs(s.commands.choices, s.command_icons) }
-    if names.is_empty() { return replaced }
-    let plain = template_coverage(ink(colors.choice_surface), ink(colors.command_detail))
-    let active = template_coverage(ink(command_accent(colors)), ink(0xffffff))
-    let style = SymbolStyle { scale, side: 18, points: 13.0, weight: 0u8 }
-    for name in names {
-        if name == "mascot.badge.plus" && s.navigation.new_bot_art.len() == 1296 {
-            let primary = new_bot_image(mut window, s.navigation.new_bot_art, colors.command_detail, plain, ui.ImageId.none())
-            let highlighted = new_bot_image(mut window, s.navigation.new_bot_art, 0xffffff, active, ui.ImageId.none())
-            s.command_icons.glyphs.push(ChoiceImages { name: name.clone(), primary, highlighted })
-            continue
-        }
-        let primary = template_image(mut window, name, style, colors.command_detail, plain, ui.ImageId.none())
-        let highlighted = template_image(mut window, name, style, 0xffffff, active, ui.ImageId.none())
-        s.command_icons.glyphs.push(ChoiceImages { name: name.clone(), primary, highlighted })
+    if item.target is .Panel { section } && section == .Harness && inspector_chat(s) is .Some(harness) {
+        if harness_index(s, harness) is .Some(i) && tab_art(i + 1, s.icons, 15.0, mut v) { return }
+    }
+    symbol(mut v, "icon", item.glyph, 13.0, 18.0, tint)
+}
+
+priv fn command_avatar(s: State, i: u64, route: str, mut v: ui.View<Msg>) -> bool {
+    let roster = command_bot_list(s)
+    if i >= roster.rows.len() || roster.rows[i].id != route { return false }
+
+    let picture = if !s.bots { roster.images.figure(i) }
+        else if bot_index(s.command_roster, route) is .Some(index) { s.command_roster.images.figure(index) }
+        else { ui.ImageId.none() }
+    if picture.is_none() { bot_avatar(roster.rows[i], 18.0, mut v) }
+    else {
+        v.image("avatar", ui.Size { w: 18.0, h: 18.0 }, picture)
+        v.decorative()
     }
     true
-}
-
-priv fn tab_glyphs(images: CommandImages) -> Vec<str> {
-    let names = Vec.new<str>()
-    for glyph in ["text.bubble", "globe", "terminal", "doc.text.magnifyingglass", "folder", "doc.richtext"] {
-        if images.glyphs.len() + names.len() >= 48 { break }
-        if images.lookup(glyph, false) is .None { names.push(glyph.clone()) }
-    }
-    move names
-}
-
-test "command symbol preparation reuses artwork and keeps custom destinations outside the cache" {
-    let pin = CommandChoice { title: "Pin", glyph: "pin", target: .Pin { pinned: true }, group: "Workspace" }
-    let menu: Vec<CommandChoice> = [
-        pin.clone(), pin.clone(),
-        CommandChoice { title: "Chat", group: "Open", glyph: "custom", target: .Workspace, icon: .Some(0) },
-        CommandChoice { title: "Open", group: "General", glyph: "folder", target: .NewChat }
-    ]
-    let cache = CommandImages {}
-    let names = collect_glyphs(menu, cache)
-    assert names.len() == 2 && names[0] == "pin" && names[1] == "folder"
-    cache.glyphs.push(ChoiceImages { name: "pin", primary: ui.ImageId.none(), highlighted: ui.ImageId.none() })
-    let missing = collect_glyphs(menu, cache)
-    assert missing.len() == 1 && missing[0] == "folder"
-    assert cache.lookup("pin", false) is .None && cache.lookup("pin", true) is .None
 }

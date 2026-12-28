@@ -1,0 +1,135 @@
+namespace codevisor
+
+priv fn picker_glyph_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn expect_command_search(scene: ui.Scene<Msg>, panel: ui.Id) {
+    let filter = panel.child("filter")
+    let field = picker_glyph_rect(scene, filter.child("search"))
+    let icon = picker_glyph_rect(scene, filter.child("prefix").child("icon"))
+    assert icon == ui.Rect.new(field.x - 24.0, field.y - 1.0, 18.0, 18.0)
+    assert icon.x == picker_glyph_rect(scene, filter).x + 10.0
+}
+
+priv fn expect_command_slot(scene: ui.Scene<Msg>, row: ui.Id, key: str) {
+    let frame = picker_glyph_rect(scene, row)
+    assert scene.rect_of(row.child(key)) == .Some(ui.Rect.new(frame.x + 10.0, frame.y + 3.0, 18.0, 18.0))
+    assert picker_glyph_rect(scene, row.child("title")).x == frame.x + 35.0
+}
+
+test "new tab choices and New Bot have vector artwork and share the command search and result alignment" {
+    let s = picker_workspace()
+    s.navigation.bot_access = true
+    s.navigation.project_access = true
+    assert add_new_tab(mut s, .Tab)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    expect_command_search(scene, tab_card())
+    let .Some(page) = s.reader.blank else { assert false; return }
+    assert !page.visible.is_empty()
+    for i in 0..page.visible.len() {
+        assert !mark_path(page.choices[page.visible[i]].glyph).is_empty()
+        expect_command_slot(scene, tab_card().child("results").child("row-${i}"), "icon")
+    }
+
+    filtered_menu(mut s, "New Bot")
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.commands.visible.len() == 1
+    assert s.commands.choices[s.commands.visible[0]].glyph == "mascot.badge.plus"
+    for item in s.commands.choices {
+        if item.icon is .None { assert !mark_path(item.glyph).is_empty() }
+    }
+    expect_command_search(scene, command_id())
+    expect_command_slot(scene, command_id().child("results").child("row-0"), "icon")
+}
+
+test "workspace and inspector commands use the matching harness image only once and fall back when it disappears" {
+    let home = Tab { id: "chat", title: "Chat", folder: "tree:1", harness: "local" }
+    let workspace = Workspace { id: "code", name: "Code", project: "Garden", home: .Some(move home) }
+    let nav = Navigation { workspaces: [move workspace], harnesses: ["local"] }
+    let s = State { navigation: move nav, icons: [ui.ImageId { raw: 7u32 }] }
+    assert place_page(mut s, Reply { route: "chat", ok: true })
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let row = command_id().child("results").child("row-0")
+    for query in ["Go to Workspace", "Show Harness"] {
+        s.commands.filter(query.clone())
+        scene.invalidate()
+        assert s.commands.visible.len() == 1
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let art = picker_glyph_rect(scene, row.child("art").child("icon"))
+        assert art.w == 15.0 && art.h == 15.0 && scene.rect_of(row.child("icon")) is .None
+        assert picker_glyph_rect(scene, row.child("title")).x == picker_glyph_rect(scene, row).x + 35.0
+    }
+
+    s.icons.clear()
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(row.child("art")) is .None
+    expect_command_slot(scene, row, "icon")
+}
+
+test "bot commands with the same symbol keep portraits and generated avatars separate and reject stale images" {
+    let s = State { navigation: Navigation { bot_access: true } }
+    filtered_menu(mut s, "Go to Bot")
+    let bots: Vec<BotRow> = [BotRow { id: "a", name: "Ivy" }, BotRow { id: "b", name: "Fern" }]
+    assert install_bot_choices(mut s, bots)
+    s.command_roster.images.figures = [ui.ImageId { raw: 2u32 }]
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let results = command_id().child("results")
+    let portrait = results.child("row-0")
+    let generated = results.child("row-1")
+    for row in [portrait, generated] {
+        expect_command_slot(scene, row, "avatar")
+        assert scene.rect_of(row.child("icon")) is .None
+    }
+    assert scene.rect_of(portrait.child("avatar").child("symbol")) is .None
+    assert scene.rect_of(generated.child("avatar").child("symbol")) is .Some
+
+    s.command_roster.rows[0].id = "replacement"
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(portrait.child("avatar")) is .None
+    expect_command_slot(scene, portrait, "icon")
+}
+
+test "project and location checks leave the folder, branch and manage columns aligned" {
+    for menu in [Menu.Projects, Menu.Locations] {
+        let s = picker_sample()
+        s.navigation.projects = [Project { id: "code", name: "Code", git: true, worktree: true }]
+        s.project = .Some(0)
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let shell = ui.FakeShell {}
+        picker_step(mut s, mut scene, mut shell)
+        let anchor = picker_anchor(menu)
+        let trigger = picker_glyph_rect(scene, anchor.child(if menu == .Projects { "folder" } else { "place" }))
+        assert trigger.w == 16.0 && trigger.h == 16.0
+        scene.input_with(mut s, .Activate { id: anchor }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+
+        let projects = menu == .Projects
+        let panel = picker_id().child(if projects { "projects" } else { "locations" })
+        let search = picker_glyph_rect(scene, panel.child("filter").child("icon"))
+        assert search.w == 16.0 && search.h == 16.0
+        let results = if projects { project_port("") } else { panel.child("results") }
+        let other = results.child(if projects { "no-project" } else { "directory" })
+        let selected = results.child(if projects { "project:code" } else { "worktree" })
+        let check = picker_glyph_rect(scene, selected.child("check"))
+        assert check.w == 14.0 && check.h == 14.0 && scene.rect_of(other.child("check")) is .None
+        let gear = picker_glyph_rect(scene, panel.child("manage").child("gear"))
+        assert gear.x == check.x + 20.0 && gear.w == 16.0 && gear.h == 16.0
+        for row in [other, selected] {
+            let icon = picker_glyph_rect(scene, row.child("icon"))
+            assert icon.x == gear.x && icon.w == 16.0 && icon.h == 16.0
+            assert picker_glyph_rect(scene, row.child("title")).x == gear.x + 24.0
+        }
+    }
+}

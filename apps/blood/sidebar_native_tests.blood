@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json) priv struct SidebarWireRow {
     title: str
     symbol: str
+    path: str
     shortcut: str
     divider: bool
     enabled: bool
@@ -143,7 +144,10 @@ test "Native child tab keeps and closes the clicked preview while the active dra
     assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
 
     let kept = sidebar_presentation(mut s, move open)
-    assert kept.menu == "[{\"title\":\"Close Tab\",\"symbol\":\"xmark\",\"shortcut\":\"⌘W\",\"divider\":false,\"enabled\":true,\"checked\":false,\"parent\":0}]"
+    let only = std.json.decode<Vec<SidebarWireRow>>(kept.menu)?
+    assert only.len() == 1 && only[0].enabled && !only[0].checked && !only[0].divider && only[0].parent == 0
+    assert only[0].title == "Close Tab" && only[0].symbol == "xmark" && only[0].shortcut == "⌘W"
+    assert !only[0].path.is_empty() && only[0].path == mark_path("xmark")
     kept.reply(mut s, 2, mut cmds)
     assert s.menu == .Closed && s.navigation.workspaces[1].tabs.is_empty()
     assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))

@@ -105,7 +105,6 @@ fn location_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
 }
 
 priv fn location_item(s: State, project: str, worktree: bool, active: bool, mut v: ui.View<Msg>) {
-    let color = s.colors.group_title
     let style = selection(s.colors, mut v, active)
     let pad = ui.Insets { left: 11.0, right: 2.0 }
     let name = location_title(worktree)
@@ -114,8 +113,7 @@ priv fn location_item(s: State, project: str, worktree: bool, active: bool, mut 
         v.on_click(.ChooseLocation { project: project.clone(), worktree })
         v.describe_click_label(name)
         choice_check(s, wants_worktree(s) == worktree, mut v)
-        if worktree { s.picker_icons.branch.draw(mut v, "icon", 16.0, location_symbol(true), color) }
-        else { s.picker_icons.folder.draw(mut v, "icon", 16.0, location_symbol(false), color) }
+        symbol(mut v, "icon", location_symbol(worktree), 12.0, 16.0, s.colors.group_title)
         v.spacer("after", .Fixed(8.0), .Fill)
         project_label(name, 140.0, s.colors.choice_text, mut v)
     }
@@ -130,7 +128,7 @@ fn location_button(s: State, mut v: ui.View<Msg>) {
     v.row("location", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 5.0, align: .Center, pad }) { mut v =>
         v.on_click(.Open { menu: .Locations })
         v.describe_click_label("Run location, ${title}")
-        s.picker_icons.location.draw(mut v, "place", 16.0, location_symbol(worktree), s.colors.subtitle)
+        symbol(mut v, "place", location_symbol(worktree), 12.0, 16.0, s.colors.subtitle)
         label(mut v, "name", title, 12.0, ui.FACE_REGULAR, s.colors.label)
     }
 }

@@ -29,20 +29,90 @@ priv fn work_style(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Style {
     scene.slab.v.decl.style_of(index.to_u64())
 }
 
-priv fn expect_work_icon(scene: ui.Scene<Msg>, id: ui.Id, name: str, points: f32, weight: u8, tint: u32) {
-    assert declared_text(scene, id) == name
-    let decl = scene.slab.v.decl
-    let .Some(node) = decl.find(id) else { assert false; return }
-    for icon in decl.icons {
-        if icon.node != node { continue }
-        assert icon.spec.kind == .Symbol && icon.spec.pt_size == points && icon.spec.weight == weight
-        assert icon.spec.tint is .Color { color } && color == ink(tint)
-        return
-    }
-    assert false
+priv struct WorkDrawing {
+    points: Vec<ui.canvas.Pt> = []
 }
 
-priv fn expect_call_layout(scene: ui.Scene<Msg>, row: ui.Id) {
+priv fn work_drawing(scene: ui.Scene<Msg>, id: ui.Id, slot: ui.Rect, width: f32, tint: u32) -> WorkDrawing {
+    assert work_rect(scene, id) == slot
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(id) else { assert false; return WorkDrawing {} }
+    let drawing = WorkDrawing {}
+    let rgb = ui.rgb_bytes(tint)
+    for canvas in decl.canvases {
+        if canvas.node != node { continue }
+        assert drawing.points.is_empty() && canvas.from < canvas.to && canvas.dropped == 0
+        for i in canvas.from.to_u64()..canvas.to.to_u64() {
+            let stroke = decl.strokes[i]
+            let rgba = std.simd.f16x4.to_array(stroke.ink)
+            assert rgba[3].to_f32() == 1.0
+            for channel in 0..3 {
+                assert ui.linear_to_srgb_u8(rgba[channel].to_f32()) == rgb[channel]
+            }
+            let start = std.simd.f32x4.to_array(stroke.ctrl)
+            let end = std.simd.f32x4.to_array(stroke.end_w)
+            assert std.f32.abs(2.0 * end[2] - width) < 0.04
+            drawing.points.push(ui.canvas.Pt.new(start[0] - slot.w * 0.5, start[1] - slot.h * 0.5))
+            drawing.points.push(ui.canvas.Pt.new(end[0] - slot.w * 0.5, end[1] - slot.h * 0.5))
+        }
+    }
+    assert !drawing.points.is_empty()
+    move drawing
+}
+
+priv fn WorkDrawing.reaches(drawing: WorkDrawing, x: f32, y: f32) -> bool {
+    let target = ui.canvas.Pt.new(x, y)
+    for point in drawing.points {
+        if ui.canvas.Pt.dist(point, target) < 0.45 { return true }
+    }
+    false
+}
+
+priv fn WorkDrawing.is_terminal(d: WorkDrawing) -> bool {
+    let prompt = d.reaches(-2.5, -1.5) && d.reaches(-1.0, 0.0) && d.reaches(-2.5, 1.5)
+    prompt && d.reaches(1.0, 1.5) && d.reaches(2.5, 1.5)
+}
+
+priv fn WorkDrawing.is_book(d: WorkDrawing) -> bool {
+    let spine = d.reaches(0.0, -3.0) && d.reaches(0.0, 4.5)
+    spine && d.reaches(-5.0, 2.5) && d.reaches(5.0, 2.5)
+}
+
+priv fn WorkDrawing.is_puzzle_piece(d: WorkDrawing) -> bool {
+    let tabs = d.reaches(-1.0, -5.0) && d.reaches(5.0, 1.0)
+    tabs && d.reaches(-2.5, 1.0) && d.reaches(-1.0, 2.5)
+}
+
+priv fn expect_work_chevron(scene: ui.Scene<Msg>, id: ui.Id, x: f32, y: f32, expanded: bool, tint: u32) {
+    let d = work_drawing(scene, id, ui.Rect.new(x, y, 10.0, 10.0), 1.0, tint)
+    if expanded {
+        assert d.reaches(-3.0, -1.5) && d.reaches(3.0, -1.5)
+        assert d.reaches(-0.5, 1.0) && d.reaches(0.5, 1.0)
+    } else {
+        assert d.reaches(-1.5, -3.0) && d.reaches(-1.5, 3.0)
+        assert d.reaches(1.0, -0.5) && d.reaches(1.0, 0.5)
+    }
+}
+
+priv fn expect_work_header(scene: ui.Scene<Msg>, header: ui.Id, expanded: bool, tint: u32) {
+    let title = work_rect(scene, header.child("title"))
+    let y = work_rect(scene, header).y + 4.0
+    expect_work_chevron(scene, header.child("disclosure"), title.right() + 6.0, y, expanded, tint)
+}
+
+priv fn work_call_drawing(scene: ui.Scene<Msg>, call: ui.Id, tint: u32) -> WorkDrawing {
+    let title = work_rect(scene, call.child("title"))
+    let slot = ui.Rect.new(title.x - 24.0, title.y, 14.0, 16.0)
+    work_drawing(scene, call.child("icon"), slot, 1.1, tint)
+}
+
+priv fn work_heading_drawing(scene: ui.Scene<Msg>, heading: ui.Id, tint: u32) -> WorkDrawing {
+    let row = work_rect(scene, heading)
+    let slot = ui.Rect.new(row.x + 2.0, row.y + 7.0, 14.0, 14.0)
+    work_drawing(scene, heading.child("marks").child("icon"), slot, 1.1, tint)
+}
+
+priv fn expect_call_layout(scene: ui.Scene<Msg>, row: ui.Id, disclosure: u32) {
     let bounds = work_rect(scene, row)
     let step = row.child("contents").child("step")
     let name = row.child("heading").child("step").child("label")
@@ -55,8 +125,8 @@ priv fn expect_call_layout(scene: ui.Scene<Msg>, row: ui.Id) {
     assert first.x == 346.0 && first.h == 16.0 && first.y == title.bottom() + 4.0
     assert second.x == 346.0 && second.y == first.bottom() + 8.0
     assert second.bottom() + 12.0 == bounds.bottom()
-    let chevron = work_rect(scene, row.child("heading").child("marks").child("icon"))
-    assert chevron == ui.Rect.new(bounds.x + 4.0, bounds.y + 9.0, 10.0, 10.0)
+    let chevron = row.child("heading").child("marks").child("icon")
+    expect_work_chevron(scene, chevron, bounds.x + 4.0, bounds.y + 9.0, true, disclosure)
 }
 
 test "activity loads on first expansion only and never replaces the final answer" {
@@ -91,7 +161,7 @@ test "activity loads on first expansion only and never replaces the final answer
     assert !s.activity.sections[0].expanded
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(timeline) is .None
-    assert declared_text(scene, header.child("disclosure")) == "chevron.right"
+    expect_work_header(scene, header, false, s.colors.disclosure)
     scene.input_with(mut s, .Activate { id: header }, draw, on)
     next_activity(mut s.activity)
     assert s.activity.read.wanted.is_empty() && s.activity.sections[0].expanded
@@ -122,11 +192,9 @@ test "commands and mixed integrations align at the same two insets with the insp
         assert work_rect(scene, timeline).y == work_rect(scene, header).bottom() + 12.0
         let font = work_style(scene, header.child("title")).font
         assert font.size_pt == 12.0 && font.face == ui.FACE_REGULAR
-        expect_work_icon(scene, header.child("disclosure"), "chevron.down", 10.0, 2, s.colors.disclosure)
+        expect_work_header(scene, header, true, s.colors.disclosure)
         for i in [0u64, 2u64] {
-            let row = timeline.index(i)
-            expect_call_layout(scene, row)
-            expect_work_icon(scene, row.child("heading").child("marks").child("icon"), "chevron.down", 10.0, 2, s.colors.disclosure)
+            expect_call_layout(scene, timeline.index(i), s.colors.disclosure)
         }
         let marks = timeline.index(1).child("heading").child("marks")
         assert work_rect(scene, marks.child("before")).h == 9.0
@@ -134,9 +202,9 @@ test "commands and mixed integrations align at the same two insets with the insp
         assert work_style(scene, marks.child("dot")).bg == .Some(ink(s.colors.detail))
         let calls = timeline.index(0).child("contents").child("step")
         let tools = timeline.index(2).child("contents").child("step")
-        expect_work_icon(scene, calls.child("call-0").child("icon"), "terminal", 13.0, 0, s.colors.detail)
-        expect_work_icon(scene, tools.child("call-0").child("icon"), "book", 13.0, 0, s.colors.detail)
-        expect_work_icon(scene, tools.child("call-1").child("icon"), "puzzlepiece.extension", 13.0, 0, s.colors.detail)
+        assert work_call_drawing(scene, calls.child("call-0"), s.colors.detail).is_terminal()
+        assert work_call_drawing(scene, tools.child("call-0"), s.colors.detail).is_book()
+        assert work_call_drawing(scene, tools.child("call-1"), s.colors.detail).is_puzzle_piece()
         assert work_style(scene, timeline.index(0).child("heading").child("step").child("label")).color == .Some(ink(s.colors.failure))
         assert work_style(scene, calls.child("call-1").child("title")).color == .Some(ink(s.colors.failure))
         let normal = work_style(scene, calls.child("call-0").child("title"))
@@ -213,21 +281,22 @@ test "hover previews the group disclosure, clicking opens it and Enter closes it
     let first = work_rect(scene, single)
     scene.input_with(mut s, .Move { x: first.x + 9.0, y: first.y + 14.0 }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert declared_text(scene, single.child("heading").child("marks").child("icon")) == "puzzlepiece.extension"
+    assert work_heading_drawing(scene, single.child("heading"), s.colors.detail).is_puzzle_piece()
     assert scene.a11y.node(single) is .Some(plain) && plain.role == .Group
-    assert declared_text(scene, mark) == "book" && scene.rect_of(child) is .None
+    assert work_heading_drawing(scene, group, s.colors.detail).is_book()
+    assert scene.rect_of(child) is .None
 
     let row = work_rect(scene, group)
     let x = row.x + 9.0
     let y = row.y + 14.0
     scene.input_with(mut s, .Move { x, y }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert declared_text(scene, mark) == "chevron.right"
+    expect_work_chevron(scene, mark, x - 5.0, y - 5.0, false, s.colors.disclosure)
     assert work_rect(scene, group) == row && scene.rect_of(child) is .None
     scene.input_with(mut s, .Down { x, y }, draw, on)
     scene.input_with(mut s, .Up { x, y }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert declared_text(scene, mark) == "chevron.down"
+    expect_work_chevron(scene, mark, x - 5.0, y - 5.0, true, s.colors.disclosure)
     assert scene.a11y.node(group) is .Some(open) && open.role == .Button && open.flags & ui.EXPANDED != 0
     assert declared_text(scene, child.child("title")) == "List plants"
     assert scene.a11y.node(child) is .Some(call) && call.role == .Group

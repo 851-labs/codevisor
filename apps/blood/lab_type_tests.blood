@@ -1,0 +1,52 @@
+namespace codevisor
+
+priv fn draw_type_sample(lab: Lab, mut v: ui.View<Msg>) {
+    let width = v.width()
+    v.col("page", ui.Box { gap: 18.0 }) { mut v =>
+        lab_type(lab, width, mut v)
+    }
+}
+
+priv fn edit_type_sample(mut lab: Lab, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    lab_type_input(mut lab, move msg, mut cmds)
+    move cmds
+}
+
+test "editing the sample updates every type role with literal Unicode text" {
+    let lab = Lab { page: .Type, type_sample: "" }
+    let scene = ui.Scene.new<Msg>(872.0, 1100.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(lab, mut shell, ui.OutlineText {}, draw_type_sample)
+    let specimen = ui.key("page").child("specimen")
+    let id = specimen.child("editor").child("entry").child("sample")
+    assert scene.a11y.speak(id).contains("Sample text")
+    scene.input_with(mut lab, .Focus { id }, draw_type_sample, edit_type_sample)
+    scene.input_with(mut lab, .Commit { text: "**Café**  雪" }, draw_type_sample, edit_type_sample)
+    let _ = scene.step_with(lab, mut shell, ui.OutlineText {}, draw_type_sample)
+    assert lab.type_sample == "**Café**  雪"
+    for role in ["Heading", "Subheading", "Body", "Monospace", "Detail"] {
+        assert declared_text(scene, specimen.child(role).child("preview")) == lab.type_sample
+    }
+    assert appearance_node(scene, specimen.child("Monospace").child("preview")).font.face == ui.FACE_MONO
+}
+
+test "the narrow type page stacks previews and refreshes color values with appearance" {
+    let lab = Lab { page: .Type }
+    let scene = ui.Scene.new<Msg>(360.0, 1500.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let page = ui.key("page")
+    let heading = page.child("specimen").child("Heading")
+    let accent = page.child("palette").child("group-4").child("Accent")
+    for dark in [false, true] {
+        lab.app.colors = palette(dark)
+        scene.invalidate()
+        let _ = scene.step_with(lab, mut shell, ui.OutlineText {}, draw_type_sample)
+        let .Some(info) = scene.rect_of(heading.child("info")) else { assert false; return }
+        let .Some(sample) = scene.rect_of(heading.child("preview")) else { assert false; return }
+        assert sample.y >= info.bottom() && sample.right() <= 360.0
+        assert appearance_node(scene, accent.child("chip")).bg == .Some(ink(lab.app.colors.accent))
+        let expected = if dark { "#409CFF" } else { "#087FFF" }
+        assert declared_text(scene, accent.child("info").child("hex")) == expected
+    }
+}

@@ -6,6 +6,7 @@ priv const SIDEBAR_MENU_BYTES: u64 = 262_144
 @derive(std.Json) priv struct NativeSidebarRow {
     title: str
     symbol: str
+    path: str = ""
     shortcut: str = ""
     divider: bool = false
     enabled: bool = true
@@ -77,8 +78,11 @@ priv fn sidebar_snapshot(s: State, selection: u64) -> NativeSidebarMenu {
     move menu
 }
 
-priv fn NativeSidebarMenu.encode(menu: NativeSidebarMenu) -> str {
+priv fn NativeSidebarMenu.encode(mut menu: NativeSidebarMenu) -> str {
     if menu.rows.is_empty() || menu.rows.len() > SIDEBAR_MENU_LIMIT { return "" }
+    for i in 0..menu.rows.len() {
+        menu.rows[i].path = mark_path(menu.rows[i].symbol)
+    }
     let json = std.json.encode<Vec<NativeSidebarRow>>(menu.rows)
     if json.len() > SIDEBAR_MENU_BYTES { return "" }
     move json

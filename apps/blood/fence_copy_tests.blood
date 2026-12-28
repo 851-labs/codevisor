@@ -22,7 +22,7 @@ priv fn copy_button_id(body: ui.Id, index: u64) -> ui.Id {
 
 priv fn check_copy_button(scene: ui.Scene<Msg>, button: ui.Id, title: str, glyph: str) {
     assert declared_text(scene, button.child("caption").child("action")) == title
-    assert declared_text(scene, button.child("symbol").child("icon")) == glyph
+    expect_mark(scene, button.child("symbol").child("icon"), glyph, 12.0, 1)
 }
 
 test "keyboard copy confirms only the chosen reply fence and restarts its own deadline" {

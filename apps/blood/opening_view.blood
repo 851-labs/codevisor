@@ -10,7 +10,8 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
         radius: 8.0
     })
     v.scroll("opening", ui.Box { w: .Fixed(width), h: .Fill, gap: 20.0, pad: ui.Insets { top: 28.0, bottom: 24.0 } }) { mut v =>
-        v.col("prompt", ui.Box { w: .Fixed(width), align: .End, gap: 8.0 }) { mut v =>
+        let face = send_message_style(s, o.request.ticket, mut v)
+        v.col("prompt", ui.Box { style: face, w: .Fixed(width), align: .End, gap: 8.0 }) { mut v =>
             message_files(s, o.request.files, width, mut v)
             if !o.request.text.is_empty() {
                 v.memo2("message", o.request.text, (width, s.colors.dark), cached_user_bubble)

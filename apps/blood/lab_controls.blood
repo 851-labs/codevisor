@@ -1,0 +1,375 @@
+namespace codevisor
+
+struct LabControls {
+    items: Vec<ControlSample> = control_samples()
+    query: str = ""
+    selected: Option<u64> = .None
+    status: bool = true
+    handles: bool = false
+    output: str = "Choose an item or try a button."
+}
+
+@derive(Copy) enum LabControl {
+    Mode { bots: bool, focus: Option<ui.Id> }
+    Pick { index: u64 }
+    Clear { field: ui.Id }
+    Favorite
+    Pin
+    Preview
+    Open
+    Cancel
+    Archive
+    Reset
+}
+
+priv struct ControlSample {
+    name: str
+    handle: str
+    glyph: str
+    status: str
+    bot: bool = false
+    favorite: bool = false
+    pinned: bool = false
+    archived: bool = false
+}
+
+fn lab_controls(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let rows = control_matches(lab.controls, lab.app.bots)
+    let current = control_current(lab.controls, rows)
+    let card = ui.Box { pad: ui.Insets.xy(20.0, 18.0), gap: 12.0, style: v.style(lab_surface(c)) }
+    if w >= 690.0 {
+        v.row("choices", ui.Box { gap: 18.0 }) { mut v =>
+            control_picker(lab, rows, current, card, mut v)
+            control_switches(lab, card, mut v)
+        }
+        v.row("actions", ui.Box { gap: 18.0 }) { mut v =>
+            control_buttons(lab, current, card, mut v)
+            control_confirmation(lab, current, card, mut v)
+        }
+    } else {
+        control_picker(lab, rows, current, card, mut v)
+        control_switches(lab, card, mut v)
+        control_buttons(lab, current, card, mut v)
+        control_confirmation(lab, current, card, mut v)
+    }
+    control_output(lab, w, mut v)
+}
+
+fn lab_controls_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Settings { action } => if action is .Set { key } { control_preference(mut lab.controls, key) }
+        .BotSetup { generation, action } => {
+            if generation == lab.app.bot_form.generation {
+                control_search_input(mut lab.controls, lab.app.bots, move action)
+            }
+        }
+        .Lab { action } => {
+            let .Control { event } = action else { return }
+            if event is .Mode { bots, focus } {
+                if focus is .Some(button) { cmds.focus(button) }
+                if lab.app.bots == bots { return }
+                lab.app.bots = bots
+                lab.controls.query = ""
+                lab.controls.selected = .None
+                lab.controls.output = if bots { "Switched to Bots" } else { "Switched to Code" }
+            } else if event is .Reset {
+                lab.app.bots = false
+                lab.controls = LabControls { output: "Samples reset" }
+            } else if event is .Clear { field } {
+                lab.controls.query = ""
+                lab.controls.output = "Search cleared"
+                cmds.focus(field)
+            } else { control_action(mut lab.controls, lab.app.bots, event) }
+        }
+        _ => {}
+    }
+}
+
+priv fn control_samples() -> Vec<ControlSample> {
+    [
+        ControlSample { name: "Atlas", handle: "desktop", glyph: "desktopcomputer", status: "Working" },
+        ControlSample { name: "Harbor", handle: "web", glyph: "globe", status: "Ready" },
+        ControlSample { name: "Lumen", handle: "library", glyph: "cube", status: "Waiting" },
+        ControlSample { name: "Scout", handle: "review", glyph: "eye", status: "Ready", bot: true },
+        ControlSample { name: "Scribe", handle: "docs", glyph: "book", status: "Working", bot: true },
+        ControlSample { name: "Relay", handle: "build", glyph: "bolt", status: "Waiting", bot: true }
+    ]
+}
+
+priv fn control_matches(state: LabControls, bots: bool) -> Vec<u64> {
+    let search = PickerSearch.new(std.text.trim(state.query))
+    let rows = Vec.new<u64>()
+    for i in 0..state.items.len() {
+        let item = state.items[i]
+        if item.bot != bots { continue }
+        if search.matches(item.name) || search.matches("@${item.handle}") { rows.push(i) }
+    }
+    move rows
+}
+
+priv fn control_current(state: LabControls, rows: Vec<u64>) -> Option<u64> {
+    if rows.is_empty() { return .None }
+    if state.selected is .Some(i) && rows.contains(i) { return .Some(i) }
+    .Some(rows[0])
+}
+
+priv fn control_search_input(mut state: LabControls, bots: bool, move action: BotFormAction) {
+    if action is .Query { query } {
+        state.query = query.clone()
+        let count = control_matches(state, bots).len()
+        state.output = if count == 1 { "1 match" } else { "${count} matches" }
+        return
+    }
+    let rows = control_matches(state, bots)
+    let .Some(i) = control_current(state, rows) else { return }
+    if action is .Accept {
+        state.query = ""
+        control_select(mut state, i)
+    } else if action is .Move { next } {
+        for j in 0..rows.len() {
+            if rows[j] != i { continue }
+            if next && j + 1 < rows.len() { control_select(mut state, rows[j + 1]) }
+            if !next && j > 0 { control_select(mut state, rows[j - 1]) }
+            return
+        }
+    }
+}
+
+priv fn control_select(mut state: LabControls, index: u64) {
+    state.selected = .Some(index)
+    state.output = "Selected ${state.items[index].name}"
+}
+
+priv fn control_preference(mut state: LabControls, key: PreferenceKey) {
+    let .Property { item, shown } = key else { return }
+    let value = if shown { "shown" } else { "hidden" }
+    if item == .Status {
+        state.status = shown
+        state.output = "Status ${value}"
+    } else if item == .Handle {
+        state.handles = shown
+        state.output = "Handles ${value}"
+    }
+}
+
+priv fn control_action(mut state: LabControls, bots: bool, event: LabControl) {
+    let rows = control_matches(state, bots)
+    if event is .Pick { index } {
+        if rows.contains(index) { control_select(mut state, index) }
+        return
+    }
+    let .Some(i) = control_current(state, rows) else { return }
+    let name = state.items[i].name.clone()
+    let archived = state.items[i].archived
+    if event is .Cancel { state.output = "Cancelled · ${name}"; return }
+    if event is .Archive {
+        state.items[i].archived = !archived
+        state.output = if archived { "Restored ${name}" } else { "Archived ${name}" }
+        return
+    }
+    if archived { return }
+    match event {
+        .Pin => {
+            state.items[i].pinned = !state.items[i].pinned
+            state.output = if state.items[i].pinned { "Pinned ${name}" } else { "Unpinned ${name}" }
+        }
+        .Favorite => {
+            state.items[i].favorite = !state.items[i].favorite
+            state.output = if state.items[i].favorite { "Favorited ${name}" } else { "Unfavorited ${name}" }
+        }
+        .Preview => state.output = "Previewed ${name} · @${state.items[i].handle}"
+        .Open => state.output = "Opened ${name}"
+        _ => {}
+    }
+}
+
+priv fn control_msg(event: LabControl) -> Msg {
+    .Lab { action: .Control { event } }
+}
+
+priv fn control_title(c: Palette, title: str, mut v: ui.View<Msg>) {
+    lab_caption(mut v, "title", title, c.primary, 15.0, true)
+    v.describe_heading()
+}
+
+priv fn control_mode_message(segments: ui.Id, move msg: Msg) -> Msg {
+    let .Mode { bots, focus } = msg else { return move msg }
+    let target: Option<ui.Id> = if focus == .Picker {
+        .Some(segments.child(mode_title(bots)).child("button"))
+    } else { .None }
+    control_msg(.Mode { bots, focus: target })
+}
+
+priv fn control_picker(lab: Lab, rows: Vec<u64>, current: Option<u64>, card: ui.Box, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    v.col("selection", card) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(38.0), align: .Center }) { mut v =>
+            control_title(c, "Selection", mut v)
+            v.space()
+            let segments = v.scope_id().child("picker").child("mode").child("segments")
+            v.scope("picker", |move msg: Msg| -> Msg { control_mode_message(segments, move msg) }) { mut v =>
+                sidebar_mode(lab.app, mut v)
+            }
+        }
+        control_search(lab, mut v)
+        v.col("results", ui.Box { h: .Fixed(124.0), gap: 2.0 }) { mut v =>
+            if rows.is_empty() {
+                v.col("empty", ui.Box { h: .Fixed(124.0), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+                    symbol(mut v, "icon", "magnifyingglass", 21.0, 28.0, c.secondary)
+                    v.decorative()
+                    lab_caption(mut v, "hint", "No matches", c.secondary, 13.0, false)
+                }
+            }
+            for i in rows { control_row(lab, i, current == .Some(i), mut v) }
+        }
+    }
+}
+
+priv fn control_search(lab: Lab, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let query = lab.controls.query
+    v.row("search", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
+        chooser_search(lab.app, query, .BotOptions, mut v)
+        if !query.is_empty() {
+            let field = v.scope_id().child("filter").child("search")
+            let clear = IconButton {
+                title: "Clear search", glyph: "xmark.circle.fill", face: 14.0, side: 18.0
+                color: c.secondary, feedback: .Some(c.label)
+            }
+            icon_button(mut v, "clear", clear, control_msg(.Clear { field }))
+        }
+    }
+}
+
+priv fn control_row(lab: Lab, index: u64, selected: bool, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let item = lab.controls.items[index]
+    let detail = if selected { c.search_hint } else { c.secondary }
+    let style = selection(c, mut v, selected)
+    let box = ui.Box { h: .Fixed(40.0), pad: ui.Insets.xy(10.0, 0.0), gap: 7.0, align: .Center, style }
+    v.row("item-${index}", box) { mut v =>
+        v.on_click(control_msg(.Pick { index }))
+        describe_choice(mut v, item.name, selected)
+        symbol(mut v, "icon", item.glyph, 15.0, 20.0, if selected { c.text_link } else { c.secondary })
+        v.decorative()
+        lab_caption(mut v, "name", item.name, c.primary, 13.0, selected)
+        if lab.controls.handles { lab_caption(mut v, "handle", "@${item.handle}", detail, 12.0, false) }
+        v.space()
+        if item.favorite { symbol(mut v, "star", "star", 12.0, 15.0, c.text_link) }
+        if item.pinned { symbol(mut v, "pin", "pin", 12.0, 15.0, c.text_link) }
+        if lab.controls.status || item.archived {
+            let status = if item.archived { "Archived" } else { item.status }
+            lab_caption(mut v, "status", status, detail, 12.0, false)
+        }
+        if selected { weighted_symbol(mut v, "check", "checkmark", 12.0, 16.0, 2, c.text_link) }
+        else { v.spacer("check-gap", .Fixed(16.0), .Fixed(16.0)) }
+    }
+}
+
+priv fn control_switches(lab: Lab, card: ui.Box, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let state = lab.controls
+    v.col("switches", card) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(38.0), align: .Center }) { mut v =>
+            control_title(c, "Switches", mut v)
+            v.space()
+            symbol(mut v, "icon", "sliders", 16.0, 20.0, c.secondary)
+            v.decorative()
+        }
+        v.col("settings", ui.Box {}) { mut v =>
+            control_switch(lab.app, "status", "Show status", "See activity beside each name.", state.status, .Some(.Status), mut v)
+            form_divider(c, "first", mut v)
+            control_switch(lab.app, "handles", "Show handles", "Include the searchable @handle.", state.handles, .Some(.Handle), mut v)
+            form_divider(c, "second", mut v)
+            control_switch(lab.app, "sync", "Sync settings", "Unavailable in the Playground.", false, .None, mut v)
+        }
+    }
+}
+
+priv fn control_switch(s: State, key: str, title: str, hint: str, on: bool, item: Option<SidebarProperty>, mut v: ui.View<Msg>) {
+    let setting: Option<PreferenceKey> = if item is .Some(property) { .Some(.Property { item: property, shown: !on }) } else { .None }
+    v.col(key, ui.Box { h: .Fixed(54.0), gap: 4.0, justify: .Center }) { mut v =>
+        form_toggle(s.colors, "toggle", title, on, s.settings, setting, mut v)
+        lab_caption(mut v, "hint", hint, s.colors.secondary, 12.0, false)
+    }
+}
+
+priv fn control_buttons(lab: Lab, current: Option<u64>, card: ui.Box, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let enabled = current is .Some(i) && !lab.controls.items[i].archived
+    let favorite = current is .Some(i) && lab.controls.items[i].favorite
+    let pinned = current is .Some(i) && lab.controls.items[i].pinned
+    v.col("buttons", card) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+            control_title(c, "Buttons", mut v)
+        }
+        v.row("icons", ui.Box { h: .Fixed(48.0), align: .Center, gap: 8.0 }) { mut v =>
+            lab_caption(mut v, "label", "Toolbar", c.secondary, 12.0, false)
+            v.space()
+            control_icon(lab.app, "favorite", if favorite { "Unfavorite" } else { "Favorite" }, "star", favorite, enabled, .Favorite, mut v)
+            control_icon(lab.app, "pin", if pinned { "Unpin" } else { "Pin" }, "pin", pinned, enabled, .Pin, mut v)
+            control_icon(lab.app, "preview", "Preview", "eye", false, enabled, .Preview, mut v)
+        }
+        form_divider(c, "rule", mut v)
+        v.row("pills", ui.Box { h: .Fixed(49.0), align: .Center, gap: 8.0 }) { mut v =>
+            lab_caption(mut v, "label", "Sheet", c.secondary, 12.0, false)
+            v.space()
+            sheet_pill(c, "share", "Share", 62.0, .Primary, false, .Poll, mut v)
+            sheet_pill(c, "preview", "Preview", 74.0, .Cancel, enabled, control_msg(.Preview), mut v)
+            sheet_pill(c, "open", "Open", 62.0, .Primary, enabled, control_msg(.Open), mut v)
+        }
+    }
+}
+
+priv fn control_icon(s: State, key: str, title: str, glyph: str, active: bool, enabled: bool, event: LabControl, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let button = IconButton {
+        title: title.clone(), glyph: glyph.clone(), size: 36.0, face: 16.0, side: 21.0
+        enabled, color: if !enabled { c.disabled_label } else if active { c.text_link } else { c.primary }
+        feedback: if enabled { .Some(c.label) } else { .None }
+        plate: .Some(toolbar_plate(c, mut v, false, 34.0, s.density))
+    }
+    icon_button(mut v, key, button, control_msg(event))
+}
+
+priv fn control_confirmation(lab: Lab, current: Option<u64>, card: ui.Box, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let archived = current is .Some(i) && lab.controls.items[i].archived
+    let verb = if archived { "Restore" } else { "Archive" }
+    let title = if current is .Some(i) { "${verb} ${lab.controls.items[i].name}?" } else { "No selection" }
+    let hint = if archived { "This enables the buttons again." } else { "You can restore it here." }
+    v.col("confirmation", card) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+            control_title(c, "Confirmation", mut v)
+        }
+        v.col("preview", ui.Box { h: .Fixed(80.0), align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
+            symbol(mut v, "art", if archived { "arrow.uturn.backward" } else { "archivebox" }, 24.0, 32.0, c.text_link)
+            v.decorative()
+            alert_title(c, title, mut v)
+            lab_caption(mut v, "hint", if current is .Some { hint } else { "Clear the search to try again." }, c.secondary, 12.0, false)
+        }
+        v.row("actions", ui.Box { h: .Fixed(ALERT_ACTION_HEIGHT), align: .Center, gap: 8.0 }) { mut v =>
+            alert_button(c, "cancel", "Cancel", if current is .Some { .Cancel } else { .Disabled }, control_msg(.Cancel), mut v)
+            alert_button(c, "confirm", verb, if current is .Some { .Default } else { .Disabled }, control_msg(.Archive), mut v)
+        }
+    }
+}
+
+priv fn control_output(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let surface = lab_surface(c)
+    surface.bg = .Some(ink(c.surface).over_srgb(ink(c.accent), if c.dark { 0.09 } else { 0.045 }))
+    surface.border = .Some(ui.Color.from_rgb(c.accent, 0.18))
+    let box = ui.Box { h: .Fixed(78.0), pad: ui.Insets.xy(20.0, 0.0), gap: 12.0, align: .Center, style: v.style(surface) }
+    v.row("output", box) { mut v =>
+        symbol(mut v, "icon", "bolt.circle", 19.0, 24.0, c.text_link)
+        v.decorative()
+        v.col("message", ui.Box { gap: 4.0 }) { mut v =>
+            lab_caption(mut v, "title", "Live output", c.text_link, 12.0, true)
+            compact(mut v, "value", lab.controls.output, 13.0, ui.FACE_REGULAR, w - 152.0, c.primary)
+            v.describe_live_polite()
+        }
+        sheet_button(c, "reset", "Reset", 64.0, false, control_msg(.Reset), mut v)
+    }
+}

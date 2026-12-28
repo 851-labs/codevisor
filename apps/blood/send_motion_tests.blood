@@ -1,0 +1,289 @@
+namespace codevisor
+
+priv fn send_editor(accent: bool = false) -> SendSource {
+    SendSource {
+        editor: ui.Rect.new(40.0, 700.0, 300.0, 44.0)
+        text: ui.Rect.new(40.0, 711.0, 36.0, 22.0)
+        line_height: 22.0
+        accent
+    }
+}
+
+priv fn send_row() -> SendTarget {
+    SendTarget {
+        row: ui.Rect.new(24.0, 120.0, 500.0, 48.0)
+        viewport_bottom: 800.0
+        bottom_spacer: 100.0
+        bubble: .Some(ui.Rect.new(444.0, 120.0, 80.0, 32.0))
+    }
+}
+
+priv fn flying_send(target: SendTarget) -> SendMotion {
+    let m = SendMotion {}
+    m.stage(0, send_editor())
+    let _ = m.receive(0)
+    let _ = m.mount(0, target)
+    let _ = m.start_ready(0, target)
+    move m
+}
+
+priv fn send_pill(frame: SendFrame) -> ui.Rect {
+    let .Some(rect) = frame.bubble else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+test "the pill covers the editor width and only the visible text height before rewrapping" {
+    let source = send_editor()
+    let landing = SendLanding { trailing: 386.0, top: 120.0, max_width: 250.0 }
+    assert source.start() == ui.Rect.new(28.0, 703.0, 324.0, 38.0)
+    assert source.predicted(landing) == ui.Rect.new(326.0, 120.0, 60.0, 38.0)
+
+    source.text = ui.Rect.new(40.0, 660.0, 300.0, 88.0)
+    assert source.start() == ui.Rect.new(28.0, 692.0, 324.0, 60.0)
+    assert source.predicted(landing, 66.0) == ui.Rect.new(136.0, 120.0, 250.0, 82.0)
+    source.text = ui.Rect.new(40.0, 711.0, 290.0, 22.0)
+    assert source.predicted(landing, 44.0) == ui.Rect.new(136.0, 120.0, 250.0, 60.0)
+}
+
+test "new chat stacks attachments in send order above text at the centered transcript trailing edge" {
+    assert SendLanding.new_chat(ui.Rect.zero()) is .None
+    let page = ui.Rect.new(100.0, 40.0, 1000.0, 800.0)
+    let .Some(landing) = SendLanding.new_chat(page) else { assert false; return }
+    let image = landing.attachment(ui.Size { w: 320.0, h: 200.0 })
+    let file = landing.attachment(ui.Size { w: 120.0, h: 40.0 })
+    assert image == ui.Rect.new(696.0, 68.0, 320.0, 200.0)
+    assert file == ui.Rect.new(896.0, 276.0, 120.0, 40.0)
+    assert send_editor().predicted(landing) == ui.Rect.new(956.0, 324.0, 60.0, 38.0)
+}
+
+test "an ordinary send waits for the mounted row and a separate ready pass before revealing accent fill" {
+    let m = SendMotion {}
+    let target = send_row()
+    m.stage(20, send_editor(true))
+    assert m.receive(30) == .None
+    assert m.start_ready(40, target) == .None
+    assert m.mount(50, target) == .None
+    assert m.frame(50).row_opacity == 0.0
+    assert m.advance(60) == .None
+    assert m.start_ready(150, target, false) == .None
+    assert m.frame(150).fill == 0.0
+    assert m.start_ready(151, target, false) == .Started
+    assert send_pill(m.frame(151)) == ui.Rect.new(28.0, 703.0, 324.0, 38.0)
+    assert m.start_ready(152, target) == .None
+    assert m.frame(201).fill > 0.5 && m.frame(201).fill < 1.0
+    assert m.frame(251).fill == 1.0 && m.frame(251).row_opacity == 0.0
+}
+
+test "the leading edge and shape settle without overshoot while the rise passes its row before handoff" {
+    let m = flying_send(send_row())
+    let previous = send_pill(m.frame(0))
+    let overshot = false
+    for i in 1..51u64 {
+        let frame = m.frame(i * 10)
+        let pill = send_pill(frame)
+        assert pill.x >= previous.x && pill.x <= 444.0
+        assert pill.w <= previous.w && pill.w >= 80.0
+        assert pill.h <= previous.h && pill.h >= 32.0
+        assert frame.row_opacity == 0.0 && frame.fill == 1.0
+        if pill.y < 120.0 {
+            overshot = true
+            assert pill.x == 444.0 && pill.w == 80.0 && pill.h == 32.0
+        }
+        previous = pill
+    }
+    assert overshot
+    assert m.advance(1000) == .Completed
+    assert m.frame(1000).bubble is .None && m.frame(1000).row_opacity == 1.0
+    assert m.advance(1001) == .None && m.interrupt() == .None
+}
+
+test "a held first send departs before receipt and the measured landing adds a correction without restarting the rise" {
+    let m = SendMotion {}
+    let source = send_editor(true)
+    let aim = ui.Rect.new(400.0, 80.0, 60.0, 38.0)
+    m.stage(0, source, .Some(aim), true)
+    let before = send_pill(m.frame(100))
+    assert before.x > 28.0 && before.x < aim.x && before.y < 703.0
+    assert m.frame(100).fill == 1.0
+    let target = send_row()
+    m.release(100)
+    assert m.receive(100) == .None
+    assert m.mount(100, target) == .None
+    assert m.start_ready(100, target) == .Started
+    let after = send_pill(m.frame(100))
+    assert std.f32.abs(before.x - after.x) < 0.001 && std.f32.abs(before.y - after.y) < 0.001
+    assert std.f32.abs(before.w - after.w) < 0.001 && m.frame(100).fill == 1.0
+    let next = send_pill(m.frame(101))
+    assert next.y < after.y - 1.0
+    assert m.advance(600) == .None
+    assert m.advance(700) == .Completed
+}
+
+test "releasing a held staging window starts the ordinary timeout and fades a stranded snapshot" {
+    let m = SendMotion {}
+    let aim = ui.Rect.new(400.0, 80.0, 60.0, 38.0)
+    m.stage(0, send_editor(), .Some(aim), true)
+    assert send_pill(m.frame(3000)) == aim
+    m.release(3000)
+    assert m.frame(5000).opacity == 1.0
+    assert m.frame(5075).opacity > 0.0 && m.frame(5075).opacity < 1.0
+    assert m.frame(5150).bubble is .None
+    assert m.receive(5200) == .None
+    assert m.mount(5200, send_row()) == .Started
+    assert m.frame(5200).row_dy == 628.0
+}
+
+test "an interrupted unclaimed stage survives surface replacement while a claimed flight completes only once" {
+    let m = SendMotion {}
+    let target = send_row()
+    m.stage(0, send_editor())
+    assert m.receive(10) == .None && m.mount(20, target) == .None
+    assert m.interrupt() == .None
+    assert m.frame(30).row_opacity == 1.0 && m.frame(30).bubble is .Some
+    assert m.start_ready(30, target) == .None
+    assert m.receive(40) == .None && m.mount(40, target) == .None
+    assert m.start_ready(50, target) == .Started
+    assert m.interrupt() == .Completed
+    assert m.frame(60).row_opacity == 1.0 && m.frame(60).bubble is .None
+    assert m.frame(60).follower == 1.0
+    assert m.interrupt() == .None && m.receive(70) == .None && m.mount(70, target) == .None
+}
+
+test "row layout rides add to a running flight and user scrolling moves it immediately" {
+    let target = send_row()
+    let m = flying_send(target)
+    let row = target.row
+    let before = send_pill(m.frame(100))
+    row.y -= 50.0
+    m.follow(100, row)
+    assert send_pill(m.frame(100)) == before
+    let riding = send_pill(m.frame(150))
+    row.y += 20.0
+    row.x += 10.0
+    m.follow(150, row)
+    assert send_pill(m.frame(150)) == riding
+    row.y += 70.0
+    m.follow(150, row, true)
+    let scrolled = send_pill(m.frame(150))
+    assert scrolled.x == riding.x && std.f32.abs(scrolled.y - riding.y - 70.0) < 0.001
+    let late = send_pill(m.frame(500))
+    assert late.x == 454.0 && std.f32.abs(late.y - 160.0) < 2.0
+    assert m.advance(600) == .Completed
+}
+
+test "an unstaged optimistic row lifts at mount and followers share the receipt clock across remounts" {
+    let m = SendMotion {}
+    let target = send_row()
+    assert m.receive(1000) == .None
+    assert m.mount(1200, target) == .Started
+    let first = m.frame(1200)
+    assert first.row_dy == 628.0 && first.row_opacity == 0.0 && first.bubble is .None
+    assert m.frame(1260).follower == 0.0 && m.frame(1300).row_opacity == 1.0
+    let middle = m.frame(1360).follower
+    assert middle > 0.5 && middle < 1.0
+    assert m.receive(1370) == .None && m.mount(1370, target) == .None
+    assert m.frame(1370).follower > middle && m.frame(1460).follower == 1.0
+    assert m.frame(1460).row_dy < 0.0
+}
+
+test "history makes room without overshoot and only animates local shifts within the send window" {
+    let m = flying_send(send_row())
+    assert m.history(0, 100.0, 99.5, 200.0) is .None
+    assert m.history(0, 400.0, 100.0, 200.0) is .None
+    let .Some(shift) = m.history(0, 200.0, 100.0, 200.0) else { assert false; return }
+    assert shift.offset(0) == 100.0
+    let before = shift.offset(0)
+    for i in 1..41u64 {
+        let next = shift.offset(i * 10)
+        assert next <= before && next >= 0.0
+        before = next
+    }
+    assert before == 0.0 && m.frame(400).row_opacity == 0.0
+    assert m.advance(1000) == .Completed
+    assert m.history(2499, 100.0, 200.0, 200.0) is .Some
+    assert m.history(2500, 100.0, 200.0, 200.0) is .None
+}
+
+test "reduce motion completes once without hiding the destination or delaying followers" {
+    let m = SendMotion { reduced: true }
+    m.stage(0, send_editor())
+    assert m.frame(0).bubble is .None
+    assert m.receive(0) == .StartedAndCompleted
+    assert m.receive(1) == .None && m.mount(1, send_row()) == .None
+    assert m.frame(1).row_opacity == 1.0 && m.frame(1).follower == 1.0
+    assert m.history(1, 150.0, 50.0, 200.0) is .None
+    assert m.interrupt() == .None
+
+    let active = flying_send(send_row())
+    active.reduced = true
+    assert active.advance(100) == .Completed
+    assert active.frame(100).bubble is .None && active.frame(100).row_opacity == 1.0
+}
+
+test "background receipt and missing rows never start a stale flight" {
+    let warm = SendMotion {}
+    assert warm.receive(0, false) == .None
+    assert warm.receive(10) == .None && warm.mount(10, send_row()) == .None
+    assert warm.frame(10).row_opacity == 1.0
+    let late = SendMotion {}
+    assert late.receive(0) == .None
+    assert late.advance(2500) == .None
+    assert late.advance(2501) == .StartedAndCompleted
+    assert late.mount(2502, send_row()) == .None
+}
+
+test "a staged row without a bubble anchor scales about its bottom instead of lifting from the viewport" {
+    let target = send_row()
+    target.bubble = .None
+    let m = flying_send(target)
+    let first = m.frame(0)
+    assert first.bubble is .None && first.row_opacity == 1.0
+    assert first.row_dy == 576.0 && first.row_scale == 0.96
+    assert m.frame(100).row_dy < first.row_dy && m.frame(100).row_scale > first.row_scale
+}
+
+test "a portrait attachment leaves cropped, fits its card, and outlasts the fading empty text snapshot" {
+    let target = send_row()
+    target.bubble = .None
+    target.attachments = true
+    let m = flying_send(target)
+    let photo = SendAttachment {
+        start: ui.Rect.new(40.0, 600.0, 56.0, 56.0)
+        target: .Some(ui.Rect.new(300.0, 120.0, 100.0, 100.0))
+        aspect: 0.5
+        start_radius: 12.0, end_radius: 16.0
+    }
+    let .Some(first) = m.frame(0).attachment(photo) else { assert false; return }
+    assert first.card == photo.start && first.picture.w == 56.0 && first.picture.h == 112.0
+    assert first.radius == 12.0
+    let .Some(last) = m.frame(600).attachment(photo) else { assert false; return }
+    assert last.picture.w == 50.0 && last.picture.h == 100.0 && last.radius == 16.0
+    assert last.opacity == 1.0 && last.crossfade == 0.0 && m.frame(600).opacity == 0.0
+    assert m.advance(600) == .None && m.frame(600).row_opacity == 0.0
+    assert m.advance(700) == .Completed && m.frame(700).row_opacity == 1.0
+    assert m.frame(700).attachment(photo) is .None
+}
+
+test "file snapshots crossfade on target acquisition and unmatched pieces fade out" {
+    let target = send_row()
+    target.attachments = true
+    let m = flying_send(target)
+    let file = SendAttachment {
+        start: ui.Rect.new(40.0, 600.0, 120.0, 56.0)
+        target: .Some(ui.Rect.new(300.0, 120.0, 140.0, 30.0))
+        start_radius: 8.0, end_radius: 16.0
+    }
+    assert m.frame(0).attachment(file) is .Some(a) && a.crossfade == 0.0
+    assert m.frame(200).attachment(file) is .Some(b) && b.crossfade == 1.0
+    file.target = .None
+    assert m.frame(100).attachment(file) is .Some(c) && c.opacity > 0.0 && c.opacity < 1.0
+    assert m.frame(200).attachment(file) is .None
+}
+
+test "delivery progress uses the age of the send attempt and stops short of completion" {
+    assert send_progress(0) == 0.12
+    assert std.f32.abs(send_progress(4110) - 0.51) < 0.0001
+    assert send_progress(6000) > 0.51 && send_progress(6000) < 0.9
+    assert std.f32.abs(send_progress(12000) - 0.9) < 0.0001
+    assert send_progress(60000) == send_progress(12000)
+}

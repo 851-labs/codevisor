@@ -1,0 +1,85 @@
+namespace codevisor
+
+fn expect_mark(scene: ui.Scene<Msg>, id: ui.Id, name: str, points: f32, weight: u8 = 0, tint: Option<u32> = .None) {
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(id) else { assert false; return }
+    let .Some(rect) = scene.rect_of(id) else { assert false; return }
+    assert !mark_path(name).is_empty()
+    let sample = ui.View.new<Msg>(4, rect.w, rect.h)
+    mark_in(mut sample, "sample", name, points, ui.Size { w: rect.w, h: rect.h }, weight, ink(0x123456))
+    for record in decl.canvases {
+        if record.node != node { continue }
+        assert record.dropped == 0
+        assert record.to > record.from && (record.to - record.from).to_u64() == sample.decl.strokes.len()
+        for i in 0..sample.decl.strokes.len() {
+            let stroke = decl.strokes[record.from.to_u64() + i]
+            let expected = sample.decl.strokes[i]
+            if tint is .Some(rgb) {
+                let color = ink(rgb)
+                let rgba = std.simd.f16x4.to_array(stroke.ink)
+                assert rgba[0] == color.r.to_f16() && rgba[1] == color.g.to_f16()
+                assert rgba[2] == color.b.to_f16() && rgba[3] == color.a.to_f16()
+            }
+            assert std.simd.f32x4.to_array(stroke.ctrl) == std.simd.f32x4.to_array(expected.ctrl)
+            assert std.simd.f32x4.to_array(stroke.end_w) == std.simd.f32x4.to_array(expected.end_w)
+        }
+        return
+    }
+    assert false
+}
+
+test "every original icon in the gallery draws without dropped geometry at small and large sizes" {
+    let names = Vec.new<str>()
+    for group in mark_catalog() {
+        assert !group.title.is_empty() && group.names.len() > 0
+        for name in group.names {
+            for seen in names { assert seen != name }
+            names.push(name.clone())
+            for edge in [10.0f32, 48.0f32] {
+                let ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, edge, edge), 0)
+                let style = MarkStyle { points: edge, primary: ink(0x123456), strength: 1.4, accent: .Some(ink(0xfedcba)) }
+                assert draw_mark(mut ctx, mark_path(name), style)
+                assert ctx.len() + ctx.tri_len() > 0 && ctx.dropped() == 0
+            }
+        }
+    }
+    assert names.len() > 0
+}
+
+test "an unknown server icon paints the fallback without handing the name to a system icon provider" {
+    let v = ui.View.new<Msg>(4, 32.0, 32.0)
+    symbol(mut v, "unknown", "unrecognized-name", 13.0, 18.0, 0x123456)
+    assert v.decl.icons.is_empty()
+    let known = ui.View.new<Msg>(4, 32.0, 32.0)
+    symbol(mut known, "help", "questionmark.circle", 13.0, 18.0, 0x123456)
+    assert v.decl.strokes.len() == known.decl.strokes.len() && v.decl.strokes.len() > 0
+    for i in 0..v.decl.strokes.len() {
+        assert std.simd.f32x4.to_array(v.decl.strokes[i].ctrl) == std.simd.f32x4.to_array(known.decl.strokes[i].ctrl)
+    }
+}
+
+test "marks center in nonsquare controls and transform around the optical center" {
+    let v = ui.View.new<Msg>(12, 200.0, 36.0)
+    let style = MarkStyle { points: 19.0, primary: ink(0x118844) }
+    let size = ui.Size { w: 24.0, h: 36.0 }
+    codevisor_mark(mut v, "plain", "arrow.up", size, style)
+    let second = v.decl.strokes.len()
+    codevisor_mark(mut v, "rotated", "arrow.up", size, MarkStyle { radians: 1.5707964, strength: 1.4, ..style })
+    let third = v.decl.strokes.len()
+    codevisor_mark(mut v, "flipped", "arrow.up", size, MarkStyle { mirror: true, ..style })
+    let plain = std.simd.f32x4.to_array(v.decl.strokes[0].ctrl)
+    let turned = std.simd.f32x4.to_array(v.decl.strokes[second].ctrl)
+    assert plain[0] == 12.0 && plain[1] > 18.0
+    assert (turned[0] - 12.0 + plain[1] - 18.0).abs() < 0.001 && (turned[1] - 18.0).abs() < 0.001
+    assert std.simd.f32x4.to_array(v.decl.strokes[second].end_w)[2] > std.simd.f32x4.to_array(v.decl.strokes[0].end_w)[2]
+    let left = std.simd.f32x4.to_array(v.decl.strokes[1].ctrl)
+    let right = std.simd.f32x4.to_array(v.decl.strokes[third + 1].ctrl)
+    assert left[0] != right[0] && left[0] + right[0] == 24.0 && left[1] == right[1]
+}
+
+test "unsupported mark commands and malformed coordinates are rejected" {
+    for path in ["", "Z", "Q 0 1 2 3", "W 0", "M .5 12", "D 2 2", "L 3 4", "R 1 2 4 5 1.", "M 25 0", "M 12 1 X", "W 8"] {
+        let ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 24.0, 24.0), 0)
+        assert !draw_mark(mut ctx, path, MarkStyle { points: 16.0, primary: ink(0xffffff) })
+    }
+}

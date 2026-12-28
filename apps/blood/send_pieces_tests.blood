@@ -1,0 +1,211 @@
+namespace codevisor
+
+priv struct PieceSample {
+    state: State
+    pieces: SendPieces = SendPieces {}
+    frame: SendFrame = SendFrame { stage_age: .Some(0) }
+}
+
+priv fn piece_state(lead: u64 = 0) -> State {
+    let page = Reply { route: "chat", ok: true, ticket: "send" }
+    let s = State { reader: Reader { wanted: "chat", reply: .Some(move page) } }
+    assert attach_card(mut s, .None, SelectedFile { id: "photo", name: "wide.png", width: 200, height: 100 })
+    assert attach_card(mut s, .None, SelectedFile { id: "note", name: "notes.txt" })
+    s.attachments.cards[0].image = ui.ImageId { raw: 7u32 }
+    s.draft.lead = lead
+    move s
+}
+
+priv fn piece_reply() -> Reply {
+    let image = ChatFile { id: "uploaded-image", name: "wide.png", image: true, preview: "preview" }
+    let doc = ChatFile { id: "uploaded-doc", name: "notes.txt", image: false }
+    let line = Line { user: true, outgoing: "send", text: "", files: [move image, move doc] }
+    Reply { route: "chat", ok: true, confirmed: "send", lines: [Line { user: false, text: "Earlier" }, move line] }
+}
+
+priv fn draw_piece_rows(s: State, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 64.0, top: 48.0 }
+    v.col("rows", ui.Box { pad, gap: 32.0 }) { mut v =>
+        v.col("message", ui.Box { w: .Fixed(240.0), align: .End, gap: 8.0 }) { mut v =>
+            message_files(s, s.draft.files, 240.0, mut v)
+            if s.reader.reply is .Some(page) && page.lines.len() > 1 {
+                received_files(s, page.route, page.lines[1], 240.0, mut v)
+            }
+        }
+        attachment_strip(s, .None, s.draft, 600.0, 96.0, mut v)
+    }
+}
+
+priv fn piece_rows(s: State) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(720.0, 600.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_piece_rows)
+    move scene
+}
+
+priv fn piece_sample(move s: State, scene: ui.Scene<Msg>) -> PieceSample {
+    let pieces = capture_pieces(s, s.draft.files, ui.key("rows").child("attachments"), scene)
+    PieceSample { state: move s, pieces: move pieces }
+}
+
+priv fn draw_piece_sample(app: PieceSample, mut v: ui.View<Msg>) {
+    let origin = ui.Rect.new(32.0, 24.0, 688.0, 576.0)
+    let pad = ui.Insets { left: origin.x, top: origin.y }
+    v.stack("overlay", ui.Box { h: .Fill, pad }) { mut v =>
+        app.pieces.paint(app.state, app.frame, origin, mut v)
+    }
+}
+
+priv fn PieceSample.draw(app: PieceSample) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(720.0, 600.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_piece_sample)
+    move scene
+}
+
+priv fn piece_card(id: str) -> ui.Id {
+    ui.key("overlay").child("pieces").child(id).child("card")
+}
+
+priv fn piece_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn piece_style(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Style {
+    let .Some(i) = scene.slab.v.decl.find(id) else { assert false; return ui.Style {} }
+    scene.slab.v.decl.style_of(i.to_u64())
+}
+
+priv fn PieceSample.confirm(mut app: PieceSample) {
+    let page = piece_reply()
+    let ids = app.state.draft.files.clone()
+    finish_attachments(mut app.state.attachments, page, "send", ids)
+    app.state.reader.reply = .Some(move page)
+}
+
+test "send snapshots start at the strip in pane coordinates with cropped photos and no controls" {
+    let s = piece_state()
+    let rows = piece_rows(s)
+    let app = piece_sample(move s, rows)
+    let overlay = app.draw()
+    let strip = ui.key("rows").child("attachments")
+    let photo = piece_card("photo")
+    let note = piece_card("note")
+    let picture = photo.child("crop").child("picture")
+    assert piece_rect(overlay, photo) == piece_rect(rows, strip.child("photo"))
+    assert piece_rect(overlay, note) == piece_rect(rows, strip.child("note"))
+    assert piece_rect(overlay, picture) == piece_rect(rows, strip.child("photo").child("crop").child("picture"))
+    assert piece_style(overlay, photo).clip_children && piece_style(overlay, photo).radius == 12.0
+    assert piece_style(overlay, note).radius == 8.0
+    assert declared_text(overlay, note.child("file").child("name")) == "notes.txt"
+    assert overlay.a11y.node(picture) is .None && overlay.a11y.node(note.child("file").child("name")) is .None
+    assert overlay.rect_of(photo.child("actions")) is .None && overlay.rect_of(note.child("actions")) is .None
+
+    app.frame = SendFrame {}
+    assert app.draw().rect_of(photo) is .None
+}
+
+test "the predicted attachment column matches message files and advances the text landing past every card" {
+    let s = piece_state()
+    let long = "a very long file name that needs truncation in the transcript.txt"
+    assert attach_card(mut s, .None, SelectedFile { id: "long", name: move long })
+    let rows = piece_rows(s)
+    let app = piece_sample(move s, rows)
+    let landing = SendLanding { trailing: 304.0, top: 48.0, max_width: 200.0 }
+    app.pieces.predict(mut landing, mut rows.slab.v)
+    app.frame.stage_age = .Some(900)
+    let overlay = app.draw()
+    let message = ui.key("rows").child("message")
+    for id in ["photo", "note", "long"] {
+        let actual = piece_rect(overlay, piece_card(id))
+        let expected = piece_rect(rows, message.child(id))
+        assert std.f32.abs(actual.x - expected.x) < 0.01 && std.f32.abs(actual.w - expected.w) < 0.01
+        assert actual.y == expected.y && actual.h == expected.h
+    }
+    assert landing.top == 232.0
+}
+
+test "an optimistic file crossfades into its chip and the image follows ownership through confirmation and eviction" {
+    let s = piece_state()
+    let rows = piece_rows(s)
+    let app = piece_sample(move s, rows)
+    let message = ui.key("rows").child("message")
+    app.pieces.aim(message, .None, app.state, rows)
+    app.frame = SendFrame { stage_age: .Some(100), flight_age: .Some(100) }
+    let middle = app.draw()
+    let note = piece_card("note")
+    let old = piece_style(middle, note.child("file")).opacity
+    let new = piece_style(middle, note.child("chip")).opacity
+    assert old > 0.0 && new > 0.0 && std.f32.abs(old + new - 1.0) < 0.001
+
+    app.confirm()
+    assert app.state.attachments.cards.is_empty() && app.state.attachments.sent.len() == 1
+    app.frame = SendFrame { stage_age: .Some(900), flight_age: .Some(900), opacity: 0.0 }
+    let end = app.draw()
+    let photo = piece_card("photo")
+    let picture = photo.child("crop").child("picture")
+    assert piece_rect(end, picture) == piece_rect(rows, message.child("photo"))
+    assert piece_style(end, photo).radius == 16.0
+    assert end.rect_of(note.child("file")) is .None
+    assert declared_text(end, note.child("chip").child("name")) == "notes.txt"
+
+    app.state.attachments.sent.clear()
+    assert app.draw().rect_of(picture) is .None
+    let preview = ChatThumbnail { key: "preview", route: "chat", image: ui.ImageId { raw: 8u32 } }
+    app.state.attachments.thumbnails.push(move preview)
+    assert app.draw().rect_of(picture) is .Some
+    app.state.attachments.thumbnails[0].route = "other"
+    assert app.draw().rect_of(picture) is .None
+}
+
+test "a paged strip leaves space for hidden files and aims the visible file at its original upload slot" {
+    let s = piece_state(1)
+    let rows = piece_rows(s)
+    let app = piece_sample(move s, rows)
+    let landing = SendLanding { trailing: 304.0, top: 48.0, max_width: 200.0 }
+    app.pieces.predict(mut landing, mut rows.slab.v)
+    app.frame.stage_age = .Some(900)
+    let predicted = app.draw()
+    let note = piece_card("note")
+    assert predicted.rect_of(piece_card("photo")) is .None
+    assert piece_rect(predicted, note).y == 156.0 && landing.top == 194.0
+
+    app.confirm()
+    let delivered = piece_rows(app.state)
+    let message = ui.key("rows").child("message")
+    app.pieces.aim(message, .Some(1), app.state, delivered)
+    app.frame.flight_age = .Some(900)
+    let overlay = app.draw()
+    assert piece_rect(overlay, note) == piece_rect(delivered, message.child("uploaded-doc"))
+    assert overlay.rect_of(piece_card("photo")) is .None
+}
+
+test "an unverified reply clears the previous target without falling back to a local or neighboring file" {
+    let s = piece_state()
+    let rows = piece_rows(s)
+    let app = piece_sample(move s, rows)
+    app.state.reader.reply = .Some(piece_reply())
+    let targets = piece_rows(app.state)
+    let message = ui.key("rows").child("message")
+    let note = piece_card("note")
+    app.frame = SendFrame { stage_age: .Some(900), flight_age: .Some(900) }
+    app.pieces.aim(message, .Some(1), app.state, targets)
+    assert piece_rect(app.draw(), note) == piece_rect(targets, message.child("uploaded-doc"))
+    for mode in 0..8u64 {
+        let page = piece_reply()
+        if mode == 0 { page.confirmed = "different" }
+        if mode == 1 { page.lines[1].outgoing = "different" }
+        if mode == 2 { page.lines[1].user = false }
+        if mode == 3 { page.route = "other" }
+        if mode == 4 { page.lines[1].files.clear() }
+        if mode == 5 {
+            let duplicate = page.lines[1].clone()
+            page.lines.push(move duplicate)
+        }
+        app.state.reader.reply = .Some(move page)
+        let index = if mode == 6 { 0u64 } else if mode == 7 { 9u64 } else { 1u64 }
+        app.pieces.aim(message, .Some(index), app.state, targets)
+        assert app.draw().rect_of(note) is .None
+    }
+}

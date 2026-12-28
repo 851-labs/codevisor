@@ -78,9 +78,8 @@ priv fn fence_button(mut v: ui.View<Msg>, text: str, target: FenceTarget, copied
         v.on_click(.CopyFence { target, text: text.clone() })
         v.describe_click_label("Copy code")
         let glyph = if copied { "checkmark" } else { "doc.on.doc" }
-        let spec = ui.IconSpec { pt_size: 12.0, weight: 1, tint: .Color { color } }
         v.row("symbol", ui.Box { w: .Fixed(16.0), h: .Fill, pad: ui.Insets { top: 2.0 }, align: .Center, justify: .Center }) { mut v =>
-            v.icon("icon", glyph, ui.Size { w: 15.0, h: 15.0 }, spec)
+            mark_in(mut v, "icon", glyph, 12.0, ui.Size { w: 15.0, h: 15.0 }, 1, color)
         }
         v.col("caption", ui.Box { w: .Hug, pad: ui.Insets { bottom: 2.0 } }) { mut v =>
             let style = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_MEDIUM), color: .Some(color) })

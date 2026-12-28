@@ -48,34 +48,6 @@ static BOOL DrawImage(NSImage *icon, NSRect rect, uint8_t *pixels, size_t side, 
     return YES;
 }
 
-uint64_t codevisor_symbol_icon(const uint8_t *name, uint64_t count, float points, uint64_t weight,
-                               uint64_t size, uint64_t scale, uint8_t *rgba, uint64_t length) {
-    if (!NSThread.isMainThread || !name || !count || count > 128 || !rgba ||
-        !size || size > 64 || (scale != 1 && scale != 2) ||
-        !isfinite(points) || points <= 0 || points > size || weight > 3) return 0;
-    size_t side = size * scale;
-    if (length != side * side * 4) return 0;
-    if (@available(macOS 11.0, *)) {
-        @autoreleasepool {
-            NSString *key = [[NSString alloc] initWithBytes:name length:count encoding:NSUTF8StringEncoding];
-            if (!key) return 0;
-            NSImage *base = [NSImage imageWithSystemSymbolName:key accessibilityDescription:nil];
-            if (!base) return 0;
-            NSFontWeight weights[] = { NSFontWeightRegular, NSFontWeightMedium, NSFontWeightSemibold, NSFontWeightBold };
-            NSImageSymbolConfiguration *config =
-                [NSImageSymbolConfiguration configurationWithPointSize:points weight:weights[weight]];
-            NSImage *icon = [base imageWithSymbolConfiguration:config];
-            NSSize natural = icon.size;
-            if (!(natural.width > 0 && natural.height > 0)) return 0;
-            CGFloat x = ceil((side - natural.width * scale) / 2) / scale;
-            CGFloat y = floor((side - natural.height * scale) / 2) / scale;
-            NSRect rect = NSMakeRect(x, y, natural.width, natural.height);
-            return DrawImage(icon, rect, rgba, side, scale);
-        }
-    }
-    return 0;
-}
-
 uint64_t codevisor_folder_icon(uint8_t *pixels, uint64_t length) {
     const size_t side = length == 15 * 15 * 4 ? 15 : 30;
     if (!pixels || length != side * side * 4 || !NSThread.isMainThread) return 0;

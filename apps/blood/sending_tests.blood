@@ -1,0 +1,195 @@
+namespace codevisor
+
+priv struct SendingTest {
+    s: State
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(1080.0, 760.0)
+    reading: Reading = Reading {}
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn SendingTest.update(mut app: SendingTest, now: u64) {
+    begin_send_frame(mut app.s, mut app.scene, now)
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    if follow_history(mut app.reading, mut app.s, mut app.scene) {
+        let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    }
+    if settle_send(mut app.s, app.scene) {
+        app.scene.invalidate()
+        let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    }
+}
+
+priv fn SendingTest.submit(mut app: SendingTest) {
+    app.scene.prefer(.Instant)
+    app.update(99)
+    let id = draft_id(app.s.active_draft)
+    assert app.scene.rect_of(id) is .Some
+    app.scene.input_with(mut app.s, .Focus { id }, draw, on)
+    app.scene.input_with(mut app.s, .Key { key: .Enter }, draw, on)
+    app.update(100)
+}
+
+priv fn sending_id() -> ui.Id {
+    ui.key("root").child("sending").child("pane").child("flight").child("bubble")
+}
+
+test "Send animation starts at the editor, settles once, and only shows progress for a delayed reply" {
+    let app = SendingTest { s: live_chat() }
+    app.submit()
+    let row = history_id("home").child("outgoing")
+    assert app.s.drafts[0].field.value().is_empty()
+    assert app.scene.focused() == draft_id(.Some(0))
+    let .Some(start) = app.scene.rect_of(sending_id()) else { assert false; return }
+    let .Some(bubble) = app.scene.rect_of(row.child("bubble")) else { assert false; return }
+    assert start.w > bubble.w && start.y > bubble.y
+    assert appearance_node(app.scene, row).opacity == 0.0
+    app.update(180)
+    let .Some(part) = app.scene.rect_of(sending_id()) else { assert false; return }
+    assert part.y < start.y && part.w < start.w
+    app.update(1099)
+    assert app.scene.rect_of(sending_id()) is .None && appearance_node(app.scene, row).opacity == 1.0
+    let bar = row.child("status").child("progress")
+    assert app.scene.rect_of(bar) is .None
+    app.update(1100)
+    let .Some(track) = app.scene.rect_of(bar) else { assert false; return }
+    assert track.w == 48.0 && track.h == 4.0 && track.y == bubble.bottom() + 3.0
+    assert app.scene.a11y.speak(bar).contains("Sending")
+    let .Some(first) = app.scene.rect_of(bar.child("fill")) else { assert false; return }
+    app.update(12100)
+    let .Some(end) = app.scene.rect_of(bar.child("fill")) else { assert false; return }
+    assert end.w > first.w && end.w < track.w
+}
+
+test "Send animation follows only its own verified receipt and restores a changed row" {
+    let app = SendingTest { s: live_chat() }
+    app.submit()
+    let line = Line { text: "a\nhello 🌿", outgoing: "ticket", user: true, message: "sent" }
+    app.s.reader.reply = .Some(Reply { route: "home", ok: true, ticket: "next", confirmed: "ticket", lines: [move line] })
+    app.s.drafts[0].delivery = .None
+    app.update(142)
+    assert app.scene.rect_of(sending_id()) is .Some
+    let sent = history_id("home").index(0)
+    assert appearance_node(app.scene, sent).opacity == 0.0
+    let changed = Line { text: "Updated", outgoing: "ticket", user: true, message: "sent" }
+    app.s.reader.reply = .Some(Reply { route: "home", ok: true, ticket: "next", lines: [move changed] })
+    app.update(160)
+    assert app.scene.rect_of(sending_id()) is .None
+    assert appearance_node(app.scene, sent).opacity == 1.0
+}
+
+test "Send animation on New Chat uses the whole form and ends when the selected destination changes" {
+    let app = SendingTest { s: new_composer() }
+    app.submit()
+    let row = center_id().child("opening").child("prompt")
+    assert app.scene.rect_of(sending_id()) is .Some
+    assert appearance_node(app.scene, row).opacity == 0.0
+    assert app.s.sending is .Some(send) && send.motion.staged is .Some(stage) && stage.predicted is .Some
+    app.s.generation += 1
+    app.update(180)
+    assert app.scene.rect_of(sending_id()) is .None && app.s.sending is .None
+    assert appearance_node(app.scene, row).opacity == 1.0
+}
+
+test "Send animation skips rejected sends and Reduce Motion presents the real row immediately" {
+    let app = SendingTest { s: live_chat() }
+    let revision = app.s.drafts[0].field.doc.rev()
+    let _ = on(mut app.s, .Send { index: 0, ticket: "stale", revision }, ui.Cmds.new<Msg>())
+    assert app.s.sending is .None
+    app.s.pulse.reduced = true
+    app.submit()
+    assert app.scene.rect_of(sending_id()) is .None
+    let row = history_id("home").child("outgoing")
+    assert appearance_node(app.scene, row).opacity == 1.0
+    assert app.s.drafts[0].delivery is .Some(out) && out.request.ticket == "ticket"
+}
+
+priv fn scrolled_send(find: bool) -> SendingTest {
+    let app = SendingTest { s: live_chat() }
+    let lines: Vec<Line> = []
+    for i in 0..44 { lines.push(Line { user: false, text: "Reply ${i}" }) }
+    app.s.reader.reply = .Some(Reply { route: "home", ok: true, ticket: "ticket", lines: move lines })
+    app.s.find = FindPanel { open: find, route: "home" }
+    app.scene.prefer(.Instant)
+    app.update(50)
+    let id = history_id("home")
+    assert app.scene.scroll_of(id) > 300.0
+    assert app.scene.eph.scroll_by(id, -240.0, app.scene.scroll_of(id), 0u64)
+    app.scene.invalidate()
+    app.submit()
+    assert app.s.sending is .Some(send) && send.shift is .Some
+    move app
+}
+
+priv fn SendingTest.at_end(app: SendingTest) -> bool {
+    let id = history_id("home")
+    let .Some(view) = app.scene.rect_of(id) else { return false }
+    let .Some(bottom) = scroll_end(app.scene, id, view) else { return false }
+    std.f32.abs(bottom - app.scene.scroll_of(id)) <= 1.0
+}
+
+test "Send animation keeps recovery actions visible on a fast rejection" {
+    let app = scrolled_send(false)
+    let .Some(out) = std.mem.replace(mut app.s.drafts[0].delivery, .None) else { assert false; return }
+    out.progress = .Blocked
+    app.s.drafts[0].delivery = .Some(move out)
+    app.s.flight = .None
+    app.update(118)
+    app.update(1220)
+    assert app.at_end()
+    let id = history_id("home")
+    let .Some(port) = app.scene.rect_of(id) else { assert false; return }
+    let .Some(button) = app.scene.rect_of(id.child("outgoing").child("status").child("action")) else { assert false; return }
+    assert button.bottom() <= port.bottom() && button.y >= port.y
+}
+
+test "Send animation keeps following while Find is open but yields to manual scrolling" {
+    let app = scrolled_send(true)
+    app.update(132)
+    app.update(1250)
+    assert app.at_end() && app.s.find.open
+    let manual = scrolled_send(false)
+    let id = history_id("home")
+    let y = manual.scene.scroll_of(id)
+    assert manual.scene.eph.scroll_by(id, -70.0, y, 0u64)
+    manual.update(166)
+    manual.update(1250)
+    assert !manual.at_end()
+    assert manual.scene.scroll_of(id) == y - 70.0
+}
+
+test "Send animation preserves progress across interruptions and delays the retry indicator again" {
+    let app = SendingTest { s: live_chat() }
+    app.submit()
+    let progress = history_id("home").child("outgoing").child("status").child("progress")
+    app.update(1600)
+    let .Some(early) = app.scene.rect_of(progress.child("fill")) else { assert false; return }
+    app.s.generation += 1
+    app.update(1910)
+    app.update(6820)
+    let .Some(later) = app.scene.rect_of(progress.child("fill")) else { assert false; return }
+    assert later.w > early.w
+    let .Some(out) = std.mem.replace(mut app.s.drafts[0].delivery, .None) else { assert false; return }
+    out.progress = .Unknown
+    app.s.drafts[0].delivery = .Some(move out)
+    app.s.flight = .None
+    app.update(6910)
+    let cmds = ui.Cmds.new<Msg>()
+    recover_draft(mut app.s, 0, "ticket", mut cmds)
+    assert app.s.flight is .Some
+    app.scene.invalidate()
+    app.update(7000)
+    assert app.scene.rect_of(progress) is .None
+    app.update(8100)
+    assert app.scene.rect_of(progress) is .Some
+}
+
+test "Send animation restores the final destination after an interrupted navigation" {
+    let app = scrolled_send(false)
+    assert !app.at_end()
+    let _ = position(mut app.reading, "other", 0.0, 300.0)
+    app.s.generation += 1
+    app.update(155)
+    assert app.at_end()
+    assert app.s.sending is .None
+    assert position(mut app.reading, "other", 0.0, 360.0) == 360.0
+}

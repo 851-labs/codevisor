@@ -92,12 +92,19 @@ test("palette frames keep the selected chat or file and display settings", async
   }
 })
 
-test("the Bots palette retains workspace destinations without copying unrelated fields", async () => {
+test("Bots palette captures keep workspaces and harness logos and omit legacy symbols", async () => {
   const workspace = { id: "w", name: "Work", project: "Garden", tabs: [] }
-  const nav = {
+  const expected = {
     bot_access: true,
-    new_bot_art: [0, 128, 255],
-    workspaces: [workspace],
+    harnesses: ["codex"],
+    artwork: [[0, 128, 255]],
+    workspaces: [workspace]
+  }
+  const nav = {
+    ...expected,
+    branch_art: [1],
+    pull_request_art: [{ name: "pull-request", mask: [2] }],
+    new_bot_art: [3],
     projects: [{ id: "garden", name: "Garden" }]
   }
   const list = { route: "@bots", ok: true, bots: [{ id: "echo", name: "Echo" }] }
@@ -110,9 +117,7 @@ test("the Bots palette retains workspace destinations without copying unrelated 
   assert.deepEqual(reads, ["@bots", "bot:echo"])
   assert.equal(frame.palette, true)
   assert.deepEqual(frame.page, page)
-  assert.deepEqual(frame.navigation.new_bot_art, nav.new_bot_art)
-  assert.deepEqual(frame.navigation.workspaces, [workspace])
-  assert.equal(frame.navigation.projects, undefined)
+  assert.deepEqual(JSON.parse(launchPacket(frame, "")).navigation, expected)
 })
 
 test("the palette requires one worktree and rejects competing flows before any reads", async () => {

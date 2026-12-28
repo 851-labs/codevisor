@@ -44,13 +44,15 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
         right: if projects || parameter || palette { 0.0 } else { inset }
     }
     v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap, pad, style: field }) { mut v =>
-        if projects || catalog { s.picker_icons.search.draw(mut v, "icon", side, "magnifyingglass", s.colors.choice_symbol) }
-        else if commands && !s.command_icons.search.is_none() {
+        if commands {
             v.col("prefix", ui.Box { w: .Fixed(side), h: .Fixed(side + 2.0) }) { mut v =>
-                v.image("icon", ui.Size { w: side, h: side }, s.command_icons.search)
-                v.decorative()
+                symbol(mut v, "icon", "magnifyingglass", 13.0, side, s.colors.search_hint)
             }
-        } else { symbol(mut v, "icon", "magnifyingglass", 17.0, side, s.colors.search_icon) }
+        } else if projects || catalog {
+            symbol(mut v, "icon", "magnifyingglass", 13.0, side, s.colors.choice_symbol)
+        } else {
+            symbol(mut v, "icon", "magnifyingglass", 17.0, side, s.colors.search_icon)
+        }
         let hint = if palette && dark_picker { s.colors.search_icon } else if dark_picker { s.colors.choice_symbol } else { s.colors.search_hint }
         let search = v.style(ui.Style {
             bg: .Some(ui.Color.clear())

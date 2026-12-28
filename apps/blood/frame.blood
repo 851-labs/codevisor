@@ -426,7 +426,6 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData, move th
     let kind = draw_page(mut reading, mut state, mut scene, mut window)
     if frame.find is .Some(query) {
         if !open_frame_find(mut state, mut scene, query) { return 3u8 }
-        let _ = prepare_find_icons(mut state, mut window)
         kind = draw_page(mut reading, mut state, mut scene, mut window)
         if !find_presented(state, scene, query) { return 3u8 }
     }

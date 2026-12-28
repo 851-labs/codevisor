@@ -42,19 +42,6 @@ uint64_t codevisor_folder_icon(uint8_t *pixels, uint64_t length) {
     return 0;
 }
 
-uint64_t codevisor_symbol_icon(const uint8_t *name, uint64_t count, float points, uint64_t weight,
-                               uint64_t size, uint64_t scale, uint8_t *rgba, uint64_t length) {
-    (void)name;
-    (void)count;
-    (void)points;
-    (void)weight;
-    (void)size;
-    (void)scale;
-    (void)rgba;
-    (void)length;
-    return 0;
-}
-
 uint64_t codevisor_image_fitting(void) {
     return 0;
 }

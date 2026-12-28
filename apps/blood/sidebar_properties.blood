@@ -45,11 +45,11 @@ fn SidebarProperty.title(item: SidebarProperty) -> str {
 
 fn SidebarProperty.glyph(item: SidebarProperty) -> str {
     match item {
-        .PullRequest => "arrow.triangle.merge"
+        .PullRequest => "git-pull-request"
         .Machine => "desktopcomputer"
         .Status => "bolt.circle"
         .Project => "folder"
-        .Branch => "arrow.triangle.branch"
+        .Branch => "git-branch"
         .Handle => "at"
     }
 }

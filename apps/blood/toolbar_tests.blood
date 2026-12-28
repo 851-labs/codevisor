@@ -1,5 +1,21 @@
 namespace codevisor
 
+priv fn toolbar_scene(state: State) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(state, mut host, ui.OutlineText {}, draw)
+    move scene
+}
+
+priv fn expect_icon_slot(scene: ui.Scene<Msg>, control: ui.Id, side: f32, dx: f32, dy: f32) -> ui.Rect {
+    let .Some(button) = scene.rect_of(control.child("button")) else { assert false; return ui.Rect.zero() }
+    let x = button.x + (button.w - side) * 0.5 + dx
+    let y = button.y + (button.h - side) * 0.5 + dy
+    assert scene.rect_of(control.child("face").child("icon")) == .Some(ui.Rect.new(x, y, side, side))
+    button
+}
+
 test "toolbar gloss and icon density never shrink the panel hit areas" {
     for density in [1.0f32, 2.0f32] {
         let tab = Tab { id: "file:p", title: "Alpha.md", kind: "file", format: "md", folder: "tree:1" }
@@ -11,30 +27,25 @@ test "toolbar gloss and icon density never shrink the panel hit areas" {
         request(mut state)
         toggle_files(mut state)
         state.reader.reply = .Some(Reply { route: "file:p", ok: true, document: .Some("# Heading") })
-        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
-        let host = ui.FakeShell {}
-        let _ = scene.step_with(state, mut host, ui.OutlineText {}, draw)
+        let scene = toolbar_scene(state)
+        let lift = if density > 1.0 { 0.5f32 } else { 0.0f32 }
         for side in ["sidebar", "inspector"] {
             let toggle = content_id().child(side).child("header").child("toggle")
-            let .Some(button) = scene.rect_of(toggle.child("button")) else { assert false; return }
+            let button = expect_icon_slot(scene, toggle, 24.0, 0.0, -lift)
             let .Some(plate) = scene.rect_of(toggle.child("chrome").child("glass")) else { assert false; return }
             assert button.w == 38.0 && button.h == 38.0
             assert plate.w == 37.0 && plate.h == 37.0
             assert plate.x + plate.w * 0.5 == button.x + button.w * 0.5
             assert plate.y + plate.h * 0.5 == button.y + button.h * 0.5
-            let .Some(symbol) = scene.rect_of(toggle.child("face").child("icon")) else { assert false; return }
-            let lift = if density > 1.0 { 0.5f32 } else { 0.0f32 }
-            assert symbol.y + symbol.h * 0.5 == button.y + button.h * 0.5 - lift
         }
+
         let actions = content_id().child("main").child("header").child("actions").child("items")
-        let .Some(preview) = scene.rect_of(actions.child("preview").child("button")) else { assert false; return }
-        let .Some(more) = scene.rect_of(actions.child("more").child("button")) else { assert false; return }
-        assert preview.w == 39.0 && more.w == 36.0
+        let preview = expect_icon_slot(scene, actions.child("preview"), 28.0, -1.0, 0.0)
+        let more = expect_icon_slot(scene, actions.child("more"), 21.0, 1.0, 0.0)
+        assert preview.w == 39.0 && preview.h == 34.0
+        assert more.w == 36.0 && more.h == 34.0
         assert preview.x + preview.w == more.x
-        let .Some(eye) = scene.rect_of(actions.child("preview").child("face").child("icon")) else { assert false; return }
-        let .Some(menu) = scene.rect_of(actions.child("more").child("face").child("icon")) else { assert false; return }
-        assert eye.x + eye.w / 2.0 == preview.x + preview.w / 2.0 - 1.0
-        assert menu.x + menu.w / 2.0 == more.x + more.w / 2.0 + 1.0
+
         let x = preview.x + preview.w - 1.0
         let y = preview.y + preview.h * 0.5
         scene.input_with(mut state, .Down { x, y }, draw, on)
@@ -44,14 +55,20 @@ test "toolbar gloss and icon density never shrink the panel hit areas" {
     }
 }
 
-test "toolbar symbols rasterize at screen resolution without scaling their logical hit areas" {
-    let small = panel_symbol(1.0)
-    let large = panel_symbol(2.0)
-    assert small.edge() == 24 && small.points == 16.75
-    assert large.edge() == 48 && large.points == 33.5
-    let attach = toolbar_symbol(16, 2.0, 14.0, 1u8)
-    assert attach.edge() == 32 && attach.points == 28.0 && attach.weight == 1u8
-    assert toolbar_symbol(28, 2.0).edge() == 56
+test "Attach stays centered and New Bot keeps its optical offset at both densities" {
+    for density in [1.0f32, 2.0f32] {
+        let launcher = picker_sample()
+        launcher.attachments.enabled = true
+        launcher.density = density
+        let attach = expect_icon_slot(toolbar_scene(launcher), attachment_anchor(.None), 16.0, 0.0, 0.0)
+        assert attach.w == 26.0 && attach.h == 26.0
+
+        let bots = slim_test_state()
+        bots.density = density
+        let control = center_id().child("bot").child("tools").child("new-bot")
+        let new_bot = expect_icon_slot(toolbar_scene(bots), control, 19.0, 2.5, -0.5)
+        assert new_bot.w == 38.0 && new_bot.h == 38.0
+    }
 }
 
 test "docked panel gloss stays clipped to the face in both appearances" {

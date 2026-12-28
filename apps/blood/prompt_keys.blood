@@ -37,7 +37,7 @@ fn draft_key(mut s: State, line: DraftLine, key: DraftKey, mut cmds: ui.Cmds<Msg
     cmds.focus(draft_id(line.target))
 }
 
-priv fn prompt_key(mut p: Prompt, key: DraftKey) {
+fn prompt_key(mut p: Prompt, key: DraftKey) {
     match key {
         .Insert { text } => p.insert(text)
         .All => {

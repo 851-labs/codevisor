@@ -40,11 +40,10 @@ fn pick_control(s: State, mut v: ui.View<Msg>) {
     let button = IconButton {
         title: "Attach files"
         glyph: "plus"
-        image: s.toolbar_icons.attach.image
-        face: 14.0
+        face: 11.8
         side: 16.0
         weight: 1
-        color: s.colors.inactive
+        color: s.colors.composer_icon
         enabled: can_pick(s, target)
     }
     icon_button(mut v, "attach", button, .Open { menu: .Attach })
@@ -101,11 +100,17 @@ fn user_image(key: str, name: str, image: ui.ImageId, size: ui.Size, mut v: ui.V
     }
 }
 
+fn sent_chip_width(name: str, available: f32, mut v: ui.View<Msg>) -> f32 {
+    let width = std.f32.ceil(v.measure_text(name, ui.Font.sized(12.0, ui.FACE_REGULAR)))
+    48.0 + std.num.min(width, std.num.clamp(available - 48.0, 0.0, 212.0))
+}
+
 fn user_chip(colors: Palette, key: str, name: str, width: f32, mut v: ui.View<Msg>) {
     let bubble = bubble_style(colors, mut v)
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 6.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center, style: bubble }) { mut v =>
+    let measured = sent_chip_width(name, width - 40.0, mut v)
+    v.row(key, ui.Box { w: .Fixed(measured), h: .Fixed(30.0), gap: 6.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center, style: bubble }) { mut v =>
         symbol(mut v, "icon", "doc", 14.0, 18.0, colors.subtitle)
-        compact(mut v, "name", name, 12.0, ui.FACE_REGULAR, std.num.min(212.0, width - 88.0), colors.body)
+        compact(mut v, "name", name, 12.0, ui.FACE_REGULAR, measured - 48.0, colors.body)
     }
 }
 

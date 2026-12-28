@@ -18,6 +18,8 @@ struct Outgoing {
 @derive(Copy) struct Flight {
     index: u64
     pending: bool = false
+    started: Option<u64> = .None
+    elapsed: u64 = 0
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
@@ -45,6 +47,7 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
         files: s.drafts[i].field.files.clone()
         retry: false
     }
+    stage_send(mut s, ticket, request.text, request.files, false)
     s.drafts[i].delivery = .Some(Outgoing { request: move request })
     s.flight = .Some(Flight { index: i })
     let length = s.drafts[i].field.doc.len()
@@ -103,7 +106,8 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
     if !flight.pending {
         let json = std.json.encode<Submission>(out.request)
         if requests.try_send("@send:${json}") is .Ok {
-            s.flight = .Some(Flight { index: i, pending: true })
+            flight.pending = true
+            s.flight = .Some(flight)
             cmds.after(std.time.millis(32), .Poll)
             return
         }
@@ -143,13 +147,17 @@ fn echoed_in(page: Reply, request: Submission) -> bool {
 
 fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, can_restore: bool, width: f32) {
     let colors = s.colors
-    let style = ui.Box { align: .End, pad: ui.Insets { top: if s.bots { 12.0 } else { 33.0 } }, gap: 8.0 }
+    let face = send_message_style(s, out.request.ticket, mut v)
+    let sending = out.progress == .Sending && !s.bots
+    let share = sending && out.request.files.len() + (if out.request.text.is_empty() { 0u64 } else { 1u64 }) < 2
+    let style = ui.Box { style: face, align: .End, pad: ui.Insets { top: if s.bots { 12.0 } else { 33.0 } }, gap: if share { 3.0 } else { 8.0 } }
     v.col("outgoing", style) { mut v =>
         message_files(s, out.request.files, width, mut v)
         if !out.request.text.is_empty() {
             if s.bots { v.memo2("message", out.request.text, (width, colors.dark), outgoing_bot_text) }
             else { v.memo2("message", out.request.text, (width, colors.dark), cached_user_bubble) }
         }
+        if sending { send_bar(s, index, mut v); return }
         let note = match out.progress {
             .Sending => "Sending…"
             .Accepted => "Sent"

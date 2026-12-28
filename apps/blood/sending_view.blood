@@ -1,0 +1,47 @@
+namespace codevisor
+
+fn send_message_style(s: State, ticket: str, mut v: ui.View<Msg>) -> ui.StyleId {
+    if ticket.is_empty() { return ui.StyleId.none() }
+    if s.sending is .Some(send) && send.ticket == ticket && send.current(s) {
+        let frame = send.motion.frame(send.now)
+        if frame.row_opacity < 1.0 {
+            return v.style(ui.Style { opacity: frame.row_opacity, scale: frame.row_scale, blocks_input: false })
+        }
+    }
+    ui.StyleId.none()
+}
+
+fn send_bar(s: State, index: u64, mut v: ui.View<Msg>) {
+    let elapsed = if s.flight is .Some(flight) && flight.index == index { flight.elapsed } else { 0u64 }
+    let width = send_progress(elapsed) * 48.0
+    let tint = s.colors.muted
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.from_rgb(tint, 0.25)) })
+    let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ink(tint)) })
+    v.col("status", ui.Box { w: .Fixed(48.0), h: .Fixed(14.0) }) { mut v =>
+        if elapsed >= 1000 {
+            v.stack("progress", ui.Box { w: .Fixed(48.0), h: .Fixed(4.0), style: track }) { mut v =>
+                v.rect("fill", ui.Box { w: .Fixed(width), h: .Fill, style: fill })
+            }
+            v.describe_image("Sending")
+        }
+    }
+}
+
+fn send_overlay(s: State, mut v: ui.View<Msg>) {
+    let .Some(send) = s.sending else { return }
+    let bounds = send.pane
+    if !send.current(s) || bounds.w <= 0.0 || bounds.h <= 0.0 || !(send.motion.phase is .Flying) { return }
+    let frame = send.motion.frame(send.now)
+    let inset = ui.Insets { left: bounds.x, top: bounds.y }
+    let clip = v.style(ui.Style { clip_children: true, blocks_input: false })
+    v.col("sending", ui.Box { pad: inset }) { mut v =>
+        v.stack("pane", ui.Box { w: .Fixed(bounds.w), h: .Fixed(bounds.h), style: clip }) { mut v =>
+            send.pieces.paint(s, frame, bounds, mut v)
+            if frame.bubble is .Some(bubble) && !send.text.is_empty() {
+                let rect = ui.Rect.new(bubble.x - bounds.x, bubble.y - bounds.y, bubble.w, bubble.h)
+                paint_send(s.colors, send.copy, rect, frame.fill, frame.opacity, mut v)
+            }
+        }
+    }
+    v.decorative()
+}

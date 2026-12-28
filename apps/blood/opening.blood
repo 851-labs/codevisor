@@ -78,6 +78,7 @@ fn begin_opening(mut s: State, choice: Choice, ticket: str, target: Option<u64> 
         text: field.submission()
         files: field.files.clone()
     }
+    stage_send(mut s, ticket, start.text, start.files, true)
     s.opening = .Some(Opening { target, request: move start })
     if target is .Some(i) { s.drafts[i].field = Prompt {} } else { s.draft = Prompt {} }
     true
