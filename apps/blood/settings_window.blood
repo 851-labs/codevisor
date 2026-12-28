@@ -48,6 +48,12 @@ fn settings_frame(frame: Frame, path: str, mut s: State, mut window: ui.Window) 
     else if !frame.section.is_empty() && frame.section != "general" { return 2u8 }
     let scene = ui.Scene.new<Msg>(frame.width.to_f32(), frame.height.to_f32())
     let kind = scene.step_host_with(s, mut window, settings_draw)
+    if frame.hover is .Some(point) {
+        scene.prefer(.Instant)
+        scene.input_with(mut s, .Move { x: point.x.to_f32(), y: point.y.to_f32() }, settings_draw, settings_on)
+        scene.invalidate()
+        kind = scene.step_host_with(s, mut window, settings_draw)
+    }
     let _ = window.present_offscreen(mut scene, kind, false)
     if !window.screenshot(path) { return 4u8 }
     0u8

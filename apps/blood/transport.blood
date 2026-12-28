@@ -424,6 +424,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             else if s.settings.write is .Some { preferences_tick(mut s.settings, requests, replies, tick, mut next) }
             move next
         })
+        if focus_sidebar_rows(mut state.pulse, events) { scene.invalidate() }
         if !alive || state.settings.close_main || state.settings.prompt == .Confirmed {
             let app = !alive && application_quit(events)
             let source = if app { ExitSource.Application } else if panel.menu_bar { ExitSource.Hide } else { ExitSource.Window }

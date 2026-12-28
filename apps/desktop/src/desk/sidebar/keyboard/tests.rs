@@ -79,10 +79,14 @@ fn right_and_left_reach_each_row_action_and_stop_at_the_edges() {
 
 #[test]
 fn hover_tint_only_applies_to_available_unselected_workspace_rows() {
-    let key = Key::Saved("server".into(), "workspace".into());
-    assert!(key.hover_tint(true, false));
-    assert!(!key.hover_tint(false, false));
-    assert!(!key.hover_tint(true, true));
+    for key in [
+        Key::NewChat,
+        Key::Saved("server".into(), "workspace".into()),
+    ] {
+        assert!(key.hover_tint(true, false));
+        assert!(!key.hover_tint(false, false));
+        assert!(!key.hover_tint(true, true));
+    }
     assert!(!Key::Server.hover_tint(true, false));
     assert!(!Key::More.hover_tint(true, false));
 }

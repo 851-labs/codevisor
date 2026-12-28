@@ -1,4 +1,4 @@
-use super::{Desk, Frame, FrameDesk};
+use super::{Desk, Frame, FrameDesk, window};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{HeadlessAppContext, WindowHandle, px, size};
 use gpui_component::Root;
@@ -81,6 +81,7 @@ impl Frame {
     }
 
     pub(super) fn validate_displays(&self) -> Result<()> {
+        self.validate_hover(self.width, self.height)?;
         ensure!(fresh_png(&self.output), "Expected a new PNG file.");
         ensure!(
             self.variants.len() <= MAX_VARIANTS,
@@ -101,6 +102,7 @@ impl Frame {
                 valid_size(view.width, view.height, view.scale),
                 "Invalid variant dimensions."
             );
+            self.validate_hover(view.width, view.height)?;
             ensure!(
                 !self.sidebar_drawer || view.width < Desk::SIDEBAR_DOCK_WIDTH,
                 "The sidebar drawer needs a compact window."
@@ -157,7 +159,7 @@ impl Frame {
                         && window.scale_factor() == f32::from(current.scale),
                     "The renderer did not apply the requested dimensions."
                 );
-                window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
+                window::park_pointer(window, cx);
                 match &mut surface {
                     Surface::Worktree(desk, _) => desk.apply_display(&current, window, cx),
                     Surface::Settings => Ok(()),
@@ -181,8 +183,9 @@ impl Frame {
         let start = Instant::now();
         match surface {
             Surface::Worktree(desk, runtime) => desk.settle(app, handle, runtime, self)?,
-            Surface::Settings => super::settings::settle(app, handle)?,
+            Surface::Settings => window::settle_paints(app, handle)?,
         }
+        self.apply_hover(app, handle)?;
         self.timing("settle", start);
         let start = Instant::now();
         let image = app.capture_screenshot(handle.into())?;

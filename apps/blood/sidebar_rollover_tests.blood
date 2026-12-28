@@ -1,0 +1,295 @@
+namespace codevisor
+
+priv fn row_app() -> SidebarTest {
+    let app = sidebar_test()
+    app.state.navigation.machine = "Local Mac"
+    app.state.navigation.workspaces[0].archive_control = true
+    app.state.navigation.workspaces[1].archive_control = true
+    app.state.navigation.workspaces[1].rename = true
+    app.state.navigation.workspaces[1].pull_request = .Some(SidebarPullRequest { number: 27, state: "open" })
+    app.state.navigation.workspaces[1].name = "Check all the leaves before we go home"
+    app.state.navigation.workspaces[2].archived = true
+    app.state.navigation.workspaces[2].archive_rank = 1
+    app.state.navigation.workspaces[2].archive_control = true
+    app.state.navigation.workspaces[2].pinnable = false
+    app.state.navigation.workspaces[1].tabs = [Tab { id: "preview:1", title: "Draft", kind: "file", temporary: true }]
+    app.state.archive_limit = 5
+    app.scene.invalidate()
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.style(app: SidebarTest, id: ui.Id) -> ui.Style {
+    let .Some(i) = app.scene.slab.v.decl.find(id) else { assert false; return ui.Style {} }
+    app.scene.slab.v.decl.style_of(i.to_u64())
+}
+
+priv fn SidebarTest.move_to(mut app: SidebarTest, id: ui.Id) {
+    let r = app.rect(id)
+    app.input(.Move { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 })
+}
+
+priv fn SidebarTest.press(mut app: SidebarTest, id: ui.Id) {
+    let r = app.rect(id)
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    app.input(.Move { x, y })
+    app.input(.Down { x, y })
+    assert app.state.lift is .None
+    app.input(.Up { x, y })
+}
+
+priv fn SidebarTest.menu_for(mut app: SidebarTest, id: ui.Id) -> ui.Id {
+    let y = app.middle(id).to_i32()
+    right_click(mut app.state, mut app.scene, 119, y)
+    app.redraw()
+    ui.key("root").child("sidebar-options").child("parent").child("menu")
+}
+
+priv fn check_focus_unchanged(app: SidebarTest) {
+    assert app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+    assert app.state.reader.wanted == "side" && app.state.drafts[0].field.value() == "Remember me"
+    assert app.state.lift is .None
+}
+
+test "Sidebar rollover swaps both badges for two plain controls and hover never overrides selection" {
+    let app = row_app()
+    let list = workspace_list_id(app.state)
+    let row = list.child("b")
+    let selected = list.child("side").child("tab")
+    assert app.scene.rect_of(row.child("machine")) is .Some && app.scene.rect_of(row.child("pull-request")) is .Some
+    let original = app.rect(row)
+    assert app.scene.rect_of(row.child("pin")) is .None
+    app.move_to(row)
+    assert app.rect(row) == original
+    assert app.style(row).bg == .Some(ink(app.state.colors.hover))
+    assert app.scene.rect_of(row.child("machine")) is .None && app.scene.rect_of(row.child("pull-request")) is .None
+    let pin = app.rect(row.child("pin"))
+    let archive = app.rect(row.child("archive-action"))
+    assert pin.w == 16.0 && pin.h == 16.0 && archive.w == 16.0 && archive.h == 16.0
+    assert archive.x == pin.right() + 7.0 && archive.right() == original.right() - 10.0
+    assert app.rect(row.child("detail").child("name")).right() <= pin.x - 7.0
+    app.move_to(row.child("pin"))
+    assert app.rect(row.child("pin")) == pin
+    app.move_to(selected)
+    assert app.style(selected).bg == .Some(ink(app.state.colors.selected))
+    assert app.style(selected).hover_bg is .None
+    assert app.scene.rect_of(row.child("pin")) is .None && app.scene.rect_of(row.child("pull-request")) is .Some
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover on the pin button queues one background pin without drag or navigation" {
+    let app = row_app()
+    let row = workspace_list_id(app.state).child("b")
+    app.move_to(row)
+    assert app.scene.a11y.speak(row.child("pin").child("button")).contains("Pin Check")
+    app.press(row.child("pin"))
+    assert app.state.pin is .Some(write) && write.change.id == "b" && write.change.pinned
+    assert app.state.menu == .Closed
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover archives and restores the indicated row with no section storage" {
+    for archived in [false, true] {
+        let app = row_app()
+        app.state.navigation.section_revision = ""
+        app.state.navigation.workspaces[1].pinnable = false
+        app.scene.invalidate()
+        app.redraw()
+        let owner = if archived { "c" } else { "b" }
+        let row = workspace_list_id(app.state).child(owner)
+        app.move_to(row)
+        if archived { assert app.style(row.child("archive")).opacity == 0.6 }
+        let button = row.child("archive-action")
+        assert app.rect(button).right() == app.rect(row).right() - 10.0
+        let label = app.scene.a11y.speak(button.child("button"))
+        if archived { assert label.contains("Restore Three") } else { assert label.contains("Archive Check") }
+        app.press(button)
+        assert app.state.menu == .Archive && app.state.archive.id == owner && app.state.archive.archived == archived
+        assert app.state.archive.phase == .Checking
+        check_focus_unchanged(app)
+    }
+}
+
+test "Sidebar rollover context menus use the clicked owner and advertise Archive only in the active workspace" {
+    let app = row_app()
+    let list = workspace_list_id(app.state)
+    let menu = app.menu_for(list.child("b"))
+    assert app.rect(menu).w == 181.0
+    assert app.scene.rect_of(menu.child("pin")) is .Some && app.scene.rect_of(menu.child("rename")) is .Some
+    assert app.scene.rect_of(menu.child("archive")) is .Some && app.scene.rect_of(menu.child("archive").child("key")) is .None
+    assert app.scene.rect_of(menu.child("move")) is .Some
+    app.input(.Key { key: .Escape })
+    let active = app.menu_for(list.child("a"))
+    assert app.rect(active).w == 208.0
+    assert app.scene.rect_of(active.child("archive").child("key")) is .Some
+    app.input(.Key { key: .Escape })
+    let archived = app.menu_for(list.child("c"))
+    assert app.rect(archived).h == 34.0 && app.scene.rect_of(archived.child("restore")) is .Some
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Archive && app.state.archive.id == "c" && app.state.archive.archived
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover preview menu keeps and closes an inactive file with no focus transfer" {
+    let app = row_app()
+    let id = workspace_list_id(app.state).child("preview:1")
+    let preview = app.menu_for(id)
+    assert app.scene.rect_of(preview.child("keep")) is .Some && app.scene.rect_of(preview.child("close")) is .Some
+    app.input(.Activate { id: preview.child("keep") })
+    assert app.state.menu == .Closed && !app.state.navigation.workspaces[1].tabs[0].temporary
+    let kept = app.menu_for(id)
+    assert app.rect(kept).w == 157.0 && app.rect(kept).h == 34.0
+    assert app.scene.rect_of(kept.child("keep")) is .None && app.scene.rect_of(kept.child("close").child("key")) is .Some
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Closed && app.state.navigation.workspaces[1].tabs.is_empty()
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover menu does not rename a changed workspace or convert an old Pin to Unpin" {
+    let app = row_app()
+    let id = workspace_list_id(app.state).child("b")
+    let menu = app.menu_for(id)
+    app.state.navigation.pinned = ["b"]
+    app.input(.Activate { id: menu.child("pin") })
+    assert app.state.pin is .None
+    app.input(.Key { key: .Escape })
+    let second = app.menu_for(id)
+    app.state.navigation.workspaces[1].name = "Different"
+    app.input(.Activate { id: second.child("rename") })
+    assert app.state.menu != .Rename
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover clears on window blur and never replaces the selected tab's tint" {
+    let app = row_app()
+    let list = workspace_list_id(app.state)
+    let row = list.child("a")
+    app.move_to(row)
+    assert app.scene.rect_of(row.child("pin")) is .Some
+    let blur = ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0u32, a: 0, b: 0, t_ns: 1 }
+    let focus = ui.engine.HostEvent { kind: ui.engine.EV_FOCUS, ..blur }
+    assert focus_sidebar_rows(mut app.state.pulse, [blur])
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(row.child("pin")) is .None && app.style(row).bg == .Some(ui.Color.clear())
+    assert app.style(list.child("side").child("tab")).bg == .Some(ink(app.state.colors.selected))
+    assert !focus_sidebar_rows(mut app.state.pulse, [focus, blur])
+    assert focus_sidebar_rows(mut app.state.pulse, [focus])
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(row.child("pin")) is .Some
+}
+
+test "Sidebar rollover context Rename restores the selected chat on cancellation with no section store" {
+    let app = row_app()
+    app.state.navigation.section_revision = ""
+    app.state.navigation.workspaces[1].pinnable = false
+    app.scene.invalidate()
+    app.redraw()
+    let origin = draft_id(app.state.active_draft)
+    app.input(.Focus { id: origin })
+    app.state.commands.origin = app.scene.focused()
+    let row = workspace_list_id(app.state).child("b")
+    let menu = app.menu_for(row)
+    assert app.scene.rect_of(menu.child("move")) is .None && app.scene.rect_of(menu.child("pin")) is .None
+    app.input(.Activate { id: menu.child("rename") })
+    assert app.state.menu == .Rename && app.state.rename.id == "b" && app.scene.focused() == rename_field()
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .Closed && app.scene.focused() == origin
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover cannot archive, pin or close a stale row after a tab switch or IME change" {
+    let app = row_app()
+    let owner = sidebar_target(app.state, 1)
+    let file = sidebar_target(app.state, 1, .Some(0))
+    let cmds = ui.Cmds.new<Msg>()
+    app.state.sources.interaction.marked = "テ"
+    perform_row_action(mut app.state, owner, .Archive, mut cmds)
+    perform_row_action(mut app.state, owner, .Pin, mut cmds)
+    perform_row_action(mut app.state, file, .CloseTab, mut cmds)
+    assert app.state.menu == .Closed && app.state.pin is .None && app.state.navigation.workspaces[1].tabs.len() == 1
+    app.state.sources.interaction.marked = ""
+    app.state.generation += 1
+    perform_row_action(mut app.state, owner, .Archive, mut cmds)
+    perform_row_action(mut app.state, owner, .Pin, mut cmds)
+    perform_row_action(mut app.state, file, .CloseTab, mut cmds)
+    assert app.state.menu == .Closed && app.state.pin is .None && app.state.navigation.workspaces[1].tabs.len() == 1
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover shortcuts act on their menu row and leave other workspaces alone" {
+    let app = row_app()
+    let list = workspace_list_id(app.state)
+    let preview = app.menu_for(list.child("preview:1"))
+    assert app.scene.rect_of(preview.child("close").child("key")) is .Some
+    app.input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+    assert app.state.menu == .Closed && app.state.navigation.workspaces[1].tabs.is_empty()
+    let second = app.menu_for(list.child("b"))
+    assert app.scene.rect_of(second.child("archive").child("key")) is .None
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.state.menu == .SidebarOptions
+    app.input(.Key { key: .Escape })
+    let current = app.menu_for(list.child("a"))
+    assert app.scene.rect_of(current.child("archive").child("key")) is .Some
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.state.menu == .Archive && app.state.archive.id == "a"
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover ignores row actions when resizing hides the sidebar or a split absorbs the tab" {
+    let app = row_app()
+    let list = workspace_list_id(app.state)
+    let id = list.child("preview:1")
+    let menu = app.menu_for(id)
+    resize_panels(mut app.state, 640.0)
+    app.input(.Activate { id: menu.child("close") })
+    assert app.state.menu == .Closed && app.state.navigation.workspaces[1].tabs.len() == 1
+    let target = sidebar_target(app.state, 1, .Some(0))
+    assert !sidebar_target_current(app.state, target)
+    app.state.drawer = .Sidebar
+    assert sidebar_target_current(app.state, target)
+    resize_panels(mut app.state, 1100.0)
+    app.state.navigation.workspaces[1].tabs[0].temporary = false
+    app.state.navigation.workspaces[1].tabs[0].folder = "tree:1"
+    app.state.navigation.workspaces[1].tabs.push(Tab { id: "file:b", title: "Two", kind: "file", folder: "tree:1" })
+    let previous = sidebar_target(app.state, 1, .Some(0))
+    assert sidebar_target_current(app.state, previous)
+    app.state.layouts.push(SplitTab {
+        workspace: "b", folder: "tree:1", anchor: "preview:1", companion: "file:b"
+        selected: "file:b", axis: .Across, fraction: 0.5, second: true
+    })
+    assert !sidebar_target_current(app.state, previous)
+    assert sidebar_target_current(app.state, sidebar_target(app.state, 1, .Some(1)))
+    check_focus_unchanged(app)
+}
+
+test "Sidebar rollover discarding a modified background file restores keyboard focus to the composer" {
+    let app = row_app()
+    app.state.navigation.workspaces[1].tabs[0].folder = "tree:1"
+    select_destination(mut app.state, "b", .Some("preview:1"))
+    let reply = versioned_reply("notes")
+    reply.route = "preview:1"
+    app.state.reader.reply = .Some(move reply)
+    accept_source(mut app.state)
+    edit_source(mut app.state, "private ")
+    assert unsaved_sources(app.state, "b")
+    select_destination(mut app.state, "a", .Some("side"))
+    app.state.reader.reply = .Some(Reply { route: "side", ok: true })
+    app.scene.invalidate()
+    app.redraw()
+    let origin = draft_id(app.state.active_draft)
+    app.input(.Focus { id: origin })
+    app.state.commands.origin = app.scene.focused()
+    assert app.scene.focused() == origin
+    let menu = app.menu_for(workspace_list_id(app.state).child("preview:1"))
+    app.input(.Activate { id: menu.child("close") })
+    assert app.scene.focused() == discard_cancel()
+    app.input(.Activate { id: ui.key("root").child("discard").child("sheet").child("discard") })
+    assert app.state.closing is .None && app.state.navigation.workspaces[1].tabs.is_empty()
+    assert app.scene.focused() == origin
+    check_focus_unchanged(app)
+}

@@ -1,0 +1,160 @@
+namespace codevisor
+
+@derive(Eq) struct SidebarTarget {
+    generation: u64
+    revision: str
+    machine: str
+    owner: str
+    name: str
+    project: str
+    home: str
+    archived: bool
+    pinned: bool
+    route: str = ""
+    kind: str = ""
+    folder: str = ""
+    title: str = ""
+    temporary: bool = false
+}
+
+fn sidebar_target(s: State, i: u64, tab: Option<u64> = .None) -> SidebarTarget {
+    let w = s.navigation.workspaces[i]
+    let target = SidebarTarget {
+        generation: s.generation, revision: s.navigation.section_revision.clone(), machine: s.navigation.machine.clone()
+        owner: w.id.clone(), name: w.name.clone(), project: w.project.clone()
+        home: if w.home is .Some(home) { home.id.clone() } else { "" }
+        archived: w.archived, pinned: has_pin(s.navigation.pinned, w.id)
+    }
+    if tab is .Some(j) {
+        let t = w.tabs[j]
+        target.route = t.id.clone()
+        target.kind = t.kind.clone()
+        target.folder = t.folder.clone()
+        target.title = t.title.clone()
+        target.temporary = t.temporary
+    }
+    move target
+}
+
+fn sidebar_present(s: State) -> bool {
+    if s.compact_sidebar { return s.drawer == .Sidebar }
+    s.sidebar && s.drawer == .Closed
+}
+
+fn dismiss_hidden_row(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .SidebarOptions || s.section.prompt || s.section.write is .Some { return }
+    if s.section.row is .Some(target) && !sidebar_target_current(s, target) { dismiss_sidebar_menu(mut s, mut cmds) }
+}
+
+fn sidebar_row_stop(s: State, owner: str, route: str) -> Option<Stop> {
+    if owner.is_empty() || !sidebar_present(s) { return .None }
+    let found: Option<Stop> = .None
+    for i in 0..s.navigation.workspaces.len() {
+        let w = s.navigation.workspaces[i]
+        if w.id != owner { continue }
+        if found is .Some || !workspace_rows(s, i).visible { return .None }
+        let tab: Option<u64> = .None
+        if !route.is_empty() {
+            for j in 0..w.tabs.len() {
+                if w.tabs[j].id != route { continue }
+                if tab is .Some || !workspace_rows(s, i).shows(j) || !closable_tab(w.tabs[j]) { return .None }
+                tab = .Some(j)
+            }
+            if tab is .None { return .None }
+            let rendered = for seat in tab_seats(s, i, true) {
+                if !seat.home && seat.tab == tab { break true }
+            } else { false }
+            if !rendered { return .None }
+        }
+        found = .Some(Stop { workspace: .Some(i), tab })
+    }
+    found
+}
+
+fn sidebar_target_current(s: State, target: SidebarTarget) -> bool {
+    let .Some(stop) = sidebar_row_stop(s, target.owner, target.route) else { return false }
+    let .Some(i) = stop.workspace else { return false }
+    sidebar_target(s, i, stop.tab) == target
+}
+
+fn sidebar_interactive(s: State) -> bool {
+    !s.bots && s.settings.prompt == .None && !showing_picture(s) && s.closing is .None &&
+        s.sources.interaction.marked.is_empty() && s.section.write is .None && s.lift is .None &&
+        !archive_queued(s) && !rename_queued(s)
+}
+
+fn perform_row_action(mut s: State, target: SidebarTarget, operation: SidebarOperation, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || !sidebar_interactive(s) || !sidebar_target_current(s, target) { return }
+    let owner = target.owner
+    if !target.route.is_empty() {
+        if operation == .CloseTab {
+            close_document(mut s, owner, target.route, mut cmds)
+        } else if operation == .KeepTab && target.kind == "file" && target.temporary {
+            let .Some(stop) = sidebar_row_stop(s, owner, target.route) else { return }
+            if stop.workspace is .Some(i) && stop.tab is .Some(j) { s.navigation.workspaces[i].tabs[j].temporary = false }
+        }
+        return
+    }
+    let origin = s.commands.origin
+    match operation {
+        .Pin | .Unpin => change_row_pin(mut s, owner, operation == .Pin)
+        .RenameWorkspace => begin_row_rename(mut s, owner, origin, mut cmds)
+        .Archive | .Restore => begin_row_archive(mut s, owner, operation == .Restore, origin, mut cmds)
+        _ => {}
+    }
+}
+
+fn focus_sidebar_rows(mut pulse: SidebarPulse, events: [ui.engine.HostEvent]) -> bool {
+    let previous = pulse.active
+    for event in events {
+        if event.kind == ui.engine.EV_FOCUS { pulse.active = true }
+        else if event.kind == ui.engine.EV_BLUR { pulse.active = false }
+    }
+    previous != pulse.active
+}
+
+fn sidebar_hover(s: State, mut v: ui.View<Msg>, id: str) -> bool {
+    s.pulse.active && s.menu == .Closed && sidebar_interactive(s) && v.hover_within(v.scope_id().child(id))
+}
+
+@derive(Copy) struct WorkspaceButtons {
+    pin: bool = false
+    archive: bool = false
+}
+
+fn workspace_buttons(s: State, i: u64) -> WorkspaceButtons {
+    let w = s.navigation.workspaces[i]
+    WorkspaceButtons {
+        pin: !w.archived && w.pinnable && !w.id.is_empty()
+        archive: w.archive_control && s.opening is .None && !w.name.is_empty() && !s.navigation.machine.is_empty()
+    }
+}
+
+fn WorkspaceButtons.slots(b: WorkspaceButtons) -> f32 {
+    if b.pin && b.archive { 2.0 } else if b.pin || b.archive { 1.0 } else { 0.0 }
+}
+
+fn WorkspaceButtons.draw(b: WorkspaceButtons, s: State, i: u64, selected: bool, mut v: ui.View<Msg>) {
+    if !b.pin && !b.archive { return }
+    let target = sidebar_target(s, i)
+    if b.pin {
+        let op = if target.pinned { SidebarOperation.Unpin } else { SidebarOperation.Pin }
+        row_button(s, mut v, "pin", op, target, selected)
+    }
+    if b.archive {
+        let op = if target.archived { SidebarOperation.Restore } else { SidebarOperation.Archive }
+        row_button(s, mut v, "archive-action", op, target, selected)
+    }
+}
+
+fn row_button(s: State, mut v: ui.View<Msg>, id: str, operation: SidebarOperation, target: SidebarTarget, selected: bool) {
+    let enabled = s.pin is .None || (operation != .Pin && operation != .Unpin)
+    let item = row_option(operation)
+    let title = if target.route.is_empty() { "${item.title} ${target.name}" } else { "Close ${target.title}" }
+    let b = IconButton {
+        title: move title, glyph: item.glyph.clone(), size: 16.0, side: 16.0, face: 12.0
+        color: sidebar_detail(s.colors, selected), enabled
+    }
+    let action = SidebarAction.Row { target: target.clone(), operation }
+    icon_button(mut v, id, b, .SidebarMenu { action: move action })
+}

@@ -48,6 +48,7 @@ namespace codevisor
     info: Option<Reply> = .None
     sidebar: bool = true
     sidebar_drawer: bool = false
+    hover: Option<FramePoint> = .None
     width: u64 = 1280
     height: u64 = 820
     scale: u64 = 1
@@ -383,6 +384,7 @@ fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost,
 }
 
 fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 needs { SyntaxHost, ui.WindowHost, SystemAppearance, std.sys.Clock } {
+    if !valid_frame_hover(frame) { return 2u8 }
     if frame.settings && frame.palette_query is .Some { return 2u8 }
     if frame.width < 420 || frame.width > 2560 || frame.height < 320 || frame.height > 1600 ||
        frame.scale < 1 || frame.scale > 2 || frame.above_bottom > 4096 { return 2u8 }
@@ -449,6 +451,9 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
             scene.invalidate()
             kind = draw_page(mut reading, mut state, mut scene, mut window)
         }
+    }
+    if frame.hover is .Some(point) {
+        kind = draw_frame_hover(point, mut reading, mut state, mut scene, mut window)
     }
     let _ = window.present_offscreen(mut scene, kind, false)
     if !window.screenshot(path) { return 4u8 }

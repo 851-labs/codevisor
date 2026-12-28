@@ -51,10 +51,10 @@ fn should_keep_source(mut s: State, w: u64, route: str, mut cmds: ui.Cmds<Msg>) 
 fn resolve_close(mut s: State, discard: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(close) = std.mem.replace(mut s.closing, .None) else { return }
     if close.generation != s.generation { return }
-    if !discard {
+    if !discard || close.route != s.reader.wanted {
         restore_command_focus(s, close.origin, true, mut cmds)
-        return
     }
+    if !discard { return }
     if close.target is .Side { draft, revision, files } {
         if discard_side(mut s, close.workspace, close.route, draft, revision, files) {
             close_document(mut s, close.workspace, close.route, mut cmds)

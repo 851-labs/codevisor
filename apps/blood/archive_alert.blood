@@ -186,7 +186,9 @@ priv fn archive_actions(s: State, notice: ArchiveNotice, mut v: ui.View<Msg>) {
         if !notice.approve.is_empty() {
             let colors = s.colors.clone()
             if !s.archive.archived { colors.body = colors.failure }
-            alert_button(colors, "confirm", notice.approve, .Cancel, .ConfirmArchive, mut v)
+            let review = ui.key(s.archive.ticket).bits
+            let key = if s.archive.ticket.is_empty() { "confirm" } else { "confirm-${review}" }
+            alert_button(colors, key, notice.approve, .Cancel, .ConfirmArchive, mut v)
         }
     }
 }

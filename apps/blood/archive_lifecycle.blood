@@ -5,7 +5,12 @@ namespace codevisor
 struct ArchiveDialog {
     id: str = ""
     name: str = ""
+    project: str = ""
+    project_group: str = ""
+    handle: str = ""
+    home: str = ""
     machine: str = ""
+    selected: str = ""
     archived: bool = false
     worktree: bool = false
     origin: ui.Id = ui.Id.none()
@@ -32,8 +37,9 @@ fn archive_queued(s: State) -> bool {
 
 fn archive_command(s: State, mut items: Vec<CommandChoice>) {
     let .Some(i) = s.workspace else { return }
+    if i >= s.navigation.workspaces.len() { return }
     let w = s.navigation.workspaces[i]
-    if s.bots || !w.archive_control || w.id.is_empty() || w.name.is_empty() || archive_queued(s) { return }
+    if s.settings.prompt != .None || archive_queued(s) || archive_candidate(s, w.id, w.archived) != .Some(i) { return }
     items.push(CommandChoice {
         group: w.name.clone(), title: if w.archived { "Restore Workspace" } else { "Archive Workspace" }
         keys: if w.archived { "" } else { "⇧⌘A" }
@@ -45,6 +51,7 @@ fn archive_command(s: State, mut items: Vec<CommandChoice>) {
 fn archive_shortcut(s: State, mut v: ui.View<Msg>) {
     if s.menu != .Closed || s.drawer != .Closed || s.bots || showing_picture(s) || s.opening is .Some { return }
     let .Some(i) = s.workspace else { return }
+    if i >= s.navigation.workspaces.len() { return }
     let w = s.navigation.workspaces[i]
     if w.archived || !w.archive_control || w.id.is_empty() { return }
     v.key(.Char { ch: 'a' }, ui.Mods { cmd: true, shift: true }, .ArchiveWorkspace { id: w.id.clone(), generation: s.generation })
@@ -65,12 +72,18 @@ priv fn unsent(s: State, w: Workspace) -> bool {
 }
 
 fn begin_archive(mut s: State, owner: str, archived: bool, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || s.bots || s.opening is .Some || owner.is_empty() || archive_queued(s) { return }
-    let .Some(i) = s.workspace else { return }
+    if owner.is_empty() || archive_selection(s) != owner { return }
+    begin_row_archive(mut s, owner, archived, origin, mut cmds)
+}
+
+fn begin_row_archive(mut s: State, owner: str, archived: bool, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.settings.prompt != .None || archive_queued(s) { return }
+    let .Some(i) = archive_candidate(s, owner, archived) else { return }
     let w = s.navigation.workspaces[i]
-    if !w.archive_control || w.id != owner || w.name.is_empty() || w.archived != archived || s.navigation.machine.is_empty() { return }
     s.archive = ArchiveDialog {
-        id: w.id.clone(), name: w.name.clone(), archived, origin
+        id: w.id.clone(), name: w.name.clone(), project: w.project.clone(), archived, origin
+        project_group: w.project_group.clone(), handle: w.handle.clone(), home: archive_home(w).to_owned()
+        selected: archive_selection(s).to_owned()
         phase: if unsent(s, w) { .Draft } else { .Checking }
         machine: s.navigation.machine.clone(), generation: s.generation
     }
@@ -81,24 +94,74 @@ fn begin_archive(mut s: State, owner: str, archived: bool, origin: ui.Id, mut cm
 fn dismiss_archive(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Archive || s.archive.phase == .Saving { return }
     let origin = s.archive.origin
-    let same = s.archive.generation == s.generation
+    let background = s.archive.selected != s.archive.id
+    let same = s.archive.generation == s.generation && s.archive.selected == archive_selection(s)
     s.menu = .Closed
     s.archive = ArchiveDialog { pending: s.archive.pending }
-    restore_command_focus(s, origin, same, mut cmds)
+    if background { cmds.focus(if same { origin } else { ui.Id.none() }) }
+    else { restore_command_focus(s, origin, same, mut cmds) }
+}
+
+priv fn archive_selection(s: State) -> view str from { s } {
+    let .Some(i) = s.workspace else { return "" }
+    if i >= s.navigation.workspaces.len() { return "" }
+    s.navigation.workspaces[i].id
+}
+
+priv fn archive_home(row: Workspace) -> view str from { row } {
+    if row.home is .Some(home) { return home.id }
+    ""
+}
+
+priv fn archive_identifier(id: str) -> bool {
+    if id.is_empty() || id.len() > 128 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn archive_label(text: str) -> bool {
+    valid_name(text) && std.text.trim(text) == text
+}
+
+priv fn archive_candidate(s: State, owner: str, archived: bool) -> Option<u64> {
+    if s.bots || s.opening is .Some || s.closing is .Some || showing_picture(s) { return .None }
+    if s.lift is .Some || s.section.write is .Some || rename_queued(s) || !s.sources.interaction.marked.is_empty() { return .None }
+    if s.workspace is .Some && archive_selection(s).is_empty() { return .None }
+    if !archive_identifier(owner) || !archive_label(s.navigation.machine) { return .None }
+
+    let found: Option<u64> = .None
+    let key = std.text.ascii_upper_str(owner)
+    for i in 0..s.navigation.workspaces.len() {
+        let w = s.navigation.workspaces[i]
+        if w.id.len() != owner.len() || std.text.ascii_upper_str(w.id) != key { continue }
+        if found is .Some || w.id != owner || !w.archive_control || w.archived != archived { return .None }
+        if !archive_label(w.name) || (w.home is .Some(home) && home.id.is_empty()) { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+fn current_archive_row(s: State) -> Option<u64> {
+    let a = s.archive
+    if s.menu != .Archive || s.generation != a.generation || archive_selection(s) != a.selected { return .None }
+    if s.navigation.machine != a.machine { return .None }
+    let .Some(i) = archive_candidate(s, a.id, a.archived) else { return .None }
+    let w = s.navigation.workspaces[i]
+    if w.name != a.name || w.project != a.project || w.project_group != a.project_group { return .None }
+    if w.handle != a.handle || archive_home(w) != a.home || unsent(s, w) { return .None }
+    .Some(i)
 }
 
 fn archive_current(s: State) -> bool {
-    if s.menu != .Archive || s.generation != s.archive.generation || s.bots || s.opening is .Some { return false }
-    let .Some(i) = s.workspace else { return false }
-    if i >= s.navigation.workspaces.len() { return false }
-    let w = s.navigation.workspaces[i]
-    w.archive_control && w.id == s.archive.id && w.name == s.archive.name && w.archived == s.archive.archived &&
-        s.navigation.machine == s.archive.machine && !unsent(s, w)
+    s.settings.prompt == .None && current_archive_row(s) is .Some
 }
 
 fn confirm_archive(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Archive || s.archive.pending || s.archive.phase != .Review { return }
-    if !archive_current(s) || s.archive.ticket.is_empty() {
+    if !archive_current(s) || !archive_identifier(s.archive.ticket) {
         s.archive.phase = .Rejected
         cmds.focus(archive_cancel())
         return
@@ -120,7 +183,8 @@ fn archive_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         return
     }
     if !archive_queued(s) { return }
-    if archive_current(s) {
+    let valid_ticket = if s.archive.phase == .Checking { s.archive.ticket.is_empty() } else { archive_identifier(s.archive.ticket) }
+    if valid_ticket && archive_current(s) {
         let data = ArchiveRequest {
             id: s.archive.id.clone(), name: s.archive.name.clone(), archived: s.archive.archived
             ticket: s.archive.ticket.clone()
@@ -142,10 +206,10 @@ fn install_archive_reply(mut s: State, move reply: Reply, mut cmds: ui.Cmds<Msg>
     let explicit = reply.route == "@archive" && !reply.ok && reply.delivery == "rejected"
     s.archive.phase = if checking || explicit { .Rejected } else { .Unknown }
     cmds.focus(archive_cancel())
-    if !reply.ok || reply.route != "@archive" || !archive_current(s) { return }
+    if !reply.ok || reply.route != "@archive" { return }
     if reply.key != s.archive.id || reply.archived != s.archive.archived || reply.name != s.archive.name { return }
     if checking {
-        if reply.delivery != "review" || reply.ticket.is_empty() || reply.workspace is .Some { return }
+        if !archive_current(s) || reply.delivery != "review" || !archive_identifier(reply.ticket) || reply.workspace is .Some { return }
         s.archive.ticket = move reply.ticket
         s.archive.worktree = reply.worktree
         s.archive.phase = .Review

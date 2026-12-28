@@ -1,0 +1,26 @@
+namespace codevisor
+
+@derive(std.Json, Copy) struct FramePoint {
+    x: u64
+    y: u64
+}
+
+fn valid_frame_hover(frame: Frame) -> bool {
+    let .Some(point) = frame.hover else { return true }
+    point.x < frame.width && point.y < frame.height
+}
+
+fn draw_frame_hover(point: FramePoint, mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost, SystemAppearance } {
+    let x = point.x.to_f32()
+    let y = point.y.to_f32()
+    scene.prefer(.Instant)
+    scene.input_with(mut s, .Move { x, y }, draw, on)
+    let target = scene.hovered()
+    scene.invalidate()
+    let kind = draw_page(mut reading, mut s, mut scene, mut window)
+
+    scene.input_with(mut s, .Move { x, y }, draw, on)
+    if scene.hovered() == target { return kind }
+    scene.invalidate()
+    draw_page(mut reading, mut s, mut scene, mut window)
+}

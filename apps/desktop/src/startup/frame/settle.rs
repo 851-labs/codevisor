@@ -1,15 +1,19 @@
 use super::{FRAME_STEP, Frame, FrameFind, frame_delay};
-use crate::desk::{Desk, DeskEvent};
-use anyhow::{Result, ensure};
+use crate::{
+    desk::{Desk, DeskEvent},
+    picker::{Palette, RefreshWorkspaces},
+};
+use anyhow::{Context as _, Result, ensure};
 use desktop_bots::{BotAttentionChange, BotEvent, BotListUpdate};
 use desktop_chat::FrameDraft;
 use desktop_core::Client;
 use gpui::{
-    App, Entity, EntityId, FocusHandle, HeadlessAppContext, Subscription, Window, WindowHandle,
+    App, Entity, EntityId, FocusHandle, HeadlessAppContext, Subscription, WeakEntity, Window,
+    WindowHandle,
 };
 use gpui_component::Root;
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -111,6 +115,7 @@ pub(super) struct FrameDesk<'a> {
     view: Entity<Desk>,
     draft: Option<FrameDraft<'a>>,
     overlay: Option<FrameOverlay>,
+    hover_palette: Option<Rc<OnceCell<WeakEntity<Palette>>>>,
     status: Rc<Cell<Capture>>,
     _watches: Vec<Subscription>,
 }
@@ -174,10 +179,20 @@ impl<'a> FrameDesk<'a> {
                 attention.set(Capture::Failed("Bot attention changed during capture."));
             }));
         }
+        let hover_palette = (spec.palette && spec.hover.is_some() && !spec.variants.is_empty())
+            .then(|| {
+                let picker = Rc::new(OnceCell::new());
+                let observed = picker.clone();
+                watches.push(cx.observe_new::<Palette>(move |_, _, cx| {
+                    let _ = observed.set(cx.weak_entity());
+                }));
+                picker
+            });
         Self {
             view,
             draft,
             overlay: None,
+            hover_palette,
             status,
             _watches: watches,
         }
@@ -196,6 +211,20 @@ impl<'a> FrameDesk<'a> {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<()> {
+        if let Some(palette) = &self.hover_palette {
+            let picker = palette
+                .get()
+                .and_then(WeakEntity::upgrade)
+                .context("The hovered Command Palette closed before the next variant.")?;
+            ensure!(
+                matches!(&self.overlay, Some(FrameOverlay::Palette(frame)) if frame.picker == picker.entity_id()),
+                "The hovered Command Palette changed before the next variant."
+            );
+            picker.update(cx, |picker, cx| {
+                picker.reset_frame_cursor(cx);
+                cx.emit(RefreshWorkspaces);
+            });
+        }
         self.view
             .update(cx, |desk, cx| desk.apply_frame_display(spec, window, cx))
     }

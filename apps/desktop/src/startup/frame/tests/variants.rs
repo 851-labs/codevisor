@@ -83,12 +83,77 @@ fn variants_describe_only_the_display_and_share_the_initial_request() {
         "palette",
         "variants",
         "toolResult",
+        "hover",
     ] {
         let mut other = input.clone();
         other["variants"][1][key] = Value::Null;
         assert!(read(&other).is_err(), "{key}");
     }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn hover_must_fit_the_logical_bounds_of_every_display() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    input["scale"] = json!(2);
+    assert!(read(&input).unwrap().hover.is_none());
+    input["hover"] = json!({"x":979,"y":669});
+    assert!(read(&input).unwrap().hover.is_some());
+    for (x, y) in [(980, 0), (0, 670)] {
+        input["hover"] = json!({"x":x,"y":y});
+        let message = read(&input).err().unwrap().to_string();
+        assert!(message.contains("--hover") && message.contains("980x670"));
+    }
+
+    input["variants"] = json!([
+        view(&dir, 720, 400, 1, true),
+        view(&dir, 420, 600, 2, false)
+    ]);
+    for (x, y) in [(0, 0), (419, 399)] {
+        input["hover"] = json!({"x":x,"y":y});
+        assert!(read(&input).unwrap().hover.is_some());
+    }
+    for (x, y, size) in [(420, 0, "420x600"), (0, 400, "720x400")] {
+        input["hover"] = json!({"x":x,"y":y});
+        let message = read(&input).err().unwrap().to_string();
+        assert!(message.contains("--hover") && message.contains(size));
+    }
+}
+
+#[test]
+fn hover_requires_one_object_with_exactly_two_unsigned_integers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    for invalid in [
+        Value::Null,
+        json!(false),
+        json!("private"),
+        json!([1, 2]),
+        json!({"x":1}),
+        json!({"y":2}),
+        json!({"x":1,"y":2,"button":0}),
+        json!({"x":"1","y":2}),
+        json!({"x":1,"y":null}),
+        json!({"x":-1,"y":2}),
+        json!({"x":1,"y":2.0}),
+        json!({"x":0.5,"y":2}),
+        json!({"x":1,"y":65536}),
+    ] {
+        input["hover"] = invalid;
+        let error = read(&input).err().unwrap();
+        assert!(!format!("{error:#}").contains("private"));
+    }
+    let base = request(&dir).to_string();
+    for fields in [
+        r#""hover":{"x":1,"y":2},"hover":{"x":1,"y":2}"#,
+        r#""hover":{"x":1,"x":2,"y":2}"#,
+        r#""hover":{"x":1,"y":-0}"#,
+        r#""hover":{"x":1e0,"y":2}"#,
+    ] {
+        let bytes = format!("{{{fields},{}", &base[1..]);
+        assert!(Frame::read(bytes.as_bytes()).is_err(), "{fields}");
+    }
 }
 
 #[test]

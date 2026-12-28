@@ -15,6 +15,7 @@ struct SectionMenu {
     revision: str = ""
     workspace: str = ""
     heading: str = ""
+    row: Option<SidebarTarget> = .None
     dragging: bool = false
     prompt: bool = false
     input: ui.TextField = ui.TextField {}

@@ -1,0 +1,192 @@
+namespace codevisor
+
+priv fn row_rename_workspace() -> Workspace {
+    Workspace {
+        id: "b", name: "Two", project: "Beta", section: "section:b", heading: "Second"
+        rename: true, pinnable: true, home: .Some(Tab { id: "sprout", title: "Seed" })
+        tabs: [Tab { id: "notes", title: "Notes" }]
+    }
+}
+
+priv fn row_rename_state() -> State {
+    let s = section_scene()
+    s.navigation.workspaces[1] = row_rename_workspace()
+    move s
+}
+
+priv fn edit_row_name(mut s: State) {
+    let cmds = ui.Cmds.new<Msg>()
+    begin_row_rename(mut s, "b", draft_id(s.active_draft), mut cmds)
+    assert s.menu == .Rename && s.rename.input.selected() == "Two"
+    assert cmds.pop() is .Some(.Focus { key }) && key == rename_field()
+    s.rename.input.set("  Flowers  ")
+    assert can_rename(s)
+}
+
+priv fn row_rename_reply() -> Reply {
+    Reply { ok: true, route: "@rename", key: "b", name: "Flowers", main_session_id: "sprout" }
+}
+
+test "row rename follows a reordered owner without reloading the current chat or disturbing its split and drafts" {
+    let s = twin_state(true)
+    let cmds = ui.Cmds.new<Msg>()
+    focus_opened(mut s, mut cmds)
+    let generation = s.generation
+    let history = s.visits.through
+    adjust_split(mut s, generation, 0.375)
+    s.navigation.workspaces.push(row_rename_workspace())
+    s.navigation.workspaces.push(Workspace { id: "c", name: "Two", project: "Beta", rename: true })
+    s.navigation.pinned = ["b"]
+    s.navigation.section_order = ["c", "w", "b"]
+    s.drafts[0].field.insert("Keep writing")
+    s.drafts.push(ChatDraft { route: "sprout", workspace: "b", field: Prompt.new("Save for later") })
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+
+    edit_row_name(mut s)
+    assert destination_title(s) == "Code" && s.workspace == .Some(0) && s.tab is .None
+    rename_action(mut s, .Save)
+    read_views(mut s, requests, replies, false, mut cmds)
+    let expected = "@rename:{\"id\":\"b\",\"before\":\"Two\",\"name\":\"Flowers\"}"
+    assert requests.try_recv() is .Ok(packet) && packet == expected
+    assert s.rename.phase == .Saving && s.navigation.workspaces[1].name == "Two"
+    s.navigation.workspaces.swap(1, 2)
+    let finished = ui.Cmds.new<Msg>()
+    assert replies.try_send(row_rename_reply()) is .Ok
+    read_views(mut s, requests, replies, true, mut finished)
+
+    assert s.menu == .Closed && !profile_queued(s) && requests.try_recv() is .Err
+    assert finished.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+    assert s.navigation.workspaces[1].name == "Two" && s.navigation.workspaces[2].name == "Flowers"
+    assert s.navigation.workspaces[2].home is .Some(home) && home.title == "Flowers"
+    assert s.navigation.workspaces[2].tabs[0].title == "Notes"
+    assert s.navigation.pinned == ["b"] && s.navigation.section_order == ["c", "w", "b"]
+    assert s.workspace == .Some(0) && s.tab is .None && destination_title(s) == "Code"
+    assert s.generation == generation && s.visits.through == history && s.active_draft == .Some(0)
+    assert s.reader.wanted == "main" && !s.reader.pending && !s.reader.refresh
+    assert s.reader.reply is .Some(page) && page.ticket == "chat-only"
+    assert s.drafts[0].field.value() == "Keep writing" && s.drafts[1].field.value() == "Save for later"
+    assert s.split is .Some(pair) && pair.peer.wanted == "file:beta" && pair.fraction == 0.375
+    assert s.layouts.len() == 1 && s.layouts[0].selected == "main" && s.layouts[0].fraction == 0.375
+}
+
+test "row rename keeps palette ownership, blocks composing names and restores the supplied focus on cancel" {
+    let s = row_rename_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let origin = ui.key("original-focus")
+    begin_rename(mut s, "b", origin, mut cmds)
+    assert s.menu == .Closed && cmds.is_empty()
+    begin_row_rename(mut s, "b", origin, mut cmds)
+    assert cmds.pop() is .Some(.Focus { key }) && key == rename_field()
+    s.rename.input.set("Flowers")
+    assert can_rename(s)
+    s.rename.input.preedit("花", 0, 1)
+    rename_action(mut s, .Save)
+    assert !profile_queued(s) && !s.rename.input.read_only
+    dismiss_rename(mut s, mut cmds)
+    assert s.menu == .Closed && cmds.pop() is .Some(.Focus { key }) && key == origin
+    assert s.workspace == .Some(0) && s.tab == .Some(0) && s.drafts[0].field.value() == "Remember me"
+
+    begin_row_rename(mut s, "b", ui.Id.none(), mut cmds)
+    assert cmds.pop() is .Some(.Focus { key }) && key == rename_field()
+    dismiss_rename(mut s, mut cmds)
+    assert cmds.pop() is .Some(.Focus { key }) && key.is_none()
+}
+
+test "row rename refuses missing, ambiguous, archived, read-only and invalid targets at the gesture" {
+    for change in ["owner", "duplicate", "alias", "archived", "denied", "empty", "padded", "bots", "composition"] {
+        let s = row_rename_state()
+        invalidate_row_rename(mut s, change)
+        let cmds = ui.Cmds.new<Msg>()
+        begin_row_rename(mut s, "b", ui.Id.none(), mut cmds)
+        assert s.menu == .Closed && cmds.is_empty()
+    }
+}
+
+priv fn invalidate_row_rename(mut s: State, change: str) {
+    if change == "owner" { s.navigation.workspaces[1].id = "other" }
+    if change == "alias" { s.navigation.workspaces[2].id = "B" }
+    if change == "empty" { s.navigation.workspaces[1].name = "" }
+    if change == "padded" { s.navigation.workspaces[1].name = " Two " }
+    if change == "bots" { s.bots = true }
+    if change == "composition" { s.sources.interaction.marked = "花" }
+    if change == "name" { s.navigation.workspaces[1].name = "External" }
+    if change == "generation" { s.generation += 1 }
+    if change == "archived" { s.navigation.workspaces[1].archived = true }
+    if change == "denied" { s.navigation.workspaces[1].rename = false }
+    if change == "duplicate" { s.navigation.workspaces.push(row_rename_workspace()) }
+    if change == "machine" { s.navigation.machine = "Other Mac" }
+    if change == "project" { s.navigation.workspaces[1].project = "Elsewhere" }
+    if change == "home" { s.navigation.workspaces[1].home = .Some(Tab { id: "replacement", title: "Other" }) }
+    if change == "selected" { s.workspace = .Some(1) }
+    if change == "elsewhere" { s.workspace = .Some(2) }
+}
+
+test "row rename rechecks the original target at confirmation, dispatch and receipt" {
+    for change in ["owner", "name", "generation", "archived", "denied", "duplicate", "machine", "project", "home", "selected", "elsewhere"] {
+        for stage in ["confirm", "dispatch", "reply"] {
+            let s = row_rename_state()
+            let cmds = ui.Cmds.new<Msg>()
+            let requests = std.sync.Channel.new<str>(1)
+            let replies = std.sync.Channel.new<Reply>(1)
+            defer std.sync.Channel.release(move requests)
+            defer std.sync.Channel.release(move replies)
+            edit_row_name(mut s)
+            if stage != "confirm" {
+                rename_action(mut s, .Save)
+                assert s.rename.phase == .Queued
+            }
+            if stage == "reply" {
+                rename_tick(mut s, requests, replies, false, mut cmds)
+                assert s.rename.phase == .Saving && requests.try_recv() is .Ok
+                assert replies.try_send(row_rename_reply()) is .Ok
+            }
+
+            invalidate_row_rename(mut s, change)
+            if stage == "confirm" {
+                rename_action(mut s, .Save)
+                assert !profile_queued(s)
+            }
+            rename_tick(mut s, requests, replies, true, mut cmds)
+            assert !profile_queued(s) && requests.try_recv() is .Err && replies.try_recv() is .Err
+            assert s.menu == .Rename && !can_rename(s) && !s.rename.input.read_only
+            assert s.rename.input.value == "  Flowers  "
+            if stage != "confirm" { assert s.rename.phase == .Failed }
+            let expected = if change == "name" { "External" } else { "Two" }
+            assert s.navigation.workspaces[1].name == expected && s.navigation.workspaces[0].name == "One"
+            assert s.navigation.workspaces[1].home is .Some(home) && home.title != "Flowers"
+        }
+    }
+}
+
+test "row rename from New chat waits for an explicit retry after an uncertain reply and leaves a fallback home alone" {
+    let s = State { navigation: Navigation { workspaces: [row_rename_workspace()] }, draft: Prompt.new("Unsent") }
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    edit_row_name(mut s)
+    rename_action(mut s, .Save)
+    read_views(mut s, requests, replies, false, mut cmds)
+    let .Ok(first) = requests.try_recv() else { assert false; return }
+    assert replies.try_send(Reply { route: "@rename", ok: false }) is .Ok
+    let failed = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, true, mut failed)
+    assert failed.pop() is .Some(.Focus { key }) && key == rename_field()
+    assert s.rename.phase == .Failed && can_rename(s) && s.rename.input.value == "  Flowers  "
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Err && s.navigation.workspaces[0].name == "Two"
+
+    rename_action(mut s, .Save)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(second) && second == first
+    assert replies.try_send(Reply { route: "@rename", ok: true, key: "b", name: "Flowers" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && s.navigation.workspaces[0].name == "Flowers"
+    assert s.navigation.workspaces[0].home is .Some(home) && home.title == "Seed"
+    assert s.workspace is .None && s.active_draft is .None && s.draft.value() == "Unsent"
+    assert s.reader.wanted.is_empty() && requests.try_recv() is .Err
+}

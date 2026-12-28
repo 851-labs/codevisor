@@ -1,40 +1,5 @@
 namespace codevisor
 
-priv struct SidebarTest {
-    state: State
-    scene: ui.Scene<Msg>
-    shell: ui.FakeShell = ui.FakeShell {}
-}
-
-priv fn sidebar_test() -> SidebarTest {
-    let app = SidebarTest { state: section_scene(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
-    app.scene.prefer(.Instant)
-    app.redraw()
-    move app
-}
-
-priv fn SidebarTest.redraw(mut app: SidebarTest) {
-    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
-    if follow_sidebar_drag(mut app.state, mut app.scene) {
-        let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
-    }
-}
-
-priv fn SidebarTest.input(mut app: SidebarTest, move event: ui.Input) {
-    app.scene.input_with(mut app.state, event, draw, on)
-    app.redraw()
-}
-
-priv fn SidebarTest.rect(app: SidebarTest, id: ui.Id) -> ui.Rect {
-    let .Some(frame) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
-    frame
-}
-
-priv fn SidebarTest.middle(app: SidebarTest, id: ui.Id) -> f32 {
-    let frame = app.rect(id)
-    frame.y + frame.h * 0.5
-}
-
 priv fn SidebarTest.lift(mut app: SidebarTest, source: ui.Id, y: f32) {
     let start = app.middle(source)
     app.input(.Down { x: 120.0, y: start })

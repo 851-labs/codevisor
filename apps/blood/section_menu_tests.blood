@@ -1,15 +1,5 @@
 namespace codevisor
 
-priv fn right_click(mut s: State, mut scene: ui.Scene<Msg>, x: i32, y: i32) {
-    let button = ui.engine.HostEvent {
-        kind: ui.engine.EV_DOWN, mods: 1u32 << ui.engine.BUTTON_SHIFT
-        a: x * 16, b: y * 16, t_ns: 10000000
-    }
-    let _ = ui.engine.dispatch_host_event_with(button, mut scene, mut s, draw, on)
-    let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, t_ns: 20000000, ..button }
-    let _ = ui.engine.dispatch_host_event_with(up, mut scene, mut s, draw, on)
-}
-
 priv fn section_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
 }

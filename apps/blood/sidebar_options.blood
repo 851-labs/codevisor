@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum SidebarOperation {
-    NewSection, Rename, Up, Down, Delete, Assign, Pin, Unpin, RenameWorkspace, Archive, Submenu
+    NewSection, Rename, Up, Down, Delete, Assign, Pin, Unpin, RenameWorkspace, Archive, Restore, KeepTab, CloseTab, Submenu
 }
 
 struct SidebarOption {
@@ -13,6 +13,7 @@ struct SidebarOption {
     divider: bool = false
     enabled: bool = true
     checked: bool = false
+    shortcut: str = ""
 }
 
 priv fn create_option(nav: Navigation, divider: bool) -> SidebarOption {
@@ -48,25 +49,53 @@ priv fn heading_options(nav: Navigation, heading: str) -> Vec<SidebarOption> {
     ]
 }
 
-priv fn workspace_options(s: State, id: str) -> Vec<SidebarOption> {
-    let .Some(i) = active_workspace_index(s.navigation, id) else { return [] }
-    let row = s.navigation.workspaces[i]
-    if !row.pinnable { return [] }
-    let pinned = has_pin(s.navigation.pinned, id)
-    let choices = Vec.new<SidebarOption>()
-    choices.push(SidebarOption {
-        key: "pin", title: if pinned { "Unpin" } else { "Pin" }, glyph: if pinned { "pin.slash" } else { "pin" }
-        operation: if pinned { .Unpin } else { .Pin }, enabled: s.pin is .None
-    })
-    if s.workspace == .Some(i) && row.rename {
-        choices.push(SidebarOption { key: "rename", title: "Rename", glyph: "pencil", operation: .RenameWorkspace })
+fn row_option(op: SidebarOperation) -> SidebarOption {
+    let (key, title, glyph) = match op {
+        .Pin => ("pin", "Pin", "pin")
+        .Unpin => ("pin", "Unpin", "pin.slash")
+        .RenameWorkspace => ("rename", "Rename", "pencil")
+        .Archive => ("archive", "Archive", "archivebox")
+        .Restore => ("restore", "Restore", "arrow.uturn.backward")
+        .CloseTab => ("close", "Close Tab", "xmark")
+        .KeepTab => ("keep", "Keep Tab", "pin")
+        _ => ("", "", "")
     }
-    choices.push(SidebarOption {
-        key: "move", title: "Move to Section", glyph: "folder", child: .Destinations
-        operation: .Submenu, divider: true
-    })
-    if s.workspace == .Some(i) && row.archive_control && s.opening is .None {
-        choices.push(SidebarOption { key: "archive", title: "Archive", glyph: "archivebox", operation: .Archive, divider: true })
+    SidebarOption { key, title, glyph, operation: op }
+}
+
+fn workspace_options(s: State, target: SidebarTarget) -> Vec<SidebarOption> {
+    let choices = Vec.new<SidebarOption>()
+    if !target.route.is_empty() {
+        if target.temporary { choices.push(row_option(.KeepTab)) }
+        let close = row_option(.CloseTab)
+        close.shortcut = "⌘W"
+        choices.push(move close)
+        return move choices
+    }
+    let .Some(stop) = workspace_stop(s.navigation, target.owner, .None, false) else { return [] }
+    let .Some(i) = stop.workspace else { return [] }
+    let buttons = workspace_buttons(s, i)
+    if target.archived {
+        if buttons.archive { choices.push(row_option(.Restore)) }
+        return move choices
+    }
+    if buttons.pin {
+        let pin = row_option(if target.pinned { .Unpin } else { .Pin })
+        pin.enabled = s.pin is .None
+        choices.push(move pin)
+    }
+    if s.navigation.workspaces[i].rename && s.opening is .None { choices.push(row_option(.RenameWorkspace)) }
+    if buttons.pin && sections_available(s) {
+        choices.push(SidebarOption {
+            key: "move", title: "Move to Section", glyph: "folder", child: .Destinations
+            operation: .Submenu, divider: true
+        })
+    }
+    if buttons.archive {
+        let archive = row_option(.Archive)
+        archive.divider = !choices.is_empty()
+        if s.workspace == .Some(i) { archive.shortcut = "⇧⌘A" }
+        choices.push(move archive)
     }
     move choices
 }
@@ -75,7 +104,7 @@ fn sidebar_options(s: State, page: SidebarPage) -> Vec<SidebarOption> {
     if page == .Destinations { return destinations(s.navigation, s.section.workspace) }
     if page != .Root { return [] }
     if !s.section.heading.is_empty() { return heading_options(s.navigation, s.section.heading) }
-    if !s.section.workspace.is_empty() { return workspace_options(s, s.section.workspace) }
+    if s.section.row is .Some(target) { return workspace_options(s, target) }
     let choices = Vec.new<SidebarOption>()
     let create = sections_available(s)
     if create { choices.push(create_option(s.navigation, false)) }
@@ -100,27 +129,22 @@ fn menu_has_page(s: State, page: SidebarPage) -> Option<u64> {
 }
 
 fn choose_sidebar_option(mut s: State, page: SidebarPage, key: str, mut cmds: ui.Cmds<Msg>) {
-    if !current_sections(s) || s.picker.sidebar != page { return }
+    if s.menu != .SidebarOptions || s.picker.sidebar != page || s.section.generation != s.generation { return }
+    if s.section.row is .Some(target) && !sidebar_target_current(s, target) {
+        dismiss_sidebar_menu(mut s, mut cmds)
+        return
+    }
     for item in sidebar_options(s, page) {
         if item.key != key || !item.enabled { continue }
         let heading = s.section.heading.clone()
-        let owner = s.section.workspace.clone()
-        let origin = s.commands.origin
         match item.operation {
             .NewSection | .Rename => edit_section(mut s, mut cmds)
             .Up | .Down | .Delete => queue_section(mut s, key, heading, "", mut cmds)
             .Assign => queue_section(mut s, "assign", key, "", mut cmds)
-            .Pin | .Unpin => {
+            .Pin | .Unpin | .RenameWorkspace | .Archive | .Restore | .CloseTab | .KeepTab => {
+                let .Some(target) = s.section.row.clone() else { return }
                 dismiss_sidebar_menu(mut s, mut cmds)
-                change_row_pin(mut s, owner, item.operation == .Pin)
-            }
-            .RenameWorkspace => {
-                dismiss_sidebar_menu(mut s, mut cmds)
-                begin_rename(mut s, owner, origin, mut cmds)
-            }
-            .Archive => {
-                dismiss_sidebar_menu(mut s, mut cmds)
-                begin_archive(mut s, owner, false, origin, mut cmds)
+                perform_row_action(mut s, target, item.operation, mut cmds)
             }
             .Submenu => {}
         }
