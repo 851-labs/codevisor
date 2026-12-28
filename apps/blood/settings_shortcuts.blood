@@ -19,7 +19,8 @@ fn settings_shortcuts(s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn shortcut_groups() -> Vec<ShortcutGroup> {
-    [
+    let enter = spoken_keys(display_keys("↩"))
+    return [
         ShortcutGroup { title: "Chats", rows: [
             Shortcut { title: "New Chat", keys: NEW_CHAT_KEYS },
             Shortcut { title: "Archive Workspace", keys: "⇧⌘A", context: "Opens a review for eligible local workspaces in live mode" }
@@ -51,8 +52,8 @@ priv fn shortcut_groups() -> Vec<ShortcutGroup> {
         ] },
         ShortcutGroup { title: "Transcript", rows: [
             Shortcut { title: "Find…", keys: "⌘F", context: "Searches loaded assistant replies or the current file’s source" },
-            Shortcut { title: "Find Next", keys: "⌘G / ↩", context: "Return works in the Find bar" },
-            Shortcut { title: "Find Previous", keys: "⇧⌘G / ⇧↩", context: "Shift-Return works in the Find bar" },
+            Shortcut { title: "Find Next", keys: "⌘G / ↩", context: "${enter} works in the Find bar" },
+            Shortcut { title: "Find Previous", keys: "⇧⌘G / ⇧↩", context: "Shift-${enter} works in the Find bar" },
             Shortcut { title: "Show Replace Field", keys: "⌥⌘F", context: "Replace a matching selection in a local draft" },
             Shortcut { title: "Save a Copy…", keys: "⌘S", context: "Export the edited text to a new local file" },
             Shortcut { title: "Dismiss Find", keys: "⎋", context: "While a Find field has focus" }
@@ -100,10 +101,13 @@ priv fn shortcut_group(c: Palette, group: ShortcutGroup, styles: ShortcutStyles,
 }
 
 priv fn shortcut_row(item: Shortcut, styles: ShortcutStyles, mut v: ui.View<Msg>) {
+    let keys = display_keys(item.keys)
     v.row(item.title, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         v.col("label", ui.Box { gap: 2.0 }) { mut v =>
             v.text_box("title", item.title, .Fill, .Fixed(17.0), styles.title)
-            v.describe(0u8, shortcut_value(item))
+            let value = spoken_keys(keys)
+            if !item.context.is_empty() { value.push(". ${item.context}") }
+            v.describe(0u8, value)
             if !item.context.is_empty() {
                 v.text_box("context", item.context, .Fill, .Fixed(15.0), styles.context)
                 v.decorative()
@@ -111,37 +115,8 @@ priv fn shortcut_row(item: Shortcut, styles: ShortcutStyles, mut v: ui.View<Msg>
         }
         let pad = ui.Insets.xy(6.0, 2.0)
         v.row("cap", ui.Box { w: .Hug, h: .Fixed(19.0), pad, align: .Center, style: styles.cap }) { mut v =>
-            v.text_box("keys", item.keys, .Hug, .Fill, styles.keys)
+            v.text_box("keys", keys, .Hug, .Fill, styles.keys)
         }
         v.decorative()
     }
-}
-
-priv fn shortcut_value(item: Shortcut) -> str {
-    let value = ""
-    let at = 0u64
-    while at < item.keys.len() {
-        let end = std.text.next_grapheme(item.keys, at)
-        let key = item.keys[at..end]
-        match key {
-            "⌘" => value.push("Command-")
-            "⇧" => value.push("Shift-")
-            "⌥" => value.push("Option-")
-            "↩" => value.push("Return")
-            "⎋" => value.push("Escape")
-            "↑" => value.push("Up Arrow")
-            "↓" => value.push("Down Arrow")
-            "←" => value.push("Left Arrow")
-            "→" => value.push("Right Arrow")
-            "[" => value.push("Left Bracket")
-            "]" => value.push("Right Bracket")
-            "," => value.push("Comma")
-            "–" => value.push(" through ")
-            "/" => value.push("or")
-            _ => value.push(key)
-        }
-        at = end
-    }
-    if !item.context.is_empty() { value.push(". ${item.context}") }
-    move value
 }

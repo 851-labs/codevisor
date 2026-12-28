@@ -1,5 +1,9 @@
 namespace codevisor
 
+priv fn expected_keys(standard: str, windows: str) -> str {
+    if std.os.windows() { windows.clone() } else { standard.clone() }
+}
+
 priv fn shortcuts_scene(mut s: State, width: f32 = 900.0, height: f32 = 612.0) -> ui.Scene<Msg> {
     settings_navigate(mut s.settings.history, .Shortcuts)
     let scene = ui.Scene.new<Msg>(width, height)
@@ -39,7 +43,7 @@ test "Shortcuts matches the Swift form insets, row heights and spacing between g
     assert scene.rect_of(close) == .Some(ui.Rect.new(215.0, 294.0, 655.0, 34.0))
     assert scene.rect_of(reopen) == .Some(ui.Rect.new(215.0, 348.0, 655.0, 34.0))
     assert scene.rect_of(tabs) == .Some(ui.Rect.new(215.0, 480.0, 655.0, 19.0))
-    assert declared_text(scene, tabs.child("cap").child("keys")) == "⌘1–⌘9"
+    assert declared_text(scene, tabs.child("cap").child("keys")) == expected_keys("⌘1–⌘9", "Ctrl+1–Ctrl+9")
 }
 
 test "Shortcuts aligns the padded keycap with both lines at the minimum window width in both themes" {
@@ -78,21 +82,21 @@ priv fn shortcut_speech(scene: ui.Scene<Msg>, row: ui.Id) -> str {
 test "Shortcuts speaks one title with readable keys and context, including alternatives below the fold" {
     let s = State {}
     let scene = shortcuts_scene(mut s)
-    assert shortcut_speech(scene, shortcut_id("Chats", "New Chat")) == "New Chat, text, Command-N"
+    assert shortcut_speech(scene, shortcut_id("Chats", "New Chat")) == "New Chat, text, ${expected_keys("Command-N", "Control-N")}"
     let archive = shortcut_id("Chats", "Archive Workspace")
     let note = declared_text(scene, archive.child("label").child("context"))
     assert note.contains("review") && note.contains("local")
-    assert shortcut_speech(scene, archive) == "Archive Workspace, text, Shift-Command-A. ${note}"
+    assert shortcut_speech(scene, archive) == "Archive Workspace, text, ${expected_keys("Shift-Command-A", "Control-Shift-A")}. ${note}"
     let previous = shortcut_id("Tabs & Splits", "Previous Sidebar Item")
     let spoken = shortcut_speech(scene, previous)
-    assert spoken.contains("Shift-Command-Left Bracket") && spoken.contains("tab") && spoken.contains("sidebar is hidden")
+    assert spoken.contains(expected_keys("Shift-Command-Left Bracket", "Control-Shift-Left Bracket")) && spoken.contains("tab") && spoken.contains("sidebar is hidden")
 
     setting_key(mut s, mut scene, .End, false)
     let send = shortcut_id("Composer", "Send Message")
-    assert declared_text(scene, send.child("cap").child("keys")) == "↩ / ⌘↩"
-    assert shortcut_speech(scene, send) == "Send Message, text, Return or Command-Return. While the composer has focus and Send is available"
+    assert declared_text(scene, send.child("cap").child("keys")) == expected_keys("↩ / ⌘↩", "Enter / Ctrl+Enter")
+    assert shortcut_speech(scene, send) == "Send Message, text, ${expected_keys("Return or Command-Return", "Enter or Control-Enter")}. While the composer has focus and Send is available"
     let newline = shortcut_id("Composer", "Insert Line Break")
-    assert shortcut_speech(scene, newline).contains("Shift-Return or Option-Return")
+    assert shortcut_speech(scene, newline).contains(expected_keys("Shift-Return or Option-Return", "Shift-Enter or Alt-Enter"))
 }
 
 priv fn shortcuts_inventory(mut s: State) -> Vec<str> {
@@ -149,21 +153,21 @@ test "Shortcuts documents Blood commands without advertising unsupported Swift a
     let view = shortcuts_form().child("View").child("list")
     let find = shortcut_id("Transcript", "Find…")
     let send = shortcut_id("Composer", "Send Message")
-    assert declared_text(scene, view.child("Command Palette…").child("cap").child("keys")) == "⌘K"
-    assert declared_text(scene, view.child("Switch to Bots").child("cap").child("keys")) == "⌥⌘←"
-    assert declared_text(scene, view.child("Switch to Code").child("cap").child("keys")) == "⌥⌘→"
-    assert declared_text(scene, view.child("Back").child("cap").child("keys")) == "⌘["
-    assert declared_text(scene, view.child("Forward").child("cap").child("keys")) == "⌘]"
-    assert declared_text(scene, find.child("cap").child("keys")) == "⌘F"
+    assert declared_text(scene, view.child("Command Palette…").child("cap").child("keys")) == expected_keys("⌘K", "Ctrl+K")
+    assert declared_text(scene, view.child("Switch to Bots").child("cap").child("keys")) == expected_keys("⌥⌘←", "Ctrl+Alt+Left")
+    assert declared_text(scene, view.child("Switch to Code").child("cap").child("keys")) == expected_keys("⌥⌘→", "Ctrl+Alt+Right")
+    assert declared_text(scene, view.child("Back").child("cap").child("keys")) == expected_keys("⌘[", "Ctrl+[")
+    assert declared_text(scene, view.child("Forward").child("cap").child("keys")) == expected_keys("⌘]", "Ctrl+]")
+    assert declared_text(scene, find.child("cap").child("keys")) == expected_keys("⌘F", "Ctrl+F")
     assert scene.rect_of(find) is .Some(search) && scene.rect_of(send) is .Some(composer) && search.y < composer.y
     let close = shortcut_speech(scene, shortcut_id("Tabs & Splits", "Close Tab"))
-    assert close.contains("Command-W") && close.contains("focused tab") && close.contains("this window")
+    assert close.contains(expected_keys("Command-W", "Control-W")) && close.contains("focused tab") && close.contains("this window")
     let reopen = shortcut_id("Tabs & Splits", "Reopen Closed Pane")
-    assert declared_text(scene, reopen.child("cap").child("keys")) == "⇧⌘T"
+    assert declared_text(scene, reopen.child("cap").child("keys")) == expected_keys("⇧⌘T", "Ctrl+Shift+T")
     let spoken = shortcut_speech(scene, reopen)
-    assert spoken.contains("Shift-Command-T") && spoken.contains("most recently closed pane") && spoken.contains("workspace")
-    assert shortcut_speech(scene, shortcut_id("Tabs & Splits", "Split Right")) == "Split Right, text, Command-D"
-    assert shortcut_speech(scene, shortcut_id("Tabs & Splits", "Split Below")) == "Split Below, text, Shift-Command-D"
+    assert spoken.contains(expected_keys("Shift-Command-T", "Control-Shift-T")) && spoken.contains("most recently closed pane") && spoken.contains("workspace")
+    assert shortcut_speech(scene, shortcut_id("Tabs & Splits", "Split Right")) == "Split Right, text, ${expected_keys("Command-D", "Control-D")}"
+    assert shortcut_speech(scene, shortcut_id("Tabs & Splits", "Split Below")) == "Split Below, text, ${expected_keys("Shift-Command-D", "Control-Shift-D")}"
     assert scene.rect_of(shortcut_id("Tabs & Splits", "Close Split")) is .None
     assert scene.rect_of(shortcut_id("Composer", "Queue Message")) is .None
     assert scene.rect_of(shortcuts_form().child("Browser")) is .None

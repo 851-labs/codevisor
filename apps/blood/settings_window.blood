@@ -86,7 +86,7 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, me
     if s.settings.requested {
         s.settings.requested = false
         if panel.window.host_handle() == 0 {
-            let mode = ui.SurfaceMode.Standard { unified_toolbar: true, tabbed: false, min_w_pt: 780.0, min_h_pt: 560.0 }
+            let mode = settings_mode()
             panel.dark = s.colors.dark
             panel.window = ui.Window.open(900.0, 612.0, "Settings", if panel.dark { .Dark } else { .Light }, mode)
             if !panel.window.is_open() { return }

@@ -120,7 +120,8 @@ priv fn clone_location_section(s: State, width: f32, mut v: ui.View<Msg>) {
                 }
             }
         }
-        form_note(c, "This machine’s clone location is read-only. Press ⌘R to refresh.", width, mut v)
+        let keys = display_keys("⌘R")
+        form_note(c, "This machine’s clone location is read-only. Press ${keys} to refresh.", width, mut v)
     }
 }
 
