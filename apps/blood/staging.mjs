@@ -11,7 +11,11 @@ const maximum = 500 * 1024 * 1024
 const imageByteLimit = 32 * 1024 * 1024
 const imagePixelLimit = 48_000_000
 const pictureEdge = 2048
-const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
+const requireFromServer = createRequire(new URL("../server/package.json", import.meta.url))
+
+function sharp(input, options) {
+  return requireFromServer("sharp")(input, options)
+}
 
 export const thumbnailWidth = 640
 export const thumbnailHeight = 560

@@ -96,7 +96,8 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
             form_divider(s.colors, "divider-quit", mut v)
             form_toggle(s.colors, "working", "Ask before closing a working chat", p.ask_working, s.settings, .Some(.Working), mut v)
         }
-        form_note(s.colors, "Shows a confirmation when you press ⌘Q, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on.", width, mut v)
+        let quit = if std.os.macos() { "press ⌘Q" } else { "quit the app" }
+        form_note(s.colors, "Shows a confirmation when you ${quit}, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on.", width, mut v)
     }
     v.col("archive", group) { mut v =>
         form_title(s.colors, "Archived Chats", mut v)

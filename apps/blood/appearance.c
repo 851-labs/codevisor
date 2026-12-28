@@ -22,6 +22,15 @@ uint64_t codevisor_dark_appearance(void) {
 }
 #endif
 
+uint64_t codevisor_reduce_motion(void) {
+#if defined(_WIN32)
+    BOOL enabled = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && !enabled;
+#else
+    return 0;
+#endif
+}
+
 float codevisor_backing_scale(uint64_t host) {
     (void)host;
     return 1;

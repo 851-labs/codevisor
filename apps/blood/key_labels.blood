@@ -1,0 +1,86 @@
+namespace codevisor
+
+fn display_keys(keys: str) -> str {
+    display_keys_for(keys, std.os.windows())
+}
+
+fn display_keys_for(keys: str, windows: bool) -> str {
+    if !windows || keys.is_empty() { return keys.clone() }
+    let label = ""
+    let at = 0u64
+    while at < keys.len() {
+        label.push(windows_chord(keys, mut at))
+    }
+    move label
+}
+
+fn spoken_keys(label: str) -> str {
+    let value = ""
+    let at = 0u64
+    while at < label.len() {
+        let end = std.text.next_grapheme(label, at)
+        if std.text.is_ascii_alnum(label.byte(at)) {
+            while end < label.len() && std.text.is_ascii_alnum(label.byte(end)) { end += 1 }
+        }
+        let key = label[at..end]
+        match key {
+            "⌘" => value.push("Command-")
+            "⇧" => value.push("Shift-")
+            "⌥" => value.push("Option-")
+            "⌃" => value.push("Control-")
+            "Ctrl" => value.push("Control")
+            "Win" => value.push("Windows")
+            "+" => value.push("-")
+            "↩" => value.push("Return")
+            "⎋" | "Esc" => value.push("Escape")
+            "↑" | "Up" => value.push("Up Arrow")
+            "↓" | "Down" => value.push("Down Arrow")
+            "←" | "Left" => value.push("Left Arrow")
+            "→" | "Right" => value.push("Right Arrow")
+            "[" => value.push("Left Bracket")
+            "]" => value.push("Right Bracket")
+            "," => value.push("Comma")
+            "–" => value.push(" through ")
+            "/" => value.push("or")
+            _ => value.push(key)
+        }
+        at = end
+    }
+    move value
+}
+
+priv fn windows_chord(keys: str, mut at: u64) -> str {
+    let mods = ui.Mods {}
+    let key = ""
+    while at < keys.len() {
+        let end = std.text.next_grapheme(keys, at)
+        let part = keys[at..end]
+        at = end
+        match part {
+            "⌘" => mods.cmd = true
+            "⌥" => mods.opt = true
+            "⇧" => mods.shift = true
+            "⌃" => mods.ctrl = true
+            _ => { key = windows_key(part.clone()); break }
+        }
+    }
+    let parts = Vec.new<str>()
+    if mods.cmd { parts.push("Ctrl") }
+    if mods.opt { parts.push("Alt") }
+    if mods.shift { parts.push("Shift") }
+    if mods.ctrl { parts.push("Win") }
+    if !key.is_empty() { parts.push(move key) }
+    std.text.join(parts, "+")
+}
+
+priv fn windows_key(move key: str) -> str {
+    match key {
+        "↩" => "Enter"
+        "⎋" => "Esc"
+        "↑" => "Up"
+        "↓" => "Down"
+        "←" => "Left"
+        "→" => "Right"
+        _ => move key
+    }
+}

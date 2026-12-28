@@ -1,6 +1,6 @@
 # Codevisor Blood development client
 
-This experimental native desktop client uses Blood and its UI package. It runs independently of the shipping clients. Development has been verified on Apple silicon with Blood 0.0.24 and this repository's Node and Bun dependencies.
+This experimental native desktop client uses Blood and its UI package. It runs independently of the shipping clients. Development has been verified on Apple silicon and Windows x64 with Blood 0.0.24.
 
 ## Start the client
 
@@ -12,6 +12,20 @@ Build from the full checkout. The macOS and Linux builds also use `cc`, a C++17 
 (cd apps/blood && "${BLOOD_BIN:-blood}" --frozen pkg fetch)
 node apps/blood/dev.mjs run
 ```
+
+On Windows, use a Visual Studio 2022 x64 Developer PowerShell with the Windows SDK, MSVC, LLVM clang and Node 24 on PATH. Set `BLOOD_BIN` to the full path of `blood.exe` and run the following from the checkout root.
+
+```powershell
+$env:BLOOD_CPU = "x86-64"
+Push-Location apps/blood
+try { & $env:BLOOD_BIN pkg fetch } finally { Pop-Location }
+node apps/blood/dev.mjs build
+node apps/blood/dev.mjs run --no-build
+```
+
+Windows uses a standard titlebar and displays Ctrl and Alt shortcuts. The Windows client currently falls back to plain code blocks. To check an offline launch on an unlocked test desktop, run `powershell.exe -NoProfile -File apps/blood/windows-smoke.ps1 -Settings -OutputDirectory "$env:TEMP\blood-smoke-01"` with a new output folder. It types a sample draft, filters commands, toggles the sidebar, checks the titlebar hit target and captures only the test windows.
+
+The Blood 0.0.24 dependency verifier rejects Windows SDK compiler intrinsics. The Windows build and test commands stage a temporary local workspace with the 11 locked packages. They check the compiler version, lockfile and SHA-256 digest of the complete SDK tree before allowing native code to compile. Blood treats local packages as trusted and does not enforce the external callback allowlist in this workspace. For `test`, the temporary workspace omits the upstream SDK’s private test batches and their unlocked `verify` test dependency. All Codevisor tests remain included. Review any dependency change before updating the pinned digests in `windows-build.mjs`. The shared package cache and checked-in manifest remain unchanged.
 
 The default launch opens an offline New Chat window. The build goes to `tmp/blood/build`. On macOS the development bundle identity is specific to this checkout.
 

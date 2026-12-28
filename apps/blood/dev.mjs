@@ -12,6 +12,7 @@ import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
 import { launchPacket, macTypography } from "./typography.mjs"
+import { windowsCompile } from "./windows-build.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const tool = process.env.BLOOD_BIN || "blood"
@@ -97,7 +98,12 @@ function compile(args, libraries = []) {
         LIBRARY_PATH: [...libraries, process.env.LIBRARY_PATH].filter(Boolean).join(delimiter)
       }
     : process.env
-  const child = spawnSync(tool, args, { cwd, stdio: "inherit", env })
+  const invoke = (directory) => spawnSync(tool, args, { cwd: directory, stdio: "inherit", env })
+  const native = args[1] === "build" || args[1] === "test"
+  const child =
+    process.platform === "win32" && native
+      ? windowsCompile(tool, cwd, invoke, args[1] === "test")
+      : invoke(cwd)
   if (child.error) throw child.error
   if (child.status !== 0) process.exit(child.status ?? 1)
 }

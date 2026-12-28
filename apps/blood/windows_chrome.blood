@@ -1,0 +1,9 @@
+namespace codevisor
+
+fn workspace_mode() -> ui.SurfaceMode {
+    .Standard { unified_toolbar: !std.os.windows(), tabbed: true, min_w_pt: 420.0, min_h_pt: 320.0 }
+}
+
+fn settings_mode() -> ui.SurfaceMode {
+    .Standard { unified_toolbar: !std.os.windows(), tabbed: false, min_w_pt: 780.0, min_h_pt: 560.0 }
+}

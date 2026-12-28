@@ -1,0 +1,16 @@
+namespace codevisor
+
+test "Workspace and Settings reserve the titlebar outside client content on Windows" {
+    let workspace = workspace_mode()
+    let settings = settings_mode()
+    if std.os.windows() {
+        assert workspace.open_bits() == ui.WINDOW_TABBED
+        assert settings.open_bits() == 0u64
+    } else {
+        assert workspace.open_bits() == (ui.WINDOW_UNIFIED_TOOLBAR | ui.WINDOW_TABBED)
+        assert settings.open_bits() == ui.WINDOW_UNIFIED_TOOLBAR
+    }
+
+    assert workspace.min_size_pt() == (420.0, 320.0)
+    assert settings.min_size_pt() == (780.0, 560.0)
+}

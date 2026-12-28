@@ -33,7 +33,8 @@ test "Sidebar attention commands use Swift order and stay distinct from the busy
     app.state.navigation.workspaces[0].mark = "working"
     let menu = attention_menu(mut app, "a")
     let area = app.rect(menu)
-    assert area.w == 208.0 && area.h == 163.0
+    let expected: f32 = if std.os.windows() { 209.0 } else { 208.0 }
+    assert area.w == expected && area.h == 163.0
     let first = app.rect(menu.child("unread"))
     assert first.y == area.y + 5.0 && first.h == 24.0
     assert app.rect(menu.child("pin")).y == first.bottom() + 11.0

@@ -1,5 +1,24 @@
 namespace codevisor
 
+priv const SIDEBAR_MENU_PAD: f32 = 5.0
+priv const SIDEBAR_ENTRY_INSET: f32 = 8.0
+priv const SIDEBAR_ENTRY_GAP: f32 = 6.0
+
+priv fn sidebar_shortcut_width(items: Vec<SidebarOption>, mut v: ui.View<Msg>) -> f32 {
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let padding = 2.0 * (SIDEBAR_MENU_PAD + SIDEBAR_ENTRY_INSET)
+    let width = 0.0f32
+    for item in items {
+        if item.shortcut.is_empty() { continue }
+        let keys = display_keys(item.shortcut)
+        if keys == item.shortcut { continue }
+        let text = v.measure_text(item.title, font) + v.measure_text(keys, font)
+        let icon = if item.glyph.is_empty() { 0.0f32 } else { 16.0 + SIDEBAR_ENTRY_GAP }
+        width = std.num.max(width, padding + icon + text + 2.0 * SIDEBAR_ENTRY_GAP)
+    }
+    std.num.min(std.f32.ceil(width), v.width() - 16.0)
+}
+
 priv fn options_height(items: Vec<SidebarOption>) -> f32 {
     let height: f32 = 10.0
     for item in items { height += if item.divider { 35.0 } else { 24.0 } }
@@ -45,6 +64,7 @@ fn sidebar_menu(s: State, mut v: ui.View<Msg>) {
         } else if target.archived { 118.0 }
         else if items[items.len() - 1].shortcut.is_empty() { 181.0 } else { 208.0 }
     } else if !s.section.heading.is_empty() { 160.0 } else { 173.0 }
+    w = std.num.max(w, sidebar_shortcut_width(items, mut v))
     let h = options_height(items)
     let x = std.num.clamp(anchor.x + 1.0, 8.0, v.width() - w - 8.0)
     let y = std.num.clamp(anchor.y - 6.0, 8.0, v.height() - h - 8.0)
@@ -78,7 +98,7 @@ priv fn sidebar_panel(s: State, mut v: ui.View<Msg>, page: SidebarPage, rect: ui
         let body = ui.Box { h: .Fixed(rect.h), w: .Fixed(rect.w) }
         v.rect("shadow", ui.Box { style: shadow, ..body })
         let style = picker_panel(s.colors, mut v, 12.0)
-        v.col("menu", ui.Box { style, pad: ui.Insets.all(5.0), ..body }) { mut v =>
+        v.col("menu", ui.Box { style, pad: ui.Insets.all(SIDEBAR_MENU_PAD), ..body }) { mut v =>
             match page {
                 .Root => {
                     let title = if s.section.row is .Some(row) && !row.route.is_empty() { "Tab" }
@@ -144,11 +164,12 @@ priv fn sidebar_entry(s: State, mut v: ui.View<Msg>, item: SidebarOption, page: 
     }
     let style = if item.enabled { selection(s.colors, mut v, expanded || active) } else { v.style(ui.Style { opacity: 0.42 }) }
     let check = page == .Destinations
-    let inset: f32 = if check { 3.0 } else { 8.0 }
-    v.row(item.key, ui.Box { h: .Fixed(24.0), gap: 6.0, align: .Center, style, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
+    let inset: f32 = if check { 3.0 } else { SIDEBAR_ENTRY_INSET }
+    let keys = display_keys(item.shortcut)
+    v.row(item.key, ui.Box { h: .Fixed(24.0), gap: SIDEBAR_ENTRY_GAP, align: .Center, style, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
         if item.enabled { v.on_click(.SidebarMenu { action: move action }) }
         let flags = if expanded { ui.EXPANDED } else if !item.enabled { ui.DISABLED } else { 0u8 }
-        v.describe(flags | selection_flags(item.checked), "")
+        v.describe(flags | selection_flags(item.checked), if keys == item.shortcut { "" } else { spoken_keys(keys) })
         v.describe_click_label(item.title)
         if check {
             if item.checked { weighted_symbol(mut v, "check", "checkmark", 11.0, 12.0, 2, s.colors.primary) }
@@ -161,9 +182,9 @@ priv fn sidebar_entry(s: State, mut v: ui.View<Msg>, item: SidebarOption, page: 
             v.spacer("space", .Fill, .Fill)
             weighted_symbol(mut v, "more", "chevron.right", 10.0, 12.0, 2, s.colors.secondary_label)
         }
-        if !item.shortcut.is_empty() {
+        if !keys.is_empty() {
             v.spacer("space", .Fill, .Fill)
-            label(mut v, "key", item.shortcut, 13.0, ui.FACE_REGULAR, s.colors.secondary_label)
+            label(mut v, "key", keys, 13.0, ui.FACE_REGULAR, s.colors.secondary_label)
         }
     }
     if !item.enabled { return }

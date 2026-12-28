@@ -142,12 +142,14 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
     v.row(key, ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
         v.on_click(.Commands { action: .Run { index, version } })
         let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }
-        describe_choice(mut v, name, active)
+        let keys = display_keys(item.keys)
+        v.describe(selection_flags(active), if keys == item.keys { "" } else { spoken_keys(keys) })
+        v.describe_click_label(name)
         command_glyph(s, item, active, hint, mut v)
         v.spacer("gap", .Fixed(7.0 - offset), .Fill)
         let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
         let room = width - 47.0
-        if !item.keys.is_empty() { room -= 8.0 + v.measure_text(item.keys, font) }
+        if !keys.is_empty() { room -= 8.0 + v.measure_text(keys, font) }
         compact(mut v, "title", item.title, 13.0, ui.FACE_REGULAR, room, primary)
         if !item.detail.is_empty() {
             let rest = room - v.measure_text(item.title, font) - 6.0
@@ -156,9 +158,9 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
                 compact(mut v, "detail", item.detail, 13.0, ui.FACE_REGULAR, rest, hint)
             }
         }
-        if !item.keys.is_empty() {
+        if !keys.is_empty() {
             v.spacer("right", .Fill, .Fill)
-            label(mut v, "keys", item.keys, 13.0, ui.FACE_REGULAR, hint)
+            label(mut v, "keys", keys, 13.0, ui.FACE_REGULAR, hint)
         }
     }
     v.on_input(|move event| {
