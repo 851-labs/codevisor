@@ -24,6 +24,7 @@ namespace codevisor
     GoToLine
     Keep
     Close
+    Reopen
     Mode { bots: bool }
     History { next: bool }
     Adjacent { next: bool }
@@ -50,6 +51,7 @@ const SETTINGS_KEYS: str = "⌘,"
 const SIDEBAR_KEYS: str = "⌘B"
 const INSPECTOR_KEYS: str = "⌥⌘B"
 const CLOSE_KEYS: str = "⌘W"
+const REOPEN_KEYS: str = "⇧⌘T"
 const PREVIOUS_ITEM_KEYS: str = "⇧⌘["
 const NEXT_ITEM_KEYS: str = "⇧⌘]"
 const BACK_KEYS: str = "⌘["
@@ -152,7 +154,7 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
     let .Some(i) = s.workspace else { return }
     if s.bots { return }
     let w = s.navigation.workspaces[i]
-    if (viewing_file(s) || choosing_tab(s)) && s.tab is .Some(j) {
+    if viewing_file(s) && s.tab is .Some(j) {
         let tab = w.tabs[j]
         if can_preview(s) {
             let action = current_file_toggle(s)
@@ -176,13 +178,8 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
                 target: .Keep, owner: w.id.clone(), route: tab.id.clone()
             })
         }
-        if !tab.id.is_empty() {
-            items.push(CommandChoice {
-                group: "Tabs & Splits", title: "Close Tab", keys: CLOSE_KEYS, glyph: "xmark"
-                target: .Close, owner: w.id.clone(), route: tab.id.clone()
-            })
-        }
     }
+    tab_history_commands(s, i, mut items)
     let seats = tab_seats(s, i, false)
     let count = seats.len()
     if count < 2 { return }
@@ -209,6 +206,23 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
             target: .Tab, owner: w.id.clone(), route: move route
         })
     }
+}
+
+priv fn tab_history_commands(s: State, i: u64, mut items: Vec<CommandChoice>) {
+    let w = s.navigation.workspaces[i]
+    if w.archived || w.id.is_empty() { return }
+    if s.tab is .Some(j) && can_close_tab(s, i, j) {
+        items.push(CommandChoice {
+            group: "Tabs & Splits", title: "Close Tab", keys: CLOSE_KEYS, glyph: "xmark"
+            target: .Close, owner: w.id.clone(), route: w.tabs[j].id.clone()
+        })
+    }
+    let route = reopen_target(s)
+    if route.is_empty() { return }
+    items.push(CommandChoice {
+        group: "Tabs & Splits", title: "Reopen Closed Pane", keys: REOPEN_KEYS, glyph: "arrow.uturn.backward"
+        target: .Reopen, owner: w.id.clone(), route: move route
+    })
 }
 
 priv fn navigation_commands(s: State, mut items: Vec<CommandChoice>) {

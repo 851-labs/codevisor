@@ -51,6 +51,7 @@ namespace codevisor
     section: str = ""
     home: Option<Tab> = .None
     tabs: Vec<Tab> = []
+    closed: Vec<ClosedPane> = []
 }
 @derive(std.Json) struct Navigation {
     observed_ms: i64 = 0
@@ -102,18 +103,24 @@ fn select_destination(mut s: State, id: str, tab: Option<str>) {
 }
 
 fn workspace_stop(nav: Navigation, id: str, tab: Option<str>, fallback: bool) -> Option<Stop> {
+    let owner: Option<u64> = .None
     for i in 0..nav.workspaces.len() {
-        let w = nav.workspaces[i]
-        if w.id != id { continue }
-        if tab is .Some(t) {
-            for j in 0..w.tabs.len() {
-                if w.tabs[j].id == t { return .Some(Stop { workspace: .Some(i), tab: .Some(j) }) }
-            }
-            if !fallback { return .None }
-        }
-        return .Some(Stop { workspace: .Some(i) })
+        if nav.workspaces[i].id != id { continue }
+        if owner is .Some { return .None }
+        owner = .Some(i)
     }
-    .None
+    let .Some(i) = owner else { return .None }
+    let selected: Option<u64> = .None
+    if tab is .Some(route) {
+        let w = nav.workspaces[i]
+        for j in 0..w.tabs.len() {
+            if w.tabs[j].id != route { continue }
+            if selected is .Some { return .None }
+            selected = .Some(j)
+        }
+        if selected is .None && !fallback { return .None }
+    }
+    .Some(Stop { workspace: owner, tab: selected })
 }
 
 fn show_workspace(mut s: State, i: u64, selected: Option<u64>) {
@@ -327,7 +334,7 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, nested: bool, mut v: 
     let current = s.workspace == .Some(i) && s.tab == .Some(j)
     let hover = sidebar_hover(s, mut v, tab.id)
     let active = sidebar_row_style(s, mut v, current, hover, drag_opacity(s, .Tab, tab.id))
-    let close = closable_tab(tab) && hover
+    let close = hover && can_close_tab(s, i, j)
     let indent: f32 = if nested { 8.0 } else { 0.0 }
     v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 + indent } }) { mut v =>
         v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(tab.id.clone()) })
@@ -349,7 +356,7 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, nested: bool, mut v: 
     if !s.navigation.workspaces[i].archived {
         drag_sidebar_row(s, SidebarItem { kind: .Tab, id: tab.id.clone(), workspace: s.navigation.workspaces[i].id.clone() }, mut v)
     }
-    if tab_has_options(tab) && !s.navigation.workspaces[i].archived {
+    if tab_has_options(s, i, j) {
         let workspace = s.navigation.workspaces[i].id.clone()
         let route = tab.id.clone()
         let preview = tab.temporary && current

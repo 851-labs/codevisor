@@ -8,7 +8,7 @@ extern service SettingsHost {
     fn intent(host: u64) -> u64 = "codevisor_settings_intent"
     fn permission(which: u64) -> u64 = "codevisor_open_permission"
     fn restore(host: u64, panel: u64) = "codevisor_focus_after_settings"
-    fn confirm(working: u64) -> u64 = "codevisor_confirm_exit"
+    fn confirm(host: u64, reason: u64) -> u64 = "codevisor_confirm_exit"
 }
 
 struct SettingsWindow {

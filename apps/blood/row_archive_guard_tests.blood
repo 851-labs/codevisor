@@ -23,7 +23,7 @@ test "row archive requires one exact live owner and the state shown by the gestu
 }
 
 test "a background draft blocks archive by workspace, home, side route or attachment batch" {
-    for edit in ["workspace", "home", "side", "staging"] {
+    for edit in ["workspace", "home", "side", "closed", "staging"] {
         let s = row_archive_state()
         if edit == "workspace" {
             s.drafts.push(ChatDraft { workspace: "tools", route: "detached", field: Prompt.new("unfinished") })
@@ -32,12 +32,16 @@ test "a background draft blocks archive by workspace, home, side route or attach
             let request = Submission { session: "main", ticket: "original", text: "recover", retry: false }
             s.drafts.push(ChatDraft { route: "main", delivery: .Some(Outgoing { request: move request, progress: .Unknown }) })
         }
-        if edit == "side" {
+        if edit == "side" || edit == "closed" {
             s.drafts[1].workspace = ""
             s.drafts[1].field.files.push("picture")
         }
         if edit == "staging" { s.attachments.batch = .Some(FileBatch { target: .Some(1) }) }
         let cmds = ui.Cmds.new<Msg>()
+        if edit == "closed" {
+            close_document(mut s, "tools", "side", mut cmds)
+            assert s.navigation.workspaces[0].tabs.is_empty()
+        }
         begin_row_archive(mut s, "tools", false, ui.Id.none(), mut cmds)
         confirm_archive(mut s, mut cmds)
         assert s.menu == .Archive && s.archive.phase == .Draft && !profile_queued(s)

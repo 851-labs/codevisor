@@ -92,6 +92,7 @@ fn TabPage.step(mut page: TabPage, next: bool) {
 
 fn new_tab_page(w: Workspace, folder: str, companion: str) -> TabPage {
     let page = TabPage { folder: folder.clone() }
+    if w.archived { return move page }
     let side = side_available(w, folder)
     if side {
         page.choices.push(TabOption { stage: .Side, title: "Side Chat", glyph: "text.bubble", alias: "New Chat" })
@@ -126,11 +127,28 @@ fn tab_targets(w: Workspace, stage: TabStage, folder: str, companion: str) -> Ve
         _ => return move rows
     }
     for tab in w.tabs {
-        if tab.id.is_empty() || tab.id == companion || tab.kind != kind || tab.unsupported || tab.temporary { continue }
-        if !companion.is_empty() && (tab.folder != folder || kind != "chat") { continue }
+        if tab.kind != kind || !saved_tab_choice(tab, folder, companion) { continue }
         rows.push(TabOption { title: tab.title.clone(), alias: tab.detail.clone(), glyph: glyph.clone(), destination: .Some(tab.clone()) })
     }
+    for k in 0..w.closed.len() {
+        let tab = w.closed[k].tab
+        if tab.kind != kind || !saved_tab_choice(tab, folder, companion) { continue }
+        if closed_index(w, tab.id) != .Some(k) || open_tab_route(w, tab.id) { continue }
+        rows.push(TabOption { title: tab.title.clone(), alias: "Closed", glyph: glyph.clone(), destination: .Some(tab.clone()) })
+    }
     move rows
+}
+
+fn saved_tab_choice(tab: Tab, folder: str, companion: str) -> bool {
+    if !saved_kind(tab.kind) || tab.id.is_empty() || tab.id.starts_with("archive:") || tab.unsupported || tab.temporary { return false }
+    companion.is_empty() || (tab.kind == "chat" && tab.id != companion && tab.folder == folder)
+}
+
+priv fn open_tab_route(w: Workspace, route: str) -> bool {
+    for tab in w.tabs {
+        if tab.id == route { return true }
+    }
+    false
 }
 
 fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cmds: ui.Cmds<Msg>) {

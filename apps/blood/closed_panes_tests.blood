@@ -1,0 +1,305 @@
+namespace codevisor
+
+priv fn command_close() -> ui.Input {
+    .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }
+}
+
+priv fn command_reopen() -> ui.Input {
+    .Key { key: .Char { ch: 't' }, mods: ui.Mods { cmd: true, shift: true } }
+}
+
+test "Closed panes preserve a read-only side draft, attachment, selection and request ownership" {
+    let app = sidebar_test()
+    assert attach_card(mut app.state, .Some(0), SelectedFile { id: "asset", name: "leaves.png" })
+    app.state.reader.pending = true
+    app.input(.Focus { id: draft_id(.Some(0)) })
+    app.input(command_close())
+    assert app.state.navigation.workspaces[0].tabs.is_empty()
+    assert app.state.reader.wanted == "home" && app.state.reader.superseded
+    assert !app.state.settings.close_main && app.state.attention.write is .None && app.state.flight is .None
+    assert app.state.attachments.release.is_empty() && app.state.attachments.cards.len() == 1
+    app.input(command_reopen())
+    assert app.state.reader.wanted == "side" && app.state.reader.superseded
+    assert app.state.active_draft == .Some(0) && app.state.drafts[0].field.value() == "Remember me"
+    assert app.state.drafts[0].field.files.len() == 1 && app.state.drafts[0].field.files[0] == "asset"
+    assert reopen_target(app.state).is_empty()
+}
+
+test "Closed panes never close an agent with active work or any delivery in progress" {
+    let app = sidebar_test()
+    for mark in ["working", "actionRequired"] {
+        app.state.navigation.workspaces[0].tabs[0].mark = mark.clone()
+        app.input(command_close())
+        assert app.state.reader.wanted == "side" && !app.state.settings.close_main
+    }
+    app.state.navigation.workspaces[0].tabs[0].mark = ""
+    app.state.attachments.batch = .Some(FileBatch { target: .Some(0) })
+    app.input(command_close())
+    app.state.attachments.batch = .None
+    app.state.flight = .Some(Flight { index: 0 })
+    app.input(command_close())
+    app.state.flight = .None
+    for progress in [Progress.Sending, Progress.Unknown, Progress.Blocked, Progress.Accepted, Progress.Edited] {
+        app.state.drafts[0].delivery = .Some(Outgoing {
+            progress, request: Submission { session: "side", ticket: "pending", text: "Wait", retry: false }
+        })
+        app.input(command_close())
+        assert app.state.reader.wanted == "side" && !app.state.settings.close_main
+    }
+    assert app.state.navigation.workspaces[0].closed.is_empty()
+}
+
+test "Closed panes remove a background chat by identity and keep the visible tab, reader and focus" {
+    let app = sidebar_test()
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "another", title: "Other" })
+    select_destination(mut app.state, "a", .Some("another"))
+    app.state.reader.reply = .Some(Reply { route: "another", ok: true, model: "Visible model" })
+    app.scene.invalidate()
+    app.redraw()
+    let generation = app.state.generation
+    let origin = draft_id(app.state.active_draft)
+    app.input(.Focus { id: origin })
+    app.state.commands.origin = origin
+    let row = workspace_list_id(app.state).child("side")
+    let y = app.middle(row).to_i32()
+    right_click(mut app.state, mut app.scene, 120, y)
+    app.redraw()
+    assert app.state.menu == .SidebarOptions && app.state.section.row is .Some(target) && target.close
+    assert native_sidebar(app.state).contains("Close Tab") && !native_sidebar(app.state).contains("Mark as")
+    app.input(command_close())
+    assert app.state.reader.wanted == "another" && app.state.tab == .Some(0)
+    assert app.state.reader.reply is .Some(reply) && reply.model == "Visible model"
+    assert app.state.generation == generation && app.scene.focused() == origin
+    app.input(command_reopen())
+    assert app.state.tab == .Some(0) && app.state.reader.wanted == "side" && app.state.active_draft == .Some(0)
+    assert app.state.navigation.workspaces[0].tabs[1].id == "another"
+}
+
+test "Closed panes guard the workspace, stale actions and home, and do not cross into archives" {
+    let s = section_scene()
+    let cmds = ui.Cmds.new<Msg>()
+    let before = s.generation
+    close_document(mut s, "a", "home", mut cmds)
+    assert s.reader.wanted == "side" && s.generation == before
+    close_document(mut s, "a", "side", mut cmds)
+    assert reopen_target(s) == "side"
+    let old = Msg.ReopenPane { workspace: "a", generation: s.generation, route: "side" }
+    show_workspace(mut s, 1, .None)
+    assert reopen_target(s).is_empty()
+    reopen_pane(mut s, "a", "side", mut cmds)
+    assert s.workspace == .Some(1) && s.navigation.workspaces[0].tabs.is_empty()
+    show_workspace(mut s, 0, .None)
+    let _ = on(mut s, move old, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "home" && reopen_target(s) == "side"
+    s.navigation.workspaces[0].archived = true
+    assert reopen_target(s).is_empty()
+    reopen_pane(mut s, "a", "side", mut cmds)
+    assert s.navigation.workspaces[0].tabs.is_empty()
+}
+
+test "Closed panes can restore a split companion as a separate tab beside the surviving file" {
+    let s = twin_state(false)
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "w", "file:beta", mut cmds)
+    assert s.split is .None && s.reader.wanted == "file:alpha"
+    s.navigation.workspaces[0].tabs.swap(0, 1)
+    s.tab = .Some(1)
+    reopen_pane(mut s, "w", "file:beta", mut cmds)
+    assert s.split is .None && s.reader.wanted == "file:beta" && s.tab == .Some(2)
+    assert s.navigation.workspaces[0].tabs[1].id == "file:alpha" && s.layouts.is_empty()
+}
+
+test "Closed panes respect the 20 item history while older saved chats remain available in Open Chat" {
+    let s = section_scene()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "a", "side", mut cmds)
+    for i in 0..21 {
+        let route = "file:${i}"
+        s.navigation.workspaces[0].tabs.push(Tab { id: route.clone(), kind: "file", title: "File" })
+        close_document(mut s, "a", route, mut cmds)
+    }
+    assert s.navigation.workspaces[0].closed.len() == 21
+    for n in 0..20 {
+        let route = "file:${20 - n}"
+        assert reopen_target(s) == route
+        reopen_pane(mut s, "a", route, mut cmds)
+        assert s.reader.wanted == route
+    }
+    assert reopen_target(s).is_empty()
+    let chats = tab_targets(s.navigation.workspaces[0], .Chats, "", "")
+    assert chats.len() == 1 && chats[0].destination is .Some(tab) && tab.id == "side"
+}
+
+test "Closed panes never record a new tab placeholder or a not-yet-started side chat" {
+    let s = section_scene()
+    let cmds = ui.Cmds.new<Msg>()
+    assert add_new_tab(mut s, .Tab)
+    let blank = s.reader.wanted.clone()
+    close_document(mut s, "a", blank, mut cmds)
+    assert s.reader.wanted == "side" && reopen_target(s).is_empty()
+    s.navigation.workspaces[0].tabs.push(Tab { id: "side-draft:2", title: "New Chat", kind: "side" })
+    close_document(mut s, "a", "side-draft:2", mut cmds)
+    assert s.navigation.workspaces[0].tabs.len() == 1 && reopen_target(s).is_empty()
+}
+
+test "Closed panes keyboard cycle addresses browser and terminal summaries by id when their reader is empty" {
+    let app = sidebar_test()
+    for kind in ["browser", "terminal"] {
+        let id = "${kind}:test"
+        app.state.navigation.workspaces[0].tabs.push(Tab { id: id.clone(), kind: kind.clone(), title: "Summary" })
+        select_destination(mut app.state, "a", .Some(id.clone()))
+        app.scene.invalidate()
+        app.redraw()
+        assert app.state.reader.wanted.is_empty()
+        app.input(command_close())
+        assert app.state.reader.wanted == "side" && reopen_target(app.state) == id
+        app.input(command_reopen())
+        let .Some(j) = app.state.tab else { assert false; return }
+        assert app.state.navigation.workspaces[0].tabs[j].id == id && app.state.reader.wanted.is_empty()
+        app.input(command_close())
+    }
+}
+
+test "Closed panes protect unsent side chat text and attachments from quitting with confirmation disabled" {
+    for contents in ["text", "attachment", "blank"] {
+        let s = section_scene()
+        let cmds = ui.Cmds.new<Msg>()
+        s.settings.prefs.ask_quit = false
+        s.settings.prefs.ask_working = false
+        if contents != "text" { s.drafts[0].field = Prompt {} }
+        if contents == "attachment" {
+            assert attach_card(mut s, .Some(0), SelectedFile { id: "photo", name: "Leaves.jpg" })
+        }
+        close_document(mut s, "a", "side", mut cmds)
+        assert s.reader.wanted == "home" && exit_choice(s, .Hide) == .None
+        for mode in [ExitSource.Window, ExitSource.Application] {
+            if contents == "blank" { assert exit_choice(s, mode) == .Confirmed }
+            else { assert exit_choice(s, mode) == .Unsaved }
+        }
+        reopen_pane(mut s, "a", "side", mut cmds)
+        if contents != "blank" { assert exit_choice(s, .Application) == .Unsaved }
+    }
+}
+
+test "Closed panes keep unsupported file summaries out of reopen history" {
+    let s = section_scene()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "a", "side", mut cmds)
+    s.navigation.workspaces[0].tabs.push(Tab { id: "file:pdf", kind: "file", title: "Plan.pdf", unsupported: true })
+    close_document(mut s, "a", "file:pdf", mut cmds)
+    assert s.navigation.workspaces[0].tabs.is_empty()
+    assert reopen_target(s) == "side"
+    reopen_pane(mut s, "a", "side", mut cmds)
+    assert s.reader.wanted == "side" && s.navigation.workspaces[0].closed.is_empty()
+}
+
+test "Closed panes check the current and split peer transcript while following an accepted message" {
+    let s = picker_workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    select_destination(mut s, "workspace", .Some("side"))
+    s.reader.reply = .Some(Reply { route: "side", ok: true, following: true })
+    close_document(mut s, "workspace", "side", mut cmds)
+    assert s.reader.wanted == "side" && s.navigation.workspaces[0].closed.is_empty()
+    assert add_new_tab(mut s, .Right)
+    close_document(mut s, "workspace", "side", mut cmds)
+    assert s.split is .Some && s.navigation.workspaces[0].closed.is_empty()
+}
+
+priv fn closed_sidebar_reply(mut s: State, move reply: Reply) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.pulse.pending = true
+    assert replies.try_send(move reply) is .Ok
+    let now = s.pulse.last + 1
+    let _ = sidebar_tick(mut s, requests, replies, now)
+}
+
+test "Closed panes protect work after a failed check until the sidebar recovers" {
+    let s = section_scene()
+    let cmds = ui.Cmds.new<Msg>()
+    s.navigation.workspaces[0].tabs[0].mark = "working"
+    closed_sidebar_reply(mut s, Reply { route: "@sidebar", ok: false })
+    assert s.navigation.workspaces[0].tabs[0].mark.is_empty()
+    close_document(mut s, "a", "side", mut cmds)
+    assert s.reader.wanted == "side"
+    closed_sidebar_reply(mut s, Reply { route: "@sidebar", ok: true, waiting: true })
+    assert !can_close_tab(s, 0, 0)
+    let idle = WorkspaceMarks { id: "a", tabs: [TabMark { id: "side" }] }
+    closed_sidebar_reply(mut s, Reply { route: "@sidebar", ok: true, sidebar: [move idle] })
+    assert can_close_tab(s, 0, 0)
+}
+
+test "Closed panes bring back the latest unread state and ticket from the sidebar" {
+    let s = section_scene()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "a", "side", mut cmds)
+    let latest = AttentionChoice { ticket: "new", unread: true }
+    let mark = TabMark { id: "side", mark: "unread", attention: .Some(latest.clone()) }
+    let row = WorkspaceMarks { id: "a", tabs: [move mark] }
+    closed_sidebar_reply(mut s, Reply { route: "@sidebar", ok: true, sidebar: [move row] })
+    reopen_pane(mut s, "a", "side", mut cmds)
+    let tab = s.navigation.workspaces[0].tabs[0]
+    assert tab.mark == "unread" && tab.attention == .Some(latest)
+}
+
+test "Closed panes restore a split companion immediately after Home" {
+    let s = twin_state(true)
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "w", "file:beta", mut cmds)
+    assert s.split is .None && s.reader.wanted == "main"
+    reopen_pane(mut s, "w", "file:beta", mut cmds)
+    assert s.tab == .Some(0) && s.navigation.workspaces[0].tabs[0].id == "file:beta"
+    assert s.navigation.workspaces[0].tabs[1].id == "file:alpha"
+}
+
+test "Closed panes refresh the surviving New Tab choices when either side was focused" {
+    for focus in [false, true] {
+        let s = picker_workspace()
+        let cmds = ui.Cmds.new<Msg>()
+        select_destination(mut s, "workspace", .Some("side"))
+        s.reader.reply = .Some(Reply { route: "side", ok: true })
+        assert add_new_tab(mut s, .Right)
+        if focus { assert focus_other(mut s, false) }
+        close_document(mut s, "workspace", "side", mut cmds)
+        assert s.split is .None && choosing_tab(s)
+        let .Some(page) = s.reader.blank else { assert false; return }
+        for stage in [TabStage.Chats, TabStage.Browser, TabStage.Terminal] {
+            let present = for choice in page.choices {
+                if choice.stage == stage { break true }
+            } else { false }
+            assert present
+        }
+    }
+}
+
+test "Closed panes reject ambiguous workspace and tab identifiers" {
+    for duplicate in ["workspace", "tab"] {
+        let s = section_scene()
+        let cmds = ui.Cmds.new<Msg>()
+        if duplicate == "workspace" {
+            s.navigation.workspaces[1].id = "a"
+        } else {
+            s.navigation.workspaces[0].tabs.push(Tab { id: "side", title: "Older" })
+        }
+        close_document(mut s, "a", "side", mut cmds)
+        assert s.reader.wanted == "side" && s.navigation.workspaces[0].closed.is_empty()
+    }
+}
+
+test "Closed panes keep Command-W on the protected main chat from closing a window with other tabs" {
+    let app = sidebar_test()
+    let cmds = ui.Cmds.new<Msg>()
+    show_workspace(mut app.state, 0, .None)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.state.reader.wanted == "home"
+    app.input(command_close())
+    assert !app.state.settings.close_main && app.state.navigation.workspaces[0].tabs.len() == 1
+    close_document(mut app.state, "a", "side", mut cmds)
+    app.scene.invalidate()
+    app.redraw()
+    app.input(command_close())
+    assert app.state.settings.close_main
+}

@@ -71,6 +71,10 @@ With `--live`, right-click a workspace and choose **Rename**, or choose **Rename
 
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.
 
+Use Command-W, a tab’s hover button or **Close Tab** to close a saved side chat, file, browser or terminal tab in this window. The main chat stays in place. A chat with active work, a pending question or an unresolved send stays open. Closing a tab leaves its server pane untouched. Blood keeps unsent side chat drafts and attachments in memory and asks before discarding them on quit.
+
+Press Shift-Command-T or choose **Reopen Closed Pane** in Command-K to restore a tab. Each workspace remembers the last 20 closures. New Tab also lists older closed chats, browsers and terminals under their respective choices. A restored split pane opens as a separate tab beside its former companion.
+
 Right-click the workspace list to group by Project, Machine, or None. Command-K also offers these choices and **Use Automatic Sidebar Grouping**. Your override stays in this checkout’s Blood profile. Automatic follows the saved client preference, then defaults to Machine when the verified local server reports more than one persistent machine. This reads the local machine list without connecting to peers. Only local workspaces are shown.
 
 Hover over a group and click the compose icon to open New Chat. A project group needs a unique match in the local project picker. Starting from the machine heading clears the project. The draft stays editable until you send it.

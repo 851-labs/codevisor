@@ -1,6 +1,7 @@
 namespace codevisor
 
 @derive(Copy) struct SidebarPulse {
+    failed: bool = false
     active: bool = true
     pending: bool = false
     reduced: bool = false
@@ -52,19 +53,23 @@ priv fn install_marks(mut w: Workspace, marks: WorkspaceMarks) -> bool {
         changed = true
     }
     for i in 0..w.tabs.len() {
-        if w.tabs[i].kind == "chat" {
-            if refresh_chat_mark(mut w.tabs[i], marks.tabs) { changed = true }
-        } else if w.tabs[i].kind == "terminal" {
-            let next = for tab in marks.tabs {
-                if tab.id == w.tabs[i].id { break tab.detail.clone() }
-            } else { "" }
-            if next != w.tabs[i].detail {
-                w.tabs[i].detail = move next
-                changed = true
-            }
-        }
+        if refresh_tab_mark(mut w.tabs[i], marks.tabs) { changed = true }
+    }
+    for i in 0..w.closed.len() {
+        let _ = refresh_tab_mark(mut w.closed[i].tab, marks.tabs)
     }
     changed
+}
+
+priv fn refresh_tab_mark(mut tab: Tab, marks: Vec<TabMark>) -> bool {
+    if tab.kind == "chat" { return refresh_chat_mark(mut tab, marks) }
+    if tab.kind != "terminal" { return false }
+    let next = for item in marks {
+        if item.id == tab.id { break item.detail.clone() }
+    } else { "" }
+    if next == tab.detail { return false }
+    tab.detail = move next
+    true
 }
 
 priv fn refresh_chat_mark(mut tab: Tab, marks: Vec<TabMark>) -> bool {
@@ -149,7 +154,8 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             s.pulse.pending = false
             if reply.route != "@sidebar" || !reply.ok {
                 s.pulse.due = now + 10000
-                changed = refresh_marks(mut s.navigation, [])
+                changed = refresh_marks(mut s.navigation, []) || !s.pulse.failed
+                s.pulse.failed = true
             } else if reply.waiting {
                 s.pulse.due = now + 160
             } else {
@@ -159,7 +165,8 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                     s.navigation.observed_ms = reply.observed_ms
                 }
                 if !reply.unchanged {
-                    changed = refresh_marks(mut s.navigation, reply.sidebar)
+                    changed = refresh_marks(mut s.navigation, reply.sidebar) || s.pulse.failed
+                    s.pulse.failed = false
                     if changed && s.menu == .Commands {
                         for observed in reply.sidebar {
                             if !observed.name.is_empty() {

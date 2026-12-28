@@ -1,0 +1,23 @@
+namespace codevisor
+
+test "only a current Reopen Closed Pane result dismisses the compact sidebar" {
+    let s = picker_workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", "file:old", mut cmds)
+    resize_panels(mut s, 420.0)
+    toggle_sidebar(mut s)
+    assert s.drawer == .Sidebar
+
+    filtered_menu(mut s, "Reopen Closed Pane")
+    assert s.commands.visible.len() == 1
+    let stale = CommandAction.Run { version: s.commands.version, index: 0 }
+    request(mut s)
+    let _ = on(mut s, .Commands { action: move stale }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.drawer == .Sidebar && s.reader.wanted == "home"
+
+    filtered_menu(mut s, "Reopen Closed Pane")
+    assert s.commands.visible.len() == 1
+    let current = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move current }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.drawer == .Closed && s.reader.wanted == "file:old"
+}

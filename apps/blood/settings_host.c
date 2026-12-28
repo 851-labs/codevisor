@@ -29,8 +29,9 @@ uint64_t codevisor_open_permission(uint64_t which) {
     return 0;
 }
 
-uint64_t codevisor_confirm_exit(uint64_t working) {
-    (void)working;
+uint64_t codevisor_confirm_exit(uint64_t host, uint64_t reason) {
+    (void)host;
+    (void)reason;
     return 0;
 }
 

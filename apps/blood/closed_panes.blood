@@ -1,0 +1,122 @@
+namespace codevisor
+
+priv const REOPEN_LIMIT: u64 = 20
+
+@derive(std.Json) struct ClosedPane {
+    tab: Tab
+    index: u64
+    beside: str = ""
+    recent: bool = true
+}
+
+fn saved_kind(kind: str) -> bool {
+    kind == "chat" || kind == "browser" || kind == "terminal"
+}
+
+fn closed_index(w: Workspace, route: str) -> Option<u64> {
+    if route.is_empty() || w.archived || (w.home is .Some(home) && home.id == route) { return .None }
+    let found: Option<u64> = .None
+    for i in 0..w.closed.len() {
+        if w.closed[i].tab.id != route { continue }
+        if found is .Some { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+fn forget_closed(mut w: Workspace, route: str) {
+    if closed_index(w, route) is .Some(k) {
+        let _ = w.closed.remove(k) catch { NotFound {} => return }
+    }
+}
+
+fn remember_pane(mut w: Workspace, tab: Tab, index: u64, move beside: str) {
+    if w.archived || tab.unsupported || tab.id.is_empty() || (!saved_kind(tab.kind) && tab.kind != "file") { return }
+    forget_closed(mut w, tab.id)
+    w.closed.push(ClosedPane { tab: tab.clone(), index, beside: move beside })
+    let count = w.closed.len()
+    if count <= REOPEN_LIMIT { return }
+    let oldest = count - REOPEN_LIMIT - 1
+    if !w.closed[oldest].recent { return }
+    if saved_kind(w.closed[oldest].tab.kind) {
+        w.closed[oldest].recent = false
+    } else {
+        let _ = w.closed.remove(oldest) catch { NotFound {} => return }
+    }
+}
+
+priv fn following_chat(reader: Reader, route: str) -> bool {
+    reader.wanted == route && reader.reply is .Some(page) && page.route == route && page.following
+}
+
+fn can_close_tab(s: State, i: u64, j: u64) -> bool {
+    if s.bots || i >= s.navigation.workspaces.len() { return false }
+    let w = s.navigation.workspaces[i]
+    if w.archived || w.id.is_empty() || j >= w.tabs.len() { return false }
+    let tab = w.tabs[j]
+    if tab.id.is_empty() || (w.home is .Some(home) && home.id == tab.id) { return false }
+    if tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side" { return true }
+    if !saved_kind(tab.kind) || tab.unsupported { return false }
+    if w.closed.len() >= 128 + REOPEN_LIMIT { return false }
+    if tab.kind != "chat" { return true }
+    if s.pulse.failed || tab.mark == "working" || tab.mark == "actionRequired" { return false }
+    if following_chat(s.reader, tab.id) { return false }
+    if s.split is .Some(pair) && pair.workspace == w.id && following_chat(pair.peer, tab.id) { return false }
+    if s.attention.write is .Some(write) && write.owner == w.id && write.route == tab.id { return false }
+    for k in 0..s.drafts.len() {
+        let draft = s.drafts[k]
+        if draft.route != tab.id || !draft.bot_scope.is_empty() { continue }
+        if draft.delivery is .Some || preparing_files(s, .Some(k)) { return false }
+        if s.flight is .Some(flight) && flight.index == k { return false }
+        if s.opening is .Some(opening) && opening.target == .Some(k) { return false }
+    }
+    true
+}
+
+fn reopen_target(s: State) -> str {
+    let .Some(i) = s.workspace else { return "" }
+    if s.bots || s.opening is .Some || showing_picture(s) || s.closing is .Some { return "" }
+    let w = s.navigation.workspaces[i]
+    if w.archived || w.id.is_empty() || w.closed.is_empty() || w.tabs.len() >= 128 { return "" }
+    if workspace_stop(s.navigation, w.id, .None, false) is .None { return "" }
+    let last = w.closed[w.closed.len() - 1]
+    if !last.recent || last.tab.id.is_empty() || last.tab.unsupported { return "" }
+    last.tab.id.clone()
+}
+
+fn reopen_key(s: State, mut v: ui.View<Msg>) {
+    let .Some(i) = s.workspace else { return }
+    let route = reopen_target(s)
+    if route.is_empty() { return }
+    v.key(.Char { ch: 't' }, ui.Mods { cmd: true, shift: true }, .ReopenPane {
+        generation: s.generation, workspace: s.navigation.workspaces[i].id.clone(), route: move route
+    })
+}
+
+fn reopen_pane(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.drawer != .Closed || route.is_empty() || route != reopen_target(s) { return }
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    if w.id != workspace { return }
+    let .Some(k) = closed_index(w, route) else { return }
+    let last = w.closed[k]
+    if !saved_kind(last.tab.kind) && last.tab.kind != "file" { return }
+    let at = std.num.min(last.index, w.tabs.len())
+    if !last.beside.is_empty() && w.home is .Some(home) && home.id == last.beside { at = 0 }
+    for j in 0..w.tabs.len() {
+        if w.tabs[j].id == route { return }
+        if w.tabs[j].id == last.beside { at = j + 1 }
+    }
+    let record = s.navigation.workspaces[i].closed.pop() catch { NotFound {} => return }
+    let tab = record.tab.clone()
+    tab.temporary = false
+    let cursor = s.navigation.workspaces[i].tabs.len()
+    s.navigation.workspaces[i].tabs.push(move tab)
+    while cursor > at {
+        s.navigation.workspaces[i].tabs.swap(cursor, cursor - 1)
+        cursor -= 1
+    }
+    if s.tab is .Some(j) && j >= at { s.tab = .Some(j + 1) }
+    show_workspace(mut s, i, .Some(at))
+    cmds.after(std.time.millis(0), .Poll)
+}

@@ -34,8 +34,9 @@ fn workspace_attention(w: Workspace) -> Option<AttentionChoice> {
     .None
 }
 
-fn tab_has_options(tab: Tab) -> bool {
-    closable_tab(tab) || chat_attention(tab) is .Some
+fn tab_has_options(s: State, i: u64, j: u64) -> bool {
+    let w = s.navigation.workspaces[i]
+    !w.archived && (can_close_tab(s, i, j) || chat_attention(w.tabs[j]) is .Some)
 }
 
 fn change_attention(mut s: State, target: SidebarTarget, operation: SidebarOperation) {

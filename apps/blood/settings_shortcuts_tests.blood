@@ -33,10 +33,12 @@ test "Shortcuts matches the Swift form insets, row heights and spacing between g
 
     expect_shortcut_heading(scene, "Tabs & Splits", 220.0)
     let close = shortcut_id("Tabs & Splits", "Close Tab")
+    let reopen = shortcut_id("Tabs & Splits", "Reopen Closed Pane")
     let tabs = shortcut_id("Tabs & Splits", "Select Tab 1–9")
     assert scene.rect_of(shortcut_id("Tabs & Splits", "New Tab")) == .Some(ui.Rect.new(215.0, 255.0, 655.0, 19.0))
     assert scene.rect_of(close) == .Some(ui.Rect.new(215.0, 294.0, 655.0, 34.0))
-    assert scene.rect_of(tabs) == .Some(ui.Rect.new(215.0, 426.0, 655.0, 19.0))
+    assert scene.rect_of(reopen) == .Some(ui.Rect.new(215.0, 348.0, 655.0, 34.0))
+    assert scene.rect_of(tabs) == .Some(ui.Rect.new(215.0, 480.0, 655.0, 19.0))
     assert declared_text(scene, tabs.child("cap").child("keys")) == "⌘1–⌘9"
 }
 
@@ -116,8 +118,9 @@ test "Shortcuts stays fixed as the palette gains file, archive, history and bot 
     let reference = shortcuts_inventory(mut offline)
     assert palette_keys(offline, .Find) is .None
     assert palette_keys(offline, .Close) is .None
+    assert palette_keys(offline, .Reopen) is .None
 
-    let file = find_file_fixture("Notes")
+    let file = source_fixture("Notes")
     let next = CommandTarget.Adjacent { next: true }
     assert palette_keys(file, .Find) == .Some("⌘F")
     assert palette_keys(file, .Close) == .Some("⌘W")
@@ -125,6 +128,10 @@ test "Shortcuts stays fixed as the palette gains file, archive, history and bot 
     assert shortcuts_inventory(mut file) == reference
     file.sidebar = true
     assert palette_keys(file, next) == .Some("")
+    assert shortcuts_inventory(mut file) == reference
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut file, "w", "file:notes", mut cmds)
+    assert palette_keys(file, .Reopen) == .Some("⇧⌘T")
     assert shortcuts_inventory(mut file) == reference
 
     let workspace = review_state()
@@ -149,8 +156,12 @@ test "Shortcuts documents Blood commands without advertising unsupported Swift a
     assert declared_text(scene, view.child("Forward").child("cap").child("keys")) == "⌘]"
     assert declared_text(scene, find.child("cap").child("keys")) == "⌘F"
     assert scene.rect_of(find) is .Some(search) && scene.rect_of(send) is .Some(composer) && search.y < composer.y
-    let close = shortcut_id("Tabs & Splits", "Close Tab")
-    assert shortcut_speech(scene, close).contains("closes the window")
+    let close = shortcut_speech(scene, shortcut_id("Tabs & Splits", "Close Tab"))
+    assert close.contains("Command-W") && close.contains("focused tab") && close.contains("this window")
+    let reopen = shortcut_id("Tabs & Splits", "Reopen Closed Pane")
+    assert declared_text(scene, reopen.child("cap").child("keys")) == "⇧⌘T"
+    let spoken = shortcut_speech(scene, reopen)
+    assert spoken.contains("Shift-Command-T") && spoken.contains("most recently closed pane") && spoken.contains("workspace")
     assert shortcut_speech(scene, shortcut_id("Tabs & Splits", "Split Right")) == "Split Right, text, Command-D"
     assert shortcut_speech(scene, shortcut_id("Tabs & Splits", "Split Below")) == "Split Below, text, Shift-Command-D"
     assert scene.rect_of(shortcut_id("Tabs & Splits", "Close Split")) is .None

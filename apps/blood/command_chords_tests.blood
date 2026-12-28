@@ -32,6 +32,33 @@ test "Command W respects the search filter and takes a changed file through disc
     assert app.scene.focused() == discard_cancel() && app.value() == "draft notes"
 }
 
+test "Shift Command T only reopens a closed file when the palette shows its command" {
+    let app = editing_app("notes")
+    app.command('k')
+    app.command('w')
+    assert app.s.menu == .Closed && app.s.reader.wanted == "chat"
+
+    let shift = ui.Mods { cmd: true, shift: true }
+    app.command('k')
+    app.input(.Commit { text: "New Chat" })
+    app.input(.Key { key: .Char { ch: 't' }, mods: shift })
+    assert app.s.menu == .Commands && app.s.reader.wanted == "chat"
+
+    app.command('a')
+    app.input(.Commit { text: "Reopen Closed Pane" })
+    assert app.s.commands.visible.len() == 1
+    let item = app.s.commands.choices[app.s.commands.visible[0]]
+    assert item.target == .Reopen && item.owner == "w" && item.route == "file:notes"
+    app.command('t')
+    assert app.s.menu == .Commands && app.scene.focused() == command_search()
+    app.input(.Key { key: .Char { ch: 't' }, mods: shift })
+    assert app.s.menu == .Closed && app.s.reader.wanted == "file:notes"
+
+    app.command('k')
+    app.input(.Commit { text: "Reopen Closed Pane" })
+    assert app.s.menu == .Commands && app.s.commands.visible.is_empty()
+}
+
 test "marked text allows palette filtering but blocks the displayed file commands" {
     let s = source_fixture("one\ntwo")
     filtered_menu(mut s, "")
@@ -139,6 +166,8 @@ test "general, panel, archive and new tab shortcuts distinguish shared letters b
     let s = picker_workspace()
     s.navigation.workspaces[0].archive_control = true
     s.navigation.machine = "Local"
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", "file:old", mut cmds)
     let app = chord_sample(move s)
     let scene = chord_scene(mut app)
     let cmd = ui.Mods { cmd: true }
@@ -150,8 +179,19 @@ test "general, panel, archive and new tab shortcuts distinguish shared letters b
     expect_chord(mut app, mut scene, .Char { ch: 'b' }, option, .Inspector)
     expect_chord(mut app, mut scene, .Char { ch: 'a' }, shift, .Archive { archived: false })
     expect_chord(mut app, mut scene, .Char { ch: 't' }, cmd, .NewTab { placement: .Tab })
+    expect_chord(mut app, mut scene, .Char { ch: 't' }, shift, .Reopen, "file:old")
     expect_chord(mut app, mut scene, .Char { ch: 'd' }, cmd, .NewTab { placement: .Right })
     expect_chord(mut app, mut scene, .Char { ch: 'd' }, shift, .NewTab { placement: .Below })
+}
+
+test "Command W in the palette targets the selected saved chat, browser or terminal tab" {
+    for route in ["side", "browser:url", "terminal:local"] {
+        let s = picker_workspace()
+        select_destination(mut s, "workspace", .Some(route.clone()))
+        let app = chord_sample(move s, "Close Tab")
+        let scene = chord_scene(mut app)
+        expect_chord(mut app, mut scene, .Char { ch: 'w' }, ui.Mods { cmd: true }, .Close, route)
+    }
 }
 
 test "brackets distinguish history, adjacent tabs and the displayed direction for switching panes" {

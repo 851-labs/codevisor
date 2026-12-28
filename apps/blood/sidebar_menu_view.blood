@@ -38,7 +38,11 @@ fn sidebar_menu(s: State, mut v: ui.View<Msg>) {
     let items = sidebar_options(s, .Root)
     if items.is_empty() { v.key(.Escape, ui.Mods {}, .Dismiss); return }
     let w: f32 = if s.section.row is .Some(target) {
-        if !target.route.is_empty() { 157.0 } else if target.archived { 118.0 }
+        if !target.route.is_empty() {
+            if target.close && target.attention is .Some(choice) {
+                if choice.unread { 183.0 } else { 196.0 }
+            } else { 157.0 }
+        } else if target.archived { 118.0 }
         else if items[items.len() - 1].shortcut.is_empty() { 181.0 } else { 208.0 }
     } else if !s.section.heading.is_empty() { 160.0 } else { 173.0 }
     let h = options_height(items)
