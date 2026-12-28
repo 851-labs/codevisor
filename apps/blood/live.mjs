@@ -55,7 +55,7 @@ export function liveActions({
         throw new Error("Chat moved")
       return { navigation: listing, page, queue }
     },
-    post: (id, body) => post("sessions/" + id + "/prompt", body)
+    post: (id, body, validate) => post("sessions/" + id + "/prompt", body, validate)
   })
   const server = info.id
   const listed = new Set(view.workspaces.map((w) => w.id))

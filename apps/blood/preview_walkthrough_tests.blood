@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv const WALKTHROUGH_NS_PER_MS: u64 = 1_000_000
+const WALKTHROUGH_NS_PER_MS: u64 = 1_000_000
 priv const WALKTHROUGH_LIMIT_NS: u64 = 3_000_000_000
 
 struct PreviewWalkthrough {
@@ -266,7 +266,7 @@ fn PreviewWalkthrough.page(app: PreviewWalkthrough) -> Reply {
     page.clone()
 }
 
-priv fn PreviewWalkthrough.next_page(mut app: PreviewWalkthrough, cursor: u64) -> Reply {
+fn PreviewWalkthrough.next_page(mut app: PreviewWalkthrough, cursor: u64) -> Reply {
     app.settle(.Some(cursor))
     let page = app.page()
     assert page.cursor > cursor
@@ -292,13 +292,13 @@ priv fn PreviewWalkthrough.text(app: PreviewWalkthrough, root: ui.Id) -> str {
     move result
 }
 
-priv fn PreviewWalkthrough.enter(mut app: PreviewWalkthrough, text: str) {
+fn PreviewWalkthrough.enter(mut app: PreviewWalkthrough, text: str) {
     assert app.scene.focused() == draft_id(app.state.active_draft)
     app.input(.Commit { text: text.clone() })
     app.expect_draft(text)
 }
 
-priv fn PreviewWalkthrough.expect_draft(app: PreviewWalkthrough, text: str) {
+fn PreviewWalkthrough.expect_draft(app: PreviewWalkthrough, text: str) {
     assert app.scene.field_route(draft_id(app.state.active_draft)) is .Some
     assert launch_field(app.state, app.state.active_draft).value() == text
 }

@@ -4,7 +4,8 @@ fn refresh_preview_pulse(mut room: PreviewRoom, mut s: State, now: u64) -> bool 
     if !s.demonstration { return false }
 
     let animate = step_working_frame(mut s.pulse, now)
-    let working = preview_working_routes(room, now)
+    let focused = if s.bots { Option<u64>.None } else { room.followed_chat(s.reader) }
+    let working = preview_working_routes(room, focused, now)
     let redraw = false
     for i in 0..s.navigation.workspaces.len() {
         if refresh_preview_workspace(mut s, i, working, animate) { redraw = true }
@@ -12,13 +13,12 @@ fn refresh_preview_pulse(mut room: PreviewRoom, mut s: State, now: u64) -> bool 
     redraw
 }
 
-priv fn preview_working_routes(room: PreviewRoom, now: u64) -> Vec<str> {
+priv fn preview_working_routes(room: PreviewRoom, focused: Option<u64>, now: u64) -> Vec<str> {
     let routes = Vec.new<str>()
-    for chat in room.chats {
-        let .Some(turn) = chat.pending else { continue }
-        if std.u64.saturating_sub(now, turn.sent) < PREVIEW_REPLY_MS {
-            routes.push(chat.route())
-        }
+    for i in 0..room.chats.len() {
+        let chat = room.chats[i]
+        let running = chat.pending is .Some(turn) && std.u64.saturating_sub(now, turn.sent) < PREVIEW_REPLY_MS
+        if running || focused == .Some(i) { routes.push(chat.route()) }
     }
     move routes
 }

@@ -208,21 +208,30 @@ priv fn PreviewHome.read(home: PreviewHome, route: str) -> Option<Reply> {
     .None
 }
 
+fn PreviewRoom.followed_chat(room: PreviewRoom, reader: Reader) -> Option<u64> {
+    let .Some(page) = reader.reply else { return .None }
+    if reader.superseded || !page.ok || !page.following { return .None }
+    if page.route != reader.wanted || page.confirmed.is_empty() { return .None }
+
+    for i in 0..room.chats.len() {
+        let chat = room.chats[i]
+        if chat.confirmed == page.confirmed && chat.route() == page.route { return .Some(i) }
+    }
+    .None
+}
+
 fn refresh_preview_peer(mut room: PreviewRoom, mut s: State, now: u64) -> bool {
     if !s.demonstration || s.bots || s.peer_load.pending || split_peer(s) is .None { return false }
     let .Some(pair) = s.split else { return false }
+    let .Some(i) = room.followed_chat(pair.peer) else { return false }
     let .Some(page) = pair.peer.reply else { return false }
-    if !page.following || !page.ok || page.route != pair.peer.wanted { return false }
-    for i in 0..room.chats.len() {
-        if room.chats[i].route() != page.route || room.chats[i].confirmed != page.confirmed { continue }
-        room.chats[i].advance(now)
-        let chat = room.chats[i]
-        let cursor = chat.page_cursor()
-        if cursor <= page.cursor { return false }
-        let .Some(updated) = std.mem.replace(mut s.split, .None) else { return false }
-        updated.peer.reply = .Some(chat.page())
-        s.split = .Some(move updated)
-        return true
-    }
-    false
+
+    room.chats[i].advance(now)
+    let chat = room.chats[i]
+    if chat.page_cursor() <= page.cursor { return false }
+
+    let .Some(updated) = std.mem.replace(mut s.split, .None) else { return false }
+    updated.peer.reply = .Some(chat.page())
+    s.split = .Some(move updated)
+    true
 }

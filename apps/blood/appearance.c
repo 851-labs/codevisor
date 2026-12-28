@@ -22,6 +22,10 @@ uint64_t codevisor_dark_appearance(void) {
 }
 #endif
 
+uint64_t codevisor_window_visible(uint64_t host) {
+    return host != 0;
+}
+
 uint64_t codevisor_metal_source(uint8_t *output, uint64_t capacity) {
     (void)output;
     (void)capacity;

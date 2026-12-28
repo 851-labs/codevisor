@@ -15,6 +15,12 @@ uint64_t codevisor_pointer_in_band(uint64_t host, float height) {
     }
 }
 
+uint64_t codevisor_window_visible(uint64_t host) {
+    if (!host || !NSThread.isMainThread) return 0;
+    NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
+    return window.isVisible && !window.isMiniaturized && (window.occlusionState & NSWindowOcclusionStateVisible);
+}
+
 float codevisor_backing_scale(uint64_t host) {
     if (!host || !NSThread.isMainThread) return 1;
     NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);

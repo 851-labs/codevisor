@@ -1,0 +1,380 @@
+namespace codevisor
+
+priv struct PeerRefreshScene {
+    state: State
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(1280.0, 820.0)
+    shell: ui.FakeShell = ui.FakeShell {}
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+priv fn peer_snapshot(cursor: u64, following: bool, text: str) -> Reply {
+    Reply {
+        route: "main", ok: true, cursor, following, confirmed: "turn"
+        lines: [Line { user: false, text: text.clone() }]
+    }
+}
+
+priv fn peer_fixture() -> PeerRefreshScene {
+    let s = twin_state(true)
+    s.settings.server.connected = true
+    s.drafts[0].field.insert("Keep my draft")
+    s.reader.reply = .Some(peer_snapshot(7, true, "Working"))
+    let cmds = ui.Cmds.new<Msg>()
+    follow_chat(mut s, mut cmds)
+    assert cmds.len() == 1
+    assert focus_other(mut s, true)
+
+    let app = PeerRefreshScene { state: move s }
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    let _ = app.scene.eph.focus_to(source_editor_id(app.state).child("input"))
+    move app
+}
+
+priv fn close_peer_fixture(move app: PeerRefreshScene) {
+    std.sync.Channel.release(move app.requests)
+    std.sync.Channel.release(move app.replies)
+}
+
+priv fn PeerRefreshScene.frame(mut app: PeerRefreshScene, ms: u64) {
+    peer_refresh_frame(mut app.state, mut app.scene, app.requests, app.replies, ms)
+}
+
+priv fn PeerRefreshScene.expect_read(app: PeerRefreshScene) {
+    let .Some(watch) = app.state.peer_refresh else { assert false; return }
+    assert watch.phase is .Reading
+    assert app.state.peer_load.pending
+    assert app.requests.try_recv() is .Ok(route) && route == "main"
+}
+
+priv fn PeerRefreshScene.quiet(app: PeerRefreshScene) {
+    assert app.requests.try_recv() is .Err
+}
+
+priv fn PeerRefreshScene.complete(mut app: PeerRefreshScene, move reply: Reply) {
+    assert app.replies.try_send(move reply) is .Ok
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, app.requests, app.replies, true, mut cmds)
+    assert !app.state.peer_load.pending
+}
+
+priv fn PeerRefreshScene.expect_text(app: PeerRefreshScene, text: str) {
+    let .Some(pair) = app.state.split else { assert false; return }
+    let .Some(page) = pair.peer.reply else { assert false; return }
+    assert page.route == "main" && page.lines.len() == 1 && page.lines[0].text == text
+}
+
+test "a visible working chat follows independently after focus moves to the file and stops at completion" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    let generation = app.state.generation
+    let editor = source_editor_id(app.state).child("input")
+    assert app.scene.focused() == editor
+
+    app.frame(0)
+    app.frame(1099)
+    app.quiet()
+    app.frame(1100)
+    app.expect_read()
+    app.frame(4000)
+    app.quiet()
+    app.expect_text("Working")
+    app.complete(peer_snapshot(8, true, "Partial"))
+    app.expect_text("Partial")
+    app.frame(4000)
+    app.frame(5099)
+    app.quiet()
+    app.frame(5100)
+    app.expect_read()
+    app.complete(peer_snapshot(9, false, "Finished"))
+    app.expect_text("Finished")
+    app.frame(5100)
+    app.frame(20000)
+    app.quiet()
+
+    assert app.state.reader.wanted == "file:beta" && app.state.generation == generation
+    assert app.state.active_draft is .None && app.state.drafts[0].field.value() == "Keep my draft"
+    assert app.scene.focused() == editor
+}
+
+test "the peer yields to sidebar and active reads and releases the channel before retrying" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    app.state.pulse.pending = true
+    app.frame(1100)
+    app.quiet()
+    app.state.pulse.pending = false
+    app.state.reader.refresh = true
+    app.frame(1200)
+    app.quiet()
+
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, app.requests, app.replies, false, mut cmds)
+    assert app.requests.try_recv() is .Ok(route) && route == "file:beta"
+    app.frame(1300)
+    app.quiet()
+    let .Some(file) = app.state.reader.reply else { assert false; return }
+    let snapshot = file.clone()
+    app.complete(move snapshot)
+    app.frame(1400)
+    app.expect_read()
+    app.state.reader.refresh = true
+    app.complete(Reply { route: "main", ok: false })
+    app.expect_text("Working")
+    assert app.requests.try_recv() is .Ok(active) && active == "file:beta"
+}
+
+test "a timeout, older snapshot or changed reply identity cannot replace the peer or close the split" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    let ms = 0u64
+    for reason in ["timeout", "old", "wrong", "archive", "bot", "turn", "document"] {
+        app.frame(ms)
+        ms += 3000
+        app.frame(ms)
+        app.expect_read()
+        let reply = peer_snapshot(8, false, "Rejected")
+        if reason == "timeout" { reply.ok = false }
+        if reason == "old" { reply.cursor = 6 }
+        if reason == "wrong" { reply.route = "other" }
+        if reason == "archive" { reply.archived = true }
+        if reason == "bot" { reply.bot_scope = "bot" }
+        if reason == "turn" { reply.confirmed = "another" }
+        if reason == "document" { reply.document = .Some("file") }
+        app.complete(move reply)
+        app.expect_text("Working")
+        app.quiet()
+    }
+    app.frame(ms)
+    app.frame(ms + 3000)
+    app.expect_read()
+    app.complete(peer_snapshot(9, false, "Recovered"))
+    app.expect_text("Recovered")
+}
+
+test "unchanged peer snapshots back off and stop after 160 consecutive reads without progress" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    let ms = 0u64
+    for i in 0..160 {
+        app.frame(ms)
+        let delay = if i < 4 { 1100u64 } else { 3000u64 }
+        ms += delay
+        app.frame(ms - 1)
+        app.quiet()
+        app.frame(ms)
+        app.expect_read()
+        app.complete(peer_snapshot(7, true, "Unchanged cursor"))
+    }
+    app.frame(ms)
+    app.frame(ms + 30000)
+    app.quiet()
+    app.expect_text("Working")
+}
+
+test "a new generation of the same peer gets its own deadline and retired replies drain" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    assert focus_other(mut app.state, false)
+    assert focus_other(mut app.state, false)
+    app.frame(1100)
+    app.quiet()
+    app.frame(2200)
+    app.expect_read()
+
+    show_workspace(mut app.state, 0, .Some(2))
+    assert app.state.split is .None
+    app.complete(peer_snapshot(9, false, "Retired"))
+    assert app.state.reader.wanted == "other" && app.state.reader.reply is .None
+    assert app.requests.try_recv() is .Ok(route) && route == "other"
+}
+
+test "a changed workspace owner rejects a matching route even when the new split resolves" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    let .Some(pair) = std.mem.replace(mut app.state.split, .None) else { assert false; return }
+    pair.workspace = "replacement"
+    app.state.navigation.workspaces[0].id = "replacement"
+    app.state.split = .Some(move pair)
+    assert split_peer(app.state) is .Some
+    app.complete(peer_snapshot(8, false, "Foreign"))
+    app.expect_text("Working")
+}
+
+test "disconnected frames, preview rooms, missing peers and file panes never start a live poll" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.state.settings.server.connected = false
+    app.frame(0)
+    app.frame(3000)
+    app.quiet()
+    app.state.settings.server.connected = true
+    app.state.demonstration = true
+    app.frame(4000)
+    app.frame(7000)
+    app.quiet()
+    app.state.demonstration = false
+    app.frame(8000)
+    app.scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    app.frame(11000)
+    app.quiet()
+    assert focus_other(mut app.state, false)
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    app.frame(12000)
+    app.frame(15000)
+    app.quiet()
+}
+
+test "focus notifications during a peer refresh do not queue a second request or lose the first" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    let .Some(w) = app.state.peer_refresh else { assert false; return }
+    let .Waiting { due } = w.phase else { assert false; return }
+    assert due == 1100
+    assert idle_reader(app.state)
+    app.frame(1100)
+    let .Some(t) = app.state.peer_refresh else { assert false; return }
+    assert t.reads == 1
+    assert t.phase is .Reading
+    assert app.state.peer_load.pending
+    assert app.state.peer_load.wanted == "main"
+    assert app.requests.try_recv() is .Ok(route) && route == "main"
+}
+
+test "a loaded pane can receive typing before its pending peer refresh drains" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    let gen = app.state.generation
+    let cmds = ui.Cmds.new<Msg>()
+    tile(mut app.state, gen, .Switch, mut cmds)
+    assert app.state.reader.wanted == "main" && app.state.active_draft == .Some(0)
+    assert app.state.peer_load.pending && app.state.peer_load.superseded
+    let p = app.state.drafts[0].field
+    let line = DraftLine { target: .Some(0), start: 0, end: p.doc.len(), revision: p.doc.rev() }
+    draft_key(mut app.state, line, .Insert { text: "!" }, mut cmds)
+    app.complete(peer_snapshot(10, false, "Retired"))
+    assert app.state.reader.reply is .Some(page) && page.cursor == 7
+    assert app.requests.try_recv() is .Ok(active) && active == "main"
+    assert app.state.drafts[0].field.value() == "Keep my draft!"
+    app.complete(peer_snapshot(11, false, "Fresh"))
+    assert app.state.reader.reply is .Some(done) && done.cursor == 11
+    assert app.state.drafts[0].field.value() == "Keep my draft!"
+}
+
+priv fn PeerRefreshScene.queued(mut app: PeerRefreshScene, following: bool) {
+    let .Some(pair) = std.mem.replace(mut app.state.split, .None) else { assert false; return }
+    let initial = peer_snapshot(7, following, "Waiting")
+    initial.confirmed = ""
+    pair.peer.reply = .Some(move initial)
+    app.state.split = .Some(move pair)
+    let request = Submission { session: "main", ticket: "receipt", text: "Hello", retry: false }
+    app.state.drafts[0].delivery = .Some(Outgoing { request: move request, progress: .Accepted })
+}
+
+test "background confirmation only reconciles its own outstanding delivery and keeps following" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.queued(true)
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    app.complete(peer_snapshot(9, false, "Wrong ticket"))
+    app.expect_text("Waiting")
+    assert app.state.drafts[0].delivery is .Some
+    app.frame(1100)
+    app.frame(2200)
+    app.expect_read()
+    let reply = peer_snapshot(10, true, "Accepted")
+    reply.confirmed = "receipt"
+    app.complete(move reply)
+    app.expect_text("Accepted")
+    assert app.state.drafts[0].delivery is .None
+    assert app.state.drafts[0].field.value() == "Keep my draft"
+    app.frame(2200)
+    app.frame(3300)
+    app.expect_read()
+    let done = peer_snapshot(11, false, "Settled")
+    done.confirmed = "receipt"
+    app.complete(move done)
+    app.expect_text("Settled")
+    app.frame(6600)
+    app.quiet()
+}
+
+test "a peer can confirm an accepted delivery even before it first reports working" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.queued(false)
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    let reply = peer_snapshot(8, false, "Received")
+    reply.confirmed = "receipt"
+    app.complete(move reply)
+    app.expect_text("Received")
+    assert app.state.drafts[0].delivery is .None
+    app.frame(1100)
+    app.frame(8000)
+    app.quiet()
+}
+
+test "peer refresh yields to an unsent save and leaves keyboard ownership with the focused control" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    let stamp = SourceStamp { generation: app.state.generation, revision: 0, serial: 1 }
+    app.state.sources.save = .Some(SourceSave { key: "file:beta", text: "notes", stamp })
+    app.frame(1100)
+    app.quiet()
+    app.state.sources.save = .None
+    app.frame(1200)
+    app.expect_read()
+    let origin = ui.key("toolbar").child("button")
+    assert app.replies.try_send(peer_snapshot(8, false, "Updated")) is .Ok
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, app.requests, app.replies, true, mut cmds, origin)
+    app.expect_text("Updated")
+    assert cmds.len() == 0
+}
+
+test "occlusion cancels pending refresh without losing the visible peer or consuming foreground replies" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    peer_refresh_frame(mut app.state, mut app.scene, app.requests, app.replies, 1200, false)
+    assert app.state.peer_load.superseded && app.state.peer_refresh is .None
+    app.complete(peer_snapshot(8, false, "Hidden"))
+    app.expect_text("Working")
+    peer_refresh_frame(mut app.state, mut app.scene, app.requests, app.replies, 6000, false)
+    app.frame(6400)
+    app.quiet()
+    app.frame(7500)
+    app.expect_read()
+    app.complete(peer_snapshot(9, false, "Visible"))
+    app.expect_text("Visible")
+}
+
+test "a verified peer can end polling on an unchanged transcript cursor when its work settles" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    app.complete(peer_snapshot(7, false, "Working"))
+    app.frame(1600)
+    app.frame(8000)
+    app.quiet()
+    let .Some(pair) = app.state.split else { assert false; return }
+    assert pair.peer.reply is .Some(page) && !page.following
+}

@@ -31,11 +31,26 @@ export async function readJson(response, limit) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"))
 }
 
+export class UnsentPrompt extends Error {}
+
 export function worktreeWriter(record, live, stop, checkMachine) {
-  return async function write(method, path, body) {
+  return async function write(method, path, body, validate) {
     if (!live) throw new Error("Read-only worktree")
     stop.signal.throwIfAborted()
-    await checkMachine()
+    const prompt = method === "POST" && /^sessions\/[a-z0-9_-]+\/prompt$/i.test(path)
+    try {
+      await checkMachine()
+      if (validate) {
+        if (!prompt) throw new Error("Invalid prompt path")
+        const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
+        const page = await read(record.port, path.slice(0, -"/prompt".length), undefined, signal)
+        validate(page)
+        signal.throwIfAborted()
+      }
+    } catch (error) {
+      if (prompt) throw new UnsentPrompt("Chat changed before sending", { cause: error })
+      throw error
+    }
     const request = {
       method,
       headers: { "Content-Type": "application/json" },
@@ -44,7 +59,6 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       redirect: "error"
     }
     const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
-    const prompt = path.startsWith("sessions/") && path.endsWith("/prompt")
     let allowed = method === "POST" && path === "projects" ? [201] : [200, 201]
     if (
       method === "PATCH" ||

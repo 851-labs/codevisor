@@ -120,9 +120,15 @@ priv fn lab_draft_content() -> ui.Id {
 
 fn retain_lab_selection(mut lab: Lab, mut scene: ui.Scene<Msg>, clicked: bool = false) -> bool {
     if lab.closed || lab.page != .Composer { return false }
+    let leaving = lab.app.draft_focused
+    let changed = draft_focus(mut lab.app, mut scene, lab_draft_content())
+    if draft_tab_stops(mut scene, lab_draft_content(), clicked, leaving) is .Some(next) {
+        scene.input_with(mut lab, .Focus { id: next }, lab_draw, lab_on)
+        return true
+    }
     let id = scene.focused()
-    let .Some(change) = prompt_selection_change(lab.app, scene, lab_draft_content(), clicked) else { return false }
-    scene.edit_field_with(mut lab, id, change, lab_draw, lab_on)
+    let .Some(change) = prompt_selection_change(lab.app, scene, lab_draft_content(), clicked) else { return changed }
+    scene.edit_field_with(mut lab, id, change, lab_draw, lab_on) || changed
 }
 
 fn lab_flight(lab: Lab, w: f32, mut v: ui.View<Msg>) {

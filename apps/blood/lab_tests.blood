@@ -427,3 +427,15 @@ test "Playground paste and Shift Return follow a click and keyboard movement out
     assert app.lab.app.draft.value() == " X\nY\n 🌿\nsecond  "
     assert app.lab.flight.sent.is_empty()
 }
+
+test "Playground uses one tab stop for a multiline composer and preserves the selected text" {
+    let app = selected_lab_draft()
+    let before = "  🌿\nsecond  "
+    let _ = retain_lab_selection(mut app.lab, mut app.scene)
+    app.composer_input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert !prompt_row(app.scene, lab_draft_content(), app.scene.focused())
+    assert app.lab.app.draft.selected() == before
+    app.composer_input(.Key { key: .Tab })
+    assert app.scene.focused() == lab_input()
+    assert app.lab.app.draft.selected() == before
+}

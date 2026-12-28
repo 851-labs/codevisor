@@ -1,5 +1,13 @@
 namespace codevisor
 
+struct PreviewPhotoSend {
+    draft: u64
+    workspace: str
+    request: Submission
+    key: str = ""
+    revision: u64 = 0
+}
+
 fn preview_photo_keys(mut files: Vec<ChatFile>) {
     for i in 0..files.len() {
         if !files[i].image || !sample_photo_id(files[i].id) { continue }
@@ -16,6 +24,7 @@ fn inline_picture_key(s: State, key: str) -> bool {
 fn inline_picture_action(mut s: State, move action: PictureAction, mut cmds: ui.Cmds<Msg>) {
     if s.demonstration && !preview_photo_allows(action) { return }
 
+    let opening = action is .Open
     let previous = s.lightbox.revision
     picture_action(mut s, move action, mut cmds)
     if !s.demonstration || !showing_picture(s) || s.lightbox.revision == previous { return }
@@ -23,6 +32,89 @@ fn inline_picture_action(mut s: State, move action: PictureAction, mut cmds: ui.
     let revision = s.lightbox.revision
     let data = preview_photo_data(s.lightbox.items[s.lightbox.index])
     accept_picture(mut s, revision, move data)
+    track_preview_photo(mut s, opening)
+}
+
+fn PreviewPhotoSend.pictures(send: PreviewPhotoSend, s: State, current: GalleryItem) -> Vec<GalleryItem> {
+    let .Some(page) = s.reader.reply else { return [] }
+    if !send.owns(s, page) || send.revision != s.lightbox.revision || send.key != current.key { return [] }
+    let draft = s.drafts[send.draft]
+    if !send.request.files.contains(current.key) || draft.field.files.contains(current.key) { return [] }
+    if draft.delivery is .Some(out) {
+        if current.delivered || !send.pending(out, page) || !send.same_request(out.request) { return [] }
+        return picture_group(s, current.key, false)
+    }
+
+    if !send.confirmed(page) { return [] }
+    if !current.delivered && !matches_preview_picture(s.lightbox, current) { return [] }
+    picture_group(s, current.key, true)
+}
+
+priv fn track_preview_photo(mut s: State, opening: bool) {
+    let origin = std.mem.replace(mut s.lightbox.preview_send, .None)
+    if opening { origin = outgoing_preview_photo(s) }
+    let .Some(send) = origin else { return }
+    let current = s.lightbox.items[s.lightbox.index]
+    if !current.delivered {
+        let .Some(slot) = card_index(s.attachments, current.key) else { return }
+        if !matches_preview_card(s.attachments.cards[slot], current, s.lightbox.data) { return }
+    }
+    send.key = current.key.clone()
+    send.revision = s.lightbox.revision
+    s.lightbox.preview_send = .Some(move send)
+}
+
+priv fn outgoing_preview_photo(s: State) -> Option<PreviewPhotoSend> {
+    let current = s.lightbox.items[s.lightbox.index]
+    if current.delivered || s.lightbox.failed || s.lightbox.pending is .Some { return .None }
+    let .Some(i) = s.active_draft else { return .None }
+    let draft = s.drafts[i]
+    let .Some(out) = draft.delivery else { return .None }
+    if draft.field.files.contains(current.key) || !out.request.files.contains(current.key) { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    let send = PreviewPhotoSend { draft: i, workspace: draft.workspace.clone(), request: out.request.clone() }
+    if !send.owns(s, page) || !send.pending(out, page) { return .None }
+    .Some(move send)
+}
+
+priv fn PreviewPhotoSend.owns(send: PreviewPhotoSend, s: State, page: Reply) -> bool {
+    if !s.demonstration || s.reader.superseded || !page.ok || page.archived || !page.bot_scope.is_empty() { return false }
+    if s.active_draft != .Some(send.draft) || send.draft >= s.drafts.len() { return false }
+    let .Some(pane) = stable_pane(s) else { return false }
+    let .Some(i) = pane.workspace else { return false }
+    if s.navigation.workspaces[i].id != send.workspace { return false }
+    let draft = s.drafts[send.draft]
+    if draft.workspace != send.workspace || draft.route != send.request.session { return false }
+    s.reader.wanted == send.request.session && page.route == send.request.session
+}
+
+priv fn PreviewPhotoSend.pending(send: PreviewPhotoSend, out: Outgoing, page: Reply) -> bool {
+    if out.progress != .Sending && out.progress != .Accepted { return false }
+    let ticket = send.request.ticket
+    !ticket.is_empty() && page.ticket == ticket && page.confirmed != ticket
+}
+
+priv fn PreviewPhotoSend.same_request(send: PreviewPhotoSend, request: Submission) -> bool {
+    let original = send.request
+    request.session == original.session && request.ticket == original.ticket &&
+        request.text == original.text && request.files == original.files
+}
+
+priv fn PreviewPhotoSend.confirmed(send: PreviewPhotoSend, page: Reply) -> bool {
+    if !echoed_in(page, send.request) || page.edited == send.request.ticket { return false }
+    let found = false
+    for line in page.lines {
+        if line.outgoing != send.request.ticket {
+            for file in line.files {
+                if send.request.files.contains(file.id) || send.request.files.contains(file.preview) { return false }
+            }
+            continue
+        }
+        if found || !line.user || line.text != send.request.text { return false }
+        if !matches_preview_files(send.request.files, line.files) { return false }
+        found = true
+    }
+    found
 }
 
 priv fn preview_photo_allows(action: PictureAction) -> bool {

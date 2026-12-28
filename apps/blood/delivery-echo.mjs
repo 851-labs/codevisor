@@ -62,19 +62,20 @@ export function recordedPrompt(entry, page, first) {
 
 export async function priorEcho(entry, detail, older) {
   const first = (entry.tail?.sequence ?? -1) + 1
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(detail.eventCursor)) return "conflict"
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(detail.eventCursor))
+    return { status: "conflict" }
   let before = Number(detail.nextBefore)
   let cursor = detail.eventCursor
   for (let i = 0; i < 6 && Number.isSafeInteger(before) && before > first; i++) {
     const page = await older(before)
-    if (!validHistory(page, entry.route.id, cursor, before)) return "conflict"
+    if (!validHistory(page, entry.route.id, cursor, before)) return { status: "conflict" }
     const echo = recordedPrompt(entry, page, first)
-    if (echo !== "missing") return echo
+    if (echo !== "missing") return { status: echo, cursor: page.eventCursor }
     if (Number(page.nextBefore) !== page.items[0].sequence) break
     cursor = page.eventCursor
     before = page.items[0].sequence
   }
-  return "missing"
+  return { status: "missing" }
 }
 
 function refersTo(id, ticket) {

@@ -27,6 +27,7 @@ struct GalleryItem {
 
 struct Lightbox {
     items: Vec<GalleryItem> = []
+    preview_send: Option<PreviewPhotoSend> = .None
     index: u64 = 0
     generation: u64 = 0
     revision: u64 = 0
@@ -138,6 +139,7 @@ fn clear_picture(mut s: State) {
 fn close_picture(mut s: State) {
     if s.lightbox.items.is_empty() { return }
     clear_picture(mut s)
+    s.lightbox.preview_send = .None
     s.lightbox.items = []
     s.lightbox.index = 0
 }
@@ -146,7 +148,9 @@ fn check_picture(mut s: State) {
     if s.lightbox.items.is_empty() { return }
     if showing_picture(s) {
         let current = s.lightbox.items[s.lightbox.index]
-        let group = picture_group(s, current.key, current.delivered)
+        let group = if s.lightbox.preview_send is .Some(send) {
+            send.pictures(s, current)
+        } else { picture_group(s, current.key, current.delivered) }
         if !group.is_empty() {
             for i in 0..group.len() {
                 if group[i].key == current.key {

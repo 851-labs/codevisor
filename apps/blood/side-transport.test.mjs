@@ -112,13 +112,20 @@ function expired(prompt) {
   return { status: 422, body: { error: "Unknown attachment file: " + id } }
 }
 
-test("an explicit first-attempt rejection allows uploading the retained file again", async (t) => {
-  const { client, request, server, prompts } = await transport(t, {
-    send: (prompt, n) => (n === 1 ? expired(prompt) : undefined)
+async function rejectedOpening(t) {
+  const fixture = await transport(t, {
+    send(prompt, attempt) {
+      return attempt === 1 ? expired(prompt) : undefined
+    }
   })
-  const reply = await client.start(request)
+  const reply = await fixture.client.start(fixture.request)
   assert.equal(reply.delivery, "blocked")
-  const session = reply.side.id
+  assert.equal(fixture.prompts.length, 1)
+  return { ...fixture, session: reply.side.id }
+}
+
+test("an explicit first-attempt rejection allows uploading the retained file again", async (t) => {
+  const { client, request, server, prompts, session } = await rejectedOpening(t)
   const page = await client.open(session)
   assert.equal(page.ticket, request.ticket)
   assert.equal(server.files.length, 1)
@@ -127,6 +134,24 @@ test("an explicit first-attempt rejection allows uploading the retained file aga
   assert.equal(prompts[1].attachments[0].fileId, server.files[1].record.id)
   assert.notEqual(prompts[1].clientActionId, prompts[0].clientActionId)
   assert.equal(prompts[1].messageId, prompts[0].messageId)
+})
+
+test("an empty side chat loses its retained opening ticket when an agent connects", async (t) => {
+  const { client, nav, server, session, prompts } = await rejectedOpening(t)
+  const detail = server.pages.get("/v1/sessions/" + session)
+  const summary = nav.sessions.find((row) => row.id === session)
+  assert.equal(summary.agentSessionId, "")
+
+  summary.agentSessionId = "side-thread"
+  detail.session = structuredClone(summary)
+  nav.eventCursor++
+  detail.eventCursor++
+
+  const reopened = await client.open(session)
+  assert.equal(reopened.route, session)
+  assert.deepEqual(reopened.lines, [])
+  assert.equal(reopened.ticket, undefined)
+  assert.equal(prompts.length, 1)
 })
 
 test("a rejected retry cannot replace an upload after the original acceptance was uncertain", async (t) => {

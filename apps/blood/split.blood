@@ -65,7 +65,7 @@ fn split_peer(s: State) -> Option<Stop> {
 }
 
 priv fn resting(s: State) -> bool {
-    !s.peer_load.pending && !s.activity.read.pending && !s.reader.superseded &&
+    (!s.peer_load.pending || s.peer_load.superseded || reading_peer(s)) && !s.activity.read.pending && !s.reader.superseded &&
         s.reader.earlier.is_empty() && s.flight is .None && s.sources.save is .None &&
         s.closing is .None && s.sources.interaction.marked.is_empty() && !showing_picture(s)
 }

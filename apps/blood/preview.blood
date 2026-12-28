@@ -21,6 +21,8 @@ pub fn main() -> u8 {
 
 namespace codevisor
 
+priv const PREVIEW_DELIVERY_MS: u64 = 650
+
 struct PreviewPipe {
     room: PreviewRoom = PreviewRoom {}
     route: str = ""
@@ -34,7 +36,7 @@ fn PreviewPipe.tick(mut pipe: PreviewPipe, requests: std.sync.Channel<str>, repl
             let .Ok(route) = requests.try_recv() else { return }
             let sending = route.starts_with("@send:") || route.starts_with("@launch:")
             pipe.route = move route
-            pipe.due = if sending { now + 650 } else { now }
+            pipe.due = if sending { now + PREVIEW_DELIVERY_MS } else { now }
         }
         if now < pipe.due { return }
         let request = std.mem.replace(mut pipe.route, "")

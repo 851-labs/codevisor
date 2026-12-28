@@ -50,6 +50,10 @@ priv fn slim_field(s: State, field: Prompt, width: f32, mut v: ui.View<Msg>) {
             }
         }
         v.col("content", ui.Box { pad, style }) { mut v =>
+            if s.draft_focused {
+                let top = pad.top + if strip > 0.0 { strip + SLIM_GAP } else { 0.0 }
+                paint_draft_selection(mut v, field, layout, ui.Rect.new(pad.left, top, text_width, PROMPT_LINE_HEIGHT))
+            }
             if strip > 0.0 {
                 attachment_strip(s, s.active_draft, field, text_width, strip, mut v)
                 v.spacer("below-files", .Fill, .Fixed(SLIM_GAP))

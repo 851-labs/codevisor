@@ -127,6 +127,19 @@ test "a rapid click after Select All on a trailing empty line preserves precedin
     assert app.state.draft.value() == "one\nX"
 }
 
+test "Right after Select All collapses the draft selection even on a trailing empty row" {
+    for redraw in [false, true] {
+        let app = new_chat_draft("one\n")
+        app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+        if redraw { app.step() }
+        assert app.state.draft.selected() == "one\n"
+
+        app.input(.Key { key: .Right })
+        app.input(.Commit { text: "X" })
+        assert app.state.draft.value() == "one\nX"
+    }
+}
+
 test "an immediate Return on another row submits the whole draft exactly once" {
     let app = draft_scene(live_chat())
     let first = center_id().child("draft-0").child("card").child("content").child("draft-line-0")
@@ -142,4 +155,95 @@ test "a single line click followed by Option Return uses the latest caret" {
     app.click(draft_id(.None))
     app.input(.Key { key: .Enter, mods: ui.Mods { opt: true } })
     assert app.state.draft.value() == "\none"
+}
+
+test "Tab and Shift Tab leave a multiline draft in one step and preserve its selection on return" {
+    for shift in [true, false] {
+        let state = State { sidebar: false }
+        state.attachments.enabled = true
+        state.draft.insert("one\ntwo\nthree")
+        if shift { state.draft.select(1, 12) }
+        else { state.draft.select(12, 1) }
+        let selection = state.draft.selection
+        let app = draft_scene(move state)
+        let input = draft_id(.None)
+        assert app.scene.focused() == input
+
+        let sidebar = PanelHint.Toggle { control: .ShowSidebar }
+        let neighbor = if shift { sidebar.target(app.state) } else { attachment_anchor(.None).child("button") }
+        app.input(.Key { key: .Tab, mods: ui.Mods { shift } })
+        app.step()
+        assert app.scene.focused() == neighbor && app.scene.focus_visible()
+        assert app.state.draft.selection.anchor == selection.anchor
+        assert app.state.draft.selection.caret == selection.caret
+
+        app.input(.Key { key: .Tab, mods: ui.Mods { shift: !shift } })
+        app.step()
+        assert app.scene.focused() == input
+        assert app.state.draft.selection.anchor == selection.anchor
+        assert app.state.draft.selection.caret == selection.caret
+        assert app.state.draft.value() == "one\ntwo\nthree"
+    }
+}
+
+priv fn DraftScene.selected_rows(app: DraftScene) -> Vec<ui.Rect> {
+    let content = center_id().child("form").child("card").child("content")
+    let bounds = work_rect(app.scene, content)
+    let decl = app.scene.slab.v.decl
+    let rows = Vec.new<ui.Rect>()
+    let .Some(node) = decl.find(content) else { assert false; return [] }
+    for paint in decl.paints {
+        if paint.node == node && paint.mark.at.h == 16.0 {
+            let r = paint.mark.at
+            rows.push(ui.Rect.new(bounds.x + r.x, bounds.y + r.y, r.w, r.h))
+        }
+    }
+    move rows
+}
+
+test "a whole draft selection paints the full preceding lines including blank lines and no duplicate on the caret row" {
+    let app = new_chat_draft("One\n\nThree")
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.step()
+    let lines = app.selected_rows()
+    assert lines.len() == 2
+    let card = center_id().child("form").child("card").child("content")
+    let first = work_rect(app.scene, card.child("draft-line-0"))
+    let second = work_rect(app.scene, card.child("draft-line-1"))
+    assert lines[0].x == first.x && lines[0].y == first.y && lines[0].w == first.w
+    assert lines[1].x == second.x && lines[1].y == second.y && lines[1].w == second.w
+    app.input(.Key { key: .Tab })
+    app.step()
+    assert app.selected_rows().is_empty()
+    assert app.state.draft.selected() == "One\n\nThree"
+}
+
+test "reversed composer selection extends the active line past its newline and stops inside the final word" {
+    let app = new_chat_draft("alpha\nendings")
+    app.state.draft.select(9, 2)
+    app.scene.invalidate()
+    app.step()
+    let lines = app.selected_rows()
+    let first = work_rect(app.scene, draft_id(.None))
+    assert lines.len() == 2
+    assert lines[0].x > first.x + 20.0 && lines[0].right() == first.right()
+    assert lines[0].y == first.y
+    assert lines[1].x == first.x && lines[1].y == first.bottom()
+    assert lines[1].w > 10.0 && lines[1].w < 32.0
+    app.input(.Key { key: .Left })
+    app.step()
+    assert app.selected_rows().is_empty()
+}
+
+test "keyboard navigation crosses the glass without visiting its pointer shields" {
+    let s = long_chat()
+    s.link_target = "https://example.org"
+    let app = draft_scene(move s)
+    app.step()
+    let dismiss = center_id().child("links").child("link").child("dismiss")
+    assert app.scene.rect_of(dismiss) is .Some
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == dismiss
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == draft_id(.Some(0))
 }

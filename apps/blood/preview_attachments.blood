@@ -36,6 +36,18 @@ fn preview_files(ids: Vec<str>) -> Option<Vec<ChatFile>> {
     .Some(move files)
 }
 
+fn matches_preview_files(ids: Vec<str>, files: Vec<ChatFile>) -> bool {
+    if files.len() != ids.len() { return false }
+    let .Some(expected) = preview_files(ids) else { return false }
+    preview_photo_keys(mut expected)
+    for i in 0..files.len() {
+        let file = files[i]
+        if file.id != expected[i].id || file.name != expected[i].name { return false }
+        if file.image != expected[i].image || file.preview != expected[i].preview { return false }
+    }
+    true
+}
+
 fn demo_file(id: str) -> bool {
     if id.starts_with(DEMO_PHOTO) { return demo_serial(id, DEMO_PHOTO.len()) }
     if id.starts_with(DEMO_NOTES) { return demo_serial(id, DEMO_NOTES.len()) }
@@ -174,4 +186,19 @@ fn sample_photo_id(key: str) -> bool {
 fn preview_photo_data(item: GalleryItem) -> PictureData {
     if !sample_photo_id(item.key) || item.name != demo_filename(item.key) { return PictureData {} }
     alpine_photo(moonlit(item.key))
+}
+
+fn matches_preview_card(card: Attachment, item: GalleryItem, data: PictureData) -> bool {
+    if !card.sample || card.file.id != item.key || card.file.name != item.name { return false }
+    if !valid_picture(data) || card.file.width != data.width || card.file.height != data.height { return false }
+    if card.file.rgba.is_empty() { return !card.image.is_none() }
+    selection_pixels(card.file) == data.pixels
+}
+
+fn matches_preview_picture(box: Lightbox, item: GalleryItem) -> bool {
+    if box.failed || box.pending is .Some { return false }
+    let expected = preview_photo_data(item)
+    if !valid_picture(expected) || box.data.width != expected.width || box.data.height != expected.height { return false }
+    if box.data.pixels.is_empty() { return !box.image.is_none() }
+    box.data.pixels == expected.pixels
 }
