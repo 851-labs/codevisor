@@ -24,7 +24,18 @@ function stageMac(root, env) {
   const source = directory(root, "tmp", "blood", "preview", bundle, "Contents")
   const binary = input(directory(source, "MacOS"), product)
   checkMachO(binary)
-  const files = documents(root, sdk, directory(source, "Resources"))
+  const resources = directory(source, "Resources")
+  const files = documents(root, sdk, resources)
+  const icon = input(resources, "Preview.icns")
+  const original = input(directory(root, "apps", "blood", "brand"), "Preview.icns")
+  if (
+    icon.toString("ascii", 0, 4) !== "icns" ||
+    icon.length < 8 ||
+    icon.readUInt32BE(4) !== icon.length ||
+    !icon.equals(original)
+  )
+    throw new Error("Expected the Blood application icon")
+  files["Preview.icns"] = icon
 
   const output = freshOutput(root)
   const contents = createDirectory(createDirectory(output, bundle), "Contents")
@@ -117,6 +128,7 @@ export function releasePlist(env) {
   <key>CFBundleIdentifier</key><string>com.851labs.Codevisor.Blood.Preview</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>${product}</string>
+  <key>CFBundleIconFile</key><string>Preview.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.${run}</string>
   <key>CFBundleVersion</key><string>${run}.${attempt}</string>

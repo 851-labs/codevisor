@@ -33,3 +33,9 @@ The Mac bundle ID is `com.851labs.Codevisor.Blood.Preview`. Verify a downloaded 
 ## Local verification
 
 Run `node apps/blood/dev.mjs preview --build-only` to compile just the preview. The CI staging scripts expect fresh checkout and output directories, all SDK notices, an absolute `BLOOD_BIN`, `BLOOD_CACHE_DIR`, and positive `GITHUB_RUN_NUMBER` and `GITHUB_RUN_ATTEMPT` values. Use the CI workflow for actual distribution. Keep downloaded SDK archives and signing material outside the repository.
+
+## App artwork
+
+Edit [Preview.svg](../brand/Preview.svg), then run `node apps/blood/brand/generate.mjs` at the checkout root on macOS with the repository dependencies installed. Commit the source and both generated icons together. The generator uses Sharp and the system `iconutil`. CI uses the checked-in files.
+
+The Mac signing job compares the packaged icon with the one in the release commit. On Windows the preview build decodes each PNG, embeds the ten resolutions in the executable, checks the resources and loads each size through the OS. Only the executable and its normal runtime files ship.

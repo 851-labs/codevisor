@@ -81,13 +81,15 @@ test("macOS ships a fresh preview bundle with release metadata and only distribu
   const executable = join(staged, "MacOS", "Codevisor Blood")
   assert.deepEqual(readFileSync(executable), binary)
   if (process.platform !== "win32") assert.ok(statSync(executable).mode & 0o100)
-  checkDocuments(join(staged, "Resources"))
+  checkDocuments(join(staged, "Resources"), ["Preview.icns"])
+  assert.deepEqual(readFileSync(join(staged, "Resources/Preview.icns")), appIcon)
 
   const plist = readFileSync(join(staged, "Info.plist"), "utf8")
   const fields = plist.matchAll(/<key>([^<]+)<\/key>\s*<string>([^<]*)<\/string>/g)
   const values = Object.fromEntries(Array.from(fields, ([, key, value]) => [key, value]))
   assert.equal(values.CFBundleIdentifier, "com.851labs.Codevisor.Blood.Preview")
   assert.equal(values.CFBundleName, "Codevisor Blood")
+  assert.equal(values.CFBundleIconFile, "Preview.icns")
   assert.equal(values.CFBundleExecutable, "Codevisor Blood")
   assert.equal(values.CFBundlePackageType, "APPL")
   assert.equal(values.CFBundleShortVersionString, "0.1.731")
@@ -135,6 +137,7 @@ test("linked build and distribution directories cannot redirect staging", (t) =>
 
   rmSync(resources, { recursive: true })
   put(resources, "ThirdPartyNotices.txt", "syntax")
+  put(resources, "Preview.icns", appIcon)
   const redirected = join(sdk, "redirected")
   mkdirSync(redirected)
   symlinkSync(redirected, dirname(output), "junction")
@@ -262,6 +265,17 @@ function workspace(t) {
   return { root, sdk, build: join(root, "tmp/blood/preview"), output: join(root, "dist/blood") }
 }
 
+const appIcon = readFileSync(new URL("../brand/Preview.icns", import.meta.url))
+
+test("staging refuses an icon different from the reviewed Mac artwork", (t) => {
+  const { options, contents, output } = macBuild(t)
+  const edited = Buffer.from(appIcon)
+  edited[edited.length - 1] ^= 1
+  put(contents, "Resources/Preview.icns", edited)
+  assert.throws(() => stageBlood(options), /application icon/)
+  assert.equal(existsSync(output), false)
+})
+
 function macBuild(t) {
   const workspacePaths = workspace(t)
   const { root, sdk, build } = workspacePaths
@@ -275,6 +289,8 @@ function macBuild(t) {
   const binary = machO()
   const path = put(contents, "MacOS/Codevisor Blood", binary)
   put(contents, "Resources/ThirdPartyNotices.txt", "syntax\r\n")
+  put(contents, "Resources/Preview.icns", appIcon)
+  put(root, "apps/blood/brand/Preview.icns", appIcon)
   return { ...workspacePaths, options, contents, binary, path }
 }
 
