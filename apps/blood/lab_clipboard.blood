@@ -1,0 +1,43 @@
+namespace codevisor
+
+fn lab_dispatch(mut lab: Lab, host: u64, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { ui.WindowHost } {
+    if host == 0 { return lab_on(mut lab, move msg, move cmds) }
+
+    let payload = lab_copy_text(lab, msg)
+    if !payload.is_empty() {
+        let written = ui.engine.host_clipboard_write(host, payload)
+        lab_copy_result(mut lab, msg, written, mut cmds)
+        return move cmds
+    }
+    if msg is .PasteDraft { line } && lab_active_line(lab, line) {
+        let text = ui.engine.host_clipboard_read(host)
+        lab_paste_result(mut lab, text, mut cmds)
+        return move cmds
+    }
+    lab_on(mut lab, move msg, move cmds)
+}
+
+priv fn lab_active_line(lab: Lab, line: DraftLine) -> bool {
+    !lab.closed && lab.page == .Composer && line.target is .None && active_line(lab.app, line)
+}
+
+priv fn lab_copy_text(lab: Lab, msg: Msg) -> view str from { lab, msg } {
+    if msg is .DraftKey { line, key: .Cut } && lab_active_line(lab, line) {
+        return lab.app.draft.selected()
+    }
+    if lab.closed || lab.page != .Composer { return "" }
+    if msg is .CopyCode { text } && text == lab.app.draft.selected() { return text }
+    ""
+}
+
+priv fn lab_copy_result(mut lab: Lab, msg: Msg, written: bool, mut cmds: ui.Cmds<Msg>) {
+    if !written { return }
+    if msg is .DraftKey { line, key: .Cut } && lab_active_line(lab, line) {
+        lab_draft_key(mut lab, .Cut, mut cmds)
+    }
+}
+
+priv fn lab_paste_result(mut lab: Lab, text: Option<str>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(value) = text else { return }
+    if !value.is_empty() { lab_draft_key(mut lab, .Insert { text: value.clone() }, mut cmds) }
+}

@@ -2,6 +2,15 @@
 
 This experimental native desktop client uses Blood and its UI package. It runs independently of the shipping clients. Development has been verified on Apple silicon and Windows x64 with Blood 0.0.24.
 
+## Standalone preview
+
+Download the Mac or Windows archive on the [Blood preview release](https://github.com/851-labs/codevisor/releases?q=blood-preview-&expanded=true). This offline build includes a sample workspace and simulated replies. It runs without a server, an account, Node or the Blood compiler. Changes disappear when you quit.
+
+- On Apple silicon, unzip and open **Codevisor Blood**. Requires macOS 15 or newer.
+- On x64 Windows, extract the whole ZIP, then launch **Codevisor Blood.exe**. This build is unsigned. Install the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) if required.
+
+Send a message to the sample project, follow a source link, or open **UI Playground** from the sidebar or command palette. To try the same entry point from source, run `node apps/blood/dev.mjs preview --dev`. See [building and publishing a preview](ci/README.md) for the release checks, limitations and SHA-256 verification.
+
 ## UI playground
 
 Run the interactive gallery or export a local frame. Both use the same Blood drawing code as the app.

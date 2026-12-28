@@ -1,0 +1,148 @@
+namespace codevisor
+
+struct PreviewChat {
+    index: u64
+    home: PreviewHome
+    title: str
+    lines: Vec<Line> = []
+    cursor: u64 = 0
+    confirmed: str = ""
+    pending: Option<u64> = .None
+}
+
+priv const PREVIEW_LINES: u64 = 32
+priv const PREVIEW_REPLY_MS: u64 = 800
+
+fn preview_chats() -> Vec<PreviewChat> {
+    let home = PreviewHome { index: 0, example: true }
+    let intro = PreviewChat { index: 0, home, title: "Cycle through themes" }
+    intro.seed("How would you build a three-way theme switch in Blood?", theme_example())
+    let tests = PreviewChat { index: 1, home, title: "Test the cycle" }
+    tests.seed("What if the switch skips a theme?", test_example())
+    [move intro, move tests]
+}
+
+fn PreviewChat.route(chat: PreviewChat) -> str { "chat-${chat.index}" }
+
+fn PreviewChat.page(chat: PreviewChat) -> Reply {
+    let page = Reply {
+        route: chat.route(), ok: true, harness: PREVIEW_HARNESS, model: PREVIEW_LABEL
+        lines: chat.lines.clone(), cursor: chat.cursor, confirmed: chat.confirmed.clone()
+        following: chat.pending is .Some, ticket: chat.ticket()
+    }
+    for file in chat.home.files() {
+        page.links.push(FileLink { href: file.title.clone(), tab: file.clone() })
+    }
+    move page
+}
+
+fn PreviewChat.accept(mut chat: PreviewChat, send: Submission, now: u64) -> bool {
+    if chat.pending is .Some {
+        return send.ticket.starts_with("send-") && send.ticket == chat.confirmed &&
+            !chat.lines.is_empty() && chat.lines[chat.lines.len() - 1].text == send.text
+    }
+    if send.retry || send.ticket != chat.ticket() { return false }
+    chat.submit(send.ticket, send.text, now)
+    true
+}
+
+fn PreviewChat.submit(mut chat: PreviewChat, ticket: str, text: str, now: u64) {
+    if chat.lines.len() >= PREVIEW_LINES {
+        let _ = chat.lines.remove(0) catch { NotFound {} => return }
+        let _ = chat.lines.remove(0) catch { NotFound {} => return }
+    }
+    chat.prompt(text, ticket)
+    chat.confirmed = ticket.clone()
+    chat.pending = .Some(now)
+}
+
+fn PreviewChat.advance(mut chat: PreviewChat, now: u64) {
+    let .Some(sent) = chat.pending else { return }
+    if std.u64.saturating_sub(now, sent) < PREVIEW_REPLY_MS { return }
+    let text = chat.lines[chat.lines.len() - 1].text
+    let answer = preview_answer(text, chat.home.example, chat.cursor)
+    chat.respond(move answer)
+    chat.pending = .None
+}
+
+priv fn PreviewChat.ticket(chat: PreviewChat) -> str {
+    if chat.pending is .Some { return "" }
+    "send-${chat.index}-${chat.cursor}"
+}
+
+priv fn PreviewChat.seed(mut chat: PreviewChat, prompt: str, move answer: str) {
+    chat.prompt(prompt, "")
+    chat.respond(move answer)
+}
+
+priv fn PreviewChat.prompt(mut chat: PreviewChat, text: str, ticket: str) {
+    chat.cursor += 1
+    chat.lines.push(Line {
+        user: true, text: text.clone(), outgoing: ticket.clone(), message: "line-${chat.index}-${chat.cursor}"
+    })
+}
+
+priv fn PreviewChat.respond(mut chat: PreviewChat, move answer: str) {
+    chat.cursor += 1
+    chat.lines.push(Line {
+        user: false, text: "**${PREVIEW_LABEL}** · ${answer}", message: "line-${chat.index}-${chat.cursor}"
+    })
+}
+
+priv fn preview_answer(text: str, example: bool, cursor: u64) -> str {
+    if PickerSearch.new("test").matches(text) {
+        if example { return test_example() }
+        return "A useful test for a toggle checks both directions. That catches a switch that can turn on only once.\n\n~~~blood\nfn toggle(on: bool) -> bool { !on }\n\ntest \"two taps restore the switch\" {\n    assert toggle(false)\n    assert !toggle(true)\n}\n~~~"
+    }
+    if PickerSearch.new("split").matches(text) || PickerSearch.new("side chat").matches(text) {
+        return "Choose **Split Right** in the command palette, then **Side Chat**. Each pane keeps its own draft. Switch back to the first pane to pick up where you left off."
+    }
+    if example && PickerSearch.new("theme").matches(text) { return theme_example() }
+    if PickerSearch.new("motion").matches(text) || cursor % 4 == 3 {
+        return "Open **UI Playground** from the sidebar and choose **Motion**. Drag the slider to follow the message from the composer to its bubble, then replay it at a slower speed."
+    }
+    if example {
+        return "Try tracing `cycle(.Dark)` in [theme.blood](theme.blood). The result is `.System`, so the next click returns to `.Light`. Send **tests** to see how each step is checked."
+    }
+    "Blood returns the value of the last expression. This switch flips a Boolean without changing its input. Send **tests** to see how to check both states.\n\n~~~blood\nfn toggle(on: bool) -> bool { !on }\n~~~"
+}
+
+fn PreviewHome.files(home: PreviewHome) -> Vec<Tab> {
+    if !home.example { return [] }
+    [
+        Tab { id: "preview:theme-${home.index}", title: "theme.blood", kind: "file", format: "blood", folder: home.folder() },
+        Tab { id: "preview:tests-${home.index}", title: "theme_tests.blood", kind: "file", format: "blood", folder: home.folder() }
+    ]
+}
+
+fn preview_source(name: str) -> str {
+    let code = "namespace themes\n\n"
+    if name == "theme.blood" { code.push(theme_code()) }
+    else { code.push(test_code()) }
+    code.push("\n")
+    move code
+}
+
+priv fn theme_example() -> str {
+    let code = theme_code()
+    "One enum covers all three choices. In [theme.blood](theme.blood), each branch of `match` gives the next theme.\n\n~~~blood\n${code}\n~~~\n\nOpen [theme_tests.blood](theme_tests.blood) to see the cycle in action, or send **tests** for a walkthrough. Messages stay in this window."
+}
+
+priv fn test_example() -> str {
+    let code = test_code()
+    "A switch stuck on System would pass a test that checked only the final state. [theme_tests.blood](theme_tests.blood) checks every transition in [theme.blood](theme.blood).\n\n~~~blood\n${code}\n~~~"
+}
+
+priv fn theme_code() -> str {
+    let code = "@derive(Copy, Eq) enum Theme { System, Light, Dark }\n\n"
+    code.push("fn cycle(theme: Theme) -> Theme {\n    match theme {\n")
+    code.push("        .System => .Light\n        .Light => .Dark\n        .Dark => .System\n    }\n}")
+    move code
+}
+
+priv fn test_code() -> str {
+    let code = "test \"each click advances one theme\" {\n"
+    code.push("    assert cycle(.System) == .Light\n    assert cycle(.Light) == .Dark\n")
+    code.push("    assert cycle(.Dark) == .System\n}")
+    move code
+}

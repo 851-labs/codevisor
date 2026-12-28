@@ -1,0 +1,36 @@
+namespace codevisor
+
+test "Reopening the secondary Playground keeps playback and theme until Command-W closes it" {
+    let panel = LabWindow {
+        window: ui.Window.headless(.Light)
+        scene: ui.Scene.new<Msg>(480.0, 760.0)
+        lab: Lab { page: .Motion }
+    }
+    panel.lab.app.colors = palette(false)
+    panel.scene.prefer(.Instant)
+    let workspace = ui.key("lab").child("workspace")
+    let play = workspace.child("motion").child("player").child("play")
+    let theme = workspace.child("bar").child("theme").child("button")
+    let host = LabHost {}
+
+    provide { ui.WindowHost, SystemAppearance } {
+        panel.present_lab(1.0, 100)
+        panel.scene.input_with(mut panel.lab, .Activate { id: play }, lab_draw, lab_on)
+        panel.scene.input_with(mut panel.lab, .Activate { id: theme }, lab_draw, lab_on)
+        panel.present_lab(2.0, 150)
+        assert panel.window.core.theme is .Dark && panel.lab.app.density == 2.0
+
+        host.active = .Some(move panel)
+        host.open(false, "")
+        let .Some(reused) = std.mem.replace(mut host.active, .None) else { assert false; return }
+        assert reused.lab.app.colors.dark && reused.lab.page == .Motion
+        assert reused.lab.flight.playing && reused.lab.flight.elapsed == 50
+        let close = ui.Input.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }
+        reused.scene.input_with(mut reused.lab, close, lab_draw, lab_on)
+        assert reused.lab.closed && !reused.lab.app.settings.close_main
+
+        host.active = .Some(move reused)
+        host.tick()
+        assert host.active is .None
+    }
+}

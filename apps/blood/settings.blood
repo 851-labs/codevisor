@@ -234,7 +234,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
             if s.settings.history.current == .General { set_preference(mut s.settings, key) }
         }
         .Permission { index } => {
-            if std.os.macos() && index >= 1 && index <= 4 &&
+            if settings_can_open_permissions(s) && index >= 1 && index <= 4 &&
                 (s.settings.history.current == .General || (s.settings.history.current == .Notifications && index == 4)) {
                 s.settings.permission = index
             }

@@ -1,0 +1,186 @@
+name: Blood preview
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-blood.yml
+      - .node-version
+      - LICENSE
+      - scripts/release/codesign-with-timestamp-retry.sh
+      - apps/blood/**
+      - apps/desktop/dev-*.mjs
+      - apps/desktop/syntax/**
+      - packages/swift/CodeHighlighter/**
+      - packages/swift/CodevisorTheming/Sources/CodevisorTheming/Resources/Themes/**
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Sign, notarize and publish a separate Blood prerelease from protected main
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-preview-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: "false"
+
+jobs:
+  mac:
+    if: github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+      attempt: ${{ steps.build.outputs.attempt }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install the pinned Blood toolchain
+        run: node apps/blood/ci/install.mjs
+      - name: Test and package the offline preview
+        id: build
+        run: node apps/blood/ci/build.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: upload
+        with:
+          name: blood-signing-input-${{ github.run_attempt }}
+          path: dist/preview/unsigned-macOS-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  windows:
+    if: github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+      attempt: ${{ steps.build.outputs.attempt }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install the pinned Blood toolchain
+        run: node apps/blood/ci/install.mjs
+      - name: Test and package the offline preview
+        id: build
+        run: ./apps/blood/ci/windows.ps1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: upload
+        with:
+          name: blood-windows-${{ github.run_attempt }}
+          path: dist/preview/Codevisor-Blood-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  sign:
+    if: >-
+      github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [mac, windows]
+    runs-on: macos-26
+    timeout-minutes: 50
+    outputs:
+      sha256: ${{ steps.notarize.outputs.sha256 }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            apps/blood/ci
+            scripts/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: ${{ needs.mac.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - name: Verify the exact tested Mac bundle before signing
+        env:
+          BLOOD_BUILD_ATTEMPT: ${{ needs.mac.outputs.attempt }}
+          BLOOD_BUILD_SHA256: ${{ needs.mac.outputs.sha256 }}
+        run: node apps/blood/ci/verify.mjs
+      - name: Sign with the team Developer ID Application certificate
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: bash apps/blood/ci/macos.sh sign
+      - name: Notarize, staple and check the unpacked distribution
+        id: notarize
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: bash apps/blood/ci/macos.sh notarize
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: upload
+        with:
+          name: blood-mac-${{ github.run_attempt }}
+          path: dist/Codevisor-Blood-macOS-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    if: >-
+      github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [windows, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            apps/blood/ci
+            scripts/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          merge-multiple: true
+          path: dist/mac
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: ${{ needs.windows.outputs.artifact }}
+          merge-multiple: true
+          path: dist/windows
+      - name: Publish verified preview archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_SHA256: ${{ needs.sign.outputs.sha256 }}
+          WINDOWS_SHA256: ${{ needs.windows.outputs.sha256 }}
+        run: node apps/blood/ci/publish.mjs

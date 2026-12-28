@@ -1,0 +1,107 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+[[ "$GITHUB_REPOSITORY" = 851-labs/codevisor && "$GITHUB_REF" = refs/heads/main ]]
+[[ "$GITHUB_EVENT_NAME" = workflow_dispatch && "$GITHUB_REF_PROTECTED" = true ]]
+[[ "$RUNNER_ENVIRONMENT" = github-hosted && "$RUNNER_OS" = macOS && "$RUNNER_ARCH" = ARM64 ]]
+[[ "$RUNNER_TEMP" = /* && -d "$RUNNER_TEMP" ]]
+[[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+
+work="$(mktemp -d "$RUNNER_TEMP/blood-apple.XXXXXXXX")"
+keychain="$work/preview.keychain-db"
+app="dist/sign/Codevisor Blood.app"
+output=dist/Codevisor-Blood-macOS-arm64.zip
+bundle=com.851labs.Codevisor.Blood.Preview
+
+cleanup() {
+  if [[ -f "$keychain" ]]; then
+    security delete-keychain "$keychain" || echo 'Temporary keychain could not be deregistered' >&2
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+verify_signature() {
+  codesign --verify --strict --deep -R="anchor apple generic and identifier \"$bundle\" and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$1"
+  codesign -dvvv "$1" 2>"$work/signature"
+  grep -Eq '^CodeDirectory .+flags=0x[0-9a-f]+\(runtime\)' "$work/signature"
+  grep -Eq '^Authority=Developer ID Application: ' "$work/signature"
+  grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" "$work/signature"
+  grep -Eq '^Timestamp=.' "$work/signature"
+}
+
+sign() {
+  : "${APPLE_CERTIFICATE_BASE64:?Missing Developer ID certificate}"
+  : "${APPLE_CERTIFICATE_PASSWORD:?Missing certificate password}"
+  [[ -f "$app/Contents/MacOS/Codevisor Blood" && ! -L "$app" ]]
+  local password identities
+  password="$(openssl rand -hex 32)"
+  printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 --decode >"$work/signing.p12"
+  unset APPLE_CERTIFICATE_BASE64
+  security create-keychain -p "$password" "$keychain"
+  security set-keychain-settings -lut 900 "$keychain"
+  security unlock-keychain -p "$password" "$keychain"
+  security import "$work/signing.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -f pkcs12 -T /usr/bin/codesign
+  unset APPLE_CERTIFICATE_PASSWORD
+  rm "$work/signing.p12"
+  security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+  identities="$(security find-identity -v -p codesigning "$keychain" |
+    awk -v team="$APPLE_TEAM_ID" '/"Developer ID Application: / && index($0, "(" team ")\"") { print $2 }')"
+  if [[ ! "$identities" =~ ^[A-F0-9]{40}$ ]]; then
+    echo "A unique, valid Developer ID Application identity from the expected team is required" >&2
+    exit 1
+  fi
+  umask 022
+  bash scripts/release/codesign-with-timestamp-retry.sh --force --keychain "$keychain" --sign "$identities" --options runtime --timestamp "$app"
+  verify_signature "$app"
+}
+
+staple() {
+  local step
+  for step in 1 2 3 4 5; do
+    xcrun stapler staple "$app" && return 0
+    echo "Checking for ticket propagation (attempt $step)" >&2
+    sleep 30
+  done
+  return 1
+}
+
+notarize() {
+  verify_signature "$app"
+  : "${APP_STORE_CONNECT_API_KEY_BASE64:?Missing notary API key}"
+  : "${APP_STORE_CONNECT_API_KEY_ID:?Missing key ID}"
+  : "${APP_STORE_CONNECT_ISSUER_ID:?Missing issuer}"
+  local key="$work/key.p8" response="$work/notary.json" submission digest
+  printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode >"$key"
+  unset APP_STORE_CONNECT_API_KEY_BASE64
+  ditto --norsrc -c -k --keepParent "$app" "$work/preview.zip"
+  xcrun notarytool submit "$work/preview.zip" --key "$key" --key-id "$APP_STORE_CONNECT_API_KEY_ID" \
+    --issuer "$APP_STORE_CONNECT_ISSUER_ID" --wait --timeout 30m --output-format json >"$response"
+  rm "$key"
+  submission="$(jq -er '.id | select(type == "string" and test("^[0-9a-fA-F-]{36}$"))' "$response")"
+  if ! jq -e '.status == "Accepted"' "$response" >/dev/null; then
+    echo "Apple did not accept the preview (submission $submission)" >&2
+    exit 1
+  fi
+  echo "Notarization accepted ($submission)"
+  staple
+  xcrun stapler validate "$app"
+  verify_signature "$app"
+  [[ ! -e "$output" ]]
+  ditto --norsrc -c -k --keepParent "$app" "$output"
+  ditto -x -k "$output" "$work/reopened"
+  local reopened="$work/reopened/Codevisor Blood.app"
+  verify_signature "$reopened"
+  xcrun stapler validate "$reopened"
+  spctl --assess --type execute --verbose=2 "$reopened"
+  digest="$(shasum -a 256 "$output" | awk '{print $1}')"
+  printf 'sha256=%s\n' "$digest" >>"$GITHUB_OUTPUT"
+}
+
+case "$1" in
+  sign) sign ;;
+  notarize) notarize ;;
+  *) exit 2 ;;
+esac

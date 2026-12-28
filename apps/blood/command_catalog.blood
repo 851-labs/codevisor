@@ -4,6 +4,7 @@ namespace codevisor
     NewChat
     NewBot
     NewProject
+    Playground
     RefreshBots
     NewTab { placement: TabPlacement }
     Settings
@@ -78,6 +79,12 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         items.push(CommandChoice {
             group: "General", title: "New Project…", glyph: "folder.badge.plus"
             alias: "Add Project Choose Folder", target: .NewProject
+        })
+    }
+    if s.demonstration {
+        items.push(CommandChoice {
+            group: "General", title: "UI Playground", glyph: "square.grid.2x2.fill"
+            alias: "Components Icons Motion", target: .Playground
         })
     }
     items.push(CommandChoice {

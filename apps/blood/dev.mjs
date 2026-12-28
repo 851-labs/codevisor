@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { frameEnvironment } from "../desktop/dev-settings.mjs"
 import { filePalette, harnessArt, pageArt } from "./artwork.mjs"
 import { parseBuildArgs, testClient } from "./dev-build.mjs"
 import { generalPreferences } from "./general-preferences.mjs"
@@ -23,7 +24,10 @@ let frames = {}
 if (launch) frames = await import("./frame.mjs")
 const { frameOptions, frameWorktree, renderFrame, selectModel } = frames
 const flags = {}
-if (launch || command === "build") flags.dev = { type: "boolean" }
+const preview = command === "preview"
+if (preview)
+  Object.assign(flags, { "no-build": { type: "boolean" }, "build-only": { type: "boolean" } })
+if (preview || launch || command === "build") flags.dev = { type: "boolean" }
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
 if (command === "playground") Object.assign(flags, playgroundOptions)
@@ -104,7 +108,7 @@ if (command === "test") {
   await testClient(values.filter, compile, prepareSyntax)
 } else if (command === "check" || command === "lint") {
   compile(["--frozen", command])
-} else if (command === "build" || launch || playground) {
+} else if (command === "build" || launch || playground || preview) {
   mkdirSync(output, { recursive: true })
   const binary = executable()
   if (!values["no-build"]) {
@@ -116,13 +120,23 @@ if (command === "test") {
         ? join(output, "Codevisor Blood.app/Contents/Resources")
         : output
     mkdirSync(resources, { recursive: true })
-    writeFileSync(join(resources, "ThirdPartyNotices.txt"), syntaxNotices())
+    const extra = readFileSync(join(cwd, "syntax-credits.txt"))
+    writeFileSync(join(resources, "ThirdPartyNotices.txt"), Buffer.concat([syntaxNotices(), extra]))
   } else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
     throw new Error(
-      "Build the Blood client first with node apps/blood/dev.mjs build" +
+      "Build the Blood client first with node apps/blood/dev.mjs " +
+        (preview ? "preview --build-only" : "build") +
         (build.args.includes("--dev") ? " --dev" : "")
     )
-  if (playground) {
+  if (preview && !values["build-only"]) {
+    const child = spawnSync(binary, [], {
+      cwd,
+      env: frameEnvironment(),
+      stdio: ["ignore", "inherit", "inherit"]
+    })
+    if (child.error) throw child.error
+    if (child.status !== 0) process.exit(child.status ?? 1)
+  } else if (playground) {
     await runPlayground(binary, cwd, playground, await macTypography(tool, cwd))
   } else if (launch) {
     const started = performance.now()
@@ -225,5 +239,5 @@ if (command === "test") {
     }
   }
 } else {
-  throw new Error("Use run, frame, playground, build, check, lint or test.")
+  throw new Error("Use run, frame, playground, preview, build, check, lint or test.")
 }

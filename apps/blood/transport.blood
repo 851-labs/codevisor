@@ -1,93 +1,5 @@
 namespace codevisor
 
-@derive(std.Json) struct Line {
-    user: bool
-    notice: bool = false
-    seconds: i64 = -1
-    text: str
-    detail: str = ""
-    message: str = ""
-    stamp: str = ""
-    marker: str = ""
-    thread: str = ""
-    author: str = ""
-    party: str = ""
-    outgoing: str = ""
-    files: Vec<ChatFile> = []
-    quotes: Vec<QuoteMark> = []
-    apps: Vec<PluginLabel> = []
-}
-
-@derive(std.Json) struct Reply {
-    side: Option<Tab> = .None
-    updates: Option<UpdateReport> = .None
-    server: Option<ServerPreferences> = .None
-    project_rows: Option<Vec<ProjectInfo>> = .None
-    clone_folder: str = ""
-    preferences: Option<GeneralPreferences> = .None
-    key: str = ""
-    name: str = ""
-    main_session_id: str = ""
-    archived: bool = false
-    worktree: bool = false
-    png: Vec<u8> = []
-    original: Vec<u8> = []
-    picture: PictureData = PictureData {}
-    asset: Option<SelectedFile> = .None
-    route: str
-    ok: bool
-    next: str = ""
-    before: str = ""
-    workspace: Option<Workspace> = .None
-    reason: str = ""
-    ticket: str = ""
-    confirmed: str = ""
-    edited: str = ""
-    delivery: str = ""
-    following: bool = false
-    cursor: u64 = 0
-    harness: str = ""
-    model: str = ""
-    effort: str = ""
-    lines: Vec<Line> = []
-    document: Option<str> = .None
-    document_id: str = ""
-    document_version: str = ""
-    document_writable: bool = false
-    catalog: Vec<Provider> = []
-    favorites: Vec<Favorite> = []
-    favorite: bool = false
-    pinned: Vec<str> = []
-    folders: Vec<FolderSuggestion> = []
-    chosen: str = ""
-    project_page: Option<ProjectPage> = .None
-    clone_status: Option<CloneStatus> = .None
-    project_stars: Vec<str> = []
-    pin_error: bool = false
-    layout: Option<SectionLayout> = .None
-    harnesses: Vec<HarnessStatus> = []
-    artwork: Option<BotArtworkPage> = .None
-    bots: Vec<BotRow> = []
-    selected_bot: str = ""
-    crew: str = ""
-    portrait: str = ""
-    peer_portrait: str = ""
-    thread_title: str = ""
-    bot_scope: str = ""
-    enabled: Option<bool> = .None
-    revision: str = ""
-    observed_ms: i64 = 0
-    sidebar: Vec<WorkspaceMarks> = []
-    unchanged: bool = false
-    waiting: bool = false
-    entries: Vec<Tab> = []
-    details: Option<WorkspaceDetails> = .None
-    links: Vec<FileLink> = []
-    steps: Vec<WorkStep> = []
-    output: str = ""
-    truncated: bool = false
-}
-
 fn packet(limit: u64) -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let data = std.bytes.Bytes.new()
     while data.len() < limit {
@@ -283,6 +195,10 @@ fn initial_reader_poll(s: State) -> bool {
 }
 
 fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, live: bool, metal: str) needs { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+    let local = if state.demonstration { Option<PreviewPipe>.Some(PreviewPipe {}) } else { Option<PreviewPipe>.None }
+    let reading_enabled = live || state.demonstration
+    let lab = LabHost {}
+    defer lab.close()
     let host = window.host_handle()
     defer stop_gestures(window)
     state.html.enabled = live && HtmlHost.available() == 1
@@ -303,7 +219,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
     let next_appearance = 0u64
-    if live && initial_reader_poll(state) {
+    if reading_enabled && initial_reader_poll(state) {
         ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move m, move cmds| {
             let next = on(mut s, move m, move cmds)
             read_views(mut s, requests, replies, true, mut next)
@@ -311,6 +227,15 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         })
     }
     while window.is_open() {
+        if state.show_playground {
+            state.show_playground = false
+            lab.open(state.colors.dark, metal)
+        }
+        lab.tick()
+        if std.mem.replace(mut local, .None) is .Some(pipe) {
+            pipe.tick(requests, replies, ui.WindowHost.now_ns() / 1000000)
+            local = .Some(move pipe)
+        }
         retire_file_images(mut state)
         update_textures(mut state.attachments, mut window)
         if upload_thumbnails(mut state.attachments, mut window) {
@@ -430,7 +355,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             }
             let tick = m is .Poll
             let next = on(mut s, move m, move cmds)
-            if live { read_views(mut s, requests, replies, tick, mut next, focused) }
+            if reading_enabled { read_views(mut s, requests, replies, tick, mut next, focused) }
             else if s.settings.write is .Some { preferences_tick(mut s.settings, requests, replies, tick, mut next) }
             move next
         })
@@ -451,7 +376,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
                     let serial = sidebar_serial
                     ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move _, move cmds| {
                         native_sidebar_reply(mut s, serial, data, selection, mut cmds)
-                        if live { read_views(mut s, requests, replies, false, mut cmds) }
+                        if reading_enabled { read_views(mut s, requests, replies, false, mut cmds) }
                         else if s.settings.write is .Some { preferences_tick(mut s.settings, requests, replies, false, mut cmds) }
                         move cmds
                     })
@@ -467,7 +392,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
                 let origin = scene.focused()
                 ui.dispatch_with(mut scene, mut state, .Settings { action: .AddProject }, draw, |mut s, move _, move cmds| {
                     begin_project_form(mut s, origin, mut cmds)
-                    if live { read_views(mut s, requests, replies, false, mut cmds) }
+                    if reading_enabled { read_views(mut s, requests, replies, false, mut cmds) }
                     move cmds
                 })
             }
@@ -478,7 +403,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
                 window.set_visible(true)
                 ui.dispatch_with(mut scene, mut state, .ManageHarnesses, draw, |mut s, move _, move cmds| {
                     open_harness_panel(mut s, mut cmds)
-                    if live { read_views(mut s, requests, replies, false, mut cmds) }
+                    if reading_enabled { read_views(mut s, requests, replies, false, mut cmds) }
                     move cmds
                 })
             }
@@ -487,7 +412,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             state.settings.server.dispatch = false
             ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move m, move cmds| {
                 let next = on(mut s, move m, move cmds)
-                if live { read_views(mut s, requests, replies, false, mut next, focused) }
+                if reading_enabled { read_views(mut s, requests, replies, false, mut next, focused) }
                 else { preferences_tick(mut s.settings, requests, replies, false, mut next) }
                 move next
             })
