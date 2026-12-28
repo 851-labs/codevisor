@@ -23,7 +23,14 @@ For a comparison against Swift, start `bun run dev` in the checkout. In another 
 node apps/blood/dev.mjs run --worktree
 ```
 
-Add `--no-build` to reuse an existing client binary when only the worktree server or the JavaScript reader has changed.
+For quicker rebuilds during development, add `--dev` to `build`, `run` or `frame`. This uses Blood’s unoptimized compiler mode. It shares the syntax libraries and keeps a separate binary in `tmp/blood/build-dev`. The default build stays optimized.
+
+Use `--no-build` to reuse the binary for the chosen mode when only the worktree server or JavaScript reader has changed.
+
+```sh
+node apps/blood/dev.mjs build --dev
+node apps/blood/dev.mjs frame --dev --no-build --settings --output tmp/evidence/settings-dev.png
+```
 
 The launcher reads the checkout's server port record and verifies the local process, boot, health and machine identity. It requests navigation and workspace sections and starts model discovery in the background. You can navigate while the picker loads or type a search before the models arrive. Reopen the picker to retry a failed lookup.
 
@@ -208,7 +215,7 @@ node apps/blood/dev.mjs test
 node --test apps/blood/*.test.mjs
 ```
 
-Use `node apps/blood/dev.mjs test -k "native folder selection"` to run tests matching part of a name. Repeat `-k` or `--filter` for more names. An unfiltered run checks the full Blood suite.
+The test command checks the app once before building native libraries and running tests. Fix any compiler errors it reports before retrying. Use `node apps/blood/dev.mjs test -k "native folder selection"` to run tests matching part of a name. Repeat `-k` or `--filter` for more names. An unfiltered run checks the full Blood suite.
 
 ## Render a frame
 

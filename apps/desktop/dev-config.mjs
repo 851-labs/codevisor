@@ -8,7 +8,8 @@ export function buildEnvironment(source) {
 }
 
 const desktop = "codevisor-desktop"
-const uiLibraries = [
+const defaultUiPackages = [
+  desktop,
   "desktop-ui",
   "desktop-icons",
   "desktop-chat",
@@ -20,32 +21,68 @@ const uiLibraries = [
   "desktop-projects",
   "desktop-settings"
 ]
+const uiPackages = new Set([...defaultUiPackages, "desktop-media", "desktop-core"])
+const packageSelector = /^(?:-p|--(?:package|workspace|all|exclude)(?:$|=))/
+const targetSelector = /^--(?:all-targets|bins?|lib|tests?|examples?|bench|benches|doc)(?:$|=)/
+
+export function cargoArgs(command, args) {
+  if (command === "test-ui") return uiTestArgs(args)
+  if (command === "check-ui") return uiArgs("check", args)
+  if (command === "clippy-ui") return uiArgs("clippy", args)
+  return [command, ...args]
+}
 
 export function uiTestArgs(args) {
-  const command = ["test", "--locked", "--all-features"]
+  return uiArgs("test", args)
+}
+
+function uiArgs(command, args) {
   const separator = args.indexOf("--")
   const end = separator < 0 ? args.length : separator
-  const options = args.slice(0, end)
-  const index = options.findIndex((arg) => arg === "--only" || arg.startsWith("--only="))
-  if (index === -1) {
-    const suites = [desktop, ...uiLibraries]
-    return [...command, "--bins", "--lib", ...suites.flatMap((name) => ["-p", name]), ...args]
+  const { selected, options } = uiSelection(args.slice(0, end))
+  const targets = uiTargets(selected)
+  return [command, "--locked", "--all-features", ...targets, ...options, ...args.slice(end)]
+}
+
+function uiSelection(args) {
+  const selected = new Set()
+  const options = []
+  const tokens = args.values()
+  for (const arg of tokens) {
+    if (arg === "--only") selectPackage(selected, tokens.next().value)
+    else if (arg.startsWith("--only=")) selectPackage(selected, arg.slice("--only=".length))
+    else options.push(arg)
   }
 
-  const inline = options[index] !== "--only"
-  const name = inline ? options[index].slice("--only=".length) : options[index + 1]
-  if (![desktop, ...uiLibraries, "desktop-media", "desktop-core"].includes(name))
-    throw new Error("Choose one desktop UI test package after --only.")
-  options.splice(index, inline ? 1 : 2)
-  if (
-    options.some((arg) =>
-      /^(?:-p|--(?:only|package|workspace|all|all-targets|bins?|lib|tests?)(?:$|=))/.test(arg)
-    )
-  )
-    throw new Error("Use --only without other package or target selectors.")
+  const conflict = selected.size > 0 && options.some(isSelector)
+  if (conflict) throw new Error("Use --only without other package or target selectors.")
+  return { selected, options }
+}
 
-  const target = name === desktop ? ["--bins"] : ["--lib", "-p", name]
-  return [...command, "-p", desktop, ...target, ...options, ...args.slice(end)]
+function selectPackage(selected, name) {
+  if (!name) throw new Error("Choose a desktop UI package after --only.")
+  if (!uiPackages.has(name)) throw new Error(`Unknown desktop UI package for --only ${name}.`)
+  if (selected.has(name)) throw new Error(`Select ${name} only once with --only.`)
+  selected.add(name)
+}
+
+function isSelector(arg) {
+  return packageSelector.test(arg) || targetSelector.test(arg)
+}
+
+function uiTargets(selected) {
+  if (selected.size === 0) return ["--bins", "--lib", ...packageArgs(defaultUiPackages)]
+
+  const targets = ["-p", desktop]
+  if (selected.has(desktop)) targets.push("--bins")
+
+  const libraries = [...selected].filter((name) => name !== desktop)
+  if (libraries.length > 0) targets.push("--lib", ...packageArgs(libraries))
+  return targets
+}
+
+function packageArgs(names) {
+  return names.flatMap((name) => ["-p", name])
 }
 
 export function softwareRendering(environment, arch = process.arch, exists = existsSync) {
