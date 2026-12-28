@@ -4,6 +4,8 @@ enum CommandAction {
     Toggle
     Filter { query: str }
     Move { next: bool }
+    Edge { last: bool }
+    Clear { version: u64 }
     Hover { version: u64, index: u64 }
     Run { version: u64, index: u64 }
 }
@@ -17,6 +19,7 @@ struct CommandMenu {
     query: str = ""
     cursor: u64 = 0
     reveal: bool = false
+    speech: PickerSpeech = .Quiet
 }
 
 fn command_allows(m: Msg) -> bool {
@@ -73,17 +76,27 @@ fn command_action(mut s: State, move action: CommandAction, mut cmds: ui.Cmds<Ms
     if s.menu != .Commands { return }
     match move action {
         .Filter { query } => s.commands.filter(move query)
+        .Clear { version } => {
+            if version != s.commands.version { return }
+            s.commands.filter("")
+            cmds.focus(command_search())
+        }
+        .Edge { last } => {
+            let count = s.commands.visible.len()
+            let target = if last && count > 0 { count - 1 } else { 0u64 }
+            s.commands.highlight(target)
+        }
         .Move { next } => {
             let i = s.commands.cursor
-            if next && i >= s.commands.visible.len() { s.commands.cursor = 0 }
-            else if next && i + 1 < s.commands.visible.len() { s.commands.cursor += 1 }
-            else if !next && i > 0 { s.commands.cursor -= 1 }
-            s.commands.reveal = true
+            if next && i + 1 < s.commands.visible.len() { s.commands.highlight(i + 1) }
+            else if !next && i > 0 { s.commands.highlight(i - 1) }
+            else { s.commands.reveal = true }
         }
         .Hover { version, index } => {
             if version == s.commands.version && index < s.commands.visible.len() {
                 s.commands.cursor = index
                 s.commands.reveal = false
+                s.commands.speech = .Quiet
             }
         }
         .Run { version, index } => {
@@ -98,7 +111,18 @@ fn command_action(mut s: State, move action: CommandAction, mut cmds: ui.Cmds<Ms
     }
 }
 
+priv fn CommandMenu.highlight(mut menu: CommandMenu, index: u64) {
+    if menu.cursor != index { menu.speech = .Changed { count: false } }
+    menu.cursor = index
+    menu.reveal = true
+}
+
 fn CommandMenu.filter(mut menu: CommandMenu, move text: str) {
+    if menu.query != text && std.text.trim(text) == std.text.trim(menu.query) {
+        menu.query = move text
+        return
+    }
+    if menu.query != text { menu.speech = .Changed { count: true } }
     menu.version += 1
     menu.query = move text
     menu.visible.clear()

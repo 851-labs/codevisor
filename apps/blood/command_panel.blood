@@ -10,6 +10,9 @@ fn command_search() -> ui.Id {
 
 fn command_keys(menu: CommandMenu, mut v: ui.View<Msg>) {
     chooser_keys(mut v, true)
+    command_chords(menu, mut v)
+    v.on_key(.Home, ui.Mods {}, .Commands { action: .Edge { last: false } })
+    v.on_key(.End, ui.Mods {}, .Commands { action: .Edge { last: true } })
     v.on_key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle })
     if menu.cursor < menu.visible.len() {
         v.on_key(.Enter, ui.Mods {}, .Commands { action: .Run { index: menu.cursor, version: menu.version } })
@@ -32,8 +35,7 @@ fn command_bounds(menu: CommandMenu, size: ui.Size) -> ui.Rect {
     let w = std.num.min(size.w - 16.0, 440.0)
     let top = std.num.min(116.0, size.h - 160.0)
     let maximum = std.num.min(460.0, size.h - top - 8.0)
-    let h = 41.0f32 + menu.visible.len().to_f32() * 24.0
-    if menu.visible.is_empty() { h += 64.0 }
+    let h = if menu.visible.is_empty() { 97.0f32 } else { 41.0f32 + menu.visible.len().to_f32() * 24.0 }
     for i in 0..menu.visible.len() {
         if h >= maximum { break }
         if menu.heading(i) { h += if i == 0 { 27.0 } else { 38.0 } }
@@ -50,21 +52,37 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
         v.rect("outside", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.Dismiss)
         v.decorative()
+        let pixel = 1.0 / std.num.max(1.0, s.density)
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(frame.x - pixel, frame.y, frame.w + 2.0 * pixel, frame.h)
+            fill: ui.Color.clear(), radius: 18.0
+            border_w: pixel, border_color: ui.Color.from_rgb(0, if s.colors.dark { 0.85 } else { 0.23 })
+        })
         let offset = ui.Insets { left: frame.x, top: frame.y }
         v.stack("place", ui.Box { w: .Fill, h: .Fill, pad: offset }) { mut v =>
             let shadow = v.style(ui.Style { radius: 18.0, shadow_alpha: soft_shadow(ink(s.colors.surface), 0.1), shadow_blur: 46.0, shadow_dy: 8.0 })
             v.rect("shadow", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), style: shadow })
-            let rim = if s.colors.dark { ink(s.colors.separator) } else { ui.Color.from_rgb(s.colors.label, 0.59) }
-            let style = v.style(ui.Style {
-                overlay: true, blocks_input: true, clip_children: true
-                radius: 18.0, border: .Some(rim), border_w: 1.0
-                bg: .Some(ink(s.colors.card))
-                frost: 1.0
-            })
+            let style = if s.colors.dark {
+                let lift = std.num.max(0.0, 1.0 - frame.h / 160.0) * 0.06
+                let tint = ui.Color.from_rgb(s.colors.choice_surface, 0.65).over_srgb(ink(s.colors.label), lift)
+                v.style(ui.Style {
+                    radius: 18.0, overlay: true, blocks_input: true, clip_children: true
+                    bg: .Some(tint), frost: 1.0, glass: .Surface
+                    border: .Some(ui.Color.from_rgb(s.colors.label, 0.115))
+                    glass_rim: .Some(ui.GlassRim { sheen: 0.16, corner: 0.08, wash: 0.006 })
+                })
+            } else {
+                v.style(ui.Style {
+                    overlay: true, blocks_input: true, clip_children: true
+                    radius: 18.0, border: .Some(ui.Color.from_rgb(s.colors.label, 0.59)), border_w: 1.0
+                    bg: .Some(ink(s.colors.card))
+                    frost: 1.0
+                })
+            }
             let pad = ui.Insets { top: 5.0, left: 5.0, right: 5.0 }
             v.col("panel", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, style }) { mut v =>
                 chooser_search(s, s.commands.query, .Commands, mut v)
-                v.spacer("gap", .Fill, .Fixed(4.0))
+                if !s.commands.visible.is_empty() { v.spacer("gap", .Fill, .Fixed(4.0)) }
                 command_list(s, frame.w - 10.0, mut v)
             }
         }
@@ -75,7 +93,7 @@ priv fn command_list(s: State, width: f32, mut v: ui.View<Msg>) {
     let menu = s.commands
     if menu.visible.is_empty() {
         v.row("empty", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
-            label(mut v, "label", "No matching commands or workspaces", 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+            label(mut v, "label", "No matching commands or workspaces", 13.0, ui.FACE_REGULAR, s.colors.command_detail)
         }
         return
     }
@@ -85,13 +103,14 @@ priv fn command_list(s: State, width: f32, mut v: ui.View<Msg>) {
             if menu.heading(i) {
                 if i > 0 {
                     v.col("divider-${i}", ui.Box { h: .Fixed(11.0), pad: ui.Insets { left: 11.0, right: 11.0, top: 5.0 } }) { mut v =>
-                        let divider = if s.colors.dark { ink(s.colors.segment) } else { ui.Color.from_rgb(s.colors.label, 0.17) }
+                        let divider = if s.colors.dark { ui.Color.from_rgb(s.colors.label, 0.045) } else { ui.Color.from_rgb(s.colors.label, 0.17) }
                         let line = v.style(ui.Style { bg: .Some(divider) })
                         v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
                     }
                 }
                 v.row("group-${i}", ui.Box { h: .Fixed(27.0), align: .Center, pad: ui.Insets { left: 35.0, top: 4.0 } }) { mut v =>
-                    compact(mut v, "name", choice.group, 12.0, ui.FACE_REGULAR, width - 47.0, s.colors.inactive)
+                    compact(mut v, "name", choice.group, 12.0, ui.FACE_REGULAR, width - 47.0, s.colors.command_detail)
+                    v.describe_heading()
                 }
             }
             command_row(s, choice, i, width, mut v)
@@ -103,15 +122,16 @@ priv fn command_list(s: State, width: f32, mut v: ui.View<Msg>) {
 priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v: ui.View<Msg>) {
     let active = index == s.commands.cursor
     let primary = if active { 0xffffff } else { s.colors.label }
-    let hint = if active { 0xffffff } else { s.colors.inactive }
+    let hint = if active { 0xffffff } else { s.colors.command_detail }
     let key = "row-${index}"
     let version = s.commands.version
     let accent = command_accent(s.colors)
+    let bottom: f32 = if index + 1 == s.commands.visible.len() { 14.0 } else { 5.0 }
     let style = v.style(ui.Style {
         bg: .Some(if active { ink(accent) } else { ui.Color.clear() })
-        radius: 5.0, clip_children: true
+        radii: .Some(ui.CornerRadii.new(5.0, 5.0, bottom, bottom)), clip_children: true
     })
-    let pad = ui.Insets { left: 10.0, right: 12.0 }
+    let pad = ui.Insets { left: 10.0, right: 11.0 }
     v.row(key, ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
         v.on_click(.Commands { action: .Run { index, version } })
         let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }

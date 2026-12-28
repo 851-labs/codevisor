@@ -30,6 +30,15 @@ impl Desk {
         if previous != self.panels {
             self.refresh_palette_workspaces(cx);
         }
+        if spec.palette_query.is_some()
+            && let Some(picker) = self
+                .overlay
+                .as_ref()
+                .and_then(crate::overlay::Overlay::palette_picker)
+                .cloned()
+        {
+            cx.defer(move |cx| picker.update(cx, crate::picker::Palette::reset_frame_cursor));
+        }
         cx.notify();
         Ok(())
     }

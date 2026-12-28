@@ -5,7 +5,7 @@ use super::{
     palette::{Catalog, Entry, Target, command},
 };
 use crate::{
-    desk::{panels::Side, sidebar::WorkspacePin},
+    desk::{menu::State, panels::Side, sidebar::WorkspacePin},
     picker::{Choice, Glyph},
 };
 use desktop_inspector::InspectorTab;
@@ -21,9 +21,13 @@ struct InspectorCommands {
 }
 
 impl Desk {
-    pub(super) fn palette_catalog(&self, window: &mut Window, cx: &mut App) -> Catalog {
+    pub(super) fn palette_catalog(
+        &self,
+        window: &mut Window,
+        state: &State,
+        cx: &mut App,
+    ) -> Catalog {
         let mut catalog = Catalog::new(self.client.is_runner());
-        let state = self.menu_state(cx);
         let workspace = self.workspace().filter(|ws| !ws.is_archived);
         let active = workspace.filter(|_| self.bots.is_none()).map(|ws| {
             let pin = WorkspacePin::active(self, ws, cx);
@@ -59,6 +63,12 @@ impl Desk {
                 }),
             );
         }
+        self.palette_destinations(&mut catalog, cx);
+        catalog
+    }
+
+    pub(super) fn workspace_results(&self, catalog: &mut Catalog, state: &State, cx: &App) {
+        self.workspace_destinations(catalog, cx);
         catalog.section(
             "Navigation",
             navigation(self.bots.is_some())
@@ -75,8 +85,6 @@ impl Desk {
                 .then(|| state.debug_title()),
             cx,
         );
-        self.palette_destinations(&mut catalog, cx);
-        catalog
     }
 
     fn inspector_commands(&self, cx: &App) -> InspectorCommands {

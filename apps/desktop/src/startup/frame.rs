@@ -38,7 +38,6 @@ use tokio::runtime::{Builder, Runtime};
 
 const FRAME_STEP: Duration = Duration::from_millis(32);
 const MAX_FRAME_BYTES: usize = 8 * 1024;
-const MAX_FIND_BYTES: usize = 512;
 const MAX_DRAFT_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_BYTES: usize = MAX_FRAME_BYTES + 6 * MAX_DRAFT_BYTES;
 
@@ -63,6 +62,8 @@ pub(crate) struct Frame {
     pub bots: bool,
     #[serde(default)]
     pub palette: bool,
+    #[serde(default, deserialize_with = "input_text")]
+    pub palette_query: Option<String>,
     #[serde(default)]
     pub rename: bool,
     #[serde(default)]
@@ -311,6 +312,7 @@ impl Frame {
             "Invalid frame dimensions."
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
+        self.validate_palette_query()?;
         if self.settings {
             return self.validate_settings();
         }

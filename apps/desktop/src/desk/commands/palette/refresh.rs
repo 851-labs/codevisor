@@ -11,13 +11,14 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Entity<Palette>, Targets) {
-        let mut catalog = self.palette_catalog(window, cx);
+        let state = self.menu_state(cx);
+        let mut catalog = self.palette_catalog(window, &state, cx);
         let mut panels = panel_commands(&catalog.targets, |side| {
             self.panels.visible(side, &self.state)
         });
         let prefix = catalog.sections.len();
         let start = catalog.targets.len();
-        self.workspace_destinations(&mut catalog, cx);
+        self.workspace_results(&mut catalog, &state, cx);
         let picker =
             cx.new(|cx| Palette::new(catalog.sections, PaletteScope::Workspace, window, cx));
         let targets = Targets::new(Cell::new(catalog.targets));
@@ -32,7 +33,7 @@ impl Desk {
                     return;
                 }
                 let mut replacement = Catalog::new(desk.client.is_runner());
-                desk.workspace_destinations(&mut replacement, cx);
+                desk.workspace_results(&mut replacement, &state, cx);
                 let mut old = active.take();
                 let changes: Vec<_> = panels
                     .iter_mut()
@@ -144,6 +145,7 @@ fn preserved(
     }
     let current = old.get(index)?;
     let mut matches=next.iter().enumerate().filter(|(_,row)|match (current,*row) {
+        (Target::Command(old), Target::Command(new)) => old == new,
         (Target::Workspace(old),Target::Workspace(new))=>old==new,
         (Target::Peer(old),Target::Peer(new))=>old.connection==new.connection &&
             matches!((&old.action,&new.action),(PeerAction::Workspace(a),PeerAction::Workspace(b)) if a==b),
@@ -162,6 +164,20 @@ mod tests {
     use crate::desk::fleet::{PeerAction, PeerTarget};
     use crate::desk::sidebar::WorkspacePin;
     use desktop_core::Client;
+
+    #[test]
+    fn a_navigation_result_stays_highlighted_as_the_workspace_count_changes() {
+        let command = || Target::Command(Command::NextWorkspace);
+        let old = [Target::Workspace("First".into()), command()];
+        let next = [
+            Target::Workspace("Second".into()),
+            Target::Workspace("First".into()),
+            command(),
+        ];
+        assert_eq!(preserved(0, Some(1), &old, &next), Some(2));
+        assert_eq!(preserved(0, Some(1), &old, &next[..2]), None);
+        assert_eq!(preserved(0, Some(1), &old, &[command(), command()]), None);
+    }
 
     #[test]
     fn crossing_a_docking_threshold_only_reverses_the_affected_panel_command() {

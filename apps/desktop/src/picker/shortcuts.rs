@@ -61,7 +61,18 @@ pub(super) fn label(shortcut: &KeybindingKeystroke, mac: bool) -> String {
             label.push_str(if mac { symbol } else { name });
         }
     }
-    label.push_str(&shortcut.key().to_uppercase());
+    let arrow = match (mac, shortcut.key()) {
+        (true, "left") => Some('←'),
+        (true, "right") => Some('→'),
+        (true, "up") => Some('↑'),
+        (true, "down") => Some('↓'),
+        _ => None,
+    };
+    if let Some(symbol) = arrow {
+        label.push(symbol);
+    } else {
+        label.push_str(&shortcut.key().to_uppercase());
+    }
     label
 }
 
@@ -142,6 +153,11 @@ mod tests {
         for (mac, keys, title) in [
             (true, "cmd-shift-t", "⇧⌘T"),
             (true, "cmd-alt-[", "⌥⌘["),
+            (true, "cmd-alt-left", "⌥⌘←"),
+            (true, "cmd-alt-right", "⌥⌘→"),
+            (true, "cmd-alt-up", "⌥⌘↑"),
+            (true, "cmd-alt-down", "⌥⌘↓"),
+            (false, "ctrl-alt-left", "Ctrl+Alt+LEFT"),
             (false, "ctrl-shift-t", "Ctrl+Shift+T"),
             (true, "cmd-f", "⌘F"),
             (false, "ctrl-f", "Ctrl+F"),

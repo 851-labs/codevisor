@@ -1,0 +1,56 @@
+namespace codevisor
+
+priv struct CommandChord {
+    keys: str
+    key: ui.KeyIn
+    mods: ui.Mods = ui.Mods { cmd: true }
+    bound: bool = false
+}
+
+fn command_chords(menu: CommandMenu, mut v: ui.View<Msg>) {
+    if menu.visible.is_empty() { return }
+    let shift = ui.Mods { cmd: true, shift: true }
+    let option = ui.Mods { cmd: true, opt: true }
+    let chords = [
+        CommandChord { keys: NEW_CHAT_KEYS, key: .Char { ch: 'n' } },
+        CommandChord { keys: SETTINGS_KEYS, key: .Char { ch: ',' } },
+        CommandChord { keys: SIDEBAR_KEYS, key: .Char { ch: 'b' } },
+        CommandChord { keys: INSPECTOR_KEYS, key: .Char { ch: 'b' }, mods: option },
+        CommandChord { keys: "⇧⌘A", key: .Char { ch: 'a' }, mods: shift },
+        CommandChord { keys: "⌘T", key: .Char { ch: 't' } },
+        CommandChord { keys: "⌘D", key: .Char { ch: 'd' } },
+        CommandChord { keys: "⇧⌘D", key: .Char { ch: 'd' }, mods: shift },
+        CommandChord { keys: CLOSE_KEYS, key: .Char { ch: 'w' } },
+        CommandChord { keys: "⌥⌘]", key: .Char { ch: ']' }, mods: option },
+        CommandChord { keys: PREVIOUS_ITEM_KEYS, key: .Char { ch: '[' }, mods: shift },
+        CommandChord { keys: NEXT_ITEM_KEYS, key: .Char { ch: ']' }, mods: shift },
+        CommandChord { keys: BACK_KEYS, key: .Char { ch: '[' } },
+        CommandChord { keys: FORWARD_KEYS, key: .Char { ch: ']' } },
+        CommandChord { keys: SWITCH_TO_BOTS_KEYS, key: .Left, mods: option },
+        CommandChord { keys: SWITCH_TO_CODE_KEYS, key: .Right, mods: option },
+        CommandChord { keys: "⌘F", key: .Char { ch: 'f' } },
+        CommandChord { keys: "⌃G", key: .Char { ch: 'g' }, mods: ui.Mods { ctrl: true } },
+        CommandChord { keys: "⌘1", key: .Char { ch: '1' } },
+        CommandChord { keys: "⌘2", key: .Char { ch: '2' } },
+        CommandChord { keys: "⌘3", key: .Char { ch: '3' } },
+        CommandChord { keys: "⌘4", key: .Char { ch: '4' } },
+        CommandChord { keys: "⌘5", key: .Char { ch: '5' } },
+        CommandChord { keys: "⌘6", key: .Char { ch: '6' } },
+        CommandChord { keys: "⌘7", key: .Char { ch: '7' } },
+        CommandChord { keys: "⌘8", key: .Char { ch: '8' } },
+        CommandChord { keys: "⌘9", key: .Char { ch: '9' } }
+    ]
+
+    let version = menu.version
+    for index in 0..menu.visible.len() {
+        let keys = menu.choices[menu.visible[index]].keys
+        if keys.is_empty() { continue }
+        for i in 0..chords.len() {
+            if chords[i].keys != keys { continue }
+            if chords[i].bound { break }
+            chords[i].bound = true
+            v.on_key(chords[i].key, chords[i].mods, .Commands { action: .Run { version, index } })
+            break
+        }
+    }
+}

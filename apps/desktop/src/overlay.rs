@@ -1,6 +1,6 @@
 use crate::picker::Palette;
 pub(crate) use desktop_ui::alert;
-use desktop_ui::column;
+use desktop_ui::{column, material};
 use gpui::{
     AnyView, App, BoxShadow, Context, Div, Entity, IntoElement, MouseButton, Styled, Subscription,
     Window, div, prelude::*, px,
@@ -116,19 +116,18 @@ impl Overlay {
                 .px(px(8.))
                 .pb(px(8.))
                 .child(
-                    panel(440., picker.read(cx).height(), cx)
-                        .bg(if cx.theme().is_dark() {
-                            cx.theme().background.opacity(0.97)
-                        } else {
-                            gpui::rgb(0xfefefe).into()
-                        })
+                    palette_panel(picker.read(cx).height(), cx)
                         .shadow(vec![
-                            BoxShadow::new(px(0.), px(8.), gpui::black().opacity(0.1))
+                            BoxShadow::new(px(0.), px(8.), gpui::black().opacity(0.12))
                                 .blur_radius(px(24.)),
                             BoxShadow::new(
                                 px(0.),
                                 px(0.),
-                                desktop_ui::material::label(cx).opacity(0.29),
+                                gpui::black().opacity(if cx.theme().is_dark() {
+                                    0.6
+                                } else {
+                                    0.29
+                                }),
                             )
                             .spread_radius(px(1.)),
                         ])
@@ -163,6 +162,22 @@ impl Overlay {
         .role(gpui::Role::Dialog)
         .focus_trap("desktop-overlay", container.read(cx))
     }
+}
+
+fn palette_panel(height: f32, cx: &App) -> Div {
+    let panel = panel(440., height, cx);
+    let surface = material::picker_fill(cx);
+    if !cx.theme().is_dark() {
+        return panel.bg(surface);
+    }
+    let lift = (1. - height / 160.).max(0.) * 0.042;
+    let body = surface.blend(gpui::white().opacity(lift));
+    let edge = body.blend(gpui::white().opacity(0.19));
+    panel.bg(gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(edge, 0.5 / height),
+        gpui::linear_color_stop(body, 1.8 / height),
+    ))
 }
 
 fn panel(width: f32, height: f32, cx: &App) -> Div {

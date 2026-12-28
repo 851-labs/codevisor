@@ -224,3 +224,32 @@ impl Palette {
         }
     }
 }
+
+#[cfg(all(
+    debug_assertions,
+    feature = "ui-frames",
+    any(target_os = "macos", target_os = "linux")
+))]
+impl Palette {
+    pub(crate) fn set_frame_query(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input
+            .update(cx, |input, cx| input.replace(query.to_owned(), window, cx));
+    }
+
+    pub(crate) fn matches_frame_query(&self, query: &str, cx: &gpui::App) -> bool {
+        !self.committed
+            && self.input.read(cx).value().as_ref() == query
+            && self.query == query.trim()
+            && (self.results.items.is_empty() || self.cursor == Some(0))
+    }
+
+    pub(crate) fn reset_frame_cursor(&mut self, cx: &mut Context<Self>) {
+        self.cursor = Some(0);
+        cx.notify();
+    }
+}

@@ -13,6 +13,7 @@ namespace codevisor
     project: str = ""
     locations: bool = false
     palette: bool = false
+    palette_query: Option<str> = .None
     updates: bool = false
     rename: bool = false
     archive: Option<Reply> = .None
@@ -106,6 +107,10 @@ fn preset(mut s: State, harness: str, model: str, effort: str) -> bool {
 }
 
 fn prepare_frame(mut s: State, frame: Frame) -> bool {
+    if frame.palette_query is .Some(query) {
+        if !frame.palette || frame.settings || !frame.section.is_empty() || !valid_palette_query(query) { return false }
+        if frame.rename || frame.updates || frame.archive is .Some { return false }
+    }
     if frame.tool_result is .Some && (!frame.tools || frame.activity is .None || frame.find is .Some ||
         frame.bots is .Some || frame.settings || frame.page is .None) { return false }
     s.sidebar = frame.sidebar
@@ -263,6 +268,20 @@ priv fn frame_output(mut s: State, activity: Reply, result: Reply) -> bool {
     !s.activity.outputs[i].loading && s.activity.outputs[i].text == result.output
 }
 
+priv fn valid_palette_query(query: str) -> bool {
+    if query.len() > 256 { return false }
+    let nonblank = false
+    let at = 0u64
+    while at < query.len() {
+        let decoded = std.text.decode_char(query, at)
+        let c = decoded.c
+        if c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0x2028 || c == 0x2029 { return false }
+        if !std.text.is_whitespace(c) && c != 0xfeff { nonblank = true }
+        at += decoded.len
+    }
+    nonblank
+}
+
 priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
     if frame.sidebar_drawer || frame.info is .Some || frame.folder is .Some { return false }
     if frame.models || frame.harnesses is .Some || frame.opening || frame.preview { return false }
@@ -307,6 +326,10 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
         }
         return false
     }
+    if frame.palette_query is .Some(query) {
+        let _ = on(mut s, .Commands { action: .Filter { query: query.clone() } }, ui.Cmds.new<Msg>())
+        if s.commands.query != query { return false }
+    }
     s.menu == .Commands
 }
 
@@ -339,6 +362,7 @@ fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost,
 }
 
 fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 needs { ui.WindowHost, SystemAppearance, std.sys.Clock } {
+    if frame.settings && frame.palette_query is .Some { return 2u8 }
     if frame.width < 420 || frame.width > 2560 || frame.height < 320 || frame.height > 1600 ||
        frame.scale < 1 || frame.scale > 2 || frame.above_bottom > 4096 { return 2u8 }
     let width = frame.width.to_f32()

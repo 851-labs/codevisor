@@ -1,10 +1,13 @@
-use super::{Desk, Frame, MAX_FIND_BYTES};
+use super::{Desk, Frame};
 use anyhow::{Context as _, Result, ensure};
 use desktop_projects::ProjectDirectory;
 use desktop_transcript::FrameToolResult;
 use same_file::Handle;
 use serde::{Deserialize, Deserializer};
 use std::path::Path;
+
+const MAX_FIND_BYTES: usize = 512;
+const MAX_PALETTE_QUERY_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileLayout {
@@ -242,6 +245,17 @@ impl Frame {
         Ok(())
     }
 
+    pub(super) fn validate_palette_query(&self) -> Result<()> {
+        let Some(query) = &self.palette_query else {
+            return Ok(());
+        };
+        ensure!(
+            self.palette && !self.settings,
+            "--palette-query requires --worktree --palette."
+        );
+        validate_query(query, "--palette-query", MAX_PALETTE_QUERY_BYTES)
+    }
+
     fn validate_find(&self, query: &str) -> Result<()> {
         let one_tab = self.tab.is_some() != self.file.is_some();
         ensure!(
@@ -255,15 +269,7 @@ impl Frame {
                 && self.launch.is_none(),
             "--find-stdin requires one plain local chat or file tab."
         );
-        let nonblank = query.chars().any(|c| !c.is_whitespace() && c != '\u{feff}');
-        let single_line = !query
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
-        ensure!(
-            (1..=MAX_FIND_BYTES).contains(&query.len()) && nonblank && single_line,
-            "--find-stdin needs 1 to {MAX_FIND_BYTES} bytes of nonblank single-line UTF-8 text without controls."
-        );
-        Ok(())
+        validate_query(query, "--find-stdin", MAX_FIND_BYTES)
     }
 
     fn validate_new_chat(&self) -> Result<()> {
@@ -382,4 +388,16 @@ impl Frame {
         }
         Ok(())
     }
+}
+
+fn validate_query(query: &str, flag: &str, max_bytes: usize) -> Result<()> {
+    let nonblank = query.chars().any(|c| !c.is_whitespace() && c != '\u{feff}');
+    let single_line = !query
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
+    ensure!(
+        query.len() <= max_bytes && nonblank && single_line,
+        "{flag} needs 1 to {max_bytes} bytes of nonblank single-line UTF-8 text without controls."
+    );
+    Ok(())
 }
