@@ -12,6 +12,7 @@ use serde_json::json;
 
 #[cfg(feature = "ui-frames")]
 mod interaction;
+mod marks;
 
 fn target(archived: bool, tab: bool) -> Row {
     let workspace = serde_json::from_value(json!({
@@ -275,6 +276,21 @@ fn active_child_keeps_workspace_shortcuts_but_close_must_target_the_whole_tab() 
 }
 
 #[test]
+fn a_split_tab_mark_stays_with_its_active_chat_even_in_the_background() {
+    let mut layout = Layout::default();
+    layout.reconcile(["main", "side", "other"]);
+    layout.group("other", "side", Direction::Right);
+    layout.select("side");
+    layout.select("main");
+    assert!(Tab::focused(&layout, "side").is_some());
+    assert!(Tab::focused(&layout, "other").is_none());
+
+    layout.select("other");
+    assert!(Tab::focused(&layout, "side").is_none());
+    assert!(Tab::focused(&layout, "other").is_some());
+}
+
+#[test]
 fn unread_actions_require_the_live_chat_owner_and_an_attention_sequence() {
     let owner = connection();
     let mark = |chat: &Session| Mark::for_session(owner, "host", chat, false);
@@ -288,4 +304,29 @@ fn unread_actions_require_the_live_chat_owner_and_an_attention_sequence() {
     chat.is_archived = false;
     chat.latest_attention_sequence = None;
     assert!(mark(&chat).is_none());
+}
+
+#[test]
+fn manual_mark_uses_only_explicit_unread_counts_and_errors() {
+    let row = target(false, true);
+    let mut chat = session(false);
+    chat.sidebar_state = "unread".into();
+    chat.last_seen_attention_sequence = Some(3);
+    let items = |chat: &Session, runner| {
+        tab_items(
+            &row,
+            Tab {
+                mark: Mark::for_session(row.at.connection, "host", chat, runner),
+                rename: None,
+                preview: false,
+                close: None,
+            },
+        )
+    };
+    assert_eq!(items(&chat, false), [action("Mark as Unread")]);
+    assert!(items(&chat, true).is_empty());
+
+    chat.sidebar_state = "idle".into();
+    chat.has_unread_error = true;
+    assert_eq!(items(&chat, true), [action("Mark as Read")]);
 }

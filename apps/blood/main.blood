@@ -21,7 +21,7 @@ enum Msg {
     ChooseFiles { target: Option<u64>, images: bool }
     RemoveAttachment { target: Option<u64>, id: str }
     HideFileWarning
-    HidePinWarning
+    HideSidebarWarning
     Commands { action: CommandAction }
     Find { generation: u64, action: FindAction }
     GoToLine { generation: u64, action: LineAction }
@@ -177,6 +177,7 @@ struct State {
     section: SectionMenu = SectionMenu {}
     lift: Option<SidebarLift> = .None
     pin: Option<PinWrite> = .None
+    attention: SidebarAttention = SidebarAttention {}
     line_prompt: LinePrompt = LinePrompt {}
     rename: RenameEditor = RenameEditor {}
     archive: ArchiveDialog = ArchiveDialog {}
@@ -360,7 +361,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if target is .Some(i) { page_files(mut s.drafts[i].field, next) }
             else { page_files(mut s.draft, next) }
         }
-        .HidePinWarning => if s.navigation.section_error { s.navigation.section_error = false } else { s.navigation.pin_error = false }
+        .HideSidebarWarning => dismiss_sidebar_warning(mut s)
         .HideFileWarning => s.attachments.warning = ""
         .Start { revision, ticket } => start_chat(mut s, revision, ticket, mut cmds)
         .RetryStart { ticket } => resume_start(mut s, ticket)

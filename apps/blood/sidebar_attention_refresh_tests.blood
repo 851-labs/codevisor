@@ -1,0 +1,73 @@
+namespace codevisor
+
+priv fn attention_tick(mut s: State, move rows: Vec<WorkspaceMarks>, unchanged: bool = false) -> bool {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.pulse.pending = true
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, sidebar: move rows, unchanged }) is .Ok
+    let now = s.pulse.last + 1
+    let redraw = sidebar_tick(mut s, requests, replies, now)
+    assert requests.try_recv() is .Err
+    redraw
+}
+
+test "Sidebar attention replaces and clears the home ticket while input hides an error" {
+    let s = section_scene()
+    let row = WorkspaceMarks { id: "a", status: "input", mark: "input", home: "error" }
+    row.attention = .Some(AttentionChoice { ticket: "first", unread: true })
+    assert attention_tick(mut s, [row.clone()])
+    assert s.navigation.workspaces[0].home is .Some(home) && home.attention == row.attention
+    assert !attention_tick(mut s, [row.clone()])
+
+    row.attention = .Some(AttentionChoice { ticket: "second", unread: true })
+    assert attention_tick(mut s, [row.clone()])
+    assert s.navigation.workspaces[0].home is .Some(home) && home.attention == row.attention
+    assert s.navigation.workspaces[0].tabs[0].attention is .None
+
+    row.attention = .None
+    assert attention_tick(mut s, [move row])
+    assert s.navigation.workspaces[0].mark == "input"
+    assert s.navigation.workspaces[0].home is .Some(home) && home.mark == "error" && home.attention is .None
+}
+
+test "Sidebar attention follows the chat id and unread state without disturbing the active draft" {
+    let s = section_scene()
+    let generation = s.generation
+    let history = s.visits.through
+    let side = TabMark { id: "side", mark: "working", attention: .Some(AttentionChoice { ticket: "side-1", unread: true }) }
+    let row = WorkspaceMarks { id: "a", tabs: [TabMark { id: "other" }, move side] }
+    assert attention_tick(mut s, [row.clone()])
+    assert s.navigation.workspaces[0].tabs[0].attention == row.tabs[1].attention
+
+    row.tabs[1].attention = .Some(AttentionChoice { ticket: "side-1", unread: false })
+    assert attention_tick(mut s, [row.clone()])
+    assert s.navigation.workspaces[0].tabs[0].attention == row.tabs[1].attention
+    assert s.navigation.workspaces[0].tabs[0].mark == "working"
+    assert !attention_tick(mut s, [row.clone()])
+
+    row.tabs[1].attention = .None
+    assert attention_tick(mut s, [move row])
+    assert s.navigation.workspaces[0].tabs[0].attention is .None
+    assert s.navigation.workspaces[0].tabs[0].mark == "working"
+    assert s.workspace == .Some(0) && s.tab == .Some(0) && s.generation == generation && s.visits.through == history
+    assert s.reader.wanted == "side" && s.active_draft == .Some(0) && s.drafts[0].field.value() == "Remember me"
+}
+
+test "Sidebar attention without glyphs survives an unchanged reply and clears on missing tabs and workspaces" {
+    let s = section_scene()
+    let side = TabMark { id: "side", attention: .Some(AttentionChoice { ticket: "side-1", unread: false }) }
+    let row = WorkspaceMarks { id: "a", attention: .Some(AttentionChoice { ticket: "home-1", unread: false }), tabs: [move side] }
+    assert attention_tick(mut s, [row.clone()])
+    assert !attention_tick(mut s, [], true)
+    assert s.navigation.workspaces[0].home is .Some(home) && home.mark.is_empty() && home.attention == row.attention
+    assert s.navigation.workspaces[0].tabs[0].mark.is_empty() && s.navigation.workspaces[0].tabs[0].attention == row.tabs[0].attention
+
+    row.tabs = []
+    assert attention_tick(mut s, [row.clone()])
+    assert s.navigation.workspaces[0].tabs[0].attention is .None
+    assert s.navigation.workspaces[0].home is .Some(home) && home.attention == row.attention
+    assert attention_tick(mut s, [])
+    assert s.navigation.workspaces[0].home is .Some(home) && home.attention is .None
+}

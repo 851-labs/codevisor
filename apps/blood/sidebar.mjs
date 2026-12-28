@@ -1,3 +1,4 @@
+import { sidebarAttention } from "./attention.mjs"
 import { pinPanel } from "./pin-panel.mjs"
 import { sectionPanel } from "./section-panel.mjs"
 import { assignProjectGroups, sidebarGrouping, sidebarProperties } from "./sidebar-groups.mjs"
@@ -107,19 +108,36 @@ function cursor(value) {
   return value
 }
 
-export function watchSidebar({ navigation, info, view, routes, verifyTab, get, clock = Date.now }) {
+export function watchSidebar({
+  navigation,
+  info,
+  view,
+  routes,
+  verifyTab,
+  get,
+  attentionPost,
+  clock = Date.now
+}) {
   let through = navigation.eventCursor
   let result
   let generation = 0
   let reload = false
   const known = identities(navigation, view.workspaces, routes, info)
+  const attention = attentionPost
+    ? sidebarAttention({ info, routes, verifyTab, get, post: attentionPost, refresh })
+    : undefined
+  attention?.project(navigation, view.workspaces, routes, true)
   function register(row, listing) {
     const record = identities(listing, [row], routes, info).get(row.id)
-    if (record) known.set(row.id, record)
+    if (record) {
+      known.set(row.id, record)
+      attention?.project(listing, [row], routes, true)
+    }
     refresh()
   }
   function remove(id) {
     known.delete(id)
+    attention?.remove(id)
     refresh()
   }
   function refresh(renamed) {
@@ -146,6 +164,7 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
   function changes(listing) {
     const fresh = projectNavigation(info, listing)
     const observed = identities(listing, fresh.workspaces, fresh.routes, info)
+    attention?.project(listing, fresh.workspaces, fresh.routes)
     const sidebar = []
     for (const row of fresh.workspaces) {
       const old = known.get(row.id)
@@ -162,8 +181,15 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
         ) {
           tabs.push({ id: tab.id, detail: tab.detail })
           workingTerminal ||= tab.detail === "working"
-        } else if (tab.mark && sameChat(old.chats.get(tab.id), current.chats.get(tab.id))) {
-          tabs.push({ id: tab.id, mark: tab.mark })
+        } else if (
+          (tab.mark || tab.attention) &&
+          sameChat(old.chats.get(tab.id), current.chats.get(tab.id))
+        ) {
+          tabs.push({
+            id: tab.id,
+            ...(tab.mark && { mark: tab.mark }),
+            ...(tab.attention && { attention: tab.attention })
+          })
         }
       }
       const entry = { id: row.id, tabs }
@@ -182,6 +208,7 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
         entry.mark = row.mark
         entry.working_since_ms = row.working_since_ms
         entry.home = row.home?.mark
+        if (row.home?.attention) entry.attention = row.home.attention
       }
       if (old.name !== current.name && old.mainId === current.mainId) {
         entry.name = current.name
@@ -192,19 +219,20 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
     }
     return sidebar
   }
-  async function read() {
+  async function read(revision) {
     const latest = cursor((await get("events/cursor")).cursor)
     if (latest < through) throw new Error("Event cursor moved backwards")
     if (latest === through && !reload) return { unchanged: true, through }
     const listing = await get("navigation")
     if (cursor(listing.eventCursor) < latest) throw new Error("Stale navigation")
+    if (revision !== generation) return undefined
     return { sidebar: changes(listing), through: listing.eventCursor }
   }
   function poll() {
     if (!result) {
       const revision = generation
       result = { route, ok: true, waiting: true }
-      read().then(
+      read(revision).then(
         (reply) => {
           if (revision !== generation) return
           through = reply.through
@@ -227,12 +255,13 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
     }
     return reply
   }
-  return { poll, register, remove, refresh }
+  return { poll, register, remove, refresh, attention: attention?.change }
 }
 
 function hasDetails(entry) {
   return (
     entry.tabs.length > 0 ||
+    entry.attention ||
     entry.status ||
     entry.mark ||
     entry.home ||

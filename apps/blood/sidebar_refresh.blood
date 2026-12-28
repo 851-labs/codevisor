@@ -13,6 +13,7 @@ namespace codevisor
 @derive(std.Json) struct TabMark {
     id: str
     mark: str = ""
+    attention: Option<AttentionChoice> = .None
     detail: str = ""
 }
 
@@ -24,6 +25,7 @@ namespace codevisor
     main_session_id: str = ""
     mark: str = ""
     home: str = ""
+    attention: Option<AttentionChoice> = .None
     status: str = ""
     working_since_ms: i64 = 0
     tabs: Vec<TabMark> = []
@@ -42,21 +44,16 @@ priv fn install_marks(mut w: Workspace, marks: WorkspaceMarks) -> bool {
         changed = true
     }
     if rename_projection(mut w, marks.name, marks.main_session_id) { changed = true }
-    if w.home is .Some(home) && home.mark != marks.home {
+    if w.home is .Some(home) && (home.mark != marks.home || home.attention != marks.attention) {
         let newest = home.clone()
         newest.mark = marks.home.clone()
+        newest.attention = marks.attention.clone()
         w.home = .Some(move newest)
         changed = true
     }
     for i in 0..w.tabs.len() {
         if w.tabs[i].kind == "chat" {
-            let next = for tab in marks.tabs {
-                if tab.id == w.tabs[i].id { break tab.mark.clone() }
-            } else { "" }
-            if next != w.tabs[i].mark {
-                w.tabs[i].mark = move next
-                changed = true
-            }
+            if refresh_chat_mark(mut w.tabs[i], marks.tabs) { changed = true }
         } else if w.tabs[i].kind == "terminal" {
             let next = for tab in marks.tabs {
                 if tab.id == w.tabs[i].id { break tab.detail.clone() }
@@ -68,6 +65,20 @@ priv fn install_marks(mut w: Workspace, marks: WorkspaceMarks) -> bool {
         }
     }
     changed
+}
+
+priv fn refresh_chat_mark(mut tab: Tab, marks: Vec<TabMark>) -> bool {
+    for next in marks {
+        if next.id == tab.id { return install_chat_mark(mut tab, next.mark, next.attention) }
+    }
+    install_chat_mark(mut tab, "", .None)
+}
+
+priv fn install_chat_mark(mut tab: Tab, mark: str, attention: Option<AttentionChoice>) -> bool {
+    if tab.mark == mark && tab.attention == attention { return false }
+    tab.mark = mark.clone()
+    tab.attention = attention.clone()
+    true
 }
 
 priv fn refresh_marks(mut nav: Navigation, rows: Vec<WorkspaceMarks>) -> bool {

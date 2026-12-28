@@ -1,7 +1,7 @@
 use super::{Desk, Pane, commands::Command};
 use crate::layout::Direction;
 use desktop_core::{
-    Client, ConnectionId,
+    ConnectionId,
     navigation::{Attention, Session},
 };
 use gpui::{
@@ -17,10 +17,15 @@ use gpui_kit_assets::IconName;
 #[derive(Clone)]
 pub(super) struct Menu(pub(super) WeakEntity<Desk>);
 
-fn mark_action(client: &Client, session: &Session) -> Option<Attention> {
-    session
-        .attention()
-        .filter(|a| a.unread || !client.is_runner())
+pub(super) fn mark_action(session: &Session, runner: bool) -> Option<Attention> {
+    let unread = session.unread_count > 0 || session.has_unread_error;
+    if runner && !unread {
+        return None;
+    }
+    Some(Attention {
+        unread,
+        sequence: session.latest_attention_sequence?,
+    })
 }
 
 impl Menu {
@@ -111,7 +116,7 @@ impl Menu {
         cx: &gpui::App,
     ) -> Option<PopupMenuItem> {
         let (client, session) = desk.chat_owner(pane, cx)?;
-        let attention = mark_action(&client, &session)?;
+        let attention = mark_action(&session, client.is_runner())?;
         Some(self.mark(client.connection_id(), session.id, attention))
     }
 
@@ -224,7 +229,7 @@ impl Desk {
         let Some((client, session)) = self.session_on(connection, id, cx) else {
             return;
         };
-        if mark_action(&client, &session) != Some(attention) {
+        if mark_action(&session, client.is_runner()) != Some(attention) {
             return;
         }
         let id = id.to_owned();

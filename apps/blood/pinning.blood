@@ -73,16 +73,18 @@ fn change_row_pin(mut s: State, id: str, pinned: bool) {
 }
 
 fn profile_queued(s: State) -> bool {
-    s.section.write is .Some || s.settings.server.queued || s.settings.server.pending ||
+    s.attention.write is .Some || s.section.write is .Some || s.settings.server.queued || s.settings.server.pending ||
     s.settings.write is .Some || s.project_star is .Some || s.favorite is .Some || s.pin is .Some || rename_queued(s) || archive_queued(s) || updates_queued(s)
 }
 
 fn profile_pending(s: State) -> bool {
-    s.section.phase == .Saving || s.settings.server.pending || s.settings.pending || (s.project_star is .Some(w) && w.pending) || s.updates.pending || s.archive.pending || s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
+    attention_pending(s) || s.section.phase == .Saving || s.settings.server.pending || s.settings.pending || (s.project_star is .Some(w) && w.pending) || s.updates.pending || s.archive.pending || s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
 }
 
 fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.section.phase == .Saving || (s.section.write is .Some && !profile_pending(s)) {
+    if attention_pending(s) || (s.attention.write is .Some && !profile_pending(s)) {
+        attention_write_tick(mut s, requests, replies, tick, mut cmds)
+    } else if s.section.phase == .Saving || (s.section.write is .Some && !profile_pending(s)) {
         section_tick(mut s, requests, replies, tick, mut cmds)
     } else if s.settings.pending || (s.settings.write is .Some && !profile_pending(s)) {
         preferences_tick(mut s.settings, requests, replies, tick, mut cmds)

@@ -12,8 +12,8 @@ export function checkoutIdentity(path) {
   return [folder.dev, folder.ino, folder.birthtimeNs]
 }
 
-export function destination(expected, navigation, detail) {
-  if (!validRoute(expected) || !record(navigation) || !record(detail)) return undefined
+export function chatMembership(expected, navigation) {
+  if (!validRoute(expected) || !record(navigation)) return undefined
 
   const project = byId(navigation.projects, expected.projectId)
   const checkout = byId(navigation.checkouts, expected.checkout)
@@ -24,6 +24,19 @@ export function destination(expected, navigation, detail) {
   if (!openPane(expected, pane, navigation.panes)) return undefined
 
   const summary = byId(navigation.sessions, expected.id)
+  if (
+    !owned(expected, summary) ||
+    summary.createdAt !== expected.createdAt ||
+    summary.workspaceId !== expected.workspaceId
+  )
+    return undefined
+  return { project, checkout, pane, summary }
+}
+
+export function destination(expected, navigation, detail) {
+  const membership = chatMembership(expected, navigation)
+  if (!membership || !record(detail)) return undefined
+  const { project, checkout, pane, summary } = membership
   const session = detail.session
   if (!readyChat(expected, checkout, summary)) return undefined
   if (!readyChat(expected, checkout, session)) return undefined

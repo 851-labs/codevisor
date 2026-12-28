@@ -1,14 +1,22 @@
 use super::{Desk, Row, items::Item};
 use crate::{
-    desk::{commands::Command, sidebar::Location},
+    desk::{
+        commands::Command,
+        popup::mark_action,
+        sidebar::{
+            Location,
+            activity::{ActivityIndex, quiet},
+        },
+    },
     layout::{Layout, LocalTab, Tree},
 };
 use desktop_core::{
-    ConnectionId,
-    navigation::{Attention, Pane, Session},
+    Client, ConnectionId,
+    navigation::{Attention, Pane, Session, Workspace as WorkspaceRecord},
     sections::Sections,
 };
 use gpui::{App, Pixels, px};
+use std::{cell::LazyCell, collections::HashMap};
 
 pub(super) enum Entry {
     Item(Item),
@@ -27,6 +35,13 @@ pub(super) struct Mark {
     pub connection: ConnectionId,
     pub session: String,
     pub attention: Attention,
+    created_at: String,
+}
+
+#[derive(Clone, Copy)]
+struct ChatOwner<'a> {
+    client: &'a Client,
+    server: &'a str,
 }
 
 pub(super) struct Placement {
@@ -85,7 +100,7 @@ impl Workspace {
         let can_archive = !runner || desk.runner_project().is_some();
         let idle = !desk.archives.active(id);
         Some(Self::Active {
-            mark: Mark::resolve(row, desk, cx),
+            mark: Mark::resolve(row, source, desk, cx),
             new_tab: shortcuts.action(Command::NewTab, desk.tab_workspace(id).is_some()),
             placement: Placement::new(row, source, desk, cx),
             rename,
@@ -186,10 +201,7 @@ impl Tab {
         }
         let pane = desk.nav.pane(row.pane_id()?)?;
         let layout = desk.state.layouts.get(&pane.workspace_id)?;
-        let tab = layout.tabs.iter().find(|tab| tab.contains(&pane.id))?;
-        if layout.tab_focus(tab) != pane.id {
-            return None;
-        }
+        let tab = Self::focused(layout, &pane.id)?;
         let preview = desk
             .state
             .preview(&pane.workspace_id)
@@ -197,11 +209,16 @@ impl Tab {
         let close = Self::close(desk, pane, tab, cx)
             .map(|enabled| Shortcuts::new(row, source, cx).action(Command::Close, enabled));
         Some(Self {
-            mark: Mark::resolve(row, desk, cx),
+            mark: Mark::resolve(row, source, desk, cx),
             rename: desk.can_rename_chat(pane, cx).then(|| row.clone()),
             preview,
             close,
         })
+    }
+
+    pub(super) fn focused<'a>(layout: &'a Layout, pane: &str) -> Option<&'a Tree> {
+        let tab = layout.tabs.iter().find(|tab| tab.contains(pane))?;
+        (layout.tab_focus(tab) == pane).then_some(tab)
     }
 
     fn close(desk: &Desk, pane: &Pane, tab: &Tree, cx: &App) -> Option<bool> {
@@ -257,39 +274,83 @@ fn owner<'a>(row: &Row, source: &'a Desk, cx: &'a App) -> Option<&'a Desk> {
 impl Mark {
     pub fn current(&self, row: &Row, source: &Desk, cx: &App) -> bool {
         owner(row, source, cx)
-            .and_then(|desk| Self::resolve(row, desk, cx))
+            .and_then(|desk| Self::resolve(row, source, desk, cx))
             .as_ref()
             == Some(self)
     }
 
-    fn resolve(row: &Row, desk: &Desk, cx: &App) -> Option<Self> {
-        if row.archived() || desk.offline.is_some() {
+    fn resolve(row: &Row, source: &Desk, desk: &Desk, cx: &App) -> Option<Self> {
+        if row.archived() || desk.offline.is_some() || desk.archives.active(&row.at.workspace) {
             return None;
         }
-        if let Some(id) = row.pane_id() {
-            let pane = desk.nav.pane(id)?;
-            let (client, session) = desk.chat_owner(pane, cx)?;
-            let server = pane
-                .resource_server_id
-                .as_deref()
-                .unwrap_or(&desk.machine.id);
-            return Self::for_session(client.connection_id(), server, &session, client.is_runner());
-        }
-        let ws = desk.nav.workspace(&row.at.workspace)?;
-        let session = desk.nav.main_session(ws)?;
-        if session
-            .workspace_id
-            .as_ref()
-            .is_some_and(|id| !id.eq_ignore_ascii_case(&ws.id))
-        {
+        let ws = unique(
+            desk.nav
+                .workspaces
+                .iter()
+                .filter(|ws| ws.id.eq_ignore_ascii_case(&row.at.workspace)),
+        )?;
+        let indices: HashMap<_, _> = source
+            .sidebar_desks(cx)
+            .map(|owner| {
+                let index = LazyCell::new(move || ActivityIndex::new(&owner.nav));
+                (owner.machine.id.as_str(), (owner, index))
+            })
+            .collect();
+        let (host, index) = indices.get(ws.server_id.as_str())?;
+        if host.client.connection_id() != row.at.connection {
             return None;
         }
-        Self::for_session(
-            row.at.connection,
-            &ws.server_id,
-            session,
-            desk.client.is_runner(),
-        )
+        let lookup = |server: &str, id: &str| {
+            let client = desk.session_client(Some(server))?;
+            let (owner, index) = indices.get(server)?;
+            if owner.client.connection_id() != client.connection_id() {
+                return None;
+            }
+            Some((&owner.client, index.session(server, id)?))
+        };
+        let mark = if let Some(id) = row.pane_id() {
+            let pane = unique(
+                desk.nav
+                    .panes
+                    .iter()
+                    .filter(|p| p.id.eq_ignore_ascii_case(id)),
+            )?;
+            Tab::focused(desk.state.layouts.get(&ws.id)?, id)?;
+            let server = pane.resource_server_id.as_deref().unwrap_or(&ws.server_id);
+            let (client, session) = lookup(server, pane.session_id()?)?;
+            Self::for_client(client, server, session)?
+        } else {
+            Self::for_workspace(ws, &desk.client, index, lookup)?
+        };
+        let owner = source.sidebar_desk(mark.connection, cx)?;
+        (!owner.loading && owner.offline.is_none()).then_some(mark)
+    }
+
+    pub(super) fn for_workspace<'a>(
+        ws: &'a WorkspaceRecord,
+        host: &'a Client,
+        index: &ActivityIndex<'a>,
+        guest: impl Fn(&str, &str) -> Option<(&'a Client, &'a Session)>,
+    ) -> Option<Self> {
+        let host = ChatOwner {
+            client: host,
+            server: &ws.server_id,
+        };
+        let (owner, session) = index.workspace_chat(ws, host, |server, id| {
+            let (client, session) = guest(server, id)?;
+            Some((ChatOwner { client, server }, session))
+        })?;
+        if quiet(session) {
+            return None;
+        }
+        Self::for_client(owner.client, owner.server, session)
+    }
+
+    fn for_client(client: &Client, server: &str, session: &Session) -> Option<Self> {
+        if client.is_worktree_preview() {
+            return None;
+        }
+        Self::for_session(client.connection_id(), server, session, client.is_runner())
     }
 
     pub fn for_session(
@@ -298,15 +359,24 @@ impl Mark {
         session: &Session,
         runner: bool,
     ) -> Option<Self> {
-        if session.is_archived || session.server_id.as_deref().is_some_and(|id| id != server) {
+        if session.is_archived
+            || session.id.trim().is_empty()
+            || session.server_id.as_deref().is_some_and(|id| id != server)
+        {
             return None;
         }
         Some(Self {
             connection,
             session: session.id.clone(),
-            attention: session.attention().filter(|a| a.unread || !runner)?,
+            attention: mark_action(session, runner)?,
+            created_at: session.created_at.clone(),
         })
     }
+}
+
+fn unique<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 struct Shortcuts(Option<crate::desk::menu::State>);

@@ -63,6 +63,8 @@ Drag a workspace onto a section heading or between workspaces. Drag a custom hea
 
 Blood reads the server’s section list on launch. In both `--worktree` and `--worktree --live`, these section edits stay in `tmp/blood/profile/workspace-sections.json` for this checkout. They do not change the server or other clients.
 
+With `--live`, right-click a workspace or a saved chat and choose **Mark as Read** or **Mark as Unread**. The workspace action applies to its displayed home chat. Opening a chat leaves its read status alone. Blood rechecks the chat and its unread state on the local worktree server before writing. If either has changed, reopen the menu to see the latest action. Marking a chat as read covers only the messages known when the menu opened.
+
 With `--live`, right-click a workspace and choose **Rename**, or choose **Rename Workspace…** in Command-K. Type the new name and press Return, or press Escape to cancel. Saving updates the workspace and its main chat on the local worktree server. Side chats retain their own titles. The client checks for changed ownership and names before writing. The server cannot reject an intervening edit between that check and the write.
 
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.
@@ -163,7 +165,7 @@ The panel is read-only by default. Run `node apps/blood/dev.mjs run --worktree -
 
 ## Start or continue a development chat
 
-Run `node apps/blood/dev.mjs run --worktree --live` to permit workspace renames, archiving, restoring and sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
+Run `node apps/blood/dev.mjs run --worktree --live` to permit changing a chat’s read status, renaming, archiving and restoring workspaces, and sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
 
 With `--live`, hover over an eligible workspace for **Archive** or **Restore**, or right-click its row. These actions leave an unrelated draft and its selection in place. Use Command-Shift-A or **Archive Workspace** in Command-K for the current workspace. Choose **Restore Workspace** from Command-K while viewing an archive. Both actions require review. Return and Escape cancel. Archiving closes terminals and may remove a managed worktree and its branch. Copy any Git-ignored files you need elsewhere first. Restore cannot recover those files.
 

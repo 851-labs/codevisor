@@ -51,7 +51,7 @@ fn keep_document(mut s: State, workspace: str, route: str) {
 fn document_close_key(s: State, mut v: ui.View<Msg>) {
     let key = ui.KeyIn.Char { ch: 'w' }
     let command = ui.Mods { cmd: true }
-    if s.menu == .SidebarOptions && s.section.row is .Some(row) && !row.route.is_empty() { return }
+    if s.menu == .SidebarOptions && s.section.row is .Some(row) && !row.route.is_empty() && row.kind != "chat" { return }
     if s.menu == .File || s.menu == .SidebarOptions {
         v.key(key, command, .Dismiss)
     } else if (viewing_file(s) || choosing_tab(s) || side_index(s) is .Some) && s.workspace is .Some(i) {

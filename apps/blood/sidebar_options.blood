@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum SidebarOperation {
-    NewSection, Rename, Up, Down, Delete, Assign, Pin, Unpin, RenameWorkspace, Archive, Restore, KeepTab, CloseTab, Submenu
+    NewSection, Rename, Up, Down, Delete, Assign, Pin, Unpin, RenameWorkspace, Archive, Restore, KeepTab, CloseTab, MarkRead, MarkUnread, Submenu
 }
 
 struct SidebarOption {
@@ -51,6 +51,8 @@ priv fn heading_options(nav: Navigation, heading: str) -> Vec<SidebarOption> {
 
 fn row_option(op: SidebarOperation) -> SidebarOption {
     let (key, title, glyph) = match op {
+        .MarkRead => ("read", "Mark as Read", "message")
+        .MarkUnread => ("unread", "Mark as Unread", "message.badge")
         .Pin => ("pin", "Pin", "pin")
         .Unpin => ("pin", "Unpin", "pin.slash")
         .RenameWorkspace => ("rename", "Rename", "pencil")
@@ -65,7 +67,13 @@ fn row_option(op: SidebarOperation) -> SidebarOption {
 
 fn workspace_options(s: State, target: SidebarTarget) -> Vec<SidebarOption> {
     let choices = Vec.new<SidebarOption>()
+    if !target.archived && target.attention is .Some(choice) {
+        let mark = row_option(if choice.unread { .MarkRead } else { .MarkUnread })
+        mark.enabled = s.attention.write is .None
+        choices.push(move mark)
+    }
     if !target.route.is_empty() {
+        if target.kind == "chat" { return move choices }
         if target.temporary { choices.push(row_option(.KeepTab)) }
         let close = row_option(.CloseTab)
         close.shortcut = "⌘W"
@@ -81,10 +89,15 @@ fn workspace_options(s: State, target: SidebarTarget) -> Vec<SidebarOption> {
     }
     if buttons.pin {
         let pin = row_option(if target.pinned { .Unpin } else { .Pin })
+        pin.divider = !choices.is_empty()
         pin.enabled = s.pin is .None
         choices.push(move pin)
     }
-    if s.navigation.workspaces[i].rename && s.opening is .None { choices.push(row_option(.RenameWorkspace)) }
+    if s.navigation.workspaces[i].rename && s.opening is .None {
+        let rename = row_option(.RenameWorkspace)
+        rename.divider = !buttons.pin && !choices.is_empty()
+        choices.push(move rename)
+    }
     if buttons.pin && sections_available(s) {
         choices.push(SidebarOption {
             key: "move", title: "Move to Section", glyph: "folder", child: .Destinations
@@ -141,7 +154,7 @@ fn choose_sidebar_option(mut s: State, page: SidebarPage, key: str, mut cmds: ui
             .NewSection | .Rename => edit_section(mut s, mut cmds)
             .Up | .Down | .Delete => queue_section(mut s, key, heading, "", mut cmds)
             .Assign => queue_section(mut s, "assign", key, "", mut cmds)
-            .Pin | .Unpin | .RenameWorkspace | .Archive | .Restore | .CloseTab | .KeepTab => {
+            .MarkRead | .MarkUnread | .Pin | .Unpin | .RenameWorkspace | .Archive | .Restore | .CloseTab | .KeepTab => {
                 let .Some(target) = s.section.row.clone() else { return }
                 dismiss_sidebar_menu(mut s, mut cmds)
                 perform_row_action(mut s, target, item.operation, mut cmds)

@@ -124,6 +124,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
             else if route.starts_with("@project-star:") { "@project-star" }
             else if route.starts_with("@preferences:") { "@preferences" }
             else if route.starts_with("@pin:") { "@pin" }
+            else if route.starts_with("@attention:") { "@attention" }
             else if route.starts_with("@add-project:") { "@add-project" }
             else if route.starts_with("@bot-form:") { "@bot-form" }
             else if route.starts_with("@rename:") { "@rename" }

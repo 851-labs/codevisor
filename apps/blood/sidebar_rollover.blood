@@ -15,6 +15,7 @@ namespace codevisor
     folder: str = ""
     title: str = ""
     temporary: bool = false
+    attention: Option<AttentionChoice> = .None
 }
 
 fn sidebar_target(s: State, i: u64, tab: Option<u64> = .None) -> SidebarTarget {
@@ -32,7 +33,8 @@ fn sidebar_target(s: State, i: u64, tab: Option<u64> = .None) -> SidebarTarget {
         target.folder = t.folder.clone()
         target.title = t.title.clone()
         target.temporary = t.temporary
-    }
+        if !w.archived { target.attention = chat_attention(t) }
+    } else { target.attention = workspace_attention(w) }
     move target
 }
 
@@ -57,7 +59,7 @@ fn sidebar_row_stop(s: State, owner: str, route: str) -> Option<Stop> {
         if !route.is_empty() {
             for j in 0..w.tabs.len() {
                 if w.tabs[j].id != route { continue }
-                if tab is .Some || !workspace_rows(s, i).shows(j) || !closable_tab(w.tabs[j]) { return .None }
+                if tab is .Some || !workspace_rows(s, i).shows(j) || !tab_has_options(w.tabs[j]) { return .None }
                 tab = .Some(j)
             }
             if tab is .None { return .None }
@@ -85,6 +87,10 @@ fn sidebar_interactive(s: State) -> bool {
 
 fn perform_row_action(mut s: State, target: SidebarTarget, operation: SidebarOperation, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Closed || !sidebar_interactive(s) || !sidebar_target_current(s, target) { return }
+    if operation == .MarkRead || operation == .MarkUnread {
+        change_attention(mut s, target, operation)
+        return
+    }
     let owner = target.owner
     if !target.route.is_empty() {
         if operation == .CloseTab {
