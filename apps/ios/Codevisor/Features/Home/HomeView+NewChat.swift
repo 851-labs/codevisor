@@ -58,8 +58,9 @@ extension HomeView {
       let session = projectList.sessions.first(where: { $0.id == sessionId })
     else { return }
     let workspace = ensureWorkspace(for: session)
+    let title = workspace.title(ofChat: session)
     let navigationTitle = WorkspaceNavigationTitle(
-      title: session.title.isEmpty ? "New Chat" : session.title,
+      title: title.isEmpty ? "New Chat" : title,
       subtitle: WorkspaceNavigationTitle.subtitle(
         branch: workspace.git?.branch,
         machineName: environment.machines.fleetMachineName(for: session.serverId)
@@ -68,8 +69,7 @@ extension HomeView {
     flow.target = NewChatPromotionTarget(
       sessionId: sessionId,
       serverId: session.serverId,
-      workspaceId: workspace.id,
-      navigationTitle: navigationTitle
+      workspaceId: workspace.id
     )
     flow.advance { $0.beginAnimating() }
     flow.promotionWatchdog.start { [weak flow] in
@@ -81,7 +81,7 @@ extension HomeView {
       "workspace=\(shortID(workspace.id)) session=\(shortID(sessionId)) pathBefore=\(navigationPathSummary(path))"
     )
     expandPromotionSurfaceIfReady(flow)
-    flow.promotionSurface?.transitionNavigationTitle(navigationTitle) { [weak flow] in
+    flow.navigationTitle.animate(to: navigationTitle, duration: promotionDuration) { [weak flow] in
       guard let flow else { return }
       finishNewChatPromotionIfReady(flow)
     }
@@ -108,7 +108,7 @@ extension HomeView {
     )
   }
 
-  private static let promotionExpansionDuration: TimeInterval = 0.35
+  private var promotionDuration: TimeInterval { reduceMotion ? 0 : 0.35 }
 
   private func prepareNewChatPromotionSurface(_ flow: NewChatFlow) {
     guard newChatFlow === flow, flow.phase != .settled, flow.promotionSurface == nil,
@@ -116,7 +116,7 @@ extension HomeView {
     else { return }
     flow.promotionSurface = NewChatPromotionSurface(
       window: window,
-      duration: reduceMotion ? 0 : Self.promotionExpansionDuration,
+      duration: promotionDuration,
       editorHandoffID: flow.id,
       onExpanded: { [weak flow] in
         guard let flow, newChatFlow === flow else { return }
@@ -210,7 +210,7 @@ extension HomeView {
 
   private func finishNewChatPromotionIfReady(_ flow: NewChatFlow) {
     guard newChatFlow === flow,
-      flow.promotionSurface?.isAnimatingNavigationTitle != true,
+      !flow.navigationTitle.isAnimating,
       flow.advance({ $0.beginCommitting() })
     else { return }
 
@@ -308,7 +308,7 @@ extension HomeView {
       serverId: liveFlow.requestedServerId,
       isNewChatPresentation: true,
       isPromotingNewChat: liveFlow.showsPromotionChrome,
-      promotionNavigationTitle: liveFlow.target?.navigationTitle,
+      newChatTitle: liveFlow.navigationTitle,
       initialComposerFocusRequest: liveFlow.composerFocusRequest,
       onInitialComposerFocusRequestFulfilled:
         liveFlow.consumeFocusRequest,
