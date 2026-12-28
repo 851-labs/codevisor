@@ -70,6 +70,7 @@ impl Desk {
         let menu = Menu::new(cx);
         let worktree = std::env::var("CODEVISOR_DESKTOP_WORKTREE").ok();
         let new_chat_index = usize::from(worktree.is_some());
+        let new_chat_selected = self.workspace().is_none() && self.selected_launch().is_none();
         let mut keyboard = self.sections.keyboard.borrow_mut();
         let mut clock = elapsed::Clock::now();
         let mut frame = keyboard.frame(window, new_chat_index);
@@ -96,8 +97,8 @@ impl Desk {
                     })
                     .child(
                         frame
-                            .row(keyboard::Key::NewChat, true, cx)
-                            .primary(self.new_chat(window, cx), cx),
+                            .row(keyboard::Key::NewChat, new_chat_selected, cx)
+                            .primary(self.new_chat(new_chat_selected, cx), cx),
                     )
                     .children(self.groups(new_chat_index, &mut frame, &mut clock, cx))
                     .map(|sidebar| self.drop_area(sidebar, cx))
@@ -164,13 +165,12 @@ impl Desk {
             }))
     }
 
-    fn new_chat(&self, window: &gpui::Window, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let selected = self.workspace().is_none() && self.selected_launch().is_none();
-        let hover = cx.theme().foreground.opacity(0.06);
+    fn new_chat(&self, selected: bool, cx: &Context<Self>) -> gpui::Stateful<Div> {
         row()
             .id("new")
             .role(Role::Button)
             .aria_label("New chat")
+            .aria_selected(selected)
             .cursor_pointer()
             .w_full()
             .flex_none()
@@ -182,10 +182,6 @@ impl Desk {
             .text_color(desktop_ui::material::label(cx))
             .rounded(px(8.5))
             .when(selected, |d| d.bg(appearance::selected(cx)))
-            .when(
-                !selected && window.is_window_active() && !window.has_active_prompt(),
-                |d| d.hover(move |d| d.bg(hover)),
-            )
             .on_sidebar_action(cx, |this, _, w, cx| this.perform(Command::NewChat, w, cx))
             .child(
                 desktop_ui::system_icon("square.and.pencil", IconName::SquarePen, 14)

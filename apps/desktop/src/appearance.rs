@@ -153,6 +153,12 @@ fn surfaces(theme: &mut Theme, window: Option<Hsla>) {
         });
 
     theme.background = pane;
+    theme.popover = if dark {
+        pane.blend(theme.foreground.opacity(0.075))
+    } else {
+        gpui::white()
+    };
+    theme.popover_foreground = theme.foreground;
     theme.sidebar = pane.blend(sidebar_tint);
     theme.sidebar_foreground = theme.foreground;
     theme.sidebar_accent = theme.foreground.opacity(if dark { 0.144 } else { 0.14 });
@@ -397,6 +403,8 @@ mod tests {
             assert_eq!(theme.tokens.switch_thumb.color, gpui::white());
             assert_eq!(theme.tokens.switch.color, theme.switch);
             assert_eq!(theme.tokens.group_box.color, theme.group_box);
+            assert_readable(theme.popover_foreground, theme.popover);
+            assert_readable(theme.muted_foreground, theme.popover);
             assert!(contrast(theme.foreground, theme.group_box) >= MIN_TEXT_CONTRAST);
             assert!(contrast(theme.muted_foreground, theme.group_box) >= MIN_TEXT_CONTRAST);
         }
@@ -435,6 +443,7 @@ mod tests {
             };
             assert_eq!(pixels(theme.background), [32, 34, 46]);
             assert_eq!(pixels(theme.sidebar), [35, 38, 60]);
+            assert_eq!(pixels(theme.popover), [47, 49, 60]);
             assert_eq!(
                 pixels(theme.sidebar.blend(theme.sidebar_accent)),
                 [63, 65, 85]

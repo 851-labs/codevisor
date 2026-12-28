@@ -36,8 +36,11 @@ fn sidebar_menu(s: State, mut v: ui.View<Msg>) {
     if s.section.prompt { section_prompt(s, mut v); return }
     let .Some(anchor) = s.picker.anchor else { return }
     let items = sidebar_options(s, .Root)
-    if items.is_empty() { return }
-    let w: f32 = if !s.section.heading.is_empty() { 160.0 } else if !s.section.workspace.is_empty() { 208.0 } else { 173.0 }
+    if items.is_empty() { v.key(.Escape, ui.Mods {}, .Dismiss); return }
+    let w: f32 = if s.section.row is .Some(target) {
+        if !target.route.is_empty() { 157.0 } else if target.archived { 118.0 }
+        else if items[items.len() - 1].shortcut.is_empty() { 181.0 } else { 208.0 }
+    } else if !s.section.heading.is_empty() { 160.0 } else { 173.0 }
     let h = options_height(items)
     let x = std.num.clamp(anchor.x + 1.0, 8.0, v.width() - w - 8.0)
     let y = std.num.clamp(anchor.y - 6.0, 8.0, v.height() - h - 8.0)
@@ -74,7 +77,8 @@ priv fn sidebar_panel(s: State, mut v: ui.View<Msg>, page: SidebarPage, rect: ui
         v.col("menu", ui.Box { style, pad: ui.Insets.all(5.0), ..body }) { mut v =>
             match page {
                 .Root => {
-                    let title = if !s.section.workspace.is_empty() { "Workspace" } else if !s.section.heading.is_empty() { "Section" } else { "Sidebar" }
+                    let title = if s.section.row is .Some(row) && !row.route.is_empty() { "Tab" }
+                        else if !s.section.workspace.is_empty() { "Workspace" } else if !s.section.heading.is_empty() { "Section" } else { "Sidebar" }
                     v.describe_pane_title(title)
                     sidebar_entries(s, mut v, items, page, rect.w)
                 }
@@ -122,6 +126,13 @@ priv fn sidebar_entry(s: State, mut v: ui.View<Msg>, item: SidebarOption, page: 
     let action = if more { SidebarAction.Enter { page: child } } else {
         SidebarAction.Choose { serial: s.section.serial, page, key: item.key.clone() }
     }
+    if item.enabled && !item.shortcut.is_empty() && s.picker.sidebar == page {
+        if item.operation == .CloseTab {
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .SidebarMenu { action: action.clone() })
+        } else if item.operation == .Archive {
+            v.key(.Char { ch: 'a' }, ui.Mods { cmd: true, shift: true }, .SidebarMenu { action: action.clone() })
+        }
+    }
     if active {
         if more { v.key(.Right, ui.Mods {}, .SidebarMenu { action: action.clone() }) }
         v.key(.Enter, ui.Mods {}, .SidebarMenu { action: action.clone() })
@@ -146,9 +157,9 @@ priv fn sidebar_entry(s: State, mut v: ui.View<Msg>, item: SidebarOption, page: 
             v.spacer("space", .Fill, .Fill)
             weighted_symbol(mut v, "more", "chevron.right", 10.0, 12.0, 2, s.colors.secondary_label)
         }
-        if item.operation == .Archive {
+        if !item.shortcut.is_empty() {
             v.spacer("space", .Fill, .Fill)
-            label(mut v, "key", "⇧⌘A", 13.0, ui.FACE_REGULAR, s.colors.secondary_label)
+            label(mut v, "key", item.shortcut, 13.0, ui.FACE_REGULAR, s.colors.secondary_label)
         }
     }
     if !item.enabled { return }

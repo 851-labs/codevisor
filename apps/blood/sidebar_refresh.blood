@@ -1,6 +1,7 @@
 namespace codevisor
 
 @derive(Copy) struct SidebarPulse {
+    active: bool = true
     pending: bool = false
     reduced: bool = false
     frame: u64 = 0

@@ -1,0 +1,60 @@
+namespace codevisor
+
+test "frame hover packets use logical bounds in both the workspace and Settings" {
+    let frame = std.json.decode<Frame>("{\"navigation\":{},\"scale\":2,\"hover\":{\"x\":1279,\"y\":819}}")?
+    assert valid_frame_hover(frame)
+    frame.width = 1279
+    assert !valid_frame_hover(frame)
+    frame.width = 1280
+    frame.height = 819
+    assert !valid_frame_hover(frame)
+    frame.height = 820
+    frame.settings = true
+    frame.sidebar = false
+    assert valid_frame_hover(frame)
+    frame.width = 900
+    assert !valid_frame_hover(frame)
+    frame.hover = .None
+    assert valid_frame_hover(frame)
+}
+
+test "frame hover settles on newly revealed workspace and tab controls without activating them" {
+    let ws = Workspace {
+        id: "garden", name: "Plant the rest of the garden before winter", project: "Plants", pinnable: true
+        home: .Some(Tab { id: "chat", title: "Conversation" })
+        tabs: [Tab { id: "notes", kind: "file", title: "Notes.md" }]
+    }
+    let frame = Frame {
+        navigation: Navigation { machine: "Local", workspaces: [move ws] }
+        page: .Some(Reply { route: "chat", ok: true })
+        scale: 2
+    }
+    let s = State { navigation: frame.navigation.clone(), density: frame.scale.to_f32() }
+    assert prepare_frame(mut s, frame)
+    let scene = frame_scene(frame)
+    let window = ui.Window.headless(.Light)
+    let reading = Reading {}
+    let list = workspace_list_id(s)
+    let workspace = list.child("garden")
+    let file = list.child("notes")
+    let pin = workspace.child("pin").child("button")
+    let close = file.child("tab").child("close").child("button")
+    provide { ui.WindowHost, SystemAppearance } {
+        let _ = draw_page(mut reading, mut s, mut scene, mut window)
+        assert scene.rect_of(pin) is .None && scene.rect_of(close) is .None
+        for id in [workspace, file] {
+            let .Some(row) = scene.rect_of(id) else { assert false; return }
+            let point = FramePoint { x: (row.right() - 18.0).to_u64(), y: (row.y + row.h * 0.5).to_u64() }
+            let _ = draw_frame_hover(point, mut reading, mut s, mut scene, mut window)
+            if id == workspace {
+                assert scene.hovered() == pin && scene.rect_of(pin) is .Some
+                assert scene.rect_of(workspace.child("machine")) is .None
+            } else {
+                assert scene.hovered() == close && scene.rect_of(close) is .Some
+                assert scene.rect_of(pin) is .None && scene.rect_of(workspace.child("machine")) is .Some
+            }
+            assert s.workspace == .Some(0) && s.tab is .None && s.reader.wanted == "chat"
+            assert s.pin is .None && s.lift is .None && s.navigation.workspaces[0].tabs.len() == 1
+        }
+    }
+}

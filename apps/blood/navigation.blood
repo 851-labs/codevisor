@@ -167,6 +167,11 @@ fn selection(colors: Palette, mut v: ui.View<Msg>, active: bool, opacity: f32 = 
     v.style(ui.Style { radius: 8.5, opacity, bg: .Some(bg), hover_bg: .Some(ink(colors.hover)), clip_children: true })
 }
 
+priv fn sidebar_row_style(s: State, mut v: ui.View<Msg>, selected: bool, hover: bool, opacity: f32 = 1.0) -> ui.StyleId {
+    let bg = if selected { ink(s.colors.selected) } else if hover { ink(s.colors.hover) } else { ui.Color.clear() }
+    v.style(ui.Style { radius: 8.5, opacity, bg: .Some(bg), clip_children: true })
+}
+
 fn checkout_badge(s: State, mut v: ui.View<Msg>) {
     if !s.navigation.checkout.is_empty() {
         let badge = v.style(ui.Style { radius: 8.5, bg: .Some(ink(0xd6b429)) })
@@ -180,7 +185,8 @@ fn checkout_badge(s: State, mut v: ui.View<Msg>) {
 fn workspace_list(s: State, mut v: ui.View<Msg>) {
     v.scroll("workspaces", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 8.0), gap: 1.0 }) { mut v =>
         checkout_badge(s, mut v)
-        let active = selection(s.colors, mut v, s.workspace is .None)
+        let hover = sidebar_hover(s, mut v, "new")
+        let active = sidebar_row_style(s, mut v, s.workspace is .None, hover)
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             v.on_click(.Compose)
             describe_choice(mut v, "New chat", s.workspace is .None)
@@ -225,16 +231,19 @@ priv fn draw_section(s: State, section: SidebarBucket, position: HeaderPosition,
 priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<str>, mut v: ui.View<Msg>) {
     let w = s.navigation.workspaces[i]
     let nested = !group.is_empty()
+    let hover = sidebar_hover(s, mut v, w.id)
+    let actions = if hover { workspace_buttons(s, i) } else { WorkspaceButtons {} }
     let details = sidebar_details(s)
-    let badge = details.machine && group != "machine:local" && !s.navigation.machine.is_empty()
-    let pr = details.pr && w.pull_request is .Some
+    let badge = actions.slots() == 0.0 && details.machine && group != "machine:local" && !s.navigation.machine.is_empty()
+    let pr = actions.slots() == 0.0 && details.pr && w.pull_request is .Some
     let indent: f32 = if nested { 8.0 } else { 0.0 }
-    let room: f32 = (if badge { 182.0 } else { 198.0 }) - indent - (if pr { 23.0 } else { 0.0 })
+    let slots: f32 = actions.slots() + (if badge { 1.0 } else { 0.0 }) + (if pr { 1.0 } else { 0.0 })
+    let room: f32 = 205.0 - indent - std.num.max(7.0, 23.0 * slots)
     let caption = workspace_caption(s, i, details)
     let status = caption.status
     let text = caption.text
     let height: f32 = if text.is_empty() && status.is_empty() { 28.0 } else { 41.0 }
-    let style = selection(s.colors, mut v, current, drag_opacity(s, .Workspace, w.id))
+    let style = sidebar_row_style(s, mut v, current, hover, drag_opacity(s, .Workspace, w.id))
     let row = ui.Box { h: .Fixed(height), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }
     let box = if nested { ui.Box { h: .Fixed(height), pad: ui.Insets { left: indent } } } else { row }
     v.row(w.id, box) { mut v =>
@@ -246,21 +255,26 @@ priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<
             v.row("archive", ui.Box { h: .Fill, gap: 7.0, align: .Center, style: faded }) { mut v =>
                 workspace_label(s, i, room, badge, pr, current, status, text, mut v)
             }
+            actions.draw(s, i, current, mut v)
         } else {
             let spoken = if details.status { status.clone() } else { status_title(w.mark) }
             describe_workspace_row(mut v, w.name, spoken, w.mark, current, text)
             if nested {
                 v.row("row", row) { mut v =>
                     workspace_label(s, i, room, badge, pr, current, status, text, mut v)
+                    actions.draw(s, i, current, mut v)
                 }
             } else {
                 workspace_label(s, i, room, badge, pr, current, status, text, mut v)
+                actions.draw(s, i, current, mut v)
             }
         }
     }
-    if w.pinnable && !w.archived && !s.navigation.section_revision.is_empty() {
+    if w.pinnable || w.archive_control || w.rename {
         let id = w.id.clone()
         v.on_input(|move event| section_context(move event, "", id))
+    }
+    if w.pinnable && !w.archived {
         drag_sidebar_row(s, SidebarItem { kind: .Workspace, id: w.id.clone() }, mut v)
     }
 }
@@ -310,8 +324,9 @@ fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>, selected: Option<bool> 
 priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, nested: bool, mut v: ui.View<Msg>) {
     let tab = s.navigation.workspaces[i].tabs[j]
     let current = s.workspace == .Some(i) && s.tab == .Some(j)
-    let active = selection(s.colors, mut v, current, drag_opacity(s, .Tab, tab.id))
-    let close = (tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side") && v.hover_within(v.scope_id().child(tab.id))
+    let hover = sidebar_hover(s, mut v, tab.id)
+    let active = sidebar_row_style(s, mut v, current, hover, drag_opacity(s, .Tab, tab.id))
+    let close = closable_tab(tab) && hover
     let indent: f32 = if nested { 8.0 } else { 0.0 }
     v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 + indent } }) { mut v =>
         v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(tab.id.clone()) })
@@ -321,15 +336,10 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, nested: bool, mut v: 
             let face = if tab.temporary { s.typefaces.italic } else { ui.FACE_REGULAR }
             if close {
                 truncated(mut v, "title", tab.title, 13.0, face, 174.0 - indent, s.colors.label)
-                let button = IconButton {
-                    title: "Close ${tab.title}"
-                    glyph: "xmark"
-                    size: 16.0, face: 12.0, side: 14.0, color: s.colors.subtitle
-                }
-                icon_button(mut v, "close", button, .CloseDocument { workspace: s.navigation.workspaces[i].id.clone(), route: tab.id.clone() })
+                row_button(s, mut v, "close", .CloseTab, sidebar_target(s, i, .Some(j)), current)
             } else if split {
                 truncated(mut v, "title", tab.title, 13.0, face, 174.0 - indent, s.colors.label)
-                symbol(mut v, "split", "rectangle.split.2x1", 11.0, 16.0, s.colors.subtitle)
+                symbol(mut v, "split", "rectangle.split.2x1", 12.0, 16.0, sidebar_detail(s.colors, current))
             } else {
                 compact(mut v, "title", tab.title, 13.0, face, 197.0 - indent, s.colors.label)
             }
@@ -338,9 +348,10 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, nested: bool, mut v: 
     if !s.navigation.workspaces[i].archived {
         drag_sidebar_row(s, SidebarItem { kind: .Tab, id: tab.id.clone(), workspace: s.navigation.workspaces[i].id.clone() }, mut v)
     }
-    if tab.temporary && current {
+    if closable_tab(tab) {
         let workspace = s.navigation.workspaces[i].id.clone()
         let route = tab.id.clone()
-        v.on_input(|move event| keep_on_double_click(move event, workspace, route))
+        let preview = tab.temporary && current
+        v.on_input(|move event| sidebar_tab_context(move event, workspace, route, preview))
     }
 }

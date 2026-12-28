@@ -51,13 +51,18 @@ fn keep_document(mut s: State, workspace: str, route: str) {
 fn document_close_key(s: State, mut v: ui.View<Msg>) {
     let key = ui.KeyIn.Char { ch: 'w' }
     let command = ui.Mods { cmd: true }
-    if s.menu == .File {
+    if s.menu == .SidebarOptions && s.section.row is .Some(row) && !row.route.is_empty() { return }
+    if s.menu == .File || s.menu == .SidebarOptions {
         v.key(key, command, .Dismiss)
     } else if (viewing_file(s) || choosing_tab(s) || side_index(s) is .Some) && s.workspace is .Some(i) {
         v.key(key, command, .CloseDocument { workspace: s.navigation.workspaces[i].id.clone(), route: s.reader.wanted.clone() })
     } else {
         v.key(key, command, .CloseWindow)
     }
+}
+
+fn closable_tab(tab: Tab) -> bool {
+    tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side"
 }
 
 fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) {
@@ -67,7 +72,7 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
     } else { return }
     let j = for index in 0..s.navigation.workspaces[i].tabs.len() {
         let tab = s.navigation.workspaces[i].tabs[index]
-        if tab.id == route && (tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side") { break index }
+        if tab.id == route && closable_tab(tab) { break index }
     } else { return }
     if s.navigation.workspaces[i].tabs[j].kind == "side" {
         if keep_side(mut s, workspace, route, mut cmds) { return }

@@ -10,6 +10,7 @@ const options = new Set([
   "dark",
   "size",
   "scale",
+  "hover",
   "hide-sidebar",
   "timings",
   "output",

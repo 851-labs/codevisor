@@ -15,13 +15,14 @@ import { basename, dirname, extname, join, resolve } from "node:path"
 import { isatty } from "node:tty"
 
 import { newProjectOption, validateNewProject } from "./dev-frame-add-project.mjs"
+import { frameHover, withHover } from "./dev-frame-hover.mjs"
 import { paletteOptions, validatePaletteQuery } from "./dev-frame-palette.mjs"
 import { frameTarget, validateFrameIds, validateSingleTab } from "./dev-frame-target.mjs"
 import {
   frameEnvironment,
   parseFrameArgs,
+  settingsFrame,
   settingsOptions,
-  settingsTargets,
   validateFlags
 } from "./dev-settings.mjs"
 import { sameExecutable } from "./dev-stage.mjs"
@@ -75,10 +76,13 @@ const frameFlags = {
 }
 
 export function frameOptions(args, server) {
-  const { values, tokens } = parseFrameArgs({ args, options: frameFlags })
+  const parsed = parseFrameArgs({ args, options: frameFlags })
+  const { hover: point, ...values } = parsed.values
+  const hover = frameHover(point)
+  const tokens = parsed.tokens.filter((token) => token.name !== "hover")
   validateNewProject(values)
   validatePaletteQuery(values)
-  if (values.settings) return settingsFrame(values)
+  if (values.settings) return withHover(settingsFrame(values), hover)
   const target = frameTarget(values, tokens, layoutFlags)
 
   let record = server
@@ -86,7 +90,7 @@ export function frameOptions(args, server) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
-  return worktreeFrame(values, tokens, record, target)
+  return withHover(worktreeFrame(values, tokens, record, target), hover)
 }
 
 function worktreeFrame(flags, tokens, record, target) {
@@ -202,26 +206,6 @@ function worktreeFrame(flags, tokens, record, target) {
   const variants = frameVariants(values.variant, options.spec)
   if (variants.length) options.spec.variants = variants
   return options
-}
-
-function settingsFrame(values) {
-  const [base, ...variants] = settingsTargets(values)
-  return {
-    build: !values["no-build"],
-    spec: {
-      settings: true,
-      port: 0,
-      pid: 0,
-      bootId: "",
-      sidebar: false,
-      inspector: false,
-      tools: false,
-      aboveBottom: 0,
-      ...base,
-      ...(values.timings ? { timings: true } : {}),
-      ...(variants.length ? { variants } : {})
-    }
-  }
 }
 
 function worktreePort(origin) {

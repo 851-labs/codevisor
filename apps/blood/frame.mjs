@@ -3,6 +3,7 @@ import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } fro
 import { dirname, join, resolve } from "node:path"
 
 import { newProjectOption, validateNewProject } from "../desktop/dev-frame-add-project.mjs"
+import { checkHoverBounds, frameHover } from "../desktop/dev-frame-hover.mjs"
 import { paletteOptions, validatePaletteQuery } from "../desktop/dev-frame-palette.mjs"
 import {
   frameEnvironment,
@@ -78,18 +79,23 @@ export const frameOptions = {
 const defaultSize = "1280x820"
 
 function validateFrameOptions(values, tokens) {
-  validateNewProject(values)
+  const { hover, ...selectors } = values
+  validateNewProject(selectors)
   validatePaletteQuery(values)
   validateImage(values, tokens)
   validateNewTab(values, tokens)
   validateSplit(values, tokens)
   validateToolResult(values, tokens)
+  const point = frameHover(hover)
+  if (point)
+    checkHoverBounds(point, values.settings ? settingsDisplay(values) : frameDisplay(values))
+  return point
 }
 
 export function frameWorktree(values, tokens) {
-  validateFrameOptions(values, tokens)
+  const hover = validateFrameOptions(values, tokens)
   if (values.settings) {
-    const { options } = framePlan(values)
+    const { options } = framePlan(values, hover)
     return { frame: options, reportUpdates: false }
   }
   if (values["find-stdin"] || values["go-to-line"]) validateEditorCommand(values)
@@ -98,16 +104,20 @@ export function frameWorktree(values, tokens) {
     return { frame, reportUpdates: showsUpdates(frame) }
   }
 
-  const { options, targets } = framePlan(values)
+  const { options, targets } = framePlan(values, hover)
   const reportUpdates = targets.some(({ width, height }) =>
     showsUpdates({ ...options, size: `${width}x${height}` })
   )
   return { frame: options, reportUpdates }
 }
 
-function framePlan(values) {
+function framePlan(values, hover) {
   const { variant, ...options } = values
-  if (options.settings) return { options, targets: settingsTargets(values) }
+  if (options.settings) {
+    const targets = settingsTargets(values)
+    if (hover) for (const display of targets) checkHoverBounds(hover, display)
+    return { options, targets }
+  }
   if (variant && !options.worktree) throw new Error("Use --variant with --worktree.")
   if (!options.output?.endsWith(".png") || lstatSync(options.output, { throwIfNoEntry: false }))
     throw new Error("Specify a new PNG file with --output")
@@ -115,6 +125,9 @@ function framePlan(values) {
   const base = { ...frameDisplay(options), output: resolve(options.output) }
   const sidebarDrawer = !!options["sidebar-drawer"]
   const variants = frameVariants(variant, { ...base, sidebarDrawer })
+  if (hover) {
+    for (const display of variants) checkHoverBounds(hover, display)
+  }
   return { options, targets: [base, ...variants] }
 }
 
@@ -142,8 +155,9 @@ async function readDraft(input) {
 }
 
 export async function frameData(values, navigation, open, input) {
-  validateFrameOptions(values)
+  const hover = validateFrameOptions(values)
   const frame = await prepareFrame(values, navigation, open, input)
+  if (hover) frame.hover = hover
   if (frame.palette && navigation.bot_access) {
     const rows = await commandBots(open, frame.bots?.bots)
     if (rows.length) frame.bot_choices = rows
@@ -356,8 +370,8 @@ async function publishStaged(staged, verify) {
 }
 
 function renderPlan(values, client) {
-  validateFrameOptions(values)
-  if (values.settings) return framePlan(values)
+  const hover = validateFrameOptions(values)
+  if (values.settings) return framePlan(values, hover)
   if (values["find-stdin"] || values["go-to-line"]) validateEditorCommand(values)
   if (values.palette || values.rename || values.archive || values.updates) {
     const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
@@ -365,7 +379,7 @@ function renderPlan(values, client) {
   }
   const unverified = values.worktree && typeof client?.verify !== "function"
   if (unverified) throw new Error("The worktree must be verified before saving.")
-  return { ...framePlan(values), open: client.open, verify: client.verify }
+  return { ...framePlan(values, hover), open: client.open, verify: client.verify }
 }
 
 export async function renderFrame(binary, cwd, values, navigation, client) {

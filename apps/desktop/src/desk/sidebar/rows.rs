@@ -367,7 +367,7 @@ impl Desk {
                     } else {
                         let menu = Menu::new(cx);
                         elements.push(
-                            line.context_menu(move |m, _, cx| menu.tab(&row, m, cx))
+                            line.context_menu(move |m, w, cx| menu.tab(&row, m, w, cx))
                                 .into_any_element(),
                         );
                     }

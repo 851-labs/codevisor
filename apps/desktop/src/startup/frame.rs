@@ -5,6 +5,7 @@ mod settings;
 mod settle;
 mod tab;
 mod variants;
+mod window;
 
 use crate::{
     desk::{Connection, Desk},
@@ -141,6 +142,8 @@ pub(crate) struct Frame {
     width: u16,
     height: u16,
     scale: u8,
+    #[serde(default, deserialize_with = "window::hover")]
+    hover: Option<window::Hover>,
     output: PathBuf,
     dimensions: desktop_ui::Dimensions,
     #[serde(default)]
@@ -478,14 +481,7 @@ impl Frame {
             cx.new(|cx| Root::new(view, window, cx))
         })?;
         let mut desk = desk.context("Missing worktree window")??;
-        app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));
-        if self.wants_picker() || self.opens_desk_overlay() || self.changes_layout() {
-            app.update_window(window.into(), |_, window, _| window.activate_window())?;
-            app.run_until_parked();
-        }
-        app.update_window(window.into(), |_, window, cx| {
-            window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
-        })?;
+        self.prepare_window(&mut app, window)?;
         self.timing("initialize", start);
         self.capture(
             &mut app,

@@ -1,7 +1,7 @@
-use super::{FRAME_STEP, Frame, HeadlessAppContext, Root, variants::Surface};
+use super::{Frame, Root, variants::Surface};
 use anyhow::{Result, ensure};
 use desktop_settings::{SettingsPane, SettingsTab};
-use gpui::{AppContext as _, WindowHandle, point, px, size};
+use gpui::{AppContext as _, px, size};
 use std::time::Instant;
 
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -66,10 +66,7 @@ impl Frame {
             });
             cx.new(|cx| Root::new(pane, w, cx))
         })?;
-        app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));
-        app.update_window(window.into(), |_, window, cx| {
-            window.simulate_mouse_move(point(px(-1.), px(-1.)), cx);
-        })?;
+        self.prepare_window(&mut app, window)?;
         self.timing("initialize", start);
         let outputs = self.capture(&mut app, window, Surface::Settings)?;
         let save = Instant::now();
@@ -80,17 +77,4 @@ impl Frame {
         self.timing("total", start);
         Ok(())
     }
-}
-
-pub(super) fn settle(app: &mut HeadlessAppContext, handle: WindowHandle<Root>) -> Result<()> {
-    for _ in 0..3 {
-        app.run_until_parked();
-        app.update_window(handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx);
-            window.refresh();
-            window.draw(cx).clear(cx);
-        })?;
-        app.advance_clock(FRAME_STEP);
-    }
-    Ok(())
 }

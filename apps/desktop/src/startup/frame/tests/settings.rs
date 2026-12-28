@@ -1,4 +1,6 @@
 use super::*;
+use desktop_settings::{SettingsPane, SettingsTab};
+use gpui::{NoopTextSystem, point};
 
 fn offline(dir: &tempfile::TempDir) -> Value {
     let mut input = request(dir);
@@ -7,6 +9,56 @@ fn offline(dir: &tempfile::TempDir) -> Value {
     input["pid"] = json!(0);
     input["bootId"] = json!("");
     input
+}
+
+#[test]
+fn a_settings_rollover_paints_at_the_logical_point_without_switching_sections() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut input = offline(&dir);
+    input["scale"] = json!(2);
+    input["hover"] = json!({"x":109,"y":84});
+    let spec = read(&input)?;
+    let mut app = HeadlessAppContext::with_asset_source(
+        Arc::new(NoopTextSystem),
+        Arc::new(gpui_kit_assets::AllAssets),
+    );
+    app.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_global(spec.dimensions);
+    });
+    let handle = app.open_window(size(px(980.), px(670.)), |window, cx| {
+        let pane = cx.new(|cx| SettingsPane::disconnected(window, cx));
+        cx.new(|cx| Root::new(pane, window, cx))
+    })?;
+    spec.prepare_window(&mut app, handle)?;
+    window::settle_paints(&mut app, handle)?;
+
+    let target = point(px(109.), px(84.));
+    let backgrounds = |window: &gpui::Window| {
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.bounds.contains(&target.scale(2.)))
+            .map(|quad| quad.background)
+            .collect::<Vec<_>>()
+    };
+    let before = app.update_window(handle.into(), |_, window, _| {
+        assert!(window.is_window_active());
+        assert_eq!(window.mouse_position(), point(px(-1.), px(-1.)));
+        backgrounds(window)
+    })?;
+    spec.apply_hover(&mut app, handle)?;
+    app.update_window(handle.into(), |_, window, cx| {
+        assert_eq!(window.mouse_position(), target);
+        assert_ne!(backgrounds(window), before);
+        let pane = Root::read(window, cx)
+            .view()
+            .clone()
+            .downcast::<SettingsPane>()
+            .ok()
+            .unwrap();
+        assert_eq!(pane.read(cx).current_tab(), SettingsTab::General);
+    })
 }
 
 #[test]

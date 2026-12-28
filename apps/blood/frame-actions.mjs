@@ -6,6 +6,7 @@ export const sharedFlags = [
   "dark",
   "size",
   "scale",
+  "hover",
   "hide-sidebar",
   "timings",
   "output"

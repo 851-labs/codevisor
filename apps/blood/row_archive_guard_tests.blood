@@ -1,0 +1,143 @@
+namespace codevisor
+
+test "row archive requires one exact live owner and the state shown by the gesture" {
+    for invalid in ["missing", "disabled", "restored", "duplicate", "case", "blank", "machine", "bots", "opening"] {
+        let s = row_archive_state()
+        if invalid == "missing" { s.navigation.workspaces[0].id = "replacement" }
+        if invalid == "disabled" { s.navigation.workspaces[0].archive_control = false }
+        if invalid == "duplicate" { s.navigation.workspaces.push(ordinary_review()) }
+        if invalid == "case" { s.navigation.workspaces[2].id = "TOOLS" }
+        if invalid == "blank" { s.navigation.workspaces[0].name = "   " }
+        if invalid == "machine" { s.navigation.machine = "" }
+        if invalid == "bots" { s.bots = true }
+        if invalid == "opening" {
+            let launching = starting()
+            assert launching.opening is .Some
+            s.opening = move launching.opening
+        }
+        let cmds = ui.Cmds.new<Msg>()
+        begin_row_archive(mut s, "tools", invalid == "restored", ui.Id.none(), mut cmds)
+        assert s.menu == .Closed && !archive_queued(s) && cmds.is_empty()
+        assert s.workspace == .Some(1) && s.reader.wanted == "scratch"
+    }
+}
+
+test "a background draft blocks archive by workspace, home, side route or attachment batch" {
+    for edit in ["workspace", "home", "side", "staging"] {
+        let s = row_archive_state()
+        if edit == "workspace" {
+            s.drafts.push(ChatDraft { workspace: "tools", route: "detached", field: Prompt.new("unfinished") })
+        }
+        if edit == "home" {
+            let request = Submission { session: "main", ticket: "original", text: "recover", retry: false }
+            s.drafts.push(ChatDraft { route: "main", delivery: .Some(Outgoing { request: move request, progress: .Unknown }) })
+        }
+        if edit == "side" {
+            s.drafts[1].workspace = ""
+            s.drafts[1].field.files.push("picture")
+        }
+        if edit == "staging" { s.attachments.batch = .Some(FileBatch { target: .Some(1) }) }
+        let cmds = ui.Cmds.new<Msg>()
+        begin_row_archive(mut s, "tools", false, ui.Id.none(), mut cmds)
+        confirm_archive(mut s, mut cmds)
+        assert s.menu == .Archive && s.archive.phase == .Draft && !profile_queued(s)
+        assert s.workspace == .Some(1) && s.drafts[0].field.value() == "A draft on another workspace"
+    }
+}
+
+test "a dirty document still blocks its workspace after navigating away" {
+    let s = source_fixture("notes")
+    s.navigation.machine = "Local"
+    s.navigation.workspaces[0].archive_control = true
+    edit_source(mut s, "my ")
+    s.navigation.workspaces.push(ordinary_review())
+    select_destination(mut s, "tools", .Some("side"))
+    let cmds = ui.Cmds.new<Msg>()
+    begin_row_archive(mut s, "w", false, ui.Id.none(), mut cmds)
+    assert s.menu == .Archive && s.archive.phase == .Draft && !archive_queued(s)
+    assert s.sources.docs[0].buffer.value() == "my notes" && s.reader.wanted == "side"
+}
+
+test "a stale preview cannot send a request or arm a different workspace" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    for sent in [false, true] {
+        let s = row_archive_state()
+        let cmds = ui.Cmds.new<Msg>()
+        begin_row_archive(mut s, "tools", false, ui.Id.none(), mut cmds)
+        assert s.menu == .Archive && s.archive.phase == .Checking
+        if sent {
+            read_views(mut s, requests, replies, false, mut cmds)
+            assert requests.try_recv() is .Ok && s.archive.pending
+            assert replies.try_send(archive_reviewed(false)) is .Ok
+        }
+        s.navigation.workspaces[0].name = "Renamed"
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert s.archive.phase == .Rejected && s.archive.ticket.is_empty()
+        assert requests.try_recv() is .Err && !profile_queued(s)
+    }
+}
+
+test "approval and dispatch both reject changed ownership or pending edits without sending a write" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    for change in ["name", "control", "project", "home", "machine", "archived", "generation", "selection", "draft", "duplicate"] {
+        let s = row_archive_state()
+        let cmds = ui.Cmds.new<Msg>()
+        begin_row_archive(mut s, "tools", false, ui.Id.none(), mut cmds)
+        install_archive_reply(mut s, archive_reviewed(false), mut cmds)
+        assert s.archive.phase == .Review
+        let approved = change != "selection" && change != "name"
+        if approved {
+            confirm_archive(mut s, mut cmds)
+            assert s.archive.phase == .Saving
+        }
+        if change == "name" { s.navigation.workspaces[0].name = "Renamed" }
+        if change == "control" { s.navigation.workspaces[0].archive_control = false }
+        if change == "project" { s.navigation.workspaces[0].project = "Elsewhere" }
+        if change == "home" { s.navigation.workspaces[0].home = .None }
+        if change == "machine" { s.navigation.machine = "Another Mac" }
+        if change == "archived" { s.navigation.workspaces[0] = retired_review() }
+        if change == "generation" { s.generation += 1 }
+        if change == "selection" { s.workspace = .Some(0) }
+        if change == "draft" { s.drafts[1].field = Prompt.new("late edit") }
+        if change == "duplicate" { s.navigation.workspaces.push(ordinary_review()) }
+        if !approved {
+            confirm_archive(mut s, mut cmds)
+            assert s.archive.phase == .Rejected
+        }
+        archive_tick(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Err && !archive_queued(s) && s.archive.phase == .Rejected
+    }
+}
+
+test "unconfirmed and mismatched archive completions leave both rows intact and cannot replay" {
+    for change in ["owner", "pending", "receipt", "project", "unknown", "rejected"] {
+        let s = row_archive_state()
+        let cmds = ui.Cmds.new<Msg>()
+        approve_archive_row(mut s, false, ui.Id.none(), mut cmds)
+        let reply = archive_result_page(false, "complete")
+        if change == "owner" { s.navigation.workspaces[0].project_group = "replacement" }
+        if change == "pending" { s.drafts[1].field = Prompt.new("late edit") }
+        if change == "receipt" { reply.key = "other" }
+        if change == "project" {
+            let wrong = retired_review()
+            wrong.project = "Another project"
+            reply.workspace = .Some(move wrong)
+        }
+        if change == "unknown" || change == "rejected" {
+            reply = Reply { route: "@archive", ok: false, delivery: change.clone() }
+        }
+        install_archive_reply(mut s, move reply, mut cmds)
+        confirm_archive(mut s, mut cmds)
+        if change == "rejected" { assert s.archive.phase == .Rejected }
+        else { assert s.archive.phase == .Unknown }
+        assert s.menu == .Archive && !archive_queued(s) && s.navigation.pinned == ["tools"]
+        assert s.navigation.workspaces[0].id == "tools" && !s.navigation.workspaces[0].archived
+        assert s.workspace == .Some(1) && s.reader.wanted == "scratch"
+    }
+}

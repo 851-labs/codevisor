@@ -7,6 +7,8 @@ enum SidebarAction {
     Release
     CancelDrag
     Open { x: f32, y: f32 }
+    TabMenu { x: f32, y: f32, workspace: str, route: str }
+    Row { target: SidebarTarget, operation: SidebarOperation }
     Target { x: f32, y: f32, heading: str, workspace: str }
     Choose { serial: u64, page: SidebarPage, key: str }
     EditName { serial: u64, change: ui.FieldChange }
@@ -98,6 +100,17 @@ fn section_context(move ev: ui.InputEvent, heading: str, workspace: str) -> ui.R
     .Send(.SidebarMenu { action: move action })
 }
 
+fn sidebar_tab_context(move ev: ui.InputEvent, workspace: str, route: str, preview: bool) -> ui.Reply<Msg> {
+    if ev.kind is .Down { button: .Right, .. } {
+        let action = SidebarAction.TabMenu {
+            x: ev.rect.x + ev.x, y: ev.rect.y + ev.y, workspace: workspace.clone(), route: route.clone()
+        }
+        return .Send(.SidebarMenu { action: move action })
+    }
+    if preview { return keep_on_double_click(move ev, workspace, route) }
+    .Pass
+}
+
 fn dismiss_sidebar_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .SidebarOptions || s.section.write is .Some { return }
     let same = s.section.generation == s.generation
@@ -107,24 +120,25 @@ fn dismiss_sidebar_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     restore_command_focus(s, s.commands.origin, same, mut cmds)
 }
 
-priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace: str, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || !can_change_sidebar(s) || showing_picture(s) || s.section.write is .Some { return }
-    let targeted = !heading.is_empty() || !workspace.is_empty()
-    if targeted {
-        if !sections_available(s) { return }
-        if !heading.is_empty() {
-            if !workspace.is_empty() || custom_index(s.navigation.sections, heading) is .None { return }
-        } else {
-            let .Some(i) = active_workspace_index(s.navigation, workspace) else { return }
-            if !s.navigation.workspaces[i].pinnable { return }
-        }
-    }
+priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || !sidebar_interactive(s) { return }
+    let row: Option<SidebarTarget> = .None
+    if !workspace.is_empty() {
+        if !heading.is_empty() { return }
+        let .Some(stop) = sidebar_row_stop(s, workspace, route) else { return }
+        let .Some(i) = stop.workspace else { return }
+        let target = sidebar_target(s, i, stop.tab)
+        if workspace_options(s, target).is_empty() { return }
+        row = .Some(move target)
+    } else if !heading.is_empty() {
+        if !sections_available(s) || custom_index(s.navigation.sections, heading) is .None { return }
+    } else if !can_change_sidebar(s) { return }
     s.section = SectionMenu {
         serial: s.section.serial + 1, generation: s.generation, revision: s.navigation.section_revision.clone()
-        heading: heading.clone(), workspace: workspace.clone()
+        heading: heading.clone(), workspace: workspace.clone(), row: move row
     }
     s.menu = .SidebarOptions
-    let active: Option<u64> = if !sections_available(s) { .Some(0) } else { .None }
+    let active: Option<u64> = if workspace.is_empty() && !sections_available(s) { .Some(0) } else { .None }
     s.picker = Picker { anchor: .Some(ui.Rect.new(x, y, 0.0, 0.0)), active }
     cmds.focus(ui.Id.none())
 }
@@ -148,18 +162,26 @@ fn sidebar_action(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Ms
         return
     }
     if action is .Open { x, y } {
-        open_sidebar_menu(mut s, x, y, "", "", mut cmds)
+        open_sidebar_menu(mut s, x, y, "", "", "", mut cmds)
         return
     }
     if action is .Target { x, y, heading, workspace } {
-        open_sidebar_menu(mut s, x, y, heading, workspace, mut cmds)
+        open_sidebar_menu(mut s, x, y, heading, workspace, "", mut cmds)
+        return
+    }
+    if action is .TabMenu { x, y, workspace, route } {
+        open_sidebar_menu(mut s, x, y, "", workspace, route, mut cmds)
+        return
+    }
+    if action is .Row { target, operation } {
+        perform_row_action(mut s, target, operation, mut cmds)
         return
     }
     if s.menu != .SidebarOptions || s.section.write is .Some { return }
     if s.section.prompt { section_input(mut s, move action, mut cmds); return }
     let current = s.picker.sidebar
     match move action {
-        .Drag { .. } | .Release | .CancelDrag | .Open { .. } | .Target { .. } | .NewChat { .. } | .EditName { .. } | .SaveName { .. } => {}
+        .Drag { .. } | .Release | .CancelDrag | .Open { .. } | .Row { .. } | .TabMenu { .. } | .Target { .. } | .NewChat { .. } | .EditName { .. } | .SaveName { .. } => {}
         .Choose { serial, page, key } => if serial == s.section.serial {
             choose_sidebar_option(mut s, page, key, mut cmds)
         }

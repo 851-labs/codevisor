@@ -1,0 +1,150 @@
+namespace codevisor
+
+priv fn row_archive_state() -> State {
+    let s = review_state()
+    s.navigation.workspaces[1].project = "Another project"
+    s.navigation.section_order = ["tools", "other"]
+    select_destination(mut s, "other", .None)
+    s.reader.reply = .Some(Reply { route: "scratch", ok: true, ticket: "current" })
+    s.focus_launch = .None
+    s.archive_limit = ARCHIVE_PAGE
+    move s
+}
+
+priv fn approve_archive_row(mut s: State, archived: bool, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    begin_row_archive(mut s, "tools", archived, origin, mut cmds)
+    assert s.menu == .Archive && s.archive.phase == .Checking
+    install_archive_reply(mut s, archive_reviewed(archived), mut cmds)
+    assert s.archive.phase == .Review
+    confirm_archive(mut s, mut cmds)
+    assert s.archive.phase == .Saving
+}
+
+test "a background archive and restore move only the reviewed row and never re-read the selected chat" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = row_archive_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = s.generation
+    s.reader.rechecks = 7
+    s.drafts[0].field.select(1, 7)
+    for archived in [false, true] {
+        begin_archive(mut s, "tools", archived, ui.Id.none(), mut cmds)
+        assert s.menu == .Closed
+        begin_row_archive(mut s, "tools", archived, draft_id(.Some(0)), mut cmds)
+        assert s.menu == .Archive && s.archive.phase == .Checking
+        assert s.archive.id == "tools" && s.archive.name == "Tools" && s.archive.machine == "Local"
+        let initial = s.workspace
+        for write in [false, true] {
+            if write { let _ = on(mut s, .ConfirmArchive, ui.Cmds.new<Msg>()) }
+            read_views(mut s, requests, replies, false, mut cmds)
+            let ticket = if write { "once" } else { "" }
+            let expected = ArchiveRequest { id: "tools", name: "Tools", archived, ticket }
+            let payload = std.json.encode<ArchiveRequest>(expected)
+            assert requests.try_recv() is .Ok(route) && route == "@archive:${payload}"
+            assert s.archive.pending && s.workspace == initial && s.reader.wanted == "scratch"
+            let reply = if write { archive_result_page(archived, "complete") } else { archive_reviewed(archived) }
+            assert replies.try_send(move reply) is .Ok
+            read_views(mut s, requests, replies, true, mut cmds)
+            assert !profile_queued(s) && requests.try_recv() is .Err
+            if !write { assert s.archive.phase == .Review && s.workspace == initial }
+        }
+        let current = if archived { 1u64 } else { 0u64 }
+        assert s.menu == .Closed && s.workspace == .Some(current) && s.tab is .None
+        assert s.navigation.workspaces[current].id == "other" && s.generation == generation
+        assert s.reader.wanted == "scratch" && s.reader.reply is .Some(page) && page.ticket == "current"
+        assert !s.reader.pending && !s.reader.refresh && !s.reader.scheduled && s.reader.rechecks == 7
+        assert s.focus_launch is .None && s.active_draft == .Some(0) && s.drafts[0].field.selected() == " draft"
+        assert s.visits.through == 3 && s.visits.items.len() == 3 && !s.visits.away
+        assert s.visits.items[1].workspace == "tools" && s.visits.items[1].tab == .Some("side")
+        if archived {
+            assert s.navigation.workspaces[0].id == "tools" && !s.navigation.workspaces[0].archived
+            assert s.navigation.pinned == ["tools"] && s.navigation.section_order == ["tools", "other"]
+            assert s.navigation.workspaces[2].archive_rank == 1
+        } else {
+            assert s.navigation.workspaces[1].id == "tools" && s.navigation.workspaces[1].archive_rank == 1
+            assert s.navigation.pinned.is_empty() && s.navigation.section_order == ["other"]
+            assert s.navigation.workspaces[2].archive_rank == 2
+        }
+    }
+}
+
+test "an inactive row crossing an edited split preserves both panes and the focused file" {
+    let s = twin_state(false)
+    let cmds = ui.Cmds.new<Msg>()
+    s.navigation.machine = "Local"
+    assert insert_workspace(mut s, ordinary_review(), "w") == 0
+    assert focus_other(mut s, false)
+    let generation = s.generation
+    adjust_split(mut s, generation, 0.375)
+    edit_source(mut s, "keep ")
+    s.sources.interaction.focused = true
+    let origin = source_editor_id(s).child("input")
+    for archived in [false, true] {
+        approve_archive_row(mut s, archived, origin, mut cmds)
+        let result = archive_result_page(archived, "complete")
+        result.before = if archived { "w" } else { "" }
+        install_archive_reply(mut s, move result, mut cmds)
+        let current = if archived { 1u64 } else { 0u64 }
+        assert s.menu == .Closed && s.workspace == .Some(current) && s.tab == .Some(1)
+        assert s.navigation.workspaces[current].id == "w" && s.reader.wanted == "file:beta"
+        assert s.generation == generation && s.focus_launch == .Some(generation)
+        assert source_text(s, "") == "keep One\nTwo\nThree" && s.sources.interaction.focused
+        assert source_editor_id(s).child("input") == origin && unsaved_sources(s, "w")
+        assert split_peer(s) is .Some(peer) && peer.workspace == .Some(current) && peer.tab == .Some(0)
+        assert s.split is .Some(pair) && pair.second && pair.fraction == 0.375 && pair.peer.reply is .Some
+        assert s.layouts.len() == 1 && s.layouts[0].selected == "file:beta"
+    }
+}
+
+test "New Chat stays unselected with its draft and Back destination through both row changes" {
+    let s = row_archive_state()
+    let cmds = ui.Cmds.new<Msg>()
+    show_composer(mut s, mut cmds)
+    s.draft = Prompt.new("new idea")
+    let generation = s.generation
+    for archived in [false, true] {
+        begin_archive(mut s, "tools", archived, ui.Id.none(), mut cmds)
+        assert s.menu == .Closed
+        approve_archive_row(mut s, archived, draft_id(.None), mut cmds)
+        install_archive_reply(mut s, archive_result_page(archived, "complete"), mut cmds)
+        assert s.menu == .Closed && s.workspace is .None && s.tab is .None && s.active_draft is .None
+        assert s.generation == generation && s.reader.wanted.is_empty() && s.draft.value() == "new idea"
+        assert s.visits.away && s.visits.through == 3 && s.focus_launch is .None
+    }
+    navigate(mut s, .History { next: false }, mut cmds)
+    assert s.workspace == .Some(1) && s.reader.wanted == "scratch"
+}
+
+test "the active row follows the matching side tab in both directions" {
+    let s = review_state()
+    let cmds = ui.Cmds.new<Msg>()
+    for archived in [false, true] {
+        let generation = s.generation
+        approve_archive_row(mut s, archived, ui.Id.none(), mut cmds)
+        install_archive_reply(mut s, archive_result_page(archived, "complete"), mut cmds)
+        assert s.menu == .Closed && s.generation == generation + 1 && s.tab == .Some(0)
+        assert s.visits.through == 2 && s.visits.items[1].workspace == "tools"
+        if archived {
+            assert s.workspace == .Some(0) && s.reader.wanted == "side" && s.active_draft == .Some(1)
+            assert s.focus_launch == .Some(s.generation)
+        } else {
+            assert s.workspace == .Some(1) && s.reader.wanted == "archive:two" && s.active_draft is .None
+            assert s.focus_launch is .None
+        }
+    }
+}
+
+test "a confirmed background archive keeps navigation current while the quit confirmation is open" {
+    let s = row_archive_state()
+    let cmds = ui.Cmds.new<Msg>()
+    approve_archive_row(mut s, false, draft_id(.Some(0)), mut cmds)
+    s.settings.prompt = .Quit
+    install_archive_reply(mut s, archive_result_page(false, "complete"), mut cmds)
+    assert s.settings.prompt == .Quit
+    assert s.menu == .Closed && s.navigation.workspaces[1].archived
+    assert s.navigation.workspaces[1].id == "tools" && s.workspace == .Some(0)
+    assert s.reader.wanted == "scratch" && s.reader.reply is .Some(page) && page.ticket == "current"
+}

@@ -30,27 +30,20 @@ priv fn next_archive_tab(s: State, row: Workspace) -> Option<u64> {
 
 fn replace_archived_workspace(mut s: State, reply: Reply) -> bool {
     let .Some(row) = reply.workspace else { return false }
-    let .Some(i) = s.workspace else { return false }
-    if i >= s.navigation.workspaces.len() || row.id != s.archive.id || row.name != s.archive.name ||
-        row.archived == s.archive.archived || row.project != s.navigation.workspaces[i].project { return false }
+    let .Some(i) = current_archive_row(s) else { return false }
+    if row.id != s.archive.id || row.name != s.archive.name || row.project != s.archive.project || row.archived == s.archive.archived { return false }
     if row.archived != (row.section == "archived") || row.id == reply.before { return false }
-    let selected = next_archive_tab(s, row)
+
+    let active = s.workspace == .Some(i)
+    let selected: Option<u64> = if active { next_archive_tab(s, row) } else { .None }
     forget_split(mut s.layouts, row.id, "")
-    s.workspace = .None
+    if active { s.workspace = .None }
+    else if s.workspace is .Some(current) && current > i { s.workspace = .Some(current - 1) }
     remove_workspace(mut s.navigation, i)
     let index = insert_workspace(mut s, row, reply.before)
-    let rank = 0u64
-    for j in 0..s.navigation.workspaces.len() {
-        if s.navigation.workspaces[j].archived {
-            rank += 1
-            s.navigation.workspaces[j].archive_rank = rank
-        }
-    }
-    if reply.pin_error || !valid_pins(s.navigation, reply.pinned) { s.navigation.pin_error = true }
-    else {
-        s.navigation.pinned = reply.pinned.clone()
-        s.navigation.pin_error = false
-    }
+    update_archive_sidebar(mut s.navigation, reply)
+    if !active { return true }
+
     s.workspace = .Some(index)
     s.tab = selected
     s.pulse.due = 0
@@ -58,4 +51,19 @@ fn replace_archived_workspace(mut s: State, reply: Reply) -> bool {
     request(mut s)
     if !row.archived { s.focus_launch = .Some(s.generation) }
     true
+}
+
+priv fn update_archive_sidebar(mut nav: Navigation, reply: Reply) {
+    let rank = 0u64
+    for j in 0..nav.workspaces.len() {
+        if nav.workspaces[j].archived {
+            rank += 1
+            nav.workspaces[j].archive_rank = rank
+        }
+    }
+    if reply.pin_error || !valid_pins(nav, reply.pinned) { nav.pin_error = true }
+    else {
+        nav.pinned = reply.pinned.clone()
+        nav.pin_error = false
+    }
 }

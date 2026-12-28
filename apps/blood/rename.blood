@@ -16,6 +16,12 @@ enum RenameAction {
 struct RenameEditor {
     id: str = ""
     before: str = ""
+    machine: str = ""
+    project: str = ""
+    project_group: str = ""
+    home: str = ""
+    selected: str = ""
+    proposed: str = ""
     input: ui.TextField = ui.TextField {}
     origin: ui.Id = ui.Id.none()
     generation: u64 = 0
@@ -36,8 +42,9 @@ fn rename_allows(m: Msg) -> bool {
 
 fn rename_command(s: State, mut items: Vec<CommandChoice>) {
     let .Some(i) = s.workspace else { return }
+    if i >= s.navigation.workspaces.len() { return }
     let w = s.navigation.workspaces[i]
-    if s.bots || w.archived || !w.rename || w.id.is_empty() || w.name.is_empty() { return }
+    if rename_index(s, w.id) != .Some(i) { return }
     items.push(CommandChoice {
         group: w.name.clone(), title: "Rename Workspace…", glyph: "pencil"
         target: .Rename, owner: w.id.clone(), alias: "Edit name"
@@ -45,16 +52,21 @@ fn rename_command(s: State, mut items: Vec<CommandChoice>) {
 }
 
 fn begin_rename(mut s: State, owner: str, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || s.bots || owner.is_empty() || rename_queued(s) { return }
-    let .Some(i) = s.workspace else { return }
+    if owner.is_empty() || rename_selection(s) != owner { return }
+    begin_row_rename(mut s, owner, origin, mut cmds)
+}
+
+fn begin_row_rename(mut s: State, owner: str, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || rename_queued(s) || archive_queued(s) { return }
+    let .Some(i) = rename_index(s, owner) else { return }
     let w = s.navigation.workspaces[i]
-    if w.archived || !w.rename || w.id != owner || w.name.is_empty() { return }
     let input = ui.TextField {}
     input.set(w.name)
     input.select_all()
     s.rename = RenameEditor {
         id: owner.clone(), before: w.name.clone(), origin, input: move input
-        generation: s.generation
+        machine: s.navigation.machine.clone(), project: w.project.clone(), project_group: w.project_group.clone()
+        home: rename_home(w).to_owned(), selected: rename_selection(s).to_owned(), generation: s.generation
     }
     s.menu = .Rename
     cmds.focus(rename_field())
@@ -63,17 +75,72 @@ fn begin_rename(mut s: State, owner: str, origin: ui.Id, mut cmds: ui.Cmds<Msg>)
 fn dismiss_rename(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Rename || rename_queued(s) { return }
     let origin = s.rename.origin
-    let same = s.generation == s.rename.generation
+    let same = s.generation == s.rename.generation && rename_selection(s) == s.rename.selected
+    let background = s.rename.id != s.rename.selected
     s.rename = RenameEditor {}
     s.menu = .Closed
-    restore_command_focus(s, origin, same, mut cmds)
+    if background { cmds.focus(if same { origin } else { ui.Id.none() }) }
+    else { restore_command_focus(s, origin, same, mut cmds) }
+}
+
+priv fn rename_selection(s: State) -> view str from { s } {
+    let .Some(i) = s.workspace else { return "" }
+    if i >= s.navigation.workspaces.len() { return "" }
+    s.navigation.workspaces[i].id
+}
+
+priv fn rename_home(row: Workspace) -> view str from { row } {
+    if row.home is .Some(home) { return home.id }
+    ""
+}
+
+priv fn valid_rename_owner(owner: str) -> bool {
+    if owner.is_empty() || owner.len() > 128 { return false }
+    for i in 0..owner.len() {
+        let c = owner.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn matches_rename_owner(id: str, owner: str) -> bool {
+    if id.len() != owner.len() { return false }
+    for i in 0..id.len() {
+        if std.text.ascii_lower(id.byte(i)) != std.text.ascii_lower(owner.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn rename_index(s: State, owner: str) -> Option<u64> {
+    if s.bots || s.opening is .Some || s.closing is .Some || s.settings.prompt != .None || showing_picture(s) { return .None }
+    if s.lift is .Some || s.section.write is .Some || !s.sources.interaction.marked.is_empty() { return .None }
+    if s.workspace is .Some && rename_selection(s).is_empty() { return .None }
+    if !valid_rename_owner(owner) { return .None }
+
+    let found: Option<u64> = .None
+    for i in 0..s.navigation.workspaces.len() {
+        let row = s.navigation.workspaces[i]
+        if !matches_rename_owner(row.id, owner) { continue }
+        if found is .Some || row.id != owner || row.archived || !row.rename { return .None }
+        if !valid_name(row.name) || row.name != std.text.trim(row.name) { return .None }
+        if row.home is .Some(home) && home.id.is_empty() { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+priv fn current_rename_index(s: State) -> Option<u64> {
+    let editor = s.rename
+    if s.menu != .Rename || s.generation != editor.generation || s.navigation.machine != editor.machine { return .None }
+    let .Some(i) = rename_index(s, editor.id) else { return .None }
+    let row = s.navigation.workspaces[i]
+    if editor.selected != rename_selection(s) || row.name != editor.before { return .None }
+    if row.project != editor.project || row.project_group != editor.project_group || rename_home(row) != editor.home { return .None }
+    .Some(i)
 }
 
 fn rename_current(s: State) -> bool {
-    if s.menu != .Rename || s.bots || s.generation != s.rename.generation { return false }
-    let .Some(i) = s.workspace else { return false }
-    let row = s.navigation.workspaces[i]
-    row.rename && row.id == s.rename.id && row.name == s.rename.before
+    current_rename_index(s) is .Some
 }
 
 fn valid_name(name: str, limit: u64 = 256) -> bool {
@@ -102,6 +169,7 @@ fn rename_action(mut s: State, move action: RenameAction) {
         }
         .Save => {
             if !can_rename(s) { return }
+            s.rename.proposed = std.text.trim(s.rename.input.value).clone()
             s.rename.phase = .Queued
             s.rename.input.read_only = true
         }
@@ -119,11 +187,16 @@ fn rename_projection(mut row: Workspace, name: str, main: str) -> bool {
     true
 }
 
+priv fn submitted_rename_index(s: State) -> Option<u64> {
+    let editor = s.rename
+    if !editor.input.marked_line.is_empty() || editor.proposed != std.text.trim(editor.input.value) { return .None }
+    current_rename_index(s)
+}
+
 fn rename_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    let name = std.text.trim(s.rename.input.value)
     if s.rename.phase == .Queued {
-        if rename_current(s) {
-            let request = RenameRequest { id: s.rename.id.clone(), before: s.rename.before.clone(), name: name.clone() }
+        if submitted_rename_index(s) is .Some {
+            let request = RenameRequest { id: s.rename.id.clone(), before: s.rename.before.clone(), name: s.rename.proposed.clone() }
             let payload = std.json.encode<RenameRequest>(request)
             if requests.try_send("@rename:${payload}") is .Ok {
                 s.rename.phase = .Saving
@@ -137,15 +210,16 @@ fn rename_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.
             return
         }
         s.pulse.due = 0
-        if reply.ok && reply.route == "@rename" && reply.key == s.rename.id && reply.name == name &&
-            rename_current(s) && s.workspace is .Some(i) {
-            let _ = rename_projection(mut s.navigation.workspaces[i], name, reply.main_session_id)
+        if reply.ok && reply.route == "@rename" && reply.key == s.rename.id && reply.name == s.rename.proposed &&
+            submitted_rename_index(s) is .Some(i) {
+            let _ = rename_projection(mut s.navigation.workspaces[i], reply.name, reply.main_session_id)
             s.rename.phase = .Editing
             dismiss_rename(mut s, mut cmds)
             return
         }
     } else { return }
     s.rename.phase = .Failed
+    s.rename.proposed = ""
     s.rename.input.read_only = false
-    cmds.focus(rename_field())
+    if s.menu == .Rename { cmds.focus(rename_field()) }
 }

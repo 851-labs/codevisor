@@ -2,7 +2,7 @@ use super::super::{keyboard::Reveal, workspace::Subtitle};
 use crate::appearance;
 use desktop_ui::{SystemIcon, column, material, row, system_icon};
 use gpui::{App, Div, ElementId, FontWeight, Role, Stateful, div, prelude::*, px};
-use gpui_component::{ActiveTheme, tooltip::Tooltip};
+use gpui_component::tooltip::Tooltip;
 use gpui_kit_assets::IconName;
 
 const GAP: f32 = 7.;
@@ -129,7 +129,7 @@ pub(in crate::desk::sidebar) fn action_button(
         .tooltip(move |w, cx| Tooltip::new(help).build(w, cx))
         .cursor_pointer()
         .rounded(px(4.))
-        .hover(|s| s.bg(cx.theme().foreground.opacity(0.07)))
+        .active(|s| s.opacity(0.7))
 }
 
 #[derive(Default)]

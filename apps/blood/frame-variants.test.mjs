@@ -56,6 +56,7 @@ test("one chat, inspector and stdin draft feed every native frame in request ord
     "--tab=session",
     "--inspector",
     "--above-bottom=125",
+    "--hover=419,319",
     "--draft-stdin",
     "--size=640x520",
     "--scale=2",
@@ -105,6 +106,7 @@ test("one chat, inspector and stdin draft feed every native frame in request ord
     sidebar: true,
     draft,
     above_bottom: 125,
+    hover: { x: 419, y: 319 },
     page,
     folder,
     metal: "local"
@@ -127,6 +129,25 @@ test("update discovery accounts for a docked sidebar in any requested view", (t)
   assert.equal(request("--variant=719x400", "--variant=720x400").reportUpdates, true)
   assert.equal(request("--variant=720x400", "--hide-sidebar").reportUpdates, false)
   assert.equal(request("--variant=719x400", "--sidebar-drawer").reportUpdates, true)
+})
+
+test("hover must fit even the last variant before reading or rendering any frame", async (t) => {
+  const { values, render, read, requests } = fixture(t)
+  const client = { open: assert.fail, verify: assert.fail }
+  for (const point of ["420,0", "0,320"]) {
+    const flags = values(
+      "--worktree",
+      "--tab=session",
+      "--draft-stdin",
+      "--hover=" + point,
+      "--variant=900x600",
+      "--variant=420x320@2x:dark"
+    )
+    assert.throws(() => frameWorktree(flags), /--hover.*420x320/)
+    await assert.rejects(render(flags, client), /--hover.*420x320/)
+  }
+  assert.equal(read.mock.callCount(), 0)
+  assert.deepEqual(requests, [])
 })
 
 test("variants keep the Bots palette and its restrictions", async (t) => {

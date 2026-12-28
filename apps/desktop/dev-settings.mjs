@@ -2,6 +2,7 @@ import { lstatSync } from "node:fs"
 import { dirname, extname, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
+import { hoverHelp } from "./dev-frame-hover.mjs"
 import { frameVariants } from "./dev-variants.mjs"
 
 export const settingsOptions = {
@@ -11,6 +12,7 @@ export const settingsOptions = {
   size: { type: "string" },
   dark: { type: "boolean" },
   variant: { type: "string", multiple: true },
+  hover: { type: "string", multiple: true },
   scale: { type: "string", default: "1" },
   timings: { type: "boolean" },
   output: { type: "string" }
@@ -71,26 +73,47 @@ export function settingsTargets(values) {
   return [base, ...variants]
 }
 
+export function settingsFrame(values) {
+  const [base, ...variants] = settingsTargets(values)
+  return {
+    build: !values["no-build"],
+    spec: {
+      settings: true,
+      port: 0,
+      pid: 0,
+      bootId: "",
+      sidebar: false,
+      inspector: false,
+      tools: false,
+      aboveBottom: 0,
+      ...base,
+      ...(values.timings ? { timings: true } : {}),
+      ...(variants.length ? { variants } : {})
+    }
+  }
+}
+
 function frameFlags(args, options) {
   const config = { args, options, tokens: true }
   const find = args.some((arg) => arg.startsWith("--find"))
   const draft = args.some((arg) => arg.startsWith("--draft"))
   const settings = args.some((arg) => /^--settings(?:=|$)/.test(arg))
   const privateInput = find || draft || settings
-  if (!privateInput) return parseArgs(config)
-
+  let hover = false
   try {
     return parseArgs(config)
-  } catch {
-    if (find) throw new Error("Invalid frame arguments. Pass the query only through --find-stdin.")
-    if (draft)
-      throw new Error("Invalid frame arguments. Pass draft text only through --draft-stdin.")
-    if (args.some((arg) => /^--layout(?:=|$)/.test(arg)))
-      throw new Error("--settings cannot be used with --layout.")
-    throw new Error(
-      "Invalid --settings frame arguments. Use --section, display flags and --output."
-    )
+  } catch (error) {
+    hover =
+      error.code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE" &&
+      error.message.startsWith("Option '--hover")
+    if (!hover && !privateInput) throw error
   }
+  if (hover) throw new Error(hoverHelp)
+  if (find) throw new Error("Invalid frame arguments. Pass the query only through --find-stdin.")
+  if (draft) throw new Error("Invalid frame arguments. Pass draft text only through --draft-stdin.")
+  if (args.some((arg) => /^--layout(?:=|$)/.test(arg)))
+    throw new Error("--settings cannot be used with --layout.")
+  throw new Error("Invalid --settings frame arguments. Use --section, display flags and --output.")
 }
 
 function validateSettings(values) {

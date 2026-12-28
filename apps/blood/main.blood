@@ -270,6 +270,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Tile { generation, action } => tile(mut s, generation, action, mut cmds)
         .ResizePanels { width } => {
             resize_panels(mut s, width)
+            dismiss_hidden_row(mut s, mut cmds)
             if s.files_panel.visible && !s.files_panel.read.wanted.is_empty() {
                 cmds.after(std.time.millis(0), .Poll)
             }

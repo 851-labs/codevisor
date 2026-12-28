@@ -55,7 +55,7 @@ Choose New Bot… in the command palette, or New Bot in Bots, to draft a local b
 
 Go to Bot works from both Code and Bots, including bots in collapsed sections. From Code, Blood checks the selected bot on the worktree server before switching. In Bots, searching and dismissing the palette keeps your thread open. Browsing bots works without `--live`.
 
-In a workspace, choose Pin Workspace or Unpin Workspace from Command-K. Blood picks up the worktree server’s pins on launch. Your changes stay in `tmp/blood/profile/workspace-pins.json` for this checkout and take precedence over that workspace’s synced preference. Unpinning returns a row to its original section. The active tab stays selected.
+Hover over a workspace to pin or unpin it, or right-click its row. Both actions are also available in Command-K for the current workspace. Blood picks up the worktree server’s pins on launch. Your changes stay in `tmp/blood/profile/workspace-pins.json` for this checkout and take precedence over that workspace’s synced preference. Unpinning returns a row to its original section. The active tab stays selected.
 
 Right-click an empty part of the workspace sidebar to create a section. Right-click a workspace and choose Move to Section to put it in an existing or new section, or choose No Section. Right-click a heading to rename, move or delete it. Deleting a section keeps its workspaces. A pinned workspace stays under Pinned until you unpin it.
 
@@ -63,7 +63,7 @@ Drag a workspace onto a section heading or between workspaces. Drag a custom hea
 
 Blood reads the server’s section list on launch. In both `--worktree` and `--worktree --live`, these section edits stay in `tmp/blood/profile/workspace-sections.json` for this checkout. They do not change the server or other clients.
 
-With `--live`, choose **Rename Workspace…** in Command-K. Type the new name and press Return, or press Escape to cancel. Saving updates the workspace and its main chat on the local worktree server. Side chats retain their own titles. The client checks for changed ownership and names before writing. The server cannot reject an intervening edit between that check and the write.
+With `--live`, right-click a workspace and choose **Rename**, or choose **Rename Workspace…** in Command-K. Type the new name and press Return, or press Escape to cancel. Saving updates the workspace and its main chat on the local worktree server. Side chats retain their own titles. The client checks for changed ownership and names before writing. The server cannot reject an intervening edit between that check and the write.
 
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.
 
@@ -79,7 +79,7 @@ Click or drag across the inspector tabs to switch sections. When a tab has focus
 
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.
 
-Files reuses one temporary preview per workspace. On macOS its tab title is italic until you keep the file open. Double-click a file or its selected sidebar tab to keep it open. Use Command-W or the sidebar close button to close a file. Opening, keeping and closing tabs affects only the current Blood window. Restarting reloads the server’s tabs.
+Files reuses one temporary preview per workspace. On macOS its tab title is italic until you keep the file open. Double-click a file or its selected sidebar tab to keep it open. To close a file, hover over its row and click the close button or press Command-W in the file. You can also right-click a background tab and choose **Keep Tab** for a temporary preview or **Close Tab**. Closing a local draft with unsaved changes asks for confirmation. Opening, keeping and closing tabs affects only the current Blood window. Restarting reloads the server’s tabs.
 
 Use Up and Down to move the selection, Left and Right to navigate folders, Space to preview, and Command-O or Command-Down to keep a file open. Type a filename prefix to jump to it. Case folding applies to ASCII letters. Shift extends the selection and Command-click toggles individual files. Command-A selects all visible entries. Clicking below the list clears the selection.
 
@@ -165,7 +165,7 @@ The panel is read-only by default. Run `node apps/blood/dev.mjs run --worktree -
 
 Run `node apps/blood/dev.mjs run --worktree --live` to permit workspace renames, archiving, restoring and sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
 
-Use Command-Shift-A or **Archive Workspace** in Command-K on an eligible local workspace. Choose **Restore Workspace** from Command-K while viewing an archive. Both actions require review. Return and Escape cancel. Archiving closes terminals and may remove a managed worktree and its branch. Copy any Git-ignored files you need elsewhere first. Restore cannot recover those files.
+With `--live`, hover over an eligible workspace for **Archive** or **Restore**, or right-click its row. These actions leave an unrelated draft and its selection in place. Use Command-Shift-A or **Archive Workspace** in Command-K for the current workspace. Choose **Restore Workspace** from Command-K while viewing an archive. Both actions require review. Return and Escape cancel. Archiving closes terminals and may remove a managed worktree and its branch. Copy any Git-ignored files you need elsewhere first. Restore cannot recover those files.
 
 Blood currently supports an ordinary local workspace with one verified checkout and no attached agents. Send or save unsent edits elsewhere and wait for chats to finish before archiving. If the change is unconfirmed, check the workspace before trying again. Blood never retries it automatically.
 
@@ -202,7 +202,9 @@ Use `node apps/blood/dev.mjs test -k "native folder selection"` to run tests mat
 
 ## Render a frame
 
-Use the same Blood layout and native renderer in an offscreen surface. This opens no visible window and needs no desktop recording permission. The PNG contains only client content. Native title bar buttons, mouse hover and text cursor state can differ from a live window.
+Use the same Blood layout and native renderer in an offscreen surface. This opens no visible window and needs no desktop recording permission. The PNG contains only client content. Native title bar buttons and text cursor state can differ from a live window.
+
+For a Settings or worktree frame, add `--hover 124,169` to place a virtual pointer at that position in logical points from the top left. Choose whole numbers inside every variant. This shows rollover controls without clicking or moving the mouse. The frame uses read-only actions, so live-only controls such as Archive are absent.
 
 To capture General with default local preferences, use `node apps/blood/dev.mjs frame --settings --output tmp/evidence/settings-blood.png --variant 780x560:dark`. Add `--section shortcuts` to capture the keyboard reference. Both views run offline at 900×612 by default. Settings accepts sizes from 780×560 through 2560×1600 and cannot be combined with worktree or composer options.
 

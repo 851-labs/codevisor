@@ -53,7 +53,8 @@ impl Key {
             && !selected
             && matches!(
                 self,
-                Self::Pending(..)
+                Self::NewChat
+                    | Self::Pending(..)
                     | Self::Saved(..)
                     | Self::CloudArchive(_)
                     | Self::Workspace(..)
@@ -156,7 +157,7 @@ impl Controls {
 
     pub fn primary(&self, row: Stateful<Div>, cx: &App) -> Stateful<Div> {
         let row = row.when(self.hover_tint, |row| {
-            row.hover(|style| style.bg(cx.theme().foreground.opacity(0.06)))
+            row.hover(|style| style.bg(cx.theme().muted_foreground.opacity(0.12)))
         });
         focus_ring(row.track_focus(&self.primary), cx)
     }
