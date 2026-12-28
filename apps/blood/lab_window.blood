@@ -16,7 +16,12 @@ struct LabWindow {
     pipeline: TextPipeline = TextPipeline {}
 }
 
-@derive(Copy, Eq) enum LabStatus { Open, Closed, ApplicationQuit }
+@derive(Copy, Eq) enum LabStatus {
+    Open
+    Closed
+    CloseAndRestore { owner: u64, child: u64 }
+    ApplicationQuit
+}
 
 fn playground(move spec: LabSpec, path: str) -> u8 needs { ui.WindowHost, SystemAppearance, std.sys.Clock } {
     if spec.width < 480 || spec.width > 2560 || spec.height < 400 || spec.height > 1600 || spec.scale < 1 || spec.scale > 2 { return 2u8 }
@@ -55,7 +60,7 @@ priv fn open_lab_window(spec: LabSpec, dark: bool, output: bool) -> Option<LabWi
     .Some(LabWindow { window: move window, scene: move scene, lab: move lab })
 }
 
-fn LabWindow.step(mut panel: LabWindow, wait_ms: u64) -> LabStatus needs { ui.WindowHost, SystemAppearance } {
+fn LabWindow.step(mut panel: LabWindow, wait_ms: u64, main: u64 = 0) -> LabStatus needs { ui.WindowHost, SystemAppearance } {
     if panel.lab.closed { return .Closed }
     let host = panel.window.host_handle()
     let density = SystemAppearance.scale(host) * panel.window.ui_scale()
@@ -66,10 +71,17 @@ fn LabWindow.step(mut panel: LabWindow, wait_ms: u64) -> LabStatus needs { ui.Wi
     let alive = panel.window.poll_inputs_with(wait_ms, mut events, mut panel.scene, mut panel.lab, ui.OutlineText {}, lab_draw, |mut lab, move msg, move cmds| {
         lab_dispatch(mut lab, host, move msg, move cmds)
     })
-    if panel.lab.closed { return .Closed }
-    if alive { return .Open }
-    if application_quit(events) { return .ApplicationQuit }
-    .Closed
+    panel.lab.poll_status(alive, events, main, host)
+}
+
+fn Lab.poll_status(mut lab: Lab, alive: bool, events: [ui.engine.HostEvent], owner: u64, child: u64) -> LabStatus {
+    if !alive && application_quit(events) {
+        lab.closed = false
+        return .ApplicationQuit
+    }
+    if alive && !lab.closed { return .Open }
+    if owner == 0 || child == 0 || owner == child { return .Closed }
+    .CloseAndRestore { owner, child }
 }
 
 fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { ui.WindowHost } {

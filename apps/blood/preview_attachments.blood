@@ -7,8 +7,18 @@ priv const SUNSET_SCALE: u64 = 3
 
 fn preview_file(images: bool, serial: u64) -> SelectedFile {
     let prefix = if images { DEMO_PHOTO } else { DEMO_NOTES }
-    let file = SelectedFile { id: "${prefix}${serial}", name: demo_filename(images) }
-    if images { draw_sunset(mut file) }
+    let id = "${prefix}${serial}"
+    let file = SelectedFile { id: id.clone(), name: demo_filename(id) }
+    if images {
+        let data = alpine_photo(moonlit(id))
+        file.width = data.width
+        file.height = data.height
+        let size = std.enc.base64_encoded_len(data.pixels.len(), .Standard)
+        let buffer = std.buf.filled<u8>(size, 0u8)
+        let output = std.buf.slice_mut<u8>(mut buffer, 0, size)
+        let _ = std.enc.base64_encode_into(data.pixels.view_of(), .Standard, mut output)
+        file.rgba = std.bytes.to_str_ascii(output) ?? ""
+    }
     move file
 }
 
@@ -21,7 +31,7 @@ fn preview_files(ids: Vec<str>) -> Option<Vec<ChatFile>> {
             if file.id == id { return .None }
         }
         let image = id.starts_with(DEMO_PHOTO)
-        files.push(ChatFile { id: id.clone(), name: demo_filename(image), image })
+        files.push(ChatFile { id: id.clone(), name: demo_filename(id), image })
     }
     .Some(move files)
 }
@@ -32,8 +42,13 @@ fn demo_file(id: str) -> bool {
     false
 }
 
-priv fn demo_filename(image: bool) -> str {
-    if image { "Alpine Sunset.png" } else { "Trail Notes.txt" }
+priv fn moonlit(id: str) -> bool {
+    id.len() > DEMO_PHOTO.len() && id.byte(id.len() - 1) % 2u8 == 0u8
+}
+
+priv fn demo_filename(id: str) -> str {
+    if !id.starts_with(DEMO_PHOTO) { return "Trail Notes.txt" }
+    if moonlit(id) { "Alpine Moonlight.png" } else { "Alpine Sunset.png" }
 }
 
 priv fn demo_serial(id: str, start: u64) -> bool {
@@ -50,31 +65,60 @@ priv fn demo_serial(id: str, start: u64) -> bool {
     true
 }
 
-priv fn draw_sunset(mut file: SelectedFile) {
+priv fn alpine_photo(night: bool) -> PictureData {
     let rows = sunset_rows()
-    file.width = rows[0].len() * SUNSET_SCALE
-    file.height = rows.len() * SUNSET_SCALE
-    for row in rows {
-        let stripe = ""
-        for i in 0..row.len() { stripe.push(sunset_base64_triplet(row.byte(i))) }
-        for _ in 0..SUNSET_SCALE { file.rgba.push(stripe) }
+    let pixels = Vec.new<u8>()
+    for y in 0..rows.len() {
+        let row = rows[y]
+        for _ in 0..SUNSET_SCALE {
+            for x in 0..row.len() {
+                let rgba = if night { moonlight(row.byte(row.len() - 1 - x), x, y) } else { sunset(row.byte(x)) }
+                for _ in 0..SUNSET_SCALE { pixels.push_u32_be(rgba) }
+            }
+        }
+    }
+    PictureData { width: rows[0].len() * SUNSET_SCALE, height: rows.len() * SUNSET_SCALE, pixels: move pixels }
+}
+
+priv fn sunset(pixel: u8) -> u32 {
+    match pixel {
+        '.' => 0xed7182ff
+        ':' => 0xff9975ff
+        '-' => 0xffbf7dff
+        'O' => 0xfff2baff
+        'v' => 0xad6081ff
+        'M' => 0x594775ff
+        'A' => 0xe98788ff
+        's' => 0xffe1c5ff
+        'W' => 0x56548aff
+        '~' => 0x9180aeff
+        '=' => 0xffc38aff
+        _ => 0x25284eff
     }
 }
 
-priv fn sunset_base64_triplet(pixel: u8) -> str {
+priv fn moonlight(pixel: u8, x: u64, y: u64) -> u32 {
+    if y < 12 && (pixel == '.' || pixel == ':') && (x * 13 + y * 37 + x * y) % 53 == 6 {
+        return 0xc0f0ffff
+    }
+    if pixel == 'O' {
+        let dx = x.to_f32() - 22.0
+        let dy = y.to_f32() - 10.0
+        if dx * dx + dy * dy < 48.0 { return if y < 8 { 0x151e4cff } else { 0x243677ff } }
+    }
     match pixel {
-        '.' => "7XGC/+1xgv/tcYL/"
-        ':' => "/5l1//+Zdf//mXX/"
-        '-' => "/799//+/ff//v33/"
-        'O' => "//K6///yuv//8rr/"
-        'v' => "rWCB/61ggf+tYIH/"
-        'M' => "WUd1/1lHdf9ZR3X/"
-        'A' => "6YeI/+mHiP/ph4j/"
-        's' => "/+HF///hxf//4cX/"
-        'W' => "VlSK/1ZUiv9WVIr/"
-        '~' => "kYCu/5GArv+RgK7/"
-        '=' => "/8OK///Div//w4r/"
-        _ => "JShO/yUoTv8lKE7/"
+        '.' => 0x151e4cff
+        ':' => 0x243677ff
+        '-' => 0x6c67baff
+        'O' => 0xfff3baff
+        'v' => 0x324a89ff
+        'M' => 0x162959ff
+        'A' => 0x30a1b8ff
+        's' => 0x95ece9ff
+        'W' => 0x184374ff
+        '~' => 0x2279a6ff
+        '=' => 0xa4d8edff
+        _ => 0x0b1539ff
     }
 }
 
@@ -121,4 +165,13 @@ priv fn sunset_rows() -> Vec<str> {
         "#####################WWWWWWWWWWW~~~~~~~~########################",
         "#######################WWWWWWWWWWWWWW###########################"
     ]
+}
+
+fn sample_photo_id(key: str) -> bool {
+    key.starts_with(DEMO_PHOTO) && demo_file(key)
+}
+
+fn preview_photo_data(item: GalleryItem) -> PictureData {
+    if !sample_photo_id(item.key) || item.name != demo_filename(item.key) { return PictureData {} }
+    alpine_photo(moonlit(item.key))
 }

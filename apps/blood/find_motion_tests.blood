@@ -1,0 +1,210 @@
+namespace codevisor
+
+priv const CHAT_OVERLAY_SPRING: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.15 }
+
+priv fn chat_motion_scene(move state: State, width: f32 = 720.0) -> SidebarTest {
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(width, 510.0) }
+    app.chat_tick(0)
+    move app
+}
+
+priv fn SidebarTest.chat_tick(mut app: SidebarTest, ms: u64) {
+    app.input(.Tick { now_ns: 1_000_000_000 + ms * 1_000_000 })
+}
+
+priv fn SidebarTest.show_chat_find(mut app: SidebarTest) {
+    app.state.commands.origin = app.scene.focused()
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+    assert app.scene.focused() == find_field(false)
+}
+
+priv fn SidebarTest.chat_alpha(app: SidebarTest, id: ui.Id) -> f32 {
+    let .Some(i) = app.scene.slab.shown.find(id) else { assert false; return 0.0 }
+    app.scene.slab.shown.alpha[i]
+}
+
+priv fn SidebarTest.expect_chat_find(app: SidebarTest, progress: f32) {
+    let bar = chat_find_bar_id()
+    let bounds = app.rect(bar)
+    assert (bounds.y - (58.0 + 6.0 * progress)).abs() < 0.001
+    assert (app.chat_alpha(bar) - progress).abs() < 0.001
+    assert (app.chat_alpha(find_field(false)) - progress).abs() < 0.001
+}
+
+priv fn chat_jump_id() -> ui.Id {
+    center_id().child("messages").child("jump").child("latest")
+}
+
+test "Chat Find travels six points with the quick fade and restores draft focus immediately on Escape" {
+    let app = chat_motion_scene(find_chat_fixture("red red"))
+    let draft = draft_id(app.state.active_draft)
+    let bar = chat_find_bar_id()
+    let status = bar.child("status")
+    let close = bar.child("close").child("button")
+    let row = history_id("chat").index(0)
+    let before = app.rect(row)
+    app.input(.Focus { id: draft })
+    app.show_chat_find()
+    app.expect_chat_find(0.0)
+    assert app.scene.control(close) is .Some
+    app.input(.Commit { text: "red" })
+    app.input(.Key { key: .Enter })
+    assert declared_text(app.scene, status) == "2 of 2"
+
+    for ms in [40u64, 90u64, 160u64] {
+        app.chat_tick(ms)
+        let pose = motion.sample(CHAT_OVERLAY_SPRING, 0.0, 0.0, 1.0, ms.to_f32() / 1000.0)
+        app.expect_chat_find(ui.clamp01(pose.x))
+        assert app.rect(row) == before
+    }
+    app.chat_tick(600)
+    app.expect_chat_find(1.0)
+    app.input(.Key { key: .Escape })
+    app.expect_chat_find(1.0)
+    assert app.scene.focused() == draft && app.scene.control(find_field(false)) is .None
+    assert app.scene.control(close) is .None && app.scene.a11y.node(close) is .None
+    app.input(.Commit { text: "draft" })
+    assert app.state.drafts[0].field.value() == "draft" && app.state.find.query.value == "red"
+
+    app.chat_tick(660)
+    app.expect_chat_find(motion.sample(CHAT_OVERLAY_SPRING, 1.0, 0.0, 0.0, 0.06).x)
+    assert declared_text(app.scene, status) == "2 of 2"
+    assert app.scene.a11y.node(status) is .None
+    app.chat_tick(1200)
+    assert app.scene.rect_of(bar) is .None && app.scene.focused() == draft
+}
+
+test "Find shields a transcript link while entering and passes clicks through its departing glass" {
+    let app = chat_motion_scene(find_chat_fixture("[Open project notes](notes.md)"), 420.0)
+    let body = history_id("chat").index(0).child("answer").child("body")
+    let link = body.index(0).child("row").child("run-0")
+    let bar = chat_find_bar_id()
+    app.show_chat_find()
+    app.chat_tick(70)
+    let x = (app.rect(bar).x + app.rect(find_field(false)).x) * 0.5
+    let y = app.middle(link)
+    assert app.rect(link).contains(x, y) && app.rect(bar).contains(x, y)
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.state.link_target.is_empty() && find_open(app.state)
+
+    let close = bar.child("close").child("button")
+    let button = app.rect(close)
+    let cx = button.x + button.w * 0.5
+    let cy = button.y + button.h * 0.5
+    app.input(.Down { x: cx, y: cy })
+    app.input(.Up { x: cx, y: cy })
+    app.chat_tick(100)
+    assert !find_open(app.state) && app.rect(bar).contains(x, y)
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.state.link_target == "notes.md"
+}
+
+test "Reopening Find reverses the outgoing spring without losing its speed or field focus" {
+    let app = chat_motion_scene(find_chat_fixture("red"))
+    app.show_chat_find()
+    app.chat_tick(600)
+    app.input(.Key { key: .Escape })
+    app.chat_tick(650)
+    let leaving = motion.sample(CHAT_OVERLAY_SPRING, 1.0, 0.0, 0.0, 0.05)
+    app.expect_chat_find(leaving.x)
+    app.show_chat_find()
+    app.expect_chat_find(leaving.x)
+    app.input(.Commit { text: "red" })
+    app.chat_tick(690)
+    app.expect_chat_find(motion.sample(CHAT_OVERLAY_SPRING, leaving.x, leaving.v, 1.0, 0.04).x)
+    assert app.state.find.query.value == "red"
+    app.chat_tick(1200)
+    app.expect_chat_find(1.0)
+    assert app.scene.focused() == find_field(false)
+}
+
+test "Jump fades independently above the composer and stops accepting hits on return to the bottom" {
+    let app = chat_motion_scene(long_chat())
+    let reading = Reading {}
+    let history = history_id("chat")
+    assert follow_history(mut reading, mut app.state, mut app.scene)
+    app.redraw()
+    let bottom = app.scene.scroll_of(history)
+    app.input(.Wheel { x: 300.0, y: 132.0, dy: -80.0 })
+    assert follow_history(mut reading, mut app.state, mut app.scene)
+    app.redraw()
+    let jump = chat_jump_id()
+    let button = jump.child("button")
+    let start = app.rect(jump)
+    assert start.bottom() == app.rect(center_id().child("draft-0").child("card")).y - 8.0
+    assert app.scene.control(button) is .Some && app.chat_alpha(jump) < 0.001
+
+    app.chat_tick(40)
+    app.show_chat_find()
+    app.chat_tick(100)
+    let fade = motion.sample(CHAT_OVERLAY_SPRING, 0.0, 0.0, 1.0, 0.1)
+    assert (app.chat_alpha(jump) - fade.x).abs() < 0.001 && app.rect(jump) == start
+    app.expect_chat_find(motion.sample(CHAT_OVERLAY_SPRING, 0.0, 0.0, 1.0, 0.06).x)
+    app.chat_tick(600)
+    assert app.chat_alpha(jump) == 1.0
+    app.input(.Activate { id: button })
+    assert follow_history(mut reading, mut app.state, mut app.scene)
+    app.redraw()
+    assert app.scene.scroll_of(history) == bottom && app.scene.control(button) is .None
+    assert app.scene.a11y.node(button) is .None
+    app.chat_tick(660)
+    let out = motion.sample(CHAT_OVERLAY_SPRING, 1.0, 0.0, 0.0, 0.06)
+    assert (app.chat_alpha(jump) - out.x).abs() < 0.001 && app.rect(jump) == start
+    app.chat_tick(1200)
+    assert app.scene.rect_of(jump) is .None
+    app.expect_chat_find(1.0)
+}
+
+test "Reduced motion and instant scenes settle both overlays in flight and skip their exits" {
+    for pref in [ui.MotionPref.Full, .Reduced, .Instant] {
+        let app = chat_motion_scene(find_chat_fixture("red"))
+        app.state.jump_visible = true
+        app.scene.invalidate()
+        app.show_chat_find()
+        app.chat_tick(50)
+        assert app.rect(chat_find_bar_id()).y < 64.0 && app.chat_alpha(chat_jump_id()) < 1.0
+        if pref == .Full {
+            app.state.pulse.reduced = true
+            app.scene.invalidate()
+        } else { app.scene.prefer(pref) }
+        app.redraw()
+        app.expect_chat_find(1.0)
+        assert app.chat_alpha(chat_jump_id()) == 1.0
+
+        app.state.jump_visible = false
+        app.scene.invalidate()
+        app.input(.Key { key: .Escape })
+        assert app.scene.rect_of(chat_find_bar_id()) is .None
+        assert app.scene.rect_of(chat_jump_id()) is .None
+
+        app.state.jump_visible = true
+        app.scene.invalidate()
+        app.show_chat_find()
+        app.expect_chat_find(1.0)
+        assert app.chat_alpha(chat_jump_id()) == 1.0
+    }
+}
+
+test "Switching chats drops the old query and jump button during their exit" {
+    let app = chat_motion_scene(find_chat_fixture("red"))
+    app.state.jump_visible = true
+    app.scene.invalidate()
+    app.show_chat_find()
+    app.input(.Commit { text: "red" })
+    app.chat_tick(600)
+    app.state.jump_visible = false
+    app.scene.invalidate()
+    app.input(.Key { key: .Escape })
+    app.chat_tick(640)
+    assert app.chat_alpha(chat_find_bar_id()) > 0.0 && app.chat_alpha(chat_jump_id()) > 0.0
+
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "next", title: "Next", kind: "chat" })
+    let page = Reply { route: "next", ok: true, lines: [Line { user: false, text: "blue" }] }
+    assert place_page(mut app.state, page)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(history_id("next")) is .Some
+    assert app.scene.rect_of(chat_find_bar_id()) is .None && app.scene.rect_of(chat_jump_id()) is .None
+}

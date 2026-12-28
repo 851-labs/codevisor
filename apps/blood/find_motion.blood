@@ -1,0 +1,36 @@
+namespace codevisor
+
+priv const CHAT_OVERLAY_HIT_OPACITY: f32 = 0.0001
+
+@derive(Copy) struct ChatOverlay {
+    active: bool
+    progress: f32
+}
+
+fn chat_jump_button(s: State, mut v: ui.View<Msg>, route: str, bottom: f32 = 0.0) {
+    let .Some(frame) = chat_overlay(s, "jump", s.jump_visible, mut v) else { return }
+    let root = v.node_count()
+    latest_button(s.colors, mut v, route, bottom)
+    frame.finish(root, mut v)
+}
+
+fn chat_overlay(s: State, key: str, active: bool, mut v: ui.View<Msg>) -> Option<ChatOverlay> {
+    let target: f32 = if active { 1.0 } else { 0.0 }
+    let token = if v.now_ns == 0 { motion.INSTANT } else { SWIFT_QUICK }
+    let value = if s.pulse.reduced { target } else { v.spring("${key}-${s.generation}", target, token) }
+    let progress = if v.now_ns == 0 { target } else { ui.clamp01(value) }
+    if !active && progress == 0.0 { return .None }
+    .Some(ChatOverlay { active, progress })
+}
+
+fn ChatOverlay.finish(frame: ChatOverlay, root: u64, mut v: ui.View<Msg>) {
+    if frame.progress < 1.0 {
+        let opacity = std.num.max(CHAT_OVERLAY_HIT_OPACITY, frame.progress)
+        let style = v.decl.style_of(root).with_opacity(opacity)
+        let slot = v.decl.intern_style(ui.engine.NO_SLOT, style)
+        v.decl.style[root] = slot
+    }
+    if frame.active { return }
+    v.describe(ui.DISABLED, "")
+    v.decorative()
+}

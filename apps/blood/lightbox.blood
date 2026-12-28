@@ -70,7 +70,7 @@ priv fn local_pictures(s: State, files: Vec<str>, key: str) -> Vec<GalleryItem> 
     let items = Vec.new<GalleryItem>()
     let found = false
     for id in files {
-        if !picture_key(id) { continue }
+        if !inline_picture_key(s, id) { continue }
         if card_index(s.attachments, id) is .Some(i) && has_picture(s.attachments.cards[i]) {
             let item = s.attachments.cards[i].file
             items.push(GalleryItem { key: id.clone(), name: item.name.clone(), delivered: false })
@@ -81,13 +81,13 @@ priv fn local_pictures(s: State, files: Vec<str>, key: str) -> Vec<GalleryItem> 
     []
 }
 
-priv fn chat_pictures(page: Reply, key: str) -> Vec<GalleryItem> {
+priv fn chat_pictures(s: State, page: Reply, key: str) -> Vec<GalleryItem> {
     for line in page.lines {
         if !line.user { continue }
         let items = Vec.new<GalleryItem>()
         let found = false
         for file in line.files {
-            if !file.image || !picture_key(file.preview) { continue }
+            if !file.image || !inline_picture_key(s, file.preview) { continue }
             items.push(GalleryItem { key: file.preview.clone(), name: file.name.clone(), delivered: true })
             if file.preview == key { found = true }
         }
@@ -97,10 +97,10 @@ priv fn chat_pictures(page: Reply, key: str) -> Vec<GalleryItem> {
 }
 
 fn picture_group(s: State, key: str, delivered: bool) -> Vec<GalleryItem> {
-    if !picture_key(key) || !editable(s, s.active_draft, .None) { return [] }
+    if !inline_picture_key(s, key) || !editable(s, s.active_draft, .None) { return [] }
     if s.active_draft is .Some(i) {
         if delivered {
-            if s.reader.reply is .Some(page) { return chat_pictures(page, key) }
+            if s.reader.reply is .Some(page) { return chat_pictures(s, page, key) }
             return []
         }
         let items = local_pictures(s, s.drafts[i].field.files, key)

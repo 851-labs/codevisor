@@ -1,0 +1,257 @@
+namespace codevisor
+
+priv const TEST_BOT_PANEL: motion.Spring = motion.Spring { duration: 0.25, bounce: 0.15 }
+priv const BOT_TEST_START: u64 = 1_000_000_000
+
+priv fn bot_header_scene(dark: bool = false, density: f32 = 1.0f32, sidebar: bool = true) -> SidebarTest {
+    let s = slim_test_state()
+    s.colors = palette(dark)
+    s.density = density
+    s.sidebar = sidebar
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.set_pixel_scale(density)
+    app.header_tick(0)
+    move app
+}
+
+priv fn SidebarTest.header_tick(mut app: SidebarTest, ms: u64) {
+    app.input(.Tick { now_ns: BOT_TEST_START + ms * 1_000_000 })
+}
+
+priv fn SidebarTest.toggle_bot_sidebar(mut app: SidebarTest) {
+    app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } })
+}
+
+priv fn SidebarTest.resize_bot_pane(mut app: SidebarTest, width: f32) {
+    resize_panels(mut app.state, width)
+    app.input(.Resize { width, height: 820.0 })
+}
+
+priv fn SidebarTest.header_alpha(app: SidebarTest, id: ui.Id) -> f32 {
+    let .Some(i) = app.scene.slab.shown.find(id) else { assert false; return 0.0 }
+    app.scene.slab.shown.alpha[i]
+}
+
+priv fn SidebarTest.expect_bot_heading(app: SidebarTest, opacity: f32, center: f32) {
+    let bot = center_id().child("bot")
+    let avatar = bot.child("portrait").child("avatar")
+    let name = bot.child("heading").child("capsule")
+    let scale = 0.9f32 + 0.1 * opacity
+    for id in [avatar, name, name.child("title")] {
+        assert (app.header_alpha(id) - opacity).abs() < 0.001
+    }
+
+    let face = app.rect(avatar)
+    let pill = app.rect(name)
+    assert (face.x + face.w * 0.5 - center).abs() < 0.01
+    assert (pill.x + pill.w * 0.5 - center).abs() < 0.01
+    assert (face.y - (37.0 - 33.0 * scale)).abs() < 0.001
+    assert (face.w - 44.0 * scale).abs() < 0.001 && face.h == face.w
+    assert (face.bottom() - pill.y - 4.0 * scale).abs() < 0.001
+    assert (pill.h - 26.0 * scale).abs() < 0.001
+}
+
+priv fn SidebarTest.expect_bot_tool(app: SidebarTest, id: ui.Id, x: f32) {
+    let button = id.child("button")
+    assert app.rect(button) == ui.Rect.new(x, 7.0, 38.0, 38.0)
+    assert app.header_alpha(button) == 1.0
+    assert app.scene.pick(.Control, x + 19.0, 26.0) is .Some(hit) && hit.target.owner.key == button.bits
+}
+
+test "the bot portrait and name share a centered 250 ms panel spring while the toolbar and composer stay fixed" {
+    let bot = center_id().child("bot")
+    let title = bot.child("heading").child("capsule").child("title")
+    let tools = bot.child("tools")
+    let history = history_id("bot:a")
+    for dark in [false, true] {
+        for density in [1.0f32, 2.0f32] {
+            let app = bot_header_scene(dark, density)
+            let dock = app.rect(center_id().child("draft-0"))
+            assert app.rect(history).y == 52.0 && app.rect(history).bottom() == dock.y
+            assert app.scene.rect_of(bot.child("portrait")) is .None
+            app.toggle_bot_sidebar()
+            app.expect_bot_heading(0.0, 640.0)
+            assert app.rect(history).y == 74.0 && app.rect(history.index(0)).y == 102.0
+            assert app.scene.rect_of(bot.child("backdrop")) is .None
+
+            for ms in [40u64, 100u64, 160u64] {
+                if ms == 100 { app.state.directory.images.portrait = ui.ImageId { raw: 1u32 } }
+                app.header_tick(ms)
+                let progress = motion.sample(TEST_BOT_PANEL, 0.0, 0.0, 1.0, ms.to_f32() / 1000.0).x
+                app.expect_bot_heading(ui.clamp01(progress), 640.0)
+                app.expect_bot_tool(tools.child("sidebar"), 95.0)
+                app.expect_bot_tool(tools.child("new-bot"), 144.0)
+                assert app.scene.a11y.speak(title).contains("Garden")
+                assert app.style(title).color == .Some(ink(app.state.colors.label))
+                assert app.rect(history).y == 74.0 && app.rect(history).bottom() == dock.y
+                assert app.rect(center_id().child("draft-0")).y == dock.y
+            }
+
+            app.header_tick(600)
+            app.expect_bot_heading(1.0, 640.0)
+            app.toggle_bot_sidebar()
+            assert app.rect(history).y == 52.0 && app.rect(history.index(0)).y == 80.0
+            assert app.scene.a11y.node(title) is .None
+            app.header_tick(680)
+            app.expect_bot_heading(motion.sample(TEST_BOT_PANEL, 1.0, 0.0, 0.0, 0.08).x, 775.0)
+            app.expect_bot_tool(tools.child("new-bot"), 277.0)
+            assert app.scene.a11y.speak(tools.child("new-bot").child("button")).contains("New Bot")
+            app.header_tick(1200)
+            assert app.scene.rect_of(bot.child("portrait")) is .None
+            assert app.scene.rect_of(bot.child("heading")) is .None
+        }
+    }
+}
+
+test "reversing a bot header carries its velocity and selecting another bot drops the departing identity" {
+    let app = bot_header_scene()
+    app.toggle_bot_sidebar()
+    app.header_tick(50)
+    let turning = motion.sample(TEST_BOT_PANEL, 0.0, 0.0, 1.0, 0.05)
+    app.toggle_bot_sidebar()
+    app.expect_bot_heading(turning.x, 775.0)
+    app.header_tick(65)
+    let returning = motion.sample(TEST_BOT_PANEL, turning.x, turning.v, 0.0, 0.015)
+    app.expect_bot_heading(returning.x, 775.0)
+
+    let next = workspace_list_id(app.state).child("bot:b")
+    app.input(.Activate { id: next })
+    assert app.state.directory.selected == "b"
+    assert app.scene.rect_of(center_id().child("bot").child("portrait")) is .None
+    assert app.scene.rect_of(center_id().child("bot").child("heading")) is .None
+}
+
+test "a compact sidebar drawer leaves the shifted bot header and transcript in place until the column docks" {
+    let app = bot_header_scene()
+    app.resize_bot_pane(420.0)
+    app.header_tick(80)
+    app.expect_bot_heading(motion.sample(TEST_BOT_PANEL, 0.0, 0.0, 1.0, 0.08).x, 252.0)
+    app.header_tick(600)
+    app.expect_bot_heading(1.0, 252.0)
+    app.toggle_bot_sidebar()
+    app.header_tick(720)
+    assert app.state.drawer == .Sidebar
+    app.expect_bot_heading(1.0, 252.0)
+    assert app.rect(history_id("bot:a")).y == 74.0
+    app.resize_bot_pane(760.0)
+    app.expect_bot_heading(1.0, 380.0)
+    app.resize_bot_pane(761.0)
+    assert app.state.drawer == .Closed && app.rect(history_id("bot:a")).y == 52.0
+    app.header_tick(1400)
+    assert app.scene.rect_of(center_id().child("bot").child("heading")) is .None
+}
+
+test "reduced and instant motion settle a moving header without replay when motion resumes" {
+    for pref in [ui.MotionPref.Full, .Reduced, .Instant] {
+        let app = bot_header_scene(false, 1.0, false)
+        app.expect_bot_heading(1.0, 640.0)
+        app.toggle_bot_sidebar()
+        app.header_tick(50)
+        let heading = center_id().child("bot").child("heading")
+        assert app.header_alpha(heading) > 0.0 && app.header_alpha(heading) < 1.0
+        app.state.pulse.reduced = pref == .Full
+        app.scene.prefer(pref)
+        app.scene.invalidate()
+        app.redraw()
+        assert app.scene.rect_of(heading) is .None
+        app.toggle_bot_sidebar()
+        app.expect_bot_heading(1.0, 640.0)
+        app.state.pulse.reduced = false
+        app.scene.prefer(.Full)
+        app.scene.invalidate()
+        app.header_tick(90)
+        app.expect_bot_heading(1.0, 640.0)
+    }
+}
+
+test "opening a voice thread during the reveal replaces the animated name with a steady thread title" {
+    let app = bot_header_scene()
+    let bot = center_id().child("bot")
+    let room = Line { user: false, marker: "voice", thread: "room", text: "Voice chat" }
+    app.state.reader.reply = .Some(Reply { route: "bot:a", ok: true, lines: [room] })
+    app.toggle_bot_sidebar()
+    app.header_tick(60)
+    let event = history_id("bot:a").index(0).child("summary").child("event")
+    app.input(.Activate { id: event })
+    assert app.state.directory.thread == "room"
+    assert app.scene.rect_of(bot.child("portrait")) is .None
+
+    let page = Reply {
+        route: "bot:a:room", thread_title: "Voice chat", ok: true
+        lines: [Line { user: false, text: "Hello" }]
+    }
+    app.state.reader.reply = .Some(move page)
+    app.scene.invalidate()
+    app.header_tick(90)
+    let capsule = bot.child("heading").child("capsule")
+    assert app.header_alpha(capsule) == 1.0 && app.rect(capsule).y == 13.0
+    assert app.rect(history_id("bot:a:room")).y == 52.0
+    app.input(.Key { key: .Escape })
+    app.expect_bot_heading(1.0, 640.0)
+}
+
+priv fn draw_hovered_bot(s: State, mut v: ui.View<Msg>) {
+    let width = v.width()
+    let hover = BotHeaderHover { inside: true, from: 0.0, since_ns: BOT_TEST_START }
+    v.col("pane", ui.Box.fill()) { mut v =>
+        bot_conversation(s, s.sidebar, width, mut v, .Some(hover))
+    }
+}
+
+priv fn SidebarTest.hovered_bot_tick(mut app: SidebarTest, ms: u64) {
+    let tick = ui.Input.Tick { now_ns: BOT_TEST_START + ms * 1_000_000 }
+    app.scene.input_with(mut app.state, tick, draw_hovered_bot, on)
+    app.scene.invalidate()
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw_hovered_bot)
+}
+
+test "the full-screen backdrop eases for 200 ms behind the tools independently of the header spring" {
+    let app = SidebarTest { state: slim_test_state(), scene: ui.Scene.new<Msg>(900.0, 600.0) }
+    let bot = ui.key("pane").child("bot")
+    let bar = bot.child("backdrop")
+    app.hovered_bot_tick(0)
+    assert app.scene.rect_of(bar) is .None
+    app.hovered_bot_tick(50)
+    assert (app.header_alpha(bar) - 0.12916).abs() < 0.001
+    assert app.rect(bar) == ui.Rect.new(0.0, 0.0, 900.0, 52.0)
+    app.hovered_bot_tick(100)
+    assert (app.header_alpha(bar) - 0.5).abs() < 0.001
+    assert app.scene.a11y.node(bar) is .None && app.scene.control(bar) is .None
+    app.expect_bot_tool(bot.child("tools").child("new-bot"), 7.0)
+
+    app.state.sidebar = false
+    app.hovered_bot_tick(100)
+    app.hovered_bot_tick(199)
+    assert app.header_alpha(bar) < 1.0
+    app.hovered_bot_tick(200)
+    let progress = motion.sample(TEST_BOT_PANEL, 0.0, 0.0, 1.0, 0.1).x
+    assert app.header_alpha(bar) == 1.0
+    assert (app.rect(bar).h - (52.0 + 22.0 * progress)).abs() < 0.001
+    app.expect_bot_tool(bot.child("tools").child("sidebar"), 95.0)
+    app.hovered_bot_tick(700)
+    assert app.rect(bar).h == 74.0
+}
+
+test "leaving the full-screen band midway fades from the current alpha and instant mode clears it immediately" {
+    let exit = BotHeaderHover { inside: false, from: 0.5, since_ns: BOT_TEST_START }
+    assert exit.opacity(BOT_TEST_START, .Full) == 0.5
+    assert (exit.opacity(BOT_TEST_START + 100_000_000, .Full) - 0.25).abs() < 0.001
+    assert exit.opacity(BOT_TEST_START + 199_000_000, .Full) > 0.0
+    assert exit.opacity(BOT_TEST_START + 200_000_000, .Full) == 0.0
+    assert exit.opacity(BOT_TEST_START, .Instant) == 0.0
+}
+
+test "the full-screen band reverses at the displayed alpha and rests with no pending hover" {
+    let band = BotBand {}
+    let t = 1_000_000_000u64
+    assert !band.update(false, t, .Full)
+    assert band.update(true, t, .Full)
+    assert !band.update(true, t + 50_000_000, .Full)
+    assert band.update(false, t + 100_000_000, .Full)
+    let .Some(leaving) = band.current else { assert false; return }
+    assert (leaving.from - 0.5).abs() < 0.001
+    assert (leaving.opacity(t + 200_000_000, .Full) - 0.25).abs() < 0.001
+    assert band.update(false, t + 300_000_000, .Full) && band.current is .None
+    assert band.update(true, t + 400_000_000, .Instant)
+    assert band.current is .Some(on) && on.opacity(t + 400_000_000, .Full) == 1.0
+}

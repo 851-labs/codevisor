@@ -3,7 +3,7 @@ namespace codevisor
 priv const WALKTHROUGH_NS_PER_MS: u64 = 1_000_000
 priv const WALKTHROUGH_LIMIT_NS: u64 = 3_000_000_000
 
-priv struct PreviewWalkthrough {
+struct PreviewWalkthrough {
     state: State
     scene: ui.Scene<Msg> = ui.Scene.new<Msg>(1280.0, 820.0)
     shell: ui.FakeShell = ui.FakeShell {}
@@ -186,7 +186,7 @@ test "preview walkthrough restores the visible split and its independent drafts 
     app.expect_draft("Main draft")
 }
 
-priv fn preview_walkthrough() -> PreviewWalkthrough {
+fn preview_walkthrough() -> PreviewWalkthrough {
     let launch = preview_launch()
     let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
     let state = State { demonstration: true, navigation: move launch.navigation, settings: move settings }
@@ -202,7 +202,7 @@ priv fn preview_walkthrough() -> PreviewWalkthrough {
     move app
 }
 
-priv fn close_walkthrough(move app: PreviewWalkthrough) {
+fn close_walkthrough(move app: PreviewWalkthrough) {
     std.sync.Channel.release(move app.requests)
     std.sync.Channel.release(move app.replies)
 }
@@ -219,12 +219,12 @@ priv fn walkthrough_input(mut state: State, mut scene: ui.Scene<Msg>, event: ui.
     })
 }
 
-priv fn PreviewWalkthrough.input(mut app: PreviewWalkthrough, move event: ui.Input) {
+fn PreviewWalkthrough.input(mut app: PreviewWalkthrough, move event: ui.Input) {
     walkthrough_input(mut app.state, mut app.scene, event, app.requests, app.replies)
     app.frame()
 }
 
-priv fn PreviewWalkthrough.frame(mut app: PreviewWalkthrough) {
+fn PreviewWalkthrough.frame(mut app: PreviewWalkthrough) {
     let now = app.scene.now_ns / WALKTHROUGH_NS_PER_MS
     app.pipe.tick(app.requests, app.replies, now)
     if refresh_preview_peer(mut app.pipe.room, mut app.state, now) { app.scene.invalidate() }
@@ -242,7 +242,7 @@ priv fn PreviewWalkthrough.frame(mut app: PreviewWalkthrough) {
     }
 }
 
-priv fn PreviewWalkthrough.settle(mut app: PreviewWalkthrough, after: Option<u64> = .None) {
+fn PreviewWalkthrough.settle(mut app: PreviewWalkthrough, after: Option<u64> = .None) {
     let limit = app.scene.now_ns + WALKTHROUGH_LIMIT_NS
     while app.scene.next_deadline_ns() is .Some(due) {
         let now_ns = std.num.max(due, app.scene.now_ns + WALKTHROUGH_NS_PER_MS)
@@ -259,7 +259,7 @@ priv fn PreviewWalkthrough.settle(mut app: PreviewWalkthrough, after: Option<u64
     assert app.pipe.route.is_empty() && app.pipe.waiting is .None
 }
 
-priv fn PreviewWalkthrough.page(app: PreviewWalkthrough) -> Reply {
+fn PreviewWalkthrough.page(app: PreviewWalkthrough) -> Reply {
     let .Some(page) = app.state.reader.reply else { assert false; return Reply { route: "", ok: false } }
     assert page.ok && page.route == app.state.reader.wanted && !page.lines.is_empty()
     assert app.scene.rect_of(history_id(page.route)) is .Some
@@ -273,7 +273,7 @@ priv fn PreviewWalkthrough.next_page(mut app: PreviewWalkthrough, cursor: u64) -
     move page
 }
 
-priv fn PreviewWalkthrough.click(mut app: PreviewWalkthrough, id: ui.Id) {
+fn PreviewWalkthrough.click(mut app: PreviewWalkthrough, id: ui.Id) {
     let .Some(rect) = app.scene.rect_of(id) else { assert false; return }
     assert rect.w > 0.0 && rect.h > 0.0 && app.scene.control(id) is .Some
     let x = rect.x + rect.w * 0.5
@@ -314,7 +314,7 @@ priv fn PreviewWalkthrough.expect_send(app: PreviewWalkthrough, enabled: bool) {
     assert button.role == .Button && (button.flags & ui.DISABLED == 0) == enabled
 }
 
-priv fn PreviewWalkthrough.send(mut app: PreviewWalkthrough) {
+fn PreviewWalkthrough.send(mut app: PreviewWalkthrough) {
     app.expect_send(true)
     let button = app.send_button()
     app.click(button)

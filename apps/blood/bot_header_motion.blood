@@ -1,0 +1,115 @@
+namespace codevisor
+
+const BOT_HEADER_HEIGHT: f32 = 74.0
+const BOT_AVATAR_TOP: f32 = 4.0
+const BOT_AVATAR_SIZE: f32 = 44.0
+const BOT_NAME_OVERLAP: f32 = 4.0
+const BOT_NAME_HEIGHT: f32 = 26.0
+
+priv const BOT_HIDDEN_SCALE: f32 = 0.9
+priv const BOT_PANEL_SPRING: motion.Spring = motion.Spring { duration: 0.25, bounce: 0.15 }
+priv const BOT_PANEL: motion.Token = motion.Token { enter: BOT_PANEL_SPRING, exit: BOT_PANEL_SPRING }
+priv const BOT_BACKDROP_NS: u64 = 200_000_000
+
+@derive(Copy) struct BotHeaderMotion {
+    index: u64
+    opacity: f32
+}
+
+@derive(Copy) struct BotHeaderHover {
+    inside: bool
+    from: f32
+    since_ns: u64
+}
+
+fn bot_header_height(s: State, reply: Reply, width: f32) -> f32 {
+    if !s.directory.thread.is_empty() {
+        return if reply.thread_title == "Voice chat" { CHAT_TITLEBAR } else { BOT_HEADER_HEIGHT }
+    }
+    let docked = s.sidebar && !sidebar_collapsed(s, width)
+    if docked { CHAT_TITLEBAR } else { BOT_HEADER_HEIGHT }
+}
+
+fn bot_header_motion(s: State, selected: Option<u64>, docked: bool, mut v: ui.View<Msg>) -> Option<BotHeaderMotion> {
+    if !s.directory.thread.is_empty() { return .None }
+    let .Some(index) = selected else { return .None }
+
+    let target: f32 = if docked { 0.0 } else { 1.0 }
+    let clocked = v.now_ns != 0
+    let token = if clocked { BOT_PANEL } else { motion.INSTANT }
+    let progress = if s.pulse.reduced { target } else { v.spring(s.directory.selected, target, token) }
+    let opacity = if clocked { ui.clamp01(progress) } else { target }
+    .Some(BotHeaderMotion { index, opacity })
+}
+
+fn BotHeaderMotion.style(frame: BotHeaderMotion, layout: BotHeading, width: f32, mut v: ui.View<Msg>) -> ui.StyleId {
+    if frame.opacity == 1.0 { return ui.StyleId.none() }
+    let anchor_x = 0.5 + layout.shift * 0.5 / std.num.max(width, 1.0)
+    let scale = BOT_HIDDEN_SCALE + (1.0 - BOT_HIDDEN_SCALE) * frame.opacity
+    v.style(ui.Style { opacity: frame.opacity, scale, anchor_x, blocks_input: false, group_opacity: true })
+}
+
+fn BotHeaderMotion.backdrop(frame: BotHeaderMotion, colors: Palette, hover: BotHeaderHover, mut v: ui.View<Msg>) {
+    let opacity = hover.opacity(v.now_ns, v.springs.pref)
+    if opacity <= 0.0 { return }
+    let height = CHAT_TITLEBAR + (BOT_HEADER_HEIGHT - CHAT_TITLEBAR) * frame.opacity
+    let style = v.style(ui.Style { bg: toolbar_surface(colors, 0.0).bg, opacity, blocks_input: false })
+    v.rect("backdrop", ui.Box { h: .Fixed(height), style })
+    v.decorative()
+}
+
+fn BotHeaderHover.opacity(hover: BotHeaderHover, now_ns: u64, pref: ui.MotionPref) -> f32 {
+    let target: f32 = if hover.inside { 1.0 } else { 0.0 }
+    let elapsed = std.u64.saturating_sub(now_ns, hover.since_ns)
+    if hover.since_ns == 0 || pref == .Instant || elapsed >= BOT_BACKDROP_NS { return target }
+    let start = ui.clamp01(hover.from)
+    let fraction = elapsed.to_f32() / BOT_BACKDROP_NS.to_f32()
+    start + (target - start) * swift_ease_in_out(fraction)
+}
+
+@derive(Copy) struct BotBand {
+    current: Option<BotHeaderHover> = .None
+    poll: u64 = 0
+}
+
+fn BotBand.update(mut band: BotBand, inside: bool, now: u64, pref: ui.MotionPref) -> bool {
+    let was = band.current
+    if was is .Some(previous) {
+        if inside == previous.inside {
+            if inside || previous.opacity(now, pref) > 0.0 { return false }
+            band.current = .None
+            return true
+        }
+    } else if !inside { return false }
+    let from = if was is .Some(previous) { previous.opacity(now, pref) } else { 0.0 }
+    let since_ns = if pref == .Full { now } else { 0u64 }
+    band.current = .Some(BotHeaderHover { inside, from, since_ns })
+    true
+}
+
+fn bot_hover_frame(mut s: State, mut scene: ui.Scene<Msg>, host: u64, scale: f32, now: u64) -> bool needs { SystemAppearance } {
+    if !s.bots || s.directory.selected.is_empty() || !s.directory.thread.is_empty() {
+        s.bot_band = BotBand {}
+        return false
+    }
+    let pref = if s.pulse.reduced { ui.MotionPref.Instant } else { scene.motion.pref }
+    let changed = false
+    if now >= s.bot_band.poll && scene.rect_of(ui.key("root")) is .Some(root) {
+        let docked = s.sidebar && !sidebar_collapsed(s, root.w)
+        let height = if docked { CHAT_TITLEBAR } else { BOT_HEADER_HEIGHT }
+        let over = SystemAppearance.pointer_in_band(host, height * scale) == 1
+        changed = s.bot_band.update(over, now, pref)
+        s.bot_band.poll = now + 100_000_000
+    }
+    let running = false
+    if s.bot_band.current is .Some(hover) && hover.since_ns != 0 {
+        running = pref == .Full && std.u64.saturating_sub(now, hover.since_ns) < BOT_BACKDROP_NS
+        if !running {
+            if hover.inside { s.bot_band.current = .Some(BotHeaderHover { inside: true, from: 1.0, since_ns: 0 }) }
+            else { s.bot_band.current = .None }
+            changed = true
+        }
+    }
+    if changed || running { scene.invalidate() }
+    running
+}

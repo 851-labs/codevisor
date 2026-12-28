@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn appearance_node(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Style {
+fn appearance_node(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Style {
     let .Some(index) = scene.slab.v.decl.find(id) else { assert false; return ui.Style {} }
     scene.slab.v.decl.style_of(index.to_u64())
 }

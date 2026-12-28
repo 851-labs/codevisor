@@ -13,10 +13,9 @@ fn overlays_chat(s: State) -> bool {
 fn shield_chat(mut v: ui.View<Msg>, generation: u64) {
     v.on_input(|move event| {
         if event.kind is .Down { return .Take }
-        if event.kind is .Wheel { dy, .. } && dy != 0.0 {
-            return .Send(.ScrollChat { generation, dy })
-        }
-        .Pass
+        let .Wheel { dy, .. } = event.kind else { return .Pass }
+        if dy == 0.0 || !std.f32.is_finite(dy) { return .Take }
+        .Send(.ScrollChat { generation, dy })
     })
 }
 
@@ -44,12 +43,14 @@ fn titlebar_overlap(s: State, scene: ui.Scene<Msg>, id: ui.Id, bounds: ui.Rect, 
     let end = nodes.end[start.to_u64()]
     let top = bounds.y + target - y
     for item in nodes.images {
-        if item.node < start || item.node >= end { continue }
+        if item.node < start { continue }
+        if item.node >= end { break }
         let i = item.node.to_u64()
         if i >= shown.presented.len() || i >= shown.id.len() || shown.id[i] != nodes.id[i] { continue }
         let frame = shown.presented[i]
         let overlap = std.num.min(frame.bottom(), top + CHAT_TITLEBAR) - std.num.max(frame.y, top)
         result.coverage = std.num.max(result.coverage, overlap / CHAT_TITLEBAR)
+        if result.coverage >= 1.0 { break }
     }
     result
 }
@@ -59,7 +60,7 @@ fn chat_titlebar(s: State) -> ui.Style {
     let tint = if !std.os.macos() { 0.95 } else if s.colors.dark { 0.90 - 0.12 * media }
         else { 0.72 - 0.44 * media }
     ui.Style {
-        overlay: true, blocks_input: false, frost: 1.0 - media * 0.13
+        overlay: true, blocks_input: true, frost: 1.0 - media * 0.13
         bg: .Some(ui.Color.from_rgb(s.colors.surface, tint))
     }
 }
@@ -84,7 +85,7 @@ priv fn dock_fade(s: State, available: f32, layout: DraftLayout, bottom: f32, mu
         bg: .Some(ui.Color.from_rgb(s.colors.surface, 0.01))
     })
     let base = s.colors.surface
-    let clear = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(base)) })
+    let clear = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ink(base)) })
     v.col("fade", ui.Box { h: .Fill, justify: .End }) { mut v =>
         for i in 0..8 {
             let from = ui.Color.from_rgb(base, fade_stop(i))

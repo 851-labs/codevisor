@@ -77,20 +77,22 @@ test "Chat glass tracks a growing draft, selected link and Find without moving a
 
 priv fn ChromeTest.link_at(mut app: ChromeTest, y: f32) {
     let id = history_id("chat")
-    let link = id.index(12).child("answer").child("body").index(0).child("row").child("run-0")
+    let link = id.index(16).child("answer").child("body").index(0).child("row").child("run-0")
     let rect = app.bounds(link)
     let dy = rect.y + rect.h * 0.5 - y
     assert app.scene.eph.scroll_by(id, dy, app.r.pages[0].bottom, 0u64)
     app.draw_page()
     let target = app.bounds(link)
     assert target.y < y && target.bottom() > y
-    let x = target.x + 7.0
+    let x = target.x + target.w * 0.5
+    if y > app.bounds(chrome_card()).bottom() { assert app.scene.control(link) is .None }
     app.scene.input_with(mut app.s, .Down { x, y }, draw, on)
     app.scene.input_with(mut app.s, .Up { x, y }, draw, on)
 }
 
 test "Chat glass blocks covered document links but preserves activation in exposed history" {
     let app = ChromeTest { s: linked() }
+    app.scene.prefer(.Instant)
     let lines = Vec.new<Line>()
     for i in 0..32 {
         lines.push(Line { user: false, text: "[Plant](Plant.md#L3)" })
@@ -105,6 +107,10 @@ test "Chat glass blocks covered document links but preserves activation in expos
     app.link_at(card.y + 38.0)
     assert app.s.reader.wanted == "chat"
     app.link_at(card.bottom() + 3.0)
+    assert app.s.reader.wanted == "chat"
+    let last = app.bounds(history_id("chat")).bottom() - 1.0
+    assert last > card.bottom() + 3.0
+    app.link_at(last)
     assert app.s.reader.wanted == "chat"
     app.link_at(200.0)
     assert app.s.reader.wanted == "preview:1"
@@ -153,6 +159,8 @@ test "Chat glass scrolls history instead of nested output hidden under the title
     let rect = app.bounds(nested)
     assert rect.y == 8.0 && rect.bottom() > 90.0
     let x = rect.x + rect.w * 0.5
+    assert app.scene.scroll_range(x, 26.0) is .None
+    assert app.scene.scroll_range(x, 70.0) is .Some(range) && range.key == nested.bits && range.most > 0.0
     app.scene.input_with(mut app.s, .Wheel { x, y: 26.0, dy: 15.0 }, draw, on)
     app.draw_page()
     assert app.scene.scroll_of(nested) == 0.0
@@ -161,6 +169,35 @@ test "Chat glass scrolls history instead of nested output hidden under the title
     app.draw_page()
     assert app.scene.scroll_of(nested) > 0.0
     assert app.scene.scroll_of(port) == before + 15.0
+}
+
+test "Chat glass forwards only vertical motion above a horizontally scrollable fence" {
+    let wide = std.text.repeat("output ", 40)
+    let rows = std.text.repeat("more\n", 48)
+    let app = ChromeTest { s: find_chat_fixture("~~~\n${wide}\n${rows}~~~") }
+    app.scene.prefer(.Instant)
+    app.draw_page()
+    let port = history_id("chat")
+    let body = port.index(0).child("answer").child("body")
+    let source = body.index(0).child("code").child("source")
+    let delta = app.bounds(source).y - 8.0
+    assert app.scene.eph.scroll_by(port, delta, app.r.pages[0].bottom, 0u64)
+    app.draw_page()
+    let before = app.scene.scroll_of(port)
+    let rect = app.bounds(source)
+    assert rect.y < 26.0 && rect.bottom() > 90.0
+    let x = rect.x + rect.w * 0.5
+
+    app.scene.input_with(mut app.s, .Wheel { x, y: 26.0, dx: 40.0, dy: 0.0, precise: true }, draw, on)
+    app.draw_page()
+    assert app.s.fence_offsets.is_empty() && app.scene.scroll_of(port) == before
+    app.scene.input_with(mut app.s, .Wheel { x, y: 26.0, dx: 40.0, dy: 12.0, precise: true }, draw, on)
+    app.draw_page()
+    assert app.s.fence_offsets.is_empty() && app.scene.scroll_of(port) == before + 12.0
+    app.scene.input_with(mut app.s, .Wheel { x, y: 70.0, dx: 40.0, dy: 12.0, precise: true }, draw, on)
+    app.draw_page()
+    assert app.s.fence_offsets.len() == 1 && app.s.fence_offsets[0].offset == 40.0
+    assert app.scene.scroll_of(port) == before + 12.0
 }
 
 test "Chat glass changes with the actual image crossing the toolbar in both directions" {

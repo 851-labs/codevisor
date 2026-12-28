@@ -1,0 +1,33 @@
+namespace codevisor
+
+fn preview_photo_keys(mut files: Vec<ChatFile>) {
+    for i in 0..files.len() {
+        if !files[i].image || !sample_photo_id(files[i].id) { continue }
+        let key = files[i].id.clone()
+        files[i].preview = move key
+    }
+}
+
+fn inline_picture_key(s: State, key: str) -> bool {
+    if !s.demonstration { return picture_key(key) }
+    !s.bots && sample_photo_id(key)
+}
+
+fn inline_picture_action(mut s: State, move action: PictureAction, mut cmds: ui.Cmds<Msg>) {
+    if s.demonstration && !preview_photo_allows(action) { return }
+
+    let previous = s.lightbox.revision
+    picture_action(mut s, move action, mut cmds)
+    if !s.demonstration || !showing_picture(s) || s.lightbox.revision == previous { return }
+
+    let revision = s.lightbox.revision
+    let data = preview_photo_data(s.lightbox.items[s.lightbox.index])
+    accept_picture(mut s, revision, move data)
+}
+
+priv fn preview_photo_allows(action: PictureAction) -> bool {
+    match action {
+        .Open { .. } | .Page { .. } | .Retry | .Zoom { .. } | .Close => true
+        _ => false
+    }
+}

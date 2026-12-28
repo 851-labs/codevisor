@@ -13,7 +13,7 @@ test "Reopening the secondary Playground keeps playback and theme until Command-
     let theme = workspace.child("bar").child("theme").child("button")
     let host = LabHost {}
 
-    provide { ui.WindowHost, SystemAppearance } {
+    provide { ui.WindowHost, SystemAppearance, SettingsHost } {
         panel.present_lab(1.0, 100)
         panel.scene.input_with(mut panel.lab, .Activate { id: play }, lab_draw, lab_on)
         panel.scene.input_with(mut panel.lab, .Activate { id: theme }, lab_draw, lab_on)
@@ -28,6 +28,8 @@ test "Reopening the secondary Playground keeps playback and theme until Command-
         let close = ui.Input.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }
         reused.scene.input_with(mut reused.lab, close, lab_draw, lab_on)
         assert reused.lab.closed && !reused.lab.app.settings.close_main
+        let idle = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0 }
+        assert reused.lab.poll_status(true, [idle], 17, 29) == LabStatus.CloseAndRestore { owner: 17, child: 29 }
 
         host.active = .Some(move reused)
         host.tick()

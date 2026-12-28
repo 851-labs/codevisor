@@ -14,3 +14,17 @@ const SWIFT_FLOAT: motion.Token = motion.Token { enter: FLOAT_SPRING, exit: FLOA
 
 priv const SPLIT_SPRING: motion.Spring = motion.Spring { duration: 0.22, bounce: 0.0 }
 const SWIFT_SPLIT: motion.Token = motion.Token { enter: SPLIT_SPRING, exit: SPLIT_SPRING }
+
+fn swift_ease_in_out(fraction: f32) -> f32 {
+    if fraction <= 0.0 { return 0.0 }
+    if fraction >= 1.0 { return 1.0 }
+    let low = 0.0f32
+    let high = 1.0f32
+    for _ in 0..20u64 {
+        let t = (low + high) * 0.5
+        let remaining = 1.0 - t
+        let position = t * t * t + 3.0 * remaining * t * (0.42 * remaining + 0.58 * t)
+        if position < fraction { low = t } else { high = t }
+    }
+    high * high * (3.0 - 2.0 * high)
+}

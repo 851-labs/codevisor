@@ -4,6 +4,17 @@
 
 extern void *blood_mac_nswindow(uint64_t host);
 
+uint64_t codevisor_pointer_in_band(uint64_t host, float height) {
+    if (!host || !NSThread.isMainThread || !isfinite(height) || height <= 0) return 0;
+    @autoreleasepool {
+        NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
+        if (!(window.styleMask & NSWindowStyleMaskFullScreen)) return 0;
+        NSRect frame = window.frame;
+        NSPoint pointer = NSEvent.mouseLocation;
+        return NSPointInRect(pointer, frame) && pointer.y >= NSMaxY(frame) - height;
+    }
+}
+
 float codevisor_backing_scale(uint64_t host) {
     if (!host || !NSThread.isMainThread) return 1;
     NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
