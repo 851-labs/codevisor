@@ -159,7 +159,8 @@ priv fn Sending.destination(send: Sending, s: State) -> Option<LandingRow> {
 priv fn Sending.align(mut send: Sending, s: State, scene: ui.Scene<Msg>) -> bool {
     let .Some(node) = send.destination(s) else { return false }
     let .Some(row) = scene.rect_of(node.id) else { return false }
-    let .Some(port) = scene.rect_of(node.port) else { return false }
+    let .Some(bounds) = scene.rect_of(node.port) else { return false }
+    let port = chat_viewport(s, scene, bounds)
     let .Some(area) = scene.rect_of(center_id()) else { return false }
     if send.pane.w > 0.0 && (send.pane.w != area.w || send.pane.h != area.h) { return false }
     send.pane = area

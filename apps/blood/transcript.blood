@@ -123,13 +123,13 @@ priv fn history_clearance(reply: Reply, pending: bool, bots: bool) -> f32 {
     80.0
 }
 
-fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State) {
+fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: ui.Insets = ui.Insets {}) {
     let width = transcript_width(available)
     let gutter = (available - width) * 0.5
     let draft = pane_draft(s, reply.route)
     let pending = draft is .Some(i) && (draft != s.active_draft || editable(s, draft, .None)) &&
         s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
-    let padding = ui.Insets { left: gutter, right: gutter, top: 28.0, bottom: history_clearance(reply, pending, s.bots) }
+    let padding = ui.Insets { left: gutter, right: gutter, top: inset.top + 28.0, bottom: inset.bottom + history_clearance(reply, pending, s.bots) }
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(available), h: .Fill, pad: padding }) { mut v =>
         if s.bots && !s.directory.thread.is_empty() && !reply.before.is_empty() {
             thread_earlier(s, reply, mut v)
@@ -167,23 +167,30 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State) {
     }
 }
 
-fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str) {
-    v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
+fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str, bottom: f32 = 0.0) {
+    v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: bottom + 8.0 } }) { mut v =>
         let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors.toolbar, 0.95)), ..toolbar_surface(colors, 13.0) })
         let button = IconButton { title: "Scroll to bottom", glyph: "arrow.down", face: 12.0, side: 16.0, weight: 2, color: colors.muted, surface: style }
         icon_button(mut v, "latest", button, .Latest { route: route.clone() })
     }
 }
 
+fn has_messages(s: State, reply: Reply) -> bool {
+    !reply.lines.is_empty() || reply.following || (s.active_draft is .Some(i) && s.drafts[i].delivery is .Some)
+}
+
+fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: ui.Insets = ui.Insets {}) {
+    v.stack("messages", ui.Box { w: .Fixed(available), h: .Fill }) { mut v =>
+        history(mut v, reply, available, s, inset)
+        if s.jump_visible { latest_button(s.colors, mut v, reply.route, inset.bottom) }
+        if find_open(s) { chat_find_bar(s, available, mut v, inset.top) }
+    }
+}
+
 fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
     let width = transcript_width(available)
-    let pending = s.active_draft is .Some(i) && s.drafts[i].delivery is .Some
-    if s.reader.reply is .Some(reply) && reply.ok && (pending || !reply.lines.is_empty() || reply.following) {
-        v.stack("messages", ui.Box { w: .Fixed(available), h: .Fill }) { mut v =>
-            history(mut v, reply, available, s)
-            if s.jump_visible { latest_button(s.colors, mut v, reply.route) }
-            if find_open(s) { chat_find_bar(s, available, mut v) }
-        }
+    if s.reader.reply is .Some(reply) && reply.ok && has_messages(s, reply) {
+        messages(s, reply, available, mut v)
     } else {
         let status = if s.reader.reply is .Some(result) {
             if result.ok { "No text to preview" } else { "Chat unavailable" }

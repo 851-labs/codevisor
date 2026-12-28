@@ -100,6 +100,7 @@ enum Msg {
     RevealQuote { route: str, row: u64, source: str }
     ClearHighlight { generation: u64 }
     Latest { route: str }
+    ScrollChat { generation: u64, dy: f32 }
 }
 
 struct State {
@@ -163,6 +164,8 @@ struct State {
     fence_offsets: Vec<FencePosition> = []
     highlight: Option<Highlight> = .None
     reveal_generation: u64 = 0
+    titlebar: ChatGlass = ChatGlass {}
+    chrome_wheel: f32 = 0.0
     jump_visible: bool = false
     jump_requested: bool = false
     link_target: str = ""
@@ -224,6 +227,11 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .ClearHighlight { generation } => {
             if s.reveal_generation == generation { s.highlight = .None }
+        }
+        .ScrollChat { generation, dy } => {
+            if generation == s.generation && overlays_chat(s) && std.f32.is_finite(dy) {
+                s.chrome_wheel += dy
+            }
         }
         .Latest { route } => {
             if s.jump_visible && s.reader.wanted == route {
@@ -413,9 +421,17 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
     v.row("content", ui.Box { h: .Fill, style: root }) { mut v =>
         if visible { sidebar(s, false, mut v) }
-        v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            sidebar_warning(s, main_width, mut v)
-            center(s, visible, main_width, height, mut v)
+        if overlays_chat(s) {
+            v.stack("main", ui.Box.fill()) { mut v =>
+                center(s, visible, main_width, height, mut v, .Overlay)
+                header(s, visible, main_width, mut v, .Overlay)
+                if s.titlebar.scrolled { chat_separator(s, mut v) }
+            }
+        } else {
+            v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                sidebar_warning(s, main_width, mut v)
+                center(s, visible, main_width, height, mut v)
+            }
         }
         if inspector { files_panel(s, detail, false, mut v) }
     }

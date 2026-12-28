@@ -141,7 +141,8 @@ fn hold_thumbnail_row(mut r: Reading, s: State, scene: ui.Scene<Msg>) {
     if !s.jump_visible || !r.visible { return }
     let .Some(page) = s.reader.reply else { return }
     let id = history_id(page.route)
-    let .Some(port) = scene.rect_of(id) else { return }
+    let .Some(bounds) = scene.rect_of(id) else { return }
+    let port = chat_viewport(s, scene, bounds)
     let row = first_visible(scene, id, port.y, 0)
     if row >= page.lines.len() || page.lines[row].message.is_empty() { return }
     let .Some(rect) = scene.rect_of(id.index(row)) else { return }

@@ -207,13 +207,14 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
     if !s.bots { v.on_input(|move event| sidebar_context(move event)) }
 }
 
-fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
+fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placement: TitlebarPlacement = .Inline) {
     let floating = s.split is .Some(pair) && pair.floating is .Some(card) && card.active(pair) && split_peer(s) is .Some
     let file = !floating && viewing_file(s)
     let left: f32 = if visible && file { 20.5 } else { 12.0 }
     let gap: f32 = if file { 6.0 } else { 11.0 }
     let inspector = !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector)
-    v.row("header", ui.Box { h: .Fixed(52.0), pad: ui.Insets { left, right: 7.0 }, gap, align: .Center }) { mut v =>
+    let style = if placement == .Overlay { v.style(chat_titlebar(s)) } else { ui.StyleId.none() }
+    v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), style, pad: ui.Insets { left, right: 7.0 }, gap, align: .Center }) { mut v =>
         if !visible {
             v.spacer("traffic", .Fixed(83.0 - gap), .Fill)
             panel_button(s, mut v, .ShowSidebar)
@@ -240,6 +241,7 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
         if file { file_controls(s, mut v) }
         if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(s, mut v, .ShowInspector) } }
     }
+    if placement == .Overlay { shield_chat(mut v, s.generation) }
 }
 
 fn clipped_name(name: str, cuts: Vec<u64>, keep: u64) -> str {

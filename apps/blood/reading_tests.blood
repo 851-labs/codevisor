@@ -59,7 +59,8 @@ test "the live scroll container exposes the last answer without trapping the mou
     assert s.jump_visible && scene.scroll_of(id) == up
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let latest = center_id().child("messages").child("jump").child("latest")
-    assert scene.rect_of(latest) is .Some(button) && button.h == 26.0 && button.y == port.y + port.h - 34.0
+    let .Some(card) = scene.rect_of(center_id().child("draft-0").child("card")) else { assert false; return }
+    assert scene.rect_of(latest) is .Some(button) && button.h == 26.0 && button.y == card.y - 34.0
     assert !follow_history(mut r, mut s, mut scene)
     let _ = on(mut s, .Latest { route: "other" }, ui.Cmds.new<Msg>())
     assert !s.jump_requested

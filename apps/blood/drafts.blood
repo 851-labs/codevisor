@@ -65,17 +65,30 @@ fn dock_padding(s: State, target: Option<u64>, extra: f32) -> ui.Insets {
     ui.Insets { bottom: std.num.clamp(extra - strip, 0.0, 15.0) }
 }
 
-fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
+struct ChatDock {
+    layout: DraftLayout
+    index: u64
+    bottom: f32
+    passive: bool
+}
+
+fn chat_dock_layout(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) -> Option<ChatDock> {
     let draft = pane_draft(s, reply.route)
-    let .Some(i) = draft else { return }
+    let .Some(index) = draft else { return .None }
     let passive = s.active_draft != draft
     let link: f32 = if passive || s.link_target.is_empty() { 0.0 } else { 32.0 }
     let extra = pane_room(s, v.height(), passive) - 90.0 - link
-    let pad = dock_padding(s, draft, extra)
-    v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad }) { mut v =>
-        let layout = attached_layout(s, mut v, draft, width + 2.0, extra - pad.bottom - 10.0)
-        layout.trim = std.num.clamp(layout.extra - extra, 0.0, 14.0)
-        composer(s, s.drafts[i].field, layout, mut v, passive)
+    let bottom = dock_padding(s, draft, extra).bottom
+    let layout = attached_layout(s, mut v, draft, width + 2.0, extra - bottom - 10.0)
+    layout.trim = std.num.clamp(layout.extra - extra, 0.0, 14.0)
+    .Some(ChatDock { index, layout: move layout, bottom, passive })
+}
+
+fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
+    let .Some(d) = chat_dock_layout(s, reply, width, mut v) else { return }
+    let pad = ui.Insets { bottom: d.bottom }
+    v.col("draft-${d.index}", ui.Box { w: .Fixed(d.layout.width), h: .Hug, pad }) { mut v =>
+        composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive)
     }
 }
 

@@ -89,6 +89,8 @@ Select a Worked disclosure to load public progress notes and tool summaries. Sel
 
 Select an action with a disclosure arrow to read its text output inline. Blood checks the turn revision and the specific call again before showing the result. The panel displays up to 8 KiB or 100 lines and marks shortened results. Copy takes the displayed text. Up to 16 results stay open. Closing the group or switching chats drops its results. Private, mixed and incomplete results and source text over 64 KiB are excluded. Plugin cards show the plugin and tool names without starting a plugin.
 
+In a single workspace chat, messages scroll behind the title bar and composer. The last message clears a growing draft, attachments and the link bar. Scrolling over the title bar moves the conversation even when it covers a scrollable tool result. On macOS these surfaces use Blood’s Metal backdrop blur. Other platforms use a stronger tint.
+
 Chats open at the latest message. Scroll up to read earlier messages or select a quote badge to reveal the original message when it is present on the page. Both current and legacy Swift quotes are supported. Badges without a unique earlier source stay visible without a jump action. The client remembers scroll offsets for the last 16 chats while the app stays open.
 
 Click a relative Markdown link in a chat to preview a text file in the same verified checkout. Line links such as `Guide.md#L42` start with four lines of context when available. Scroll up to see earlier lines in the editor. In a plain preview, choose Show previous lines. Other links let you copy their target. The reader makes no automatic requests for linked documents or websites.

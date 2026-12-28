@@ -83,18 +83,24 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-@derive(Copy, Eq) enum ComposerPlacement { Dock, Launch }
+@derive(Copy, Eq) enum ComposerPlacement { Dock, Launch, Glass }
+
+fn composer_height(layout: DraftLayout) -> f32 {
+    90.0 + layout.extra - layout.trim
+}
 
 fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, passive: bool = false, placement: ComposerPlacement = .Dock) {
     let form = placement == .Launch
     let send = if passive { "" } else { composer_ticket(s) }
-    let height = 90.0 + layout.extra - layout.trim
+    let height = composer_height(layout)
     let line_pad = 7.0 - layout.trim * 0.5
     let baseline = if form && layout.target is .Some { std.num.min(line_pad, 1.0 / s.density) } else { 0.0 }
     let face = card_face(layout.width, height, !form)
-    let card = v.style(card_background(s.colors))
+    let glass = placement == .Glass
+    let card = v.style(if glass { glass_composer(s.colors) } else { card_background(s.colors) })
     v.stack("card", ui.Box { h: .Fixed(height), style: card }) { mut v =>
-        card_lighting(s.colors, face, s.density, mut v)
+        if glass { glass_lighting(s.colors, face, s.density, mut v) }
+        else { card_lighting(s.colors, face, s.density, mut v) }
         let inset: f32 = if !form && (passive || s.active_draft is .Some) { 13.0 } else { 12.0 }
         let mask = v.style(ui.Style { radius: CARD_RADIUS, clip_children: true })
         v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 12.0), style: mask }) { mut v =>
@@ -109,6 +115,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
             composer_tools(s, field, layout.width, inset, send, mut v, passive)
         }
     }
+    if glass { shield_chat(mut v, s.generation) }
 }
 
 fn composer_ticket(s: State) -> str {

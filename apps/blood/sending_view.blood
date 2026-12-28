@@ -30,10 +30,14 @@ fn send_bar(s: State, index: u64, mut v: ui.View<Msg>) {
 fn send_overlay(s: State, mut v: ui.View<Msg>) {
     let .Some(send) = s.sending else { return }
     let bounds = send.pane
+    if overlays_chat(s) {
+        bounds.y += CHAT_TITLEBAR
+        bounds.h -= CHAT_TITLEBAR
+    }
     if !send.current(s) || bounds.w <= 0.0 || bounds.h <= 0.0 || !(send.motion.phase is .Flying) { return }
     let frame = send.motion.frame(send.now)
     let inset = ui.Insets { left: bounds.x, top: bounds.y }
-    let clip = v.style(ui.Style { clip_children: true, blocks_input: false })
+    let clip = v.style(ui.Style { overlay: true, clip_children: true, blocks_input: false })
     v.col("sending", ui.Box { pad: inset }) { mut v =>
         v.stack("pane", ui.Box { w: .Fixed(bounds.w), h: .Fixed(bounds.h), style: clip }) { mut v =>
             send.pieces.paint(s, frame, bounds, mut v)

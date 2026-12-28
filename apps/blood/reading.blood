@@ -75,34 +75,28 @@ fn follow_opening(mut reading: Reading, mut scene: ui.Scene<Msg>) -> bool {
 
 fn scroll_end(scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> Option<f32> {
     if port.w <= 0.0 || port.h <= 0.0 { return .None }
-    let x = port.x + port.w * 0.5
-    let y = port.y + port.h * 0.5
-    let dx = std.num.min(1.0, port.w * 0.5)
-    let dy = std.num.min(1.0, port.h * 0.5)
-    for row in [y, port.y + dy, port.bottom() - dy] {
-        for column in [x, port.x + dx, port.right() - dx] {
-            if scene.scroll_range(column, row) is .Some(range) && range.key == id.bits {
-                return .Some(range.most)
-            }
-        }
+    for range in scene.routing.displayed.scrolls {
+        if range.key == id.bits { return .Some(range.most) }
     }
     .None
 }
 
 fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     let thumbnail = std.mem.replace(mut reading.thumbnail, .None)
+    let wheel = std.mem.replace(mut s.chrome_wheel, 0.0)
     if s.opening is .Some && s.workspace is .None && !s.bots {
         reading.visible = false
         return follow_opening(mut reading, mut scene)
     }
     reading.opening_bottom = .None
     if !(s.reader.reply is .Some(reply) && reply.ok && !reply.route.is_empty() && reply.route == s.reader.wanted &&
-        (!reply.lines.is_empty() || reply.following || (s.active_draft is .Some(i) && s.drafts[i].delivery is .Some))) {
+        has_messages(s, reply)) {
         reading.visible = false
         return false
     }
     let id = history_id(s.reader.wanted)
-    let .Some(port) = scene.rect_of(id) else { reading.visible = false; return false }
+    let .Some(bounds) = scene.rect_of(id) else { reading.visible = false; return false }
+    let port = chat_viewport(s, scene, bounds)
     let .Some(bottom) = scroll_end(scene, id, port) else { return false }
     let y = scene.scroll_of(id)
     let last = reading.pages.len()
@@ -129,6 +123,10 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         redirected = true
         reading.revealed = s.reveal_generation
     }
+    if wheel != 0.0 && overlays_chat(s) {
+        target = std.num.clamp(y + wheel, 0.0, bottom)
+        redirected = true
+    }
     let requested = s.jump_requested
     if s.jump_requested {
         target = bottom
@@ -146,7 +144,9 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     reading.pages[last_page].offset = target
     reading.pages[last_page].sending = moving
     let visible = bottom - target > 1.0 && !moving
-    let changed = visible != s.jump_visible
+    let glass = titlebar_overlap(s, scene, id, bounds, y, target)
+    let changed = visible != s.jump_visible || glass != s.titlebar
+    s.titlebar = glass
     s.jump_visible = visible
     if (target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64)) && !changed { return false }
     scene.invalidate()

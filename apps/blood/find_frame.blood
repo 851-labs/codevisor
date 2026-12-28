@@ -28,7 +28,7 @@ fn open_frame_find(mut s: State, mut scene: ui.Scene<Msg>, query: str) -> bool {
     ui.dispatch_with(mut scene, mut s, move open, draw, on)
     if !find_open(s) { return false }
     let port = if s.find.source { source_port(s.reader.wanted, 0) } else { history_id(s.reader.wanted) }
-    if scene.rect_of(port) is .Some(rect) { s.find.first = first_visible(scene, port, rect.y, 0) }
+    if scene.rect_of(port) is .Some(rect) { s.find.first = first_visible(scene, port, chat_viewport(s, scene, rect).y, 0) }
     s.find.query.set(query)
     refresh_find(mut s, true)
     if s.find.source && !s.find.hits.is_empty() { select_match(mut s, true) }
