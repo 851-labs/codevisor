@@ -223,14 +223,33 @@ pub fn toolbar_surface<T: Styled>(body: T, backdrop: Option<Hsla>, cx: &App) -> 
 
 pub fn toolbar_plate(backdrop: Hsla, cx: &App) -> Div {
     let plate = gpui::div().absolute().inset_0().m(px(1.));
-    polished(plate, backdrop, cx)
+    polished(plate, backdrop, Plate::Capsule, cx)
 }
 
 pub fn sliding_selection(body: Div, backdrop: Hsla, cx: &App) -> Div {
-    polished(body.overflow_hidden(), backdrop, cx)
+    polished(body.overflow_hidden(), backdrop, Plate::Capsule, cx)
 }
 
-fn polished(body: Div, backdrop: Hsla, cx: &App) -> Div {
+pub(crate) fn sidebar_lift(body: Div, cx: &App) -> Div {
+    polished(body.overflow_hidden(), cx.theme().sidebar, Plate::Lift, cx)
+}
+
+#[derive(Clone, Copy)]
+enum Plate {
+    Capsule,
+    Lift,
+}
+
+impl Plate {
+    fn shape(self, body: Div) -> Div {
+        match self {
+            Self::Capsule => body.rounded_full(),
+            Self::Lift => body.rounded(px(8.5)),
+        }
+    }
+}
+
+fn polished(body: Div, backdrop: Hsla, plate: Plate, cx: &App) -> Div {
     let dark = cx.theme().is_dark();
     let tone = |gray| Hsla::from(rgb(gray)).opacity(0.6);
     let (center, lower, gloss, rim, edge) = if dark {
@@ -239,7 +258,10 @@ fn polished(body: Div, backdrop: Hsla, cx: &App) -> Div {
         } else {
             0xc3c8e8
         }));
-        (tint.opacity(0.17), tint.opacity(0.175), 0.055, 0.18, 0.012)
+        match plate {
+            Plate::Capsule => (tint.opacity(0.17), tint.opacity(0.175), 0.055, 0.18, 0.012),
+            Plate::Lift => (tint.opacity(0.20), tint.opacity(0.23), 0.055, 0.20, 0.40),
+        }
     } else {
         (tone(0xf3f3f3), tone(0xfcfcfc), 0.54, 0.91, 0.085)
     };
@@ -253,18 +275,25 @@ fn polished(body: Div, backdrop: Hsla, cx: &App) -> Div {
         gpui::linear_color_stop(white().opacity(gloss), 0.),
         gpui::linear_color_stop(white().opacity(0.), if dark { 0.16 } else { 0.32 }),
     );
-    let halo = black().opacity(if dark { 0.026 } else { 0.02 });
-    body.rounded_full()
+    let shadow = match plate {
+        Plate::Capsule => BoxShadow::new(
+            px(0.),
+            px(4.),
+            black().opacity(if dark { 0.026 } else { 0.02 }),
+        )
+        .blur_radius(px(8.)),
+        Plate::Lift => BoxShadow::new(px(0.), px(2.), black().opacity(0.18)).blur_radius(px(6.)),
+    };
+    plate
+        .shape(body)
         .bg(surface)
         .shadow(vec![
-            BoxShadow::new(px(0.), px(4.), halo).blur_radius(px(8.)),
+            shadow,
             BoxShadow::new(px(0.), px(0.), black().opacity(edge)).spread_radius(px(0.5)),
         ])
         .child(
-            gpui::div()
-                .absolute()
-                .inset_0()
-                .rounded_full()
+            plate
+                .shape(gpui::div().absolute().inset_0())
                 .bg(sheen)
                 .border_1()
                 .border_color(white().opacity(rim)),

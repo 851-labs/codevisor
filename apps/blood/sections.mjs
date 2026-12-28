@@ -1,3 +1,5 @@
+import { inSavedOrder } from "./section-order.mjs"
+
 function newer(a, b) {
   if (a.wallMs !== b.wallMs) return a.wallMs > b.wallMs
   if (a.counter !== b.counter) return a.counter > b.counter
@@ -50,15 +52,7 @@ function ordered(groups, preferences) {
     if (left.position === right.position) return a.localeCompare(b)
     return left.position < right.position ? -1 : 1
   })
-  if (!preferences?.order.length) return sorted
-  const known = preferences.order.filter((id) => groups.has(id))
-  const slots = new Set(known)
-  let index = 0
-  return sorted.map((entry) => {
-    if (!slots.has(entry[0])) return entry
-    const key = known[index++]
-    return [key, groups.get(key)]
-  })
+  return inSavedOrder(sorted, preferences?.order, ([key]) => key)
 }
 
 export function workspaceSections(workspaces, document, preferences, keys) {
@@ -81,13 +75,16 @@ export function workspaceSections(workspaces, document, preferences, keys) {
     rows.push(workspace)
   }
   const sorted = ordered(groups, preferences)
+  const orders = Map.groupBy(preferences?.workspaceOrder ?? [], (item) => item.section)
   const sections = []
   const result = []
   for (const [key, group] of [...sorted, ["list", { name: "Workspaces", rows: rest }]]) {
     if (key !== "list" && (group.rows.length || sections.length < 128)) {
       sections.push({ key, title: group.name })
     }
-    for (const [index, w] of group.rows.entries()) {
+    const order = orders.get(key)?.map((item) => item.key)
+    const rows = inSavedOrder(group.rows, order, (row) => keys?.get(row.id))
+    for (const [index, w] of rows.entries()) {
       result.push(
         index === 0 ? { ...w, section: key, heading: group.name } : { ...w, section: key }
       )

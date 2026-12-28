@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    desk::sidebar::groups::{PAGE, tests::pending},
+    desk::sidebar::groups::{
+        PAGE,
+        tests::{connection, pending},
+    },
     layout::Layout,
     profile::ServerState,
 };
@@ -50,6 +53,9 @@ fn menu_actions_cannot_follow_a_replaced_or_moved_workspace() {
     nav.workspaces[0].project_id = "other".into();
     assert!(!row.matches("linux", &nav));
     nav.workspaces[0].project_id = "p".into();
+    nav.workspaces[0].server_id = "mac".into();
+    assert!(!row.matches("mac", &nav));
+    nav.workspaces[0].server_id = "linux".into();
     nav.projects[0].is_bot = true;
     assert!(!row.matches("linux", &nav));
 }
@@ -88,6 +94,20 @@ fn selecting_opening_and_closing_tabs_activate_the_owner_but_background_edits_do
     assert!(!activates(&row, Action::CreateSection("Notes".into())));
     let workspace = Row::new(row.at.connection, &nav.workspaces[0], None);
     assert!(!activates(&workspace, Action::Close));
+    let sibling = |id: &str| {
+        let mut ws = nav.workspaces[0].clone();
+        ws.id = id.into();
+        Row::new(row.at.connection, &ws, None)
+    };
+    assert!(!activates(
+        &workspace,
+        Action::ReorderSibling {
+            origin: connection(),
+            parent: sibling("parent"),
+            anchor: sibling("anchor"),
+            after: true,
+        },
+    ));
     nav.workspaces[0].is_archived = true;
     let archived = Row::new(row.at.connection, &nav.workspaces[0], nav.panes.first());
     assert!(!activates(&archived, Action::Close));

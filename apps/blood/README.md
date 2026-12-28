@@ -59,6 +59,8 @@ In a workspace, choose Pin Workspace or Unpin Workspace from Command-K. Blood pi
 
 Right-click an empty part of the workspace sidebar to create a section. Right-click a workspace and choose Move to Section to put it in an existing or new section, or choose No Section. Right-click a heading to rename, move or delete it. Deleting a section keeps its workspaces. A pinned workspace stays under Pinned until you unpin it.
 
+Drag a workspace onto a section heading or between workspaces. Drag a custom heading to move its section. Drag a tab within its workspace to reorder it for the current window. Split panes move together, and the active draft stays selected.
+
 Blood reads the server’s section list on launch. In both `--worktree` and `--worktree --live`, these section edits stay in `tmp/blood/profile/workspace-sections.json` for this checkout. They do not change the server or other clients.
 
 With `--live`, choose **Rename Workspace…** in Command-K. Type the new name and press Return, or press Escape to cancel. Saving updates the workspace and its main chat on the local worktree server. Side chats retain their own titles. The client checks for changed ownership and names before writing. The server cannot reject an intervening edit between that check and the write.

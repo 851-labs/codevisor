@@ -1,0 +1,60 @@
+namespace codevisor
+
+fn sidebar_ghost(s: State, lift: SidebarLift, mut v: ui.View<Msg>) {
+    let frame = lift.event.rect
+    let top = std.num.clamp(frame.y + lift.event.dy, 0.0, std.num.max(0.0, v.height() - frame.h))
+    v.stack("sidebar-lift", ui.Box.fill()) { mut v =>
+        v.decorative()
+        let pad = ui.Insets { left: frame.x, top }
+        v.stack("place", ui.Box { h: .Fill, pad }) { mut v =>
+            let card = v.style(lifted_plate(s.colors))
+            let inset: f32 = if lift.item.kind == .Section { 12.0 } else { 10.0 }
+            v.row("ghost", ui.Box {
+                w: .Fixed(frame.w), h: .Fixed(frame.h), gap: 7.0, align: .Center
+                pad: ui.Insets.xy(inset, 0.0), style: card
+            }) { mut v =>
+                ghost_label(s, lift.item, mut v)
+            }
+        }
+        if lift.indicator is .Some(target) { drag_indicator(s.colors, target, lift.viewport, mut v) }
+    }
+}
+
+priv fn ghost_label(s: State, item: SidebarItem, mut v: ui.View<Msg>) {
+    if item.kind == .Section {
+        let text = section_title(s.navigation, item.id)
+        compact(mut v, "name", text, 11.0, ui.FACE_SEMIBOLD, 204.0, sidebar_heading_color(s.colors))
+    } else if item.kind == .Tab {
+        let .Some(stop) = workspace_stop(s.navigation, item.workspace, .Some(item.id.clone()), false) else { return }
+        let .Some(i) = stop.workspace else { return }
+        let .Some(j) = stop.tab else { return }
+        let tab = s.navigation.workspaces[i].tabs[j]
+        tab_icon(tab, s, mut v, .Some(false))
+        let face = if tab.temporary { s.typefaces.italic } else { ui.FACE_REGULAR }
+        truncated(mut v, "title", tab.title, 13.0, face, 185.0, s.colors.label)
+    } else if active_workspace_index(s.navigation, item.id) is .Some(i) {
+        lifted_workspace_label(s, i, mut v)
+    }
+}
+
+priv fn drag_indicator(colors: Palette, target: SidebarDrop, viewport: ui.Rect, mut v: ui.View<Msg>) {
+    let rect = target.frame
+    let y = if target.header { rect.y } else { rect.y - 3.5 }
+    let height: f32 = if target.header { rect.h } else { 7.0 }
+    if y + height < viewport.y || y > viewport.bottom() { return }
+    let pad = ui.Insets { left: rect.x, top: std.num.max(0.0, y) }
+    v.col("cue", ui.Box { h: .Fill, pad }) { mut v =>
+        if target.header {
+            let shade = v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.from_rgb(colors.secondary_label, 0.12)) })
+            v.rect("target", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), style: shade })
+        } else {
+            let accent = ink(colors.accent)
+            let line = v.style(ui.Style { bg: .Some(accent) })
+            let ring = v.style(ui.Style { radius: 3.5, border: .Some(accent), border_w: 2.0 })
+            v.row("insertion", ui.Box { w: .Fixed(rect.w), h: .Fixed(7.0), align: .Center }) { mut v =>
+                v.rect("ring", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: ring })
+                v.rect("line", ui.Box { w: .Fill, h: .Fixed(2.0), style: line })
+            }
+        }
+    }
+}

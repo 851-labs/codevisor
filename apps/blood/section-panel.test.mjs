@@ -62,14 +62,14 @@ test("sections start from the current server list and edits persist locally with
     { key: second, title: "Beta" }
   ])
   assert.equal(existsSync(join(root, "tmp", "blood", "profile")), false)
-  const created = await send("create", { title: "  Third ✨  " })
+  const created = await send("create", { title: "  Third ✨  ", anchor: "" })
   const key = created.key
   assert.match(key, /^section:local-[a-f0-9-]{36}$/)
   assert.deepEqual(created.layout.sections.at(-1), { key, title: "Third ✨" })
   assert.equal((await send("up", { key })).ok, true)
   assert.equal((await send("down", { key: first })).ok, true)
   assert.equal((await send("rename", { key: first, title: "  New name " })).ok, true)
-  const moved = await send("assign", { workspace: "another", key })
+  const moved = await send("assign", { workspace: "another", key, anchor: "" })
   assert.deepEqual(moved.layout.sections, [
     { key, title: "Third ✨" },
     { key: first, title: "New name" },
@@ -93,6 +93,29 @@ test("sections start from the current server list and edits persist locally with
   assert.deepEqual(sync, original)
   assert.deepEqual(files, [])
   assert.deepEqual(prompts, [])
+})
+
+test("custom sections can cross several headings in either direction", async (t) => {
+  const { open, send } = await sample(t)
+  const third = (await send("create", { title: "Third" })).key
+  const last = (await send("create", { title: "Fourth" })).key
+
+  const front = await send("before", { key: last, anchor: first })
+  assert.equal(front.key, last)
+  assert.deepEqual(
+    front.layout.sections.map((section) => section.key),
+    [last, first, second, third]
+  )
+  const end = await send("after", { key: first, anchor: third })
+  assert.equal(end.key, first)
+  assert.deepEqual(
+    end.layout.sections.map((section) => section.key),
+    [last, second, third, first]
+  )
+  assert.deepEqual(await send("after", { key: first, anchor: third }), end)
+  const { snapshot } = await open()
+  assert.deepEqual(snapshot.sections, end.layout.sections)
+  assert.equal(snapshot.section_revision, end.layout.revision)
 })
 
 test("create and assign is atomic, assignments survive pinning and explicitly leaving a synced group", async (t) => {
@@ -140,6 +163,7 @@ test("unmodified server properties follow new snapshots and previous overrides s
 
 test("invalid edits, stale selections and replaced workspaces are refused without writes", async (t) => {
   const { client, owner, root, send } = await sample(t)
+  const move = { key: "list", workspace: "workspace", anchor: "another" }
   for (const [action, values] of [
     ["up", { key: first }],
     ["down", { key: second }],
@@ -154,10 +178,37 @@ test("invalid edits, stale selections and replaced workspaces are refused withou
     ["assign", { key: "list", workspace: "absent" }],
     ["assign", { key: "pinned", workspace: "workspace" }],
     ["assign", { key: second }],
-    ["down", { key: first, workspace: "workspace" }]
+    ["down", { key: first, workspace: "workspace" }],
+    ["down", { key: first, anchor: second }],
+    ["assign", move],
+    ["assign", { ...move, anchor: null }],
+    ["create", { title: "Title", anchor: first }],
+    ["before", { key: second }],
+    ["before", { key: second, anchor: "" }],
+    ["before", { key: second, anchor: first, title: " " }],
+    ["after", { key: first, anchor: first }],
+    ["after", { key: first, anchor: "list" }],
+    ["after", { key: "list", anchor: first }],
+    ["after", { key: first, anchor: "section:absent" }],
+    ["after", { key: "section:absent", anchor: first }],
+    ["after", { ...move, title: "Title" }],
+    ["before", { ...move, title: undefined }],
+    ["before", { ...move, extra: "" }],
+    ["before", { ...move, workspace: "" }],
+    ["before", { ...move, workspace: "absent" }],
+    ["before", { ...move, key: second }],
+    ["before", { ...move, key: "pinned" }],
+    ...[undefined, null, 42, [], {}, "", "another ", "absent", "workspace", first].map((anchor) => [
+      "after",
+      { ...move, anchor }
+    ])
   ])
     assert.deepEqual(await send(action, values), failed)
   assert.deepEqual(await client.section("@section:{"), failed)
+  const revision = client.snapshot.section_revision
+  const packet = JSON.stringify({ ...move, action: "after", title: "", revision })
+  const duplicate = '@section:{"anchor":"absent",' + packet.slice(1)
+  assert.deepEqual(await client.section(duplicate), failed)
   owner.createdAt = "changed"
   assert.deepEqual(await send("create", { title: "Stale", workspace: owner.id }), failed)
   assert.deepEqual(await send("assign", { key: second, workspace: owner.id }), failed)

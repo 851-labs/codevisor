@@ -1,0 +1,348 @@
+namespace codevisor
+
+priv struct SidebarTest {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn sidebar_test() -> SidebarTest {
+    let app = SidebarTest { state: section_scene(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.redraw(mut app: SidebarTest) {
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    if follow_sidebar_drag(mut app.state, mut app.scene) {
+        let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    }
+}
+
+priv fn SidebarTest.input(mut app: SidebarTest, move event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    app.redraw()
+}
+
+priv fn SidebarTest.rect(app: SidebarTest, id: ui.Id) -> ui.Rect {
+    let .Some(frame) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    frame
+}
+
+priv fn SidebarTest.middle(app: SidebarTest, id: ui.Id) -> f32 {
+    let frame = app.rect(id)
+    frame.y + frame.h * 0.5
+}
+
+priv fn SidebarTest.lift(mut app: SidebarTest, source: ui.Id, y: f32) {
+    let start = app.middle(source)
+    app.input(.Down { x: 120.0, y: start })
+    assert app.scene.is_dragging() && app.state.lift is .Some(press) && !press.moving
+    app.input(.Move { x: 120.0, y })
+    assert app.state.lift is .Some(drag) && drag.moving
+    assert app.state.section.write is .None && app.state.pin is .None
+}
+
+priv fn SidebarTest.finish(mut app: SidebarTest, y: f32) {
+    app.input(.Up { x: 120.0, y })
+    assert app.state.lift is .None && !app.scene.is_dragging()
+}
+
+test "Sidebar drag leaves a small pointer move and keyboard activation as single clicks" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    let heading = list.index(1)
+    let y = app.middle(heading)
+    app.input(.Down { x: 100.0, y })
+    app.input(.Move { x: 100.0, y: y + 3.75 })
+    assert app.state.lift is .Some(press) && !press.moving
+    app.input(.Up { x: 100.0, y: y + 3.75 })
+    assert !section_open(app.state, "section:b")
+    app.input(.Activate { id: heading })
+    assert section_open(app.state, "section:b")
+    let home = app.middle(list.child("a"))
+    app.input(.Down { x: 80.0, y: home })
+    app.input(.Up { x: 80.0, y: home })
+    assert app.state.workspace == .Some(0) && app.state.tab is .None
+    let side = app.middle(list.child("side"))
+    app.input(.Down { x: 85.0, y: side })
+    app.input(.Up { x: 85.0, y: side })
+    assert app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+    assert app.state.section.write is .None && app.state.pin is .None
+}
+
+test "Sidebar drag raises a header-sized ghost and commits only after crossing the next section block" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    let first = app.rect(list.index(0))
+    let second = app.rect(list.index(1))
+    let end = app.rect(list.child("b")).bottom()
+    let middle = (second.y + end) * 0.5
+    app.lift(list.index(0), middle)
+    assert app.state.lift is .Some(drag) && drag.indicator is .None
+    app.input(.Move { x: 240.0, y: middle + 1.0 })
+    let overlay = ui.key("root").child("sidebar-lift")
+    let ghost = app.rect(overlay.child("place").child("ghost"))
+    assert ghost.x == first.x && ghost.w == first.w && ghost.h == first.h
+    assert ghost.y == middle + 1.0 - first.h * 0.5
+    let cue = overlay.child("cue").child("insertion")
+    let ring = app.rect(cue.child("ring"))
+    let line = app.rect(cue.child("line"))
+    assert ring.w == 7.0 && ring.h == 7.0 && line.h == 2.0
+    assert ring.right() == line.x && line.y == end && line.right() == second.right()
+    assert app.state.navigation.sections[0].key == "section:a"
+    app.finish(middle + 1.0)
+    assert app.state.section.write is .Some(write) && write.action == "after" && write.anchor == "section:b"
+    assert app.state.section.dragging && app.state.section.workspace.is_empty()
+    assert app.state.menu == .Closed && app.state.navigation.sections[0].key == "section:a"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(request) && request.starts_with("@section:") && request.contains("section:b")
+    let receipt = Reply { route: "@section", key: "section:a", ok: true, layout: .Some(reordered_sections()) }
+    assert replies.try_send(move receipt) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert !app.state.navigation.section_error && !app.state.section.dragging && app.state.section.write is .None
+    assert app.state.navigation.sections[0].key == "section:b" && app.state.drafts[0].field.value() == "Remember me"
+}
+
+test "Sidebar drag chooses the hovered destination heading without selecting the workspace" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    let header = list.index(0)
+    let y = app.middle(header)
+    app.lift(list.child("c"), y)
+    let target = ui.key("root").child("sidebar-lift").child("cue").child("target")
+    assert app.rect(target) == app.rect(header)
+    app.finish(y)
+    assert app.state.section.write is .Some(write) && write.action == "assign" && write.key == "section:a" &&
+        write.workspace == "c" && write.anchor.is_empty()
+    assert app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+}
+
+test "Sidebar drag includes visible child tabs in a workspace span and rejects wrong-order receipts" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    let middle = (app.rect(list.child("a")).y + app.rect(list.child("side")).bottom()) * 0.5
+    app.lift(list.child("b"), middle)
+    assert app.state.lift is .Some(lift) && lift.indicator is .Some(before) && before.anchor == "a" && !before.after
+    app.finish(middle + 1.0)
+    assert app.state.section.write is .Some(write) && write.action == "after" && write.anchor == "a" &&
+        write.workspace == "b" && write.key == "section:a"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(request) && request.contains("after")
+    let layout = SectionLayout {
+        revision: "v2", sections: app.state.navigation.sections.clone()
+        rows: [SectionRow { id: "b", section: "section:a" }, SectionRow { id: "a", section: "section:a" }, SectionRow { id: "c", section: "list" }]
+    }
+    let result = Reply { route: "@section", ok: true, key: "section:a", layout: .Some(move layout) }
+    assert replies.try_send(move result) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert app.state.navigation.section_error && app.state.section.write is .None && app.state.menu == .Closed
+    assert app.state.navigation.workspaces[1].section == "section:b" && app.state.navigation.section_revision == "v1"
+}
+
+test "Sidebar drag keeps a moved chat tab selected and its draft intact" {
+    let app = sidebar_test()
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "other", title: "Another" })
+    app.scene.invalidate()
+    app.redraw()
+    let list = workspace_list_id(app.state)
+    let y = app.middle(list.child("other")) + 1.0
+    app.lift(list.child("side"), y)
+    app.finish(y)
+    assert app.state.workspace == .Some(0) && app.state.tab == .Some(1)
+    assert app.state.navigation.workspaces[0].tabs[1].id == "side"
+    assert app.state.drafts[0].field.value() == "Remember me" && app.state.reader.wanted == "side"
+    assert app.state.section.write is .None && app.state.pin is .None
+}
+
+test "Sidebar drag cancels on a lost pointer, selection change, revision change or released ownership" {
+    for reason in 0..4 {
+        let app = sidebar_test()
+        let list = workspace_list_id(app.state)
+        let y = app.middle(list.index(1))
+        app.lift(list.child("a"), y)
+        if reason == 0 { app.input(.Cancel) }
+        if reason == 1 { app.state.generation += 1 }
+        if reason == 2 { app.state.navigation.section_revision = "v2" }
+        if reason == 3 { app.state.navigation.workspaces[0].pinnable = false }
+        app.finish(y)
+        assert app.state.section.write is .None && app.state.pin is .None && app.state.workspace == .Some(0)
+        assert app.state.tab == .Some(0) && app.state.drafts[0].field.value() == "Remember me"
+    }
+}
+
+test "Sidebar drag handles a collapsed section and keeps the active child revealed" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    app.input(.Activate { id: list.index(1) })
+    assert app.scene.rect_of(list.child("b")) is .None
+    let y = app.middle(list.index(1))
+    app.lift(list.child("a"), y)
+    app.finish(y)
+    assert app.state.section.write is .Some(write) && write.key == "section:b" && write.action == "assign"
+    let layout = SectionLayout {
+        revision: "v2", sections: app.state.navigation.sections.clone()
+        rows: [SectionRow { id: "a", section: "section:b" }, SectionRow { id: "b", section: "section:b" }, SectionRow { id: "c", section: "list" }]
+    }
+    assert apply_sections(mut app.state, layout)
+    app.scene.invalidate()
+    app.redraw()
+    assert !section_open(app.state, "section:b") && app.scene.rect_of(list.child("b")) is .None
+    assert app.scene.rect_of(list.child("a")) is .Some && app.scene.rect_of(list.child("side")) is .Some
+}
+
+test "Sidebar drag pinning uses the dedicated pin request without changing the underlying section" {
+    for pinned in [true, false] {
+        let app = sidebar_test()
+        app.state.navigation.pinned.push("a")
+        app.scene.invalidate()
+        app.redraw()
+        let list = workspace_list_id(app.state)
+        let y = app.middle(list.index(if pinned { 0 } else { 3 }))
+        app.lift(list.child(if pinned { "b" } else { "a" }), y)
+        app.finish(y)
+        assert app.state.pin is .Some(queued) && queued.change.pinned == pinned &&
+            queued.change.id == (if pinned { "b" } else { "a" })
+        assert app.state.section.write is .None && app.state.navigation.workspaces[0].section == "section:a"
+    }
+}
+
+test "Sidebar drag preserves the active row on an unchanged drop" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    let y = app.middle(list.child("b")) + 4.0
+    app.lift(list.child("b"), y)
+    assert app.state.lift is .Some(lift) && lift.indicator is .None
+    app.finish(y)
+    assert app.state.workspace == .Some(0) && app.state.section.write is .None && app.state.pin is .None
+}
+
+test "Sidebar drag uses the indented tab bounds for the ghost and insertion cue" {
+    let app = sidebar_test()
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "anchor", title: "Second" })
+    app.scene.invalidate()
+    app.redraw()
+    let list = workspace_list_id(app.state)
+    let tab = app.rect(list.child("side").child("tab"))
+    let anchor = app.rect(list.child("anchor").child("tab"))
+    let y = app.middle(list.child("anchor")) + 2.0
+    app.lift(list.child("side"), y)
+    let overlay = ui.key("root").child("sidebar-lift")
+    let ghost = app.rect(overlay.child("place").child("ghost"))
+    assert ghost.x == tab.x && ghost.w == tab.w
+    let cue = app.rect(overlay.child("cue").child("insertion"))
+    assert cue.x == anchor.x && cue.w == anchor.w
+    app.input(.Cancel)
+}
+
+test "Sidebar drag past two tabs can land before a PDF even when its contents cannot be previewed" {
+    let app = sidebar_test()
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "file:beta", title: "Beta.txt", kind: "file" })
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "file:alpha", title: "Alpha.md", kind: "file" })
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "file:manual", title: "Manual.pdf", kind: "file", unsupported: true })
+    app.scene.invalidate()
+    app.redraw()
+    let list = workspace_list_id(app.state)
+    let y = app.middle(list.child("file:alpha")) + 8.0
+    app.lift(list.child("side"), y)
+    app.finish(y)
+    assert app.state.navigation.workspaces[0].tabs[2].id == "side" && app.state.tab == .Some(2)
+    assert app.state.navigation.workspaces[0].tabs[3].unsupported && app.state.reader.wanted == "side"
+    assert app.state.drafts[0].field.value() == "Remember me"
+}
+
+test "Sidebar drag accepts order across a fixed workspace slot and uses the next revision" {
+    let s = section_scene()
+    for i in 0..3 { s.navigation.workspaces[i].section = "list" }
+    s.navigation.workspaces[1].pinnable = false
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    s.section = SectionMenu { generation: s.generation, revision: "v1", workspace: "c", dragging: true }
+    queue_section(mut s, "before", "list", "", mut cmds, "a")
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(request) && request.contains("before")
+    let raw = "{\"route\":\"@section\",\"ok\":true,\"key\":\"list\",\"layout\":{\"revision\":\"v2\",\"sections\":[],\"rows\":[{\"id\":\"c\",\"section\":\"list\"},{\"id\":\"b\",\"section\":\"list\",\"fixed\":true},{\"id\":\"a\",\"section\":\"list\"}]}}"
+    s.navigation.sections = []
+    let reply = std.json.decode<Reply>(raw)?
+    assert replies.try_send(move reply) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !s.navigation.section_error && s.navigation.section_revision == "v2"
+    assert s.navigation.section_order == ["c", "b", "a"]
+    s.section = SectionMenu { generation: s.generation, revision: "v2", workspace: "c", dragging: true }
+    queue_section(mut s, "after", "list", "", mut cmds, "a")
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(next) && next.contains("after") && next.contains("v2")
+}
+
+test "Sidebar drag over another project cannot silently move a workspace within its original project" {
+    let app = sidebar_test()
+    app.state.navigation.grouping = "project"
+    for i in 0..3 {
+        app.state.navigation.workspaces[i].section = "list"
+        app.state.navigation.workspaces[i].project_group = if i == 0 { "one" } else { "two" }
+        app.state.navigation.workspaces[i].project_title = if i == 0 { "One" } else { "Two" }
+    }
+    app.scene.invalidate()
+    app.redraw()
+    let list = workspace_list_id(app.state)
+    for id in ["a", "project:one", "side"] {
+        let y = app.middle(list.child(id))
+        app.lift(list.child("c"), y)
+        assert app.state.lift is .Some(drag) && drag.indicator is .None
+        app.finish(y)
+        assert app.state.section.write is .None
+    }
+    let valid = app.middle(list.child("b")) - 4.0
+    app.lift(list.child("c"), valid)
+    app.finish(valid)
+    assert app.state.section.write is .Some(move_row) && move_row.anchor == "b" && move_row.action == "before"
+}
+
+test "Sidebar drag released on the current heading or beyond the list keeps its membership" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    let header = app.rect(list.index(1))
+    for y in [header.y + 1.0, 718.0] {
+        app.lift(list.child("b"), y)
+        assert app.state.lift is .Some(lift) && lift.indicator is .None
+        app.finish(y)
+        assert app.state.section.write is .None
+    }
+}
+
+test "Sidebar drag cannot retarget a tab after its neighbor disappears or Escape cancels" {
+    for remove in [true, false] {
+        let app = sidebar_test()
+        app.state.navigation.workspaces[0].tabs.push(Tab { id: "other", title: "Second" })
+        app.state.navigation.workspaces[0].tabs.push(Tab { id: "last", title: "Last" })
+        app.scene.invalidate()
+        app.redraw()
+        let list = workspace_list_id(app.state)
+        let y = app.middle(list.child("other")) + 4.0
+        app.lift(list.child("side"), y)
+        assert app.state.lift is .Some(lift) && lift.indicator is .Some
+        if remove {
+            let _ = app.state.navigation.workspaces[0].tabs.remove(1)?
+            app.scene.invalidate()
+            app.redraw()
+        } else {
+            app.input(.Key { key: .Escape })
+        }
+        app.finish(y)
+        assert app.state.navigation.workspaces[0].tabs[0].id == "side" && app.state.tab == .Some(0)
+    }
+}

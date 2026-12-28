@@ -1,0 +1,131 @@
+namespace codevisor
+
+struct SidebarDrop {
+    section: str
+    anchor: str = ""
+    after: bool = false
+    header: bool = false
+    frame: ui.Rect
+}
+
+@derive(Eq) struct SidebarSlot {
+    section: str
+    id: str = ""
+    frame: ui.Rect
+}
+
+fn sidebar_frame(scene: ui.Scene<Msg>, list: ui.Id, id: str, kind: SidebarKind) -> Option<ui.Rect> {
+    let row = list.child(id)
+    if kind == .Tab { return scene.rect_of(row.child("tab")) }
+    if scene.rect_of(row.child("row")) is .Some(inner) { return .Some(inner) }
+    scene.rect_of(row)
+}
+
+fn sidebar_spans(s: State, item: SidebarItem, scene: ui.Scene<Msg>) -> Vec<SidebarSlot> {
+    let list = workspace_list_id(s)
+    let slots = Vec.new<SidebarSlot>()
+    let group = ""
+    if item.kind == .Workspace {
+        let .Some(i) = active_workspace_index(s.navigation, item.id) else { return [] }
+        group = sidebar_group(s, i)
+    }
+    for bucket in sidebar_sections(s) {
+        let key = bucket.key
+        if key == "archived" || (item.kind == .Section && !key.starts_with("section:")) { continue }
+        let slot = if bucket.rows.is_empty() { bucket.slot } else { bucket.rows[0] }
+        let heading: Option<ui.Rect> = if bucket.title.is_empty() { .None } else { scene.rect_of(list.index(slot)) }
+        if item.kind == .Workspace && heading is .Some(frame) {
+            slots.push(SidebarSlot { section: key.clone(), frame })
+        }
+        for i in bucket.rows {
+            let w = s.navigation.workspaces[i]
+            if item.kind == .Tab && item.workspace != w.id { continue }
+            if item.kind == .Workspace && (!w.pinnable || (key == "list" && sidebar_group(s, i) != group)) { continue }
+            let rows = workspace_rows(s, i)
+            if !rows.visible { continue }
+            let .Some(frame) = sidebar_frame(scene, list, w.id, .Workspace) else { continue }
+            for seat in tab_seats(s, i, true) {
+                if seat.home { continue }
+                let .Some(j) = seat.tab else { continue }
+                if !rows.shows(j) { continue }
+                let id = w.tabs[j].id
+                let .Some(tab) = sidebar_frame(scene, list, id, .Tab) else { continue }
+                if item.kind == .Tab {
+                    slots.push(SidebarSlot { section: key.clone(), id: id.clone(), frame: tab })
+                } else {
+                    frame.h = tab.bottom() - frame.y
+                }
+            }
+            if item.kind == .Workspace {
+                slots.push(SidebarSlot { section: key.clone(), id: w.id.clone(), frame })
+            } else if item.kind == .Section && heading is .Some(label) {
+                heading = .Some(ui.Rect.new(label.x, label.y, label.w, frame.bottom() - label.y))
+            }
+        }
+        if item.kind == .Section && heading is .Some(frame) {
+            slots.push(SidebarSlot { section: key.clone(), id: key.clone(), frame })
+        }
+    }
+    move slots
+}
+
+priv fn insertion_frame(slots: Vec<SidebarSlot>, at: u64) -> ui.Rect {
+    let end = at == slots.len()
+    let frame = slots[if end { at - 1 } else { at }].frame
+    let y = if at == 0 { frame.y - 1.0 } else if end { frame.bottom() + 1.0 }
+        else { (slots[at - 1].frame.bottom() + frame.y) * 0.5 }
+    ui.Rect.new(frame.x, y, frame.w, 0.0)
+}
+
+fn sidebar_placement(move slots: Vec<SidebarSlot>, item: SidebarItem, x: f32, y: f32) -> Option<SidebarDrop> {
+    let index: Option<u64> = .None
+    for i in 0..slots.len() {
+        if slots[i].id != item.id { continue }
+        if index is .Some { return .None }
+        index = .Some(i)
+    }
+    let .Some(current) = index else { return .None }
+    let within = for slot in slots {
+        if y >= slot.frame.y - 1.0 && y <= slot.frame.bottom() + 1.0 { break true }
+    } else { false }
+    if !within { return .None }
+    let source = slots.remove(current) ?? SidebarSlot { section: "", frame: ui.Rect.zero() }
+    if slots.is_empty() { return .None }
+    let at = 0u64
+    for target in slots {
+        let frame = target.frame
+        if target.id.is_empty() && frame.contains(x, y) {
+            if source.section == target.section { return .None }
+            return .Some(SidebarDrop { section: target.section.clone(), header: true, frame })
+        }
+        if frame.y + frame.h * 0.5 < y { at += 1 }
+    }
+    if item.kind == .Workspace && at == 0 { at = 1 }
+    if current == at { return .None }
+    let frame = insertion_frame(slots, at)
+    if item.kind == .Workspace {
+        let prior = slots[at - 1]
+        if prior.section == "pinned" || source.section == "pinned" { return .None }
+        if prior.id.is_empty() && (at == slots.len() || slots[at].id.is_empty()) {
+            if prior.section == source.section { return .None }
+            return .Some(SidebarDrop { section: prior.section.clone(), frame })
+        }
+    }
+    let after = at == slots.len() || (item.kind != .Tab && at > 0 && !slots[at - 1].id.is_empty())
+    let target = slots[if after { at - 1 } else { at }]
+    if target.id.is_empty() { return .None }
+    .Some(SidebarDrop { section: target.section.clone(), anchor: target.id.clone(), after, frame })
+}
+
+fn sidebar_destination(s: State, lift: SidebarLift, move slots: Vec<SidebarSlot>) -> Option<SidebarDrop> {
+    let frame = lift.event.rect
+    if !lift.viewport.contains(lift.event.x, lift.event.y) { return .None }
+    let x = frame.x + frame.w * 0.5
+    let y = frame.y + frame.h * 0.5 + lift.event.dy
+    let .Some(target) = sidebar_placement(move slots, lift.item, x, y) else { return .None }
+    if lift.item.kind == .Workspace && has_pin(s.navigation.pinned, lift.item.id) {
+        let .Some(i) = active_workspace_index(s.navigation, lift.item.id) else { return .None }
+        if s.navigation.workspaces[i].section != target.section { return .None }
+    }
+    .Some(move target)
+}

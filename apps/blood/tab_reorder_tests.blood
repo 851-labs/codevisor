@@ -1,0 +1,232 @@
+namespace codevisor
+
+priv fn tab_routes(s: State, workspace: u64 = 0) -> Vec<str> {
+    let routes = Vec.new<str>()
+    for tab in s.navigation.workspaces[workspace].tabs { routes.push(tab.id.clone()) }
+    move routes
+}
+
+test "sidebar tab reorder moves the live chat without reopening it or changing its composer" {
+    let s = picker_workspace()
+    select_destination(mut s, "workspace", .Some("side"))
+    s.reader.reply = .Some(Reply { route: "side", ok: true, ticket: "current" })
+    s.drafts[1].field.insert("finish notes")
+    s.drafts[1].field.select(6, 0)
+    let generation = s.generation
+    let revision = s.drafts[1].field.doc.rev()
+
+    assert reorder_sidebar_tab(mut s, "workspace", "side", "terminal:local", true)
+    assert tab_routes(s) == ["file:old", "browser:url", "terminal:local", "side"]
+    assert s.workspace == .Some(0) && s.tab == .Some(3) && s.reader.wanted == "side"
+    assert s.generation == generation && s.focus_launch == .Some(generation)
+    assert s.reader.reply is .Some(page) && page.ticket == "current"
+    assert s.active_draft == .Some(1) && editable(s, .Some(1), .Some(revision))
+    assert s.drafts[1].field.selected() == "finish" && s.drafts[1].field.selection.caret == 0
+    assert s.drafts[0].field.value() == "Unsent draft"
+    assert s.visits.items.len() == 1 && s.visits.items[0].tab == .Some("side")
+    assert pane_at(s, 0, .Number { index: 4 }) is .Some(last) && last.tab == .Some(3)
+    assert pane_at(s, 0, .Relative { next: true }) is .Some(home) && home.tab is .None
+
+    let cmds = ui.Cmds.new<Msg>()
+    navigate(mut s, .Sidebar { next: false }, mut cmds)
+    assert s.tab == .Some(2) && s.reader.wanted.is_empty() && destination_title(s) == "Shell"
+    assert reorder_sidebar_tab(mut s, "workspace", "side", "file:old", false)
+    assert tab_routes(s) == ["side", "file:old", "browser:url", "terminal:local"]
+    assert s.tab == .Some(3) && destination_title(s) == "Shell"
+}
+
+test "sidebar tab reorder keeps unsaved source selection and the movable preview slot independent" {
+    let s = source_fixture("notes")
+    s.sidebar = true
+    sync_files(mut s)
+    edit_source(mut s, "new ")
+    s.sources.docs[0].buffer.select(3, 0)
+    s.sources.interaction.focused = true
+    let stamp = s.sources.docs[0].stamp(s.generation)
+    s.navigation.workspaces[0].tabs.push(Tab {
+        id: "preview:1", kind: "file", title: "Readme.md", folder: "tree:0", temporary: true
+    })
+
+    assert reorder_sidebar_tab(mut s, "w", "preview:1", "file:notes", false)
+    assert s.tab == .Some(1) && s.reader.wanted == "file:notes" && source_index(s) == .Some(0)
+    assert input_document(s, stamp) == .Some(0) && s.sources.interaction.focused
+    assert s.files_panel.selection.cursor == "file:notes" && s.sources.docs[0].unsaved()
+    assert s.sources.docs[0].buffer.selected() == "new" && s.sources.docs[0].buffer.selection.caret == 0
+    assert source_text(s, "") == "new notes" && s.sources.docs[0].buffer.doc.undo_len() == 1
+    assert s.navigation.workspaces[0].tabs[0].temporary && !s.navigation.workspaces[0].tabs[1].temporary
+
+    let next = Tab { id: "preview:2", kind: "file", title: "Next.md", folder: "tree:0" }
+    assert open_document(mut s, move next, .Preview, false)
+    assert tab_routes(s) == ["preview:2", "file:notes"] && s.tab == .Some(0)
+    keep_document(mut s, "w", "preview:2")
+    assert reorder_sidebar_tab(mut s, "w", "preview:2", "file:notes", true)
+    assert s.tab == .Some(1) && !s.navigation.workspaces[0].tabs[1].temporary
+    assert s.reader.wanted == "preview:2" && unsaved_sources(s, "w")
+}
+
+test "sidebar tab reorder moves complete interleaved splits by their visible panes and retains floating focus" {
+    let s = twin_state(false)
+    s.navigation.workspaces[0].tabs.swap(1, 2)
+    assert focus_other(mut s, false)
+    let generation = s.generation
+    adjust_split(mut s, generation, 0.375)
+    assert float_selected(mut s)
+    s.navigation.workspaces[0].tabs.push(Tab { id: "file:gamma", kind: "file", title: "Gamma", folder: "tree:0" })
+    s.layouts.push(SplitTab {
+        workspace: "w", folder: "tree:0", anchor: "other", companion: "file:gamma"
+        selected: "file:gamma", axis: .Down, fraction: 0.625, second: true
+    })
+
+    assert !reorder_sidebar_tab(mut s, "w", "file:alpha", "file:gamma", true)
+    assert !reorder_sidebar_tab(mut s, "w", "file:beta", "other", true)
+    assert !reorder_sidebar_tab(mut s, "w", "file:beta", "file:gamma", false)
+    assert tab_routes(s) == ["file:alpha", "other", "file:beta", "file:gamma"]
+    assert reorder_sidebar_tab(mut s, "w", "file:beta", "file:gamma", true)
+    assert tab_routes(s) == ["other", "file:gamma", "file:alpha", "file:beta"]
+    assert s.generation == generation && s.tab == .Some(3) && s.reader.wanted == "file:beta"
+    assert split_peer(s) is .Some(peer) && peer.tab == .Some(2)
+    assert s.split is .Some(pair) && pair.selected == "file:beta" && pair.peer.wanted == "file:alpha" &&
+        pair.second && pair.fraction == 0.375 && pair.floating is .Some(card) && card.active(pair)
+    assert s.layouts.len() == 2 && s.layouts[0].floating is .Some && s.layouts[1].axis == .Down
+    let seats = tab_seats(s, 0, true)
+    assert seats.len() == 3 && seats[0].home && seats[1].split && seats[2].split
+    assert pane_at(s, 0, .Number { index: 1 }) is .Some(first) && first.tab == .Some(1)
+    assert pane_at(s, 0, .Relative { next: false }) is .Some(previous) && previous.tab == .Some(1)
+    assert focus_other(mut s, false) && s.reader.wanted == "file:alpha" && s.tab == .Some(2)
+}
+
+test "sidebar tab reorder protects a home split even when its file has focus" {
+    let s = twin_state(true)
+    assert focus_other(mut s, false)
+    assert !reorder_sidebar_tab(mut s, "w", "file:beta", "other", true)
+    assert !reorder_sidebar_tab(mut s, "w", "other", "file:beta", false)
+    assert !reorder_sidebar_tab(mut s, "w", "main", "file:alpha", true)
+    assert reorder_sidebar_tab(mut s, "w", "other", "file:alpha", false)
+    assert s.reader.wanted == "file:beta" && s.tab == .Some(2)
+    assert split_peer(s) is .Some(peer) && peer.tab is .None
+    let seats = tab_seats(s, 0, true)
+    assert seats[0].home && seats[0].split && seats[0].tab == s.tab
+    assert seats[1].tab == .Some(0) && s.navigation.workspaces[0].tabs[0].id == "other"
+}
+
+test "sidebar tab reorder keeps the side draft, its model lookup and staged files with their owner" {
+    let s = side_sample(.Tab, false)
+    s.inspection.enabled = true
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    request_parameters(mut s, false)
+    let lookup = s.inspection.route.clone()
+    let route = s.reader.wanted.clone()
+    s.drafts[1].field.insert("follow up")
+    assert attach_card(mut s, .Some(1), SelectedFile { id: "one", name: "Notes" })
+
+    assert reorder_sidebar_tab(mut s, "workspace", route, "file:old", false)
+    assert s.tab == .Some(0) && s.reader.wanted == route && side_index(s) == .Some(1)
+    assert s.side_scope == .Some(1) && s.model == .Some(Choice { provider: 0, model: 0 })
+    assert !lookup.is_empty() && s.reader.target() == lookup && s.inspection.status == .Queued
+    assert s.drafts[1].field.value() == "follow up" && s.drafts[1].field.files == ["one"]
+    assert s.draft.value() == "Keep this" && s.drafts[0].field.value() == "Unsent draft"
+}
+
+test "sidebar tab reorder leaves the open picker able to convert its new position" {
+    let s = picker_workspace()
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Open Chat")
+    let route = s.reader.wanted.clone()
+    let generation = s.generation
+    assert reorder_sidebar_tab(mut s, "workspace", route, "file:old", false)
+    assert s.generation == generation && s.tab == .Some(0) && s.reader.wanted == route
+    assert s.reader.blank is .Some(page) && page.stage == .Chats
+
+    pick_visible(mut s, "Side discussion")
+    assert s.reader.wanted == "side" && !choosing_tab(s) && s.tab == .Some(1)
+    assert tab_routes(s) == ["file:old", "side", "browser:url", "terminal:local"]
+}
+
+test "sidebar tab reorder in a background workspace leaves the current selection and history intact" {
+    let s = picker_workspace()
+    s.navigation.workspaces.push(Workspace {
+        id: "second", name: "More", project: "Project"
+        tabs: [Tab { id: "one", title: "One" }, Tab { id: "two", title: "Two" }]
+    })
+    select_destination(mut s, "second", .Some("two"))
+    select_destination(mut s, "workspace", .Some("browser:url"))
+    let generation = s.generation
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "one", false)
+    assert !reorder_sidebar_tab(mut s, "second", "side", "one", false)
+    assert reorder_sidebar_tab(mut s, "second", "two", "one", false)
+    assert tab_routes(s, 1) == ["two", "one"]
+    assert s.workspace == .Some(0) && s.tab == .Some(2) && s.generation == generation
+    assert destination_title(s) == "Local page" && s.visits.through == 3
+
+    let cmds = ui.Cmds.new<Msg>()
+    navigate(mut s, .History { next: false }, mut cmds)
+    assert s.workspace == .Some(1) && s.tab == .Some(0) && s.reader.wanted == "two"
+    assert pane_at(s, 1, .Number { index: 0 }) is .Some(first) && first.tab == .Some(0)
+}
+
+test "sidebar tab reorder requires an exposed Code sidebar and expanded section and group" {
+    let s = picker_workspace()
+    s.navigation.workspaces[0].section = "list"
+    s.navigation.grouping = "machine"
+    s.navigation.machine = "Local"
+    select_destination(mut s, "workspace", .Some("side"))
+    let generation = s.generation
+    s.collapsed = ["list"]
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    s.collapsed = ["machine:local"]
+    assert !reorder_sidebar_tab(mut s, "workspace", "browser:url", "side", false)
+    s.collapsed = []
+    s.bots = true
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    s.bots = false
+    s.navigation.workspaces[0].archived = true
+    s.archive_limit = 10
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    s.navigation.workspaces[0].archived = false
+    s.menu = .Commands
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    s.menu = .Closed
+    s.sidebar = false
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    s.compact_sidebar = true
+    s.sidebar = true
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    assert tab_routes(s) == ["file:old", "side", "browser:url", "terminal:local"]
+    assert s.generation == generation && s.reader.wanted == "side" && s.tab == .Some(1)
+    s.drawer = .Sidebar
+    assert reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    assert s.drawer == .Sidebar && s.tab == .Some(2)
+}
+
+test "sidebar tab reorder refuses missing, ambiguous, unsupported and already placed rows" {
+    let s = picker_workspace()
+    assert !reorder_sidebar_tab(mut s, "missing", "side", "file:old", false)
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "", true)
+    assert !reorder_sidebar_tab(mut s, "workspace", "gone", "side", false)
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "home", false)
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "side", true)
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "file:old", true)
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", false)
+    s.navigation.workspaces[0].tabs[1].unsupported = true
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "file:old", false)
+    assert !reorder_sidebar_tab(mut s, "workspace", "file:old", "side", true)
+    s.navigation.workspaces[0].tabs[1].unsupported = false
+    s.navigation.workspaces[0].tabs.push(Tab { id: "side", title: "Duplicate" })
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "file:old", false)
+    assert tab_routes(s) == ["file:old", "side", "browser:url", "terminal:local", "side"]
+    assert s.tab is .None && s.reader.wanted == "home" && s.active_draft == .Some(0)
+}
+
+test "sidebar tab reorder rejects stale split ownership before moving either pane" {
+    let s = twin_state(false)
+    s.layouts[0].selected = "file:beta"
+    assert !reorder_sidebar_tab(mut s, "w", "other", "file:beta", false)
+    s.layouts[0].selected = "file:alpha"
+    s.layouts.push(SplitTab {
+        workspace: "w", folder: "tree:0", anchor: "other", companion: "file:beta"
+        selected: "other", axis: .Across, fraction: 0.5, second: false
+    })
+    assert !reorder_sidebar_tab(mut s, "w", "other", "file:alpha", false)
+    assert tab_routes(s) == ["file:alpha", "file:beta", "other"]
+    assert s.tab == .Some(0) && s.reader.wanted == "file:alpha" && s.layouts.len() == 2
+}

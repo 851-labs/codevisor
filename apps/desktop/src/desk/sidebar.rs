@@ -100,6 +100,7 @@ impl Desk {
                             .primary(self.new_chat(window, cx), cx),
                     )
                     .children(self.groups(new_chat_index, &mut frame, &mut clock, cx))
+                    .map(|sidebar| self.drop_area(sidebar, cx))
                     .context_menu(move |m, w, cx| menu.sidebar(m, w, cx)),
             )
             .children(self.footer(cx));

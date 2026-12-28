@@ -38,6 +38,12 @@ pub(super) struct Placement {
     pub order: Option<Order>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum BotDrop {
+    Header(Uuid),
+    Insert { anchor: usize, after: bool },
+}
+
 impl Roster {
     pub fn replace(&mut self, machine: &str, snapshot: Snapshot) {
         self.remove(machine);
@@ -345,4 +351,4 @@ impl Display {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

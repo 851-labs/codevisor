@@ -1,4 +1,9 @@
-use super::{BotSidebar, Origin, drag::Item, menu::Menu, roster::Row};
+use super::{
+    BotSidebar, Origin,
+    drag::{Frame, Handle, Item},
+    menu::Menu,
+    roster::Row,
+};
 use crate::{
     avatar::{avatar, symbol},
     conversation::{Activity, Conversation, Motion},
@@ -14,7 +19,7 @@ use gpui_kit_assets::IconName;
 use std::time::Duration;
 
 impl Render for BotSidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let menu = Menu::new(self, cx);
         let mut pane = column()
             .w_full()
@@ -75,10 +80,12 @@ impl Render for BotSidebar {
             );
         }
         let can_edit = self.can_edit_sections();
+        let frame = self.drag_frame(window, cx);
+        let pane = frame.route(pane, cx);
         pane.child(
             list(
                 self.list.clone(),
-                cx.processor(|sidebar, index, _, cx| sidebar.render_row(index, cx)),
+                cx.processor(move |sidebar, index, _, cx| sidebar.render_row(index, &frame, cx)),
             )
             .w_full()
             .flex_1()
@@ -91,18 +98,19 @@ impl Render for BotSidebar {
 }
 
 impl BotSidebar {
-    fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, index: usize, frame: &Frame, cx: &mut Context<Self>) -> AnyElement {
         let Some(&kind) = self.rows.get(index) else {
             return div().into_any_element();
         };
+        let handle = frame.row(index);
         let item = match kind {
             Row::Saved(server, i) => self.saved_row(server, i, cx),
-            Row::Bot(i) => self.conversation(&self.roster.conversations[i], index, cx),
+            Row::Bot(i) => self.conversation(&self.roster.conversations[i], handle, cx),
             Row::Archived => self.header(
                 kind,
                 "Archived",
                 self.display.preferences.archived_expanded,
-                index,
+                handle,
                 cx,
             ),
             Row::Section(id) => {
@@ -113,12 +121,12 @@ impl BotSidebar {
                     kind,
                     &section.name,
                     !self.display.preferences.collapsed.contains(&id),
-                    index,
+                    handle,
                     cx,
                 )
             }
         };
-        column()
+        let line = column()
             .w_full()
             .pb(px(2.))
             .when(index == 0, |line| {
@@ -127,8 +135,8 @@ impl BotSidebar {
                         .map(|button| column().w_full().px(px(2.)).child(button)),
                 )
             })
-            .child(item)
-            .into_any_element()
+            .child(item);
+        handle.measure(kind, line).into_any_element()
     }
 
     fn header(
@@ -136,7 +144,7 @@ impl BotSidebar {
         kind: Row,
         title: &str,
         expanded: bool,
-        index: usize,
+        handle: Handle<'_>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let arrow = if expanded {
@@ -148,7 +156,7 @@ impl BotSidebar {
         let help = format!("{disclosure} {title}");
         let color = cx.theme().muted_foreground;
         let generation = std::rc::Rc::downgrade(&self.generation);
-        let header = row()
+        let header = section_title(title, cx)
             .id(format!("bot-header-{kind:?}"))
             .role(Role::Button)
             .aria_expanded(expanded)
@@ -156,21 +164,8 @@ impl BotSidebar {
             .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
             .tab_index(0)
             .group("bot-header")
-            .w_full()
-            .gap(px(6.))
-            .px(px(12.))
-            .pt(px(12.))
-            .pb(px(4.))
             .cursor_pointer()
-            .text_color(if cx.theme().is_dark() {
-                color
-            } else {
-                color.opacity(0.75)
-            })
             .focus_visible(|s| s.text_color(cx.theme().foreground))
-            .text_size(px(11.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(div().flex_1().truncate().child(title.to_owned()))
             .child(
                 row()
                     .size(px(16.))
@@ -182,13 +177,13 @@ impl BotSidebar {
                     .child(icon(arrow, 11.)),
             )
             .on_activate(Self::listener(cx, move |sidebar, _, cx| {
-                if generation.upgrade().is_some() {
+                if !cx.has_active_drag() && generation.upgrade().is_some() {
                     sidebar.toggle(kind, cx);
                 }
             }));
         if let Row::Section(id) = kind {
             let menu = Menu::new(self, cx);
-            self.draggable(header, Item::Section(id), title.into(), index, cx)
+            self.draggable(header, Item::Section(id), handle, cx)
                 .context_menu(move |m, _, cx| menu.section(id, m, cx))
                 .into_any_element()
         } else {
@@ -196,20 +191,19 @@ impl BotSidebar {
         }
     }
 
-    fn conversation(&self, c: &Conversation, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn conversation_line(
+        &self,
+        c: &Conversation,
+        machine: &str,
+        selected: bool,
+        cx: &mut App,
+    ) -> Div {
         let bot = &c.bot;
-        let Some(server) = self.server(&bot.server_id) else {
-            return div().into_any_element();
-        };
-        let origin = server.origin();
-        let machine = &server.label;
-        let selected = self.display.selected(bot);
-        let unread = c.attention.is_some_and(|a| a.unread) && !selected;
         let dot = div()
             .size(px(10.))
             .flex_shrink_0()
             .rounded_full()
-            .when(unread, |d| d.bg(cx.theme().primary));
+            .when(unread(c, selected), |d| d.bg(cx.theme().primary));
         let text = column()
             .flex_1()
             .min_w_0()
@@ -233,11 +227,35 @@ impl BotSidebar {
                                 .truncate()
                                 .text_size(px(11.))
                                 .text_color(cx.theme().muted_foreground)
-                                .child(machine.clone()),
+                                .child(machine.to_owned()),
                         )
                     }),
             )
             .child(preview(c, cx));
+        row()
+            .w_full()
+            .rounded(px(8.5))
+            .py(px(15.))
+            .pr(px(10.))
+            .gap(px(6.))
+            .child(dot)
+            .child(self.avatar(c, selected, cx))
+            .child(text)
+    }
+
+    fn conversation(
+        &self,
+        c: &Conversation,
+        handle: Handle<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bot = &c.bot;
+        let Some(server) = self.server(&bot.server_id) else {
+            return div().into_any_element();
+        };
+        let origin = server.origin();
+        let machine = &server.label;
+        let selected = self.display.selected(bot);
         let hover = cx.theme().muted_foreground.opacity(0.12);
         let session = bot.session_key();
         let id = bot.key();
@@ -249,12 +267,9 @@ impl BotSidebar {
             Activity::Failed => "Something went wrong",
             Activity::Idle => &c.preview,
         };
-        let mut line = row()
+        let mut line = self
+            .conversation_line(c, machine, selected, cx)
             .id(format!("bot-{id}"))
-            .w_full()
-            .rounded(px(8.5))
-            .py(px(15.))
-            .pr(px(10.))
             .role(Role::Button)
             .aria_selected(selected)
             .aria_label(if self.servers.len() > 1 {
@@ -264,20 +279,17 @@ impl BotSidebar {
             })
             .aria_description(format!(
                 "{}{}{}",
-                if unread { "Unread. " } else { "" },
+                if unread(c, selected) { "Unread. " } else { "" },
                 if bot.is_archived { "Archived. " } else { "" },
                 label
             ))
-            .gap(px(6.))
             .cursor_pointer()
             .when(selected, |d| d.bg(cx.theme().foreground.opacity(0.14)))
             .when(!selected, |d| d.hover(move |s| s.bg(hover)))
             .when(bot.is_archived, |d| d.opacity(0.6))
-            .child(dot)
-            .child(self.avatar(c, selected, cx))
-            .child(text)
             .on_activate(Self::listener(cx, move |sidebar, window, cx| {
-                if !origin.current()
+                if cx.has_active_drag()
+                    || !origin.current()
                     || sidebar
                         .roster
                         .by_session(&session)
@@ -289,7 +301,7 @@ impl BotSidebar {
                 sidebar.open(Some(session.clone()), cx);
             }));
         if !bot.is_archived && !self.roster.ambiguous_member(bot) {
-            line = self.draggable(line, Item::Bot(id.clone()), bot.name.clone(), index, cx);
+            line = self.draggable(line, Item::Bot(id.clone()), handle, cx);
         }
         let menu = Menu::new(self, cx);
         line.context_menu(move |m, w, cx| menu.bot(&id, m, w, cx))
@@ -331,6 +343,28 @@ impl BotSidebar {
         }
         avatar(symbol(c.bot.symbol_name.as_deref()), None, 40.)
     }
+}
+
+pub(super) fn section_title(title: &str, cx: &App) -> Div {
+    let color = cx.theme().muted_foreground;
+    row()
+        .w_full()
+        .gap(px(6.))
+        .px(px(12.))
+        .pt(px(12.))
+        .pb(px(4.))
+        .text_color(if cx.theme().is_dark() {
+            color
+        } else {
+            color.opacity(0.75)
+        })
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().flex_1().truncate().child(title.to_owned()))
+}
+
+fn unread(c: &Conversation, selected: bool) -> bool {
+    !selected && c.attention.is_some_and(|a| a.unread)
 }
 
 fn preview(c: &Conversation, cx: &App) -> Div {

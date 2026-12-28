@@ -1,72 +1,20 @@
 import { hash, randomUUID } from "node:crypto"
 
 import { validId } from "./records.mjs"
+import { inSavedOrder, moveSection, moveWorkspace } from "./section-order.mjs"
 import { sectionPreferences } from "./section-preferences.mjs"
 import { workspaceSections } from "./sections.mjs"
-import { projectNavigation, workspaceKeys } from "./workspaces.mjs"
+import { projectNavigation, unique, workspaceKeys } from "./workspaces.mjs"
 
 const route = "@section"
 const rejected = Object.freeze({ route, ok: false })
 
-function parse(line, revision) {
-  if (typeof line !== "string" || line.length > 2048 || !line.startsWith(route + ":"))
-    return undefined
-  const value = JSON.parse(line.slice(route.length + 1))
-  if (!value || Object.keys(value).length !== 5 || value.revision !== revision) return undefined
-  const { action, title, key, workspace } = value
-  if (![action, title, key, workspace].every((v) => typeof v === "string")) return undefined
-  if (workspace && (!validId(workspace) || !["assign", "create"].includes(action))) return undefined
-  if (action === "assign" && !workspace) return undefined
-  if (action === "create" ? key : !key) return undefined
-  if (action === "create" || action === "rename") {
-    if (!title.trim() || title.trim().length > 128 || /[\p{Cc}\p{Cs}]/u.test(title))
-      return undefined
-  } else if (title !== "") return undefined
-  return { action, key, workspace, title: title.trim() }
-}
-
-function edit(prefs, sections, { action, key, title }, member) {
-  const keys = sections.map((item) => item.key)
-  const index = keys.indexOf(key)
-  if (action === "create") {
-    if (keys.length >= 128) return undefined
-    key = "section:local-" + randomUUID()
-    prefs.created.push({ key, title })
-  } else if (index < 0 && !(action === "assign" && key === "list")) return undefined
-
-  if (member) {
-    prefs.members = prefs.members.filter((item) => item.key !== member)
-    prefs.members.push({ key: member, section: key })
-  } else if (action === "rename") {
-    const created = prefs.created.find((item) => item.key === key)
-    if (created) created.title = title
-    else {
-      prefs.titles = prefs.titles.filter((item) => item.key !== key)
-      prefs.titles.push({ key, title })
-    }
-  } else if (action === "up" || action === "down") {
-    const next = index + (action === "up" ? -1 : 1)
-    if (!keys[next]) return undefined
-    keys[index] = keys[next]
-    keys[next] = key
-    prefs.order = keys
-  } else if (action === "delete") {
-    if (!prefs.created.some((item) => item.key === key)) prefs.removed.push(key)
-    prefs.created = prefs.created.filter((item) => item.key !== key)
-    prefs.titles = prefs.titles.filter((item) => item.key !== key)
-    prefs.order = prefs.order.filter((id) => id !== key)
-    for (const item of prefs.members) {
-      if (item.section === key) item.section = "list"
-    }
-  } else if (action !== "create") return undefined
-  return key
-}
-
 export function sectionPanel({ repo, info, navigation, view, sections, get }) {
   const scope = hash("sha256", JSON.stringify([info.id, info.machineId]))
   const store = sectionPreferences(repo, scope)
-  const keys = workspaceKeys(info, navigation, view.workspaces)
+  const keys = workspaceKeys(info, navigation, unique(view.workspaces))
   const listed = new Set(view.workspaces.map((row) => row.id))
+  let generation = 0
   let prefs
   try {
     prefs = store.load()
@@ -82,13 +30,30 @@ export function sectionPanel({ repo, info, navigation, view, sections, get }) {
   Object.assign(view, project(view.workspaces))
 
   function register(row, listing) {
+    if (listed.has(row.id)) return
     const owner = workspaceKeys(info, listing, [row]).get(row.id)
     if (owner) keys.set(row.id, owner)
     listed.add(row.id)
+    generation++
   }
+
   function remove(id) {
     keys.delete(id)
-    listed.delete(id)
+    if (listed.delete(id)) generation++
+  }
+
+  function currentRows(listing) {
+    const fresh = projectNavigation(info, listing).workspaces
+    const owners = workspaceKeys(info, listing, fresh)
+    const rows = Array.from(listed, (id) => ({ id }))
+    const verified = new Map()
+    for (const { id } of unique(rows)) {
+      const owner = owners.get(id)
+      if (owner && owner === keys.get(id)) verified.set(id, owner)
+    }
+
+    const order = fresh.map((row) => row.id)
+    return { active: inSavedOrder(rows, order, (row) => row.id), verified }
   }
 
   let busy = false
@@ -98,22 +63,20 @@ export function sectionPanel({ repo, info, navigation, view, sections, get }) {
     try {
       const request = parse(line, prefs.revision)
       if (!request) return rejected
+      const expected = generation
       const listing = await get("navigation")
-      const fresh = projectNavigation(info, listing).workspaces
-      const owners = workspaceKeys(info, listing, fresh)
-      const member = keys.get(request.workspace)
-      if (request.workspace && (!member || owners.get(request.workspace) !== member))
-        return rejected
-      const active = fresh.filter((row) => listed.has(row.id)).map(({ id }) => ({ id }))
-      const current = new Set(active.map((row) => row.id))
-      for (const id of listed) {
-        if (!current.has(id)) active.push({ id })
-      }
+      if (expected !== generation) return rejected
+
+      const { active, verified } = currentRows(listing)
       const next = structuredClone(prefs)
-      const key = edit(next, project(active).sections, request, member)
+      const key = edit(next, project(active), request, { registered: keys, verified })
       if (!key) return rejected
+
       const result = workspaceSections(active, sections, next, keys)
-      const rows = result.workspaces.map(({ id, section }) => ({ id, section }))
+      const moving = request.workspace && request.anchor
+      const rows = result.workspaces.map(({ id, section }) =>
+        moving && !verified.has(id) ? { id, section, fixed: true } : { id, section }
+      )
       const layout = { sections: result.sections, rows, revision: prefs.revision }
       const receipt = { route, ok: true, key, layout }
       if (Buffer.byteLength(JSON.stringify(receipt)) + 1 >= 2 ** 20) return rejected
@@ -128,4 +91,76 @@ export function sectionPanel({ repo, info, navigation, view, sections, get }) {
   }
 
   return { project, change, register, remove }
+}
+
+function parse(line, revision) {
+  if (typeof line !== "string" || line.length > 2048 || !line.startsWith(route + ":"))
+    return undefined
+  const payload = line.slice(route.length + 1)
+  const value = JSON.parse(payload)
+  if (!value || value.revision !== revision) return undefined
+
+  const count = Object.hasOwn(value, "anchor") ? 6 : 5
+  const outsideStrings = payload.replace(/"(?:[^"\\]|\\.)*"/gu, "")
+  if (outsideStrings.match(/:/g)?.length !== count) return undefined
+  const { action, title, key, workspace, anchor = "" } = value
+  if (![action, title, key, workspace, anchor].every((v) => typeof v === "string")) return undefined
+  if (!validAction(action, key, workspace, anchor)) return undefined
+
+  if (action === "create" || action === "rename") {
+    if (!title.trim() || title.trim().length > 128 || /[\p{Cc}\p{Cs}]/u.test(title))
+      return undefined
+  } else if (title !== "") return undefined
+  return { action, key, workspace, anchor, title: title.trim() }
+}
+
+function validAction(action, key, workspace, anchor) {
+  if (workspace && !validId(workspace)) return false
+  if (action === "create") return !key && !anchor
+  if (!key) return false
+  if (action === "before" || action === "after") {
+    if (workspace) return validId(anchor) && anchor !== workspace
+    return anchor !== "" && anchor !== key
+  }
+  if (anchor) return false
+  if (action === "assign") return workspace !== ""
+  return !workspace && ["rename", "up", "down", "delete"].includes(action)
+}
+
+function edit(prefs, layout, request, identities) {
+  const { action, workspace, title } = request
+  const keys = layout.sections.map((item) => item.key)
+  let { key } = request
+  if (action === "create") {
+    if (keys.length >= 128) return undefined
+    key = "section:local-" + randomUUID()
+    prefs.created.push({ key, title })
+  } else if (!keys.includes(key) && !(workspace && key === "list")) return undefined
+
+  if (workspace) return moveWorkspace(prefs, layout.workspaces, identities, { ...request, key })
+  if (action === "rename") renameSection(prefs, key, title)
+  else if (action === "delete") deleteSection(prefs, key)
+  else if (action !== "create") return moveSection(prefs, keys, request)
+  return key
+}
+
+function renameSection(prefs, key, title) {
+  const created = prefs.created.find((item) => item.key === key)
+  if (created) created.title = title
+  else {
+    prefs.titles = prefs.titles.filter((item) => item.key !== key)
+    prefs.titles.push({ key, title })
+  }
+}
+
+function deleteSection(prefs, key) {
+  if (!prefs.created.some((item) => item.key === key)) prefs.removed.push(key)
+  prefs.created = prefs.created.filter((item) => item.key !== key)
+  prefs.titles = prefs.titles.filter((item) => item.key !== key)
+  prefs.order = prefs.order.filter((id) => id !== key)
+  if (prefs.workspaceOrder)
+    prefs.workspaceOrder = prefs.workspaceOrder.filter((item) => item.section !== key)
+  for (const item of prefs.members) {
+    if (item.section === key) item.section = "list"
+  }
 }

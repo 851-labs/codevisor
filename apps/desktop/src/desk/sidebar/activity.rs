@@ -16,15 +16,25 @@ pub(in crate::desk) enum WorkspaceActivity<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum LeadingIcon<'a> {
+pub(super) enum LeadingIcon<H> {
     Symbol(Status),
     Indicator(AgentPaneStatus),
-    Harness(&'a str),
+    Harness(H),
     WorkingTerminal,
     Workspace,
 }
 
-impl<'a> LeadingIcon<'a> {
+impl<'a> LeadingIcon<&'a str> {
+    pub(super) fn owned(self) -> LeadingIcon<String> {
+        match self {
+            Self::Symbol(status) => LeadingIcon::Symbol(status),
+            Self::Indicator(status) => LeadingIcon::Indicator(status),
+            Self::Harness(id) => LeadingIcon::Harness(id.to_owned()),
+            Self::WorkingTerminal => LeadingIcon::WorkingTerminal,
+            Self::Workspace => LeadingIcon::Workspace,
+        }
+    }
+
     fn chat(chat: &'a Session, status: Option<Status>) -> Self {
         let quiet = !chat.is_detached
             && chat.created_by_agent_id.is_some()
@@ -48,7 +58,7 @@ impl<'a> LeadingIcon<'a> {
 }
 
 impl<'a> WorkspaceActivity<'a> {
-    pub(super) fn leading_icon(self, status: Option<Status>) -> LeadingIcon<'a> {
+    pub(super) fn leading_icon(self, status: Option<Status>) -> LeadingIcon<&'a str> {
         match self {
             Self::Chat(chat) => LeadingIcon::chat(chat, status),
             Self::WorkingTerminal => LeadingIcon::WorkingTerminal,

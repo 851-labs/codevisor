@@ -6,6 +6,7 @@ namespace codevisor
     key: str
     workspace: str
     title: str
+    anchor: str = ""
 }
 
 struct SectionMenu {
@@ -14,6 +15,7 @@ struct SectionMenu {
     revision: str = ""
     workspace: str = ""
     heading: str = ""
+    dragging: bool = false
     prompt: bool = false
     input: ui.TextField = ui.TextField {}
     phase: NamePhase = .Editing
@@ -27,7 +29,7 @@ fn sections_available(s: State) -> bool {
 }
 
 fn current_sections(s: State) -> bool {
-    s.menu == .SidebarOptions && s.section.generation == s.generation &&
+    (s.menu == .SidebarOptions || (s.section.dragging && s.menu == .Closed)) && s.section.generation == s.generation &&
         s.section.revision == s.navigation.section_revision && sections_available(s)
 }
 
@@ -72,18 +74,19 @@ fn section_prompt(s: State, mut v: ui.View<Msg>) {
         || .SidebarMenu { action: .SaveName { serial } })
 }
 
-fn queue_section(mut s: State, action: str, key: str, title: str, mut cmds: ui.Cmds<Msg>) {
+fn queue_section(mut s: State, action: str, key: str, title: str, mut cmds: ui.Cmds<Msg>, anchor: str = "") {
     if !current_sections(s) || s.section.write is .Some { return }
     if !s.section.workspace.is_empty() {
         let .Some(i) = active_workspace_index(s.navigation, s.section.workspace) else { return }
         if !s.navigation.workspaces[i].pinnable { return }
         if action == "assign" && s.navigation.workspaces[i].section == key {
-            dismiss_sidebar_menu(mut s, mut cmds)
+            if s.section.dragging { s.section = SectionMenu { serial: s.section.serial } }
+            else { dismiss_sidebar_menu(mut s, mut cmds) }
             return
         }
     }
     s.section.write = .Some(SectionChange {
-        action: action.clone(), key: key.clone(), title: title.clone()
+        action: action.clone(), key: key.clone(), title: title.clone(), anchor: anchor.clone()
         workspace: s.section.workspace.clone(), revision: s.section.revision.clone()
     })
     s.section.phase = .Queued
@@ -104,6 +107,26 @@ fn section_input(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Msg
     }
 }
 
+priv fn confirmed_order(change: SectionChange, layout: SectionLayout) -> bool {
+    let source: Option<u64> = .None
+    let anchor: Option<u64> = .None
+    if change.workspace.is_empty() {
+        source = custom_index(layout.sections, change.key)
+        anchor = custom_index(layout.sections, change.anchor)
+    } else {
+        let rank = 0u64
+        for row in layout.rows {
+            if row.section != change.key || row.fixed { continue }
+            if row.id == change.workspace { source = .Some(rank) }
+            if row.id == change.anchor { anchor = .Some(rank) }
+            rank += 1
+        }
+    }
+    let .Some(i) = source else { return false }
+    let .Some(j) = anchor else { return false }
+    if change.action == "before" { i + 1 == j } else { j + 1 == i }
+}
+
 priv fn confirmed_layout(nav: Navigation, change: SectionChange, reply: Reply) -> bool {
     if !reply.ok || reply.route != "@section" { return false }
     let .Some(layout) = reply.layout else { return false }
@@ -116,6 +139,9 @@ priv fn confirmed_layout(nav: Navigation, change: SectionChange, reply: Reply) -
     if change.action == "create" {
         if layout.sections.len() != count + 1 || index != .Some(count) { return false }
     } else if layout.sections.len() != count { return false }
+    if change.action == "before" || change.action == "after" {
+        return confirmed_order(change, layout)
+    }
     if change.action == "up" || change.action == "down" {
         let .Some(from) = custom_index(nav.sections, change.key) else { return false }
         let .Some(to) = index else { return false }
@@ -162,7 +188,8 @@ fn section_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         return
     }
     s.navigation.section_error = !ok
-    dismiss_sidebar_menu(mut s, mut cmds)
+    if s.section.dragging { s.section = SectionMenu { serial: s.section.serial } }
+    else { dismiss_sidebar_menu(mut s, mut cmds) }
 }
 
 fn sidebar_warning(s: State, width: f32, mut v: ui.View<Msg>) {

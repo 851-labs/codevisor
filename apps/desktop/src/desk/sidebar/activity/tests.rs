@@ -47,7 +47,7 @@ fn activity(nav: &Navigation) -> WorkspaceActivity<'_> {
     ActivityIndex::new(nav).resolve(&nav.workspaces[0], false, |_, _| None)
 }
 
-fn presentation(session: &Session) -> (Option<Status>, LeadingIcon<'_>) {
+fn presentation(session: &Session) -> (Option<Status>, LeadingIcon<&str>) {
     let activity = WorkspaceActivity::Chat(session);
     let status = StatusIndex::default().resolve(activity);
     (status, activity.leading_icon(status))

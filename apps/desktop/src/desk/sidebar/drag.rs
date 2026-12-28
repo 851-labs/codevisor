@@ -1,24 +1,35 @@
+mod regions;
+mod siblings;
+mod surface;
+
 use super::{
-    Action, Desk, Location,
+    Action, Desk, Location, Row,
     groups::{self, Id},
 };
-use gpui::{Context, Div, EntityId, Render, Stateful, Window, div, prelude::*, px};
-use gpui_component::ActiveTheme;
+use gpui::{Context, Window};
+pub(super) use regions::Regions;
+pub(super) use surface::{Caption, Surface};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Header(Id),
     Workspace(Id, Location),
+    Child(Location, Location),
     Tab(Location, String),
 }
 
 impl Target {
+    fn is_tab(&self) -> bool {
+        matches!(self, Self::Tab(..))
+    }
+
     fn accepts(&self, from: &Self) -> bool {
         if self == from {
             return false;
         }
         match (self, from) {
             (Self::Tab(ws, _), Self::Tab(other, _)) => ws == other,
+            (Self::Child(parent, _), Self::Child(other, _)) => parent == other,
             (Self::Header(Id::Custom(_)), Self::Header(Id::Custom(_))) => true,
             (Self::Header(Id::Project(_)), Self::Header(Id::Project(_))) => true,
             (Self::Header(to), Self::Header(src)) => to.machine_group() && src.machine_group(),
@@ -30,109 +41,42 @@ impl Target {
     }
 }
 
-#[derive(Clone)]
-struct Drag {
-    owner: EntityId,
-    from: Target,
-    title: String,
-}
-
-impl Render for Drag {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .rounded(px(8.))
-            .shadow_md()
-            .py_1()
-            .px_2()
-            .bg(cx.theme().background)
-            .max_w(px(280.))
-            .truncate()
-            .child(self.title.clone())
-    }
-}
-
 impl Desk {
-    pub(super) fn draggable(
-        &self,
-        element: Stateful<Div>,
-        target: Target,
-        title: String,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        if !self.editable() && !matches!(target, Target::Tab(..)) {
-            return element;
-        }
-        let owner = cx.entity_id();
-        let on_move = target.clone();
-        let active = self
-            .sections
-            .drop_target
-            .as_ref()
-            .filter(|(t, _)| *t == target && cx.has_active_drag());
-        let element = if matches!(target, Target::Header(Id::List | Id::Pinned)) {
-            element
-        } else {
-            element.on_drag(
-                Drag {
-                    owner,
-                    from: target.clone(),
-                    title,
-                },
-                |d, _, _, cx| cx.new(|_| d.clone()),
-            )
-        };
-        element
-            .on_drag_move::<Drag>(cx.listener(
-                move |desk, event: &gpui::DragMoveEvent<Drag>, _, cx| {
-                    let drag = event.drag(cx);
-                    if drag.owner != owner
-                        || !event.bounds.contains(&event.event.position)
-                        || !on_move.accepts(&drag.from)
-                    {
-                        return;
-                    }
-                    let after = event.event.position.y > event.bounds.center().y;
-                    if desk
-                        .sections
-                        .drop_target
-                        .as_ref()
-                        .is_none_or(|(t, a)| t != &on_move || *a != after)
-                    {
-                        desk.sections.drop_target = Some((on_move.clone(), after));
-                        cx.notify();
-                    }
-                },
-            ))
-            .when_some(active, |d, (_, after)| {
-                let line = d.border_color(cx.theme().primary);
-                if *after {
-                    line.border_b_2()
-                } else {
-                    line.border_t_2()
-                }
-            })
-            .on_drop(cx.listener(move |desk, drag: &Drag, window, cx| {
-                let Some((hover, after)) = desk.sections.drop_target.take() else {
-                    return;
-                };
-                if hover != target || owner != drag.owner || !target.accepts(&drag.from) {
-                    return;
-                }
-                desk.drop_row(&drag.from, &target, after, window, cx);
-            }))
-    }
-
     fn drop_row(
         &mut self,
-        from: &Target,
-        target: &Target,
-        after: bool,
+        source_entry: &regions::Entry,
+        placement: &regions::Placement<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match (from, target) {
-            (Target::Tab(workspace, source), Target::Tab(_, anchor)) => {
-                workspace.active().perform(
+        let target = &placement.destination.target;
+        let after = placement.after;
+        let moving = source_entry.row.as_ref();
+        let anchor_row = placement.destination.row.as_ref();
+        if !self.visible
+            || self.bots.is_some()
+            || self.modal_open()
+            || !source_entry.target.is_tab() && !self.editable()
+            || moving
+                .into_iter()
+                .chain(anchor_row)
+                .any(|row| row.owner(self, cx).is_none())
+        {
+            return;
+        }
+        match (&source_entry.target, target) {
+            (Target::Child(..), Target::Child(..)) => {
+                if let (Some(moving), Some(parent), Some(anchor)) =
+                    (moving, source_entry.parent.as_ref(), anchor_row)
+                {
+                    siblings::reorder(self, moving, parent, anchor, after, window, cx);
+                }
+            }
+            (Target::Tab(_, source), Target::Tab(_, anchor)) => {
+                let Some(row) = moving else {
+                    return;
+                };
+                row.perform(
                     Action::ReorderTab {
                         source: source.clone(),
                         anchor: anchor.clone(),
@@ -175,6 +119,9 @@ impl Desk {
                 };
                 let server = &desk.machine.id;
                 let listing = self.listing(cx);
+                let Some(row) = moving else {
+                    return;
+                };
                 let Some(moving) = listing.groups.iter().find(|g| &g.id == old).and_then(|g| {
                     g.roots
                         .iter()
@@ -205,8 +152,10 @@ impl Desk {
                 } else {
                     None
                 };
-                id.active()
-                    .perform(Action::Move(to.clone(), order), self, window, cx);
+                if anchor_row.is_some() && order.is_none() && old == to {
+                    return;
+                }
+                row.perform(Action::Move(to.clone(), order), self, window, cx);
             }
             _ => {}
         }

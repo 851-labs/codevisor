@@ -175,6 +175,7 @@ struct State {
     picker: Picker = Picker {}
     favorite: Option<FavoriteWrite> = .None
     section: SectionMenu = SectionMenu {}
+    lift: Option<SidebarLift> = .None
     pin: Option<PinWrite> = .None
     line_prompt: LinePrompt = LinePrompt {}
     rename: RenameEditor = RenameEditor {}
@@ -387,6 +388,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
         content(s, mut v)
         file_transfer_controls(s, mut v)
+        if s.lift is .Some(lift) && lift.moving { sidebar_ghost(s, lift, mut v) }
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .SidebarOptions { sidebar_menu(s, mut v) }
@@ -437,6 +439,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     archive_shortcut(s, mut v)
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
+    if s.lift is .Some { v.key(.Escape, ui.Mods {}, .SidebarMenu { action: .CancelDrag }) }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {

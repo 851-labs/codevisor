@@ -3,6 +3,9 @@ namespace codevisor
 @derive(Copy, Eq) enum SidebarPage { Root, Grouping, Properties, Destinations }
 
 enum SidebarAction {
+    Drag { item: SidebarItem, event: ui.DragEvent }
+    Release
+    CancelDrag
     Open { x: f32, y: f32 }
     Target { x: f32, y: f32, heading: str, workspace: str }
     Choose { serial: u64, page: SidebarPage, key: str }
@@ -37,7 +40,7 @@ fn group_name(by: SidebarGrouping) -> str {
     }
 }
 
-priv fn can_change_sidebar(s: State) -> bool {
+fn can_change_sidebar(s: State) -> bool {
     !s.bots && !s.settings.locked && s.settings.write is .None && s.sources.interaction.marked.is_empty()
 }
 
@@ -105,7 +108,7 @@ fn dismiss_sidebar_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace: str, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || !can_change_sidebar(s) || showing_picture(s) { return }
+    if s.menu != .Closed || !can_change_sidebar(s) || showing_picture(s) || s.section.write is .Some { return }
     let targeted = !heading.is_empty() || !workspace.is_empty()
     if targeted {
         if !sections_available(s) { return }
@@ -127,6 +130,15 @@ priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace:
 }
 
 fn sidebar_action(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .Drag { item, event } {
+        track_sidebar_drag(mut s, item, event)
+        return
+    }
+    if action is .CancelDrag { s.lift = .None; return }
+    if action is .Release {
+        release_sidebar_drag(mut s, mut cmds)
+        return
+    }
     if action is .NewChat { index, key, project, generation } {
         if generation != s.generation || group_chat_target(s, index, key) != .Some(project.clone()) { return }
         let .Some(choice) = project_option(s.navigation, project) else { return }
@@ -147,7 +159,7 @@ fn sidebar_action(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Ms
     if s.section.prompt { section_input(mut s, move action, mut cmds); return }
     let current = s.picker.sidebar
     match move action {
-        .Open { .. } | .Target { .. } | .NewChat { .. } | .EditName { .. } | .SaveName { .. } => {}
+        .Drag { .. } | .Release | .CancelDrag | .Open { .. } | .Target { .. } | .NewChat { .. } | .EditName { .. } | .SaveName { .. } => {}
         .Choose { serial, page, key } => if serial == s.section.serial {
             choose_sidebar_option(mut s, page, key, mut cmds)
         }
