@@ -11,9 +11,10 @@ final class HomeSidebarCollectionCells {
     let environment = environment
     let select = select
     let isSidebar = appearance == .sidebar
+    cell.isUserInteractionEnabled = row.id != .notice
     cell.configurationUpdateHandler = { cell, state in
       guard let cell = cell as? UICollectionViewListCell else { return }
-      cell.backgroundConfiguration = Self.background(row, cell: cell, state: state)
+      cell.backgroundConfiguration = Self.background(row, cell: cell, state: state, isSidebar: isSidebar)
       cell.contentConfiguration = Self.content(
         row, state: state, isSidebar: isSidebar, environment: environment, select: select)
       cell.contentView.alpha = Self.leavesPlaceholder(row, state: state) ? 0 : 1
@@ -39,11 +40,12 @@ final class HomeSidebarCollectionCells {
   private static let sidebarRowMargins = EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20)
 
   private static func background(
-    _ row: Row, cell: UICollectionViewListCell, state: UICellConfigurationState
+    _ row: Row, cell: UICollectionViewListCell, state: UICellConfigurationState, isSidebar: Bool
   )
     -> UIBackgroundConfiguration
   {
     switch row.background {
+    case .system where !isSidebar && !state.isSelected && !state.isHighlighted: .clear()
     case .system: cell.defaultBackgroundConfiguration().updated(for: state)
     case .clear: .clear()
     case let .card(edges): HomeSidebarCardBackground.configuration(edges: edges, isHighlighted: state.isHighlighted)

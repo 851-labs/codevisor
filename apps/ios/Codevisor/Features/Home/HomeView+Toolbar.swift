@@ -17,7 +17,9 @@ extension HomeView {
       }
     }
     if hasRemoteMachines {
-      ToolbarItem(placement: .principal) { SidebarModePicker(mode: $sidebarMode) }
+      ToolbarItem(placement: .principal) {
+        HomeSidebarModePicker(mode: $sidebarMode, position: sidebarPosition)
+      }
       if let label = syncIndicator.label {
         ToolbarItem(placement: settingsPlacement) { syncStatusIcon(label: label) }
       }

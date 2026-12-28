@@ -63,8 +63,7 @@
           makeContent: { HomeSidebarSampleData.content(entries, archived: archivedEntries, preferences: $0) },
           actions: handler,
           isSelectable: isSelectable,
-          selected: selected,
-          mode: .constant(.code)
+          selected: selected
         )
       }
 

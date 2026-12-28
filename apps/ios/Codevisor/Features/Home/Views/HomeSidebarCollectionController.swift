@@ -18,6 +18,7 @@ final class HomeSidebarCollectionController: NSObject, UICollectionViewDelegate 
     super.init()
     dataSource = makeDataSource()
     reorder.controller = self
+    collectionView.backgroundColor = HomeSidebarCollection.backgroundColor
     collectionView.delegate = self
     collectionView.dragDelegate = reorder
     collectionView.dropDelegate = reorder
@@ -140,7 +141,6 @@ final class HomeSidebarCollectionController: NSObject, UICollectionViewDelegate 
     guard next != appearance else { return false }
 
     appearance = next
-    collectionView.backgroundColor = HomeSidebarHeaderMetrics.listBackground(isConversation: next.isConversation)
     collectionView.setCollectionViewLayout(HomeSidebarCollectionLayout.make(for: self), animated: false)
     return true
   }

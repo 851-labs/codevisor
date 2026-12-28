@@ -52,6 +52,7 @@ struct HomeView: View {
   @State var botSectionPrompt: SectionPrompt?
   @State var sidebarActionHandler = HomeSidebarActionHandler(HomeSidebarActions())
   @State var sidebarGitLookups = SidebarGitLookups()
+  @State var sidebarPosition = HomeSidebarPagePosition()
   @ClientPreference(SidebarPreferenceKey.pinnedWorkspaces, default: []) var pinnedWorkspaceIDs: [String]
   @ClientPreference(SidebarGrouping.collapsedPreferenceKey, default: []) var collapsedGroupIDs: [String]
   @ClientPreference(SidebarMode.preferenceKey, default: SidebarMode.code) var sidebarMode

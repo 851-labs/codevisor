@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 struct HomeSidebarHeaderMetrics {
   static let height: CGFloat = 40
@@ -21,11 +20,5 @@ struct HomeSidebarHeaderMetrics {
     EdgeInsets(
       top: gap + Self.verticalInset, leading: horizontalInset, bottom: Self.verticalInset,
       trailing: horizontalInset)
-  }
-
-  var listBackground: UIColor { Self.listBackground(isConversation: isConversation) }
-
-  static func listBackground(isConversation: Bool) -> UIColor {
-    isConversation ? .systemBackground : .systemGroupedBackground
   }
 }
