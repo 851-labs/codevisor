@@ -1,0 +1,61 @@
+namespace codevisor
+
+@derive(Copy, Eq)
+enum PanelHint { Bots, Code, Toggle { control: PanelControl } }
+
+fn PanelHint.label(hint: PanelHint) -> str {
+    match hint {
+        .Bots => "Bots ${SWITCH_TO_BOTS_KEYS}"
+        .Code => "Code ${SWITCH_TO_CODE_KEYS}"
+        .Toggle { control } => {
+            let inspector = control == .ShowInspector || control == .HideInspector
+            let keys = if inspector { INSPECTOR_KEYS } else { SIDEBAR_KEYS }
+            "${control.title()} ${keys}"
+        }
+    }
+}
+
+priv fn header_toggle(side: str) -> ui.Id {
+    content_id().child(side).child("header").child("toggle")
+}
+
+fn PanelHint.target(hint: PanelHint, s: State) -> ui.Id {
+    let host = content_id().child("main").child("header")
+    let bot = center_id().child("bot").child("tools")
+    match hint {
+        .Bots => sidebar_mode_button(s.drawer, true)
+        .Code => sidebar_mode_button(s.drawer, false)
+        .Toggle { control } => {
+            let parent = match control {
+                .HideSidebar => header_toggle("sidebar")
+                .HideInspector => header_toggle("inspector")
+                .ShowSidebar => if s.bots { bot.child("sidebar") } else { host.child("toggle") }
+                .ShowInspector => if s.bots { bot.child("toggle") } else { host.child("inspector").child("toggle") }
+            }
+            parent.child("button")
+        }
+    }
+}
+
+fn PanelHint.bounds(hint: PanelHint, s: State, scene: ui.Scene<Msg>) -> Option<ui.Rect> {
+    if s.menu != .Closed || showing_picture(s) { return .None }
+    let id = hint.target(s)
+    let r = scene.rect_of(id)?
+    let hit = scene.pick(.Control, r.x + r.w * 0.5, r.y + r.h * 0.5)?
+    if hit.target.owner.key != id.bits { return .None }
+    .Some(r)
+}
+
+fn panel_hints(s: State, scene: ui.Scene<Msg>, host: u64, scale: f32) needs { SettingsHost } {
+    let sidebar = if s.sidebar && !s.compact_sidebar { PanelControl.HideSidebar } else { PanelControl.ShowSidebar }
+    let inspector = if s.files_panel.visible && s.drawer != .Inspector { PanelControl.HideInspector } else { PanelControl.ShowInspector }
+    let hints: [PanelHint; 4] = [.Bots, .Code, .Toggle { control: sidebar }, .Toggle { control: inspector }]
+    for i in 0u64..4u64 {
+        let hint = hints[i]
+        let rect = hint.bounds(s, scene)
+        let r = rect.unwrap_or(ui.Rect.zero())
+        let area: [f32; 4] = [r.x * scale, r.y * scale, r.w * scale, r.h * scale]
+        let text = if rect is .Some { hint.label() } else { "" }
+        SettingsHost.panel_help(host, i, area, std.bytes.of_str(text))
+    }
+}

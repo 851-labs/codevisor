@@ -2,6 +2,7 @@ mod palette;
 mod portraits;
 mod results;
 mod shortcuts;
+pub(crate) use shortcuts::label as shortcut_label;
 mod symbols;
 mod view;
 

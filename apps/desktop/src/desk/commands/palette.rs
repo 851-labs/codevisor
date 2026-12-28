@@ -130,17 +130,22 @@ pub(crate) fn application_palette(
     })
 }
 
-pub(super) fn choice(action: &dyn Action, title: &str, icon: IconName, cx: &App) -> Choice {
-    let shortcut = cx
-        .key_bindings()
+pub(in crate::desk) fn shortcut(
+    action: &dyn Action,
+    cx: &App,
+) -> Option<gpui::KeybindingKeystroke> {
+    cx.key_bindings()
         .borrow()
         .bindings_for_action(action)
         .rev()
         .find_map(|binding| match binding.keystrokes() {
             [key] => Some(key.clone()),
             _ => None,
-        });
-    Choice::new(title, icon).shortcut(shortcut)
+        })
+}
+
+pub(super) fn choice(action: &dyn Action, title: &str, icon: IconName, cx: &App) -> Choice {
+    Choice::new(title, icon).shortcut(shortcut(action, cx))
 }
 
 pub(super) fn command(command: Command, title: &str, icon: IconName, cx: &App) -> Entry {

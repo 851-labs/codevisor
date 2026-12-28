@@ -1,0 +1,63 @@
+namespace codevisor
+
+test "sidebar toolbar help follows Swift's current action and shortcut" {
+    assert PanelHint.Bots.label() == "Bots ⌥⌘←"
+    assert PanelHint.Code.label() == "Code ⌥⌘→"
+    let controls = [PanelControl.ShowSidebar, .HideSidebar, .ShowInspector, .HideInspector]
+    let names = ["Show Sidebar ⌘B", "Hide Sidebar ⌘B", "Show Inspector ⌥⌘B", "Hide Inspector ⌥⌘B"]
+    for i in 0u64..4u64 {
+        let help = PanelHint.Toggle { control: controls[i] }
+        assert help.label() == names[i]
+    }
+}
+
+test "panel help uses only hit-tested faces and disappears under sheets" {
+    let app = SidebarTest { state: picker_workspace(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    toggle_files(mut app.state)
+    app.redraw()
+    let shown: [PanelHint; 4] = [.Code, .Bots, .Toggle { control: .HideInspector }, .Toggle { control: .HideSidebar }]
+    let hidden: [PanelHint; 2] = [.Toggle { control: .ShowSidebar }, .Toggle { control: .ShowInspector }]
+    for hint in shown {
+        assert hint.bounds(app.state, app.scene) == .Some(app.rect(hint.target(app.state)))
+    }
+    for hint in hidden { assert hint.bounds(app.state, app.scene) is .None }
+    app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    assert app.state.menu == .Commands
+    for hint in shown { assert hint.bounds(app.state, app.scene) is .None }
+    app.input(.Key { key: .Escape })
+    app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: true } })
+    app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } })
+    for hint in shown { assert hint.bounds(app.state, app.scene) is .None }
+    for hint in hidden {
+        assert hint.bounds(app.state, app.scene) == .Some(app.rect(hint.target(app.state)))
+    }
+}
+
+test "drawer help excludes the main toolbar covered by the sidebar" {
+    let s = picker_workspace()
+    resize_panels(mut s, 620.0)
+    toggle_sidebar(mut s)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(620.0, 640.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let hidden = PanelHint.Toggle { control: .ShowSidebar }
+    assert app.state.drawer == .Sidebar
+    assert hidden.bounds(app.state, app.scene) is .None
+    assert PanelHint.Code.bounds(app.state, app.scene) is .Some(r) && r.w == 56.0
+    assert PanelHint.Bots.bounds(app.state, app.scene) is .Some(r) && r.w == 56.0
+}
+
+test "both collapsed panel actions keep independent help over a bot conversation" {
+    let s = picker_workspace()
+    s.bots = true
+    s.sidebar = false
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 720.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let left = PanelHint.Toggle { control: .ShowSidebar }
+    let right = PanelHint.Toggle { control: .ShowInspector }
+    let .Some(a) = left.bounds(app.state, app.scene) else { assert false; return }
+    let .Some(b) = right.bounds(app.state, app.scene) else { assert false; return }
+    assert a.right() < b.x && b.y == a.y
+}

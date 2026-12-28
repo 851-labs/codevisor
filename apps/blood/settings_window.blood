@@ -2,6 +2,7 @@ namespace codevisor
 
 extern service SettingsHost {
     fn sidebar(host: u64, x: f32, y: f32, data: [u8]) -> u64 = "codevisor_blood_sidebar"
+    fn panel_help(host: u64, index: u64, area: [f32], text: [u8]) = "codevisor_panel_help"
     fn configure(host: u64) = "codevisor_configure_menu"
     fn release(host: u64) = "codevisor_release_menu"
     fn menu_bar(host: u64, enabled: u64) -> u64 = "codevisor_menu_bar"

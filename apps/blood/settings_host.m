@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 extern void *blood_mac_nswindow(uint64_t host);
+extern void codevisor_clear_panel_help(uint64_t host);
 extern uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible);
 extern uint64_t blood_ui_set_dock_icon_visible(uint64_t host, uint64_t visible);
 
@@ -50,6 +51,7 @@ void codevisor_configure_menu(uint64_t host) {
 
 void codevisor_release_menu(uint64_t host) {
     @autoreleasepool {
+        codevisor_clear_panel_help(host);
         [menuForHost(host, NO) detach];
     }
 }

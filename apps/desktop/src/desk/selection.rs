@@ -312,9 +312,10 @@ impl Desk {
         else {
             return;
         };
-        let focus = w
-            .focused(cx)
-            .filter(|handle| self.panels.drawer == Some(Side::Sidebar) && handle.is_rendered(w));
+        let picker = self.mode_picker_focused(w);
+        let focus = w.focused(cx).filter(|handle| {
+            (picker || self.panels.drawer == Some(Side::Sidebar)) && handle.is_rendered(w)
+        });
         self.cancel_selection();
         self.selection.keep_code = restore.fallback;
         match restore.target {
@@ -331,7 +332,8 @@ impl Desk {
             && self.can_use_sidebar(cx)
             && !w.has_active_prompt()
             && !w.has_active_dialog(cx)
-            && presentation.restore_sidebar(&mut self.panels, &self.state)
+            && (presentation.restore_sidebar(&mut self.panels, &self.state)
+                || (picker && self.docked_sidebar()))
         {
             focus.as_ref().unwrap_or(&self.focus).focus(w, cx);
             cx.notify();

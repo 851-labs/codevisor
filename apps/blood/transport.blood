@@ -165,7 +165,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
     }
 }
 
-fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
     if project_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if bot_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if command_bot_tick(mut s, requests, replies, tick, mut cmds) { return }
@@ -233,13 +233,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         finish_parameters(mut s, mut cmds)
     }
     if !s.reader.pending {
-        if s.bots {
-            let old = s.active_draft
-            switch_draft(mut s)
-            if old != s.active_draft && s.active_draft is .Some(i) && s.drawer == .Closed && s.menu == .Closed && !showing_picture(s) {
-                cmds.focus(draft_id(.Some(i)))
-            }
-        }
+        if s.bots { update_bot_draft(mut s, focused, mut cmds) }
         if ready_for_files(s.attachments) {
             stage_tick(mut s, requests, replies, false, mut cmds)
             if s.attachments.pending { return }
@@ -384,6 +378,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         let active = scene.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, kind, active)
+            panel_hints(state, scene, host, window.ui_scale())
             publish_source_cursor(mut window, state, scene, mut source_ime_active)
         }
         settings_present(mut panel, mut state, window, metal)
@@ -397,7 +392,8 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if scene.rect_of(ui.key("root")) is .Some(root) {
             state.lightbox.area = ui.Size { w: root.w, h: root.h }
         }
-        if state.menu == .Closed { state.commands.origin = scene.focused() }
+        let focused = scene.focused()
+        if state.menu == .Closed { state.commands.origin = focused }
         let gestures = begin_gestures(window, state)
         let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
             if (marked && composition_blocks(m)) || (composing && source_composition_blocks(m)) { return move cmds }
@@ -423,7 +419,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             }
             let tick = m is .Poll
             let next = on(mut s, move m, move cmds)
-            if live { read_views(mut s, requests, replies, tick, mut next) }
+            if live { read_views(mut s, requests, replies, tick, mut next, focused) }
             else if s.settings.write is .Some { preferences_tick(mut s.settings, requests, replies, tick, mut next) }
             move next
         })
@@ -480,7 +476,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             state.settings.server.dispatch = false
             ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move m, move cmds| {
                 let next = on(mut s, move m, move cmds)
-                if live { read_views(mut s, requests, replies, false, mut next) }
+                if live { read_views(mut s, requests, replies, false, mut next, focused) }
                 else { preferences_tick(mut s.settings, requests, replies, false, mut next) }
                 move next
             })

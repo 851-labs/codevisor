@@ -48,7 +48,7 @@ fn toggles_palette(key: &str, modifiers: Modifiers, mac: bool) -> bool {
     }
 }
 
-pub(super) fn label(shortcut: &KeybindingKeystroke, mac: bool) -> String {
+pub(crate) fn label(shortcut: &KeybindingKeystroke, mac: bool) -> String {
     let modifiers = shortcut.modifiers();
     let mut label = String::new();
     for (enabled, symbol, name) in [

@@ -1,6 +1,6 @@
 use super::Desk;
 use crate::{
-    controls::{keyboard_button, panel_toggle, toolbar_button},
+    controls::{keyboard_button, panel_icon, toolbar_button},
     desk::commands::Command,
     layout::Tree,
 };
@@ -110,14 +110,13 @@ impl Desk {
         let agent = self.presented_agent().cloned();
         let sidebar = self.bot_sidebar.read(cx);
         let button = if agent.is_some() || thread.is_some() {
-            panel_toggle(
+            toolbar_button(
                 "bot-page-navigation",
                 "Back to conversation",
-                "chevron.backward",
-                IconName::ChevronLeft,
                 cx.theme().background,
                 cx,
             )
+            .child(panel_icon("chevron.backward", IconName::ChevronLeft, cx))
         } else if sidebar.can_create_bot()
             && (self.workspace().is_some() || sidebar.has_conversations())
         {
