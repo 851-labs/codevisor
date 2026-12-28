@@ -98,6 +98,7 @@ impl Toggle {
             .id("preview")
             .h(px(32.))
             .w(px(39.))
+            .when(cfg!(target_os = "macos"), |d| d.pr(px(2.)))
             .role(Role::Button)
             .aria_label(title)
             .cursor_pointer()

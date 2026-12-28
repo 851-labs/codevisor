@@ -16,18 +16,18 @@ fn card_rim(face: ui.Rect, density: f32) -> ui.Rect {
 fn card_background(colors: Palette) -> ui.Style {
     ui.Style {
         radius: CARD_RADIUS
-        shadow_alpha: if colors.dark { 0.18 } else { 0.093 }
+        shadow_alpha: if colors.dark { 0.11 } else { 0.093 }
         shadow_blur: 12.0
         shadow_dy: 6.0
-        bg: .Some(ink(colors.card))
+        bg: .Some(ink(if colors.dark { colors.surface } else { colors.card }))
     }
 }
 
 fn card_lighting(colors: Palette, face: ui.Rect, density: f32, mut v: ui.View<Msg>, radius: f32 = CARD_RADIUS) {
     if face.w <= 0.0 || face.h <= 0.0 { return }
     let edge = card_rim(face, density)
-    let rim = if colors.dark { ink(colors.border) } else { ink(0xe7e7e7) }
-    let side = if colors.dark { ink(colors.border) } else { ink(0xb8b8b8) }
+    let rim = if colors.dark { ink(colors.surface) } else { ink(0xe7e7e7) }
+    let side = if colors.dark { ink(0x0a0b10) } else { ink(0xb8b8b8) }
     let _ = v.paint_rect(ui.PaintRect { at: edge, radius: radius + 0.5, fill: rim })
     let edge_side = ui.Rect.new(edge.x, face.y, edge.w, face.h)
     let _ = v.paint_rect(ui.PaintRect { at: edge_side, radius, fill: side })
@@ -37,10 +37,13 @@ fn card_lighting(colors: Palette, face: ui.Rect, density: f32, mut v: ui.View<Ms
         v.stack("paper", ui.Box { h: .Fill, style: clip }) { mut v =>
             let shade = ink(colors.card_top)
             let paper = ink(colors.card)
-            let light = if colors.dark { shade } else { ink(0xffffff) }
-            v.col("top", ui.Box { h: .Fixed(23.0) }) { mut v =>
-                wash(mut v, "highlight", light, shade, 9.0)
-                wash(mut v, "falloff", shade, paper, 14.0)
+            if colors.dark {
+                dark_reflection(mut v, shade, paper, 1.0 / std.num.max(density, 1.0))
+            } else {
+                v.col("top", ui.Box { h: .Fixed(23.0) }) { mut v =>
+                    wash(mut v, "highlight", ink(0xffffff), shade, 9.0)
+                    wash(mut v, "falloff", shade, paper, 14.0)
+                }
             }
             let tint = ui.Color.from_rgb(colors.card_top, 0.0)
             let reach = std.num.min(SIDE_SHADE, face.w * 0.5)
@@ -50,6 +53,19 @@ fn card_lighting(colors: Palette, face: ui.Rect, density: f32, mut v: ui.View<Ms
                 shade_edge(mut v, "trailing", tint, shade, reach)
             }
         }
+    }
+}
+
+priv fn dark_reflection(mut v: ui.View<Msg>, shade: ui.Color, paper: ui.Color, pixel: f32) {
+    let glint = ink(0x616475)
+    let reflection = ink(0x444756)
+    v.col("reflection", ui.Box { h: .Fill }) { mut v =>
+        wash(mut v, "rim-top", glint, glint, pixel)
+        wash(mut v, "top", reflection, shade, 5.0)
+        wash(mut v, "falloff", shade, paper, 14.0)
+        v.space()
+        wash(mut v, "bottom", paper, reflection, 5.0)
+        wash(mut v, "rim-bottom", glint, glint, pixel)
     }
 }
 

@@ -133,7 +133,7 @@ priv fn ChipLayout.model_chip(layout: ChipLayout, s: State, icon: Option<u64>, n
             }
         }
         if layout.model > 0.0 {
-            let tint = if chosen { s.colors.label } else { s.colors.inactive }
+            let tint = if chosen { s.colors.label } else { s.colors.composer_icon }
             compact(mut v, "label", name, CHIP_FONT, ui.FACE_REGULAR, layout.model, tint)
             v.decorative()
         }
@@ -156,7 +156,7 @@ priv fn ChipLayout.settings_chip(layout: ChipLayout, s: State, summary: str, mod
                 v.describe_click_label("Model parameters")
             }
             v.describe(0u8, "Model parameters, ${summary}")
-            compact(mut v, "effort", summary, CHIP_FONT, ui.FACE_REGULAR, layout.parameter, s.colors.inactive)
+            compact(mut v, "effort", summary, CHIP_FONT, ui.FACE_REGULAR, layout.parameter, s.colors.composer_icon)
             v.decorative()
         }
     }

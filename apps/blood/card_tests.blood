@@ -38,3 +38,31 @@ test "density changes keep the model control clickable at the same point in a gr
         assert s.draft.value() == "Keep this\nSecond line\nThird line"
     }
 }
+
+test "the dark composer and selection stay distinct on the Mac window and sidebar" {
+    let c = palette(true)
+    assert c.surface == 0x20222e && c.panel == 0x23263c && c.selected == 0x3f4155
+    let card = card_background(c)
+    let .Some(bg) = card.bg else { assert false; return }
+    assert c.card == 0x3c3e4d && c.card_top != c.card
+    let observed = ink(c.surface)
+    assert bg.r == observed.r && bg.g == observed.g && bg.b == observed.b
+    assert card.radius == CARD_RADIUS && c.input != c.card && c.segment != c.selected
+}
+
+test "the sidebar symbol stays centered without moving its hit area" {
+    let s = picker_sample()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let key = content_id().child("sidebar").child("header").child("toggle")
+    for dark in [false, true] {
+        s.colors = palette(dark)
+        scene.invalidate()
+        picker_step(mut s, mut scene, mut shell)
+        let .Some(hit) = scene.rect_of(key.child("button")) else { assert false; return }
+        let .Some(icon) = scene.rect_of(key.child("face").child("icon")) else { assert false; return }
+        assert hit.x == 225.0 && hit.y == 7.0 && hit.w == 38.0 && hit.h == 38.0
+        assert icon.x + icon.w / 2.0 == hit.x + hit.w / 2.0
+        assert icon.y + icon.h / 2.0 == hit.y + hit.h / 2.0
+    }
+}

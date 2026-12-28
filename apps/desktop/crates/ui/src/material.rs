@@ -226,13 +226,12 @@ fn polished(body: Div, backdrop: Hsla, cx: &App) -> Div {
     let dark = cx.theme().is_dark();
     let tone = |gray| Hsla::from(rgb(gray)).opacity(0.6);
     let (center, lower, gloss, rim, edge) = if dark {
-        (
-            white().opacity(0.075),
-            white().opacity(0.115),
-            0.05,
-            0.12,
-            0.34,
-        )
+        let tint = Hsla::from(rgb(if backdrop == cx.theme().sidebar {
+            0xc6cdff
+        } else {
+            0xc3c8e8
+        }));
+        (tint.opacity(0.17), tint.opacity(0.175), 0.055, 0.18, 0.012)
     } else {
         (tone(0xf3f3f3), tone(0xfcfcfc), 0.54, 0.91, 0.085)
     };
@@ -244,9 +243,9 @@ fn polished(body: Div, backdrop: Hsla, cx: &App) -> Div {
     let sheen = gpui::linear_gradient(
         180.,
         gpui::linear_color_stop(white().opacity(gloss), 0.),
-        gpui::linear_color_stop(white().opacity(0.), 0.32),
+        gpui::linear_color_stop(white().opacity(0.), if dark { 0.16 } else { 0.32 }),
     );
-    let halo = black().opacity(if dark { 0.16 } else { 0.02 });
+    let halo = black().opacity(if dark { 0.026 } else { 0.02 });
     body.rounded_full()
         .bg(surface)
         .shadow(vec![
@@ -272,9 +271,59 @@ pub fn elevated(panel: Div, cx: &App) -> Div {
     panel.shadow(elevation(cx))
 }
 
+pub fn composer_ink(cx: &App) -> Hsla {
+    if cx.theme().is_dark() {
+        rgb(0x888a9a).into()
+    } else {
+        secondary(cx)
+    }
+}
+
+pub fn composer_fill(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if theme.is_dark() {
+        theme.background.blend(gpui::rgba(0xdadfff26).into())
+    } else {
+        theme.background.blend(theme.foreground.opacity(0.004))
+    }
+}
+
+pub fn location_surface(body: Div, cx: &App) -> Div {
+    if cx.theme().is_dark() {
+        return elevated(body, cx).bg(composer_fill(cx));
+    }
+    let tint = |alpha| {
+        cx.theme()
+            .background
+            .blend(cx.theme().foreground.opacity(alpha))
+    };
+    elevated(body, cx).bg(gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(tint(0.027), 0.3),
+        gpui::linear_color_stop(tint(0.01), 0.78),
+    ))
+}
+
 fn elevation(cx: &App) -> Vec<BoxShadow> {
-    let alpha = if cx.theme().is_dark() { 0.18 } else { 0.045 };
-    surface_shadows(cx, 6., alpha)
+    if !cx.theme().is_dark() {
+        return surface_shadows(cx, 6., 0.045);
+    }
+    let edge = black().opacity(0.67);
+    let rim = white().opacity(0.175);
+    let glow = white().opacity(0.056);
+    vec![
+        BoxShadow::new(px(0.), px(5.), black().opacity(0.066)).blur_radius(px(8.)),
+        BoxShadow::new(px(-1.), px(0.), edge),
+        BoxShadow::new(px(1.), px(0.), edge),
+        BoxShadow::new(px(0.), px(1.), rim).inset(),
+        BoxShadow::new(px(0.), px(-1.), rim).inset(),
+        BoxShadow::new(px(0.), px(2.), glow)
+            .blur_radius(px(2.5))
+            .inset(),
+        BoxShadow::new(px(0.), px(-2.), glow)
+            .blur_radius(px(2.5))
+            .inset(),
+    ]
 }
 
 fn surface_shadows(cx: &App, blur: f32, opacity: f32) -> Vec<BoxShadow> {
@@ -302,7 +351,10 @@ pub fn raised_card(panel: Div, cx: &App) -> Div {
 
 fn card_surface(panel: Div, mut shadows: Vec<BoxShadow>, cx: &App) -> Div {
     let theme = cx.theme();
-    let paper = theme.background.blend(theme.foreground.opacity(0.004));
+    let paper = composer_fill(cx);
+    if theme.is_dark() {
+        return panel.bg(paper).shadow(shadows);
+    }
     let wash = theme.foreground.opacity(0.032);
     shadows.extend([
         BoxShadow::new(px(0.), px(9.), wash)

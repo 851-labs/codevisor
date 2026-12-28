@@ -7,23 +7,13 @@ use gpui_kit_assets::IconName;
 
 impl Launcher {
     pub(super) fn run_controls(&self, cx: &Context<Self>) -> Div {
-        let tint = |alpha| {
-            cx.theme()
-                .background
-                .blend(cx.theme().foreground.opacity(alpha))
-        };
-        let group = material::elevated(row(), cx)
+        let group = material::location_surface(row(), cx)
             .group("project-choices")
             .min_w_0()
             .gap(px(4.))
             .px(px(6.))
             .py(px(4.))
             .rounded_full()
-            .bg(gpui::linear_gradient(
-                180.,
-                gpui::linear_color_stop(tint(0.027), 0.3),
-                gpui::linear_color_stop(tint(0.01), 0.78),
-            ))
             .when_some(self.machine_control(cx), |group, picker| {
                 group
                     .child(picker)

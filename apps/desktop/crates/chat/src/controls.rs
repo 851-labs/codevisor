@@ -10,7 +10,11 @@ pub fn surface(cx: &App) -> Div {
         .min_w_0()
         .rounded(px(radius))
         .border_1()
-        .border_color(cx.theme().background)
+        .border_color(if cx.theme().is_dark() {
+            gpui::transparent_black()
+        } else {
+            cx.theme().background
+        })
         .relative()
 }
 
@@ -19,7 +23,7 @@ pub fn attach_icon(cx: &App) -> desktop_ui::SystemIcon {
         .points(14)
         .physical_size()
         .weight(FontWeight::MEDIUM)
-        .color(material::secondary(cx))
+        .color(material::composer_ink(cx))
 }
 
 pub(crate) fn tool(
@@ -83,7 +87,7 @@ pub(crate) fn submit(
     } else {
         button = button
             .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
-            .bg(material::label(cx).opacity(if theme.is_dark() { 0.1 } else { 0.04 }))
+            .bg(material::label(cx).opacity(if theme.is_dark() { 0.046 } else { 0.04 }))
             .text_color(material::label(cx).opacity(0.19));
     }
     button

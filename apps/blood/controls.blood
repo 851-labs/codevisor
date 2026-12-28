@@ -17,6 +17,7 @@ struct IconButton {
     image: ui.ImageId = ui.ImageId.none()
     size: f32 = 26.0
     width: f32 = 0.0
+    inset: ui.Insets = ui.Insets.zero()
     face: f32
     side: f32
     weight: u8 = 0
@@ -30,7 +31,7 @@ fn icon_button(mut v: ui.View<Msg>, key: str, b: IconButton, move msg: Msg) {
     let w = if b.width > 0.0 { b.width } else { b.size }
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(b.size), style: b.surface }) { mut v =>
         if b.plate is .Some(plate) { plate.button(mut v, w, b.size) }
-        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: b.inset }) { mut v =>
             if b.image.is_none() { weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color) }
             else { v.image("icon", ui.Size { w: b.side, h: b.side }, b.image) }
         }
@@ -166,7 +167,7 @@ fn describe_choice(mut v: ui.View<Msg>, label: str, active: bool) {
 priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {
     let bg = if selected { ink(colors.segment) } else { ui.Color.clear() }
     let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { bg } else { ink(colors.hover) }), radius: 15.0 })
-    let pad = ui.Insets { left: if bots { 2.0 } else { 0.25 } }
+    let pad = ui.Insets { left: if bots { 0.5 } else { 0.25 } }
     v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, pad, style }) { mut v =>
         v.on_click(.Mode { bots })
         describe_choice(mut v, title, selected)

@@ -57,7 +57,7 @@ impl PickerChip<'_> {
             Self::Mode(title) => ("choose-mode", "Mode", title),
         };
         let picker = picker.filter(|picker| picker.read(cx).kind() == kind);
-        let muted = material::secondary(cx);
+        let muted = material::composer_ink(cx);
         let label = material::control(cx);
         let label = match self {
             Self::Model(Some((harness, _))) => label.child(

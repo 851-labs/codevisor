@@ -22,13 +22,14 @@ fn file_action_items(s: State, preview: bool, mut v: ui.View<Msg>) {
             width: 39.0
             face: 22.0
             side: 28.0
+            inset: ui.Insets { right: 2.0 }
             image: s.toolbar_icons.preview.image
             weight: if rendered { 0 } else { 1 }
             color: s.colors.primary
         }
         icon_button(mut v, "preview", button, .PreviewFile { route: s.reader.wanted.clone() })
     }
-    let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 36.0, face: 16.5, side: 24.0, image: s.toolbar_icons.actions.image, weight: 1, color: s.colors.primary }
+    let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 36.0, face: 16.5, side: 21.0, inset: ui.Insets { left: 2.0 }, image: s.toolbar_icons.actions.image, weight: 1, color: s.colors.primary }
     icon_button(mut v, "more", more, .Open { menu: .File })
 }
 

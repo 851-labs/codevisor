@@ -31,7 +31,8 @@ pub fn sidebar(cx: &App) -> Hsla {
 }
 
 pub fn selected(cx: &App) -> Hsla {
-    cx.theme().sidebar_accent
+    let theme = cx.theme();
+    theme.sidebar.blend(theme.sidebar_accent)
 }
 
 pub struct SidebarInk {
@@ -107,7 +108,7 @@ fn form_controls(theme: &mut Theme) {
 
 fn surfaces(theme: &mut Theme, window: Option<Hsla>) {
     let dark = theme.is_dark();
-    let tint: Hsla = rgba(0x4150da14).into();
+    let tint: Hsla = rgba(0x3d50e714).into();
     let pane_tint = if dark {
         tint
     } else {
@@ -127,7 +128,7 @@ fn surfaces(theme: &mut Theme, window: Option<Hsla>) {
     theme.background = pane;
     theme.sidebar = pane.blend(sidebar_tint);
     theme.sidebar_foreground = theme.foreground;
-    theme.sidebar_accent = theme.foreground.opacity(0.14);
+    theme.sidebar_accent = theme.foreground.opacity(if dark { 0.144 } else { 0.14 });
     theme.sidebar_accent_foreground = theme.foreground;
     theme.sidebar_border = theme.border;
 }
@@ -372,6 +373,24 @@ mod tests {
                 syntax.style("emphasis").unwrap().font_style,
                 Some(FontStyle::Italic)
             );
+        }
+    }
+
+    #[test]
+    fn default_dark_surfaces_match_the_mac_window_and_its_sidebar() {
+        for window in [None, Some(rgb(0x1e1e1e).into())] {
+            let theme = palette(ThemeMode::Dark, window);
+            let pixels = |color: Hsla| {
+                let Rgba { r, g, b, .. } = color.into();
+                [r, g, b].map(|component| (component * 255.).round() as u8)
+            };
+            assert_eq!(pixels(theme.background), [32, 34, 46]);
+            assert_eq!(pixels(theme.sidebar), [35, 38, 60]);
+            assert_eq!(
+                pixels(theme.sidebar.blend(theme.sidebar_accent)),
+                [63, 65, 85]
+            );
+            assert_readable(theme.muted_foreground, theme.sidebar);
         }
     }
 
