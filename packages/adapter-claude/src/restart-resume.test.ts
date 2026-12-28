@@ -93,10 +93,11 @@ describe("pausing Claude for a Codevisor restart", () => {
   })
 
   it("relaunches with Claude's interrupted-turn resume and the notice as its hidden prompt", async () => {
-    const resumed = await resumedLaunch(resumingVersion, notice)
+    const resumed = await resumedLaunch(resumingVersion, { ...notice, modeId: "plan" })
     const plain = await resumedLaunch(resumingVersion)
     const tooOld = await resumedLaunch(async () => "2.1.310", notice)
 
+    expect(resumed.options?.permissionMode).toBe("plan")
     expect(resumed.options?.env).toMatchObject({
       CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
       CLAUDE_CODE_RESUME_PROMPT: notice.notice,

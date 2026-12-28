@@ -1,5 +1,7 @@
 export * from "./http.js"
 export * from "./services.js"
+export { makeMachineStatsSampler, type MachineStatsSampler } from "./machine-stats.js"
+export { routeMachineStats } from "./machine-stats-route.js"
 export { routeFs, filesystemMimeType } from "./fs-routes.js"
 export { routeFileDocuments } from "./file-documents.js"
 export { cachedPullRequest } from "./git-review.js"

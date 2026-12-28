@@ -11,6 +11,15 @@
       "types": "./dist/gateway-core.d.ts",
       "import": "./dist/gateway-core.js"
     },
+    "./plugin-apps": {
+      "@codevisor/source": "./src/mcp-plugin-apps.ts",
+      "types": "./dist/mcp-plugin-apps.d.ts",
+      "import": "./dist/mcp-plugin-apps.js"
+    },
+    "./sandbox-results": {
+      "types": "./dist/mcp-sandbox-results.d.ts",
+      "import": "./dist/mcp-sandbox-results.js"
+    },
     "./oauth-grant": {
       "@codevisor/source": "./src/mcp-oauth-grant.ts",
       "types": "./dist/mcp-oauth-grant.d.ts",

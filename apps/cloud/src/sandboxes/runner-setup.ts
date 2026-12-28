@@ -31,7 +31,19 @@ export const runnerAccount = async (
 const codexAccount = (environment: MachineEnvironment, pinned?: string) =>
   runnerAccount(environment, "codex", pinned)
 
-const githubRepo = /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/?$/i
+const githubRepo = (url: string) =>
+  /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/?$/i.test(url) &&
+  !url.split("/").some((part) => part === "." || part === "..")
+
+export const runnerGitToken = async (environment: MachineEnvironment, repoUrl?: string) => {
+  if (!repoUrl) return undefined
+  if (!githubRepo(repoUrl)) throw new SandboxFailure(400, "Unsupported runner repository")
+
+  const signIns = await environment.gitSignIns()
+  const token = signIns.find((entry) => entry.host.toLowerCase() === "github.com")?.token
+  if (token && /^[!-~]+$/.test(token)) return token
+  return undefined
+}
 
 export const runnerCredential = async (
   environment: MachineEnvironment,
@@ -44,7 +56,7 @@ export const runnerCredential = async (
   return account.credential
 }
 
-const runnerHost = (sandbox: StoredSandbox, platform: unknown) =>
+export const runnerHost = (sandbox: StoredSandbox, platform: unknown) =>
   platform === "linux" &&
   sandbox.createdOn === "codevisor-cloud" &&
   isCloudHostedSandboxProvider(sandbox.provider)
@@ -62,7 +74,7 @@ export const runnerPlan = (sandbox: StoredSandbox, platform: unknown) => {
     !sandbox.restoreFrom &&
     !sandbox.restoresWorkspace &&
     !sandbox.replacingDevice &&
-    (!sandbox.repoUrl || githubRepo.test(sandbox.repoUrl))
+    (!sandbox.repoUrl || githubRepo(sandbox.repoUrl))
   return eligible ? "candidate" : "server"
 }
 
@@ -117,13 +129,7 @@ export const setupForRunner = async (
   if (typeof chatKey !== "string")
     throw new SandboxFailure(409, "The sandbox has no saved chat key")
   const { repoUrl } = workspace ?? sandbox
-  if (repoUrl && !githubRepo.test(repoUrl))
-    throw new SandboxFailure(400, "Unsupported runner repository")
-  let gitToken: string | undefined
-  if (repoUrl)
-    gitToken = (await deps.environment.gitSignIns()).find(
-      (signIn) => signIn.host.toLowerCase() === "github.com"
-    )?.token
+  const gitToken = await runnerGitToken(deps.environment, repoUrl)
   return {
     accountId: account.accountId,
     credentialId: account.credential.id,

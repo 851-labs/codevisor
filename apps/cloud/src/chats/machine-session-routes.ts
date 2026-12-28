@@ -17,7 +17,7 @@ import {
 import { pendingQuestionFromRaw } from "@codevisor/chat-store"
 import { chatAddress, chatCipher, ChatKeyRejected } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
-import { cloudChat, cloudChatItem, cloudChatPrompt } from "@codevisor/cloud-db/schema"
+import { cloudChatItem, cloudChatPrompt } from "@codevisor/cloud-db/schema"
 import { and, eq } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 import { Hono, type Context } from "hono"
@@ -26,6 +26,7 @@ import { z } from "zod"
 
 import { requireMachine, type MachineEnv } from "../machine-auth.js"
 import { answerFailure, SandboxFailure } from "../sandboxes/errors.js"
+import { runnerPlugins } from "../sandboxes/runner-plugins.js"
 import { sessionBody } from "./chat-body.js"
 import { sendCommand } from "./chat-command-routes.js"
 import { sessionDetails } from "./chat-details.js"
@@ -33,12 +34,12 @@ import { sendChatPrompt } from "./chat-prompt-routes.js"
 import { promptQueue } from "./chat-prompts.js"
 import { afterCommit, decodedKey } from "./chat-routes.js"
 import { changeQueue } from "./machine-queue.js"
+import { changeMachineSession, RenameWorkspace } from "./machine-session-changes.js"
 import {
   openMachineSession,
   machineNavigation,
   loadSession,
   saveSessionValues,
-  updateMachineSession,
   sessionEvents,
   sessionSummary,
   sessionTranscript,
@@ -49,9 +50,12 @@ import { assertOpenAgent } from "./runner-agent-archive.js"
 import {
   archiveRunnerAgent,
   runnerAgents,
+  runnerAgentAccess,
   claudeToken,
   runnerAgentStatus
 } from "./runner-agents.js"
+import { readRunnerControls } from "./runner-controls.js"
+import { forkRunnerSession } from "./runner-fork.js"
 
 type SessionContext = Context<MachineEnv>
 const sessionPath = "/api/machine/sessions/:chatId"
@@ -107,6 +111,30 @@ machineSessionRoutes.post(`${sessionPath}/agents`, (c) =>
   )
 )
 
+machineSessionRoutes.post(`${sessionPath}/plugins`, (c) =>
+  respond(c, async (access) =>
+    runnerPlugins(c.env, access, await c.req.json().catch(() => undefined), c.req.raw.signal)
+  )
+)
+
+machineSessionRoutes.post(`${sessionPath}/agent-access`, (c) =>
+  respond(c, async (access) =>
+    runnerAgentAccess(
+      c.env,
+      access,
+      await bodyOf(c, Schema.Struct({ rejected: Schema.optional(Schema.String) }))
+    )
+  )
+)
+
+machineSessionRoutes.get(`${sessionPath}/controls`, (c) =>
+  respond(c, (access) => c.env.DB.transaction((tx) => readRunnerControls(tx, access)))
+)
+
+machineSessionRoutes.post(`${sessionPath}/fork`, (c) =>
+  respond(c, (access) => forkRunnerSession(c.env, c.req.raw, access))
+)
+
 machineSessionRoutes.post(`${sessionPath}/claude-token`, (c) =>
   respond(c, async (access) =>
     claudeToken(
@@ -119,6 +147,13 @@ machineSessionRoutes.post(`${sessionPath}/claude-token`, (c) =>
 
 machineSessionRoutes.get(`${sessionPath}/navigation`, (c) =>
   respond(c, (access) => c.env.DB.transaction((tx) => machineNavigation(tx, access)))
+)
+
+machineSessionRoutes.post(`${sessionPath}/rename-workspace`, (c) =>
+  respond(c, async (access) => {
+    const rename = await bodyOf(c, RenameWorkspace)
+    return changeMachineSession(c.env, c.req.raw, access, { kind: "rename-workspace", rename })
+  })
 )
 
 machineSessionRoutes.get(`${sessionPath}/agent`, (c) =>
@@ -139,6 +174,9 @@ machineSessionRoutes.get(`${sessionPath}/detail`, (c) =>
       return Schema.decodeUnknownSync(SessionDetail)({
         session,
         conversation: page.items,
+        goal: page.goal,
+        sessionPlan: page.sessionPlan,
+        backgroundTasks: page.backgroundTasks,
         promptQueue: await promptQueue(tx, access.cipher, access.chatId),
         eventCursor: page.eventCursor,
         hasMore: page.hasMore,
@@ -259,7 +297,7 @@ machineSessionRoutes.get(`${sessionPath}/events`, (c) =>
 machineSessionRoutes.post(`${sessionPath}/update`, (c) =>
   respond(c, async (access) => {
     const update = await bodyOf(c, UpdateSessionRequest)
-    return c.env.DB.transaction((tx) => updateMachineSession(tx, access, update))
+    return changeMachineSession(c.env, c.req.raw, access, { kind: "update", update })
   })
 )
 
@@ -287,22 +325,18 @@ machineSessionRoutes.post(`${sessionPath}/config`, (c) =>
 machineSessionRoutes.post(`${sessionPath}/read`, (c) =>
   respond(c, async (access) => {
     const { throughSequence } = await bodyOf(c, MarkSessionReadRequest)
-    if (!Number.isSafeInteger(throughSequence) || throughSequence < 0)
-      throw new SandboxFailure(400, "Invalid read cursor")
-    return c.env.DB.transaction(async (tx) => {
-      const loaded = await loadSession(tx, access, "update")
-      const summary = sessionSummary(loaded)
-      const lastSeenRevision = Math.max(
-        loaded.chat.lastSeenRevision,
-        Math.min(throughSequence, summary.latestAttentionSequence ?? 0)
-      )
-      await tx
-        .update(cloudChat)
-        .set({ lastSeenRevision })
-        .where(eq(cloudChat.chatId, access.chatId))
-      return sessionSummary({ ...loaded, chat: { ...loaded.chat, lastSeenRevision } })
-    })
+    return changeMachineSession(c.env, c.req.raw, access, { kind: "read", throughSequence })
   })
+)
+
+machineSessionRoutes.post(`${sessionPath}/unread`, (c) =>
+  respond(c, (access) => changeMachineSession(c.env, c.req.raw, access, { kind: "unread" }))
+)
+
+machineSessionRoutes.post(`${sessionPath}/clear-plan-approval`, (c) =>
+  respond(c, (access) =>
+    changeMachineSession(c.env, c.req.raw, access, { kind: "clear-plan-approval" })
+  )
 )
 
 const previousDelivery = async (
@@ -353,6 +387,7 @@ machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
           promptId,
           {
             text: body.text,
+            ...(c.req.query("event") === "1" && { origin: "system" as const }),
             ...sentByAgentFields(sentByAgentOf(body)),
             ...(refs.data.length ? { attachments: refs.data } : {})
           },

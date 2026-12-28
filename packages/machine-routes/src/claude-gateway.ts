@@ -85,6 +85,9 @@ export const makeClaudeGateway = (options: {
     register: (id: string, accessToken: string) => {
       credentials.set(digest(accessToken), id)
     },
+    revoke: (accessToken: string) => {
+      credentials.delete(digest(accessToken))
+    },
     forget: (id: string) => {
       for (const [key, value] of credentials) if (value === id) credentials.delete(key)
     },

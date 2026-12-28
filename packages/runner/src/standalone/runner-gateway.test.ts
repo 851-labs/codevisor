@@ -1,10 +1,20 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import { GATEWAY_CHANNEL_TYPE, type Project } from "@codevisor/api"
 import type { ChannelPeer, IncomingChannel } from "@codevisor/cloud-client"
 import { HttpFailure } from "@codevisor/machine-routes"
+import { makeLocalCheckouts } from "@codevisor/worktrees"
 import { Schema } from "effect"
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 
+import { openChatBindings } from "./chat-bindings.js"
 import { runnerGateway } from "./runner-gateway.js"
+import { runnerMachineTools } from "./runner-machine-tools.js"
+import { runnerPlugins } from "./runner-plugins.js"
+import { runnerShell } from "./runner-shell.js"
+import type { sessionRequest } from "./session-routes.js"
 
 const project: Project = {
   id: crypto.randomUUID(),
@@ -43,47 +53,79 @@ const read = Schema.decodeUnknownSync(
 )
 const setup = () => {
   const calls: unknown[] = []
-  const handle = runnerGateway(
-    async (chat, action, query, body) => {
-      calls.push({ chat, action, query, body })
-      if (action === "navigation") return [agent]
-      if (action === "archive" && chat === id.toUpperCase())
-        return { agentId: chat, archived: true }
-      if (chat !== id) throw new HttpFailure(404, "Missing chat")
-      if (action === "agent") return { agentId: id, state: "working", lastReply: "hello" }
-      if (action === "queue" && Object(body).action === "edit")
-        return { id: "q", sessionId: id, text: "changed", createdAt: "now", updatedAt: "now" }
-      if (action === "queue" && Object(body).action === "reorder") return []
-      if (action === "queue" && !body)
-        return [{ id: "q", sessionId: id, text: "queued", createdAt: "now", updatedAt: "now" }]
-      if (action === "prompt" || action === "queue")
-        return { accepted: true, sessionId: id, delivered: "steered" }
-      if (action === "transcript")
-        return {
-          items: [
-            {
-              id: "row",
-              sessionId: id,
-              role: "user",
-              text: "hello",
-              createdAt: "now",
-              sequence: 1,
-              updatedAt: "now",
-              revision: 1,
-              isGenerating: false,
-              hasDetails: false
-            }
-          ],
-          eventCursor: 2,
-          hasMore: true,
-          nextBefore: "earlier",
-          hasNewer: false,
-          stateUpdates: [],
-          setupActivities: []
+  const request: ReturnType<typeof sessionRequest> = async (chat, action, query, body) => {
+    calls.push({ chat, action, query, body })
+    if (action === "plugins")
+      return [
+        {
+          id: project.id,
+          name: "Fal",
+          transport: "http",
+          auth: "mcpOAuth",
+          authType: "oauth",
+          accounts: [],
+          connectionState: "connected",
+          tools: [{ name: "search_models", inputSchema: { type: "object" } }]
         }
-      return { queued: true }
-    },
+      ]
+    if (action === "navigation") return [agent]
+    if (action === "archive" && chat === id.toUpperCase()) return { agentId: chat, archived: true }
+    if (chat !== id) throw new HttpFailure(404, "Missing chat")
+    if (action === "agent") return { agentId: id, state: "working", lastReply: "hello" }
+    if (action === "queue" && Object(body).action === "edit")
+      return { id: "q", sessionId: id, text: "changed", createdAt: "now", updatedAt: "now" }
+    if (action === "queue" && Object(body).action === "reorder") return []
+    if (action === "queue" && !body)
+      return [{ id: "q", sessionId: id, text: "queued", createdAt: "now", updatedAt: "now" }]
+    if (action === "prompt" || action === "queue")
+      return { accepted: true, sessionId: id, delivered: "steered" }
+    if (action === "transcript")
+      return {
+        items: [
+          {
+            id: "row",
+            sessionId: id,
+            role: "user",
+            text: "hello",
+            createdAt: "now",
+            sequence: 1,
+            updatedAt: "now",
+            revision: 1,
+            isGenerating: false,
+            hasDetails: false
+          }
+        ],
+        eventCursor: 2,
+        hasMore: true,
+        nextBefore: "earlier",
+        hasNewer: false,
+        stateUpdates: [],
+        setupActivities: []
+      }
+    return { queued: true }
+  }
+  const dataDir = mkdtempSync(join(tmpdir(), "paired-gateway-"))
+  const shell = runnerShell({ dataDir })
+  onTestFinished(async () => {
+    await shell.close()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+  const tools = runnerMachineTools({
+    bindings: openChatBindings(dataDir),
+    shell,
+    request,
     project,
+    machine: { id: "runner", name: "Sandbox" },
+    baseUrl: () => "http://localhost",
+    savedSkills: async () => [],
+    plugins: (chat) => runnerPlugins(request, chat),
+    checkouts: makeLocalCheckouts({
+      gitEnvironment: async () => process.env,
+      findPullRequest: async () => undefined
+    })
+  })
+  const handle = runnerGateway(
+    tools.invoke,
     () => [presence],
     () => undefined
   )
@@ -119,7 +161,7 @@ const setup = () => {
       {
         kind: "chunk",
         data: JSON.stringify({
-          path: "codevisor." + tool,
+          path: tool === "search" ? tool : "codevisor." + tool,
           args,
           origin: { machineId, sessionId: "source", machineName: "Mac" }
         })
@@ -209,4 +251,13 @@ it("uses verified sender identity and normal prompt and queue operations", async
   expect(await call("agents.archive", args)).toMatchObject({
     result: { result: { agentId: id.toUpperCase(), archived: true } }
   })
+})
+
+it("finds enabled sandbox plugins over the paired channel using the local workspace identity", async () => {
+  const { call, calls } = setup()
+  expect(await call("search", { query: "Fal", limit: 1 })).toMatchObject({
+    status: 200,
+    result: { result: { items: [{ path: project.id + ".search_models" }] } }
+  })
+  expect(calls.at(-1)).toMatchObject({ chat: id, action: "plugins", body: { action: "catalog" } })
 })

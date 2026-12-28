@@ -14,6 +14,7 @@ import { HttpFailure } from "@codevisor/machine-routes"
 import { Schema } from "effect"
 import { z } from "zod"
 
+import type { MachineTool } from "./runner-machine-tools.js"
 import type { sessionRequest } from "./session-routes.js"
 
 const invocation = z.object({
@@ -73,17 +74,17 @@ const summary = (session: SessionSummary): AgentSummary => {
   }
 }
 
-const list = (
-  project: Project,
-  sessions: ReadonlyArray<SessionSummary>,
-  args: z.infer<typeof filters>
+export const listAgents = (
+  project: Pick<Project, "id" | "name">,
+  sessions: ReadonlyArray<AgentSummary>,
+  input: Record<string, unknown>
 ) => {
+  const args = filters.parse(input)
   const { project: target, label, createdByAgentId, state } = args
   const offset = Number(args.next ?? 0)
   if (!Number.isSafeInteger(offset)) throw new HttpFailure(400, "Invalid cursor")
   if (target && target !== project.id && target !== project.name) return { items: [] }
   const items = sessions
-    .map(summary)
     .filter((item) => {
       if (state && item.state !== state) return false
       if (createdByAgentId && item.createdByAgentId !== createdByAgentId) return false
@@ -97,19 +98,18 @@ const list = (
   return { items: items.slice(offset, end), ...(end < items.length ? { next: String(end) } : {}) }
 }
 
-const invoke = async (
+export const invokeAgent = async (
   project: Project,
   request: ReturnType<typeof sessionRequest>,
   { path, args, origin }: z.infer<typeof invocation>
 ) => {
   if (path === "codevisor.agents.list") {
-    const filter = filters.parse(args)
-    return list(
+    return listAgents(
       project,
       Schema.decodeUnknownSync(Schema.Array(SessionSummary))(
         await request(project.id, "navigation", "")
-      ),
-      filter
+      ).map(summary),
+      args
     )
   }
   if (!path.startsWith("codevisor.agents."))
@@ -202,8 +202,7 @@ const accepted = (value: unknown) => {
 }
 
 export const runnerGateway = (
-  request: ReturnType<typeof sessionRequest>,
-  project: Project,
+  machineTool: MachineTool,
   machines: () => ReadonlyArray<CloudMachinePresence> | undefined,
   log: (line: string) => void
 ) =>
@@ -218,7 +217,12 @@ export const runnerGateway = (
       if ((caller.serverId ?? "cloud:" + caller.deviceId) !== call.origin.machineId)
         throw new HttpFailure(403, "Machine identity mismatch")
       signal.throwIfAborted()
-      const result = await invoke(project, request, call)
+      const result = await machineTool(
+        call.path,
+        call.args,
+        { ...call.origin, machineName: caller.name },
+        signal
+      )
       return { status: 200, body: JSON.stringify({ result }) }
     } catch (cause) {
       if (cause instanceof HttpFailure)

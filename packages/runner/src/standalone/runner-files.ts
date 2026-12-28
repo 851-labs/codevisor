@@ -177,7 +177,22 @@ export const makeRunnerFiles = (
     }
     return result
   }
-  return { request, attachments, save, dataDir: root }
+  const persist: import("@codevisor/mcp/sandbox-results").SandboxArtifactPersistence["persist"] =
+    async ({ data, mimeType }) => {
+      const suffix = mimeType.split("/")[1]?.match(/^[a-z0-9]+$/i)?.[0] ?? "bin"
+      const input = async function* () {
+        yield data
+      }
+      const {
+        id: fileId,
+        name,
+        sizeBytes,
+        kind
+      } = await save(input(), "artifact." + suffix, mimeType, true)
+      const { path } = await resolve(fileId)
+      return { fileId, path, name, sizeBytes, kind, mimeType }
+    }
+  return { request, attachments, save, persist, dataDir: root }
 }
 
 const digest = async (path: string) => {

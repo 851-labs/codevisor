@@ -35,12 +35,14 @@
     "@codevisor/sandboxes": "workspace:*",
     "@codevisor/sync": "workspace:*",
     "@hono/node-server": "1.19.14",
+    "@modelcontextprotocol/client": "2.4.0",
     "better-auth": "1.6.35",
     "drizzle-orm": "0.45.2",
     "effect": "4.0.0-beta.92",
     "hono": "4.12.27",
     "jose": "6.2.3",
     "pg": "8.23.1",
+    "undici": "6.27.0",
     "zod": "4.4.3"
   },
   "devDependencies": {

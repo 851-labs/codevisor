@@ -192,6 +192,7 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
           inspectHarnessSession({ harnessId, definition, provider, cwd, account, configSelections })
         )
       ),
+    loadedAgentMetadata: (id) => sessions.get(id)?.metadata,
     loadedAgentSessionIds: () => [...sessions.keys()],
     loadedAgentSessions: () =>
       [...sessions].map(([sessionId, session]) => ({

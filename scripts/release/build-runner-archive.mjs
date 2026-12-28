@@ -18,7 +18,12 @@ import { build } from "esbuild"
 
 import { runtimePackages, workspaceResources } from "./runtime-bundle.mjs"
 
-const native = ["node-pty", "better-sqlite3"]
+const native = [
+  "node-pty",
+  "better-sqlite3",
+  "quickjs-emscripten",
+  "@jitl/quickjs-ng-wasmfile-release-sync"
+]
 const media = ["@napi-rs/canvas", "ffmpeg-static", "pdfjs-dist", "sharp"]
 const launcher = `#!/bin/sh
 set -eu
@@ -90,7 +95,13 @@ export const stageRunner = async (runtime, core, extras) => {
   writeFileSync(join(core, "RUNNER_UPDATE"), "1\n")
   writeFileSync(join(core, "RUNNER_PROTOCOL"), "1\n")
   writeFileSync(join(core, "package.json"), JSON.stringify({ type: "module" }))
-  for (const file of ["BUILD.json", "VERSION", "TARGET", "packages/terminal/resources"]) {
+  for (const file of [
+    "BUILD.json",
+    "VERSION",
+    "TARGET",
+    "packages/terminal/resources",
+    "packages/automation/resources/automation-skills"
+  ]) {
     cpSync(join(root, file), join(core, file), { recursive: true })
   }
   const required = runtimePackages(root, native)
@@ -109,11 +120,17 @@ const smokeTest = (node, core) => {
       `
     import { startStandaloneRunner } from "./modules/standalone-runner.js"
     import pty from "node-pty"
+    import {readFileSync} from "node:fs"
+    import {newQuickJSWASMModule} from "quickjs-emscripten"
+    import variant from "@jitl/quickjs-ng-wasmfile-release-sync"
     import Database from "better-sqlite3"
     if (typeof startStandaloneRunner !== "function" || typeof pty.spawn !== "function") {
       throw new Error("Incomplete standalone runner")
     }
     new Database(":memory:").close()
+    const vm = await newQuickJSWASMModule(variant)
+    if(vm.evalCode("40+2")!==42)throw new Error("Runner execute unavailable")
+    readFileSync("packages/automation/resources/automation-skills/codevisor/SKILL.md")
   `
     ],
     { cwd: core, stdio: "inherit" }

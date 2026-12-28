@@ -109,6 +109,7 @@ export interface AgentRuntimeService {
     steerId: string
   ) => Effect.Effect<boolean, AgentRuntimeError>
   readonly pauseForRestart?: (sessionId: string) => Effect.Effect<CancelResult, AgentRuntimeError>
+  readonly loadedAgentMetadata?: (sessionId: string) => AgentSessionMetadata | undefined
   readonly loadedAgentSessionIds: () => ReadonlyArray<string>
   readonly loadedAgentSessions: () => ReadonlyArray<LoadedAgentSessionInfo>
   readonly closeAgentSession: (sessionId: string) => Effect.Effect<void, AgentRuntimeError>

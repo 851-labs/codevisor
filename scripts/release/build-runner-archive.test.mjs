@@ -45,6 +45,8 @@ test("the core runs outside the server tree with native dependencies and no medi
   `
   )
   put("packages/terminal/resources/fixture", "resource")
+  put("packages/automation/resources/automation-skills/codevisor/SKILL.md", "Codevisor tools")
+  put("node_modules/@jitl/quickjs-ng-wasmfile-release-sync/engine.wasm", "engine")
   put("node_modules/asset/index.js", 'module.exports = "../../../terminal/resources/fixture"')
   put("node_modules/asset/LICENSE", "bundled dependency notice")
   put("node_modules/node-pty/package.json", JSON.stringify({ dependencies: { binding: "*" } }))
@@ -60,6 +62,8 @@ test("the core runs outside the server tree with native dependencies and no medi
   for (const name of [
     "linux-binding",
     "better-sqlite3",
+    "quickjs-emscripten",
+    "@jitl/quickjs-ng-wasmfile-release-sync",
     "ffmpeg-static",
     "pdfjs-dist",
     "@napi-rs/canvas"
@@ -77,6 +81,16 @@ test("the core runs outside the server tree with native dependencies and no medi
   assert.match(
     readFileSync(join(core, "THIRD-PARTY-NOTICES.txt"), "utf8"),
     /bundled dependency notice/
+  )
+  assert.equal(
+    readFileSync(
+      join(core, "packages/automation/resources/automation-skills/codevisor/SKILL.md"),
+      "utf8"
+    ),
+    "Codevisor tools"
+  )
+  assert.ok(
+    existsSync(join(core, "node_modules/@jitl/quickjs-ng-wasmfile-release-sync/engine.wasm"))
   )
   assert.ok(!existsSync(join(core, "private")))
   assert.ok(!existsSync(join(core, "node_modules/sharp")))

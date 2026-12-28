@@ -39,6 +39,8 @@ import { archivePartRoutes } from "./sandboxes/archive-part-routes.js"
 import { sandboxArchiveRoutes } from "./sandboxes/archive-routes.js"
 import { sandboxEnvironmentRoutes } from "./sandboxes/environment-routes.js"
 import { runnerFiles } from "./sandboxes/runner-files.js"
+import { runnerGitRoutes } from "./sandboxes/runner-git.js"
+import { runnerSkillRoutes } from "./sandboxes/runner-skills.js"
 import { sandboxRoutes } from "./sandboxes/sandbox-routes.js"
 import { sandboxSettingsRoutes } from "./sandboxes/settings-routes.js"
 import { sandboxTokenRoutes } from "./sandboxes/token-routes.js"
@@ -75,6 +77,8 @@ app.route("/", sandboxAgentRoutes)
 app.route("/", sandboxArchiveRoutes)
 app.route("/", archivePartRoutes)
 app.route("/", runnerFiles)
+app.route("/", runnerGitRoutes)
+app.route("/", runnerSkillRoutes)
 app.route("/", sandboxTokenRoutes)
 app.route("/", chatRoutes)
 app.route("/", machineSessionRoutes)

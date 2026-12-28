@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { sampler } from "./machine-stats-test-support.js"
 import {
   cpuModelOf,
   cpuPercentBetween,
@@ -7,60 +8,9 @@ import {
   darwinGpu,
   darwinUsedMemory,
   linuxUsedMemory,
-  makeMachineStatsSampler,
   nvidiaGpu,
-  windowsGpu,
-  type CpuTimes,
-  type GpuReading,
-  type MachineStatsReaders
+  windowsGpu
 } from "./machine-stats.js"
-
-const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
-
-const sampler = (cpu: Array<CpuTimes>, disk = true, gpu: Array<GpuReading | undefined> = []) => {
-  let now = Date.parse("2026-10-20T12:00:00.000Z")
-  let tick: (() => void) | undefined
-  let cancelled = 0
-  let gpuReads = 0
-  const intervals: Array<number> = []
-  const readers: MachineStatsReaders = {
-    cores: () => 8,
-    cpuModel: () => "Apple M1 Pro",
-    cpuTimes: () => cpu.shift() ?? { idle: 0, total: 0 },
-    gpu: async () => {
-      gpuReads += 1
-      return gpu.shift()
-    },
-    memory: async () => ({ usedBytes: 6, totalBytes: 16 }),
-    disk: async () => (disk ? { usedBytes: 200, totalBytes: 500 } : undefined),
-    uptimeSeconds: () => 3_600
-  }
-  const stats = makeMachineStatsSampler({
-    readers,
-    now: () => now,
-    every: (callback, ms) => {
-      intervals.push(ms)
-      tick = callback
-      return () => {
-        cancelled += 1
-        tick = undefined
-      }
-    },
-    historyLength: 2
-  })
-  return {
-    stats,
-    advance: async (ms: number) => {
-      now += ms
-      tick?.()
-      await settle()
-    },
-    running: () => tick !== undefined,
-    cancelled: () => cancelled,
-    gpuReads: () => gpuReads,
-    intervals
-  }
-}
 
 describe("machine stats", () => {
   it("sums CPU time across cores and turns two readings into a busy percentage", () => {
@@ -150,7 +100,7 @@ describe("machine stats", () => {
   })
 
   it("samples the GPU alongside the CPU and drops a reading that lands after it stopped", async () => {
-    const { stats, advance } = sampler(
+    const { stats, advance, initialGpu } = sampler(
       [
         { idle: 0, total: 0 },
         { idle: 50, total: 100 }
@@ -162,7 +112,7 @@ describe("machine stats", () => {
         { usedPercent: 70 }
       ]
     )
-    await settle()
+    await initialGpu
     expect((await stats.read()).gpu).toEqual({
       model: "Apple M1 Pro",
       cores: 16,
@@ -180,20 +130,20 @@ describe("machine stats", () => {
 
     const late = sampler([], true, [{ usedPercent: 70 }])
     late.stats.stop()
-    await settle()
+    await late.initialGpu
     expect((await late.stats.read()).gpu).toBeUndefined()
   })
 
   it("stops probing a machine with no GPU but rides out a missed reading on one that has it", async () => {
     const none = sampler([], true, [undefined])
-    await settle()
+    await none.initialGpu
     await none.advance(3_000)
     await none.advance(3_000)
     expect(none.gpuReads()).toBe(1)
     expect((await none.stats.read()).gpu).toBeUndefined()
 
     const flaky = sampler([], true, [{ usedPercent: 20 }, undefined, { usedPercent: 30 }])
-    await settle()
+    await flaky.initialGpu
     await flaky.advance(3_000)
     await flaky.advance(3_000)
     expect(flaky.gpuReads()).toBe(3)

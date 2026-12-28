@@ -12,7 +12,11 @@ import {
 } from "@codevisor/worktrees"
 import { describe, expect, it, onTestFinished } from "vitest"
 
-import { ensureAgentCheckout, retireAgentCheckout } from "./standalone/agent-checkout.js"
+import {
+  ensureAgentCheckout,
+  retireAgentCheckout,
+  retireUnusedCheckout
+} from "./standalone/agent-checkout.js"
 import { connectedRunner, idleRuntime } from "./test-support.js"
 
 const localCheckouts = (): CheckoutService =>
@@ -64,7 +68,16 @@ describe("checkouts run by the runner", () => {
     await ensureAgentCheckout(repo, id, cwd)
     writeFileSync(join(cwd, "notes"), "keep this")
     await expect(retireAgentCheckout(repo, id.toLowerCase(), cwd)).rejects.toThrow("checkout")
-    await retireAgentCheckout(repo, id, cwd)
+    const child = crypto.randomUUID()
+    const sessions = [
+      { id, cwd, isArchived: true },
+      { id: child, cwd, isArchived: false }
+    ]
+    const cleanup = retireUnusedCheckout(repo, async () => sessions)
+    await cleanup(id, cwd)
+    expect(existsSync(join(cwd, "notes"))).toBe(true)
+    sessions[1]!.isArchived = true
+    await cleanup(child, cwd)
     await retireAgentCheckout(repo, id, repo)
     expect(existsSync(cwd)).toBe(false)
     const git = (...args: string[]) =>

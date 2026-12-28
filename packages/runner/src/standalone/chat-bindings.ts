@@ -1,13 +1,23 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
+import { SessionGoal } from "@codevisor/api"
 import { Schema } from "effect"
+
+const ControlResult = Schema.Union([
+  Schema.Struct({ clientActionId: Schema.String, modeId: Schema.String }),
+  Schema.Struct({ clientActionId: Schema.String, goal: SessionGoal })
+])
 
 const ChatBinding = Schema.Struct({
   assignmentId: Schema.optionalKey(Schema.String),
   harnessId: Schema.String,
   cwd: Schema.String,
   configSelections: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  modeId: Schema.optionalKey(Schema.String),
+  goal: Schema.optionalKey(Schema.NullOr(SessionGoal)),
+  controlResults: Schema.optionalKey(Schema.Array(ControlResult)),
+  needsRecap: Schema.optionalKey(Schema.Boolean),
   agentSessionId: Schema.optionalKey(Schema.String),
   resumeForUpdate: Schema.optionalKey(Schema.Boolean),
   promptId: Schema.optionalKey(Schema.String)
@@ -62,7 +72,7 @@ export const openChatBindings = (dataDir: string): ChatBindings => {
       sealedKeys: Object.fromEntries(keys)
     }
     const temporary = `${path}.${String(process.pid)}.tmp`
-    writeFileSync(temporary, JSON.stringify(body))
+    writeFileSync(temporary, JSON.stringify(body), { mode: 0o600 })
     renameSync(temporary, path)
   }
 

@@ -12,6 +12,8 @@ Codevisor Cloud uses the same runner across Linux sandbox providers, including t
 
 Cloud passes a single-use invite over standard input. After redemption, the joining machine receives its project, the sandbox chat key, a reference to the selected Codex account, and a GitHub token for cloning if one is available. The runner fetches Codex tokens on demand. Cloud keeps the chat key encrypted with the other sandbox secrets.
 
+For later fetches and pushes, the runner configures a Git credential helper on the managed checkout. It asks Cloud for the synced GitHub sign-in when Git requests credentials for the assigned repository. Existing checkouts get the helper when the updated runner starts.
+
 Git is the source for a replacement checkout. The runner checks the current branch during live turns and when the last turn ends. It sends Cloud only the branch name when it finds a corresponding remote-tracking ref on `origin`. It never pushes work automatically. Local commits, edits, untracked files and private agent session files stay on the sandbox disk.
 
 A replacement clones the repository and checks out the last reported branch from `origin`. If that branch is missing it tries the workspace branch (`codevisor/<project ID>`), then uses the repository's default branch as the starting point. A scratch project without a repository starts empty. Push work to the project remote before releasing a sandbox.
@@ -35,15 +37,23 @@ The managed runner starts new chats with Codex in one project. A live steering r
 
 Managed installs and updates include the media archive. The runner saves generated images, inline tool images, and supported files linked from the checkout, `/mnt/data`, or `/tmp`. It uploads encrypted originals and previews separately. Transcript pages contain file references. The native client loads and caches previews on demand. Agent prompts and explicit file requests can retrieve the originals. Older `sandbox:/mnt/data/` links need the source file on the machine.
 
-Other paired machines can list agents, check status, read transcripts and queues, send messages, manage queued prompts, answer questions and cancel a turn. The gateway checks the calling machine against account presence and only accepts the supported chat operations. Desktop automation and general remote command execution still require the full server.
+The runner tracks the checkout at the start of each prompt so Last Turn excludes edits already present. The native client can also manage plans, goals and unread state, rename the workspace, view usage limits and machine stats, and fork Codex chats.
 
-## Claude Code subagents
+## Agent tools and integrations
 
-Codex can use `agents_start` to delegate a task to Claude Code on the same sandbox. The runner reuses an installed Claude CLI or installs it on first use. Cloud pins the selected synced Claude account to the child chat. A local gateway handles credential refresh. If the account is missing, connect Claude Code and sync its sign-in, then retry.
+Deploy the Cloud routes before updating managed runners. Codex and Claude Code receive the Codevisor `skills` and `execute` tools when a chat starts or resumes. The core archive includes the built-in guides and the QuickJS runtime. Cloud supplies saved skills and the enabled, synced plugin catalog.
+
+Use `plugins.search` to find a plugin and `plugins.describe` to inspect its tools. Cloud handles calls and credential refresh for public HTTPS MCP servers such as Fal, even when every paired desktop is offline. Plugins that run a local process or require a machine's account integration need an online paired machine. A plugin without a usable connection reports its status in the catalog.
+
+Agents can run shell commands, manage tasks, work with files and inspect chats across paired machines. The receiving runner checks the calling machine against account presence. For desktop automation, target a paired machine with that capability.
+
+## Subagents
+
+Codex and Claude Code can both delegate to either harness. The runner reuses an installed Claude CLI or installs it on first use. Cloud pins the selected synced account to the child chat. If the account is missing, connect the requested harness and sync its sign-in, then retry.
 
 The default `shared` checkout includes uncommitted changes. Choose `worktree` for a separate branch based on HEAD. To preserve that work across machine replacement, commit and push the returned branch to `origin`. The replacement uses that branch if available.
 
-Codex can list its children, send follow-ups, check status and wait for a reply. Each child has its own encrypted chat in the workspace. Both chats move to the replacement before either resumes.
+Each agent can list its children, send follow-ups, check status and wait for a reply. Each child has its own encrypted chat in the workspace. The chats move to the replacement before they resume.
 
 ## Recovering a chat
 
