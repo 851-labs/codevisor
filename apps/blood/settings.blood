@@ -23,7 +23,7 @@ namespace codevisor
     Group { by: SidebarGrouping }
     Property { item: SidebarProperty, shown: bool }
 }
-@derive(Copy, Eq) enum ExitChoice { None, Working, Quit, Unsaved, Confirmed }
+@derive(Copy, Eq) enum ExitChoice { None, Working, Quit, Unsaved, LastPane, Confirmed }
 
 @derive(Copy, Eq) enum SettingsAction {
     Open
@@ -186,7 +186,7 @@ priv fn finish_preference(mut settings: SettingsState, mut cmds: ui.Cmds<Msg>) {
 
 fn settings_main(mut s: State, action: SettingsAction) {
     if action is .ConfirmExit { confirmed } {
-        if s.settings.prompt == .Working || s.settings.prompt == .Quit || s.settings.prompt == .Unsaved {
+        if s.settings.prompt != .None && s.settings.prompt != .Confirmed {
             s.settings.prompt = if confirmed { .Confirmed } else { .None }
         }
         return

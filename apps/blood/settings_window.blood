@@ -61,10 +61,27 @@ fn settings_frame(frame: Frame, path: str, mut s: State, mut window: ui.Window) 
     0u8
 }
 
+const SETTINGS_OPEN: u64 = 1
+const SETTINGS_BLOCKED: u64 = 2
+
+fn take_settings_open(mut s: State, mut scene: ui.Scene<Msg>, intent: u64) -> bool {
+    let queued = std.mem.replace(mut s.settings.requested, false)
+    if intent == SETTINGS_BLOCKED || s.settings.dismiss || s.settings.close_main { return false }
+    if !queued && intent != SETTINGS_OPEN { return false }
+    if scene.eph.preedit is .Some || scene.eph.deferred_selection is .Some { return false }
+
+    if s.menu == .Commands {
+        if intent != SETTINGS_OPEN || !settings_command_focus(s.commands, scene.focused()) { return false }
+        if s.commands.generation != s.generation { return false }
+        scene.input_with(mut s, .Key { key: .Char { ch: ',' }, mods: ui.Mods { cmd: true } }, draw, on)
+        if !std.mem.replace(mut s.settings.requested, false) { return false }
+    }
+    s.menu == .Closed && !showing_picture(s) && main_allows(s, .Settings { action: .Open })
+}
+
 fn settings_menu(mut panel: SettingsWindow, mut s: State, main: ui.Window) needs { SettingsHost } {
-    let host = main.host_handle()
-    if SettingsHost.intent(host) == 1 { settings_main(mut s, .Open) }
     if !std.os.macos() { return }
+    let host = main.host_handle()
     let enabled = s.settings.prefs.menu_bar
     if panel.menu_bar == enabled {
         panel.failed = false
@@ -80,11 +97,12 @@ fn settings_menu(mut panel: SettingsWindow, mut s: State, main: ui.Window) needs
     }
 }
 
-fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, metal: str) needs { ui.WindowHost, SettingsHost } {
+fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, metal: str, mut scene: ui.Scene<Msg>) needs { ui.WindowHost, SettingsHost } {
+    let intent = SettingsHost.intent(main.host_handle())
+    let opening = take_settings_open(mut s, mut scene, intent)
     settings_menu(mut panel, mut s, main)
-    let entering = s.settings.requested || panel.tab != s.settings.history.current
-    if s.settings.requested {
-        s.settings.requested = false
+    let entering = opening || panel.tab != s.settings.history.current
+    if opening {
         if panel.window.host_handle() == 0 {
             let mode = settings_mode()
             panel.dark = s.colors.dark
@@ -164,4 +182,10 @@ fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events:
         SettingsHost.restore(host, panel.window.host_handle())
         panel.window.close()
     }
+}
+
+priv fn settings_command_focus(menu: CommandMenu, focus: ui.Id) -> bool {
+    if focus == command_search() { return true }
+    let .Some(i) = menu.row_focus else { return false }
+    i < menu.visible.len() && focus == command_id().child("results").child("row-${i}")
 }

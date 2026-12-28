@@ -9,6 +9,7 @@ namespace codevisor
 
 enum DraftKey {
     Insert { text: str }
+    Edit { change: ui.FieldChange }
     All
     Cut
     Undo
@@ -19,8 +20,12 @@ enum DraftKey {
 }
 
 fn draft_id(target: Option<u64>) -> ui.Id {
+    draft_content(target).child("input")
+}
+
+priv fn draft_content(target: Option<u64>) -> ui.Id {
     let key = if target is .Some(i) { "draft-${i}" } else { "form" }
-    center_id().child(key).child("card").child("content").child("input")
+    center_id().child(key).child("card").child("content")
 }
 
 fn active_line(s: State, line: DraftLine) -> bool {
@@ -40,6 +45,7 @@ fn draft_key(mut s: State, line: DraftLine, key: DraftKey, mut cmds: ui.Cmds<Msg
 fn prompt_key(mut p: Prompt, key: DraftKey) {
     match key {
         .Insert { text } => p.insert(text)
+        .Edit { change } => p.change(change)
         .All => {
             let end = p.doc.len()
             p.select(0, end)
@@ -61,14 +67,22 @@ fn line_offset(start: u64, end: u64, offset: u64) -> u64 {
 }
 
 fn projected_change(line: DraftLine, selection: ui.FieldSelection, move change: ui.FieldChange) -> Msg {
-    let a = line.start + change.selection.anchor
-    let b = line.start + change.selection.caret
-    let crosses = selection.anchor < line.start || selection.anchor > line.end
-    if change.operation is .Select || !crosses {
-        change.selection = ui.FieldSelection { anchor: a, caret: b }
-    } else { change.selection = selection }
+    let active = line.start <= selection.caret && selection.caret <= line.end
+    let editing = !(change.operation is .Select)
+    let local = change.selection
+    let unchanged = active && editing && matches_projection(line, selection, local)
+    change.selection = if unchanged { selection } else {
+        ui.FieldSelection { anchor: line.start + local.anchor, caret: line.start + local.caret }
+    }
     change.basis = .Some(line.revision)
+    if editing && !active { return .DraftKey { line, key: .Edit { change: move change } } }
     .Edit { target: line.target, change: move change }
+}
+
+priv fn matches_projection(line: DraftLine, selection: ui.FieldSelection, local: ui.FieldSelection) -> bool {
+    let anchor = line_offset(line.start, line.end, selection.anchor)
+    let caret = line_offset(line.start, line.end, selection.caret)
+    local.anchor == anchor && local.caret == caret
 }
 
 fn bind_editor_keys(mut v: ui.View<Msg>, p: Prompt, line: DraftLine) {
@@ -99,21 +113,48 @@ fn bind_editor_keys(mut v: ui.View<Msg>, p: Prompt, line: DraftLine) {
     }
 }
 
-fn retain_prompt_selection(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
-    if s.menu != .Closed || showing_picture(s) || scene.eph.deferred_selection is .Some || scene.eph.preedit is .Some { return false }
-    let id = draft_id(s.active_draft)
-    if scene.focused() != id || !editable(s, s.active_draft, .None) { return false }
-    let .Some(current) = scene.eph.caret else { return false }
-    let .Some(model) = scene.eph.declared_selection else { return false }
-    if current.field != id || model.owner.key != id.bits { return false }
+fn retain_prompt_selection(mut s: State, mut scene: ui.Scene<Msg>, clicked: bool = false) -> bool {
+    let id = scene.focused()
+    let .Some(change) = prompt_selection_change(s, scene, draft_content(s.active_draft), clicked) else { return false }
+    scene.edit_field_with(mut s, id, change, draw, on)
+}
+
+fn prompt_selection_change(s: State, scene: ui.Scene<Msg>, content: ui.Id, clicked: bool) -> Option<ui.FieldChange> {
+    if s.menu != .Closed || showing_picture(s) { return .None }
+    if scene.eph.deferred_selection is .Some || scene.eph.preedit is .Some { return .None }
+    let id = scene.focused()
+    if scene.eph.press == id || (scene.eph.grip is .Some(g) && g.target.owner.key == id.bits) { return .None }
+    let .Some(current) = scene.eph.caret else { return .None }
+    let .Some(model) = scene.eph.declared_selection else { return .None }
+    if current.field != id || model.owner.key != id.bits { return .None }
+
     let caret = current.at.to_u64()
     let anchor = if scene.eph.selection is .Some(range) && range.field == id { range.anchor.to_u64() } else { caret }
-    if anchor == model.anchor && caret == model.caret { return false }
-    let .Some(route) = scene.field_route(id) else { return false }
-    if route.target.owner != model.owner || route.text_rev != model.text_rev { return false }
-    let change = ui.FieldChange {
+    if id == content.child("input") {
+        if anchor == model.anchor && caret == model.caret {
+            if !clicked || !editable(s, s.active_draft, .Some(model.text_rev)) { return .None }
+            let length = launch_field(s, s.active_draft).selected().len()
+            if length == std.num.max(anchor, caret) - std.num.min(anchor, caret) { return .None }
+        }
+    } else if !prompt_row(scene, content, id) { return .None }
+
+    let .Some(route) = scene.field_route(id) else { return .None }
+    if route.target.owner != model.owner || route.text_rev != model.text_rev { return .None }
+    if !editable(s, s.active_draft, .Some(model.text_rev)) { return .None }
+    .Some(ui.FieldChange {
         operation: .Select, selection: ui.FieldSelection { anchor, caret }
         basis: .Some(model.text_rev)
+    })
+}
+
+priv fn prompt_row(scene: ui.Scene<Msg>, content: ui.Id, id: ui.Id) -> bool {
+    let decl = scene.slab.v.decl
+    for field in scene.slab.v.fields {
+        if field.id != id { continue }
+        let node = field.node.to_u64()
+        if node >= decl.parent.len() || decl.id[node] != id { return false }
+        let parent = decl.parent[node].to_u64()
+        return parent < decl.id.len() && decl.id[parent] == content
     }
-    scene.edit_field_with(mut s, id, change, draw, on)
+    false
 }

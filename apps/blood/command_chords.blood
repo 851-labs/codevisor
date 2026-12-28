@@ -14,6 +14,7 @@ fn command_chords(menu: CommandMenu, mut v: ui.View<Msg>) {
     let chords = [
         CommandChord { keys: NEW_CHAT_KEYS, key: .Char { ch: 'n' } },
         CommandChord { keys: SETTINGS_KEYS, key: .Char { ch: ',' } },
+        CommandChord { keys: "⌘R", key: .Char { ch: 'r' } },
         CommandChord { keys: SIDEBAR_KEYS, key: .Char { ch: 'b' } },
         CommandChord { keys: INSPECTOR_KEYS, key: .Char { ch: 'b' }, mods: option },
         CommandChord { keys: "⇧⌘A", key: .Char { ch: 'a' }, mods: shift },
@@ -44,8 +45,10 @@ fn command_chords(menu: CommandMenu, mut v: ui.View<Msg>) {
 
     let version = menu.version
     for index in 0..menu.visible.len() {
-        let keys = menu.choices[menu.visible[index]].keys
+        let choice = menu.choices[menu.visible[index]]
+        let keys = choice.keys
         if keys.is_empty() { continue }
+        if keys == "⌘R" && choice.target != .RefreshBots { continue }
         for i in 0..chords.len() {
             if chords[i].keys != keys { continue }
             if chords[i].bound { break }

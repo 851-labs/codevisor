@@ -1,0 +1,41 @@
+namespace codevisor
+
+fn poll_editor_inputs(
+    mut window: ui.Window, wait_ms: u64, mut events: [ui.engine.HostEvent],
+    mut scene: ui.Scene<Msg>, mut state: State,
+    on: |mut State, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
+) -> bool needs { ui.WindowHost } {
+    let split_events = state.menu == .Closed && scene.field_route(draft_id(state.active_draft)) is .Some
+    poll_composer(mut window, wait_ms, mut events, mut scene, mut state, draw, on, retain_prompt_selection, split_events)
+}
+
+fn poll_composer<A>(
+    mut window: ui.Window, wait_ms: u64, mut events: [ui.engine.HostEvent],
+    mut scene: ui.Scene<Msg>, mut app: A,
+    draw: |A, mut ui.View<Msg>| -> () from { draw },
+    on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
+    retain: |mut A, mut ui.Scene<Msg>, bool| -> bool, split_events: bool,
+) -> bool needs { ui.WindowHost } {
+    if !split_events {
+        return window.poll_inputs_with(wait_ms, mut events, mut scene, mut app, ui.OutlineText {}, draw, on)
+    }
+    for i in 0..events.len() {
+        let next: [ui.engine.HostEvent; 1] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }]
+        let wait = if i == 0 { wait_ms } else { 0u64 }
+        let alive = window.poll_inputs_with(wait, mut next, mut scene, mut app, ui.OutlineText {}, draw, on)
+        events[i] = next[0]
+        if !alive { return false }
+        let kind = next[0].kind
+        if kind == 0u32 { break }
+        if kind == ui.engine.EV_UP || kind == ui.engine.EV_KEY {
+            let clicked = kind == ui.engine.EV_UP && over_focused_field(scene)
+            let _ = retain(mut app, mut scene, clicked)
+        }
+    }
+    true
+}
+
+fn over_focused_field(scene: ui.Scene<Msg>) -> bool {
+    let .Some(field) = scene.rect_of(scene.focused()) else { return false }
+    field.contains(scene.eph.pointer_x, scene.eph.pointer_y)
+}

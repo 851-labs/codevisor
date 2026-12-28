@@ -1,0 +1,83 @@
+namespace codevisor
+
+test "native Settings runs only the visible palette shortcut and restores the edited source" {
+    let app = editing_app("notes")
+    app.input(.Commit { text: "draft " })
+    app.command('k')
+    app.input(.Commit { text: "Go to Line" })
+    assert !take_settings_open(mut app.s, mut app.scene, SETTINGS_OPEN)
+    assert app.s.menu == .Commands && app.s.commands.query == "Go to Line"
+    assert app.scene.focused() == command_search()
+
+    app.command('a')
+    app.input(.Commit { text: "Preferences" })
+    assert take_settings_open(mut app.s, mut app.scene, SETTINGS_OPEN)
+    app.step()
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+    assert app.value() == "draft notes" && unsaved_sources(app.s, "")
+    assert !take_settings_open(mut app.s, mut app.scene, 0)
+}
+
+test "discard confirmation consumes queued and native Settings without losing Cancel focus" {
+    let app = editing_app("notes")
+    app.input(.Commit { text: "draft " })
+    app.command(',')
+    assert app.s.settings.requested
+    app.command('w')
+    assert app.s.closing is .Some && app.scene.focused() == discard_cancel()
+    assert !take_settings_open(mut app.s, mut app.scene, 0)
+    assert !take_settings_open(mut app.s, mut app.scene, SETTINGS_OPEN)
+    assert app.s.closing is .Some && app.scene.focused() == discard_cancel()
+
+    app.input(.Key { key: .Escape })
+    assert app.s.closing is .None && app.scene.focused() == app.field
+    assert !take_settings_open(mut app.s, mut app.scene, 0)
+    assert take_settings_open(mut app.s, mut app.scene, SETTINGS_OPEN)
+    assert app.value() == "draft notes"
+}
+
+test "native Settings leaves source composition in place until commit" {
+    let app = editing_app("notes")
+    app.input(.Preedit { text: "に", cursor_end: 3 })
+    assert !take_settings_open(mut app.s, mut app.scene, SETTINGS_OPEN)
+    assert app.s.sources.interaction.marked == "に" && app.scene.focused() == app.field
+
+    app.input(.Commit { text: "日本", composed: true })
+    assert take_settings_open(mut app.s, mut app.scene, SETTINGS_OPEN)
+    assert app.value() == "日本notes"
+}
+
+test "native Settings keeps a composing palette query and its focus" {
+    let app = editing_app("notes")
+    app.command('k')
+    app.input(.Preedit { text: "せ", cursor_end: 3 })
+    assert !take_settings_open(mut app.s, mut app.scene, SETTINGS_OPEN)
+    assert app.s.menu == .Commands && app.scene.focused() == command_search()
+    assert app.scene.eph.preedit is .Some(mark) && mark.field == command_search()
+    app.input(.Commit { text: "設定", composed: true })
+    assert app.s.commands.query == "設定" && app.scene.focused() == command_search()
+}
+
+test "a native sheet vetoes a queued shortcut without replay after dismissal" {
+    let app = editing_app("notes")
+    app.command(',')
+    assert app.s.settings.requested
+    assert !take_settings_open(mut app.s, mut app.scene, SETTINGS_BLOCKED)
+    assert !take_settings_open(mut app.s, mut app.scene, 0)
+    app.command(',')
+    assert take_settings_open(mut app.s, mut app.scene, 0)
+    assert app.scene.focused() == app.field
+}
+
+test "native Settings can run the shown shortcut with a palette result focused" {
+    let app = editing_app("notes")
+    app.command('k')
+    app.input(.Commit { text: "Preferences" })
+    let row = command_id().child("results").child("row-0")
+    app.input(.Focus { id: row })
+    assert app.scene.focused() == row
+    if follow_commands(mut app.s, mut app.scene) { app.step() }
+    assert take_settings_open(mut app.s, mut app.scene, SETTINGS_OPEN)
+    app.step()
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+}

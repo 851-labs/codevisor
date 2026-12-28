@@ -6,7 +6,7 @@ fn choose_sample(mut s: State, image: bool) {
     assert can_pick(s, target)
     let _ = on(mut s, .Open { menu: .Attach }, ui.Cmds.new<Msg>())
     assert s.menu == .Attach
-    let _ = on(mut s, .ChooseFiles { target, images: image }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .ChooseFiles { target, images: .Some(image) }, ui.Cmds.new<Msg>())
     assert s.menu == .Closed && file_count(s, target) == n + 1
     assert s.attachments.batch is .None && !ready_for_files(s.attachments)
 }

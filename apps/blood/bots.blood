@@ -26,6 +26,7 @@ enum BotAction {
     CloseThread
     Earlier { route: str, cursor: str }
     Reload
+    ReloadAt { generation: u64 }
 }
 
 @derive(Copy, Eq) enum BotPhase { Unavailable, Loading, Failed, Ready }
@@ -150,15 +151,33 @@ priv fn step_bot(list: BotList, next: bool) -> Option<u64> {
 }
 
 fn can_refresh_bots(s: State) -> bool {
-    s.bots && can_browse_bots(s) && s.directory.thread.is_empty() && s.directory.phase != .Loading
+    if !s.bots || !can_browse_bots(s) { return false }
+    if s.directory.thread.is_empty() {
+        return s.directory.phase == .Ready || s.directory.phase == .Failed
+    }
+    if s.directory.phase != .Ready || s.reader.pending || s.reader.superseded { return false }
+    if s.reader.refresh || !s.reader.earlier.is_empty() { return false }
+    if s.reader.wanted.is_empty() || s.reader.wanted != bot_target(s) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    page.route == s.reader.wanted
+}
+
+priv fn refresh_bots(mut s: State) {
+    if !can_refresh_bots(s) { return }
+    if !s.directory.thread.is_empty() {
+        s.reader.earlier_error = false
+        s.reader.refresh = true
+        return
+    }
+    load_bots(mut s.directory, true)
+    request(mut s)
 }
 
 fn bot_action(mut s: State, move action: BotAction) {
     if !s.bots || !can_browse_bots(s) || s.menu != .Closed { return }
-    if action is .Reload {
-        if s.directory.phase == .Loading { return }
-        load_bots(mut s.directory, true)
-        request(mut s)
+    if action is .Reload { refresh_bots(mut s); return }
+    if action is .ReloadAt { generation } {
+        if generation == s.generation { refresh_bots(mut s) }
         return
     }
     if s.directory.phase != .Ready { return }
@@ -169,7 +188,7 @@ fn bot_action(mut s: State, move action: BotAction) {
         return
     }
     if action is .Earlier { route, cursor } {
-        if s.directory.thread.is_empty() || s.reader.pending || !s.reader.earlier.is_empty() || cursor.is_empty() { return }
+        if s.directory.thread.is_empty() || s.reader.pending || s.reader.refresh || !s.reader.earlier.is_empty() || cursor.is_empty() { return }
         if route != bot_target(s) || route != s.reader.wanted { return }
         let .Some(page) = s.reader.reply else { return }
         if !page.ok || page.route != route || page.before != cursor { return }
@@ -214,7 +233,9 @@ fn bot_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Down, arrows, .Bot { action: .Step { next: true } })
     v.key(.Char { ch: '[' }, brackets, .Bot { action: .Step { next: false } })
     v.key(.Char { ch: ']' }, brackets, .Bot { action: .Step { next: true } })
-    v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Bot { action: .Reload })
+    if can_refresh_bots(s) {
+        v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Bot { action: .ReloadAt { generation: s.generation } })
+    }
 }
 
 fn bot_frame(mut s: State, list: Reply, page: Option<Reply>) -> bool {

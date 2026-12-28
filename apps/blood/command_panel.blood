@@ -1,6 +1,14 @@
 namespace codevisor
 
 priv const COMMAND_RADIUS: f32 = 18.0
+priv const COMMAND_INSET: f32 = 5.0
+priv const COMMAND_SEARCH_HEIGHT: f32 = 28.0
+priv const COMMAND_LIST_INSET: f32 = 4.0
+priv const COMMAND_ROW_HEIGHT: f32 = 24.0
+priv const COMMAND_HEADING_HEIGHT: f32 = 27.0
+priv const COMMAND_DIVIDER_HEIGHT: f32 = 11.0
+priv const COMMAND_NOTICE_HEIGHT: f32 = 24.0
+priv const COMMAND_EMPTY_HEIGHT: f32 = 64.0
 
 fn command_id() -> ui.Id {
     ui.key("root").child("commands").child("place").child("panel")
@@ -10,23 +18,88 @@ fn command_search() -> ui.Id {
     command_id().child("filter").child("search")
 }
 
-fn command_keys(menu: CommandMenu, mut v: ui.View<Msg>) {
+fn wrap_commands(menu: CommandMenu, backward: bool) -> Msg {
+    .Commands { action: .Wrap { backward, version: menu.version } }
+}
+
+fn command_keys(menu: CommandMenu, mut v: ui.View<Msg>, result: bool = false) {
     chooser_keys(mut v, true)
     command_chords(menu, mut v)
     v.on_key(.Home, ui.Mods {}, .Commands { action: .Edge { last: false } })
     v.on_key(.End, ui.Mods {}, .Commands { action: .Edge { last: true } })
     v.on_key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle })
-    if menu.cursor < menu.visible.len() {
-        v.on_key(.Enter, ui.Mods {}, .Commands { action: .Run { index: menu.cursor, version: menu.version } })
-    }
+    if menu.cursor >= menu.visible.len() { return }
+
+    let run = Msg.Commands { action: .Run { index: menu.cursor, version: menu.version } }
+    if result { v.on_key(.Space, ui.Mods {}, run.clone()) }
+    v.on_key(.Enter, ui.Mods {}, move run)
 }
 
 fn follow_commands(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
-    if s.menu != .Commands || !s.commands.reveal { return false }
-    s.commands.reveal = false
-    let i = s.commands.cursor
-    if i >= s.commands.visible.len() { return false }
-    reveal_row(command_id().child("results"), "row-${i}", 0.0, i == 0, mut scene) ?? false
+    if s.menu != .Commands { return false }
+    let results = command_id().child("results")
+    let focused = follow_command_focus(mut s.commands, results, mut scene)
+    let scrolled = reveal_command(mut s.commands, results, mut scene)
+    if !focused && !scrolled { return false }
+    scene.invalidate()
+    true
+}
+
+priv fn follow_command_focus(mut menu: CommandMenu, results: ui.Id, mut scene: ui.Scene<Msg>) -> bool {
+    let focus = scene.focused()
+    let previous = menu.row_focus
+    let lost_row = previous is .Some(i) && focus.is_none() && (menu.cursor != i || i >= menu.visible.len())
+    if menu.reveal is .Focus || lost_row { return focus_command_cursor(mut menu, results, mut scene) }
+
+    let filter = command_id().child("filter")
+    if !scene.focus_visible() || focus == filter.child("search") || focus == filter.child("clear").child("button") {
+        menu.row_focus = .None
+        return previous is .Some
+    }
+    if previous is .Some(i) && focus == results.child("row-${i}") {
+        if menu.cursor == i && i < menu.visible.len() { return false }
+        return focus_command_cursor(mut menu, results, mut scene)
+    }
+
+    for i in 0..menu.visible.len() {
+        if focus != results.child("row-${i}") { continue }
+        menu.row_focus = .Some(i)
+        menu.highlight(i)
+        return true
+    }
+    menu.row_focus = .None
+    previous is .Some
+}
+
+priv fn focus_command_cursor(mut menu: CommandMenu, results: ui.Id, mut scene: ui.Scene<Msg>) -> bool {
+    if menu.cursor >= menu.visible.len() {
+        menu.row_focus = .None
+        return scene.eph.focus_to(command_search())
+    }
+    menu.row_focus = .Some(menu.cursor)
+    scene.eph.focus_to(results.child("row-${menu.cursor}"))
+}
+
+priv fn reveal_command(mut menu: CommandMenu, results: ui.Id, mut scene: ui.Scene<Msg>) -> bool {
+    let reveal = menu.reveal
+    if reveal is .Idle || reveal is .Parked { return false }
+    if menu.visible.is_empty() {
+        menu.reveal = .Idle
+        return scene.eph.scroll_by(results, 0.0, 0.0, scene.now_ns)
+    }
+    let i = menu.cursor
+    if i >= menu.visible.len() { menu.reveal = .Idle; return false }
+
+    let .Some(port) = scene.rect_of(results) else { return false }
+    let .Some(bottom) = scroll_end(scene, results, port) else { return false }
+    let .Some(row) = scene.rect_of(results.child("row-${i}")) else { return false }
+    let point = ui.canvas.Pt.new(scene.eph.pointer_x, scene.eph.pointer_y)
+    menu.reveal = .Parked { point }
+
+    let now = scene.now_ns
+    let dy = if reveal is .Top { -scene.eph.scroll_at(results, now).x }
+        else { row.y - port.y - (port.h - row.h) * 0.5 }
+    scene.eph.scroll_by(results, dy, bottom, now)
 }
 
 fn CommandMenu.heading(menu: CommandMenu, i: u64) -> bool {
@@ -37,13 +110,22 @@ fn command_bounds(menu: CommandMenu, size: ui.Size) -> ui.Rect {
     let w = std.num.min(size.w - 16.0, 440.0)
     let top = std.num.min(116.0, size.h - 160.0)
     let maximum = std.num.min(460.0, size.h - top - 8.0)
-    let h = if menu.visible.is_empty() { 97.0f32 } else { 41.0f32 + menu.visible.len().to_f32() * 24.0 }
+    let fixed = COMMAND_INSET + COMMAND_SEARCH_HEIGHT
+    if !menu.note.is_empty() { fixed += COMMAND_NOTICE_HEIGHT }
+    let height = fixed + command_list_height(menu, maximum - fixed)
+    ui.Rect { x: (size.w - w) * 0.5, y: top, w, h: std.num.min(maximum, height) }
+}
+
+priv fn command_list_height(menu: CommandMenu, maximum: f32) -> f32 {
+    if menu.visible.is_empty() { return COMMAND_EMPTY_HEIGHT }
+    let h = 2.0 * COMMAND_LIST_INSET + menu.visible.len().to_f32() * COMMAND_ROW_HEIGHT
     for i in 0..menu.visible.len() {
         if h >= maximum { break }
-        if menu.heading(i) { h += if i == 0 { 27.0 } else { 38.0 } }
+        if !menu.heading(i) { continue }
+        if i > 0 { h += COMMAND_DIVIDER_HEIGHT }
+        h += COMMAND_HEADING_HEIGHT
     }
-    if !menu.note.is_empty() { h += 24.0 }
-    ui.Rect { x: (size.w - w) * 0.5, y: top, w, h: std.num.min(maximum, h) }
+    h
 }
 
 fn command_panel(s: State, mut v: ui.View<Msg>) {
@@ -51,6 +133,9 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
     let cover = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("commands", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
+        if s.commands.visible.is_empty() {
+            v.key(.Tab, ui.Mods {}, wrap_commands(s.commands, false))
+        }
         v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle })
         v.rect("outside", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.Dismiss)
@@ -71,16 +156,16 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
             v.decorative()
 
             let style = v.style(command_surface(s, frame.h))
-            let pad = ui.Insets { top: 5.0, left: 5.0, right: 5.0 }
+            let pad = ui.Insets { top: COMMAND_INSET, left: COMMAND_INSET, right: COMMAND_INSET }
             v.col("panel", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, style }) { mut v =>
                 chooser_search(s, s.commands.query, .Commands, mut v)
-                if !s.commands.visible.is_empty() { v.spacer("gap", .Fill, .Fixed(4.0)) }
+                if !s.commands.visible.is_empty() { v.spacer("gap", .Fill, .Fixed(COMMAND_LIST_INSET)) }
                 if !s.commands.note.is_empty() {
-                    v.row("notice", ui.Box { h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+                    v.row("notice", ui.Box { h: .Fixed(COMMAND_NOTICE_HEIGHT), align: .Center, justify: .Center }) { mut v =>
                         compact(mut v, "note", s.commands.note, 12.0, ui.FACE_REGULAR, frame.w - 32.0, s.colors.command_detail)
                     }
                 }
-                command_list(s, frame.w - 10.0, mut v)
+                command_list(s, frame.w - 2.0 * COMMAND_INSET, mut v)
             }
         }
     }
@@ -113,22 +198,27 @@ priv fn command_list(s: State, width: f32, mut v: ui.View<Msg>) {
     v.scroll("results", ui.Box { h: .Fill }) { mut v =>
         for i in 0..menu.visible.len() {
             let choice = menu.choices[menu.visible[i]]
-            if menu.heading(i) {
-                if i > 0 {
-                    v.col("divider-${i}", ui.Box { h: .Fixed(11.0), pad: ui.Insets { left: 11.0, right: 11.0, top: 5.0 } }) { mut v =>
-                        let divider = if s.colors.dark { ui.Color.from_rgb(s.colors.label, 0.045) } else { ui.Color.from_rgb(s.colors.label, 0.17) }
-                        let line = v.style(ui.Style { bg: .Some(divider) })
-                        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
-                    }
-                }
-                v.row("group-${i}", ui.Box { h: .Fixed(27.0), align: .Center, pad: ui.Insets { left: 35.0, top: 4.0 } }) { mut v =>
-                    compact(mut v, "name", choice.group, 12.0, ui.FACE_REGULAR, width - 47.0, s.colors.command_detail)
-                    v.describe_heading()
-                }
-            }
+            if menu.heading(i) { command_heading(s.colors, choice.group, i, width, mut v) }
             command_row(s, choice, i, width, mut v)
         }
-        v.spacer("end", .Fill, .Fixed(4.0))
+        v.spacer("end", .Fill, .Fixed(COMMAND_LIST_INSET))
+    }
+}
+
+priv fn command_heading(colors: Palette, title: str, i: u64, width: f32, mut v: ui.View<Msg>) {
+    if i > 0 {
+        let inset = ui.Insets { left: 11.0, right: 11.0, top: (COMMAND_DIVIDER_HEIGHT - 1.0) * 0.5 }
+        v.col("divider-${i}", ui.Box { h: .Fixed(COMMAND_DIVIDER_HEIGHT), pad: inset }) { mut v =>
+            let divider = ui.Color.from_rgb(colors.label, if colors.dark { 0.045 } else { 0.17 })
+            let line = v.style(ui.Style { bg: .Some(divider) })
+            v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+        }
+    }
+
+    let pad = ui.Insets { left: 35.0, top: 8.0, bottom: 4.0 }
+    v.row("group-${i}", ui.Box { h: .Fixed(COMMAND_HEADING_HEIGHT), align: .Center, pad }) { mut v =>
+        compact(mut v, "name", title, 12.0, ui.FACE_REGULAR, width - 47.0, colors.command_detail)
+        v.describe_heading()
     }
 }
 
@@ -146,8 +236,12 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
     })
     let offset: f32 = if item.target == .NewProject { 1.0 } else { 0.0 }
     let pad = ui.Insets { left: 10.0 + offset, right: 11.0 }
-    v.row(key, ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
+    v.row(key, ui.Box { h: .Fixed(COMMAND_ROW_HEIGHT), align: .Center, pad, style }) { mut v =>
         v.on_click(.Commands { action: .Run { index, version } })
+        if index + 1 == s.commands.visible.len() {
+            v.on_key(.Tab, ui.Mods {}, wrap_commands(s.commands, false))
+        }
+        if s.commands.row_focus == .Some(index) { command_keys(s.commands, mut v, true) }
         let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }
         let keys = display_keys(item.keys)
         v.describe(selection_flags(active), if keys == item.keys { "" } else { spoken_keys(keys) })
@@ -170,8 +264,11 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
             label(mut v, "keys", keys, 13.0, ui.FACE_REGULAR, hint)
         }
     }
+    let reveal = s.commands.reveal
     v.on_input(|move event| {
-        if event.kind is .Move && !active { return .Send(.Commands { action: .Hover { index, version } }) }
-        .Pass
+        if !(event.kind is .Move) || active { return .Pass }
+        let pointer = ui.canvas.Pt.new(event.rect.x + event.x, event.rect.y + event.y)
+        if reveal is .Parked { point } && pointer == point { return .Pass }
+        .Send(.Commands { action: .Hover { index, version } })
     })
 }

@@ -68,9 +68,10 @@ fn LabWindow.step(mut panel: LabWindow, wait_ms: u64, main: u64 = 0) -> LabStatu
 
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let events: [ui.engine.HostEvent; 32] = [empty; 32]
-    let alive = panel.window.poll_inputs_with(wait_ms, mut events, mut panel.scene, mut panel.lab, ui.OutlineText {}, lab_draw, |mut lab, move msg, move cmds| {
+    let editing = panel.lab.page == .Composer
+    let alive = poll_composer(mut panel.window, wait_ms, mut events, mut panel.scene, mut panel.lab, lab_draw, |mut lab, move msg, move cmds| {
         lab_dispatch(mut lab, host, move msg, move cmds)
-    })
+    }, retain_lab_selection, editing)
     panel.lab.poll_status(alive, events, main, host)
 }
 
@@ -99,7 +100,7 @@ fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { u
     panel.pipeline.check(mut panel.window, mut panel.scene)
 
     let kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)
-    if follow_lab_mark(mut panel.lab, mut panel.scene) {
+    if follow_lab_mark(mut panel.lab, mut panel.scene) || retain_lab_selection(mut panel.lab, mut panel.scene) {
         kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)
     }
     let active = panel.scene.wants_frame()

@@ -22,45 +22,73 @@ fn selected_working(s: State) -> bool {
 
 fn exit_choice(s: State, source: ExitSource) -> ExitChoice {
     if source == .Hide { return .None }
-    if unsaved_sources(s, "") || unsent_sides(s) { return .Unsaved }
+    if unsaved_sources(s, "") || unsaved_drafts(s) { return .Unsaved }
     if source == .Application && s.settings.prefs.ask_quit { return .Quit }
     if source == .Window && s.settings.prefs.ask_working && selected_working(s) { return .Working }
+    if source == .Window && s.settings.close_main && last_workspace_pane(s) { return .LastPane }
     .Confirmed
 }
 
 fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, source: ExitSource) -> bool needs { ui.WindowHost, SettingsHost } {
-    s.settings.close_main = false
-    if s.settings.prompt == .Confirmed { return true }
-    let choice = exit_choice(s, source)
+    let .Some(choice) = take_exit_choice(mut s, scene, source) else { return false }
+    if choice == .Confirmed { return true }
     if choice == .None {
         window.set_visible(false)
         return false
     }
-    if choice == .Confirmed { return true }
     if std.os.macos() {
-        let prompt: u64 = if choice == .Unsaved && unsent_sides(s) { 3 } else if choice == .Unsaved { 2 } else if choice == .Working { 1 } else { 0 }
-        return SettingsHost.confirm(window.host_handle(), prompt) == 1
+        let prompt = exit_prompt(s, choice)
+        return SettingsHost.confirm(window.host_handle(), prompt.reason) == 1
     }
     s.settings.prompt = choice
     scene.invalidate()
     false
 }
 
+fn take_exit_choice(mut s: State, scene: ui.Scene<Msg>, source: ExitSource) -> Option<ExitChoice> {
+    defer { s.settings.close_main = false }
+    if s.settings.prompt == .Confirmed { return .Some(.Confirmed) }
+    if s.settings.prompt != .None { return .None }
+    if source != .Hide && active_preedit(s, scene) { return .None }
+    .Some(exit_choice(s, source))
+}
+
+priv struct ExitPrompt {
+    reason: u64
+    title: str
+    label: str
+}
+
+priv fn exit_prompt(s: State, choice: ExitChoice) -> ExitPrompt {
+    if choice == .Unsaved {
+        if unsaved_drafts(s) {
+            return ExitPrompt { reason: 3, title: "Discard unsaved changes?", label: "Discard and Quit" }
+        }
+        return ExitPrompt { reason: 2, title: "Discard unsaved file changes?", label: "Discard and Quit" }
+    }
+    if choice == .Working {
+        return ExitPrompt { reason: 1, title: "Close this working chat?", label: "Close Window" }
+    }
+    if choice == .LastPane {
+        return ExitPrompt { reason: 4, title: "Close this window?", label: "Close" }
+    }
+    ExitPrompt { reason: 0, title: "Quit Codevisor Blood?", label: "Quit" }
+}
+
 fn exit_sheet(s: State, mut v: ui.View<Msg>) {
-    let working = s.settings.prompt == .Working
+    let prompt = exit_prompt(s, s.settings.prompt)
     let unsaved = s.settings.prompt == .Unsaved
-    let title = if unsaved && unsent_sides(s) { "Discard unsaved changes?" } else if unsaved { "Discard unsaved file changes?" } else if working { "Close this working chat?" } else { "Quit Codevisor Blood?" }
-    let label = if unsaved { "Discard and Quit" } else if working { "Close Window" } else { "Quit" }
     let backdrop = alert_backdrop(s.colors, mut v)
     let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }
     v.col("exit", center) { mut v =>
         v.key(.Escape, ui.Mods {}, .Settings { action: .ConfirmExit { confirmed: false } })
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Settings { action: .ConfirmExit { confirmed: false } })
         let style = alert_panel(s.colors, 137.0, mut v)
         v.col("sheet", style) { mut v =>
             v.describe_dialog()
-            v.describe_pane_title(title)
-            alert_title(s.colors, title, mut v)
-            alert_button(s.colors, "ok", label, if unsaved { .Cancel } else { .Default }, .Settings { action: .ConfirmExit { confirmed: true } }, mut v)
+            v.describe_pane_title(prompt.title)
+            alert_title(s.colors, prompt.title, mut v)
+            alert_button(s.colors, "ok", prompt.label, if unsaved { .Cancel } else { .Default }, .Settings { action: .ConfirmExit { confirmed: true } }, mut v)
             alert_button(s.colors, "cancel", "Cancel", if unsaved { .Default } else { .Cancel }, .Settings { action: .ConfirmExit { confirmed: false } }, mut v)
         }
     }

@@ -64,7 +64,7 @@ fn source_key(key: ui.KeyIn, mods: ui.Mods, layout: SourceLayout, caret: u64) ->
     .Some(.Edit { key: command })
 }
 
-fn source_input(move event: ui.InputEvent, stamp: SourceStamp, layout: SourceLayout, input: SourceInteraction, at: u64) -> ui.Reply<Msg> {
+fn source_input(move event: ui.InputEvent, stamp: SourceStamp, layout: SourceLayout, input: SourceInteraction, doc: SourceFile) -> ui.Reply<Msg> {
     let action: SourceAction = match move event.kind {
         .Down { button: .Left, clicks } => {
             let point = layout.hit(event.x, event.y, clicks, event.mods.shift)
@@ -80,8 +80,11 @@ fn source_input(move event: ui.InputEvent, stamp: SourceStamp, layout: SourceLay
         }
         .Up { button: .Left } | .Cancel => .Release
         .Key { key, .. } => {
-            let .Some(chord) = source_key(key, event.mods, layout, at) else { return .Pass }
+            let .Some(chord) = source_key(key, event.mods, layout, doc.buffer.selection.caret) else { return .Pass }
             if !input.marked.is_empty() { return .Take }
+
+            let tab_moves_focus = !doc.editable && chord is .Tab
+            if tab_moves_focus { return .Pass }
             move chord
         }
         .Text { text } => .Insert { text: move text }

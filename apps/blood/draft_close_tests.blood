@@ -1,0 +1,191 @@
+namespace codevisor
+
+priv fn draft_window(move state: State) -> SidebarTest {
+    state.settings.prefs.ask_quit = false
+    state.settings.prefs.ask_working = false
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(960.0, 620.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn only_chat() -> State {
+    let s = find_chat_fixture("Ready")
+    s.navigation.workspaces[0].tabs = []
+    move s
+}
+
+priv fn close_shortcut() -> ui.Input {
+    .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }
+}
+
+test "Command W on the last main chat protects its draft and Escape preserves ownership and selection" {
+    let app = draft_window(only_chat())
+    let field = draft_id(.Some(0))
+    app.input(.Focus { id: field })
+    app.input(.Commit { text: "Keep this" })
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    assert app.state.drafts[0].field.selected() == "Keep this"
+    app.input(close_shortcut())
+    assert app.state.settings.close_main
+    let .Some(choice) = take_exit_choice(mut app.state, app.scene, .Window) else { assert false; return }
+    assert choice == .Unsaved && !app.state.settings.close_main
+
+    app.state.settings.prompt = choice
+    app.scene.invalidate()
+    app.redraw()
+    app.input(.Key { key: .Escape })
+    assert app.state.settings.prompt == .None && !app.state.settings.close_main
+    assert app.state.active_draft == .Some(0) && app.state.reader.wanted == "chat"
+    assert app.state.drafts[0].field.selected() == "Keep this"
+    assert exit_choice(app.state, .Application) == .Unsaved
+}
+
+test "only the last pane shortcut adds a clean window confirmation and it can be dismissed or accepted" {
+    let app = draft_window(only_chat())
+    assert exit_choice(app.state, .Window) == .Confirmed
+    assert exit_choice(app.state, .Application) == .Confirmed
+    app.input(close_shortcut())
+    assert app.state.settings.close_main
+    assert take_exit_choice(mut app.state, app.scene, .Hide) == .Some(ExitChoice.None)
+    for confirm in [false, true] {
+        app.input(close_shortcut())
+        let .Some(choice) = take_exit_choice(mut app.state, app.scene, .Window) else { assert false; return }
+        assert choice == .LastPane && !app.state.settings.close_main
+        app.state.settings.prompt = choice
+        app.scene.invalidate()
+        app.redraw()
+        if confirm {
+            app.input(.Activate { id: ui.key("root").child("exit").child("sheet").child("ok") })
+            assert app.state.settings.prompt == .Confirmed
+        } else {
+            app.input(close_shortcut())
+            assert app.state.settings.prompt == .None && !app.state.settings.close_main
+        }
+    }
+}
+
+test "Command W and palette Close Tab keep a sole file without a home pane open pending confirmation" {
+    for palette in [false, true] {
+        let s = find_file_fixture("Notes")
+        s.navigation.workspaces[0].home = .None
+        let app = draft_window(move s)
+        if palette {
+            app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+            app.input(.Commit { text: "Close Tab" })
+            assert app.state.menu == .Commands && app.state.commands.visible.len() == 1
+            app.input(.Key { key: .Enter })
+        } else { app.input(close_shortcut()) }
+
+        assert app.state.menu == .Closed && app.state.settings.close_main
+        assert app.state.reader.wanted == "file:notes" && app.state.navigation.workspaces[0].tabs.len() == 1
+        assert app.state.navigation.workspaces[0].closed.is_empty()
+        assert take_exit_choice(mut app.state, app.scene, .Window) == .Some(.LastPane)
+    }
+}
+
+test "a composing new chat blocks quit, window close and Command W while allowing hide" {
+    let app = draft_window(State { sidebar: false })
+    let field = draft_id(.None)
+    app.input(.Focus { id: field })
+    app.input(.Preedit { text: "ねこ", cursor_start: 0u32, cursor_end: 6u32 })
+    assert take_exit_choice(mut app.state, app.scene, .Application) is .None
+    assert take_exit_choice(mut app.state, app.scene, .Window) is .None
+    assert take_exit_choice(mut app.state, app.scene, .Hide) == .Some(ExitChoice.None)
+    app.input(close_shortcut())
+    if app.state.settings.close_main {
+        assert take_exit_choice(mut app.state, app.scene, .Window) is .None
+    }
+    assert !app.state.settings.close_main && app.scene.eph.preedit is .Some(mark) && mark.field == field
+    app.input(.Commit { text: "猫", composed: true })
+    assert app.state.draft.value() == "猫"
+    assert take_exit_choice(mut app.state, app.scene, .Application) == .Some(.Unsaved)
+    app.input(close_shortcut())
+    assert app.state.settings.close_main
+    assert take_exit_choice(mut app.state, app.scene, .Window) == .Some(.Unsaved)
+}
+
+test "source composition survives a window close and quit until commit protects the file" {
+    let app = editing_app("Notes")
+    app.input(.Preedit { text: "に", cursor_end: 3 })
+    assert take_exit_choice(mut app.s, app.scene, .Window) is .None
+    assert take_exit_choice(mut app.s, app.scene, .Application) is .None
+    assert app.s.sources.interaction.marked == "に" && app.value() == "Notes"
+
+    app.input(.Commit { text: "日本" })
+    assert app.value() == "日本Notes"
+    assert take_exit_choice(mut app.s, app.scene, .Window) == .Some(.Unsaved)
+}
+
+test "a background attachment protects the owning composer until removed without prompting on hide" {
+    for home in [false, true] {
+        let s = only_chat()
+        s.settings.prefs.ask_quit = false
+        let owner: Option<u64> = if home { .Some(0) } else { .None }
+        let cmds = ui.Cmds.new<Msg>()
+        if !home { show_composer(mut s, mut cmds) }
+        assert s.active_draft == owner
+        s.attachments.batch = .Some(FileBatch { target: owner, paths: ["Leaf.png"], choose: false })
+        assert exit_choice(s, .Window) == .Unsaved
+        s.attachments.batch = .None
+        assert attach_card(mut s, owner, SelectedFile { id: "leaf", name: "Leaf.png" })
+        if home { show_composer(mut s, mut cmds) }
+        else { show_workspace(mut s, 0, .None) }
+        assert s.active_draft != owner
+        assert exit_choice(s, .Hide) == .None
+        assert exit_choice(s, .Application) == .Unsaved
+        assert exit_choice(s, .Window) == .Unsaved
+        assert s.attachments.release.is_empty()
+
+        if home { assert place_page(mut s, Reply { route: "chat", ok: true }) }
+        else { show_composer(mut s, mut cmds) }
+        remove_attachment(mut s, owner, "leaf", mut cmds)
+        assert s.attachments.cards.is_empty() && exit_choice(s, .Application) == .Confirmed
+    }
+}
+
+test "unconfirmed sends stay recoverable on cancel while accepted messages alone need no warning" {
+    for progress in [Progress.Sending, Progress.Blocked, Progress.Edited, Progress.Unknown, Progress.Accepted] {
+        let s = only_chat()
+        let request = Submission { session: "chat", ticket: "original", text: "Keep", retry: false }
+        s.drafts[0].delivery = .Some(Outgoing { request: move request, progress })
+        if progress == .Accepted {
+            assert exit_choice(s, .Window) == .Confirmed
+            s.drafts[0].field.insert("Follow up")
+            assert exit_choice(s, .Window) == .Unsaved
+            continue
+        }
+        s.settings.prompt = exit_choice(s, .Window)
+        assert s.settings.prompt == .Unsaved
+        let _ = on(mut s, .Settings { action: .ConfirmExit { confirmed: false } }, ui.Cmds.new<Msg>())
+        assert s.settings.prompt == .None
+        if progress == .Sending { continue }
+        let cmds = ui.Cmds.new<Msg>()
+        recover_draft(mut s, 0, "original", mut cmds)
+        if progress == .Unknown {
+            assert s.drafts[0].delivery is .Some(out) && out.request.retry && out.request.ticket == "original"
+            assert s.flight is .Some(flight) && flight.index == 0
+        } else {
+            assert s.drafts[0].delivery is .None && s.drafts[0].field.value() == "Keep"
+        }
+    }
+}
+
+test "a new chat retains its launch ticket across a cancelled exit even with an empty composer" {
+    let s = picker_sample()
+    s.navigation.launch = "launch"
+    assert preset(mut s, "a", "one", "")
+    let cmds = ui.Cmds.new<Msg>()
+    let revision = s.draft.doc.rev()
+    start_chat(mut s, revision, "launch", mut cmds)
+    assert s.draft.value().is_empty() && s.opening is .Some
+    assert exit_choice(s, .Window) == .Unsaved
+    let .Some(opening) = s.opening else { assert false; return }
+    s.opening = .Some(Opening { request: opening.request.clone(), stage: .Sending })
+    finish_start(mut s, Reply { route: "@launch", ok: false })
+    s.settings.prompt = exit_choice(s, .Application)
+    assert s.settings.prompt == .Unsaved
+    let _ = on(mut s, .Settings { action: .ConfirmExit { confirmed: false } }, ui.Cmds.new<Msg>())
+    resume_start(mut s, "launch")
+    assert s.opening is .Some(next) && next.request.retry && next.request.text == "Keep this" && next.target is .None
+}

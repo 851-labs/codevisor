@@ -79,6 +79,10 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
             v.field("search", "Search commands and workspaces…", query, spec, |move text| .Commands { action: .Filter { query: move text } })
             v.describe_pane_title("Command palette")
             command_keys(s.commands, mut v)
+            v.on_key(.Tab, ui.Mods { shift: true }, wrap_commands(s.commands, true))
+            if s.commands.visible.is_empty() {
+                v.on_key(.Tab, ui.Mods {}, wrap_commands(s.commands, true))
+            }
             if !query.is_empty() {
                 let clear = IconButton {
                     title: "Clear search", glyph: "xmark.circle.fill", size: 25.0

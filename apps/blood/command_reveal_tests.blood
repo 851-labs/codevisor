@@ -1,0 +1,267 @@
+namespace codevisor
+
+priv fn command_reveal_scene(compact: bool = true) -> SidebarTest {
+    let size = if compact { ui.Size { w: 420.0, h: 320.0 } } else { ui.Size { w: 1280.0, h: 820.0 } }
+    let s = State { sidebar: false, navigation: Navigation { bot_access: true, project_access: true } }
+    for i in 0..24 {
+        s.navigation.workspaces.push(Workspace { id: "w-${i}", name: "Orchard ${i}", project: "Garden" })
+    }
+    resize_panels(mut s, size.w)
+    s.pulse.reduced = compact
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(size.w, size.h) }
+    app.scene.prefer(if compact { .Instant } else { .Full })
+    command_step(mut app.state, mut app.scene, mut app.shell)
+    app.command_input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    assert app.scene.focused() == command_search()
+    move app
+}
+
+priv fn SidebarTest.command_input(mut app: SidebarTest, move event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    command_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn SidebarTest.rename_out_of_search(mut app: SidebarTest, index: u64) {
+    app.state.navigation.workspaces[index].name = "Birch ${index}"
+    refresh_commands(mut app.state)
+    app.scene.invalidate()
+    command_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn SidebarTest.expect_selected_command(app: SidebarTest, index: u64) {
+    let row = command_id().child("results").child("row-${index}")
+    assert app.state.commands.cursor == index
+    assert app.scene.a11y.node(row) is .Some(node) && node.flags & ui.SELECTED != 0
+}
+
+priv fn SidebarTest.expect_centered_command(app: SidebarTest, index: u64) {
+    let port = command_id().child("results")
+    app.expect_selected_command(index)
+    assert (app.middle(port.child("row-${index}")) - app.middle(port)).abs() <= 0.5
+}
+
+priv fn SidebarTest.expect_focused_command(app: SidebarTest, index: u64) {
+    app.expect_selected_command(index)
+    assert app.scene.focus_visible()
+    assert app.scene.focused() == command_id().child("results").child("row-${index}")
+}
+
+priv fn SidebarTest.expect_command_start(app: SidebarTest) {
+    let port = command_id().child("results")
+    let heading = app.rect(port.child("group-0"))
+    assert app.scene.focused() == command_search() && app.state.commands.cursor == 0
+    assert app.scene.scroll_of(port) == 0.0 && heading.y == app.rect(port).y
+    assert heading.bottom() == app.rect(port.child("row-0")).y
+}
+
+test "keyboard navigation centers the first row after a divider in full and reduced motion palettes" {
+    for compact in [false, true] {
+        let app = command_reveal_scene(compact)
+        let port = command_id().child("results")
+        let first = for i in 0..app.state.commands.visible.len() {
+            let item = app.state.commands.choices[app.state.commands.visible[i]]
+            if item.target == .Workspace { break i }
+        } else { 0u64 }
+        assert first > 0
+        for _ in 0..first { app.command_input(.Key { key: .Down }) }
+
+        app.expect_centered_command(first)
+        assert app.scene.focused() == command_search()
+        let divider = app.rect(port.child("divider-${first}"))
+        let group = port.child("group-${first}")
+        let heading = app.rect(group)
+        let row = port.child("row-${first}")
+        assert divider.h == 11.0 && divider.bottom() == heading.y
+        assert heading.h == 27.0 && heading.bottom() == app.rect(row).y
+        assert app.rect(group.child("name")).x == app.rect(row.child("title")).x
+        assert app.scene.a11y.node(group.child("name")) is .Some(node) && node.role == .Heading
+
+        app.command_input(.Key { key: .End })
+        let last = app.state.commands.visible.len() - 1
+        assert app.state.commands.cursor == last
+        assert app.rect(port.child("row-${last}")).bottom() == app.rect(port).bottom() - 4.0
+        app.command_input(.Key { key: .Home })
+        app.expect_command_start()
+    }
+}
+
+test "a stationary pointer cannot take keyboard selection but moving it selects without scrolling" {
+    let app = command_reveal_scene()
+    app.command_input(.Commit { text: "Orchard" })
+    let port = command_id().child("results")
+    let x = app.rect(port).x + 24.0
+    let y = app.middle(port.child("row-3"))
+    app.command_input(.Move { x, y })
+    assert app.state.commands.cursor == 3 && app.scene.scroll_of(port) == 0.0
+
+    let ctrl = ui.Mods { ctrl: true }
+    app.command_input(.Key { key: .Char { ch: 'j' }, mods: ctrl })
+    app.expect_centered_command(4)
+    let offset = app.scene.scroll_of(port)
+    assert offset > 0.0 && app.rect(port.child("row-5")).contains(x, y)
+    app.command_input(.Move { x, y })
+    assert app.state.commands.cursor == 4
+    assert picker_announcement(mut app.state, command_search(), false, 0) is .None
+    assert picker_announcement(mut app.state, command_search(), false, 150000000) == .Some("Orchard 4, 5 of 24")
+
+    app.command_input(.Move { x: x + 1.0, y })
+    assert app.state.commands.cursor == 5 && app.scene.scroll_of(port) == offset
+    assert app.state.commands.speech is .Quiet && app.scene.focused() == command_search()
+    app.command_input(.Key { key: .Space })
+    assert app.state.commands.query == "Orchard " && app.scene.focused() == command_search()
+    app.command_input(.Key { key: .Char { ch: 'n' }, mods: ctrl })
+    app.expect_centered_command(6)
+}
+
+test "keyboard focus on a result follows the same navigation as the search field" {
+    let app = command_reveal_scene()
+    app.command_input(.Commit { text: "Orchard" })
+    let port = command_id().child("results")
+    app.command_input(.Focus { id: port.child("row-4") })
+    app.expect_centered_command(4)
+    app.command_input(.Key { key: .Up })
+    app.expect_centered_command(3)
+    assert app.scene.focused() == port.child("row-3")
+    app.command_input(.Key { key: .End })
+    assert app.scene.focused() == port.child("row-23")
+    assert app.state.commands.cursor == 23 && app.state.commands.query == "Orchard"
+}
+
+test "a focused command follows its workspace through refresh and cannot run a replacement" {
+    let app = command_reveal_scene()
+    app.command_input(.Commit { text: "Orchard" })
+    let port = command_id().child("results")
+    app.command_input(.Focus { id: port.child("row-4") })
+    app.rename_out_of_search(0)
+    app.expect_focused_command(3)
+    assert app.state.commands.choices[app.state.commands.visible[3]].owner == "w-4"
+
+    app.rename_out_of_search(4)
+    assert app.scene.focused() == command_search()
+    app.command_input(.Key { key: .Enter })
+    assert app.state.menu == .Commands && app.state.workspace is .None
+    app.command_input(.Key { key: .Down })
+    app.expect_command_start()
+}
+
+test "a refreshed catalog keeps the hovered command and manual scroll even when its index changes" {
+    let app = command_reveal_scene()
+    app.command_input(.Commit { text: "Orchard" })
+    let port = command_id().child("results")
+    let x = app.rect(port).x + 24.0
+    let middle = app.middle(port)
+    app.command_input(.Wheel { x, y: middle, dy: 240.0 })
+    let offset = app.scene.scroll_of(port)
+    assert offset == 240.0
+    let y = app.middle(port.child("row-9"))
+    app.command_input(.Move { x, y })
+    assert app.state.commands.cursor == 9
+
+    app.rename_out_of_search(0)
+    assert app.state.commands.cursor == 8 && app.scene.scroll_of(port) == offset
+    assert app.state.commands.choices[app.state.commands.visible[8]].owner == "w-9"
+    app.command_input(.Key { key: .Down })
+    app.expect_centered_command(9)
+}
+
+test "new searches, clearing a blank filter and reopening reset the scroll to the first heading" {
+    let app = command_reveal_scene()
+    let port = command_id().child("results")
+    let rect = app.rect(port)
+    app.command_input(.Wheel { x: rect.x + 24.0, y: rect.y + 24.0, dy: 120.0 })
+    assert app.state.commands.cursor == 0 && app.scene.scroll_of(port) > 0.0
+    app.command_input(.Commit { text: "Orchard" })
+    app.expect_command_start()
+
+    app.command_input(.Key { key: .End })
+    let end = app.scene.scroll_of(port)
+    assert end > 0.0
+    app.command_input(.Commit { text: " " })
+    assert app.state.commands.cursor == 23 && app.scene.scroll_of(port) == end
+    app.command_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.command_input(.Commit { text: " " })
+    app.command_input(.Key { key: .End })
+    assert app.state.commands.query == " " && app.scene.scroll_of(port) > 0.0
+    app.command_input(.Activate { id: command_id().child("filter").child("clear").child("button") })
+    app.expect_command_start()
+
+    app.command_input(.Key { key: .End })
+    app.command_input(.Key { key: .Escape })
+    app.command_input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    app.expect_command_start()
+}
+
+test "command palette reverse Tab wraps to a visible result and Tab returns to search" {
+    let app = command_reveal_scene()
+    let i = app.state.commands.visible.len() - 1
+    app.command_input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    let id = command_id().child("results").child("row-${i}")
+    assert app.state.commands.cursor == i
+    assert app.scene.focused() == id
+    app.command_input(.Key { key: .Tab })
+    assert app.scene.focused() == command_search()
+    assert app.state.menu == .Commands
+}
+
+priv fn tabbed_command_scene() -> SidebarTest {
+    let app = command_reveal_scene()
+    app.command_input(.Commit { text: "Orchard" })
+    for _ in 0..3 { app.command_input(.Key { key: .Tab }) }
+    app.expect_focused_command(1)
+    move app
+}
+
+priv fn SidebarTest.open_command_workspace(mut app: SidebarTest, key: ui.KeyIn, owner: str) {
+    app.command_input(.Key { key })
+    assert app.state.menu == .Closed
+    let .Some(i) = app.state.workspace else { assert false; return }
+    assert app.state.navigation.workspaces[i].id == owner
+}
+
+test "command palette Tab selects the same workspace that Return opens" {
+    let app = tabbed_command_scene()
+    app.open_command_workspace(.Enter, "w-1")
+}
+
+test "command palette empty filter traps focus on search and clear without losing the query" {
+    let app = command_reveal_scene()
+    app.command_input(.Commit { text: "never-a-match-zzz" })
+    assert app.state.commands.visible.is_empty()
+    let clear = command_id().child("filter").child("clear").child("button")
+    for reverse in [false, true] {
+        for _ in 0..2 {
+            app.command_input(.Key { key: .Tab, mods: ui.Mods { shift: reverse } })
+            assert app.scene.focused() == clear
+            app.command_input(.Key { key: .Tab, mods: ui.Mods { shift: reverse } })
+            assert app.scene.focused() == command_search()
+            assert app.state.commands.query == "never-a-match-zzz"
+        }
+    }
+}
+
+test "hover after Tab moves focus without scrolling and both Return and Space open the hovered workspace" {
+    for key in [ui.KeyIn.Enter, .Space] {
+        let app = tabbed_command_scene()
+        let port = command_id().child("results")
+        let offset = app.scene.scroll_of(port)
+        let x = app.rect(port).x + 24.0
+        let y = app.middle(port.child("row-4"))
+        app.command_input(.Move { x, y })
+
+        app.expect_focused_command(4)
+        assert app.scene.a11y.node(port.child("row-1")) is .Some(old) && old.flags & ui.SELECTED == 0
+        assert app.scene.scroll_of(port) == offset && app.state.commands.speech is .Quiet
+        app.open_command_workspace(key, "w-4")
+    }
+}
+
+test "the last focused workspace keeps focus when a rename removes its old row from the results" {
+    let app = command_reveal_scene()
+    app.command_input(.Commit { text: "Orchard" })
+    app.command_input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    app.expect_focused_command(23)
+
+    app.rename_out_of_search(0)
+    app.expect_focused_command(22)
+    app.open_command_workspace(.Space, "w-23")
+}

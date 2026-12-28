@@ -13,13 +13,19 @@ enum {
     PermissionNotifications = 4
 };
 
+enum {
+    SettingsIdle = 0,
+    SettingsOpen = 1,
+    SettingsBlocked = 2
+};
+
 @interface CodevisorMenuHost : NSObject
 @property(nonatomic, readonly) uint64_t host;
 @property(nonatomic, weak, readonly) NSWindow *window;
 - (instancetype)initWithWindow:(NSWindow *)window host:(uint64_t)host;
 - (void)configureMenuWithIcon:(NSImage *)icon;
 - (BOOL)setMenuBarEnabled:(BOOL)enabled;
-- (BOOL)consumeSettingsIntent;
+- (uint64_t)consumeSettingsIntent;
 - (void)detach;
 @end
 
@@ -28,6 +34,13 @@ static CodevisorMenuHost *menuForHost(uint64_t host, BOOL create);
 static NSWindow *menuWindow(uint64_t host);
 static NSString *permissionPane(uint64_t which);
 static void activateApplication(void);
+
+static BOOL settingsBlocked(NSWindow *window) {
+    NSWindow *key = NSApp.keyWindow;
+    if (!window || NSApp.modalWindow || window.attachedSheet || key.isSheet || key.attachedSheet) return YES;
+    id responder = (key ?: window).firstResponder;
+    return [responder respondsToSelector:@selector(hasMarkedText)] && [responder hasMarkedText];
+}
 
 uint64_t codevisor_menu_bar(uint64_t host, uint64_t enabled) {
     @autoreleasepool {
@@ -64,7 +77,7 @@ void codevisor_focus_after_settings(uint64_t host, uint64_t panel) {
         NSWindow *settings = menuWindow(panel);
         if (!settings || !window || settings == window) return;
         if (!NSApp.isActive || NSApp.isHidden || !window.isVisible || window.isMiniaturized) return;
-        if (NSApp.keyWindow && !settings.isKeyWindow) return;
+        if (!settings.isKeyWindow || settingsBlocked(window)) return;
         [window makeKeyAndOrderFront:nil];
     }
 }
@@ -85,9 +98,12 @@ uint64_t codevisor_confirm_exit(uint64_t host, uint64_t reason) {
         if (!NSThread.isMainThread || !NSApp || NSApp.modalWindow) return 0;
         NSAlert *alert = [[NSAlert alloc] init];
         alert.alertStyle = NSAlertStyleWarning;
-        if (reason == 3) {
+        if (reason == 4) {
+            alert.messageText = @"Close this window?";
+            [alert addButtonWithTitle:@"Close"];
+        } else if (reason == 3) {
             alert.messageText = @"Discard unsaved changes?";
-            alert.informativeText = @"Quitting discards local side chat drafts and any unsaved file edits.";
+            alert.informativeText = @"Quitting discards local drafts, attachments and unsaved file edits.";
             [alert addButtonWithTitle:@"Discard and Quit"].keyEquivalent = @"";
         } else if (reason == 2) {
             alert.messageText = @"Discard unsaved file changes?";
@@ -332,14 +348,14 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
 }
 
 - (void)requestSettings:(id)sender {
-    _settingsRequested = YES;
-    activateApplication();
+    _settingsRequested = !settingsBlocked(_window);
 }
 
-- (BOOL)consumeSettingsIntent {
+- (uint64_t)consumeSettingsIntent {
     BOOL requested = _settingsRequested;
     _settingsRequested = NO;
-    return requested;
+    if (settingsBlocked(_window)) return SettingsBlocked;
+    return requested ? SettingsOpen : SettingsIdle;
 }
 
 - (void)windowWillClose:(NSNotification *)notification {

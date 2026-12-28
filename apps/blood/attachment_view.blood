@@ -55,23 +55,37 @@ fn attachment_menu(s: State, mut v: ui.View<Msg>) {
     let target = s.active_draft
     let photos = s.picker.active != .Some(1)
     v.col("attach", ui.Box { w: .Fixed(172.0), h: .Fixed(64.0), pad: ui.Insets.all(6.0), style }) { mut v =>
-        v.key(.Down, ui.Mods {}, .MoveAttachment { next: true })
-        v.key(.Up, ui.Mods {}, .MoveAttachment { next: false })
-        v.key(.Enter, ui.Mods {}, .ChooseFiles { target, images: photos })
-        for i in 0..2u64 {
-            let images = i == 0
-            let label = if s.demonstration {
-                if images { "Sample image" } else { "Sample text file" }
-            } else if images { "Photos" } else { "Files" }
-            let item = selection(s.colors, mut v, s.picker.active == .Some(i))
-            v.row(label, ui.Box { h: .Fixed(26.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: item }) { mut v =>
-                v.on_click(.ChooseFiles { target, images })
-                v.describe_click_label(label)
+        v.key(.Down, ui.Mods {}, .FocusAttachment {})
+        v.key(.Up, ui.Mods {}, .FocusAttachment {})
+        v.key(.Tab, ui.Mods {}, .FocusAttachment { images: .Some(true) })
+        v.key(.Tab, ui.Mods { shift: true }, .FocusAttachment { images: .Some(false) })
+        v.key(.Enter, ui.Mods {}, .ChooseFiles { target })
+        for images in [true, false] {
+            let title = attachment_label(s, images)
+            let active = images == photos
+            let item = selection(s.colors, mut v, active)
+            v.row(title, ui.Box { h: .Fixed(26.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: item }) { mut v =>
+                v.on_click(.ChooseFiles { target, images: .Some(images) })
+                v.on_key(.Tab, ui.Mods {}, .FocusAttachment {})
+                v.on_key(.Tab, ui.Mods { shift: true }, .FocusAttachment {})
+                describe_choice(mut v, title, active)
                 symbol(mut v, "icon", if images { "photo.on.rectangle" } else { "folder" }, 14.0, 18.0, s.colors.body)
-                single_line(mut v, "name", label, 13.0, 110.0, s.colors.body)
+                label(mut v, "name", title, 13.0, ui.FACE_REGULAR, s.colors.body)
             }
+            v.on_input(|move event| {
+                if event.kind is .Focus && !active { return .Send(.FocusAttachment { images: .Some(images) }) }
+                let .Key { key, .. } = event.kind else { return .Pass }
+                let confirm = (key is .Enter | .Space) && event.mods == ui.Mods {}
+                if !confirm { return .Pass }
+                .Send(.ChooseFiles { target })
+            })
         }
     }
+}
+
+fn attachment_label(s: State, images: bool) -> str {
+    if s.demonstration { return if images { "Sample image" } else { "Sample text file" } }
+    if images { "Photos" } else { "Files" }
 }
 
 fn attachment_size(width: f32, height: f32, available: f32) -> ui.Size {

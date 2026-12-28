@@ -113,7 +113,7 @@ fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, coloring: SourceCol
         let input = doc.buffer
         let title = if doc.editable { "File editor" } else { "Read-only file" }
         v.platform_field_with_hint("input", title, "", input.value(), input.selection, stamp.revision, true, spec)
-        v.on_input(|move e| source_input(move e, stamp, layout, s.sources.interaction, input.selection.caret))
+        v.on_input(|move e| source_input(move e, stamp, layout, s.sources.interaction, doc))
         if s.menu == .Closed { workspace_keys(mut v, true) }
     }
 }
