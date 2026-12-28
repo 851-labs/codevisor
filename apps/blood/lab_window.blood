@@ -70,8 +70,9 @@ fn LabWindow.step(mut panel: LabWindow, wait_ms: u64, main: u64 = 0) -> LabStatu
     let events: [ui.engine.HostEvent; 32] = [empty; 32]
     let editing = panel.lab.page == .Composer
     let alive = poll_composer(mut panel.window, wait_ms, mut events, mut panel.scene, mut panel.lab, lab_draw, |mut lab, move msg, move cmds| {
+        if lab.app.preediting && composition_blocks(msg) { return move cmds }
         lab_dispatch(mut lab, host, move msg, move cmds)
-    }, retain_lab_selection, editing)
+    }, retain_lab_selection, editing, |mut lab, marked| { lab.app.preediting = marked })
     panel.lab.poll_status(alive, events, main, host)
 }
 

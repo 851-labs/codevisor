@@ -1,0 +1,78 @@
+namespace codevisor
+
+priv fn ticket_chat() -> State {
+    let answer = Line { user: false, text: "Newest answer" }
+    let s = find_fixture(Reply {
+        route: "chat", ok: true, cursor: 12, before: "7", ticket: "current"
+        confirmed: "sent", lines: [move answer]
+    })
+    s.drafts[0].field.insert("Follow up")
+    assert composer_ticket(s) == "current"
+    move s
+}
+
+priv fn read_ticket_page(mut s: State, move reply: Reply) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    s.reader.refresh = true
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    let expected = if s.reader.earlier.is_empty() { "chat" } else { "chat:7" }
+    assert requests.try_recv() is .Ok(route) && route == expected
+    assert replies.try_send(move reply) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert !s.reader.pending
+}
+
+priv fn older_ticket_page(ticket: str) -> Reply {
+    Reply {
+        route: "chat", ok: true, cursor: 11, before: "4", ticket: ticket.clone()
+        confirmed: "older", edited: "sent", following: true
+        lines: [Line { user: false, text: "Old answer" }]
+    }
+}
+
+priv fn check_latest_answer(s: State) {
+    let .Some(page) = s.reader.reply else { assert false; return }
+    assert page.cursor == 12 && page.lines.len() == 1 && page.lines[0].text == "Newest answer"
+    assert page.before == "7" && page.confirmed == "sent" && page.edited.is_empty()
+    assert !page.following && s.drafts[0].field.value() == "Follow up"
+}
+
+test "a replaced or revoked ticket disables Send without rolling back the answer or its echo" {
+    for ticket in ["", "replacement"] {
+        let s = ticket_chat()
+        read_ticket_page(mut s, older_ticket_page(ticket))
+        check_latest_answer(s)
+        assert composer_ticket(s).is_empty() && s.reader.stale_reads == 1
+        let action = send_action(.Some(0), s.drafts[0].field, "current")
+        let _ = on(mut s, move action, ui.Cmds.new<Msg>())
+        assert s.flight is .None && s.drafts[0].delivery is .None
+
+        read_ticket_page(mut s, older_ticket_page("current"))
+        assert composer_ticket(s).is_empty()
+        check_latest_answer(s)
+        read_ticket_page(mut s, Reply { route: "chat", ok: true, cursor: 12, ticket: "fresh" })
+        assert composer_ticket(s) == "fresh" && s.reader.stale_reads == 0
+    }
+}
+
+test "only a successful reply for this chat can revoke its ticket" {
+    let s = ticket_chat()
+    read_ticket_page(mut s, Reply { route: "other", ok: true, cursor: 11 })
+    read_ticket_page(mut s, Reply { route: "chat", ok: false })
+    read_ticket_page(mut s, older_ticket_page("current"))
+    check_latest_answer(s)
+    assert composer_ticket(s) == "current"
+}
+
+test "a rejected earlier page reports the pagination error and still honors revocation" {
+    let s = ticket_chat()
+    s.reader.earlier = "7"
+    read_ticket_page(mut s, older_ticket_page(""))
+    check_latest_answer(s)
+    assert s.reader.earlier_error && s.reader.earlier.is_empty() && !s.reader.prepended
+    assert composer_ticket(s).is_empty()
+}

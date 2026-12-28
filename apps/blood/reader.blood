@@ -100,6 +100,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
                 if r.raster { r.photo = FileImage {} }
                 let keep = !r.raster && r.reply is .Some(old) && old.ok && old.route == r.target() &&
                     (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor)
+                if keep && reply.ok && reply.route == r.target() { reconcile_ticket(mut r, reply) }
                 if !r.earlier.is_empty() {
                     r.earlier_error = keep || !reply.ok || reply.route != r.target() || reply.before == r.earlier
                     r.prepended = !r.earlier_error
@@ -132,4 +133,10 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
         }
     }
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
+}
+
+priv fn reconcile_ticket(mut r: Reader, reply: Reply) {
+    let .Some(page) = std.mem.replace(mut r.reply, .None) else { return }
+    if page.ticket != reply.ticket { page.ticket = "" }
+    r.reply = .Some(move page)
 }

@@ -4,7 +4,6 @@ import { botSetup } from "./bot-setup.mjs"
 import { botDirectory } from "./bots.mjs"
 import { cloneHttp } from "./clone-http.mjs"
 import { conversation } from "./conversation.mjs"
-import { following } from "./delivery.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
 import { frameFolder } from "./frame-locations.mjs"
@@ -175,7 +174,7 @@ export async function worktree(
     return data
   }
   const write = worktreeWriter(record, live, stop, checkMachine)
-  const post = live ? (path, body) => write("POST", path, body) : undefined
+  const post = live ? (path, body, validate) => write("POST", path, body, validate) : undefined
   const sidebar = frame
     ? undefined
     : watchSidebar({
@@ -431,7 +430,7 @@ export async function worktree(
       })
       reply.edited = delivery.edited(expected)
       reply.ticket = delivery.offer(expected, listing, page)
-      reply.following = following(page)
+      reply.following = delivery.following(expected, listing, page)
       reply.cursor =
         Number.isSafeInteger(page.eventCursor) && page.eventCursor > 0 ? page.eventCursor : 0
     }

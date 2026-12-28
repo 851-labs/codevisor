@@ -1,0 +1,59 @@
+namespace codevisor
+
+fn draft_tab_stops(mut scene: ui.Scene<Msg>, content: ui.Id, clicked: bool, leaving: bool, glass: bool = false, draft: Option<u64> = .None) -> Option<ui.Id> {
+    let input = content.child("input")
+    let multi = scene.slab.v.fields.len() > 1 && prompt_row(scene, content, input)
+    if !multi && !glass { return .None }
+    let leaf = center_id()
+    let header = content_id().child("main").child("header")
+    let overlay = leaf.child("fade").child("bottom")
+    let link = leaf.child("links").child("link")
+    let card = if glass && draft is .Some(i) { leaf.child("draft-${i}").child("card") } else { ui.Id.none() }
+
+    let focused = scene.focused()
+    let active = Option<u64>.None
+    let reverse = Option<bool>.None
+    let kept = 0u64
+    for i in 0..scene.routing.displayed.tabs.len() {
+        let target = scene.routing.displayed.tabs[i]
+        let id = ui.Id { bits: target.owner.key }
+        if glass && (id == card || id == header || id == overlay || id == link) { continue }
+        if id == input { active = .Some(kept) }
+        else if multi && target.action == ui.engine.Action.Field.to_u32() && prompt_row(scene, content, id) {
+            if id == focused { reverse = .Some(active is .None) }
+            continue
+        }
+        if i != kept { scene.routing.displayed.tabs[kept] = target }
+        kept += 1
+    }
+    scene.routing.displayed.tabs.truncate(kept)
+
+    let .Some(shift) = reverse else { return .None }
+    let .Some(index) = active else { return .None }
+    if clicked || scene.eph.pointer_focus || !scene.key_handled { return .None }
+    if draft_selection_busy(scene, focused) { return .None }
+    if leaving { draft_neighbor(scene, index, shift) } else { .Some(input) }
+}
+
+priv fn draft_neighbor(scene: ui.Scene<Msg>, index: u64, reverse: bool) -> Option<ui.Id> {
+    let tabs = scene.routing.displayed.tabs
+    for step in 1..tabs.len() {
+        let distance = if reverse { tabs.len() - step } else { step }
+        let target = tabs[(index + distance) % tabs.len()]
+        let id = ui.Id { bits: target.owner.key }
+        if scene.control(id) is .Some(pick) && pick.target == target { return .Some(id) }
+    }
+    .None
+}
+
+fn prompt_row(scene: ui.Scene<Msg>, content: ui.Id, id: ui.Id) -> bool {
+    let decl = scene.slab.v.decl
+    for field in scene.slab.v.fields {
+        if field.id != id { continue }
+        let node = field.node.to_u64()
+        if node >= decl.parent.len() || decl.id[node] != id { return false }
+        let parent = decl.parent[node].to_u64()
+        return parent < decl.id.len() && decl.id[parent] == content
+    }
+    false
+}

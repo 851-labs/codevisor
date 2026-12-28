@@ -84,6 +84,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if project_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if bot_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if command_bot_tick(mut s, requests, replies, tick, mut cmds) { return }
+    let background = s.peer_load.pending && reading_peer(s)
     if s.peer_load.pending && read_companion(mut s, requests, replies, tick, mut cmds) { return }
     if s.pulse.pending {
         cmds.after(std.time.millis(32), .Poll)
@@ -157,7 +158,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             profile_tick(mut s, requests, replies, false, mut cmds)
             return
         }
-        focus_opened(mut s, mut cmds)
+        if !background { focus_opened(mut s, mut cmds) }
         if busy_start(s) {
             opening_tick(mut s, requests, replies, false, mut cmds)
             return
@@ -316,6 +317,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if live && syntax.tick(mut state, jobs, results) { scene.invalidate() }
         let hover_fade = bot_hover_frame(mut state, mut scene, host, window.ui_scale(), now)
         lightbox_motion.begin_frame(state, mut scene, now)
+        state.load_delay = state.load_delay.frame(state, mut scene, now)
         begin_inspector_frame(mut state, mut scene, now)
         begin_quote_frame(mut state, mut scene, now)
         begin_working_frame(state, mut scene, now, mut last_bot_frame)
@@ -348,7 +350,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if state.menu == .Closed { state.commands.origin = focused }
         let gestures = begin_gestures(window, state)
         let alive = poll_editor_inputs(mut window, 16, mut events, mut scene, mut state, |mut s, move m, move cmds| {
-            if (marked && composition_blocks(m)) || (composing && source_composition_blocks(m)) { return move cmds }
+            if composing && source_composition_blocks(m) { return move cmds }
             if !main_allows(s, m) { return move cmds }
             let m = source_dispatch(s, host, move m)
             let payload = copy_text(m)
@@ -434,6 +436,10 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             })
         }
         poll_gestures(window, mut scene, mut state, gestures)
+        if live && (state.split is .Some || state.peer_refresh is .Some) {
+            let visible = SystemAppearance.visible(host) != 0
+            peer_refresh_frame(mut state, mut scene, requests, replies, now / 1000000, visible)
+        }
         if picker { restore_picker_focus(state, mut scene, source, generation) }
     }
 }

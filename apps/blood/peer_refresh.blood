@@ -1,0 +1,170 @@
+namespace codevisor
+
+priv const PEER_RETRY_LIMIT: u64 = 160
+priv const PEER_FAST_READS: u64 = 4
+priv const PEER_FAST_MS: u64 = 1100
+priv const PEER_SLOW_MS: u64 = 3000
+
+@derive(Copy) enum PeerPhase { Waiting { due: u64 }, Reading, Cooldown }
+
+struct PeerRefresh {
+    generation: u64
+    workspace: str
+    folder: str
+    selected: str
+    route: str
+    confirmed: str
+    reads: u64 = 0
+    stalled: u64 = 0
+    phase: PeerPhase = .Cooldown
+}
+
+fn peer_refresh_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
+                      replies: std.sync.Channel<Reply>, now_ms: u64, visible: bool = true) {
+    if s.split is .None && s.peer_refresh is .None { return }
+    if !visible || !watching_peer(s) || !peer_on_screen(scene) {
+        cancel_peer_refresh(mut s)
+        return
+    }
+    if !peer_due(mut s, now_ms) || !peer_channel_idle(s) { return }
+    if !resolved_peer_chat(s) { cancel_peer_refresh(mut s); return }
+
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
+        if !(msg is .Poll) { return on(mut state, move msg, move cmds) }
+        if state.peer_refresh is .Some(watch) && watch.phase is .Waiting && !state.peer_load.pending {
+            start_peer_refresh(mut state, requests, replies, mut cmds)
+        }
+        move cmds
+    })
+}
+
+fn finish_peer_refresh(mut s: State, move completed: Reader) {
+    let .Some(watch) = std.mem.replace(mut s.peer_refresh, .None) else { return }
+    if completed.superseded || !watch.owns(s) || !resolved_peer_chat(s) { return }
+
+    watch.phase = .Cooldown
+    if std.mem.replace(mut completed.reply, .None) is .Some(page) && watch.accepts(s, page) {
+        if page.confirmed != watch.confirmed {
+            let .Some(index) = peer_delivery(s) else { return }
+            if !confirm_prompt(mut s.drafts[index], mut s.attachments, page) { return }
+            watch.confirmed = page.confirmed.clone()
+        }
+        let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+        pair.peer.reply = .Some(move page)
+        s.split = .Some(move pair)
+        watch.stalled = 0
+    } else { watch.stalled += 1 }
+    if watching_peer(s) { s.peer_refresh = .Some(move watch) }
+}
+
+priv fn watching_peer(s: State) -> bool {
+    if !s.settings.server.connected || s.demonstration || s.bots { return false }
+    let .Some(pair) = s.split else { return false }
+    let peer = pair.peer
+    if peer.pending || peer.superseded || peer.raster || peer.blank is .Some || peer.wanted.starts_with("side-draft:") { return false }
+    let .Some(page) = peer.reply else { return false }
+    peer_page(page, peer.wanted) && (page.following || peer_delivery(s) is .Some)
+}
+
+priv fn peer_delivery(s: State) -> Option<u64> {
+    let .Some(pair) = s.split else { return .None }
+    for i in 0..s.drafts.len() {
+        let draft = s.drafts[i]
+        if draft.workspace != pair.workspace || draft.route != pair.peer.wanted || !draft.bot_scope.is_empty() { continue }
+        let .Some(out) = draft.delivery else { return .None }
+        if out.progress == .Accepted || out.progress == .Unknown { return .Some(i) }
+    }
+    .None
+}
+
+fn reading_peer(s: State) -> bool {
+    s.peer_refresh is .Some(watch) && watch.phase is .Reading
+}
+
+priv fn peer_page(page: Reply, route: str) -> bool {
+    page.ok && page.route == route && !page.archived && page.bot_scope.is_empty() &&
+        page.document is .None && page.document_id.is_empty() && page.side is .None
+}
+
+priv fn resolved_peer_chat(s: State) -> bool {
+    let .Some(other) = split_peer(s) else { return false }
+    let .Some(i) = other.workspace else { return false }
+    let .Some(tab) = split_tab(s.navigation.workspaces[i], other) else { return false }
+    tab.kind == "chat" && !tab.raster && !tab.unsupported
+}
+
+priv fn peer_on_screen(scene: ui.Scene<Msg>) -> bool {
+    let .Some(rect) = scene.rect_of(peer_id().child("chat")) else { return false }
+    rect.w > 0.0 && rect.h > 0.0
+}
+
+priv fn PeerRefresh.owns(watch: PeerRefresh, s: State) -> bool {
+    if watch.generation != s.generation || !watching_peer(s) { return false }
+    let .Some(pair) = s.split else { return false }
+    let .Some(page) = pair.peer.reply else { return false }
+    watch.workspace == pair.workspace && watch.folder == pair.folder && watch.selected == pair.selected &&
+        watch.route == pair.peer.wanted && watch.confirmed == page.confirmed
+}
+
+priv fn PeerRefresh.accepts(watch: PeerRefresh, s: State, page: Reply) -> bool {
+    let .Some(pair) = s.split else { return false }
+    let .Some(current) = pair.peer.reply else { return false }
+    if !peer_page(page, watch.route) || page.cursor < current.cursor { return false }
+    if page.confirmed == watch.confirmed {
+        return page.cursor > current.cursor || (current.following && !page.following)
+    }
+    let .Some(index) = peer_delivery(s) else { return false }
+    s.drafts[index].delivery is .Some(out) && echoed_in(page, out.request)
+}
+
+priv fn cancel_peer_refresh(mut s: State) {
+    if s.peer_refresh is .Some(watch) && watch.phase is .Reading {
+        let pending = s.peer_load.pending
+        s.peer_load = Reader { pending, superseded: pending }
+    }
+    s.peer_refresh = .None
+}
+
+priv fn peer_due(mut s: State, now_ms: u64) -> bool {
+    if s.peer_refresh is .Some(current) && !current.owns(s) { cancel_peer_refresh(mut s) }
+    if s.peer_refresh is .None { s.peer_refresh = peer_watch(s) }
+    let .Some(watch) = s.peer_refresh else { return false }
+    if watch.stalled >= PEER_RETRY_LIMIT { return false }
+    if watch.reads >= 12 && s.split is .Some(pair) && pair.peer.reply is .Some(page) && !page.following { return false }
+    if watch.phase is .Waiting { due } { return now_ms >= due }
+    if watch.phase is .Reading { return false }
+
+    let delay = if watch.reads < PEER_FAST_READS { PEER_FAST_MS } else { PEER_SLOW_MS }
+    let .Some(next) = std.mem.replace(mut s.peer_refresh, .None) else { return false }
+    next.phase = .Waiting { due: now_ms + delay }
+    s.peer_refresh = .Some(move next)
+    false
+}
+
+priv fn peer_watch(s: State) -> Option<PeerRefresh> {
+    let .Some(pair) = s.split else { return .None }
+    let .Some(page) = pair.peer.reply else { return .None }
+    if !resolved_peer_chat(s) { return .None }
+    .Some(PeerRefresh {
+        generation: s.generation, workspace: pair.workspace.clone(), folder: pair.folder.clone()
+        selected: pair.selected.clone(), route: pair.peer.wanted.clone(), confirmed: page.confirmed.clone()
+    })
+}
+
+priv fn peer_channel_idle(s: State) -> bool {
+    if !idle_reader(s) || s.sources.save is .Some || s.pulse.pending || s.command_bots.pending || !s.command_bots.wanted.is_empty() { return false }
+    if s.bot_link.pending is .Some || !s.bot_link.jobs.is_empty() || !s.project_link.jobs.is_empty() { return false }
+    if s.reader.refresh || s.reader.superseded || !s.reader.earlier.is_empty() || !ready_pane(s.reader) { return false }
+    if showing_picture(s) || ready_for_files(s.attachments) || s.closing is .Some || s.settings.prompt != .None { return false }
+    s.activity.read.wanted.is_empty() && s.files_panel.read.wanted.is_empty() && s.menu == .Closed && s.drawer == .Closed
+}
+
+priv fn start_peer_refresh(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(watch) = std.mem.replace(mut s.peer_refresh, .None) else { return }
+    watch.reads += 1
+    watch.phase = .Reading
+    s.peer_load = Reader { wanted: watch.route.clone() }
+    s.peer_refresh = .Some(move watch)
+
+    let _ = read_companion(mut s, requests, replies, false, mut cmds)
+}

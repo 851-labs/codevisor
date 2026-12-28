@@ -1,0 +1,101 @@
+namespace codevisor
+
+priv fn PreviewWalkthrough.pulse(mut app: PreviewWalkthrough) -> bool {
+    let now = app.scene.now_ns / WALKTHROUGH_NS_PER_MS
+    if !refresh_preview_pulse(mut app.pipe.room, mut app.state, now) { return false }
+    app.scene.invalidate()
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    true
+}
+
+test "preview timing keeps Working through the reply deadline and the final pipe read" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let start = app.page()
+    let row = workspace_list_id(app.state).child(app.state.navigation.workspaces[0].id)
+    let working = history_id(start.route).child("working")
+    app.enter("tests")
+    app.send()
+    let echo = app.next_page(start.cursor)
+    let .Some(turn) = app.pipe.room.chats[0].pending else { assert false; return }
+    let deadline = turn.sent + 800
+    app.enter("Next question")
+    let progress = app.next_page(echo.cursor)
+    assert progress.following && progress.confirmed == start.ticket && progress.ticket.is_empty()
+
+    app.input(.Tick { now_ns: (deadline - 1) * WALKTHROUGH_NS_PER_MS })
+    assert app.pulse()
+    assert app.scene.a11y.speak(row).contains("Working")
+    app.input(.Tick { now_ns: deadline * WALKTHROUGH_NS_PER_MS })
+    let redraw = app.pulse()
+    assert app.state.navigation.workspaces[0].mark == "working"
+    assert app.state.navigation.workspaces[0].home is .Some(home) && home.mark == "working"
+    assert !redraw && app.state.pulse.frame == 0
+    assert app.scene.rect_of(working) is .Some && app.page().cursor == progress.cursor
+
+    let .Some(check) = app.scene.next_deadline_ns() else { assert false; return }
+    app.input(.Tick { now_ns: check })
+    assert app.state.reader.pending && app.pipe.room.chats[0].pending is .None
+    assert !app.pulse()
+    assert app.scene.a11y.speak(row).contains("Working") && app.scene.rect_of(working) is .Some
+    assert composer_ticket(app.state).is_empty()
+
+    app.settle()
+    assert app.pulse()
+    let done = app.page()
+    assert !done.following && done.cursor > progress.cursor && done.confirmed == start.ticket
+    assert done.ticket != start.ticket && !done.ticket.is_empty() && composer_ticket(app.state) == done.ticket
+    app.expect_draft("Next question")
+    assert app.scene.rect_of(working) is .None && !app.scene.a11y.speak(row).contains("Working")
+    assert app.state.navigation.workspaces[0].mark.is_empty() && app.state.navigation.workspaces[0].status.is_empty()
+    assert !app.pulse()
+}
+
+test "preview timing lets a focused side chat finish in its split without changing pins or drafts" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    s.pulse.reduced = true
+    s.navigation.workspaces.push(Workspace { id: "other", name: "Other", project: "", pinnable: true })
+    s.navigation.pinned = ["other"]
+    show_workspace(mut s, 0, .Some(0))
+    read_preview(mut room, mut s, 0)
+    let .Some(i) = s.active_draft else { assert false; return }
+    s.drafts[i].field.insert("Explain the theme")
+    let ticket = composer_ticket(s)
+    let send = send_action(.Some(i), s.drafts[i].field, ticket)
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    read_preview(mut room, mut s, 100)
+    s.drafts[i].field.insert("Keep this")
+    assert s.reader.reply is .Some(page) && page.following && page.confirmed == ticket
+
+    assert refresh_preview_pulse(mut room, mut s, 899)
+    assert !refresh_preview_pulse(mut room, mut s, 900)
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]) == "working"
+    assert s.navigation.workspaces[0].mark.is_empty() && composer_ticket(s).is_empty()
+
+    assert add_new_tab(mut s, .Right)
+    assert refresh_preview_peer(mut room, mut s, 900)
+    assert refresh_preview_pulse(mut room, mut s, 900)
+    assert s.split is .Some(pair) && pair.peer.reply is .Some(done) && !done.following && done.confirmed == ticket
+    assert tab_mark(s.navigation.workspaces[0].tabs[0]).is_empty()
+    assert choosing_tab(s) && s.drafts[i].field.value() == "Keep this"
+    assert workspace_section(s.navigation, 1) == "pinned" && sidebar_order(s)[0] == 1
+}
+
+test "preview timing ignores an older confirmation on the same route" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    send_pulse_prompt(mut room, 0, 0)
+    let echo = preview_reply(mut room, s.reader.wanted, 0)
+    assert echo.following && place_page(mut s, echo)
+    let done = preview_reply(mut room, echo.route, 800)
+    let send = sample_submission(done, "Another question")
+    assert send.ticket != echo.confirmed
+    assert submit_preview(mut room, send, 1000).delivery == "accepted"
+
+    assert refresh_preview_pulse(mut room, mut s, 1799)
+    assert s.navigation.workspaces[0].mark == "working"
+    assert refresh_preview_pulse(mut room, mut s, 1800)
+    assert s.navigation.workspaces[0].mark.is_empty()
+    assert s.reader.reply is .Some(old) && old.confirmed == echo.confirmed && old.following
+}

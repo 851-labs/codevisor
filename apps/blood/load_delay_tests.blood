@@ -1,0 +1,168 @@
+namespace codevisor
+
+priv struct LoadSample {
+    state: State
+    delay: LoadDelay = .Idle
+}
+
+priv fn draw_load_sample(app: LoadSample, mut v: ui.View<Msg>) {
+    v.stack("pane", ui.Box.fill()) { mut v =>
+        app.delay.chat_status(app.state, mut v)
+        for row in app.state.files_panel.rows {
+            if row.tab.kind != "folder" { continue }
+            v.row(row.tab.id, ui.Box.fixed(10.0, 10.0)) { mut v =>
+                let _ = folder_spinner(app.state, row.tab.id, 10.0, app.state.colors.muted, mut v)
+            }
+        }
+    }
+}
+
+priv fn LoadSample.paint(app: LoadSample, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_load_sample)
+}
+
+priv fn LoadSample.at(mut app: LoadSample, mut scene: ui.Scene<Msg>, now: u64) {
+    app.delay = app.delay.frame(app.state, mut scene, now)
+    begin_inspector_frame(mut app.state, mut scene, now)
+    app.paint(mut scene)
+}
+
+priv fn chat_busy_id() -> ui.Id {
+    ui.key("pane").child("status").child("busy")
+}
+
+priv fn chat_status_text(scene: ui.Scene<Msg>) -> str {
+    declared_text(scene, ui.key("pane").child("status").child("message"))
+}
+
+test "a chat and folder opened together reveal independent indicators at 500 and 800 ms" {
+    for pref in [ui.MotionPref.Full, .Reduced, .Instant] {
+        let app = LoadSample { state: tree_session() }
+        let scene = ui.Scene.new<Msg>(320.0, 200.0)
+        scene.prefer(pref)
+        pick_entry(mut app.state, 0, "tree:2", false)
+        let chat = chat_busy_id()
+        let folder = ui.key("pane").child("tree:2").child("busy")
+
+        app.at(mut scene, 0)
+        app.at(mut scene, 499_999_999)
+        assert scene.rect_of(ui.key("pane").child("status")) is .None
+        assert scene.rect_of(folder) is .None && !scene.wants_frame_now()
+
+        app.at(mut scene, 500_000_000)
+        assert scene.rect_of(chat) == .Some(ui.Rect.new(152.0, 92.0, 16.0, 16.0))
+        assert scene.control(chat) is .None && scene.a11y.speak(chat).contains("Loading conversation")
+        assert scene.wants_frame_now() == (pref == .Full)
+
+        app.state.reader.reply = .Some(Reply { route: "chat", ok: false })
+        app.at(mut scene, 500_000_001)
+        assert chat_status_text(scene) == "Chat unavailable" && scene.rect_of(chat) is .None
+        app.at(mut scene, 799_999_999)
+        assert scene.rect_of(folder) is .None && !scene.wants_frame_now()
+
+        app.at(mut scene, 800_000_000)
+        assert scene.rect_of(folder) is .Some(slot) && slot.w == 10.0 && slot.h == 10.0
+        assert scene.a11y.node(folder) is .None && scene.control(folder) is .None
+        assert scene.wants_frame_now() == (pref == .Full)
+        app.state.files_panel.read.reply = .Some(Reply { route: "tree:2", ok: false })
+        finish_files(mut app.state.files_panel)
+        app.at(mut scene, 800_000_001)
+        assert app.state.files_panel.failed && scene.rect_of(folder) is .None
+        assert !scene.wants_frame_now()
+    }
+}
+
+test "a chat that finishes at the deadline shows its empty or error state without flashing" {
+    for ok in [false, true] {
+        let app = LoadSample { state: tree_session() }
+        let scene = ui.Scene.new<Msg>(320.0, 200.0)
+        app.at(mut scene, 80_000_000)
+        app.state.reader.reply = .Some(Reply { route: "chat", ok })
+        app.at(mut scene, 580_000_000)
+        let status = if ok { "No text to preview" } else { "Chat unavailable" }
+        assert chat_status_text(scene) == status && scene.rect_of(chat_busy_id()) is .None
+
+        app.state.reader.pending = true
+        scene.invalidate()
+        app.at(mut scene, 900_000_000)
+        app.at(mut scene, 1_400_000_000)
+        assert chat_status_text(scene) == status && !scene.wants_frame_now()
+    }
+}
+
+test "returning to the same chat before a frame discards the old read and starts a fresh wait" {
+    let app = LoadSample { state: tree_session() }
+    let scene = ui.Scene.new<Msg>(320.0, 200.0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    pump(mut app.state.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "chat"
+    app.at(mut scene, 1_000_000_000)
+    app.at(mut scene, 1_500_000_000)
+    assert scene.rect_of(chat_busy_id()) is .Some
+
+    app.state.workspace = .None
+    request(mut app.state)
+    app.state.workspace = .Some(0)
+    request(mut app.state)
+    scene.invalidate()
+    app.paint(mut scene)
+    assert scene.rect_of(chat_busy_id()) is .None
+    app.at(mut scene, 1_520_000_000)
+
+    assert replies.try_send(Reply { route: "chat", ok: false }) is .Ok
+    pump(mut app.state.reader, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(next) && next == "chat"
+    app.at(mut scene, 2_019_999_999)
+    assert scene.rect_of(ui.key("pane").child("status")) is .None
+    app.at(mut scene, 2_020_000_000)
+    assert scene.rect_of(chat_busy_id()) is .Some
+
+    assert replies.try_send(Reply { route: "chat", ok: true }) is .Ok
+    pump(mut app.state.reader, requests, replies, true, mut cmds)
+    app.at(mut scene, 2_020_000_001)
+    assert chat_status_text(scene) == "No text to preview" && !scene.wants_frame_now()
+}
+
+test "a stale failure cannot interrupt a selected chat or start a delay for a file" {
+    let app = LoadSample { state: inspecting() }
+    let scene = ui.Scene.new<Msg>(320.0, 200.0)
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "other", title: "Other", folder: "tree:1" })
+    app.state.tab = .Some(1)
+    request(mut app.state)
+    app.at(mut scene, 1_000_000_000)
+
+    app.state.reader.reply = .Some(Reply { route: "home", ok: false })
+    scene.invalidate()
+    app.at(mut scene, 1_499_999_999)
+    assert scene.rect_of(ui.key("pane").child("status")) is .None
+    app.at(mut scene, 1_500_000_000)
+    assert scene.rect_of(chat_busy_id()) is .Some
+
+    app.state.tab = .Some(0)
+    request(mut app.state)
+    app.at(mut scene, 1_500_000_001)
+    app.at(mut scene, 2_000_000_001)
+    assert scene.rect_of(chat_busy_id()) is .None && !scene.wants_frame_now()
+}
+
+test "Reduce Motion stops both visible indicators without a second wait or another paint loop" {
+    let app = LoadSample { state: tree_session() }
+    let scene = ui.Scene.new<Msg>(320.0, 200.0)
+    pick_entry(mut app.state, 0, "tree:2", false)
+    app.at(mut scene, 2_000_000_000)
+    app.at(mut scene, 2_800_000_000)
+    let folder = ui.key("pane").child("tree:2").child("busy")
+    assert scene.rect_of(chat_busy_id()) is .Some && scene.rect_of(folder) is .Some
+    assert scene.wants_frame_now()
+
+    app.state.pulse.reduced = true
+    scene.invalidate()
+    app.at(mut scene, 2_800_000_001)
+    assert scene.rect_of(chat_busy_id()) is .Some && scene.rect_of(folder) is .Some
+    assert !scene.wants_frame_now()
+}

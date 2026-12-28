@@ -94,8 +94,9 @@ test("read-only selection stays local and machine replacement after uploading bl
   assert.deepEqual(prompts, [])
 })
 
-test("a live bot uses the worktree bridge and verifies its file-only echo without a second upload", async (t) => {
-  const { root, files, prompts, pages } = await localServer(t)
+async function botServer(t, routes = {}) {
+  const server = await localServer(t, { routes })
+  const { root, pages } = server
   const navigation = pages.get("/v1/navigation")
   navigation.projects[0].isBot = true
   const bot = {
@@ -114,14 +115,10 @@ test("a live bot uses the worktree bridge and verifies its file-only echo withou
   pages.set("/v1/sync/bot-sections", { namespace: "bot-sections", entries: [] })
   pages.set("/v1/sessions/" + sessionId + "/conversation", history)
   pages.set("/v1/sessions/" + sessionId + "/transcript", { items: [] })
-  const route = "bot:alder"
-  const read = await worktree(root)
-  t.after(() => read.close())
-  assert.equal(read.submit, undefined)
-  await read.open("@bots")
-  const draft = await read.open(route)
-  assert.ok(draft.bot_scope)
-  assert.equal(draft.ticket, undefined)
+  return { ...server, route: "bot:alder", history }
+}
+
+async function botDraft(t, { root, route }) {
   const client = await worktree(root, { live: true })
   t.after(() => client.close())
   assert.equal(client.snapshot.workspaces.length, 0)
@@ -133,6 +130,21 @@ test("a live bot uses the worktree bridge and verifies its file-only echo withou
   const file = await attach(client, path)
   const line =
     "@send:" + JSON.stringify({ session: route, ticket, text: "", files: [file], retry: false })
+  return { client, ticket, line }
+}
+
+test("a live bot uses the worktree bridge and verifies its file-only echo without a second upload", async (t) => {
+  const server = await botServer(t)
+  const { root, files, prompts, route, history } = server
+  const read = await worktree(root)
+  t.after(() => read.close())
+  assert.equal(read.submit, undefined)
+  await read.open("@bots")
+  const draft = await read.open(route)
+  assert.ok(draft.bot_scope)
+  assert.equal(draft.ticket, undefined)
+
+  const { client, ticket, line } = await botDraft(t, server)
   for (let i = 0; i < 2; i++)
     assert.equal((await submission(line, client.submit)).delivery, "accepted")
   assert.equal(files.length, 1)
@@ -156,4 +168,36 @@ test("a live bot uses the worktree bridge and verifies its file-only echo withou
   assert.ok(next.ticket && next.ticket !== ticket)
   assert.equal((await submission(line, client.submit)).delivery, "blocked")
   assert.equal(prompts.length, 1)
+})
+
+test("a bot draft reuploads a file rejected as missing on the first send", async (t) => {
+  const routes = {}
+  const server = await botServer(t, routes)
+  const { files, prompts, route } = server
+  const path = "POST /v1/sessions/" + sessionId + "/prompt"
+  routes[path] = (body) => {
+    prompts.push(body)
+    return { status: 422, body: { error: "Unknown attachment file: " + files[0].record.id } }
+  }
+  const { client, ticket, line } = await botDraft(t, server)
+
+  const first = await submission(line, client.submit)
+  assert.equal(files.length, 1)
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].attachments[0].fileId, files[0].record.id)
+  assert.equal(first.delivery, "blocked")
+
+  delete routes[path]
+  const restored = await client.open(route)
+  assert.equal(restored.ticket, ticket)
+  assert.equal((await submission(line, client.submit)).delivery, "accepted")
+  assert.equal(files.length, 2)
+  assert.deepEqual(files[1].data, files[0].data)
+  assert.notEqual(files[1].record.id, files[0].record.id)
+  assert.equal(prompts.length, 2)
+  assert.equal(prompts[1].attachments[0].fileId, files[1].record.id)
+  for (const prompt of prompts) {
+    assert.equal(prompt.messageId, ticket)
+    assert.equal(prompt.clientActionId, ticket)
+  }
 })

@@ -5,24 +5,30 @@ fn poll_editor_inputs(
     mut scene: ui.Scene<Msg>, mut state: State,
     on: |mut State, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
 ) -> bool needs { ui.WindowHost } {
-    let split_events = state.menu == .Closed && scene.field_route(draft_id(state.active_draft)) is .Some
-    poll_composer(mut window, wait_ms, mut events, mut scene, mut state, draw, on, retain_prompt_selection, split_events)
+    let split_events = !scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some
+    poll_composer(mut window, wait_ms, mut events, mut scene, mut state, draw, on, retain_prompt_selection, split_events, mark_prompt)
+}
+
+priv fn mark_prompt(mut s: State, marked: bool) {
+    s.preediting = marked
 }
 
 fn poll_composer<A>(
     mut window: ui.Window, wait_ms: u64, mut events: [ui.engine.HostEvent],
     mut scene: ui.Scene<Msg>, mut app: A,
     draw: |A, mut ui.View<Msg>| -> () from { draw },
-    on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
-    retain: |mut A, mut ui.Scene<Msg>, bool| -> bool, split_events: bool,
+    dispatch: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, dispatch },
+    retain: |mut A, mut ui.Scene<Msg>, bool| -> bool, split_events: bool, mark: |mut A, bool| -> (),
 ) -> bool needs { ui.WindowHost } {
     if !split_events {
-        return window.poll_inputs_with(wait_ms, mut events, mut scene, mut app, ui.OutlineText {}, draw, on)
+        return window.poll_inputs_with(wait_ms, mut events, mut scene, mut app, ui.OutlineText {}, draw, dispatch)
     }
     for i in 0..events.len() {
         let next: [ui.engine.HostEvent; 1] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }]
         let wait = if i == 0 { wait_ms } else { 0u64 }
-        let alive = window.poll_inputs_with(wait, mut next, mut scene, mut app, ui.OutlineText {}, draw, on)
+        mark(mut app, !scene.eph.preedit_text().is_empty())
+        let alive = window.poll_inputs_with(wait, mut next, mut scene, mut app, ui.OutlineText {}, draw, dispatch)
+        mark(mut app, false)
         events[i] = next[0]
         if !alive { return false }
         let kind = next[0].kind

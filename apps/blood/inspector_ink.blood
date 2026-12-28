@@ -43,10 +43,7 @@ fn inspector_disclosure(s: State, row: FileRow, strong: bool, secondary: u32, mu
         if row.tab.kind != "folder" { return }
         let expanded = folder_expanded(s.files_panel, row)
         let angle = disclosure_angle(s, mut v, "arrow", expanded, SWIFT_REFLOW)
-        if inspector_slow(s.files_panel, row.tab.id) {
-            ui.kit.spinner(mut v, "busy", side, ink(tint))
-            return
-        }
+        if folder_spinner(s, row.tab.id, side, tint, mut v) { return }
         if angle != disclosure_target(expanded) {
             disclosure_mark(mut v, "arrow", angle, 9.5, side, tint)
             return

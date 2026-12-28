@@ -1,0 +1,87 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum LoadDelay {
+    Idle
+    Waiting { chat: ui.Id, since: u64 }
+    Visible { chat: ui.Id }
+}
+
+priv const CHAT_LOAD_NS: u64 = 500_000_000
+priv const CHAT_SPINNER_SIZE: f32 = 16.0
+priv const LOAD_SPIN_RAD_PER_S: f32 = 5.5
+
+fn LoadDelay.frame(delay: LoadDelay, s: State, mut scene: ui.Scene<Msg>, now: u64) -> LoadDelay {
+    let next = delay.advance(s, now)
+    if next != delay { scene.invalidate() }
+    next
+}
+
+fn LoadDelay.chat_status(delay: LoadDelay, s: State, mut v: ui.View<Msg>) {
+    if s.reader.reply is .Some(reply) && reply.route == s.reader.wanted {
+        let status = if reply.ok { "No text to preview" } else { "Chat unavailable" }
+        reader_status(s.colors, status, mut v)
+        return
+    }
+
+    let .Visible { chat } = delay else { return }
+    if waiting_chat(s) != .Some(chat) { return }
+
+    v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        load_spinner(s, CHAT_SPINNER_SIZE, s.colors.muted, mut v)
+        v.describe_image("Loading conversation…")
+        v.describe_live_polite()
+    }
+}
+
+fn folder_spinner(s: State, route: str, side: f32, tint: u32, mut v: ui.View<Msg>) -> bool {
+    let panel = s.files_panel
+    if !panel.visible || panel.failed || shown_section(s) != .Files { return false }
+    if !inspector_slow(panel, route) { return false }
+
+    load_spinner(s, side, tint, mut v)
+    v.decorative()
+    true
+}
+
+priv fn LoadDelay.advance(delay: LoadDelay, s: State, now: u64) -> LoadDelay {
+    let .Some(key) = waiting_chat(s) else { return .Idle }
+    if delay is .Visible { chat } && chat == key { return delay }
+    if delay is .Waiting { chat, since } && chat == key {
+        if std.u64.saturating_sub(now, since) < CHAT_LOAD_NS { return delay }
+        return .Visible { chat }
+    }
+    .Waiting { chat: key, since: now }
+}
+
+priv fn waiting_chat(s: State) -> Option<ui.Id> {
+    let route = s.reader.wanted
+    if s.bots || route.is_empty() || s.reader.blank is .Some { return .None }
+    if s.reader.reply is .Some(page) && page.route == route { return .None }
+
+    let .Some(i) = s.workspace else { return .None }
+    if i >= s.navigation.workspaces.len() { return .None }
+    let workspace = s.navigation.workspaces[i]
+    if workspace.archived { return .None }
+    if s.tab is .Some(j) {
+        if j >= workspace.tabs.len() || !loads_transcript(workspace.tabs[j], route) { return .None }
+    } else {
+        let .Some(home) = workspace.home else { return .None }
+        if !loads_transcript(home, route) { return .None }
+    }
+    .Some(ui.key(route).index(s.generation))
+}
+
+priv fn loads_transcript(tab: Tab, route: str) -> bool {
+    tab.kind == "chat" && tab.id == route
+}
+
+priv fn load_spinner(s: State, side: f32, tint: u32, mut v: ui.View<Msg>) {
+    let animate = !s.pulse.reduced && v.springs.pref == .Full
+    let drift: ui.canvas.Drift = if animate { .Spin { rad_per_s: LOAD_SPIN_RAD_PER_S } } else { .Still }
+    let width = std.num.max(1.5f32, side * 0.125)
+    let stroke = ui.canvas.StrokeStyle { width, ink: ink(tint), caps: ui.CAP_ROUND, drift }
+    v.canvas("busy", ui.Size { w: side, h: side }, |mut c, _| {
+        let center = ui.canvas.Pt.new(side * 0.5, side * 0.5)
+        c.arc(center, (side - width) * 0.5, 0.0, 1.5 * std.f32.PI, stroke)
+    })
+}

@@ -3,10 +3,11 @@ import { isDeepStrictEqual } from "node:util"
 
 import { checkBotPrompt, issueBotPrompt, readBotEcho } from "./bot-delivery.mjs"
 import { priorEcho, promptEcho, recordedPrompt, validReceipt } from "./delivery-echo.mjs"
-import { checkoutIdentity, destination } from "./delivery-rules.mjs"
+import { chatMembership, checkoutIdentity, destination } from "./delivery-rules.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 import { MissingAttachment } from "./upload-rules.mjs"
+import { UnsentPrompt } from "./worktree-http.mjs"
 
 export { echoed } from "./delivery-echo.mjs"
 export { plainPrompt } from "./prompt-input.mjs"
@@ -26,6 +27,36 @@ function tail(page) {
   return item && { id: item.id, sequence: item.sequence, revision: item.revision }
 }
 
+function sameOwner(entry, route, page) {
+  if (!isDeepStrictEqual(entry.owner, route)) return false
+  const session = page?.session
+  if (!session || session.checkoutId !== route.checkout || session.cwd !== route.root) return false
+  const fields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
+  if (fields.some((key) => session[key] !== route[key])) return false
+  try {
+    return isDeepStrictEqual(entry.checkout, checkoutIdentity(route.root))
+  } catch {
+    return false
+  }
+}
+
+function unchangedOffer(entry, route, navigation, page) {
+  if (!entry?.target || entry.body || !sameOwner(entry, route, page)) return false
+  if (!isDeepStrictEqual(entry.target, destination(route, navigation, page))) return false
+  return isDeepStrictEqual(entry.tail, tail(page))
+}
+
+function newOffer(route, navigation, page) {
+  const target = destination(route, navigation, page)
+  if (!target) return undefined
+  try {
+    const checkout = checkoutIdentity(route.root)
+    return { route, owner: { ...route }, target, checkout, tail: tail(page), ticket: randomUUID() }
+  } catch {
+    return undefined
+  }
+}
+
 function promptBody({ input, ticket, bot }, attachments) {
   const body = {
     text: input.text,
@@ -40,6 +71,7 @@ function promptBody({ input, ticket, bot }, attachments) {
 export class Delivery {
   #latest = new Map()
   #seen = new Map()
+  #cursors = new Map()
   #read
   #post
   #files
@@ -52,7 +84,7 @@ export class Delivery {
 
   async opening(route, ticket, text, checkout, verify, files) {
     if (this.#latest.has(route.id)) throw new Error("Chat already open")
-    this.#latest.set(route.id, { route, ticket, checkout, verify })
+    this.#latest.set(route.id, { route, owner: { ...route }, ticket, checkout, verify })
     return this.submit({ session: route.id, ticket, text, files, retry: false })
   }
 
@@ -68,9 +100,8 @@ export class Delivery {
       return false
     try {
       const { navigation, page, queue } = await this.#read(route)
+      this.#requireCurrent(entry, page)
       entry.verify(navigation, page, queue)
-      if (!isDeepStrictEqual(entry.checkout, checkoutIdentity(route.root)))
-        throw new Error("Checkout replaced")
       return this.#latest.get(route.id) === entry
     } catch {
       if (this.#latest.get(route.id) === entry) this.#latest.delete(route.id)
@@ -79,11 +110,20 @@ export class Delivery {
   }
 
   async reconcile(route, page, older) {
+    if (this.#observe(route, page) !== "current") return undefined
     const entry = this.#latest.get(route.id)
-    if (!entry?.body || entry.working) return this.#seen.get(route.id)?.confirmed
+    const prior = this.#record(route)
+    let cursor = page.eventCursor
+    if (!entry?.body || entry.working) return cursor < prior?.cursor ? undefined : prior?.confirmed
+    if (!sameOwner(entry, route, page)) return undefined
     let echo = promptEcho(entry, page)
-    if (echo === "missing" && older) echo = await priorEcho(entry, page, older)
-    else if (
+    if (echo === "missing" && older) {
+      const history = await priorEcho(entry, page, older)
+      if (this.#observe(route, page) !== "current" || !sameOwner(entry, route, page))
+        return undefined
+      echo = history.status
+      cursor = history.cursor ?? cursor
+    } else if (
       echo === "conflict" &&
       page.session?.id === route.id &&
       Array.isArray(page.items) &&
@@ -92,43 +132,59 @@ export class Delivery {
       recordedPrompt(entry, page) === "edited"
     )
       echo = "edited"
+    if (cursor < prior?.cursor) return undefined
     if (!entry.working && this.#latest.get(route.id) === entry) {
       if (echo === "confirmed") {
-        this.#seen.set(route.id, { confirmed: entry.ticket })
+        this.#seen.set(route.id, { confirmed: entry.ticket, owner: entry.owner, cursor })
         this.#latest.delete(route.id)
       } else if (echo === "edited") {
-        this.#seen.set(route.id, { edited: entry.ticket })
+        this.#seen.set(route.id, { edited: entry.ticket, owner: entry.owner, cursor })
       }
     }
-    return this.#seen.get(route.id)?.confirmed
+    return this.#record(route)?.confirmed
+  }
+
+  following(route, navigation, page) {
+    if (following(page) || page.eventCursor < this.#cursors.get(route.id)) return true
+    if (page.eventCursor < this.#record(route)?.cursor) return true
+    const summary = chatMembership(route, navigation)?.summary
+    return summary?.sidebarState === "inProgress" || summary?.workingStartedAt != null
   }
 
   edited(route) {
-    return this.#seen.get(route.id)?.edited
+    return this.#record(route)?.edited
   }
 
   offer(route, navigation, page) {
     const current = this.#latest.get(route.id)
-    if (current?.working) return undefined
-    if (
-      current?.body &&
-      this.edited(route) !== current.ticket &&
-      promptEcho(current, page) !== "confirmed"
-    )
-      return undefined
-    if (current?.verify && !current.body && page.items?.length === 0) return current.ticket
-    this.#latest.delete(route.id)
-    const target = destination(route, navigation, page)
-    if (!target) return undefined
-    let checkout
-    try {
-      checkout = checkoutIdentity(route.root)
-    } catch {
+    const revision = this.#observe(route, page)
+    if (current?.working || page?.eventCursor < this.#record(route)?.cursor) return undefined
+    if (revision !== "current") {
+      if (revision === "older" && unchangedOffer(current, route, navigation, page))
+        return current.ticket
+      if (!current?.body) this.#latest.delete(route.id)
       return undefined
     }
-    const ticket = randomUUID()
-    this.#latest.set(route.id, { route, target, ticket, checkout, tail: tail(page) })
-    return ticket
+    if (current?.body) {
+      if (!sameOwner(current, route, page)) return undefined
+      const edited = this.edited(route) === current.ticket
+      if (!edited && promptEcho(current, page) !== "confirmed") return undefined
+    }
+
+    if (current?.verify && !current.body && page.items?.length === 0) {
+      try {
+        if (!sameOwner(current, route, page)) throw new Error("Chat moved")
+        current.verify(navigation, page, page.promptQueue)
+        return current.ticket
+      } catch {
+        this.#latest.delete(route.id)
+        return undefined
+      }
+    }
+    this.#latest.delete(route.id)
+    const next = newOffer(route, navigation, page)
+    if (next) this.#latest.set(route.id, next)
+    return next?.ticket
   }
 
   async offerBot(editor, listing, page, get, verify) {
@@ -177,7 +233,8 @@ export class Delivery {
       entry.accepted = await this.#deliver(entry)
       return entry.accepted ? "accepted" : "unknown"
     } catch (error) {
-      if (error instanceof MissingAttachment && !entry.bot && !retry && entry.body?.attachments) {
+      if (error instanceof UnsentPrompt && !retry) entry.body = undefined
+      if (error instanceof MissingAttachment && !retry && entry.body?.attachments) {
         const index = entry.body.attachments.findIndex((ref) => ref.fileId === error.fileId)
         if (index >= 0) {
           this.#files.forgetUpload(input.files[index], error.fileId)
@@ -194,33 +251,69 @@ export class Delivery {
   async #deliver(entry) {
     const { route, input } = entry
     if (!entry.body) requireFiles(this.#files, input.files)
-    if (await this.#alreadySent(entry)) return true
+    let check = await this.#prepare(entry)
+    if (check.sent) return true
 
     let attachments
     if (!entry.body && input.files.length) {
       attachments = await this.#files.upload(input.files)
       if (!Array.isArray(attachments) || attachments.length !== input.files.length)
         throw new Error("Incomplete upload")
-      if (await this.#alreadySent(entry)) return true
+      check = await this.#prepare(entry)
+      if (check.sent) return true
     }
     entry.body ??= promptBody(entry, attachments)
     const session = entry.bot ? route.session : route.id
-    const receipt = await this.#post(session, entry.body)
+    const receipt = await this.#post(session, entry.body, check.validate)
     return validReceipt(receipt, { ...entry, route: { id: session } })
   }
 
-  async #alreadySent(entry) {
-    if (!entry.bot) return this.#check(entry, await this.#read(entry.route)) !== "missing"
+  async #prepare(entry) {
+    if (!entry.bot) {
+      const { navigation, page, queue } = await this.#read(entry.route)
+      const missing = (candidate) =>
+        this.#check(entry, { navigation, page: candidate, queue }) === "missing"
+      return {
+        sent: !missing(page),
+        validate: (latest) => {
+          if (!missing(latest)) throw new Error("Message already present")
+        }
+      }
+    }
     const result = await checkBotPrompt(entry)
     if (this.#latest.get("bot:" + entry.route.id) !== entry || result === "conflict")
       throw new Error("Bot conversation changed")
     if (!entry.body) requireFiles(this.#files, entry.input.files)
-    return result !== "missing"
+    return { sent: result !== "missing" }
+  }
+
+  #record(route) {
+    const record = this.#seen.get(route.id)
+    return isDeepStrictEqual(record?.owner, route) ? record : undefined
+  }
+
+  #observe(route, page) {
+    const cursor = page?.eventCursor
+    if (page?.session?.id !== route.id || !Number.isSafeInteger(cursor) || cursor < 0)
+      return "invalid"
+    if (cursor < (this.#cursors.get(route.id) ?? 0)) return "older"
+    this.#cursors.set(route.id, cursor)
+    return "current"
+  }
+
+  #requireCurrent(entry, page) {
+    if (
+      !sameOwner(entry, entry.route, page) ||
+      this.#observe(entry.route, page) !== "current" ||
+      page.eventCursor < this.#record(entry.route)?.cursor
+    )
+      throw new Error("Chat changed")
   }
 
   #check(entry, { navigation, page, queue }) {
     if (!Array.isArray(queue) || this.#latest.get(entry.route.id) !== entry)
       throw new Error("Chat unavailable")
+    this.#requireCurrent(entry, page)
     const echo = promptEcho(entry, page, queue)
     if (echo === "conflict") throw new Error("Message conflict")
     if (echo !== "missing") return echo
@@ -228,12 +321,7 @@ export class Delivery {
     if (entry.verify) entry.verify(navigation, page, queue)
     else if (!isDeepStrictEqual(entry.target, destination(entry.route, navigation, page)))
       throw new Error("Chat changed")
-    if (
-      queue.length ||
-      !isDeepStrictEqual(entry.tail, tail(page)) ||
-      !isDeepStrictEqual(entry.checkout, checkoutIdentity(entry.route.root))
-    )
-      throw new Error("Chat changed")
+    if (queue.length || !isDeepStrictEqual(entry.tail, tail(page))) throw new Error("Chat changed")
     if (!entry.body) requireFiles(this.#files, entry.input.files)
     return echo
   }

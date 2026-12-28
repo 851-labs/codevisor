@@ -1,0 +1,146 @@
+namespace codevisor
+
+priv fn outgoing_sample_gallery() -> State {
+    let s = preview_state()
+    s.demonstration = true
+    let .Some(i) = s.active_draft else { assert false; return move s }
+    choose_sample(mut s, true)
+    choose_sample(mut s, false)
+    choose_sample(mut s, true)
+    s.drafts[i].field.insert("Compare the two photos")
+    let commit = send_action(.Some(i), s.drafts[i].field, composer_ticket(s))
+    let _ = on(mut s, move commit, ui.Cmds.new<Msg>())
+    assert s.flight is .Some && s.drafts[i].field.files.is_empty()
+    move s
+}
+
+test "confirmation keeps the outgoing sample pixels open without a thumbnail and pages within the receipt" {
+    let room = PreviewRoom {}
+    let s = outgoing_sample_gallery()
+    gallery_event(mut s, .Open { key: "demo-photo-2", delivered: false })
+    assert showing_picture(s) && s.lightbox.index == 1 && !s.lightbox.items[1].delivered
+    let pixels = s.lightbox.data.pixels.clone()
+    let revision = s.lightbox.revision
+    assert !pixels.is_empty()
+
+    read_preview(mut room, mut s, 100)
+    assert s.attachments.cards.is_empty() && s.attachments.sent.is_empty()
+    assert showing_picture(s) && s.lightbox.revision == revision && s.lightbox.data.pixels == pixels
+    assert s.lightbox.items.len() == 2 && s.lightbox.index == 1
+    assert s.lightbox.items[1].delivered && s.lightbox.items[1].key == "demo-photo-2"
+
+    gallery_event(mut s, .Page { next: true })
+    assert s.lightbox.index == 0 && s.lightbox.items[0].delivered && s.lightbox.items[0].key == "demo-photo-1"
+    assert s.lightbox.data.pixels == selection_pixels(preview_file(true, 1))
+    preview_poll(mut room, mut s, 900)
+    assert showing_picture(s) && s.lightbox.index == 0
+
+    let .Some(page) = s.reader.reply.clone() else { assert false; return }
+    page.confirmed = "another-send"
+    s.reader.reply = .Some(move page)
+    check_picture(mut s)
+    assert !showing_picture(s)
+}
+
+test "a sample paged and zoomed while sending keeps its uploaded texture until dismissal" {
+    let room = PreviewRoom {}
+    let s = outgoing_sample_gallery()
+    s.attachments.cards[2].image = ui.ImageId { raw: 23u32 }
+    s.attachments.cards[2].file.rgba = ""
+    gallery_event(mut s, .Open { key: "demo-photo-1", delivered: false })
+    gallery_event(mut s, .Page { next: true })
+    assert showing_picture(s) && s.lightbox.index == 1 && valid_picture(s.lightbox.data)
+    s.lightbox.image = ui.ImageId { raw: 41u32 }
+    s.lightbox.data.pixels = []
+    let revision = s.lightbox.revision
+    let view = ui.Size { w: 384.0, h: 240.0 }
+    gallery_event(mut s, .Zoom { action: .Toggle { x: 192.0, y: 120.0 }, view, revision })
+    gallery_event(mut s, .Zoom { action: .Pan { dx: 20.0, dy: -12.0 }, view, revision })
+    let .Some(before) = s.lightbox.zoom.position else { assert false; return }
+
+    read_preview(mut room, mut s, 100)
+    assert showing_picture(s) && s.lightbox.revision == revision && s.lightbox.image.raw == 41u32
+    assert s.lightbox.index == 1 && s.lightbox.items[1].delivered && s.lightbox.items[1].key == "demo-photo-2"
+    assert s.lightbox.data.pixels.is_empty() && s.attachments.textures.is_empty()
+    assert s.lightbox.zoom.position is .Some(p) && p.zoom == before.zoom && p.x == before.x && p.y == before.y
+
+    gallery_event(mut s, .Close)
+    assert s.attachments.textures.len() == 1 && s.attachments.textures[0].raw == 41u32
+    assert s.attachments.sent.len() == 1 && s.attachments.sent[0].image.raw == 23u32
+}
+
+priv fn sample_gallery_receipt(s: State) -> Reply {
+    let room = PreviewRoom {}
+    let .Some(i) = s.active_draft else { assert false; return Reply { route: "", ok: false } }
+    let .Some(out) = s.drafts[i].delivery else { assert false; return Reply { route: "", ok: false } }
+    assert submit_preview(mut room, out.request, 100).delivery == "accepted"
+    preview_reply(mut room, out.request.session, 100)
+}
+
+priv fn expect_gallery_closed(mut s: State, move page: Reply) {
+    let .Some(i) = s.active_draft else { assert false; return }
+    assert showing_picture(s)
+    assert confirm_prompt(mut s.drafts[i], mut s.attachments, page)
+    s.reader.reply = .Some(move page)
+    check_picture(mut s)
+    assert !showing_picture(s) && s.lightbox.data.pixels.is_empty()
+}
+
+@derive(Copy) priv enum PhotoMismatch { Ticket, Duplicate, Reused, Alias, Order, Permit, Owner, Tab, Pixels }
+
+test "confirmation rejects a different or ambiguous message, file, owner or pixel buffer" {
+    for mismatch in [PhotoMismatch.Ticket, .Duplicate, .Reused, .Alias, .Order, .Permit, .Owner, .Tab, .Pixels] {
+        let s = outgoing_sample_gallery()
+        let .Some(i) = s.active_draft else { assert false; return }
+        gallery_event(mut s, .Open { key: "demo-photo-1", delivered: false })
+        let page = sample_gallery_receipt(s)
+        let row = page.lines.len() - 1
+        assert page.lines[row].files[0].preview == "demo-photo-1"
+        match mismatch {
+            .Ticket => page.lines[row].outgoing = "another-send"
+            .Duplicate => {
+                let other = page.lines[row].clone()
+                page.lines.push(move other)
+            }
+            .Reused => {
+                let other = page.lines[row].clone()
+                other.outgoing = "another-send"
+                page.lines.push(move other)
+            }
+            .Alias => page.lines[row].files[0].id = "demo-photo-3"
+            .Order => page.lines[row].files.swap(1, 2)
+            .Permit => page.lines[row].files[2].preview = "demo-photo-4"
+            .Owner => s.drafts[i].workspace = "another-workspace"
+            .Tab => s.tab = .Some(0)
+            .Pixels => s.lightbox.data.pixels[0] = 0u8
+        }
+        expect_gallery_closed(mut s, move page)
+    }
+}
+
+test "a sample ID on a card with different bytes cannot authorize a gallery handoff" {
+    let s = outgoing_sample_gallery()
+    let other = preview_file(true, 2)
+    s.attachments.cards[0].file.rgba = move other.rgba
+    gallery_event(mut s, .Open { key: "demo-photo-1", delivered: false })
+    let page = sample_gallery_receipt(s)
+    expect_gallery_closed(mut s, move page)
+}
+
+test "a live draft and a matching chat permit never share lightbox bytes" {
+    let s = live_chat()
+    let target = s.active_draft
+    assert attach_card(mut s, target, photo_file(first_picture()))
+    send_current(mut s)
+    gallery_event(mut s, .Open { key: first_picture(), delivered: false })
+    let revision = s.lightbox.revision
+    accept_picture(mut s, revision, sample_pixels())
+    assert valid_picture(s.lightbox.data)
+    let file = ChatFile { id: first_picture(), preview: first_picture(), name: "photo.png", image: true }
+    let line = Line { user: true, outgoing: "ticket", text: "a\nhello 🌿", files: [move file] }
+    let page = Reply { route: "home", ok: true, confirmed: "ticket", lines: [move line] }
+    expect_gallery_closed(mut s, move page)
+
+    gallery_event(mut s, .Open { key: first_picture(), delivered: true })
+    assert showing_picture(s) && s.lightbox.revision != revision && s.lightbox.data.pixels.is_empty()
+}

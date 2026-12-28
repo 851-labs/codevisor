@@ -60,6 +60,7 @@ fn record_split(mut s: State) {
 
 fn leave_split(mut s: State) {
     s.split = .None
+    s.peer_refresh = .None
     let pending = s.peer_load.pending
     s.peer_load = Reader { pending, superseded: pending }
 }
@@ -134,7 +135,8 @@ fn pane_at(s: State, i: u64, step: Step) -> Option<Stop> {
 }
 
 fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
-    if !s.peer_load.pending {
+    let refreshing = reading_peer(s)
+    if !s.peer_load.pending && !refreshing {
         let .Some(pair) = s.split else { return false }
         if pair.peer.wanted.starts_with("side-draft:") || pair.peer.blank is .Some || pair.peer.reply is .Some || split_peer(s) is .None || !resting_pair(s) { return false }
         s.peer_load = Reader { wanted: pair.peer.wanted.clone(), raster: pair.peer.raster }
@@ -142,6 +144,10 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
     pump(mut s.peer_load, requests, replies, tick, mut cmds)
     if s.peer_load.pending { return true }
     let completed = std.mem.replace(mut s.peer_load, Reader {})
+    if refreshing {
+        finish_peer_refresh(mut s, move completed)
+        return false
+    }
     if completed.superseded { return false }
     let .Some(other) = split_peer(s) else { return false }
     let .Some(i) = other.workspace else { return false }

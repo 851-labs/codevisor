@@ -1,8 +1,29 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
+import { createdAt, sessionId } from "./delivery-fixture.mjs"
+import { localServer } from "./local-server-fixture.mjs"
 import { acceptsBoot } from "./records.mjs"
-import { hasSandboxChoices, projectCatalog, projectNavigation } from "./worktree.mjs"
+import { hasSandboxChoices, projectCatalog, projectNavigation, worktree } from "./worktree.mjs"
+
+test("a turn ending between navigation and detail needs another refresh", async (t) => {
+  const { root, pages, detail } = await localServer(t)
+  const navigation = pages.get("/v1/navigation")
+  Object.assign(navigation.sessions[0], { sidebarState: "inProgress", workingStartedAt: createdAt })
+  const client = await worktree(root, { live: true })
+  t.after(() => client.close())
+
+  const completed = await client.open(sessionId)
+  assert.equal(completed.lines.at(-1).text, detail.items.at(-1).text)
+  assert.equal(completed.ticket, undefined)
+  assert.equal(completed.following, true)
+
+  navigation.sessions[0] = structuredClone(detail.session)
+  navigation.eventCursor++
+  const refreshed = await client.open(sessionId)
+  assert.ok(refreshed.ticket)
+  assert.equal(refreshed.following, false)
+})
 
 test("one worktree machine needs a verified alternative for a run location label", () => {
   const entry = { id: "example", provider: "org.example", name: "Example" }

@@ -156,8 +156,10 @@ struct State {
     tab: Option<u64> = .None
     layouts: Vec<SplitTab> = []
     split: Option<PanePair> = .None
+    peer_refresh: Option<PeerRefresh> = .None
     peer_load: Reader = Reader {}
     reader: Reader = Reader {}
+    load_delay: LoadDelay = .Idle
     sources: SourceShelf = SourceShelf {}
     activity: Activity = Activity {}
     copies: FenceCopies = FenceCopies {}
@@ -190,6 +192,8 @@ struct State {
     model_hint: Option<ModelHint> = .None
     closing: Option<PendingClose> = .None
     side_scope: Option<u64> = .None
+    preediting: bool = false
+    draft_focused: bool = false
     home_model: DraftModel = DraftModel {}
     discovery: Discovery = .Offline
     query: str = ""
