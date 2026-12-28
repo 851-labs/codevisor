@@ -138,7 +138,7 @@ fn accept_project(mut s: State, move page: ProjectPage, mut cmds: ui.Cmds<Msg>) 
     s.navigation.project_stars = move page.project_stars
     s.navigation.can_star_projects = page.can_star_projects
     s.navigation.project_star_error = page.project_star_error
-    s.project_query = ""
+    projects_changed(mut s.settings)
     if s.bots {
         s.project = previous
         dismiss_project_form(mut s, mut cmds)

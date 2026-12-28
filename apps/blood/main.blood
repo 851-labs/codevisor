@@ -76,6 +76,7 @@ enum Msg {
     FocusProjectStar
     ManageProjects
     FilterProjects { query: str }
+    InspectProject { id: str }
     Dismiss
     Edit { target: Option<u64>, change: ui.FieldChange }
     PasteDraft { line: DraftLine }
@@ -160,7 +161,6 @@ struct State {
     link_target: str = ""
     project: Option<u64> = .None
     locations: Vec<LocationChoice> = []
-    project_query: str = ""
     project_star: Option<ProjectWrite> = .None
     picker_icons: PickerIcons = PickerIcons {}
     commands: CommandMenu = CommandMenu {}
@@ -312,7 +312,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .FocusProjectStar => focus_project_star(s, mut cmds)
         .ChooseLocation { project, worktree } => choose_location(mut s, project, worktree, mut cmds)
         .ManageProjects => manage_project(mut s, mut cmds)
-        .FilterProjects { query } => if s.menu == .ProjectOverview { s.project_query = move query }
+        .FilterProjects | .InspectProject => {}
         .Project { index } => {
             if s.menu != .Projects || s.opening is .Some { return move cmds }
             if index is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return move cmds }
@@ -387,7 +387,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .BotEditor { bot_form_view(s, mut v) }
         if s.menu == .AddProject { project_sheet(s, mut v) }
-        if s.menu == .ProjectOverview { project_overview(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
         if s.menu == .GoToLine { line_dialog(s, mut v) }
         if s.menu == .Archive { archive_alert(s, mut v) }
@@ -491,5 +490,5 @@ fn composition_blocks(m: Msg) -> bool {
     if m is .Find { action, .. } { return !(action is .Edit) }
     if m is .GoToLine { action, .. } { return !(action is .Edit) }
     m is .Send || m is .Start || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
-    m is .ProjectSetup || m is .NewBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
+    m is .ManageProjects || m is .Settings { action: .Open } || m is .ProjectSetup || m is .NewBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

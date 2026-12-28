@@ -22,6 +22,8 @@ namespace codevisor
     side: Option<Tab> = .None
     updates: Option<UpdateReport> = .None
     server: Option<ServerPreferences> = .None
+    project_rows: Option<Vec<ProjectInfo>> = .None
+    clone_folder: str = ""
     preferences: Option<GeneralPreferences> = .None
     key: str = ""
     name: str = ""
@@ -409,6 +411,18 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         }
         let queued = state.settings.write is .Some
         settings_poll(mut panel, mut state, host, mut events)
+        if state.settings.add_project {
+            state.settings.add_project = false
+            if settings_can_add_project(state) {
+                window.set_visible(true)
+                let origin = scene.focused()
+                ui.dispatch_with(mut scene, mut state, .Settings { action: .AddProject }, draw, |mut s, move _, move cmds| {
+                    begin_project_form(mut s, origin, mut cmds)
+                    if live { read_views(mut s, requests, replies, false, mut cmds) }
+                    move cmds
+                })
+            }
+        }
         if state.settings.manage_harnesses {
             state.settings.manage_harnesses = false
             if can_manage_settings(state) {

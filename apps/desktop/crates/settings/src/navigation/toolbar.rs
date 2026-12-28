@@ -1,5 +1,5 @@
 use super::{CONTENT_INSET, header};
-use crate::SettingsPane;
+use crate::{SettingsPane, Ui, projects::ProjectToolbar};
 use desktop_ui::{
     ActionButton, choices::search_field, material, row, system_icon, titlebar_control,
 };
@@ -11,28 +11,35 @@ const DIVIDER_WIDTH: Pixels = px(1.);
 const SEARCH_WIDTH: Pixels = px(200.);
 
 impl SettingsPane {
-    pub(super) fn toolbar(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn toolbar(&self, ui: &Ui, projects: Option<&ProjectToolbar>) -> Div {
         let dialog = self.has_dialog();
         toolbar()
             .when(dialog, |bar| bar.pl(CONTENT_INSET))
-            .when(!dialog, |bar| bar.child(self.history_group(cx)))
+            .when(!dialog, |bar| bar.child(self.history_group(ui.cx)))
             .child(title(self.toolbar_title()))
-            .child(self.toolbar_actions(dialog, cx))
+            .child(self.toolbar_actions(dialog, ui, projects))
     }
 
-    fn toolbar_actions(&self, dialog: bool, cx: &Context<Self>) -> Div {
+    fn toolbar_actions(&self, dialog: bool, ui: &Ui, projects: Option<&ProjectToolbar>) -> Div {
+        let cx = ui.cx;
         let native_close = cfg!(target_os = "macos") && !dialog;
         let local_page = matches!(self.current_tab(), super::General | super::Shortcuts);
-        let search = !dialog && self.current_tab() == super::Shortcuts;
+        let search = if !dialog && self.current_tab() == super::Shortcuts {
+            Some("Search shortcuts")
+        } else if projects.is_some_and(|bar| bar.show_search(ui)) {
+            Some("Search projects")
+        } else {
+            None
+        };
         let refresh = !dialog && !self.machine_page.active() && !(native_close && local_page);
         let close = if dialog { "Cancel" } else { "Close" };
         row()
             .flex_none()
             .gap(px(4.))
             .map(titlebar_control)
-            .when(search, |actions| {
+            .when_some(search, |actions, label| {
                 actions.child(
-                    search_field(&self.search, "Search shortcuts", cx)
+                    search_field(&self.search, label, cx)
                         .w(SEARCH_WIDTH)
                         .bordered(true)
                         .focus_bordered(true),
@@ -48,6 +55,7 @@ impl SettingsPane {
                         .loading(self.loading.is_some() || self.saving),
                 )
             })
+            .when_some(projects, |actions, bar| actions.child(add_project(bar, cx)))
             .when(!native_close, |actions| {
                 actions.child(
                     ActionButton::new("close", cx.listener(|pane, _, _, cx| pane.dismiss(cx)))
@@ -83,14 +91,7 @@ impl SettingsPane {
 
         material::toolbar_surface(capsule(), None, cx)
             .children(arrows(back, forward))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_full()
-                    .border(px(0.5))
-                    .border_color(rim),
-            )
+            .child(outline(cx))
             .child(
                 div()
                     .absolute()
@@ -103,8 +104,35 @@ impl SettingsPane {
     }
 }
 
+fn add_project(bar: &ProjectToolbar, cx: &Context<SettingsPane>) -> Div {
+    let add = bar.add();
+    let button = ActionButton::new(
+        "add-project",
+        cx.listener(move |pane, _, _, cx| add.invoke(pane, cx)),
+    )
+    .disabled(bar.disabled);
+    material::toolbar_surface(capsule(), None, cx)
+        .child(plus(button))
+        .child(outline(cx))
+}
+
+fn plus(button: ActionButton) -> ActionButton {
+    symbol_button(button, "Add Project…", "plus", IconName::Plus)
+        .w(BUTTON_SIZE)
+        .rounded_full()
+}
+
+fn outline(cx: &Context<SettingsPane>) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded_full()
+        .border(px(0.5))
+        .border_color(material::toolbar_rim(cx))
+}
+
 fn toolbar() -> Div {
-    header().px(px(8.)).gap(px(11.))
+    header().px(px(8.)).gap(px(12.))
 }
 
 fn title(text: &str) -> Div {
@@ -115,6 +143,7 @@ fn title(text: &str) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(15.))
         .line_height(px(18.))
+        .pb(px(2.))
         .child(text.to_owned())
 }
 
@@ -128,11 +157,11 @@ fn capsule() -> Div {
 
 fn arrows(back: ActionButton, forward: ActionButton) -> [ActionButton; 2] {
     [
-        arrow(back, "Back", "chevron.left", IconName::ChevronLeft)
+        symbol_button(back, "Back", "chevron.left", IconName::ChevronLeft)
             .w(BUTTON_SIZE)
             .rounded_l_full()
             .rounded_r_none(),
-        arrow(forward, "Forward", "chevron.right", IconName::ChevronRight)
+        symbol_button(forward, "Forward", "chevron.right", IconName::ChevronRight)
             .w(BUTTON_SIZE + DIVIDER_WIDTH)
             .pl(DIVIDER_WIDTH)
             .rounded_l_none()
@@ -140,7 +169,7 @@ fn arrows(back: ActionButton, forward: ActionButton) -> [ActionButton; 2] {
     ]
 }
 
-fn arrow(
+fn symbol_button(
     button: ActionButton,
     label: &'static str,
     symbol: &'static str,
@@ -191,9 +220,34 @@ mod tests {
         let target =
             |x: f32, width: f32| Bounds::new(point(px(x), px(8.)), size(px(width), px(36.)));
         assert_eq!(frames, [target(193., 36.), target(229., 37.)]);
+        assert_eq!(x + fixed(toolbar.gap.width), px(278.));
+        assert_eq!(fixed(title("Projects").style().padding.bottom), px(2.));
         assert_eq!(
             title("General").style().text.font_weight,
             Some(FontWeight::SEMIBOLD)
         );
+    }
+
+    #[test]
+    fn add_project_is_a_trailing_square_centered_in_the_toolbar() {
+        let mut bar = toolbar();
+        let toolbar = bar.style();
+        let mut group = capsule();
+        let group = group.style();
+        let right = fixed(toolbar.padding.right)
+            + fixed(group.padding.right)
+            + fixed(group.border_widths.right);
+        let mut add = plus(ActionButton::new("add-project", |_, _, _| {}));
+        let button = add.style();
+        let width = fixed(button.size.width);
+        let height = fixed(button.size.height);
+        let y = (fixed(toolbar.size.height) - height) / 2.;
+        for (window, x) in [(900., 856.), (780., 736.)] {
+            let frame = Bounds::new(point(px(window) - right - width, y), size(width, height));
+            assert_eq!(
+                frame,
+                Bounds::new(point(px(x), px(8.)), size(px(36.), px(36.)))
+            );
+        }
     }
 }

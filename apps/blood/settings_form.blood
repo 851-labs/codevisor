@@ -1,16 +1,17 @@
 namespace codevisor
 
 fn form_box(colors: Palette, mut v: ui.View<Msg>) -> ui.Box {
-    let bg = if colors.dark { 0x303030u32 } else { 0xf5f5f5u32 }
-    let style = v.style(ui.Style {
-        bg: .Some(ink(bg)), border: .Some(ink(colors.rule)), border_w: 1.0
-        radius: 10.0
-    })
+    let style = v.style(ui.Style { bg: .Some(sheet_card_color(colors)), radius: 10.0 })
     ui.Box { pad: ui.Insets.all(10.0), gap: 10.0, style }
 }
 
+fn form_rule(c: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+    let shade = sheet_card_color(c).over_srgb(ink(c.label), 0.05)
+    v.style(ui.Style { bg: .Some(shade) })
+}
+
 fn form_divider(colors: Palette, key: str, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { bg: .Some(ink(colors.rule)) })
+    let style = form_rule(colors, mut v)
     v.rect(key, ui.Box { h: .Fixed(1.0), style })
 }
 

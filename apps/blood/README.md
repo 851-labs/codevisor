@@ -103,13 +103,13 @@ Choose File Actions → Save a Copy… or press ⌘S to export UTF-8 text with L
 
 Use Command-B for the sidebar and Command-N to return to your draft. Type to filter projects or models, then use the arrow keys, Control-N/J or Control-P/K to highlight a result. Return accepts the highlighted choice. Escape dismisses the menu and returns to the draft. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list.
 
-In the project picker, **No project** starts a scratch chat. The list groups verified local checkouts by repository and shows up to 128 projects. **Manage projects…** opens a read-only summary of their registered locations and Git defaults. Star a project or **No project** with the star button or Command-Shift-F. Blood reads synced favorites when the app opens and keeps changes in this worktree’s own profile. It never changes Swift’s preferences.
+In the project picker, **No project** starts a scratch chat. The list groups verified local checkouts by repository and shows up to 128 projects. **Manage projects…** opens Settings → Projects. Star a project or **No project** with the star button or Command-Shift-F. Blood reads synced favorites when the app opens and keeps changes in this worktree’s own profile. It never changes Swift’s preferences.
 
 Open **New Project…** from the command palette with ⌘K. **Choose Folder…** lets you inspect a local folder in read-only worktree mode. With `--live`, confirm **Add Project** in the system folder picker to register that folder. You can also select a recent folder with the arrow keys and press Return or double-click a tile to add it. If the response is lost, **Check Again** looks for the original registration without posting a second request. Closing the sheet keeps an uncertain attempt in memory for this run.
 
 Choose **Clone Repository…** to enter an HTTPS or SSH Git URL. The name follows the URL until you edit it. Only **Clone** in `--live` mode asks the server to download and register a repository. The server chooses the destination and may reuse an existing project. Keep credentials out of the URL. If the response is lost, **Check Again** checks the same job. You can return to Add Project and use **Check Clone** to resume during this run. Cancelling can race with completion. Blood opens a completed project only after verifying its identity and checkout.
 
-When you choose a local Git project, use the adjacent menu to choose **Project directory** or **New worktree**. It starts at the project’s saved default. Blood remembers your choice per project for the current run. **Manage Project…** shows the registered location and shared defaults.
+When you choose a local Git project, use the adjacent menu to choose **Project directory** or **New worktree**. It starts at the project’s saved default. Blood remembers your choice per project for the current run. **Manage Project…** opens that specific project in Settings.
 
 In the model picker, click the star beside a model or highlight it and press Command-Shift-F. Tab and Space also toggle the highlighted model’s star. Favorites appear first in saved order and keep the current selection unchanged. Blood stores up to 64 favorites per checkout in `tmp/blood/profile/model-picker.json`. Frames can display saved favorites. Only the interactive client can change them.
 
@@ -128,6 +128,8 @@ Use Command-comma or select Settings in the command palette. The separate window
 The theme and confirmation switches are local to Blood. On macOS you can also run in menu bar mode and open the relevant System Settings panes. Saved preferences live in `tmp/blood/profile/general-preferences.json` under this checkout. The client applies a change after the local writer confirms it.
 
 The available machine, project, harness and update information depends on the current connection. Under `--worktree`, opening General reads retention and privacy settings from the verified machine. Command-R refreshes the read-only values. “Not set” means the machine has no saved choice. These preferences can differ from whether a machine sends analytics or crash data.
+
+In Projects, press Command-F to search names, repository keys or registered folders. Open a result for its locations and Git defaults. Back and Forward keep the search. Command-R rereads registered local locations and the machine’s clone folder. This view is read-only. The plus button opens Add Project in the main window, where registration and cloning require `--live`.
 
 Shortcuts lists supported bindings by category, including context-specific actions that may be unavailable in the current tab. Disabled sections are unavailable in this client.
 

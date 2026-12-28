@@ -72,10 +72,8 @@ test "an unmatched project never selects the footer until the user moves to it" 
     scene.input_with(mut s, .Key { key: .Up }, draw, on)
     picker_step(mut s, mut scene, mut shell)
     scene.input_with(mut s, .Key { key: .Enter }, draw, on)
-    assert s.menu == .ProjectOverview && s.draft.value() == "Keep this"
-    picker_step(mut s, mut scene, mut shell)
-    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
-    assert s.menu == .Closed
+    assert s.menu == .Closed && s.draft.value() == "Keep this"
+    assert s.settings.requested && listing_projects(s)
 }
 
 test "a selected project scrolls into view in a compact window without changing it" {

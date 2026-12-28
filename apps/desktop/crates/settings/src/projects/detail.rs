@@ -16,7 +16,7 @@ impl Screen for Detail {
     }
 
     fn body(&self, ui: &Ui) -> Div {
-        let body = ui.stack().children(warning_rows(ui, &self.warnings));
+        let body = grouped::form().children(warning_rows(ui, &self.warnings));
         let Some(group) = &self.group else {
             if let Some(project) = listing::Offline::resolve(
                 &self.route,
@@ -62,11 +62,11 @@ impl Screen for Detail {
         let offline = group.offline_locations(status).collect::<Vec<_>>();
         let multiple = group.members.len() + offline.len() > 1;
         let differences = group.differences();
-        let locations = group
+        let locations: Vec<Div> = group
             .members
             .iter()
             .enumerate()
-            .map(|(index, checkout)| checkout.row(group, index, differences, ui))
+            .map(|(index, checkout)| checkout.row(group, index, differences, ui).min_h(px(20.)))
             .chain(
                 offline
                     .iter()
@@ -84,12 +84,21 @@ impl Screen for Detail {
             ))
         })
         .child(
-            ui.section(if multiple { "Machines" } else { "Location" }, locations)
+            grouped::PROJECTS
+                .section(
+                    if multiple { "Machines" } else { "Location" },
+                    locations,
+                    ui.cx.theme(),
+                )
                 .when(!offline.is_empty(), |section| {
                     section
                         .child(ui.note("Delete only affects the connected locations listed above."))
                 })
-                .child(ui.actions().child(actions(ui, group, None))),
+                .child(
+                    ui.actions()
+                        .mx(grouped::INSET)
+                        .child(actions(ui, group, None)),
+                ),
         )
     }
 }
@@ -141,7 +150,7 @@ fn project_section(
         );
     }
     if !git {
-        return ui.section("", rows);
+        return grouped::PROJECTS.card(rows, ui.cx.theme());
     }
 
     rows.push(
@@ -202,7 +211,12 @@ fn project_section(
     } else {
         "New worktrees start from the latest commit on the base branch."
     };
-    ui.section("", rows).child(ui.note(note))
+    column()
+        .w_full()
+        .flex_none()
+        .gap(grouped::INSET)
+        .child(grouped::PROJECTS.card(rows, ui.cx.theme()))
+        .child(ui.note(note).mx(grouped::INSET))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -335,6 +349,10 @@ fn actions(ui: &Ui, group: &Arc<Group>, index: Option<usize>) -> gpui::AnyElemen
             .accessibility_label(format!("Actions for {}", checkout.description()))
     } else {
         Button::new("delete-project")
+            .w(px(74.))
+            .h(px(24.))
+            .rounded(px(6.))
+            .bg(ui.cx.theme().danger.opacity(0.24))
             .label("Delete…")
             .tooltip("Delete this project from Codevisor")
             .text_color(ui.cx.theme().danger)

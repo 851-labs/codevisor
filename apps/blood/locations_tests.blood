@@ -99,7 +99,8 @@ test "empty location search cannot submit a draft and Manage Project opens its o
     scene.input_with(mut s, .Key { key: .Down }, draw, on)
     picker_step(mut s, mut scene, mut shell)
     scene.input_with(mut s, .Key { key: .Enter }, draw, on)
-    assert s.menu == .ProjectOverview && s.project_query == "Garden"
+    assert s.menu == .Closed && s.settings.requested && s.settings.history.current == .Projects
+    assert s.settings.history.project == "garden" && s.settings.project_query.is_empty()
     assert s.draft.value() == "Keep this" && !wants_worktree(s)
 }
 

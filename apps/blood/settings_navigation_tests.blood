@@ -43,12 +43,12 @@ test "Settings keeps the most recent fifty transitions and stops at both ends" {
     assert history.current == .Developer
 }
 
-priv fn settings_nav_render(s: State, mut scene: ui.Scene<Msg>) {
+fn settings_nav_render(s: State, mut scene: ui.Scene<Msg>) {
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
 }
 
-priv fn settings_nav_input(mut s: State, mut scene: ui.Scene<Msg>, event: ui.Input) {
+fn settings_nav_input(mut s: State, mut scene: ui.Scene<Msg>, event: ui.Input) {
     scene.input_with(mut s, event, settings_draw, settings_on)
     settings_nav_render(s, mut scene)
 }
@@ -74,12 +74,13 @@ priv fn expect_settings_row(scene: ui.Scene<Msg>, title: str, y: f32, enabled: b
     assert scene.a11y.node(id.child("tile").child("glyph")) is .None
 }
 
-priv fn expect_settings_toolbar(scene: ui.Scene<Msg>, title: str, back: bool, forward: bool) {
+fn expect_settings_toolbar(scene: ui.Scene<Msg>, title: str, arrows: (bool, bool)) {
+    let (back, forward) = arrows
     let _ = settings_nav_button(scene, "Back", ui.Rect.new(193.0, 8.0, 36.0, 36.0), back)
     let _ = settings_nav_button(scene, "Forward", ui.Rect.new(229.0, 8.0, 36.0, 36.0), forward)
-    let heading = ui.key("settings").child("layout").child("detail").child("toolbar").child("title")
+    let heading = ui.key("settings").child("layout").child("detail").child("toolbar").child("heading").child("title")
     assert declared_text(scene, heading) == title
-    assert scene.rect_of(heading) is .Some(rect) && rect.x > 265.0 && rect.bottom() <= 52.0
+    assert scene.rect_of(heading) is .Some(rect) && rect.x == 278.0 && rect.y == 16.0 && rect.bottom() <= 52.0
 }
 
 test "Settings preserves the Swift sidebar and toolbar frames at the launch and minimum window sizes" {
@@ -99,7 +100,7 @@ test "Settings preserves the Swift sidebar and toolbar frames at the launch and 
         let divider = toolbar.child("history").child("center").child("divider")
         assert scene.rect_of(divider) == .Some(ui.Rect.new(228.5, 18.0, 1.0, 16.0))
         assert scene.rect_of(detail.child("content")) == .Some(ui.Rect.new(185.0, 52.0, width, size.h - 52.0))
-        expect_settings_toolbar(scene, "General", false, false)
+        expect_settings_toolbar(scene, "General", (false, false))
 
         expect_settings_row(scene, "Account", 60.0, false, false)
         expect_settings_row(scene, "Machines", 94.0, true, false)
@@ -125,11 +126,11 @@ test "Settings row clicks, accessible toolbar actions and Command brackets share
     assert s.settings.history.current == .Machines
     expect_settings_row(scene, "General", 208.0, true, false)
     expect_settings_row(scene, "Machines", 94.0, true, true)
-    expect_settings_toolbar(scene, "Machines", true, false)
+    expect_settings_toolbar(scene, "Machines", (true, false))
 
     let back = settings_nav_button(scene, "Back", ui.Rect.new(193.0, 8.0, 36.0, 36.0), true)
     settings_nav_input(mut s, mut scene, .Activate { id: back })
-    expect_settings_toolbar(scene, "General", false, true)
+    expect_settings_toolbar(scene, "General", (false, true))
     let forward = settings_nav_button(scene, "Forward", ui.Rect.new(229.0, 8.0, 36.0, 36.0), true)
     settings_nav_input(mut s, mut scene, .Activate { id: forward })
     assert s.settings.history.current == .Machines
@@ -142,7 +143,7 @@ test "Settings row clicks, accessible toolbar actions and Command brackets share
     expect_settings_row(scene, "General", 208.0, true, true)
     settings_nav_input(mut s, mut scene, .Key { key: .Char { ch: ']' }, mods: cmd })
     assert s.settings.history.current == .Machines
-    expect_settings_toolbar(scene, "Machines", true, false)
+    expect_settings_toolbar(scene, "Machines", (true, false))
 }
 
 test "Updates and Harnesses independently gate activation and history even when a report exists" {

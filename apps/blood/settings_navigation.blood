@@ -15,10 +15,16 @@ namespace codevisor
     Developer
 }
 
+struct SettingsPage {
+    tab: SettingsTab
+    project: str = ""
+}
+
 struct SettingsHistory {
     current: SettingsTab = .General
-    back: Vec<SettingsTab> = []
-    forward: Vec<SettingsTab> = []
+    project: str = ""
+    back: Vec<SettingsPage> = []
+    forward: Vec<SettingsPage> = []
 }
 
 priv const SETTINGS_HISTORY_LIMIT: u64 = 50
@@ -37,18 +43,25 @@ fn settings_available(s: State, tab: SettingsTab) -> bool {
 }
 
 fn settings_navigate(mut history: SettingsHistory, tab: SettingsTab) {
-    if tab == history.current || !settings_supported(tab) { return }
-    remember_settings_tab(mut history.back, history.current)
+    settings_visit(mut history, tab, "")
+}
+
+fn settings_visit(mut history: SettingsHistory, tab: SettingsTab, project: str) {
+    if !settings_supported(tab) || (history.current == tab && history.project == project) { return }
+    if !project.is_empty() && tab != .Projects { return }
+    remember_settings_tab(mut history.back, history.current, history.project)
     history.current = tab
+    history.project = project.clone()
     history.forward.clear()
 }
 
 fn settings_step(mut history: SettingsHistory, next: bool) {
-    if next {
-        move_settings_tab(mut history.current, mut history.forward, mut history.back)
-    } else {
-        move_settings_tab(mut history.current, mut history.back, mut history.forward)
-    }
+    let page = if next { history.forward.pop() catch { NotFound {} => return } }
+        else { history.back.pop() catch { NotFound {} => return } }
+    if next { remember_settings_tab(mut history.back, history.current, history.project) }
+    else { remember_settings_tab(mut history.forward, history.current, history.project) }
+    history.current = page.tab
+    history.project = move page.project
 }
 
 fn settings_layout(s: State, mut v: ui.View<Msg>) {
@@ -71,18 +84,12 @@ priv fn settings_supported(tab: SettingsTab) -> bool {
     }
 }
 
-priv fn remember_settings_tab(mut entries: Vec<SettingsTab>, tab: SettingsTab) {
+priv fn remember_settings_tab(mut entries: Vec<SettingsPage>, tab: SettingsTab, project: str) {
     if !settings_supported(tab) { return }
     if entries.len() == SETTINGS_HISTORY_LIMIT {
-        let _ = entries.remove(0) ?? SettingsTab.General
+        let _ = entries.remove(0) ?? SettingsPage { tab: .General }
     }
-    entries.push(tab)
-}
-
-priv fn move_settings_tab(mut current: SettingsTab, mut source: Vec<SettingsTab>, mut target: Vec<SettingsTab>) {
-    let tab = source.pop() catch { NotFound {} => return }
-    remember_settings_tab(mut target, current)
-    current = tab
+    entries.push(SettingsPage { tab, project: project.clone() })
 }
 
 priv fn settings_sidebar(s: State, mut v: ui.View<Msg>) {
@@ -196,9 +203,21 @@ priv fn settings_icon_tile(section: SettingsSection, mut v: ui.View<Msg>) {
 priv fn settings_toolbar(s: State, mut v: ui.View<Msg>) {
     let pad = ui.Insets.xy(SETTINGS_INSET, 0.0)
     let section = settings_section(s.settings.history.current, s.colors)
-    v.row("toolbar", ui.Box { h: .Fixed(SETTINGS_HEADER_HEIGHT), pad, gap: 11.0, align: .Center }) { mut v =>
+    v.row("toolbar", ui.Box { h: .Fixed(SETTINGS_HEADER_HEIGHT), pad, gap: 13.0, align: .Center }) { mut v =>
         settings_history_group(s, mut v)
-        label(mut v, "title", section.title, 15.0, ui.FACE_SEMIBOLD, s.colors.primary)
+        if s.settings.history.current == .Projects {
+            projects_toolbar(s, mut v)
+        } else {
+            settings_title(s.colors, section.title, mut v)
+        }
+    }
+}
+
+fn settings_title(c: Palette, text: str, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { bottom: 2.0 }
+    let limit = v.width() - 302.0
+    v.row("heading", ui.Box { w: .Hug, h: .Fixed(20.0), pad, align: .Center }) { mut v =>
+        middle_label(mut v, "title", text, 15.0, ui.FACE_SEMIBOLD, limit, c.primary)
         v.describe_heading()
     }
 }
@@ -222,8 +241,8 @@ priv fn settings_history_group(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn settings_history_button(s: State, entries: Vec<SettingsTab>, next: bool, mut v: ui.View<Msg>) {
-    let enabled = !entries.is_empty() && settings_available(s, entries[entries.len() - 1])
+priv fn settings_history_button(s: State, entries: Vec<SettingsPage>, next: bool, mut v: ui.View<Msg>) {
+    let enabled = !entries.is_empty() && settings_available(s, entries[entries.len() - 1].tab)
     let key = if next { "forward" } else { "back" }
     let action = SettingsAction.Step { next }
     if enabled {

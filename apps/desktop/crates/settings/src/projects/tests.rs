@@ -19,6 +19,21 @@ pub(super) fn active(machine: &Machine, rows: Vec<Value>) -> Vec<Checkout> {
     )
 }
 
+pub(super) fn offline(server: &str, project: &str, title: &str) -> project_defaults::Status {
+    project_defaults::Status {
+        offline: vec![project_defaults::OfflineCheckout {
+            server: server.into(),
+            project: project.into(),
+            title: title.into(),
+            path: format!("/private-work/{project}"),
+            name: "Archive laptop".into(),
+            icon: None,
+        }]
+        .into(),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn groups_use_repo_keys_and_pick_the_earliest_member_across_machines() {
     let routes = ProjectRoutes::default();
@@ -280,24 +295,12 @@ fn disconnected_locations_are_searchable_but_never_become_live_members() {
 #[test]
 fn projects_with_only_offline_copies_are_read_only_and_follow_the_verified_catalog() {
     use super::listing::{Entry, Offline};
-    use desktop_ui::project_defaults::{Catalog, OfflineCheckout, Status};
+    use desktop_ui::project_defaults::{Catalog, Status};
 
     let routes = ProjectRoutes::default();
     let local = Machine::fixture(&routes, "local");
     let repo = "example.test/owner/repo";
     let connected = Group::by_repository(active(&local, vec![project("local", "2", Some(repo))]));
-    let offline = |server: &str, project: &str, title: &str| Status {
-        offline: vec![OfflineCheckout {
-            server: server.into(),
-            project: project.into(),
-            title: title.into(),
-            path: format!("/private-work/{project}"),
-            name: "Archive laptop".into(),
-            icon: None,
-        }]
-        .into(),
-        ..Status::default()
-    };
     let catalog = Catalog::from([
         (
             "repo|example.test/owner/repo".into(),

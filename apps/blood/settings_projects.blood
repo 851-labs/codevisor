@@ -1,0 +1,128 @@
+namespace codevisor
+
+@derive(std.Json) struct ProjectInfo {
+    id: str
+    repository: str = ""
+    locations: Vec<str> = []
+    base_branch: str = ""
+}
+
+fn valid_project_info(rows: Vec<ProjectInfo>) -> bool {
+    if rows.len() > 128 { return false }
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if row.id.is_empty() || row.id.len() > 128 || row.locations.len() > 128 ||
+            row.repository.len() > 4096 || row.base_branch.len() > 4096 { return false }
+        for path in row.locations {
+            if path.is_empty() || path.len() > 4096 { return false }
+        }
+        for j in 0..i {
+            if rows[j].id == row.id { return false }
+        }
+    }
+    true
+}
+
+fn listing_projects(s: State) -> bool {
+    s.settings.history.current == .Projects && s.settings.history.project.is_empty()
+}
+
+fn settings_can_add_project(s: State) -> bool {
+    s.navigation.project_access && s.menu == .Closed && s.opening is .None &&
+        s.settings.prompt == .None && !showing_picture(s) && s.sources.interaction.marked.is_empty()
+}
+
+fn clear_project_search(mut settings: SettingsState) {
+    settings.project_search = false
+    settings.project_query = ""
+}
+
+fn projects_changed(mut settings: SettingsState) {
+    clear_project_search(mut settings)
+    if settings.history.current != .Projects { return }
+    retire_server_read(mut settings.server)
+    if settings.visible { refresh_server(mut settings) }
+    settings.revision += 1
+}
+
+fn present_projects(mut s: State, id: str) {
+    if s.menu != .Closed || showing_picture(s) || s.settings.prompt != .None { return }
+    if !s.settings.visible { s.settings.history = SettingsHistory { current: .Projects } }
+    else { settings_navigate(mut s.settings.history, .Projects) }
+    if !id.is_empty() { settings_visit(mut s.settings.history, .Projects, id) }
+    clear_project_search(mut s.settings)
+    s.settings.scroll = .Some(.Start)
+    s.settings.revision += 1
+    settings_main(mut s, .Open)
+}
+
+fn settings_project_index(s: State, id: str) -> Option<u64> {
+    if id.is_empty() { return .None }
+    let index: Option<u64> = .None
+    for i in 0..s.navigation.projects.len() {
+        let p = s.navigation.projects[i]
+        if p.id != id { continue }
+        if p.unavailable || index is .Some { return .None }
+        index = .Some(i)
+    }
+    index
+}
+
+fn project_info_index(s: State, id: str) -> Option<u64> {
+    let .Some(rows) = s.settings.server.projects else { return .None }
+    for i in 0..rows.len() {
+        if rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+struct ProjectSummary {
+    index: u64
+    subtitle: str
+}
+
+struct ProjectResults {
+    total: u64 = 0
+    rows: Vec<ProjectSummary> = []
+}
+
+fn settings_results(s: State) -> ProjectResults {
+    let query = PickerSearch.new(std.text.trim(s.settings.project_query))
+    let result = ProjectResults {}
+    if s.settings.server.projects is .Some(rows) {
+        for info in rows {
+            let .Some(i) = settings_project_index(s, info.id) else { continue }
+            let p = s.navigation.projects[i]
+            result.total += 1
+            if !query.matches(p.name) && !info_matches(info, query) { continue }
+            let subtitle = if !info.repository.is_empty() { info.repository.clone() }
+                else if !info.locations.is_empty() { info.locations[0].clone() }
+                else { project_scope(p) }
+            result.rows.push(ProjectSummary { index: i, subtitle: move subtitle })
+        }
+    } else {
+        for i in 0..s.navigation.projects.len() {
+            let p = s.navigation.projects[i]
+            if settings_project_index(s, p.id) is .None { continue }
+            result.total += 1
+            if !query.matches(p.name) { continue }
+            result.rows.push(ProjectSummary { index: i, subtitle: project_scope(p) })
+        }
+    }
+    move result
+}
+
+priv fn info_matches(info: ProjectInfo, query: PickerSearch) -> bool {
+    if query.matches(info.repository) { return true }
+    for path in info.locations {
+        if query.matches(path) { return true }
+    }
+    false
+}
+
+fn project_scope(p: Project) -> str {
+    let kind = if p.git { "Git repository" } else { "Directory" }
+    let count = p.locations
+    if count == 1 { return "${kind} · 1 registered location" }
+    "${kind} · ${count} registered locations"
+}

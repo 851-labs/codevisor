@@ -10,6 +10,9 @@ use gpui_component::{
 
 pub(super) trait Screen: Send {
     fn body(&self, ui: &Ui) -> Div;
+    fn project_list(&self) -> Option<&projects::Projects> {
+        None
+    }
     fn choices(&self) -> Option<&dyn chooser::Source> {
         None
     }
@@ -272,20 +275,9 @@ impl<'a, 'b> Ui<'a, 'b> {
         let title = title.into();
         let theme = self.cx.theme();
         div().child(
-            row()
-                .id(id.into())
-                .role(gpui::Role::Button)
-                .aria_label(title.clone())
-                .when(!detail.is_empty(), |row| {
-                    row.aria_description(detail.clone())
-                })
-                .focusable()
-                .tab_index(0)
-                .focus_visible(|s| s.bg(theme.list_hover))
+            self.link_row(row(), id, &title, &detail, action)
                 .gap(px(8.))
                 .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.list_hover))
                 .child(
                     column()
                         .flex_1()
@@ -296,12 +288,34 @@ impl<'a, 'b> Ui<'a, 'b> {
                             col.child(self.note(detail).truncate())
                         }),
                 )
-                .child(icon(IconName::ChevronRight, 14.).text_color(theme.muted_foreground))
-                .on_activate(
-                    self.cx
-                        .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
-                ),
+                .child(icon(IconName::ChevronRight, 14.).text_color(theme.muted_foreground)),
         )
+    }
+
+    pub fn link_row(
+        &self,
+        row: Div,
+        id: impl Into<SharedString>,
+        title: &SharedString,
+        detail: &SharedString,
+        action: Action,
+    ) -> gpui::Stateful<Div> {
+        let theme = self.cx.theme();
+        row.id(id.into())
+            .role(gpui::Role::Button)
+            .aria_label(title.clone())
+            .when(!detail.is_empty(), |row| {
+                row.aria_description(detail.clone())
+            })
+            .focusable()
+            .tab_index(0)
+            .focus_visible(|s| s.bg(theme.list_hover))
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.list_hover))
+            .on_activate(
+                self.cx
+                    .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
+            )
     }
 
     pub fn search(&self) -> Div {

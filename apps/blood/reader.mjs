@@ -191,6 +191,7 @@ export async function runReader(
         route !== "@harnesses" &&
         route !== "@updates" &&
         route !== "@server-preferences" &&
+        route !== "@settings-projects" &&
         route !== "@harness-refresh" &&
         !activityRoute(route) &&
         !/^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) &&

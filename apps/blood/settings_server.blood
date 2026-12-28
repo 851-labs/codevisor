@@ -8,6 +8,9 @@ namespace codevisor
 
 struct ServerRead {
     connected: bool = false
+    target: SettingsTab = .General
+    projects: Option<Vec<ProjectInfo>> = .None
+    clone_folder: str = ""
     value: Option<ServerPreferences> = .None
     queued: bool = false
     pending: bool = false
@@ -19,17 +22,28 @@ fn retire_server_read(mut server: ServerRead) {
     server.queued = false
     server.dispatch = false
     server.value = .None
+    server.projects = .None
+    server.clone_folder = ""
     server.discard = server.pending
 }
 
+fn settings_can_refresh(settings: SettingsState) -> bool {
+    settings.server.connected && (settings.history.current == .General || settings.history.current == .Projects)
+}
+
 fn refresh_server(mut settings: SettingsState) {
-    if !settings.server.connected { return }
-    if settings.history.current != .General {
+    if !settings_can_refresh(settings) {
         retire_server_read(mut settings.server)
         return
     }
+    if settings.server.target != settings.history.current {
+        retire_server_read(mut settings.server)
+        settings.server.target = settings.history.current
+    }
     if settings.server.queued || (settings.server.pending && !settings.server.discard) { return }
     settings.server.value = .None
+    settings.server.projects = .None
+    settings.server.clone_folder = ""
     settings.server.queued = true
     settings.server.dispatch = !settings.server.pending
     settings.revision += 1
@@ -66,15 +80,26 @@ fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, rep
             settings.server.discard = false
             return
         }
-        if settings.server.connected && reply.ok && reply.route == "@server-preferences" &&
-            reply.server is .Some(p) && valid_server_prefs(p) {
-            settings.server.value = .Some(p.clone())
+        if settings_can_refresh(settings) && settings.server.target == settings.history.current && reply.ok {
+            if settings.server.target == .Projects && reply.route == "@settings-projects" {
+                if reply.project_rows is .Some(rows) && valid_project_info(rows) {
+                    settings.server.projects = move reply.project_rows
+                    if reply.clone_folder.starts_with("/") && reply.clone_folder.len() <= 4096 {
+                        settings.server.clone_folder = move reply.clone_folder
+                    }
+                }
+            } else if settings.server.target == .General && reply.route == "@server-preferences" &&
+                reply.server is .Some(p) && valid_server_prefs(p) {
+                settings.server.value = .Some(p.clone())
+            }
         }
         settings.revision += 1
         return
     }
     settings.server.queued = false
-    if settings.server.connected && requests.try_send("@server-preferences") is .Ok {
+    let route = if settings.server.target == .Projects { "@settings-projects" } else { "@server-preferences" }
+    if settings_can_refresh(settings) && settings.server.target == settings.history.current &&
+        requests.try_send(route) is .Ok {
         settings.server.pending = true
         cmds.after(std.time.millis(32), .Poll)
     } else { settings.revision += 1 }

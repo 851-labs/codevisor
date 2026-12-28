@@ -1,0 +1,89 @@
+namespace codevisor
+
+fn project_settings_detail(s: State, width: f32, mut v: ui.View<Msg>) {
+    let id = s.settings.history.project
+    let .Some(index) = settings_project_index(s, id) else {
+        unavailable_project(s.colors, mut v)
+        return
+    }
+    let project = s.navigation.projects[index]
+    if s.settings.server.projects is .Some(rows) {
+        let .Some(i) = project_info_index(s, id) else {
+            unavailable_project(s.colors, mut v)
+            return
+        }
+        detail_sections(s, project, rows[i], width, mut v)
+        return
+    }
+    if s.settings.server.pending || s.settings.server.queued {
+        form_note(s.colors, "Loading project…", width, mut v)
+        return
+    }
+    detail_sections(s, project, ProjectInfo { id: id.clone() }, width, mut v)
+}
+
+priv fn unavailable_project(c: Palette, mut v: ui.View<Msg>) {
+    v.col("unavailable", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        label(mut v, "title", "Project Unavailable", 15.0, ui.FACE_SEMIBOLD, c.primary)
+        label(mut v, "note", "This project may have been removed.", 13.0, ui.FACE_REGULAR, c.muted)
+        form_button(c, "back", "Back to Projects", 144.0, .Tab { tab: .Projects }, mut v)
+    }
+}
+
+priv fn detail_sections(s: State, project: Project, info: ProjectInfo, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    if project.git || !info.repository.is_empty() {
+        let box = project_card(c, mut v)
+        v.col("repository", box) { mut v =>
+            if !info.repository.is_empty() {
+                project_property(c, "repository", "Repository", info.repository, width, mut v)
+            }
+            if project.git {
+                if !info.repository.is_empty() { project_rule(c, "base-rule", mut v) }
+                let base = if info.base_branch.is_empty() { "Default" } else { info.base_branch.clone() }
+                project_property(c, "base", "Base branch", base, width, mut v)
+                project_rule(c, "run-rule", mut v)
+                let location = if project.worktree { "New worktree" } else { "Project directory" }
+                project_property(c, "run", "Run new chats in", location, width, mut v)
+            }
+        }
+    }
+    v.col("locations", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(c, if project.locations == 1 { "Location" } else { "Locations" }, mut v)
+        let box = project_card(c, mut v)
+        v.col("list", box) { mut v =>
+            if info.locations.is_empty() {
+                project_property(c, "kind", "Project", project_scope(project), width, mut v)
+            }
+            for i in 0..info.locations.len() {
+                if i > 0 { project_rule(c, "divider-${i}", mut v) }
+                let pad = ui.Insets.xy(10.0, 0.0)
+                v.row("location-${i}", ui.Box { h: .Fixed(36.0), align: .Center, pad, gap: 10.0 }) { mut v =>
+                    let machine = project_machine(s, width, mut v)
+                    v.space()
+                    middle_label(mut v, "folder", info.locations[i], 13.0, ui.FACE_REGULAR, width - machine - 76.0, c.muted)
+                }
+            }
+        }
+        form_note(c, "These settings are read-only.", width, mut v)
+    }
+}
+
+fn project_machine(s: State, width: f32, mut v: ui.View<Msg>) -> f32 {
+    let c = s.colors
+    symbol(mut v, "icon", s.navigation.symbol, 13.0, 20.0, c.primary)
+    v.decorative()
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let measured = std.num.min(v.measure_text(s.navigation.machine, font) + 1.0, width * 0.36)
+    truncated(mut v, "machine", s.navigation.machine, 13.0, ui.FACE_REGULAR, measured, c.primary)
+    measured
+}
+
+priv fn project_property(c: Palette, key: str, title: str, value: str, width: f32, mut v: ui.View<Msg>) {
+    let pad = ui.Insets.xy(10.0, 0.0)
+    v.row(key, ui.Box { h: .Fixed(36.0), align: .Center, pad }) { mut v =>
+        label(mut v, "label", title, 13.0, ui.FACE_REGULAR, c.primary)
+        v.space()
+        middle_label(mut v, "value", value, 13.0, ui.FACE_REGULAR, width - 174.0, c.muted)
+    }
+}

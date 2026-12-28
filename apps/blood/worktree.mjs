@@ -21,6 +21,7 @@ import { acceptsBoot, worktreeRecord } from "./records.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
+import { safeProjectPath } from "./settings-projects.mjs"
 import { sideTargets } from "./side-targets.mjs"
 import { watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
@@ -175,7 +176,9 @@ export async function worktree(
     await checkMachine()
     const ms = path.startsWith("capabilities") ? 45000 : 7000
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(ms)])
-    const limit = path === "sync/settings" ? 1024 * 1024 : 16 * 1024 * 1024
+    let limit = 16 * 1024 * 1024
+    if (path === "sync/settings") limit = 1024 * 1024
+    if (path === "projects/clone-settings") limit = 16384
     const data = await read(record.port, path, limit, signal)
     await checkMachine()
     stop.signal.throwIfAborted()
@@ -326,6 +329,18 @@ export async function worktree(
   }
   async function open(id) {
     if (id.startsWith("@workspace-picture:")) return images.open(id)
+    if (id === "@settings-projects" && !frame && projects.inspectProjects) {
+      const folder = await checkedRead("projects/clone-settings")
+        .then((data) => data?.baseFolder)
+        .catch(() => undefined)
+      const rows = await projects.inspectProjects()
+      return {
+        ok: true,
+        route: id,
+        project_rows: rows,
+        clone_folder: safeProjectPath(folder) ? folder : ""
+      }
+    }
     if (id === "@server-preferences" && !frame) {
       const server = serverPreferences(await checkedRead("sync/settings"))
       return { ok: true, route: id, server }

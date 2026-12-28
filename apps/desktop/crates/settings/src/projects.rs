@@ -6,20 +6,23 @@ mod model;
 mod routes;
 #[cfg(test)]
 mod tests;
+mod toolbar;
 mod writes;
 
 use super::*;
 use desktop_ui::project_defaults;
+use gpui::Role;
 use model::{Checkout, Group};
 use routes::Machine;
 pub(super) use routes::ProjectRoutes;
 use std::sync::{Arc, Weak};
 use tokio::task::JoinSet;
+pub(super) use toolbar::ProjectToolbar;
 
 const PROJECTS: &str = "/v1/projects";
 const CLONE_SETTINGS: &str = "/v1/projects/clone-settings";
 
-struct Projects {
+pub(super) struct Projects {
     connection: desktop_core::ConnectionId,
     groups: Vec<Group>,
     folders: Vec<Arc<clone_location::Folder>>,
@@ -140,7 +143,22 @@ impl Screen for Unavailable {
 }
 
 impl Screen for Projects {
+    fn project_list(&self) -> Option<&Self> {
+        Some(self)
+    }
+
     fn body(&self, ui: &Ui) -> Div {
+        grouped::form()
+            .children(warning_rows(ui, &self.warnings))
+            .child(self.project_card(ui))
+            .when(!self.folders.is_empty(), |body| {
+                body.child(self.clone_location(ui))
+            })
+    }
+}
+
+impl Projects {
+    fn project_card(&self, ui: &Ui) -> Div {
         let entries = listing::Entry::list(
             &self.groups,
             project_defaults::catalog(self.connection, ui.cx),
@@ -158,23 +176,29 @@ impl Screen for Projects {
             } else {
                 "No projects available"
             };
-            rows.push(ui.empty(message));
+            rows.push(
+                ui.empty(message)
+                    .id("projects-empty")
+                    .role(Role::Status)
+                    .aria_label(message),
+            );
         }
-        let add = Action::new(|_, cx| cx.emit(SettingsEvent::AddProject));
-        let search = entries.len() > 6 || !ui.query.is_empty();
-        let actions = ui
-            .actions()
-            .when(search, |bar| bar.child(ui.search().flex_1().min_w_0()))
-            .child(ui.button("add-project", "Add Project…", add).primary());
-        ui.stack()
-            .child(actions)
-            .children(warning_rows(ui, &self.warnings))
-            .child(ui.section("", rows))
-            .when(!self.folders.is_empty(), |body| {
-                let folders = self.folders.iter().map(|folder| folder.row(ui)).collect();
-                let note = ui.note("When you start a chat in a project a machine doesn’t have yet, Codevisor clones it here. If the project lives under your home folder on another machine, the same path is used when it’s free.");
-                body.child(ui.section("Clone Location", folders).child(note))
-            })
+        grouped::PROJECTS.navigation_card(rows, ui.cx.theme())
+    }
+
+    fn clone_location(&self, ui: &Ui) -> Div {
+        let folders = self.folders.iter().map(|folder| folder.row(ui)).collect();
+        let note = "When you start a chat in a project a machine doesn’t have yet, Codevisor clones it here. If the project lives under your home folder on another machine, the same path is used when it’s free.";
+        grouped::CLONE_LOCATION
+            .section("Clone Location", folders, ui.cx.theme())
+            .child(
+                ui.note(note)
+                    .id("projects-clone-note")
+                    .role(Role::Label)
+                    .aria_label(note)
+                    .mx(grouped::INSET)
+                    .line_height(px(14.)),
+            )
     }
 }
 
@@ -185,7 +209,11 @@ impl Machine {
 }
 
 fn machine_icon(symbol: Option<&str>, ui: &Ui) -> impl IntoElement + use<> {
-    desktop_icons::machine(symbol).view(16, ui.cx.theme().muted_foreground)
+    row()
+        .flex_none()
+        .w(px(20.))
+        .justify_center()
+        .child(desktop_icons::machine(symbol).view(18, ui.cx.theme().foreground))
 }
 
 fn warning_rows(ui: &Ui, warnings: &[String]) -> Vec<Div> {

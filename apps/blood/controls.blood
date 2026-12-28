@@ -35,11 +35,15 @@ fn icon_button(mut v: ui.View<Msg>, key: str, b: IconButton, move msg: Msg) {
             if b.image.is_none() { weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color) }
             else { v.image("icon", ui.Size { w: b.side, h: b.side }, b.image) }
         }
-        let clear = ui.Color.clear()
-        let target = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
-        v.button_box("button", b.title, .Fill, .Fill, target, move msg)
+        button_target(mut v, b.title, move msg)
         if !b.enabled { v.describe(ui.DISABLED, "") }
     }
+}
+
+fn button_target(mut v: ui.View<Msg>, title: str, move msg: Msg) {
+    let clear = ui.Color.clear()
+    let target = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
+    v.button_box("button", title, .Fill, .Fill, target, move msg)
 }
 
 fn glass(colors: Palette, radius: f32) -> ui.Style {
@@ -241,10 +245,14 @@ fn clipped_name(name: str, cuts: Vec<u64>, keep: u64) -> str {
 }
 
 fn file_title(mut v: ui.View<Msg>, name: str, face: u8, limit: f32, color: u32) {
+    middle_label(mut v, "title", name, 13.0, face, limit, color)
+}
+
+fn middle_label(mut v: ui.View<Msg>, key: str, name: str, size: f32, face: u8, limit: f32, color: u32) {
     if limit <= 0.0 { return }
-    let font = ui.Font.sized(13.0, face)
+    let font = ui.Font.sized(size, face)
     if v.measure_text(name, font) <= limit {
-        label(mut v, "title", name, 13.0, face, color)
+        label(mut v, key, name, size, face, color)
         return
     }
     if v.measure_text("…", font) > limit { return }
@@ -262,5 +270,5 @@ fn file_title(mut v: ui.View<Msg>, name: str, face: u8, limit: f32, color: u32) 
             low = mid
         } else { high = mid - 1 }
     }
-    label(mut v, "title", clipped_name(name, cuts, low), 13.0, face, color)
+    label(mut v, key, clipped_name(name, cuts, low), size, face, color)
 }

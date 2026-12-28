@@ -6,6 +6,10 @@ import { display, unique } from "./workspaces.mjs"
 const projectLimit = 128
 
 export function localProjects(info, navigation) {
+  return localProjectGroups(info, navigation).map((group) => group.choice)
+}
+
+export function localProjectGroups(info, navigation) {
   if (!localMachine(info) || !snapshot(navigation)) return []
 
   const index = projectIndex(info.id, navigation)
@@ -91,11 +95,13 @@ function localMember(project, index) {
   const created = millis(project.createdAt)
   if (!name || created === undefined) return undefined
 
-  const location = localLocation(project, index)
-  if (!location) return undefined
+  const registration = localRegistration(project, index)
+  if (!registration) return undefined
 
-  const git = location.isGitRepository === true
+  const git = registration.location.isGitRepository === true
   return {
+    project,
+    ...registration,
     id: project.id,
     name,
     created,
@@ -113,7 +119,7 @@ function activeProject(project, index) {
   return project.origin === "codevisor" || project.origin === "herdman"
 }
 
-function localLocation(project, index) {
+function localRegistration(project, index) {
   let folder
   try {
     folder = localFolder([project], index.server, project.id, false)
@@ -128,7 +134,7 @@ function localLocation(project, index) {
 
   const checkout = index.checkouts.get(folder.path)
   if (checkout !== undefined && checkout?.projectId !== project.id) return undefined
-  return location
+  return { folder, location, checkout }
 }
 
 const secret = /\bbearer\s+\S|(?:token|api[_-]?key|password|secret)["']?\s*[:=]/i
@@ -165,6 +171,8 @@ function earlierMember(left, right) {
 }
 
 function groupDetails(members) {
-  const { id, name, git, worktree } = members.reduce(earlierMember)
-  return { id, name, git, locations: members.length, worktree }
+  const primary = members.reduce(earlierMember)
+  const { id, name, git, worktree } = primary
+  const choice = { id, name, git, locations: members.length, worktree }
+  return { choice, primary, members }
 }
