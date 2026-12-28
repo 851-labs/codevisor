@@ -86,6 +86,13 @@ impl Toggle {
         }
     }
 
+    fn button_width(self) -> f32 {
+        match self {
+            Self::Edit => 32.,
+            Self::Preview | Self::Source => 39.,
+        }
+    }
+
     pub fn button(self, source: &Entity<Source>, cx: &App) -> impl IntoElement {
         let (glyph, title) = self.label();
         let symbol = match self {
@@ -97,7 +104,7 @@ impl Toggle {
         row()
             .id("preview")
             .h(px(32.))
-            .w(px(39.))
+            .w(px(self.button_width()))
             .when(cfg!(target_os = "macos"), |d| d.pr(px(2.)))
             .role(Role::Button)
             .aria_label(title)
@@ -280,6 +287,13 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::{Location, MenuEntry, MenuEntry::*, TextActions, Toggle, menu_entries};
+
+    #[test]
+    fn the_editor_pencil_has_a_narrower_target_than_the_eye_or_source_symbol() {
+        assert_eq!(Toggle::Edit.button_width(), 32.);
+        assert_eq!(Toggle::Preview.button_width(), 39.);
+        assert_eq!(Toggle::Source.button_width(), 39.);
+    }
 
     fn assert_menu(path: &str, text: Option<TextActions>, remaining: &[&[MenuEntry]]) {
         let entries = menu_entries(&Location::new("/work", path), text);

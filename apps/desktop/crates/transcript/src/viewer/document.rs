@@ -152,7 +152,7 @@ impl Viewer {
             }
             !state.preview?
         } else {
-            format(self.group.current())?;
+            self.source_toggle_format()?;
             self.show_source
         };
         Some(if show_source {
@@ -160,6 +160,14 @@ impl Viewer {
         } else {
             ("Show Source", I::Code)
         })
+    }
+
+    fn source_toggle_format(&self) -> Option<Format> {
+        let kind = format(self.group.current())?;
+        match kind {
+            Format::Svg => Some(kind),
+            Format::Html | Format::Markdown => matches!(self.phase, Phase::Text(_)).then_some(kind),
+        }
     }
 
     pub(crate) fn selected_text(&self, window: &mut Window, cx: &mut App) -> Option<String> {
@@ -186,7 +194,7 @@ impl TranscriptPane {
             });
             return;
         }
-        let Some(kind) = format(viewer.group.current()) else {
+        let Some(kind) = viewer.source_toggle_format() else {
             return;
         };
         viewer.show_source = !viewer.show_source;
@@ -304,5 +312,174 @@ mod tests {
         assert_eq!(&text[line_offset(text, 3)..], "world");
         assert_eq!(line_offset(text, 0), 0);
         assert_eq!(line_offset(text, u32::MAX), text.len());
+    }
+}
+
+#[cfg(all(test, feature = "ui-frames"))]
+mod source_tests {
+    use super::*;
+    use crate::{Attachment, attachment_group::Group};
+    use gpui::{Task, TestAppContext};
+
+    fn with_pane(
+        check: impl FnOnce(&mut TranscriptPane, &mut Window, &mut Context<TranscriptPane>),
+    ) {
+        let mut app = TestAppContext::single();
+        app.update(gpui_component::init);
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let client = desktop_core::Client::new("https://example.invalid", None).unwrap();
+            let mut pane = TranscriptPane::new_pending(client, String::new(), window, cx);
+            pane.media.preview_only = true;
+            pane
+        });
+        cx.update(|window, cx| view.update(cx, |pane, cx| check(pane, window, cx)));
+    }
+
+    fn documents() -> [(File, &'static str); 3] {
+        [
+            ("report.html", "text/html", "<p>Report</p>"),
+            ("report.HTM", "text/html", ""),
+            ("notes.md", "text/markdown", "# Notes"),
+        ]
+        .map(|(name, mime, text)| {
+            let file = File::attachment(&Attachment {
+                file_id: "attachment".into(),
+                name: name.into(),
+                mime_type: mime.into(),
+                kind: "file".into(),
+                size_bytes: text.len() as u64,
+            });
+            (file, text)
+        })
+    }
+
+    fn viewer(file: &File, phase: Phase, cx: &mut App) -> Viewer {
+        Viewer {
+            show_source: file.line.is_some(),
+            group: Group::new(file.clone(), "", &[], ""),
+            phase,
+            pages: Pages::default(),
+            previous: None,
+            focus: cx.focus_handle(),
+            show_download: false,
+            row: String::new(),
+            markup: None,
+        }
+    }
+
+    fn missing_source_phases() -> [(&'static str, Phase); 3] {
+        let loading = Phase::Loading {
+            _task: Task::ready(()),
+        };
+        [
+            ("loading", loading),
+            ("failed", Phase::Failed("Binary document".into())),
+            ("unavailable", Phase::AttachmentUnavailable),
+        ]
+    }
+
+    #[test]
+    fn documents_without_source_hide_the_menu_action_and_ignore_dispatch() {
+        with_pane(|pane, window, cx| {
+            for (mut file, _) in documents() {
+                for line in [None, Some(2)] {
+                    file.line = line;
+                    for (state, phase) in missing_source_phases() {
+                        let current = viewer(&file, phase, cx);
+                        let initial = current.show_source;
+                        let title = current.source_toggle(cx).map(|(title, _)| title);
+                        pane.media.viewer = Some(current);
+                        pane.toggle_source(window, cx);
+                        let source = pane.media.viewer.take().unwrap().show_source;
+                        assert_eq!(
+                            (title, source),
+                            (None, initial),
+                            "{} {state} {line:?}",
+                            file.name
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn loaded_documents_switch_between_show_source_and_show_preview() {
+        with_pane(|pane, window, cx| {
+            for (file, text) in documents() {
+                let name = &file.name;
+                let document = Document::new(text.into(), &file, window, cx);
+                let current = viewer(&file, Phase::Text(document), cx);
+                assert!(
+                    matches!(current.source_toggle(cx), Some(("Show Source", I::Code))),
+                    "{name}"
+                );
+                pane.media.viewer = Some(current);
+
+                pane.toggle_source(window, cx);
+                let current = pane.media.viewer.as_ref().unwrap();
+                assert!(current.show_source, "{name}");
+                assert!(
+                    matches!(current.source_toggle(cx), Some(("Show Preview", I::Eye))),
+                    "{name}"
+                );
+
+                pane.toggle_source(window, cx);
+                assert!(!pane.media.viewer.take().unwrap().show_source, "{name}");
+            }
+        });
+    }
+
+    #[test]
+    fn svg_media_can_offer_source_before_loading_a_text_document() {
+        use desktop_media::preview;
+
+        with_pane(|pane, _, cx| {
+            let file = File::named(
+                pictures::Source::File("drawing".into()),
+                "drawing.svg".into(),
+            );
+            let request = file.request(Kind::Svg).unwrap();
+            let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+            let image = preview::vector(svg, 1).unwrap();
+            let media =
+                cx.new(|cx| preview::Viewer::from_image(pane.client.clone(), request, image, cx));
+            let current = viewer(&file, Phase::Media(media), cx);
+            assert!(matches!(
+                current.source_toggle(cx),
+                Some(("Show Source", I::Code))
+            ));
+        });
+    }
+
+    #[test]
+    fn workspace_source_action_follows_the_page_only_while_viewing() {
+        use desktop_media::document::{PageState, WorkspacePage};
+
+        TestAppContext::single().update(|cx| {
+            let source = pictures::Source::Path {
+                session: "session".into(),
+                path: "index.html".into(),
+            };
+            let file = File::named(source, "index.html".into());
+            for (editing, preview, expected) in [
+                (false, None, None),
+                (false, Some(true), Some("Show Source")),
+                (true, Some(false), None),
+                (false, Some(false), Some("Show Preview")),
+            ] {
+                let page = cx.new(|cx| WorkspacePage {
+                    view: cx.new(|_| gpui::Empty).into(),
+                    state: PageState {
+                        can_edit: true,
+                        editing,
+                        preview,
+                    },
+                });
+                let current = viewer(&file, Phase::Workspace(page), cx);
+                let title = current.source_toggle(cx).map(|(title, _)| title);
+                assert_eq!(title, expected, "editing={editing} preview={preview:?}");
+            }
+        });
     }
 }

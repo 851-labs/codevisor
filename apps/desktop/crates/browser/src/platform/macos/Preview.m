@@ -4,9 +4,35 @@ extern void cvb_preview_ready(const void *context);
 extern void cvb_preview_loaded(const void *context);
 
 @interface CVBPreviewWebView : WKWebView
+@property(nonatomic) BOOL covered;
 @end
 
 @implementation CVBPreviewWebView
+
+- (void)setCovered:(BOOL)covered {
+    _covered = covered;
+    if (!covered) return;
+    NSResponder *first = self.window.firstResponder;
+    if ([first isKindOfClass:NSView.class] && [(NSView *)first isDescendantOf:self]) {
+        [self.window makeFirstResponder:nil];
+    }
+}
+
+- (BOOL)acceptsFirstResponder {
+    return !self.covered && super.acceptsFirstResponder;
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+    return self.covered ? nil : [super hitTest:point];
+}
+
+- (NSArray *)accessibilityChildren {
+    return self.covered ? @[] : [super accessibilityChildren];
+}
+
+- (id)accessibilityHitTest:(NSPoint)point {
+    return self.covered ? nil : [super accessibilityHitTest:point];
+}
 
 - (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
     [super willOpenMenu:menu withEvent:event];
@@ -20,6 +46,7 @@ extern void cvb_preview_loaded(const void *context);
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (self.covered) return NO;
     if (event.modifierFlags & NSEventModifierFlagCommand) {
         NSString *key = event.charactersIgnoringModifiers.lowercaseString;
         if ([key isEqualToString:@"s"] || [key isEqualToString:@"p"]) return NO;
@@ -214,6 +241,11 @@ void *cvb_create_preview(const void *context, bool model) {
 void cvb_preview_query(void *handle, bool model, const uint8_t *bytes, size_t length, void *context, CVBReply reply) {
     NSString *script = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
     [(__bridge CVBPreview *)handle previewQuery:script model:model context:context reply:reply];
+}
+
+void cvb_cover_html(void *handle, bool covered) {
+    CVBPreview *preview = (__bridge CVBPreview *)handle;
+    ((CVBPreviewWebView *)preview.web).covered = covered;
 }
 
 void cvb_prepare_preview(void *handle) {

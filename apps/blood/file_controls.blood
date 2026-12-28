@@ -1,8 +1,30 @@
 namespace codevisor
 
+struct FileToggle {
+    title: str
+    glyph: str
+    width: f32 = 39.0
+}
+
+fn file_toggle(s: State, rendered: bool, index: Option<u64>) -> FileToggle {
+    if !rendered { return FileToggle { title: "Show Preview", glyph: "eye" } }
+    if index is .Some(i) && s.sources.docs[i].editable {
+        return FileToggle { title: "Show Editor", glyph: "pencil", width: 32.0 }
+    }
+    FileToggle { title: "Show Source", glyph: "chevron.left.forwardslash.chevron.right" }
+}
+
+fn current_file_toggle(s: State) -> FileToggle {
+    file_toggle(s, previewing(s), source_index(s))
+}
+
+fn file_bar_width(s: State) -> f32 {
+    if can_preview(s) { 43.0 + current_file_toggle(s).width } else { 42.0 }
+}
+
 fn file_controls(s: State, mut v: ui.View<Msg>) {
     let preview = can_preview(s)
-    let width: f32 = if preview { 82.0 } else { 42.0 }
+    let width = file_bar_width(s)
     let plate = toolbar_plate(s.colors, mut v, false, 36.0)
     v.stack("actions", ui.Box { w: .Fixed(width), h: .Fixed(38.0) }) { mut v =>
         plate.button(mut v, width, 38.0)
@@ -14,17 +36,17 @@ fn file_controls(s: State, mut v: ui.View<Msg>) {
 
 fn file_action_items(s: State, preview: bool, mut v: ui.View<Msg>) {
     if preview {
-        let rendered = previewing(s)
+        let action = current_file_toggle(s)
         let button = IconButton {
-            title: if rendered { "Show Source" } else { "Show Preview" }
-            glyph: if rendered { "chevron.left.forwardslash.chevron.right" } else { "eye" }
+            title: action.title.clone()
+            glyph: action.glyph.clone()
             size: 34.0
-            width: 39.0
+            width: action.width
             face: 22.0
             side: 28.0
             inset: ui.Insets { right: 2.0 }
             image: s.toolbar_icons.preview.image
-            weight: if rendered { 0 } else { 1 }
+            weight: if previewing(s) { 0 } else { 1 }
             color: s.colors.primary
         }
         icon_button(mut v, "preview", button, .PreviewFile { route: s.reader.wanted.clone() })

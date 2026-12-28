@@ -162,6 +162,12 @@ impl WebView {
             .is_some_and(|focus| focus.is_focused(window))
     }
 
+    pub(crate) fn cover_html(&self, covered: bool) {
+        if self.owner.events.preview == Some(super::Preview::Html) {
+            unsafe { cvb_cover_html(self.owner.handle.as_ptr(), covered) };
+        }
+    }
+
     pub fn load_preview(&self, document: &str) -> Result<()> {
         anyhow::ensure!(
             self.owner.events.accepts_document(document),
@@ -420,6 +426,7 @@ unsafe extern "C" {
         callback: Reply,
     );
     fn cvb_prepare_preview(handle: *mut c_void);
+    fn cvb_cover_html(handle: *mut c_void, covered: bool);
     fn cvb_load_preview(handle: *mut c_void, document: *const u8, length: usize) -> bool;
     fn cvb_view(handle: *mut c_void) -> *mut c_void;
     fn cvb_destroy(handle: *mut c_void);

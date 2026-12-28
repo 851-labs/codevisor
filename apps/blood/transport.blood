@@ -137,7 +137,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     }
 }
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool, metal: str) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool, metal: str) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
@@ -272,9 +272,11 @@ fn initial_reader_poll(s: State) -> bool {
         (s.reader.raster && !s.reader.pending && !s.reader.wanted.is_empty() && s.reader.reply is .None)
 }
 
-fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool, metal: str) needs { ui.WindowHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool, metal: str) needs { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
     let host = window.host_handle()
     defer stop_gestures(window)
+    state.html.enabled = live && HtmlHost.available() == 1
+    defer stop_html(host)
     SettingsHost.configure(host)
     defer SettingsHost.release(host)
     state.settings.server.connected = live
@@ -358,6 +360,10 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
+        if sync_html(mut state, window, scene) {
+            scene.invalidate()
+            kind = draw_page(mut reading, mut state, mut scene, mut window)
+        }
         let active = scene.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, kind, active)

@@ -15,10 +15,12 @@ fn float_layout(s: State, pair: PanePair, other: Stop, card: FloatCard,
             let rect = if floating { frame } else { ui.Rect.new(0.0, 0.0, area.w, area.h) }
             let pad = ui.Insets { left: rect.x, top: rect.y }
             v.col(id, ui.Box { h: .Fill, pad }) { mut v =>
-                let style = v.style(if floating { floating_style(s.colors) } else { ui.Style { clip_children: true } })
+                let native = floating && html_file(tab) && html_source(s, !active) is .Some &&
+                    html_page_status(s, !active) == .Ready && html_preview_mode(s) != 0
+                let style = v.style(if floating { floating_style(s.colors, native) } else { ui.Style { clip_children: true } })
                 let box = ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), align: .Center, style }
                 v.col("leaf", box) { mut v =>
-                    if floating { floating_header(s, tab, active, rect.w, mut v) }
+                    if floating { floating_header(s, tab, active, native, rect.w, mut v) }
                     pane_body(s, tab, pair, active, rect.w, mut v)
                 }
             }
@@ -27,24 +29,28 @@ fn float_layout(s: State, pair: PanePair, other: Stop, card: FloatCard,
     }
 }
 
-priv fn floating_style(colors: Palette) -> ui.Style {
+priv fn floating_style(colors: Palette, native: bool) -> ui.Style {
     let surface = ink(colors.surface)
     let rim = surface.over_srgb(ink(colors.label), if colors.dark { 0.195 } else { 0.11 })
     ui.Style {
         radius: 12.0, squircle: true
-        bg: .Some(surface)
-        overlay: true, blocks_input: true, clip_children: true
+        bg: if native { .None } else { .Some(surface) }
+        overlay: true, blocks_input: !native, clip_children: true
         border_w: 1.0, border: .Some(rim)
-        shadow_blur: 17.0, shadow_dy: 4.0, shadow_alpha: 0.25
+        shadow_blur: 17.0, shadow_dy: 4.0, shadow_alpha: if native { 0.0 } else { 0.25 }
     }
 }
 
-priv fn floating_header(s: State, tab: Tab, active: bool, width: f32, mut v: ui.View<Msg>) {
-    let show_preview = markdown_file(tab)
+priv fn floating_header(s: State, tab: Tab, active: bool, native: bool, width: f32, mut v: ui.View<Msg>) {
+    let show_preview = markdown_file(tab) || (html_file(tab) && html_source(s, !active, .Toggle) is .Some)
     let close = tab.kind != "chat"
     let controls: f32 = 38.0 + (if show_preview { 38.0 } else { 0.0 }) + (if close { 38.0 } else { 0.0 })
     let pad = ui.Insets { left: 12.0, right: 6.0 }
-    v.col("floating", ui.Box { h: .Fixed(FLOAT_BAR) }) { mut v =>
+    let style = v.style(if native { ui.Style {
+        bg: .Some(ink(s.colors.surface)), blocks_input: true, squircle: true
+        radii: .Some(ui.CornerRadii.new(12.0, 12.0, 0.0, 0.0))
+    } } else { ui.Style {} })
+    v.col("floating", ui.Box { h: .Fixed(FLOAT_BAR), style }) { mut v =>
         v.row("title", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad }) { mut v =>
             v.row("drag", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 truncated(mut v, "name", tab.title, 11.5, ui.FACE_MEDIUM, ui.nonneg_f32(width - controls - 18.0), s.colors.primary)
@@ -54,9 +60,11 @@ priv fn floating_header(s: State, tab: Tab, active: bool, width: f32, mut v: ui.
                 }
             }
             if show_preview {
-                let title = if tab.preview { "Show Source" } else { "Show Preview" }
-                let glyph = if tab.preview { "chevron.left.forwardslash.chevron.right" } else { "eye" }
-                float_button(s, "preview", title, glyph, .FloatPreview, mut v)
+                let source: Option<u64> = if active { source_index(s) }
+                    else if s.split is .Some(pair) && pair.peer.reply is .Some(page) { peer_source(s, pair, page) }
+                    else { .None }
+                let toggle = file_toggle(s, tab.preview, source)
+                float_button(s, "preview", toggle.title, toggle.glyph, .FloatPreview, mut v)
             }
             let action: TileAction = if active { .Actions } else { .OtherActions }
             float_button(s, "menu", "Floating pane actions", "ellipsis", action, mut v)

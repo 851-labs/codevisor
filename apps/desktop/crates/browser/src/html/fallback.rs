@@ -1,7 +1,7 @@
 use super::{Content, Document, HtmlPreview, Link};
 use desktop_ui::{column, muted};
 use gpui::{Context, Div, div, prelude::*, px};
-use gpui_component::text::TextView;
+use gpui_component::{Sizable, button::Button, text::TextView};
 
 impl HtmlPreview {
     pub(super) fn fallback(&self, page: &Document, cx: &Context<Self>) -> Div {
@@ -10,10 +10,7 @@ impl HtmlPreview {
             .size_full()
             .p_3()
             .gap_3()
-            .child(
-                muted("Simplified preview. Native HTML layout is unavailable.", cx)
-                    .text_size(px(12.)),
-            )
+            .child(self.fallback_header(cx))
             .child(
                 column()
                     .id("html-text")
@@ -35,11 +32,7 @@ impl HtmlPreview {
                                         return;
                                     }
                                     let _ = owner.update(cx, |this, cx| {
-                                        if this.revision != revision
-                                            || !this.unavailable
-                                            || this.covered
-                                            || this.preparing.is_some()
-                                        {
+                                        if !this.fallback_active(revision) {
                                             return;
                                         }
                                         if let Some(link) = Link::parse(href) {
@@ -55,5 +48,39 @@ impl HtmlPreview {
                         )
                     })),
             )
+    }
+
+    fn fallback_header(&self, cx: &Context<Self>) -> Div {
+        let revision = self.revision;
+        let can_retry = self.fallback_active(revision) && self.reload.can_retry(revision);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(
+                muted("Simplified preview. Native HTML layout is unavailable.", cx)
+                    .text_size(px(12.)),
+            )
+            .when(can_retry, |header| {
+                header.child(
+                    Button::new("retry-html-preview")
+                        .label("Retry")
+                        .small()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.fallback_active(revision) && this.reload.retry(revision) {
+                                cx.notify();
+                            }
+                        })),
+                )
+            })
+    }
+
+    fn fallback_active(&self, revision: u64) -> bool {
+        self.revision == revision
+            && self.reload.fallback()
+            && !self.covered
+            && self.preparing.is_none()
+            && matches!(self.content, Content::Ready(_))
     }
 }

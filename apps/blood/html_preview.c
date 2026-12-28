@@ -1,0 +1,7 @@
+#include <stdint.h>
+
+uint64_t codevisor_prepare_html(const uint8_t *input, uint64_t length, uint8_t *out, uint64_t capacity) { return 0; }
+uint64_t codevisor_html_available(void) { return 0; }
+void codevisor_html_stop(uint64_t host, uint64_t slot) {}
+uint64_t codevisor_html_begin(uint64_t host, uint64_t slot, uint64_t revision, const uint8_t *raw, uint64_t length) { return 0; }
+uint64_t codevisor_html_place(uint64_t host, uint64_t slot, uint64_t revision, const float *geometry, uint64_t count, uint64_t visible) { return 0; }
