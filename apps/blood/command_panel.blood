@@ -137,13 +137,14 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
         bg: .Some(if active { ink(accent) } else { ui.Color.clear() })
         radii: .Some(ui.CornerRadii.new(5.0, 5.0, bottom, bottom)), clip_children: true
     })
-    let pad = ui.Insets { left: 10.0, right: 11.0 }
+    let offset: f32 = if item.target == .NewProject { 1.0 } else { 0.0 }
+    let pad = ui.Insets { left: 10.0 + offset, right: 11.0 }
     v.row(key, ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
         v.on_click(.Commands { action: .Run { index, version } })
         let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }
         describe_choice(mut v, name, active)
         command_glyph(s, item, active, hint, mut v)
-        v.spacer("gap", .Fixed(7.0), .Fill)
+        v.spacer("gap", .Fixed(7.0 - offset), .Fill)
         let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
         let room = width - 47.0
         if !item.keys.is_empty() { room -= 8.0 + v.measure_text(item.keys, font) }
@@ -191,7 +192,15 @@ priv fn command_glyph(s: State, item: CommandChoice, active: bool, tint: u32, mu
         if harness_index(s, harness) is .Some(i) && tab_art(i + 1, s.icons, 15.0, mut v) { return }
     }
     if s.command_icons.lookup(item.glyph, active) is .Some(image) {
-        v.image("icon", ui.Size { w: 18.0, h: 18.0 }, image)
-        v.decorative()
+        if item.target == .NewBot {
+            let pad = ui.Insets { left: 4.0, top: 3.0 }
+            v.col("symbol", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), pad }) { mut v =>
+                v.image("icon", ui.Size { w: 14.0, h: 14.0 }, image)
+                v.decorative()
+            }
+        } else {
+            v.image("icon", ui.Size { w: 18.0, h: 18.0 }, image)
+            v.decorative()
+        }
     } else { symbol(mut v, "icon", item.glyph, 13.0, 18.0, tint) }
 }

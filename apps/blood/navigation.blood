@@ -65,6 +65,8 @@ namespace codevisor
     has_updates: bool = false
     updates: Option<UpdateReport> = .None
     bot_access: bool = false
+    project_access: bool = false
+    can_add_project: bool = false
     checkout: str = ""
     launch: str = ""
     machine: str = ""

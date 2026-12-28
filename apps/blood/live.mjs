@@ -7,6 +7,7 @@ import { Launcher } from "./launch.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 
 export function liveActions({
+  folders,
   sides,
   info,
   navigation,
@@ -118,7 +119,7 @@ export function liveActions({
     catalog,
     files,
     delivery,
-    projects: launchProjects(view.projects, server, navigation),
+    projects: folders ?? launchProjects(view.projects, server, navigation),
     register(plan, listing) {
       const fresh = projectNavigation(info, listing)
       const route = fresh.routes.get(plan.session)

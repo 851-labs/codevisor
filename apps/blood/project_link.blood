@@ -1,0 +1,160 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum ProjectWork { Open, Close, Choose, Add }
+
+struct ProjectJob {
+    kind: ProjectWork
+    generation: u64
+    payload: str
+}
+
+struct ProjectLink {
+    jobs: Vec<ProjectJob> = []
+    pending: Option<ProjectJob> = .None
+}
+
+@derive(std.Json) struct FolderClose {
+    op: str
+    key: str
+}
+
+@derive(std.Json) struct FolderChoice {
+    op: str
+    key: str
+    path: str
+}
+
+@derive(std.Json) struct RegisterFolder {
+    op: str
+    key: str
+    folder: str
+}
+
+fn queue_project(mut s: State, kind: ProjectWork, move payload: str) {
+    s.project_link.jobs.push(ProjectJob { kind, generation: s.project_form.generation, payload: move payload })
+}
+
+priv fn pick_project(live: bool) -> Option<Vec<str>> needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    ui.desktop.open_files(ui.desktop.OpenFileOptions {
+        title: .Some("Add Project")
+        prompt: .Some(if live { "Add Project" } else { "Choose Folder" })
+        can_choose_files: false
+        can_choose_directories: true
+    })?
+}
+
+fn choose_project_folder(mut s: State) needs { ui.desktop.Host } {
+    if !s.project_form.choosing { return }
+    s.project_form.choosing = false
+    if s.menu != .AddProject || s.project_form.key.is_empty() || s.project_form.uncertain || s.project_form.saving { return }
+    let live = s.navigation.can_add_project
+    let result = pick_project(live) ?? .Some(Vec.new<str>())
+    let .Some(paths) = result else { return }
+    s.project_form.selected = .None
+    if paths.len() != 1 || paths[0].is_empty() || paths[0].len() > 4096 {
+        s.project_form.note = "Choose one local folder."
+        return
+    }
+    let chosen = FolderChoice { op: "choose", key: s.project_form.key.clone(), path: paths[0].clone() }
+    s.project_form.confirmed_path = if live { paths[0].clone() } else { "" }
+    s.project_form.checking = true
+    s.project_form.note = ""
+    queue_project(mut s, .Choose, std.json.encode<FolderChoice>(chosen))
+}
+
+priv fn current_project_job(s: State, job: ProjectJob) -> bool {
+    s.menu == .AddProject && job.generation == s.project_form.generation
+}
+
+fn finish_project_work(mut s: State, job: ProjectJob, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    if job.kind == .Close || !current_project_job(s, job) { return }
+    let same = reply.route == "@add-project" && !reply.key.is_empty() &&
+        (job.kind == .Open || reply.key == s.project_form.key)
+    if job.kind == .Add {
+        s.project_form.saving = false
+        if same && reply.ok && reply.project_page is .Some {
+            if std.mem.replace(mut reply.project_page, .None) is .Some(page) &&
+                accept_project(mut s, move page, mut cmds) { return }
+        }
+        if reply.reason == "unlisted" && same {
+            s.project_form.uncertain = false
+            s.project_form.selected = .None
+            s.project_form.note = "Project registered, but not listed separately."
+            cmds.focus(project_choose_id())
+            return
+        }
+        if !same || reply.ok || reply.reason == "unconfirmed" || s.project_form.uncertain {
+            s.project_form.uncertain = true
+            s.project_form.note = "Couldn’t confirm this project. Check again."
+            cmds.focus(project_add_id())
+        } else {
+            s.project_form.note = "Couldn’t add this project. Check the folder and try again."
+            cmds.focus(project_choose_id())
+        }
+        return
+    }
+    s.project_form.loading = false
+    s.project_form.checking = false
+    let confirmed = std.mem.replace(mut s.project_form.confirmed_path, "")
+    cmds.focus(project_choose_id())
+    if !same || !reply.ok || reply.folders.len() > 12 {
+        s.project_form.note = if job.kind == .Open { "Couldn’t load projects. Try again." }
+            else { "Choose an available local folder." }
+        return
+    }
+    let selected: Option<u64> = .None
+    if job.kind == .Choose {
+        for i in 0..reply.folders.len() {
+            if !reply.chosen.is_empty() && reply.folders[i].key == reply.chosen {
+                if selected is .Some || (!confirmed.is_empty() && reply.folders[i].path != confirmed) {
+                    s.project_form.note = "Couldn’t confirm the selected folder."
+                    return
+                }
+                selected = .Some(i)
+            }
+        }
+        if selected is .None {
+            s.project_form.note = "Couldn’t check the selected folder."
+            return
+        }
+    }
+    s.project_form.key = reply.key.clone()
+    s.project_form.note = if reply.reason == "recent" { "Couldn’t load recent folders." } else { "" }
+    s.project_form.folders = move reply.folders
+    s.project_form.selected = selected
+    s.project_form.reveal = selected is .Some
+    if can_register_project(s) {
+        if job.kind == .Choose && !confirmed.is_empty() { project_setup(mut s, job.generation, .Add, mut cmds) }
+        else { cmds.focus(project_add_id()) }
+    }
+}
+
+fn project_form_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.project_link.pending is .Some {
+        if !tick { return true }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return true
+        }
+        if std.mem.replace(mut s.project_link.pending, .None) is .Some(job) {
+            finish_project_work(mut s, job, move reply, mut cmds)
+        }
+    }
+    if s.project_link.jobs.is_empty() { return false }
+    if s.pulse.pending || s.bot_link.pending is .Some || s.command_bots.pending || !idle_reader(s) {
+        cmds.after(std.time.millis(32), .Poll)
+        return false
+    }
+    let .Ok(job) = try s.project_link.jobs.remove(0) else { return false }
+    if job.kind == .Close || current_project_job(s, job) {
+        if requests.try_send("@add-project:${job.payload}") is .Ok {
+            job.payload = ""
+            s.project_link.pending = .Some(move job)
+            cmds.after(std.time.millis(32), .Poll)
+            return true
+        }
+        finish_project_work(mut s, job, Reply { route: "@add-project", ok: false }, mut cmds)
+    }
+    if !s.project_link.jobs.is_empty() { cmds.after(std.time.millis(0), .Poll) }
+    false
+}

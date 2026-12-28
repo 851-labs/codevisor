@@ -1,6 +1,7 @@
 namespace codevisor
 
 enum Msg {
+    ProjectSetup { generation: u64, action: ProjectFormAction }
     NewBot { generation: u64 }
     BotSetup { generation: u64, action: BotFormAction }
     Customize { generation: u64, action: MascotAction }
@@ -116,6 +117,8 @@ struct State {
     archive_limit: u64 = 0
     bots: bool = false
     directory: BotList = BotList {}
+    project_form: ProjectForm = ProjectForm {}
+    project_link: ProjectLink = ProjectLink {}
     bot_form: BotForm = BotForm {}
     bot_link: BotLink = BotLink {}
     draft: Prompt = Prompt.new("")
@@ -266,6 +269,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Tree { row, action } => tree_action(mut s, row, move action, mut cmds)
         .ReloadFiles => reload_files(mut s.files_panel)
         .NewBot { generation } => { if s.bots && s.generation == generation { begin_bot_form(mut s, mut cmds) } }
+        .ProjectSetup { generation, action } => project_setup(mut s, generation, action, mut cmds)
         .BotSetup { generation, action } => bot_form_action(mut s, generation, move action, mut cmds)
         .Customize { generation, action } => costume_action(mut s, generation, move action, mut cmds)
         .Bot { action } => bot_action(mut s, move action)
@@ -380,6 +384,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .BotEditor { bot_form_view(s, mut v) }
+        if s.menu == .AddProject { project_sheet(s, mut v) }
         if s.menu == .ProjectOverview { project_overview(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
         if s.menu == .GoToLine { line_dialog(s, mut v) }
@@ -483,5 +488,5 @@ fn composition_blocks(m: Msg) -> bool {
     if m is .Find { action, .. } { return !(action is .Edit) }
     if m is .GoToLine { action, .. } { return !(action is .Edit) }
     m is .Send || m is .Start || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
-    m is .NewBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
+    m is .ProjectSetup || m is .NewBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
+import { newProjectOption, validateNewProject } from "../desktop/dev-frame-add-project.mjs"
 import { paletteOptions, validatePaletteQuery } from "../desktop/dev-frame-palette.mjs"
 import {
   frameEnvironment,
@@ -47,6 +48,7 @@ export const frameOptions = {
   project: { type: "string", multiple: true },
   locations: { type: "boolean", multiple: true },
   ...paletteOptions,
+  "new-project": newProjectOption,
   rename: { type: "boolean", multiple: true },
   updates: { type: "boolean", multiple: true },
   archive: { type: "boolean", multiple: true },
@@ -75,6 +77,7 @@ export const frameOptions = {
 const defaultSize = "1280x820"
 
 function validateFrameOptions(values, tokens) {
+  validateNewProject(values)
   validatePaletteQuery(values)
   validateImage(values, tokens)
   validateNewTab(values, tokens)
@@ -154,6 +157,11 @@ async function prepareFrame(values, navigation, open, input) {
     return { navigation: blank, ...display, settings: true, sidebar: false }
   }
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
+  if (values["new-project"]) {
+    if (!navigation.project_access || navigation.can_add_project)
+      throw new Error("Add Project requires a read-only worktree.")
+    return { ...frame, new_project: true }
+  }
   if (imageSelected(values, navigation)) return imageFrame(values, frame, open)
   if (values["new-tab"] || values["side-chat"]) return newTabFrame(values, frame, open)
   if (values["split-with"] || values["float-with"]) return splitFrame(values, frame, open)

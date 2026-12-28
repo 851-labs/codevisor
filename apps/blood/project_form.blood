@@ -1,0 +1,148 @@
+namespace codevisor
+
+@derive(std.Json) struct FolderSuggestion {
+    key: str
+    name: str
+    path: str
+}
+
+@derive(std.Json) struct ProjectPage {
+    selected: str
+    projects: Vec<Project>
+    project_stars: Vec<str> = []
+    project_star_error: bool = false
+    can_star_projects: bool = false
+}
+
+struct ProjectForm {
+    generation: u64 = 0
+    origin: ui.Id = ui.Id.none()
+    key: str = ""
+    loading: bool = false
+    checking: bool = false
+    saving: bool = false
+    uncertain: bool = false
+    choosing: bool = false
+    confirmed_path: str = ""
+    folders: Vec<FolderSuggestion> = []
+    selected: Option<u64> = .None
+    reveal: bool = false
+    note: str = ""
+}
+
+@derive(Copy, Eq) enum ProjectFormAction {
+    Cancel
+    Choose
+    Select { index: u64 }
+    Navigate { key: ui.KeyIn, columns: u64 }
+    OpenFolder { index: u64 }
+    Clear
+    Add
+}
+
+fn ProjectForm.message(b: ProjectForm, action: ProjectFormAction) -> Msg {
+    .ProjectSetup { generation: b.generation, action }
+}
+
+fn can_register_project(s: State) -> bool {
+    let b = s.project_form
+    if s.menu != .AddProject || !s.navigation.can_add_project || b.loading || b.saving ||
+        b.checking || b.choosing || b.key.is_empty() { return false }
+    let .Some(i) = b.selected else { return false }
+    i < b.folders.len() && !b.folders[i].key.is_empty()
+}
+
+fn begin_project_form(mut s: State, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || !s.navigation.project_access || s.opening is .Some || showing_picture(s) { return }
+    dismiss_drawer(mut s)
+    s.project_form = ProjectForm { generation: s.project_form.generation + 1, origin, loading: true }
+    s.menu = .AddProject
+    queue_project(mut s, .Open, "{\"op\":\"open\"}")
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn dismiss_project_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .AddProject || s.project_form.saving { return }
+    let origin = s.project_form.origin
+    close_project_form(mut s)
+    restore_command_focus(s, origin, true, mut cmds)
+}
+
+priv fn close_project_form(mut s: State) {
+    if !s.project_form.key.is_empty() {
+        let close = FolderClose { op: "close", key: s.project_form.key.clone() }
+        queue_project(mut s, .Close, std.json.encode<FolderClose>(close))
+    }
+    s.project_form = ProjectForm { generation: s.project_form.generation + 1 }
+    s.menu = .Closed
+}
+
+fn project_setup(mut s: State, generation: u64, action: ProjectFormAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .AddProject || generation != s.project_form.generation || s.project_form.saving { return }
+    if action == .Cancel { dismiss_project_form(mut s, mut cmds); return }
+    if s.project_form.loading || s.project_form.checking || s.project_form.choosing { return }
+    let open = action is .OpenFolder { index } && !s.project_form.uncertain && s.project_form.selected == .Some(index)
+    if action == .Add || open {
+        if !can_register_project(s) { return }
+        let .Some(i) = s.project_form.selected else { return }
+        let add = RegisterFolder {
+            op: "add", key: s.project_form.key.clone(), folder: s.project_form.folders[i].key.clone()
+        }
+        s.project_form.saving = true
+        s.project_form.note = ""
+        queue_project(mut s, .Add, std.json.encode<RegisterFolder>(add))
+        cmds.after(std.time.millis(0), .Poll)
+        return
+    }
+    if s.project_form.uncertain { return }
+    if action == .Choose {
+        if s.project_form.key.is_empty() {
+            s.project_form.loading = true
+            queue_project(mut s, .Open, "{\"op\":\"open\"}")
+        } else {
+            s.project_form.choosing = true
+        }
+        cmds.after(std.time.millis(0), .Poll)
+        return
+    }
+    if action is .Navigate { key, columns } {
+        move_project_tile(mut s.project_form, key, columns, mut cmds)
+        return
+    }
+    if action == .Clear { s.project_form.selected = .None }
+    if action is .Select { index } && index < s.project_form.folders.len() {
+        s.project_form.selected = .Some(index)
+        s.project_form.note = ""
+    }
+}
+
+fn accept_project(mut s: State, move page: ProjectPage, mut cmds: ui.Cmds<Msg>) -> bool {
+    if page.selected.is_empty() || page.projects.len() > 128 { return false }
+    let next: Option<u64> = .None
+    let previous: Option<u64> = .None
+    for i in 0..page.projects.len() {
+        let project = page.projects[i]
+        if project.id == page.selected {
+            if next is .Some || project.unavailable { return false }
+            next = .Some(i)
+        }
+        if s.project is .Some(old) && old < s.navigation.projects.len() &&
+            project.id == s.navigation.projects[old].id && !project.unavailable { previous = .Some(i) }
+    }
+    if next is .None { return false }
+    s.navigation.projects = move page.projects
+    s.navigation.project_stars = move page.project_stars
+    s.navigation.can_star_projects = page.can_star_projects
+    s.navigation.project_star_error = page.project_star_error
+    s.project_query = ""
+    if s.bots {
+        s.project = previous
+        dismiss_project_form(mut s, mut cmds)
+    } else {
+        close_project_form(mut s)
+        s.project = next
+        show_composer(mut s, mut cmds)
+        inspect_parameters(mut s)
+    }
+    true
+}

@@ -1,3 +1,8 @@
+#[cfg(all(debug_assertions, feature = "ui-frames"))]
+pub(crate) mod frame;
+mod grid;
+#[cfg(all(test, feature = "ui-frames"))]
+mod tests;
 mod view;
 
 use std::rc::Rc;
@@ -50,6 +55,18 @@ impl AddProject {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut add = Self::from_cache(target, targets, catalog, window, cx);
+        add.load(cx);
+        add
+    }
+
+    fn from_cache(
+        target: Route,
+        targets: Vec<Route>,
+        catalog: Option<Rc<Catalog>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut recent = Folders::default();
@@ -59,7 +76,7 @@ impl AddProject {
         {
             recent.replace(cached, catalog.as_deref());
         }
-        let mut add = Self {
+        Self {
             target,
             targets,
             catalog,
@@ -72,9 +89,7 @@ impl AddProject {
             adding: None,
             add_error: None,
             page: Page::Recent,
-        };
-        add.load(cx);
-        add
+        }
     }
 
     pub(super) fn set_targets(&mut self, targets: Vec<Route>, cx: &mut Context<Self>) {
@@ -82,8 +97,12 @@ impl AddProject {
         cx.notify();
     }
 
+    pub(super) fn is_recent(&self) -> bool {
+        matches!(self.page, Page::Recent)
+    }
+
     pub(super) fn ready_for_action(&self) -> bool {
-        self.target.live() && self.adding.is_none() && matches!(self.page, Page::Recent)
+        self.target.live() && self.adding.is_none() && self.is_recent()
     }
 
     fn select_target(&self, route: &Route, cx: &mut Context<Self>) {
@@ -338,7 +357,7 @@ impl AddProject {
             "escape" => cx.emit(AddEvent::Cancel),
             "enter" if !event.is_held && self.focus.is_focused(window) => self.confirm(cx),
             key if self.focus.is_focused(window) && self.retry().is_none() => {
-                let Some(index) = self.recent.navigate(key) else {
+                let Some(index) = self.navigate(key) else {
                     return;
                 };
                 self.add_error = None;

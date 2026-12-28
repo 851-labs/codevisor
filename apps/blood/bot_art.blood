@@ -116,7 +116,7 @@ fn empty_bots(s: State, width: f32, mut v: ui.View<Msg>) {
         }
         if s.navigation.bot_access {
             v.spacer("gap", .Fill, .Fixed(24.0))
-            bot_pill(colors, "new-bot", "New Bot", 100.0, .Primary, true, .NewBot { generation: s.generation }, mut v, 32.0)
+            sheet_pill(colors, "new-bot", "New Bot", 100.0, .Primary, true, .NewBot { generation: s.generation }, mut v, 32.0)
         }
     }
 }

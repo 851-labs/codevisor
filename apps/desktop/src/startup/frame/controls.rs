@@ -6,6 +6,10 @@ use same_file::Handle;
 use serde::{Deserialize, Deserializer};
 use std::path::Path;
 
+pub(super) fn input_text<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
 const MAX_FIND_BYTES: usize = 512;
 const MAX_PALETTE_QUERY_BYTES: usize = 256;
 
@@ -119,7 +123,7 @@ impl Frame {
     }
 
     pub(super) fn opens_desk_overlay(&self) -> bool {
-        self.palette || self.rename || self.wants_find() || self.go_to_line
+        self.new_project || self.palette || self.rename || self.wants_find() || self.go_to_line
     }
 
     pub(crate) fn wants_find(&self) -> bool {
@@ -148,6 +152,23 @@ impl Frame {
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
+        if self.new_project {
+            ensure!(
+                self.plain_view()
+                    && !self.changes_layout()
+                    && !self.palette
+                    && !self.rename
+                    && !self.go_to_line
+                    && !self.wants_find()
+                    && !self.bots
+                    && self.project.is_none()
+                    && self.launch.is_none()
+                    && self.archive.is_none()
+                    && self.file.is_none()
+                    && self.tab.is_none(),
+                "--new-project requires a plain worktree New Chat frame."
+            );
+        }
         if self.changes_layout() {
             self.validate_layout()?;
         }

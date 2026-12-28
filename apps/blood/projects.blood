@@ -80,6 +80,7 @@ fn project_keys(mut v: ui.View<Msg>, s: State, rows: ProjectKeys) {
 }
 
 fn follow_project(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu == .AddProject { return reveal_project_folder(mut s.project_form, mut scene) }
     if s.menu != .Projects || !s.picker.reveal { return false }
     s.picker.reveal = false
     let rows = ordered_projects(s.navigation, s.query)

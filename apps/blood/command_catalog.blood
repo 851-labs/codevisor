@@ -3,6 +3,7 @@ namespace codevisor
 @derive(Copy, Eq) enum CommandTarget {
     NewChat
     NewBot
+    NewProject
     RefreshBots
     NewTab { placement: TabPlacement }
     Settings
@@ -67,6 +68,12 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         items.push(CommandChoice {
             group: "General", title: "New Bot…", glyph: "mascot.badge.plus"
             alias: "Create Bot", target: .NewBot
+        })
+    }
+    if s.navigation.project_access {
+        items.push(CommandChoice {
+            group: "General", title: "New Project…", glyph: "folder.badge.plus"
+            alias: "Add Project Choose Folder", target: .NewProject
         })
     }
     items.push(CommandChoice {

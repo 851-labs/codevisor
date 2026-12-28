@@ -98,7 +98,7 @@ priv fn mascot_sections(colors: Palette, panel: MascotPanel, strip: bool, mut v:
     let keys = ["color", "hat", "eyewear"]
     let titles = ["Color", "Headwear", "Eyewear"]
     let icons = ["paintpalette", "crown", "eyeglasses"]
-    let active = v.style(ui.Style { radius: 9.0, bg: .Some(bot_button_color()) })
+    let active = v.style(ui.Style { radius: 9.0, bg: .Some(sheet_button_color()) })
     let hover = v.style(ui.Style { radius: 9.0, bg: .Some(ink(colors.hover)) })
     let target = mascot_target(9.0)
     for i in 0..keys.len() {
@@ -225,7 +225,7 @@ priv fn mascot_footer(colors: Palette, panel: MascotPanel, mut v: ui.View<Msg>) 
 }
 
 priv fn mascot_button(colors: Palette, panel: MascotPanel, key: str, title: str, width: f32, move action: MascotAction, mut v: ui.View<Msg>) {
-    let role: BotPill = if action is .Done { .Primary } else { .Cancel }
+    let role: SheetPill = if action is .Done { .Primary } else { .Cancel }
     let enabled = role == .Cancel || panel.ready()
-    bot_pill(colors, key, title, width, role, enabled, panel.message(move action), mut v, 28.0, 0.11)
+    sheet_pill(colors, key, title, width, role, enabled, panel.message(move action), mut v, 28.0, 0.11)
 }

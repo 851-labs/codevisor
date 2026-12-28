@@ -1,7 +1,8 @@
 use super::{Desk, Frame, FrameFind, FrameOverlay, FramePalette, Side};
 use crate::{desk::Command, overlay::Overlay, picker::Palette};
 use anyhow::{Context as _, Result, ensure};
-use gpui::{App, Context, Entity, FocusHandle, Window};
+use desktop_projects::ProjectPicker;
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Window};
 use gpui_component::WindowExt;
 
 impl Desk {
@@ -16,6 +17,15 @@ impl Desk {
             "The worktree cannot open the requested overlay."
         );
         let content = window.focused(cx).context("Missing worktree focus.")?;
+        if spec.new_project {
+            let picker = cx.new(|cx| {
+                ProjectPicker::add_project_frame(self.client.clone(), &self.machine.id, window, cx)
+            });
+            let id = picker.entity_id();
+            self.overlay = Some(Overlay::project_picker(picker, cx));
+            cx.notify();
+            return Ok(FrameOverlay::NewProject(id));
+        }
         if spec.go_to_line {
             ensure!(
                 self.dispatch_document(desktop_inspector::Document::GoToLine, window, cx),
@@ -63,6 +73,15 @@ impl Desk {
             "The requested overlay is obscured."
         );
         match overlay {
+            FrameOverlay::NewProject(id) => {
+                let picker = self
+                    .overlay
+                    .as_ref()
+                    .and_then(Overlay::dialog::<ProjectPicker>)
+                    .filter(|p| p.entity_id() == *id)
+                    .context("Add Project closed before capture.")?;
+                Ok(picker.read(cx).empty_project_sheet_visible(window, cx))
+            }
             FrameOverlay::Line(field) => {
                 let Some(super::Content::File(pane, file)) =
                     self.current().and_then(|p| self.views.get(&p.id))

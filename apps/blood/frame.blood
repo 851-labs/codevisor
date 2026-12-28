@@ -10,6 +10,7 @@ namespace codevisor
     models: bool = false
     parameters: bool = false
     projects: bool = false
+    new_project: bool = false
     project: str = ""
     locations: bool = false
     palette: bool = false
@@ -116,6 +117,19 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         frame.bots is .Some || frame.settings || frame.page is .None) { return false }
     s.sidebar = frame.sidebar
     resize_panels(mut s, frame.width.to_f32())
+    if frame.new_project {
+        if !s.navigation.project_access || s.navigation.can_add_project || frame.settings || frame.bots is .Some ||
+            frame.page is .Some || !frame.harness.is_empty() || !frame.model.is_empty() || !frame.effort.is_empty() ||
+            !frame.project.is_empty() || !frame.new_tab.is_empty() || frame.split is .Some || frame.find is .Some ||
+            !frame.assets.is_empty() || !frame.lightbox.is_empty() || !frame.draft.is_empty() || frame.sidebar_drawer ||
+            frame.palette || frame.models || frame.projects || frame.parameters || frame.locations || frame.opening ||
+            frame.updates || frame.go_to_line || frame.rename || frame.archive is .Some || frame.preview ||
+            !frame.section.is_empty() || !frame.bot_choices.is_empty() || !frame.thread.is_empty() || frame.thread_page is .Some ||
+            frame.harnesses is .Some || frame.floating || frame.side_chat || frame.activity is .Some || frame.tools ||
+            frame.above_bottom != 0 || !frame.follow.is_empty() || frame.file is .Some || frame.folder is .Some || frame.info is .Some { return false }
+        s.menu = .AddProject
+        return true
+    }
     if (frame.projects || frame.locations) && frame.models { return false }
     if frame.locations && (frame.project.is_empty() || frame.projects) { return false }
     if frame.parameters && (frame.harness.is_empty() || frame.model.is_empty() || frame.models || frame.projects || frame.locations) { return false }
@@ -337,6 +351,7 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
 
 fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     let scene = ui.Scene.new<Msg>(frame.width.to_f32(), frame.height.to_f32())
+    if frame.new_project { let _ = scene.eph.focus_to(project_choose_id()) }
     if frame.projects { let _ = scene.eph.focus_to(project_search()) }
     if frame.locations { let _ = scene.eph.focus_to(location_search()) }
     if frame.models { let _ = scene.eph.focus_to(model_search()) }

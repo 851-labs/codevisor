@@ -101,7 +101,7 @@ impl Desk {
         .detach();
         picker.read(cx).focus_handle(cx).focus(window, cx);
         self.project_picker = Some(picker.downgrade());
-        self.overlay = Some(Overlay::new(picker, 480., 450.));
+        self.overlay = Some(Overlay::project_picker(picker, cx));
         cx.notify();
     }
 
