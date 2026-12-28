@@ -10,7 +10,7 @@ Draw on a 24-unit square. Keep the center of mass near the middle and leave room
 - [Uber Base Web](https://github.com/uber/baseweb/blob/main/src/icon/styled-components.ts) informed sizing and inheriting the surrounding component's color.
 - [Apple's symbol guidance](https://developer.apple.com/design/human-interface-guidelines/sf-symbols) informed weight matching and use of secondary color.
 
-Use `symbol` for a regular glyph, `weighted_symbol` for regular through bold (0–3), or `codevisor_mark` with a `MarkStyle` for a custom strength, accent, rotation or mirroring. The point size controls the optical scale. The canvas slot controls alignment and footprint. The parent button owns the accessible name. Test both ordinary and highlighted ink.
+Use `symbol` for a regular glyph, `weighted_symbol` for regular through bold (0–3), or `codevisor_mark` with a `MarkStyle` for a custom strength, accent, rotation or mirroring. Set `light_on_dark` for reversed line work on dark controls. This compensates for the extra visual weight of bright antialiased edges. The point size controls the optical scale. The canvas slot controls alignment and footprint. The parent button owns the accessible name. Test both ordinary and highlighted ink.
 
 Add the semantic key to a group and its geometry to `mark_path`. Separate commands and operands with single spaces. Coordinates allow one decimal place. Keep both interpreters in sync when adding a command.
 
@@ -23,7 +23,7 @@ Add the semantic key to a group and its geometry to `mark_path`. Separate comman
 | `W width`                            | Stroke width before weight scaling    |
 | `A`, `P`                             | Accent and primary ink                |
 
-Inspect it in `node apps/blood/dev.mjs playground --section marks`. Check all weights, mirror, two tones and both appearances. The catalog tests exercise the canvas limits and the macOS test renders every path through Core Graphics.
+Inspect it in `node apps/blood/dev.mjs playground --section marks`. Select any tile for a live size and weight comparison. Choose a variation to apply it to the gallery, then press Escape to return to the tile. Check each weight, mirror, two tones and both appearances. The catalog tests exercise the canvas limits and the macOS test renders every path through Core Graphics.
 
 ## Compare a window
 
@@ -34,6 +34,23 @@ node apps/blood/parity/compare.mjs tmp/evidence/swift.png tmp/evidence/blood.png
 ```
 
 The CLI writes a JSON report to stdout. It exits unsuccessfully on an invalid fixture, a mismatched image or any failed check. A new diff file contains the unshifted RGB differences, with the alpha delta counted in every channel. Native window corners can differ from rectangular headless output. They remain in the metrics and unequal alpha always fails. No cropping, resizing, registration or correction is applied.
+
+For a standard chat with docked panels, [swiftFixtureDraft](fixtures.mjs) can suggest the first set of rectangles. It works from logical layout dimensions alone. For instance, to start with a 1280 × 820 point development window on a 2× screen, run this from the repo root.
+
+```sh
+node --input-type=module <<'JS'
+import { swiftFixtureDraft } from "./apps/blood/parity/fixtures.mjs"
+
+const draft = swiftFixtureDraft({
+  width: 1280, height: 820, scale: 2, screen: "chat",
+  sidebarWidth: 270, inspectorWidth: 0, development: true,
+  sets: ["titlebar", "sidebar", "composer"]
+})
+console.log(JSON.stringify(draft, null, 2))
+JS
+```
+
+The draft assumes the sidebar is at the top and the ordinary composer has one row of controls. For a single-line `newChat` use `inspectorWidth: 0`. When adding `"inspector"` for a chat, set its actual docked width and choose `inspectorOverflow` from `none`, `left`, `right` or `both`. Use zero for a hidden column. Inspect each slot against the Swift capture, add regions for the actual content and record its digest and review before comparing. The draft cannot pass as a reviewed fixture.
 
 The example below uses strict zero budgets. Replace the illustrative digest with the SHA-256 of the reviewed Swift PNG. Width and height of the PNG are physical pixels. All rectangles use integer logical points measured from the upper left. Give every region and the entire window separate raw and non-icon limits. `mae` is mean absolute channel error. `max` and `p99` use each pixel's largest channel difference. `changed` counts changed pixels and `changedPercent` is on a 0–100 scale.
 

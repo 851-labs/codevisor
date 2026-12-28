@@ -1,0 +1,68 @@
+namespace codevisor
+
+priv fn expect_tab_command(s: State, index: u64, route: str, glyph: str) {
+    let item = s.commands.choices[s.commands.visible[index]]
+    assert item.target == .Tab && item.route == route
+    assert item.glyph == glyph && !mark_path(item.glyph).is_empty()
+}
+
+test "Go to Tab pairs each symbol with its route and reopens the selected New Tab in the home split" {
+    let s = picker_workspace()
+    s.navigation.workspaces[0].tabs.push(Tab { id: "file:model", title: "Model", kind: "file", model_file: true })
+    assert add_new_tab(mut s, .Below)
+    let blank = s.reader.wanted.clone()
+    show_workspace(mut s, 0, .Some(1))
+    filtered_menu(mut s, "Go to Tab")
+
+    assert s.commands.visible.len() == 6
+    expect_tab_command(s, 0, blank, "square.dashed")
+    expect_tab_command(s, 1, "file:old", "text.document")
+    expect_tab_command(s, 2, "side", "text.bubble")
+    expect_tab_command(s, 3, "browser:url", "globe")
+    expect_tab_command(s, 4, "terminal:local", "terminal")
+    expect_tab_command(s, 5, "file:model", "cube")
+
+    let action = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && choosing_tab(s) && s.reader.wanted == blank
+    assert s.split is .Some(pair) && pair.axis == .Down && pair.peer.wanted == "home"
+}
+
+test "an archived home keeps its empty command route and uses the archived pane's symbol" {
+    let w = Workspace {
+        id: "past", name: "Past", project: "Project", archived: true
+        home: .Some(Tab { id: "archive:shell", title: "Terminal Ended", kind: "terminal" })
+        tabs: [
+            Tab { id: "archive:empty", title: "Empty Tab", kind: "empty-tab" },
+            Tab { id: "archive:closed", title: "Closed", kind: "closed" }
+        ]
+    }
+    let s = State { navigation: Navigation { workspaces: [move w] } }
+    show_workspace(mut s, 0, .Some(0))
+    filtered_menu(mut s, "Go to Tab")
+
+    assert s.commands.visible.len() == 3
+    expect_tab_command(s, 0, "", "terminal")
+    expect_tab_command(s, 1, "archive:empty", "rectangle.dashed")
+    expect_tab_command(s, 2, "archive:closed", "archivebox")
+    assert s.commands.choices[s.commands.visible[0]].title == "Terminal Ended"
+}
+
+test "the sidebar shows each split's own orientation on its selected pane" {
+    let s = twin_state(false)
+    s.navigation.workspaces[0].tabs.push(Tab { id: "file:gamma", title: "Gamma", kind: "file", folder: "tree:0" })
+    s.layouts.push(SplitTab {
+        workspace: "w", folder: "tree:0", anchor: "other", companion: "file:gamma"
+        selected: "file:gamma", axis: .Down, fraction: 0.5, second: true
+    })
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+
+    let list = workspace_list_id(s)
+    expect_mark(scene, list.child("file:alpha").child("tab").child("split"), "rectangle.split.2x1", 12.0)
+    expect_mark(scene, list.child("file:gamma").child("tab").child("split"), "rectangle.split.1x2", 12.0)
+    assert scene.rect_of(list.child("other")) is .None
+    assert scene.a11y.speak(list.child("file:gamma")).contains("Gamma")
+}

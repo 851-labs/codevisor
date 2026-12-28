@@ -1,24 +1,73 @@
 namespace codevisor
 
+@derive(Copy, Eq) enum LabMarkWeight { Light, Regular, Medium, Semibold, Bold }
+
 struct LabMarks {
     selected: str = "mascot.badge.plus"
+    expanded: bool = false
+    restore: ui.Id = ui.Id.none()
     query: str = ""
     points: u64 = 20
-    level: u8 = 0
+    weight: LabMarkWeight = .Regular
     accent: bool = true
     mirror: bool = false
 }
 
 fn lab_marks_input(mut marks: LabMarks, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    if msg is .Filter { query } { marks.query = query.clone(); return }
+    marks.restore = ui.Id.none()
+    if msg is .Filter { query } {
+        marks.query = query.clone()
+        marks.expanded = false
+        return
+    }
     let .Lab { action } = move msg else { return }
     match move action {
-        .Mark { name } => if !mark_path(name).is_empty() { marks.selected = move name }
-        .Weight { level } => if level < 4 { marks.level = level }
+        .Mark { name } => {
+            if mark_path(name).is_empty() { return }
+            marks.selected = move name
+            marks.expanded = true
+            cmds.focus(lab_mark_detail_focus())
+        }
+        .CloseMark { width } => if marks.expanded {
+            marks.expanded = false
+            marks.restore = lab_mark_button(marks, width)
+            cmds.focus(marks.restore)
+        }
+        .Weight { weight } => marks.weight = weight
         .Size { points } => if points >= 10 && points <= 32 { marks.points = points }
         .Accent => marks.accent = !marks.accent
         .Mirror => marks.mirror = !marks.mirror
         _ => {}
+    }
+}
+
+fn LabMarkWeight.strength(weight: LabMarkWeight) -> f32 {
+    match weight {
+        .Light => 0.72
+        .Regular => mark_weight(0)
+        .Medium => mark_weight(1)
+        .Semibold => mark_weight(2)
+        .Bold => mark_weight(3)
+    }
+}
+
+fn LabMarkWeight.title(weight: LabMarkWeight) -> str {
+    match weight {
+        .Light => "Light"
+        .Regular => "Regular"
+        .Medium => "Medium"
+        .Semibold => "Semibold"
+        .Bold => "Bold"
+    }
+}
+
+fn lab_mark_style(lab: Lab, points: f32) -> MarkStyle {
+    let c = lab.app.colors
+    let marks = lab.marks
+    MarkStyle {
+        points, primary: ink(c.primary), strength: marks.weight.strength()
+        mirror: marks.mirror, light_on_dark: c.dark
+        accent: if marks.accent { .Some(ink(c.accent)) } else { .None }
     }
 }
 
@@ -72,16 +121,15 @@ priv fn mark_sizes(lab: Lab, mut v: ui.View<Msg>) {
 
 priv fn mark_weights(lab: Lab, mut v: ui.View<Msg>) {
     let c = lab.app.colors
-    let names = ["Regular", "Medium", "Semibold", "Bold"]
     v.row("weights", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
-        for i in 0..4 {
-            let width: f32 = if i == 3 { 52.0 } else if i == 2 { 76.0 } else { 68.0 }
-            mark_choice(mut v, c, names[i], width, lab.marks.level == i.to_u8(), .Weight { level: i.to_u8() })
+        for weight in [LabMarkWeight.Light, .Regular, .Medium, .Semibold, .Bold] {
+            let width: f32 = match weight { .Light => 52.0, .Bold => 48.0, .Semibold => 74.0, _ => 64.0 }
+            mark_choice(mut v, c, weight.title(), width, lab.marks.weight == weight, .Weight { weight })
         }
     }
 }
 
-priv fn mark_paint_options(lab: Lab, mut v: ui.View<Msg>) {
+fn mark_paint_options(lab: Lab, mut v: ui.View<Msg>) {
     let c = lab.app.colors
     v.row("paint", ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
         mark_choice(mut v, c, "Two tones", 82.0, lab.marks.accent, .Accent)
@@ -123,15 +171,7 @@ priv fn mark_sample(lab: Lab, w: f32, mut v: ui.View<Msg>) {
 }
 
 priv fn lab_glyph(lab: Lab, name: str, points: f32, side: f32, mut v: ui.View<Msg>) {
-    let c = lab.app.colors
-    let marks = lab.marks
-    let style = MarkStyle {
-        points, primary: ink(c.primary)
-        strength: mark_weight(marks.level)
-        mirror: marks.mirror
-        accent: if marks.accent { .Some(ink(c.accent)) } else { .None }
-    }
-    codevisor_mark(mut v, "icon", name, ui.Size { w: side, h: side }, style)
+    codevisor_mark(mut v, "icon", name, ui.Size { w: side, h: side }, lab_mark_style(lab, points))
 }
 
 fn lab_marks(lab: Lab, w: f32, mut v: ui.View<Msg>) {
@@ -141,54 +181,112 @@ fn lab_marks(lab: Lab, w: f32, mut v: ui.View<Msg>) {
     let search = PickerSearch.new(lab.marks.query)
     let seen = 0u64
     for group in mark_catalog() {
-        let names = Vec.new<str>()
-        let all = search.matches(group.title)
-        for name in group.names {
-            if all || search.matches(name) { names.push(name.clone()) }
-        }
+        let names = lab_mark_matches(group, search)
         if names.is_empty() { continue }
+        lab_mark_group(lab, group.title, names, w, seen == 0, mut v)
         seen += names.len()
-        lab_mark_group(lab, group.title, names, w, mut v)
     }
     if seen == 0 {
         empty_state(c, mut v, "magnifyingglass", "No matching icons", "Try another name or category.", w)
     }
 }
 
-priv fn lab_mark_group(lab: Lab, title: str, names: Vec<str>, w: f32, mut v: ui.View<Msg>) {
+priv fn lab_mark_matches(group: MarkGroup, search: PickerSearch) -> Vec<str> {
+    let names = Vec.new<str>()
+    let all = search.matches(group.title)
+    for name in group.names {
+        if all || search.matches(name) { names.push(name.clone()) }
+    }
+    move names
+}
+
+priv fn LabMarks.side(marks: LabMarks) -> f32 {
+    std.num.max(48.0, marks.points.to_f32() * 1.25 + 18.0)
+}
+
+priv fn LabMarks.columns(marks: LabMarks, w: f32) -> u64 {
+    std.num.max(1u64, (w / (marks.side() + 8.0)).to_u64())
+}
+
+priv fn lab_mark_button(marks: LabMarks, w: f32) -> ui.Id {
+    let grid = ui.key("lab").child("workspace").child("marks")
+    let search = PickerSearch.new(marks.query)
+    for group in mark_catalog() {
+        if !group.names.contains(marks.selected) { continue }
+        let names = lab_mark_matches(group, search)
+        for i in 0..names.len() {
+            if names[i] != marks.selected { continue }
+            let row = i / marks.columns(w)
+            return grid.child(group.title).child("row-${row}").child(marks.selected).child("button")
+        }
+    }
+    ui.Id.none()
+}
+
+priv fn lab_mark_group(lab: Lab, title: str, names: Vec<str>, w: f32, first: bool, mut v: ui.View<Msg>) {
     let c = lab.app.colors
-    let size = lab.marks.points.to_f32()
-    let side = std.num.max(48.0, size * 1.25 + 18.0)
-    let columns = std.num.max(1u64, (w / (side + 8.0)).to_u64())
+    let side = lab.marks.side()
+    let columns = lab.marks.columns(w)
     let rows = (names.len() + columns - 1) / columns
     v.col(title, ui.Box { gap: 7.0 }) { mut v =>
         v.row("heading", ui.Box { h: .Fixed(24.0), gap: 7.0, align: .Center }) { mut v =>
             lab_caption(mut v, "title", title, c.primary, 14.0, true)
             v.describe_heading()
             lab_caption(mut v, "count", "${names.len()}", c.secondary, 12.0, false)
+            if first && !lab.marks.expanded {
+                v.space()
+                let hint = if w < 500.0 { "Select for variations" } else { "Select an icon to compare weights and sizes" }
+                lab_caption(mut v, "hint", hint, c.title, 12.0, false)
+            }
         }
         for row in 0..rows {
             v.row("row-${row}", ui.Box { h: .Fixed(side), gap: 8.0 }) { mut v =>
                 for column in 0..columns {
                     let index = row * columns + column
                     if index >= names.len() { break }
-                    let name = names[index]
-                    let active = lab.marks.selected == name
-                    let tile = v.style(ui.Style {
-                        radius: 12.0
-                        bg: .Some(ui.Color.from_rgb(if active { c.accent } else { c.label }, if active { 0.13 } else { 0.04 }))
-                        border_w: 1.0, border: .Some(ui.Color.from_rgb(if active { c.accent } else { c.label }, if active { 0.8 } else { 0.05 }))
-                    })
-                    v.stack(name, ui.Box { w: .Fixed(side), h: .Fixed(side), style: tile }) { mut v =>
-                        v.row("face", ui.Box { align: .Center, justify: .Center, h: .Fill }) { mut v =>
-                            lab_glyph(lab, name, size, side - 6.0, mut v)
-                        }
-                        v.decorative()
-                        button_target(mut v, name, .Lab { action: .Mark { name: name.clone() } }, .Some(c.label))
-                        v.describe(selection_flags(active), "")
-                    }
+                    lab_mark_tile(lab, names[index], w, side, mut v)
                 }
             }
         }
     }
+}
+
+priv fn lab_mark_tile(lab: Lab, name: str, w: f32, side: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let active = lab.marks.selected == name
+    let expanded = active && lab.marks.expanded
+    let tint = if active { c.accent } else { c.label }
+    let tile = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(ui.Color.from_rgb(tint, if active { 0.13 } else { 0.04 }))
+        border_w: 1.0, border: .Some(ui.Color.from_rgb(tint, if active { 0.8 } else { 0.05 }))
+    })
+    v.stack(name, ui.Box { w: .Fixed(side), h: .Fixed(side), style: tile }) { mut v =>
+        v.row("face", ui.Box { align: .Center, justify: .Center, h: .Fill }) { mut v =>
+            lab_glyph(lab, name, lab.marks.points.to_f32(), side - 6.0, mut v)
+        }
+        v.decorative()
+        let action: LabAction = if expanded { .CloseMark { width: w } } else { .Mark { name: name.clone() } }
+        button_target(mut v, name, .Lab { action: move action }, .Some(c.label))
+        let flags = selection_flags(active)
+        v.describe(if expanded { flags | ui.EXPANDED } else { flags }, if expanded { "Hide variations" } else { "Show variations" })
+    }
+}
+
+fn follow_lab_mark(mut lab: Lab, mut scene: ui.Scene<Msg>) -> bool {
+    let target = std.mem.replace(mut lab.marks.restore, ui.Id.none())
+    if target.is_none() || lab.page != .Marks || lab.marks.expanded { return false }
+    if !scene.focused().is_none() && scene.focused() != target { return false }
+    let grid = ui.key("lab").child("workspace").child("marks")
+    let .Some(port) = scene.rect_of(grid) else { return false }
+    let .Some(row) = scene.rect_of(target) else { return false }
+    let .Some(last) = scroll_end(scene, grid, port) else { return false }
+    let offset = if row.y < port.y { row.y - port.y - 8.0 }
+        else if row.bottom() > port.bottom() { row.bottom() - port.bottom() + 8.0 }
+        else { 0.0 }
+    let moved = offset != 0.0 && scene.eph.scroll_by(grid, offset, last, 0u64)
+    let focused = scene.focused() != target && scene.eph.focus_to(target)
+    if !moved && !focused { return false }
+    scene.invalidate()
+    true
 }

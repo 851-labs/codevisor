@@ -225,7 +225,8 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }) { mut v =>
             v.on_click(.Compose)
             describe_choice(mut v, "New chat", s.workspace is .None)
-            symbol(mut v, "compose", "square.and.pencil", 12.2, 18.0, sidebar_detail(s.colors, s.workspace is .None))
+            let color = sidebar_detail(s.colors, s.workspace is .None)
+            mark_in(mut v, "compose", "square.and.pencil", 12.2, ui.Size { w: 18.0, h: 18.0 }, 0, ink(color), s.colors.dark)
             v.decorative()
             label(mut v, "label", "New chat", 13.0, ui.FACE_REGULAR, s.colors.label)
         }
@@ -354,13 +355,14 @@ fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>, selected: Option<bool> 
 }
 
 priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, indent: f32, available: f32, mut v: ui.View<Msg>) {
-    let tab = s.navigation.workspaces[i].tabs[j]
+    let w = s.navigation.workspaces[i]
+    let tab = w.tabs[j]
     let current = s.workspace == .Some(i) && s.tab == .Some(j)
     let paint = sidebar_row_paint(s, mut v, tab.id, current, drag_opacity(s, .Tab, tab.id))
     let close = paint.hover && can_close_tab(s, i, j)
     let room = available - SIDEBAR_INDENT
     v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: SIDEBAR_INDENT + indent } }) { mut v =>
-        v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(tab.id.clone()) })
+        v.on_click(.Workspace { id: w.id.clone(), tab: .Some(tab.id.clone()) })
         describe_workspace_row(mut v, tab.title, "", tab_mark(tab), current)
         v.row("tab", ui.Box { h: .Fill, gap: SIDEBAR_ROW_GAP, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }) { mut v =>
             tab_icon(tab, s, mut v, .Some(current))
@@ -372,16 +374,18 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, indent: f32, availabl
             }
             if close {
                 row_button(s, mut v, "close", .CloseTab, sidebar_target(s, i, .Some(j)), current)
-            } else if split {
-                symbol(mut v, "split", "rectangle.split.2x1", 12.0, 16.0, sidebar_detail(s.colors, current))
+            } else if split && split_plan(s, w, tab.id) is .Some(index) {
+                let glyph = split_glyph(s.layouts[index].axis)
+                symbol(mut v, "split", glyph, 12.0, 16.0, sidebar_detail(s.colors, current))
+                v.decorative()
             }
         }
     }
-    if !s.navigation.workspaces[i].archived {
-        drag_sidebar_row(s, SidebarItem { kind: .Tab, id: tab.id.clone(), workspace: s.navigation.workspaces[i].id.clone() }, mut v)
+    if !w.archived {
+        drag_sidebar_row(s, SidebarItem { kind: .Tab, id: tab.id.clone(), workspace: w.id.clone() }, mut v)
     }
     if tab_has_options(s, i, j) {
-        let workspace = s.navigation.workspaces[i].id.clone()
+        let workspace = w.id.clone()
         let route = tab.id.clone()
         let preview = tab.temporary && current
         v.on_input(|move event| sidebar_tab_context(move event, workspace, route, preview))

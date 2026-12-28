@@ -6,7 +6,8 @@ enum LabAction {
     Page { page: LabPage }
     Appearance
     Mark { name: str }
-    Weight { level: u8 }
+    CloseMark { width: f32 }
+    Weight { weight: LabMarkWeight }
     Size { points: u64 }
     Accent
     Mirror
@@ -78,6 +79,7 @@ fn lab_on(mut lab: Lab, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     else if msg is .Lab { action: .Page { page } } {
         if page != lab.page {
             if page == .Composer { lab.app.bots = false }
+            if lab.page == .Marks { lab.marks.expanded = false }
             lab.page = page
             cmds.focus(ui.Id.none())
         }
@@ -114,6 +116,7 @@ fn lab_draw(lab: Lab, mut v: ui.View<Msg>) {
                     .Composer | .Motion => lab_flight(lab, w, mut v)
                 }
             }
+            if lab.page == .Marks && lab.marks.expanded { lab_mark_detail(lab, w, mut v) }
         }
     }
 }

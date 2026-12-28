@@ -1,0 +1,182 @@
+namespace codevisor
+
+priv struct MarkDetailScene {
+    lab: Lab = Lab { page: .Marks }
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(1120.0, 760.0)
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn mark_detail_scene() -> MarkDetailScene {
+    let app = MarkDetailScene {}
+    app.scene.prefer(.Instant)
+    app.step()
+    move app
+}
+
+priv fn MarkDetailScene.step(mut app: MarkDetailScene) {
+    let _ = app.scene.step_with(app.lab, mut app.shell, ui.OutlineText {}, lab_draw)
+    if follow_lab_mark(mut app.lab, mut app.scene) {
+        let _ = app.scene.step_with(app.lab, mut app.shell, ui.OutlineText {}, lab_draw)
+    }
+}
+
+priv fn MarkDetailScene.input(mut app: MarkDetailScene, event: ui.Input) {
+    app.scene.input_with(mut app.lab, event, lab_draw, lab_on)
+    app.step()
+}
+
+priv fn MarkDetailScene.rect(app: MarkDetailScene, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert rect.w > 0.0 && rect.h > 0.0
+    rect
+}
+
+priv fn MarkDetailScene.click(mut app: MarkDetailScene, id: ui.Id) {
+    let box = app.rect(id)
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+test "Icon variations keep the gallery in place and Escape returns focus to the selected icon after reflow" {
+    let app = mark_detail_scene()
+    let workspace = ui.key("lab").child("workspace")
+    let grid = workspace.child("marks")
+    let detail = workspace.child("mark-detail")
+    let navigation = grid.child("Navigation")
+    let icon = navigation.child("row-0").child("arrow.down.circle").child("button")
+    let initial = app.rect(icon)
+    let controls = app.rect(grid.child("Controls"))
+    assert app.scene.rect_of(detail) is .None
+    app.input(.Focus { id: icon })
+    app.input(.Key { key: .Enter })
+    assert app.rect(icon) == initial && app.rect(grid.child("Controls")) == controls
+    assert app.scene.a11y.speak(icon).contains("expanded, selected")
+    let close = detail.child("header").child("close").child("button")
+    assert app.scene.focused() == close && app.scene.focus_visible()
+    assert app.scene.a11y.speak(close) == "Close variations for arrow.down.circle, button"
+
+    let choices = detail.child("variants")
+    let large = choices.child("32 pt").child("button")
+    app.input(.Activate { id: large })
+    app.input(.Resize { width: 480.0, height: 760.0 })
+    assert app.rect(grid).bottom() <= app.rect(detail).y
+    assert app.rect(choices.child("Light")).x >= app.rect(detail).x
+    assert app.rect(large).right() <= 480.0 && app.rect(large).bottom() <= 760.0
+    assert app.scene.a11y.speak(large).contains("selected")
+    app.input(.Key { key: .Escape })
+    let moved = navigation.child("row-1").child("arrow.down.circle").child("button")
+    assert app.scene.rect_of(detail) is .None && app.scene.focused() == moved
+    assert app.scene.a11y.node(moved) is .Some(node) && node.flags & ui.SELECTED != 0 && node.flags & ui.EXPANDED == 0
+    assert app.lab.marks.points == 32
+}
+
+@derive(Copy) priv struct MarkLine {
+    width: f32 = 0.0
+    dx: f32 = 0.0
+    rgb: [u8; 3] = [0u8; 3]
+}
+
+priv fn MarkDetailScene.arrow_bar(app: MarkDetailScene, tile: ui.Id) -> MarkLine {
+    let decl = app.scene.slab.v.decl
+    let .Some(node) = decl.find(tile.child("face").child("icon")) else { assert false; return MarkLine {} }
+    for canvas in decl.canvases {
+        if canvas.node != node { continue }
+        assert canvas.dropped == 0 && canvas.to > canvas.from
+        let stroke = decl.strokes[canvas.to.to_u64() - 1]
+        let start = std.simd.f32x4.to_array(stroke.ctrl)
+        let end = std.simd.f32x4.to_array(stroke.end_w)
+        let rgba = std.simd.f16x4.to_array(stroke.ink)
+        let line = MarkLine { width: end[2] * 2.0, dx: end[0] - start[0] }
+        for i in 0..3 { line.rgb[i] = ui.linear_to_srgb_u8(rgba[i].to_f32()) }
+        return move line
+    }
+    assert false
+    MarkLine {}
+}
+
+test "Icon variations draw the chosen mark at distinct weights and sizes and apply the same paint to the gallery" {
+    let app = mark_detail_scene()
+    let workspace = ui.key("lab").child("workspace")
+    let row = workspace.child("marks").child("Navigation").child("row-0")
+    let tile = row.child("arrow.down.to.line")
+    let detail = workspace.child("mark-detail")
+    let choices = detail.child("variants")
+    let before = app.arrow_bar(tile)
+    app.click(tile.child("button"))
+    let light = app.arrow_bar(choices.child("Light"))
+    let normal = app.arrow_bar(choices.child("Regular"))
+    let heavy = app.arrow_bar(choices.child("Bold"))
+    assert light.dx == normal.dx && normal.dx == heavy.dx && normal.dx > 0.0
+    assert light.width < normal.width && normal.width < heavy.width
+    assert app.arrow_bar(choices.child("12 pt")).dx < before.dx
+    assert app.arrow_bar(choices.child("32 pt")).dx > before.dx
+    assert normal.rgb == ui.rgb_bytes(app.lab.app.colors.accent)
+    app.click(workspace.child("bar").child("theme").child("button"))
+    let themed = app.arrow_bar(choices.child("Regular"))
+    assert themed.width < normal.width && normal.dx == themed.dx
+    assert themed.rgb != normal.rgb && themed.rgb == ui.rgb_bytes(app.lab.app.colors.accent)
+
+    let thin = choices.child("Light").child("button")
+    app.input(.Focus { id: thin })
+    app.input(.Key { key: .Enter })
+    assert app.scene.a11y.speak(thin) == "Apply Light to arrow.down.to.line, button, selected"
+    assert app.scene.a11y.speak(choices.child("Regular").child("button")) == "Apply Regular to arrow.down.to.line, button"
+    let applied = app.arrow_bar(tile)
+    assert applied.width < before.width && app.arrow_bar(choices.child("20 pt")).width == applied.width
+    let paint = detail.child("header").child("paint")
+    app.click(paint.child("Mirror"))
+    assert app.arrow_bar(choices.child("Regular")).dx < 0.0 && app.arrow_bar(tile).dx < 0.0
+    app.click(paint.child("Two tones"))
+    assert app.arrow_bar(choices.child("Bold")).rgb == ui.rgb_bytes(app.lab.app.colors.primary)
+    app.click(tile.child("button"))
+    assert app.scene.rect_of(detail) is .None && app.arrow_bar(tile).width == applied.width
+}
+
+test "Filtered icons switch the open inspector and closing it preserves the search and selection" {
+    let app = mark_detail_scene()
+    let workspace = ui.key("lab").child("workspace")
+    let search = workspace.child("bar").child("lookup").child("input")
+    let files = workspace.child("marks").child("Files and media").child("row-0")
+    let first = files.child("photo").child("button")
+    let next = files.child("photo.on.rectangle").child("button")
+    let detail = workspace.child("mark-detail")
+    let header = detail.child("header")
+    app.input(.Focus { id: search })
+    app.input(.Commit { text: "photo" })
+    app.click(first)
+    assert declared_text(app.scene, header.child("name")) == "photo"
+    app.click(next)
+    assert declared_text(app.scene, header.child("name")) == "photo.on.rectangle"
+    assert app.scene.a11y.node(first) is .Some(old) && old.flags & ui.SELECTED == 0 && old.flags & ui.EXPANDED == 0
+    assert app.scene.a11y.speak(next).contains("expanded, selected")
+    app.click(header.child("close").child("button"))
+    assert app.scene.focused() == next && app.scene.rect_of(detail) is .None
+    assert app.lab.marks.selected == "photo.on.rectangle" && app.lab.marks.query == "photo"
+
+    app.input(.Key { key: .Enter })
+    assert app.scene.rect_of(detail) is .Some
+    app.input(.Focus { id: search })
+    app.input(.Key { key: .Escape })
+    assert app.lab.marks.query.is_empty() && app.scene.focused() == search
+    assert app.lab.marks.selected == "photo.on.rectangle"
+}
+
+test "Closing variations after a size change reveals the selected mark below the old viewport" {
+    let app = mark_detail_scene()
+    let workspace = ui.key("lab").child("workspace")
+    let grid = workspace.child("marks")
+    let chat = grid.child("Chat").child("row-0")
+    let icon = chat.child("questionmark.bubble.fill").child("button")
+    let choices = workspace.child("mark-detail").child("variants")
+    assert app.rect(icon).bottom() <= app.rect(grid).bottom()
+    app.click(icon)
+    app.click(choices.child("32 pt").child("button"))
+    assert app.rect(icon).bottom() > app.rect(grid).bottom()
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == icon
+    assert app.rect(icon).bottom() <= app.rect(grid).bottom()
+    assert app.rect(icon).y >= app.rect(grid).y
+    assert app.scene.scroll_of(grid) > 0.0
+}

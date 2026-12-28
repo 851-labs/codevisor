@@ -1,0 +1,23 @@
+namespace codevisor
+
+test "mixed activity shows the last mark when closed and each call's mark when open" {
+    let read = std.json.decode<ToolLabel>("{\"text\":\"Read\"}")?
+    let skill = std.json.decode<ToolLabel>("{\"text\":\"Listed skills\",\"kind\":\"read\",\"icon\":\"book\"}")?
+    let run = std.json.decode<ToolLabel>("{\"text\":\"Run\",\"kind\":\"execute\"}")?
+    let group = WorkStep { kind: "read", text: "Mixed tools", labels: [move read, move skill, move run] }
+    let s = loaded_work([move group])
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    scene.prefer(.Instant)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let row = work_answer().child("timeline").index(0)
+    let heading = row.child("heading")
+    expect_mark(scene, heading.child("marks").child("icon"), "terminal", 13.0)
+
+    scene.input_with(mut s, .Activate { id: heading }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let calls = row.child("contents").child("step")
+    expect_mark(scene, calls.child("call-0").child("icon"), "doc.text", 13.0)
+    expect_mark(scene, calls.child("call-1").child("icon"), "book", 13.0)
+    expect_mark(scene, calls.child("call-2").child("icon"), "terminal", 13.0)
+}

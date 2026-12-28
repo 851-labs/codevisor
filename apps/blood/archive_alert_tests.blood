@@ -330,3 +330,38 @@ test "the full workspace and machine names scroll independently without moving t
     }
     assert app.sent.is_empty()
 }
+
+priv fn expect_decorative_mark(scene: ui.Scene<Msg>, id: ui.Id, size: ui.Size, tint: u32) {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return }
+    assert rect.w == size.w && rect.h == size.h
+    assert scene.a11y.node(id) is .None && scene.control(id) is .None
+    assert declared_text(scene, id).is_empty()
+
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(id) else { assert false; return }
+    for record in decl.canvases {
+        if record.node != node { continue }
+        assert record.dropped == 0 && !record.drifts && record.to > record.from
+        let color = ink(tint)
+        let rgba = std.simd.f16x4.to_array(decl.strokes[record.from.to_u64()].ink)
+        assert rgba[0] == color.r.to_f16() && rgba[1] == color.g.to_f16()
+        assert rgba[2] == color.b.to_f16() && rgba[3] == color.a.to_f16()
+        return
+    }
+    assert false
+}
+
+test "archive overflow adds a decorative scroll mark only beside the long field" {
+    let dialog = ArchiveDialog { phase: .Review, name: "Example", machine: "Desktop" }
+    for _ in 0..40 { dialog.name.push(" workspace") }
+    let s = State { menu: .Archive, archive: move dialog }
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+
+    let identity = ui.key("root").child("archive").child("sheet").child("identity")
+    let workspace = identity.child("workspace")
+    expect_decorative_mark(scene, workspace.child("scroll"), ui.Size { w: 14.0, h: 16.0 }, s.colors.title)
+    assert scene.rect_of(identity.child("machine").child("scroll")) is .None
+    assert declared_text(scene, workspace.child("lines").child("value")) == s.archive.name
+}

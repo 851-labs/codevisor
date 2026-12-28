@@ -19,6 +19,7 @@ struct IconButton {
     face: f32
     side: f32
     weight: u8 = 0
+    light_on_dark: bool = false
     color: u32
     surface: ui.StyleId = ui.StyleId.none()
     plate: Option<ToolbarPlate> = .None
@@ -36,7 +37,7 @@ fn icon_button(mut v: ui.View<Msg>, key: str, b: IconButton, move msg: Msg) {
 fn IconButton.contents(b: IconButton, mut v: ui.View<Msg>, w: f32, move msg: Msg) {
     if b.plate is .Some(plate) { plate.button(mut v, w, b.size) }
     v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: b.inset }) { mut v =>
-        weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color)
+        mark_in(mut v, "icon", b.glyph, b.face, ui.Size { w: b.side, h: b.side }, b.weight, ink(b.color), b.light_on_dark)
     }
     button_target(mut v, b.title, move msg, b.feedback)
     if !b.enabled { v.describe(ui.DISABLED, "") }
@@ -164,7 +165,8 @@ fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl, key: str =
         inset: ui.Insets { bottom: if s.density > 1.0 { 1.0 } else { 0.0 } }
         face: 16.75
         side: 24.0
-        color: if control == .ShowInspector && !colors.dark { 0x262626 } else { colors.label }
+        light_on_dark: colors.dark
+        color: if control == .ShowInspector { if colors.dark { 0xe1e2e4 } else { 0x262626 } } else { colors.label }
         feedback: .Some(colors.label)
         plate: .Some(toolbar_plate(colors, mut v, control == .HideInspector || control == .HideSidebar, 36.0, s.density))
     }

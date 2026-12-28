@@ -2,6 +2,7 @@ namespace codevisor
 
 @derive(std.Json) struct ToolLabel {
     text: str
+    kind: str = ""
     failed: bool = false
     icon: str = ""
     result: str = ""
@@ -294,8 +295,9 @@ priv fn step_marker(step: WorkStep) -> str {
 
 priv fn call_marker(step: WorkStep, index: u64) -> str {
     let call = step.labels[index]
-    if call.icon.is_empty() { return marker(step.kind) }
-    call.icon.clone()
+    if !call.icon.is_empty() { return call.icon.clone() }
+    if !call.kind.is_empty() { return marker(call.kind) }
+    marker(step.kind)
 }
 
 priv fn work_call(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, i: u64, width: f32) {
