@@ -342,22 +342,21 @@ test("review, image identity, region coverage and complete finite limits are man
   const fixture = reviewed(Buffer.from("fixture"))
   const region = fixture.regions[0]
   const cases = [
-    [{ reviewed: false }, /reviewed/],
-    [{ scale: 1.5 }, /scale/],
-    [{ reference: { ...fixture.reference, width: 0 } }, /dimensions/],
-    [{ reference: { ...fixture.reference, sha256: "abc" } }, /SHA256/],
-    [{ reference: { width: 10, height: 10 } }, /sha256/],
-    [{ slots: null }, /slots/],
-    [{ regions: [] }, /regions/],
-    [{ regions: [region, region] }, /Duplicate/],
-    [{ regions: [{ ...region, width: 10 }] }, /in-bounds/],
-    [{ regions: [{ ...region, budgets: {} }] }, /budgets/],
-    [{ budgets: { raw: exact } }, /nonIcon/],
-    [{ budgets: { raw: {}, nonIcon: exact } }, /mae/],
-    [{ mask: true }, /Unknown/]
+    { change: { reviewed: false }, reason: /reviewed/ },
+    { change: { scale: 1.5 }, reason: /scale/ },
+    { change: { reference: { ...fixture.reference, width: 0 } }, reason: /dimensions/ },
+    { change: { reference: { ...fixture.reference, sha256: "abc" } }, reason: /SHA256/ },
+    { change: { reference: { width: 10, height: 10 } }, reason: /sha256/ },
+    { change: { slots: null }, reason: /slots/ },
+    { change: { regions: [] }, reason: /regions/ },
+    { change: { regions: [region, region] }, reason: /Duplicate/ },
+    { change: { regions: [{ ...region, width: 10 }] }, reason: /in-bounds/ },
+    { change: { regions: [{ ...region, budgets: {} }] }, reason: /budgets/ },
+    { change: { budgets: { raw: exact } }, reason: /nonIcon/ },
+    { change: { budgets: { raw: {}, nonIcon: exact } }, reason: /mae/ },
+    { change: { mask: true }, reason: /Unknown/ }
   ]
-  for (const [change, reason] of cases) {
-    assert.ok(reason instanceof RegExp && !(change instanceof RegExp))
+  for (const { change, reason } of cases) {
     assert.throws(() => validateFixture({ ...fixture, ...change }), reason)
   }
 
