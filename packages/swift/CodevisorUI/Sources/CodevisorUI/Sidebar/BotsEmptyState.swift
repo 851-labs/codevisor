@@ -11,14 +11,19 @@ public struct BotsEmptyState: View {
 
   public var body: some View {
     VStack(spacing: 0) {
-      BotsEmptyCrew()
-      Text("No Bots Yet")
-        .font(.title2.weight(.bold))
-        .padding(.top, 18)
-      Text("Bots are assistants that stick around. Give each one a name and a look, then message it any time.")
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: Self.messageWidth)
-        .padding(.top, 8)
+      Group {
+        BotsEmptyCrew()
+        Text("No Bots Yet")
+          .font(.title2.weight(.bold))
+          .padding(.top, 18)
+        Text("Bots are assistants that stick around. Give each one a name and a look, then message it any time.")
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: Self.messageWidth)
+          .padding(.top, 8)
+      }
+      #if os(iOS)
+        .allowsHitTesting(false)
+      #endif
       BotsEmptyNewBotButton(action: onNewBot)
         .padding(.top, 24)
     }

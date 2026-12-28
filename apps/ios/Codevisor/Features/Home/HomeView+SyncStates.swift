@@ -27,7 +27,7 @@ extension HomeView {
     }
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
-    .background(Color(.systemBackground))
+    .background(Color(uiColor: HomeSidebarCollection.backgroundColor))
     .refreshable {
       await refreshNavigation()
     }

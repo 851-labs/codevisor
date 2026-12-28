@@ -21,7 +21,7 @@ enum HomeSidebarCollectionLayout {
     controller: HomeSidebarCollectionController?
   ) -> UICollectionLayoutListConfiguration {
     var configuration = UICollectionLayoutListConfiguration(appearance: appearance.isConversation ? .plain : .sidebar)
-    configuration.backgroundColor = HomeSidebarHeaderMetrics.listBackground(isConversation: appearance.isConversation)
+    configuration.backgroundColor = HomeSidebarCollection.backgroundColor
     configuration.showsSeparators = true
     configuration.headerMode = headerMode(for: section, appearance: appearance)
     configuration.itemSeparatorHandler = { [weak controller] indexPath, separators in

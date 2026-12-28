@@ -61,7 +61,8 @@ struct HomeSidebarList: View {
   let actions: HomeSidebarActionHandler
   var isSelectable = false
   var selected: HomeSidebarSelection? = nil
-  let mode: Binding<SidebarMode>
+  var launch: NavigationPresentation.Launch = .content
+  var mode: Binding<SidebarMode>?
   var refreshDetails: ([UUID], [SidebarRowDetail]) -> Void = { _, _ in }
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -90,11 +91,7 @@ struct HomeSidebarList: View {
 
   var body: some View {
     let content = makeContent(preferences)
-    collection(content)
-      .ignoresSafeArea(.container, edges: .vertical)
-      .overlay {
-        if showsBotsEmptyOverlay(content) { botsEmptyState }
-      }
+    pages(content)
       .alert("Couldn’t Restore Workspace", isPresented: restoreFailed) {
         Button("OK", role: .cancel) { environment.cloudArchives.clearError() }
       } message: {
@@ -120,13 +117,49 @@ struct HomeSidebarList: View {
       }
   }
 
-  private func collection(_ content: HomeSidebarContent) -> HomeSidebarCollection {
-    let outline = outlineRows(content)
+  @ViewBuilder
+  private func pages(_ content: HomeSidebarContent) -> some View {
+    if let mode {
+      HomeSidebarPager(mode: mode) { page in
+        pageContent(content, page: page)
+      }
+      .ignoresSafeArea(.container, edges: .vertical)
+    } else {
+      pageContent(content, page: .code)
+    }
+  }
+
+  private func pageContent(_ content: HomeSidebarContent, page: SidebarMode) -> some View {
+    collection(content, page: page)
+      .ignoresSafeArea(.container, edges: .vertical)
+      .overlay {
+        if launch == .loading {
+          HomeNavigationSyncView(state: .loading(machineName: "your machines"))
+            .allowsHitTesting(false)
+        } else if page == .code, launch != .content {
+          ContentUnavailableView(
+            WorkspaceListEmptyCopy.title, systemImage: WorkspaceListEmptyCopy.systemImage,
+            description: Text(WorkspaceListEmptyCopy.message)
+          )
+          .allowsHitTesting(false)
+        } else if page == .bots, !content.hasBots {
+          BotsEmptyState(onNewBot: actions.actions.newBot)
+        }
+      }
+  }
+
+  private func collection(_ content: HomeSidebarContent, page: SidebarMode) -> HomeSidebarCollection {
+    let isConversation = page == .bots
+    let showsRows = launch == .content || (launch == .empty && isConversation)
+    let outline = outlineRows(content, isConversation: isConversation)
+    let notices = isConversation ? [] : noticeRows(content)
+    let archived = archivedRows(content, isConversation: isConversation)
     return HomeSidebarCollection(
-      rows: outline.rows + noticeRows(content) + archivedRows(content).rows,
-      appearance: isConversation ? .plain : .sidebar,
+      rows: showsRows ? outline.rows + notices + archived.rows : [],
+      appearance: showsRows && !isConversation ? .sidebar : .plain,
       selectedID: isSelectable ? pendingSelection ?? selectedRowID(content) : nil,
       isSelectable: isSelectable,
+      scrollsToTop: page == (mode?.wrappedValue ?? .code),
       animates: !reduceMotion,
       onMove: outline.move,
       onSelect: { open($0, in: content) },
@@ -144,21 +177,21 @@ struct HomeSidebarList: View {
       archivedWorkspaceIds: shown.filter(archived.contains))
   }
 
-  private var isConversation: Bool { mode.wrappedValue == .bots }
-
   private var restoreFailed: Binding<Bool> {
     Binding(
       get: { environment.cloudArchives.errorMessage != nil },
       set: { if !$0 { environment.cloudArchives.clearError() } })
   }
 
-  private var showsCode: Bool { !isConversation }
+  private var showsCode: Bool { mode?.wrappedValue != .bots }
 
   private func followSelection(
     from previous: HomeSidebarSelection?, to next: HomeSidebarSelection?, in content: HomeSidebarContent
   ) {
     let owner = next.flatMap(content.mode(owning:))
-    guard let owner, owner != previous.flatMap(content.mode(owning:)), owner != mode.wrappedValue else { return }
+    guard let mode, let owner, owner != previous.flatMap(content.mode(owning:)), owner != mode.wrappedValue else {
+      return
+    }
 
     mode.wrappedValue = owner
   }
@@ -186,7 +219,7 @@ struct HomeSidebarList: View {
     showsCode ? content.archived : []
   }
 
-  private func outlineRows(_ content: HomeSidebarContent) -> HomeSidebarOutlineRows {
+  private func outlineRows(_ content: HomeSidebarContent, isConversation: Bool) -> HomeSidebarOutlineRows {
     let outline: HomeSidebarOutline =
       isConversation
       ? .bots(content, expansion: outlineExpansion) : .code(content, expansion: outlineExpansion)
@@ -202,17 +235,17 @@ struct HomeSidebarList: View {
   }
 
   private func noticeRows(_ content: HomeSidebarContent) -> [HomeSidebarCollectionRow] {
-    guard showsCode, listExpanded, content.listedWorkspaces.isEmpty else { return [] }
+    guard listExpanded, content.listedWorkspaces.isEmpty else { return [] }
 
     let notice = Text("No Workspaces").foregroundStyle(.tertiary)
     return [HomeSidebarCollectionRow(id: .notice, content: AnyView(notice))]
   }
 
-  private func archivedRows(_ content: HomeSidebarContent) -> HomeSidebarArchivedRows {
+  private func archivedRows(_ content: HomeSidebarContent, isConversation: Bool) -> HomeSidebarArchivedRows {
     HomeSidebarArchivedRows(
       bots: isConversation ? content.archivedBots : [],
-      workspaces: showsCode ? content.archived : [],
-      hasMoreWorkspaces: showsCode && content.archivedCount > content.archived.count,
+      workspaces: isConversation ? [] : content.archived,
+      hasMoreWorkspaces: !isConversation && content.archivedCount > content.archived.count,
       isExpanded: animated($archivedExpanded), isConversation: isConversation, actions: actions, isSelectable: true,
       botRows: { bot, template in botRows.rows(bot, template: template, sections: nil) },
       showMore: showMoreArchived)
@@ -220,7 +253,7 @@ struct HomeSidebarList: View {
 
   private var botRows: HomeSidebarBotRows {
     HomeSidebarBotRows(
-      actions: actions, isSelectable: true, selected: selected, isConversation: isConversation,
+      actions: actions, isSelectable: true, selected: selected, isConversation: true,
       tabExpansion: tabExpansion)
   }
 
@@ -240,14 +273,6 @@ struct HomeSidebarList: View {
     case .list: animated($listExpanded)
     case .section, .group: groupExpansion(header.id)
     }
-  }
-
-  private func showsBotsEmptyOverlay(_ content: HomeSidebarContent) -> Bool {
-    isConversation && !content.hasBots
-  }
-
-  private var botsEmptyState: some View {
-    BotsEmptyState(onNewBot: actions.actions.newBot)
   }
 
   private func animated(_ binding: Binding<Bool>) -> Binding<Bool> {

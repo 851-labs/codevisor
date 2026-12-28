@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 struct HomeSidebarCollection: UIViewRepresentable {
+  static let backgroundColor = UIColor.systemGroupedBackground
+
   enum Appearance: Equatable {
     case plain
     case sidebar
@@ -13,6 +15,7 @@ struct HomeSidebarCollection: UIViewRepresentable {
   let appearance: Appearance
   var selectedID: UUID?
   var isSelectable = false
+  var scrollsToTop = true
   var animates = true
   var onMove: (_ source: Int, _ destination: Int) -> Void
   var onSelect: (UUID) -> Void
@@ -27,6 +30,7 @@ struct HomeSidebarCollection: UIViewRepresentable {
   }
 
   func updateUIView(_ collectionView: UICollectionView, context: Context) {
+    collectionView.scrollsToTop = scrollsToTop
     context.coordinator.update(with: self, environment: context.environment)
   }
 }

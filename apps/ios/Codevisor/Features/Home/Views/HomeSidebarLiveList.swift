@@ -8,6 +8,7 @@ struct HomeSidebarLiveList: View {
   let actions: HomeSidebarActionHandler
   let splitNavigation: HomeNavigationState?
   let gitLookups: SidebarGitLookups
+  let launch: NavigationPresentation.Launch
   let mode: Binding<SidebarMode>
 
   var body: some View {
@@ -19,6 +20,7 @@ struct HomeSidebarLiveList: View {
       actions: actions,
       isSelectable: splitNavigation != nil,
       selected: splitNavigation.flatMap(selected),
+      launch: launch,
       mode: resolved(mode),
       refreshDetails: refreshDetails
     )
