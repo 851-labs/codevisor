@@ -91,7 +91,7 @@ struct SidebarRowContent {
       showsStatusLabel: rowDetails.contains(.status),
       icon: icon(for: item, isQuiet: isQuiet),
       pullRequest: pullRequest(for: workspace),
-      machine: headingNamesMachine ? nil : machine(onServer: workspace.serverId)
+      machine: machine(onServer: workspace.serverId, headingNamesMachine: headingNamesMachine)
     )
   }
 
@@ -134,9 +134,10 @@ struct SidebarRowContent {
     rowDetails.contains(.pullRequest) ? store?.gitLookups.pullRequest(for: workspace) : nil
   }
 
-  func machine(onServer serverId: String) -> SidebarRowMachine? {
-    guard rowDetails.contains(.machine), let machine = environment.machines.machine(for: serverId) else { return nil }
-    return SidebarRowMachine(name: Self.machineName(machine), systemImage: machine.icon.systemImage)
+  func machine(onServer serverId: String, headingNamesMachine: Bool = false) -> SidebarRowMachine? {
+    SidebarRowMachine(
+      machines: environment.machines, serverId: serverId,
+      showsMachine: rowDetails.contains(.machine) && !headingNamesMachine)
   }
 
   func machineName(forServer serverId: String) -> String? {

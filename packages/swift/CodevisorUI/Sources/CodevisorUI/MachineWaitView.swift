@@ -5,18 +5,26 @@ public struct MachineWaitView: View {
 
   @State private var isRevealed = false
 
-  public init() {}
+  private let offlineMachineName: String?
+
+  public init(offlineMachineName: String?) {
+    self.offlineMachineName = offlineMachineName
+  }
 
   public var body: some View {
     ZStack {
       Color.clear
-      if isRevealed {
+      if let offlineMachineName {
+        MachineOfflineView(name: offlineMachineName)
+      } else if isRevealed {
         ProgressView()
           .controlSize(.small)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .task {
+    .task(id: offlineMachineName) {
+      isRevealed = false
+      guard offlineMachineName == nil else { return }
       guard (try? await Task.sleep(for: Self.revealDelay)) != nil else { return }
       isRevealed = true
     }

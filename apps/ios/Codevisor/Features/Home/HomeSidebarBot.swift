@@ -5,7 +5,7 @@ import Foundation
 struct HomeSidebarBot: Identifiable, Equatable {
   let conversation: BotConversation
   let status: HomeSessionStatus
-  let machine: HomeSidebarRowMachine?
+  let machine: SidebarRowMachine?
   let home: HomeSidebarWorkspace?
   var sectionID: UUID?
 

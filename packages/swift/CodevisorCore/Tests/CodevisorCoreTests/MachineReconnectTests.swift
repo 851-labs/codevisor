@@ -137,9 +137,11 @@ struct MachineReconnectTests {
     fixture.controller.applyCloudPresence()
     await awaitObserved { fixture.controller.availabilityByMachineId[remote.id] == .failed("remote-box is offline") }
 
+    #expect(fixture.controller.offlineMachineName(for: remote.id) == "remote-box")
     fixture.fake.setInfoFails(false)
     fixture.provider?.cloudMachines = [makeCloudMachine(deviceId: "remote-box", name: "remote-box")]
     fixture.controller.applyCloudPresence()
+    #expect(fixture.controller.offlineMachineName(for: remote.id) == nil)
     await awaitObserved { fixture.controller.availabilityByMachineId[remote.id] == .ready }
   }
 

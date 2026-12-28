@@ -143,9 +143,9 @@
     static let studio = "sample-studio"
     static let linux = "sample-linux"
 
-    static let machines: [String: HomeSidebarRowMachine] = [
-      studio: HomeSidebarRowMachine(name: "Studio Mac", systemImage: "macstudio"),
-      linux: HomeSidebarRowMachine(name: "Linux Box", systemImage: "server.rack"),
+    static let machines: [String: SidebarRowMachine] = [
+      studio: SidebarRowMachine(name: "Studio Mac", systemImage: "macstudio"),
+      linux: SidebarRowMachine(name: "Linux Box", systemImage: "server.rack"),
     ]
 
     static let codevisorProject = Project(id: id(901), serverId: studio, name: "codevisor")

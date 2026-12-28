@@ -54,11 +54,6 @@ struct SidebarWorkspaceRowLabel: View {
   }
 }
 
-struct SidebarRowMachine: Equatable {
-  let name: String
-  let systemImage: String
-}
-
 enum SidebarWorkspaceIcon: Equatable {
   case chat(ChatSession, isQuiet: Bool = false)
   case workingTerminal

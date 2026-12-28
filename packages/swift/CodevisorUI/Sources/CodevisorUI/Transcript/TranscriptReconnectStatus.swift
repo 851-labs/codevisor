@@ -2,7 +2,7 @@ import CodevisorCore
 import SwiftUI
 
 extension EnvironmentValues {
-  @Entry var transcriptSyncTitle = "Reconnecting…"
+  @Entry var transcriptStatus = SessionController.TranscriptSyncStatus.reconnecting
 }
 
 public struct TranscriptReconnectStatus<Content: View>: View {
@@ -21,9 +21,9 @@ public struct TranscriptReconnectStatus<Content: View>: View {
   public var body: some View {
     let status = isReady ? controller.transcriptSyncStatus : nil
     let chat = status == nil ? nil : ObjectIdentifier(controller)
-    let isVisible = chat != nil && chat == revealedChat
+    let isVisible = status == .offline || (chat != nil && chat == revealedChat)
     content(isVisible)
-      .environment(\.transcriptSyncTitle, status == .syncing ? "Syncing…" : "Reconnecting…")
+      .environment(\.transcriptStatus, status ?? .reconnecting)
       .animation(Motion.indicator(reduceMotion: reduceMotion), value: isVisible)
       .task(id: chat) {
         revealedChat = nil

@@ -10,7 +10,8 @@ struct PaneGroupContent: View {
   var body: some View {
     if let descriptor = group.state.selectedPane {
       if waitsForMachine(descriptor) {
-        MachineWaitView()
+        MachineWaitView(
+          offlineMachineName: environment.machines.offlineMachineName(for: group.machineId(of: descriptor)))
       } else {
         PaneContentMount(group: group, paneId: descriptor.id)
           .id(identity(of: descriptor))

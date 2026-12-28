@@ -74,7 +74,7 @@ struct HomeSidebarContentBuilder {
     return HomeSidebarBot(
       conversation: conversation,
       status: session.map(status(for:)) ?? .idle,
-      machine: preferences.rowDetails.contains(.machine) ? rowMachine(serverId: bot.serverId) : nil,
+      machine: rowMachine(serverId: bot.serverId, showsMachine: preferences.rowDetails.contains(.machine)),
       home: environment.navigationStore.workspaceEntries.sidebar.first { $0.id == bot.workspaceId }
         .flatMap { botSidebarWorkspace($0, preferences: preferences) },
       sectionID: environment.botSections.membership[bot.id]
@@ -130,7 +130,7 @@ struct HomeSidebarContentBuilder {
       ),
       rowStatus: status,
       showsStatusLabel: rowDetails.contains(.status),
-      machine: rowDetails.contains(.machine) ? rowMachine(serverId: chat.serverId) : nil,
+      machine: rowMachine(serverId: chat.serverId, showsMachine: rowDetails.contains(.machine)),
       pullRequest: rowDetails.contains(.pullRequest) ? checkout?.git?.pullRequest : nil,
       leadingRow: row,
       attention: row.status
@@ -180,8 +180,8 @@ struct HomeSidebarContentBuilder {
       ),
       rowStatus: rowStatus,
       showsStatusLabel: details.contains(.status),
-      machine: details.contains(.machine) && heading?.namesMachine != true
-        ? rowMachine(serverId: workspace.serverId) : nil,
+      machine: rowMachine(
+        serverId: workspace.serverId, showsMachine: details.contains(.machine) && heading?.namesMachine != true),
       pullRequest: details.contains(.pullRequest) ? gitLookups.pullRequest(for: workspace) : nil,
       leadingRow: leadingRow(rows, workspace: workspace, mainChatId: mainChatId),
       primaryRowId: selectedPaneId(in: workspace),
@@ -192,9 +192,8 @@ struct HomeSidebarContentBuilder {
     )
   }
 
-  private func rowMachine(serverId: String) -> HomeSidebarRowMachine? {
-    guard let machine = environment.machines.machine(for: serverId) else { return nil }
-    return HomeSidebarRowMachine(name: machine.name, systemImage: machine.icon.systemImage)
+  private func rowMachine(serverId: String, showsMachine: Bool) -> SidebarRowMachine? {
+    SidebarRowMachine(machines: environment.machines, serverId: serverId, showsMachine: showsMachine)
   }
 
   private func selectedPaneId(in workspace: Workspace) -> UUID? {

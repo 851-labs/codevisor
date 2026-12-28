@@ -145,7 +145,7 @@ struct HomeSidebarBotRowView: View, Equatable {
   private var accessibilityLabel: String {
     let status = bot.status == .idle ? nil : bot.status.caption.lowercased()
     let preview = isConversation ? bot.conversation.preview : nil
-    return [bot.bot.name, "bot", status, bot.machine.map { "on \($0.name)" }, preview].compactMap { $0 }
+    return [bot.bot.name, "bot", status, bot.machine?.accessibilityLabel, preview].compactMap { $0 }
       .joined(separator: ", ")
   }
 }

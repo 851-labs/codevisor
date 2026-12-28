@@ -1,10 +1,25 @@
 import SwiftUI
 
 public struct ComposerAccessoryLabel<Icon: View>: View {
+  public enum Style {
+    case action
+    case status
+
+    var font: Font {
+      #if os(macOS)
+        self == .status ? .callout : .system(size: 12)
+      #else
+        self == .status ? .subheadline : .system(size: 13, weight: .medium)
+      #endif
+    }
+  }
+
+  private let style: Style
   private let title: Text
   private let icon: Icon
 
-  public init(_ title: Text, @ViewBuilder icon: () -> Icon) {
+  public init(_ title: Text, style: Style = .action, @ViewBuilder icon: () -> Icon) {
+    self.style = style
     self.title = title
     self.icon = icon()
   }
@@ -14,12 +29,8 @@ public struct ComposerAccessoryLabel<Icon: View>: View {
       icon.frame(width: 18)
       title
         .lineLimit(1)
-        .foregroundStyle(.primary)
+        .foregroundStyle(style == .status ? .secondary : .primary)
     }
-    #if os(macOS)
-      .font(.system(size: 12))
-    #else
-      .font(.system(size: 13, weight: .medium))
-    #endif
+    .font(style.font)
   }
 }
