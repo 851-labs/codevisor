@@ -10,6 +10,12 @@ priv const FILE_FIND_REPLACE: f32 = 73.0
 priv const CHAT_FIND_BUTTON: f32 = 26.0
 priv const CHAT_FIND_GAP: f32 = 6.0
 priv const CHAT_FIND_LENS: f32 = 18.0
+priv const CHAT_FIND_LIFT: f32 = 6.0
+
+struct ChatFindSummary {
+    status: str = ""
+    matches: bool = false
+}
 
 fn file_find_bar(s: State, available: f32, mut v: ui.View<Msg>) {
     let inset = std.num.min(FILE_FIND_INSET, available * 0.1)
@@ -36,22 +42,32 @@ fn file_find_bar(s: State, available: f32, mut v: ui.View<Msg>) {
     }
 }
 
-fn chat_find_bar(s: State, available: f32, mut v: ui.View<Msg>, top: f32 = 0.0) {
+fn chat_find_summary(panel: FindPanel) -> ChatFindSummary {
+    ChatFindSummary { status: find_status(panel), matches: !panel.hits.is_empty() }
+}
+
+fn chat_find_bar(s: State, available: f32, mut v: ui.View<Msg>, top: f32 = 0.0, closing: ChatFindSummary = ChatFindSummary {}) {
+    let .Some(frame) = chat_overlay(s, "find", find_open(s), mut v) else { return }
+    let summary = if frame.active { chat_find_summary(s.find) } else { closing.clone() }
+    let lift = CHAT_FIND_LIFT * (1.0 - frame.progress)
     let trailing = std.num.min(16.0, available * 0.1)
     let width = std.num.min(340.0, available - trailing)
-    let offset = ui.Insets { top: top + 12.0, right: trailing }
+    let offset = ui.Insets { top: top + 12.0 - lift, right: trailing }
     let pad = ui.Insets { left: std.num.min(10.0, width * 0.2), right: std.num.min(4.0, width * 0.1) }
     let style = v.style(ui.Style {
-        overlay: true, blocks_input: true, frost: 1.0
+        overlay: true, blocks_input: frame.active, frost: 1.0
         bg: .Some(if s.colors.dark { ui.Color.from_rgb(0x515464, 0.50) } else { ui.Color.from_rgb(s.colors.toolbar, 0.68) })
         border: .Some(ui.Color.from_rgb(s.colors.label, if s.colors.dark { 0.064 } else { 0.16 }))
         ..toolbar_surface(s.colors, 18.0)
     })
+
+    let root = v.node_count()
     v.col("find", ui.Box { w: .Fixed(available), align: .End, pad: offset }) { mut v =>
         v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(36.0), pad, align: .Center, style }) { mut v =>
-            chat_find_content(s, width - pad.left - pad.right - FIND_MIN_FIELD, mut v)
+            chat_find_content(s, summary, width - pad.left - pad.right - FIND_MIN_FIELD, mut v)
         }
     }
+    frame.finish(root, mut v)
 }
 
 fn find_field(source: bool) -> ui.Id {
@@ -128,7 +144,7 @@ priv fn find_disclosure(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn chat_find_content(s: State, room: f32, mut v: ui.View<Msg>) {
+priv fn chat_find_content(s: State, summary: ChatFindSummary, room: f32, mut v: ui.View<Msg>) {
     let close = CHAT_FIND_BUTTON + CHAT_FIND_GAP
     let buttons = close + 2.0 * CHAT_FIND_BUTTON + CHAT_FIND_GAP
     let lens_gap = 5.0f32
@@ -142,27 +158,26 @@ priv fn chat_find_content(s: State, room: f32, mut v: ui.View<Msg>) {
     if room < close { return }
 
     if room >= buttons {
-        if room > with_lens { chat_find_status(s, room - with_lens, mut v) }
+        if room > with_lens { chat_find_status(s.colors, summary, room - with_lens, mut v) }
         v.spacer("before-steps", .Fixed(CHAT_FIND_GAP), .Fill)
-        let enabled = !s.find.hits.is_empty()
-        chat_find_button(s, "previous", "Previous match", "chevron.up", enabled, .Step { next: false }, mut v)
-        chat_find_button(s, "next", "Next match", "chevron.down", enabled, .Step { next: true }, mut v)
+        chat_find_button(s, "previous", "Previous match", "chevron.up", summary.matches, .Step { next: false }, mut v)
+        chat_find_button(s, "next", "Next match", "chevron.down", summary.matches, .Step { next: true }, mut v)
     }
     v.spacer("before-close", .Fixed(CHAT_FIND_GAP), .Fill)
     chat_find_button(s, "close", "Close find", "xmark", true, .Dismiss, mut v)
 }
 
-priv fn chat_find_status(s: State, room: f32, mut v: ui.View<Msg>) {
-    let status = find_status(s.find)
+priv fn chat_find_status(colors: Palette, summary: ChatFindSummary, room: f32, mut v: ui.View<Msg>) {
+    let status = summary.status
     if status.is_empty() { return }
     let font = ui.Font.sized(12.0, ui.FACE_TABULAR_MONO)
     let width = std.f32.ceil(v.measure_text(status, font))
     if width + CHAT_FIND_GAP > room { return }
 
     v.spacer("before-status", .Fixed(CHAT_FIND_GAP), .Fill)
-    let style = v.style(ui.Style { font, color: .Some(ink(s.colors.muted)) })
+    let style = v.style(ui.Style { font, color: .Some(ink(colors.muted)) })
     v.text_box("status", status, .Fixed(width), .Fixed(15.0), style)
-    if !s.find.hits.is_empty() { v.describe(0u8, "Match ${status}") }
+    if summary.matches { v.describe(0u8, "Match ${status}") }
     v.describe_live_polite()
 }
 

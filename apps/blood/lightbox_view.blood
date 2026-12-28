@@ -1,24 +1,33 @@
 namespace codevisor
 
-fn image_action(key: str, name: str, delivered: bool, mut v: ui.View<Msg>) {
-    if !picture_key(key) { return }
+fn image_action(s: State, key: str, name: str, delivered: bool, mut v: ui.View<Msg>) {
+    if !inline_picture_key(s, key) { return }
     v.on_click(.Picture { action: .Open { key: key.clone(), delivered } })
     v.describe(0u8, "Preview ${name}")
     v.describe_click_label("Preview ${name}")
 }
 
+fn lightbox_overlay_id() -> ui.Id {
+    ui.key("root").child("lightbox")
+}
+
 fn lightbox_id() -> ui.Id {
-    ui.key("root").child("lightbox").child("row").child("panel").child("body")
+    lightbox_overlay_id().child("row").child("panel").child("body")
 }
 
 fn lightbox(s: State, mut v: ui.View<Msg>) {
     let width = std.num.min(1500.0, std.num.max(1.0, v.width() - 128.0))
     let height = std.num.max(48.0, v.height() - 72.0)
-    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, black_opacity(ink(s.colors.surface), 0.5))), overlay: true, blocks_input: true })
+    let shade = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0, black_opacity(ink(s.colors.surface), 0.5)))
+        overlay: true, blocks_input: true, group_opacity: true
+    })
     let pages = s.lightbox.items.len() > 1
     v.stack("lightbox", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
         if !s.lightbox.more { v.key(.Escape, ui.Mods {}, .Picture { action: .Close }) }
-        v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Picture { action: .Copy { revision: s.lightbox.revision } })
+        if !s.demonstration {
+            v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Picture { action: .Copy { revision: s.lightbox.revision } })
+        }
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Picture { action: .Close })
         if pages && !s.lightbox.more {
             v.key(.Left, ui.Mods {}, .Picture { action: .Page { next: false } })
@@ -76,7 +85,7 @@ priv fn picture_bar(s: State, width: f32, mut v: ui.View<Msg>) {
         v.spacer("gap", .Fixed(8.0), .Fill)
         file_title(mut v, name, ui.FACE_SEMIBOLD, width - 154.0, s.colors.primary)
         v.spacer("space", .Fill, .Fill)
-        picture_controls(s, mut v)
+        if !s.demonstration { picture_controls(s, mut v) }
         picture_button(s.colors, "close", "Close", "xmark", .Close, true, mut v)
     }
 }

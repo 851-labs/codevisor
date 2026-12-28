@@ -1,0 +1,103 @@
+namespace codevisor
+
+priv struct CopyFeedbackSample {
+    state: State = State {}
+    written: bool = true
+    writes: Vec<str> = []
+}
+
+priv fn draw_copy_reply(app: CopyFeedbackSample, mut v: ui.View<Msg>) {
+    let width = v.width()
+    let line = Line { user: false, text: "Example\n\n~~~a-long-language-identifier\n  🌿\nend  \n~~~" }
+    v.col("root", ui.Box {}) { mut v =>
+        message_row(app.state, mut v, line, width, "chat", 0)
+    }
+}
+
+priv fn record_copy_reply(mut app: CopyFeedbackSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .CopyFence {
+        app.writes.push(copy_text(msg).to_owned())
+        copy_result(mut app.state.copies, msg, app.written, mut cmds)
+    }
+    on(mut app.state, move msg, move cmds)
+}
+
+priv fn copy_reply_frame(app: CopyFeedbackSample, mut scene: ui.Scene<Msg>) {
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(app, mut host, ui.OutlineText {}, draw_copy_reply)
+}
+
+priv fn reply_code_panel() -> ui.Id {
+    ui.key("root").child("answer").child("body").index(1).child("code")
+}
+
+priv fn expect_copy_face(scene: ui.Scene<Msg>, button: ui.Id, title: str, glyph: str, tint: u32) {
+    let icon = button.child("symbol").child("icon")
+    let caption = button.child("caption").child("action")
+    let style = appearance_node(scene, caption)
+    assert style.font.size_pt == 10.0 && style.font.face == ui.FACE_REGULAR
+    assert style.color == .Some(ink(tint)) && declared_text(scene, caption) == title
+    assert scene.a11y.speak(button).contains(title)
+    expect_mark(scene, icon, glyph, 12.0, 1, .Some(tint))
+
+    let symbol = work_rect(scene, icon)
+    let label = work_rect(scene, caption)
+    assert symbol.w == 13.0 && symbol.h == 13.0
+    assert (symbol.right() + 4.0 - label.x).abs() < 0.01
+    assert (symbol.y + symbol.h * 0.5 - label.y - label.h * 0.5).abs() < 0.01
+    assert !scene.wants_frame_now()
+}
+
+test "narrow assistant code headers keep a plain trailing target through the immediate Copy to Copied swap" {
+    for dark in [false, true] {
+        let app = CopyFeedbackSample {}
+        app.state.colors = palette(dark)
+        let scene = ui.Scene.new<Msg>(184.0, 160.0)
+        copy_reply_frame(app, mut scene)
+        let panel = reply_code_panel()
+        let header = panel.child("header")
+        let button = header.child("copy")
+        let language = header.child("language")
+        let frame = work_rect(scene, header)
+        let target = work_rect(scene, button)
+        let title = work_rect(scene, language)
+        let tint = if dark { 0xb6b6bcu32 } else { 0x797979u32 }
+        assert frame.h == 27.0 && title.x == frame.x + 10.0
+        assert title.right() <= target.x - 8.0 && target.right() == frame.right() - 10.0
+        assert appearance_node(scene, language).font.face == ui.FACE_SEMIBOLD
+        assert appearance_node(scene, button).bg is .None && appearance_node(scene, button).border_w == 0.0
+        assert work_rect(scene, panel.child("source").index(0)).y == frame.bottom() + 11.0
+        expect_copy_face(scene, button, "Copy", "doc.on.doc", tint)
+
+        scene.input_with(mut app, .Activate { id: button }, draw_copy_reply, record_copy_reply)
+        copy_reply_frame(app, mut scene)
+        assert work_rect(scene, button) == target && work_rect(scene, language) == title
+        expect_copy_face(scene, button, "Copied", "checkmark", tint)
+    }
+}
+
+test "Reduce Motion keeps the full confirmation and a failed retry cannot extend it" {
+    let app = CopyFeedbackSample {}
+    app.state.pulse.reduced = true
+    let scene = ui.Scene.new<Msg>(320.0, 160.0)
+    scene.prefer(.Instant)
+    copy_reply_frame(app, mut scene)
+    let button = reply_code_panel().child("header").child("copy")
+    scene.input_with(mut app, .Tick { now_ns: 100_000_000 }, draw_copy_reply, record_copy_reply)
+    scene.input_with(mut app, .Activate { id: button }, draw_copy_reply, record_copy_reply)
+    copy_reply_frame(app, mut scene)
+    expect_copy_face(scene, button, "Copied", "checkmark", 0x797979)
+
+    app.written = false
+    scene.input_with(mut app, .Tick { now_ns: 1_599_999_999 }, draw_copy_reply, record_copy_reply)
+    scene.input_with(mut app, .Activate { id: button }, draw_copy_reply, record_copy_reply)
+    copy_reply_frame(app, mut scene)
+    assert app.writes.len() == 2
+    for text in app.writes { assert text == "  🌿\nend  " }
+    assert scene.a11y.speak(button).contains("Copied")
+
+    scene.input_with(mut app, .Tick { now_ns: 1_600_000_000 }, draw_copy_reply, record_copy_reply)
+    copy_reply_frame(app, mut scene)
+    expect_copy_face(scene, button, "Copy", "doc.on.doc", 0x797979)
+    assert scene.next_deadline_ns() is .None
+}

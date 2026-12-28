@@ -38,7 +38,7 @@ fn fence_view_stamp(s: State, owner: ui.Id, stamp: u64) -> u64 {
 fn fence_viewport(s: State, mut v: ui.View<Msg>, lines: Vec<str>, font: ui.Font, width: f32,
                   target: FenceTarget, row: Option<u64>, index: u64) -> FenceViewport {
     let viewport = FenceViewport { pan: SourcePan {} }
-    let room = std.num.max(1.0, width - 20.0)
+    let room = std.num.max(1.0, width - 2.0 * FENCE_INSET)
     for line in lines {
         viewport.pan.limit = std.num.max(viewport.pan.limit, source_width(mut v, line, font) - room)
     }
@@ -90,7 +90,7 @@ fn quoted_fence_pan(s: State, mut scene: ui.Scene<Msg>, id: ui.Id, row: u64, h: 
     let view = fence_viewport(s, mut scene.slab.v, lines, font, bounds.w, target, .Some(row), hit.block)
     if view.pan.limit <= 0.0 { return .None }
     let initial = view.pan.offset
-    view.pan.reveal(mut scene.slab.v, text, hit.span, std.num.max(1.0, bounds.w - 20.0), font)
+    view.pan.reveal(mut scene.slab.v, text, hit.span, std.num.max(1.0, bounds.w - 2.0 * FENCE_INSET), font)
     if initial == view.pan.offset { return .None }
     .Some(FencePosition { target, offset: view.pan.offset, match_id: view.match_id })
 }
@@ -107,9 +107,12 @@ fn fence_body(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, tar
     let lines = block.text.split("\n")
     let tokens = fence_tokens(s, block.label, block.text)
     let viewport = fence_viewport(s, mut v, lines, font, width, target, row, index)
-    let x = 10.0 - viewport.pan.offset
-    let pad = ui.Insets { top: 11.0, bottom: 10.0 }
+    let x = FENCE_INSET - viewport.pan.offset
+    let pad = ui.Insets { bottom: FENCE_INSET }
     v.col("source", ui.Box { pad }) { mut v =>
+        let divider = v.style(ui.Style { bg: .Some(ink(s.colors.fence_rule)) })
+        v.rect("divider", ui.Box { h: .Fixed(1.0), style: divider })
+        v.spacer("inset", .Fill, .Fixed(FENCE_INSET))
         let offset = 0u64
         for i in 0..lines.len() {
             let text = lines[i]

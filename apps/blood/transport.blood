@@ -213,6 +213,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     let syntax = SyntaxQueue {}
     let sidebar_serial = 0u64
     let last_bot_frame = 0u64
+    let lightbox_motion = LightboxMotion.Hidden
     let source_ime_active = false
     defer panel.window.close()
     let revision = state.settings.revision
@@ -232,7 +233,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             state.show_playground = false
             lab.open(state.colors.dark, metal)
         }
-        lab.tick()
+        lab.tick(host)
         if std.mem.replace(mut local, .None) is .Some(pipe) {
             let stamp = ui.WindowHost.now_ns() / 1000000
             pipe.tick(requests, replies, stamp)
@@ -313,6 +314,8 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         pipeline.check(mut window, mut scene)
         if live && syntax.tick(mut state, jobs, results) { scene.invalidate() }
+        let hover_fade = bot_hover_frame(mut state, mut scene, host, window.ui_scale(), now)
+        lightbox_motion.begin_frame(state, mut scene, now)
         begin_inspector_frame(mut state, mut scene, now)
         begin_quote_frame(mut state, mut scene, now)
         begin_working_frame(state, mut scene, now, mut last_bot_frame)
@@ -324,7 +327,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             kind = draw_page(mut reading, mut state, mut scene, mut window)
         }
         sync_column_cursor(mut state, mut scene, mut window)
-        let active = scene.wants_frame()
+        let active = scene.wants_frame() || lightbox_motion is .Entering || hover_fade
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, kind, active)
             panel_hints(state, scene, host, window.ui_scale())

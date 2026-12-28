@@ -1,0 +1,162 @@
+namespace codevisor
+
+priv fn sunset_draft() -> State {
+    let s = picker_sample()
+    s.demonstration = true
+    choose_sample(mut s, true)
+    s.attachments.cards[0].image = ui.ImageId { raw: 23u32 }
+    s.attachments.cards[0].file.rgba = ""
+    move s
+}
+
+priv fn expect_sunset(s: State) {
+    assert showing_picture(s) && !s.lightbox.failed && s.lightbox.pending is .None
+    assert s.lightbox.items[s.lightbox.index].name == "Alpine Sunset.png"
+    let data = s.lightbox.data
+    assert data.width == 192 && data.height == 120
+    assert data.pixels.len() == 192 * 120 * 4
+    assert data.pixels[0] == 237u8 && data.pixels[1] == 113u8 && data.pixels[2] == 130u8
+    assert data.pixels[data.pixels.len() - 4] == 37u8
+}
+
+priv fn expect_no_photo_request(mut s: State) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    assert showing_picture(s) && !s.lightbox.failed && s.lightbox.pending is .None
+}
+
+test "clicking the uploaded sample opens a separate lightbox texture with zoom and pan" {
+    let s = sunset_draft()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    let card = center_id().child("form").child("card").child("content")
+    let crop = card.child("attachments").child(s.draft.files[0]).child("crop")
+    let .Some(tile) = scene.rect_of(crop) else { assert false; return }
+    let x = tile.x + tile.w * 0.5
+    let y = tile.y + tile.h * 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    expect_sunset(s)
+    expect_no_photo_request(mut s)
+
+    s.lightbox.data.pixels = []
+    s.lightbox.image = ui.ImageId { raw: 41u32 }
+    let revision = s.lightbox.revision
+    let view = ui.Size { w: 384.0, h: 240.0 }
+    gallery_event(mut s, .Zoom { action: .Toggle { x: 192.0, y: 120.0 }, view, revision })
+    let .Some(zoomed) = s.lightbox.zoom.position else { assert false; return }
+    assert zoomed.zoom > zoomed.fit
+    gallery_event(mut s, .Zoom { action: .Pan { dx: 20.0, dy: -12.0 }, view, revision })
+    assert s.lightbox.zoom.position is .Some(p) && p.x == zoomed.x + 20.0 && p.y == zoomed.y - 12.0
+    assert s.lightbox.data.pixels.is_empty()
+
+    gallery_event(mut s, .Close)
+    assert !showing_picture(s) && s.draft.value() == "Keep this"
+    assert s.attachments.textures.len() == 1 && s.attachments.textures[0].raw == 41u32
+    assert s.attachments.cards[0].image.raw == 23u32
+}
+
+test "a loaded sample has no export controls and rejects keyboard and direct export actions" {
+    let s = sunset_draft()
+    let key = s.draft.files[0].clone()
+    gallery_event(mut s, .Open { key: move key, delivered: false })
+    expect_sunset(s)
+    s.lightbox.data.pixels = []
+    s.lightbox.image = ui.ImageId { raw: 42u32 }
+    let revision = s.lightbox.revision
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    let bar = lightbox_id().child("bar")
+    assert scene.rect_of(bar.child("close").child("button")) is .Some
+    assert scene.rect_of(bar.child("save").child("button")) is .None
+    assert scene.rect_of(bar.child("more").child("button")) is .None
+
+    scene.input_with(mut s, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }, draw, on)
+    gallery_event(mut s, .More { revision })
+    assert !s.lightbox.more
+    gallery_event(mut s, .Copy { revision })
+    assert s.lightbox.save is .None && s.lightbox.png.is_empty()
+    gallery_event(mut s, .Save { revision })
+    assert s.lightbox.save is .None && !s.lightbox.reveal
+    expect_no_photo_request(mut s)
+}
+
+test "a delivered sample pages past notes and reopens without a retained thumbnail" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let start = app.page()
+    choose_sample(mut app.state, true)
+    choose_sample(mut app.state, false)
+    choose_sample(mut app.state, true)
+    app.scene.invalidate()
+    app.frame()
+    app.send()
+    app.settle()
+
+    let page = app.page()
+    let row = start.lines.len()
+    let files = page.lines[row].files
+    assert files.len() == 3 && files[1].preview.is_empty()
+    assert files[0].name == "Alpine Sunset.png"
+    assert files[2].name == "Alpine Moonlight.png"
+    assert app.state.attachments.sent.is_empty() && next_thumbnail(app.state).is_empty()
+    let user = history_id(page.route).index(row).child("user")
+    app.click(user.child(files[2].id))
+    assert showing_picture(app.state) && !app.state.lightbox.failed
+    let night = app.state.lightbox.data
+    assert night.width == 192 && night.height == 120 && night.pixels.len() == 192 * 120 * 4
+    assert night.pixels[0] < night.pixels[2] && night.pixels[3] == 255u8
+    assert night.pixels == selection_pixels(preview_file(true, 2))
+    assert app.state.lightbox.items.len() == 2 && app.state.lightbox.index == 1
+    assert app.state.lightbox.items[1].delivered && app.state.lightbox.items[1].key == files[2].id
+
+    let revision = app.state.lightbox.revision
+    app.input(.Key { key: .Left })
+    expect_sunset(app.state)
+    assert app.state.lightbox.revision != revision && app.state.lightbox.index == 0
+    assert app.state.lightbox.items[0].key == files[0].id
+    app.input(.Key { key: .Escape })
+    assert !showing_picture(app.state)
+    app.click(user.child(files[0].id))
+    expect_sunset(app.state)
+
+    app.state.reader.reply = .Some(move start)
+    check_picture(mut app.state)
+    assert !showing_picture(app.state) && app.state.lightbox.data.pixels.is_empty()
+}
+
+test "retry regenerates the sample after an unsuccessful texture upload" {
+    let s = sunset_draft()
+    let key = s.draft.files[0].clone()
+    gallery_event(mut s, .Open { key: move key, delivered: false })
+    expect_sunset(s)
+    let revision = s.lightbox.revision
+    s.lightbox.data.pixels = []
+    s.lightbox.failed = true
+    gallery_event(mut s, .Retry)
+    assert s.lightbox.revision != revision
+    expect_sunset(s)
+}
+
+test "only canonical sample photo IDs can open in a preview and they cannot open in a live draft" {
+    for key in ["demo-notes-1", "demo-photo-01", first_picture()] {
+        let s = State { demonstration: true }
+        let file = preview_file(true, 1)
+        file.id = key.clone()
+        assert attach_card(mut s, .None, move file)
+        gallery_event(mut s, .Open { key: key.clone(), delivered: false })
+        assert !showing_picture(s)
+    }
+
+    let live = State {}
+    assert attach_card(mut live, .None, preview_file(true, 1))
+    gallery_event(mut live, .Open { key: "demo-photo-1", delivered: false })
+    assert !showing_picture(live)
+}

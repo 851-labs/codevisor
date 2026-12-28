@@ -74,6 +74,6 @@ fn received_files(s: State, route: str, line: Line, width: f32, mut v: ui.View<M
         } else {
             user_chip(s.colors, file.id, file.name, width, mut v)
         }
-        if file.image { image_action(file.preview, file.name, true, mut v) }
+        if file.image { image_action(s, file.preview, file.name, true, mut v) }
     }
 }

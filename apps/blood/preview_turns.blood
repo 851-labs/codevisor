@@ -72,6 +72,7 @@ fn PreviewChat.submit(mut chat: PreviewChat, ticket: str, text: str, now: u64, m
         let _ = chat.lines.remove(0) catch { NotFound {} => return }
         let _ = chat.lines.remove(0) catch { NotFound {} => return }
     }
+    preview_photo_keys(mut files)
     chat.prompt(text, ticket, move files)
     chat.confirmed = ticket.clone()
     let tests = chat.home.example && PickerSearch.new("test").matches(text)

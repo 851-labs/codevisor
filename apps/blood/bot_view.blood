@@ -1,6 +1,6 @@
 namespace codevisor
 
-fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>) {
+fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>, hover: Option<BotHeaderHover> = .None) {
     let width = transcript_width(available)
     let draft = s.active_draft is .Some(i) && editable(s, .Some(i), .None)
     let pending = draft && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some
@@ -27,19 +27,46 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
                     let top = bot_header_height(s, reply, v.width())
                     v.stack("messages", ui.Box { w: .Fixed(available), h: .Fill, pad: ui.Insets { top } }) { mut v =>
                         history(mut v, reply, available, s)
-                        if s.jump_visible { latest_button(s.colors, mut v, reply.route) }
+                        chat_jump_button(s, mut v, reply.route)
                     }
                 }
             } else { reader_status(s.colors, "Loading conversation…", mut v) }
             if !draft && selected is .Some(i) && !list.rows[i].archived && list.thread.is_empty() { readonly(s.colors, mut v) }
         }
-        bot_header(s, selected, sidebar, available, mut v)
+        bot_header(s, selected, sidebar, available, hover, mut v)
     }
     if draft { slim_dock(s, width, mut v) }
 }
 
-priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, mut v: ui.View<Msg>) {
-    v.row("tools", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets { right: 7.0 } }) { mut v =>
+priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, hover: Option<BotHeaderHover>, mut v: ui.View<Msg>) {
+    let header = bot_header_motion(s, selected, sidebar, mut v)
+    if header is .Some(frame) && hover is .Some(band) { frame.backdrop(s.colors, band, mut v) }
+    bot_toolbar(s, sidebar, mut v)
+
+    if !s.directory.thread.is_empty() {
+        thread_heading(s, sidebar, width, mut v)
+        return
+    }
+    let .Some(frame) = header else { return }
+    if sidebar && frame.opacity == 0.0 { return }
+
+    let bot = s.directory.rows[frame.index]
+    let leading = if sidebar { 58.0 } else if s.navigation.bot_access { 186.0 } else { 144.0 }
+    let layout = bot_heading_layout(width, leading)
+    let style = frame.style(layout, width, mut v)
+    let pad = layout.padding(BOT_AVATAR_TOP)
+    v.col("portrait", ui.Box { h: .Fixed(BOT_HEADER_HEIGHT), align: .Center, pad, style }) { mut v =>
+        let portrait = s.directory.images.portrait
+        if portrait.is_none() { bot_avatar(bot, BOT_AVATAR_SIZE, mut v) }
+        else { v.image("avatar", ui.Size { w: BOT_AVATAR_SIZE, h: BOT_AVATAR_SIZE }, portrait) }
+    }
+    if sidebar { v.decorative() }
+    bot_title(s.colors, bot.name, layout, false, mut v, style)
+    if sidebar { v.decorative() }
+}
+
+priv fn bot_toolbar(s: State, sidebar: bool, mut v: ui.View<Msg>) {
+    v.row("tools", ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, pad: ui.Insets { right: 7.0 } }) { mut v =>
         if !sidebar {
             v.spacer("traffic", .Fixed(95.0), .Fill)
             panel_button(s, mut v, .ShowSidebar, "sidebar")
@@ -82,20 +109,6 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, m
             panel_button(s, mut v, .ShowInspector)
         }
     }
-    if !s.directory.thread.is_empty() {
-        thread_heading(s, sidebar, width, mut v)
-        return
-    }
-    if sidebar { return }
-    let .Some(i) = selected else { return }
-    let bot = s.directory.rows[i]
-    let layout = bot_heading_layout(width, if s.navigation.bot_access { 186.0 } else { 144.0 })
-    v.col("portrait", ui.Box { h: .Fixed(74.0), align: .Center, pad: layout.padding(4.0) }) { mut v =>
-        let portrait = s.directory.images.portrait
-        if portrait.is_none() { bot_avatar(bot, 44.0, mut v) }
-        else { v.image("avatar", ui.Size { w: 44.0, h: 44.0 }, portrait) }
-    }
-    bot_title(s.colors, bot.name, layout, false, mut v)
 }
 
 @derive(Copy)
@@ -116,12 +129,15 @@ fn bot_heading_layout(width: f32, leading: f32) -> BotHeading {
     BotHeading { width: size, shift: left * 2.0 + size - width }
 }
 
-fn bot_title(colors: Palette, name: str, layout: BotHeading, voice: bool, mut v: ui.View<Msg>) {
-    let pad = layout.padding(if voice { 13.0 } else { 44.0 })
-    v.col("heading", ui.Box { h: .Fixed(if voice { 52.0 } else { 74.0 }), align: .Center, pad }) { mut v =>
-        let style = v.style(glass(colors, 13.0))
-        v.row("capsule", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style }) { mut v =>
-            compact(mut v, "title", name, 13.0, ui.FACE_SEMIBOLD, std.num.max(1.0, layout.width - 24.0), colors.label)
+fn bot_title(colors: Palette, name: str, layout: BotHeading, voice: bool, mut v: ui.View<Msg>, style: ui.StyleId = ui.StyleId.none()) {
+    let height = if voice { CHAT_TITLEBAR } else { BOT_HEADER_HEIGHT }
+    let top = if voice { (height - BOT_NAME_HEIGHT) * 0.5 } else { BOT_AVATAR_TOP + BOT_AVATAR_SIZE - BOT_NAME_OVERLAP }
+    let inset = 12.0f32
+    v.col("heading", ui.Box { h: .Fixed(height), align: .Center, pad: layout.padding(top), style }) { mut v =>
+        let capsule = v.style(glass(colors, BOT_NAME_HEIGHT * 0.5))
+        let pad = ui.Insets.xy(inset, 0.0)
+        v.row("capsule", ui.Box { w: .Hug, h: .Fixed(BOT_NAME_HEIGHT), align: .Center, pad, style: capsule }) { mut v =>
+            compact(mut v, "title", name, 13.0, ui.FACE_SEMIBOLD, std.num.max(1.0, layout.width - inset * 2.0), colors.label)
         }
     }
 }
@@ -165,13 +181,6 @@ fn bot_outgoing_palette(dark: bool) -> Palette {
 fn outgoing_bot_text(mut v: ui.View<Msg>, prompt: str, layout: (f32, bool)) {
     let (width, dark) = layout
     user_bubble(bot_outgoing_palette(dark), mut v, prompt, width)
-}
-
-fn bot_header_height(s: State, reply: Reply, width: f32) -> f32 {
-    if !s.directory.thread.is_empty() {
-        return if reply.thread_title == "Voice chat" { 52.0 } else { 74.0 }
-    }
-    if s.sidebar && !sidebar_collapsed(s, width) { 52.0 } else { 74.0 }
 }
 
 fn bot_gap(lines: Vec<Line>, i: u64) -> f32 {

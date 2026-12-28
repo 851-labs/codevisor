@@ -23,6 +23,7 @@ enum FindAction {
 }
 
 struct FindPanel {
+    closing: ChatFindSummary = ChatFindSummary {}
     ring: FocusRing = FocusRing {}
     route: str = ""
     source: bool = false
@@ -148,6 +149,7 @@ fn find_action(mut s: State, generation: u64, move action: FindAction, mut cmds:
     match move action {
         .Open { .. } => {}
         .Dismiss => {
+            if !s.find.source { s.find.closing = chat_find_summary(s.find) }
             s.find.open = false
             s.find.reveal = false
             s.find.hits.clear()

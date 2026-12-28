@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn first_picture() -> str { "673007ca-e2c4-45ea-9fa3-248497e65948" }
+fn first_picture() -> str { "673007ca-e2c4-45ea-9fa3-248497e65948" }
 
 priv fn last_picture() -> str { "625dc263-ae59-4d3a-ba4d-f33004691455" }
 
@@ -17,7 +17,7 @@ priv fn sample_gallery() -> State {
     move s
 }
 
-priv fn gallery_event(mut s: State, move action: PictureAction) {
+fn gallery_event(mut s: State, move action: PictureAction) {
     let _ = on(mut s, .Picture { action: move action }, ui.Cmds.new<Msg>())
 }
 

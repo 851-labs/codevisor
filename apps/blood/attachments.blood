@@ -23,7 +23,8 @@ struct FileBatch {
 }
 
 struct Attachments {
-    sample_number: u64 = 0
+    sample_notes: u64 = 0
+    sample_photos: u64 = 0
     enabled: bool = false
     cards: Vec<Attachment> = []
     sent: Vec<SentPicture> = []
@@ -62,8 +63,10 @@ fn choose_files(mut s: State, target: Option<u64>, images: bool) {
     s.attachments.owner = target
     s.attachments.warning = ""
     if s.demonstration {
-        s.attachments.sample_number += 1
-        let sample = preview_file(images, s.attachments.sample_number)
+        if images { s.attachments.sample_photos += 1 }
+        else { s.attachments.sample_notes += 1 }
+        let serial = if images { s.attachments.sample_photos } else { s.attachments.sample_notes }
+        let sample = preview_file(images, serial)
         let _ = attach_card(mut s, target, move sample)
         return
     }

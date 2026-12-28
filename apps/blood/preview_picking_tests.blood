@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn choose_sample(mut s: State, image: bool) {
+fn choose_sample(mut s: State, image: bool) {
     let target = s.active_draft
     let n = file_count(s, target)
     assert can_pick(s, target)

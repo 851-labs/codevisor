@@ -31,6 +31,12 @@ uint64_t codevisor_reduce_motion(void) {
 #endif
 }
 
+uint64_t codevisor_pointer_in_band(uint64_t host, float height) {
+    (void)host;
+    (void)height;
+    return 0;
+}
+
 float codevisor_backing_scale(uint64_t host) {
     (void)host;
     return 1;

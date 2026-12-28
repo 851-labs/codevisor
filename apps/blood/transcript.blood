@@ -196,8 +196,8 @@ fn has_messages(s: State, reply: Reply) -> bool {
 fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: ui.Insets = ui.Insets {}) {
     v.stack("messages", ui.Box { w: .Fixed(available), h: .Fill }) { mut v =>
         history(mut v, reply, available, s, inset)
-        if s.jump_visible { latest_button(s.colors, mut v, reply.route, inset.bottom) }
-        if find_open(s) { chat_find_bar(s, available, mut v, inset.top) }
+        chat_jump_button(s, mut v, reply.route, inset.bottom)
+        chat_find_bar(s, available, mut v, inset.top, s.find.closing)
     }
 }
 

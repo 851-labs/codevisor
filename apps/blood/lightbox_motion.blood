@@ -1,0 +1,46 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum LightboxMotion {
+    Hidden
+    Entering { started: u64, elapsed: u64 }
+    Visible
+}
+
+priv const LIGHTBOX_FADE_NS: u64 = 140_000_000
+priv const LIGHTBOX_HIT_OPACITY: f32 = 0.0001
+
+fn LightboxMotion.begin_frame(mut phase: LightboxMotion, s: State, mut scene: ui.Scene<Msg>, now: u64) {
+    let next = phase.advance(s, scene.motion.pref, now)
+    if next == phase { return }
+
+    let id = lightbox_overlay_id()
+    if next is .Entering { elapsed, .. } {
+        let opacity = lightbox_opacity(elapsed)
+        let pose = motion.Pose { x: opacity, v: 0.0 }
+        scene.motion.animate(id, .Alpha, pose, opacity, now, .Snap)
+    } else if phase is .Entering {
+        scene.motion.drop(id, .Alpha)
+    }
+    phase = next
+    scene.pending = scene.pending.join(.Paint)
+}
+
+priv fn LightboxMotion.advance(phase: LightboxMotion, s: State, pref: ui.MotionPref, now: u64) -> LightboxMotion {
+    if !showing_picture(s) { return .Hidden }
+    if s.pulse.reduced || pref != .Full || now == 0 { return .Visible }
+
+    match phase {
+        .Hidden => .Entering { started: now, elapsed: 0 }
+        .Entering { started, elapsed } => {
+            let age = std.num.max(elapsed, std.u64.saturating_sub(now, started))
+            if age >= LIGHTBOX_FADE_NS { return .Visible }
+            .Entering { started, elapsed: age }
+        }
+        .Visible => .Visible
+    }
+}
+
+priv fn lightbox_opacity(elapsed: u64) -> f32 {
+    let progress = elapsed.to_f32() / LIGHTBOX_FADE_NS.to_f32()
+    std.num.max(LIGHTBOX_HIT_OPACITY, swift_ease_in_out(progress))
+}

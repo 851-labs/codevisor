@@ -1,0 +1,182 @@
+namespace codevisor
+
+priv struct LightboxMotionScene {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+    phase: LightboxMotion = .Hidden
+}
+
+priv fn lightbox_scene(timed: bool = true) -> LightboxMotionScene {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    for key in ["86903960-5f88-423d-9791-0c24fc470af0", "022644d6-173d-46e4-9bb7-5466bad4bdba"] {
+        let file = SelectedFile { id: key.clone(), name: "image.png", width: 1, height: 1, rgba: "AQID/w==" }
+        assert attach_card(mut s, .None, move file)
+    }
+
+    let app = LightboxMotionScene { state: move s, scene: ui.Scene.new<Msg>(1280.0, 819.0) }
+    if timed { app.at(0) } else { app.step() }
+    app.open()
+    move app
+}
+
+priv fn LightboxMotionScene.step(mut app: LightboxMotionScene) {
+    let now = app.scene.now_ns
+    app.phase.begin_frame(app.state, mut app.scene, now)
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+}
+
+priv fn LightboxMotionScene.input(mut app: LightboxMotionScene, move event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    app.step()
+}
+
+priv fn LightboxMotionScene.at(mut app: LightboxMotionScene, ms: u64) {
+    app.input(.Tick { now_ns: 1_000_000_000 + ms * 1_000_000 })
+}
+
+priv fn LightboxMotionScene.open(mut app: LightboxMotionScene) {
+    let card = center_id().child("form").child("card").child("content")
+    let tile = card.child("attachments").child(app.state.draft.files[0]).child("crop")
+    app.click(tile)
+    assert showing_picture(app.state)
+}
+
+priv fn LightboxMotionScene.load(mut app: LightboxMotionScene) {
+    app.state.lightbox.image = ui.ImageId { raw: 3u32 }
+    app.state.lightbox.data = PictureData { width: 1152, height: 700 }
+    app.scene.invalidate()
+    app.step()
+}
+
+priv fn LightboxMotionScene.click(mut app: LightboxMotionScene, id: ui.Id) {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return }
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn LightboxMotionScene.alpha(app: LightboxMotionScene, id: ui.Id) -> f32 {
+    let .Some(node) = app.scene.slab.shown.find(id) else { assert false; return 0.0 }
+    app.scene.slab.shown.alpha[node]
+}
+
+test "the lightbox fades the shade, controls and arriving image together over 140 ms" {
+    let app = lightbox_scene()
+    let overlay = lightbox_overlay_id()
+    let viewport = lightbox_id().child("viewport")
+    let close = lightbox_id().child("bar").child("close").child("button")
+    let next = overlay.child("row").child("next").child("step").child("button")
+    assert app.alpha(overlay) > 0.0 && app.alpha(overlay) < 0.001
+    assert app.scene.focused() == close && app.scene.control(next) is .Some
+    assert app.scene.control(draft_id(.None)) is .None
+    assert app.scene.rect_of(viewport.child("loading")) is .Some
+
+    app.at(35)
+    assert (app.alpha(overlay) - 0.12916).abs() < 0.0001
+    app.load()
+    app.at(70)
+    for id in [overlay, overlay.child("backdrop"), lightbox_id(), close, next, viewport.child("picture")] {
+        assert (app.alpha(id) - 0.5).abs() < 0.0001
+    }
+    assert app.scene.focused() == close
+
+    app.at(139)
+    assert app.alpha(overlay) > 0.999 && app.alpha(overlay) < 1.0
+    app.at(140)
+    assert app.alpha(overlay) == 1.0 && app.alpha(viewport.child("picture")) == 1.0
+    app.input(.Key { key: .Right })
+    assert app.state.lightbox.index == 1 && app.alpha(overlay) == 1.0
+}
+
+test "a composited lightbox fades once and keeps the zoom anchor and viewport fixed" {
+    let app = lightbox_scene()
+    app.scene.slab.shown.rotation_supported = true
+    app.scene.slab.prev.rotation_supported = true
+    app.load()
+    let viewport = lightbox_id().child("viewport")
+    let image = viewport.child("picture")
+    let bounds = ui.Rect.new(64.0, 83.0, 1152.0, 700.0)
+    assert app.scene.rect_of(image) == .Some(bounds)
+
+    let zoom = PictureAction.Zoom {
+        action: .Toggle { x: 288.0, y: 175.0 }
+        view: ui.Size { w: bounds.w, h: bounds.h }
+        revision: app.state.lightbox.revision
+    }
+    ui.dispatch_with(mut app.scene, mut app.state, .Picture { action: move zoom }, draw, on)
+    app.step()
+    let zoomed = ui.Rect.new(-224.0, -92.0, 2304.0, 1400.0)
+    assert app.scene.rect_of(image) == .Some(zoomed)
+    app.at(70)
+    assert (app.scene.slab.shown.group_alpha - 0.5).abs() < 0.0001
+    assert app.alpha(image) == 1.0
+    assert app.scene.rect_of(viewport) == .Some(bounds) && app.scene.rect_of(image) == .Some(zoomed)
+    app.at(140)
+    assert app.scene.slab.shown.group_alpha == 1.0 && app.scene.rect_of(image) == .Some(zoomed)
+}
+
+test "the menu, picture and backdrop keep their hit order from the first frame through dismissal" {
+    let app = lightbox_scene()
+    app.load()
+    let overlay = lightbox_overlay_id()
+    let more = lightbox_id().child("bar").child("more").child("button")
+    let viewport = lightbox_id().child("viewport")
+    assert app.scene.pick(.Control, 10.0, 10.0) is .Some(hit) && hit.target.owner.key == overlay.child("backdrop").bits
+    assert app.scene.pick(.Control, 320.0, 300.0) is .Some(hit) && hit.target.owner.key == viewport.bits
+    app.click(more)
+    assert app.state.lightbox.more
+    app.at(35)
+    let outside = overlay.child("row").child("panel").child("choices").child("outside")
+    assert app.scene.pick(.Control, 320.0, 300.0) is .Some(hit) && hit.target.owner.key == outside.bits
+    app.input(.Key { key: .Escape })
+    assert !app.state.lightbox.more && app.scene.focused() == more
+
+    app.click(overlay.child("row").child("next").child("step").child("button"))
+    assert app.state.lightbox.index == 1
+    app.state.lightbox.failed = true
+    app.scene.invalidate()
+    app.at(70)
+    app.click(viewport.child("retry"))
+    assert app.scene.rect_of(viewport.child("loading")) is .Some
+    app.at(105)
+    assert (app.alpha(overlay) - 0.87084).abs() < 0.0001
+
+    app.input(.Down { x: 10.0, y: 10.0 })
+    app.input(.Up { x: 10.0, y: 10.0 })
+    assert app.scene.rect_of(overlay) is .None && app.scene.focused() == draft_id(.None)
+
+    app.open()
+    assert app.alpha(overlay) < 0.001
+    app.at(175)
+    assert (app.alpha(overlay) - 0.5).abs() < 0.0001
+    app.input(.Key { key: .Escape })
+    assert app.scene.rect_of(overlay) is .None && app.scene.focused() == draft_id(.None)
+}
+
+test "untimed, reduced and instant lightboxes stay fully visible when full motion resumes" {
+    let overlay = lightbox_overlay_id()
+    let still = lightbox_scene(false)
+    assert still.alpha(overlay) == 1.0
+    still.at(0)
+    assert still.alpha(overlay) == 1.0
+
+    for pref in [ui.MotionPref.Instant, ui.MotionPref.Reduced, ui.MotionPref.Full] {
+        let app = lightbox_scene()
+        app.at(35)
+        assert app.alpha(overlay) < 0.5
+        app.scene.prefer(pref)
+        app.state.pulse.reduced = pref == .Full
+        app.step()
+        assert app.alpha(overlay) == 1.0
+        app.input(.Key { key: .Escape })
+        app.open()
+        assert app.alpha(overlay) == 1.0
+        app.scene.prefer(.Full)
+        app.state.pulse.reduced = false
+        app.at(70)
+        assert app.alpha(overlay) == 1.0
+    }
+}

@@ -1,0 +1,21 @@
+namespace codevisor
+
+test "Playground requests native focus return only for a local close with a distinct owner" {
+    let lab = Lab {}
+    let close = ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 0u32, a: 0, b: 0, t_ns: 1 }
+    let blur = ui.engine.HostEvent { kind: ui.engine.EV_BLUR, ..close }
+    assert lab.poll_status(true, [blur], 17, 29) == .Open
+    assert lab.poll_status(false, [close], 17, 29) == LabStatus.CloseAndRestore { owner: 17, child: 29 }
+    assert lab.poll_status(false, [close], 0, 29) == .Closed
+    assert lab.poll_status(false, [close], 17, 0) == .Closed
+    assert lab.poll_status(false, [close], 29, 29) == .Closed
+}
+
+test "Application quit wins over a simultaneous Playground close and cancellation leaves it usable" {
+    let lab = Lab { closed: true }
+    let close = ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 0u32, a: 0, b: 0, t_ns: 1 }
+    let quit = ui.engine.HostEvent { mods: ui.QUIT_APP, ..close }
+    let focus = ui.engine.HostEvent { kind: ui.engine.EV_FOCUS, ..close }
+    assert lab.poll_status(false, [close, quit], 17, 29) == .ApplicationQuit
+    assert lab.poll_status(true, [focus], 17, 29) == .Open
+}
