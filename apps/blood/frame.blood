@@ -370,19 +370,6 @@ fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     move scene
 }
 
-fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost, std.sys.Clock } {
-    if source.is_empty() { return true }
-    if !window.reload_shaders(source) { return false }
-    let data: [u8; 128] = [0u8; 128]
-    for i in 0..2000 {
-        let status = window.shader_reload_status(mut data)
-        if status.state == ui.SHADER_RELOAD_OK { return true }
-        if status.state == ui.SHADER_RELOAD_ERROR { return false }
-        std.time.sleep(std.time.millis(5))
-    }
-    false
-}
-
 fn render_frame(move frame: Frame, path: str, move picture: PictureData, move thumbnails: Vec<ChatThumbnail>) -> u8 needs { SyntaxHost, ui.WindowHost, SystemAppearance, std.sys.Clock } {
     if !valid_frame_hover(frame) { return 2u8 }
     if frame.settings && frame.palette_query is .Some { return 2u8 }

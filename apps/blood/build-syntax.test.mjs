@@ -36,3 +36,12 @@ test("native archives depend on contents and tool settings including same-size e
   utimesSync(file, 10, 10)
   assert.notEqual(stamp(settings, [file]), first)
 })
+
+test("a same-length change to the embedded material invalidates its native archive", () => {
+  const settings = ["clang"]
+  const archived = (shader, arch) =>
+    stamp(settings, [], { bytes: Buffer.from(shader), flags: ["-arch", arch] })
+  assert.notEqual(archived("fill", "arm64"), archived("blur", "arm64"))
+  assert.notEqual(archived("fill", "arm64"), archived("fill", "x86_64"))
+  assert.notEqual(stamp(settings, []), archived("", "arm64"))
+})

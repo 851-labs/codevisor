@@ -223,3 +223,18 @@ test "Chat glass changes with the actual image crossing the toolbar in both dire
     app.draw_page()
     assert app.s.titlebar == ChatGlass {}
 }
+
+test "Chat glass eases into media coverage and stays stable beyond half the title bar" {
+    let s = State {}
+    let text = chat_titlebar(s).frost
+    s.titlebar.coverage = 0.125
+    let first = chat_titlebar(s).frost
+    s.titlebar.coverage = 0.25
+    let middle = chat_titlebar(s).frost
+    s.titlebar.coverage = 0.5
+    let image = chat_titlebar(s).frost
+    s.titlebar.coverage = 1.0
+    assert image == chat_titlebar(s).frost
+    assert image < middle && middle < first && first < text
+    assert text - first < first - middle
+}

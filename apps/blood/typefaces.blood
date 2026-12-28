@@ -36,3 +36,32 @@ fn TextPipeline.check(mut pipeline: TextPipeline, mut window: ui.Window, mut sce
     pipeline.loading = status.state == ui.SHADER_RELOAD_BUSY
     if status.state == ui.SHADER_RELOAD_OK { scene.invalidate() }
 }
+
+fn embedded_metal() -> str needs { SystemAppearance } {
+    if !std.os.macos() { return "" }
+    let empty: [u8; 1] = [0u8; 1]
+    let length = SystemAppearance.metal(mut empty)
+    if length == 0 || length > 200000 { return "" }
+    let buffer = std.buf.filled<u8>(length, 0u8)
+    let data = std.buf.slice_mut<u8>(mut buffer, 0, length)
+    if SystemAppearance.metal(mut data) != length { return "" }
+    std.bytes.to_str(data) ?? ""
+}
+
+fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost, std.sys.Clock, SystemAppearance } {
+    if !source.is_empty() { return load_metal(mut window, source) }
+    load_metal(mut window, embedded_metal())
+}
+
+priv fn load_metal(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost, std.sys.Clock } {
+    if source.is_empty() { return true }
+    if !window.reload_shaders(source) { return false }
+    let data: [u8; 128] = [0u8; 128]
+    for i in 0..2000 {
+        let status = window.shader_reload_status(mut data)
+        if status.state == ui.SHADER_RELOAD_OK { return true }
+        if status.state == ui.SHADER_RELOAD_ERROR { return false }
+        std.time.sleep(std.time.millis(5))
+    }
+    false
+}

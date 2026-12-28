@@ -15,12 +15,15 @@ import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { grammarFiles, root, vendor } from "../desktop/syntax/grammars.mjs"
+import { compileMetal, metalBytes } from "./bundle-metal.mjs"
+import { macTypography } from "./typography.mjs"
 
 const script = fileURLToPath(import.meta.url)
+const metalSource = fileURLToPath(new URL("./bundle-metal.mjs", import.meta.url))
 const syntaxHost = fileURLToPath(new URL("./syntax_host.cpp", import.meta.url))
 const native = fileURLToPath(new URL("../desktop/syntax", import.meta.url))
 
-export function stamp(settings, files) {
+export function stamp(settings, files, metal) {
   const hash = createHash("sha256")
   hash.update(JSON.stringify(settings))
   for (const file of files) {
@@ -29,6 +32,10 @@ export function stamp(settings, files) {
     if (!info.isFile()) throw new Error("Unexpected native syntax input")
     hash.update(JSON.stringify([file, info.size]))
     hash.update(readFileSync(file))
+  }
+  if (metal) {
+    hash.update(JSON.stringify([metal.flags, metal.bytes.length]))
+    hash.update(metal.bytes)
   }
   return hash.digest("hex")
 }
@@ -67,7 +74,7 @@ async function compile(tool, args) {
   if (code !== 0) throw new Error(tool + " could not build the syntax library")
 }
 
-async function library(folder, name, inputsForCache, compiler, flags, prepare) {
+async function library(folder, name, inputsForCache, compiler, flags, prepare, metal) {
   const revision = stamp(
     [
       process.platform,
@@ -78,7 +85,8 @@ async function library(folder, name, inputsForCache, compiler, flags, prepare) {
       outputOf(compiler, ["--version"]),
       flags
     ],
-    [script, ...inputsForCache]
+    [script, ...inputsForCache],
+    metal
   )
   const directory = join(folder, name + "-" + revision)
   const output = join(directory, "lib" + name + ".a")
@@ -100,6 +108,7 @@ async function library(folder, name, inputsForCache, compiler, flags, prepare) {
     )
     for (const job of jobs) if (job.status === "rejected") throw job.reason
 
+    if (metal) objects.push(compileMetal(work, metal.flags, metal.bytes))
     const archive = join(work, "library.a")
     await compile("ar", ["rcs", archive, ...objects])
     mkdirSync(directory, { recursive: true })
@@ -114,7 +123,13 @@ export async function buildSyntax(output, tool) {
   if (process.platform === "win32") return []
   const folder = join(dirname(output), "syntax")
   mkdirSync(folder, { recursive: true })
-  const includes = ["-fPIC", "-I", join(vendor, "runtime/lib/include"), ...target(tool)]
+  const flags = ["-fPIC", ...target(tool)]
+  const includes = [...flags, "-I", join(vendor, "runtime/lib/include")]
+  let metal
+  if (process.platform === "darwin") {
+    const shader = await macTypography(tool, dirname(script))
+    metal = { flags, bytes: metalBytes(shader, process.env.CI) }
+  }
   const grammars = await library(
     folder,
     "codevisor_grammars",
@@ -137,6 +152,7 @@ export async function buildSyntax(output, tool) {
     "codevisor_syntax",
     [
       syntaxHost,
+      ...(metal ? [metalSource] : []),
       ...sources(native),
       ...sources(join(root, "Resources/Queries")),
       ...sources(themes),
@@ -149,7 +165,8 @@ export async function buildSyntax(output, tool) {
       const { syntaxAssets } = await import("../desktop/syntax/assets.mjs")
       writeFileSync(join(dir, "syntax-assets.hpp"), syntaxAssets())
       return [join(native, "query.cpp"), syntaxHost]
-    }
+    },
+    metal
   )
   return [syntax, grammars]
 }

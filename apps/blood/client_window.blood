@@ -2,7 +2,7 @@ namespace codevisor
 
 @derive(Copy, Eq) enum ClientSession { Offline, Connected, Preview }
 
-fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host, std.tasks.Tasks, std.sys.Stdio } {
+fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host, std.tasks.Tasks, std.sys.Stdio, std.sys.Clock } {
     let headless = !capture.is_empty()
     let mode = if headless { ui.SurfaceMode.Headless { scale: .Scale1x } } else { workspace_mode() }
     let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
@@ -34,6 +34,7 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 n
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let _ = scene.eph.focus_to(draft_id(state.active_draft))
     if headless {
+        if !ready_type(mut window, launch.metal) { return 5u8 }
         scene.prefer(.Instant)
         let reading = Reading {}
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
@@ -41,6 +42,7 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 n
         if !window.screenshot(capture) { return 4u8 }
         return 0u8
     }
-    serve(mut window, mut scene, mut state, live, launch.metal)
+    let metal = if launch.metal.is_empty() { embedded_metal() } else { move launch.metal }
+    serve(mut window, mut scene, mut state, live, metal)
     0u8
 }

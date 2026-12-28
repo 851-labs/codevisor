@@ -1,6 +1,7 @@
 namespace codevisor
 
 extern service SystemAppearance {
+    fn metal(mut out: [u8]) -> u64 = "codevisor_metal_source"
     fn file_actions() -> u64 = "codevisor_file_actions"
     fn file_panel_ended(host: u64) = "codevisor_file_panel_ended"
     fn clipboard_revision() -> u64 = "codevisor_clipboard_revision"
