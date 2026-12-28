@@ -72,7 +72,7 @@ public actor CloudTunnelEndpoint {
 
   private let credentialStore: any CloudCredentialStore
   private let trustAnchorsPem: [String]
-  private let bindEndpoint: @Sendable (NetEndpointConfig) async throws -> NetEndpointHandle
+  private let binder: CloudTunnelBinding
   private var config: CloudTunnelConfig?
   private var binding: Task<NetEndpointHandle?, Never>?
   private var generation: UInt64 = 0
@@ -93,7 +93,7 @@ public actor CloudTunnelEndpoint {
     sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
   ) {
     self.credentialStore = credentialStore
-    self.bindEndpoint = bindEndpoint
+    binder = CloudTunnelBinding(bind: bindEndpoint, sleep: sleep)
     self.trustAnchorsPem = trustAnchorsPem
     self.firstConfigWait = firstConfigWait
     self.sleep = sleep
@@ -144,13 +144,15 @@ public actor CloudTunnelEndpoint {
   }
 
   private func currentEndpoint() async -> NetEndpointHandle? {
-    let attempt = binding
-    let handle = await attempt?.value
-    guard binding == attempt else { return await binding?.value }
-    if let handle { return handle }
-    guard let desired = desiredBinding else { return nil }
-    replaceBinding(with: desired)
-    return await binding?.value
+    let initialGeneration = generation
+    while true {
+      let attempt = binding
+      let handle = await attempt?.value
+      guard binding == attempt else { continue }
+      if let handle { return handle }
+      guard generation == initialGeneration, let desired = desiredBinding else { return nil }
+      replaceBinding(with: desired)
+    }
   }
 
   public func rebuild() {
@@ -168,7 +170,8 @@ public actor CloudTunnelEndpoint {
   }
 
   public func networkChanged() async {
-    guard let handle = await binding?.value else { return }
+    let attempt = binding
+    guard let handle = await attempt?.value, binding == attempt else { return }
     await handle.networkChange()
   }
 
@@ -208,18 +211,10 @@ public actor CloudTunnelEndpoint {
     let requestGeneration = generation
     let previous = binding
     let endpointConfig = desired.flatMap(endpointConfig(for:))
-    let bindEndpoint = bindEndpoint
     binding = Task {
-      if let handle = await previous?.value { await handle.close() }
+      if let previous { await binder.retire(previous) }
       guard generation == requestGeneration, let endpointConfig else { return nil }
-      do {
-        let handle = try await bindEndpoint(endpointConfig)
-        Log.cloud.notice("Tunnel endpoint up as \(handle.endpointId(), privacy: .public)")
-        return handle
-      } catch {
-        Log.cloud.error("Tunnel endpoint failed to bind: \(String(describing: error), privacy: .public)")
-        return nil
-      }
+      return await binder.open(endpointConfig)
     }
   }
 
