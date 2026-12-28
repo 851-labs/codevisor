@@ -1,8 +1,8 @@
 namespace codevisor
 
-fn rich_line(colors: Palette, mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, quoted: Option<Passage> = .None, dx: f32 = 0.0, dy: f32 = 0.0) {
+fn rich_line(colors: Palette, mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, quoted: Option<Passage> = .None, dx: f32 = 0.0, dy: f32 = 0.0, shades: Vec<StreamShade> = []) {
     let spans = inline_runs(text)
-    styled_line(colors, mut v, text, spans, width, kind, level, route, marks, quoted, dx, dy)
+    styled_line(colors, mut v, text, spans, width, kind, level, route, marks, quoted, dx, dy, shades)
 }
 
 fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
@@ -49,7 +49,7 @@ fn run_style(colors: Palette, kind: Role, level: u64, style: StyleRun) -> ui.Sty
     base
 }
 
-fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, quoted: Option<Passage> = .None, dx: f32 = 0.0, dy: f32 = 0.0) {
+fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, quoted: Option<Passage>, dx: f32, dy: f32, shades: Vec<StreamShade>) {
     let font = run_font(kind, level, .Plain)
     let pitch = font.line_height
     if spans.is_empty() {
@@ -59,13 +59,13 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
 
     let length = run_width(mut v, text, spans, kind, level)
     if marks.is_empty() && length <= width {
-        run_row(colors, mut v, text, spans, kind, level, pitch, route, quoted)
+        run_row(colors, mut v, text, spans, kind, level, pitch, route, quoted, shades)
         return
     }
 
     let needs_rows = !(kind is .Fence) && (spans.len() > 1 || spans[0].style is .Strikethrough)
     if !marks.is_empty() || needs_rows {
-        marked_runs(colors, mut v, text, spans, width, kind, level, route, marks, length, quoted)
+        marked_runs(colors, mut v, text, spans, width, kind, level, route, marks, length, quoted, shades)
         return
     }
 
@@ -77,10 +77,15 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
             paint_passage(colors, mut v, visible, rows[i], range, face, dx, dy + i.to_f32() * pitch, pitch, colors.surface)
         }
     }
-    let style = v.style(run_style(colors, kind, level, spans[0].style))
-    v.text_box("wrapped", visible, .Fill, .Hug, style)
-    link_action(mut v, text, spans[0].style, route)
-    if kind is .Heading { v.describe_heading() }
+    let base = run_style(colors, kind, level, spans[0].style)
+    let fading = !shades.is_empty() && spans.len() == 1 && !v.rtl() && stream_forward(visible)
+    v.stack("paragraph", ui.Box { align: .Start }) { mut v =>
+        let style = if fading { v.style(ui.Style { color: .Some(ui.Color.from_rgb(0, 0.0)), ..base }) } else { v.style(base) }
+        v.text_box("wrapped", visible, .Fill, .Hug, style)
+        link_action(mut v, text, spans[0].style, route)
+        if kind is .Heading { v.describe_heading() }
+        if fading { stream_paragraph(mut v, text, spans[0], width, base, shades) }
+    }
 }
 
 fn run_width(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64) -> f32 {
@@ -93,23 +98,26 @@ fn run_width(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level:
     length
 }
 
-fn run_row(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, pitch: f32, route: str, quoted: Option<Passage> = .None) {
+fn run_row(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, pitch: f32, route: str, quoted: Option<Passage>, shades: Vec<StreamShade>) {
     let align = if kind is .Heading { ui.Align.Start } else { ui.Align.Center }
     v.row("row", ui.Box { h: .Fixed(pitch), align }) { mut v =>
         let raw = raw_passage(quoted, spans)
         if raw is .Some(range) {
             paint_spans(colors, mut v, text, spans, kind, level, range)
         }
-        render_runs(colors, mut v, text, spans, kind, level, route, raw)
+        render_runs(colors, mut v, text, spans, kind, level, route, raw, shades)
     }
 }
 
-fn render_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, route: str, quoted: Option<Passage>) {
+fn render_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, route: str, quoted: Option<Passage>, shades: Vec<StreamShade>) {
     paint_strikethrough(colors, mut v, text, spans, kind, level)
     for i in 0..spans.len() {
         let span = spans[i]
         let base = run_style(colors, kind, level, span.style)
-        let style = v.style(passage_style(base, colors, span, quoted))
+        let appearance = passage_style(base, colors, span, quoted)
+        let style = if shades.is_empty() { v.style(appearance) } else {
+            stream_style(mut v, text, span, appearance, i, shades)
+        }
         v.text("run-${i}", text[span.start..span.end], style)
         link_action(mut v, text, span.style, route)
         if kind is .Heading { v.describe_heading() }

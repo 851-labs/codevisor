@@ -1,0 +1,162 @@
+namespace codevisor
+
+priv fn incoming_line(text: str, final: bool = false, id: str = "answer") -> Reply {
+    let prompt = Line { user: true, text: "Ask" }
+    let lines: Vec<Line> = [move prompt, Line { user: false, message: id.clone(), text: text.clone(), streaming: !final }]
+    Reply { route: "chat", ok: true, lines: move lines, following: !final }
+}
+
+priv fn initial_page() -> Reader {
+    let page = Reply { route: "chat", ok: true, lines: [Line { user: true, text: "Ask" }] }
+    let reader = Reader { wanted: "chat", reply: .Some(move page) }
+    assert !reader.advance_words(10, true)
+    move reader
+}
+
+test "streaming replies settle on the same message and do not restart after remeasurement" {
+    let reader = initial_page()
+    reader.reply = .Some(incoming_line("Hello"))
+    assert reader.advance_words(100, true)
+    assert reader.stream.timing.opacity(0, 100) == 0.0
+    assert !reader.advance_words(100, true)
+    assert reader.advance_words(155, true)
+    let before = reader.stream.timing.opacity(0, 155)
+    assert (before - 0.30448).abs() < 0.0001
+    let page = incoming_line("Hello world")
+    page.lines.drop_front(1)
+    reader.reply = .Some(move page)
+    assert reader.advance_words(155, true)
+    let owner = ui.key("reply").child("chat").child("answer").index(0)
+    assert reader.stream.matches(owner, "Hello world")
+    assert reader.stream.timing.opacity(0, 155) == before
+    assert reader.stream.timing.opacity(6, 155) == 0.0
+
+    reader.reply = .Some(incoming_line("Hello world", true))
+    assert reader.advance_words(160, true)
+    assert reader.stream.timing.opacity(0, 160) > before
+    assert reader.advance_words(2000, true)
+    assert !reader.stream.playing && !reader.advance_words(2010, true)
+    assert reader.stream.source.is_empty()
+    assert !reader.advance_words(2020, true)
+}
+
+test "streaming restoration and Reduce Motion show existing words immediately" {
+    let reader = Reader { wanted: "chat", reply: .Some(incoming_line("Read")) }
+    assert !reader.advance_words(100, true)
+    reader.reply = .Some(incoming_line("Read me"))
+    assert reader.advance_words(200, true)
+    assert reader.stream.timing.opacity(0, 200) == 1.0
+    assert reader.stream.timing.opacity(5, 200) == 0.0
+    assert reader.advance_words(210, false)
+    assert !reader.stream.playing && !reader.advance_words(230, true)
+    reader.reply = .Some(incoming_line("Read me twice"))
+    assert reader.advance_words(280, true)
+    assert reader.stream.timing.opacity(5, 280) == 1.0
+    assert reader.stream.timing.opacity(8, 280) == 0.0
+    reader.wanted = "other"
+    assert reader.advance_words(285, true)
+    assert !reader.stream.playing && reader.stream.source.is_empty()
+}
+
+test "streaming words map through Markdown, headings and fences without replaying markers" {
+    let reader = Reader { wanted: "chat", reply: .Some(incoming_line("## H\nRead **this**")) }
+    assert !reader.advance_words(100, true)
+    reader.reply = .Some(incoming_line("## H\nRead **this** now.\n~~~txt\ncontents\n~~~\n- And `later`"))
+    assert reader.advance_words(200, true)
+    let raw = "Read **this** now."
+    let first = reader.stream.shades(1, raw, inline_runs(raw))
+    assert first.len() == 1 && first[0].alpha == 0.0
+    assert raw[first[0].start..first[0].end] == "now."
+    let last = "And `later`"
+    let more = reader.stream.shades(3, last, inline_runs(last))
+    assert more.len() == 2 && more[0].start == 0 && more[1].end == last.len() - 1
+    assert reader.stream.shades(0, "H", inline_runs("H")).is_empty()
+}
+
+priv struct AnswerSample {
+    s: State = State {}
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(600.0, 300.0)
+    shell: ui.FakeShell = ui.FakeShell {}
+    frame: ui.engine.FrameBuffers = ui.engine.FrameBuffers.empty()
+}
+
+priv fn draw_answer_sample(s: State, mut v: ui.View<Msg>) {
+    let .Some(page) = s.reader.reply else { return }
+    let w = v.width()
+    message_row(s, mut v, page.lines[1], w, page.route, 1)
+}
+
+priv fn AnswerSample.advance(mut app: AnswerSample, ms: u64) {
+    begin_stream_frame(mut app.s, mut app.scene, ms)
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw_answer_sample)
+    let slab = app.scene.slab
+    app.frame.ensure_for(slab.v.decl, slab.shown)
+    ui.engine.encode_gpu(slab.v.decl, slab.shown, if app.s.colors.dark { .Dark } else { .Light }, mut app.frame)
+}
+
+priv fn AnswerSample.expect_ink(app: AnswerSample, text: str, faces: u64) {
+    let previous = 256u64
+    let found = 0u64
+    let right: f32 = 0.0
+    for run in app.frame.runs {
+        if run.rgba[3] == 0 { continue }
+        let start = run.byte_off.to_u64()
+        let end = start + run.byte_len.to_u64()
+        let value = std.bytes.to_str(app.scene.slab.v.decl.bytes[start..end]) ?? ""
+        if value != text { continue }
+        assert run.rgba[3].to_u64() < previous
+        if faces > 1 {
+            let clip = working_clip(app.frame, run)
+            assert clip.w > 0.0 && clip.h > 0.0
+            if found > 0 { assert (right - clip.x).abs() < 0.01 }
+            right = clip.right()
+        }
+        previous = run.rgba[3].to_u64()
+        found += 1
+    }
+    assert found == faces
+}
+
+test "streaming uses intact shaped runs and fixed hit regions when painting different word opacities" {
+    let app = AnswerSample {}
+    app.s.reader = initial_page()
+    let text = "**AV office** and [hello world](doc.md)"
+    app.s.reader.reply = .Some(incoming_line(text))
+    let row = ui.key("answer").child("body").index(0).child("row")
+    let strong = row.child("run-0")
+    let link = row.child("run-2")
+    app.advance(100)
+    let label = work_rect(app.scene, strong)
+    let action = work_rect(app.scene, link)
+    assert label.w > 0.0 && action.x > label.right()
+    assert app.scene.control(link) is .Some
+    assert app.scene.a11y.speak(link).contains("hello world")
+    app.advance(220)
+    app.expect_ink("AV office", 2)
+    assert work_rect(app.scene, strong) == label && work_rect(app.scene, link) == action
+    assert app.scene.a11y.speak(link).contains("hello world")
+    app.advance(3000)
+    app.expect_ink("AV office", 1)
+    assert work_rect(app.scene, strong) == label && work_rect(app.scene, link) == action
+    assert app.scene.control(link) is .Some
+    assert app.scene.rect_of(row.child("fade-0")) is .None
+}
+
+test "streaming in a narrow chat keeps one stable wrapped height across final confirmation" {
+    let app = AnswerSample { scene: ui.Scene.new<Msg>(164.0, 380.0) }
+    app.s.reader = initial_page()
+    let text = "A long row needs to wrap into several lines. It should not jump when the reply stops."
+    app.s.reader.reply = .Some(incoming_line(text))
+    app.advance(100)
+    let body = ui.key("answer").child("body")
+    let flow = work_rect(app.scene, body)
+    assert flow.h > 60.0
+    app.advance(180)
+    assert work_rect(app.scene, body) == flow
+    app.s.reader.reply = .Some(incoming_line(text, true))
+    app.advance(190)
+    assert work_rect(app.scene, body) == flow
+    app.advance(5000)
+    assert work_rect(app.scene, body).h == flow.h
+    assert work_rect(app.scene, body) == flow
+}

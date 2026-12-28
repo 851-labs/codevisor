@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json) struct Line {
     user: bool
     notice: bool = false
+    streaming: bool = false
     seconds: i64 = -1
     text: str
     detail: str = ""

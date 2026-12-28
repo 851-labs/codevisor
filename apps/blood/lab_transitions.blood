@@ -1,0 +1,298 @@
+namespace codevisor
+
+struct LabTransitions {
+    sections: Vec<TransitionSection> = transition_sections()
+    selected: str = "shortcuts"
+    opening: bool = true
+    elapsed: u64 = 40
+}
+
+enum LabTransition {
+    Section { index: u64, expanded: Option<bool> }
+    ToggleAll
+    Select { id: str }
+    Direction { opening: bool }
+    Seek { ms: u64 }
+}
+
+priv struct TransitionSection {
+    title: str
+    expanded: bool = true
+    rows: Vec<Workspace>
+}
+
+priv const TRANSITION_GAP: f32 = 18.0
+priv const TRANSITION_STAGE: f32 = 290.0
+priv const TRANSITION_END: u64 = 200
+priv const TRANSITION_STEPS: u64 = 50
+
+fn lab_transitions(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let stacked = w < 700.0
+    let width = if stacked { w } else { (w - TRANSITION_GAP) * 0.5 }
+    let card = lab_motion_card(lab.app.colors, width, mut v)
+    let inner = width - LAB_MOTION_INSET * 2.0
+    let box = ui.Box { gap: TRANSITION_GAP }
+    let examples = if stacked { v.open_col("examples", box) } else { v.open_row("examples", box) }
+    v.col("sidebar", card) { mut v => transition_sidebar(lab, inner, mut v) }
+    v.col("timing", card) { mut v =>
+        let stamp = ui.Stamp.stamp((inner, lab.app.colors.dark, lab.transitions.opening, lab.transitions.elapsed))
+        if v.begin_memo("timing", stamp) is .Some(group) {
+            transition_timing(lab, inner, mut v)
+            v.end_memo(move group)
+        }
+    }
+    v.end(move examples)
+}
+
+fn lab_transitions_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if lab.closed || lab.page != .Motion { return }
+    let .Lab { action } = move msg else { return }
+    let .Transition { event } = move action else { return }
+    match move event {
+        .Section { index, expanded } => {
+            if index >= lab.transitions.sections.len() { return }
+            let open = lab.transitions.sections[index].expanded
+            lab.transitions.sections[index].expanded = expanded ?? (!open)
+        }
+        .ToggleAll => {
+            let open = !lab.transitions.all_open()
+            for i in 0..lab.transitions.sections.len() { lab.transitions.sections[i].expanded = open }
+        }
+        .Select { id } => lab.transitions.selected = move id
+        .Direction { opening } => lab.transitions.opening = opening
+        .Seek { ms } => lab.transitions.elapsed = std.num.min(ms, TRANSITION_END)
+    }
+}
+
+priv fn transition_message(move event: LabTransition) -> Msg {
+    .Lab { action: .Transition { event: move event } }
+}
+
+priv fn transition_sections() -> Vec<TransitionSection> {
+    [
+        TransitionSection { title: "Pinned", rows: [
+            Workspace { id: "icons", name: "Refine toolbar icons", project: "Atlas" },
+            Workspace { id: "search", name: "Search results", project: "Harbor", mark: "unread" },
+            Workspace { id: "palette", name: "Dark mode palette", project: "Lumen" }
+        ] },
+        TransitionSection { title: "Workspaces", rows: [
+            Workspace { id: "shortcuts", name: "Keyboard shortcuts", project: "Atlas" },
+            Workspace { id: "preview", name: "Preview attachments", project: "Harbor" }
+        ] }
+    ]
+}
+
+priv fn LabTransitions.all_open(state: LabTransitions) -> bool {
+    for section in state.sections {
+        if !section.expanded { return false }
+    }
+    true
+}
+
+priv fn transition_sidebar(lab: Lab, width: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let state = lab.transitions
+    v.row("header", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+        lab_motion_title(c, "Sidebar sections", mut v)
+        let title = if state.all_open() { "Collapse all" } else { "Expand all" }
+        sheet_pill(c, "all", title, 104.0, .Cancel, true, transition_message(.ToggleAll), mut v)
+    }
+
+    let reduced = lab.motion_reduced()
+    let panel = v.style(ui.Style { radius: 12.0, bg: .Some(ink(c.panel)) })
+    let box = ui.Box { h: .Fixed(TRANSITION_STAGE), pad: ui.Insets.xy(10.0, 8.0), style: panel }
+    v.col("list", box) { mut v =>
+        let list = SidebarRowList { reduced }
+        for i in 0..state.sections.len() {
+            let section = state.sections[i]
+            transition_heading(lab, i, width, mut v)
+            for row in section.rows {
+                let selected = state.selected == row.id
+                list.row(row.id, section.expanded || selected, mut v) { mut v =>
+                    transition_workspace(lab.app, row, width, selected, mut v)
+                }
+            }
+        }
+        list.layout(mut v)
+    }
+
+    let hint = if reduced { "Reduce Motion is on. Folds are instant." } else { "Toggle a heading mid-fold to reverse it." }
+    lab_caption(mut v, "hint", hint, c.secondary, 12.0, false)
+    let keys = if v.rtl() { "→ Collapse   ·   ← Expand" } else { "← Collapse   ·   → Expand" }
+    lab_caption(mut v, "keys", "${keys}   ·   Space to toggle", c.secondary, 12.0, false)
+}
+
+priv fn transition_heading(lab: Lab, index: u64, width: f32, mut v: ui.View<Msg>) {
+    let section = lab.transitions.sections[index]
+    let expanded = section.expanded
+    let c = lab.app.colors
+    v.stack(section.title, ui.Box { h: .Fixed(32.0) }) { mut v =>
+        let angle = if lab.motion_reduced() {
+            disclosure_target(expanded)
+        } else { disclosure_angle(lab.app, mut v, "section", expanded, SWIFT_INDICATOR) }
+        v.row("face", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 0.0), align: .Center }) { mut v =>
+            sidebar_section_label(c, section.title, width, mut v)
+            v.space()
+            disclosure_mark(mut v, "chevron", angle, 11.0, 16.0, c.subtitle)
+        }
+        v.decorative()
+        button_target(mut v, section.title, transition_message(.Section { index, expanded: .None }), .Some(c.label))
+        v.describe(if expanded { ui.EXPANDED } else { 0u8 }, if expanded { "" } else { "Collapsed" })
+        v.describe_click_label(if expanded { "Collapse ${section.title}" } else { "Expand ${section.title}" })
+        let rtl = v.rtl()
+        let collapse = transition_message(.Section { index, expanded: .Some(false) })
+        let expand = transition_message(.Section { index, expanded: .Some(true) })
+        v.on_key(if rtl { .Right } else { .Left }, ui.Mods {}, move collapse)
+        v.on_key(if rtl { .Left } else { .Right }, ui.Mods {}, move expand)
+    }
+}
+
+priv fn transition_workspace(s: State, row: Workspace, width: f32, selected: bool, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let room = sidebar_row_room(width)
+    let paint = selection(c, mut v, selected)
+    let focus = v.scope_id().child(row.id)
+    let surface = v.lookup_style(paint)
+    let style = v.style(surface.with_focus_for(focus))
+    let box = ui.Box { h: .Fixed(41.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, gap: SIDEBAR_ROW_GAP, style }
+    v.row(row.id, box) { mut v =>
+        v.on_click(transition_message(.Select { id: row.id.clone() }))
+        describe_workspace_row(mut v, row.name, "", row.mark, selected, row.project)
+        if !indicator(s, row.mark, mut v) {
+            symbol(mut v, "workspace", "square.grid.2x2.fill", 13.0, 18.0, c.subtitle)
+            v.decorative()
+        }
+        v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
+            compact(mut v, "name", row.name, 13.0, ui.FACE_REGULAR, room, c.label)
+            workspace_subtitle(c, row, "", row.project, room, selected, mut v)
+        }
+    }
+}
+
+priv fn transition_timing(lab: Lab, width: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let state = lab.transitions
+    v.row("header", ui.Box { h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
+        lab_motion_title(c, "Swift timing", mut v)
+        for opening in [true, false] {
+            let title = if opening { "Opening" } else { "Closing" }
+            let selected = state.opening == opening
+            let role: SheetPill = if selected { .Primary } else { .Cancel }
+            sheet_pill(c, title, title, 78.0, role, true, transition_message(.Direction { opening }), mut v)
+            v.describe(selection_flags(selected), "")
+        }
+    }
+
+    let indicator = transition_trace(SWIFT_INDICATOR, state.opening, c.text_link)
+    let rows = transition_trace(SWIFT_REFLOW, state.opening, c.primary)
+    let turn = indicator.sample(state.elapsed.to_f32())
+    let fold = rows.sample(state.elapsed.to_f32())
+    let degrees = std.f32.round(turn * 90.0).to_u64()
+    let percent = std.f32.round(fold * 100.0).to_u64()
+    v.col("study", ui.Box { h: .Fixed(TRANSITION_STAGE), justify: .SpaceBetween }) { mut v =>
+        transition_readout(c, "Chevron", indicator, "${degrees}°", mut v) { mut v =>
+            disclosure_mark(mut v, "mark", disclosure_target(true) * turn, 24.0, 36.0, c.text_link)
+        }
+        form_divider(c, "divider", mut v)
+        transition_readout(c, "Fold and fade", rows, "${percent}%", mut v) { mut v =>
+            transition_rows(c, fold, mut v)
+        }
+        transition_plot(c, indicator, rows, state.elapsed, width, mut v)
+        let timeline = LabTimeline { title: "Transition timeline", elapsed: state.elapsed, end_ms: TRANSITION_END }
+        timeline.draw(c, width, mut v, |ms| transition_message(.Seek { ms }))
+    }
+    v.row("axis", ui.Box { align: .Center }) { mut v =>
+        lab_caption(mut v, "start", "0 ms", c.secondary, 12.0, false)
+        v.space()
+        label(mut v, "time", "${state.elapsed} ms", 12.0, ui.FACE_TABULAR_MONO, c.primary)
+        v.space()
+        lab_caption(mut v, "end", "${TRANSITION_END} ms", c.secondary, 12.0, false)
+    }
+    lab_caption(mut v, "hint", "Drag or use arrow keys to inspect a frame.", c.secondary, 12.0, false)
+}
+
+@derive(Copy) priv struct TransitionTrace {
+    spring: motion.Spring
+    start: f32
+    target: f32
+    color: u32
+}
+
+priv fn transition_trace(token: motion.Token, opening: bool, color: u32) -> TransitionTrace {
+    if opening { return TransitionTrace { spring: token.enter, start: 0.0, target: 1.0, color } }
+    TransitionTrace { spring: token.exit, start: 1.0, target: 0.0, color }
+}
+
+priv fn TransitionTrace.sample(trace: TransitionTrace, ms: f32) -> f32 {
+    ui.clamp01(motion.sample(trace.spring, trace.start, 0.0, trace.target, ms / 1000.0).x)
+}
+
+priv fn transition_readout(c: Palette, title: str, trace: TransitionTrace, value: str, mut v: ui.View<Msg>,
+                           preview: |mut ui.View<Msg>| -> ()) {
+    let duration = std.f32.round(trace.spring.duration * 1000.0).to_u64()
+    v.row(title, ui.Box { h: .Fixed(48.0), align: .Center, gap: 12.0 }) { mut v =>
+        v.col("preview", ui.Box { w: .Fixed(40.0), align: .Center }) { mut v => preview(mut v) }
+        v.decorative()
+        v.col("copy", ui.Box { gap: 3.0 }) { mut v =>
+            lab_caption(mut v, "title", title, c.primary, 13.0, true)
+            lab_caption(mut v, "duration", "Smooth · ${duration} ms", c.secondary, 12.0, false)
+        }
+        label(mut v, "value", value, 15.0, ui.FACE_TABULAR_MONO, trace.color)
+    }
+}
+
+priv fn transition_rows(c: Palette, progress: f32, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { corners: .Capsule, bg: .Some(ink(c.primary)) })
+    let clip = v.style(ui.Style { clip_children: true, opacity: progress })
+    v.col("rows", ui.Box.fixed(26.0, 22.0)) { mut v =>
+        v.col("fold", ui.Box { h: .Fixed(22.0 * progress), gap: 5.0, style: clip }) { mut v =>
+            v.rect("one", ui.Box.fixed(26.0, 4.0).with_style(bar))
+            v.rect("two", ui.Box.fixed(20.0, 4.0).with_style(bar))
+            v.rect("three", ui.Box.fixed(24.0, 4.0).with_style(bar))
+        }
+    }
+}
+
+@derive(Copy) priv struct TransitionPlot {
+    size: ui.Size
+    rtl: bool
+    time: f32
+}
+
+priv fn transition_plot(c: Palette, indicator: TransitionTrace, rows: TransitionTrace, ms: u64, width: f32, mut v: ui.View<Msg>) {
+    let size = ui.Size { w: width, h: 122.0 }
+    let plot = TransitionPlot { size, rtl: v.rtl(), time: ms.to_f32() / TRANSITION_END.to_f32() }
+    v.canvas_static("curves", size) { mut canvas =>
+        let grid = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(c.label, 0.09) }
+        for step in 0..6u64 {
+            let fraction = step.to_f32() / 5.0
+            canvas.line(plot.point(fraction, 0.0), plot.point(fraction, 1.0), grid)
+            canvas.line(plot.point(0.0, fraction), plot.point(1.0, fraction), grid)
+        }
+        let cursor = ui.canvas.StrokeStyle { width: 1.0, ink: ink(c.secondary) }
+        canvas.line(plot.point(plot.time, 0.0), plot.point(plot.time, 1.0), cursor)
+        plot.draw(rows, mut canvas)
+        plot.draw(indicator, mut canvas)
+    }
+    v.decorative()
+}
+
+priv fn TransitionPlot.point(plot: TransitionPlot, time: f32, height: f32) -> ui.canvas.Pt {
+    let x = if plot.rtl { 1.0 - time } else { time }
+    let left = SEEK_THUMB * 0.5 + x * (plot.size.w - SEEK_THUMB)
+    let top = 6.0 + (1.0 - height) * (plot.size.h - 12.0)
+    ui.canvas.Pt.new(left, top)
+}
+
+priv fn TransitionPlot.draw(plot: TransitionPlot, trace: TransitionTrace, mut canvas: ui.canvas.Ctx) {
+    let line = ui.canvas.StrokeStyle { width: 2.0, ink: ink(trace.color), caps: ui.CAP_ROUND }
+    let previous = plot.point(0.0, trace.start)
+    for i in 1..(TRANSITION_STEPS + 1) {
+        let t = i.to_f32() / TRANSITION_STEPS.to_f32()
+        let point = plot.point(t, trace.sample(t * TRANSITION_END.to_f32()))
+        canvas.line(previous, point, line)
+        previous = point
+    }
+    let dot = plot.point(plot.time, trace.sample(plot.time * TRANSITION_END.to_f32()))
+    canvas.arc(dot, 0.0, 0.0, std.f32.PI * 2.0, ui.canvas.StrokeStyle { width: 8.0, ink: ink(trace.color) })
+}

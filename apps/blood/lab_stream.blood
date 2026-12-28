@@ -1,0 +1,300 @@
+namespace codevisor
+
+struct LabStream {
+    priv example: str = LAB_STREAM_EXAMPLE
+    input: str = ""
+    timing: StreamTiming = StreamTiming {}
+    playback: Option<LabStreamPlayback> = .None
+    elapsed_ms: u64 = 0
+    last_ms: Option<u64> = .None
+}
+
+enum LabStreamAction {
+    Edit { text: str }
+    Example { field: ui.Id }
+    Replay
+    Pause
+    Step
+}
+
+@derive(Copy) priv struct LabStreamPlayback {
+    end: u64 = 0
+    step: u64 = 0
+    next_ms: u64 = 0
+    paused: bool = false
+}
+
+@derive(Copy) priv struct LabStreamBurst {
+    graphemes: u64
+    gap_ms: u64
+}
+
+priv const LAB_STREAM_EXAMPLE: str = "I’ve added a moonlit sky 🌙 and softened the shadows along the path."
+priv const LAB_STREAM_BURSTS: [LabStreamBurst; 8] = [
+    LabStreamBurst { graphemes: 4, gap_ms: 140 },
+    LabStreamBurst { graphemes: 8, gap_ms: 90 },
+    LabStreamBurst { graphemes: 5, gap_ms: 64 },
+    LabStreamBurst { graphemes: 3, gap_ms: 48 },
+    LabStreamBurst { graphemes: 4, gap_ms: 158 },
+    LabStreamBurst { graphemes: 2, gap_ms: 340 },
+    LabStreamBurst { graphemes: 4, gap_ms: 166 },
+    LabStreamBurst { graphemes: 5, gap_ms: 90 }
+]
+
+fn lab_stream(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let width = w - LAB_MOTION_INSET * 2.0
+    let stacked = width < 460.0
+    let card = lab_motion_card(c, w, mut v)
+    v.col("stream", card) { mut v =>
+        lab_stream_header(lab, mut v)
+        lab_stream_reply(lab.stream, c, width, if stacked { 3 } else { 2 }, mut v)
+        let tools = if stacked {
+            v.open_col("tools", ui.Box { gap: 8.0 })
+        } else {
+            v.open_row("tools", ui.Box { h: .Fixed(32.0), align: .Center, gap: 10.0 })
+        }
+        lab_stream_controls(lab, mut v)
+        v.end(move tools)
+    }
+}
+
+fn lab_stream_input(mut lab: Lab, event: LabStreamAction, mut cmds: ui.Cmds<Msg>) {
+    if lab.closed || lab.page != .Motion { return }
+    let reduced = lab.motion_reduced()
+    match event {
+        .Edit { text } => lab.stream.edit(text, reduced)
+        .Example { field } => {
+            lab.stream.edit("", reduced)
+            cmds.focus(field)
+        }
+        .Replay => {
+            if reduced { lab.stream.show_all() }
+            else { lab.stream.restart(false) }
+        }
+        .Pause => {
+            if reduced { return }
+            let .Some(play) = lab.stream.playback else { return }
+            lab.stream.playback = .Some(LabStreamPlayback { paused: !play.paused, ..play })
+        }
+        .Step => lab.stream.step()
+    }
+}
+
+fn lab_stream_tick(mut lab: Lab, now_ms: u64) -> bool {
+    if lab.closed || lab.page != .Motion {
+        lab.stream.last_ms = .None
+        return false
+    }
+
+    let last = lab.stream.last_ms ?? now_ms
+    if now_ms < last { return false }
+    lab.stream.last_ms = .Some(now_ms)
+    if lab.motion_reduced() { return lab.stream.reduce_motion() }
+    if now_ms == last || lab.stream.paused() { return false }
+    lab.stream.advance(now_ms - last)
+}
+
+priv fn LabStream.source(stream: LabStream) -> view str from { stream } {
+    if stream.input.is_empty() { return stream.example }
+    stream.input
+}
+
+priv fn LabStream.reply(stream: LabStream) -> view str from { stream } {
+    let text = stream.source()
+    if stream.playback is .Some(play) { return text[0..play.end] }
+    text
+}
+
+priv fn LabStream.paused(stream: LabStream) -> bool {
+    stream.playback is .Some(play) && play.paused
+}
+
+priv fn LabStream.edit(mut stream: LabStream, text: str, reduced: bool) {
+    if text == stream.input { return }
+    if stream.input.is_empty() || stream.playback is .Some { stream.timing = StreamTiming {} }
+    stream.input = text.clone()
+    stream.playback = .None
+    if text.is_empty() {
+        stream.show_all()
+        return
+    }
+    stream.timing.update(text, stream.elapsed_ms, !reduced)
+}
+
+priv fn LabStream.show_all(mut stream: LabStream) {
+    stream.playback = .None
+    stream.timing.update(if stream.input.is_empty() { LAB_STREAM_EXAMPLE } else { stream.input }, stream.elapsed_ms, false)
+}
+
+priv fn LabStream.reduce_motion(mut stream: LabStream) -> bool {
+    if stream.playback is .Some(play) && !play.paused {
+        stream.show_all()
+        return true
+    }
+    if !stream.timing.active(stream.elapsed_ms) { return false }
+    stream.timing.settle()
+    true
+}
+
+priv fn LabStream.restart(mut stream: LabStream, paused: bool) {
+    stream.timing = StreamTiming {}
+    stream.elapsed_ms = 0
+    stream.append(LabStreamPlayback { paused })
+}
+
+priv fn LabStream.step(mut stream: LabStream) {
+    let .Some(play) = stream.playback else {
+        stream.restart(true)
+        return
+    }
+    if play.end == stream.source().len() {
+        stream.timing.settle()
+        stream.playback = .None
+        return
+    }
+
+    stream.elapsed_ms = play.next_ms
+    stream.append(LabStreamPlayback { paused: true, ..play })
+}
+
+priv fn LabStream.append(mut stream: LabStream, play: LabStreamPlayback) {
+    let text = if stream.input.is_empty() { LAB_STREAM_EXAMPLE } else { stream.input }
+    let burst = LAB_STREAM_BURSTS[play.step % LAB_STREAM_BURSTS.len()]
+    let end = play.end
+    for _i in 0..burst.graphemes {
+        if end == text.len() { break }
+        end = std.text.next_grapheme(text, end)
+    }
+
+    stream.timing.update(text[0..end].clone(), play.next_ms, !play.paused)
+    if play.paused && end == text.len() {
+        stream.playback = .None
+        return
+    }
+    stream.playback = .Some(LabStreamPlayback {
+        end, step: play.step + 1, next_ms: play.next_ms + burst.gap_ms, paused: play.paused
+    })
+}
+
+priv fn LabStream.advance(mut stream: LabStream, delta_ms: u64) -> bool {
+    let before = stream.elapsed_ms
+    stream.elapsed_ms = std.u64.saturating_add(stream.elapsed_ms, delta_ms)
+    let appended = false
+    let length = stream.source().len()
+    while stream.playback is .Some(play) {
+        if play.end == length {
+            if stream.timing.active(stream.elapsed_ms) { break }
+            stream.playback = .None
+            return true
+        }
+        if play.next_ms > stream.elapsed_ms { break }
+        stream.append(play)
+        appended = true
+    }
+    if appended { return true }
+    if !stream.timing.active(before) { return false }
+    stream.timing.opacity(0, stream.elapsed_ms) > 0.0
+}
+
+priv fn lab_stream_header(lab: Lab, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    v.row("header", ui.Box { h: .Fixed(20.0), align: .Center }) { mut v =>
+        lab_motion_title(c, "Streaming reply", mut v)
+        lab_caption(mut v, "status", lab_stream_status(lab), c.secondary, 12.0, false)
+    }
+}
+
+priv fn lab_stream_status(lab: Lab) -> str {
+    if lab.stream.playback is .Some(play) {
+        if play.paused { return "Paused · Step ${play.step}" }
+        return "Playing · Step ${play.step}"
+    }
+    if lab.motion_reduced() { return "Reduce Motion" }
+    if lab.stream.input.is_empty() { return "Example" }
+    "Your text"
+}
+
+priv fn lab_stream_reply(stream: LabStream, c: Palette, width: f32, lines: u64, mut v: ui.View<Msg>) {
+    let text = stream.reply()
+    let font = run_font(.Paragraph, 0, .Plain)
+    let rows = prompt_rows(mut v, text, font, width)
+    let first = std.u64.saturating_sub(rows.len(), lines)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("reply", ui.Box { h: .Fixed(lines.to_f32() * font.line_height), style: clip }) { mut v =>
+        v.describe(0u8, text)
+        if stream.paused() { v.describe_live_polite() }
+        for i in first..rows.len() {
+            let y = (i - first).to_f32() * font.line_height
+            let at = ui.Rect.new(0.0, y, width, font.line_height)
+            let line = ui.PaintText { at, font, color: ink(c.body) }
+            lab_stream_line(stream, text, rows[i], line, mut v)
+        }
+    }
+}
+
+priv fn lab_stream_line(stream: LabStream, text: str, row: Run, line: ui.PaintText, mut v: ui.View<Msg>) {
+    if !stream.timing.active(stream.elapsed_ms) {
+        let _ = v.paint_text(text[row.start..row.end], line)
+        return
+    }
+
+    let start = row.start
+    while start < row.end {
+        let opacity = stream.timing.opacity(start, stream.elapsed_ms)
+        let end = std.text.next_grapheme(text, start)
+        while end < row.end && stream.timing.opacity(end, stream.elapsed_ms) == opacity {
+            end = std.text.next_grapheme(text, end)
+        }
+        if opacity > 0.0 {
+            let x = v.measure_text(text[row.start..start], line.font)
+            let at = ui.Rect.new(x, line.at.y, line.at.w - x, line.at.h)
+            let color = ui.Color { a: opacity, ..line.color }
+            let _ = v.paint_text(text[start..end], ui.PaintText { at, color, ..line })
+        }
+        start = end
+    }
+}
+
+priv fn lab_stream_message(move event: LabStreamAction) -> Msg {
+    .Lab { action: .Stream { event: move event } }
+}
+
+priv fn lab_stream_controls(lab: Lab, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let reduced = lab.motion_reduced()
+    let has_playback = lab.stream.playback is .Some
+    lab_stream_field(lab.stream.input, c, mut v)
+    v.row("buttons", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
+        let title = if reduced { "Show all" } else { "Replay" }
+        sheet_pill(c, "replay", title, 78.0, .Primary, !reduced || has_playback, lab_stream_message(.Replay), mut v)
+        if !reduced {
+            let hold = if lab.stream.paused() { "Resume" } else { "Pause" }
+            sheet_pill(c, "hold", hold, 78.0, .Cancel, has_playback, lab_stream_message(.Pause), mut v)
+        }
+        sheet_pill(c, "step", "Step", 62.0, .Cancel, true, lab_stream_message(.Step), mut v)
+    }
+}
+
+priv fn lab_stream_field(text: str, c: Palette, mut v: ui.View<Msg>) {
+    let id = v.scope_id().child("entry").child("input")
+    let edge = v.style(ui.Style {
+        bg: .Some(ink(c.surface)), border: .Some(ink(c.border)), border_w: 1.0, radius: 9.0, focus_for: id
+    })
+    v.row("entry", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: edge }) { mut v =>
+        let style = v.style(ui.Style {
+            font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(if text.is_empty() { c.secondary } else { c.body }))
+            bg: .Some(ui.Color.clear()), caret_ink: .Some(ink(c.accent)), pad: ui.Insets.zero()
+        })
+        let spec = ui.FieldSpec { h: .Fixed(20.0), style }
+        v.field("input", "Type your own reply", text, spec, |move value| lab_stream_message(.Edit { text: move value }))
+        if !text.is_empty() {
+            v.on_key(.Escape, ui.Mods {}, lab_stream_message(.Example { field: id }))
+            let clear = IconButton {
+                title: "Restore example reply", glyph: "xmark.circle.fill", face: 14.0, side: 16.0, size: 22.0
+                color: c.secondary, feedback: .Some(c.label)
+            }
+            icon_button(mut v, "clear", clear, lab_stream_message(.Example { field: id }))
+        }
+    }
+}

@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct Reader {
+    stream: ReplyMotion = ReplyMotion {}
     raster: bool = false
     photo: FileImage = FileImage {}
     blank: Option<TabPage> = .None
@@ -31,6 +32,7 @@ fn Reader.set_target(mut r: Reader, move value: str) {
 
 fn request(mut s: State) {
     leave_split(mut s)
+    s.reader.stream = ReplyMotion {}
     s.reader.blank = .None
     s.reader.raster = false
     s.reader.photo = FileImage {}

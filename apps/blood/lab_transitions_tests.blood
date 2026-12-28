@@ -1,0 +1,160 @@
+namespace codevisor
+
+priv struct TransitionsScene {
+    lab: Lab = Lab { page: .Motion }
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn transitions_scene(width: f32 = 872.0, reduced: bool = false) -> TransitionsScene {
+    let app = TransitionsScene { scene: ui.Scene.new<Msg>(width, 960.0) }
+    app.lab.reduced = reduced
+    app.frame(0)
+    move app
+}
+
+priv fn draw_transition_sample(lab: Lab, mut v: ui.View<Msg>) {
+    let width = v.width()
+    lab_transitions(lab, width, mut v)
+}
+
+priv fn edit_transition_sample(mut lab: Lab, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    lab_transitions_input(mut lab, move msg, mut cmds)
+    move cmds
+}
+
+priv fn TransitionsScene.input(mut app: TransitionsScene, move event: ui.Input) {
+    app.scene.input_with(mut app.lab, event, draw_transition_sample, edit_transition_sample)
+    let _ = app.scene.step_with(app.lab, mut app.shell, ui.OutlineText {}, draw_transition_sample)
+}
+
+priv fn TransitionsScene.frame(mut app: TransitionsScene, milliseconds: u64) {
+    app.input(.Tick { now_ns: 1_000_000_000 + milliseconds * 1_000_000 })
+}
+
+priv fn transition_list() -> ui.Id {
+    ui.key("examples").child("sidebar").child("list")
+}
+
+priv fn TransitionsScene.expect_turn(app: TransitionsScene, heading: ui.Id, slot: ui.Rect, fraction: f32) {
+    let arrow = heading.child("face").child("chevron")
+    let drawing = work_drawing(app.scene, arrow, slot, 2.394 * 11.0 / 19.0, app.lab.app.colors.subtitle)
+    let back = ui.canvas.Pt.mid(drawing.points[0], drawing.points[drawing.points.len() - 1])
+    let length = ui.canvas.Pt.dist(back, ui.canvas.Pt.new(0.0, 0.0))
+    let angle = fraction * std.f32.PI * 0.5
+    assert length > 0.0
+    assert (back.x / length + std.f32.cos(angle)).abs() < 0.002
+    assert (back.y / length + std.f32.sin(angle)).abs() < 0.002
+}
+
+test "Transitions reverses both springs from the current frame without moving focus or exposing closing rows" {
+    let app = transitions_scene()
+    let list = transition_list()
+    let pinned = list.child("Pinned")
+    let button = pinned.child("button")
+    let arrow = work_rect(app.scene, pinned.child("face").child("chevron"))
+    let below = list.child("Workspaces")
+    let top = work_rect(app.scene, pinned).bottom()
+    let start = work_rect(app.scene, below)
+    let height = start.y - top
+    let row = list.child("icons")
+    assert height > 0.0 && app.scene.control(row) is .Some
+
+    app.input(.Focus { id: button })
+    app.input(.Key { key: .Left })
+    assert app.scene.a11y.node(button) is .Some(closed) && closed.flags & ui.EXPANDED == 0
+    assert app.scene.control(row) is .None && app.scene.a11y.node(row) is .None
+    app.frame(40)
+    let turn = motion.sample(TEST_INDICATOR_SPRING, 1.0, 0.0, 0.0, 0.04)
+    let fold = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04)
+    let midway = work_rect(app.scene, below)
+    app.expect_turn(pinned, arrow, turn.x)
+    assert (midway.y - top - height * fold.x).abs() < 0.01
+    assert (activity_opacity(app.scene, row) - fold.x).abs() < 0.001
+
+    app.input(.Key { key: .Space })
+    app.expect_turn(pinned, arrow, turn.x)
+    assert work_rect(app.scene, below) == midway && app.scene.control(row) is .Some
+    assert app.scene.a11y.node(button) is .Some(open) && open.flags & ui.EXPANDED != 0
+    app.frame(80)
+    app.expect_turn(pinned, arrow, motion.sample(TEST_INDICATOR_SPRING, turn.x, turn.v, 1.0, 0.04).x)
+    let reopening = motion.sample(SIDEBAR_TEST_REFLOW, fold.x, fold.v, 1.0, 0.04)
+    assert (work_rect(app.scene, below).y - top - height * reopening.x).abs() < 0.01
+    app.frame(600)
+    assert work_rect(app.scene, below) == start && app.scene.focused() == button
+}
+
+test "Transitions keeps only the selected workspace on collapse and snaps in the compact reduced motion layout" {
+    let app = transitions_scene(360.0, true)
+    let sidebar = ui.key("examples").child("sidebar")
+    let timing = ui.key("examples").child("timing")
+    assert work_rect(app.scene, timing).y >= work_rect(app.scene, sidebar).bottom()
+    assert work_rect(app.scene, timing.child("header").child("Closing")).right() <= 360.0
+    let list = transition_list()
+    let pinned = list.child("Pinned")
+    let arrow = work_rect(app.scene, pinned.child("face").child("chevron"))
+    let selected = list.child("search")
+    let all = sidebar.child("header").child("all")
+    let row = work_rect(app.scene, selected)
+    let x = row.x + row.w * 0.5
+    let y = row.y + row.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    app.input(.Activate { id: all })
+    app.expect_turn(pinned, arrow, 0.0)
+    assert app.scene.a11y.node(selected) is .Some(choice) && choice.flags & ui.SELECTED != 0
+    assert app.scene.rect_of(list.child("icons")) is .None && app.scene.rect_of(list.child("palette")) is .None
+    assert app.scene.rect_of(list.child("shortcuts")) is .None && app.lab.app.workspace is .None
+
+    let button = list.child("Workspaces").child("button")
+    app.input(.Focus { id: button })
+    app.input(.Key { key: .Right })
+    app.input(.Key { key: .Right })
+    assert app.scene.control(list.child("preview")) is .Some && app.scene.focused() == button
+    assert app.scene.rect_of(list.child("icons")) is .None
+    app.input(.Key { key: .Enter })
+    assert app.scene.rect_of(list.child("preview")) is .None
+    app.input(.Activate { id: all })
+    app.expect_turn(pinned, arrow, 1.0)
+    assert app.scene.control(list.child("icons")) is .Some && app.scene.control(list.child("shortcuts")) is .Some
+}
+
+test "Transitions scrubs independent opening and closing stills with pointer and keyboard under Reduce Motion" {
+    let app = transitions_scene(360.0, true)
+    app.lab.flight.elapsed = 125
+    let panel = ui.key("examples").child("timing")
+    let study = panel.child("study")
+    let slider = study.child("track").child("button")
+    let angle = study.child("Chevron").child("value")
+    let fold = study.child("Fold and fade").child("value")
+    let track = work_rect(app.scene, slider)
+    assert track.x >= 0.0 && track.right() <= 360.0
+    let x = track.x + track.w * 0.5
+    let y = track.y + track.h * 0.5
+    app.input(.Down { x, y })
+    assert app.scene.a11y.speak(slider).contains("100 ms of 200 ms")
+    app.input(.Move { x: track.right() + 10.0, y })
+    assert declared_text(app.scene, panel.child("axis").child("time")) == "200 ms"
+    app.input(.Up { x: track.x - 10.0, y })
+    assert declared_text(app.scene, angle) == "0°" && declared_text(app.scene, fold) == "0%"
+
+    let closing = panel.child("header").child("Closing")
+    app.input(.Activate { id: closing })
+    assert app.scene.a11y.node(closing) is .Some(node) && node.flags & ui.SELECTED != 0
+    assert declared_text(app.scene, angle) == "90°" && declared_text(app.scene, fold) == "100%"
+    app.input(.Focus { id: slider })
+    app.input(.Key { key: .Right })
+    app.frame(600)
+    assert app.scene.a11y.speak(slider).contains("10 ms of 200 ms")
+    let rows = study.child("Fold and fade").child("preview").child("rows")
+    let visible = work_rect(app.scene, rows.child("fold")).h / work_rect(app.scene, rows).h
+    let sample = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.01)
+    assert (visible - sample.x).abs() < 0.001
+    app.input(.Key { key: .End })
+    app.input(.Key { key: .Right })
+    assert app.scene.a11y.speak(slider).contains("200 ms of 200 ms")
+    app.input(.Key { key: .Home })
+    assert declared_text(app.scene, angle) == "90°" && app.scene.focused() == slider
+    assert app.scene.control(transition_list().child("icons")) is .Some
+    assert app.lab.flight.elapsed == 125 && !app.lab.flight.playing
+}

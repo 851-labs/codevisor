@@ -1,0 +1,171 @@
+namespace codevisor
+
+priv fn motion_page_scene() -> LabTest {
+    let app = lab_test(.Motion)
+    app.input(.Resize { width: 1120.0, height: 1500.0 })
+    move app
+}
+
+priv fn LabTest.motion_frame(mut app: LabTest, now: u64) -> bool {
+    if !lab_tick(mut app.lab, now) { return false }
+    app.scene.invalidate()
+    app.step()
+    true
+}
+
+test "Motion keeps the Send track in place and stacks the new controls at minimum width" {
+    let app = lab_test(.Motion)
+    let panel = motion_panel()
+    let stream = panel.child("stream")
+    let tools = stream.child("tools")
+    let examples = panel.child("examples")
+    for width in [1120.0f32, 480.0f32] {
+        app.input(.Resize { width, height: 760.0 })
+        let track = work_rect(app.scene, timeline_button())
+        let reply = work_rect(app.scene, stream)
+        let entry = work_rect(app.scene, tools.child("entry"))
+        let buttons = work_rect(app.scene, tools.child("buttons"))
+        let sidebar = work_rect(app.scene, examples.child("sidebar"))
+        let timing = work_rect(app.scene, examples.child("timing"))
+        assert reply.y >= work_rect(app.scene, panel.child("timing")).bottom()
+        assert reply.x == track.x && reply.right() == track.right()
+        assert sidebar.y >= reply.bottom() && sidebar.x == reply.x
+        assert buttons.right() <= reply.right() && timing.right() == reply.right()
+        if width == 480.0 {
+            assert track == ui.Rect.new(88.0, 596.0, 368.0, 24.0)
+            assert buttons.y >= entry.bottom() && timing.y >= sidebar.bottom()
+            assert timing.x == sidebar.x
+        } else {
+            assert track == ui.Rect.new(224.0, 596.0, 872.0, 24.0)
+            assert buttons.x >= entry.right() && timing.x >= sidebar.right()
+            assert timing.y == sidebar.y
+        }
+    }
+}
+
+test "Send and streaming advance together and either player can pause independently" {
+    let app = motion_page_scene()
+    let player = motion_panel().child("player")
+    let stream = motion_panel().child("stream")
+    let buttons = stream.child("tools").child("buttons")
+    let status = stream.child("header").child("status")
+    assert !app.motion_frame(1000)
+    app.press(player.child("play"))
+    app.press(buttons.child("replay"))
+    assert app.motion_frame(1139)
+    assert declared_text(app.scene, status) == "Playing · Step 1"
+    assert app.motion_frame(1140)
+    assert declared_text(app.scene, player.child("age")) == "140 ms"
+    assert declared_text(app.scene, status) == "Playing · Step 2"
+
+    app.press(player.child("hold"))
+    assert app.motion_frame(1230)
+    assert declared_text(app.scene, status) == "Playing · Step 3"
+    assert declared_text(app.scene, player.child("age")) == "140 ms"
+    app.press(buttons.child("hold"))
+    assert !app.motion_frame(2000)
+    app.press(player.child("hold"))
+    assert app.motion_frame(2620)
+    assert declared_text(app.scene, player.child("age")) == "760 ms"
+    assert declared_text(app.scene, status) == "Paused · Step 3"
+    assert !app.motion_frame(2621)
+}
+
+test "A typed word skips redraws during the initial delay and paints its final fade frame once" {
+    let app = motion_page_scene()
+    let field = motion_panel().child("stream").child("tools").child("entry").child("input")
+    assert !app.motion_frame(0)
+    app.input(.Focus { id: field })
+    app.input(.Commit { text: "Glow" })
+    assert !app.motion_frame(20)
+    assert app.motion_frame(21)
+    assert !app.motion_frame(21)
+    assert app.motion_frame(169)
+    assert app.motion_frame(170)
+    assert !app.motion_frame(171)
+}
+
+test "Leaving Motion freezes the reply and rejects stale edits and folds in Composer" {
+    let app = motion_page_scene()
+    let tabs = ui.key("lab").child("sidebar")
+    let stream = motion_panel().child("stream")
+    let tools = stream.child("tools")
+    let status = stream.child("header").child("status")
+    assert !app.motion_frame(100)
+    app.input(.Focus { id: tools.child("entry").child("input") })
+    app.input(.Commit { text: "Moonlight on the water" })
+    app.press(tools.child("buttons").child("replay"))
+    app.press(motion_panel().child("player").child("play"))
+    assert app.motion_frame(200)
+    assert app.lab.flight.playing
+    app.press(tabs.child("composer").child("button"))
+    assert app.scene.rect_of(stream) is .None && app.scene.rect_of(motion_panel().child("examples")) is .None
+    app.input(.Focus { id: lab_input() })
+    app.input(.Commit { text: "Draft" })
+    let edit = Msg.Lab { action: .Stream { event: .Edit { text: "stale" } } }
+    let fold = Msg.Lab { action: .Transition { event: .ToggleAll } }
+    let _ = lab_on(mut app.lab, move edit, ui.Cmds.new<Msg>())
+    let _ = lab_on(mut app.lab, move fold, ui.Cmds.new<Msg>())
+    assert !app.motion_frame(5000)
+
+    app.press(tabs.child("motion").child("button"))
+    assert app.lab.app.draft.value() == "Draft" && app.lab.stream.input == "Moonlight on the water"
+    let list = motion_panel().child("examples").child("sidebar").child("list")
+    assert app.scene.rect_of(list.child("icons")) is .Some
+    assert !app.motion_frame(6000)
+    assert app.motion_frame(6039)
+    assert declared_text(app.scene, status) == "Playing · Step 1"
+    assert app.motion_frame(6040)
+    assert declared_text(app.scene, status) == "Playing · Step 2"
+}
+
+test "Folding and inspecting the transition timeline leave the Send timeline untouched" {
+    let app = motion_page_scene()
+    let examples = motion_panel().child("examples")
+    let sidebar = examples.child("sidebar")
+    let timing = examples.child("timing")
+    let study = timing.child("study")
+    let track = study.child("track").child("button")
+    app.press(sidebar.child("header").child("all"))
+    assert app.scene.rect_of(sidebar.child("list").child("icons")) is .None
+    assert app.scene.rect_of(sidebar.child("list").child("shortcuts")) is .Some
+    app.press(timing.child("header").child("Closing"))
+    app.input(.Focus { id: track })
+    app.input(.Key { key: .Home })
+    assert declared_text(app.scene, study.child("Chevron").child("value")) == "90°"
+    assert declared_text(app.scene, study.child("Fold and fade").child("value")) == "100%"
+    app.input(.Key { key: .Right })
+    assert app.scene.a11y.speak(track).contains("10 ms of 200 ms")
+
+    let rect = work_rect(app.scene, track)
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert declared_text(app.scene, timing.child("axis").child("time")) == "100 ms"
+    assert declared_text(app.scene, motion_panel().child("player").child("age")) == "80 ms"
+    assert !app.motion_frame(1000)
+}
+
+test "Reduce Motion settles both active players once and still allows manual inspection" {
+    let app = motion_page_scene()
+    let player = motion_panel().child("player")
+    let stream = motion_panel().child("stream")
+    let buttons = stream.child("tools").child("buttons")
+    assert !app.motion_frame(0)
+    app.press(player.child("play"))
+    app.press(buttons.child("replay"))
+    assert app.motion_frame(50)
+    app.lab.reduced = true
+    assert app.motion_frame(51)
+    assert declared_text(app.scene, player.child("age")) == "760 ms"
+    assert app.scene.rect_of(buttons.child("hold")) is .None
+    assert app.lab.stream.playback is .None && !app.lab.flight.playing
+    assert !app.motion_frame(52)
+
+    app.press(buttons.child("step"))
+    app.press(motion_panel().child("samples").child("at-150"))
+    assert declared_text(app.scene, stream.child("header").child("status")) == "Paused · Step 1"
+    assert declared_text(app.scene, player.child("age")) == "150 ms"
+    assert !app.motion_frame(9000)
+}

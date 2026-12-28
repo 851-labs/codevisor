@@ -1,26 +1,26 @@
 namespace codevisor
 
-priv struct LabTest {
+struct LabTest {
     lab: Lab
     scene: ui.Scene<Msg>
     shell: ui.FakeShell = ui.FakeShell {}
 }
 
-priv fn LabTest.step(mut app: LabTest) {
+fn LabTest.step(mut app: LabTest) {
     let _ = app.scene.step_with(app.lab, mut app.shell, ui.OutlineText {}, lab_draw)
 }
 
-priv fn LabTest.input(mut app: LabTest, event: ui.Input) {
+fn LabTest.input(mut app: LabTest, event: ui.Input) {
     app.scene.input_with(mut app.lab, event, lab_draw, lab_on)
     app.step()
 }
 
-priv fn LabTest.press(mut app: LabTest, id: ui.Id) {
+fn LabTest.press(mut app: LabTest, id: ui.Id) {
     assert app.scene.rect_of(id) is .Some
     app.input(.Activate { id })
 }
 
-priv fn lab_test(page: LabPage, width: f32 = 1120.0) -> LabTest {
+fn lab_test(page: LabPage, width: f32 = 1120.0) -> LabTest {
     let app = LabTest {
         lab: Lab { page }
         scene: ui.Scene.new<Msg>(width, 760.0)

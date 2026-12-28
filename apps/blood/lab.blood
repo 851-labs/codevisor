@@ -15,6 +15,8 @@ enum LabAction {
     Material { event: LabMaterial }
     Sample { text: str }
     Flight { event: LabFlight }
+    Stream { event: LabStreamAction }
+    Transition { event: LabTransition }
 }
 
 struct Lab {
@@ -27,7 +29,11 @@ struct Lab {
     type_sample: str = "The quick brown fox jumps over the lazy dog."
     marks: LabMarks = LabMarks {}
     flight: LabPlayback = LabPlayback {}
+    stream: LabStream = LabStream {}
+    transitions: LabTransitions = LabTransitions {}
 }
+
+const LAB_MOTION_INSET: f32 = 14.0
 
 priv fn lab_pages() -> [LabPage; 6] {
     [LabPage.Marks, .Controls, .Materials, .Type, .Composer, .Motion]
@@ -74,12 +80,14 @@ fn lab_section(key: str) -> Option<LabPage> {
 }
 
 fn lab_on(mut lab: Lab, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if lab.closed { return move cmds }
     if msg is .CloseWindow { lab.closed = true }
     else if msg is .Lab { action: .Appearance } { lab.app.colors = palette(!lab.app.colors.dark) }
     else if msg is .Lab { action: .Page { page } } {
         if page != lab.page {
             if page == .Composer { lab.app.bots = false }
             if lab.page == .Marks { lab.marks.expanded = false }
+            if lab.page == .Motion { lab.stream.last_ms = .None }
             lab.page = page
             cmds.focus(ui.Id.none())
         }
@@ -89,10 +97,42 @@ fn lab_on(mut lab: Lab, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             .Controls => lab_controls_input(mut lab, move msg, mut cmds)
             .Materials => lab_materials_input(mut lab, move msg, mut cmds)
             .Type => lab_type_input(mut lab, move msg, mut cmds)
-            .Composer | .Motion => lab_flight_input(mut lab, move msg, mut cmds)
+            .Composer => lab_flight_input(mut lab, move msg, mut cmds)
+            .Motion => lab_motion_input(mut lab, move msg, mut cmds)
         }
     }
     move cmds
+}
+
+priv fn lab_motion_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Lab { action: .Stream { event } } {
+        lab_stream_input(mut lab, event, mut cmds)
+    } else if msg is .Lab { action: .Transition { event: _ } } {
+        lab_transitions_input(mut lab, move msg, mut cmds)
+    } else {
+        lab_flight_input(mut lab, move msg, mut cmds)
+    }
+}
+
+fn lab_tick(mut lab: Lab, now: u64) -> bool {
+    if lab.closed { return false }
+    let flight = lab_flight_tick(mut lab, now)
+    let stream = lab_stream_tick(mut lab, now)
+    flight || stream
+}
+
+fn Lab.motion_reduced(lab: Lab) -> bool {
+    lab.reduced || lab.app.pulse.reduced
+}
+
+fn lab_motion_card(c: Palette, width: f32, mut v: ui.View<Msg>) -> ui.Box {
+    ui.Box { w: .Fixed(width), pad: ui.Insets.all(LAB_MOTION_INSET), gap: 10.0, style: v.style(lab_surface(c)) }
+}
+
+fn lab_motion_title(c: Palette, title: str, mut v: ui.View<Msg>) {
+    lab_caption(mut v, "title", title, c.primary, 15.0, true)
+    v.describe_heading()
+    v.space()
 }
 
 fn lab_draw(lab: Lab, mut v: ui.View<Msg>) {
@@ -113,7 +153,12 @@ fn lab_draw(lab: Lab, mut v: ui.View<Msg>) {
                     .Controls => lab_controls(lab, w, mut v)
                     .Materials => lab_materials(lab, w, mut v)
                     .Type => lab_type(lab, w, mut v)
-                    .Composer | .Motion => lab_flight(lab, w, mut v)
+                    .Composer => lab_flight(lab, w, mut v)
+                    .Motion => {
+                        lab_flight(lab, w, mut v)
+                        lab_stream(lab, w, mut v)
+                        lab_transitions(lab, w, mut v)
+                    }
                 }
             }
             if lab.page == .Marks && lab.marks.expanded { lab_mark_detail(lab, w, mut v) }

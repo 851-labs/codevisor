@@ -9,7 +9,7 @@ Download the Mac or Windows archive on the [Blood preview release](https://githu
 - On Apple silicon, unzip and open **Codevisor Blood**. Requires macOS 15 or newer.
 - On x64 Windows, extract the whole ZIP, then launch **Codevisor Blood.exe**. This build is unsigned. Install the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) if required.
 
-Send **tests** to the sample project and expand the simulated activity. Choose **+** to attach a sample photo or text file. Pick Photos twice for a sunset and a moonlit scene. Click either photo before or after Send to zoom and page between them. Samples stay in memory, with no file picker or upload. Try both local models in New Chat, open a thread under Bots, or choose **UI Playground** from the sidebar or command palette. The model and reasoning choices demonstrate the controls. Replies are scripted. To try the same entry point from source, run `node apps/blood/dev.mjs preview --dev`. See [building and publishing a preview](ci/README.md) for the release checks, limitations and SHA-256 verification.
+Send **tests** to the sample project and expand the simulated activity. Send **stream** to see words arrive progressively. In the preview, use **Stop** to interrupt a reply while keeping your next draft. Choose **+** to attach a sample photo or text file. Pick Photos twice for a sunset and a moonlit scene. Click either photo before or after Send to zoom and page between them. Samples stay in memory, with no file picker or upload. Try both local models in New Chat, open a thread under Bots, or choose **UI Playground** from the sidebar or command palette. The model and reasoning choices demonstrate the controls. Replies are scripted. To try the same entry point from source, run `node apps/blood/dev.mjs preview --dev`. See [building and publishing a preview](ci/README.md) for the release checks, limitations and SHA-256 verification.
 
 See the [motion reference](motion/README.md) for the Swift timings and interaction states used for comparison.
 
@@ -23,7 +23,7 @@ node apps/blood/dev.mjs playground --section motion --dev --no-build --dark
 node apps/blood/dev.mjs playground --section materials --dev --no-build --size 1120x760 --scale 2 --output tmp/evidence/materials.png
 ```
 
-Choose `marks`, `controls`, `materials`, `type`, `composer` or `motion`. Switch the theme in the title bar, drag the lens across different backgrounds, and scrub the Send transition. The composer uses a local example model and keeps submitted text in memory. The playground never opens a worktree reader, sends prompts or saves preferences. Reduce Motion disables playback. The time buttons still show individual frames.
+Choose `marks`, `controls`, `materials`, `type`, `composer` or `motion`. Switch the theme in the title bar, drag the lens across different backgrounds, and scrub the Send transition. In Motion, edit the streaming sample or replay the sidebar fold and chevron rotation. The composer uses a local example model and keeps submitted text in memory. The playground never opens a worktree reader, sends prompts or saves preferences. Reduce Motion disables playback. The time buttons still show individual frames.
 
 See [drawing icons and comparing against Swift](parity/README.md) for optical sizing, measured icon bounds and the comparison CLI.
 

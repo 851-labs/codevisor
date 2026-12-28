@@ -18,20 +18,38 @@ struct LabPlayback {
     sent: str = ""
 }
 
+struct LabTimeline {
+    title: str
+    elapsed: u64
+    end_ms: u64
+}
+
 priv const REPLAY_END: u64 = 760
 priv const EXAMPLE_MESSAGE: str = "Give the garden a moonlit sky."
+priv const SEEK_STEP_MS: u64 = 10
+const SEEK_THUMB: f32 = 16.0
 
-fn lab_tick(mut lab: Lab, now: u64) -> bool {
-    let last = lab.flight.last
+fn lab_flight_tick(mut lab: Lab, now: u64) -> bool {
+    if now < lab.flight.now { return false }
     lab.flight.now = now
-    if !lab.flight.playing || now <= last { return false }
+    if !lab.flight.playing { return false }
+
+    let sending = lab.page == .Composer && !lab.flight.sent.is_empty()
+    let visible = lab.page == .Motion || sending
+    if lab.motion_reduced() {
+        start_lab_flight(mut lab.flight, true)
+        return visible
+    }
+
+    let last = lab.flight.last
+    if now <= last { return false }
     let factor = if lab.flight.slow { 4u64 } else { 1u64 }
     let ticks = std.num.min(REPLAY_END, (now - last) / factor)
     if ticks == 0 { return false }
     lab.flight.elapsed = std.num.min(REPLAY_END, lab.flight.elapsed + ticks)
     lab.flight.last = last + ticks * factor
     if lab.flight.elapsed == REPLAY_END { lab.flight.playing = false }
-    lab.page == .Composer || lab.page == .Motion
+    visible
 }
 
 priv fn start_lab_flight(mut play: LabPlayback, reduced: bool) {
@@ -41,31 +59,12 @@ priv fn start_lab_flight(mut play: LabPlayback, reduced: bool) {
 }
 
 fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if lab.closed { return }
     if msg is .Lab { action: .Flight { event } } {
-        match event {
-            .Replay => start_lab_flight(mut lab.flight, lab.reduced)
-            .Pause => {
-                lab.flight.last = lab.flight.now
-                lab.flight.playing = !lab.reduced && !lab.flight.playing && lab.flight.elapsed < REPLAY_END
-            }
-            .Seek { ms } => {
-                if lab.page != .Motion { return }
-                lab.flight.elapsed = std.num.min(REPLAY_END, ms)
-                lab.flight.playing = false
-            }
-            .Speed => lab.flight.slow = !lab.flight.slow
-            .UseSample => {
-                lab.app.draft.replace(EXAMPLE_MESSAGE)
-                cmds.focus(lab_input())
-            }
-            .Reset => {
-                lab.flight = LabPlayback { now: lab.flight.now }
-                lab.app.draft = Prompt {}
-            }
-        }
+        lab_flight_event(mut lab, event, mut cmds)
         return
     }
-    if lab.closed || lab.page != .Composer { return }
+    if lab.page != .Composer { return }
     match move msg {
         .Edit { target, change } => {
             if target is .Some { return }
@@ -83,13 +82,42 @@ fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !unchanged_prompt(lab.app.draft, revision, files) { return }
             lab.flight.sent = lab.app.draft.submission()
             lab.app.draft = Prompt {}
-            start_lab_flight(mut lab.flight, lab.reduced)
+            let reduced = lab.motion_reduced()
+            start_lab_flight(mut lab.flight, reduced)
             cmds.focus(lab_input())
         }
         .Open { menu: .Models } => {
             if lab.app.model is .Some(choice) { lab.app.model = .Some(Choice { model: 1 - choice.model, provider: 0 }) }
         }
         _ => {}
+    }
+}
+
+priv fn lab_flight_event(mut lab: Lab, event: LabFlight, mut cmds: ui.Cmds<Msg>) {
+    let editor = event is .UseSample || event is .Reset
+    let page = if editor { LabPage.Composer } else { LabPage.Motion }
+    if lab.page != page { return }
+
+    let reduced = lab.motion_reduced()
+    match event {
+        .Replay => start_lab_flight(mut lab.flight, reduced)
+        .Pause => {
+            lab.flight.last = lab.flight.now
+            lab.flight.playing = !reduced && !lab.flight.playing && lab.flight.elapsed < REPLAY_END
+        }
+        .Seek { ms } => {
+            lab.flight.elapsed = std.num.min(REPLAY_END, ms)
+            lab.flight.playing = false
+        }
+        .Speed => lab.flight.slow = !lab.flight.slow
+        .UseSample => {
+            lab.app.draft.replace(EXAMPLE_MESSAGE)
+            cmds.focus(lab_input())
+        }
+        .Reset => {
+            lab.flight = LabPlayback { now: lab.flight.now }
+            lab.app.draft = Prompt {}
+        }
     }
 }
 
@@ -183,9 +211,10 @@ priv fn playback_controls(lab: Lab, w: f32, mut v: ui.View<Msg>) {
     let c = lab.app.colors
     let play = lab.flight
     let narrow = w < 520.0
+    let reduced = lab.motion_reduced()
     v.row("player", ui.Box { gap: 8.0, align: .Center, h: .Fixed(32.0) }) { mut v =>
         flight_button(c, "play", "Replay", 72.0, true, .Replay, mut v)
-        if !lab.reduced {
+        if !reduced {
             let hold = if play.playing { "Pause" } else { "Resume" }
             sheet_pill(c, "hold", hold, 76.0, .Cancel, play.elapsed < REPLAY_END, .Lab { action: .Flight { event: .Pause } }, mut v)
             flight_button(c, "speed", if play.slow { "0.25×" } else { "1×" }, 58.0, play.slow, .Speed, mut v)
@@ -193,25 +222,23 @@ priv fn playback_controls(lab: Lab, w: f32, mut v: ui.View<Msg>) {
         v.space()
         lab_caption(mut v, "age", "${play.elapsed} ms", c.primary, 13.0, true)
     }
-    lab_seek(c, play.elapsed, w, mut v)
+    let timeline = LabTimeline { title: "Send timeline", elapsed: play.elapsed, end_ms: REPLAY_END }
+    timeline.draw(c, w, mut v, |ms| .Lab { action: .Flight { event: .Seek { ms } } })
     v.row("samples", ui.Box { gap: 6.0, h: .Fixed(30.0), align: .Center }) { mut v =>
         for at in [0u64, 40u64, 80u64, 150u64, 240u64, 400u64, REPLAY_END] {
             if narrow && (at == 40 || at == 240) { continue }
             flight_button(c, "at-${at}", "${at} ms", 66.0, play.elapsed == at, .Seek { ms: at }, mut v)
         }
     }
-    let note = if lab.reduced { "Reduce Motion is on. Choose a time to inspect a still." } else { "Send transition  ·  Response 0.4 s  ·  Damping 0.74" }
+    let note = if reduced { "Reduce Motion is on. Choose a time to inspect a still." } else { "Send transition  ·  Response 0.4 s  ·  Damping 0.74" }
     lab_caption(mut v, "timing", note, c.secondary, 12.0, false)
 }
 
-priv const SEEK_STEP_MS: u64 = 10
-priv const SEEK_THUMB: f32 = 16.0
-
-priv fn lab_seek(c: Palette, elapsed: u64, width: f32, mut v: ui.View<Msg>) {
+fn LabTimeline.draw(timeline: LabTimeline, c: Palette, width: f32, mut v: ui.View<Msg>, seek: |u64| -> Msg) {
     v.stack("track", ui.Box.fixed(width, 24.0)) { mut v =>
         let travel = width - SEEK_THUMB
-        seek_rail(c, travel * elapsed.to_f32() / REPLAY_END.to_f32(), mut v)
-        seek_input(elapsed, mut v)
+        seek_rail(c, travel * timeline.elapsed.to_f32() / timeline.end_ms.to_f32(), mut v)
+        timeline.input(mut v, seek)
     }
 }
 
@@ -230,23 +257,26 @@ priv fn seek_rail(c: Palette, progress: f32, mut v: ui.View<Msg>) {
     v.decorative()
 }
 
-priv fn seek_input(elapsed: u64, mut v: ui.View<Msg>) {
-    let previous = std.u64.saturating_sub(elapsed, SEEK_STEP_MS)
-    let next = std.num.min(elapsed + SEEK_STEP_MS, REPLAY_END)
+priv fn LabTimeline.input(timeline: LabTimeline, mut v: ui.View<Msg>, seek: |u64| -> Msg) {
+    let previous = std.u64.saturating_sub(timeline.elapsed, SEEK_STEP_MS)
+    let next = std.num.min(timeline.elapsed + SEEK_STEP_MS, timeline.end_ms)
     let rtl = v.rtl()
-    button_target(mut v, "Send timeline", seek_message(next))
-    v.describe(0u8, "${elapsed} ms of ${REPLAY_END} ms. Use arrow keys, Home or End to seek.")
-    v.describe_range(elapsed.to_f32(), 0.0, REPLAY_END.to_f32(), true, true)
-    v.on_drag(|event| seek_pointer(event, rtl))
-    v.on_key(if rtl { .Right } else { .Left }, ui.Mods {}, seek_message(previous))
-    v.on_key(if rtl { .Left } else { .Right }, ui.Mods {}, seek_message(next))
-    v.on_key(.Down, ui.Mods {}, seek_message(previous))
-    v.on_key(.Up, ui.Mods {}, seek_message(next))
-    v.on_key(.Home, ui.Mods {}, seek_message(0))
-    v.on_key(.End, ui.Mods {}, seek_message(REPLAY_END))
+    button_target(mut v, timeline.title, seek(next))
+    v.describe(0u8, "${timeline.elapsed} ms of ${timeline.end_ms} ms. Use arrow keys, Home or End to seek.")
+    v.describe_range(timeline.elapsed.to_f32(), 0.0, timeline.end_ms.to_f32(), true, true)
+    v.on_drag(|event| {
+        let .Some(ms) = timeline.pointer(event, rtl) else { return .None }
+        .Some(seek(ms))
+    })
+    v.on_key(if rtl { .Right } else { .Left }, ui.Mods {}, seek(previous))
+    v.on_key(if rtl { .Left } else { .Right }, ui.Mods {}, seek(next))
+    v.on_key(.Down, ui.Mods {}, seek(previous))
+    v.on_key(.Up, ui.Mods {}, seek(next))
+    v.on_key(.Home, ui.Mods {}, seek(0))
+    v.on_key(.End, ui.Mods {}, seek(timeline.end_ms))
 }
 
-priv fn seek_pointer(event: ui.DragEvent, rtl: bool) -> Option<Msg> {
+priv fn LabTimeline.pointer(timeline: LabTimeline, event: ui.DragEvent, rtl: bool) -> Option<u64> {
     if event.kind == .Cancel { return .None }
     let travel = event.rect.w - SEEK_THUMB
     if travel <= 0.0 { return .None }
@@ -254,9 +284,5 @@ priv fn seek_pointer(event: ui.DragEvent, rtl: bool) -> Option<Msg> {
     let offset = event.x - event.rect.x - SEEK_THUMB * 0.5
     let ratio = ui.clamp01(offset / travel)
     let position = if rtl { 1.0 - ratio } else { ratio }
-    .Some(seek_message(std.f32.round(position * REPLAY_END.to_f32()).to_u64()))
-}
-
-priv fn seek_message(ms: u64) -> Msg {
-    .Lab { action: .Flight { event: .Seek { ms } } }
+    .Some(std.f32.round(position * timeline.end_ms.to_f32()).to_u64())
 }

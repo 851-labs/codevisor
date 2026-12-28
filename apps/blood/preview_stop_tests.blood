@@ -1,0 +1,74 @@
+namespace codevisor
+
+priv fn streaming_chat(mut room: PreviewRoom) -> State {
+    let s = pulse_preview_state()
+    let .Some(i) = s.active_draft else { assert false; return move s }
+    s.drafts[i].field.insert("stream")
+    let ticket = composer_ticket(s)
+    let send = send_action(.Some(i), s.drafts[i].field, ticket)
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    read_preview(mut room, mut s, 100)
+    assert stop_action(s) is .Some
+    assert refresh_preview_pulse(mut room, mut s, 350)
+    s.drafts[i].field.insert("Next question")
+    move s
+}
+
+test "preview Stop keeps the draft and visible words, reconciles once and re-enables Send" {
+    let room = PreviewRoom {}
+    let s = streaming_chat(mut room)
+    let .Some(stop) = stop_action(s) else { assert false; return }
+    let before = room.chats[0].page()
+    let row = before.lines.len() - 1
+    let _ = on(mut s, move stop, ui.Cmds.new<Msg>())
+    assert s.preview_stop is .Some
+    assert finish_preview_stop(mut room, mut s, 399)
+    assert s.preview_stop is .None && !finish_preview_stop(mut room, mut s, 400)
+    assert !s.reader.scheduled && stop_action(s) is .None
+    assert launch_field(s, s.active_draft).value() == "Next question"
+    assert !composer_ticket(s).is_empty()
+    let .Some(done) = s.reader.reply else { assert false; return }
+    assert !done.following && done.cursor > before.cursor && done.lines.len() == row + 1
+    assert done.lines[row].message == before.lines[row].message
+    assert done.lines[row].text == "${before.lines[row].text}\n\nCanceled."
+}
+
+test "preview Stop never addresses a live route or a different draft generation" {
+    let room = PreviewRoom {}
+    let s = streaming_chat(mut room)
+    let .Some(stop) = stop_action(s) else { assert false; return }
+    s.demonstration = false
+    assert stop_action(s) is .None
+    let _ = on(mut s, move stop, ui.Cmds.new<Msg>())
+    assert s.preview_stop is .None
+    s.demonstration = true
+    let mismatched = Msg.StopPreview { route: s.reader.wanted.clone(), ticket: "expired", generation: s.generation }
+    let _ = on(mut s, move mismatched, ui.Cmds.new<Msg>())
+    assert s.preview_stop is .None
+    let .Some(valid) = stop_action(s) else { assert false; return }
+    let _ = on(mut s, move valid, ui.Cmds.new<Msg>())
+    s.generation += 1
+    assert !finish_preview_stop(mut room, mut s, 400)
+    assert room.chats[0].pending is .Some && s.preview_stop is .None
+}
+
+test "preview Stop cannot cancel an already finished answer" {
+    let room = PreviewRoom {}
+    let s = streaming_chat(mut room)
+    let .Some(stop) = stop_action(s) else { assert false; return }
+    let _ = on(mut s, move stop, ui.Cmds.new<Msg>())
+    assert finish_preview_stop(mut room, mut s, 4600)
+    let .Some(done) = s.reader.reply else { assert false; return }
+    assert !done.following && done.lines[done.lines.len() - 1].text.ends_with("to `.System`.")
+}
+
+test "the first streaming answer replaces its working label without removing Stop" {
+    let room = PreviewRoom {}
+    let s = streaming_chat(mut room)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let history = history_id(s.reader.wanted)
+    assert scene.rect_of(history) is .Some && stop_action(s) is .Some
+    assert scene.rect_of(history.child("working")) is .None
+}

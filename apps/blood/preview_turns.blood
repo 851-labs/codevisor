@@ -12,11 +12,31 @@ struct PreviewChat {
 }
 
 @derive(Copy) struct PreviewTurn { sent: u64, phase: PreviewPhase }
-@derive(Copy, Eq) enum PreviewPhase { Ordinary, WaitingForTests, Testing }
+@derive(Copy, Eq) enum PreviewPhase { Ordinary, WaitingForTests, Testing, Streaming { chunks: u64 } }
 
 priv const PREVIEW_LINES: u64 = 32
 const PREVIEW_REPLY_MS: u64 = 800
 priv const PREVIEW_TEST_MS: u64 = 400
+priv const PREVIEW_CHUNK_MS: u64 = 250
+priv const PREVIEW_GUIDE: [str; 17] = [
+    "Try the theme switch.",
+    " Start on **System**",
+    " and click three times.",
+    " You land on **System** again.",
+    " Does that prove",
+    " the switch works?",
+    "\n\nA switch stuck on **System**",
+    " passes that test too.",
+    " Check **each click** instead.",
+    "\n\nCall `cycle(.System)`",
+    " and expect `.Light`.",
+    " Feed that result",
+    " into the next call.",
+    " It should return `.Dark`.",
+    " One more click",
+    " calls `cycle(.Dark)`",
+    " and brings you back to `.System`."
+]
 
 fn preview_chats() -> Vec<PreviewChat> {
     let home = PreviewHome { index: 0, example: true }
@@ -29,9 +49,19 @@ fn preview_chats() -> Vec<PreviewChat> {
 
 fn PreviewChat.route(chat: PreviewChat) -> str { "chat-${chat.index}" }
 
+fn PreviewTurn.duration_ms(turn: PreviewTurn) -> u64 {
+    if turn.phase is .Streaming { return (PREVIEW_GUIDE.len() + 1) * PREVIEW_CHUNK_MS }
+    PREVIEW_REPLY_MS
+}
+
 fn PreviewChat.page_cursor(chat: PreviewChat) -> u64 {
-    let progress = chat.pending is .Some(turn) && turn.phase == .Testing
-    chat.cursor * 2 + if progress { 1u64 } else { 0u64 }
+    let base = chat.cursor * (PREVIEW_GUIDE.len() + 1)
+    let .Some(turn) = chat.pending else { return base }
+    match turn.phase {
+        .Testing => base + 1
+        .Streaming { chunks } => base + chunks
+        _ => base
+    }
 }
 
 fn PreviewChat.page(chat: PreviewChat) -> Reply {
@@ -40,12 +70,7 @@ fn PreviewChat.page(chat: PreviewChat) -> Reply {
         lines: chat.lines.clone(), cursor: chat.page_cursor(), confirmed: chat.confirmed.clone()
         following: chat.pending is .Some, ticket: chat.ticket()
     }
-    if chat.pending is .Some(turn) && turn.phase == .Testing {
-        page.lines.push(Line {
-            user: false, message: "progress-${chat.index}-${chat.cursor}"
-            text: "**Simulation** · Running the theme cycle test…"
-        })
-    }
+    if chat.pending is .Some(turn) { chat.show_progress(mut page, turn.phase) }
     for file in chat.home.files() {
         page.links.push(FileLink { href: file.title.clone(), tab: file.clone() })
     }
@@ -75,25 +100,73 @@ fn PreviewChat.submit(mut chat: PreviewChat, ticket: str, text: str, now: u64, m
     preview_photo_keys(mut files)
     chat.prompt(text, ticket, move files)
     chat.confirmed = ticket.clone()
-    let tests = chat.home.example && PickerSearch.new("test").matches(text)
-    let phase = if tests { PreviewPhase.WaitingForTests } else { PreviewPhase.Ordinary }
-    chat.pending = .Some(PreviewTurn { sent: now, phase })
+    chat.pending = .Some(PreviewTurn { sent: now, phase: preview_phase(text, chat.home.example) })
 }
 
 fn PreviewChat.advance(mut chat: PreviewChat, now: u64) {
     let .Some(turn) = chat.pending else { return }
     let elapsed = std.u64.saturating_sub(now, turn.sent)
-    if elapsed < PREVIEW_REPLY_MS {
-        if turn.phase == .WaitingForTests && elapsed >= PREVIEW_TEST_MS {
-            chat.pending = .Some(PreviewTurn { sent: turn.sent, phase: .Testing })
-        }
+    if elapsed < turn.duration_ms() {
+        let phase = turn.progress(elapsed)
+        if phase != turn.phase { chat.pending = .Some(PreviewTurn { sent: turn.sent, phase }) }
         return
     }
-    let text = chat.lines[chat.lines.len() - 1].text
-    let tests = turn.phase != .Ordinary
-    let answer = if tests { test_example() } else { preview_answer(text, chat.home.example, chat.cursor) }
-    chat.respond(move answer, tests)
-    chat.pending = .None
+
+    match turn.phase {
+        .Streaming { .. } => chat.respond(preview_guide(PREVIEW_GUIDE.len()), false)
+        .WaitingForTests | .Testing => chat.respond(test_example(), true)
+        .Ordinary => {
+            let text = chat.lines[chat.lines.len() - 1].text
+            let answer = preview_answer(text, chat.home.example, chat.cursor)
+            chat.respond(move answer, false)
+        }
+    }
+}
+
+fn preview_stop(mut chat: PreviewChat, ticket: str) -> bool {
+    let .Some(turn) = chat.pending else { return false }
+    if ticket.is_empty() || ticket != chat.confirmed { return false }
+
+    let answer = ""
+    if turn.phase is .Streaming { chunks } && chunks > 0 {
+        answer = preview_guide(chunks)
+        answer.push("\n\n")
+    }
+    answer.push("Canceled.")
+    chat.respond(move answer, false)
+    true
+}
+
+priv fn preview_phase(text: str, example: bool) -> PreviewPhase {
+    if PickerSearch.new("stream").matches(text) { return .Streaming { chunks: 0 } }
+    if example && PickerSearch.new("test").matches(text) { return .WaitingForTests }
+    .Ordinary
+}
+
+priv fn PreviewTurn.progress(turn: PreviewTurn, elapsed: u64) -> PreviewPhase {
+    if turn.phase is .Streaming { chunks } {
+        return .Streaming { chunks: std.num.max(chunks, elapsed / PREVIEW_CHUNK_MS) }
+    }
+    if turn.phase == .WaitingForTests && elapsed >= PREVIEW_TEST_MS { return .Testing }
+    turn.phase
+}
+
+priv fn PreviewChat.show_progress(chat: PreviewChat, mut page: Reply, phase: PreviewPhase) {
+    if phase is .Streaming { chunks } && chunks > 0 {
+        page.lines.push(chat.answer_line(preview_guide(chunks), true))
+    }
+    if phase == .Testing {
+        page.lines.push(Line {
+            user: false, message: "progress-${chat.index}-${chat.cursor}"
+            text: "**Simulation** · Running the theme cycle test…"
+        })
+    }
+}
+
+priv fn preview_guide(chunks: u64) -> str {
+    let answer = ""
+    for i in 0..chunks { answer.push(PREVIEW_GUIDE[i]) }
+    move answer
 }
 
 priv fn PreviewChat.ticket(chat: PreviewChat) -> str {
@@ -113,13 +186,19 @@ priv fn PreviewChat.prompt(mut chat: PreviewChat, text: str, ticket: str, move f
     })
 }
 
-priv fn PreviewChat.respond(mut chat: PreviewChat, move answer: str, activity: bool) {
-    chat.cursor += 1
-    let line = Line {
-        user: false, text: "**${chat.label}** · ${answer}", message: "line-${chat.index}-${chat.cursor}"
+priv fn PreviewChat.answer_line(chat: PreviewChat, answer: str, streaming: bool) -> Line {
+    let next = chat.cursor + 1
+    Line {
+        user: false, streaming, text: "**${chat.label}** · ${answer}", message: "line-${chat.index}-${next}"
     }
+}
+
+priv fn PreviewChat.respond(mut chat: PreviewChat, move answer: str, activity: bool) {
+    let line = chat.answer_line(answer, false)
     if activity { preview_disclosure(mut line) }
+    chat.cursor += 1
     chat.lines.push(move line)
+    chat.pending = .None
 }
 
 priv fn preview_answer(text: str, example: bool, cursor: u64) -> str {

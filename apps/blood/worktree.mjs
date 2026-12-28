@@ -411,7 +411,7 @@ export async function worktree(
     }
     const page = await read(record.port, "sessions/" + id)
     await checkMachine()
-    const reply = conversation(expected, page)
+    const reply = conversation(expected, page, { streaming: live && !detail })
     if (detail) {
       const result = await readActivity(detail, reply, (path) =>
         read(record.port, path, 4 * 1024 * 1024)
@@ -428,6 +428,8 @@ export async function worktree(
         await checkMachine()
         return older
       })
+      if (reply.lines.at(-1)?.streaming && !delivery.currentSnapshot(expected, page))
+        reply.lines = conversation(expected, page).lines
       reply.edited = delivery.edited(expected)
       reply.ticket = delivery.offer(expected, listing, page)
       reply.following = delivery.following(expected, listing, page)

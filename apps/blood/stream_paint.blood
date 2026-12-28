@@ -1,0 +1,96 @@
+namespace codevisor
+
+fn stream_style(mut v: ui.View<Msg>, text: str, span: Run, style: ui.Style, index: u64, shades: Vec<StreamShade>) -> ui.StyleId {
+    let first = first_shade(shades, span.start)
+    if first == shades.len() || shades[first].start >= span.end { return v.style(style) }
+    let lead = shades[first]
+    if lead.start <= span.start && lead.end >= span.end {
+        return v.style(faded_run(style, lead.alpha))
+    }
+
+    let .Some(color) = style.color else { return v.style(style) }
+    let slice = text[span.start..span.end]
+    if v.rtl() || !stream_forward(slice) { return v.style(style) }
+    let width = v.measure_text(slice, style.font)
+    let pitch = style.font.line_height
+    if width <= 0.0 || pitch <= 0.0 { return v.style(style) }
+
+    let rail = ui.Box { w: .Fixed(0.0), h: .Fixed(pitch), align: .Start }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("fade-${index}", rail) { mut v =>
+        v.decorative()
+        let cursor = span.start
+        let i = first
+        let x = 0.0f32
+        while cursor < span.end {
+            let next = span.end
+            let opacity = 1.0f32
+            if i < shades.len() {
+                let band = shades[i]
+                if cursor < band.start { next = std.num.min(span.end, band.start) }
+                else {
+                    next = std.num.min(span.end, band.end)
+                    opacity = band.alpha
+                    i += 1
+                }
+            }
+            let edge = if next == span.end { width } else { v.measure_text(text[span.start..next], style.font) }
+            if edge > x {
+                v.col_ix(cursor, ui.Box { w: .Fixed(edge - x), h: .Fixed(pitch), style: clip }) { mut v =>
+                    if opacity <= 0.0 { return }
+                    let at = ui.Rect.new(-x, 0.0, width, pitch)
+                    let _ = v.paint_text(slice, ui.PaintText { at, font: style.font, color: color.scale_alpha(opacity) })
+                }
+                x = edge
+            }
+            cursor = next
+        }
+    }
+    v.style(ui.Style { color: .Some(color.scale_alpha(0.0)), ..style })
+}
+
+priv fn faded_run(style: ui.Style, opacity: f32) -> ui.Style {
+    let fg: Option<ui.Color> = if style.color is .Some(c) { Option.Some(c.scale_alpha(opacity)) } else { .None }
+    let bg: Option<ui.Color> = if style.bg is .Some(c) { Option.Some(c.scale_alpha(opacity)) } else { .None }
+    ui.Style { bg, color: fg, ..style }
+}
+
+priv fn first_shade(shades: Vec<StreamShade>, start: u64) -> u64 {
+    let lo = 0u64
+    let hi = shades.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if shades[mid].end <= start { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn stream_forward(text: str) -> bool {
+    let at = 0u64
+    while at < text.len() {
+        let scalar = std.text.decode_char(text, at)
+        let c = scalar.c
+        if c == 0x200f || (c >= 0x0590 && c <= 0x08ff) || (c >= 0xfb1d && c <= 0xfdff) ||
+            (c >= 0xfe70 && c <= 0xfeff) || (c >= 0x202a && c <= 0x202e) ||
+            (c >= 0x2066 && c <= 0x2069) || (c >= 0x10800 && c <= 0x10fff) ||
+            (c >= 0x1e800 && c <= 0x1eeff) { return false }
+        at += scalar.len
+    }
+    true
+}
+
+fn stream_paragraph(mut v: ui.View<Msg>, text: str, span: Run, width: f32, base: ui.Style, shades: Vec<StreamShade>) {
+    let rows = quote_layout(mut v, text[span.start..span.end], base.font, width)
+    let face = ui.Style { bg: .None, ..base }
+    v.col("ink", ui.Box { h: .Fixed(0.0) }) { mut v =>
+        v.decorative()
+        for i in 0..rows.len() {
+            let row = rows[i]
+            let part = Run { start: span.start + row.start, end: span.start + row.end, style: span.style }
+            v.row_ix(i, ui.Box { h: .Fixed(base.font.line_height), align: .Start }) { mut v =>
+                let style = stream_style(mut v, text, part, face, i, shades)
+                v.text("line", text[part.start..part.end], style)
+            }
+        }
+    }
+}

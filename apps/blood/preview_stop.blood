@@ -1,0 +1,40 @@
+namespace codevisor
+
+struct PreviewStop {
+    generation: u64
+    route: str
+    ticket: str
+}
+
+fn stop_action(s: State) -> Option<Msg> {
+    if !s.demonstration || s.bots || s.reader.superseded || s.active_draft is .None || !editable(s, s.active_draft, .None) { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.following || page.confirmed.is_empty() || !page.ticket.is_empty() { return .None }
+    .Some(.StopPreview { route: page.route.clone(), ticket: page.confirmed.clone(), generation: s.generation })
+}
+
+priv fn PreviewStop.current(stop: PreviewStop, s: State) -> bool {
+    if stop.generation != s.generation || stop.route != s.reader.wanted { return false }
+    stop_action(s) is .Some(.StopPreview { ticket, .. }) && ticket == stop.ticket
+}
+
+fn request_stop(mut s: State, move stop: PreviewStop, mut cmds: ui.Cmds<Msg>) {
+    if s.preview_stop is .Some || s.drawer != .Closed || s.menu != .Closed || !stop.current(s) { return }
+    s.preview_stop = .Some(move stop)
+    cmds.focus(draft_id(s.active_draft))
+}
+
+fn finish_preview_stop(mut room: PreviewRoom, mut s: State, now: u64) -> bool {
+    let .Some(stop) = std.mem.replace(mut s.preview_stop, .None) else { return false }
+    if !stop.current(s) { return false }
+    let .Some(i) = room.followed_chat(s.reader) else { return false }
+    room.chats[i].advance(now)
+    if room.chats[i].pending is .Some && !preview_stop(mut room.chats[i], stop.ticket) { return false }
+
+    let page = room.chats[i].page()
+    if s.reader.reply is .Some(current) && current.cursor >= page.cursor { return false }
+    s.reader.reply = .Some(move page)
+    s.reader.scheduled = false
+    if s.find.open { s.find.dirty = true }
+    true
+}

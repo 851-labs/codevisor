@@ -1,0 +1,189 @@
+namespace codevisor
+
+priv fn stopping_split(text: str, effort: str = "High") -> State {
+    let s = split_composer(effort, "")
+    s.demonstration = true
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return move s }
+    page.following = true
+    page.confirmed = "turn-7"
+    s.reader.reply = .Some(move page)
+    s.drafts[0].field = Prompt.new(text.clone())
+    move s
+}
+
+priv fn ComposerSample.expect_stop_pair(app: ComposerSample) {
+    let tools = chat_tools()
+    let stop = app.rect(tools.child("stop"))
+    let send = app.rect(tools.child("send"))
+    assert stop.w == 26.0 && stop.h == 26.0 && stop.y == send.y
+    assert std.f32.abs(send.x - stop.right() - 4.0) < 0.01
+    let target = tools.child("stop").child("button")
+    assert app.rect(target) == stop
+    assert app.scene.a11y.node(target) is .Some(button) && button.role == .Button && button.flags & ui.DISABLED == 0
+    assert app.scene.a11y.speak(target).contains("Stop")
+    assert app.scene.a11y.node(tools.child("send").child("button")) is .Some(submit) && submit.flags & ui.DISABLED != 0
+}
+
+test "Stop alone takes the Send slot without shrinking either chip for an empty or whitespace draft" {
+    let tools = chat_tools()
+    for width in [420.0f32, 1280.0f32] {
+        let idle = stopping_split("")
+        idle.demonstration = false
+        let before = render_composer(move idle, width)
+        assert before.scene.rect_of(tools.child("stop")) is .None
+        let slot = before.rect(tools.child("send"))
+        for text in ["", " \t\n "] {
+            let app = render_composer(stopping_split(text), width)
+            assert app.rect(tools.child("stop")) == slot
+            assert app.scene.rect_of(tools.child("send")) is .None
+            assert app.scene.rect_of(tools.child("notice")) is .None
+            for key in ["attach", "model", "reasoning"] {
+                assert app.rect(tools.child(key)) == before.rect(tools.child(key))
+            }
+            if width == 420.0 { app.expect_high(tools) }
+            else { assert declared_text(app.scene, tools.child("model").child("label")) == SAMPLE_MODEL }
+        }
+    }
+}
+
+test "the Stop mark and circular outline follow hover without moving the target" {
+    let app = render_composer(stopping_split(""), 820.0)
+    let stop = chat_tools().child("stop")
+    let icon = stop.child("face").child("icon")
+    let target = app.rect(stop.child("button"))
+    let colors = palette(false)
+    let resting = appearance_node(app.scene, stop)
+    assert resting.corners == .Circle && resting.border_w == 1.0 && resting.bg is .None
+    assert resting.border == .Some(ui.Color.from_rgb(colors.secondary, 0.35))
+    expect_mark(app.scene, icon, "stop.fill", 10.0, 3, .Some(colors.secondary))
+
+    app.input(.Move { x: target.x + 13.0, y: target.y + 13.0 })
+    let hovered = appearance_node(app.scene, stop)
+    assert app.rect(stop.child("button")) == target
+    assert hovered.border == .Some(ui.Color.from_rgb(colors.secondary, 0.55))
+    assert hovered.bg == .Some(ui.Color.from_rgb(colors.primary, 0.06))
+    expect_mark(app.scene, icon, "stop.fill", 10.0, 3, .Some(colors.primary))
+}
+
+test "a split at minimum window width keeps both actions and a dismissible warning clear of the provider" {
+    let s = stopping_split("Next question", SAMPLE_EFFORT)
+    let warning = "The file could not be attached. Check the file size."
+    s.attachments.owner = .Some(0)
+    s.attachments.warning = warning.clone()
+    let app = render_composer(move s)
+    let tools = chat_tools()
+    let model = tools.child("model")
+    app.expect_row(tools, ["model", "warning", "stop"])
+    app.expect_stop_pair()
+    assert app.rect(model.child("harness")).right() <= app.rect(model).right()
+    assert app.scene.a11y.speak(model).contains(SAMPLE_EFFORT)
+    assert app.scene.a11y.speak(tools.child("warning")).contains(warning)
+
+    app.click(tools.child("warning"))
+    app.expect_row(tools, ["model", "notice", "stop"])
+    app.expect_stop_pair()
+    assert declared_text(app.scene, tools.child("notice")) == "Draft"
+    assert app.state.drafts[0].field.value() == "Next question"
+}
+
+test "a split between two wide panels keeps the actions inside the row while a warning occupies the Attach slot" {
+    let s = stopping_split("Next question")
+    s.settings.prefs.sidebar_width = .Some(360)
+    s.settings.prefs.inspector_width = .Some(280)
+    toggle_files(mut s)
+    s.attachments.owner = .Some(0)
+    s.attachments.warning = "This attachment is too large."
+    let app = render_composer(move s, 960.0)
+    let tools = chat_tools()
+    let row = app.rect(tools)
+    assert row.w == 87.5
+    let alert = app.rect(tools.child("warning"))
+    let stop = app.rect(tools.child("stop"))
+    app.expect_stop_pair()
+    assert alert.x == row.x && alert.right() <= stop.x
+    assert app.rect(tools.child("send")).right() == row.right()
+
+    app.click(tools.child("warning"))
+    assert app.scene.rect_of(tools.child("warning")) is .None
+    assert app.rect(tools.child("attach")) == alert
+    assert app.rect(tools.child("stop")) == stop
+    app.expect_row(tools, ["stop"])
+}
+
+test "an attachment counts as a draft and wider splits restore the effort next to both actions" {
+    for width in [421.0f32, 560.0f32] {
+        let s = stopping_split("  ")
+        s.icons.clear()
+        assert attach_card(mut s, .Some(0), SelectedFile { id: "notes", name: "notes.txt" })
+        let app = render_composer(move s, width)
+        let tools = chat_tools()
+        app.expect_stop_pair()
+        if width == 421.0 {
+            app.expect_row(tools, ["model", "notice", "stop"])
+            assert app.scene.a11y.speak(tools.child("model")).contains("High")
+        } else {
+            app.expect_row(tools, ["model", "reasoning", "notice", "stop"])
+            assert declared_text(app.scene, tools.child("reasoning").child("effort")) == "High"
+        }
+        app.click(tools.child("send"))
+        assert app.state.drafts[0].delivery is .None && app.state.drafts[0].field.files.len() == 1
+    }
+}
+
+test "a focused side chat never lends its Stop action to the passive chat" {
+    let s = side_sample(.Right)
+    start_sample_side(mut s)
+    finish_start(mut s, side_result())
+    s.demonstration = true
+    s.reader.reply = .Some(Reply { route: "created", ok: true, following: true, confirmed: "ticket" })
+    let app = render_composer(move s, 1280.0)
+    let active = center_id().child("draft-1").child("card").child("content").child("tools")
+    let other = peer_id().child("chat").child("draft-0").child("card").child("content").child("tools")
+    assert app.scene.rect_of(active.child("stop")) is .Some
+    assert app.scene.rect_of(other.child("stop")) is .None
+    assert app.scene.rect_of(other.child("send")) is .Some
+}
+
+priv struct StopInput {
+    state: State
+    sent: Vec<Msg> = []
+}
+
+priv fn draw_stop_input(app: StopInput, mut v: ui.View<Msg>) {
+    draw(app.state, mut v)
+}
+
+priv fn record_stop_input(mut app: StopInput, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    app.sent.push(move msg)
+    move cmds
+}
+
+test "Stop targets the confirmed preview turn and gives way to enabled Send when the answer arrives" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    let route = s.reader.wanted.clone()
+    let ticket = room.chats[0].page().ticket.clone()
+    send_pulse_prompt(mut room, 0, 0)
+    s.reader.reply = .Some(preview_reply(mut room, route, 0))
+    s.drafts[0].field.insert("Follow up")
+    let app = StopInput { state: move s }
+    let scene = ui.Scene.new<Msg>(820.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_stop_input)
+    let stop = chat_tools().child("stop").child("button")
+    scene.input_with(mut app, .Activate { id: stop }, draw_stop_input, record_stop_input)
+    assert app.sent.len() == 1
+    let .StopPreview { route: target, ticket: turn, generation } = app.sent[0] else { assert false; return }
+    assert target == route && turn == ticket && generation == app.state.generation
+
+    app.state.reader.reply = .Some(preview_reply(mut room, route, 800))
+    scene.invalidate()
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_stop_input)
+    assert scene.control(stop) is .None && scene.rect_of(chat_tools().child("stop")) is .None
+    let send = chat_tools().child("send").child("button")
+    assert scene.a11y.node(send) is .Some(button) && button.flags & ui.DISABLED == 0
+    scene.input_with(mut app, .Activate { id: send }, draw_stop_input, record_stop_input)
+    assert app.sent.len() == 2
+    let .Submit { target: draft, ticket: next, .. } = app.sent[1] else { assert false; return }
+    assert draft == .Some(0) && !next.is_empty() && next != ticket
+}

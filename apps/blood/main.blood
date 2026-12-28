@@ -2,6 +2,7 @@ namespace codevisor
 
 enum Msg {
     ShowPlayground
+    StopPreview { route: str, ticket: str, generation: u64 }
     Lab { action: LabAction }
     ProjectSetup { generation: u64, action: ProjectFormAction }
     Repository { generation: u64, visit: u64, action: RepositoryAction }
@@ -104,6 +105,7 @@ enum Msg {
 
 struct State {
     demonstration: bool = false
+    preview_stop: Option<PreviewStop> = .None
     show_playground: bool = false
     settings: SettingsState = SettingsState {}
     html: HtmlPreview = HtmlPreview {}
@@ -209,6 +211,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Lab { .. } => {}
         .ShowPlayground => if s.menu == .Closed { s.show_playground = true }
+        .StopPreview { route, ticket, generation } => request_stop(mut s, PreviewStop { route, ticket, generation }, mut cmds)
         .CloseWindow => s.settings.close_main = true
         .NewTab { generation, action } => open_tab_action(mut s, generation, move action, mut cmds)
         .Source { stamp, action } => source_action(mut s, stamp, move action, mut cmds)

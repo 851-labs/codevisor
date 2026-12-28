@@ -237,6 +237,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         lab.tick(host)
         if std.mem.replace(mut local, .None) is .Some(pipe) {
             let stamp = ui.WindowHost.now_ns() / 1000000
+            if finish_preview_stop(mut pipe.room, mut state, stamp) { scene.invalidate() }
             pipe.tick(requests, replies, stamp)
             if refresh_preview_peer(mut pipe.room, mut state, stamp) { scene.invalidate() }
             if refresh_preview_pulse(mut pipe.room, mut state, stamp) { scene.invalidate() }
@@ -322,6 +323,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         begin_quote_frame(mut state, mut scene, now)
         begin_working_frame(state, mut scene, now, mut last_bot_frame)
         begin_split_frame(mut state, mut scene, now)
+        begin_stream_frame(mut state, mut scene, now / 1000000)
         begin_send_frame(mut state, mut scene, now / 1000000)
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
         if sync_html(mut state, window, scene) {
