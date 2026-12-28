@@ -2,6 +2,8 @@ use super::{preferences::Saved, results::Results, *};
 use crate::{config::Configuration, navigation::Move, session::Detail};
 use serde_json::json;
 
+mod status;
+
 fn large_catalog() -> Catalog {
     let models: Vec<_> = (0..300)
         .map(|i| json!({"name":format!("Model {i}"),"value":format!("family/{i}")}))

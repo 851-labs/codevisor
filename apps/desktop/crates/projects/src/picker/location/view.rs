@@ -33,7 +33,7 @@ impl RunLocation {
         let busy = self.saving();
         let menu = menu::bindings(menu_sheet(), cx)
             .child(
-                desktop_ui::choices::search_field(&self.search, "Search run locations", cx)
+                desktop_ui::choices::picker_search(&self.search, "Search run locations", cx)
                     .pl(px(29.))
                     .disabled(busy),
             )

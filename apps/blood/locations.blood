@@ -83,7 +83,7 @@ fn location_keys(s: State, mut v: ui.View<Msg>) {
 
 fn location_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
     let .Some(project) = git_project(s) else { return }
-    let panel = picker_panel(s.colors, mut v, 14.0)
+    let panel = choice_panel(s.colors, mut v)
     let rows = available_locations(s.query)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
     v.col("locations", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
@@ -117,7 +117,7 @@ priv fn location_item(s: State, project: str, worktree: bool, active: bool, mut 
         if worktree { s.picker_icons.branch.draw(mut v, "icon", 16.0, location_symbol(true), color) }
         else { s.picker_icons.folder.draw(mut v, "icon", 16.0, location_symbol(false), color) }
         v.spacer("after", .Fixed(8.0), .Fill)
-        project_label(name, 140.0, s.colors.title, mut v)
+        project_label(name, 140.0, s.colors.choice_text, mut v)
     }
 }
 

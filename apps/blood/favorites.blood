@@ -107,6 +107,7 @@ fn favorite_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
         if active == .Some(rows.choices[i]) {
             s.picker.active = .Some(i)
             s.picker.reveal = true
+            s.picker.speech = .Changed { count: false }
             return
         }
     }

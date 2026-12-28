@@ -26,7 +26,7 @@ fn parameter_size(s: State) -> ui.Size {
 
 fn parameter_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
     let .Some(choice) = s.model else { return }
-    let panel = picker_panel(s.colors, mut v, 14.0)
+    let panel = choice_panel(s.colors, mut v)
     let rows = parameter_rows(s, s.query)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
     v.col("parameters", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
@@ -52,6 +52,12 @@ priv fn parameter_key(row: ParameterRow) -> str {
     "option-${row.group}-${row.index}"
 }
 
+fn parameter_title(provider: Provider, row: ParameterRow) -> str {
+    if row.group == 0 { provider.efforts[row.index].name.clone() } else {
+        provider.parameters[row.group - 1].options[row.index].name.clone()
+    }
+}
+
 priv fn parameter_item(s: State, choice: Choice, row: ParameterRow, active: bool, width: f32, mut v: ui.View<Msg>) {
     let provider = s.navigation.catalog[choice.provider]
     let group = row.group
@@ -60,18 +66,17 @@ priv fn parameter_item(s: State, choice: Choice, row: ParameterRow, active: bool
         v.row("field-${group}", ui.Box { h: .Fixed(27.0), align: .Center, pad }) { mut v =>
             let heading = if group == 0 { provider.effort_title.clone() } else { provider.parameters[group - 1].name.clone() }
             compact(mut v, "title", heading, 12.0, ui.FACE_REGULAR, width - 49.0, s.colors.group_title)
+            v.describe_heading()
         }
     }
     let style = selection(s.colors, mut v, active)
     let pad = ui.Insets { left: 11.0 }
     v.row(parameter_key(row), ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
-        let title = if group == 0 { provider.efforts[row.index].name.clone() } else {
-            provider.parameters[group - 1].options[row.index].name.clone()
-        }
+        let title = parameter_title(provider, row)
         v.on_click(parameter_action(provider, choice.model, row))
         describe_choice(mut v, title, row.checked)
         choice_check(s, row.checked, mut v)
-        single_line(mut v, "title", title, 13.0, width - 49.0, s.colors.title)
+        single_line(mut v, "title", title, 13.0, width - 49.0, s.colors.choice_text)
     }
 }
 

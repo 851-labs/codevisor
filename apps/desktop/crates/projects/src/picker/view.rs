@@ -43,7 +43,7 @@ impl ProjectPicker {
                     .gap_1()
                     .child(
                         div().min_w_0().flex_1().child(
-                            desktop_ui::choices::search_field(&self.search, "Search projects", cx)
+                            desktop_ui::choices::picker_search(&self.search, "Search projects", cx)
                                 .pl(px(29.)),
                         ),
                     )
@@ -151,7 +151,7 @@ impl ProjectPicker {
             .id("project-results")
             .role(Role::ListBox)
             .aria_label("Projects")
-            .aria_value(format!("{count} results"))
+            .aria_value(desktop_ui::choices::result_count(count))
             .w_full()
             .flex_1()
             .min_h_0()

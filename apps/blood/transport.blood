@@ -347,6 +347,9 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
         clear_events(mut events)
         let marked = scene.eph.preedit_text().len() > 0
+        if picker_announcement(mut state, scene.focused(), marked, now) is .Some(text) {
+            let _ = window.a11y_announce(text, true)
+        }
         let composing = !state.sources.interaction.marked.is_empty()
         if scene.rect_of(ui.key("root")) is .Some(root) {
             state.lightbox.area = ui.Size { w: root.w, h: root.h }
