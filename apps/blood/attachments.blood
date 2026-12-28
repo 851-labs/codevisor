@@ -9,6 +9,7 @@ namespace codevisor
 }
 
 struct Attachment {
+    sample: bool = false
     file: SelectedFile
     image: ui.ImageId = ui.ImageId.none()
 }
@@ -22,6 +23,7 @@ struct FileBatch {
 }
 
 struct Attachments {
+    sample_number: u64 = 0
     enabled: bool = false
     cards: Vec<Attachment> = []
     sent: Vec<SentPicture> = []
@@ -50,7 +52,8 @@ fn preparing_files(s: State, target: Option<u64>) -> bool {
 }
 
 fn can_pick(s: State, target: Option<u64>) -> bool {
-    s.attachments.enabled && s.attachments.batch is .None && s.menu == .Closed &&
+    let allowed = if s.demonstration { !s.bots } else { s.attachments.enabled }
+    allowed && s.attachments.batch is .None && s.menu == .Closed &&
         editable(s, target, .None) && file_count(s, target) < 10
 }
 
@@ -58,6 +61,12 @@ fn choose_files(mut s: State, target: Option<u64>, images: bool) {
     if !can_pick(s, target) { return }
     s.attachments.owner = target
     s.attachments.warning = ""
+    if s.demonstration {
+        s.attachments.sample_number += 1
+        let sample = preview_file(images, s.attachments.sample_number)
+        let _ = attach_card(mut s, target, move sample)
+        return
+    }
     s.attachments.batch = .Some(FileBatch { target, images })
 }
 
@@ -71,7 +80,7 @@ fn attach_card(mut s: State, target: Option<u64>, move file: SelectedFile) -> bo
     } else {
         s.draft.files.push(file.id.clone())
     }
-    s.attachments.cards.push(Attachment { file: move file })
+    s.attachments.cards.push(Attachment { file: move file, sample: s.demonstration })
     true
 }
 
@@ -80,8 +89,9 @@ fn free_attachment(mut tray: Attachments, id: str) {
         if tray.cards[i].file.id != id { continue }
         let image = tray.cards[i].image
         if !image.is_none() { tray.textures.push(image) }
+        let sample = tray.cards[i].sample
         let _ = tray.cards.remove(i) ?? Attachment { file: SelectedFile { id: "", name: "" } }
-        tray.release.push(id.clone())
+        if !sample { tray.release.push(id.clone()) }
         return
     }
 }
@@ -149,7 +159,8 @@ fn selection_pixels(file: SelectedFile) -> Vec<u8> {
     move decoded
 }
 
-fn update_textures(mut tray: Attachments, mut window: ui.Window) needs { ui.WindowHost } {
+fn update_textures(mut tray: Attachments, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let changed = false
     for image in tray.textures { window.release_image(image) }
     if !tray.textures.is_empty() { tray.textures = [] }
     for i in 0..tray.cards.len() {
@@ -157,7 +168,9 @@ fn update_textures(mut tray: Attachments, mut window: ui.Window) needs { ui.Wind
         let pixels = selection_pixels(tray.cards[i].file)
         let w = tray.cards[i].file.width
         let h = tray.cards[i].file.height
+        changed = true
         tray.cards[i].file.rgba = ""
         if !pixels.is_empty() { tray.cards[i].image = window.upload_image(pixels, w, h) }
     }
+    changed
 }

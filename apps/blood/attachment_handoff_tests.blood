@@ -1,0 +1,98 @@
+namespace codevisor
+
+test "attachment handoff keeps delayed progress moving from acceptance through the first receipt" {
+    let app = SendingTest { s: live_chat() }
+    app.submit()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    delivery_tick(mut app.s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    app.update(2100)
+    let status = history_id("home").child("outgoing").child("status")
+    let fill = status.child("progress").child("fill")
+    let .Some(first) = app.scene.rect_of(fill) else { assert false; return }
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "ticket", delivery: "accepted" }) is .Ok
+    delivery_tick(mut app.s, requests, replies, true, mut cmds)
+    assert app.s.flight is .None && app.s.reader.refresh
+    app.scene.invalidate()
+    app.update(2410)
+    let .Some(next) = app.scene.rect_of(fill) else { assert false; return }
+    assert next.w > first.w && app.scene.rect_of(status.child("action")) is .None
+    app.s.reader.refresh = false
+    app.s.reader.pending = true
+    app.update(3940)
+    assert app.scene.rect_of(fill) is .Some(later) && later.w > next.w
+    app.s.reader.pending = false
+    app.scene.invalidate()
+    app.update(3990)
+    assert app.scene.rect_of(status.child("action")) is .Some && app.scene.rect_of(fill) is .None
+}
+
+test "attachment handoff asks the host to redraw every fresh photo only once even for duplicate names" {
+    let s = preview_state()
+    s.demonstration = true
+    let window = ui.Window.headless(.Light)
+    provide { ui.WindowHost } {
+        assert !update_textures(mut s.attachments, mut window)
+        for _ in 0..2 {
+            choose_sample(mut s, true)
+            assert update_textures(mut s.attachments, mut window)
+            assert !update_textures(mut s.attachments, mut window)
+        }
+        choose_sample(mut s, false)
+        assert !update_textures(mut s.attachments, mut window)
+    }
+    assert s.attachments.cards[0].file.id != s.attachments.cards[1].file.id
+    assert s.attachments.cards[0].file.rgba.is_empty() && s.attachments.cards[1].file.rgba.is_empty()
+}
+
+test "attachment handoff shows the default Return target and one Down reaches the text file" {
+    let s = preview_state()
+    s.demonstration = true
+    let scene = ui.Scene.new<Msg>(960.0, 740.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    for step in 0..2u64 {
+        let target = s.active_draft
+        scene.input_with(mut s, .Activate { id: attachment_anchor(target).child("button") }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+        assert s.menu == .Attach && s.picker.active == .Some(0)
+        if step == 1 {
+            scene.input_with(mut s, .Key { key: .Down }, draw, on)
+            picker_step(mut s, mut scene, mut shell)
+            assert s.picker.active == .Some(1)
+        }
+        scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+        assert s.menu == .Closed && s.attachments.cards.len() == step + 1
+        assert scene.focused() == draft_id(target)
+    }
+    assert s.attachments.cards[0].file.name == "Alpine Sunset.png"
+    assert s.attachments.cards[1].file.name == "Trail Notes.txt"
+}
+
+test "attachment handoff keeps automatic receipt checks quiet and still offers recovery on a miss" {
+    let app = SendingTest { s: live_chat() }
+    app.submit()
+    let .Some(out) = app.s.drafts[0].delivery.clone() else { assert false; return }
+    app.s.drafts[0].delivery = .Some(Outgoing { request: move out.request, progress: .Accepted })
+    app.s.flight = .None
+    let status = history_id("home").child("outgoing").child("status")
+    for step in 0..4u64 {
+        app.s.reader.refresh = step == 0
+        app.s.reader.pending = step == 1 || step == 3
+        app.s.reader.rechecks = if step == 3 { 1u64 } else { 0u64 }
+        app.scene.invalidate()
+        app.update(900 + step)
+        assert app.scene.rect_of(status) is .Some
+        if step < 2 {
+            assert app.scene.rect_of(status.child("action")) is .None
+            assert app.scene.rect_of(status.child("note")) is .None
+        } else {
+            assert app.scene.rect_of(status.child("action")) is .Some
+        }
+    }
+}

@@ -43,9 +43,21 @@ fn launchable_prompt(field: Prompt) -> bool {
     field.doc.len() <= 8192 && (!text.is_empty() || !field.files.is_empty()) && !text.starts_with("/")
 }
 
-fn send_action(target: Option<u64>, revision: u64, ticket: str) -> Msg {
-    if target is .Some(i) { return .Send { index: i, revision, ticket: ticket.clone() } }
-    .Start { revision, ticket: ticket.clone() }
+fn send_action(target: Option<u64>, field: Prompt, ticket: str) -> Msg {
+    .Submit { target, revision: field.doc.rev(), ticket: ticket.clone(), files: field.files.clone() }
+}
+
+fn unchanged_prompt(field: Prompt, revision: u64, files: Vec<str>) -> bool {
+    if field.doc.rev() != revision || field.files.len() != files.len() { return false }
+    for i in 0..files.len() { if field.files[i] != files[i] { return false } }
+    true
+}
+
+fn submit_prompt(mut s: State, target: Option<u64>, revision: u64, ticket: str, files: Vec<str>, mut cmds: ui.Cmds<Msg>) {
+    if target != s.active_draft || (target is .Some(i) && i >= s.drafts.len()) { return }
+    if !unchanged_prompt(launch_field(s, target), revision, files) { return }
+    if target is .Some(i) { send_draft(mut s, i, revision, ticket, mut cmds) }
+    else { start_chat(mut s, revision, ticket, mut cmds) }
 }
 
 fn start_chat(mut s: State, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
@@ -145,6 +157,7 @@ fn finish_start(mut s: State, reply: Reply) {
             s.draft = Prompt {}
             s.drafts.push(ChatDraft {
                 route: home.id.clone()
+                workspace: workspace.id.clone()
                 field: move draft
                 delivery: .Some(Outgoing { request: move send, progress })
             })

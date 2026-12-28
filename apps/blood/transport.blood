@@ -240,7 +240,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             local = .Some(move pipe)
         }
         retire_file_images(mut state)
-        update_textures(mut state.attachments, mut window)
+        if update_textures(mut state.attachments, mut window) { scene.invalidate() }
         if upload_thumbnails(mut state.attachments, mut window) {
             hold_thumbnail_row(mut reading, state, scene)
             scene.invalidate()

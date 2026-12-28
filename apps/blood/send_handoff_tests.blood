@@ -1,0 +1,38 @@
+namespace codevisor
+
+test "send handoff fades the opening progress behind the prompt but never hides errors" {
+    let app = SendingTest { s: new_composer() }
+    app.submit()
+    let status = center_id().child("opening").child("status")
+    assert appearance_node(app.scene, status).opacity == 0.0
+    app.update(459)
+    let part = appearance_node(app.scene, status).opacity
+    assert part > 0.0 && part < 1.0
+    app.update(590)
+    assert appearance_node(app.scene, status).opacity == 1.0
+    let error = SendingTest { s: new_composer() }
+    error.submit()
+    let .Some(o) = error.s.opening.clone() else { assert false; return }
+    error.s.opening = .Some(Opening { request: move o.request, stage: .Declined })
+    error.update(151)
+    assert appearance_node(error.scene, status).opacity == 1.0
+}
+
+test "send handoff animates only the working label and assistant rows after the matching receipt" {
+    let app = SendingTest { s: live_chat() }
+    app.submit()
+    let sent = Line { text: "a\nhello 🌿", outgoing: "ticket", user: true, message: "sent" }
+    let lines: Vec<Line> = [Line { text: "Earlier", user: false }, move sent, Line { text: "Answer", user: false }]
+    app.s.reader.reply = .Some(Reply { route: "home", ok: true, confirmed: "ticket", following: true, lines: move lines })
+    app.s.drafts[0].delivery = .None
+    let history = history_id("home")
+    for now in [140u64, 457u64, 620u64] {
+        app.update(now)
+        assert appearance_node(app.scene, history.index(0)).opacity == 1.0
+        let after = appearance_node(app.scene, history.index(2)).opacity
+        assert appearance_node(app.scene, history.child("working")).opacity == after
+        if now == 140 { assert after == 0.0 }
+        if now == 457 { assert after > 0.0 && after < 1.0 }
+        if now == 620 { assert after == 1.0 }
+    }
+}

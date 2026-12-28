@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url"
 import { grammarFiles, root, vendor } from "../desktop/syntax/grammars.mjs"
 
 const script = fileURLToPath(import.meta.url)
+const syntaxHost = fileURLToPath(new URL("./syntax_host.cpp", import.meta.url))
 const native = fileURLToPath(new URL("../desktop/syntax", import.meta.url))
 
 export function stamp(settings, files) {
@@ -135,6 +136,7 @@ export async function buildSyntax(output, tool) {
     folder,
     "codevisor_syntax",
     [
+      syntaxHost,
       ...sources(native),
       ...sources(join(root, "Resources/Queries")),
       ...sources(themes),
@@ -146,7 +148,7 @@ export async function buildSyntax(output, tool) {
     async (dir) => {
       const { syntaxAssets } = await import("../desktop/syntax/assets.mjs")
       writeFileSync(join(dir, "syntax-assets.hpp"), syntaxAssets())
-      return [join(native, "query.cpp"), join(native, "syntax.cpp")]
+      return [join(native, "query.cpp"), syntaxHost]
     }
   )
   return [syntax, grammars]

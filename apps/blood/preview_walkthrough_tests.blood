@@ -106,6 +106,38 @@ test "preview walkthrough starts a new chat from the sidebar and confirms the fi
     app.expect_draft("")
 }
 
+test "send handoff keeps a newly created main composer visible across side chat focus changes" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let button = workspace_list_id(app.state).child("new")
+    app.click(button)
+    app.settle()
+    app.enter("Create a sample")
+    app.input(.Key { key: .Enter })
+    app.settle()
+    let home = app.page().route.clone()
+    let .Some(i) = app.state.active_draft else { assert false; return }
+    app.enter("New workspace draft")
+    app.open_side_chat()
+    let pane = peer_id().child("chat").child("draft-${i}").child("card")
+    assert app.scene.rect_of(pane) is .Some(card) && card.h > 20.0
+    assert pane_draft(app.state, home) == .Some(i)
+    app.enter("A side chat")
+    app.input(.Key { key: .Enter })
+    app.settle()
+    assert app.scene.rect_of(pane) is .Some
+    let header = pane_group_id().child("peer").child("leaf").child("bar").child("title")
+    for _ in 0..2 {
+        app.click(header.child("select"))
+        app.settle()
+        app.expect_draft("New workspace draft")
+        app.click(header.child("select"))
+        app.settle()
+        app.expect_draft("")
+        assert app.scene.rect_of(pane) is .Some
+    }
+}
+
 test "preview walkthrough restores the visible split and its independent drafts after changing tabs" {
     let app = preview_walkthrough()
     defer close_walkthrough(move app)

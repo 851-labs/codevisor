@@ -1,0 +1,153 @@
+namespace codevisor
+
+test "a send leaves from the visible middle of the draft and reflows the whole message as the bubble fills" {
+    let app = SendingTest { s: live_chat() }
+    let prefix = "zero\none\ntwo\nthree\nfirst visible\n\n"
+    let caret = prefix.len() + "é👩🏽‍💻".len()
+    let text = "${prefix}é👩🏽‍💻 rest\n  indent  \n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\nlast"
+    app.s.drafts[0].field = Prompt.new(text.clone())
+    app.s.drafts[0].field.select(0, caret)
+    app.scene.prefer(.Instant)
+    app.update(98)
+
+    let content = center_id().child("draft-0").child("card").child("content")
+    let .Some(first) = app.scene.rect_of(content.child("draft-line-4")) else { assert false; return }
+    let .Some(last) = app.scene.rect_of(content.child("draft-line-17")) else { assert false; return }
+    assert app.scene.rect_of(content.child("draft-line-3")) is .None
+    assert app.scene.rect_of(content.child("draft-line-18")) is .None
+    assert declared_text(app.scene, draft_id(.Some(0))) == "é👩🏽‍💻 rest"
+
+    app.submit()
+    let bubble = sending_id()
+    assert app.s.drafts[0].field.value().is_empty()
+    assert app.s.drafts[0].delivery is .Some(out) && out.request.text == text
+    assert declared_text(app.scene, bubble.child("body-0")) == "first visible"
+    expect_departing_line(app.scene, bubble.child("body-0"), first)
+    assert app.scene.rect_of(bubble.child("blank-1")) is .Some
+    assert declared_text(app.scene, bubble.child("body-2")) == "é👩🏽‍💻 rest"
+    assert declared_text(app.scene, bubble.child("body-3")) == "  indent  "
+    expect_departing_line(app.scene, bubble.child("body-13"), last)
+    assert declared_text(app.scene, bubble.child("body-13")) == "17"
+    assert app.scene.rect_of(bubble.child("body-14")) is .None
+    assert app.scene.a11y.node(bubble.child("body-0")) is .None
+
+    app.s.drafts[0].field.insert("next draft")
+    app.update(199)
+    assert declared_text(app.scene, bubble.child("body-0")) == "first visible"
+    app.update(200)
+    assert declared_text(app.scene, bubble.child("body-0")) == "zero"
+    assert declared_text(app.scene, bubble.child("body-19")) == "last"
+    app.update(900)
+    assert app.scene.rect_of(bubble) is .None
+    assert app.s.drafts[0].field.value() == "next draft"
+    let sent = history_id("home").child("outgoing")
+    assert appearance_node(app.scene, sent).opacity == 1.0
+    assert declared_text(app.scene, sent.child("bubble").child("body-19-0")) == "last"
+}
+
+test "a soft-wrapped New Chat departs with the editor tail at the original line position" {
+    let app = SendingTest { s: new_composer() }
+    app.s.sidebar = false
+    let text = ""
+    for i in 0..260 { text.push("word-${i} ") }
+    text.push("👩🏽‍💻")
+    app.s.draft = Prompt {}
+    app.s.draft.insert(text)
+    app.scene.prefer(.Instant)
+    app.update(98)
+
+    let content = center_id().child("form").child("card").child("content")
+    let input = draft_id(.None)
+    let .Some(tail) = app.scene.rect_of(input) else { assert false; return }
+    let visible = declared_text(app.scene, input)
+    assert visible.ends_with("👩🏽‍💻") && visible.len() < text.len()
+    assert app.scene.rect_of(content.child("draft-line-0")) is .None
+
+    app.submit()
+    let bubble = sending_id()
+    let last = bubble.child("body-13")
+    assert declared_text(app.scene, last) == visible
+    expect_departing_line(app.scene, last, tail)
+    assert app.scene.rect_of(bubble.child("body-14")) is .None
+    assert app.s.opening is .Some(opening) && opening.request.text == text
+    let .Some(start) = app.scene.rect_of(bubble) else { assert false; return }
+    assert app.s.sending is .Some(send) && send.motion.staged is .Some(stage) &&
+        stage.predicted is .Some(end) && end.h > start.h
+}
+
+test "a one-line side composer shows the active line in flight and follows only its own opening" {
+    let app = SendingTest { s: side_sample(.Below), scene: ui.Scene.new<Msg>(640.0, 392.0) }
+    select_model(mut app.s, Choice { provider: 0, model: 0 })
+    assert attach_card(mut app.s, .Some(1), SelectedFile { id: "note", name: "note.txt" })
+    app.s.drafts[1].field.insert("first\nmiddle 🌿\nlast")
+    let caret = "first\nmid".len()
+    app.s.drafts[1].field.select(caret, caret)
+    app.scene.prefer(.Instant)
+    app.update(98)
+
+    let content = center_id().child("draft-1").child("card").child("content")
+    assert app.scene.rect_of(content.child("draft-line-0")) is .None
+    assert app.scene.rect_of(content.child("draft-line-2")) is .None
+    assert declared_text(app.scene, draft_id(.Some(1))) == "middle 🌿"
+    app.submit()
+    assert declared_text(app.scene, sending_id().child("body-0")) == "middle 🌿"
+    assert app.scene.rect_of(sending_id().child("body-1")) is .None
+    assert app.s.opening is .Some(o) && o.request.text == "first\nmiddle 🌿\nlast" && o.request.files == ["note"]
+
+    let id = center_id().child("opening")
+    let .Some(port) = app.scene.rect_of(id) else { assert false; return }
+    let .Some(bottom) = scroll_end(app.scene, id, port) else { assert false; return }
+    assert bottom > 0.0 && app.scene.scroll_of(id) == bottom
+    assert app.scene.eph.scroll_by(id, -16.0, bottom, 0u64)
+    app.update(132)
+    assert app.scene.scroll_of(id) == bottom - 16.0
+
+    assert focus_other(mut app.s, false)
+    app.scene.invalidate()
+    app.update(160)
+    assert app.s.reader.wanted == "home" && app.reading.visible
+    assert app.reading.opening_bottom is .None && app.s.sending is .None
+}
+
+test "an editor replaced before capture cannot lend its text to the pending send" {
+    let app = SendingTest { s: live_chat() }
+    app.scene.prefer(.Instant)
+    app.update(99)
+    let revision = app.s.drafts[0].field.doc.rev()
+    send_current(mut app.s)
+    assert app.s.sending is .Some
+
+    app.s.drafts[0].field = Prompt {}
+    app.s.drafts[0].field.insert("b\nother 🌿")
+    assert app.s.drafts[0].field.doc.rev() == revision
+    app.scene.invalidate()
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    assert declared_text(app.scene, draft_id(.Some(0))) == "other 🌿"
+
+    app.update(100)
+    assert app.scene.rect_of(sending_id()) is .None
+    assert app.s.drafts[0].delivery is .Some(out) && out.request.text == "a\nhello 🌿"
+    app.update(900)
+    assert appearance_node(app.scene, history_id("home").child("outgoing")).opacity == 1.0
+    assert app.s.drafts[0].field.value() == "b\nother 🌿"
+}
+
+test "a file-only send leaves whitespace and placeholder text out of the flight" {
+    for value in ["", "  \n \n  "] {
+        let app = SendingTest { s: live_chat() }
+        app.s.drafts[0].field = Prompt.new(value.clone())
+        assert attach_card(mut app.s, .Some(0), SelectedFile { id: "note", name: "note.txt" })
+        app.submit()
+
+        let pane = ui.key("root").child("sending").child("pane")
+        assert app.scene.rect_of(pane.child("pieces").child("note").child("card")) is .Some
+        assert app.scene.rect_of(sending_id()) is .None
+        assert app.s.drafts[0].delivery is .Some(out) && out.request.text.is_empty() && out.request.files == ["note"]
+    }
+}
+
+priv fn expect_departing_line(scene: ui.Scene<Msg>, id: ui.Id, field: ui.Rect) {
+    let .Some(line) = scene.rect_of(id) else { assert false; return }
+    assert std.f32.abs(line.x - field.x) <= 0.5 && std.f32.abs(line.y - field.y) <= 0.5
+    assert std.f32.abs(line.w - field.w) <= 0.5 && std.f32.abs(line.h - field.h) <= 0.5
+}

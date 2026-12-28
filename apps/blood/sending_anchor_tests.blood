@@ -1,0 +1,122 @@
+namespace codevisor
+
+priv const BEFORE_ATTACHMENT_HANDOFF: u64 = 700
+
+priv fn send_file_app(text: str = "", lead: u64 = 0) -> SendingTest {
+    let s = live_chat()
+    s.drafts[0].field = Prompt.new(text.clone())
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "photo", name: "wide.png", width: 200, height: 100 })
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "note", name: "notes.txt" })
+    s.attachments.cards[0].image = ui.ImageId { raw: 7u32 }
+    s.drafts[0].field.lead = lead
+    SendingTest { s: move s }
+}
+
+priv fn confirm_files(mut s: State, text: str = "") {
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+    let photo = ChatFile { id: "uploaded-photo", name: "wide.png", image: true }
+    let note = ChatFile { id: "uploaded-note", name: "notes.txt", image: false }
+    page.lines.push(Line { user: true, text: text.clone(), message: "sent", outgoing: "ticket", files: [move photo, move note] })
+    page.confirmed = "ticket"
+    page.ticket = "next"
+    s.reader.reply = .Some(move page)
+    s.flight = .None
+    let cmds = ui.Cmds.new<Msg>()
+    follow_chat(mut s, mut cmds)
+    assert s.drafts[0].delivery is .None && s.attachments.cards.is_empty()
+}
+
+priv fn flight_card(id: str) -> ui.Id {
+    ui.key("root").child("sending").child("pane").child("pieces").child(id).child("card")
+}
+
+priv fn expect_flight_rect(card: ui.Rect, target: ui.Rect) {
+    assert std.f32.abs(card.x - target.x) < 1.0 && std.f32.abs(card.y - target.y) < 0.01
+    assert std.f32.abs(card.w - target.w) < 0.01 && std.f32.abs(card.h - target.h) < 0.01
+}
+
+priv fn expect_landing(scene: ui.Scene<Msg>, proxy: ui.Id, destination: ui.Id) {
+    expect_flight_rect(piece_rect(scene, proxy), piece_rect(scene, destination))
+}
+
+test "attachment-only confirmation keeps both proxy cards on their transcript targets through handoff" {
+    let app = send_file_app()
+    app.submit()
+    let outgoing = history_id("home").child("outgoing")
+    let photo = piece_rect(app.scene, outgoing.child("photo"))
+    let note = piece_rect(app.scene, outgoing.child("note"))
+    assert app.scene.rect_of(sending_id()) is .None
+
+    confirm_files(mut app.s)
+    app.update(142)
+    let row = history_id("home").index(1)
+    let user = row.child("user")
+    assert piece_rect(app.scene, user.child("uploaded-photo")) == photo
+    assert piece_rect(app.scene, user.child("uploaded-note")) == note
+
+    app.update(BEFORE_ATTACHMENT_HANDOFF)
+    assert appearance_node(app.scene, row).opacity == 0.0
+    expect_landing(app.scene, flight_card("photo"), user.child("uploaded-photo"))
+    expect_landing(app.scene, flight_card("note"), user.child("uploaded-note"))
+
+    app.update(800)
+    assert appearance_node(app.scene, row).opacity == 1.0
+    assert app.scene.rect_of(flight_card("photo")) is .None && app.scene.rect_of(flight_card("note")) is .None
+}
+
+test "a paged send follows the visible upload slot when the preceding photo collapses to a chip" {
+    let app = send_file_app("", 1)
+    app.submit()
+    let before = piece_rect(app.scene, history_id("home").child("outgoing").child("note"))
+    assert app.scene.rect_of(flight_card("photo")) is .None
+
+    confirm_files(mut app.s)
+    app.s.attachments.sent.clear()
+    app.update(142)
+    let note = history_id("home").index(1).child("user").child("uploaded-note")
+    assert piece_rect(app.scene, note).y < before.y
+
+    app.update(BEFORE_ATTACHMENT_HANDOFF)
+    expect_landing(app.scene, flight_card("note"), note)
+    assert app.scene.rect_of(flight_card("photo")) is .None
+}
+
+test "a receipt before the first send frame preserves the composer cards and caption under the submitted ticket" {
+    let app = send_file_app("Caption")
+    app.scene.prefer(.Instant)
+    app.update(99)
+    let strip = center_id().child("draft-0").child("card").child("content").child("attachments")
+    let photo = piece_rect(app.scene, strip.child("photo"))
+    let note = piece_rect(app.scene, strip.child("note"))
+
+    send_current(mut app.s)
+    app.s.drafts[0].field.insert("Next draft")
+    confirm_files(mut app.s, "Caption")
+    app.update(100)
+    expect_flight_rect(piece_rect(app.scene, flight_card("photo")), photo)
+    expect_flight_rect(piece_rect(app.scene, flight_card("note")), note)
+    assert app.scene.rect_of(sending_id()) is .Some
+
+    app.update(BEFORE_ATTACHMENT_HANDOFF)
+    let user = history_id("home").index(1).child("user")
+    expect_landing(app.scene, flight_card("photo"), user.child("uploaded-photo"))
+    expect_landing(app.scene, flight_card("note"), user.child("uploaded-note"))
+    expect_landing(app.scene, sending_id(), user.child("bubble"))
+    assert app.s.drafts[0].field.value() == "Next draft"
+}
+
+test "an attachment sent before its tile was displayed leaves the real outgoing row visible" {
+    let app = SendingTest { s: live_chat() }
+    app.s.drafts[0].field = Prompt.new("")
+    app.scene.prefer(.Instant)
+    app.update(99)
+
+    assert attach_card(mut app.s, .Some(0), SelectedFile { id: "note", name: "notes.txt" })
+    send_current(mut app.s)
+    app.update(100)
+
+    let row = history_id("home").child("outgoing")
+    assert app.scene.rect_of(row.child("note")) is .Some
+    assert appearance_node(app.scene, row).opacity == 1.0
+    assert app.scene.rect_of(flight_card("note")) is .None
+}

@@ -29,6 +29,7 @@ fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if s.menu == menu { dismiss_menu(mut s, mut cmds); return }
     s.picker = Picker {}
     s.menu = menu
+    if menu == .Attach { s.picker.active = .Some(0) }
     if menu == .File { cmds.focus(ui.Id.none()) }
     if s.menu == .Projects || s.menu == .Locations {
         s.query = ""

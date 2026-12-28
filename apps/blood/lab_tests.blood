@@ -37,7 +37,7 @@ test "Playground Send clears its whole editor and stages one local message with 
     app.press(root.child("draft").child("example"))
     let sent = app.lab.app.draft.doc.to_str()
     assert !sent.is_empty() && app.scene.focused() == input
-    let stale = Msg.Start { revision: app.lab.app.draft.doc.rev(), ticket: "playground" }
+    let stale = Msg.Submit { target: .None, revision: app.lab.app.draft.doc.rev(), ticket: "playground", files: [] }
     app.scene.input_with(mut app.lab, .Key { key: .Enter, mods: ui.Mods {} }, lab_draw, lab_on)
     app.step()
     assert app.lab.flight.sent == sent && app.lab.flight.playing

@@ -60,7 +60,9 @@ fn attachment_menu(s: State, mut v: ui.View<Msg>) {
         v.key(.Enter, ui.Mods {}, .ChooseFiles { target, images: photos })
         for i in 0..2u64 {
             let images = i == 0
-            let label = if images { "Photos" } else { "Files" }
+            let label = if s.demonstration {
+                if images { "Sample image" } else { "Sample text file" }
+            } else if images { "Photos" } else { "Files" }
             let item = selection(s.colors, mut v, s.picker.active == .Some(i))
             v.row(label, ui.Box { h: .Fixed(26.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: item }) { mut v =>
                 v.on_click(.ChooseFiles { target, images })

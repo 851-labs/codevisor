@@ -1,7 +1,7 @@
 namespace codevisor
 
 shareable extern service SyntaxHost {
-    fn supports(name: [u8]) -> u64 = "codevisor_syntax_supported"
+    fn prepare(fence: u64, name: [u8]) -> u64 = "codevisor_prepare_syntax"
     fn highlight(name: [u8], source: [u8], mut output: [u32]) -> u64 = "codevisor_source_ink"
     fn highlight_code(label: [u8], source: [u8], mut output: [u32]) -> u64 = "codevisor_fence_ink"
 }
@@ -66,7 +66,8 @@ fn parse_syntax(job: SyntaxRequest) -> SourceSyntax needs { SyntaxHost } {
     let result = SourceSyntax { key: .Some(job.key) }
     if job.text.is_empty() || job.text.len() > 131_072 { return move result }
     let name = std.bytes.of_str(job.name)
-    if job.key.target is .File && SyntaxHost.supports(name) != 1 { return move result }
+    let fence: u64 = if job.key.target is .Fence { 1 } else { 0 }
+    if SyntaxHost.prepare(fence, name) != 1 { return move result }
 
     let capacity = job.text.len() * 4
     let buffer = std.buf.filled<u32>(capacity, 0u32)

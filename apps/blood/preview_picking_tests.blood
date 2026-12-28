@@ -1,0 +1,89 @@
+namespace codevisor
+
+priv fn choose_sample(mut s: State, image: bool) {
+    let target = s.active_draft
+    let n = file_count(s, target)
+    assert can_pick(s, target)
+    let _ = on(mut s, .Open { menu: .Attach }, ui.Cmds.new<Msg>())
+    assert s.menu == .Attach
+    let _ = on(mut s, .ChooseFiles { target, images: image }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && file_count(s, target) == n + 1
+    assert s.attachments.batch is .None && !ready_for_files(s.attachments)
+}
+
+test "sample attachment selection bypasses native file picking and staging for the whole draft" {
+    let s = preview_state()
+    assert !can_pick(s, s.active_draft)
+    s.demonstration = true
+    let .Some(i) = s.active_draft else { assert false; return }
+    choose_sample(mut s, true)
+    choose_sample(mut s, false)
+    let first = s.drafts[i].field.files[0].clone()
+    let _ = on(mut s, .RemoveAttachment { target: .Some(i), id: first.clone() }, ui.Cmds.new<Msg>())
+    assert s.attachments.release.is_empty() && s.attachments.cards.len() == 1
+    choose_sample(mut s, true)
+    assert first != s.drafts[i].field.files[1]
+    assert s.attachments.cards[0].file.name == "Trail Notes.txt"
+    for _ in 0..8 { choose_sample(mut s, false) }
+    assert !can_pick(s, .Some(i)) && s.drafts[i].field.files.len() == 10
+    assert !s.attachments.enabled
+}
+
+test "sample attachment only prompts confirm in order and keep the uploaded photo through the reply" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    s.demonstration = true
+    let .Some(i) = s.active_draft else { assert false; return }
+    choose_sample(mut s, false)
+    choose_sample(mut s, true)
+    s.attachments.cards[1].image = ui.ImageId { raw: 23u32 }
+    let ticket = composer_ticket(s)
+    let commit = send_action(.Some(i), s.drafts[i].field, ticket)
+    let _ = on(mut s, move commit, ui.Cmds.new<Msg>())
+    read_preview(mut room, mut s, 100)
+    let .Some(echo) = s.reader.reply.clone() else { assert false; return }
+    assert echo.confirmed == ticket && echo.following
+    let line = echo.lines[echo.lines.len() - 1]
+    assert line.user && line.text.is_empty() && line.files.len() == 2
+    assert !line.files[0].image && line.files[1].image
+    assert s.attachments.cards.is_empty() && s.attachments.release.is_empty()
+    assert s.attachments.sent.len() == 1 && s.attachments.sent[0].image.raw == 23u32
+    preview_poll(mut room, mut s, 900)
+    assert s.reader.reply is .Some(done) && !done.following && done.lines.len() == echo.lines.len() + 1
+    assert s.attachments.sent.len() == 1 && !ready_for_files(s.attachments)
+}
+
+test "sample attachment retries require the original ordered selections" {
+    let room = PreviewRoom {}
+    let page = preview_reply(mut room, "chat-0", 0)
+    let send = sample_submission(page, "Compare")
+    send.files = ["demo-photo-1", "demo-notes-2"]
+    assert submit_preview(mut room, send, 0).delivery == "accepted"
+    send.retry = true
+    assert submit_preview(mut room, send, 1).delivery == "accepted"
+    send.files = ["demo-notes-2", "demo-photo-1"]
+    assert submit_preview(mut room, send, 2).delivery == "blocked"
+    send.files = []
+    assert submit_preview(mut room, send, 3).delivery == "blocked"
+    assert preview_reply(mut room, "chat-0", 4).lines.len() == page.lines.len() + 1
+}
+
+test "sample attachments launch new and side chats without affecting a neighboring conversation" {
+    for side in [false, true] {
+        let room = PreviewRoom {}
+        let launch = preview_launch()
+        let start = sample_opening(launch)
+        start.files = ["demo-notes-1", "demo-photo-2"]
+        start.text = ""
+        if side {
+            start.workspace = launch.navigation.workspaces[0].id.clone()
+            start.run_location = "sideChat"
+        }
+        let first = open_preview(mut room, start, 100)
+        assert first.delivery == "accepted"
+        let opened = preview_reply(mut room, "chat-2", 200)
+        assert opened.lines.len() == 1 && opened.lines[0].files.len() == 2
+        assert opened.lines[0].files[0].name == "Trail Notes.txt" && opened.lines[0].files[1].image
+        assert preview_reply(mut room, "chat-0", 201).lines.len() == 2
+    }
+}

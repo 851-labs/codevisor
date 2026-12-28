@@ -18,6 +18,7 @@ fn picked_paths(images: bool) -> Option<Vec<str>> needs { ui.desktop.Host } fail
 }
 
 fn pick_files(mut s: State) needs { ui.desktop.Host } {
+    if s.demonstration { s.attachments.batch = .None; return }
     let .Some(batch) = s.attachments.batch else { return }
     if !batch.choose { return }
     let target = batch.target

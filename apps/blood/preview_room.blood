@@ -115,7 +115,7 @@ priv fn preview_open(mut room: PreviewRoom, route: str, now: u64) -> Reply fails
 
 priv fn preview_create(mut room: PreviewRoom, start: StartRequest, now: u64, mut reply: Reply) {
     if room.chats.len() >= PREVIEW_CHAT_LIMIT { reply.reason = "limit"; return }
-    if !preview_prompt(start.text, start.files) { reply.reason = "prompt"; return }
+    let .Some(files) = preview_prompt(start.text, start.files) else { reply.reason = "prompt"; return }
     if !preview_config_allowed(start) { reply.reason = "model"; return }
     let main = start.run_location == "projectDirectory" && start.workspace.is_empty()
     let side = start.run_location == "sideChat" && !start.workspace.is_empty()
@@ -125,7 +125,7 @@ priv fn preview_create(mut room: PreviewRoom, start: StartRequest, now: u64, mut
         return
     }
     let chat = PreviewChat { index: room.chats.len(), home, label: preview_label(start.model), title: opening_title(start.text) }
-    chat.submit(start.ticket, start.text, now)
+    chat.submit(start.ticket, start.text, now, move files)
     if side {
         reply.key = home.id()
         reply.side = .Some(chat.tab())
@@ -146,19 +146,20 @@ priv fn preview_send(mut room: PreviewRoom, route: str, now: u64) -> Reply fails
         return move failed
     }
     let reply = Reply { route: "@send", ok: true, ticket: send.ticket.clone(), delivery: "blocked" }
-    if !preview_prompt(send.text, send.files) { return move reply }
+    let .Some(files) = preview_prompt(send.text, send.files) else { return move reply }
     for i in 0..room.chats.len() {
         if room.chats[i].route() != send.session { continue }
-        if room.chats[i].accept(send, now) { reply.delivery = "accepted" }
+        if room.chats[i].accept(send, now, move files) { reply.delivery = "accepted" }
         break
     }
     move reply
 }
 
-priv fn preview_prompt(text: str, files: Vec<str>) -> bool {
-    if !files.is_empty() || text.len() > 8192 { return false }
+priv fn preview_prompt(text: str, files: Vec<str>) -> Option<Vec<ChatFile>> {
+    if text.len() > 8192 || clean_insertion(text) != text { return .None }
     let trimmed = std.text.trim(text)
-    !trimmed.is_empty() && !trimmed.starts_with("/") && clean_insertion(text) == text
+    if (trimmed.is_empty() && files.is_empty()) || trimmed.starts_with("/") { return .None }
+    preview_files(files)
 }
 
 priv fn PreviewHome.id(home: PreviewHome) -> str { "workspace-${home.index}" }

@@ -25,7 +25,7 @@ priv fn start_result() -> Reply {
 priv fn starting() -> State {
     let s = new_composer()
     let rev = s.draft.doc.rev()
-    let _ = on(mut s, .Start { ticket: "first", revision: rev }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .None, ticket: "first", revision: rev, files: [] }, ui.Cmds.new<Msg>())
     let .Some(o) = s.opening else { return move s }
     s.opening = .Some(Opening { request: o.request.clone(), stage: .Sending })
     move s
@@ -107,14 +107,14 @@ test "a rejected model can be edited without discarding the follow-up" {
 
 test "launch ignores stale draft events and does not grant sending to preview windows" {
     let s = new_composer()
-    let _ = on(mut s, .Start { revision: 0, ticket: "first" }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .None, revision: 0, ticket: "first", files: [] }, ui.Cmds.new<Msg>())
     assert s.opening is .None
     s.navigation.launch = ""
     assert !ready_start(s)
     s.navigation.launch = "new"
     s.model = .None
     let rev = s.draft.doc.rev()
-    let _ = on(mut s, .Start { revision: rev, ticket: "new" }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .None, revision: rev, ticket: "new", files: [] }, ui.Cmds.new<Msg>())
     assert s.menu == .Models && s.opening is .None
     assert s.draft.value() == "First 🌱\nline two"
 }

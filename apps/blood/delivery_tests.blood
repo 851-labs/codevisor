@@ -12,8 +12,8 @@ priv fn live_chat() -> State {
 }
 
 priv fn send_current(mut s: State) {
-    let rev = s.drafts[0].field.doc.rev()
-    let _ = on(mut s, .Send { index: 0, revision: rev, ticket: "ticket" }, ui.Cmds.new<Msg>())
+    let commit = send_action(.Some(0), s.drafts[0].field, "ticket")
+    let _ = on(mut s, move commit, ui.Cmds.new<Msg>())
 }
 
 test "leaving a sending tab for New Chat keeps favorite writes behind the chat receipt" {
@@ -106,7 +106,7 @@ test "draft-only sessions, slash commands, stale actions and edited text cannot 
     let s = live_chat()
     let old = s.drafts[0].field.doc.rev()
     s.drafts[0].field.insert(" change")
-    let _ = on(mut s, .Send { index: 0, revision: old, ticket: "ticket" }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .Some(0), revision: old, ticket: "ticket", files: [] }, ui.Cmds.new<Msg>())
     assert s.flight is .None
     s.drafts[0].field = Prompt.new(" /plan")
     send_current(mut s)

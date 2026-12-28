@@ -8,6 +8,7 @@ struct Sending {
     generation: u64
     target: Option<u64>
     launch: bool
+    snapshot: SendSnapshot
     motion: SendMotion = SendMotion {}
     pieces: SendPieces = SendPieces {}
     copy: SendText = SendText { size: ui.Size { w: 0.0, h: 0.0 }, lines: [] }
@@ -22,9 +23,12 @@ struct Sending {
 fn stage_send(mut s: State, ticket: str, text: str, files: Vec<str>, launch: bool) {
     s.sending = .None
     if s.bots || ticket.is_empty() { return }
+    let stage_files = !launch && !s.pulse.reduced
+    let pieces = if stage_files { stage_pieces(s, files, ticket) } else { SendPieces {} }
     s.sending = .Some(Sending {
         ticket: ticket.clone(), text: text.clone(), files: files.clone(), route: s.reader.wanted.clone()
-        generation: s.generation, target: s.active_draft, launch, motion: SendMotion { reduced: s.pulse.reduced }
+        generation: s.generation, target: s.active_draft, launch, pieces: move pieces, snapshot: send_snapshot(s)
+        motion: SendMotion { reduced: s.pulse.reduced }
     })
 }
 
@@ -45,23 +49,18 @@ priv fn Sending.capture(mut send: Sending, s: State, mut scene: ui.Scene<Msg>) {
     defer { let _ = send.motion.receive(send.now) }
     if send.motion.reduced { return }
     let .Some(pane) = scene.rect_of(center_id()) else { return }
-    let .Some(editor) = scene.rect_of(draft_id(send.target)) else { return }
     send.pane = pane
     let width = transcript_width(pane.w)
     let body = if send.target is .Some(i) { "draft-${i}" } else { "form" }
     let content = center_id().child(body).child("card").child("content")
-    send.pieces = capture_pieces(s, send.files, content.child("attachments"), scene)
-    send.copy = measure_send(mut scene.slab.v, send.text, width)
-    let text = measure_send(mut scene.slab.v, send.text, editor.w + 64.0)
-    let size = text.size
-    let field = editor
-    if scene.rect_of(content.child("top-inset")) is .Some(top) &&
-        scene.rect_of(content.child("bottom-inset")) is .Some(bottom) && bottom.y > top.bottom() {
-        field.y = top.bottom()
-        field.h = bottom.y - field.y
+    let strip = content.child("attachments")
+    if send.launch {
+        send.pieces = capture_pieces(s, send.files, strip, scene)
+    } else {
+        send.pieces.measure_strip(strip, scene)
     }
-    let area = ui.Rect.new(field.x, field.y, size.w - 24.0, std.num.min(field.h, size.h - 16.0))
-    let source = SendSource { editor: field, text: area, line_height: PROMPT_LINE_HEIGHT, accent: true }
+    send.copy = measure_send(mut scene.slab.v, send.text, width)
+    let .Some(source) = send.snapshot.capture(scene, content, send.text, mut send.copy) else { return }
     let prediction = Option<ui.Rect>.None
     if send.launch && SendLanding.new_chat(pane) is .Some(landing) {
         let end = landing
@@ -72,14 +71,17 @@ priv fn Sending.capture(mut send: Sending, s: State, mut scene: ui.Scene<Msg>) {
 }
 
 priv fn delivery_time(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
-    let .Some(flight) = s.flight else { return }
-    let before = flight.elapsed
-    let start = flight.started ?? now
-    flight.started = .Some(start)
-    flight.elapsed = std.u64.saturating_sub(now, start)
-    s.flight = .Some(flight)
-    if s.active_draft == .Some(flight.index) && !s.bots && flight.elapsed >= 1000 && before < 12000 &&
-        (before < 1000 || before / 64 != flight.elapsed / 64) { scene.invalidate() }
+    let index: Option<u64> = if s.flight is .Some(flight) { .Some(flight.index) } else { s.active_draft }
+    let .Some(i) = index else { return }
+    if i >= s.drafts.len() || !(s.drafts[i].delivery is .Some(out) && pending_progress(s, i, out.progress)) { return }
+    let .Some(out) = std.mem.replace(mut s.drafts[i].delivery, .None) else { return }
+    let before = out.elapsed
+    let start = out.started ?? now
+    out.started = .Some(start)
+    out.elapsed = std.u64.saturating_sub(now, start)
+    if s.active_draft == index && out.elapsed >= 1000 && before < 12000 &&
+        (before < 1000 || before / 64 != out.elapsed / 64) { scene.invalidate() }
+    s.drafts[i].delivery = .Some(move out)
 }
 
 fn begin_send_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
@@ -94,6 +96,7 @@ fn begin_send_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
     if send.started is .None { send.capture(s, mut scene) }
     if !(send.motion.phase is .Landed) || send.shift is .Some { scene.invalidate() }
     let _ = send.motion.advance(now)
+    send.snapshot.advance(send.motion, now, mut send.copy)
     if send.motion.phase is .Landed && send.shift is .None { return }
     s.sending = .Some(move send)
 }
@@ -117,7 +120,9 @@ priv fn send_scroll(mut s: State, current: f32, target: f32, bottom: f32, port: 
         }
         send.position = std.num.clamp(bottom - dy, 0.0, bottom)
     } else {
-        if !initial && send.motion.phase is .Flying && std.f32.abs(send.position - current) > 1.0 { send.scrolling = true }
+        if !initial && send.motion.phase is .Flying && (redirected || std.f32.abs(send.position - current) > 1.0) {
+            send.scrolling = true
+        }
         send.position = target
     }
     send.position
@@ -156,25 +161,32 @@ priv fn Sending.destination(send: Sending, s: State) -> Option<LandingRow> {
     .Some(LandingRow { id: port.child("outgoing"), port })
 }
 
+priv fn Sending.landing(mut send: Sending, node: LandingRow, s: State, scene: ui.Scene<Msg>, viewport_bottom: f32) -> Option<SendTarget> {
+    if send.motion.phase is .Waiting { send.pieces.aim(node.id, node.confirmed, s, scene) }
+    if send.text.is_empty() {
+        let .Some(row) = send.pieces.anchor(node.id, node.confirmed, s, scene) else { return .None }
+        return .Some(SendTarget { row, attachments: true, viewport_bottom })
+    }
+
+    let .Some(bubble) = scene.rect_of(node.id.child("bubble")) else { return .None }
+    .Some(SendTarget { row: bubble, bubble: .Some(bubble), attachments: !send.files.is_empty(), viewport_bottom })
+}
+
 priv fn Sending.align(mut send: Sending, s: State, scene: ui.Scene<Msg>) -> bool {
     let .Some(node) = send.destination(s) else { return false }
-    let .Some(row) = scene.rect_of(node.id) else { return false }
     let .Some(bounds) = scene.rect_of(node.port) else { return false }
     let port = chat_viewport(s, scene, bounds)
     let .Some(area) = scene.rect_of(center_id()) else { return false }
     if send.pane.w > 0.0 && (send.pane.w != area.w || send.pane.h != area.h) { return false }
     send.pane = area
-    let bubble = scene.rect_of(node.id.child("bubble"))
-    if bubble is .None && !send.text.is_empty() { return false }
-    let anchor = bubble ?? row
-    let target = SendTarget { row: anchor, bubble, attachments: !send.files.is_empty(), viewport_bottom: port.bottom() }
+
+    let .Some(target) = send.landing(node, s, scene, port.bottom()) else { return false }
     if send.motion.phase is .Waiting {
         if send.launch { send.motion.release(send.now) }
-        send.pieces.aim(node.id, node.confirmed, s, scene)
         let _ = send.motion.mount(send.now, target)
         let _ = send.motion.start_ready(send.now, target)
     } else {
-        send.motion.follow(send.now, anchor, send.scrolling || send.shift is .Some)
+        send.motion.follow(send.now, target.row, send.scrolling || send.shift is .Some)
     }
     true
 }

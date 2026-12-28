@@ -52,22 +52,27 @@ fn PreviewChat.page(chat: PreviewChat) -> Reply {
     move page
 }
 
-fn PreviewChat.accept(mut chat: PreviewChat, send: Submission, now: u64) -> bool {
+fn PreviewChat.accept(mut chat: PreviewChat, send: Submission, now: u64, move files: Vec<ChatFile>) -> bool {
     if chat.pending is .Some {
-        return send.ticket.starts_with("send-") && send.ticket == chat.confirmed &&
-            !chat.lines.is_empty() && chat.lines[chat.lines.len() - 1].text == send.text
+        if !send.ticket.starts_with("send-") || send.ticket != chat.confirmed || chat.lines.is_empty() { return false }
+        let prompt = chat.lines[chat.lines.len() - 1]
+        if !prompt.user || prompt.text != send.text || prompt.files.len() != files.len() { return false }
+        for i in 0..files.len() {
+            if prompt.files[i].id != files[i].id { return false }
+        }
+        return true
     }
     if send.retry || send.ticket != chat.ticket() { return false }
-    chat.submit(send.ticket, send.text, now)
+    chat.submit(send.ticket, send.text, now, move files)
     true
 }
 
-fn PreviewChat.submit(mut chat: PreviewChat, ticket: str, text: str, now: u64) {
+fn PreviewChat.submit(mut chat: PreviewChat, ticket: str, text: str, now: u64, move files: Vec<ChatFile>) {
     if chat.lines.len() >= PREVIEW_LINES {
         let _ = chat.lines.remove(0) catch { NotFound {} => return }
         let _ = chat.lines.remove(0) catch { NotFound {} => return }
     }
-    chat.prompt(text, ticket)
+    chat.prompt(text, ticket, move files)
     chat.confirmed = ticket.clone()
     let tests = chat.home.example && PickerSearch.new("test").matches(text)
     let phase = if tests { PreviewPhase.WaitingForTests } else { PreviewPhase.Ordinary }
@@ -96,14 +101,14 @@ priv fn PreviewChat.ticket(chat: PreviewChat) -> str {
 }
 
 priv fn PreviewChat.seed(mut chat: PreviewChat, prompt: str, move answer: str, activity: bool = false) {
-    chat.prompt(prompt, "")
+    chat.prompt(prompt, "", [])
     chat.respond(move answer, activity)
 }
 
-priv fn PreviewChat.prompt(mut chat: PreviewChat, text: str, ticket: str) {
+priv fn PreviewChat.prompt(mut chat: PreviewChat, text: str, ticket: str, move files: Vec<ChatFile>) {
     chat.cursor += 1
     chat.lines.push(Line {
-        user: true, text: text.clone(), outgoing: ticket.clone(), message: "line-${chat.index}-${chat.cursor}"
+        user: true, text: text.clone(), files: move files, outgoing: ticket.clone(), message: "line-${chat.index}-${chat.cursor}"
     })
 }
 

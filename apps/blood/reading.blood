@@ -84,7 +84,7 @@ fn scroll_end(scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> Option<f32> {
 fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     let thumbnail = std.mem.replace(mut reading.thumbnail, .None)
     let wheel = std.mem.replace(mut s.chrome_wheel, 0.0)
-    if s.opening is .Some && s.workspace is .None && !s.bots {
+    if showing_opening(s) {
         reading.visible = false
         return follow_opening(mut reading, mut scene)
     }

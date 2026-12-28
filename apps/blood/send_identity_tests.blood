@@ -1,0 +1,65 @@
+namespace codevisor
+
+priv fn attachment_commit(s: State) -> Msg {
+    let field = launch_field(s, s.active_draft)
+    send_action(s.active_draft, field, composer_ticket(s))
+}
+
+priv fn attachment_draft(mode: u64) -> State {
+    let s = preview_state()
+    s.demonstration = true
+    if mode == 1 {
+        let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+        assert s.active_draft is .None
+    }
+    if mode == 2 {
+        assert add_new_tab(mut s, .Right)
+        pick_visible(mut s, "Side Chat")
+        let room = PreviewRoom {}
+        read_preview(mut room, mut s, 0)
+        assert side_index(s) is .Some
+    }
+    choose_sample(mut s, true)
+    choose_sample(mut s, true)
+    move s
+}
+
+test "send identity rejects a same-name replacement or reordered attachments for each composer" {
+    for mode in 0..3u64 {
+        let s = attachment_draft(mode)
+        let original = attachment_commit(s)
+        let target = s.active_draft
+        let id = launch_field(s, target).files[0].clone()
+        let _ = on(mut s, .RemoveAttachment { target, id: move id }, ui.Cmds.new<Msg>())
+        choose_sample(mut s, true)
+        let _ = on(mut s, move original, ui.Cmds.new<Msg>())
+        assert file_count(s, target) == 2 && s.flight is .None && s.opening is .None
+        let next = attachment_commit(s)
+        if target is .Some(i) { s.drafts[i].field.files.swap(0, 1) }
+        else { s.draft.files.swap(0, 1) }
+        let _ = on(mut s, move next, ui.Cmds.new<Msg>())
+        assert file_count(s, target) == 2 && s.flight is .None && s.opening is .None
+        let current = attachment_commit(s)
+        let _ = on(mut s, move current, ui.Cmds.new<Msg>())
+        assert file_count(s, target) == 0 && (s.flight is .Some || s.opening is .Some)
+    }
+}
+
+test "send identity reconciles a side receipt while the new main draft has focus" {
+    let s = attachment_draft(2)
+    let room = PreviewRoom {}
+    let .Some(i) = side_index(s) else { assert false; return }
+    s.attachments.cards[0].image = ui.ImageId { raw: 7u32 }
+    s.attachments.cards[1].image = ui.ImageId { raw: 9u32 }
+    let ticket = composer_ticket(s)
+    let commit = attachment_commit(s)
+    let _ = on(mut s, move commit, ui.Cmds.new<Msg>())
+    assert busy_start(s) && focus_other(mut s, true)
+    read_preview(mut room, mut s, 10)
+    assert s.opening is .None && s.active_draft != .Some(i)
+    assert s.split is .Some(pair) && pair.peer.reply is .Some(page) && page.confirmed == ticket
+    assert s.drafts[i].delivery is .None && s.attachments.sent.len() == 2
+    assert s.attachments.sent[0].image.raw == 7u32 && s.attachments.sent[1].image.raw == 9u32
+    assert refresh_preview_peer(mut room, mut s, 1200)
+    assert s.attachments.sent.len() == 2 && s.attachments.cards.is_empty()
+}

@@ -11,8 +11,14 @@ fn send_message_style(s: State, ticket: str, mut v: ui.View<Msg>) -> ui.StyleId 
     ui.StyleId.none()
 }
 
-fn send_bar(s: State, index: u64, mut v: ui.View<Msg>) {
-    let elapsed = if s.flight is .Some(flight) && flight.index == index { flight.elapsed } else { 0u64 }
+fn send_follower(s: State, ticket: str) -> f32 {
+    if !ticket.is_empty() && s.sending is .Some(send) && send.ticket == ticket && send.current(s) {
+        return send.motion.frame(send.now).follower
+    }
+    1.0
+}
+
+fn send_bar(s: State, elapsed: u64, mut v: ui.View<Msg>) {
     let width = send_progress(elapsed) * 48.0
     let tint = s.colors.muted
     let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.from_rgb(tint, 0.25)) })
