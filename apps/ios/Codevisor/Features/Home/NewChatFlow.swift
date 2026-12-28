@@ -6,6 +6,7 @@ import UIKit
 final class NewChatFlow: Identifiable {
   let id = UUID()
   let zoomsFromComposeButton: Bool
+  let navigationTitle = NewChatNavigationTitleTransition()
   var composerFocusRequest: UUID? = UUID()
 
   init(zoomsFromComposeButton: Bool) {

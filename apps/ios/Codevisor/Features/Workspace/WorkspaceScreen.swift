@@ -20,7 +20,7 @@ struct WorkspaceScreen: View {
   var initialController: SessionController? = nil
   var isNewChatPresentation = false
   var isPromotingNewChat = false
-  var promotionNavigationTitle: WorkspaceNavigationTitle? = nil
+  var newChatTitle: NewChatNavigationTitleTransition? = nil
   var initialComposerFocusRequest: UUID? = nil
   var onInitialComposerFocusRequestFulfilled: ((UUID) -> Void)? = nil
   var onDraftWillStart: (() -> Void)? = nil
@@ -251,7 +251,8 @@ struct WorkspaceScreen: View {
     .modifier(
       AgentChatTitle(
         title: hidesTitleBesideSidebar ? "" : baseTitle, subtitle: hidesTitleBesideSidebar ? "" : subtitle,
-        session: inspectableChat, workspaceId: resolvedWorkspace?.id, fallbackToolbarRole: fallbackToolbarRole)
+        session: inspectableChat, workspaceId: resolvedWorkspace?.id, fallbackToolbarRole: fallbackToolbarRole,
+        newChatTitle: newChatTitle)
     )
     .navigationBarBackButtonHidden(isNewChatPresentation)
     .toolbar {
@@ -362,7 +363,6 @@ struct WorkspaceScreen: View {
   }
 
   private var fallbackToolbarRole: ToolbarRole {
-    if promotionNavigationTitle != nil { return .editor }
     if !isDraft, [.chat, .terminal].contains(activePane?.kind) { return .editor }
     return .automatic
   }
@@ -375,7 +375,6 @@ struct WorkspaceScreen: View {
   }
 
   private var baseTitle: String {
-    if let promotionNavigationTitle { return promotionNavigationTitle.title }
     if isDraft { return "New Chat" }
     guard let pane = activePane else { return "" }
     if let simulatorTitle { return simulatorTitle }
@@ -384,7 +383,6 @@ struct WorkspaceScreen: View {
   }
 
   private var subtitle: String {
-    if let promotionNavigationTitle { return promotionNavigationTitle.subtitle }
     guard !isDraft, activePane?.kind == .chat else { return "" }
     return WorkspaceNavigationTitle.subtitle(
       branch: resolvedWorkspace?.git?.branch,
