@@ -107,6 +107,8 @@ In the project picker, **No project** starts a scratch chat. The list groups ver
 
 Open **New Project…** from the command palette with ⌘K. **Choose Folder…** lets you inspect a local folder in read-only worktree mode. With `--live`, confirm **Add Project** in the system folder picker to register that folder. You can also select a recent folder with the arrow keys and press Return or double-click a tile to add it. If the response is lost, **Check Again** looks for the original registration without posting a second request. Closing the sheet keeps an uncertain attempt in memory for this run.
 
+Choose **Clone Repository…** to enter an HTTPS or SSH Git URL. The name follows the URL until you edit it. Only **Clone** in `--live` mode asks the server to download and register a repository. The server chooses the destination and may reuse an existing project. Keep credentials out of the URL. If the response is lost, **Check Again** checks the same job. You can return to Add Project and use **Check Clone** to resume during this run. Cancelling can race with completion. Blood opens a completed project only after verifying its identity and checkout.
+
 When you choose a local Git project, use the adjacent menu to choose **Project directory** or **New worktree**. It starts at the project’s saved default. Blood remembers your choice per project for the current run. **Manage Project…** shows the registered location and shared defaults.
 
 In the model picker, click the star beside a model or highlight it and press Command-Shift-F. Tab and Space also toggle the highlighted model’s star. Favorites appear first in saved order and keep the current selection unchanged. Blood stores up to 64 favorites per checkout in `tmp/blood/profile/model-picker.json`. Frames can display saved favorites. Only the interactive client can change them.
@@ -212,7 +214,7 @@ Add `--palette` to a worktree frame for New Chat, a local chat, a file tab or th
 
 On a New Chat worktree frame, add `--project "$PROJECT_ID"` to select a local project by UUID. Add `--locations` to inspect the run-location menu for a Git project. Capturing the menu creates no worktrees.
 
-Use `frame --worktree --new-project` to inspect the empty Add Project sheet in either client. This skips recent-folder discovery and project registration.
+Use `frame --worktree --new-project` to inspect the empty Add Project sheet or `frame --worktree --clone-repository` for the blank Clone Repository form. Both clients skip folder recommendations, Git access checks, cloning and registration for these captures.
 
 Omit `--tab` for New Chat. Add `--projects` to `frame --worktree` to inspect the searchable project picker with its current favorites. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel or `--info` for Info. The Info panel also works with `--bots` and an optional `--thread <uuid>`. In the app, expand Details to see the project, available Git metadata, workspace size and machine. Click a row to copy its value. To compare compact drawers, use `--size 640x600` with `--sidebar-drawer`, `--inspector` or `--info`. The sidebar collapses below 720 points and the inspector below 960. Narrowing a live window leaves the document visible until you ask for a drawer with ⌘B or ⌥⌘B. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
 

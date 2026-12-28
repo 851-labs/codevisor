@@ -2,6 +2,7 @@ namespace codevisor
 
 enum Msg {
     ProjectSetup { generation: u64, action: ProjectFormAction }
+    Repository { generation: u64, visit: u64, action: RepositoryAction }
     NewBot { generation: u64 }
     BotSetup { generation: u64, action: BotFormAction }
     Customize { generation: u64, action: MascotAction }
@@ -269,6 +270,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Tree { row, action } => tree_action(mut s, row, move action, mut cmds)
         .ReloadFiles => reload_files(mut s.files_panel)
         .NewBot { generation } => { if s.bots && s.generation == generation { begin_bot_form(mut s, mut cmds) } }
+        .Repository { generation, visit, action } => repository_action(mut s, generation, visit, move action, mut cmds)
         .ProjectSetup { generation, action } => project_setup(mut s, generation, action, mut cmds)
         .BotSetup { generation, action } => bot_form_action(mut s, generation, move action, mut cmds)
         .Customize { generation, action } => costume_action(mut s, generation, move action, mut cmds)
@@ -484,6 +486,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
 }
 
 fn composition_blocks(m: Msg) -> bool {
+    if m is .Repository { action, .. } { return action is .Submit || action is .Back }
     if m is .NewTab { action, .. } { return !(action is .Edit) }
     if m is .Find { action, .. } { return !(action is .Edit) }
     if m is .GoToLine { action, .. } { return !(action is .Edit) }

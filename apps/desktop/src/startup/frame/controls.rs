@@ -152,6 +152,10 @@ impl Frame {
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
+        ensure!(
+            self.new_project || !self.clone_repository,
+            "Clone needs Add Project."
+        );
         if self.new_project {
             ensure!(
                 self.plain_view()

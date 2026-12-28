@@ -11,6 +11,7 @@ namespace codevisor
     parameters: bool = false
     projects: bool = false
     new_project: bool = false
+    clone_repository: bool = false
     project: str = ""
     locations: bool = false
     palette: bool = false
@@ -117,6 +118,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         frame.bots is .Some || frame.settings || frame.page is .None) { return false }
     s.sidebar = frame.sidebar
     resize_panels(mut s, frame.width.to_f32())
+    if frame.clone_repository && !frame.new_project { return false }
     if frame.new_project {
         if !s.navigation.project_access || s.navigation.can_add_project || frame.settings || frame.bots is .Some ||
             frame.page is .Some || !frame.harness.is_empty() || !frame.model.is_empty() || !frame.effort.is_empty() ||
@@ -128,6 +130,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
             frame.harnesses is .Some || frame.floating || frame.side_chat || frame.activity is .Some || frame.tools ||
             frame.above_bottom != 0 || !frame.follow.is_empty() || frame.file is .Some || frame.folder is .Some || frame.info is .Some { return false }
         s.menu = .AddProject
+        s.project_form.repository.visible = frame.clone_repository
         return true
     }
     if (frame.projects || frame.locations) && frame.models { return false }
@@ -351,7 +354,8 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
 
 fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     let scene = ui.Scene.new<Msg>(frame.width.to_f32(), frame.height.to_f32())
-    if frame.new_project { let _ = scene.eph.focus_to(project_choose_id()) }
+    if frame.clone_repository { let _ = scene.eph.focus_to(repository_field_id(true)) }
+    else if frame.new_project { let _ = scene.eph.focus_to(project_choose_id()) }
     if frame.projects { let _ = scene.eph.focus_to(project_search()) }
     if frame.locations { let _ = scene.eph.focus_to(location_search()) }
     if frame.models { let _ = scene.eph.focus_to(model_search()) }

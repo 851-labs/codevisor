@@ -16,6 +16,7 @@ namespace codevisor
 
 struct ProjectForm {
     generation: u64 = 0
+    repository: RepositoryForm = RepositoryForm {}
     origin: ui.Id = ui.Id.none()
     key: str = ""
     loading: bool = false
@@ -33,6 +34,7 @@ struct ProjectForm {
 @derive(Copy, Eq) enum ProjectFormAction {
     Cancel
     Choose
+    Clone
     Select { index: u64 }
     Navigate { key: ui.KeyIn, columns: u64 }
     OpenFolder { index: u64 }
@@ -47,7 +49,7 @@ fn ProjectForm.message(b: ProjectForm, action: ProjectFormAction) -> Msg {
 fn can_register_project(s: State) -> bool {
     let b = s.project_form
     if s.menu != .AddProject || !s.navigation.can_add_project || b.loading || b.saving ||
-        b.checking || b.choosing || b.key.is_empty() { return false }
+        b.checking || b.choosing || b.repository.visible || b.key.is_empty() { return false }
     let .Some(i) = b.selected else { return false }
     i < b.folders.len() && !b.folders[i].key.is_empty()
 }
@@ -63,6 +65,7 @@ fn begin_project_form(mut s: State, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
 
 fn dismiss_project_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .AddProject || s.project_form.saving { return }
+    if s.project_form.repository.visible { back_from_repository(mut s, mut cmds); return }
     let origin = s.project_form.origin
     close_project_form(mut s)
     restore_command_focus(s, origin, true, mut cmds)
@@ -78,7 +81,7 @@ priv fn close_project_form(mut s: State) {
 }
 
 fn project_setup(mut s: State, generation: u64, action: ProjectFormAction, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .AddProject || generation != s.project_form.generation || s.project_form.saving { return }
+    if s.menu != .AddProject || generation != s.project_form.generation || s.project_form.saving || s.project_form.repository.visible { return }
     if action == .Cancel { dismiss_project_form(mut s, mut cmds); return }
     if s.project_form.loading || s.project_form.checking || s.project_form.choosing { return }
     let open = action is .OpenFolder { index } && !s.project_form.uncertain && s.project_form.selected == .Some(index)
@@ -95,6 +98,7 @@ fn project_setup(mut s: State, generation: u64, action: ProjectFormAction, mut c
         return
     }
     if s.project_form.uncertain { return }
+    if action == .Clone { open_repository(mut s, mut cmds); return }
     if action == .Choose {
         if s.project_form.key.is_empty() {
             s.project_form.loading = true

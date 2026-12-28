@@ -8,7 +8,7 @@ const route = "@add-project"
 const prefix = route + ":"
 const limit = 12
 
-export function projectPanel({ info, get, post, install, inspect = inspectProjectFolder }) {
+export function projectPanel({ info, get, post, install, clones, inspect = inspectProjectFolder }) {
   const writable = typeof post === "function"
   const unresolved = new Map()
   let sheet
@@ -66,8 +66,7 @@ export function projectPanel({ info, get, post, install, inspect = inspectProjec
 
   async function add(token) {
     const pick = sheet.choices.find((item) => item.row.key === token)
-    if (!writable || !pick || sheet.completed || (sheet.locked && sheet.locked !== token))
-      return { ok: false }
+    if (!writable || !pick || (sheet.locked && sheet.locked !== token)) return { ok: false }
     const { path } = pick.selection
     if (!unresolved.has(path) && unresolved.size >= 32) return { ok: false }
     const attempt = unresolved.get(path) ?? projectRegistration({ info, get, post, inspect })
@@ -105,21 +104,28 @@ export function projectPanel({ info, get, post, install, inspect = inspectProjec
       const { op, key } = request
       let state
       if (op === "open" && count === 1) {
-        state = await open()
+        state = { ...(await open()), ...clones?.resume() }
       } else if (!sheet || key !== sheet.key) {
         return reject
       } else if (op === "close" && count === 2) {
         sheet = undefined
         return { route, ok: true, key }
+      } else if (sheet.completed) {
+        return reject
       } else if (op === "choose" && count === 3 && !sheet.locked) {
         state = choose(request.path)
       } else if (op === "add" && count === 3) {
         state = await add(request.folder)
+      } else if (writable && clones && !sheet.locked) {
+        state = await clones.change(request)
+        if (!state) return reject
+        if (state.project_page) sheet.completed = true
       } else {
         return reject
       }
       const reply = { route, ok: true, key: sheet.key, ...state }
-      if (op !== "add") reply.folders = sheet.choices.map((choice) => ({ ...choice.row }))
+      if (op === "open" || op === "choose")
+        reply.folders = sheet.choices.map((choice) => ({ ...choice.row }))
       return reply
     } catch {
       return reject

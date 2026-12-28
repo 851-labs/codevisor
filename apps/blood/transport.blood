@@ -59,6 +59,7 @@ namespace codevisor
     folders: Vec<FolderSuggestion> = []
     chosen: str = ""
     project_page: Option<ProjectPage> = .None
+    clone_status: Option<CloneStatus> = .None
     project_stars: Vec<str> = []
     pin_error: bool = false
     harnesses: Vec<HarnessStatus> = []

@@ -2,6 +2,7 @@ import { activityTarget, readActivity } from "./activity.mjs"
 import { archiveViews, readArchive } from "./archives.mjs"
 import { botSetup } from "./bot-setup.mjs"
 import { botDirectory } from "./bots.mjs"
+import { cloneHttp } from "./clone-http.mjs"
 import { conversation } from "./conversation.mjs"
 import { following } from "./delivery.mjs"
 import { discoverModels } from "./discovery.mjs"
@@ -245,6 +246,7 @@ export async function worktree(
     preferences,
     get: checkedRead,
     post,
+    cloning: live && !frame ? cloneHttp(record, stop, checkMachine) : undefined,
     frame
   })
   let catalog

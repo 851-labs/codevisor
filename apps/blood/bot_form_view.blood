@@ -1,9 +1,5 @@
 namespace codevisor
 
-priv fn bot_card_color(c: Palette) -> ui.Color {
-    ink(c.surface).over_srgb(ink(c.label), if c.dark { 0.031 } else { 0.035 })
-}
-
 fn bot_form_rows(b: BotForm) -> u64 {
     if b.failed || b.models != .Ready { return 1 }
     let .Some(p) = b.selected else { return 1 }
@@ -29,11 +25,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     let fields = 132.0 + rows.to_f32() * 38.0
     let message: f32 = if note.is_empty() { 0.0 } else { 40.0 }
     let height = std.num.min(v.height() - 16.0, 2.0 * (margin + gap) + side + 29.0 + fields + message + 28.0)
-    let style = v.style(ui.Style {
-        overlay: true, blocks_input: true, clip_children: true, radius: 16.0
-        shadow_alpha: 0.23, shadow_blur: 25.0, shadow_dy: 12.0
-        bg: .Some(ink(s.colors.surface))
-    })
+    let style = setup_sheet_style(s.colors, mut v)
     let backdrop = sheet_backdrop(s.colors, mut v)
     let space = v.height() - height
     let offset = space - std.f32.floor(space / 2.0) * 2.0
@@ -121,14 +113,14 @@ priv fn bot_form_header(b: BotForm, c: Palette, side: f32, mut v: ui.View<Msg>) 
 priv fn bot_card(c: Palette, rows: u64, mut v: ui.View<Msg>) -> ui.Box {
     let style = v.style(ui.Style {
         radius: 12.0, clip_children: true
-        bg: .Some(bot_card_color(c))
+        bg: .Some(sheet_card_color(c))
     })
     ui.Box { h: .Fixed(rows.to_f32() * 38.0), style, pad: ui.Insets.xy(10.0, 0.0) }
 }
 
 priv fn bot_divider(c: Palette, width: f32, y: f32, mut v: ui.View<Msg>) {
     let _ = v.paint_rect(ui.PaintRect {
-        at: ui.Rect.new(10.0, y, width - 20.0, 1.0), fill: bot_card_color(c).over_srgb(ink(c.label), 0.05)
+        at: ui.Rect.new(10.0, y, width - 20.0, 1.0), fill: sheet_card_color(c).over_srgb(ink(c.label), 0.05)
     })
 }
 
@@ -204,7 +196,7 @@ priv fn bot_option_row(b: BotForm, c: Palette, picker: BotPicker, title: str, va
         v.stack("choice", ui.Box { w: .Fixed(w), h: .Fixed(28.0), style }) { mut v =>
             v.row("face", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(3.0, 0.0), align: .Center, justify: .End }) { mut v =>
                 compact(mut v, "value", value, 13.0, ui.FACE_REGULAR, room, c.primary)
-                let arrows = v.style(ui.Style { radius: 10.0, bg: .Some(bot_card_color(c).over_srgb(ink(c.label), 0.08)) })
+                let arrows = v.style(ui.Style { radius: 10.0, bg: .Some(sheet_card_color(c).over_srgb(ink(c.label), 0.08)) })
                 v.row("disc", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: arrows }) { mut v =>
                     weighted_symbol(mut v, "mark", "chevron.up.chevron.down", 11.0, 15.0, 2, c.primary)
                 }

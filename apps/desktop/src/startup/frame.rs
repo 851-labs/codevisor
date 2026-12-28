@@ -64,6 +64,8 @@ pub(crate) struct Frame {
     pub palette: bool,
     #[serde(default)]
     pub new_project: bool,
+    #[serde(default)]
+    pub clone_repository: bool,
     #[serde(default, deserialize_with = "input_text")]
     pub palette_query: Option<String>,
     #[serde(default)]

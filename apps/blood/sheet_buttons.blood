@@ -1,5 +1,17 @@
 namespace codevisor
 
+fn sheet_card_color(c: Palette) -> ui.Color {
+    ink(c.surface).over_srgb(ink(c.label), if c.dark { 0.031 } else { 0.035 })
+}
+
+fn setup_sheet_style(c: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        overlay: true, blocks_input: true, clip_children: true, radius: 16.0
+        shadow_alpha: 0.23, shadow_blur: 25.0, shadow_dy: 12.0
+        bg: .Some(ink(c.surface))
+    })
+}
+
 fn sheet_button_color() -> ui.Color {
     ink(0x007aff)
 }

@@ -1,5 +1,6 @@
 import { localFolder } from "./launch-project.mjs"
 import { validId } from "./records.mjs"
+import { validRepository } from "./repository-key.mjs"
 import { display, unique } from "./workspaces.mjs"
 
 const projectLimit = 128
@@ -81,7 +82,11 @@ function workspaceDates(server, workspaces) {
 }
 
 function localMember(project, index) {
-  if (!activeProject(project, index) || !validRepository(project.repoKey)) return undefined
+  if (
+    !activeProject(project, index) ||
+    (project.repoKey != null && !validRepository(project.repoKey))
+  )
+    return undefined
   const name = projectName(project.name)
   const created = millis(project.createdAt)
   if (!name || created === undefined) return undefined
@@ -124,17 +129,6 @@ function localLocation(project, index) {
   const checkout = index.checkouts.get(folder.path)
   if (checkout !== undefined && checkout?.projectId !== project.id) return undefined
   return location
-}
-
-function validRepository(key) {
-  if (key == null) return true
-  if (typeof key !== "string" || key !== key.toLowerCase()) return false
-  const parts = key.split("/")
-  return parts.length > 1 && parts.every(repositoryPart)
-}
-
-function repositoryPart(part) {
-  return part !== "." && part !== ".." && /^[\p{L}\p{M}\p{N}._+-]+$/u.test(part)
 }
 
 const secret = /\bbearer\s+\S|(?:token|api[_-]?key|password|secret)["']?\s*[:=]/i

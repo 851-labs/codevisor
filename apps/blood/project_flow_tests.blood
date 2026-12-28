@@ -210,3 +210,144 @@ test "the form defers to sidebar refresh and drains a canceled request before an
     read_views(mut s, requests, replies, true, mut cmds)
     assert !s.project_form.loading && s.project_form.key == "fresh"
 }
+
+test "Clone Repository uses only the read-only isolated frame with URL focus and no queued work" {
+    let frame = Frame { navigation: Navigation { project_access: true }, clone_repository: true }
+    let s = project_session(false)
+    assert !prepare_frame(mut s, frame)
+    frame.new_project = true
+    assert prepare_frame(mut s, frame)
+    let scene = frame_scene(frame)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.focused() == repository_field_id(true)
+    assert scene.rect_of(repository_sheet_id()) is .Some
+    assert !can_clone(s) && s.project_link.jobs.is_empty()
+    let live = project_session()
+    assert !prepare_frame(mut live, frame)
+}
+
+test "Clone Repository matches Swift name derivation and blocks submissions during composition" {
+    assert repository_name(" https://example.org/Team/Fern_42.git/// ") == "Fern_42"
+    assert repository_name("git@host:Tree.1.git") == "Tree.1"
+    assert repository_name("ssh://git@host:22/team/leaf") == "leaf"
+    for name in [".git", "../", "not valid", "-branch", "https://host/.secret", "repo?auth=yes", ""] {
+        assert repository_name(name).is_empty()
+    }
+    let b = sample_form()
+    assert composition_blocks(b.clone_message(.Submit)) && composition_blocks(b.clone_message(.Back))
+    assert !composition_blocks(b.clone_message(.Edit { url: true, change: type_change("い") }))
+}
+
+priv fn started_repository() -> State {
+    let s = project_session()
+    s.menu = .AddProject
+    s.project_form = sample_form()
+    let cmds = ui.Cmds.new<Msg>()
+    project_setup(mut s, 9, .Clone, mut cmds)
+    s.project_form.repository.url.set("https://example.org/garden.git")
+    repository_action(mut s, 9, 1, .Submit, mut cmds)
+    assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].kind == .Clone
+    move s
+}
+
+priv fn clone_step(mut s: State, kind: ProjectWork, move status: CloneStatus, move page: Option<ProjectPage> = .None) {
+    let .Ok(job) = try s.project_link.jobs.remove(0) else { assert false; return }
+    assert job.kind == kind
+    let reply = Reply {
+        route: "@add-project", ok: true, key: "panel", clone_status: .Some(move status), project_page: move page
+    }
+    let cmds = ui.Cmds.new<Msg>()
+    finish_project_work(mut s, job, move reply, mut cmds)
+}
+
+test "Clone Repository defers cancellation during submit and accepts a verified late success" {
+    let s = started_repository()
+    let cmds = ui.Cmds.new<Msg>()
+    dismiss_project_form(mut s, mut cmds)
+    dismiss_project_form(mut s, mut cmds)
+    assert s.project_link.jobs.len() == 1 && s.project_form.repository.stop
+    clone_step(mut s, .Clone, CloneStatus { ticket: "job", phase: "running" })
+    assert s.project_form.repository.phase == .Cancelling
+    assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].payload.contains("stopClone")
+    clone_step(mut s, .StopClone, CloneStatus { ticket: "job", phase: "complete" }, .Some(added_page()))
+    assert s.menu == .Closed && s.navigation.projects[0].id == "garden" && s.project == .Some(0)
+    assert s.draft.value() == "keep my text" && s.draft.files[0] == "keep my file"
+    assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].kind == .Close
+}
+
+test "Clone Repository follows one job through progress and cancellation and ignores stale timers" {
+    let s = started_repository()
+    let cmds = ui.Cmds.new<Msg>()
+    clone_step(mut s, .Clone, CloneStatus { ticket: "job", phase: "running" })
+    repository_action(mut s, 9, 1, .Check { revision: 1 }, mut cmds)
+    repository_action(mut s, 9, 1, .Check { revision: 1 }, mut cmds)
+    assert s.project_link.jobs.len() == 1
+    clone_step(mut s, .CheckClone, CloneStatus { ticket: "job", phase: "running", stage: "receiving", percent: 42 })
+    assert s.project_form.repository.percent == 42
+    repository_action(mut s, 9, 1, .Check { revision: 1 }, mut cmds)
+    assert s.project_link.jobs.is_empty()
+    repository_action(mut s, 9, 1, .Back, mut cmds)
+    clone_step(mut s, .StopClone, CloneStatus { ticket: "job", phase: "cancelling" })
+    repository_action(mut s, 9, 1, .Check { revision: 3 }, mut cmds)
+    clone_step(mut s, .CheckClone, CloneStatus { ticket: "job", phase: "cancelled" })
+    assert s.menu == .AddProject && !s.project_form.repository.visible && s.project_form.selected == .Some(0)
+    project_setup(mut s, 9, .Clone, mut cmds)
+    repository_action(mut s, 9, 1, .Edit { url: true, change: type_change("late") }, mut cmds)
+    assert s.project_form.repository.url.value.is_empty() && s.project_link.jobs.is_empty()
+}
+
+test "Clone Repository never replays uncertain submissions or accepts a substituted job" {
+    let s = started_repository()
+    let cmds = ui.Cmds.new<Msg>()
+    clone_step(mut s, .Clone, CloneStatus { ticket: "job", phase: "checking" })
+    repository_action(mut s, 9, 1, .Check { revision: 1 }, mut cmds)
+    clone_step(mut s, .CheckClone, CloneStatus { ticket: "other", phase: "complete" }, .Some(added_page()))
+    assert s.project_form.repository.phase == .Unconfirmed && can_clone(s)
+    assert s.navigation.projects.len() == 1 && s.project_form.repository.ticket == "job"
+    repository_action(mut s, 9, 1, .Submit, mut cmds)
+    assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].kind == .CheckClone
+    assert !s.project_link.jobs[0].payload.contains("garden")
+    clone_step(mut s, .CheckClone, CloneStatus { ticket: "job", phase: "checking" })
+    dismiss_project_form(mut s, mut cmds)
+    assert s.menu == .AddProject && !s.project_form.repository.visible && can_register_project(s)
+    assert s.project_link.jobs.is_empty()
+    project_setup(mut s, 9, .Clone, mut cmds)
+    assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].kind == .CheckClone
+    assert s.project_link.jobs[0].payload.contains("job")
+}
+
+test "Clone Repository errors leave the draft editable with no duplicate submit" {
+    let s = started_repository()
+    clone_step(mut s, .Clone, CloneStatus { ticket: "job", phase: "failed", reason: "auth_failed" })
+    assert s.project_form.repository.message.contains("access")
+    assert !s.project_form.repository.url.read_only && !s.project_form.repository.name.read_only
+    assert can_clone(s) && s.project_link.jobs.is_empty()
+}
+
+test "Clone Repository reconnects from a new sheet key only on request and leaves folder actions accessible" {
+    let s = project_session()
+    let cmds = ui.Cmds.new<Msg>()
+    begin_project_form(mut s, ui.Id.none(), mut cmds)
+    let .Ok(job) = try s.project_link.jobs.remove(0) else { assert false; return }
+    let reply = Reply {
+        route: "@add-project", ok: true, key: "fresh"
+        clone_status: .Some(CloneStatus { ticket: "pending", phase: "checking" })
+        folders: [FolderSuggestion { key: "choice", name: "Fern", path: "/example/Fern" }]
+    }
+    finish_project_work(mut s, job, move reply, mut cmds)
+    assert !s.project_form.repository.visible && s.project_link.jobs.is_empty()
+    let generation = s.project_form.generation
+    project_setup(mut s, generation, .Select { index: 0 }, mut cmds)
+    assert can_register_project(s)
+    project_setup(mut s, generation, .Clone, mut cmds)
+    assert s.project_form.repository.visible && !can_register_project(s)
+    assert s.project_form.repository.waiting && s.project_form.repository.ticket == "pending"
+    assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].kind == .CheckClone
+    assert s.project_link.jobs[0].payload.contains("fresh")
+    project_setup(mut s, generation, .Cancel, mut cmds)
+    assert !s.project_form.repository.stop
+    let visit = s.project_form.repository.visit
+    repository_action(mut s, generation, visit, .Submit, mut cmds)
+    assert s.project_link.jobs.len() == 1
+}

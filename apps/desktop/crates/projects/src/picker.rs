@@ -30,6 +30,7 @@ use add::AddProject;
 use choices::Choices;
 use location::RunLocation;
 
+const FULL_WIDTH: f32 = 480.;
 const FULL_HEIGHT: f32 = 450.;
 
 pub struct ProjectPicker {
@@ -136,11 +137,17 @@ impl ProjectPicker {
         )
     }
 
-    pub fn preferred_height(&self, cx: &App) -> Option<f32> {
-        match &self.page {
-            Page::Add(add) if add.read(cx).is_recent() => None,
-            _ => Some(FULL_HEIGHT),
+    pub fn preferred_size(&self, cx: &App) -> (f32, Option<f32>) {
+        if let Page::Add(add) = &self.page
+            && let Some(width) = add.read(cx).fitting_width()
+        {
+            return (width, None);
         }
+        (FULL_WIDTH, Some(FULL_HEIGHT))
+    }
+
+    pub fn preferred_height(&self, cx: &App) -> Option<f32> {
+        self.preferred_size(cx).1
     }
 
     pub fn checkout(

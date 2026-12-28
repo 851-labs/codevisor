@@ -12,8 +12,11 @@ const PANEL_RADIUS: f32 = 18.;
 
 pub struct Overlay(Surface);
 
-enum DialogHeight {
-    Fixed(f32),
+enum DialogSize {
+    Fixed {
+        width: f32,
+        height: f32,
+    },
     ProjectPicker {
         picker: Entity<ProjectPicker>,
         _observer: Subscription,
@@ -23,8 +26,7 @@ enum DialogHeight {
 enum Surface {
     Dialog {
         view: AnyView,
-        width: f32,
-        height: DialogHeight,
+        size: DialogSize,
         files: Option<Box<crate::desk::FileSource>>,
         alert: bool,
     },
@@ -38,8 +40,7 @@ impl Overlay {
     pub fn new(view: impl Into<AnyView>, width: f32, height: f32) -> Self {
         Self(Surface::Dialog {
             view: view.into(),
-            width,
-            height: DialogHeight::Fixed(height),
+            size: DialogSize::Fixed { width, height },
             files: None,
             alert: false,
         })
@@ -48,8 +49,10 @@ impl Overlay {
     pub(crate) fn alert(view: impl Into<AnyView>, height: f32) -> Self {
         Self(Surface::Dialog {
             view: view.into(),
-            width: alert::WIDTH,
-            height: DialogHeight::Fixed(height),
+            size: DialogSize::Fixed {
+                width: alert::WIDTH,
+                height,
+            },
             files: None,
             alert: true,
         })
@@ -93,18 +96,17 @@ impl Overlay {
         picker: Entity<ProjectPicker>,
         cx: &mut Context<T>,
     ) -> Self {
-        let mut height = picker.read(cx).preferred_height(cx);
+        let mut size = picker.read(cx).preferred_size(cx);
         let observer = cx.observe(&picker, move |_, picker, cx| {
-            let next = picker.read(cx).preferred_height(cx);
-            if next != height {
-                height = next;
+            let next = picker.read(cx).preferred_size(cx);
+            if next != size {
+                size = next;
                 cx.notify();
             }
         });
         Self(Surface::Dialog {
             view: picker.clone().into(),
-            width: 480.,
-            height: DialogHeight::ProjectPicker {
+            size: DialogSize::ProjectPicker {
                 picker,
                 _observer: observer,
             },
@@ -169,11 +171,7 @@ impl Overlay {
                         .child(picker.clone()),
                 ),
             Surface::Dialog {
-                view,
-                width,
-                height,
-                alert,
-                ..
+                view, size, alert, ..
             } => scrim(cx)
                 .child(
                     div()
@@ -181,7 +179,7 @@ impl Overlay {
                         .inset_0()
                         .on_mouse_down(MouseButton::Left, dismiss),
                 )
-                .child(dialog_panel(*width, height, *alert, cx).child(view.clone())),
+                .child(dialog_panel(size, *alert, cx).child(view.clone())),
         }
         .id("desktop-overlay")
         .role(gpui::Role::Dialog)
@@ -189,10 +187,10 @@ impl Overlay {
     }
 }
 
-fn dialog_panel(width: f32, height: &DialogHeight, alert: bool, cx: &App) -> Div {
-    let height = match height {
-        DialogHeight::Fixed(height) => Some(*height),
-        DialogHeight::ProjectPicker { picker, .. } => picker.read(cx).preferred_height(cx),
+fn dialog_panel(size: &DialogSize, alert: bool, cx: &App) -> Div {
+    let (width, height) = match size {
+        DialogSize::Fixed { width, height } => (*width, Some(*height)),
+        DialogSize::ProjectPicker { picker, .. } => picker.read(cx).preferred_size(cx),
     };
     let panel = panel(width, cx);
     let Some(height) = height else {
@@ -252,4 +250,71 @@ fn scrim(cx: &App) -> Div {
         .items_center()
         .justify_center()
         .p(px(24.))
+}
+
+#[cfg(all(test, debug_assertions, feature = "ui-frames"))]
+mod tests {
+    use super::*;
+    use desktop_core::Client;
+    use gpui::{Bounds, TestAppContext, point, size};
+
+    struct PickerHost {
+        picker: Entity<ProjectPicker>,
+        overlay: Overlay,
+    }
+
+    impl Render for PickerHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .relative()
+                .size_full()
+                .child(self.overlay.render(window, |_, _, _| {}, cx))
+        }
+    }
+
+    fn page(clone: bool, window: &mut Window, cx: &mut Context<ProjectPicker>) -> ProjectPicker {
+        let client = Client::new("https://picker.invalid", None).unwrap();
+        ProjectPicker::add_project_frame(client, "local", "This Mac", clone, window, cx)
+    }
+
+    #[test]
+    fn switching_between_fitting_pages_refreshes_the_overlay_at_the_new_width() {
+        let mut app = TestAppContext::single();
+        app.update(gpui_component::init);
+        let (host, cx) = app.add_window_view(|window, cx| {
+            let picker = cx.new(|cx| page(false, window, cx));
+            let overlay = Overlay::project_picker(picker.clone(), cx);
+            PickerHost { picker, overlay }
+        });
+        let picker = host.read_with(cx, |host, _| host.picker.clone());
+        let changes = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            cx.new(|cx| {
+                cx.observe(&host, |count: &mut usize, _, _| *count += 1)
+                    .detach();
+                0usize
+            })
+        });
+
+        for (clone, width) in [(true, 460.), (false, 480.)] {
+            let before = changes.read_with(cx, |count, _| *count);
+            cx.update(|window, cx| {
+                picker.update(cx, |picker, cx| {
+                    *picker = page(clone, window, cx);
+                    cx.notify();
+                });
+            });
+            changes.read_with(cx, |count, _| assert!(*count > before));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let expected = Bounds::new(point(px(0.), px(0.)), size(px(width), px(227.)))
+                    .scale(window.scale_factor())
+                    .size;
+                assert!(window.painted_quads().iter().any(|quad| {
+                    quad.bounds.size.width == expected.width
+                        && (!clone || quad.bounds.size.height == expected.height)
+                }));
+            });
+        }
+    }
 }

@@ -5,6 +5,14 @@ fn new_project_is_an_empty_sheet_only_on_the_plain_worktree_launch_screen() {
     let dir = tempfile::tempdir().unwrap();
     let mut input = request(&dir);
     assert!(!read(&input).unwrap().new_project);
+    input["cloneRepository"] = json!(true);
+    assert!(read(&input).is_err());
+    input["newProject"] = json!(true);
+    let clone = read(&input).unwrap();
+    assert!(clone.clone_repository && clone.opens_desk_overlay() && !clone.wants_picker());
+    input["cloneRepository"] = json!("true");
+    assert!(read(&input).is_err());
+    input.as_object_mut().unwrap().remove("cloneRepository");
     input["newProject"] = json!(true);
     let frame = read(&input).unwrap();
     assert!(frame.new_project && frame.opens_desk_overlay());
@@ -26,6 +34,8 @@ fn new_project_is_an_empty_sheet_only_on_the_plain_worktree_launch_screen() {
         let mut bad = input.clone();
         bad[key] = json!(true);
         assert!(read(&bad).is_err(), "{key}");
+        bad["cloneRepository"] = json!(true);
+        assert!(read(&bad).is_err(), "{key} with clone");
     }
     for (key, value) in [
         ("project", json!(PROJECT)),

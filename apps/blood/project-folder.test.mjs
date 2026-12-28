@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { inspectProjectFolder } from "./project-folder.mjs"
+import { inspectCloneFolder, inspectProjectFolder } from "./project-folder.mjs"
 
 function fixture(t) {
   const root = fs.mkdtempSync(join(tmpdir(), "blood-project-"))
@@ -15,6 +15,16 @@ function fixture(t) {
 function directory(root, name) {
   const path = join(root, name)
   fs.mkdirSync(path, { recursive: true })
+  return path
+}
+
+function repository(root, name) {
+  const path = directory(root, name)
+  const git = directory(path, ".git")
+  directory(git, "objects")
+  directory(git, "refs/heads")
+  fs.writeFileSync(join(git, "HEAD"), "ref: refs/heads/main\n")
+  fs.writeFileSync(join(git, "config"), "[core]\n\tbare = false\n")
   return path
 }
 
@@ -48,12 +58,8 @@ test("inspection reports the current directory identity even when the path is re
 })
 
 test("ordinary repositories can own worktrees and contain selectable subfolders", (t) => {
-  const repo = directory(fixture(t), "codevisor/repos/app")
-  const git = directory(repo, ".git")
-  directory(git, "objects")
-  directory(git, "refs/heads")
-  fs.writeFileSync(join(git, "HEAD"), "ref: refs/heads/main\n")
-  fs.writeFileSync(join(git, "config"), "[core]\n\tbare = false\n")
+  const repo = repository(fixture(t), "codevisor/repos/app")
+  const git = join(repo, ".git")
   const admin = directory(git, "worktrees/topic")
   fs.writeFileSync(join(admin, "commondir"), "../..\n")
 
@@ -179,4 +185,96 @@ test("Codevisor storage and its descendants cannot be added as projects", (t) =>
   ]) {
     rejected(directory(root, name))
   }
+})
+
+function development(t) {
+  const root = fixture(t)
+  const repo = directory(root, "codevisor/worktrees.noindex/project/topic")
+  fs.writeFileSync(join(repo, ".git"), "gitdir: ../metadata\n")
+  const repos = directory(repo, "tmp/.codevisor/repos")
+  return { root, repo, repos }
+}
+
+function unavailable(repo, path) {
+  assert.throws(() => inspectCloneFolder(repo, path), {
+    name: "Error",
+    message: "Project folder unavailable"
+  })
+}
+
+test("only clone inspection admits a direct repository in the active development worktree", (t) => {
+  const { root, repo, repos } = development(t)
+  const clone = repository(repos, "app-2")
+  const ordinary = repository(root, "sources/app")
+  for (const path of [clone, ordinary]) {
+    const { dev, ino, birthtimeNs } = fs.statSync(path, { bigint: true })
+    assert.deepEqual(inspectCloneFolder(repo, path), [dev, ino, birthtimeNs])
+  }
+  rejected(clone)
+  unavailable(root, clone)
+  unavailable(repo + "/.", clone)
+  unavailable(repo, clone + "/")
+  unavailable(repo, repos)
+  unavailable(repo, repository(clone, "nested"))
+  unavailable(repo, repository(repo, "tmp/.codevisor/data/app"))
+  unavailable(repo, repository(repos, "bots.noindex"))
+  unavailable(repo, repository(root, "worktrees.noindex/project/topic"))
+})
+
+test("clone inspection requires independent ordinary Git metadata at the target", (t) => {
+  const { root, repo, repos } = development(t)
+  const ordinary = repository(root, "source")
+  const nested = directory(ordinary, "packages")
+  eligible(nested)
+  unavailable(repo, nested)
+  unavailable(repo, directory(repos, "empty"))
+
+  const linked = directory(repos, "linked")
+  fs.writeFileSync(join(linked, ".git"), "gitdir: ../other\n")
+  unavailable(repo, linked)
+
+  const redirected = repository(repos, "redirected")
+  fs.writeFileSync(join(redirected, ".git/commondir"), "../metadata\n")
+  unavailable(repo, redirected)
+
+  const config = repository(repos, "config-link")
+  fs.renameSync(join(config, ".git/config"), join(root, "config"))
+  fs.symlinkSync(join(root, "config"), join(config, ".git/config"))
+  unavailable(repo, config)
+
+  const parent = repository(repos, "valid")
+  fs.writeFileSync(join(repos, ".git"), "gitdir: ../other\n")
+  unavailable(repo, parent)
+})
+
+test("no component of a development clone path can redirect through a symlink", (t) => {
+  const { root, repo, repos } = development(t)
+  const clone = repository(repos, "app")
+  const moved = join(root, "moved")
+  for (const folder of [clone, repos, join(repo, "tmp/.codevisor"), join(repo, "tmp"), repo]) {
+    fs.renameSync(folder, moved)
+    fs.symlinkSync(moved, folder)
+    unavailable(repo, clone)
+    fs.unlinkSync(folder)
+    fs.renameSync(moved, folder)
+  }
+})
+
+test("replacing a development parent invalidates an otherwise unchanged checkout", (t) => {
+  const { repo, repos } = development(t)
+  const clone = repository(repos, "app")
+  const moved = repos + "-old"
+  const access = fs.accessSync
+  let replaced = false
+  t.mock.method(fs, "accessSync", (path, mode) => {
+    if (!replaced && path === clone) {
+      replaced = true
+      fs.renameSync(repos, moved)
+      fs.mkdirSync(repos)
+      fs.renameSync(join(moved, "app"), clone)
+    }
+    access(path, mode)
+  })
+  unavailable(repo, clone)
+  assert.equal(replaced, true)
 })

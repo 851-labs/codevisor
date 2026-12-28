@@ -55,7 +55,7 @@ pub(crate) enum FrameOverlay {
     Find(FrameFind),
     Line(FocusHandle),
     Palette(FramePalette),
-    NewProject(EntityId),
+    NewProject(EntityId, bool),
     Rename(FrameRename),
 }
 
