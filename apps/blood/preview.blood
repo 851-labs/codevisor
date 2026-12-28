@@ -1,0 +1,61 @@
+namespace codevisor.preview
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let lab = args.len() == 1 && args[0] == "--playground"
+        let capture = args.len() == 2 && args[0] == "--playground" && args[1] == "icons.png"
+        let frame = args.len() == 2 && args[0] == "--frame" && args[1] == "workspace.png"
+        if (frame || capture) && (std.sys.Fs.exists(args[1]) ?? true) { return 2u8 }
+        if lab || capture {
+            provide { ui.WindowHost, codevisor.SystemAppearance } {
+                return codevisor.playground(codevisor.LabSpec {}, if args.len() == 2 { args[1] } else { "" })
+            }
+        }
+        if !args.is_empty() && !frame { return 2u8 }
+        provide { codevisor.SyntaxHost, ui.WindowHost, codevisor.HtmlHost, codevisor.GestureHost, codevisor.SettingsHost, codevisor.SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.tasks.PoolTasks } {
+            codevisor.run_client(codevisor.preview_launch(), .Preview, if frame { args[1] } else { "" })
+        }
+    }
+}
+
+namespace codevisor
+
+struct PreviewPipe {
+    room: PreviewRoom = PreviewRoom {}
+    route: str = ""
+    due: u64 = 0
+    waiting: Option<Reply> = .None
+}
+
+fn PreviewPipe.tick(mut pipe: PreviewPipe, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64) {
+    if pipe.waiting is .None {
+        if pipe.route.is_empty() {
+            let .Ok(route) = requests.try_recv() else { return }
+            let sending = route.starts_with("@send:") || route.starts_with("@launch:")
+            pipe.route = move route
+            pipe.due = if sending { now + 650 } else { now }
+        }
+        if now < pipe.due { return }
+        let request = std.mem.replace(mut pipe.route, "")
+        pipe.waiting = .Some(preview_reply(mut pipe.room, request, now))
+    }
+    if pipe.waiting is .Some(reply) && replies.try_send(reply.clone()) is .Ok {
+        pipe.waiting = .None
+    }
+}
+
+fn playground_link(colors: Palette, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { radius: 9.0, bg: .Some(ui.Color.from_rgb(colors.accent, 0.09)), clip_children: true })
+    v.stack("preview", ui.Box { w: .Fill, h: .Fixed(36.0), style: bg }) { mut v =>
+        v.row("label", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0), gap: 7.0 }) { mut v =>
+            symbol(mut v, "icon", "square.grid.2x2.fill", 13.0, 18.0, colors.accent)
+            label(mut v, "title", "UI Playground", 13.0, ui.FACE_MEDIUM, colors.label)
+            v.rect("space", ui.Box { w: .Fill, h: .Fixed(1.0) })
+            label(mut v, "local", "Offline", 11.0, ui.FACE_REGULAR, colors.muted)
+            symbol(mut v, "open", "chevron.right", 10.0, 12.0, colors.muted)
+        }
+        v.decorative()
+        button_target(mut v, "Open UI Playground", .ShowPlayground, .Some(colors.label))
+    }
+}

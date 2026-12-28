@@ -68,10 +68,8 @@ fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Edit { target, change } => edit_draft(mut lab.app, target, change)
         .DraftKey { line, key } => {
-            if active_line(lab.app, line) {
-                prompt_key(mut lab.app.draft, key)
-                cmds.focus(lab_input())
-            }
+            if key is .Cut { return }
+            if active_line(lab.app, line) { lab_draft_key(mut lab, key, mut cmds) }
         }
         .Start { ticket, revision } => {
             if ticket != "playground" || !ready_start(lab.app) || lab.app.draft.doc.rev() != revision { return }
@@ -85,6 +83,11 @@ fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         _ => {}
     }
+}
+
+priv fn lab_draft_key(mut lab: Lab, key: DraftKey, mut cmds: ui.Cmds<Msg>) {
+    prompt_key(mut lab.app.draft, key)
+    cmds.focus(lab_input())
 }
 
 fn lab_client() -> State {

@@ -187,3 +187,93 @@ test "Materials announces selection on the focused glyph button and clears the p
     assert app.scene.a11y.speak(sparkles) == "Use sparkles, button"
     assert app.scene.a11y.node(sparkles) is .Some(node) && node.flags & ui.SELECTABLE != 0
 }
+
+priv fn lab_shortcut(ch: u32) -> ui.Input {
+    .Key { key: .Char { ch }, mods: ui.Mods { cmd: true } }
+}
+
+priv fn selected_lab_draft() -> LabTest {
+    let app = lab_test(.Composer)
+    app.input(.Focus { id: lab_input() })
+    app.input(.Commit { text: "  🌿" })
+    app.input(.Key { key: .Enter, mods: ui.Mods { opt: true } })
+    app.input(.Commit { text: "second  " })
+    app.input(lab_shortcut('a'))
+    assert app.lab.app.draft.selected() == "  🌿\nsecond  "
+    move app
+}
+
+test "Playground headless Cut leaves the whole selection available for replacement" {
+    let app = selected_lab_draft()
+    let revision = app.lab.app.draft.doc.rev()
+    app.input(lab_shortcut('x'))
+    assert app.lab.app.draft.doc.rev() == revision
+    assert app.lab.app.draft.selected() == "  🌿\nsecond  "
+    app.input(.Commit { text: "replacement" })
+    assert app.lab.app.draft.value() == "replacement"
+}
+
+priv fn LabTest.write_selection(mut app: LabTest, ch: u32, written: bool) {
+    app.scene.input_with(mut app.lab, lab_shortcut(ch), lab_draw, |mut lab, move msg, move cmds| {
+        assert lab_copy_text(lab, msg) == "  🌿\nsecond  "
+        lab_copy_result(mut lab, msg, written, mut cmds)
+        move cmds
+    })
+    app.step()
+}
+
+test "Playground Copy and failed Cut preserve the selection and a successful multiline Cut undoes in one step" {
+    let app = selected_lab_draft()
+    let revision = app.lab.app.draft.doc.rev()
+    app.write_selection('c', true)
+    assert app.lab.app.draft.selected() == "  🌿\nsecond  "
+    app.write_selection('x', false)
+    assert app.lab.app.draft.doc.rev() == revision
+    assert app.lab.app.draft.selected() == "  🌿\nsecond  "
+
+    app.write_selection('x', true)
+    assert app.lab.app.draft.value().is_empty() && app.scene.focused() == lab_input()
+    app.input(lab_shortcut('z'))
+    assert app.lab.app.draft.value() == "  🌿\nsecond  "
+}
+
+test "Playground Paste replaces the selection through the prompt and ignores unavailable text" {
+    let app = selected_lab_draft()
+    let cmds = ui.Cmds.new<Msg>()
+    lab_paste_result(mut app.lab, .None, mut cmds)
+    assert cmds.is_empty() && app.lab.app.draft.selected() == "  🌿\nsecond  "
+
+    app.scene.input_with(mut app.lab, lab_shortcut('v'), lab_draw, |mut lab, move msg, move cmds| {
+        assert msg is .PasteDraft { line } && lab_active_line(lab, line)
+        lab_paste_result(mut lab, .Some("one\r\n\t雪"), mut cmds)
+        move cmds
+    })
+    app.step()
+    assert app.lab.app.draft.value() == "one\n\t雪" && app.scene.focused() == lab_input()
+    app.input(lab_shortcut('z'))
+    assert app.lab.app.draft.value() == "  🌿\nsecond  "
+}
+
+test "Playground rejects clipboard requests from stale lines and the passive Motion page" {
+    let lab = Lab { page: .Composer }
+    lab.app.draft.insert("first")
+    let line = DraftLine { target: .None, revision: lab.app.draft.doc.rev(), start: 0, end: 5 }
+    let cut = Msg.DraftKey { line, key: .Cut }
+    let copy = Msg.CopyCode { text: "first" }
+    assert lab_copy_text(lab, cut).is_empty()
+    lab.app.draft.select(5, 0)
+    assert lab_copy_text(lab, cut) == "first"
+    assert lab_copy_text(lab, copy) == "first"
+    lab.page = .Motion
+    assert lab_copy_text(lab, cut).is_empty()
+    assert lab_copy_text(lab, copy).is_empty()
+
+    lab.page = .Composer
+    lab.app.draft.insert("later")
+    lab.app.draft.select(5, 0)
+    assert lab_copy_text(lab, cut).is_empty()
+    assert lab_copy_text(lab, copy).is_empty()
+    let cmds = ui.Cmds.new<Msg>()
+    lab_copy_result(mut lab, cut, true, mut cmds)
+    assert cmds.is_empty() && lab.app.draft.selected() == "later"
+}

@@ -135,13 +135,23 @@ fn clear_events(mut events: [ui.engine.HostEvent]) {
     for i in 0..events.len() { events[i].kind = 0u32 }
 }
 
+fn settings_can_open_permissions(s: State) -> bool {
+    !s.demonstration && std.os.macos()
+}
+
+fn take_settings_permission(mut s: State) -> Option<u64> {
+    let index = std.mem.replace(mut s.settings.permission, 0u64)
+    if index == 0 { return .None }
+    if !settings_can_open_permissions(s) { return .None }
+    .Some(index)
+}
+
 fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events: [ui.engine.HostEvent]) needs { ui.WindowHost, SettingsHost } {
     if panel.window.host_handle() == 0 { return }
     clear_events(mut events)
     let alive = panel.window.poll_inputs_with(0, mut events, mut panel.scene, mut s, ui.OutlineText {}, settings_draw, settings_on)
-    if s.settings.permission > 0 {
-        let opened = SettingsHost.permission(s.settings.permission)
-        s.settings.permission = 0
+    if take_settings_permission(mut s) is .Some(index) {
+        let opened = SettingsHost.permission(index)
         if opened != 1 {
             s.settings.error = "Couldn’t open System Settings."
             s.settings.revision += 1

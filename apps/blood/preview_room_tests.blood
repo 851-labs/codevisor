@@ -1,0 +1,256 @@
+namespace codevisor
+
+priv fn preview_state() -> State {
+    let launch = preview_launch()
+    let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+    let s = State { navigation: move launch.navigation, settings: move settings }
+    assert preset(mut s, launch.harness, launch.model, launch.effort)
+    let .Some(page) = launch.page else { assert false; return move s }
+    assert place_page(mut s, page)
+    move s
+}
+
+priv fn read_preview(mut room: PreviewRoom, mut s: State, now: u64) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    for _ in 0..4 {
+        let .Ok(route) = requests.try_recv() else { break }
+        let reply = preview_reply(mut room, route, now)
+        assert replies.try_send(move reply) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+    }
+    assert !s.reader.pending && s.flight is .None && !busy_start(s)
+}
+
+priv fn preview_poll(mut room: PreviewRoom, mut s: State, now: u64) {
+    assert s.reader.scheduled
+    let generation = s.generation
+    let _ = on(mut s, .CheckChat { generation }, ui.Cmds.new<Msg>())
+    read_preview(mut room, mut s, now)
+}
+
+priv fn sample_submission(page: Reply, text: str) -> Submission {
+    Submission { session: page.route.clone(), ticket: page.ticket.clone(), text: text.clone(), retry: false }
+}
+
+priv fn submit_preview(mut room: PreviewRoom, send: Submission, now: u64) -> Reply {
+    let json = std.json.encode<Submission>(send)
+    preview_reply(mut room, "@send:${json}", now)
+}
+
+priv fn sample_opening(launch: Launch) -> StartRequest {
+    StartRequest {
+        ticket: launch.navigation.launch.clone(), project: launch.navigation.projects[0].id.clone()
+        harness: launch.harness.clone(), model: launch.model.clone(), effort: launch.effort.clone()
+        text: "Show the tests"
+    }
+}
+
+priv fn open_preview(mut room: PreviewRoom, start: StartRequest, now: u64) -> Reply {
+    let json = std.json.encode<StartRequest>(start)
+    preview_reply(mut room, "@launch:${json}", now)
+}
+
+test "the offline home opens read-only Blood examples and returns to its draft" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    assert s.discovery == .Ready && parameters_ready(s) && s.model is .Some
+    assert !s.settings.persist && !s.navigation.project_access && !s.navigation.bot_access
+    assert s.navigation.checkout == "Offline preview" && s.workspace == .Some(0) && s.tab is .None
+    let .Some(i) = s.active_draft else { assert false; return }
+    let route = s.reader.wanted.clone()
+    s.drafts[i].field.insert("Keep this draft")
+    let ticket = composer_ticket(s)
+    assert !ticket.is_empty()
+    let tree = preview_reply(mut room, s.files_panel.root, 0)
+    assert tree.ok && !tree.entries.is_empty()
+    for file in tree.entries {
+        follow(mut s, route, file.title)
+        read_preview(mut room, mut s, 0)
+        assert viewing_file(s) && s.reader.wanted == file.id
+        let .Some(doc) = source_index(s) else { assert false; return }
+        assert !s.sources.docs[doc].can_export() && !s.sources.docs[doc].buffer.value().is_empty()
+        show_workspace(mut s, 0, .None)
+        read_preview(mut room, mut s, 0)
+        assert composer_ticket(s) == ticket && s.drafts[i].field.value() == "Keep this draft"
+    }
+}
+
+test "the real delivery refresh confirms one exact bubble before the timed local reply" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    let .Some(i) = s.active_draft else { assert false; return }
+    let text = "  Show \"tests\"\nfor 🌗  "
+    s.drafts[i].field.insert(text)
+    let ticket = composer_ticket(s)
+    let revision = s.drafts[i].field.doc.rev()
+    let _ = on(mut s, .Send { index: i, revision, ticket: ticket.clone() }, ui.Cmds.new<Msg>())
+    read_preview(mut room, mut s, 100)
+    assert s.drafts[i].delivery is .None && s.drafts[i].field.value().is_empty()
+    let .Some(echo) = s.reader.reply.clone() else { assert false; return }
+    assert echo.following && echo.confirmed == ticket
+    let last = echo.lines.len() - 1
+    assert echo.lines[last].user && echo.lines[last].text == text && echo.lines[last].outgoing == ticket
+    s.drafts[i].field.insert("Next")
+    preview_poll(mut room, mut s, 899)
+    assert composer_ticket(s).is_empty()
+    preview_poll(mut room, mut s, 900)
+    let .Some(done) = s.reader.reply else { assert false; return }
+    assert !done.following && done.cursor > echo.cursor && done.lines.len() == echo.lines.len() + 1
+    assert !done.lines[last + 1].user && done.lines[last + 1].text.contains("Local demo")
+    assert !composer_ticket(s).is_empty() && composer_ticket(s) != ticket && !s.reader.scheduled
+}
+
+test "New Chat with no project survives a trip home while its reply is pending" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    let home = s.reader.wanted.clone()
+    let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+    s.draft.insert("Explore Blood")
+    let ticket = composer_ticket(s)
+    let revision = s.draft.doc.rev()
+    let _ = on(mut s, .Start { revision, ticket: ticket.clone() }, ui.Cmds.new<Msg>())
+    read_preview(mut room, mut s, 0)
+    let .Some(index) = s.workspace else { assert false; return }
+    let route = s.reader.wanted.clone()
+    assert route != home && s.navigation.launch != ticket && s.opening is .None
+    assert s.reader.reply is .Some(first) && first.confirmed == ticket && first.lines[0].text == "Explore Blood"
+    show_workspace(mut s, 0, .None)
+    read_preview(mut room, mut s, 200)
+    assert s.reader.wanted == home && s.reader.reply is .Some(original) && original.confirmed.is_empty()
+    show_workspace(mut s, index, .None)
+    read_preview(mut room, mut s, 1000)
+    assert s.reader.reply is .Some(page) && page.route == route && !page.following &&
+        page.lines.len() == 2 && page.lines[1].text.contains("Local demo")
+}
+
+test "a split Side Chat resolves its local model and keeps the main transcript independent" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    let home = s.reader.wanted.clone()
+    s.inspection.enabled = true
+    assert add_new_tab(mut s, .Right)
+    pick_visible(mut s, "Side Chat")
+    read_preview(mut room, mut s, 0)
+    assert s.inspection.status == .Ready
+    let .Some(i) = side_index(s) else { assert false; return }
+    s.drafts[i].field.insert("Check the tests")
+    let ticket = composer_ticket(s)
+    let revision = s.drafts[i].field.doc.rev()
+    let _ = on(mut s, .Send { index: i, revision, ticket: ticket.clone() }, ui.Cmds.new<Msg>())
+    read_preview(mut room, mut s, 10)
+    assert s.opening is .None && s.navigation.workspaces.len() == 1 && s.active_draft == .Some(i)
+    assert s.reader.reply is .Some(page) && page.confirmed == ticket && page.lines[0].text == "Check the tests"
+    assert s.split is .Some(pair) && pair.peer.wanted == home && pair.selected == s.reader.wanted
+    assert focus_other(mut s, true)
+    read_preview(mut room, mut s, 1000)
+    assert s.reader.wanted == home && s.reader.reply is .Some(original) && original.confirmed.is_empty()
+    assert focus_other(mut s, true)
+    read_preview(mut room, mut s, 1100)
+    assert s.reader.reply is .Some(done) && done.lines.len() == 2 && done.lines[1].text.contains("theme_tests.blood")
+}
+
+test "a launch replay recovers the same workspace without accepting a changed or superseded ticket" {
+    let room = PreviewRoom {}
+    let start = sample_opening(preview_launch())
+    let first = open_preview(mut room, start, 0)
+    let .Some(owner) = first.workspace else { assert false; return }
+    start.retry = true
+    let replay = open_preview(mut room, start, 100)
+    assert replay.workspace is .Some(w) && w.id == owner.id && replay.next == first.next
+    start.text = "Changed"
+    assert !open_preview(mut room, start, 200).ok
+    start.text = "Show the tests"
+    let next = start.clone()
+    next.ticket = first.next.clone()
+    next.retry = false
+    next.run_location = "sideChat"
+    next.workspace = "missing"
+    let rejected = open_preview(mut room, next, 300)
+    assert rejected.delivery == "blocked" && rejected.side is .None && rejected.next != first.next
+    assert !open_preview(mut room, start, 400).ok
+}
+
+test "send tickets bind one message to one route and expire when the answer is ready" {
+    let room = PreviewRoom {}
+    let launch = preview_launch()
+    let .Some(page) = launch.page else { assert false; return }
+    let send = sample_submission(page, "First")
+    let other = send.clone()
+    other.session = launch.navigation.workspaces[0].tabs[0].id.clone()
+    assert submit_preview(mut room, other, 0).delivery == "blocked"
+    assert submit_preview(mut room, send, 0).delivery == "accepted"
+    send.retry = true
+    assert submit_preview(mut room, send, 100).delivery == "accepted"
+    send.text = "Different"
+    assert submit_preview(mut room, send, 200).delivery == "blocked"
+    let done = preview_reply(mut room, page.route, 800)
+    assert done.lines.len() == page.lines.len() + 2 && done.lines[page.lines.len()].text == "First"
+    send.text = "First"
+    assert submit_preview(mut room, send, 900).delivery == "blocked"
+}
+
+test "malformed requests and file operations cannot add messages or stage attachments" {
+    let room = PreviewRoom {}
+    let launch = preview_launch()
+    for route in ["@send:{", "@launch:null", "@parameters:[]", "@stage:{}", "preview:../file", "tree:999", "@save-source:{}"] {
+        assert !preview_reply(mut room, route, 0).ok
+    }
+    let start = sample_opening(launch)
+    start.files.push("attachment")
+    let refused = open_preview(mut room, start, 0)
+    assert refused.delivery == "blocked" && refused.workspace is .None && !refused.next.is_empty()
+    let .Some(page) = launch.page else { assert false; return }
+    let send = sample_submission(page, "Read this")
+    send.files.push("attachment")
+    assert submit_preview(mut room, send, 0).delivery == "blocked"
+    send.files = []
+    for text in ["  ", "/run", std.text.repeat("a", 8193)] {
+        send.text = text.clone()
+        assert submit_preview(mut room, send, 0).delivery == "blocked"
+    }
+    let unchanged = preview_reply(mut room, page.route, 1000)
+    assert unchanged.ticket == page.ticket && unchanged.lines.len() == page.lines.len()
+}
+
+test "bounded history drops whole turns without recycling a ticket or losing the latest confirmation" {
+    let room = PreviewRoom {}
+    let launch = preview_launch()
+    let .Some(page) = launch.page else { assert false; return }
+    let first = sample_submission(page, "0")
+    let current = page.clone()
+    for i in 0..17u64 {
+        let send = sample_submission(current, "${i}")
+        assert submit_preview(mut room, send, i * 1000).delivery == "accepted"
+        current = preview_reply(mut room, page.route, i * 1000 + 900)
+        assert current.confirmed == send.ticket && !current.following
+    }
+    assert current.lines.len() == 32 && current.lines[0].user && current.lines[0].text == "1"
+    assert current.lines[30].text == "16" && !current.lines[31].user
+    assert submit_preview(mut room, first, 18000).delivery == "blocked"
+}
+
+test "a full room declines new chats without evicting an existing conversation" {
+    let room = PreviewRoom {}
+    let launch = preview_launch()
+    let start = sample_opening(launch)
+    let first = open_preview(mut room, start, 0)
+    let .Some(w) = first.workspace else { assert false; return }
+    let .Some(home) = w.home else { assert false; return }
+    start.ticket = first.next.clone()
+    for i in 1..22u64 {
+        let opened = open_preview(mut room, start, i)
+        assert opened.delivery == "accepted"
+        start.ticket = opened.next.clone()
+    }
+    let full = open_preview(mut room, start, 22)
+    assert full.delivery == "blocked" && full.workspace is .None && full.next != start.ticket
+    let page = preview_reply(mut room, home.id, 1000)
+    assert page.ok && page.confirmed == first.ticket && !page.ticket.is_empty()
+    let send = sample_submission(page, "Another message")
+    assert submit_preview(mut room, send, 1000).delivery == "accepted"
+}

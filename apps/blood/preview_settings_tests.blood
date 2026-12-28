@@ -1,0 +1,65 @@
+namespace codevisor
+
+priv fn settings_permission_button(index: u64) -> ui.Id {
+    let form = settings_detail().child("scroll").child("form")
+    form.child("permissions").child("rows").child("permission-${index}").child("open")
+}
+
+priv fn select_notification_settings(mut s: State, mut scene: ui.Scene<Msg>) {
+    let sidebar = ui.key("settings").child("layout").child("sidebar")
+    let id = sidebar.child("body").child("tabs").child("general").child("Notifications")
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    assert s.settings.history.current == .Notifications
+}
+
+test "Preview keeps local switches usable and hides system permissions on General and Notifications" {
+    let s = State { demonstration: true }
+    let scene = ui.Scene.new<Msg>(900.0, 1050.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    let form = settings_detail().child("scroll").child("form")
+    assert scene.rect_of(form.child("permissions")) is .None
+    for index in 1..5u64 {
+        assert scene.a11y.node(settings_permission_button(index)) is .None
+    }
+
+    let quit = form.child("general").child("choices").child("quit").child("switch").child("control")
+    settings_nav_input(mut s, mut scene, .Activate { id: quit })
+    assert !s.settings.prefs.ask_quit
+
+    select_notification_settings(mut s, mut scene)
+    assert scene.rect_of(form.child("permissions")) is .None
+    assert scene.a11y.node(settings_permission_button(4)) is .None
+    assert declared_text(scene, form.child("note").child("line-0")).contains("preview")
+}
+
+test "Preview drops forged and already queued permission requests before native dispatch" {
+    let s = State { demonstration: true }
+    for index in 1..5u64 {
+        let _ = settings_on(mut s, .Settings { action: .Permission { index } }, ui.Cmds.new<Msg>())
+        assert s.settings.permission == 0
+        assert take_settings_permission(mut s) is .None
+    }
+
+    s.settings.history.current = .Notifications
+    s.settings.permission = 4
+    assert take_settings_permission(mut s) is .None
+    assert s.settings.permission == 0
+}
+
+test "Outside preview macOS settings route each permission button to its pane once" {
+    if !std.os.macos() { return }
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 1050.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    for index in 1..5u64 {
+        settings_nav_input(mut s, mut scene, .Activate { id: settings_permission_button(index) })
+        assert take_settings_permission(mut s) == .Some(index)
+        assert take_settings_permission(mut s) is .None
+    }
+
+    select_notification_settings(mut s, mut scene)
+    settings_nav_input(mut s, mut scene, .Activate { id: settings_permission_button(4) })
+    assert take_settings_permission(mut s) == .Some(4)
+}

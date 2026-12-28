@@ -1,0 +1,34 @@
+namespace codevisor
+
+struct LabHost {
+    active: Option<LabWindow> = .None
+}
+
+fn LabHost.open(mut host: LabHost, dark: bool, metal: str) needs { ui.WindowHost, SystemAppearance } {
+    if std.mem.replace(mut host.active, .None) is .Some(panel) {
+        panel.window.set_visible(true)
+        host.active = .Some(move panel)
+        return
+    }
+
+    let .Some(panel) = open_lab_window(LabSpec {}, dark, false) else { return }
+    panel.pipeline.loading = !metal.is_empty() && panel.window.reload_shaders(metal)
+    host.active = .Some(move panel)
+}
+
+fn LabHost.tick(mut host: LabHost) needs { ui.WindowHost, SystemAppearance } {
+    if host.active is .None { return }
+    let .Some(panel) = std.mem.replace(mut host.active, .None) else { return }
+    let status = panel.step(0)
+    host.active = .Some(move panel)
+    if status == .Closed { host.close() }
+}
+
+fn LabHost.close(mut host: LabHost) needs { ui.WindowHost } {
+    let .Some(panel) = std.mem.replace(mut host.active, .None) else { return }
+    panel.window.close()
+    if panel.window.is_open() {
+        panel.lab.closed = true
+        host.active = .Some(move panel)
+    }
+}

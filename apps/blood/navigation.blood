@@ -206,6 +206,7 @@ fn sidebar_row_room(width: f32) -> f32 {
 }
 
 fn checkout_badge(s: State, width: f32, mut v: ui.View<Msg>) {
+    if s.demonstration { playground_link(s.colors, mut v); return }
     if !s.navigation.checkout.is_empty() {
         let badge = v.style(ui.Style { radius: 8.5, bg: .Some(ink(0xd6b429)) })
         v.row("checkout", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: badge }) { mut v =>

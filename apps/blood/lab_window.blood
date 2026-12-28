@@ -9,62 +9,86 @@ namespace codevisor
     metal: str = ""
 }
 
+struct LabWindow {
+    window: ui.Window
+    scene: ui.Scene<Msg>
+    lab: Lab
+    pipeline: TextPipeline = TextPipeline {}
+}
+
+@derive(Copy, Eq) enum LabStatus { Open, Closed, ApplicationQuit }
+
 fn playground(move spec: LabSpec, path: str) -> u8 needs { ui.WindowHost, SystemAppearance, std.sys.Clock } {
     if spec.width < 480 || spec.width > 2560 || spec.height < 400 || spec.height > 1600 || spec.scale < 1 || spec.scale > 2 { return 2u8 }
-    let .Some(page) = lab_section(spec.section) else { return 2u8 }
-    let width = spec.width.to_f32()
-    let height = spec.height.to_f32()
     let output = !path.is_empty()
     let dark = spec.dark ?? (!output && SystemAppearance.dark() == 1)
+    let .Some(panel) = open_lab_window(spec, dark, output) else { return 2u8 }
+    defer panel.window.close()
+    if !ready_type(mut panel.window, spec.metal) { return 5u8 }
+    if output {
+        let kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)
+        let _ = panel.window.present_offscreen(mut panel.scene, kind, false)
+        if !panel.window.screenshot(path) { return 4u8 }
+    } else {
+        while panel.step(16) == .Open {}
+    }
+    0u8
+}
+
+priv fn open_lab_window(spec: LabSpec, dark: bool, output: bool) -> Option<LabWindow> needs { ui.WindowHost, SystemAppearance } {
+    let .Some(page) = lab_section(spec.section) else { return .None }
+    let width = spec.width.to_f32()
+    let height = spec.height.to_f32()
     let mode = if output {
         ui.SurfaceMode.Headless { scale: if spec.scale == 1 { .Scale1x } else { .Retina2x } }
     } else {
         ui.SurfaceMode.Standard { unified_toolbar: !std.os.windows(), tabbed: false, min_w_pt: 480.0, min_h_pt: 400.0 }
     }
     let window = ui.Window.open(width, height, "Blood Playground", if dark { .Dark } else { .Light }, mode)
-    if !window.is_open() { return 2u8 }
-    defer window.close()
-    if !ready_type(mut window, spec.metal) { return 5u8 }
-    let lab = Lab { page }
+    if !window.is_open() { return .None }
+
+    let lab = Lab { page, reduced: !output && SystemAppearance.reduce_motion() == 1 }
     lab.app.colors = palette(dark)
     lab.app.density = spec.scale.to_f32()
     let scene = ui.Scene.new<Msg>(width, height)
-    if output {
-        scene.prefer(.Instant)
-        let kind = scene.step_host_with(lab, mut window, lab_draw)
-        let _ = window.present_offscreen(mut scene, kind, false)
-        if !window.screenshot(path) { return 4u8 }
-    } else {
-        run_lab(mut window, mut scene, mut lab)
-    }
-    0u8
+    if output || lab.reduced { scene.prefer(.Instant) }
+    .Some(LabWindow { window: move window, scene: move scene, lab: move lab })
 }
 
-priv fn run_lab(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut lab: Lab) needs { ui.WindowHost, SystemAppearance } {
+fn LabWindow.step(mut panel: LabWindow, wait_ms: u64) -> LabStatus needs { ui.WindowHost, SystemAppearance } {
+    if panel.lab.closed { return .Closed }
+    let host = panel.window.host_handle()
+    let density = SystemAppearance.scale(host) * panel.window.ui_scale()
+    panel.present_lab(density, ui.WindowHost.now_ns() / 1_000_000)
+
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
-    let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
-    let dark = lab.app.colors.dark
-    lab.reduced = SystemAppearance.reduce_motion() == 1
-    if lab.reduced { scene.prefer(.Instant) }
-    while !lab.closed {
-        let density = SystemAppearance.scale(window.host_handle()) * window.ui_scale()
-        if lab.app.density != density {
-            lab.app.density = density
-            scene.invalidate()
-        }
-        if dark != lab.app.colors.dark {
-            dark = lab.app.colors.dark
-            let _ = window.set_theme(if dark { .Dark } else { .Light })
-            scene.invalidate()
-        }
-        if lab_tick(mut lab, ui.WindowHost.now_ns() / 1_000_000) { scene.invalidate() }
-        let kind = scene.step_host_with(lab, mut window, lab_draw)
-        let active = scene.wants_frame()
-        if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
-            let _ = window.present(mut scene, kind, active)
-        }
-        let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
-        clear_events(mut events)
-        if !window.poll_inputs_with(16, mut events, mut scene, mut lab, ui.OutlineText {}, lab_draw, lab_on) { break }
+    let events: [ui.engine.HostEvent; 32] = [empty; 32]
+    let alive = panel.window.poll_inputs_with(wait_ms, mut events, mut panel.scene, mut panel.lab, ui.OutlineText {}, lab_draw, |mut lab, move msg, move cmds| {
+        lab_dispatch(mut lab, host, move msg, move cmds)
+    })
+    if panel.lab.closed { return .Closed }
+    if alive { return .Open }
+    if application_quit(events) { return .ApplicationQuit }
+    .Closed
+}
+
+fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { ui.WindowHost } {
+    if panel.lab.app.density != density {
+        panel.lab.app.density = density
+        panel.scene.invalidate()
+    }
+    let dark = panel.lab.app.colors.dark
+    let window_dark = panel.window.core.theme is .Dark
+    if window_dark != dark {
+        let _ = panel.window.set_theme(if dark { .Dark } else { .Light })
+        panel.scene.invalidate()
+    }
+    if lab_tick(mut panel.lab, now) { panel.scene.invalidate() }
+    panel.pipeline.check(mut panel.window, mut panel.scene)
+
+    let kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)
+    let active = panel.scene.wants_frame()
+    if !(kind is ui.engine.FrameKind.Idle) || panel.window.has_pending_submit() || panel.window.needs_active_disarm(active) {
+        let _ = panel.window.present(mut panel.scene, kind, active)
     }
 }

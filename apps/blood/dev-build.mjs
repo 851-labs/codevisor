@@ -8,7 +8,14 @@ export function parseBuildArgs(command, args, options) {
     values: { dev, ...values },
     tokens
   } = parse({ args, options })
-  return { values, tokens, build: buildPlan(dev) }
+  const build = buildPlan(dev)
+  if (command === "preview") {
+    if (values["no-build"] && values["build-only"])
+      throw new Error("Choose either --no-build or --build-only.")
+    build.directory = dev ? "preview-dev" : "preview"
+    build.args.push("codevisor.preview.main")
+  }
+  return { values, tokens, build }
 }
 
 export function buildPlan(dev) {

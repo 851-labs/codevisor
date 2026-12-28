@@ -1,0 +1,89 @@
+namespace codevisor
+
+@derive(std.Json) struct Line {
+    user: bool
+    notice: bool = false
+    seconds: i64 = -1
+    text: str
+    detail: str = ""
+    message: str = ""
+    stamp: str = ""
+    marker: str = ""
+    thread: str = ""
+    author: str = ""
+    party: str = ""
+    outgoing: str = ""
+    files: Vec<ChatFile> = []
+    quotes: Vec<QuoteMark> = []
+    apps: Vec<PluginLabel> = []
+}
+
+@derive(std.Json) struct Reply {
+    side: Option<Tab> = .None
+    updates: Option<UpdateReport> = .None
+    server: Option<ServerPreferences> = .None
+    project_rows: Option<Vec<ProjectInfo>> = .None
+    clone_folder: str = ""
+    preferences: Option<GeneralPreferences> = .None
+    key: str = ""
+    name: str = ""
+    main_session_id: str = ""
+    archived: bool = false
+    worktree: bool = false
+    png: Vec<u8> = []
+    original: Vec<u8> = []
+    picture: PictureData = PictureData {}
+    asset: Option<SelectedFile> = .None
+    route: str
+    ok: bool
+    next: str = ""
+    before: str = ""
+    workspace: Option<Workspace> = .None
+    reason: str = ""
+    ticket: str = ""
+    confirmed: str = ""
+    edited: str = ""
+    delivery: str = ""
+    following: bool = false
+    cursor: u64 = 0
+    harness: str = ""
+    model: str = ""
+    effort: str = ""
+    lines: Vec<Line> = []
+    document: Option<str> = .None
+    document_id: str = ""
+    document_version: str = ""
+    document_writable: bool = false
+    catalog: Vec<Provider> = []
+    favorites: Vec<Favorite> = []
+    favorite: bool = false
+    pinned: Vec<str> = []
+    folders: Vec<FolderSuggestion> = []
+    chosen: str = ""
+    project_page: Option<ProjectPage> = .None
+    clone_status: Option<CloneStatus> = .None
+    project_stars: Vec<str> = []
+    pin_error: bool = false
+    layout: Option<SectionLayout> = .None
+    harnesses: Vec<HarnessStatus> = []
+    artwork: Option<BotArtworkPage> = .None
+    bots: Vec<BotRow> = []
+    selected_bot: str = ""
+    crew: str = ""
+    portrait: str = ""
+    peer_portrait: str = ""
+    thread_title: str = ""
+    bot_scope: str = ""
+    enabled: Option<bool> = .None
+    revision: str = ""
+    observed_ms: i64 = 0
+    sidebar: Vec<WorkspaceMarks> = []
+    unchanged: bool = false
+    waiting: bool = false
+    entries: Vec<Tab> = []
+    details: Option<WorkspaceDetails> = .None
+    links: Vec<FileLink> = []
+    steps: Vec<WorkStep> = []
+    output: str = ""
+    truncated: bool = false
+}

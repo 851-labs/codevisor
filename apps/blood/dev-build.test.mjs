@@ -109,3 +109,19 @@ test("private frame input remains redacted on malformed build arguments", () => 
     }
   )
 })
+
+test("the distributable preview compiles its offline entry in a dedicated directory", () => {
+  const options = {
+    dev: { type: "boolean" },
+    "no-build": { type: "boolean" },
+    "build-only": { type: "boolean" }
+  }
+  for (const dev of [true, false]) {
+    const args = dev ? ["--dev", "--no-build"] : ["--build-only"]
+    const { build } = parseBuildArgs("preview", args, options)
+    assert.deepEqual(build.args, [...buildPlan(dev).args, "codevisor.preview.main"])
+    assert.equal(build.directory, dev ? "preview-dev" : "preview")
+  }
+  assert.throws(() => parseBuildArgs("preview", ["--build-only", "--no-build"], options), /either/)
+  assert.throws(() => parseBuildArgs("preview", ["--worktree"], options), /worktree/)
+})

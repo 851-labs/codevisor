@@ -109,7 +109,7 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
         }
         form_note(s.colors, retention_note(s.settings.server), width, mut v)
     }
-    if std.os.macos() { permission_section(s, width, false, mut v) }
+    if settings_can_open_permissions(s) { permission_section(s, width, false, mut v) }
     privacy_section(s, width, mut v)
     appearance_section(s, width, mut v)
 }
@@ -133,8 +133,13 @@ priv fn permission_section(s: State, width: f32, notifications: bool, mut v: ui.
 }
 
 fn settings_notifications(s: State, width: f32, mut v: ui.View<Msg>) {
-    if std.os.macos() { permission_section(s, width, true, mut v) }
-    else { form_note(s.colors, "System notification settings are available on macOS.", width, mut v) }
+    if settings_can_open_permissions(s) {
+        permission_section(s, width, true, mut v)
+        return
+    }
+    let note = if s.demonstration { "System notification settings are unavailable in this preview." }
+        else { "System notification settings are available on macOS." }
+    form_note(s.colors, note, width, mut v)
 }
 
 priv fn permission_row(c: Palette, index: u64, glyph: str, name: str, description: str, width: f32, mut v: ui.View<Msg>) {

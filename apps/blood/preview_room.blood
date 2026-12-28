@@ -1,0 +1,213 @@
+namespace codevisor
+
+struct PreviewRoom {
+    chats: Vec<PreviewChat> = preview_chats()
+    serial: u64 = 1
+    last: Option<PreviewReceipt> = .None
+}
+
+struct PreviewReceipt { request: str, reply: Reply }
+
+@derive(Copy) struct PreviewHome { index: u64, example: bool }
+
+const PREVIEW_HARNESS: str = "local"
+const PREVIEW_LABEL: str = "Local demo"
+priv const PREVIEW_MODEL: str = "demo"
+priv const PREVIEW_PROJECT: str = "themes"
+priv const PREVIEW_NAME: str = "Theme Switcher"
+priv const PREVIEW_CHAT_LIMIT: u64 = 24
+priv const PREVIEW_REQUEST_LIMIT: u64 = 65536
+
+fn preview_launch() -> Launch {
+    let room = PreviewRoom {}
+    let workspace = room.chats[0].workspace()
+    workspace.tabs.push(room.chats[1].tab())
+    let navigation = Navigation {
+        checkout: "Offline preview", launch: room.ticket()
+        catalog: [preview_provider()]
+        projects: [Project { id: PREVIEW_PROJECT, name: PREVIEW_NAME }]
+        workspaces: [move workspace]
+    }
+    Launch {
+        navigation: move navigation, page: .Some(room.chats[0].page())
+        harness: PREVIEW_HARNESS, model: PREVIEW_MODEL
+    }
+}
+
+fn preview_reply(mut room: PreviewRoom, route: str, now: u64) -> Reply {
+    if route.starts_with("@send:") {
+        return preview_send(mut room, route, now) ?? Reply { route: "@send", ok: false }
+    }
+    if route.starts_with("@launch:") {
+        return preview_open(mut room, route, now) ?? Reply { route: "@launch", ok: false }
+    }
+    if route.starts_with("@stage:") { return Reply { route: "@stage", ok: false } }
+    if route.len() > 4096 { return Reply { route: "", ok: false } }
+    if route == "@sidebar" { return Reply { route: "@sidebar", ok: true, unchanged: true } }
+    if route == "@models" || route.starts_with("@parameters:") {
+        return preview_models(room, route) ?? Reply { route: route.clone(), ok: false }
+    }
+    for i in 0..room.chats.len() {
+        if room.chats[i].route() == route {
+            room.chats[i].advance(now)
+            return room.chats[i].page()
+        }
+    }
+    for chat in room.chats {
+        if chat.index != chat.home.index { continue }
+        if chat.home.read(route) is .Some(page) { return move page }
+    }
+    Reply { route: route.clone(), ok: false }
+}
+
+priv fn preview_provider() -> Provider {
+    Provider {
+        id: PREVIEW_HARNESS, name: "Offline preview", configured: PREVIEW_MODEL
+        models: [OptionItem { id: PREVIEW_MODEL, name: PREVIEW_LABEL }]
+        efforts: [], effort: ""
+    }
+}
+
+priv fn preview_models(room: PreviewRoom, route: str) -> Reply fails { std.json.Bad } {
+    if route != "@models" {
+        let prefix = "@parameters:"
+        let query = std.json.decode<ModelQuery>(route[prefix.len()..route.len()])?
+        let available = query.harness == PREVIEW_HARNESS && query.model == PREVIEW_MODEL &&
+            room.destination(query.project, query.workspace) is .Some
+        if !available { return Reply { route: route.clone(), ok: false } }
+    }
+    Reply { route: route.clone(), ok: true, catalog: [preview_provider()] }
+}
+
+priv fn PreviewRoom.ticket(room: PreviewRoom) -> str { "launch-${room.serial}" }
+
+priv fn PreviewRoom.destination(room: PreviewRoom, project: str, workspace: str) -> Option<PreviewHome> {
+    if workspace.is_empty() {
+        if !project.is_empty() && project != PREVIEW_PROJECT { return .None }
+        return .Some(PreviewHome { index: room.chats.len(), example: project == PREVIEW_PROJECT })
+    }
+    for chat in room.chats {
+        let home = chat.home
+        if chat.index == home.index && home.id() == workspace && home.project() == project {
+            return .Some(home)
+        }
+    }
+    .None
+}
+
+priv fn preview_open(mut room: PreviewRoom, route: str, now: u64) -> Reply fails { std.json.Bad } {
+    let failed = Reply { route: "@launch", ok: false }
+    if route.len() > PREVIEW_REQUEST_LIMIT { return move failed }
+    let prefix = "@launch:"
+    let payload = route[prefix.len()..route.len()]
+    let start = std.json.decode<StartRequest>(payload)?
+    if std.json.encode<StartRequest>(start) != payload { return move failed }
+    let retry = start.retry
+    start.retry = false
+    let key = if retry { std.json.encode<StartRequest>(start) } else { payload.clone() }
+    if room.last is .Some(last) && last.request == key { return last.reply.clone() }
+    if retry || start.ticket != room.ticket() { return move failed }
+
+    room.serial += 1
+    let reply = Reply {
+        route: "@launch", ok: true, ticket: start.ticket.clone(), next: room.ticket(), delivery: "blocked"
+    }
+    preview_create(mut room, start, now, mut reply)
+    room.last = .Some(PreviewReceipt { request: move key, reply: reply.clone() })
+    move reply
+}
+
+priv fn preview_create(mut room: PreviewRoom, start: StartRequest, now: u64, mut reply: Reply) {
+    if room.chats.len() >= PREVIEW_CHAT_LIMIT { reply.reason = "limit"; return }
+    if !preview_prompt(start.text, start.files) { reply.reason = "prompt"; return }
+    if start.harness != PREVIEW_HARNESS || start.model != PREVIEW_MODEL ||
+       !start.effort.is_empty() || !start.parameters.is_empty() { reply.reason = "model"; return }
+    let main = start.run_location == "projectDirectory" && start.workspace.is_empty()
+    let side = start.run_location == "sideChat" && !start.workspace.is_empty()
+    if !main && !side { reply.reason = "owner"; return }
+    let .Some(home) = room.destination(start.project, start.workspace) else {
+        reply.reason = if side { "owner" } else { "project" }
+        return
+    }
+    let chat = PreviewChat { index: room.chats.len(), home, title: opening_title(start.text) }
+    chat.submit(start.ticket, start.text, now)
+    if side {
+        reply.key = home.id()
+        reply.side = .Some(chat.tab())
+    } else {
+        reply.workspace = .Some(chat.workspace())
+    }
+    reply.delivery = "accepted"
+    room.chats.push(move chat)
+}
+
+priv fn preview_send(mut room: PreviewRoom, route: str, now: u64) -> Reply fails { std.json.Bad } {
+    let failed = Reply { route: "@send", ok: false }
+    if route.len() > PREVIEW_REQUEST_LIMIT { return move failed }
+    let prefix = "@send:"
+    let payload = route[prefix.len()..route.len()]
+    let send = std.json.decode<Submission>(payload)?
+    if send.ticket.is_empty() || send.ticket.len() > 128 || std.json.encode<Submission>(send) != payload {
+        return move failed
+    }
+    let reply = Reply { route: "@send", ok: true, ticket: send.ticket.clone(), delivery: "blocked" }
+    if !preview_prompt(send.text, send.files) { return move reply }
+    for i in 0..room.chats.len() {
+        if room.chats[i].route() != send.session { continue }
+        if room.chats[i].accept(send, now) { reply.delivery = "accepted" }
+        break
+    }
+    move reply
+}
+
+priv fn preview_prompt(text: str, files: Vec<str>) -> bool {
+    if !files.is_empty() || text.len() > 8192 { return false }
+    let trimmed = std.text.trim(text)
+    !trimmed.is_empty() && !trimmed.starts_with("/") && clean_insertion(text) == text
+}
+
+priv fn PreviewHome.id(home: PreviewHome) -> str { "workspace-${home.index}" }
+
+fn PreviewHome.folder(home: PreviewHome) -> str { "tree:${home.index}" }
+
+priv fn PreviewHome.project(home: PreviewHome) -> str {
+    if home.example { PREVIEW_PROJECT } else { "scratch-${home.index}" }
+}
+
+priv fn PreviewHome.name(home: PreviewHome) -> str {
+    if home.example { PREVIEW_NAME } else { "No project" }
+}
+
+priv fn PreviewChat.tab(chat: PreviewChat) -> Tab {
+    Tab { id: chat.route(), title: chat.title.clone(), harness: PREVIEW_HARNESS, folder: chat.home.folder() }
+}
+
+priv fn PreviewChat.workspace(chat: PreviewChat) -> Workspace {
+    let home = chat.home
+    Workspace {
+        id: home.id(), name: chat.title.clone(), home: .Some(chat.tab()), section: "list"
+        project: home.name(), project_title: home.name(), side_project: home.project()
+        project_group: if home.example { PREVIEW_PROJECT } else { "" }
+        group_project: if home.example { PREVIEW_PROJECT } else { "" }
+    }
+}
+
+priv fn PreviewHome.read(home: PreviewHome, route: str) -> Option<Reply> {
+    let root = home.folder()
+    if route == root { return .Some(Reply { route: move root, ok: true, entries: home.files() }) }
+    if route == "info:${root}" {
+        return .Some(Reply { route: route.clone(), ok: true, details: .Some(WorkspaceDetails { project: home.name() }) })
+    }
+    if route == "media:${root}" || route == "links:${root}" {
+        return .Some(Reply { route: route.clone(), ok: true })
+    }
+    if !home.example || !route.starts_with("preview:") { return .None }
+    for file in home.files() {
+        if route != file.id { continue }
+        return .Some(Reply {
+            route: route.clone(), ok: true, document: .Some(preview_source(file.title))
+            document_id: "document:${file.id}", document_version: "1"
+        })
+    }
+    .None
+}
