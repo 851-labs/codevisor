@@ -146,6 +146,7 @@ const configuredFeatures = (
   "browser-http-proxy-v1",
   "browser-state-v1",
   ...screenFeatures(config),
+  ...(config.desktop === undefined ? [] : ["desktop-setup-v1"]),
   ...(services.mcp === undefined ? [] : ["live-preview-v1", "browser-host-v1"]),
   "canonical-chat-v1",
   ...(config.workspaceGit === true ? ["workspace-git-v1"] : []),

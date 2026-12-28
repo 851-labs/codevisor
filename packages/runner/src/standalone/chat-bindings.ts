@@ -25,6 +25,7 @@ export interface ChatBindings {
   readonly sealedKey: (chatId: string) => string | undefined
   readonly rememberKey: (chatId: string, sealed: string) => void
   readonly get: (chatId: string) => ChatBinding | undefined
+  readonly remove: (chatId: string) => void
   readonly set: (chatId: string, binding: ChatBinding) => void
   readonly all: () => ReadonlyArray<readonly [string, ChatBinding]>
   readonly cwdOf: (sessionId: string) => string | undefined
@@ -72,6 +73,9 @@ export const openChatBindings = (dataDir: string): ChatBindings => {
       save()
     },
     get: (chatId) => chats.get(chatId),
+    remove: (chatId) => {
+      if (chats.delete(chatId)) save()
+    },
     set: (chatId, binding) => {
       chats.set(chatId, binding)
       save()

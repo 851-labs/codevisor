@@ -28,6 +28,8 @@ export interface ChatRecord {
 }
 
 export interface PostgresChatRows extends ChatRows {
+  readonly archived: Effect.Effect<boolean>
+  readonly archive: (session: SessionSummary) => Effect.Effect<void>
   readonly runnerStart: Effect.Effect<ChatValues["runnerStart"]>
   readonly flush: Effect.Effect<void>
   readonly touchedItems: () => ReadonlyArray<string>
@@ -227,6 +229,17 @@ export const postgresChatRows = (
     touchedItems: () => [...unit.touched].filter((id) => id.length > 0),
     revision: () => unit.revision,
     usage: io(async () => (await values()).usage),
+    archived: io(async () => (await values()).session?.isArchived === true),
+    archive: (session) =>
+      io(async () => {
+        const current = await values()
+        unit.values = {
+          ...current,
+          session: { ...session, isArchived: true, archivedAt: new Date().toISOString() },
+          values: { ...current.values, pendingQuestion: null, workingStartedAt: null }
+        }
+        unit.valuesDirty = true
+      }),
     runnerStart: io(async () => (await values()).runnerStart),
     chatState: Effect.sync(() => unit.state),
     setChatState: (state) =>

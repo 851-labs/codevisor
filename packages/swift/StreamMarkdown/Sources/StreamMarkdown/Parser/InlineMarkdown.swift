@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 import SwiftUI
 
 public enum InlineMarkdown {
@@ -64,6 +65,11 @@ public enum InlineMarkdown {
   }
 
   private static func safeURL(_ destination: String) -> URL? {
+    if let path = markdownSandboxOutputPath(destination) {
+      var file = URLComponents()
+      file.path = path
+      return file.url
+    }
     guard !destination.isEmpty, let url = URL(string: destination) else { return nil }
     guard let scheme = url.scheme?.lowercased() else { return url }
     switch scheme {

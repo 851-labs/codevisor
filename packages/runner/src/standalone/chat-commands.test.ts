@@ -48,6 +48,20 @@ const commandsFor = (
 const start = { type: "start", commandId: "s1", harnessId: "claude", cwd: "/work" } as const
 
 describe("chat commands", () => {
+  it("retires a running helper without reloading it or replaying a late prompt after restart", async () => {
+    const dir = dataDir()
+    const { runtime, calls, finishTurn } = recordingRuntime()
+    const { commands } = commandsFor(dir, runtime)
+    await commands.run("child", start)
+    await commands.run("child", { type: "prompt", promptId: "p", text: "go" })
+    await commands.retire("child")
+    finishTurn()
+    await commands.idle()
+    const next = commandsFor(dir, runtime)
+    await next.commands.run("child", { type: "prompt", promptId: "late", text: "late" })
+    expect(calls.slice(2)).toEqual(["cancel agent-1", "close agent-1"])
+  })
+
   it("uses saved Codex settings before prompting and keeps later edits across restarts", async () => {
     const dir = dataDir()
     const { runtime, calls } = recordingRuntime()

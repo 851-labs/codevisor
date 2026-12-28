@@ -52,6 +52,17 @@ pub(crate) fn link(target: &str) -> Option<Link> {
     }
     let raw = target.split('#').next()?;
     let line = fragment_line(target);
+    if let Some(output) = raw.strip_prefix("sandbox:/mnt/data/") {
+        let file = percent_decode_str(output).decode_utf8().ok()?;
+        if file.contains('\\')
+            || file
+                .split('/')
+                .any(|part| part.is_empty() || part.starts_with('.'))
+        {
+            return None;
+        }
+        return file_link(raw.strip_prefix("sandbox:")?, line);
+    }
     if !drive_path(target)
         && let Ok(url) = Url::parse(target)
     {
@@ -166,6 +177,22 @@ pub(crate) fn in_document(document: &str, path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_outputs_open_as_files_on_the_session_machine() {
+        assert!(
+            matches!(link("sandbox:/mnt/data/Pip%20Turn.mp4"), Some(Link::File { path, line: None }) if path == "/mnt/data/Pip Turn.mp4")
+        );
+        for target in [
+            "sandbox:/etc/other",
+            "sandbox://host/mnt/data/file",
+            "sandbox:/mnt/data/%2e%2e%2fsecret",
+            "sandbox:/mnt/data/%2ehidden",
+            "sandbox:/mnt/data/%5cother",
+        ] {
+            assert!(link(target).is_none());
+        }
+    }
 
     #[test]
     fn attachment_links_preserve_literal_plus_and_decode_only_the_file_name() {

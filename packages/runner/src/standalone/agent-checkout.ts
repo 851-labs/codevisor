@@ -1,7 +1,15 @@
 import { lstat, mkdir, realpath } from "node:fs/promises"
 
 import { HttpFailure } from "@codevisor/machine-routes"
-import { runGit } from "@codevisor/worktrees"
+import {
+  gitCurrentBranch,
+  releaseBranch,
+  removeWorktree,
+  runGit,
+  snapshotWorktree
+} from "@codevisor/worktrees"
+
+import { gitIdentity } from "./managed-work.js"
 
 const worktrees = async (root: string) => {
   const list = await runGit("agent-worktrees", ["worktree", "list", "--porcelain", "-z"], root)
@@ -13,21 +21,30 @@ const worktrees = async (root: string) => {
 
 const invalid = () => new HttpFailure(409, "This agent's checkout doesn't belong to this sandbox.")
 
-export const ensureAgentCheckout = async (root: string, chatId: string, cwd: string) => {
-  if (root === cwd) return
+const checkoutFolder = (root: string, chatId: string, cwd: string) => {
   const folder = root + "-worktrees"
   if (!/^[a-f0-9-]{36}$/i.test(chatId) || cwd !== folder + "/" + chatId) throw invalid()
-  await mkdir(folder, { recursive: true, mode: 0o700 })
-  if (!(await lstat(folder)).isDirectory()) throw invalid()
+  return folder
+}
+
+const hasCheckout = async (root: string, folder: string, cwd: string) => {
   const existing = await lstat(cwd).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
     return undefined
   })
-  if (existing) {
-    if (!existing.isDirectory() || !(await worktrees(root)).includes(await realpath(cwd)))
-      throw invalid()
-    return
-  }
+  if (!existing) return false
+  if (!existing.isDirectory() || !(await lstat(folder)).isDirectory()) throw invalid()
+  if (!(await worktrees(root)).includes(await realpath(cwd))) throw invalid()
+  return true
+}
+
+export const ensureAgentCheckout = async (root: string, chatId: string, cwd: string) => {
+  if (root === cwd) return
+  const folder = checkoutFolder(root, chatId, cwd)
+  await mkdir(folder, { recursive: true, mode: 0o700 })
+  if (!(await lstat(folder)).isDirectory()) throw invalid()
+  if (await hasCheckout(root, folder, cwd)) return
+
   const branch = "codevisor/agent-" + chatId
   const local = "refs/heads/" + branch
   const remote = "refs/remotes/origin/" + branch
@@ -37,4 +54,16 @@ export const ensureAgentCheckout = async (root: string, chatId: string, cwd: str
   const base = refs.includes(remote) ? remote : "HEAD"
   const args = refs.includes(local) ? [cwd, branch] : ["-b", branch, cwd, base]
   await runGit("agent-worktree", ["worktree", "add", ...args], root)
+}
+
+export const retireAgentCheckout = async (root: string, chatId: string, cwd: string) => {
+  if (cwd === root) return
+  const folder = checkoutFolder(root, chatId, cwd)
+  if (!(await hasCheckout(root, folder, cwd))) return
+
+  const branch = "codevisor/agent-" + chatId
+  if ((await gitCurrentBranch(cwd, process.env)) !== branch) throw invalid()
+  await snapshotWorktree(root, cwd, chatId, gitIdentity())
+  await removeWorktree(root, cwd)
+  await releaseBranch(root, branch)
 }

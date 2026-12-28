@@ -23,6 +23,25 @@ struct StreamingMarkdownTailCompletionTests {
     }
   }
 
+  @Test("Completed sandbox links work as soon as the destination closes, while the next link streams")
+  func streamingOutputLinks() throws {
+    var parser = IncrementalMarkdownParser()
+    func links(_ source: String, receiving: Bool = true) throws -> [String] {
+      let blocks = parser.parse(source, completingOpenTail: receiving)
+      guard case let .paragraph(text) = try #require(blocks.first) else { return [] }
+      return InlineMarkdown.attributedString(from: text).runs.compactMap { $0.link?.relativeString }
+    }
+
+    let partial = "[Watch](sandbox:/mnt/data/Pip%20Turn.mp"
+    let video = partial + "4)"
+    let viewer = video + " [Viewer](sandbox:/mnt/data/Pip.html)"
+    let expected = ["/mnt/data/Pip%20Turn.mp4", "/mnt/data/Pip.html"]
+    #expect(try links(partial).isEmpty)
+    #expect(try links(video) == [expected[0]])
+    #expect(try links(viewer + " [more](https://example.com/a") == expected)
+    #expect(try links(viewer, receiving: false) == expected)
+  }
+
   @Test("A finished message parses its exact markdown")
   func settledTextIsNotCompleted() {
     var parser = IncrementalMarkdownParser()

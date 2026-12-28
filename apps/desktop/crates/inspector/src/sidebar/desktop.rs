@@ -11,6 +11,7 @@ use status::{Phase, check};
 use std::time::Duration;
 
 pub(super) const TITLE: &str = "Desktop";
+const SETUP: &str = "desktop-setup-v1";
 const SHARING: &str = "screen-sharing-v1";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -36,6 +37,7 @@ struct Target {
     name: String,
     platform: String,
     shared: bool,
+    setup: bool,
 }
 
 type Preview = dyn Fn(&Client, &Machine, &mut App) -> Option<AnyView>;
@@ -156,10 +158,11 @@ impl Target {
     fn new(client: &Client, machine: &Machine) -> Option<Self> {
         let instance = machine.machine_id.as_ref()?;
         let shared = machine.supports(SHARING);
+        let setup = machine.platform == "linux" && machine.supports(SETUP);
         if !client.is_remote()
             || machine.id.trim().is_empty()
             || instance.trim().is_empty()
-            || (!shared && machine.platform != "linux")
+            || (!shared && !setup)
         {
             return None;
         }
@@ -170,6 +173,7 @@ impl Target {
             name: machine.name.clone(),
             platform: machine.platform.clone(),
             shared,
+            setup,
         })
     }
 

@@ -34,13 +34,13 @@ struct MachineDesktopSetupTests {
     }
   }
 
-  @Test("An older server is asked to update, and any other failure is one plain sentence")
+  @Test("Missing desktop routes do not imply a software update")
   func serversThatCannotAnswer() async {
     let older = Machine(statuses: [], failure: CodevisorServerClientError.httpStatus(404, ""))
     let olderStore = older.store()
     await olderStore.send(.task)
     await olderStore.receive(\.looked)
-    #expect(olderStore.state.phase == .updateNeeded)
+    #expect(olderStore.state.phase == .unavailable)
 
     let broken = Machine(
       statuses: [], failure: CodevisorServerClientError.httpStatus(500, #"{"error":"The database is locked.\ntrace"}"#))
@@ -294,7 +294,7 @@ struct MachineDesktopSetupTests {
   @Test("A machine that already shares a desktop keeps its picture when its server is older or a look fails")
   func aWorkingDesktopKeepsItsPicture() {
     var state = MachineDesktopSetup.State(machineName: "hetzner")
-    for phase: MachineDesktopSetup.Phase in [.checking, .ready, .updateNeeded, .failed("timed out")] {
+    for phase: MachineDesktopSetup.Phase in [.checking, .ready, .unavailable, .failed("timed out")] {
       state.phase = phase
       #expect(state.showsDesktop(sharedByMachine: true), "\(phase)")
       #expect(!state.showsDesktop(sharedByMachine: false), "\(phase)")

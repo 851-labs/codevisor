@@ -65,14 +65,20 @@ const start = async (manager: DesktopManager | undefined, screen?: ScreenShare) 
 }
 
 describe("the desktop routes", () => {
-  it("answer 501 on a server that isn't Linux, which an app tells apart from an older server's 404", async () => {
-    const { call } = await start(undefined)
+  it("omits desktop setup when the route is unavailable", async () => {
+    const { call, server } = await start(undefined)
+    expect((await jsonRequest(server, "/v1/info")).body).toMatchObject({
+      features: expect.not.arrayContaining(["desktop-setup-v1"])
+    })
     expect((await call("GET")).status).toBe(501)
   })
 
   it("map each request to one thing the desktop manager does", async () => {
     const { manager, calls } = recordingManager()
-    const { call } = await start(manager)
+    const { call, server } = await start(manager)
+    expect((await jsonRequest(server, "/v1/info")).body).toMatchObject({
+      features: expect.arrayContaining(["desktop-setup-v1"])
+    })
     expect(await call("GET")).toEqual({ status: 200, body: status("none") })
     expect((await call("POST", "/packages")).status).toBe(200)
     expect((await call("POST", "/replace-old")).status).toBe(200)

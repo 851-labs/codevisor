@@ -18,8 +18,8 @@ public enum MachineDesktopWords {
 
   public static func checking(_ machine: String) -> String { "Checking \(machine)…" }
 
-  public static func updateNeeded(on machine: String) -> String {
-    "Update Codevisor on \(machine) to set up a desktop."
+  public static func unavailable(on machine: String) -> String {
+    "Desktop setup isn’t available on \(machine)."
   }
 
   public static func notRunning(on machine: String) -> String { "The desktop on \(machine) isn't running." }

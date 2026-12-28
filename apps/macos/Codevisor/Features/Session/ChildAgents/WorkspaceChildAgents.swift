@@ -8,6 +8,7 @@ struct WorkspaceChildAgents {
   let store: SessionStore
   let commands: WorkspaceRowCommands
   let renameChat: @MainActor (ChatSession) -> Void
+  let reportArchiveError: @MainActor (String) -> Void
   @SidebarSelectionRef var selection: SidebarSelection?
   var revealRequest: SidebarRevealRequest?
 
@@ -106,7 +107,13 @@ struct WorkspaceChildAgents {
 
   private func archive(_ chat: ChatSession) {
     let client = environment.machines.client(for: chat.serverId)
-    Task { try? await client.archiveAgent(id: chat.id) }
+    Task {
+      do {
+        try await client.archiveAgent(id: chat.id)
+      } catch {
+        reportArchiveError("\(chat.title) couldn’t be archived. \(error.localizedDescription)")
+      }
+    }
   }
 }
 

@@ -230,9 +230,9 @@ impl Api {
         Ok(data)
     }
 
-    pub async fn local_detail(&self, linux: bool) -> LocalDetail {
+    pub async fn local_detail(&self, setup: bool) -> LocalDetail {
         let (stats, desktop) = tokio::join!(self.server.get::<Stats>("/v1/machine/stats"), async {
-            if linux {
+            if setup {
                 self.server
                     .get::<Desktop>("/v1/desktop?screen=1")
                     .await

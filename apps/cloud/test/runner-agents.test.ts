@@ -153,6 +153,52 @@ it("starts a Claude child on the same runner and routes follow-ups to only that 
   expect(await nextCommand(machine)).toMatchObject({ chatId: agentId, command: { text: "Again" } })
 })
 
+it("archives only the caller's children and keeps the transcript while blocking future work", async () => {
+  const { parent, machine, signIn } = await setup()
+  await signIn()
+  const { agentId } = z.object({ agentId: z.uuid() }).parse(await parent.call("agents", start))
+  const child = sessionClient(machine, agentId)
+  await nextCommand(machine)
+  const sibling = sessionClient(machine)
+  await sibling.call("open", {
+    session: { ...parent.session, id: sibling.id },
+    project: parent.project
+  })
+  expect((await child.request("archive", { callerAgentId: sibling.id })).status).toBe(404)
+  expect((await parent.request("archive", {})).status).toBe(403)
+  expect((await finishTurn(machine, agentId)).ok).toBe(true)
+  const result = { agentId, archived: true }
+  expect(await child.call("archive", { callerAgentId: parent.id.toLowerCase() })).toEqual(result)
+  expect(await child.call("archive", {})).toEqual(result)
+  expect(await parent.call("agents", { action: "list" })).toEqual([])
+  expect(await child.call("detail")).toMatchObject({
+    session: { isArchived: true },
+    conversation: expect.arrayContaining([expect.objectContaining({ text: "Saved the code" })])
+  })
+  expect(
+    (await parent.request("agents", { action: "message", agentId, prompt: "Again" })).status
+  ).toBe(409)
+  expect((await child.request("prompt", { text: "Again" })).status).toBe(409)
+  expect((await child.request("claude-token", {})).status).toBe(409)
+})
+
+it("archiving a running helper stops it and clears queued work", async () => {
+  const { parent, machine, signIn } = await setup()
+  await signIn()
+  const { agentId } = z.object({ agentId: z.uuid() }).parse(await parent.call("agents", start))
+  await nextCommand(machine)
+  const child = sessionClient(machine, agentId)
+  await parent.call("agents", { action: "message", agentId, prompt: "Next" })
+  expect(await child.call("queue")).toHaveLength(1)
+  expect(await child.call("archive", {})).toEqual({ agentId, archived: true })
+  expect(await child.call("queue")).toEqual([])
+  expect((await finishTurn(machine, agentId)).ok).toBe(true)
+  expect(await child.call("agent")).toMatchObject({ state: "idle" })
+  expect(await sessionClient(machine, parent.project.id).call("navigation")).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: agentId, isArchived: true })])
+  )
+})
+
 it("derives a separate worktree from the child ID and rejects caller-provided paths", async () => {
   const { parent, signIn } = await setup()
   await signIn()

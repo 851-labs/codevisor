@@ -10,7 +10,6 @@ pub(super) enum Phase {
     Checking,
     Unavailable,
     Failed,
-    UpdateNeeded,
     Installing,
     Missing,
     Outdated,
@@ -53,7 +52,7 @@ pub(super) async fn check(client: &Client, target: &Target) -> anyhow::Result<Ph
         return Ok(Phase::Unavailable);
     }
     let shared = machine.supports(SHARING);
-    if machine.platform != "linux" {
+    if machine.platform != "linux" || !machine.supports(super::SETUP) {
         return Ok(if shared {
             Phase::Ready { options: false }
         } else {
@@ -68,7 +67,7 @@ pub(super) async fn check(client: &Client, target: &Target) -> anyhow::Result<Ph
                 .downcast_ref::<ServerError>()
                 .is_some_and(|e| matches!(e.status.as_u16(), 404 | 501)) =>
         {
-            Phase::UpdateNeeded
+            Phase::Unavailable
         }
         Err(_) => Phase::Failed,
     })

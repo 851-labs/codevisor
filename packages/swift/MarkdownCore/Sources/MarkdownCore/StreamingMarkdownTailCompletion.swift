@@ -7,7 +7,7 @@ enum StreamingMarkdownTailCompletion {
     case strike(start: Int)
     case linkText(start: Int, isImage: Bool)
     case linkLabel(start: Int, isImage: Bool)
-    case linkDestination(start: Int, isImage: Bool)
+    case linkDestination(start: Int, isImage: Bool, contentStart: Int)
     case partialMarker(start: Int)
   }
 
@@ -58,6 +58,9 @@ enum StreamingMarkdownTailCompletion {
         ending = Ending(keptByteCount: start)
         continue
       }
+      if case let .linkDestination(_, _, contentStart) = opener {
+        ending.keptByteCount = contentStart
+      }
       if case let .linkText(start, _) = opener {
         let label = bytes[(start + 1)..<ending.keptByteCount]
         if label.isEmpty {
@@ -75,7 +78,7 @@ enum StreamingMarkdownTailCompletion {
     switch opener {
     case let .code(start, length): start + length == byteCount ? start : nil
     case let .strong(start), let .strike(start): start + 2 == byteCount ? start : nil
-    case let .linkText(start, isImage), let .linkLabel(start, isImage), let .linkDestination(start, isImage):
+    case let .linkText(start, isImage), let .linkLabel(start, isImage), let .linkDestination(start, isImage, _):
       isImage ? start : nil
     case let .partialMarker(start): start
     }
@@ -95,6 +98,7 @@ enum StreamingMarkdownTailCompletion {
 
   private static func unclosedOpeners(in bytes: [UInt8], from start: Int) -> [Opener] {
     var openers: [Opener] = []
+    var nestedParentheses = 0
     var index = start
     while index < bytes.count {
       let byte = bytes[index]
@@ -107,7 +111,14 @@ enum StreamingMarkdownTailCompletion {
         continue
       }
       if case .linkDestination? = openers.last {
-        if byte == closeParen { openers.removeLast() }
+        if byte == openParen { nestedParentheses += 1 }
+        if byte == closeParen {
+          if nestedParentheses == 0 {
+            openers.removeLast()
+          } else {
+            nestedParentheses -= 1
+          }
+        }
         index += 1
         continue
       }
@@ -160,7 +171,7 @@ enum StreamingMarkdownTailCompletion {
 
     openers.removeSubrange(position...)
     if next(bytes, index) == openParen {
-      openers.append(.linkDestination(start: start, isImage: isImage))
+      openers.append(.linkDestination(start: start, isImage: isImage, contentStart: index + 2))
       return index + 2
     }
     if index + 1 == bytes.count, isImage || looksLikeLinkLabel(bytes[(start + 1)..<index]) {

@@ -21,6 +21,7 @@ fn desktop_requires_a_remote_host_and_matches_both_ids_and_the_exact_connection(
     let local = Client::new("http://127.0.0.1:9101", None).unwrap();
     let client = remote();
     let mut host = machine("linux");
+    host.features.push(super::SETUP.into());
     assert!(Target::new(&local, &host).is_none());
     let target = Target::new(&client, &host).unwrap();
     assert!(target.matches(&client, &host));
@@ -47,7 +48,10 @@ fn only_linux_offers_setup_without_a_sharing_feature() {
         host.features.push(SHARING.into());
         assert!(Target::new(&client, &host).is_some());
     }
-    assert!(Target::new(&client, &machine("linux")).is_some());
+    let mut host = machine("linux");
+    assert!(Target::new(&client, &host).is_none());
+    host.features.push(super::SETUP.into());
+    assert!(Target::new(&client, &host).is_some());
 }
 
 fn phase(value: Value, shared: bool) -> Phase {

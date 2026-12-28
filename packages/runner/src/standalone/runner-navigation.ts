@@ -55,18 +55,20 @@ const snapshotFor = (
         mainSessionId: main.id
       }
     ],
-    panes: sessions.map((session) => ({
-      id: session.id,
-      workspaceId,
-      providerId: "codevisor",
-      paneType: "chat",
-      title: session.title,
-      resourceKind: "session",
-      resourceId: session.id,
-      revision: 1,
-      createdAt: session.createdAt,
-      updatedAt: session.updatedAt
-    }))
+    panes: sessions
+      .filter((session) => !session.isArchived)
+      .map((session) => ({
+        id: session.id,
+        workspaceId,
+        providerId: "codevisor",
+        paneType: "chat",
+        title: session.title,
+        resourceKind: "session",
+        resourceId: session.id,
+        revision: 1,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt
+      }))
   }
 }
 
@@ -99,10 +101,11 @@ export const runnerNavigation = (project: Project, load: () => Promise<unknown>)
     const remaining = new Set(sessions.map((session) => session.id))
     for (const session of previous?.sessions ?? []) {
       if (remaining.has(session.id)) continue
-      deleted.push(
-        { table: "sessions", id: session.id },
-        { table: "workspace_panes", id: session.id }
-      )
+      deleted.push({ table: "sessions", id: session.id })
+    }
+    const visible = new Set(current.panes.map((pane) => pane.id))
+    for (const pane of previous?.panes ?? []) {
+      if (!visible.has(pane.id)) deleted.push({ table: "workspace_panes", id: pane.id })
     }
     for (const workspace of previous?.workspaces ?? []) {
       if (!current.workspaces.some((next) => next.id === workspace.id))

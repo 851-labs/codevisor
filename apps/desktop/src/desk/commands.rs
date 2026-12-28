@@ -104,7 +104,11 @@ pub(super) fn tab_actions(
 ) -> impl Iterator<Item = &'static TabAction> {
     #[cfg(feature = "screen")]
     let supported = move |(command, _, _): &&TabAction| match command {
-        Screen => remote && (machine.supports("screen-sharing-v1") || machine.platform == "linux"),
+        Screen => {
+            remote
+                && (machine.supports("screen-sharing-v1")
+                    || (machine.platform == "linux" && machine.supports("desktop-setup-v1")))
+        }
         Simulator => machine.supports("simulator-v1"),
         _ => true,
     };

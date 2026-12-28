@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -12,6 +12,7 @@ import {
 } from "@codevisor/worktrees"
 import { describe, expect, it, onTestFinished } from "vitest"
 
+import { ensureAgentCheckout, retireAgentCheckout } from "./standalone/agent-checkout.js"
 import { connectedRunner, idleRuntime } from "./test-support.js"
 
 const localCheckouts = (): CheckoutService =>
@@ -56,6 +57,23 @@ const failureOf = async (work: Promise<unknown>): Promise<unknown> =>
   )
 
 describe("checkouts run by the runner", () => {
+  it("preserves a sandbox helper's untracked work and only releases its own worktree", async () => {
+    const repo = gitRepository()
+    const id = "6396460F-AAF4-4082-93ED-55C70CAD2C9F"
+    const cwd = repo + "-worktrees/" + id
+    await ensureAgentCheckout(repo, id, cwd)
+    writeFileSync(join(cwd, "notes"), "keep this")
+    await expect(retireAgentCheckout(repo, id.toLowerCase(), cwd)).rejects.toThrow("checkout")
+    await retireAgentCheckout(repo, id, cwd)
+    await retireAgentCheckout(repo, id, repo)
+    expect(existsSync(cwd)).toBe(false)
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
+    expect(git("show", "refs/codevisor/archived/" + id + ":notes")).toBe("keep this")
+    expect(git("branch", "--list", "codevisor/agent-" + id)).toBe("")
+    expect(git("branch", "--show-current")).toBe("main")
+  })
+
   it("answers questions about a checkout on the runner's machine", async () => {
     const checkouts = runnerCheckouts()
     const repo = gitRepository()
