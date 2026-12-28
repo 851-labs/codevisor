@@ -1,0 +1,218 @@
+namespace codevisor
+
+priv struct ExpectedInk {
+    text: str
+    rgb: u32
+}
+
+priv fn expect_source_ink(text: str, offset: u64, spans: Vec<SourceSpan>, colors: Palette, expected: Vec<ExpectedInk>) {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let cursor = SourceInkCursor { offset, x: 0.0, width: 640.0 }
+    let pos = 0u64
+    for part in expected {
+        let .Some(run) = cursor.next_paint(mut v, text, spans, colors) else { assert false; return }
+        assert run.start == pos && text[run.start..run.end] == part.text
+        assert run.paint.color == ink(part.rgb)
+        assert run.paint.font.face == ui.FACE_MONO && run.paint.font.size_pt == 13.0
+        assert run.paint.at.y == 0.0 && run.paint.at.h == 16.0
+        let x = v.measure_text(text[0..pos], source_font())
+        assert std.f32.abs(run.paint.at.x - x) < 0.01
+        pos = run.end
+    }
+    assert pos == text.len()
+    assert cursor.next_paint(mut v, text, spans, colors) is .None
+}
+
+test "source paint chooses the active foreground, merges equal colors and preserves default gaps and black" {
+    let spans: Vec<SourceSpan> = [
+        SourceSpan { start: 0, end: 2, light: 0x02000000, dark: 0x04000000 },
+        SourceSpan { start: 3, end: 4, light: 0x03000000, dark: 0x05123456 },
+        SourceSpan { start: 4, end: 5, light: 0x05000000, dark: 0x07123456 },
+        SourceSpan { start: 5, end: 6, light: 0, dark: 0 },
+        SourceSpan { start: 6, end: 8, light: 0x01aa0022, dark: 0x03ff7788 }
+    ]
+    for dark in [false, true] {
+        let colors = palette(dark)
+        expect_source_ink("π fn(α)!", 0, spans, colors, [
+            ExpectedInk { text: "π ", rgb: source_label(colors) },
+            ExpectedInk { text: "fn", rgb: if dark { 0x123456 } else { 0 } },
+            ExpectedInk { text: "(", rgb: source_label(colors) },
+            ExpectedInk { text: "α", rgb: if dark { 0xff7788 } else { 0xaa0022 } },
+            ExpectedInk { text: ")!", rgb: source_label(colors) }
+        ])
+    }
+}
+
+test "wrapped draft rows intersect absolute spans after a multibyte line and across a soft break" {
+    let s = source_fixture("abcdef\n")
+    edit_source(mut s, "δ\n")
+    s.sources.docs[0].wrap = true
+    let doc = s.sources.docs[0]
+    let source = doc.buffer.doc.to_str()
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let width = v.measure_text("abc", source_font())
+    let layout = source_layout(doc, s.sources.interaction, source.split("\n"), width, 24.0, source_font(), mut v)
+    assert layout.rows.len() == 4
+    let spans: Vec<SourceSpan> = [
+        SourceSpan { start: 0, end: 2, light: 0x010000ff, dark: 0 },
+        SourceSpan { start: 2, end: 4, light: 0x01112233, dark: 0 },
+        SourceSpan { start: 5, end: 8, light: 0x01445566, dark: 0 },
+        SourceSpan { start: 8, end: 10, light: 0x01778899, dark: 0 }
+    ]
+    let first = layout.rows[1]
+    let second = layout.rows[2]
+    expect_source_ink(source[first.start..first.end], first.start, spans, s.colors, [
+        ExpectedInk { text: "a", rgb: 0x112233 },
+        ExpectedInk { text: "b", rgb: source_label(s.colors) },
+        ExpectedInk { text: "c", rgb: 0x445566 }
+    ])
+    expect_source_ink(source[second.start..second.end], second.start, spans, s.colors, [
+        ExpectedInk { text: "de", rgb: 0x445566 },
+        ExpectedInk { text: "f", rgb: 0x778899 }
+    ])
+    expect_source_ink("", layout.rows[3].start, spans, s.colors, [])
+}
+
+test "a foreground change inside a combining sequence or joined emoji keeps the first scalar's color" {
+    let text = "e\u{301}👩🏽‍💻!"
+    let split = "e\u{301}👩".len()
+    let spans: Vec<SourceSpan> = [
+        SourceSpan { start: 0, end: 1, light: 0x01ff0000, dark: 0 },
+        SourceSpan { start: 1, end: split, light: 0x0100ff00, dark: 0 },
+        SourceSpan { start: split, end: text.len(), light: 0x010000ff, dark: 0 }
+    ]
+    expect_source_ink(text, 0, spans, Palette {}, [
+        ExpectedInk { text: "e\u{301}", rgb: 0xff0000 },
+        ExpectedInk { text: "👩🏽‍💻", rgb: 0x00ff00 },
+        ExpectedInk { text: "!", rgb: 0x0000ff }
+    ])
+}
+
+test "panning past the measurement cache paints both partial edge runs and omits fully hidden runs" {
+    let prefix = std.text.repeat("π", 3000)
+    let text = "${prefix}abcz"
+    let at = prefix.len()
+    let spans: Vec<SourceSpan> = [
+        SourceSpan { start: 0, end: at, light: 0x01123456, dark: 0 },
+        SourceSpan { start: at, end: at + 2, light: 0x01abcdef, dark: 0 },
+        SourceSpan { start: at + 2, end: at + 3, light: 0x01ff0000, dark: 0 },
+        SourceSpan { start: at + 3, end: text.len(), light: 0x0100ff00, dark: 0 }
+    ]
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let font = source_font()
+    let cell = v.measure_text("0", font)
+    let x = -source_width(mut v, prefix, font) - cell * 0.5
+    let cursor = SourceInkCursor { offset: 0, x, width: cell * 2.0 }
+    let colors = Palette {}
+    let .Some(left) = cursor.next_paint(mut v, text, spans, colors) else { assert false; return }
+    let .Some(right) = cursor.next_paint(mut v, text, spans, colors) else { assert false; return }
+    assert text[left.start..left.end] == "ab" && left.paint.color == ink(0xabcdef)
+    assert std.f32.abs(left.paint.at.x + cell * 0.5) < 0.01
+    assert text[right.start..right.end] == "c" && right.paint.color == ink(0xff0000)
+    assert std.f32.abs(right.paint.at.x - cell * 1.5) < 0.01
+    assert cursor.next_paint(mut v, text, spans, colors) is .None
+}
+
+priv fn install_ink_fixture(mut doc: SourceFile, move spans: Vec<SourceSpan>) {
+    let key = syntax_key(doc)
+    doc.syntax = SourceSyntax { key: .Some(key), spans: move spans }
+}
+
+test "a dense panned source clips Find to the body and keeps the composition caret aligned with the selection" {
+    let prefix = std.text.repeat("ab", 10)
+    let tail = std.text.repeat("ab", 100)
+    let text = "${prefix}needle${tail}"
+    let s = source_fixture(text)
+    s.sources.docs[0].scroll_x = 80.0
+    find_query(mut s, "needle")
+    select_match(mut s, true)
+    assert s.sources.docs[0].buffer.selected() == "needle"
+    let scene = ui.Scene.new<Msg>(420.0, 360.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let plain_nodes = scene.slab.v.decl.id.len()
+
+    let spans = Vec.new<SourceSpan>()
+    for i in 0..text.len() {
+        let light: u32 = if i % 2 == 0 { 0x01ff0000 } else { 0x010000ff }
+        spans.push(SourceSpan { start: i, end: i + 1, light, dark: 0 })
+    }
+    install_ink_fixture(mut s.sources.docs[0], move spans)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.slab.v.decl.id.len() <= plain_nodes
+
+    let editor = source_editor_id(s)
+    let line = editor.child("lines").index(0)
+    let body = work_rect(scene, line.child("marked"))
+    let current = line.child("marked").child("current")
+    let .Some(node) = scene.slab.v.decl.find(current) else { assert false; return }
+    let clip = scene.slab.shown.clip[node.to_u64()]
+    assert clip.x == body.x && clip.right() == body.right()
+    assert clip.x > work_rect(scene, line.child("number")).right()
+    assert work_rect(scene, current).h == 16.0
+
+    s.sources.interaction = SourceInteraction { focused: true, marked: "かな", marked_caret: 3 }
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let point = work_rect(scene, editor.child("cursor").child("point"))
+    let before = scene.slab.v.measure_text(prefix, source_font())
+    let composed = scene.slab.v.measure_text("か", source_font())
+    assert std.f32.abs(point.x - (body.x + before + composed - 80.0)) < 1.0
+    assert point.y == body.y && point.h == 16.0
+    assert s.sources.docs[0].buffer.value() == text
+}
+
+test "empty and stale native spans leave the editor's Markdown heading and fence fallback intact" {
+    let app = editing_app("# Title\n~~~\n# Example\n~~~")
+    let rows = source_editor_id(app.s).child("lines")
+    let heading = rows.index(0).child("marked").index(0).child("syntax").child("accent-0")
+    let fenced = rows.index(2).child("marked").index(0).child("source")
+    install_ink_fixture(mut app.s.sources.docs[0], [])
+    app.scene.invalidate()
+    app.step()
+    assert declared_text(app.scene, heading) == "Title"
+    assert declared_text(app.scene, fenced) == "# Example"
+
+    install_ink_fixture(mut app.s.sources.docs[0], [SourceSpan { start: 2, end: 7, light: 0x0100ff00, dark: 0 }])
+    app.s.sources.docs[0].buffer.select(2, 2)
+    app.scene.invalidate()
+    app.step()
+    assert app.scene.rect_of(heading) is .None
+    assert app.scene.rect_of(rows.index(0).child("marked").index(0)) is .Some
+
+    app.input(.Commit { text: "Draft " })
+    assert declared_text(app.scene, heading) == "Draft Title"
+    assert declared_text(app.scene, fenced) == "# Example"
+}
+
+test "a wrapped passive draft uses its own spans without taking the active file's input or colors" {
+    let s = twin_state(false)
+    let .Some(i) = source_index(s) else { assert false; return }
+    let draft = std.text.repeat("draft ", 36)
+    edit_source(mut s, "${draft}\n")
+    s.sources.docs[i].wrap = true
+    assert focus_other(mut s, false)
+    let peer = peer_id().child("document").child("file:alpha").child("editor")
+    let marked = peer.child("lines").index(0).child("marked")
+    let second = marked.index(1).child("source")
+    let active = source_editor_id(s)
+    let scene = ui.Scene.new<Msg>(1100.0, 480.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let body = work_rect(scene, marked)
+    assert body.h > 16.0 && declared_text(scene, second).contains("draft")
+
+    install_ink_fixture(mut s.sources.docs[i], [SourceSpan { start: 0, end: draft.len(), light: 0x01ff0000, dark: 0 }])
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(marked) == .Some(body)
+    assert scene.rect_of(second) is .None
+    assert scene.rect_of(peer.child("input")) is .None
+    scene.input_with(mut s, .Focus { id: active.child("input") }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.field_route(peer.child("input")) is .None
+    assert scene.field_route(active.child("input")) is .Some
+    let first = active.child("lines").index(0).child("marked").index(0)
+    assert declared_text(scene, first.child("source")) == "One"
+}

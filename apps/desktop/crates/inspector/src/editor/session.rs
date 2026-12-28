@@ -180,7 +180,7 @@ impl Source {
                 viewport.apply(editor, cx);
             }
         });
-        self.refresh_syntax(cx);
+        self.refresh_syntax(None, cx);
         self.refresh_find(cx);
     }
 

@@ -1,0 +1,57 @@
+namespace codevisor
+
+@derive(Copy, Eq) struct SourcePosition {
+    stamp: SourceStamp
+    caret: u64
+}
+
+@derive(Copy) struct SourceViewport {
+    position: SourcePosition
+    marker: ui.Id
+    offset: f32
+    scroll: f32
+    width: f32
+    height: f32
+    wrap: bool
+    numbers: bool
+}
+
+fn SourceViewport.matches(view: SourceViewport, position: SourcePosition, doc: SourceFile, width: f32) -> bool {
+    view.position == position && view.wrap == doc.wrap && view.numbers == doc.numbers && (!doc.wrap || view.width == width)
+}
+
+fn reflow_source(previous: Option<SourceViewport>, position: SourcePosition, doc: SourceFile,
+                 scene: ui.Scene<Msg>, area: ui.Rect, scroll: f32) -> Option<f32> {
+    let .Some(view) = previous else { return .None }
+    if view.position != position || view.matches(position, doc, area.w) { return .None }
+    let .Some(rect) = scene.rect_of(view.marker) else { return .None }
+    let hidden = std.f32.floor(std.num.max(0.0, -view.offset) / SOURCE_PITCH) * SOURCE_PITCH
+    let offset = view.offset + std.num.max(0.0, hidden + SOURCE_PITCH - rect.h)
+    .Some(std.num.max(0.0, scroll + rect.y - area.y - offset))
+}
+
+fn source_viewport(previous: Option<SourceViewport>, position: SourcePosition, doc: SourceFile,
+                   scene: ui.Scene<Msg>, editor: ui.Id, area: ui.Rect, scroll: f32, delta: f32) -> Option<SourceViewport> {
+    if previous is .Some(saved) && saved.matches(position, doc, area.w) && saved.scroll == scroll && saved.height == area.h {
+        return previous
+    }
+    let cursor = editor.child("cursor").child("point")
+    let marker = cursor
+    let top = area.y + delta
+    if !(scene.rect_of(cursor) is .Some(point) && point.y >= top && point.bottom() <= top + area.h) {
+        let rows = editor.child("lines")
+        let lo = 0u64
+        let hi = doc.buffer.doc.line_count()
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            let .Some(row) = scene.rect_of(rows.index(mid)) else { return .None }
+            if row.bottom() <= top { lo = mid + 1 }
+            else { hi = mid }
+        }
+        marker = rows.index(lo)
+    }
+    let .Some(rect) = scene.rect_of(marker) else { return .None }
+    .Some(SourceViewport {
+        position, marker, offset: rect.y - top, scroll, width: area.w, height: area.h, wrap: doc.wrap, numbers: doc.numbers
+    })
+}

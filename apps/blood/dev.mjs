@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { basename, join, resolve } from "node:path"
+import { basename, delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
@@ -81,9 +81,15 @@ async function harnessArt() {
   return { harnesses, artwork, branch_art, new_bot_art }
 }
 
-function run(program, args, input) {
+function run(program, args, input, libraries = []) {
   const stdio = input ? ["pipe", "inherit", "inherit"] : "inherit"
-  const child = spawnSync(program, args, { cwd, stdio, input })
+  const env = libraries.length
+    ? {
+        ...process.env,
+        LIBRARY_PATH: [...libraries, process.env.LIBRARY_PATH].filter(Boolean).join(delimiter)
+      }
+    : process.env
+  const child = spawnSync(program, args, { cwd, stdio, input, env })
   if (child.error) throw child.error
   if (child.status !== 0) process.exit(child.status ?? 1)
 }
@@ -111,16 +117,32 @@ function executable() {
   return join(contents, "MacOS", "Codevisor Blood")
 }
 
+async function prepareSyntax() {
+  const { buildSyntax } = await import("./build-syntax.mjs")
+  return buildSyntax(output, tool)
+}
+
 if (["check", "test", "lint"].includes(command)) {
   const filters = values.filter ?? []
   if (filters.some((term) => !term.trim() || term.startsWith("-")))
     throw new Error("Use a nonempty test name for each --filter.")
-  run(tool, ["--frozen", command, ...filters.flatMap((term) => ["-k", term])])
+  let libraries = []
+  if (command === "test") libraries = await prepareSyntax()
+  run(tool, ["--frozen", command, ...filters.flatMap((term) => ["-k", term])], undefined, libraries)
 } else if (command === "build" || launch) {
   mkdirSync(output, { recursive: true })
   const binary = executable()
-  if (!values["no-build"]) run(tool, ["--frozen", "build", "-o", binary])
-  else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
+  if (!values["no-build"]) {
+    const libraries = await prepareSyntax()
+    run(tool, ["--frozen", "build", "-o", binary], undefined, libraries)
+    const { syntaxNotices } = await import("../desktop/syntax/grammars.mjs")
+    const resources =
+      process.platform === "darwin"
+        ? join(output, "Codevisor Blood.app/Contents/Resources")
+        : output
+    mkdirSync(resources, { recursive: true })
+    writeFileSync(join(resources, "ThirdPartyNotices.txt"), syntaxNotices())
+  } else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
     throw new Error("Build the Blood client first with node apps/blood/dev.mjs build")
   if (launch) {
     const started = performance.now()

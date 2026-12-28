@@ -6,6 +6,8 @@ This experimental native desktop client uses Blood and its UI package. It runs i
 
 Install [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) on your PATH or set `BLOOD_BIN` to the absolute path of the compiler. Fetch the locked toolchain packages once from the client directory. Use a cache outside the checkout.
 
+Build from the full checkout. The macOS and Linux builds also use `cc`, a C++17 compiler (`c++`) and `ar` to link the syntax highlighter shared with the Rust desktop client. The first build or test compiles the bundled Tree-sitter grammars into `tmp/blood/syntax`. Later runs reuse them until the inputs change.
+
 ```sh
 (cd apps/blood && "${BLOOD_BIN:-blood}" --frozen pkg fetch)
 node apps/blood/dev.mjs run
@@ -93,9 +95,9 @@ Press ⌘F in a chat to search the assistant replies loaded in that tab, includi
 
 In a file, press ⌃G or choose Go to Line… from File Actions or the command palette. Enter a one-based line number. Go returns to source. Cancel preserves the preview or search field.
 
-Source files open with line numbers visible and wrapping off. Scroll horizontally or use Shift with the mouse wheel to see the rest of a line. The gutter stays fixed. Choose Wrap Lines or Show Line Numbers from File Actions or ⌘K. Blood remembers these choices for each open file.
+Source files open with line numbers visible and wrapping off. Scroll horizontally or use Shift with the mouse wheel to see the rest of a line. The gutter stays fixed. Choose Wrap Lines or Show Line Numbers from File Actions or ⌘K. Blood remembers these choices for each open file. The caret stays on the same screen row when space permits. If you have scrolled away from it, the first visible source line stays in view.
 
-Use the eye button to switch a Markdown file between source and a formatted preview. Short source lines highlight heading text and inline links outside code fences. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
+Use the eye button to switch a Markdown file between source and a formatted preview. On macOS and Linux, the source editor colors the current draft using the same 22 languages, queries and GitHub light and dark themes as Swift. Unsupported formats and the Windows build use the simpler source view, which still highlights Markdown headings and links. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
 
 In the macOS worktree app, use the eye button on an HTML or HTM file to preview your current draft in WebKit. Each file keeps its own page while you switch panes, float, resize or dock it. Static text, basic inline CSS, disclosures and jumps to headings within the page work. Scripts, forms, images, external links and other resources are disabled. Find returns to the editor. Other platforms and headless frames show HTML source.
 

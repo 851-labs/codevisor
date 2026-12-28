@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+pub(super) mod numbers;
+
 use super::*;
 use crate::{Document, widgets::*};
 use desktop_ui::source::{TABULAR_DIGITS, family as source_family};
@@ -13,7 +16,11 @@ const NUMBER_TO_TEXT: Pixels = px(19.);
 const FOLD_COLUMN: Pixels = px(18.);
 
 fn gutter(cx: &App) -> GutterStyle {
-    let color = desktop_ui::material::secondary_text(cx);
+    let color = if cfg!(target_os = "macos") {
+        Hsla::transparent_black()
+    } else {
+        desktop_ui::material::secondary_text(cx)
+    };
     GutterStyle::default()
         .with_line_number_font_family(cx.theme().font_family.clone())
         .with_line_number_font_size(px(11.))
@@ -208,7 +215,17 @@ impl Source {
             return viewer.element();
         }
         if self.has_text(cx) {
-            return self.source_editor(cx).into_any_element();
+            let editor = self.source_editor(cx);
+            #[cfg(target_os = "macos")]
+            if self.numbers {
+                return div()
+                    .relative()
+                    .size_full()
+                    .child(editor)
+                    .child(numbers::overlay(self.editor.clone()))
+                    .into_any_element();
+            }
+            return editor.into_any_element();
         }
         if self.document.read(cx).loading.is_some() {
             return hint("Loading…", self.location.name().to_owned(), I::File, cx)
@@ -231,6 +248,7 @@ impl Render for Source {
         }
         if self.viewer.is_none() && self.has_text(cx) {
             self.pending_viewport = None;
+            self.syntax.rendered(window.viewport_size());
         }
         column()
             .id("source")

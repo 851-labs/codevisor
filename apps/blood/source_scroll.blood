@@ -11,12 +11,12 @@ fn source_cursor(s: State, b: SourceBuffer, layout: SourceLayout, font: ui.Font,
         let row = layout.rows[i]
         if !row.contains(pos) { continue }
         let end = if input.marked.is_empty() { pos } else { std.num.max(row.start, b.selection.start()) }
-        let prefix = source_width(mut v, b.value()[row.start..end], font)
+        let prefix = if input.focused { source_width(mut v, b.value()[row.start..end], font) } else { 0.0 }
         let compose = source_width(mut v, input.marked[0..std.num.min(input.marked_caret, input.marked.len())], font)
         let x = prefix + compose - layout.pan.offset
         let offset = std.num.clamp(x, 0.0, layout.width - 1.0)
         let pad = ui.Insets { top: i.to_f32() * SOURCE_PITCH, left: layout.origin + offset }
-        let inked = (b.selection.empty() || !input.marked.is_empty()) && x >= 0.0 && x <= layout.width
+        let inked = input.focused && (b.selection.empty() || !input.marked.is_empty()) && x >= 0.0 && x <= layout.width
         let color = if inked { ink(s.colors.primary) } else { ui.Color.clear() }
         let style = v.style(ui.Style { bg: .Some(color) })
         v.col("cursor", ui.Box { h: .Fill, pad }) { mut v =>
@@ -51,6 +51,9 @@ fn follow_editor(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if !preview && find_open(s) && s.find.reveal { return change }
     let scroll = scene.scroll_of(port)
     let target = scroll
+    let position = SourcePosition {
+        stamp: s.sources.docs[i].stamp(s.generation), caret: s.sources.docs[i].buffer.selection.caret
+    }
     if !preview && s.sources.interaction.anchor is .Some(line) {
         let row = editor.child("lines").index(line)
         if scene.rect_of(row) is .Some(rect) {
@@ -60,6 +63,9 @@ fn follow_editor(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
         s.sources.interaction.anchor = .None
     } else if s.sources.interaction.restore {
         target = if preview { s.sources.docs[i].preview_scroll } else { s.sources.docs[i].scroll }
+    } else if !preview && reflow_source(s.sources.interaction.viewport, position, s.sources.docs[i], scene, area, scroll) is .Some(saved) {
+        target = saved
+        s.sources.interaction.reveal = false
     }
     s.sources.interaction.restore = false
     if focused && s.sources.interaction.reveal && scene.rect_of(editor.child("cursor").child("point")) is .Some(rect) {
@@ -78,7 +84,12 @@ fn follow_editor(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
         change = true
     }
     if preview { s.sources.docs[i].preview_scroll = scene.scroll_of(port) }
-    else { s.sources.docs[i].scroll = scene.scroll_of(port) }
+    else {
+        let after = scene.scroll_of(port)
+        s.sources.docs[i].scroll = after
+        s.sources.interaction.viewport = source_viewport(s.sources.interaction.viewport, position, s.sources.docs[i],
+            scene, editor, area, after, after - scroll)
+    }
     change
 }
 

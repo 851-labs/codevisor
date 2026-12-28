@@ -16,6 +16,7 @@ const uiLibraries = [
   "desktop-browser",
   "desktop-transcript",
   "desktop-inspector",
+  "desktop-syntax",
   "desktop-projects",
   "desktop-settings"
 ]

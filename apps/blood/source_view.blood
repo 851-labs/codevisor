@@ -70,7 +70,7 @@ priv fn source_layout(doc: SourceFile, input: SourceInteraction, lines: Vec<str>
 
 @derive(Copy, Eq) enum EditorFocus { Selected, Companion }
 
-fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gutter: ui.StyleId, width: f32, body: f32, styles: SourceStyles, active: ui.StyleId, mut v: ui.View<Msg>, focus: EditorFocus) {
+fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, coloring: SourceColoring, gutter: ui.StyleId, width: f32, body: f32, styles: SourceStyles, active: ui.StyleId, mut v: ui.View<Msg>, focus: EditorFocus) {
     let passive = focus == .Companion
     let inactive = SourceInteraction {}
     let input_state = if passive { inactive } else { s.sources.interaction }
@@ -86,7 +86,7 @@ fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gut
             let offset = 0u64
             for i in 0..lines.len() {
                 let line = lines[i]
-                let highlight = markdown && source_markup(mut fence, line)
+                let highlight = coloring.line(mut fence, line)
                 let start = row
                 while row < layout.rows.len() && layout.rows[row].line == i { row += 1 }
                 let style = if !passive && s.reader.line == i + 1 { active } else { ui.StyleId.none() }
@@ -102,9 +102,7 @@ fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gut
             }
         }
         if passive { return }
-        if s.sources.interaction.focused {
-            source_cursor(s, doc.buffer, layout, styles.font, mut v)
-        }
+        source_cursor(s, doc.buffer, layout, styles.font, mut v)
         let stamp = doc.stamp(s.generation)
         let style = v.style(ui.Style {
             font: styles.font, color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear())
@@ -121,7 +119,7 @@ fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gut
 }
 
 priv fn editable_line(s: State, doc: SourceFile, layout: SourceLayout, offset: u64, start: u64, end: u64,
-                      markdown: bool, styles: SourceStyles, input: SourceInteraction, passive: bool, mut v: ui.View<Msg>) {
+                      coloring: SourceColoring, styles: SourceStyles, input: SourceInteraction, passive: bool, mut v: ui.View<Msg>) {
     let source = doc.buffer.value()
     let sel = doc.buffer.selection
     let match_at: Option<FindHit> = if !passive && s.find.source && find_open(s) && s.find.current is .Some(i) && i < s.find.hits.len() {
@@ -143,11 +141,14 @@ priv fn editable_line(s: State, doc: SourceFile, layout: SourceLayout, offset: u
             let text = source[row.start..row.end]
             let caret = input.focused && row.contains(sel.caret)
             if caret && !input.marked.is_empty() {
-                compose_line(s.colors, input, source, row, sel, styles, layout, mut v)
+                compose_line(s.colors, input, doc, row, coloring, styles, layout, mut v)
+            } else if coloring is .Native {
+                paint_source_ink(mut v, text, row.start, doc.syntax.spans, s.colors, styles.faces, -layout.pan.offset, layout.width)
             } else if !doc.wrap && layout.pan.limit > 0.0 {
-                paint_source_line(s, mut v, text, markdown, layout)
-            } else {
-                if !text.is_empty() { source_line(mut v, text, markdown && end == start + 1, layout.width, styles) }
+                paint_source_line(s, mut v, text, coloring is .Markdown, layout)
+            } else if !text.is_empty() {
+                let markup = coloring is .Markdown && end == start + 1
+                source_line(mut v, text, markup, layout.width, styles)
             }
             v.end(move group)
         }
@@ -170,15 +171,24 @@ priv fn selection_fill(colors: Palette, source: str, row: SourceRow, font: ui.Fo
     let _ = v.paint_rect(ui.PaintRect { at, fill })
 }
 
-priv fn compose_line(colors: Palette, input: SourceInteraction, source: str, row: SourceRow,
-                     selection: ui.FieldSelection, styles: SourceStyles, layout: SourceLayout, mut v: ui.View<Msg>) {
+priv fn compose_line(colors: Palette, input: SourceInteraction, doc: SourceFile, row: SourceRow,
+                     coloring: SourceColoring, styles: SourceStyles, layout: SourceLayout, mut v: ui.View<Msg>) {
+    let source = doc.buffer.value()
+    let selection = doc.buffer.selection
     let left = source[row.start..std.num.max(row.start, selection.start())]
-    let right = source[std.num.min(row.end, selection.end())..row.end]
+    let right_start = std.num.min(row.end, selection.end())
+    let right = source[right_start..row.end]
     let x = source_width(mut v, left, styles.font) - layout.pan.offset
     let w = source_width(mut v, input.marked, styles.font)
     let at = ui.Rect { x, y: SOURCE_PITCH - 1.0, w, h: 1.0 }
-    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(colors.primary) })
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(source_label(colors)) })
     let marked = input.marked
+    if coloring is .Native {
+        paint_source_ink(mut v, left, row.start, doc.syntax.spans, colors, styles.faces, -layout.pan.offset, layout.width)
+        let _ = paint_source_run(mut v, marked, styles.font, source_label(colors), x, layout.width)
+        paint_source_ink(mut v, right, right_start, doc.syntax.spans, colors, styles.faces, x + w, layout.width)
+        return
+    }
     let value = "${left}${marked}${right}"
-    let _ = paint_source_run(mut v, value, styles.font, colors.primary, -layout.pan.offset, layout.width)
+    let _ = paint_source_run(mut v, value, styles.font, source_label(colors), -layout.pan.offset, layout.width)
 }

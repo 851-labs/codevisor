@@ -1,0 +1,9 @@
+[package]
+name = "desktop-syntax-grammars"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }

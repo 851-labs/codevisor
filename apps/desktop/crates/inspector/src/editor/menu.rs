@@ -270,8 +270,9 @@ impl Source {
 
     fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.wrap = !self.wrap;
-        self.editor
-            .update(cx, |state, cx| state.set_soft_wrap(self.wrap, window, cx));
+        self.editor.update(cx, |state, cx| {
+            reflow::set_wrap(state, self.wrap, window, cx)
+        });
         cx.notify();
     }
 

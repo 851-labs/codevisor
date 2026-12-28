@@ -1,0 +1,127 @@
+namespace codevisor
+
+@derive(Copy) enum SourceColoring { Plain, Markdown, Native }
+
+priv const SOURCE_FOREGROUND: u32 = 0x01000000
+priv const SOURCE_RGB: u32 = 0x00ffffff
+
+fn source_label(colors: Palette) -> u32 {
+    if colors.dark { 0xdddddf } else { 0x262626 }
+}
+
+fn source_coloring(doc: SourceFile, markdown: bool) -> SourceColoring {
+    if !doc.syntax.spans.is_empty() && doc.syntax.current(doc) { return .Native }
+    if markdown { .Markdown } else { .Plain }
+}
+
+fn SourceColoring.line(coloring: SourceColoring, mut fence: SourceFence, text: str) -> SourceColoring {
+    if coloring is .Markdown && !source_markup(mut fence, text) { return .Plain }
+    coloring
+}
+
+fn paint_source_ink(mut v: ui.View<Msg>, text: str, offset: u64, spans: Vec<SourceSpan>, colors: Palette, faces: Typefaces, x: f32, width: f32) {
+    let cursor = SourceInkCursor { offset, x, width, faces }
+    while cursor.next_paint(mut v, text, spans, colors) is .Some(run) {
+        let _ = v.paint_text(text[run.start..run.end], run.paint)
+    }
+}
+
+@derive(Copy) struct SourceInkCursor {
+    offset: u64
+    x: f32
+    width: f32
+    pos: u64 = 0
+    limit: u64 = 0
+    index: u64 = 0
+    faces: Typefaces = Typefaces {}
+}
+
+struct SourceTextRun {
+    start: u64
+    end: u64
+    paint: ui.PaintText
+}
+
+fn SourceInkCursor.next_paint(mut cursor: SourceInkCursor, mut v: ui.View<Msg>, text: str,
+                                   spans: Vec<SourceSpan>, colors: Palette) -> Option<SourceTextRun> {
+    let font = source_font()
+    while cursor.pos < text.len() && cursor.x < cursor.width {
+        if cursor.pos == cursor.limit && !cursor.begin_chunk(mut v, text, font, spans) { continue }
+
+        let start = cursor.pos
+        let style = cursor.take_style(text, spans, colors)
+        let face = ui.Font { face: style.face, ..font }
+        let x = cursor.x
+        let advance = v.measure_text(text[start..cursor.pos], font)
+        cursor.x += advance
+        if cursor.x <= 0.0 { continue }
+        return .Some(SourceTextRun { start, end: cursor.pos, paint: source_text_paint(face, style.color, x, advance) })
+    }
+    .None
+}
+
+priv fn SourceInkCursor.begin_chunk(mut cursor: SourceInkCursor, mut v: ui.View<Msg>, text: str,
+                                    font: ui.Font, spans: Vec<SourceSpan>) -> bool {
+    cursor.limit = source_chunk_end(text, cursor.pos)
+    if cursor.x < 0.0 {
+        let right = cursor.x + v.measure_text(text[cursor.pos..cursor.limit], font)
+        if right <= 0.0 {
+            cursor.x = right
+            cursor.pos = cursor.limit
+            return false
+        }
+    }
+    cursor.index = first_source_span(spans, cursor.offset + cursor.pos)
+    true
+}
+
+priv fn first_source_span(spans: Vec<SourceSpan>, at: u64) -> u64 {
+    let first = 0u64
+    let last = spans.len()
+    while first < last {
+        let mid = first + (last - first) / 2
+        if spans[mid].end <= at { first = mid + 1 } else { last = mid }
+    }
+    first
+}
+
+@derive(Copy, Eq) priv struct SourceToken {
+    color: u32
+    face: u8 = ui.FACE_MONO
+}
+
+priv fn SourceInkCursor.take_style(mut cursor: SourceInkCursor, text: str, spans: Vec<SourceSpan>, colors: Palette) -> SourceToken {
+    let start = cursor.pos
+    let color = SourceToken { color: source_label(colors) }
+    while cursor.pos < cursor.limit {
+        let at = cursor.offset + cursor.pos
+        while cursor.index < spans.len() && spans[cursor.index].end <= at { cursor.index += 1 }
+        let next = SourceToken { color: source_label(colors) }
+        let end = cursor.limit
+        if cursor.index < spans.len() {
+            let span = spans[cursor.index]
+            if at < span.start {
+                end = std.num.min(end, span.start - cursor.offset)
+            } else {
+                end = std.num.min(end, span.end - cursor.offset)
+                next = source_token(span, colors, cursor.faces)
+            }
+        }
+        if cursor.pos > start && color != next { break }
+        color = next
+        if end == cursor.limit { cursor.pos = end; break }
+        while cursor.pos < end {
+            cursor.pos = std.text.cluster_in(text, cursor.pos, cursor.limit).end
+        }
+    }
+    color
+}
+
+priv fn source_token(span: SourceSpan, colors: Palette, faces: Typefaces) -> SourceToken {
+    let packed = if colors.dark { span.dark } else { span.light }
+    let color = if (packed & SOURCE_FOREGROUND) == 0 { source_label(colors) } else { packed & SOURCE_RGB }
+    let face = if (packed & 0x02000000u32) != 0 { faces.mono_bold }
+        else if (packed & 0x04000000u32) != 0 { faces.mono_italic }
+        else { ui.FACE_MONO }
+    SourceToken { color, face }
+}

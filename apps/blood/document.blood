@@ -117,9 +117,11 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
             }
         }
         if editor is .Some(index) {
+            let doc = state.sources.docs[index]
+            let focus = if passive is .Some { EditorFocus.Companion } else { EditorFocus.Selected }
             let extra = if numbered { width + 19.0 } else { 0.0 }
             let body = std.num.max(1.0, available - extra - pad.left - right)
-            source_editor(state, state.sources.docs[index], lines, markdown, gutter, width, body, styles, active, mut v, if passive is .Some { .Companion } else { .Selected })
+            source_editor(state, doc, lines, source_coloring(doc, markdown), gutter, width, body, styles, active, mut v, focus)
             return
         }
         let fence = SourceFence {}
