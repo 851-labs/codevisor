@@ -40,6 +40,10 @@ fn sidebar_mask(s: State, file: bool, index: u64, selected: Option<bool>) -> ui.
 
 priv fn sidebar_mask_art(nav: Navigation, file: bool, index: u64, dark: bool) -> view Vec<u8> from { nav } {
     if !file { return nav.artwork[index] }
+    file_mask_art(nav, index, dark)
+}
+
+fn file_mask_art(nav: Navigation, index: u64, dark: bool) -> view Vec<u8> from { nav } {
     if dark && index < nav.dark_files.len() {
         let size = nav.dark_files[index].len()
         if size == 1024 || size == 4096 { return nav.dark_files[index] }

@@ -153,12 +153,13 @@ fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl, key: str =
         title
         glyph: if trailing { "sidebar.trailing" } else { "sidebar.leading" }
         size: 38.0
+        inset: ui.Insets { bottom: if s.density > 1.0 { 1.0 } else { 0.0 } }
         face: 22.0
         side: 24.0
         image: if trailing { s.toolbar_icons.inspector.image } else { s.toolbar_icons.sidebar.image }
         weight: 2
         color: colors.label
-        plate: .Some(toolbar_plate(colors, mut v, control == .HideInspector || control == .HideSidebar, 36.0))
+        plate: .Some(toolbar_plate(colors, mut v, control == .HideInspector || control == .HideSidebar, 36.0, s.density))
     }
     icon_button(mut v, key, button, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
 }
@@ -172,10 +173,12 @@ fn describe_choice(mut v: ui.View<Msg>, label: str, active: bool) {
     v.describe_click_label(label)
 }
 
-priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {
+priv fn mode_option(s: State, mut v: ui.View<Msg>, title: str, bots: bool) {
+    let colors = s.colors
+    let selected = s.bots == bots
     let bg = if selected { ink(colors.segment) } else { ui.Color.clear() }
     let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { bg } else { ink(colors.hover) }), radius: 15.0 })
-    let pad = ui.Insets { left: if bots { 0.5 } else { 0.25 } }
+    let pad = ui.Insets { left: if bots && s.density > 1.0 { 2.5 } else if bots { 0.5 } else { 0.25 } }
     v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, pad, style }) { mut v =>
         v.on_click(.Mode { bots })
         describe_choice(mut v, title, selected)
@@ -201,11 +204,11 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
         }
         v.row("header", bar) { mut v =>
             v.stack("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0) }) { mut v =>
-                let plate = toolbar_plate(s.colors, mut v, true, 36.0)
+                let plate = toolbar_plate(s.colors, mut v, true, 36.0, s.density)
                 plate.button(mut v, 114.0, 38.0)
                 v.row("segments", ui.Box { h: .Fill, pad: ui.Insets.all(5.0), gap: 6.0 }) { mut v =>
-                    mode_option(s.colors, mut v, "Bots", true, s.bots)
-                    mode_option(s.colors, mut v, "Code", false, !s.bots)
+                    mode_option(s, mut v, "Bots", true)
+                    mode_option(s, mut v, "Code", false)
                 }
             }
             v.describe_pane_title("Sidebar Mode")

@@ -27,12 +27,26 @@ pub fn panel_toggle(
 ) -> Stateful<Div> {
     let dimensions = desktop_ui::dimensions(cx);
     let slot = if cfg!(target_os = "macos") { 24 } else { 19 };
-    toolbar_button(id, label, backdrop, cx).child(
-        desktop_ui::system_icon(symbol, glyph, slot)
-            .points(dimensions.panel_symbol)
-            .physical_size()
-            .color(desktop_ui::material::label(cx)),
-    )
+    let icon = desktop_ui::system_icon(symbol, glyph, slot)
+        .points(dimensions.panel_symbol)
+        .physical_size()
+        .color(desktop_ui::material::label(cx));
+    toolbar_button(id, label, backdrop, cx).child(PanelIcon(icon))
+}
+
+#[derive(IntoElement)]
+struct PanelIcon(desktop_ui::SystemIcon);
+
+impl RenderOnce for PanelIcon {
+    fn render(self, window: &mut gpui::Window, _: &mut App) -> impl IntoElement {
+        let scale = window.scale_factor();
+        gpui::div()
+            .flex_none()
+            .when(cfg!(target_os = "macos") && scale > 1., |d| {
+                d.relative().top(px(-1. / scale))
+            })
+            .child(self.0)
+    }
 }
 
 pub fn toolbar_button(

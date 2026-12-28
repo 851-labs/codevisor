@@ -63,7 +63,7 @@ impl Desk {
             .w(px(width))
             .h_full()
             .bg(appearance::sidebar(cx))
-            .children(self.sidebar_header(width, cx));
+            .children(self.sidebar_header(width, window.scale_factor(), cx));
         if let Some(b) = &self.bots {
             return sidebar.child(b.sidebar.clone()).children(self.footer(cx));
         }
@@ -110,10 +110,10 @@ impl Desk {
         sidebar
     }
 
-    fn sidebar_header(&self, width: f32, cx: &Context<Self>) -> Option<Div> {
+    fn sidebar_header(&self, width: f32, scale: f32, cx: &Context<Self>) -> Option<Div> {
         let header = self.panels.header(Side::Sidebar, &self.state)?;
         let bar = row().flex_none().w_full();
-        let picker = self.mode_picker(cx);
+        let picker = self.mode_picker(scale, cx);
         Some(match header {
             Header::DrawerModePicker => bar.justify_center().pt(px(10.)).child(picker),
             Header::Titlebar => bar
@@ -130,10 +130,11 @@ impl Desk {
         })
     }
 
-    fn mode_picker(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+    fn mode_picker(&self, scale: f32, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let dimensions = desktop_ui::dimensions(cx);
         let dark = cx.theme().is_dark();
-        let muted = desktop_ui::material::label(cx).opacity(if dark { 0.105 } else { 0.09 });
+        let dense = cfg!(target_os = "macos") && scale > 1.;
+        let muted = desktop_ui::material::label(cx).opacity(if dark { 0.108 } else { 0.08 });
         desktop_ui::material::sliding_selection(row(), appearance::sidebar(cx), cx)
             .id("sidebar-mode")
             .role(Role::Group)
@@ -154,8 +155,12 @@ impl Desk {
                     .flex_1()
                     .h_full()
                     .justify_center()
-                    .pl(px(if bots { 1.5 } else { 0.5 }))
-                    .pt(px(2.))
+                    .pl(px(match (bots, dense) {
+                        (true, true) => 2.5,
+                        (true, false) => 1.5,
+                        (false, _) => 0.5,
+                    }))
+                    .when(!dense, |d| d.pt(px(2.)))
                     .text_color(desktop_ui::material::label(cx))
                     .cursor_pointer()
                     .rounded_full()

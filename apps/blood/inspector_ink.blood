@@ -1,0 +1,160 @@
+namespace codevisor
+
+fn inspector_ink(colors: Palette) -> u32 {
+    sidebar_detail(colors, false)
+}
+
+fn section_ink(s: State) -> u32 {
+    if s.bots { s.colors.secondary_label } else { inspector_ink(s.colors) }
+}
+
+@derive(Copy) struct InspectorArrows {
+    right: ui.ImageId = ui.ImageId.none()
+    down: ui.ImageId = ui.ImageId.none()
+}
+
+fn inspector_arrow_style(scale: u64) -> SymbolStyle {
+    SymbolStyle { points: 9.5, weight: 2u8, side: 10, scale }
+}
+
+fn inspector_arrows(mut window: ui.Window, scale: u64, tint: u32, coverage: Vec<u8>, prior: InspectorArrows) -> InspectorArrows needs { ui.WindowHost, SystemAppearance } {
+    let style = inspector_arrow_style(scale)
+    InspectorArrows {
+        right: template_image(mut window, "chevron.right", style, tint, coverage, prior.right)
+        down: template_image(mut window, "chevron.down", style, tint, coverage, prior.down)
+    }
+}
+
+fn inspector_disclosure(s: State, row: FileRow, strong: bool, secondary: u32, mut v: ui.View<Msg>) {
+    let tint = if strong { 0xffffffu32 } else { secondary }
+    let style = inspector_arrow_style(s.section_icons.scale)
+    let side = style.side.to_f32()
+    v.row("disclosure", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center }) { mut v =>
+        if row.tab.kind != "folder" { return }
+        if s.files_panel.read.wanted == row.tab.id {
+            ui.kit.spinner(mut v, "busy", side, ink(tint))
+            return
+        }
+        let arrows = if strong { s.section_icons.focused } else { s.section_icons.disclosure }
+        let image = if row.expanded { arrows.down } else { arrows.right }
+        if image.is_none() {
+            let name = if row.expanded { "chevron.down" } else { "chevron.right" }
+            weighted_symbol(mut v, "arrow", name, style.points, side, style.weight, tint)
+        } else {
+            v.image("arrow", ui.Size { w: side, h: side }, image)
+            v.decorative()
+        }
+    }
+}
+
+@derive(Copy) struct InspectorHarness {
+    index: Option<u64> = .None
+    image: ui.ImageId = ui.ImageId.none()
+}
+
+fn inspector_harness_index(s: State) -> Option<u64> {
+    if !s.files_panel.harness { return .None }
+    if s.bots {
+        let .Some(name) = inspector_chat(s) else { return .None }
+        return harness_index(s, name)
+    }
+    let .Some(i) = s.workspace else { return .None }
+    let w = s.navigation.workspaces[i]
+    if s.tab is .Some(j) { return harness_index(s, w.tabs[j].harness) }
+    if w.home is .Some(home) { return harness_index(s, home.harness) }
+    .None
+}
+
+fn inspector_harness_icon(s: State, index: u64, active: bool) -> ui.ImageId {
+    if active || s.bots { return s.icons[index] }
+    let shared = inspector_sidebar_mask(s, false, index)
+    if !shared.is_none() { return shared }
+    let mask = s.section_icons.harness
+    if mask.index != .Some(index) || mask.image.is_none() { return s.icons[index] }
+    mask.image
+}
+
+fn inspector_harness_slot(s: State) -> Option<u64> {
+    if s.bots { return .None }
+    let .Some(index) = inspector_harness_index(s) else { return .None }
+    if !inspector_sidebar_mask(s, false, index).is_none() { return .None }
+    .Some(index)
+}
+
+fn inspector_harness_mask(s: State, index: Option<u64>, tint: u32, coverage: Vec<u8>, mut window: ui.Window) -> InspectorHarness needs { ui.WindowHost } {
+    let slot = s.section_icons.harness.image
+    if index is .Some(i) && i < s.navigation.artwork.len() {
+        let image = inspector_mask(mut window, s.navigation.artwork[i], tint, coverage, slot)
+        return InspectorHarness { index, image }
+    }
+    if !slot.is_none() { window.release_image(slot) }
+    InspectorHarness { index }
+}
+
+@derive(Copy) struct InspectorFileMask {
+    art: u64
+    image: ui.ImageId
+}
+
+priv fn inspector_sidebar_mask(s: State, file: bool, index: u64) -> ui.ImageId {
+    if s.sidebar_icons.dark != .Some(s.colors.dark) { return ui.ImageId.none() }
+    sidebar_mask(s, file, index, .Some(false))
+}
+
+fn inspector_file_mask(s: State, art: u64) -> ui.ImageId {
+    if art == 0 { return ui.ImageId.none() }
+    let shared = inspector_sidebar_mask(s, true, art - 1)
+    if !shared.is_none() { return shared }
+    for mask in s.section_icons.files {
+        if mask.art == art { return mask.image }
+    }
+    ui.ImageId.none()
+}
+
+fn inspector_file_keys(s: State, mut keys: [u64]) -> u64 {
+    if s.bots || shown_section(s) != .Files { return 0 }
+    let count = 0u64
+    for row in s.files_panel.rows {
+        if count == keys.len() { break }
+        let art = row.tab.art
+        if row.tab.model_file || art == 0 || art > s.navigation.files.len() { continue }
+        if file_mask_art(s.navigation, art - 1, s.colors.dark).len() != 1024 { continue }
+        let duplicate = for i in 0..count {
+            if keys[i] == art { break true }
+        } else { false }
+        if duplicate || !inspector_sidebar_mask(s, true, art - 1).is_none() { continue }
+        keys[count] = art
+        count += 1
+    }
+    count
+}
+
+fn inspector_files_current(prior: Vec<InspectorFileMask>, keys: [u64], count: u64) -> bool {
+    if prior.len() != count { return false }
+    for i in 0..count {
+        if prior[i].art != keys[i] { return false }
+    }
+    true
+}
+
+fn inspector_file_masks(s: State, keys: [u64], count: u64, tint: u32, coverage: Vec<u8>, mut window: ui.Window) -> Vec<InspectorFileMask> needs { ui.WindowHost } {
+    let prior = s.section_icons.files
+    let masks = Vec.with_capacity<InspectorFileMask>(count)
+    for i in 0..count {
+        let art = keys[i]
+        let bytes = file_mask_art(s.navigation, art - 1, s.colors.dark)
+        let slot = if i < prior.len() { prior[i].image } else { ui.ImageId.none() }
+        let image = inspector_mask(mut window, bytes, tint, coverage, slot)
+        masks.push(InspectorFileMask { art, image })
+    }
+    for i in count..prior.len() {
+        if !prior[i].image.is_none() { window.release_image(prior[i].image) }
+    }
+    move masks
+}
+
+priv fn inspector_mask(mut window: ui.Window, art: Vec<u8>, tint: u32, coverage: Vec<u8>, slot: ui.ImageId) -> ui.ImageId needs { ui.WindowHost } {
+    let image = tinted_mask_image(mut window, art, 32, tint, coverage, slot)
+    if image.is_none() && !slot.is_none() { window.release_image(slot) }
+    image
+}

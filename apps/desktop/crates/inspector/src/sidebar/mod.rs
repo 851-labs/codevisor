@@ -10,6 +10,7 @@ mod fetch;
 mod files;
 #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
 mod frame;
+mod harness;
 mod info;
 mod meters;
 mod mirrors;
@@ -70,6 +71,7 @@ pub struct Inspector {
     clients: InspectorClients,
     workspace_id: String,
     session_id: Option<String>,
+    session_harness: harness::SessionHarness,
     cwd: String,
     tab: Tab,
     show_harness: bool,
@@ -155,6 +157,7 @@ impl Inspector {
             clients,
             workspace_id,
             session_id: session_id.filter(|s| !s.is_empty()),
+            session_harness: harness::SessionHarness::default(),
             cwd,
             tab: Tab::Info,
             show_harness: true,

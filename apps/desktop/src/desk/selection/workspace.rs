@@ -163,13 +163,11 @@ impl Desk {
             None,
             focus,
         )?;
-        Some(Restore {
-            connection: self.client.connection_id(),
-            mode: Mode::Code,
-            target: Target::Destination(Some(destination)),
-            fallback: false,
-            missing_bot: false,
-        })
+        Some(Restore::new(
+            self.client.connection_id(),
+            Mode::Code,
+            Target::Destination(Some(destination)),
+        ))
     }
 }
 

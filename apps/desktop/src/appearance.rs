@@ -1,3 +1,4 @@
+use desktop_ui::material::sidebar_tint;
 use gpui::{App, Hsla, Rgba, WindowAppearance, px, rgb, rgba};
 use gpui_component::{
     ActiveTheme, Theme,
@@ -43,23 +44,6 @@ pub fn sidebar_detail(cx: &App, active: bool) -> Hsla {
 
 pub fn sidebar_heading(cx: &App) -> Hsla {
     sidebar_tint(sidebar(cx), cx.theme().is_dark(), true)
-}
-
-fn sidebar_tint(surface: Hsla, dark: bool, heading: bool) -> Hsla {
-    let amount = match (dark, heading) {
-        (true, _) => 0.30,
-        (false, true) => -0.30,
-        (false, false) => -0.40,
-    };
-    let Rgba { r, g, b, .. } = surface.into();
-    let shift = |v: f32| (v + amount).clamp(0., 1.);
-    Rgba {
-        r: shift(r),
-        g: shift(g),
-        b: shift(b),
-        a: 1.,
-    }
-    .into()
 }
 
 pub struct SidebarInk {

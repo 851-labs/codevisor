@@ -22,6 +22,9 @@ test "toolbar gloss and icon density never shrink the panel hit areas" {
             assert plate.w == 37.0 && plate.h == 37.0
             assert plate.x + plate.w * 0.5 == button.x + button.w * 0.5
             assert plate.y + plate.h * 0.5 == button.y + button.h * 0.5
+            let .Some(symbol) = scene.rect_of(toggle.child("face").child("icon")) else { assert false; return }
+            let lift = if density > 1.0 { 0.5f32 } else { 0.0f32 }
+            assert symbol.y + symbol.h * 0.5 == button.y + button.h * 0.5 - lift
         }
         let actions = content_id().child("main").child("header").child("actions").child("items")
         let .Some(preview) = scene.rect_of(actions.child("preview").child("button")) else { assert false; return }
@@ -49,4 +52,25 @@ test "toolbar symbols rasterize at screen resolution without scaling their logic
     let attach = toolbar_symbol(16, 2.0, 14.0, 1u8)
     assert attach.edge() == 32 && attach.points == 28.0 && attach.weight == 1u8
     assert toolbar_symbol(28, 2.0).edge() == 56
+}
+
+test "docked panel gloss stays clipped to the face in both appearances" {
+    for dark in [true, false] {
+        let app = sidebar_test()
+        app.state.colors = palette(dark)
+        app.scene.invalidate()
+        app.redraw()
+        let plate = content_id().child("sidebar").child("header").child("toggle").child("chrome").child("glass")
+        let edge = plate.child("edge")
+        let face = edge.child("surface")
+        let bounds = app.rect(face)
+        assert bounds.w == 36.0 && bounds.h == 36.0
+        assert app.style(face).clip_children
+        assert app.style(face).gradient is .Some(_)
+        assert app.rect(edge).h == if dark { 36.0 } else { 37.0 }
+        let top = app.rect(face.child("rim-top"))
+        let bottom = app.rect(face.child("rim-bottom"))
+        assert top.h == 1.0 && bottom.h == 1.0
+        assert top.y == bounds.y && bottom.bottom() == bounds.bottom()
+    }
 }
