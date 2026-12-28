@@ -24,6 +24,12 @@ pub(super) enum LeadingIcon<H> {
     Workspace,
 }
 
+pub(super) fn quiet(chat: &Session) -> bool {
+    !chat.is_detached
+        && chat.created_by_agent_id.is_some()
+        && chat.created_by_agent_machine_id.is_some()
+}
+
 impl<'a> LeadingIcon<&'a str> {
     pub(super) fn owned(self) -> LeadingIcon<String> {
         match self {
@@ -36,9 +42,7 @@ impl<'a> LeadingIcon<&'a str> {
     }
 
     fn chat(chat: &'a Session, status: Option<Status>) -> Self {
-        let quiet = !chat.is_detached
-            && chat.created_by_agent_id.is_some()
-            && chat.created_by_agent_machine_id.is_some();
+        let quiet = quiet(chat);
         let unread = !quiet && chat.unread_count > 0;
         if let Some(status) = status
             && status.replaces_leading_icon(unread)
@@ -178,50 +182,13 @@ impl<'a> ActivityIndex<'a> {
         suspended: bool,
         guest: impl Fn(&str, &str) -> Option<&'a Session>,
     ) -> WorkspaceActivity<'a> {
-        if ws.is_archived {
-            return WorkspaceActivity::Empty;
-        }
-        let empty = Candidates::default();
-        let entries = self.workspaces.get(key(&ws.id).as_ref()).unwrap_or(&empty);
-        let local = |id: &str| {
-            self.session(&ws.server_id, id).filter(|s| {
-                !s.is_archived
-                    && s.workspace_id
-                        .as_ref()
-                        .is_none_or(|owner| owner.eq_ignore_ascii_case(&ws.id))
-            })
-        };
-        let resolve = |pane: &&Pane| {
-            let id = pane.session_id()?;
-            match pane.resource_server_id.as_deref() {
-                Some(server) if server != ws.server_id => {
-                    guest(server, id).filter(|session| !session.is_archived)
-                }
-                _ => local(id),
-            }
-        };
-        let main = ws.main_session_id.as_deref().and_then(|id| {
-            match entries
-                .chats
-                .iter()
-                .find(|p| p.session_id().is_some_and(|s| s.eq_ignore_ascii_case(id)))
-            {
-                Some(pane) => resolve(pane),
-                None => local(id),
-            }
-        });
-        let chat = main
-            .or_else(|| entries.chats.iter().find_map(resolve))
-            .or_else(|| {
-                if entries.chats.is_empty() {
-                    local(&entries.closed?.id)
-                } else {
-                    None
-                }
-            });
-        if let Some(chat) = chat {
+        if let Some((_, chat)) =
+            self.workspace_chat(ws, (), |server, id| Some(((), guest(server, id)?)))
+        {
             WorkspaceActivity::Chat(chat)
-        } else if !suspended
+        } else if !ws.is_archived
+            && !suspended
+            && let Some(entries) = self.workspaces.get(key(&ws.id).as_ref())
             && entries
                 .working
                 .iter()
@@ -232,7 +199,58 @@ impl<'a> ActivityIndex<'a> {
             WorkspaceActivity::Empty
         }
     }
+
+    pub(super) fn workspace_chat<Owner: Copy>(
+        &self,
+        ws: &Workspace,
+        host: Owner,
+        guest: impl Fn(&'a str, &str) -> Option<(Owner, &'a Session)>,
+    ) -> Option<(Owner, &'a Session)> {
+        if ws.is_archived {
+            return None;
+        }
+        let empty = Candidates::default();
+        let entries = self.workspaces.get(key(&ws.id).as_ref()).unwrap_or(&empty);
+        let local = |id: &str| {
+            self.session(&ws.server_id, id)
+                .filter(|s| {
+                    !s.is_archived
+                        && s.workspace_id
+                            .as_ref()
+                            .is_none_or(|owner| owner.eq_ignore_ascii_case(&ws.id))
+                })
+                .map(|session| (host, session))
+        };
+        let resolve = |pane: &'a Pane| {
+            let id = pane.session_id()?;
+            match pane.resource_server_id.as_deref() {
+                Some(server) if server != ws.server_id => {
+                    guest(server, id).filter(|(_, session)| !session.is_archived)
+                }
+                _ => local(id),
+            }
+        };
+        let main = ws.main_session_id.as_deref().and_then(|id| {
+            match entries
+                .chats
+                .iter()
+                .copied()
+                .find(|p| p.session_id().is_some_and(|s| s.eq_ignore_ascii_case(id)))
+            {
+                Some(pane) => resolve(pane),
+                None => local(id),
+            }
+        });
+        main.or_else(|| entries.chats.iter().copied().find_map(resolve))
+            .or_else(|| {
+                if entries.chats.is_empty() {
+                    local(&entries.closed?.id)
+                } else {
+                    None
+                }
+            })
+    }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

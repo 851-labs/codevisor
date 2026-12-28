@@ -15,6 +15,7 @@ namespace codevisor
     kind: str = "chat"
     detail: str = ""
     mark: str = ""
+    attention: Option<AttentionChoice> = .None
     art: u64 = 0
     model_file: bool = false
     format: str = ""
@@ -270,7 +271,7 @@ priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<
             }
         }
     }
-    if w.pinnable || w.archive_control || w.rename {
+    if w.pinnable || w.archive_control || w.rename || workspace_attention(w) is .Some {
         let id = w.id.clone()
         v.on_input(|move event| section_context(move event, "", id))
     }
@@ -348,7 +349,7 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, nested: bool, mut v: 
     if !s.navigation.workspaces[i].archived {
         drag_sidebar_row(s, SidebarItem { kind: .Tab, id: tab.id.clone(), workspace: s.navigation.workspaces[i].id.clone() }, mut v)
     }
-    if closable_tab(tab) {
+    if tab_has_options(tab) && !s.navigation.workspaces[i].archived {
         let workspace = s.navigation.workspaces[i].id.clone()
         let route = tab.id.clone()
         let preview = tab.temporary && current

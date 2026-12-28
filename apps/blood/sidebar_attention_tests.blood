@@ -1,0 +1,118 @@
+namespace codevisor
+
+priv fn attention_app() -> SidebarTest {
+    let app = sidebar_test()
+    app.state.navigation.machine = "Local Mac"
+    let a = AttentionChoice { ticket: "one", unread: false }
+    let b = AttentionChoice { ticket: "two", unread: true }
+    app.state.navigation.workspaces[0].home = .Some(Tab { id: "home", title: "Welcome", attention: .Some(move a) })
+    app.state.navigation.workspaces[0].tabs[0].attention = .Some(b.clone())
+    app.state.navigation.workspaces[0].archive_control = true
+    app.state.navigation.workspaces[0].rename = true
+    app.state.navigation.workspaces[1].home = .Some(Tab { id: "other", title: "Review", attention: .Some(move b) })
+    app.state.navigation.workspaces[1].pinnable = false
+    app.scene.invalidate()
+    app.redraw()
+    move app
+}
+
+priv fn attention_menu(mut app: SidebarTest, owner: str) -> ui.Id {
+    let row = workspace_list_id(app.state).child(owner)
+    let origin = draft_id(app.state.active_draft)
+    app.input(.Focus { id: origin })
+    app.state.commands.origin = app.scene.focused()
+    let y = app.middle(row).to_i32()
+    right_click(mut app.state, mut app.scene, 112, y)
+    app.redraw()
+    assert app.state.menu == .SidebarOptions
+    ui.key("root").child("sidebar-options").child("parent").child("menu")
+}
+
+test "Sidebar attention commands use Swift order and stay distinct from the busy indicator" {
+    let app = attention_app()
+    app.state.navigation.workspaces[0].mark = "working"
+    let menu = attention_menu(mut app, "a")
+    let area = app.rect(menu)
+    assert area.w == 208.0 && area.h == 163.0
+    let first = app.rect(menu.child("unread"))
+    assert first.y == area.y + 5.0 && first.h == 24.0
+    assert app.rect(menu.child("pin")).y == first.bottom() + 11.0
+    assert app.scene.a11y.speak(menu.child("unread")).contains("Mark as Unread")
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Closed && app.state.attention.write is .Some(write) && write.request.action == "unread"
+    assert app.scene.focused() == draft_id(.Some(0))
+    assert app.state.navigation.workspaces[0].mark == "working"
+    assert app.state.reader.wanted == "side" && app.state.drafts[0].field.value() == "Remember me"
+}
+
+test "Sidebar attention actions are independent of pins, section eligibility and tab close" {
+    for owner in ["b", "side"] {
+        let app = attention_app()
+        app.state.navigation.section_revision = ""
+        let menu = attention_menu(mut app, owner)
+        assert app.scene.rect_of(menu.child("close")) is .None && app.scene.rect_of(menu.child("pin")) is .None
+        let first = app.rect(menu.child("read"))
+        assert app.rect(menu).h == 34.0 && app.scene.a11y.speak(menu.child("read")).contains("Mark as Read")
+        let x = first.x + 60.0
+        let y = first.y + 12.0
+        app.input(.Move { x, y })
+        app.input(.Down { x, y })
+        app.input(.Up { x, y })
+        assert app.state.attention.write is .Some(write) && write.request.action == "read" && write.request.ticket == "two"
+        assert app.state.menu == .Closed && app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+        assert app.scene.focused() == draft_id(.Some(0)) && app.state.drafts[0].field.value() == "Remember me"
+    }
+}
+
+test "Sidebar attention ignores a stale menu even when the icon and action are unchanged" {
+    let app = attention_app()
+    let menu = attention_menu(mut app, "side")
+    app.state.navigation.workspaces[0].tabs[0].attention = .Some(AttentionChoice { ticket: "next", unread: true })
+    app.input(.Activate { id: menu.child("read") })
+    assert app.state.menu == .Closed && app.state.attention.write is .None
+    assert app.state.reader.wanted == "side"
+}
+
+test "Sidebar attention never adds a Close Tab action for an unavailable or read-only chat" {
+    let app = sidebar_test()
+    let tab = workspace_list_id(app.state).child("side")
+    let y = app.middle(tab).to_i32()
+    right_click(mut app.state, mut app.scene, 112, y)
+    app.redraw()
+    assert app.state.menu == .SidebarOptions && app.state.section.row is .None
+    let panel = ui.key("root").child("sidebar-options").child("parent").child("menu")
+    assert app.scene.rect_of(panel.child("grouping")) is .Some
+    for key in ["read", "unread", "close"] { assert app.scene.rect_of(panel.child(key)) is .None }
+    assert app.state.attention.write is .None
+    assert app.state.workspace == .Some(0) && app.state.navigation.workspaces[0].tabs.len() == 1
+}
+
+test "Sidebar attention sends one explicit command and refreshes without replacing the active draft" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    for ok in [true, false] {
+        let app = attention_app()
+        let menu = attention_menu(mut app, "b")
+        let generation = app.state.generation
+        app.input(.Activate { id: menu.child("read") })
+        assert profile_queued(app.state) && !profile_pending(app.state)
+        read_views(mut app.state, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(line) && line == "@attention:{\"ticket\":\"two\",\"action\":\"read\"}"
+        assert profile_pending(app.state)
+        read_views(mut app.state, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Err
+        app.state.pulse.due = 12345
+        let key = if ok { "two" } else { "different" }
+        assert replies.try_send(Reply { route: "@attention", ok: true, key }) is .Ok
+        read_views(mut app.state, requests, replies, true, mut cmds)
+        assert requests.try_recv() is .Err && !profile_queued(app.state)
+        assert app.state.pulse.due == 0 && app.state.attention.failed != ok
+        assert app.state.navigation.workspaces[1].home is .Some(chat) && chat.attention is .None
+        assert app.state.generation == generation && app.state.reader.wanted == "side"
+        assert app.state.drafts[0].field.value() == "Remember me"
+    }
+}

@@ -234,6 +234,7 @@ if (["check", "test", "lint"].includes(command)) {
             section: client.section,
             star: client.star,
             rename: client.rename,
+            attention: client.attention,
             archive: client.archive,
             toggle: client.toggle
           })

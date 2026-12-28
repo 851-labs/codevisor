@@ -10,7 +10,7 @@ use desktop_core::navigation::{
 };
 use serde_json::{from_value, json};
 
-fn fixture() -> Navigation {
+pub(in crate::desk::sidebar) fn fixture() -> Navigation {
     let mut nav = Navigation::default();
     nav.workspaces.push(
         from_value(json!({
@@ -27,7 +27,7 @@ fn fixture() -> Navigation {
     nav
 }
 
-pub(super) fn chat(id: &str, server: &str, ws: &str, state: &str) -> Session {
+pub(in crate::desk::sidebar) fn chat(id: &str, server: &str, ws: &str, state: &str) -> Session {
     from_value(json!({
         "id":id,"title":"Main","serverId":server,"workspaceId":ws,
         "harnessId":"test","sidebarState":state,"projectId":"proj","createdAt":""
@@ -35,7 +35,7 @@ pub(super) fn chat(id: &str, server: &str, ws: &str, state: &str) -> Session {
     .unwrap()
 }
 
-fn add_tab(nav: &mut Navigation, id: &str, server: Option<&str>) {
+pub(in crate::desk::sidebar) fn add_tab(nav: &mut Navigation, id: &str, server: Option<&str>) {
     nav.panes.push(from_value(json!({
         "id":format!("pane-{id}"),"workspaceId":"abc","providerId":"codevisor","paneType":"chat",
         "title":"Chat","resourceKind":"session","resourceId":id,"resourceServerId":server,

@@ -174,6 +174,8 @@ export async function worktree(
     stop.signal.throwIfAborted()
     return data
   }
+  const write = worktreeWriter(record, live, stop, checkMachine)
+  const post = live ? (path, body) => write("POST", path, body) : undefined
   const sidebar = frame
     ? undefined
     : watchSidebar({
@@ -182,9 +184,9 @@ export async function worktree(
         view,
         routes,
         verifyTab,
+        attentionPost: post,
         get: checkedRead
       })
-  const write = worktreeWriter(record, live, stop, checkMachine)
   const rename =
     live || frame
       ? workspaceRename({
@@ -229,7 +231,6 @@ export async function worktree(
       get: checkedRead
     })
   }
-  const post = live ? (path, body) => write("POST", path, body) : undefined
   const projects = worktreeProjects({
     repo,
     info: after,
@@ -466,6 +467,7 @@ export async function worktree(
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
     archive: actions?.archive,
+    attention: sidebar?.attention,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : pins.change,
     section: frame ? undefined : groups.change,

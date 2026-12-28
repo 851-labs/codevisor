@@ -193,10 +193,18 @@ fn section_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     else { dismiss_sidebar_menu(mut s, mut cmds) }
 }
 
+fn dismiss_sidebar_warning(mut s: State) {
+    if s.attention.failed { s.attention.failed = false }
+    else if s.navigation.section_error { s.navigation.section_error = false }
+    else { s.navigation.pin_error = false }
+}
+
 fn sidebar_warning(s: State, width: f32, mut v: ui.View<Msg>) {
-    if !s.navigation.pin_error && !s.navigation.section_error { return }
-    let message = if s.navigation.section_error { "Couldn’t update workspace sections" } else { "Couldn’t access saved workspace pins" }
+    let message = if s.attention.failed { "Couldn’t confirm the chat’s read status" }
+        else if s.navigation.section_error { "Couldn’t update workspace sections" }
+        else if s.navigation.pin_error { "Couldn’t access saved workspace pins" }
+        else { return }
     compact(mut v, "pin-error", message, 12.0, ui.FACE_REGULAR, width - 16.0, s.colors.destructive)
-    v.on_click(.HidePinWarning)
+    v.on_click(.HideSidebarWarning)
     v.describe_click_label("${message}. Dismiss")
 }

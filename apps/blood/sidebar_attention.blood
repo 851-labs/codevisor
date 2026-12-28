@@ -1,0 +1,106 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct AttentionChoice {
+    ticket: str
+    unread: bool
+}
+
+@derive(std.Json) struct AttentionRequest {
+    ticket: str
+    action: str
+}
+
+struct AttentionWrite {
+    owner: str
+    route: str
+    request: AttentionRequest
+    pending: bool = false
+}
+
+struct SidebarAttention {
+    write: Option<AttentionWrite> = .None
+    failed: bool = false
+}
+
+fn chat_attention(tab: Tab) -> Option<AttentionChoice> {
+    if tab.kind == "chat" && tab.attention is .Some(choice) && !choice.ticket.is_empty() {
+        return tab.attention.clone()
+    }
+    .None
+}
+
+fn workspace_attention(w: Workspace) -> Option<AttentionChoice> {
+    if !w.archived && w.home is .Some(tab) { return chat_attention(tab) }
+    .None
+}
+
+fn tab_has_options(tab: Tab) -> bool {
+    closable_tab(tab) || chat_attention(tab) is .Some
+}
+
+fn change_attention(mut s: State, target: SidebarTarget, operation: SidebarOperation) {
+    if s.attention.write is .Some || target.archived { return }
+    let .Some(choice) = target.attention else { return }
+    if choice.unread != (operation == .MarkRead) { return }
+    let request = AttentionRequest {
+        ticket: choice.ticket.clone()
+        action: if choice.unread { "read" } else { "unread" }
+    }
+    s.attention.write = .Some(AttentionWrite { owner: target.owner.clone(), route: target.route.clone(), request })
+}
+
+priv fn attention_matches(tab: Tab, write: AttentionWrite) -> bool {
+    if tab.kind != "chat" { return false }
+    let .Some(choice) = tab.attention else { return false }
+    choice.ticket == write.request.ticket && choice.unread == (write.request.action == "read")
+}
+
+priv fn consume_attention(mut nav: Navigation, write: AttentionWrite) -> bool {
+    let .Some(i) = active_workspace_index(nav, write.owner) else { return false }
+    if write.route.is_empty() {
+        let .Some(home) = nav.workspaces[i].home else { return false }
+        if !attention_matches(home, write) { return false }
+        let current = home.clone()
+        current.attention = .None
+        nav.workspaces[i].home = .Some(move current)
+        return true
+    }
+    for j in 0..nav.workspaces[i].tabs.len() {
+        let tab = nav.workspaces[i].tabs[j]
+        if tab.id != write.route { continue }
+        if !attention_matches(tab, write) { return false }
+        nav.workspaces[i].tabs[j].attention = .None
+        return true
+    }
+    false
+}
+
+fn attention_pending(s: State) -> bool {
+    s.attention.write is .Some(write) && write.pending
+}
+
+fn attention_write_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(write) = s.attention.write else { return }
+    if !write.pending {
+        if consume_attention(mut s.navigation, write) {
+            let data = std.json.encode<AttentionRequest>(write.request)
+            if requests.try_send("@attention:${data}") is .Ok {
+                let pending = write.clone()
+                pending.pending = true
+                s.attention.write = .Some(move pending)
+                cmds.after(std.time.millis(32), .Poll)
+                return
+            }
+        }
+        s.attention.failed = true
+    } else {
+        if !tick { return }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        s.attention.failed = !reply.ok || reply.route != "@attention" || reply.key != write.request.ticket
+    }
+    s.attention.write = .None
+    s.pulse.due = 0
+}
