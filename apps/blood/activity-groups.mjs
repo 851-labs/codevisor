@@ -17,9 +17,10 @@ const descriptions = new Map([
 export function toolSummary(payload) {
   const title = clean(payload.title)
   if (!title) return undefined
-  const kind = descriptions.has(payload.kind) ? payload.kind : "other"
+  const kind = payload.kind
+  const tool = descriptions.has(kind) ? { kind } : { kind: "other", untyped: true }
   const failed = payload.status === "failed"
-  return { kind, text: title, failed, ...integration(payload, title, failed) }
+  return { ...tool, text: title, failed, ...integration(payload, title, failed) }
 }
 
 export function workedSteps(entries) {
@@ -104,7 +105,7 @@ function group(calls) {
     : [...counts.keys()].toSorted((a, b) => counts.get(b) - counts.get(a))[0]
   let text = describe(counts)
   if (all) text = one ? "Used an integration tool" : "Used " + calls.length + " integration tools"
-  const labels = one && first.text === text ? [] : calls.map(toolLabel)
+  const labels = one && first.text === text ? [] : calls.map((call) => toolLabel(call, kind))
   return { kind, text, failed: calls.some((call) => call.failed), labels }
 }
 
@@ -116,9 +117,10 @@ function standalone(call) {
   return step
 }
 
-function toolLabel(call) {
+function toolLabel(call, groupKind) {
   const label = { text: call.text, failed: call.failed }
   if (call.integration) label.icon = call.icon ?? "puzzlepiece.extension"
+  else if (!call.untyped && call.kind !== groupKind) label.kind = call.kind
   if (call.result) label.result = call.result
   return label
 }

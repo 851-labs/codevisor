@@ -87,6 +87,9 @@ fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { u
     panel.pipeline.check(mut panel.window, mut panel.scene)
 
     let kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)
+    if follow_lab_mark(mut panel.lab, mut panel.scene) {
+        kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)
+    }
     let active = panel.scene.wants_frame()
     if !(kind is ui.engine.FrameKind.Idle) || panel.window.has_pending_submit() || panel.window.needs_active_disarm(active) {
         let _ = panel.window.present(mut panel.scene, kind, active)

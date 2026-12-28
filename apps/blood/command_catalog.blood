@@ -202,16 +202,21 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
     }
     for n in 0..count {
         let seat = seats[n]
-        let title = if seat.home && w.archived && w.home is .Some(main) { main.title.clone() }
-            else if !seat.home && seat.tab is .Some(j) { w.tabs[j].title.clone() } else { w.name.clone() }
-        let route = if seat.tab is .Some(j) { w.tabs[j].id.clone() } else { "" }
-        if !seat.home && route.is_empty() { continue }
-        items.push(CommandChoice {
-            group: "Go to Tab", title: move title
-            glyph: if seat.tab is .Some(j) && w.tabs[j].kind == "file" { "doc" } else { "bubble.left" }
-            keys: if n < 9 { "⌘${n + 1}" } else { "" }
-            target: .Tab, owner: w.id.clone(), route: move route
-        })
+        if seat.tab is .Some(j) {
+            let tab = w.tabs[j]
+            if tab.id.is_empty() { continue }
+            items.push(tab_command(w, seat, tab, n))
+        } else if w.home is .Some(home) {
+            items.push(tab_command(w, seat, home, n))
+        }
+    }
+}
+
+priv fn tab_command(w: Workspace, seat: TabSeat, tab: Tab, n: u64) -> CommandChoice {
+    CommandChoice {
+        group: "Go to Tab", title: if seat.home && !w.archived { w.name.clone() } else { tab.title.clone() }
+        glyph: tab_glyph(tab), keys: if n < 9 { "⌘${n + 1}" } else { "" }
+        target: .Tab, owner: w.id.clone(), route: if seat.tab is .Some { tab.id.clone() } else { "" }
     }
 }
 

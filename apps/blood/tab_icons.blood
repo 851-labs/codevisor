@@ -1,0 +1,20 @@
+namespace codevisor
+
+fn tab_glyph(tab: Tab) -> str {
+    match tab.kind {
+        "new-tab" => "square.dashed"
+        "browser" => "globe"
+        "terminal" => "terminal"
+        "file" => if tab.model_file { "cube" } else { "text.document" }
+        "empty-tab" => "rectangle.dashed"
+        "closed" => "archivebox"
+        _ => "text.bubble"
+    }
+}
+
+fn split_glyph(axis: SplitAxis) -> str {
+    match axis {
+        .Across => "rectangle.split.2x1"
+        .Down => "rectangle.split.1x2"
+    }
+}

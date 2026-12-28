@@ -40,6 +40,7 @@ fn pick_control(s: State, mut v: ui.View<Msg>) {
     let button = IconButton {
         title: "Attach files"
         glyph: "plus"
+        light_on_dark: s.colors.dark
         face: 11.8
         side: 16.0
         weight: 1

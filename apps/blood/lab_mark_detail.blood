@@ -1,0 +1,99 @@
+namespace codevisor
+
+priv const MARK_DETAIL_MAX: f32 = 1088.0
+priv const MARK_PREVIEW_SIDE: f32 = 42.0
+
+fn lab_mark_detail_focus() -> ui.Id {
+    ui.key("lab").child("workspace").child("mark-detail").child("header").child("close").child("button")
+}
+
+fn lab_mark_detail(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let panel = v.style(ui.Style { bg: .Some(sheet_card_color(c)) })
+    let rule = v.style(ui.Style { bg: .Some(ink(c.divider)) })
+    v.col("mark-detail", ui.Box { style: panel, align: .Center }) { mut v =>
+        v.describe_pane_title("Variations for ${lab.marks.selected}")
+        v.key(.Escape, ui.Mods {}, .Lab { action: .CloseMark { width: w } })
+        v.rect("divider", ui.Box { h: .Fixed(1.0), style: rule })
+        mark_detail_header(lab, w, mut v)
+        let pad = ui.Insets { left: 24.0, right: 24.0, bottom: 14.0 }
+        let gap: f32 = if w < 536.0 { 5.0 } else { 8.0 }
+        let row = ui.Box { max_w: MARK_DETAIL_MAX, h: .Fixed(90.0), pad, gap, align: .Center }
+        v.row("variants", row) { mut v =>
+            mark_weight_previews(lab, w, mut v)
+            v.rect("divider", ui.Box.fixed(1.0, 52.0).with_style(rule))
+            mark_size_previews(lab, w, mut v)
+        }
+    }
+}
+
+priv fn mark_detail_header(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let marks = lab.marks
+    let wide = w >= 620.0
+    let reserve: f32 = if wide { 340.0 } else { 172.0 }
+    let header = ui.Box {
+        max_w: MARK_DETAIL_MAX, h: .Fixed(46.0), pad: ui.Insets.xy(24.0, 0.0), gap: 12.0, align: .Center
+    }
+    v.row("header", header) { mut v =>
+        let limit = std.num.min(w, MARK_DETAIL_MAX - 48.0) - reserve
+        middle_label(mut v, "name", marks.selected, 15.0, ui.FACE_SEMIBOLD, limit, c.label)
+        v.describe_heading()
+        v.describe_live_polite()
+        v.space()
+        let summary = "${marks.weight.title()} · ${marks.points} pt"
+        lab_caption(mut v, "summary", summary, c.title, 12.0, false)
+        if wide { mark_paint_options(lab, mut v) }
+        let close = IconButton {
+            title: "Close variations for ${marks.selected}", glyph: "xmark", weight: 1
+            size: 28.0, face: 12.0, side: 16.0, color: c.primary, feedback: .Some(c.label)
+        }
+        icon_button(mut v, "close", close, .Lab { action: .CloseMark { width: w } })
+    }
+}
+
+priv fn mark_weight_previews(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let base = lab_mark_style(lab, 30.0)
+    for weight in [LabMarkWeight.Light, .Regular, .Medium, .Semibold, .Bold] {
+        let intermediate = weight == .Medium || weight == .Semibold
+        if intermediate && w < 800.0 { continue }
+        let style = MarkStyle { strength: weight.strength(), ..base }
+        mark_preview(lab, weight.title(), style, lab.marks.weight == weight, .Weight { weight }, mut v)
+    }
+}
+
+priv fn mark_size_previews(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    for points in [12u64, 16u64, 20u64, 24u64, 32u64] {
+        let intermediate = points == 16 || points == 24
+        if intermediate && w < 536.0 { continue }
+        let style = lab_mark_style(lab, points.to_f32())
+        mark_preview(lab, "${points} pt", style, lab.marks.points == points, .Size { points }, mut v)
+    }
+}
+
+priv fn mark_preview(lab: Lab, title: str, paint: MarkStyle, active: bool, move action: LabAction, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let tint = if active { c.accent } else { c.label }
+    let style = v.style(ui.Style {
+        radius: 11.0
+        bg: .Some(if active { ui.Color.from_rgb(tint, 0.10) } else { ink(c.surface) })
+        border_w: if active { 1.5 } else { 1.0 }
+        border: .Some(ui.Color.from_rgb(tint, if active { 0.85 } else { 0.10 }))
+    })
+    let tile = v.open_stack(title, ui.Box { h: .Fill, style })
+    v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 3.0 }) { mut v =>
+        let size = ui.Size { w: MARK_PREVIEW_SIDE, h: MARK_PREVIEW_SIDE }
+        codevisor_mark(mut v, "icon", lab.marks.selected, size, paint)
+        lab_caption(mut v, "label", title, if active { c.text_link } else { c.title }, 12.0, active)
+    }
+    v.decorative()
+    let target = v.style(ui.Style {
+        radius: 11.0, pad: ui.Insets.zero(), clip_children: true, focus_for: v.scope_id().child("button")
+        bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.from_rgb(tint, 0.06)), pressed_bg: .Some(ui.Color.from_rgb(tint, 0.14))
+    })
+    let label = "Apply ${title} to ${lab.marks.selected}"
+    v.button_box("button", label, .Fill, .Fill, target, .Lab { action: move action })
+    v.describe(selection_flags(active), "")
+    v.end(move tile)
+}

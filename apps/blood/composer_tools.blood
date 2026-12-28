@@ -167,6 +167,7 @@ priv fn send_button(s: State, field: Prompt, send: str, mut v: ui.View<Msg>) {
     let button = IconButton {
         title: "Send message"
         glyph: "arrow.up"
+        light_on_dark: s.colors.dark
         face: 12.0
         side: 16.0
         weight: 3

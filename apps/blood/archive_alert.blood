@@ -139,6 +139,7 @@ priv fn show_archive_identity(a: ArchiveDialog) -> bool {
     font: ui.Font
     label: ui.StyleId
     value: ui.StyleId
+    tint: ui.Color
 }
 
 priv const ARCHIVE_FIELD_GAP: f32 = 8.0
@@ -152,11 +153,12 @@ priv fn archive_identity(s: State, width: f32, room: f32, mut v: ui.View<Msg>) {
     let surface = v.style(ui.Style { bg: .Some(ink(s.colors.surface)), radius: 10.0 })
     let font = ui.Font { line_height: ARCHIVE_LINE, trim_line_height: false, ..ui.Font.sized(12.0, ui.FACE_REGULAR) }
     let column = v.measure_text("Workspace", font) + 2.0
+    let tint = ink(s.colors.title)
     let layout = ArchiveFieldLayout {
-        column, font
+        column, font, tint
         width: width - pad.left - pad.right - column - ARCHIVE_FIELD_GAP
         lines: std.num.max(1.0, std.f32.floor(available / fields / ARCHIVE_LINE))
-        label: v.style(ui.Style { font, color: .Some(ink(s.colors.title)) })
+        label: v.style(ui.Style { font, color: .Some(tint) })
         value: v.style(ui.Style { font, color: .Some(ink(s.colors.body)) })
     }
     v.col("identity", ui.Box { gap, pad, style: surface }) { mut v =>
@@ -173,11 +175,23 @@ priv fn archive_field(layout: ArchiveFieldLayout, key: str, title: str, text: st
         v.scroll("lines", ui.Box { max_h: layout.lines * ARCHIVE_LINE }) { mut v =>
             v.text_box("value", text, .Fill, .Hug, layout.value)
         }
-        if overflow {
-            v.text_box("scroll", "↕", .Fixed(14.0), .Fixed(ARCHIVE_LINE), layout.label)
-            v.decorative()
+        if overflow { archive_scroll_mark(mut v, layout.tint) }
+    }
+}
+
+priv fn archive_scroll_mark(mut v: ui.View<Msg>, tint: ui.Color) {
+    v.canvas_static("scroll", ui.Size { w: 14.0, h: ARCHIVE_LINE }) { mut c =>
+        let center = ui.canvas.Pt.new(c.bounds.w * 0.5, c.bounds.h * 0.5)
+        let top = center.translate(0.0, -5.25)
+        let bottom = center.translate(0.0, 5.25)
+        let stroke = ui.canvas.StrokeStyle { width: 1.35, ink: tint, caps: ui.CAP_ROUND }
+        c.line(top, bottom, stroke)
+        for side in [-3.0f32, 3.0f32] {
+            c.line(top, top.translate(side, 3.0), stroke)
+            c.line(bottom, bottom.translate(side, -3.0), stroke)
         }
     }
+    v.decorative()
 }
 
 priv fn archive_actions(s: State, notice: ArchiveNotice, mut v: ui.View<Msg>) {

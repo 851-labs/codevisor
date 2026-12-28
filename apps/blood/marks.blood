@@ -5,6 +5,7 @@ namespace codevisor
     primary: ui.Color
     accent: Option<ui.Color> = .None
     strength: f32 = 1.0
+    light_on_dark: bool = false
     radians: f32 = 0.0
     mirror: bool = false
 }
@@ -18,8 +19,8 @@ fn mark_weight(weight: u8) -> f32 {
     }
 }
 
-fn mark_in(mut v: ui.View<Msg>, key: str, name: str, pt: f32, size: ui.Size, weight: u8, color: ui.Color) {
-    let style = MarkStyle { points: pt, primary: color, strength: mark_weight(weight) }
+fn mark_in(mut v: ui.View<Msg>, key: str, name: str, pt: f32, size: ui.Size, weight: u8, color: ui.Color, light_on_dark: bool = false) {
+    let style = MarkStyle { points: pt, primary: color, strength: mark_weight(weight), light_on_dark }
     codevisor_mark(mut v, key, name, size, style)
 }
 
@@ -47,7 +48,8 @@ priv struct MarkGrid {
 priv fn MarkGrid.new(bounds: ui.Rect, style: MarkStyle) -> MarkGrid {
     let side = std.num.min(bounds.w, bounds.h)
     let unit = std.num.min(style.points / 19.0, side / 24.0)
-    let weight = std.num.clamp(style.strength, 0.6, 1.65)
+    let grade: f32 = if style.light_on_dark { -0.18 } else { 0.0 }
+    let weight = std.num.clamp(style.strength + grade, 0.6, 1.65)
     MarkGrid {
         center: ui.canvas.Pt.new(bounds.w * 0.5, bounds.h * 0.5)
         unit, horizontal: if style.mirror { -unit } else { unit }
