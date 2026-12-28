@@ -1,5 +1,5 @@
-use super::{Preview, Rendered, SharedBuffer, Source};
-use crate::FilePane;
+use super::{Preview, Rendered, SharedBuffer, Snapshot, Source};
+use crate::{FilePane, preview::Kind};
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::Client;
 use gpui::{App, Focusable, Pixels, Size, Window, px};
@@ -56,6 +56,51 @@ impl FilePane {
                 .is_some_and(|rows| !rows.is_empty()))
     }
 
+    pub fn prepare_image_frame(
+        &self,
+        client: &Client,
+        path: &str,
+        size: u64,
+        drawer_open: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Result<bool> {
+        let source = self.frame_source(path, cx)?.read(cx);
+        let doc = source.document.read(cx);
+        ensure!(
+            client.is_worktree_preview()
+                && client.verified_server_id().is_some()
+                && source.matches_frame(client, path, cx)
+                && source.kind == Some(Kind::Image)
+                && source.preview
+                && source.pane_visibility() == Some(true)
+                && source.lightbox.is_none()
+                && source.line_dialog.is_none()
+                && source.message.is_none()
+                && doc.backup_error.is_none()
+                && doc.legacy_backup.is_none(),
+            "Expected the selected local image viewer."
+        );
+        if !image_document_ready(
+            &doc.content,
+            path,
+            size,
+            doc.loading.is_some(),
+            source.applied,
+            source.media_version.as_deref(),
+        )? {
+            return Ok(false);
+        }
+        let Some(Rendered::Media(viewer)) = &source.viewer else {
+            anyhow::bail!("The image viewer is unavailable.");
+        };
+        Ok(viewer
+            .read(cx)
+            .file_frame_ready(client, path, size, window, cx)?
+            && source.covered == drawer_open
+            && source.focus.is_rendered(window))
+    }
+
     pub fn prepare_markdown_frame(
         &self,
         path: &str,
@@ -96,6 +141,47 @@ enum Frame {
     Markdown,
 }
 
+fn frame_document<'a>(
+    content: &'a SharedBuffer,
+    path: &str,
+    loading: bool,
+) -> Result<Option<&'a Snapshot>> {
+    let buffer = &content.buffer;
+    ensure!(buffer.issue.is_none(), "Could not load the requested file.");
+    if loading {
+        return Ok(None);
+    }
+    let base = buffer.base.as_deref().context("Missing file document.")?;
+    ensure!(
+        content.seen && base.path == path,
+        "The file path changed during rendering."
+    );
+    Ok(Some(base))
+}
+
+fn image_document_ready(
+    content: &SharedBuffer,
+    path: &str,
+    size: u64,
+    loading: bool,
+    applied: Option<u64>,
+    media_version: Option<&str>,
+) -> Result<bool> {
+    let Some(base) = frame_document(content, path, loading)? else {
+        return Ok(false);
+    };
+    ensure!(
+        base.content.is_none()
+            && !base.writable
+            && !base.version.is_empty()
+            && base.size == size
+            && !content.buffer.dirty
+            && !content.buffer.saving,
+        "The image document changed during rendering."
+    );
+    Ok(applied == Some(content.revision) && media_version == Some(base.version.as_str()))
+}
+
 impl Frame {
     fn ready(self, source: &Source, path: &str, window: &Window, cx: &App) -> Result<bool> {
         let doc = source.document.read(cx);
@@ -121,17 +207,10 @@ impl Frame {
         applied: Option<u64>,
         editor: &Rope,
     ) -> Result<bool> {
-        let buffer = &content.buffer;
-        ensure!(buffer.issue.is_none(), "Could not load the requested file.");
-        if loading {
+        let Some(base) = frame_document(content, path, loading)? else {
             return Ok(false);
-        }
-
-        let base = buffer.base.as_deref().context("Missing file document.")?;
-        ensure!(
-            content.seen && base.path == path,
-            "The file path changed during rendering."
-        );
+        };
+        let buffer = &content.buffer;
         let text = base
             .content
             .as_deref()
@@ -163,8 +242,59 @@ fn has_area(size: Size<Pixels>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, Rope, SharedBuffer};
+    use super::{Frame, Rope, SharedBuffer, image_document_ready};
     use crate::{document::Issue, editor::media::file_snapshot};
+
+    #[test]
+    fn image_frames_track_media_versions_even_when_the_editor_revision_is_unchanged() {
+        let path = "/repo/chart.webp";
+        let mut file = SharedBuffer::default();
+        let snapshot = |version| {
+            let mut base = file_snapshot(path, version, None);
+            base.size = 97;
+            base.writable = false;
+            base
+        };
+        let ready = |file: &SharedBuffer, loading, applied, version: &str| {
+            image_document_ready(file, path, 97, loading, applied, Some(version))
+        };
+        assert!(!ready(&file, true, None, "1").unwrap());
+        assert!(ready(&file, false, None, "1").is_err());
+        file.receive(None, Ok(Some(snapshot("1"))), false);
+        assert!(!ready(&file, false, None, "1").unwrap());
+        let applied = Some(file.revision);
+        assert!(ready(&file, false, applied, "1").unwrap());
+        assert!(!ready(&file, true, applied, "1").unwrap());
+        assert!(image_document_ready(&file, path, 98, false, applied, Some("1")).is_err());
+
+        file.receive(file.buffer.version(), Ok(Some(snapshot("2"))), false);
+        assert!(!ready(&file, false, applied, "1").unwrap());
+        assert!(ready(&file, false, applied, "2").unwrap());
+        file.receive(file.buffer.version(), Err(Issue::Missing), false);
+        assert!(ready(&file, false, applied, "2").is_err());
+    }
+
+    #[test]
+    fn only_a_confirmed_read_only_binary_document_can_back_an_image_frame() {
+        let path = "/repo/image.png";
+        let ready = |file: &SharedBuffer| {
+            image_document_ready(file, path, 3, false, Some(file.revision), Some("1"))
+        };
+        for (content, writable) in [(Some("abc"), false), (None, true), (None, false)] {
+            let mut file = SharedBuffer::default();
+            let mut base = file_snapshot(path, "1", content);
+            base.size = 3;
+            base.writable = writable;
+            file.receive(None, Ok(Some(base)), false);
+            if content.is_some() || writable {
+                assert!(ready(&file).is_err());
+                continue;
+            }
+            assert!(ready(&file).unwrap());
+            file.retarget(path, false);
+            assert!(ready(&file).is_err());
+        }
+    }
 
     #[test]
     fn source_frames_wait_for_loading_but_fail_on_missing_or_unsupported_documents() {

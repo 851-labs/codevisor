@@ -47,7 +47,10 @@ export async function localServer(t, { rename, routes = {} } = {}) {
         const body = data.length ? JSON.parse(data) : undefined
         const reply = handler(body, { navigation, detail, info })
         if (reply.disconnect) res.destroy()
-        else if (reply.events !== undefined) {
+        else if (Buffer.isBuffer(reply.bytes)) {
+          res.writeHead(reply.status, reply.headers)
+          res.end(reply.bytes)
+        } else if (reply.events !== undefined) {
           res.writeHead(reply.status, { "Content-Type": "text/event-stream" })
           res.end(reply.events)
         } else respond(reply.status, reply.body)

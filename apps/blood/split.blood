@@ -74,7 +74,7 @@ fn can_split(s: State) -> bool {
     if side_index(s) is .Some { return true }
     let .Some(page) = s.reader.reply else { return false }
     page.ok && page.route == s.reader.wanted && !page.archived && page.bot_scope.is_empty() &&
-        (!viewing_file(s) || source_index(s) is .Some)
+        (!viewing_file(s) || !s.reader.photo.image.is_none() || source_index(s) is .Some)
 }
 
 priv fn companion(w: Workspace, active: Stop, j: u64) -> bool {

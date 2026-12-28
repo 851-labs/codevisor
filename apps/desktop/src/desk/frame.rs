@@ -5,6 +5,7 @@ mod file;
 mod find;
 mod inspector;
 mod new_tab;
+mod open_image;
 mod palette;
 mod snapshot;
 mod split;
@@ -50,6 +51,8 @@ impl Desk {
         }
         let ready = if let Some(id) = spec.archive {
             self.archive_frame_ready(spec, id, window, cx)?
+        } else if let Some(image) = &spec.open_image {
+            self.image_frame_ready(spec, image, window, cx)?
         } else if let Some(right) = spec.file_layout() {
             self.split_frame_ready(spec, right, window, cx)?
         } else if let Some(tab) = spec.tab_layout() {
@@ -104,7 +107,13 @@ impl Desk {
             return Ok(false);
         }
         let target = match (spec.file, spec.tab) {
-            (Some(id), _) => Some(file_destination(&self.nav, &self.machine.id, id)?),
+            (Some(id), _) if spec.preview || spec.wants_find() || spec.go_to_line => Some(
+                file::text_file_destination(&self.nav, &self.machine.id, id)?,
+            ),
+            (Some(id), _) => Some(
+                spec.registered_file
+                    .select(&self.nav, &self.machine.id, id)?,
+            ),
             (_, Some(id)) => Some(destination(&self.nav, &self.machine.id, id)?),
             _ => None,
         };

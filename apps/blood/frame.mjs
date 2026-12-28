@@ -12,6 +12,7 @@ import { frameVariants } from "../desktop/dev-variants.mjs"
 import { frameActions, openFolder, sharedFlags, showsUpdates } from "./frame-actions.mjs"
 import { frameActivity, validateToolResult } from "./frame-activity.mjs"
 import { editorFrame, validateEditorCommand } from "./frame-find.mjs"
+import { imageFrame, imageSelected, validateImage } from "./frame-image.mjs"
 import { newTabFrame, splitFrame, validateNewTab, validateSplit } from "./frame-split.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { selectModel } from "./model-selection.mjs"
@@ -27,6 +28,7 @@ export const frameOptions = {
   tab: { type: "string" },
   "split-with": { type: "string", multiple: true },
   "float-with": { type: "string", multiple: true },
+  "open-image": { type: "string", multiple: true },
   "new-tab": { type: "string", multiple: true },
   "side-chat": { type: "string", multiple: true },
   harness: { type: "string" },
@@ -65,6 +67,7 @@ export const frameOptions = {
 const defaultSize = "1280x820"
 
 function validateFrameOptions(values, tokens) {
+  validateImage(values, tokens)
   validateNewTab(values, tokens)
   validateSplit(values, tokens)
   validateToolResult(values, tokens)
@@ -220,6 +223,7 @@ export async function frameData(values, navigation, open, input) {
     return { navigation: blank, ...display, settings: true, sidebar: false }
   }
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
+  if (imageSelected(values, navigation)) return imageFrame(values, frame, open)
   if (values["new-tab"] || values["side-chat"]) return newTabFrame(values, frame, open)
   if (values["split-with"] || values["float-with"]) return splitFrame(values, frame, open)
   if (values["find-stdin"] || values["go-to-line"])
@@ -456,7 +460,7 @@ function frameTimer(enabled) {
 async function frameInput(frame, image, metal) {
   const startup = launchPacket(frame, metal) + "\n"
   if (!image) return startup
-  const layers = await imagePacket(image, frame)
+  const layers = await imagePacket(image, frame.lightbox ? frame : undefined)
   return Buffer.concat([...layers, Buffer.from(startup)])
 }
 

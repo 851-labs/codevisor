@@ -184,7 +184,7 @@ fn follow_tree(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     changed
 }
 
-fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
+fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost, SystemAppearance } {
     if !s.activity.outputs.is_empty() { follow_output_focus(mut s.copies, mut scene) }
     if s.find.dirty { refresh_find(mut s, false) }
     let kind = scene.step_host_with(s, mut window, draw)
@@ -194,6 +194,8 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
             kind = scene.step_host_with(s, mut window, draw)
         }
     }
+    let fitted = fit_file_images(mut s, scene, mut window)
+    if fitted { scene.invalidate() }
     let selection = retain_prompt_selection(mut s, mut scene)
     let sidebar = follow_sidebar(mut reading, s, mut scene)
     let files = follow_tree(mut s, mut scene)
@@ -202,7 +204,7 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     let source = follow_source(mut s, mut scene)
     let ring = follow_find_ring(mut s, mut scene)
     let anchored = place_picker(mut s, mut scene)
-    if follow_history(mut reading, mut s, mut scene) || sidebar || files || editor || companion || source || ring || anchored || selection {
+    if follow_history(mut reading, mut s, mut scene) || sidebar || files || editor || companion || source || ring || anchored || selection || fitted {
         kind = scene.step_host_with(s, mut window, draw)
     }
     if follow_commands(mut s, mut scene) || follow_tab(mut s, mut scene) || follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }

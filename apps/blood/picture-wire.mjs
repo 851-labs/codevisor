@@ -51,6 +51,16 @@ export async function imagePacket(picture, viewport) {
   return packet
 }
 
+export async function workspaceResponse(route, open) {
+  if (!/^@workspace-picture:(file:[a-z0-9_-]{1,128}|preview:\d{1,4})$/i.test(route))
+    return [Buffer.alloc(4)]
+  try {
+    return await imagePacket(await open(route))
+  } catch {
+    return [Buffer.alloc(4)]
+  }
+}
+
 export async function pictureResponse(route, files, chat) {
   const match = sourceRoute.exec(route)
   if (!match || match[1]) return [Buffer.alloc(4)]

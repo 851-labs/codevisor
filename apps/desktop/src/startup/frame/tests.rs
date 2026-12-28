@@ -1,6 +1,7 @@
 mod archive;
 mod find;
 mod info;
+mod open_image;
 mod palette;
 mod parameters;
 mod project;

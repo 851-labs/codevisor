@@ -9,6 +9,7 @@ enum Msg {
     CloseDocument { workspace: str, route: str }
     KeepDocument { workspace: str, route: str }
     Picture { action: PictureAction }
+    ImageFile { generation: u64, action: FileImageAction }
     MoveAttachment { next: bool }
     PageFiles { target: Option<u64>, next: bool }
     ChooseFiles { target: Option<u64>, images: bool }
@@ -95,6 +96,7 @@ struct State {
     recent_finds: Vec<FindPanel> = []
     attachments: Attachments = Attachments {}
     lightbox: Lightbox = Lightbox {}
+    file_images: Vec<ui.ImageId> = []
     colors: Palette = Palette {}
     typefaces: Typefaces = Typefaces {}
     automatic_appearance: bool = false
@@ -194,6 +196,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Settings { action } => settings_main(mut s, action)
         .CloseDocument { workspace, route } => close_document(mut s, workspace, route, mut cmds)
         .KeepDocument { workspace, route } => keep_document(mut s, workspace, route)
+        .ImageFile { generation, action } => file_image_action(mut s, generation, action)
         .Picture { action } => picture_action(mut s, move action, mut cmds)
         .ToggleWorked { key } => toggle_activity(mut s, key)
         .ToggleTools { key, index } => toggle_tools(mut s.activity, key, index)

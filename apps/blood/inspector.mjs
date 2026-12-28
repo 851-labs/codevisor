@@ -92,6 +92,25 @@ export class Inspector {
     return id
   }
 
+  siblingImage(route, name) {
+    const path = join(dirname(route.path), name)
+    const folder = this.#ids.get(this.#key(route, route.root, true))
+    const id = this.#node(route, path, false)
+    if (!folder || !id?.startsWith("preview:")) throw new Error("Choose an unopened image.")
+    return { ...documentTab({ id, path }), folder, temporary: true }
+  }
+
+  imageSource(id, routes) {
+    if (id.startsWith("file:")) {
+      const route = routes.get(id)
+      if (route?.path) return { path: route.path, source: route }
+    } else if (/^preview:\d{1,4}$/.test(id)) {
+      const node = this.#resolve(id, routes)
+      if (!node.folder) return node
+    }
+    throw new Error("Unknown image")
+  }
+
   links(route, lines, base = route.root) {
     return fileLinks(base, lines, (path) => {
       const id = this.#node(route, path, false)

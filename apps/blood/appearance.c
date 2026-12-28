@@ -45,3 +45,21 @@ uint64_t codevisor_symbol_icon(const uint8_t *name, uint64_t count, float points
     (void)length;
     return 0;
 }
+
+uint64_t codevisor_image_fitting(void) {
+    return 0;
+}
+
+uint64_t codevisor_fit_image(const uint8_t *rgba, uint64_t bytes, uint64_t width, uint64_t height,
+                            uint64_t w, uint64_t h, uint64_t rgb, uint8_t *out, uint64_t capacity) {
+    (void)rgba;
+    (void)bytes;
+    (void)width;
+    (void)height;
+    (void)w;
+    (void)h;
+    (void)rgb;
+    (void)out;
+    (void)capacity;
+    return 0;
+}

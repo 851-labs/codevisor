@@ -94,7 +94,7 @@ impl Frame {
     }
 
     pub(super) fn changes_layout(&self) -> bool {
-        self.file_layout().is_some() || self.tab_layout().is_some()
+        self.open_image.is_some() || self.file_layout().is_some() || self.tab_layout().is_some()
     }
 
     pub(crate) fn file_layout(&self) -> Option<FileLayout> {
@@ -211,13 +211,15 @@ impl Frame {
             self.float_with,
             self.new_tab,
             self.side_chat,
+            &self.open_image,
         ) {
-            (Some(_), None, None, None) => "--split-with",
-            (None, Some(_), None, None) => "--float-with",
-            (None, None, Some(_), None) => "--new-tab",
-            (None, None, None, Some(_)) => "--side-chat",
+            (Some(_), None, None, None, None) => "--split-with",
+            (None, Some(_), None, None, None) => "--float-with",
+            (None, None, Some(_), None, None) => "--new-tab",
+            (None, None, None, Some(_), None) => "--side-chat",
+            (None, None, None, None, Some(_)) => "--open-image",
             _ => anyhow::bail!(
-                "Choose only one of --split-with, --float-with, --new-tab or --side-chat."
+                "Choose only one of --split-with, --float-with, --new-tab, --side-chat or --open-image."
             ),
         };
         let primary = self

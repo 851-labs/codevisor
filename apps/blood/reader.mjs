@@ -3,7 +3,7 @@ import { once } from "node:events"
 import { createInterface } from "node:readline"
 
 import { activityTarget } from "./activity.mjs"
-import { copyResponse, pictureResponse } from "./picture-wire.mjs"
+import { copyResponse, pictureResponse, workspaceResponse } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
 import { savePicture } from "./save-picture.mjs"
 import { saveSource } from "./save-source.mjs"
@@ -106,10 +106,15 @@ export async function runReader(
         child.stdin.write(JSON.stringify(reply) + "\n")
         continue
       }
-      if (route.startsWith("@picture:") || route.startsWith("@copy-picture:")) {
-        const parts = await (route.startsWith("@picture:")
-          ? pictureResponse(route, files, picture)
-          : copyResponse(route, files, original))
+      if (
+        route.startsWith("@picture:") ||
+        route.startsWith("@copy-picture:") ||
+        route.startsWith("@workspace-picture:")
+      ) {
+        let parts
+        if (route.startsWith("@workspace-picture:")) parts = await workspaceResponse(route, open)
+        else if (route.startsWith("@picture:")) parts = await pictureResponse(route, files, picture)
+        else parts = await copyResponse(route, files, original)
         if (child.stdin.destroyed) break
         for (const bytes of parts) child.stdin.write(bytes)
         continue

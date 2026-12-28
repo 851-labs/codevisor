@@ -39,6 +39,7 @@ const frameFlags = {
   rename: { type: "boolean" },
   thread: { type: "string", multiple: true },
   tab: { type: "string", multiple: true },
+  "open-image": { type: "string" },
   "split-with": { type: "string" },
   "float-with": { type: "string" },
   "new-tab": { type: "string" },

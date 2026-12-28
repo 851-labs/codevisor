@@ -2,6 +2,7 @@ import { lstatSync, realpathSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path"
 
 import { validId } from "./records.mjs"
+import { imageFile } from "./workspace-image.mjs"
 
 function checkoutPath(path) {
   return (
@@ -50,6 +51,18 @@ function matchesPaneCheckout(id, root, workspace, checkouts) {
   return workspace.rootDirectory == null || workspace.rootDirectory === fallback.path
 }
 
+export function containingCheckout(path, workspace, checkouts) {
+  const containsFile = (row) =>
+    row?.serverId === workspace.serverId && row.retiredAt == null && contained(row.path, path)
+  const candidates = checkouts
+    .filter(containsFile)
+    .toSorted((a, b) => b.path.length - a.path.length)
+  const root = candidates[0]
+  if (!root || candidates[1]?.path.length === root.path.length) return undefined
+  if (localCheckout(workspace, checkouts, root.id) !== root) return undefined
+  return root
+}
+
 export function documentRoute(pane, workspace, checkouts) {
   const path = pane.resourceId
   if (
@@ -69,15 +82,8 @@ export function documentRoute(pane, workspace, checkouts) {
   )
     return undefined
 
-  const containsFile = (row) =>
-    row?.serverId === workspace.serverId && row.retiredAt == null && contained(row.path, path)
-  const candidates = checkouts
-    .filter(containsFile)
-    .toSorted((a, b) => b.path.length - a.path.length)
-  const root = candidates[0]
-  if (!root || candidates[1]?.path.length === root.path.length) return undefined
-  if (localCheckout(workspace, checkouts, root.id) !== root) return undefined
-  if (!matchesPaneCheckout(pane.checkoutId, root, workspace, checkouts)) return undefined
+  const root = containingCheckout(path, workspace, checkouts)
+  if (!root || !matchesPaneCheckout(pane.checkoutId, root, workspace, checkouts)) return undefined
 
   return {
     id: "file:" + pane.id,
@@ -96,13 +102,10 @@ export function documentRoute(pane, workspace, checkouts) {
 
 export function documentTab(route) {
   const title = basename(route.path)
-  return {
-    id: route.id,
-    title,
-    kind: "file",
-    format: fileFormat(title),
-    ...(textFile(title) ? {} : { unsupported: true })
-  }
+  const tab = { id: route.id, title, kind: "file", format: fileFormat(title) }
+  if (imageFile(title)) tab.raster = true
+  else if (!textFile(title)) tab.unsupported = true
+  return tab
 }
 
 function fileFormat(title) {

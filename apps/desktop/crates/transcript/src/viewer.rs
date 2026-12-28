@@ -53,7 +53,7 @@ impl TranscriptPane {
             Phase::Media(view) if view.read(cx).loading() => Ok(false),
             Phase::Media(view) if view.read(cx).image().is_some() => {
                 Ok(viewer.focus.is_rendered(window)
-                    && view.read(cx).image_ready(window.scale_factor()))
+                    && view.read(cx).image_ready(window.scale_factor(), cx))
             }
             _ => anyhow::bail!("Image preview failed."),
         }

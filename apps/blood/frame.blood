@@ -70,6 +70,7 @@ fn place_page(mut s: State, page: Reply) -> bool {
     if !found { return false }
     request(mut s)
     if s.reader.wanted != page.route { return false }
+    if s.reader.raster { return true }
     s.reader.reply = .Some(page.clone())
     accept_source(mut s)
     true
@@ -353,7 +354,11 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
     if !prepare_frame(mut state, frame) { return 3u8 }
     let _ = prepare_panel_icons(mut state, mut window)
     update_textures(mut state.attachments, mut window)
-    if !frame.lightbox.is_empty() {
+    if state.reader.raster {
+        if !frame.lightbox.is_empty() || !valid_picture(picture) { return 3u8 }
+        state.reader.reply = .Some(Reply { route: state.reader.wanted.clone(), ok: true, picture: move picture })
+        if !sync_file_images(mut state, mut window) || state.reader.photo.image.is_none() { return 3u8 }
+    } else if !frame.lightbox.is_empty() {
         let open = PictureAction.Open { key: frame.lightbox.clone(), delivered: false }
         let _ = on(mut state, .Picture { action: move open }, ui.Cmds.new<Msg>())
         if !showing_picture(state) { return 3u8 }
