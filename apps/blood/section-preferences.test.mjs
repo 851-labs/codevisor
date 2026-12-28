@@ -35,7 +35,7 @@ function fixture(t) {
   return { repo, directory, store, seed, contents: () => fs.readFileSync(path, "utf8") }
 }
 
-test("an empty checkout stays empty until a change saves just the five arrays", (t) => {
+test("profiles without workspace ordering keep their original five arrays", (t) => {
   const { repo, store, contents } = fixture(t)
   const initial = store.load()
   assert.match(initial.revision, /^[0-9a-f]{64}$/)
@@ -56,6 +56,7 @@ test("an empty checkout stays empty until a change saves just the five arrays", 
   assert.deepEqual(saved, { revision: saved.revision, ...record })
   assert.deepEqual(JSON.parse(contents()), { scopes: { [scope]: record } })
   assert.deepEqual(sectionPreferences(repo, scope).load(), saved)
+  assert.deepEqual(store.save({ ...saved, workspaceOrder: [] }), saved)
   assert.deepEqual(store.save({ ...saved, ...empty() }), initial)
   assert.deepEqual(store.load(), initial)
 })
@@ -95,7 +96,8 @@ test("edits retain current settings and per-key metadata without exposing them",
     ...empty(),
     created: [local],
     titles: [renamed],
-    members: [assigned, ungrouped]
+    members: [assigned, ungrouped],
+    workspaceOrder: [assigned, ungrouped]
   }
   const saved = store.save({ ...store.load(), ...record })
   const stored = {
@@ -106,7 +108,8 @@ test("edits retain current settings and per-key metadata without exposing them",
     members: [
       { ...assigned, tag: "one" },
       { ...ungrouped, tag: "two" }
-    ]
+    ],
+    workspaceOrder: [{ ...assigned, tag: "first" }, ungrouped]
   }
   const unrelated = { [otherScope]: { order: null } }
   const before = seed({ layout: "wide", scopes: { ...unrelated, [scope]: stored } })
@@ -115,19 +118,25 @@ test("edits retain current settings and per-key metadata without exposing them",
   assert.equal(contents(), before)
 
   const moved = { ...ungrouped, section: renamed.key }
-  const next = store.save({ ...saved, members: [{ ...moved, tag: "ignored" }, assigned] })
+  const next = store.save({
+    ...saved,
+    members: [{ ...moved, tag: "ignored" }, assigned],
+    workspaceOrder: [moved, assigned]
+  })
   assert.deepEqual(next.members, [moved, assigned])
   const members = [{ ...moved, tag: "two" }, stored.members[0]]
+  const workspaceOrder = [moved, stored.workspaceOrder[0]]
   assert.deepEqual(JSON.parse(contents()), {
     layout: "wide",
-    scopes: { ...unrelated, [scope]: { ...stored, members } }
+    scopes: { ...unrelated, [scope]: { ...stored, members, workspaceOrder } }
   })
 })
 
-test("an interrupted replacement leaves the saved revision intact and retryable", (t) => {
+test("an interrupted move leaves both membership and order intact and retryable", (t) => {
   const { directory, store, contents } = fixture(t)
   const saved = store.save({ ...store.load(), created: [local] })
-  const edit = { ...saved, members: [assigned] }
+  const neighbor = { key: "d".repeat(64), section: local.key }
+  const edit = { ...saved, members: [assigned], workspaceOrder: [neighbor, assigned] }
   const before = contents()
   const interrupt = t.mock.method(fs, "renameSync", () => {
     throw new Error("Interrupted replacement")
@@ -143,7 +152,8 @@ test("an interrupted replacement leaves the saved revision intact and retryable"
   assert.equal(contents(), before)
   assert.deepEqual(fs.readdirSync(directory), ["workspace-sections.json"])
   assert.deepEqual(store.load(), saved)
-  assert.deepEqual(store.save(edit).members, [assigned])
+  const retried = store.save(edit)
+  assert.deepEqual(store.load(), { ...edit, revision: retried.revision })
 })
 
 function rejectProfile(f, edit, profile, error) {
@@ -196,7 +206,7 @@ test("scope, revision and member keys require exact lowercase SHA-256 hex string
   rejectChanges(t, members, /member key/)
 })
 
-test("all five arrays and complete records are required", (t) => {
+test("all five base arrays and complete records are required", (t) => {
   rejectChanges(
     t,
     [
@@ -205,6 +215,10 @@ test("all five arrays and complete records are required", (t) => {
       { removed: {} },
       { order: "section:one" },
       { members: false },
+      { workspaceOrder: null },
+      { workspaceOrder: ["workspace"] },
+      { workspaceOrder: [{ key: "raw-id", section: "list" }] },
+      { workspaceOrder: [{ ...assigned, section: "pinned" }] },
       { created: [null] },
       { titles: [renamed.key] },
       { members: [[]] },
@@ -214,7 +228,7 @@ test("all five arrays and complete records are required", (t) => {
   )
 })
 
-test("only local UUIDs can be created and only memberships accept list", (t) => {
+test("only local UUIDs can be created and only workspace destinations accept list", (t) => {
   const keys = ["section:", "section:A", "section:a/b", "section:" + "z".repeat(129), [local.key]]
   const invalid = keys.flatMap((key) => [
     { titles: [{ key, title: "Review" }] },
@@ -261,6 +275,7 @@ test("duplicate keys and conflicting creates, renames and removals are rejected"
       { removed: [local.key, local.key] },
       { order: [renamed.key, local.key, renamed.key] },
       { members: [assigned, { ...assigned, section: "list" }] },
+      { workspaceOrder: [assigned, { ...assigned, section: "list" }] },
       { created: [local], titles: [local] },
       { created: [local], removed: [local.key] },
       { titles: [renamed], removed: [renamed.key] }
@@ -283,7 +298,7 @@ test("each array fits its limit and rejects one more entry without truncation", 
   }))
 
   const invalid = []
-  const arrays = { created, titles, removed: keys, order: keys, members }
+  const arrays = { created, titles, removed: keys, order: keys, members, workspaceOrder: members }
   for (const [field, entries] of Object.entries(arrays)) {
     const full = entries.slice(0, -1)
     store.save({ ...store.load(), ...empty(), [field]: full })

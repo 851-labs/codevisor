@@ -69,6 +69,7 @@ pub struct BotSidebar {
     display: Display,
     rows: Vec<Row>,
     list: ListState,
+    reorder: drag::Reorder,
     focus: FocusHandle,
     search: Option<gpui::Entity<SearchMenu>>,
     device: Uuid,
@@ -158,6 +159,7 @@ impl BotSidebar {
             display: Display::new(machine),
             rows: vec![],
             list: ListState::new(0, ListAlignment::Top, px(48.)),
+            reorder: drag::Reorder::default(),
             focus: cx.focus_handle(),
             search: None,
             device: Uuid::new_v4(),
@@ -432,6 +434,7 @@ impl BotSidebar {
     fn rebuild(&mut self, reveal: bool, cx: &mut Context<Self>) {
         let mut rows = self.roster.rows(&self.display);
         self.include_saved(&mut rows);
+        self.reorder.rebuild(&self.roster, &rows);
         if rows != self.rows {
             let prefix = self
                 .rows

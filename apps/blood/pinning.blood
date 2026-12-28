@@ -66,7 +66,7 @@ fn change_pin(mut s: State, id: str, pinned: bool) {
 }
 
 fn change_row_pin(mut s: State, id: str, pinned: bool) {
-    if s.bots || s.menu != .Closed || s.pin is .Some || id.is_empty() { return }
+    if s.bots || s.menu != .Closed || s.pin is .Some || s.section.write is .Some || id.is_empty() { return }
     let .Some(i) = active_workspace_index(s.navigation, id) else { return }
     if !s.navigation.workspaces[i].pinnable || has_pin(s.navigation.pinned, id) == pinned { return }
     s.pin = .Some(PinWrite { change: PinChange { id: id.clone(), pinned } })

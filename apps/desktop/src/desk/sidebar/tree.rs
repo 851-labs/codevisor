@@ -12,6 +12,7 @@ pub(super) fn key(ws: &Workspace) -> Key<'_> {
 pub(super) struct Tree<'a> {
     pub roots: Vec<&'a Workspace>,
     pub archived: Vec<&'a Workspace>,
+    parents: HashMap<Key<'a>, &'a Workspace>,
     children: HashMap<Key<'a>, Vec<&'a Workspace>>,
     quiet: HashSet<Key<'a>>,
 }
@@ -70,14 +71,14 @@ impl<'a> Tree<'a> {
             .sort_by_cached_key(|ws| (ws.archive_sort_key(), ws.server_id.as_str()));
 
         let links = parent_links(sources);
-        let shown: HashSet<_> = active.iter().map(|ws| key(ws)).collect();
+        let shown: HashMap<_, _> = active.iter().map(|&ws| (key(ws), ws)).collect();
         let mut parents = HashMap::new();
         let mut hidden = HashSet::new();
         for (&id, link) in &links {
-            if !shown.contains(&id) {
+            if !shown.contains_key(&id) {
                 continue;
             }
-            if shown.contains(&link.parent) {
+            if shown.contains_key(&link.parent) {
                 parents.insert(id, link.parent);
             }
             if link.quiet {
@@ -105,12 +106,17 @@ impl<'a> Tree<'a> {
                 parent = parents.get(p);
             }
             if let Some(p) = parent {
+                tree.parents.insert(id, shown[p]);
                 tree.children.entry(*p).or_default().push(ws);
             } else {
                 tree.roots.push(ws);
             }
         }
         tree
+    }
+
+    pub fn parent(&self, child: Key<'_>) -> Option<&'a Workspace> {
+        self.parents.get(&child).copied()
     }
 
     pub fn is_root(&self, server: &str, id: &str) -> bool {

@@ -2,7 +2,9 @@ mod layout;
 mod saved;
 use super::keyboard::{Controls, Frame, Key, RowControls, SidebarButton};
 use super::{
-    Action, Desk, Id, Menu, Row, Target, groups,
+    Action, Desk, Id, Menu, Row,
+    drag::{Caption, Regions},
+    groups,
     tabs::{ProjectNames, SidebarTab},
     workspace::{Subtitle, WorkspaceRow},
 };
@@ -161,6 +163,7 @@ impl Desk {
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let mut elements = Vec::new();
+        let mut regions = Regions::default();
         let listing = self.listing(cx);
         let indices = self.sidebar_indices(cx);
         let projects = LazyCell::new(|| {
@@ -188,10 +191,12 @@ impl Desk {
             let show_machine = machine_details && !listing.names_machine(group);
             let enter = elements.is_empty() && listing.new_chat_selected;
             let keys = frame.row(Key::Header(group.id.clone()), enter, cx);
+            regions.header(offset + elements.len(), &group.id);
             elements.push(self.section_header(group, elements.is_empty(), keys, cx));
             for item in listing.visible_rows(group) {
                 let focused = item.selected;
                 let depth = item.depth;
+                regions.boundary(offset + elements.len(), depth);
                 let indent = (depth.min(6) + usize::from(group.id.nested())) as f32 * INDENT;
                 let position = |line: Stateful<Div>| line.mt(px(1.)).ml(px(indent));
                 let workspace = match item.entry {
@@ -269,6 +274,8 @@ impl Desk {
                     self,
                     cx,
                 );
+                let subtitle = Subtitle::new(text, label);
+                let can_pin = listing.tree.can_pin(&workspace.server_id, &workspace.id);
                 let line = WorkspaceRow {
                     owner: desk,
                     activity,
@@ -282,17 +289,37 @@ impl Desk {
                     },
                     pull_request: git.pull_request,
                     show_machine,
-                    can_pin: listing.tree.can_pin(&workspace.server_id, &workspace.id),
+                    can_pin,
                 }
-                .render(&tabs, Subtitle::new(text, label), controls, cx);
+                .render(&tabs, subtitle.clone(), controls, cx);
                 let line = position(line);
-                let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
+                let parent = listing.tree.parent(super::tree::key(workspace));
+                let line = if workspace.is_archived
+                    || desk.client.is_runner()
+                    || (parent.is_some() && depth == 0)
+                {
                     line
                 } else {
+                    let parent = parent.map(|ws| {
+                        let peer = indices[ws.server_id.as_str()].0;
+                        Row::new(peer.client.connection_id(), ws, None)
+                    });
+                    let item = regions.workspace(
+                        offset + elements.len(),
+                        depth,
+                        &group.id,
+                        &target,
+                        parent,
+                        can_pin,
+                    );
                     self.draggable(
                         line,
-                        Target::Workspace(group.id.clone(), target.at.clone()),
-                        workspace.name.clone(),
+                        item,
+                        Caption::Workspace {
+                            title: workspace.name.clone(),
+                            subtitle,
+                            mark: activity.leading_icon(status).owned(),
+                        },
                         cx,
                     )
                 };
@@ -328,7 +355,7 @@ impl Desk {
                         let tab_id = layout.tab_id(tree).to_string();
                         self.draggable(
                             line,
-                            Target::Tab(row.at.clone(), tab_id),
+                            regions.tab(offset + elements.len(), &row, tab_id),
                             desk.pane_title(tab.pane).to_owned(),
                             cx,
                         )
@@ -374,6 +401,9 @@ impl Desk {
                 .reveal
                 .update(&self.sections.scroll, target_index);
         }
+        self.sections
+            .drag
+            .install(regions.finish(offset + elements.len()));
         git_rows.finish(cx);
         elements
     }

@@ -183,23 +183,40 @@ impl Desk {
         limit: Option<usize>,
         cx: &'a App,
     ) -> Listing<'a> {
-        let sources = self.sidebar_sources(cx);
+        self.workspace_listing_for(self, limit, cx)
+    }
+
+    pub(super) fn workspace_listing_for<'a>(
+        &'a self,
+        active: &'a Desk,
+        limit: Option<usize>,
+        cx: &'a App,
+    ) -> Listing<'a> {
+        let mut sources = self.sidebar_sources(cx);
         let state = &self.sidebar_host(cx).state;
-        let pending = if limit.is_some() {
+        let mut pending = if limit.is_some() {
             self.pending_rows(cx)
         } else {
             Vec::new()
         };
+        let connection = active.client.connection_id();
+        if connection != self.client.connection_id() {
+            sources.sort_by_key(|s| s.machine.id != active.machine.id);
+            for row in &mut pending {
+                row.selected = row.owner == connection && active.selected_launch() == Some(row.id);
+            }
+        }
         Listing::with_saved(
             &sources,
             state,
             limit,
             pending,
-            self.workspace_offers(),
-            &self.profile.read(cx).preferences,
-            self.cloud_archives
+            active.workspace_offers(),
+            &active.profile.read(cx).preferences,
+            active
+                .cloud_archives
                 .iter()
-                .filter(|item| self.archive_visible(item)),
+                .filter(|item| active.archive_visible(item)),
         )
     }
 }
@@ -241,7 +258,7 @@ impl<'a> Listing<'a> {
     }
 
     #[cfg(test)]
-    fn fleet(
+    pub(super) fn fleet(
         sources: &[Source<'a>],
         state: &'a ServerState,
         archive_limit: Option<usize>,
@@ -409,8 +426,16 @@ pub(super) fn order(
     anchor: tree::Key<'_>,
     after: bool,
 ) -> Result<Option<Order>> {
-    let others: Vec<_> = group
-        .roots
+    order_among(moving, &group.roots, anchor, after)
+}
+
+pub(super) fn order_among(
+    moving: &Workspace,
+    siblings: &[&Workspace],
+    anchor: tree::Key<'_>,
+    after: bool,
+) -> Result<Option<Order>> {
+    let others: Vec<_> = siblings
         .iter()
         .copied()
         .filter(|w| tree::key(w) != tree::key(moving))
@@ -420,8 +445,7 @@ pub(super) fn order(
         .position(|w| tree::key(w) == anchor)
         .context("The destination has moved")?
         + usize::from(after);
-    if group
-        .roots
+    if siblings
         .get(i)
         .is_some_and(|w| tree::key(w) == tree::key(moving))
     {

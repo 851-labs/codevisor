@@ -1,4 +1,4 @@
-use super::{Order, Placement, Roster, Row};
+use super::{BotDrop, Order, Placement, Roster, Row};
 use crate::{conversation::Bot, sections::position};
 use anyhow::{Context as _, Result};
 use uuid::Uuid;
@@ -8,39 +8,44 @@ impl Roster {
         &self,
         rows: &[Row],
         moving: &str,
-        target: usize,
-        after: bool,
+        target: BotDrop,
     ) -> Result<Option<Placement>> {
         let Some(source) = self.by_id(moving).filter(|c| !c.bot.is_archived) else {
             return Ok(None);
         };
         let bot = &source.bot;
-        match rows.get(target).copied() {
-            Some(Row::Section(id)) if self.sections.membership(&bot.id) != Some(id) => {
+        if self.ambiguous_member(bot) {
+            return Ok(None);
+        }
+        let (anchor, after) = match target {
+            BotDrop::Header(id) => {
+                if !rows.contains(&Row::Section(id)) {
+                    return Ok(None);
+                }
                 return Ok(self.move_bot(moving, Some(id)).map(|changes| Placement {
                     changes,
                     order: None,
                 }));
             }
-            Some(row @ Row::Bot(_))
+            BotDrop::Insert { anchor, after } => (anchor, after),
+        };
+        match rows.get(anchor).copied() {
+            Some(Row::Section(id)) if self.sections.get(id).is_some() => {}
+            Some(row)
                 if self
                     .bot(row)
-                    .is_none_or(|b| b.is_archived || b.matches(moving)) =>
-            {
-                return Ok(None);
-            }
-            Some(Row::Archived | Row::Saved(..)) | None => return Ok(None),
-            _ => {}
+                    .is_some_and(|b| !b.is_archived && !b.matches(moving)) => {}
+            _ => return Ok(None),
         }
 
-        let boundary = target + usize::from(after);
+        let boundary = anchor + usize::from(after);
         let above = rows[..boundary]
             .iter()
             .rev()
             .find(|&&row| self.bot(row).is_none_or(|b| !b.matches(moving)));
         let (section, previous) = match above {
             None => (None, None),
-            Some(Row::Section(id)) => (Some(*id), None),
+            Some(Row::Section(id)) if self.sections.get(*id).is_some() => (Some(*id), None),
             Some(row) => {
                 let Some(previous) = self.bot(*row).filter(|b| !b.is_archived) else {
                     return Ok(None);
@@ -69,13 +74,18 @@ impl Roster {
         if let Some(index) = origin {
             siblings.remove(index);
         }
-        let insert = previous
-            .and_then(|p| {
-                siblings
+        let insert = match previous {
+            None => 0,
+            Some(p) => {
+                let Some(index) = siblings
                     .iter()
                     .position(|c| c.bot.server_id == p.server_id && c.bot.id == p.id)
-            })
-            .map_or(0, |i| i + 1);
+                else {
+                    return Ok(None);
+                };
+                index + 1
+            }
+        };
         if origin == Some(insert) {
             return Ok(None);
         }
@@ -101,37 +111,14 @@ impl Roster {
         }))
     }
 
-    pub fn section_index(
-        &self,
-        rows: &[Row],
-        moving: Uuid,
-        target: usize,
-        below: impl FnOnce(usize, usize) -> bool,
-    ) -> Option<usize> {
-        let id = match *rows.get(target)? {
-            Row::Archived => return None,
-            Row::Section(id) => id,
-            row => {
-                let bot = self.bot(row).filter(|b| !b.is_archived)?;
-                let Some(id) = self.sections.membership(&bot.id) else {
-                    return Some(0);
-                };
-                id
-            }
-        };
-        let index = self
-            .sections
-            .items
+    pub fn section_index(&self, moving: Uuid, anchor: Uuid, after: bool) -> Option<usize> {
+        let sections = &self.sections.items;
+        let current = sections.iter().position(|section| section.id == moving)?;
+        let index = sections
             .iter()
             .filter(|section| section.id != moving)
-            .position(|section| section.id == id)?;
-        let first = rows[..=target]
-            .iter()
-            .rposition(|&row| row == Row::Section(id))?;
-        let members = rows[first + 1..]
-            .iter()
-            .take_while(|row| matches!(row, Row::Bot(_)))
-            .count();
-        Some(index + usize::from(below(first, first + members)))
+            .position(|section| section.id == anchor)?
+            + usize::from(after);
+        (index != current).then_some(index)
     }
 }

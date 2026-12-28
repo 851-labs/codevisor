@@ -53,6 +53,10 @@ function snapshot(scope, record) {
     order: entries(record.order, sectionKey, maxSections),
     members: entries(record.members, membership, maxMembers)
   }
+  if (Object.hasOwn(record, "workspaceOrder")) {
+    const order = entries(record.workspaceOrder, membership, maxMembers)
+    if (order.length) normalized.workspaceOrder = order
+  }
   const revision = hash("sha256", JSON.stringify([scope, normalized]))
   return { revision, ...normalized }
 }
@@ -115,7 +119,7 @@ function isDigest(value) {
 }
 
 function updatedRecord(stored, next) {
-  return {
+  const record = {
     ...stored,
     created: preserveFields(stored.created, next.created),
     titles: preserveFields(stored.titles, next.titles),
@@ -123,6 +127,10 @@ function updatedRecord(stored, next) {
     order: next.order,
     members: preserveFields(stored.members, next.members)
   }
+  if (next.workspaceOrder)
+    record.workspaceOrder = preserveFields(stored.workspaceOrder ?? [], next.workspaceOrder)
+  else delete record.workspaceOrder
+  return record
 }
 
 function preserveFields(stored, next) {

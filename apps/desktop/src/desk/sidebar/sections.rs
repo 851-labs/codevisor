@@ -1,6 +1,6 @@
 use super::{
     Desk,
-    drag::Target,
+    drag::Surface,
     groups::{Id, PAGE},
     roster,
     tree::Tree,
@@ -76,7 +76,7 @@ pub(in crate::desk) struct SectionState {
     pub(in crate::desk) reveal: super::reveal::Reveal,
     pub(super) scroll: gpui::ScrollHandle,
     pub(super) keyboard: std::cell::RefCell<super::keyboard::Keyboard>,
-    pub(super) drop_target: Option<(Target, bool)>,
+    pub(super) drag: Surface,
 }
 
 impl SectionState {
@@ -100,7 +100,7 @@ impl Default for SectionState {
             reveal: Default::default(),
             scroll: gpui::ScrollHandle::new(),
             keyboard: Default::default(),
-            drop_target: None,
+            drag: Surface::default(),
         }
     }
 }

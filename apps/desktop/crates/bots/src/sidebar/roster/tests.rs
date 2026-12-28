@@ -124,7 +124,8 @@ fn a_drag_reorders_the_home_workspace_against_its_observed_revision() {
                     .is_some_and(|bot| bot.id.eq_ignore_ascii_case(anchor))
             })
             .unwrap();
-        r.placement(&rows, moving, at, after).unwrap()
+        r.placement(&rows, moving, BotDrop::Insert { anchor: at, after })
+            .unwrap()
     };
     assert!(place("a", "c", true).is_none());
     let change = place("a", "b", true).unwrap();
@@ -155,10 +156,10 @@ fn waiting_sidebar_state_alone_does_not_replace_a_preview_with_an_action_prompt(
     assert_eq!(conversation.preview, "Ready when you are");
 }
 
-const WORK: Uuid = Uuid::from_u128(1);
-const EMPTY: Uuid = Uuid::from_u128(2);
+pub(in crate::sidebar) const WORK: Uuid = Uuid::from_u128(1);
+pub(in crate::sidebar) const EMPTY: Uuid = Uuid::from_u128(2);
 
-fn grouped() -> Roster {
+pub(in crate::sidebar) fn grouped() -> Roster {
     let mut r = roster();
     let stamp = json!({"wallMs":12,"counter":1});
     r.sections = serde_json::from_value(json!({"entries":[
@@ -320,49 +321,109 @@ fn dropping_a_bot_uses_the_visible_predecessor_and_preserves_order_on_header_dro
     display.toggle(Row::Section(WORK));
     display.select(Some("sa".into()));
     let rows = r.rows(&display);
-    let at = |row| rows.iter().position(|&target| target == row).unwrap();
+    let before = |row| BotDrop::Insert {
+        anchor: rows.iter().position(|&target| target == row).unwrap(),
+        after: false,
+    };
     let move_into = r
-        .placement(&rows, "c", at(Row::Section(EMPTY)), false)
+        .placement(&rows, "c", BotDrop::Header(EMPTY))
         .unwrap()
         .unwrap();
     assert!(move_into.order.is_none());
     assert!(!move_into.changes.is_empty());
     let before_selected = r
-        .placement(&rows, "c", at(Row::Bot(2)), false)
+        .placement(&rows, "c", before(Row::Bot(2)))
         .unwrap()
         .unwrap();
     assert!(!before_selected.changes.is_empty());
     assert!(before_selected.order.unwrap().position < r.by_id("b").unwrap().position);
     let ungroup = r
-        .placement(&rows, "a", at(Row::Section(WORK)), false)
+        .placement(&rows, "a", before(Row::Section(WORK)))
         .unwrap()
         .unwrap();
     assert!(!ungroup.changes.is_empty());
     assert!(ungroup.order.unwrap().position > r.by_id("c").unwrap().position);
     assert!(
-        r.placement(&rows, "c", at(Row::Archived), false)
+        r.placement(&rows, "c", before(Row::Archived))
             .unwrap()
             .is_none()
     );
 }
 
 #[test]
-fn section_drags_treat_the_header_and_its_visible_bots_as_a_single_block() {
+fn a_line_after_a_collapsed_header_orders_before_hidden_members_but_a_header_drop_does_not() {
     let r = grouped();
-    let rows = r.rows(&Display::default());
-    let over = |target, below| {
-        r.section_index(&rows, EMPTY, target, |first, last| {
-            assert_eq!(rows[first], Row::Section(WORK));
-            assert_eq!(rows[last], Row::Bot(2));
-            below
-        })
+    let mut display = Display::default();
+    display.toggle(Row::Section(WORK));
+    let rows = r.rows(&display);
+    let place = |target| r.placement(&rows, "c", target).unwrap().unwrap();
+    let header = place(BotDrop::Header(WORK));
+    assert!(!header.changes.is_empty());
+    assert!(header.order.is_none());
+
+    for target in [
+        BotDrop::Insert {
+            anchor: 1,
+            after: true,
+        },
+        BotDrop::Insert {
+            anchor: 2,
+            after: false,
+        },
+    ] {
+        let inserted = place(target);
+        assert!(!inserted.changes.is_empty());
+        let order = inserted.order.unwrap();
+        assert_eq!(order.workspace, workspace("c"));
+        assert!(order.position.as_str() < "0000000000001");
+    }
+}
+
+#[test]
+fn inserting_after_a_visible_member_uses_the_next_hidden_member_as_the_upper_bound() {
+    let r = grouped();
+    let mut display = Display::default();
+    display.toggle(Row::Section(WORK));
+    display.select(Some("sb".into()));
+    let rows = r.rows(&display);
+    let target = BotDrop::Insert {
+        anchor: 2,
+        after: true,
     };
-    assert_eq!(over(0, false), Some(0));
-    assert_eq!(over(1, true), Some(1));
-    assert_eq!(over(2, false), Some(0));
-    assert_eq!(over(3, true), Some(1));
-    assert_eq!(over(4, false), None);
-    assert_eq!(over(5, false), None);
+    let change = r.placement(&rows, "c", target).unwrap().unwrap();
+    let position = change.order.unwrap().position;
+    assert!("0000000000001" < position.as_str() && position.as_str() < "0000000000003");
+}
+
+#[test]
+fn stale_anchors_and_missing_predecessors_cannot_turn_into_front_insertions() {
+    let r = grouped();
+    let missing = Uuid::from_u128(9);
+    let target = BotDrop::Insert {
+        anchor: 2,
+        after: false,
+    };
+    for predecessor in [
+        Row::Section(missing),
+        Row::Bot(99),
+        Row::Saved(0, 0),
+        Row::Archived,
+    ] {
+        let rows = [Row::Bot(1), predecessor, Row::Section(EMPTY)];
+        assert!(r.placement(&rows, "c", target).unwrap().is_none());
+    }
+    let valid = [Row::Bot(1), Row::Section(WORK), Row::Section(EMPTY)];
+    assert!(r.placement(&valid, "c", target).unwrap().is_some());
+    assert!(r.placement(&valid[..2], "c", target).unwrap().is_none());
+    assert!(
+        r.placement(&valid[..2], "c", BotDrop::Header(EMPTY))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(r.section_index(EMPTY, WORK, false), Some(0));
+    assert_eq!(r.section_index(EMPTY, WORK, true), None);
+    assert_eq!(r.section_index(EMPTY, missing, false), None);
+    assert_eq!(r.section_index(missing, WORK, false), None);
 }
 
 #[test]

@@ -150,6 +150,20 @@ fn row_value(selected: bool, archived: bool, pinned: bool) -> Option<&'static st
     }
 }
 
+impl<H: AsRef<str>> LeadingIcon<H> {
+    pub(super) fn render(&self, cx: &App) -> gpui::AnyElement {
+        match self {
+            Self::Symbol(status) => status.icon().color(status.color(cx)).into_any_element(),
+            Self::Indicator(indicator) => Desk::chat_indicator(*indicator, cx),
+            Self::Harness(id) => desktop_icons::chat(id.as_ref()),
+            Self::WorkingTerminal => super::rows::starting(cx),
+            Self::Workspace => LEADING
+                .symbol("square.grid.2x2.fill", IconName::Grid2x2)
+                .into_any_element(),
+        }
+    }
+}
+
 impl WorkspaceRow<'_> {
     fn title(&self) -> &str {
         if self.workspace.name.is_empty() {
@@ -197,15 +211,7 @@ impl WorkspaceRow<'_> {
         if let Some(harness) = archive_harness {
             return desktop_icons::chat(harness);
         }
-        match self.activity.leading_icon(self.status) {
-            LeadingIcon::Symbol(status) => status.icon().color(status.color(cx)).into_any_element(),
-            LeadingIcon::Indicator(indicator) => Desk::chat_indicator(indicator, cx),
-            LeadingIcon::Harness(id) => desktop_icons::chat(id),
-            LeadingIcon::WorkingTerminal => super::rows::starting(cx),
-            LeadingIcon::Workspace => LEADING
-                .symbol("square.grid.2x2.fill", IconName::Grid2x2)
-                .into_any_element(),
-        }
+        self.activity.leading_icon(self.status).render(cx)
     }
 
     pub fn render(
@@ -311,6 +317,7 @@ impl Status {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Subtitle {
     text: String,
     status: Option<(String, Status)>,

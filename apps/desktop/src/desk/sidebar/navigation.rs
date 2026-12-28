@@ -3,12 +3,13 @@ use super::{
     groups::{Entry, pending_workspace},
     sections::Placement,
     tabs::{self, WorkspaceTabs},
+    tree,
 };
 use crate::desk::fleet::{PeerAction, PeerTarget};
 use desktop_core::{
     ConnectionId,
     navigation::{Navigation, Pane, Workspace},
-    sections::Order,
+    sections::{Changes, Order},
 };
 use desktop_inspector::AgentWorkspace;
 use gpui::{App, Context, Window};
@@ -30,21 +31,25 @@ pub(super) struct Location {
 pub(super) struct Row {
     pub at: Location,
     agent: Option<Rc<AgentWorkspace>>,
-    workspace: Option<Arc<WorkspaceTarget>>,
+    workspace: Arc<WorkspaceTarget>,
     pane: Option<Arc<PaneTarget>>,
 }
 
+#[derive(PartialEq, Eq)]
 struct WorkspaceTarget {
+    server: String,
     project: String,
     created_at: String,
     archive: Option<ArchiveTarget>,
 }
 
+#[derive(PartialEq, Eq)]
 struct ArchiveTarget {
     main: Option<String>,
     archived_at: Option<String>,
 }
 
+#[derive(PartialEq, Eq)]
 struct PaneTarget {
     id: String,
     created_at: String,
@@ -64,6 +69,12 @@ pub(super) enum Action {
         was_pinned: bool,
     },
     Move(Id, Option<Order>),
+    ReorderSibling {
+        origin: ConnectionId,
+        parent: Row,
+        anchor: Row,
+        after: bool,
+    },
     Assign(Option<Uuid>),
     CreateSection(String),
     ReorderTab {
@@ -92,15 +103,6 @@ impl Location {
             workspace: workspace.into(),
         }
     }
-
-    pub fn active(&self) -> Row {
-        Row {
-            at: self.clone(),
-            agent: None,
-            workspace: None,
-            pane: None,
-        }
-    }
 }
 
 impl Row {
@@ -108,14 +110,15 @@ impl Row {
         Self {
             at: Location::new(connection, &ws.id),
             agent: None,
-            workspace: Some(Arc::new(WorkspaceTarget {
+            workspace: Arc::new(WorkspaceTarget {
+                server: ws.server_id.clone(),
                 project: ws.project_id.clone(),
                 created_at: ws.created_at.clone(),
                 archive: ws.is_archived.then(|| ArchiveTarget {
                     main: ws.main_session_id.clone(),
                     archived_at: ws.archived_at.clone(),
                 }),
-            })),
+            }),
             pane: pane.map(|p| {
                 Arc::new(PaneTarget {
                     id: p.id.clone(),
@@ -133,10 +136,15 @@ impl Row {
         Some(row)
     }
 
+    pub(super) fn same_target(&self, other: &Self) -> bool {
+        self.at == other.at
+            && self.workspace == other.workspace
+            && self.pane == other.pane
+            && self.agent.as_ref().map(|a| a.host()) == other.agent.as_ref().map(|a| a.host())
+    }
+
     pub fn archived(&self) -> bool {
-        self.workspace
-            .as_ref()
-            .is_some_and(|ws| ws.archive.is_some())
+        self.workspace.archive.is_some()
     }
 
     pub fn is_agent(&self) -> bool {
@@ -145,6 +153,13 @@ impl Row {
 
     pub fn pane_id(&self) -> Option<&str> {
         self.pane.as_ref().map(|p| p.id.as_str())
+    }
+
+    pub(super) fn workspace_key(&self) -> Option<tree::Key<'_>> {
+        if self.is_agent() || self.pane.is_some() || self.archived() {
+            return None;
+        }
+        Some((&self.workspace.server, &self.at.workspace))
     }
 
     pub fn owner<'a>(&self, source: &'a Desk, cx: &'a App) -> Option<&'a Desk> {
@@ -177,6 +192,9 @@ impl Row {
         };
         ws.id == self.at.workspace
             && ws.server_id == machine
+            && self.workspace.server == ws.server_id
+            && self.workspace.project == ws.project_id
+            && self.workspace.created_at == ws.created_at
             && self.agent.as_ref().is_none_or(|agent| {
                 agent.connection() == self.at.connection
                     && agent
@@ -184,12 +202,8 @@ impl Row {
                         .is_some_and(|target| target.id == ws.id)
             })
             && ws.is_archived == self.archived()
-            && self.workspace.as_ref().is_none_or(|target| {
-                target.project == ws.project_id
-                    && target.created_at == ws.created_at
-                    && target.archive.as_ref().is_none_or(|archive| {
-                        archive.main == ws.main_session_id && archive.archived_at == ws.archived_at
-                    })
+            && self.workspace.archive.as_ref().is_none_or(|archive| {
+                archive.main == ws.main_session_id && archive.archived_at == ws.archived_at
             })
             && !nav
                 .project(&ws.project_id)
@@ -270,7 +284,11 @@ impl Request {
                 }
             }
             _ if desk.offline.is_some() => {}
-            Action::Restore | Action::Move(..) | Action::Assign(_) | Action::CreateSection(_)
+            Action::Restore
+            | Action::Move(..)
+            | Action::ReorderSibling { .. }
+            | Action::Assign(_)
+            | Action::CreateSection(_)
                 if desk.client.is_runner() => {}
             Action::Restore => {
                 if self.row.archived() {
@@ -313,6 +331,21 @@ impl Request {
             Action::Move(to, order) => {
                 desk.place_workspace(id.clone(), Placement::Drop(to.clone()), order.clone(), cx);
             }
+            Action::ReorderSibling {
+                origin,
+                parent,
+                anchor,
+                after,
+            } => match desk.sibling_order(*origin, &self.row, parent, anchor, *after, cx) {
+                Ok(Some(order)) => {
+                    desk.commit_sections(Ok(Changes::default()), Some(order), None, cx)
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    desk.notice = Some(error.to_string());
+                    cx.notify();
+                }
+            },
             Action::Assign(_) | Action::CreateSection(_)
                 if !desk.listing(cx).tree.is_root(&desk.machine.id, id) => {}
             Action::Assign(section) => {

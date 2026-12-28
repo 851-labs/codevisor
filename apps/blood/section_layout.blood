@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(std.Json) struct SectionRow { id: str, section: str }
+@derive(std.Json) struct SectionRow { id: str, section: str, fixed: bool = false }
 @derive(std.Json) struct SectionLayout {
     revision: str
     sections: Vec<SidebarSection>

@@ -63,7 +63,8 @@ fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, p
     let hover = !section.is_empty() && v.hover_within(workspace_list_id(s).index(i))
     let top: f32 = if position == .Following { 12.0 } else { 11.0 }
     let pad = ui.Insets { left: 12.0, right: 12.0, top, bottom: if position == .Bot { 5.0 } else { 4.0 } }
-    v.row_ix(i, ui.Box { h: .Fixed(top + 20.0), align: .Center, pad }) { mut v =>
+    let style = v.style(ui.Style { opacity: drag_opacity(s, .Section, section) })
+    v.row_ix(i, ui.Box { h: .Fixed(top + 20.0), align: .Center, pad, style }) { mut v =>
         if !section.is_empty() {
             if s.bots { v.on_click(.Bot { action: .Toggle { section: section.clone() } }) }
             else { v.on_click(.ToggleSection { key: section.clone() }) }
@@ -78,6 +79,7 @@ fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, p
     if !s.bots && !s.navigation.section_revision.is_empty() && section.starts_with("section:") {
         let heading = section.clone()
         v.on_input(|move event| section_context(move event, heading, ""))
+        drag_sidebar_row(s, SidebarItem { kind: .Section, id: section.clone() }, mut v)
     }
 }
 
