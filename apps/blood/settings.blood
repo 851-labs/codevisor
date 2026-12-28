@@ -6,11 +6,21 @@ namespace codevisor
     ask_working: bool = true
     appearance: str = "system"
     sidebar_grouping: str = "automatic"
+    sidebar_pr: Option<bool> = .None
+    sidebar_machine: Option<bool> = .None
+    sidebar_status: Option<bool> = .None
+    sidebar_project: Option<bool> = .None
+    sidebar_branch: Option<bool> = .None
+    sidebar_handle: Option<bool> = .None
 }
 
 @derive(std.Json) struct PreferenceWrite { key: str, value: str }
 
-@derive(Copy, Eq) enum PreferenceKey { MenuBar, Quit, Working, System, Light, Dark, Group { by: SidebarGrouping } }
+@derive(Copy, Eq) enum PreferenceKey {
+    MenuBar, Quit, Working, System, Light, Dark
+    Group { by: SidebarGrouping }
+    Property { item: SidebarProperty, shown: bool }
+}
 @derive(Copy, Eq) enum ExitChoice { None, Working, Quit, Unsaved, Confirmed }
 
 @derive(Copy, Eq) enum SettingsAction {
@@ -90,6 +100,7 @@ priv fn preference_change(p: GeneralPreferences, key: PreferenceKey) -> Preferen
         .Light => PreferenceWrite { key: "appearance", value: "light" }
         .Dark => PreferenceWrite { key: "appearance", value: "dark" }
         .Group { by } => PreferenceWrite { key: "sidebar_grouping", value: by.value() }
+        .Property { item, shown } => PreferenceWrite { key: item.key(), value: if shown { "true" } else { "false" } }
     }
 }
 
@@ -101,7 +112,11 @@ priv fn value_matches(p: GeneralPreferences, change: PreferenceWrite) -> bool {
     let enabled = value == "true"
     if change.key == "menu_bar" { return p.menu_bar == enabled }
     if change.key == "ask_quit" { return p.ask_quit == enabled }
-    change.key == "ask_working" && p.ask_working == enabled
+    if change.key == "ask_working" { return p.ask_working == enabled }
+    for item in SIDEBAR_PROPERTIES {
+        if change.key == item.key() { return item.saved(p) == .Some(enabled) }
+    }
+    false
 }
 
 fn set_preference(mut settings: SettingsState, key: PreferenceKey) {
@@ -118,6 +133,7 @@ fn set_preference(mut settings: SettingsState, key: PreferenceKey) {
             .Quit => settings.prefs.ask_quit = !settings.prefs.ask_quit
             .Working => settings.prefs.ask_working = !settings.prefs.ask_working
             .Group { .. } => settings.prefs.sidebar_grouping = move write.value
+            .Property { item, shown } => item.set(mut settings.prefs, shown)
             _ => settings.prefs.appearance = move write.value
         }
     }

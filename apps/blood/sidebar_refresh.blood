@@ -18,6 +18,8 @@ namespace codevisor
 @derive(std.Json) struct WorkspaceMarks {
     id: str
     name: str = ""
+    branch: str = ""
+    pull_request: Option<SidebarPullRequest> = .None
     main_session_id: str = ""
     mark: str = ""
     home: str = ""
@@ -32,6 +34,11 @@ priv fn install_marks(mut w: Workspace, marks: WorkspaceMarks) -> bool {
         w.mark = marks.mark.clone()
         w.status = marks.status.clone()
         w.working_since_ms = marks.working_since_ms
+    }
+    if !w.archived && (w.branch != marks.branch || w.pull_request != marks.pull_request) {
+        w.branch = marks.branch.clone()
+        w.pull_request = marks.pull_request.clone()
+        changed = true
     }
     if rename_projection(mut w, marks.name, marks.main_session_id) { changed = true }
     if w.home is .Some(home) && home.mark != marks.home {
@@ -92,12 +99,13 @@ priv fn redraw_activity(s: State, before: i64, animate: bool) -> bool {
         if s.workspace is .Some(i) && s.tab is .Some(j) && s.navigation.workspaces[i].tabs[j].detail == "working" { return true }
     }
     if !sidebar_in_use(s) { return false }
+    let status = SidebarProperty.Status.shown(s)
     for i in 0..s.navigation.workspaces.len() {
         let visible = workspace_rows(s, i)
         if !visible.visible { continue }
         let w = s.navigation.workspaces[i]
         if animate && w.mark == "working" { return true }
-        if w.working_since_ms > 0 && status_text(w, before) != status_text(w, s.navigation.observed_ms) { return true }
+        if status && w.working_since_ms > 0 && status_text(w, before) != status_text(w, s.navigation.observed_ms) { return true }
         if !animate { continue }
         for j in 0..w.tabs.len() {
             if !visible.shows(j) { continue }

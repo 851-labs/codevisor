@@ -3,7 +3,7 @@ mod saved;
 use super::keyboard::{Controls, Frame, Key, RowControls, SidebarButton};
 use super::{
     Action, Desk, Id, Menu, Row, Target, groups,
-    tabs::SidebarTab,
+    tabs::{ProjectNames, SidebarTab},
     workspace::{Subtitle, WorkspaceRow},
 };
 use crate::{
@@ -18,7 +18,7 @@ use gpui_component::{ActiveTheme, menu::ContextMenuExt, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 use layout::accessory;
 pub(super) use layout::{LEADING, Label, TRAILING, Trailing, action_button};
-use std::time::Duration;
+use std::{cell::LazyCell, time::Duration};
 
 const INDENT: f32 = 8.;
 
@@ -163,6 +163,13 @@ impl Desk {
         let mut elements = Vec::new();
         let listing = self.listing(cx);
         let indices = self.sidebar_indices(cx);
+        let projects = LazyCell::new(|| {
+            ProjectNames::new(
+                indices
+                    .iter()
+                    .map(|(&server, (desk, _))| (server, &desk.nav)),
+            )
+        });
         let statuses = super::activity::StatusIndex::new(&indices, cx);
         let lookup = |server: &str, connection, id: &str| {
             let (owner, index) = indices.get(server)?;
@@ -247,15 +254,13 @@ impl Desk {
                 let git = git_rows.get(desk, workspace);
                 let activity = index.activity.for_workspace(desk, workspace, lookup);
                 let status = statuses.resolve(activity);
-                let label = status
-                    .filter(|_| state.row_details.contains(&RowDetail::Status))
-                    .map(|status| clock.label(status));
+                let label = groups::row_status(state, status)
+                    .map(|status| (clock.label(status).into_owned(), status));
                 let text = groups::subtitle(
                     state,
                     workspace,
-                    label.as_deref(),
-                    tabs.project,
-                    matches!(group.id, Id::Project(_)),
+                    &group.id,
+                    || projects.name(workspace),
                     git.branch.as_deref(),
                 );
                 let controls = frame.entry(
@@ -279,12 +284,7 @@ impl Desk {
                     show_machine,
                     can_pin: listing.tree.can_pin(&workspace.server_id, &workspace.id),
                 }
-                .render(
-                    &tabs,
-                    Subtitle::new(text, label.as_deref(), status, cx),
-                    controls,
-                    cx,
-                );
+                .render(&tabs, Subtitle::new(text, label), controls, cx);
                 let line = position(line);
                 let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
                     line

@@ -22,6 +22,7 @@ struct SidebarIcons {
     dark: Option<bool> = .None
     generation: u64 = 0
     masks: Vec<SidebarMask> = []
+    git: GitImages = GitImages {}
     compose: TemplateImage = TemplateImage {}
     heading: TemplateImage = TemplateImage {}
     badge: TemplateImage = TemplateImage {}
@@ -121,6 +122,7 @@ priv fn sidebar_masks(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
 
 fn prepare_list_icons(mut s: State, mut window: ui.Window, scale: u64) -> bool needs { ui.WindowHost, SystemAppearance } {
     let changed = sidebar_masks(mut s, mut window)
+    changed = prepare_git_images(mut s, mut window) || changed
     let style = SymbolStyle { scale, points: 13.0, side: 18, weight: 0u8 }
     let current = s.workspace is .None
     let backdrop = if current { s.colors.selected } else { s.colors.panel }

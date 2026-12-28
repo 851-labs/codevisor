@@ -5,12 +5,13 @@ mod saved;
 
 use super::{
     Desk,
+    activity::Status,
     tree::{self, Tree},
 };
 use crate::{
     desk::pending::PendingRow,
     profile::{
-        Preferences, RowDetail, ServerState,
+        Grouping, Preferences, RowDetail, ServerState,
         sidebar::workspaces::{Offer, Request},
     },
 };
@@ -439,23 +440,30 @@ pub(super) fn order(
     }))
 }
 
-pub(super) fn subtitle(
+pub(super) fn row_status(state: &ServerState, status: Option<Status>) -> Option<Status> {
+    status.filter(|_| state.row_details.contains(&RowDetail::Status))
+}
+
+pub(super) fn subtitle<'a>(
     state: &ServerState,
     ws: &Workspace,
-    activity: Option<&str>,
-    project: &str,
-    names_project: bool,
+    group: &Id,
+    project_name: impl FnOnce() -> Option<&'a str>,
     branch: Option<&str>,
 ) -> String {
+    let shows = |detail| state.row_details.contains(&detail);
+    let names_project =
+        state.grouping == Grouping::Project && *group != Id::Pinned && !ws.is_archived;
+    let project = if shows(RowDetail::Project) && !names_project {
+        project_name()
+    } else {
+        None
+    };
+    let branch = branch.filter(|_| shows(RowDetail::Branch));
+    let handle = (shows(RowDetail::Handle) && ws.handle != ws.name).then_some(ws.handle.as_str());
+
     let mut parts = Vec::new();
-    for detail in &state.row_details {
-        let value = match detail {
-            RowDetail::Project if !names_project => project,
-            RowDetail::Branch => branch.unwrap_or(""),
-            RowDetail::Handle if ws.handle != ws.name => &ws.handle,
-            RowDetail::Status => activity.unwrap_or(""),
-            _ => "",
-        };
+    for value in [project, branch, handle].into_iter().flatten() {
         if !value.is_empty() && !parts.contains(&value) {
             parts.push(value);
         }

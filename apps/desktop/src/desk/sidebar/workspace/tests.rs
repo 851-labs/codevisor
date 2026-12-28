@@ -143,3 +143,28 @@ fn the_spoken_value_exposes_selection_and_archive_even_before_old_pins_are_remov
         assert_eq!(row_value(false, true, pinned), Some("Archived"));
     }
 }
+
+#[test]
+fn only_metadata_shrinks_when_the_workspace_has_a_status() {
+    let ink = gpui::rgb(0x7f7f7f);
+    let mut status = super::status_label("Needs Approval".into(), ink.into());
+    let mut details = super::detail_label(" · Folder · feature/long-branch-name".into());
+    assert_eq!(status.style().flex_shrink, Some(0.));
+    assert_eq!(details.style().overflow.x, Some(Overflow::Hidden));
+    assert_ne!(details.style().flex_shrink, Some(0.));
+}
+
+#[test]
+fn untruncated_status_survives_missing_or_identically_named_metadata() {
+    use super::{Status, Subtitle};
+    let working = || Some(("Working".into(), Status::Working(None)));
+    let line = Subtitle::new("Working · 菜園".into(), working());
+    assert_eq!(line.status, working());
+    assert_eq!(line.text, " · Working · 菜園");
+    let status_only = Subtitle::new(String::new(), working());
+    assert!(status_only.text.is_empty() && status_only.has_content());
+    let hidden = Subtitle::new("Working".into(), None);
+    assert_eq!(hidden.text, "Working");
+    assert!(hidden.status.is_none());
+    assert!(!Subtitle::new(String::new(), None).has_content());
+}

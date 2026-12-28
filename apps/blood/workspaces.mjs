@@ -1,6 +1,7 @@
 import { documentRoute, documentTab } from "./documents.mjs"
 import { chatCheckout } from "./inspector.mjs"
 import { validId } from "./records.mjs"
+import { sidebarGit } from "./sidebar-git.mjs"
 
 export function unique(rows, key = "id") {
   const byId = new Map()
@@ -24,8 +25,13 @@ export function display(text) {
 
 export const workspaceTabLimit = 64
 
+export function workspaceGit(info, navigation) {
+  return sidebarGit(info, navigation, { unique, display })
+}
+
 export function projectNavigation(info, navigation) {
   const { sessions, busyOwners, mainChat } = workspaceSessions(navigation, info.id)
+  const git = workspaceGit(info, navigation)
   const listedPanes = navigation.panes ?? []
   const sessionLinks = listedPanes.filter((pane) => pane?.resourceKind === "session")
   const sessionPanes = new Set(unique(sessionLinks, "resourceId"))
@@ -117,6 +123,7 @@ export function projectNavigation(info, navigation) {
         handle: display(w.handle),
         tabs: tabs.filter((tab) => tab !== home),
         home,
+        ...git.fields(w),
         ...workspaceIndicators(main, busyOwners, tabs)
       }
     })

@@ -1,0 +1,232 @@
+namespace codevisor
+
+priv fn property_example() -> State {
+    let pr = SidebarPullRequest { number: 73, state: "open", checks: "passing" }
+    let active = Workspace {
+        id: "garden", project: "Replica", project_title: "Garden", project_group: "garden"
+        branch: "herbs", name: "Directions", handle: "balcony", pinnable: true
+        pull_request: .Some(move pr), mark: "working", status: "working"
+        heading: "Favorites", section: "section:top"
+    }
+    State { navigation: Navigation { machine: "Mini", symbol: "macmini", workspaces: [move active] } }
+}
+
+test "Sidebar properties prefer explicit choices over synced defaults independently" {
+    let s = property_example()
+    for item in SIDEBAR_PROPERTIES { assert item.shown(s) == (item != .Branch) }
+    s.navigation.row_details = SidebarDetails { project: false, branch: true }
+    assert !SidebarProperty.Project.shown(s) && SidebarProperty.Branch.shown(s)
+    for item in SIDEBAR_PROPERTIES {
+        let shown = !item.shown(s)
+        change_property(mut s, item, shown)
+        assert item.shown(s) == shown && item.saved(s.settings.prefs) == .Some(shown)
+    }
+    assert s.navigation.row_details.branch && !s.navigation.row_details.project
+    let version = s.settings.revision
+    change_property(mut s, .Branch, false)
+    assert s.settings.revision == version
+    s.settings.locked = true
+    change_property(mut s, .Branch, true)
+    assert !SidebarProperty.Branch.shown(s)
+    s.settings.locked = false
+    s.bots = true
+    change_property(mut s, .Branch, true)
+    assert !SidebarProperty.Branch.shown(s)
+}
+
+test "Sidebar properties preserve subtitle order and deduplicate only visible details" {
+    let s = property_example()
+    let w = s.navigation.workspaces[0].clone()
+    assert subtitle(w) == "Garden · balcony"
+    let all = SidebarDetails { branch: true }
+    assert subtitle(w, false, all) == "Garden · herbs · balcony"
+    assert subtitle(w, true, all) == "herbs · balcony"
+    w.branch = "Garden"
+    assert subtitle(w, false, all) == "Garden · balcony"
+    assert subtitle(w, true, all) == "Garden · balcony"
+    w.branch = "balcony"
+    assert subtitle(w, false, all) == "Garden · balcony"
+    assert subtitle(w, false, SidebarDetails { project: false }) == "balcony"
+    w.handle = "Directions"
+    assert subtitle(w, true).is_empty()
+    w.branch = "Working"
+    assert subtitle(w, true, all) == "Working"
+}
+
+test "Sidebar properties control the second line independently from status and Git indicators" {
+    let s = property_example()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let row = workspace_list_id(s).child("garden")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(row) is .Some(r) && r.h == 41.0
+    assert scene.rect_of(row.child("detail").child("subtitle").child("status")) is .Some
+    assert scene.a11y.speak(row.child("pull-request")).contains("Pull request 73, Open, checks passing")
+    let .Some(pr) = scene.rect_of(row.child("pull-request")) else { assert false; return }
+    assert pr.w == 16.0 && pr.h == 16.0
+    assert scene.rect_of(row.child("machine")) is .Some(icon) && icon.x == pr.right() + 7.0
+    change_property(mut s, .Handle, false)
+    change_property(mut s, .Status, false)
+    set_preference(mut s.settings, .Group { by: .Project })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(row) is .Some(r) && r.h == 28.0
+    assert scene.rect_of(row.child("working")) is .Some
+    assert scene.a11y.speak(row).contains("Working")
+    assert scene.rect_of(row.child("detail").child("subtitle")) is .None
+    s.navigation.pinned = ["garden"]
+    change_property(mut s, .Machine, false)
+    change_property(mut s, .PullRequest, false)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(row) is .Some(r) && r.h == 41.0
+    assert scene.rect_of(row.child("detail").child("project")) is .Some
+    assert scene.rect_of(row.child("pull-request")) is .None && scene.rect_of(row.child("machine")) is .None
+}
+
+test "Sidebar PR badges match Swift state precedence, check colors and descriptions" {
+    let pr = SidebarPullRequest { number: 7, state: "open" }
+    assert pr.symbol() == "pull-request" && pr.description() == "Pull request 7, Open"
+    assert git_tint(pr.symbol(), true) == 0x3fb950
+    pr.checks = "passing"
+    assert pr.symbol() == "branch-check" && git_tint(pr.symbol(), false) == 0x1a7f37
+    pr.checks = "pending"
+    assert pr.symbol() == "branch-dot" && git_tint(pr.symbol(), true) == 0xd29922
+    assert pr.description().contains("checks running")
+    pr.checks = "failing"
+    assert pr.symbol() == "branch-x" && git_tint(pr.symbol(), false) == 0xcf222e
+    pr.draft = true
+    assert pr.symbol() == "pull-request-draft" && git_tint(pr.symbol(), true) == 0x8b949e
+    assert pr.description() == "Pull request 7, Draft, checks failing"
+    pr.state = "closed"
+    assert pr.symbol() == "pull-request-closed" && git_tint(pr.symbol(), true) == 0xf85149
+    pr.state = "merged"
+    assert pr.symbol() == "merge" && git_tint(pr.symbol(), false) == 0x8250df
+}
+
+test "Sidebar properties apply Git-only refreshes and remove stale details without clearing archive metadata" {
+    let s = property_example()
+    s.navigation.workspaces[0].mark = ""
+    s.navigation.workspaces[0].status = ""
+    let archived = s.navigation.workspaces[0].clone()
+    archived.id = "old"
+    archived.archived = true
+    s.navigation.workspaces.push(move archived)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let pr = SidebarPullRequest { number: 73, state: "merged" }
+    let update = WorkspaceMarks { id: "garden", branch: "main", pull_request: .Some(move pr) }
+    s.pulse.pending = true
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, sidebar: [move update], observed_ms: 10 }) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 10)
+    assert s.navigation.workspaces[0].branch == "main"
+    assert s.navigation.workspaces[0].pull_request is .Some(request) && request.state == "merged"
+    s.pulse.pending = true
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, sidebar: [], observed_ms: 11 }) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 11)
+    assert s.navigation.workspaces[0].branch.is_empty() && s.navigation.workspaces[0].pull_request is .None
+    assert s.navigation.workspaces[1].branch == "herbs" && s.navigation.workspaces[1].pull_request is .Some
+}
+
+test "Sidebar properties await the exact local profile receipt before showing the change" {
+    let s = property_example()
+    s.settings = initial_settings(.Some(GeneralPreferences {}), false, .None)
+    s.navigation.row_details.branch = true
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    for ok in [false, true] {
+        change_property(mut s, .Branch, false)
+        change_property(mut s, .Project, false)
+        assert s.settings.write is .Some(write) && write.key == "sidebar_branch" && write.value == "false"
+        preferences_tick(mut s.settings, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(line) && line.contains("sidebar_branch") && line.contains("false")
+        assert SidebarProperty.Branch.shown(s) && SidebarProperty.Project.shown(s)
+        let saved = if ok { GeneralPreferences { sidebar_branch: .Some(false) } } else { GeneralPreferences {} }
+        let reply = Reply { route: "@preferences", ok: true, key: "sidebar_branch", preferences: .Some(move saved) }
+        assert replies.try_send(move reply) is .Ok
+        preferences_tick(mut s.settings, requests, replies, true, mut cmds)
+        assert s.settings.write is .None && SidebarProperty.Branch.shown(s) == !ok
+        assert s.settings.error.is_empty() == ok
+    }
+}
+
+test "Sidebar Properties menus fit both edges and match the native positions on a compact window" {
+    for left in [true, false] {
+        let s = property_example()
+        let scene = ui.Scene.new<Msg>(420.0, 320.0)
+        let host = ui.FakeShell {}
+        let x: f32 = if left { 7.0 } else { 417.0 }
+        let y: f32 = if left { 104.0 } else { 316.0 }
+        let _ = on(mut s, .SidebarMenu { action: .Open { x, y } }, ui.Cmds.new<Msg>())
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let base = ui.key("root").child("sidebar-options")
+        let main = base.child("parent").child("menu")
+        let sub = base.child("sub").child("menu")
+        assert scene.rect_of(sub) is .None
+        scene.input_with(mut s, .Activate { id: main.child("properties") }, draw, on)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert s.picker.sidebar == .Properties
+        let .Some(parent) = scene.rect_of(main) else { assert false; return }
+        let .Some(rect) = scene.rect_of(sub) else { assert false; return }
+        assert parent.w == 173.0 && parent.h == 58.0
+        assert rect.w == 118.0 && rect.h == 165.0
+        assert rect.y >= 8.0 && rect.bottom() <= 312.0 && rect.x >= 8.0 && rect.right() <= 412.0
+        if left { assert rect.x == parent.right() - 5.0 && rect.y == parent.y + 24.0 }
+        else { assert rect.right() == parent.x + 5.0 }
+        assert scene.a11y.node(main.child("properties")) is .Some(node) && node.flags & ui.EXPANDED != 0
+        assert scene.rect_of(sub.child("divider")) is .Some(divider) && divider.h == 11.0
+        for i in 0..SIDEBAR_PROPERTIES.len() {
+            let item = SIDEBAR_PROPERTIES[i]
+            let id = sub.child(item.key())
+            let offset: f32 = if i >= 2 { 11.0 } else { 0.0 }
+            assert scene.rect_of(id) is .Some(r) && r.h == 24.0 && r.y == rect.y + 5.0 + 24.0 * i.to_f32() + offset
+            assert scene.a11y.speak(id).contains(item.title())
+            assert scene.a11y.node(id) is .Some(node) && (node.flags & ui.SELECTED != 0) == item.shown(s)
+        }
+        scene.input_with(mut s, .Activate { id: sub.child("sidebar_branch") }, draw, on)
+        assert s.menu == .Closed && s.settings.prefs.sidebar_branch == .Some(true)
+    }
+}
+
+test "Sidebar Properties arrows, Space, Escape and stale events respect the visible menu" {
+    let s = property_example()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = on(mut s, .SidebarMenu { action: .Open { x: 7.0, y: 598.0 } }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .SidebarMenu { action: .Set { item: .Branch, shown: true } }, ui.Cmds.new<Msg>())
+    assert s.menu == .SidebarOptions && s.settings.prefs.sidebar_branch is .None
+    for key in [ui.KeyIn.Up, .Right, .Left, .Enter, .Escape, .Space, .Up, .Up] {
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        scene.input_with(mut s, .Key { key }, draw, on)
+    }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.picker.sidebar == .Properties && s.picker.active == .Some(4)
+    let sub = ui.key("root").child("sidebar-options").child("sub").child("menu")
+    assert scene.rect_of(sub) is .Some(r) && r.x == 176.0 && r.y == 616.0
+    scene.input_with(mut s, .Key { key: .Space }, draw, on)
+    assert s.menu == .Closed && s.settings.prefs.sidebar_branch == .Some(true)
+    let _ = on(mut s, .SidebarMenu { action: .Set { item: .Branch, shown: false } }, ui.Cmds.new<Msg>())
+    assert s.settings.prefs.sidebar_branch == .Some(true)
+}
+
+test "Sidebar Properties palette choices stay scoped to the current settings" {
+    let s = property_example()
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    s.commands.filter("Show Branch in Sidebar")
+    assert s.commands.visible.len() == 1
+    let version = s.commands.version
+    let _ = on(mut s, .Commands { action: .Run { version, index: 0 } }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.settings.prefs.sidebar_branch == .Some(true)
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    s.commands.filter("Hide Branch in Sidebar")
+    assert s.commands.visible.len() == 1
+    let _ = on(mut s, .Commands { action: .Run { version, index: 0 } }, ui.Cmds.new<Msg>())
+    assert s.settings.prefs.sidebar_branch == .Some(true)
+    s.bots = true
+    for command in command_catalog(s) { assert !(command.target is .Property) }
+}

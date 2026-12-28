@@ -1,14 +1,19 @@
-use super::{Desk, activity::ActivityIndex};
+use super::{Desk, activity::ActivityIndex, groups::repo};
 use crate::{
     desk::workspace::is_primary,
     layout::{Layout, Tree},
 };
-use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
+use desktop_core::navigation::{Navigation, Pane, Project, Session, Workspace};
 use std::collections::HashMap;
+
+#[derive(Default)]
+pub(super) struct ProjectNames<'a> {
+    members: HashMap<(&'a str, &'a str), &'a Project>,
+    primary: HashMap<&'a str, (&'a str, &'a Project)>,
+}
 
 pub(super) struct TabIndex<'a> {
     panes: HashMap<&'a str, &'a Pane>,
-    projects: HashMap<&'a str, &'a str>,
     chats: HashMap<&'a str, Vec<&'a Pane>>,
     pub activity: ActivityIndex<'a>,
 }
@@ -23,8 +28,40 @@ pub(super) struct WorkspaceTabs<'a> {
     archived: bool,
     pub archive_harness: Option<&'a str>,
     pub main: Option<&'a Pane>,
-    pub project: &'a str,
     pub side: Vec<SidebarTab<'a>>,
+}
+
+impl<'a> ProjectNames<'a> {
+    pub fn new(sources: impl IntoIterator<Item = (&'a str, &'a Navigation)>) -> Self {
+        let mut names = Self::default();
+        for (server, nav) in sources {
+            for project in &nav.projects {
+                names.insert(server, project);
+            }
+        }
+        names
+    }
+
+    pub fn name(&self, ws: &Workspace) -> Option<&'a str> {
+        let key = (ws.server_id.as_str(), ws.project_id.as_str());
+        let project = *self.members.get(&key)?;
+        let primary = repo(project)
+            .and_then(|key| self.primary.get(key))
+            .map_or(project, |&(_, primary)| primary);
+        Some(&primary.name)
+    }
+
+    fn insert(&mut self, server: &'a str, project: &'a Project) {
+        self.members.entry((server, &project.id)).or_insert(project);
+        let Some(key) = repo(project) else {
+            return;
+        };
+        let primary = self.primary.entry(key).or_insert((server, project));
+        let (other, current) = *primary;
+        if (&project.created_at, server, &project.id) < (&current.created_at, other, &current.id) {
+            *primary = (server, project);
+        }
+    }
 }
 
 pub(in crate::desk) fn visible_side_tab<'a>(
@@ -115,11 +152,6 @@ impl<'a> TabIndex<'a> {
             }
         }
         Self {
-            projects: nav
-                .projects
-                .iter()
-                .map(|p| (p.id.as_str(), p.name.as_str()))
-                .collect(),
             panes,
             chats,
             activity: ActivityIndex::new(nav),
@@ -157,11 +189,6 @@ impl<'a> TabIndex<'a> {
             archived: ws.is_archived,
             archive_harness: self.archive_harness(ws),
             main: None,
-            project: self
-                .projects
-                .get(ws.project_id.as_str())
-                .copied()
-                .unwrap_or_default(),
             side: Vec::new(),
         };
         let Some(layout) = layout else {

@@ -73,12 +73,22 @@ async function harnessArt() {
       return []
     }
   }
-  const [artwork, branch_art, new_bot_art] = await Promise.all([
+  const symbolsForPR = [
+    "pull-request",
+    "pull-request-draft",
+    "pull-request-closed",
+    "merge",
+    "branch-check",
+    "branch-x",
+    "branch-dot"
+  ]
+  const [artwork, branch_art, new_bot_art, pull_request_art] = await Promise.all([
     Promise.all(harnesses.map((id) => mask("harness-" + id))),
     mask("git-branch"),
-    newBotMask(sharp, repo)
+    newBotMask(sharp, repo),
+    Promise.all(symbolsForPR.map(async (name) => ({ name, mask: await mask("git-" + name) })))
   ])
-  return { harnesses, artwork, branch_art, new_bot_art }
+  return { harnesses, artwork, branch_art, new_bot_art, pull_request_art }
 }
 
 function run(program, args, input, libraries = []) {

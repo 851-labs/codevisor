@@ -15,6 +15,33 @@ export function sidebarGrouping(info, preferences, roster) {
   return multipleMachines(info, roster) ? "machine" : "flat"
 }
 
+export function sidebarProperties(preferences) {
+  const legacy = preference(preferences, "sidebar.rowDetails")?.value
+  const saved =
+    Array.isArray(legacy) && legacy.every((item) => typeof item === "string")
+      ? new Set(legacy)
+      : undefined
+
+  function shown(key) {
+    const current = preference(preferences, "sidebar.rowDetail." + key)?.value
+    if (typeof current === "boolean") return current
+    if (key === "handle") {
+      const worktree = preference(preferences, "sidebar.rowDetail.worktree")?.value
+      if (typeof worktree === "boolean") return worktree
+    }
+    if (saved) return saved.has(key) || (key === "handle" && saved.has("worktree"))
+    return key !== "branch"
+  }
+  return {
+    pr: shown("pullRequest"),
+    machine: shown("machine"),
+    status: shown("status"),
+    project: shown("project"),
+    branch: shown("branch"),
+    handle: shown("handle")
+  }
+}
+
 export function assignProjectGroups(rows, info, navigation, preferences, choices = []) {
   if (!Array.isArray(rows) || !localServer(info) || !snapshot(navigation, info)) return
 

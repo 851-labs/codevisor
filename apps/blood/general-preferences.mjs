@@ -10,7 +10,16 @@ const maxRequestBytes = 256
 const requestFields = ["key", "value"]
 const defaults = { menu_bar: false, ask_quit: true, ask_working: true, appearance: "system" }
 const requiredKeys = Object.keys(defaults)
-const preferenceKeys = new Set([...requiredKeys, "sidebar_grouping"])
+const preferenceKeys = new Set([
+  ...requiredKeys,
+  "sidebar_grouping",
+  "sidebar_pr",
+  "sidebar_machine",
+  "sidebar_status",
+  "sidebar_project",
+  "sidebar_branch",
+  "sidebar_handle"
+])
 const appearances = ["system", "light", "dark"]
 const switches = [true, false]
 

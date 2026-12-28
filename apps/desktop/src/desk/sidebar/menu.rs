@@ -1,6 +1,8 @@
-use super::{Action, Row, groups::Id, workspace::pin_menu_item};
-use crate::profile::{Grouping, RowDetail};
-use gpui::{Context, Window};
+mod options;
+
+use super::{Action, Row, workspace::pin_menu_item};
+use gpui::{Context, ParentElement, Styled, Window, px};
+use gpui_component::Icon;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit_assets::IconName;
 use uuid::Uuid;
@@ -28,12 +30,19 @@ impl Placement {
     }
 }
 
+fn option_icon(name: IconName) -> Icon {
+    Icon::new(name).size(px(14.)).my(px(5.)).mr(px(2.))
+}
+
 impl Menu {
     fn create(&self) -> PopupMenuItem {
-        self.item("New Section…", move |desk, window, cx| {
+        let label = "New Section…";
+        let item = PopupMenuItem::element(move |_, _| desktop_ui::row().h(px(24.)).child(label))
+            .accessibility_label(label)
+            .icon(option_icon(IconName::FolderPlus));
+        self.bind(item, move |desk, window, cx| {
             desk.section_prompt(None, None, window, cx)
         })
-        .icon(IconName::FolderPlus)
     }
 
     pub fn sidebar(
@@ -47,58 +56,23 @@ impl Menu {
         };
         self.cover_browser(cx);
         let desk = owner.read(cx);
-        let selected = desk.sidebar_grouping(cx);
-        let details = desk.sidebar_host(cx).state.row_details.clone();
-        let grouping = self.clone();
-        let rows = self.clone();
-        menu.item(self.create().disabled(!desk.editable()))
-            .separator()
-            .submenu("Grouping", w, cx, move |mut menu, _, _| {
-                for (option, title) in [
-                    (Grouping::Flat, "None"),
-                    (Grouping::Project, "Project"),
-                    (Grouping::Machine, "Machine"),
-                ] {
-                    menu = menu.item(
-                        grouping
-                            .item(title, move |desk, _, cx| {
-                                desk.edit_sidebar(cx, |state| {
-                                    state.grouping = option;
-                                    state.grouping_explicit = true;
-                                    state.collapsed.remove(&Id::List.key());
-                                });
-                            })
-                            .checked(selected == option),
-                    );
-                }
-                menu
-            })
-            .submenu("Row Details", w, cx, move |mut menu, _, _| {
-                for detail in RowDetail::ALL {
-                    let label = match detail {
-                        RowDetail::PullRequest => "PR",
-                        RowDetail::Machine => "Machine",
-                        RowDetail::Status => "Status",
-                        RowDetail::Project => "Project",
-                        RowDetail::Branch => "Branch",
-                        RowDetail::Handle => "Handle",
-                    };
-                    if detail == RowDetail::Status {
-                        menu = menu.separator();
-                    }
-                    menu = menu.item(
-                        rows.item(label, move |desk, _, cx| {
-                            desk.edit_sidebar(cx, |state| {
-                                if !state.row_details.remove(&detail) {
-                                    state.row_details.insert(detail);
-                                }
-                            });
-                        })
-                        .checked(details.contains(&detail)),
-                    );
-                }
-                menu
-            })
+        let submenus = options::submenus(desk.sidebar_grouping(cx), &desk.sidebar_host(cx).state);
+        let mut menu = menu
+            .min_w(px(173.))
+            .accessibility_label("Sidebar")
+            .item(self.create().disabled(!desk.editable()))
+            .separator();
+        for submenu in submenus {
+            let actions = self.clone();
+            menu = menu.submenu_with_icon(
+                Some(option_icon(submenu.icon)),
+                submenu.label,
+                w,
+                cx,
+                move |menu, _, _| submenu.populate(menu, &actions),
+            );
+        }
+        menu
     }
 
     fn row_item(

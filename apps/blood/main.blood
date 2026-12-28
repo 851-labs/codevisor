@@ -388,7 +388,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         file_transfer_controls(s, mut v)
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
-        if s.menu == .Grouping { grouping_menu(s, mut v) }
+        if s.menu == .SidebarOptions { sidebar_menu(s, mut v) }
         if s.menu == .BotEditor { bot_form_view(s, mut v) }
         if s.menu == .AddProject { project_sheet(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }

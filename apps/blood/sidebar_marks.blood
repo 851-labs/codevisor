@@ -24,12 +24,13 @@ fn row_state(status: str, mark: str) -> str {
     ""
 }
 
-fn describe_workspace_row(mut v: ui.View<Msg>, title: str, status: str, mark: str, selected: bool) {
+fn describe_workspace_row(mut v: ui.View<Msg>, title: str, status: str, mark: str, selected: bool, details: str = "") {
     let value = row_state(status, mark)
     let name = title.clone()
     if !status.is_empty() { name.push(", ${status}") }
     if !value.is_empty() { name.push(", ${value}") }
-    v.describe(selection_flags(selected), if value.is_empty() { "" } else { name })
+    if !details.is_empty() { name.push(", ${details}") }
+    v.describe(selection_flags(selected), if value.is_empty() && status.is_empty() { "" } else { name })
     v.describe_click_label(name)
 }
 
@@ -51,11 +52,18 @@ priv fn status_color(colors: Palette, status: str) -> u32 {
     colors.secondary_label
 }
 
-fn subtitle(w: Workspace, grouped: bool = false) -> str {
-    let project = if grouped { "" } else if !w.project_title.is_empty() { w.project_title } else { w.project }
-    if w.handle.is_empty() || w.handle == project || w.handle == w.name { return project.clone() }
-    if project.is_empty() { return w.handle.clone() }
-    "${project} · ${w.handle}"
+fn subtitle(w: Workspace, grouped: bool = false, details: SidebarDetails = SidebarDetails {}) -> str {
+    let project = if grouped || !details.project { "" } else if !w.project_title.is_empty() { w.project_title } else { w.project }
+    let text = project.clone()
+    if details.branch && !w.branch.is_empty() && w.branch != project {
+        if !text.is_empty() { text.push(" · ") }
+        text.push(w.branch)
+    }
+    if details.handle && !w.handle.is_empty() && w.handle != w.name && w.handle != project && (!details.branch || w.handle != w.branch) {
+        if !text.is_empty() { text.push(" · ") }
+        text.push(w.handle)
+    }
+    move text
 }
 
 fn workspace_subtitle(colors: Palette, w: Workspace, status: str, text: str, room: f32, selected: bool, mut v: ui.View<Msg>) {
@@ -69,7 +77,7 @@ fn workspace_subtitle(colors: Palette, w: Workspace, status: str, text: str, roo
     let limit = std.num.min(room, v.measure_text(status, ui.Font.sized(10.0, face)))
     v.row("subtitle", ui.Box { w: .Fixed(room), h: .Fixed(13.0), align: .Center }) { mut v =>
         truncated(mut v, "status", status, 10.0, face, limit, color)
-        if !text.is_empty() && text != status && room - limit > 14.0 {
+        if !text.is_empty() && room - limit > 14.0 {
             truncated(mut v, "project", " · ${text}", 10.0, ui.FACE_MEDIUM, room - limit, secondary)
         }
     }

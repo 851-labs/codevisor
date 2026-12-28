@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { assignProjectGroups, sidebarGrouping } from "./sidebar-groups.mjs"
+import { assignProjectGroups, sidebarGrouping, sidebarProperties } from "./sidebar-groups.mjs"
 import { projectNavigation } from "./workspaces.mjs"
 
 const info = Object.freeze({ kind: "local", id: "server", machineId: "desktop" })
@@ -420,4 +420,67 @@ test("a project heading can start a draft only with a unique verified local pick
   assert.equal(projected([base, base]), undefined)
   assert.equal(projected([{ ...base, unavailable: true }]), undefined)
   assert.equal(projected([]), undefined)
+})
+
+test("sidebar properties inherit the Swift defaults for absent and malformed preferences", () => {
+  const expected = {
+    pr: true,
+    machine: true,
+    status: true,
+    project: true,
+    branch: false,
+    handle: true
+  }
+  for (const payload of [
+    undefined,
+    {},
+    preferences(),
+    preferences(
+      entry("sidebar.rowDetails", ["status", null]),
+      entry("sidebar.rowDetail.branch", "true")
+    )
+  ]) {
+    assert.deepEqual(sidebarProperties(payload), expected)
+  }
+  assert.deepEqual(sidebarProperties(preferences(entry("sidebar.rowDetails", []))), {
+    pr: false,
+    machine: false,
+    status: false,
+    project: false,
+    branch: false,
+    handle: false
+  })
+})
+
+test("each sidebar property honors its newest override, including false and deletion", () => {
+  const legacy = entry("sidebar.rowDetails", [
+    "pullRequest",
+    "machine",
+    "worktree",
+    "branch",
+    "unrelated"
+  ])
+  const details = (...items) => sidebarProperties(preferences(legacy, ...items))
+  assert.deepEqual(details(), {
+    pr: true,
+    machine: true,
+    status: false,
+    project: false,
+    branch: true,
+    handle: true
+  })
+  assert.equal(details(entry("sidebar.rowDetail.worktree", false)).handle, false)
+  assert.deepEqual(
+    details(
+      entry("sidebar.rowDetail.worktree", false),
+      entry("sidebar.rowDetail.handle", true),
+      entry("sidebar.rowDetail.branch", false),
+      entry("sidebar.rowDetail.pullRequest", false),
+      entry("sidebar.rowDetail.project", true),
+      entry("sidebar.rowDetail.status", true),
+      entry("sidebar.rowDetail.machine", false),
+      { ...entry("sidebar.rowDetail.machine", null, 11), deleted: true }
+    ),
+    { pr: false, machine: true, status: true, project: true, branch: false, handle: true }
+  )
 })

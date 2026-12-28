@@ -66,8 +66,7 @@ impl Label<'_> {
         mark: impl IntoElement,
         cx: &App,
     ) -> Stateful<Div> {
-        let hover = cx.theme().foreground.opacity(0.06);
-        let subtitle = self.subtitle.filter(|s| !s.text.is_empty());
+        let subtitle = self.subtitle.filter(Subtitle::has_content);
         let height = if subtitle.is_some() { 41. } else { 28. };
         let title = div()
             .w_full()
@@ -107,7 +106,6 @@ impl Label<'_> {
             .rounded(px(8.5))
             .cursor_pointer()
             .when(selected, |d| d.bg(appearance::selected(cx)))
-            .when(!selected, |d| d.hover(move |d| d.bg(hover)))
             .child(label)
     }
 }

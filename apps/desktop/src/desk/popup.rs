@@ -55,8 +55,16 @@ impl Menu {
         label: impl Into<gpui::SharedString>,
         action: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
     ) -> PopupMenuItem {
+        self.bind(PopupMenuItem::new(label), action)
+    }
+
+    pub(super) fn bind(
+        &self,
+        item: PopupMenuItem,
+        action: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
+    ) -> PopupMenuItem {
         let owner = self.0.clone();
-        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        item.on_click(move |_, window, cx| {
             let _ = owner.update(cx, |desk, cx| action(desk, window, cx));
         })
     }
