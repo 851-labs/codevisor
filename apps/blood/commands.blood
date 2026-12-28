@@ -32,7 +32,7 @@ fn dialog_allows(menu: Menu, m: Msg) -> bool {
     match menu {
         .Commands => command_allows(m)
         .BotEditor => bot_form_allows(m)
-        .AddProject => m is .ProjectSetup || (!(m is .Commands) && command_allows(m))
+        .AddProject => m is .ProjectSetup || m is .Repository || (!(m is .Commands) && command_allows(m))
         .Archive => archive_allows(m)
         .Rename => rename_allows(m)
         .GoToLine => m is .GoToLine || (!(m is .Commands) && command_allows(m))

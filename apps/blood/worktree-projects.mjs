@@ -1,3 +1,5 @@
+import { clonePanel } from "./clone-panel.mjs"
+import { cloneResult } from "./clone-project-check.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { modelScope } from "./model-scope.mjs"
 import { localProjects } from "./project-choices.mjs"
@@ -13,6 +15,7 @@ export function worktreeProjects({
   preferences,
   get,
   post,
+  cloning,
   frame
 }) {
   function prepare(listing, projects) {
@@ -64,12 +67,21 @@ export function worktreeProjects({
     return page
   }
 
+  const clones =
+    post && cloning && !frame
+      ? clonePanel({
+          transport: cloning,
+          get: readProject,
+          confirm: (evidence) => install(cloneResult({ ...evidence, repo, info }))
+        })
+      : undefined
+
   return {
     get settings() {
       return current.settings
     },
     folders: { get: (id) => current.folders?.get(id) },
     star: frame ? undefined : (raw) => current.stars.change(raw),
-    addProject: frame ? undefined : projectPanel({ info, get: readProject, post, install })
+    addProject: frame ? undefined : projectPanel({ info, get: readProject, post, install, clones })
   }
 }

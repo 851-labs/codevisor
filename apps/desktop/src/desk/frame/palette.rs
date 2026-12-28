@@ -19,12 +19,19 @@ impl Desk {
         let content = window.focused(cx).context("Missing worktree focus.")?;
         if spec.new_project {
             let picker = cx.new(|cx| {
-                ProjectPicker::add_project_frame(self.client.clone(), &self.machine.id, window, cx)
+                ProjectPicker::add_project_frame(
+                    self.client.clone(),
+                    &self.machine.id,
+                    &self.machine.name,
+                    spec.clone_repository,
+                    window,
+                    cx,
+                )
             });
             let id = picker.entity_id();
             self.overlay = Some(Overlay::project_picker(picker, cx));
             cx.notify();
-            return Ok(FrameOverlay::NewProject(id));
+            return Ok(FrameOverlay::NewProject(id, spec.clone_repository));
         }
         if spec.go_to_line {
             ensure!(
@@ -73,14 +80,16 @@ impl Desk {
             "The requested overlay is obscured."
         );
         match overlay {
-            FrameOverlay::NewProject(id) => {
+            FrameOverlay::NewProject(id, clone_repository) => {
                 let picker = self
                     .overlay
                     .as_ref()
                     .and_then(Overlay::dialog::<ProjectPicker>)
                     .filter(|p| p.entity_id() == *id)
                     .context("Add Project closed before capture.")?;
-                Ok(picker.read(cx).empty_project_sheet_visible(window, cx))
+                Ok(picker
+                    .read(cx)
+                    .empty_project_sheet_visible(*clone_repository, window, cx))
             }
             FrameOverlay::Line(field) => {
                 let Some(super::Content::File(pane, file)) =

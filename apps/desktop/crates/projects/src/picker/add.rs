@@ -101,6 +101,14 @@ impl AddProject {
         matches!(self.page, Page::Recent)
     }
 
+    pub(super) fn fitting_width(&self) -> Option<f32> {
+        match &self.page {
+            Page::Recent => Some(super::FULL_WIDTH),
+            Page::Git(_) => Some(CloneSheet::PICKER_WIDTH),
+            Page::Browse(_) => None,
+        }
+    }
+
     pub(super) fn ready_for_action(&self) -> bool {
         self.target.live() && self.adding.is_none() && self.is_recent()
     }
@@ -284,7 +292,8 @@ impl AddProject {
         if !self.ready_for_action() {
             return;
         }
-        let sheet = cx.new(|cx| CloneSheet::new(self.target.clone().into(), window, cx));
+        let sheet =
+            cx.new(|cx| CloneSheet::for_add_project(self.target.clone().into(), window, cx));
         cx.subscribe_in(
             &sheet,
             window,

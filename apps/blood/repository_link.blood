@@ -1,0 +1,139 @@
+namespace codevisor
+
+@derive(std.Json) struct CloneStatus {
+    ticket: str
+    phase: str
+    stage: str = ""
+    percent: i64 = -1
+    reason: str = ""
+}
+
+@derive(std.Json) struct CloneStart {
+    op: str = "clone"
+    key: str
+    url: str
+    name: str
+}
+
+@derive(std.Json) struct CloneControl {
+    op: str
+    key: str
+    ticket: str
+}
+
+fn request_clone(mut s: State, kind: ProjectWork, mut cmds: ui.Cmds<Msg>) {
+    if !s.navigation.can_add_project || s.project_form.repository.waiting || s.project_form.key.is_empty() { return }
+    let key = s.project_form.key.clone()
+    let payload = ""
+    if kind == .Clone {
+        let request = CloneStart {
+            key: move key, url: s.project_form.repository.url.value.clone(), name: s.project_form.repository.name.value.clone()
+        }
+        payload = std.json.encode<CloneStart>(request)
+        s.project_form.repository.phase = .Starting
+        s.project_form.repository.message = "Cloning Repository…"
+    } else {
+        if s.project_form.repository.ticket.is_empty() { return }
+        let op = if kind == .StopClone { "stopClone" } else { "checkClone" }
+        let request = CloneControl { op: move op, key: move key, ticket: s.project_form.repository.ticket.clone() }
+        payload = std.json.encode<CloneControl>(request)
+        if kind == .StopClone {
+            s.project_form.repository.phase = .Cancelling
+            s.project_form.repository.message = "Cancelling…"
+        } else if s.project_form.repository.phase == .Unconfirmed {
+            s.project_form.repository.message = "Checking Repository…"
+        }
+    }
+    s.project_form.repository.waiting = true
+    s.project_form.repository.url.read_only = true
+    s.project_form.repository.name.read_only = true
+    s.project_form.repository.revision += 1
+    queue_project(mut s, kind, move payload)
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn finish_clone(mut s: State, kind: ProjectWork, same: bool, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    if !s.project_form.repository.visible || !s.project_form.repository.waiting { return }
+    let stop = s.project_form.repository.stop
+    s.project_form.repository.stop = false
+    s.project_form.repository.waiting = false
+    s.project_form.repository.percent = -1
+    if !same || !reply.ok || reply.clone_status is .None {
+        unconfirmed_clone(mut s.project_form.repository, mut cmds)
+        return
+    }
+    let .Some(status) = std.mem.replace(mut reply.clone_status, .None) else { return }
+    if (kind != .Clone && status.ticket != s.project_form.repository.ticket) ||
+        (status.ticket.is_empty() && status.phase != "failed") {
+        unconfirmed_clone(mut s.project_form.repository, mut cmds)
+        return
+    }
+    s.project_form.repository.ticket = status.ticket.clone()
+    if status.phase == "complete" {
+        if std.mem.replace(mut reply.project_page, .None) is .Some(page) {
+            s.project_form.repository.visible = false
+            if accept_project(mut s, move page, mut cmds) { return }
+            s.project_form.repository.visible = true
+        }
+        unconfirmed_clone(mut s.project_form.repository, mut cmds)
+        return
+    }
+    if status.phase == "cancelled" || status.phase == "failed" {
+        s.project_form.repository.phase = .Edit
+        s.project_form.repository.ticket = ""
+        s.project_form.repository.url.read_only = false
+        s.project_form.repository.name.read_only = false
+        if status.phase == "cancelled" {
+            back_from_repository(mut s, mut cmds)
+            return
+        }
+        s.project_form.repository.message = clone_failure(status.reason)
+        cmds.focus(repository_field_id(true))
+        return
+    }
+    if stop && (status.phase == "running" || status.phase == "checking") {
+        request_clone(mut s, .StopClone, mut cmds)
+        return
+    }
+    if status.phase == "running" || (status.phase == "checking" && kind == .Clone) {
+        s.project_form.repository.phase = .Running
+        s.project_form.repository.message = if status.phase == "checking" { "Checking Repository…" } else { clone_progress(status.stage) }
+        if status.percent >= 0 && status.percent <= 100 { s.project_form.repository.percent = status.percent }
+    } else if status.phase == "cancelling" {
+        s.project_form.repository.phase = .Cancelling
+        s.project_form.repository.message = "Cancelling…"
+    } else {
+        unconfirmed_clone(mut s.project_form.repository, mut cmds)
+        return
+    }
+    let revision = s.project_form.repository.revision
+    cmds.after(std.time.millis(450), s.project_form.clone_message(.Check { revision }))
+}
+
+priv fn unconfirmed_clone(mut r: RepositoryForm, mut cmds: ui.Cmds<Msg>) {
+    r.phase = .Unconfirmed
+    r.message = if r.ticket.is_empty() { "Couldn’t confirm the clone. Reopen Add Project to check." }
+        else { "Couldn’t confirm the clone. Check again." }
+    cmds.focus(repository_button_id(!r.ticket.is_empty()))
+}
+
+priv fn clone_progress(stage: str) -> str {
+    if stage == "connecting" { return "Connecting…" }
+    if stage == "counting" { return "Counting objects…" }
+    if stage == "receiving" { return "Receiving objects…" }
+    if stage == "resolving" { return "Resolving deltas…" }
+    if stage == "checkout" { return "Checking out files…" }
+    if stage == "copying" { return "Copying files…" }
+    "Cloning Repository…"
+}
+
+priv fn clone_failure(reason: str) -> str {
+    if reason == "invalid_url" { return "Use an HTTPS or SSH repository URL and a valid project name." }
+    if reason == "auth_failed" { return "Check your access to this repository and try again." }
+    if reason == "repo_not_found" { return "Repository not found. Check the URL and your access." }
+    if reason == "disk_full" { return "There isn’t enough disk space on this machine." }
+    if reason == "already_exists" { return "This folder already exists. Choose another project name." }
+    if reason == "in_progress" { return "This repository is already being cloned." }
+    if reason == "network" { return "Couldn’t reach the repository. Check the connection." }
+    "Couldn’t clone the repository. Try again."
+}

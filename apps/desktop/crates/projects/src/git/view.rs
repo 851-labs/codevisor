@@ -1,4 +1,5 @@
 mod access;
+mod clone;
 mod publish;
 mod setup;
 
@@ -15,7 +16,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::{
-    Activity, CloneSheet, Phase, Purpose, Running,
+    Activity, CloneSheet, Phase, Presentation, Purpose, Running,
     api::{AuthStatus, Check, guidance},
 };
 use crate::widgets::*;
@@ -78,23 +79,27 @@ impl CloneSheet {
                     .child(self.input("Repository URL", &self.url))
                     .child(self.input("Project Name", &self.name)),
             })
-            .when_some(self.destination_hint(), |view, path| {
-                view.child(
-                    row()
-                        .gap_2()
-                        .child(icon(IconName::Folder, 13.).text_color(cx.theme().muted_foreground))
-                        .child(
-                            caption(path.clone(), cx)
-                                .id("clone-destination")
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(path.clone()).build(window, cx)
-                                }),
-                        ),
-                )
-            })
+            .map(|view| self.with_destination(view, cx))
+    }
+
+    fn with_destination(&self, view: Div, cx: &Context<Self>) -> Div {
+        view.when_some(self.destination_hint(), |view, path| {
+            view.child(
+                row()
+                    .gap_2()
+                    .child(icon(IconName::Folder, 13.).text_color(cx.theme().muted_foreground))
+                    .child(
+                        caption(path.clone(), cx)
+                            .id("clone-destination")
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(path.clone()).build(window, cx)
+                            }),
+                    ),
+            )
+        })
     }
 
     fn form(&self, cx: &Context<Self>) -> Div {
@@ -117,28 +122,7 @@ impl CloneSheet {
                 ))
             })
             .child(self.fields(cx))
-            .map(|view| match &self.phase {
-                Phase::Checked(check) => view
-                    .child(self.access(check, cx))
-                    .when(setup && check.access.ok, |view| {
-                        view.child(self.setup_files(check, cx))
-                    }),
-                Phase::SignedIn(account) => {
-                    let label = account
-                        .as_ref()
-                        .map_or("Signed in".into(), |name| format!("Signed in as {name}"));
-                    view.child(
-                        row()
-                            .gap_2()
-                            .child(icon(IconName::CircleCheck, 16.).text_color(cx.theme().success))
-                            .child(label),
-                    )
-                }
-                _ => view,
-            })
-            .when_some(self.error.as_ref(), |view, text| {
-                view.child(error(text, cx))
-            });
+            .map(|view| self.form_status(view, cx));
         sheet()
             .child(
                 self.title(
@@ -190,6 +174,32 @@ impl CloneSheet {
                             })),
                     ),
             )
+    }
+
+    fn form_status(&self, view: Div, cx: &Context<Self>) -> Div {
+        let setup = self.target.plan.is_some();
+        view.map(|view| match &self.phase {
+            Phase::Checked(check) => view
+                .child(self.access(check, cx))
+                .when(setup && check.access.ok, |view| {
+                    view.child(self.setup_files(check, cx))
+                }),
+            Phase::SignedIn(account) => {
+                let label = account
+                    .as_ref()
+                    .map_or("Signed in".into(), |name| format!("Signed in as {name}"));
+                view.child(
+                    row()
+                        .gap_2()
+                        .child(icon(IconName::CircleCheck, 16.).text_color(cx.theme().success))
+                        .child(label),
+                )
+            }
+            _ => view,
+        })
+        .when_some(self.error.as_ref(), |view, text| {
+            view.child(error(text, cx))
+        })
     }
 
     fn access(&self, check: &Check, cx: &Context<Self>) -> Div {
@@ -300,9 +310,15 @@ impl CloneSheet {
                     .unwrap_or_else(|| "Cloning…".into());
                 let percent = progress.as_ref().and_then(|value| value.percent);
                 let detail = progress.as_ref().and_then(|value| value.detail());
+                if self.presentation == Presentation::Standard {
+                    view = view
+                        .child(self.title("Clone Repository", cx))
+                        .child(self.fields(cx));
+                } else {
+                    view = self.clone_sheet(cx).child(self.clone_fields(cx));
+                    footer = self.clone_footer(cx);
+                }
                 view = view
-                    .child(self.title("Clone Repository", cx))
-                    .child(self.fields(cx))
                     .child(
                         column()
                             .gap(px(6.))
@@ -384,6 +400,7 @@ impl Render for CloneSheet {
         let content = match &self.phase {
             Phase::Confirm(status) => self.sign_in_confirmation(status, cx),
             Phase::Running(job) => self.running(job, cx),
+            _ if self.presentation != Presentation::Standard => self.clone_form(cx),
             _ if self.purpose == Purpose::Access => self.access_prompt(cx),
             Phase::Checking { .. } if self.purpose == Purpose::Send => sheet()
                 .child(self.title("Set Up Project", cx))
@@ -393,6 +410,18 @@ impl Render for CloneSheet {
                 .publish
                 .as_ref()
                 .map_or_else(|| self.form(cx), |plan| self.publish_form(plan, cx)),
+        };
+        let content = if self.presentation == Presentation::Standard {
+            content
+        } else {
+            column().w_full().max_h_full().min_h_0().child(
+                column()
+                    .id("clone-options")
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .child(content.h_auto().flex_none()),
+            )
         };
         content
             .when(self.purpose.embedded(), |view| match self.phase {

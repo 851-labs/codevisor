@@ -43,6 +43,7 @@ pub(crate) struct CloneSheet {
     target: Destination,
     publish: Option<Box<publish::Publish>>,
     purpose: Purpose,
+    presentation: Presentation,
     machine: String,
     base_folder: Option<String>,
     _details: Option<Task<()>>,
@@ -52,6 +53,24 @@ pub(crate) struct CloneSheet {
     name_edited: bool,
     phase: Phase,
     error: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presentation {
+    Standard,
+    AddProject,
+    #[cfg(feature = "ui-frames")]
+    Frame,
+}
+
+impl Presentation {
+    fn read_only(self) -> bool {
+        match self {
+            #[cfg(feature = "ui-frames")]
+            Self::Frame => true,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,6 +148,48 @@ impl CloneSheet {
         Self::build(target, Purpose::Clone, window, cx)
     }
 
+    pub(crate) fn for_add_project(
+        target: Destination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build_with_details(
+            target,
+            Purpose::Clone,
+            Presentation::AddProject,
+            true,
+            window,
+            cx,
+        )
+    }
+
+    #[cfg(feature = "ui-frames")]
+    pub(crate) fn frame(target: Destination, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build_with_details(
+            target,
+            Purpose::Clone,
+            Presentation::Frame,
+            false,
+            window,
+            cx,
+        )
+    }
+
+    #[cfg(feature = "ui-frames")]
+    pub(crate) fn empty_frame(&self, cx: &gpui::App) -> bool {
+        self.purpose == Purpose::Clone
+            && self.presentation == Presentation::Frame
+            && self.target.plan.is_none()
+            && self.publish.is_none()
+            && matches!(self.phase, Phase::Editing)
+            && self.url.read(cx).value().is_empty()
+            && self.name.read(cx).value().is_empty()
+            && !self.name_edited
+            && self.error.is_none()
+            && self._details.is_none()
+            && self.base_folder.is_none()
+    }
+
     pub(crate) fn for_send(
         target: Destination,
         known_remote: bool,
@@ -153,12 +214,32 @@ impl CloneSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build_with_details(
+            target,
+            purpose,
+            Presentation::Standard,
+            purpose != Purpose::Access,
+            window,
+            cx,
+        )
+    }
+
+    fn build_with_details(
+        target: Destination,
+        purpose: Purpose,
+        presentation: Presentation,
+        load_details: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let url = field("https://github.com/you/project.git", window, cx);
         let name = field("Optional", window, cx);
         let sheet_focus = cx.focus_handle();
         if target.plan.is_none() {
-            cx.subscribe_in(&url, window, Self::on_input).detach();
-            cx.subscribe_in(&name, window, Self::on_input).detach();
+            if !presentation.read_only() {
+                cx.subscribe_in(&url, window, Self::on_input).detach();
+                cx.subscribe_in(&name, window, Self::on_input).detach();
+            }
             if !purpose.embedded() {
                 focus(&url, window, cx);
             }
@@ -166,10 +247,11 @@ impl CloneSheet {
             window.focus(&sheet_focus, cx);
         }
         let route = &target.route;
-        let details = (purpose != Purpose::Access).then(|| Self::details(route.clone(), cx));
+        let details = load_details.then(|| Self::details(route.clone(), cx));
         Self {
             publish: None,
             purpose,
+            presentation,
             machine: route
                 .name
                 .clone()

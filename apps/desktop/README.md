@@ -117,7 +117,7 @@ Use `--palette` in either client's worktree frame to open the real command palet
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 
-Use `--worktree --new-project` in either client to capture the empty Add Project sheet. This frame skips folder recommendations and project registration.
+Use `--worktree --new-project` in either client for the empty Add Project sheet or `--worktree --clone-repository` for the blank Clone Repository form with the URL field focused. Both captures skip folder recommendations, Git access checks, cloning and registration.
 
 Use `--projects` on a New Chat worktree frame in either client to inspect the project chooser. You can supply a draft and a model selection. The picker stays anchored to its button as the composer changes size.
 

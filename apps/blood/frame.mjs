@@ -49,6 +49,7 @@ export const frameOptions = {
   locations: { type: "boolean", multiple: true },
   ...paletteOptions,
   "new-project": newProjectOption,
+  "clone-repository": newProjectOption,
   rename: { type: "boolean", multiple: true },
   updates: { type: "boolean", multiple: true },
   archive: { type: "boolean", multiple: true },
@@ -157,10 +158,14 @@ async function prepareFrame(values, navigation, open, input) {
     return { navigation: blank, ...display, settings: true, sidebar: false }
   }
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
-  if (values["new-project"]) {
+  if (values["new-project"] || values["clone-repository"]) {
     if (!navigation.project_access || navigation.can_add_project)
       throw new Error("Add Project requires a read-only worktree.")
-    return { ...frame, new_project: true }
+    return {
+      ...frame,
+      new_project: true,
+      ...(values["clone-repository"] ? { clone_repository: true } : {})
+    }
   }
   if (imageSelected(values, navigation)) return imageFrame(values, frame, open)
   if (values["new-tab"] || values["side-chat"]) return newTabFrame(values, frame, open)

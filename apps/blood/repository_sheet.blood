@@ -1,0 +1,125 @@
+namespace codevisor
+
+fn repository_sheet_id() -> ui.Id {
+    ui.key("root").child("repository-form").child("sheet")
+}
+
+fn repository_field_id(url: bool) -> ui.Id {
+    repository_sheet_id().child("fields").child(if url { "url" } else { "name" }).child("input")
+}
+
+fn repository_button_id(primary: bool) -> ui.Id {
+    repository_sheet_id().child("buttons").child(if primary { "submit" } else { "cancel" })
+}
+
+fn repository_sheet(s: State, mut v: ui.View<Msg>) {
+    let b = s.project_form
+    let r = b.repository
+    let c = s.colors.clone()
+    if c.dark {
+        c.surface = 0x1e1e1e
+        c.primary = 0xdedede
+        c.secondary_label = 0x9a9a9a
+    }
+    let width = std.num.min(460.0, v.width() - 16.0)
+    let note = repository_notice(s)
+    let progress = r.percent >= 0
+    let height: f32 = 227.0 + if note.is_empty() { 0.0 } else { 52.0 }
+    let offset = v.height() - height - std.f32.floor((v.height() - height) / 2.0) * 2.0
+    let panel = setup_sheet_style(c, mut v)
+    let sheet = ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(24.0), gap: 20.0, style: panel }
+    let backdrop = sheet_backdrop(c, mut v)
+    let center = ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: offset }, style: backdrop }
+    v.col("repository-form", center) { mut v =>
+        v.key(.Escape, ui.Mods {}, b.clone_message(.Back))
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.clone_message(.Back))
+        v.col("sheet", sheet) { mut v =>
+            v.describe_dialog()
+            v.describe_pane_title("Clone Repository")
+            v.col("header", ui.Box { h: .Fixed(38.0), gap: 4.0, align: .Center, pad: ui.Insets { left: 2.0 } }) { mut v =>
+                let title = v.style(ui.Style {
+                    font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center), color: .Some(ink(c.primary))
+                })
+                v.text_box("title", "Clone Repository", .Fill, .Fixed(19.0), title)
+                v.describe_heading()
+                compact(mut v, "machine", "On ${s.navigation.machine}", 12.0, ui.FACE_REGULAR, width - 48.0, c.secondary_label)
+            }
+            let fill = if c.dark { sheet_card_color(c) } else { ink(0xf7f7f7) }
+            let card = v.style(ui.Style { radius: 12.0, clip_children: true, bg: .Some(fill) })
+            v.col("fields", ui.Box { h: .Fixed(73.0), pad: ui.Insets.xy(10.0, 0.0), style: card }) { mut v =>
+                repository_field(s, c, true, r.url, mut v)
+                let divider = v.style(ui.Style { bg: .Some(fill.over_srgb(ink(c.label), 0.05)) })
+                v.rect("divider", ui.Box { h: .Fixed(1.0), style: divider })
+                v.decorative()
+                repository_field(s, c, false, r.name, mut v)
+            }
+            if !note.is_empty() {
+                let failed = (r.phase == .Edit && !r.message.is_empty()) || (r.phase == .Unconfirmed && !r.waiting)
+                let text = v.style(ui.Style {
+                    font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+                    color: .Some(ink(if failed { c.failure } else { c.secondary_label }))
+                })
+                v.col("status", ui.Box { h: .Fixed(32.0), gap: 6.0 }) { mut v =>
+                    v.text_box("notice", note, .Fill, .Fixed(if progress { 22.0 } else { 32.0 }), text)
+                    v.describe_live_polite()
+                    if progress {
+                        let track = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.segment)) })
+                        let bar = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.action)) })
+                        let fraction = r.percent.to_f32() / 100.0
+                        v.row("progress", ui.Box { h: .Fixed(4.0), style: track }) { mut v =>
+                            v.rect("value", ui.Box { w: .Fixed((width - 48.0) * fraction), h: .Fill, style: bar })
+                            v.decorative()
+                        }
+                    }
+                }
+            }
+            repository_buttons(s, c, mut v)
+        }
+    }
+}
+
+priv fn repository_field(s: State, c: Palette, url: bool, input: ui.TextField, mut v: ui.View<Msg>) {
+    let generation = s.project_form.generation
+    let visit = s.project_form.repository.visit
+    let title = if url { "Repository URL" } else { "Project Name" }
+    let prompt = if url { "https://github.com/you/project.git" } else { "Optional" }
+    let key = if url { "url" } else { "name" }
+    v.row(key, ui.Box { h: .Fixed(36.0), align: .Center, gap: 6.0 }) { mut v =>
+        label(mut v, "title", title, 13.0, ui.FACE_REGULAR, c.primary)
+        let empty = input.value.is_empty() && input.marked_line.is_empty()
+        let hint: u32 = if c.dark { 0xd3d3d3 } else { 0x3e3e3e }
+        let style = v.style(ui.Style {
+            font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Right), pad: ui.Insets.xy(0.0, 5.0)
+            color: .Some(ink(if empty { hint } else { c.primary }))
+            caret_ink: .Some(ink(c.action)), bg: .Some(ui.Color.clear())
+        })
+        let field = ui.FieldSpec { h: .Fixed(26.0), style }
+        v.text_field("input", prompt, input, field, |move change| .Repository {
+            generation, visit, action: .Edit { url, change: move change }
+        })
+        if can_clone(s) { v.on_key(.Enter, ui.Mods {}, s.project_form.clone_message(.Submit)) }
+    }
+}
+
+priv fn repository_notice(s: State) -> str {
+    let r = s.project_form.repository
+    if r.percent >= 0 { return "${r.message} ${r.percent}%" }
+    if !r.message.is_empty() { return r.message.clone() }
+    if !s.navigation.can_add_project && !r.url.value.is_empty() { return "Run with --live to clone repositories." }
+    if r.url.value.len() > 4096 || r.name.value.len() > 255 { return "Shorten the repository URL or project name." }
+    ""
+}
+
+priv fn repository_buttons(s: State, c: Palette, mut v: ui.View<Msg>) {
+    let b = s.project_form
+    let r = b.repository
+    let check = r.phase == .Unconfirmed
+    let cancel = if check && !r.waiting { if r.ticket.is_empty() { "Close" } else { "Back" } } else { "Cancel" }
+    let title = if check { "Check Again" } else { "Clone" }
+    let enabled = !r.stop && r.phase != .Cancelling
+    v.row("buttons", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+        sheet_pill(c, "cancel", cancel, 70.0, .Cancel, enabled, b.clone_message(.Back), mut v, 28.0, 0.08)
+        v.space()
+        sheet_pill(c, "submit", title, if check { 108.0 } else { 63.0 }, .Primary, can_clone(s), b.clone_message(.Submit), mut v)
+    }
+}

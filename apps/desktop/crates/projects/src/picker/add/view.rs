@@ -1,8 +1,8 @@
 use desktop_ui::row;
-use gpui::{App, Context, FontWeight, Hsla, Render, Window, auto, prelude::*, px, relative, rgb};
+use gpui::{Context, FontWeight, Render, Window, auto, prelude::*, px, relative};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    Disableable as _,
+    button::ButtonVariants as _,
     menu::{DropdownMenu, PopupMenuItem},
 };
 
@@ -110,40 +110,4 @@ impl AddProject {
             .child(group().child(choose).child(clone))
             .child(group().ml(auto()).child(cancel).child(add))
     }
-}
-
-fn capsule(id: &'static str, label: &'static str, width: f32) -> Button {
-    Button::new(id)
-        .large()
-        .label(label)
-        .rounded_full()
-        .w(px(width))
-        .max_w_full()
-        .h(px(28.))
-        .flex_none()
-        .p_0()
-        .border_0()
-        .shadow_none()
-        .text_size(px(13.))
-        .overflow_hidden()
-}
-
-fn neutral(button: Button, disabled: bool, cx: &App) -> Button {
-    let fill: Hsla = rgb(match (cx.theme().is_dark(), disabled) {
-        (true, false) => 0x303030,
-        (true, true) => 0x262626,
-        (false, false) => 0xebebeb,
-        (false, true) => 0xf5f5f5,
-    })
-    .into();
-    let ink = cx.theme().foreground;
-    button
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .foreground(ink)
-                .hover(fill.blend(ink.opacity(0.06)))
-                .active(fill.blend(ink.opacity(0.12))),
-        )
-        .disabled(disabled)
-        .bg(fill)
 }

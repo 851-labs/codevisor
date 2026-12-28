@@ -54,7 +54,7 @@ export function projectRegistration({ info, get, post, inspect }) {
     checkMachine()
     const navigation = await get("navigation")
     checkMachine()
-    if (!ownedBy(navigation, server) || !currentSnapshot(navigation, cursor)) throw failure()
+    checkProjectSnapshot(server, navigation, cursor)
     cursor = navigation.eventCursor
     return navigation
   }
@@ -100,6 +100,24 @@ export function projectRegistration({ info, get, post, inspect }) {
   }
 
   return { register }
+}
+
+export function registeredProjectAt(server, navigation, path, cursor) {
+  checkProjectSnapshot(server, navigation, cursor)
+  const project = owner(navigation, path)
+  if (!project) {
+    if (navigation.checkouts.some((row) => row.path === path)) throw failure()
+    return undefined
+  }
+
+  registration(server, navigation, project, path)
+  checkCheckout(navigation, server, project.id, path)
+  if (!listed(server, navigation, project)) throw failure()
+  return project
+}
+
+function checkProjectSnapshot(server, navigation, cursor) {
+  if (!ownedBy(navigation, server) || !currentSnapshot(navigation, cursor)) throw failure()
 }
 
 const unlisted = new Error("Project is outside the catalog")

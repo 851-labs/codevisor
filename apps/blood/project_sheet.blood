@@ -4,6 +4,10 @@ fn project_choose_id() -> ui.Id {
     project_buttons_id().child("choose")
 }
 
+fn project_clone_id() -> ui.Id {
+    project_buttons_id().child("clone")
+}
+
 fn project_add_id() -> ui.Id {
     project_buttons_id().child("add")
 }
@@ -15,6 +19,7 @@ priv fn project_buttons_id() -> ui.Id {
 fn project_sheet(s: State, mut v: ui.View<Msg>) {
     if s.menu != .AddProject { return }
     let b = s.project_form
+    if b.repository.visible { repository_sheet(s, mut v); return }
     let ready = can_register_project(s)
     let backdrop = sheet_backdrop(s.colors, mut v)
     let center = ui.Box { h: .Fill, align: .Center, justify: .Center, style: backdrop }
@@ -81,11 +86,7 @@ priv fn project_panel(s: State, ready: bool, mut v: ui.View<Msg>) {
     let lines = prompt_rows(mut v, note, font, body)
     let message: f32 = if note.is_empty() { 0.0 } else { std.num.min(3.0, lines.len().to_f32()) * 16.0 + 12.0 }
     let height = std.num.min(v.height() - 16.0, pad.top + 16.0 + 12.0 + 216.0 + 12.0 + 28.0 + pad.bottom + message)
-    let style = v.style(ui.Style {
-        overlay: true, blocks_input: true, clip_children: true, radius: 16.0
-        shadow_alpha: 0.23, shadow_blur: 25.0, shadow_dy: 12.0
-        bg: .Some(ink(s.colors.surface))
-    })
+    let style = setup_sheet_style(s.colors, mut v)
     let columns = project_columns(body)
     let b = s.project_form
     let editable = !b.loading && !b.checking && !b.choosing && !b.saving && !b.uncertain
@@ -111,7 +112,7 @@ priv fn project_panel(s: State, ready: bool, mut v: ui.View<Msg>) {
             v.text_box("notice", note, .Fill, .Fixed(message - 12.0), notice)
             v.describe_live_polite()
         }
-        project_buttons(s, editable, ready, mut v)
+        project_buttons(s, editable, ready, body, mut v)
     }
 }
 
@@ -264,13 +265,21 @@ priv fn project_last_line(move name: str, font: ui.Font, width: f32, mut v: ui.V
     clipped_name(name, cuts, low)
 }
 
-priv fn project_buttons(s: State, editable: bool, ready: bool, mut v: ui.View<Msg>) {
+priv fn project_buttons(s: State, editable: bool, ready: bool, body: f32, mut v: ui.View<Msg>) {
     let b = s.project_form
     let choose = if editable && b.key.is_empty() && !b.note.is_empty() { "Try Again" } else { "Choose Folder…" }
     let title = if b.uncertain { "Check Again" } else { "Add" }
     let width: f32 = if b.uncertain { 108.0 } else { 53.0 }
     v.row("buttons", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
         sheet_pill(s.colors, "choose", choose, 126.0, .Cancel, editable, b.message(.Choose), mut v)
+        if !b.uncertain {
+            let full = body >= 422.0
+            let pending = !b.repository.ticket.is_empty()
+            let clone = if full { if pending { "Check Clone" } else { "Clone Repository…" } }
+                else if pending { "Check" } else { "Clone…" }
+            let enabled = editable && (!b.key.is_empty() || !s.navigation.can_add_project)
+            sheet_pill(s.colors, "clone", clone, if full { 141.0 } else { 78.0 }, .Cancel, enabled, b.message(.Clone), mut v)
+        }
         v.space()
         sheet_pill(s.colors, "cancel", "Cancel", 70.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
         sheet_pill(s.colors, "add", title, width, .Primary, ready, b.message(.Add), mut v)

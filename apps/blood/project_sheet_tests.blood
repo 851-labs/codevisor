@@ -122,6 +122,8 @@ test "repeated clicks only select the requested folder and Return submits the se
     app.input(.Focus { id: project_choose_id() })
     assert app.scene.focused() == project_choose_id()
     app.input(.Key { key: .Tab })
+    assert app.scene.focused() == project_clone_id()
+    app.input(.Key { key: .Tab })
     assert app.scene.focused() == project_test_cancel()
     app.click(second)
     app.click(second)
@@ -294,4 +296,69 @@ test "submission locks all controls and both dismissal shortcuts" {
     app.input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
     app.click(project_test_cancel())
     assert app.s.menu == .AddProject && app.s.project_form.saving && !app.s.settings.close_main
+}
+
+test "Clone Repository follows Choose Folder and has the measured Swift card and footer" {
+    let app = project_sheet_app(sheet_folders(2))
+    app.button(project_clone_id(), "Clone Repository…", true)
+    assert app.rect(project_clone_id()) == ui.Rect.new(554.0, 524.0, 141.0, 28.0)
+    app.click(project_clone_id())
+    let sheet = repository_sheet_id()
+    assert app.scene.focused() == repository_field_id(true)
+    assert app.scene.a11y.node(sheet) is .Some(dialog) && dialog.role == .Dialog
+    assert app.rect(sheet) == ui.Rect.new(410.0, 296.0, 460.0, 227.0)
+    assert app.rect(sheet.child("fields")) == ui.Rect.new(434.0, 378.0, 412.0, 73.0)
+    assert app.rect(repository_button_id(false)) == ui.Rect.new(434.0, 471.0, 70.0, 28.0)
+    assert app.rect(repository_button_id(true)) == ui.Rect.new(783.0, 471.0, 63.0, 28.0)
+    app.button(repository_button_id(true), "Clone", false)
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == repository_field_id(false)
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == repository_field_id(true)
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == project_clone_id() && app.s.menu == .AddProject
+}
+
+test "Clone Repository derives the folder until its first edit and scopes Return to one clone" {
+    let app = project_sheet_app(sheet_folders(1))
+    app.input(.Activate { id: project_test_tile(0, 0).child("button") })
+    app.input(.Activate { id: project_clone_id() })
+    app.input(.Commit { text: "https://example.org/tree" })
+    assert app.s.project_form.repository.name.value == "tree"
+    app.input(.Key { key: .Tab })
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.input(.Commit { text: "Oak" })
+    app.input(.Focus { id: repository_field_id(true) })
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.input(.Commit { text: "git@example.org:team/forest.git" })
+    assert app.s.project_form.repository.name.value == "Oak"
+    app.button(repository_button_id(true), "Clone", true)
+    app.input(.Key { key: .Enter })
+    app.input(.Key { key: .Enter })
+    app.input(.Activate { id: repository_button_id(true) })
+    assert app.s.project_form.repository.waiting && !can_register_project(app.s)
+    assert app.s.project_form.repository.url.read_only && app.s.project_form.repository.name.read_only
+    assert app.s.project_link.jobs.len() == 1 && app.s.project_link.jobs[0].kind == .Clone
+    assert app.s.project_link.jobs[0].payload.contains("git@example.org:team/forest.git")
+    assert app.s.project_link.jobs[0].payload.contains("Oak")
+}
+
+test "Clone Repository at the minimum size leaves read-only selections and the composer intact" {
+    let app = project_sheet_app(sheet_folders(1), false, 420.0, 320.0)
+    app.button(project_clone_id(), "Clone…", true)
+    app.click(project_test_tile(0, 0).child("button"))
+    app.click(project_clone_id())
+    app.input(.Commit { text: "https://example.org/leaf.git" })
+    app.button(repository_button_id(true), "Clone", false)
+    let note = repository_sheet_id().child("status").child("notice")
+    assert app.scene.a11y.speak(note).contains("--live")
+    let rect = app.rect(repository_button_id(true))
+    assert rect.bottom() < 320.0 && rect.right() < 420.0
+    app.input(.Key { key: .Enter })
+    app.input(.Activate { id: repository_button_id(true) })
+    assert app.s.project_link.jobs.is_empty()
+    app.click(repository_button_id(false))
+    assert app.s.project_form.selected == .Some(0)
+    assert app.scene.focused() == project_clone_id()
+    assert !app.s.project_form.repository.visible
 }

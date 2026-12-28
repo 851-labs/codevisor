@@ -21,6 +21,15 @@ test("Add Project uses an empty sheet in a verified window across displays", (t)
   const options = frameOptions([...args, "--variant", "480x600@2x:dark"], server)
   const input = JSON.parse(frameInput(options, {}, -1))
   assert.equal(input.newProject, true)
+  assert.ok(!input.cloneRepository)
+  const clone = frameOptions(
+    args.map((arg) => (arg === "--new-project" ? "--clone-repository" : arg)),
+    server
+  )
+  const git = JSON.parse(frameInput(clone, {}, -1))
+  assert.equal(git.newProject, true)
+  assert.equal(git.cloneRepository, true)
+  assert.equal(Object.hasOwn(git, "url"), false)
   assert.equal(input.sidebar, false)
   assert.equal(input.bootId, server.bootId)
   assert.equal(input.variants.length, 1)
@@ -30,6 +39,10 @@ test("Add Project uses an empty sheet in a verified window across displays", (t)
 })
 
 test("the isolated Add Project request rejects other screens before connecting", () => {
+  assert.throws(
+    () => frameOptions(["--worktree", "--new-project", "--clone-repository"], assert.fail),
+    /--clone-repository/
+  )
   for (const flags of [
     [],
     ["--new-project"],
@@ -45,5 +58,7 @@ test("the isolated Add Project request rejects other screens before connecting",
   ]) {
     const args = flags.length ? ["--worktree", "--new-project", ...flags] : ["--new-project"]
     assert.throws(() => frameOptions(args, assert.fail), /--new-project/)
+    const clone = args.map((arg) => (arg === "--new-project" ? "--clone-repository" : arg))
+    assert.throws(() => frameOptions(clone, assert.fail), /--clone-repository/)
   }
 })

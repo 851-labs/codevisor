@@ -1,0 +1,122 @@
+namespace codevisor
+
+enum RepositoryAction {
+    Edit { url: bool, change: ui.FieldChange }
+    Submit
+    Back
+    Check { revision: u64 }
+}
+
+@derive(Copy, Eq) enum ClonePhase { Edit, Starting, Running, Cancelling, Unconfirmed }
+
+struct RepositoryForm {
+    visible: bool = false
+    visit: u64 = 0
+    url: ui.TextField = ui.TextField {}
+    name: ui.TextField = ui.TextField {}
+    edited: bool = false
+    phase: ClonePhase = .Edit
+    waiting: bool = false
+    stop: bool = false
+    revision: u64 = 0
+    ticket: str = ""
+    message: str = ""
+    percent: i64 = -1
+}
+
+fn ProjectForm.clone_message(b: ProjectForm, move action: RepositoryAction) -> Msg {
+    .Repository { generation: b.generation, visit: b.repository.visit, action: move action }
+}
+
+fn repository_name(url: str) -> str {
+    let text = std.text.trim(url)
+    let end = text.len()
+    while end > 0 && (text.byte(end - 1) == '/' || text.byte(end - 1) == ':') { end -= 1 }
+    let start = end
+    while start > 0 && text.byte(start - 1) != '/' && text.byte(start - 1) != ':' { start -= 1 }
+    if text[start..end].ends_with(".git") { end -= 4 }
+    if end <= start || end - start > 255 || !std.text.is_ascii_alnum(text.byte(start)) { return "" }
+    for i in start..end {
+        let c = text.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '_' && c != '-' { return "" }
+    }
+    text[start..end].clone()
+}
+
+fn can_clone(s: State) -> bool {
+    let b = s.project_form
+    let r = b.repository
+    if s.menu != .AddProject || !r.visible || !s.navigation.can_add_project || r.waiting ||
+        b.loading || b.saving || b.uncertain || b.choosing || b.checking || b.key.is_empty() { return false }
+    if r.phase == .Unconfirmed { return !r.ticket.is_empty() }
+    r.phase == .Edit && r.url.marked_line.is_empty() && r.name.marked_line.is_empty() &&
+        !std.text.trim(r.url.value).is_empty() && r.url.value.len() <= 4096 && r.name.value.len() <= 255
+}
+
+fn open_repository(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.navigation.can_add_project && s.project_form.key.is_empty() { return }
+    let visit = s.project_form.repository.visit + 1
+    if s.project_form.repository.ticket.is_empty() {
+        s.project_form.repository = RepositoryForm { visit, visible: true }
+        cmds.focus(repository_field_id(true))
+    } else {
+        s.project_form.repository.visit = visit
+        s.project_form.repository.visible = true
+        s.project_form.repository.phase = .Unconfirmed
+        request_clone(mut s, .CheckClone, mut cmds)
+        cmds.focus(repository_button_id(false))
+    }
+}
+
+fn back_from_repository(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let phase = s.project_form.repository.phase
+    if phase == .Edit {
+        s.project_form.repository = RepositoryForm { visit: s.project_form.repository.visit + 1 }
+        cmds.focus(project_clone_id())
+    } else if phase == .Unconfirmed && !s.project_form.repository.waiting {
+        s.project_form.repository.visible = false
+        if s.project_form.repository.ticket.is_empty() { dismiss_project_form(mut s, mut cmds) }
+        else { cmds.focus(project_clone_id()) }
+    } else if phase != .Cancelling && !s.project_form.repository.stop {
+        if s.project_form.repository.waiting {
+            s.project_form.repository.stop = true
+        } else {
+            request_clone(mut s, .StopClone, mut cmds)
+        }
+    }
+}
+
+fn repository_action(mut s: State, generation: u64, visit: u64, move action: RepositoryAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .AddProject || s.project_form.generation != generation || !s.project_form.repository.visible ||
+        visit != s.project_form.repository.visit { return }
+    match move action {
+        .Edit { url, change } => {
+            if s.project_form.repository.phase != .Edit { return }
+            edit_repository(mut s.project_form.repository, url, move change)
+        }
+        .Submit => {
+            if !can_clone(s) { return }
+            let start = s.project_form.repository.phase == .Edit
+            request_clone(mut s, if start { .Clone } else { .CheckClone }, mut cmds)
+        }
+        .Back => back_from_repository(mut s, mut cmds)
+        .Check { revision } => {
+            let phase = s.project_form.repository.phase
+            if s.project_form.repository.revision == revision && (phase == .Running || phase == .Cancelling) {
+                request_clone(mut s, .CheckClone, mut cmds)
+            }
+        }
+    }
+}
+
+priv fn edit_repository(mut r: RepositoryForm, url: bool, move change: ui.FieldChange) {
+    r.message = ""
+    if url {
+        let _ = r.url.apply_change(change)
+        if !r.edited && r.url.marked_line.is_empty() { r.name.set(repository_name(r.url.value)) }
+    } else {
+        let previous = r.name.value.clone()
+        let _ = r.name.apply_change(change)
+        if r.name.value != previous { r.edited = true }
+    }
+}

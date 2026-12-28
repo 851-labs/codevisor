@@ -1,10 +1,11 @@
 use desktop_ui::{Spinner, choices, column, icon, muted, row, system_icon};
 use gpui::{
-    App, Div, ElementId, Entity, FontWeight, Pixels, Role, Stateful, Window, div, prelude::*, px,
+    App, Div, ElementId, Entity, FontWeight, Hsla, Pixels, Role, Stateful, Window, div, prelude::*,
+    px, rgb,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Disableable as _, Sizable as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     input::{Input, InputState},
     tooltip::Tooltip,
 };
@@ -196,4 +197,40 @@ pub(crate) fn option_row(
         .when(!active, |item| {
             item.hover(|style| style.bg(cx.theme().list_hover))
         })
+}
+
+pub(crate) fn capsule(id: &'static str, label: &'static str, width: f32) -> Button {
+    Button::new(id)
+        .large()
+        .label(label)
+        .rounded_full()
+        .w(px(width))
+        .max_w_full()
+        .h(px(28.))
+        .flex_none()
+        .p_0()
+        .border_0()
+        .shadow_none()
+        .text_size(px(13.))
+        .overflow_hidden()
+}
+
+pub(crate) fn neutral(button: Button, disabled: bool, cx: &App) -> Button {
+    let fill: Hsla = rgb(match (cx.theme().is_dark(), disabled) {
+        (true, false) => 0x303030,
+        (true, true) => 0x262626,
+        (false, false) => 0xebebeb,
+        (false, true) => 0xf5f5f5,
+    })
+    .into();
+    let ink = cx.theme().foreground;
+    button
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(ink)
+                .hover(fill.blend(ink.opacity(0.06)))
+                .active(fill.blend(ink.opacity(0.12))),
+        )
+        .disabled(disabled)
+        .bg(fill)
 }

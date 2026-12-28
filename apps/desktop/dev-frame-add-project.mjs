@@ -1,6 +1,5 @@
 const allowed = new Set([
   "worktree",
-  "new-project",
   "no-build",
   "size",
   "dark",
@@ -14,12 +13,13 @@ const allowed = new Set([
 export const newProjectOption = { type: "boolean", multiple: true }
 
 export function validateNewProject(values) {
-  if (values["new-project"] === undefined) return
-  if (!single(values.worktree) || !single(values["new-project"]))
-    throw new Error("Use --worktree --new-project once.")
+  const option = values["clone-repository"] === undefined ? "new-project" : "clone-repository"
+  if (values[option] === undefined) return
+  if (!single(values.worktree) || !single(values[option]))
+    throw new Error(`Use --worktree --${option} once.`)
   for (const flag of Object.keys(values)) {
-    if (values[flag] != null && !allowed.has(flag))
-      throw new Error(`--new-project cannot be used with --${flag}.`)
+    if (values[flag] != null && flag !== option && !allowed.has(flag))
+      throw new Error(`--${option} cannot be used with --${flag}.`)
   }
 }
 

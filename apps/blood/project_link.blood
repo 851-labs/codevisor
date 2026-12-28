@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum ProjectWork { Open, Close, Choose, Add }
+@derive(Copy, Eq) enum ProjectWork { Open, Close, Choose, Add, Clone, CheckClone, StopClone }
 
 struct ProjectJob {
     kind: ProjectWork
@@ -70,6 +70,10 @@ fn finish_project_work(mut s: State, job: ProjectJob, move reply: Reply, mut cmd
     if job.kind == .Close || !current_project_job(s, job) { return }
     let same = reply.route == "@add-project" && !reply.key.is_empty() &&
         (job.kind == .Open || reply.key == s.project_form.key)
+    if job.kind == .Clone || job.kind == .CheckClone || job.kind == .StopClone {
+        finish_clone(mut s, job.kind, same, move reply, mut cmds)
+        return
+    }
     if job.kind == .Add {
         s.project_form.saving = false
         if same && reply.ok && reply.project_page is .Some {
@@ -123,6 +127,9 @@ fn finish_project_work(mut s: State, job: ProjectJob, move reply: Reply, mut cmd
     s.project_form.folders = move reply.folders
     s.project_form.selected = selected
     s.project_form.reveal = selected is .Some
+    if job.kind == .Open && reply.clone_status is .Some(status) && !status.ticket.is_empty() && s.navigation.can_add_project {
+        s.project_form.repository.ticket = status.ticket.clone()
+    }
     if can_register_project(s) {
         if job.kind == .Choose && !confirmed.is_empty() { project_setup(mut s, job.generation, .Add, mut cmds) }
         else { cmds.focus(project_add_id()) }
