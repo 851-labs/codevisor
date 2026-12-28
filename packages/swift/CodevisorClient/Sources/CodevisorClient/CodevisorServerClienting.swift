@@ -53,6 +53,12 @@ public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconC
     harnessId: String,
     configSelections: [String: String]
   ) async throws -> ServerCapabilities
+  func capabilities(
+    cwd: String,
+    harnessId: String,
+    configSelections: [String: String],
+    sessionId: UUID?
+  ) async throws -> ServerCapabilities
   func listHarnesses() async throws -> [ServerHarness]
   func listHarnessesWithLifecycle() async throws -> [ServerHarness]
   func rescanHarnesses() async throws -> [ServerHarness]
@@ -376,4 +382,15 @@ public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconC
     handledKinds: Set<String>
   ) -> AsyncThrowingStream<ServerEventEnvelope, any Error>
   func sessionEventStream(id: UUID, since: Int) -> AsyncThrowingStream<ServerEventEnvelope, any Error>
+}
+
+extension CodevisorServerClienting {
+  public func capabilities(
+    cwd: String,
+    harnessId: String,
+    configSelections: [String: String],
+    sessionId _: UUID?
+  ) async throws -> ServerCapabilities {
+    try await capabilities(cwd: cwd, harnessId: harnessId, configSelections: configSelections)
+  }
 }

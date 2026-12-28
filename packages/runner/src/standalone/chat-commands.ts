@@ -16,10 +16,16 @@ import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect } from "effect"
 
 import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
+import { assignedChat, observeControls, restoreSettings } from "./chat-control-state.js"
+import { applyChatMode, chatControls, type ChatControls } from "./chat-controls.js"
 import { chatHandoff } from "./chat-handoff.js"
 import { liveDelivery, type LiveDelivery } from "./live-delivery.js"
+import { recordTurnStart } from "./managed-work.js"
+import { runnerFork, type RunnerFork } from "./runner-fork.js"
+import type { sessionRequest } from "./session-routes.js"
 
 export interface ChatCommandsOptions {
+  readonly sessionRequest?: ReturnType<typeof sessionRequest> | undefined
   readonly saved?: () => Promise<void>
   readonly attachments?:
     | ((refs: ReadonlyArray<AttachmentRef>) => Promise<ReadonlyArray<PromptAttachmentInput>>)
@@ -41,6 +47,8 @@ export interface ChatCommandsOptions {
 type Selections = Readonly<Record<string, string>>
 
 export interface ChatCommands {
+  readonly fork: RunnerFork
+  readonly controls: ChatControls
   readonly deliver: LiveDelivery
   readonly configure: (
     chatId: string,
@@ -54,17 +62,16 @@ export interface ChatCommands {
   readonly idle: () => Promise<void>
 }
 
-const bindingFor = (start: RunnerChatRecovery["start"]): ChatBinding => ({
-  assignmentId: start.commandId,
-  harnessId: start.harnessId,
-  cwd: start.cwd,
-  ...(start.configSelections === undefined ? {} : { configSelections: start.configSelections })
-})
+interface LoadOptions {
+  readonly resume?: boolean
+  readonly clearingGoal?: boolean
+}
 
 type Prompt = Extract<RunnerChatCommand, { type: "prompt" }>
 
 export const makeChatCommands = ({
   account,
+  sessionRequest,
   saved = async () => undefined,
   attachments,
   tools,
@@ -77,10 +84,11 @@ export const makeChatCommands = ({
   activity,
   log
 }: ChatCommandsOptions): ChatCommands => {
+  const assigned = assignedChat(bindings, sessionRequest)
   const live = liveDelivery(
     bindings,
     runtime,
-    sink,
+    (id) => observeControls(bindings, id, sink(id)),
     attachments,
     (id) => handoff.paused(id),
     saved,
@@ -96,53 +104,76 @@ export const makeChatCommands = ({
     return binding
   }
 
-  const restoreSettings = async (binding: ChatBinding, id: string) => {
-    if (binding.harnessId !== "codex") return
-    for (const key of ["model", "effort", "speed"]) {
-      const value = binding.configSelections?.[key]
-      if (value) await Effect.runPromise(runtime.setConfigOption(id, key, value))
-    }
-  }
-
-  const loaded = async (
-    chatId: string,
-    binding = bound(chatId),
-    resume = false
-  ): Promise<string> => {
+  const connect = async (chatId: string, binding: ChatBinding, resume: boolean) => {
     const options =
       binding.configSelections === undefined
         ? undefined
         : { configSelections: binding.configSelections }
+    const context = await account?.(binding, chatId)
+    const gateway = tools?.(chatId)
+    const emit = handoff.sink(chatId)
     if (binding.agentSessionId === undefined) {
-      const agentSessionId = await Effect.runPromise(
-        runtime.createAgentSession(
-          binding.harnessId,
-          binding.cwd,
-          handoff.sink(chatId),
-          await account?.(binding, chatId),
-          binding.harnessId === "codex" ? tools?.(chatId) : undefined,
-          options
-        )
+      return Effect.runPromise(
+        runtime.createAgentSession(binding.harnessId, binding.cwd, emit, context, gateway, options)
       )
-      await restoreSettings(binding, agentSessionId)
-      bindings.set(chatId, { ...binding, agentSessionId })
-      return agentSessionId
     }
-    if (runtime.loadedAgentSessionIds().includes(binding.agentSessionId))
-      return binding.agentSessionId
+
     const metadata = await Effect.runPromise(
       runtime.loadAgentSession(
         binding.harnessId,
         binding.agentSessionId,
         binding.cwd,
-        handoff.sink(chatId),
-        await account?.(binding, chatId),
-        binding.harnessId === "codex" ? tools?.(chatId) : undefined,
-        resume ? { ...options, resumeInterruptedTurn: { stoppedTasks: [], notice: "" } } : options
+        emit,
+        context,
+        gateway,
+        resume
+          ? {
+              ...options,
+              resumeInterruptedTurn: {
+                stoppedTasks: [],
+                notice: "",
+                ...(binding.modeId && { modeId: binding.modeId })
+              }
+            }
+          : options
       )
     )
-    await restoreSettings(binding, metadata.sessionId)
     return metadata.sessionId
+  }
+
+  const loaded = async (
+    chatId: string,
+    selected?: ChatBinding,
+    options: LoadOptions = {}
+  ): Promise<string> => {
+    const current = selected ?? bound(chatId)
+    const id = current.agentSessionId
+    if (id && runtime.loadedAgentSessionIds().includes(id)) return id
+
+    const binding = selected ?? (await assigned(chatId))
+    if (current.assignmentId && current.assignmentId !== binding.assignmentId)
+      throw new HttpFailure(409, "This chat moved to a different runner")
+
+    const agentSessionId = await connect(chatId, binding, options.resume === true)
+    const opened = { ...binding, agentSessionId }
+    try {
+      bindings.set(chatId, opened)
+      await restoreSettings(runtime, binding, agentSessionId, options.clearingGoal === true)
+      return agentSessionId
+    } catch (cause) {
+      await Effect.runPromise(runtime.closeAgentSession(agentSessionId)).catch(() => undefined)
+      if (bindings.get(chatId) !== opened) bindings.set(chatId, opened)
+      throw cause
+    }
+  }
+
+  const openOrReplace = async (id: string, binding: ChatBinding, clearingGoal = false) => {
+    try {
+      return await loaded(id, binding, { clearingGoal })
+    } catch (cause) {
+      if (!conversationMissing(cause)) throw cause
+      return loaded(id, replacement(binding), { clearingGoal })
+    }
   }
 
   const runTurn = (
@@ -152,7 +183,8 @@ export const makeChatCommands = ({
     text: string,
     files: ReadonlyArray<PromptAttachmentInput>
   ): void => {
-    bindings.set(chatId, { ...bound(chatId), promptId })
+    const { needsRecap: _included, ...current } = bound(chatId)
+    bindings.set(chatId, { ...current, promptId })
     const turn = Effect.runPromise(
       runtime.prompt(agentSessionId, { text, ...(files.length ? { attachments: files } : {}) })
     )
@@ -170,14 +202,13 @@ export const makeChatCommands = ({
 
   const openForPrompt = async (chatId: string, prompt: Prompt) => {
     const binding = bindings.get(chatId)
-    if (
-      binding &&
-      (prompt.assignmentId === undefined || prompt.assignmentId === binding.assignmentId)
-    ) {
+    const matches =
+      prompt.assignmentId === undefined || prompt.assignmentId === binding?.assignmentId
+    if (binding && matches && !binding.needsRecap) {
       try {
         return { agentSessionId: await loaded(chatId), text: prompt.text }
       } catch (cause) {
-        if (!(cause instanceof AgentRuntimeError && cause.conversationMissing === true)) throw cause
+        if (!conversationMissing(cause)) throw cause
       }
     }
     const recovery = await recover(chatId, prompt.promptId)
@@ -185,7 +216,10 @@ export const makeChatCommands = ({
     const { start, recap } = recovery
     if (prompt.assignmentId !== undefined && start.commandId !== prompt.assignmentId)
       return undefined
-    const agentSessionId = await loaded(chatId, bindingFor(start))
+    const current = await assigned(chatId, start)
+    let agentSessionId
+    if (current.needsRecap) agentSessionId = await openOrReplace(chatId, current)
+    else agentSessionId = await loaded(chatId, replacement(current))
     log(`Chat ${chatId} opened a new agent session from its Cloud history`)
     const text = recap === "" ? prompt.text : `${recap}\n\n${prompt.text}`
     return { agentSessionId, text }
@@ -194,7 +228,7 @@ export const makeChatCommands = ({
   const apply = async (chatId: string, command: RunnerChatCommand): Promise<void> => {
     if (command.type === "start") {
       if (bindings.get(chatId) !== undefined) return
-      await loaded(chatId, bindingFor(command))
+      await loaded(chatId, await assigned(chatId, command))
       return
     }
     if (command.type === "prompt") {
@@ -220,8 +254,14 @@ export const makeChatCommands = ({
         })
         return undefined
       })
-      if (opened)
+      if (opened) {
+        if (sessionRequest) await recordTurnStart(bound(chatId).cwd)
         runTurn(chatId, opened.agentSessionId, command.promptId, opened.text, opened.files)
+      }
+      return
+    }
+    if (command.type === "setMode") {
+      await applyChatMode(controlHost, chatId, command)
       return
     }
     const agentSessionId = await loaded(chatId)
@@ -243,9 +283,6 @@ export const makeChatCommands = ({
           })
         )
         return
-      case "setMode":
-        await Effect.runPromise(runtime.setMode(agentSessionId, command.modeId))
-        return
       case "close":
         await Effect.runPromise(runtime.closeAgentSession(agentSessionId))
         forget?.(chatId)
@@ -255,7 +292,7 @@ export const makeChatCommands = ({
   const recoverTurn = async (chatId: string, binding: ChatBinding) => {
     if (
       await handoff.resume(chatId, async (id) => {
-        await loaded(id, bound(id), true)
+        await loaded(id, undefined, { resume: true })
       })
     )
       return
@@ -277,7 +314,30 @@ export const makeChatCommands = ({
     chatTails.set(chatId, settled)
     return tail
   }
+
+  const controlHost = {
+    account,
+    assigned,
+    bindings,
+    open: openOrReplace,
+    runtime,
+    saved,
+    serialize,
+    sessionRequest
+  }
   return {
+    fork: runnerFork({
+      runtime,
+      bindings,
+      account,
+      tools,
+      forget,
+      sink: handoff.sink,
+      log,
+      sessionRequest,
+      serialize
+    }),
+    controls: chatControls(controlHost),
     deliver: (id, submit) => serialize(id, () => live.deliver(id, submit)),
     configure: (chatId, configId, save) =>
       serialize(chatId, async () => {
@@ -332,13 +392,25 @@ export const makeChatCommands = ({
     },
     settleLostTurns: async () => {
       for (const [chatId, binding] of bindings.all()) {
-        if (binding.promptId !== undefined) await recoverTurn(chatId, binding)
+        if (binding.promptId === undefined) continue
+        await serialize(chatId, async () => {
+          if (bindings.get(chatId)?.promptId === binding.promptId)
+            await recoverTurn(chatId, binding)
+        })
       }
     },
     idle: async () => {
       await Promise.all(turns)
     }
   }
+}
+
+const conversationMissing = (cause: unknown) =>
+  cause instanceof AgentRuntimeError && cause.conversationMissing === true
+
+const replacement = (binding: ChatBinding): ChatBinding => {
+  const { agentSessionId: _missing, promptId: _lost, resumeForUpdate: _resume, ...rest } = binding
+  return { ...rest, needsRecap: true }
 }
 
 const messageOf = (cause: unknown): string =>

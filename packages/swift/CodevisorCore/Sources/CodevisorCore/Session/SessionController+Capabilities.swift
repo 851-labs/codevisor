@@ -62,7 +62,8 @@ extension SessionController {
       let response = try await serverClient.capabilities(
         cwd: target.cwd,
         harnessId: harnessId,
-        configSelections: savedSelections
+        configSelections: savedSelections,
+        sessionId: serverSession?.id
       )
       guard let capability = response.harnesses.first(where: { $0.harness.id == harnessId }) else {
         existingConfigurationError = "The chat's harness is unavailable."

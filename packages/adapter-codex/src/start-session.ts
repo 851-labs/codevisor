@@ -15,7 +15,7 @@ import { codexInput } from "./attachments.js"
 import type { CodexClient } from "./client.js"
 import { isRecord } from "./internal.js"
 import { codexModelsFrom } from "./model-list.js"
-import { currentCodexModelFor, DEFAULT_CODEX_MODE } from "./models.js"
+import { currentCodexModelFor, DEFAULT_CODEX_MODE, CODEX_MODES } from "./models.js"
 import { handleNotification } from "./notifications.js"
 import { cancelPendingQuestions, serverRequestResponse } from "./questions.js"
 import type { CodexSession } from "./session.js"
@@ -131,6 +131,11 @@ const openSession = async (
 }
 
 const resumeInterruptedTurn = (session: CodexSession, resume: InterruptedTurnResume): void => {
+  if (resume.modeId) {
+    if (!CODEX_MODES.some((mode) => mode.id === resume.modeId))
+      throw new Error("Unknown Codex mode")
+    session.currentModeId = resume.modeId
+  }
   const input = resume.stoppedTasks.length === 0 ? [] : codexInput({ text: resume.notice })
   void startCodexTurn(session, input).catch(() => undefined)
 }

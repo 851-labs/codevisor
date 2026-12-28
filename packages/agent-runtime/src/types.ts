@@ -57,6 +57,7 @@ export interface CancelResult {
 }
 
 export interface InterruptedTurnResume {
+  readonly modeId?: string
   readonly notice: string
   readonly stoppedTasks: ReadonlyArray<string>
 }

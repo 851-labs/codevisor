@@ -2,13 +2,25 @@ import {
   SessionSummary,
   type NavigationDelta,
   type NavigationSnapshot,
-  type Project
+  type Project,
+  type UpdateWorkspaceRequest,
+  type Workspace
 } from "@codevisor/api"
-import type { MachineSessionRoutes } from "@codevisor/machine-routes"
+import { HttpFailure, type MachineSessionRoutes } from "@codevisor/machine-routes"
 import { productionFoodWorktreeNames } from "@codevisor/worktrees"
 import { Schema } from "effect"
 
-const decode = Schema.decodeUnknownSync(Schema.Array(SessionSummary))
+import type { sessionRequest } from "./session-routes.js"
+
+const NavigationSession = Schema.Struct({
+  ...SessionSummary.fields,
+  workspace: Schema.optionalKey(
+    Schema.Struct({ name: Schema.String, hasCustomName: Schema.Boolean })
+  )
+})
+type NavigationSession = typeof NavigationSession.Type
+const decode = Schema.decodeUnknownSync(Schema.Array(NavigationSession))
+const decodeMain = Schema.decodeUnknownSync(NavigationSession)
 type ShellEvents = NonNullable<MachineSessionRoutes["shellEvents"]>
 type ShellSocket = Parameters<ShellEvents>[1]
 
@@ -20,60 +32,88 @@ const workspaceHandle = (workspaceId: string) => {
   return productionFoodWorktreeNames[suffix % productionFoodWorktreeNames.length] ?? workspaceId
 }
 
-const snapshotFor = (
+export const changeWorkspace = async (
   project: Project,
-  sessions: readonly SessionSummary[],
-  eventCursor: number
-): NavigationSnapshot => {
-  const main = sessions.find((session) => !session.createdByAgentId) ?? sessions[0]
-  const workspaceId = main?.workspaceId
-  const empty = {
-    eventCursor,
-    projects: [project],
-    sessions: [],
-    workspaces: [],
-    panes: [],
-    checkouts: []
-  }
-  if (!main || !workspaceId) return empty
+  workspaceId: string,
+  patch: UpdateWorkspaceRequest,
+  request: ReturnType<typeof sessionRequest>
+) => {
+  const fields = Object.keys(patch)
+  const archive = patch.isArchived === true && fields.length === 1
+  if (archive) return { kind: "archive" } as const
+
+  const renameOnly = fields.every((field) => field === "name" || field === "hasCustomName")
+  const name = patch.name?.trim()
+  if (!renameOnly || !name) throw new HttpFailure(400, "Choose a workspace name or archive it")
+
+  const body = { workspaceId, name, hasCustomName: patch.hasCustomName ?? true }
+  const main = decodeMain(await request(project.id, "rename-workspace", "", body))
+  if (main.workspaceId?.toLowerCase() !== workspaceId || !main.workspace)
+    throw new HttpFailure(502, "Cloud didn't return the renamed workspace")
+  return { kind: "renamed", workspace: workspaceFor(project, main, workspaceId) } as const
+}
+
+const workspaceFor = (project: Project, main: NavigationSession, id: string) => {
   const location = project.locations[0]!
   return {
-    ...empty,
+    id,
+    serverId: location.serverId,
+    projectId: project.id,
+    name: main.workspace?.name || main.title || project.name,
+    handle: main.worktreeName || workspaceHandle(id),
+    hasCustomName: main.workspace?.hasCustomName ?? false,
+    rootDirectory: location.folderPath,
+    isArchived: false,
+    createdAt: main.createdAt,
+    updatedAt: main.updatedAt,
+    mainSessionId: main.id
+  } satisfies Workspace
+}
+
+const snapshotFor = (
+  project: Project,
+  entries: readonly NavigationSession[],
+  eventCursor: number
+): NavigationSnapshot => {
+  const main =
+    entries.find((session) => session.workspace) ??
+    entries.find((session) => !session.createdByAgentId) ??
+    entries[0]
+  const workspaceId = main?.workspaceId
+  const base = { eventCursor, projects: [project], checkouts: [] }
+  if (!main || !workspaceId) return { ...base, sessions: [], workspaces: [], panes: [] }
+
+  const sessions = entries.map(({ workspace: _workspace, ...session }) => session)
+  return {
+    ...base,
     sessions,
-    workspaces: [
-      {
-        id: workspaceId,
-        serverId: location.serverId,
-        projectId: project.id,
-        name: main.title || project.name,
-        handle: main.worktreeName || workspaceHandle(workspaceId),
-        hasCustomName: false,
-        rootDirectory: location.folderPath,
-        isArchived: false,
-        createdAt: main.createdAt,
-        updatedAt: main.updatedAt,
-        mainSessionId: main.id
-      }
-    ],
-    panes: sessions
-      .filter((session) => !session.isArchived)
-      .map((session) => ({
-        id: session.id,
-        workspaceId,
-        providerId: "codevisor",
-        paneType: "chat",
-        title: session.title,
-        resourceKind: "session",
-        resourceId: session.id,
-        revision: 1,
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt
-      }))
+    workspaces: [workspaceFor(project, main, workspaceId)],
+    panes: chatPanes(sessions, workspaceId)
   }
 }
 
+const chatPanes = (
+  sessions: readonly SessionSummary[],
+  workspaceId: string
+): NavigationSnapshot["panes"] =>
+  sessions
+    .filter((session) => !session.isArchived)
+    .map((session) => ({
+      id: session.id,
+      workspaceId,
+      providerId: "codevisor",
+      paneType: "chat",
+      title: session.title,
+      resourceKind: "session",
+      resourceId: session.id,
+      revision: 1,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt
+    }))
+
 export const runnerNavigation = (project: Project, load: () => Promise<unknown>) => {
   let current: NavigationSnapshot | undefined
+  let lastEntries: string | undefined
   let reading: Promise<NavigationSnapshot> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   const listeners = new Set<ShellSocket>()
@@ -93,7 +133,9 @@ export const runnerNavigation = (project: Project, load: () => Promise<unknown>)
   }
   const refresh = async () => {
     const sessions = decode(await load())
-    if (current && JSON.stringify(sessions) === JSON.stringify(current.sessions)) return current
+    const entries = JSON.stringify(sessions)
+    if (current && entries === lastEntries) return current
+    lastEntries = entries
     const previous = current
     current = snapshotFor(project, sessions, Math.max(Date.now(), (previous?.eventCursor ?? 0) + 1))
     if (!listeners.size) return current
@@ -114,13 +156,16 @@ export const runnerNavigation = (project: Project, load: () => Promise<unknown>)
     for (const socket of listeners) send(socket, "navigation.changed", { ...current, deleted })
     return current
   }
-  const read = () => {
-    reading ??= refresh().finally(() => {
+  let dirty = false
+  const read = (): Promise<NavigationSnapshot> => {
+    if (reading && dirty) return reading.then(read)
+    if (reading) return reading
+    dirty = false
+    reading = refresh().finally(() => {
       reading = undefined
     })
     return reading
   }
-  let dirty = false
   const schedule = () => {
     if (!listeners.size || timer) return
     let delay = refreshInterval
@@ -128,8 +173,6 @@ export const runnerNavigation = (project: Project, load: () => Promise<unknown>)
     if (dirty) delay = changeDelay
     timer = setTimeout(() => {
       timer = undefined
-      if (reading && dirty) return schedule()
-      dirty = false
       void read()
         .then(() => {
           for (const socket of listeners) send(socket, "keepalive")
@@ -141,7 +184,7 @@ export const runnerNavigation = (project: Project, load: () => Promise<unknown>)
     }, delay)
   }
   const changed = () => {
-    if (!listeners.size || dirty) return
+    if (dirty) return
     dirty = true
     clearTimeout(timer)
     timer = undefined
@@ -153,7 +196,6 @@ export const runnerNavigation = (project: Project, load: () => Promise<unknown>)
       if (!listeners.size) {
         clearTimeout(timer)
         timer = undefined
-        dirty = false
       }
     })
     void read()

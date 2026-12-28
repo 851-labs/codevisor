@@ -2,13 +2,14 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { HttpFailure, stringField } from "@codevisor/machine-routes"
+import { registerGatewayTools, type GatewayToolsOptions } from "@codevisor/mcp/gateway-core"
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node"
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server"
 import { z } from "zod"
 
 type Call = (body: unknown) => Promise<unknown>
 
-interface AgentOperations {
+export interface AgentOperations {
   readonly call: Call
   readonly archive: (agentId: string) => Promise<unknown>
 }
@@ -41,11 +42,13 @@ const registerTools = (server: McpServer, { call, archive }: AgentOperations) =>
     "agents_start",
     {
       description:
-        "Start a Claude Code subagent in this sandbox. Share your current files including uncommitted edits, or request a separate Git worktree based on HEAD. Send a self-contained task. Use agents_wait to get the answer, then agents_archive when you no longer need the helper.",
+        "Start a Codex or Claude Code subagent (default Claude Code) in this sandbox. Share your current files including uncommitted edits, or request a separate Git worktree based on HEAD. Send a self-contained task. Use agents_wait to get the answer, then agents_archive when you no longer need the helper.",
       inputSchema: z.strictObject({
         title: z.string().trim().min(1).max(200),
         prompt,
         checkout: z.enum(["shared", "worktree"]).default("shared"),
+        harness: z.enum(["codex", "claude-code"]).optional(),
+        labels: z.record(z.string(), z.string()).optional(),
         model: z.string().trim().min(1).max(128).optional()
       })
     },
@@ -54,8 +57,7 @@ const registerTools = (server: McpServer, { call, archive }: AgentOperations) =>
   server.registerTool(
     "agents_list",
     {
-      description:
-        "List the unarchived Claude Code subagents started by this chat, including after a restart.",
+      description: "List the unarchived subagents started by this chat, including after a restart.",
       inputSchema: z.strictObject({})
     },
     () => result(() => call({ action: "list" }))
@@ -72,7 +74,7 @@ const registerTools = (server: McpServer, { call, archive }: AgentOperations) =>
   server.registerTool(
     "agents_message",
     {
-      description: "Send a follow-up task to one of your Claude Code subagents.",
+      description: "Send a follow-up task to one of your subagents.",
       inputSchema: z.strictObject({ agentId, prompt })
     },
     (args) => result(() => call({ ...args, action: "message" }))
@@ -80,7 +82,7 @@ const registerTools = (server: McpServer, { call, archive }: AgentOperations) =>
   server.registerTool(
     "agents_status",
     {
-      description: "Read a Claude Code subagent's state, pending question and latest reply.",
+      description: "Read a subagent's state, pending question and latest reply.",
       inputSchema: z.strictObject({ agentId })
     },
     (args) => result(() => call({ ...args, action: "status" }))
@@ -89,7 +91,7 @@ const registerTools = (server: McpServer, { call, archive }: AgentOperations) =>
     "agents_wait",
     {
       description:
-        "Wait for a Claude Code subagent's reply. If still working, wait again. Archive the agent with agents_archive when finished.",
+        "Wait for a subagent's reply. If still working, wait again. Archive the agent with agents_archive when finished.",
       inputSchema: z.strictObject({ agentId, timeoutSeconds: z.int().min(1).max(300).default(60) })
     },
     (args, ctx) => result(() => wait(call, args.agentId, args.timeoutSeconds, ctx.mcpReq.signal))
@@ -99,10 +101,12 @@ const registerTools = (server: McpServer, { call, archive }: AgentOperations) =>
 export const serveAgentTools = async (
   req: IncomingMessage,
   res: ServerResponse,
-  operations: AgentOperations
+  operations: AgentOperations,
+  gateway: GatewayToolsOptions
 ) => {
   const server = new McpServer({ name: "codevisor", version: "1" })
   registerTools(server, operations)
+  registerGatewayTools(server, gateway)
   const transport = new NodeStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true

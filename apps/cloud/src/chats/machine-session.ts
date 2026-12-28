@@ -4,6 +4,7 @@ import {
   type SessionSummary,
   type UpdateSessionRequest
 } from "@codevisor/api"
+import { pendingQuestionFromRaw } from "@codevisor/chat-store"
 import { chatAddress, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import {
@@ -93,10 +94,7 @@ export const insertSession = async (
     cwd,
     ...(summary.configSelections ? { configSelections: summary.configSelections } : {})
   })
-  const sealedValues = await cipher.seal(
-    chatAddress(chatId, "values"),
-    JSON.stringify({ ...settings, session: summary })
-  )
+  const sealedValues = await sealSessionValues(cipher, chatId, { ...settings, session: summary })
   const [inserted] = await tx
     .insert(cloudChat)
     .values({
@@ -176,22 +174,20 @@ const decodeSession = async (
 
 export type LoadedSession = Awaited<ReturnType<typeof loadSession>>
 
+export const sealSessionValues = (cipher: ChatCipher, chatId: string, values: ChatValues) =>
+  cipher.seal(chatAddress(chatId, "values"), JSON.stringify(values))
+
 export const saveSessionValues = async (
   tx: CloudQueries,
   { chatId, cipher }: SessionAccess,
   values: ChatValues
 ) => {
-  const sealedValues = await cipher.seal(chatAddress(chatId, "values"), JSON.stringify(values))
+  const sealedValues = await sealSessionValues(cipher, chatId, values)
   await tx.update(cloudChat).set({ sealedValues }).where(eq(cloudChat.chatId, chatId))
 }
 
-export const updateMachineSession = async (
-  tx: CloudQueries,
-  access: SessionAccess,
-  update: UpdateSessionRequest
-) => {
-  const loaded = await loadSession(tx, access, "update")
-  const { values, session } = loaded
+const assertSessionBinding = (loaded: LoadedSession, update: UpdateSessionRequest) => {
+  const { session } = loaded
   const workspaceId = loaded.chat.workspaceId ?? session.workspaceId
   if (
     (update.workspaceId !== undefined &&
@@ -201,41 +197,42 @@ export const updateMachineSession = async (
     (update.harnessId !== undefined && update.harnessId !== session.harnessId)
   )
     throw new SandboxFailure(409, "This session is bound to its sandbox workspace and harness")
+}
+
+export const hasPlaceholderTitle = ({ values, session }: LoadedSession) =>
+  !values.titleIsUserSet && ["", "New Chat", "New Session"].includes(session.title)
+
+export const updateMachineSession = (
+  loaded: LoadedSession,
+  update: UpdateSessionRequest
+): LoadedSession => {
+  assertSessionBinding(loaded, update)
+  const { values, session } = loaded
   const fallback = update.titleIntent === "fallback"
-  const placeholder = !values.titleIsUserSet && ["New Chat", "New Session"].includes(session.title)
-  const title = fallback && !placeholder ? session.title : (update.title ?? session.title)
+  const keepTitle = fallback && !hasPlaceholderTitle(loaded)
+  const title = keepTitle ? session.title : (update.title ?? session.title)
   const renamed =
     update.title !== undefined &&
     !fallback &&
     (update.titleIntent === "rename" || title !== session.title)
-  if (!renamed && title === session.title && !update.labels) return sessionSummary(loaded)
+  const changedTitle = title !== session.title || (renamed && !values.titleIsUserSet)
+  if (!changedTitle && !update.labels) return loaded
+
   const updated = { ...session, title, labels: update.labels ?? session.labels }
-  await saveSessionValues(tx, access, {
-    ...values,
+  return {
+    ...loaded,
     session: updated,
-    titleIsUserSet: renamed || !!values.titleIsUserSet
-  })
-  return sessionSummary({ ...loaded, session: updated })
+    values: {
+      ...values,
+      session: updated,
+      titleIsUserSet: renamed || !!values.titleIsUserSet,
+      values: changedTitle ? { ...values.values, workspaceName: null } : values.values
+    }
+  }
 }
 
-export const sessionSummary = ({
-  chat,
-  values,
-  session,
-  runnerStart
-}: LoadedSession): SessionSummary => {
-  const attention = attentionSummary(chat.attention, chat.lastSeenRevision)
-  const pending = Boolean(values.values.pendingQuestion) || attention.pendingPlanApproval
-  const sidebarState = () => {
-    if (pending) return "waitingForUser"
-    if (chat.livePromptId || attention.working) return "inProgress"
-    if (attention.errored) return "errored"
-    if (attention.unread) return "unread"
-    return "idle"
-  }
-  const state = sidebarState()
-  const workingStartedAt =
-    state === "inProgress" && chat.currentItemId ? values.values.workingStartedAt : null
+export const sessionSummary = (loaded: LoadedSession): SessionSummary => {
+  const { chat, session, runnerStart } = loaded
   return {
     ...session,
     ...(chat.nextPosition > 0 && { agentSessionId: session.agentSessionId ?? chat.chatId }),
@@ -245,11 +242,44 @@ export const sessionSummary = ({
     cwd: runnerStart.cwd,
     configSelections: runnerStart.configSelections,
     updatedAt: new Date(chat.updatedAt).toISOString(),
+    ...sessionAttention(loaded)
+  }
+}
+
+const actionKind = (
+  question: string | null | undefined,
+  plan: boolean
+): SessionSummary["actionRequiredKind"] => {
+  if (!question) return plan ? "planApproval" : undefined
+  const specs = pendingQuestionFromRaw(question)?.questions
+  const approval = specs?.length && specs.every((spec) => spec.isApproval)
+  return approval ? "approval" : "question"
+}
+
+const sessionAttention = ({ chat, values }: LoadedSession) => {
+  const attention = attentionSummary(chat.attention, chat.lastSeenRevision)
+  const actionRequiredKind = actionKind(
+    values.values.pendingQuestion,
+    attention.pendingPlanApproval
+  )
+  const unreadCount = Math.max(attention.unread, values.values.manuallyUnread === "1" ? 1 : 0)
+  const sidebarState = (): SessionSummary["sidebarState"] => {
+    if (actionRequiredKind) return "waitingForUser"
+    if (chat.livePromptId || attention.working) return "inProgress"
+    if (attention.errored) return "errored"
+    if (unreadCount) return "unread"
+    return "idle"
+  }
+  const state = sidebarState()
+  const workingStartedAt =
+    state === "inProgress" && chat.currentItemId ? values.values.workingStartedAt : null
+  return {
     latestAttentionSequence: attention.revision,
     lastSeenAttentionSequence: attention.lastSeenRevision,
-    unreadCount: attention.unread,
+    unreadCount,
     hasUnreadError: attention.errored && attention.unread > 0,
-    actionRequired: pending,
+    actionRequired: actionRequiredKind !== undefined,
+    actionRequiredKind,
     pendingPlanApproval: attention.pendingPlanApproval,
     lastTurnFailure: attention.lastTurnFailure,
     sidebarState: state,
@@ -257,7 +287,12 @@ export const sessionSummary = ({
   }
 }
 
-export const machineNavigation = async (tx: CloudQueries, access: SessionAccess) => {
+export const workspaceName = ({ values, session }: LoadedSession) => ({
+  name: values.values.workspaceName ?? session.title,
+  hasCustomName: !!values.titleIsUserSet
+})
+
+const projectSessions = async (tx: CloudQueries, access: SessionAccess) => {
   const { userId, deviceId, chatId: projectId } = access
   const workspaceId = await workspaceForMachine(tx, userId, deviceId)
   if (!workspaceId) return []
@@ -272,13 +307,40 @@ export const machineNavigation = async (tx: CloudQueries, access: SessionAccess)
       )
     )
     .orderBy(asc(cloudChat.chatId))
-  const sessions: SessionSummary[] = []
+  const sessions: LoadedSession[] = []
   for (const chat of chats) {
     const loaded = await savedSession(access.cipher, chat)
     if (!loaded || loaded.session.projectId.toLowerCase() !== projectId.toLowerCase()) continue
-    sessions.push({ ...sessionSummary(loaded), projectId })
+    sessions.push(loaded)
   }
-  return sessions.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+  return sessions.toSorted((a, b) => a.session.createdAt.localeCompare(b.session.createdAt))
+}
+
+const mainSession = (sessions: readonly LoadedSession[]) => {
+  const roots = sessions.filter(({ session }) => !session.createdByAgentId)
+  const named = roots.find(({ chat, values }) => values.values.mainWorkspaceId === chat.workspaceId)
+  return named ?? roots.find(({ session }) => !session.forkedFromAgentId) ?? roots[0]
+}
+
+export const loadWorkspaceMain = async (tx: CloudQueries, access: SessionAccess, id: string) => {
+  const main = mainSession(await projectSessions(tx, access))
+  if (!main || main.chat.workspaceId?.toLowerCase() !== id.toLowerCase())
+    throw new SandboxFailure(404, "No such workspace on this machine")
+
+  const locked = await loadSession(tx, { ...access, chatId: main.chat.chatId }, "update")
+  if (locked.chat.workspaceId !== main.chat.workspaceId)
+    throw new SandboxFailure(409, "This chat moved to another workspace")
+  return locked
+}
+
+export const machineNavigation = async (tx: CloudQueries, access: SessionAccess) => {
+  const sessions = await projectSessions(tx, access)
+  const main = mainSession(sessions)
+  return sessions.map((loaded) => ({
+    ...sessionSummary(loaded),
+    projectId: access.chatId,
+    ...(loaded === main && { workspace: workspaceName(loaded) })
+  }))
 }
 
 const transcriptPage = Schema.decodeUnknownSync(TranscriptPage)

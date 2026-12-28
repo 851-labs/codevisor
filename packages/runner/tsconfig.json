@@ -18,6 +18,7 @@
     { "path": "../adapter-pi" },
     { "path": "../agent-runtime" },
     { "path": "../api" },
+    { "path": "../automation" },
     { "path": "../chat-core" },
     { "path": "../chat-store" },
     { "path": "../cloud-client" },
@@ -25,6 +26,7 @@
     { "path": "../files" },
     { "path": "../git-hosts" },
     { "path": "../machine-routes" },
+    { "path": "../mcp" },
     { "path": "../processes" },
     { "path": "../terminal" },
     { "path": "../worktrees" }

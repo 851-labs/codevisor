@@ -49,6 +49,7 @@ export { AUTOMATION_SKILLS, type AutomationSkillName } from "./gateway-skill-cat
 export { archivedSkillEntry, skillArchiveFiles } from "./gateway-skill-archive.js"
 export {
   DESCRIPTION_GUIDANCE,
+  composerSkills,
   executeSkill,
   packagedSkill,
   skillEntries,
@@ -67,3 +68,4 @@ export {
   SkillReading,
   type SkillSummary
 } from "./gateway-skill-calls.js"
+export { searchGatewayCatalog } from "./gateway-search.js"

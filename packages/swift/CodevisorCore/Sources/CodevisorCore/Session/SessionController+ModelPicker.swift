@@ -207,9 +207,10 @@ extension SessionController {
     }
     guard needsDefaults, let client = serverClient,
       let response = try? await client.capabilities(
-        cwd: capabilityCwd,
+        cwd: sessionCwdPath,
         harnessId: harnessId,
-        configSelections: [modelConfigId(forHarness: harnessId): modelValue]
+        configSelections: [modelConfigId(forHarness: harnessId): modelValue],
+        sessionId: serverSession?.id
       ),
       let capability = response.harnesses.first(where: { $0.harness.id == harnessId }),
       Self.modelOption(in: capability.configOptions)?.currentValue == modelValue

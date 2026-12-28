@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./session-event-messages": {
+      "@codevisor/source": "./src/session-event-messages.ts",
+      "types": "./dist/session-event-messages.d.ts",
+      "import": "./dist/session-event-messages.js"
+    },
     ".": {
       "@codevisor/source": "./src/index.ts",
       "types": "./dist/index.d.ts",

@@ -313,12 +313,12 @@ it.each(["codex", "claude-code"])(
   }
 )
 
-it("binds delegated Claude turns separately and grants tools only to Codex, including on reload", async () => {
+it("grants both Codex and Claude their own chat's tools, including on reload", async () => {
   const directory = dataDir()
   const created: string[] = []
   const tools = { name: "codevisor", url: "http://localhost", bearerToken: "private" }
   const record = (id: string, harness: string, gateway: unknown) => {
-    expect(gateway).toBe(harness === "codex" ? tools : undefined)
+    expect(gateway).toEqual({ ...tools, bearerToken: id })
     created.push(harness + " " + id)
   }
   const connect = () =>
@@ -338,7 +338,7 @@ it("binds delegated Claude turns separately and grants tools only to Codex, incl
         prompt: () => Effect.succeed({ stopReason: "end_turn" })
       },
       account: async (_binding, chatId) => ({ profileKind: "managed", env: {}, id: chatId }),
-      tools: () => tools,
+      tools: (id) => ({ ...tools, bearerToken: id }),
       bindings: openChatBindings(directory),
       recover: async (id) => ({
         start: { ...start, harnessId: id === "parent" ? "codex" : "claude-code" },

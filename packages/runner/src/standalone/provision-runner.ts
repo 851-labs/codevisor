@@ -5,9 +5,10 @@ import { join } from "node:path"
 import { ManagedRunnerSetup } from "@codevisor/api"
 import { redeemMachineInvite } from "@codevisor/cloud-client"
 import { fromBase64Url } from "@codevisor/cloud-crypto"
-import { checkoutNewBranch, cloneRepository, runGit } from "@codevisor/worktrees"
+import { checkoutNewBranch, runGit } from "@codevisor/worktrees"
 import { Schema } from "effect"
 
+import { cloneManagedRepository } from "./managed-git.js"
 import { gitIdentity } from "./managed-work.js"
 import {
   discoverEndpoints,
@@ -23,7 +24,7 @@ const enrollment = Schema.decodeUnknownSync(
   })
 )
 
-const checkout = async (setup: ManagedRunnerSetup, folder: string) => {
+const checkout = async (dataDir: string, setup: ManagedRunnerSetup, folder: string) => {
   if (!setup.repoUrl) {
     await mkdir(folder, { mode: 0o700 })
     await runGit("init", ["init", "-b", "main"], folder)
@@ -35,22 +36,7 @@ const checkout = async (setup: ManagedRunnerSetup, folder: string) => {
     )
     return
   }
-  if (!/^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/?$/i.test(setup.repoUrl))
-    throw new Error("Invalid runner repository")
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    GIT_ALLOW_PROTOCOL: "https",
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "http.followRedirects",
-    GIT_CONFIG_VALUE_0: "false"
-  }
-  if (setup.gitToken) {
-    const authorization = Buffer.from("x-access-token:" + setup.gitToken).toString("base64")
-    env.GIT_CONFIG_COUNT = "2"
-    env.GIT_CONFIG_KEY_1 = "http.https://github.com/.extraHeader"
-    env.GIT_CONFIG_VALUE_1 = "Authorization: Basic " + authorization
-  }
-  await cloneRepository(setup.repoUrl, folder, undefined, env)
+  await cloneManagedRepository(dataDir, folder, setup.repoUrl, setup.gitToken)
   await checkoutNewBranch(folder, "codevisor/" + setup.projectId)
 }
 
@@ -73,11 +59,12 @@ export const provisionRunner = async (
     }
   )
   if (!response.ok) throw new Error("Cloud refused runner setup (" + String(response.status) + ")")
-  const setup = Schema.decodeUnknownSync(ManagedRunnerSetup)(await response.json())
+  const setup: unknown = await response.json().catch(() => undefined)
+  if (!Schema.is(ManagedRunnerSetup)(setup)) throw new Error("Invalid runner setup")
   if (fromBase64Url(setup.chatKey).length !== 32) throw new Error("Invalid runner chat key")
   const folderPath = join(home, ".codevisor", "project")
   await mkdir(join(home, ".codevisor"), { recursive: true, mode: 0o700 })
-  await checkout(setup, folderPath)
+  await checkout(dataDir, setup, folderPath)
   const config: StandaloneConfig = {
     name,
     ...credentials,

@@ -8,6 +8,7 @@ import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
 
 import type { ProjectRoutes } from "./managed-project.js"
+import { runnerNavigation } from "./runner-navigation.js"
 import { sessionRoutes } from "./session-routes.js"
 
 const chatId = crypto.randomUUID().toUpperCase()
@@ -189,10 +190,10 @@ it("catches up from the last seen revision, streams committed uploads and reques
   expect(await socketAt(5)()).toMatchObject({ kind: "snapshot_required" })
 })
 
-it("projects the recovered chat into navigation and broadcasts later sidebar changes", async () => {
+const managedWorkspace = () => {
   const projectId = crypto.randomUUID()
   const workspaceId = "9651f972-80a8-4241-a51a-d51ceada3f6b"
-  const createdAt = new Date().toISOString()
+  const createdAt = "2026-01-01T00:00:00.000Z"
   const location = {
     id: projectId,
     projectId,
@@ -217,6 +218,109 @@ it("projects the recovered chat into navigation and broadcasts later sidebar cha
     origin: "codevisor",
     createdAt
   }
+  const managed: ProjectRoutes = {
+    project,
+    sandboxId: "box",
+    prepareArchive: async () => undefined,
+    discover: async () => undefined,
+    validateOpen: () => undefined
+  }
+  return { managed, session, workspaceId, projectId }
+}
+
+it("reads the designated main chat after a rename even when a pre-rename read is in flight", async () => {
+  const { managed, session } = managedWorkspace()
+  const pending = Promise.withResolvers<unknown>()
+  let source = pending.promise
+  const navigation = runnerNavigation(managed.project, () => source)
+  const url = new URL("http://runner/v1/workspaces")
+  const before = navigation.discover(url)
+
+  const workspace = { name: "Updated", hasCustomName: true }
+  const earlier = { ...session, id: crypto.randomUUID(), title: "Earlier" }
+  source = Promise.resolve([earlier, { ...session, title: workspace.name, workspace }])
+  navigation.changed()
+  const after = navigation.discover(url)
+  pending.resolve([session])
+  expect(await before).toMatchObject([{ name: session.title }])
+  expect(await after).toMatchObject([{ ...workspace, mainSessionId: chatId }])
+})
+
+it("wakes the main chat and broadcasts a workspace rename even when only the custom flag changes", async () => {
+  const { managed, session, projectId, workspaceId } = managedWorkspace()
+  const workspace = { name: session.title, hasCustomName: true }
+  const renamed = { ...session, workspace }
+  const change = { ...event(1), kind: "session.updated", payload: session }
+  const path = "/api/machine/sessions/" + projectId + "/rename-workspace"
+  let saved = false
+  const { baseUrl, calls, socketAt } = await serve((url) => {
+    if (url.pathname.endsWith("/navigation")) return [saved ? renamed : session]
+    if (url.pathname.endsWith("/events"))
+      return { revision: Number(saved), events: saved ? [change] : [] }
+    if (url.pathname !== path) throw new Error(url.pathname)
+    saved = true
+    return renamed
+  }, managed)
+  const readShell = socketAt(Number.MAX_SAFE_INTEGER, "/v1")
+  const readChat = socketAt(0)
+  expect(await readShell()).toMatchObject({ kind: "keepalive" })
+  expect(await readChat()).toMatchObject({ kind: "keepalive", id: 0 })
+
+  const patch = (body: unknown) =>
+    fetch(baseUrl + "/v1/workspaces/" + workspaceId.toUpperCase(), {
+      method: "PATCH",
+      body: JSON.stringify(body)
+    })
+  expect((await patch({ name: " " })).status).toBe(400)
+  expect((await patch({ ...workspace, isArchived: true })).status).toBe(400)
+  const result = await patch({ ...workspace, workspaceId: "wrong" })
+  expect(result.status).toBe(200)
+  expect(await result.json()).toMatchObject({
+    ...workspace,
+    id: workspaceId,
+    mainSessionId: chatId
+  })
+  expect(await calls.find((request) => request.url.endsWith(path))?.json()).toEqual({
+    workspaceId,
+    ...workspace
+  })
+  expect(await readChat()).toEqual(change)
+  expect(await readShell()).toMatchObject({
+    kind: "navigation.changed",
+    payload: { sessions: [session], workspaces: [workspace] }
+  })
+  expect(await (await fetch(baseUrl + "/v1/sessions")).json()).toEqual([session])
+})
+
+it.each([
+  { method: "POST", route: "unread", action: "unread", status: 200 },
+  { method: "DELETE", route: "plan-approval", action: "clear-plan-approval", status: 204 }
+])(
+  "relays bodyless $method $route and wakes the session stream",
+  async ({ method, route, action, status }) => {
+    const payload = { id: chatId, unreadCount: 1, pendingPlanApproval: false }
+    const change = { ...event(1), kind: "session.attention.updated", payload }
+    let saved = false
+    const { calls, socketAt, url } = await serve((path) => {
+      if (path.pathname.endsWith("/events"))
+        return { revision: Number(saved), events: saved ? [change] : [] }
+      if (path.pathname !== machine + "/" + action) throw new Error(path.pathname)
+      saved = true
+      return payload
+    })
+    const receive = socketAt(0)
+    expect(await receive()).toMatchObject({ kind: "keepalive", id: 0 })
+    const result = await fetch(url + "/" + route, { method })
+    expect(result.status).toBe(status)
+    if (status === 204) expect(await result.text()).toBe("")
+    else expect(await result.json()).toEqual(payload)
+    expect(calls[1]?.method).toBe("POST")
+    expect(await receive()).toEqual(change)
+  }
+)
+
+it("projects the recovered chat into navigation and broadcasts later sidebar changes", async () => {
+  const { managed, session, workspaceId, projectId } = managedWorkspace()
   let attached = true
   const child = {
     ...session,
@@ -225,19 +329,10 @@ it("projects the recovered chat into navigation and broadcasts later sidebar cha
     isArchived: false
   }
   const children: Array<typeof child> = []
-  const { baseUrl, url, socketAt, calls } = await serve(
-    (path) => {
-      if (path.pathname.endsWith("/navigation")) return attached ? [session, ...children] : []
-      return { accepted: true }
-    },
-    {
-      project,
-      sandboxId: "box",
-      prepareArchive: async () => undefined,
-      discover: async () => undefined,
-      validateOpen: () => undefined
-    }
-  )
+  const { baseUrl, url, socketAt, calls } = await serve((path) => {
+    if (path.pathname.endsWith("/navigation")) return attached ? [session, ...children] : []
+    return { accepted: true }
+  }, managed)
   const snapshot = Schema.decodeUnknownSync(NavigationSnapshot)(
     await (await fetch(baseUrl + "/v1/navigation")).json()
   )

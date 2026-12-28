@@ -102,11 +102,16 @@ describe("resuming a Codex turn a restart interrupted", () => {
   it("starts a turn with no new input once the thread is resumed", async () => {
     const fixture = await setup({
       resume: "thread-paused",
-      resumeInterruptedTurn: { notice, stoppedTasks: [] }
+      resumeInterruptedTurn: { notice, stoppedTasks: [], modeId: "read-only" }
     })
 
     expect(turnStarts(fixture)).toEqual([
-      expect.objectContaining({ params: expect.objectContaining({ input: [] }) })
+      expect.objectContaining({
+        params: expect.objectContaining({
+          input: [],
+          sandboxPolicy: expect.objectContaining({ type: "readOnly" })
+        })
+      })
     ])
   })
 

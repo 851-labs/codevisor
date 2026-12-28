@@ -8,6 +8,7 @@ import {
   runGit,
   snapshotWorktree
 } from "@codevisor/worktrees"
+import { z } from "zod"
 
 import { gitIdentity } from "./managed-work.js"
 
@@ -66,4 +67,30 @@ export const retireAgentCheckout = async (root: string, chatId: string, cwd: str
   await snapshotWorktree(root, cwd, chatId, gitIdentity())
   await removeWorktree(root, cwd)
   await releaseBranch(root, branch)
+}
+
+const checkoutUsers = z.array(
+  z.object({ id: z.string(), cwd: z.string().optional(), isArchived: z.boolean().optional() })
+)
+
+export const retireUnusedCheckout = (root: string, navigation: () => Promise<unknown>) => {
+  const retiring = new Map<string, Promise<void>>()
+  const release = async (id: string, cwd: string) => {
+    const users = checkoutUsers.parse(await navigation()).filter((session) => session.cwd === cwd)
+    if (!users.some((session) => session.id === id) || users.some((session) => !session.isArchived))
+      return
+    const owner = users.find((session) => cwd === root + "-worktrees/" + session.id)
+    if (owner) await retireAgentCheckout(root, owner.id, cwd)
+  }
+  return async (id: string, cwd: string) => {
+    if (cwd === root) return
+    const previous = retiring.get(cwd) ?? Promise.resolve()
+    const task = previous.then(() => release(id, cwd))
+    retiring.set(cwd, task)
+    try {
+      await task
+    } finally {
+      if (retiring.get(cwd) === task) retiring.delete(cwd)
+    }
+  }
 }

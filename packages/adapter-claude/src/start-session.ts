@@ -13,7 +13,7 @@ import type {
 import { claudeAccountEnv } from "./account-env.js"
 import { claudeModelList } from "./api-models.js"
 import { emitBackgroundTasks } from "./background-tasks.js"
-import { alignStartModel, isSettableEffort } from "./models.js"
+import { alignStartModel, isSettableEffort, isPermissionMode } from "./models.js"
 import { claudeQueryOptions } from "./query-options.js"
 import { restartResumeEnv, supportsRestartResume } from "./restart-resume.js"
 import { InputQueue, type ClaudeQuery, type ClaudeQueryFn, type ClaudeSession } from "./session.js"
@@ -94,6 +94,10 @@ export const makeStartSession = (deps: StartSessionDeps) => {
       startOptions,
       toolGateway
     })
+    if (resumeTurn?.modeId) {
+      if (!isPermissionMode(resumeTurn.modeId)) throw new Error("Unknown Claude mode")
+      options.permissionMode = resumeTurn.modeId
+    }
     const q = queryFn({ prompt: input, options })
 
     const created = newClaudeSession({
@@ -113,6 +117,7 @@ export const makeStartSession = (deps: StartSessionDeps) => {
       startModel: startOptions.model,
       subagentTranscripts
     })
+    if (resumeTurn?.modeId) created.currentModeId = resumeTurn.modeId
     session = created
     void emitBackgroundTasks(created)
     const pumped = makeStreamPump(created, { options, queryFn, readFile })(q).catch(() => undefined)

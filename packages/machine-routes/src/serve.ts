@@ -5,6 +5,7 @@ import { WebSocketServer, type WebSocket } from "ws"
 
 import { routeFs } from "./fs-routes.js"
 import { failureMessage, HttpFailure, writeJson } from "./http.js"
+import { routeMachineStats } from "./machine-stats-route.js"
 import type { MachineRouteServices } from "./services.js"
 import { routeTerminals } from "./terminal-routes.js"
 import { attachTerminalSocket } from "./terminal-socket.js"
@@ -52,6 +53,7 @@ const answer = async (
 ): Promise<void> => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1")
   try {
+    if (await routeMachineStats(services, request, response, url)) return
     if (await routeFs(services, request, response, url)) return
     if (await routeTerminals(services.terminal, request, response, url)) return
     if (await sessions?.request(request, response, url)) return
@@ -116,6 +118,7 @@ export const serveMachineRoutes = async (
     baseUrl: `http://127.0.0.1:${String(port)}`,
     close: () =>
       new Promise((resolve) => {
+        services.machineStats?.stop()
         for (const client of sockets.clients) client.terminate()
         server.closeAllConnections()
         server.close(() => resolve())

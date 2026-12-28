@@ -3,10 +3,12 @@ import {
   ArchivedAgent,
   CHAT_KEY_HEADER,
   EventEnvelope,
+  isRecord,
   ReorderQueuedPromptsRequest,
   SetConfigRequest,
   UpdateSessionRequest,
-  UpdateQueuedPromptRequest
+  UpdateQueuedPromptRequest,
+  UpdateWorkspaceRequest
 } from "@codevisor/api"
 import { chatAddress, chatCipher, fromBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import {
@@ -20,10 +22,11 @@ import {
 import { Schema } from "effect"
 
 import type { ChatCommands } from "./chat-commands.js"
+import { routeChatControls } from "./chat-control-routes.js"
 import { chatUploadClient, type UploadClientOptions } from "./chat-upload-client.js"
 import type { PostChatBatch } from "./chat-uploads.js"
 import type { ProjectRoutes } from "./managed-project.js"
-import { runnerNavigation } from "./runner-navigation.js"
+import { changeWorkspace, runnerNavigation } from "./runner-navigation.js"
 
 const eventPage = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -34,9 +37,18 @@ const eventPage = Schema.decodeUnknownSync(
 
 export const sessionRequest =
   (options: UploadClientOptions) =>
-  async (id: string, action: string, query: string, body?: unknown): Promise<unknown> => {
+  async (
+    id: string,
+    action: string,
+    query: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<unknown> => {
     const path = `/api/machine/sessions/${id}/${action}`
     const key = options.keyFor(id)
+    const timeout = AbortSignal.timeout(
+      options.timeoutMs ?? (action === "plugins" ? 110_000 : 30_000)
+    )
     const response = await (options.fetch ?? fetch)(options.api() + path + query, {
       method: body === undefined ? "GET" : "POST",
       headers: {
@@ -46,7 +58,7 @@ export const sessionRequest =
       },
       redirect: "error",
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 30_000)
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout
     })
     const result: unknown = await response.json().catch(() => undefined)
     if (!response.ok)
@@ -135,7 +147,8 @@ interface SessionRoutes extends MachineSessionRoutes {
 }
 
 const postRoute =
-  /^\/v1\/sessions\/([a-f0-9-]+)\/(open|prompt|config|cancel|read|questions\/[^/]+\/answer)$/i
+  /^\/v1\/sessions\/([a-f0-9-]+)\/(open|prompt|config|cancel|read|unread|questions\/[^/]+\/answer)$/i
+const planApprovalRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/plan-approval$/i
 const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript(?:\/[^/]+\/(?:details|body))?|queue)$/i
 const queueRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/queue(?:\/([^/]+)(\/send-now)?)?$/i
 
@@ -174,7 +187,8 @@ export const sessionRoutes = (
   configure: ChatCommands["configure"],
   managed?: ProjectRoutes,
   deliver?: ChatCommands["deliver"],
-  retire?: ChatCommands["retire"]
+  retire?: ChatCommands["retire"],
+  actions?: Pick<ChatCommands, "controls" | "fork">
 ): SessionRoutes => {
   const request = sessionRequest(options)
   const navigation =
@@ -186,8 +200,20 @@ export const sessionRoutes = (
     navigation?.changed()
     for (const wake of watchers.get(id) ?? []) wake()
   }
-  const agentRequest: ReturnType<typeof sessionRequest> = async (id, action, query, body) => {
-    if (body === undefined || action === "claude-token") return request(id, action, query, body)
+  const agentRequest: ReturnType<typeof sessionRequest> = async (
+    id,
+    action,
+    query,
+    body,
+    signal
+  ) => {
+    if (
+      body === undefined ||
+      action === "claude-token" ||
+      action === "agent-access" ||
+      action === "plugins"
+    )
+      return request(id, action, query, body, signal)
     if (action === "agents" && ["status", "list"].includes(stringField(body, "action") ?? ""))
       return request(id, action, query, body)
     const queueAction = action === "queue" && stringField(body, "action")
@@ -226,6 +252,14 @@ export const sessionRoutes = (
       return result
     },
     async request(req, response, url) {
+      if (actions && (await routeChatControls(req, response, url, actions.controls))) return true
+      const fork = /^\/v1\/sessions\/([a-f0-9-]+)\/fork$/i.exec(url.pathname)
+      if (actions && fork && req.method === "POST") {
+        const session = await actions.fork(fork[1]!)
+        changed(session.id)
+        writeJson(response, 201, session)
+        return true
+      }
       if (managed && req.method === "GET") {
         const result = (await navigation?.discover(url)) ?? (await managed.discover(url))
         if (result !== undefined) {
@@ -252,17 +286,31 @@ export const sessionRoutes = (
       }
       if (patch && req.method === "PATCH") {
         const update = await readSchema(req, UpdateSessionRequest)
-        const result = await request(patch[1]!, "update", "", update)
-        navigation?.changed()
+        const result = await agentRequest(patch[1]!, "update", "", update)
         response.setHeader("Cache-Control", "no-store")
         writeJson(response, 200, result)
         return true
       }
       const workspace = workspaceRoute.exec(url.pathname)
       if (managed && workspace && req.method === "PATCH") {
-        await readSchema(req, Schema.Struct({ isArchived: Schema.Literal(true) }))
+        const workspaceId = workspace[1]!.toLowerCase()
+        const update = await readSchema(req, UpdateWorkspaceRequest)
+        const change = await changeWorkspace(managed.project, workspaceId, update, request)
+        if (change.kind === "renamed") {
+          changed(change.workspace.mainSessionId)
+          response.setHeader("Cache-Control", "no-store")
+          writeJson(response, 200, change.workspace)
+          return true
+        }
         await managed.prepareArchive()
-        await archiveWorkspace(options, managed.sandboxId, workspace[1]!.toLowerCase())
+        await archiveWorkspace(options, managed.sandboxId, workspaceId)
+        writeJson(response, 204, undefined)
+        return true
+      }
+      const plan = planApprovalRoute.exec(url.pathname)
+      if (plan && req.method === "DELETE") {
+        await agentRequest(plan[1]!, "clear-plan-approval", "", {})
+        response.setHeader("Cache-Control", "no-store")
         writeJson(response, 204, undefined)
         return true
       }
@@ -311,11 +359,41 @@ export const sessionRoutes = (
       } else if (action === "open" && deliver)
         result = await request(id!, action, "?supportsSteering=1", body)
       else result = await request(id!, action!, req.method === "GET" ? url.search : "", body)
-      if (action === "open" || action === "read") navigation?.changed()
+      if (action === "open") {
+        navigation?.changed()
+        if (managed && actions) result = await withRuntimeMetadata(result, id!, actions.controls)
+      }
+      if (action === "read" || action === "unread") changed(id!)
       response.setHeader("Cache-Control", "no-store")
       writeJson(response, action === "prompt" ? 202 : 200, result)
       return true
     },
     events: (id, since, socket) => attachEvents(watchers, request, id, since, socket)
+  }
+}
+
+const withRuntimeMetadata = async (
+  result: unknown,
+  id: string,
+  controls: ChatCommands["controls"]
+) => {
+  if (!isRecord(result) || !isRecord(result.runtime)) return result
+  const state = await controls.state(id, true).catch(() => undefined)
+  const metadata = state?.metadata
+  const modes = metadata?.modes
+  const transcript = isRecord(result.transcript) ? result.transcript : {}
+  return {
+    ...result,
+    transcript:
+      state?.goal === undefined ? transcript : { ...transcript, goal: state.goal ?? undefined },
+    runtime: {
+      ...result.runtime,
+      ...(metadata && {
+        configOptions: metadata.configOptions,
+        supportsGoals: metadata.supportsGoals,
+        skills: metadata.skills,
+        modes: modes && { ...modes, currentModeId: state?.modeId ?? modes.currentModeId }
+      })
+    }
   }
 }

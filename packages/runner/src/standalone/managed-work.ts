@@ -1,9 +1,29 @@
 import { SavedProjectWork } from "@codevisor/api"
 import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
-import { checkoutPushedBranch, restoreSavedWork } from "@codevisor/worktrees"
+import {
+  checkoutPushedBranch,
+  machineGitEnvironment,
+  recordTurnStartSnapshot,
+  restoreSavedWork
+} from "@codevisor/worktrees"
 import { Schema } from "effect"
 
 import { discoverEndpoints, readStandaloneConfig } from "./standalone-config.js"
+
+const snapshotBudgetMs = 2_000
+
+export const recordTurnStart = async (cwd: string): Promise<void> => {
+  const signal = AbortSignal.timeout(snapshotBudgetMs)
+  const expired = new Promise<void>((resolve) => {
+    signal.addEventListener("abort", () => resolve(), { once: true })
+  })
+  await Promise.race([captureTurnStart(cwd, signal), expired]).catch(() => undefined)
+}
+
+const captureTurnStart = async (cwd: string, signal: AbortSignal) => {
+  const env = await machineGitEnvironment()
+  if (!signal.aborted) await recordTurnStartSnapshot(cwd, { env, signal })
+}
 
 const request = Schema.decodeUnknownSync(
   Schema.Struct({
