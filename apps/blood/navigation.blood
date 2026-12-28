@@ -80,6 +80,9 @@ namespace codevisor
     grouping: str = "flat"
     row_details: SidebarDetails = SidebarDetails {}
     sections: Vec<SidebarSection> = []
+    section_order: Vec<str> = []
+    section_revision: str = ""
+    section_error: bool = false
     has_sandbox_choices: bool = false
     symbol: str = "desktopcomputer"
     projects: Vec<Project> = []
@@ -254,6 +257,10 @@ priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<
                 workspace_label(s, i, room, badge, pr, current, status, text, mut v)
             }
         }
+    }
+    if w.pinnable && !w.archived && !s.navigation.section_revision.is_empty() {
+        let id = w.id.clone()
+        v.on_input(|move event| section_context(move event, "", id))
     }
 }
 

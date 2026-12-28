@@ -1,10 +1,13 @@
 use super::{BotSidebar, dialogs::SectionPrompt};
 use crate::{editor::Target, sections::Section};
+use desktop_ui::section_menu::{self, Edit, MOVE_TO_SECTION, option_icon};
 use gpui::{Context, WeakEntity, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit_assets::IconName;
 use std::rc::{Rc, Weak};
 use uuid::Uuid;
+
+const MENU_WIDTH: f32 = 173.;
 
 #[derive(Clone)]
 pub(super) struct Menu {
@@ -53,6 +56,7 @@ impl Menu {
         {
             return menu.label("Updating…");
         }
+        menu = menu.min_w(section_menu::content_width(MENU_WIDTH));
         if conversation.bot.is_archived {
             return menu
                 .item(self.action(
@@ -90,8 +94,8 @@ impl Menu {
             let moving = id.to_owned();
             let actions = self.clone();
             menu = menu.separator().submenu_with_icon(
-                Some(IconName::Folder.into()),
-                "Move to Section",
+                Some(option_icon(IconName::Folder)),
+                MOVE_TO_SECTION,
                 window,
                 cx,
                 move |menu, _, _| actions.move_to(menu, &moving, &sections, current),
@@ -129,33 +133,25 @@ impl Menu {
 
     fn move_to(
         &self,
-        mut menu: PopupMenu,
+        menu: PopupMenu,
         id: &str,
         sections: &[Section],
         current: Option<Uuid>,
     ) -> PopupMenu {
-        let target = |label: String, to: Option<Uuid>| {
-            let id = id.to_owned();
-            let owner = self.owner.clone();
-            let generation = self.generation.clone();
-            PopupMenuItem::new(label)
-                .checked(current == to)
-                .on_click(move |_, _, cx| {
-                    if generation.upgrade().is_none() {
-                        return;
+        section_menu::destinations(
+            menu,
+            sections,
+            current,
+            |item, to| {
+                let id = id.to_owned();
+                self.bind(item, move |sidebar, _, cx| {
+                    if let Some(changes) = sidebar.roster.move_bot(&id, to) {
+                        sidebar.change_sections(Some(&id), Ok(changes), cx);
                     }
-                    let _ = owner.update(cx, |sidebar, cx| {
-                        if let Some(changes) = sidebar.roster.move_bot(&id, to) {
-                            sidebar.change_sections(Some(&id), Ok(changes), cx);
-                        }
-                    });
                 })
-        };
-        menu = menu.item(target("No Section".into(), None)).separator();
-        for section in sections {
-            menu = menu.item(target(section.name.clone(), Some(section.id)));
-        }
-        menu.separator().item(self.new_section(Some(id.to_owned())))
+            },
+            self.new_section(Some(id.to_owned())),
+        )
     }
 
     pub fn section(&self, id: Uuid, menu: PopupMenu, cx: &Context<PopupMenu>) -> PopupMenu {
@@ -167,7 +163,7 @@ impl Menu {
         };
         let sidebar = owner.read(cx);
         let sections = &sidebar.roster.sections.items;
-        let Some(index) = sections.iter().position(|s| s.id == id) else {
+        let Some(section) = sections.iter().find(|s| s.id == id) else {
             return menu;
         };
         if sidebar.writing.is_some() {
@@ -176,64 +172,33 @@ impl Menu {
         if !sidebar.can_edit_sections() {
             return menu.label("Sections unavailable");
         }
-        menu.item(self.item(
-            "Rename Section…",
-            IconName::Pencil,
-            move |sidebar, window, cx| {
-                sidebar.prompt(SectionPrompt::Rename(id), window, cx);
-            },
-        ))
-        .item(
-            self.move_section(id, "Move Up", IconName::ArrowUp, -1)
-                .disabled(index == 0),
-        )
-        .item(
-            self.move_section(id, "Move Down", IconName::ArrowDown, 1)
-                .disabled(index + 1 == sections.len()),
-        )
-        .separator()
-        .item(
-            self.item("Delete Section", IconName::Trash, move |sidebar, _, cx| {
-                let changes = sidebar.roster.sections.delete(id);
-                sidebar.change_sections(None, Ok(changes), cx);
+        section_menu::management(menu, sections, section, |item, action| {
+            self.bind(item, move |sidebar, window, cx| match action {
+                Edit::Rename => sidebar.prompt(SectionPrompt::Rename(id), window, cx),
+                Edit::Delete => {
+                    let changes = sidebar.roster.sections.delete(id);
+                    sidebar.change_sections(None, Ok(changes), cx);
+                }
+                Edit::Move(direction) => {
+                    let sections = &sidebar.roster.sections;
+                    if let Some(target) = direction.target(&sections.items, id) {
+                        sidebar.change_sections(None, sections.reorder(id, target), cx);
+                    }
+                }
             })
-            .danger(),
-        )
-    }
-
-    fn move_section(
-        &self,
-        id: Uuid,
-        label: &'static str,
-        icon: IconName,
-        delta: isize,
-    ) -> PopupMenuItem {
-        self.item(label, icon, move |sidebar, _, cx| {
-            let sections = &sidebar.roster.sections;
-            if let Some(index) = sections.items.iter().position(|section| section.id == id) {
-                sidebar.change_sections(
-                    None,
-                    sections.reorder(id, index.saturating_add_signed(delta)),
-                    cx,
-                );
-            }
         })
     }
 
     pub fn new_section(&self, moving: Option<String>) -> PopupMenuItem {
-        self.item(
-            "New Section…",
-            IconName::FolderPlus,
-            move |sidebar, window, cx| {
-                sidebar.prompt(
-                    SectionPrompt::Create {
-                        moving: moving.clone(),
-                    },
-                    window,
-                    cx,
-                );
-            },
-        )
+        self.bind(section_menu::create(), move |sidebar, window, cx| {
+            sidebar.prompt(
+                SectionPrompt::Create {
+                    moving: moving.clone(),
+                },
+                window,
+                cx,
+            );
+        })
     }
 
     fn item(
@@ -242,23 +207,29 @@ impl Menu {
         icon: IconName,
         action: impl Fn(&mut BotSidebar, &mut Window, &mut Context<BotSidebar>) + Clone + 'static,
     ) -> PopupMenuItem {
+        self.bind(PopupMenuItem::new(label).icon(option_icon(icon)), action)
+    }
+
+    fn bind(
+        &self,
+        item: PopupMenuItem,
+        action: impl Fn(&mut BotSidebar, &mut Window, &mut Context<BotSidebar>) + Clone + 'static,
+    ) -> PopupMenuItem {
         let menu = self.clone();
-        PopupMenuItem::new(label)
-            .icon(icon)
-            .on_click(move |_, window, cx| {
-                let menu = menu.clone();
-                let action = action.clone();
-                window.defer(cx, move |window, cx| {
-                    if menu.generation.upgrade().is_none() {
-                        return;
+        item.on_click(move |_, window, cx| {
+            let menu = menu.clone();
+            let action = action.clone();
+            window.defer(cx, move |window, cx| {
+                if menu.generation.upgrade().is_none() {
+                    return;
+                }
+                let _ = menu.owner.update(cx, |sidebar, cx| {
+                    if window.focused(cx).is_none() && sidebar.focus.is_rendered(window) {
+                        sidebar.focus.focus(window, cx);
                     }
-                    let _ = menu.owner.update(cx, |sidebar, cx| {
-                        if window.focused(cx).is_none() && sidebar.focus.is_rendered(window) {
-                            sidebar.focus.focus(window, cx);
-                        }
-                        action(sidebar, window, cx);
-                    });
+                    action(sidebar, window, cx);
                 });
-            })
+            });
+        })
     }
 }

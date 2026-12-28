@@ -1,0 +1,131 @@
+namespace codevisor
+
+priv fn right_click(mut s: State, mut scene: ui.Scene<Msg>, x: i32, y: i32) {
+    let button = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 1u32 << ui.engine.BUTTON_SHIFT
+        a: x * 16, b: y * 16, t_ns: 10000000
+    }
+    let _ = ui.engine.dispatch_host_event_with(button, mut scene, mut s, draw, on)
+    let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, t_ns: 20000000, ..button }
+    let _ = ui.engine.dispatch_host_event_with(up, mut scene, mut s, draw, on)
+}
+
+priv fn section_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+}
+
+priv fn section_panel_id() -> ui.Id {
+    ui.key("root").child("sidebar-options").child("parent").child("menu")
+}
+
+test "New Section restores Swift menu spacing and protects composing text and focus" {
+    let s = section_scene()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    section_step(mut s, mut scene, mut shell)
+    s.commands.origin = draft_id(s.active_draft)
+    right_click(mut s, mut scene, 7, 598)
+    section_step(mut s, mut scene, mut shell)
+    let panel = section_panel_id()
+    assert scene.rect_of(panel) is .Some(r) && r.h == 93.0 && r.x == 8.0 && r.y == 592.0
+    assert scene.rect_of(panel.child("create")) is .Some(r) && r.y == 597.0 && r.h == 24.0
+    assert scene.rect_of(panel.child("grouping")) is .Some(r) && r.y == 632.0
+    assert scene.rect_of(panel.child("properties")) is .Some(r) && r.y == 656.0
+    for key in [ui.KeyIn.Down, .Enter] {
+        scene.input_with(mut s, .Key { key }, draw, on)
+        section_step(mut s, mut scene, mut shell)
+    }
+    assert s.section.prompt && scene.focused() == section_field() && !section_name_valid(s)
+    scene.input_with(mut s, .Commit { text: " Work " }, draw, on)
+    section_step(mut s, mut scene, mut shell)
+    assert section_name_valid(s)
+    s.section.input.marked_line = "序"
+    assert !section_name_valid(s)
+    s.section.input.marked_line = ""
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    section_step(mut s, mut scene, mut shell)
+    assert s.menu == .Closed && scene.focused() == draft_id(s.active_draft) && s.section.write is .None
+    assert s.drafts[0].field.value() == "Remember me"
+}
+
+test "Section header menu skips disabled moves, selects the current name and never collapses on secondary click" {
+    let s = section_scene()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    section_step(mut s, mut scene, mut shell)
+    right_click(mut s, mut scene, 173, 130)
+    section_step(mut s, mut scene, mut shell)
+    let panel = section_panel_id()
+    assert section_open(s, "section:a") && s.section.heading == "section:a"
+    assert scene.rect_of(panel) is .Some(r) && r.h == 117.0 && r.w == 160.0
+    assert scene.rect_of(panel.child("down")) is .Some(r) && r.y == 177.0
+    assert scene.rect_of(panel.child("delete")) is .Some(r) && r.y == 212.0
+    for key in [ui.KeyIn.Down, .Down] {
+        scene.input_with(mut s, .Key { key }, draw, on)
+        section_step(mut s, mut scene, mut shell)
+    }
+    assert s.picker.active == .Some(2)
+    for key in [ui.KeyIn.Up, .Space] {
+        scene.input_with(mut s, .Key { key }, draw, on)
+        section_step(mut s, mut scene, mut shell)
+    }
+    assert scene.focused() == section_field() && s.section.input.selected() == "First"
+    assert !section_name_valid(s)
+    scene.input_with(mut s, .Commit { text: " Garden " }, draw, on)
+    section_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.section.write is .Some(c) && c.action == "rename" && c.key == "section:a" && c.title == "Garden"
+    assert s.navigation.sections[0].title == "First"
+}
+
+test "Move to Section shows a checked membership, preserves pinned rows and ignores stale actions" {
+    let s = section_scene()
+    s.navigation.pinned = ["b"]
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    section_step(mut s, mut scene, mut shell)
+    right_click(mut s, mut scene, 159, 171)
+    section_step(mut s, mut scene, mut shell)
+    assert s.section.workspace == "b" && s.workspace == .Some(0) && s.tab == .Some(0)
+    let root = section_panel_id()
+    assert scene.a11y.speak(root.child("pin")).contains("Unpin")
+    scene.input_with(mut s, .Activate { id: root.child("move") }, draw, on)
+    section_step(mut s, mut scene, mut shell)
+    let sub = ui.key("root").child("sidebar-options").child("sub").child("menu")
+    let port = sub.child("sections")
+    assert scene.rect_of(sub) is .Some(r) && r.h == 128.0 && r.y == 200.0
+    assert scene.a11y.node(port.child("section:b")) is .Some(n) && n.flags & ui.SELECTED != 0
+    assert scene.a11y.node(port.child("section:a")) is .Some(n) && n.flags & ui.SELECTED == 0
+    let serial = s.section.serial
+    let stale = SidebarAction.Choose { serial: serial + 1, page: .Destinations, key: "list" }
+    let _ = on(mut s, .SidebarMenu { action: move stale }, ui.Cmds.new<Msg>())
+    assert s.section.write is .None
+    scene.input_with(mut s, .Activate { id: port.child("section:b") }, draw, on)
+    assert s.menu == .Closed && s.section.write is .None
+    assert workspace_section(s.navigation, 1) == "pinned" && s.navigation.workspaces[1].section == "section:b"
+}
+
+test "Section lists scroll to the final keyboard choice without escaping compact windows" {
+    let s = section_scene()
+    for j in 0..24 {
+        s.navigation.sections.push(SidebarSection { key: "section:test${j}", title: "Notes ${j}" })
+    }
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    let message = SidebarAction.Target { x: 196.0, y: 304.0, workspace: "b", heading: "" }
+    let _ = on(mut s, .SidebarMenu { action: move message }, ui.Cmds.new<Msg>())
+    for key in [ui.KeyIn.Up, .Right, .Up] {
+        section_step(mut s, mut scene, mut shell)
+        scene.input_with(mut s, .Key { key }, draw, on)
+    }
+    section_step(mut s, mut scene, mut shell)
+    assert s.picker.sidebar == .Destinations && s.picker.active == .Some(27)
+    assert follow_sections(mut s, mut scene)
+    section_step(mut s, mut scene, mut shell)
+    let panel = ui.key("root").child("sidebar-options").child("sub").child("menu")
+    assert scene.rect_of(panel) is .Some(r) && r.y >= 8.0 && r.bottom() <= 312.0 && r.right() <= 412.0
+    assert scene.rect_of(panel.child("sections").child("create")) is .Some(r) && r.y >= 8.0 && r.bottom() <= 312.0
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    section_step(mut s, mut scene, mut shell)
+    assert s.section.prompt && s.section.workspace == "b" && scene.focused() == section_field()
+}

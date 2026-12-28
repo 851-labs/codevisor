@@ -1,18 +1,31 @@
 mod options;
 
+#[cfg(test)]
+mod tests;
+
 use super::{Action, Row, workspace::pin_menu_item};
-use gpui::{Context, ParentElement, Styled, Window, px};
-use gpui_component::Icon;
+use desktop_core::sections::{Section, Sections};
+use desktop_ui::section_menu::{self, Edit, MOVE_TO_SECTION, option_icon};
+use gpui::{Context, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit_assets::IconName;
 use uuid::Uuid;
 
 use crate::desk::popup::Menu;
 
+const MENU_WIDTH: f32 = 173.;
+
 struct Placement {
     pinned: bool,
     can_pin: bool,
-    sections: Option<desktop_core::sections::Sections>,
+    sections: Option<Sections>,
+}
+
+enum PlacementEntry<T> {
+    Pin { pinned: bool, enabled: bool },
+    Rename(T),
+    Divider,
+    MoveToSection(Sections),
 }
 
 impl Placement {
@@ -28,18 +41,27 @@ impl Placement {
             .then(|| source.sidebar_sections(cx)),
         }
     }
-}
 
-fn option_icon(name: IconName) -> Icon {
-    Icon::new(name).size(px(14.)).my(px(5.)).mr(px(2.))
+    fn entries<T>(self, agent: bool, rename: Option<T>) -> impl Iterator<Item = PlacementEntry<T>> {
+        let pin = self.can_pin || !agent;
+        let divider = self.sections.is_some() && (pin || rename.is_some());
+        [
+            pin.then_some(PlacementEntry::Pin {
+                pinned: self.pinned,
+                enabled: self.can_pin,
+            }),
+            rename.map(PlacementEntry::Rename),
+            divider.then_some(PlacementEntry::Divider),
+            self.sections.map(PlacementEntry::MoveToSection),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 impl Menu {
     fn create(&self) -> PopupMenuItem {
-        let label = "New Section…";
-        let item = PopupMenuItem::element(move |_, _| desktop_ui::row().h(px(24.)).child(label))
-            .accessibility_label(label)
-            .icon(option_icon(IconName::FolderPlus));
+        let item = section_menu::create();
         self.bind(item, move |desk, window, cx| {
             desk.section_prompt(None, None, window, cx)
         })
@@ -58,7 +80,7 @@ impl Menu {
         let desk = owner.read(cx);
         let submenus = options::submenus(desk.sidebar_grouping(cx), &desk.sidebar_host(cx).state);
         let mut menu = menu
-            .min_w(px(173.))
+            .min_w(section_menu::content_width(MENU_WIDTH))
             .accessibility_label("Sidebar")
             .item(self.create().disabled(!desk.editable()))
             .separator();
@@ -89,15 +111,13 @@ impl Menu {
 
     fn rename_item(&self, row: &Row) -> PopupMenuItem {
         let target = row.clone();
-        self.item(
-            if row.pane_id().is_some() {
-                "Rename Chat…"
-            } else {
-                "Rename…"
-            },
-            move |desk, w, cx| target.rename(desk, w, cx),
-        )
-        .icon(IconName::Pencil)
+        let label = if row.pane_id().is_some() {
+            "Rename Chat…"
+        } else {
+            "Rename"
+        };
+        self.item(label, move |desk, w, cx| target.rename(desk, w, cx))
+            .icon(IconName::Pencil)
     }
 
     pub(super) fn tab(
@@ -161,7 +181,7 @@ impl Menu {
                 return menu;
             }
             let placement = Placement::new(&row, source, desk, cx);
-            self.placement(&row, placement, menu, w, cx)
+            self.placement(&row, placement, None, menu, w, cx)
         })
     }
 
@@ -169,55 +189,63 @@ impl Menu {
         &self,
         row: &Row,
         placement: Placement,
+        rename: Option<&Row>,
         mut menu: PopupMenu,
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        let id = row.at.workspace.as_str();
-        let Placement {
-            pinned,
-            can_pin,
-            sections,
-        } = placement;
-        if can_pin || !row.is_agent() {
-            let (label, icon) = pin_menu_item(pinned);
-            menu = menu.item(
-                self.row_item(label, row, Action::Pin { was_pinned: pinned })
-                    .icon(icon)
-                    .disabled(!can_pin),
-            );
-        }
-        if let Some(data) = sections {
-            let current = data.membership(id);
-            let entries = self.clone();
-            let row = row.clone();
-            menu = menu.submenu_with_icon(
-                Some(IconName::Folder.into()),
-                "Move to Section",
-                window,
-                cx,
-                move |mut menu, _, _| {
-                    let target = |title: String, custom: Option<Uuid>| {
-                        entries
-                            .row_item(title, &row, Action::Assign(custom))
-                            .checked(current == custom)
-                    };
-                    menu = menu.item(target("No Section".into(), None)).separator();
-                    for section in &data.items {
-                        menu = menu.item(target(section.name.clone(), Some(section.id)));
-                    }
-                    let row = row.clone();
-                    menu.separator().item(
-                        entries
-                            .item("New Section…", move |desk, w, cx| {
-                                desk.section_prompt(None, Some(row.clone()), w, cx)
-                            })
-                            .icon(IconName::FolderPlus),
+        for entry in placement.entries(row.is_agent(), rename) {
+            menu = match entry {
+                PlacementEntry::Pin { pinned, enabled } => {
+                    let (label, icon) = pin_menu_item(pinned);
+                    menu.item(
+                        self.row_item(label, row, Action::Pin { was_pinned: pinned })
+                            .icon(option_icon(icon))
+                            .disabled(!enabled),
                     )
-                },
-            );
+                }
+                PlacementEntry::Rename(target) => menu.item(self.rename_item(target)),
+                PlacementEntry::Divider => menu.separator(),
+                PlacementEntry::MoveToSection(data) => {
+                    let current = data.membership(&row.at.workspace);
+                    let actions = self.clone();
+                    let row = row.clone();
+                    menu.submenu_with_icon(
+                        Some(option_icon(IconName::Folder)),
+                        MOVE_TO_SECTION,
+                        window,
+                        cx,
+                        move |menu, _, _| actions.move_to(menu, &row, &data.items, current),
+                    )
+                }
+            };
         }
         menu
+    }
+
+    fn move_to(
+        &self,
+        menu: PopupMenu,
+        row: &Row,
+        sections: &[Section],
+        current: Option<Uuid>,
+    ) -> PopupMenu {
+        let moving = row.clone();
+        let create = self.bind(section_menu::create(), move |desk, w, cx| {
+            desk.section_prompt(None, Some(moving.clone()), w, cx)
+        });
+        section_menu::destinations(
+            menu,
+            sections,
+            current,
+            |item, target| {
+                let row = row.clone();
+                self.bind(item, move |desk, w, cx| {
+                    row.perform(Action::Assign(target), desk, w, cx);
+                })
+            },
+            create,
+        )
     }
 
     pub(super) fn workspace(
@@ -239,104 +267,84 @@ impl Menu {
         let Some(ws) = desk.nav.workspace(id) else {
             return menu;
         };
-        let archived = ws.is_archived;
         let runner = desk.client.is_runner();
-        let runner_project = runner && desk.runner_project().is_some();
-        let rename = !archived || !desk.nav.project(&ws.project_id).is_some_and(|p| p.is_bot);
-        let restore = archived && desk.restore_target(id, cx).is_some();
-        if !archived {
-            menu = menu
-                .item(
-                    self.row_item("New Tab", row, Action::NewTab)
-                        .icon(IconName::Plus),
-                )
-                .separator();
-            if let Some(session) = desk.nav.main_session(ws)
-                && let Some(attention) = session
-                    .attention()
-                    .filter(|a| !desk.client.is_runner() || a.unread)
-            {
-                menu = menu.item(self.mark(
-                    desk.client.connection_id(),
-                    session.id.clone(),
-                    attention,
-                ));
-            }
-            let rename_primary = ws
-                .main_session_id
-                .as_deref()
-                .filter(|_| runner)
-                .and_then(|main| desk.nav.pane(main))
-                .filter(|pane| pane.workspace_id == ws.id && desk.can_rename_chat(pane, cx))
-                .map(|pane| Row::new(row.at.connection, ws, Some(pane)));
-            let placement = Placement::new(row, source, desk, cx);
-            menu = self.placement(row, placement, menu, window, cx);
-            if let Some(primary) = rename_primary {
-                menu = menu.item(self.rename_item(&primary));
-            }
-        }
-        if runner {
-            if archived || !runner_project {
+        if ws.is_archived {
+            if runner {
                 return menu;
             }
-        } else if rename {
-            menu = menu.item(self.rename_item(row));
+            if !desk.nav.project(&ws.project_id).is_some_and(|p| p.is_bot) {
+                menu = menu.item(self.rename_item(row)).separator();
+            }
+            return menu.item(
+                self.row_item("Restore", row, Action::Restore)
+                    .icon(option_icon(IconName::ArchiveRestore))
+                    .disabled(desk.restore_target(id, cx).is_none()),
+            );
         }
-        let archive = if archived {
-            self.row_item("Restore", row, Action::Restore)
-                .disabled(!restore)
-        } else {
-            let target = row.clone();
-            self.item("Archive…", move |desk, w, cx| target.archive(desk, w, cx))
-        };
-        menu.separator().item(archive.icon(IconName::Archive))
+
+        menu = menu
+            .min_w(section_menu::content_width(208.))
+            .item(
+                self.row_item("New Tab", row, Action::NewTab)
+                    .icon(option_icon(IconName::Plus)),
+            )
+            .separator();
+        if let Some(session) = desk.nav.main_session(ws)
+            && let Some(attention) = session.attention().filter(|a| !runner || a.unread)
+        {
+            menu = menu
+                .item(self.mark(desk.client.connection_id(), session.id.clone(), attention))
+                .separator();
+        }
+
+        let primary = ws
+            .main_session_id
+            .as_deref()
+            .filter(|_| runner)
+            .and_then(|main| desk.nav.pane(main))
+            .filter(|pane| pane.workspace_id == ws.id && desk.can_rename_chat(pane, cx))
+            .map(|pane| Row::new(row.at.connection, ws, Some(pane)));
+        let rename = if runner { primary.as_ref() } else { Some(row) };
+        let can_archive = !runner || desk.runner_project().is_some();
+        let placement = Placement::new(row, source, desk, cx);
+        menu = self.placement(row, placement, rename, menu, window, cx);
+        if !can_archive {
+            return menu;
+        }
+        let target = row.clone();
+        menu.separator().item(
+            self.item("Archive", move |desk, w, cx| target.archive(desk, w, cx))
+                .icon(option_icon(IconName::Archive)),
+        )
     }
 
-    pub fn section(&self, id: Uuid, mut menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    pub fn section(&self, id: Uuid, menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
         let Some(owner) = self.0.upgrade() else {
             return menu;
         };
         self.cover_browser(cx);
         let desk = owner.read(cx);
         let sections = desk.sidebar_sections(cx).items;
-        let Some(i) = sections.iter().position(|s| s.id == id) else {
+        let Some(section) = sections.iter().find(|s| s.id == id) else {
             return menu;
         };
         if !desk.editable() {
             return menu.label("Sections unavailable");
         }
-        menu = menu.item(
-            self.item("Rename Section…", move |desk, w, cx| {
-                desk.section_prompt(Some(id), None, w, cx)
-            })
-            .icon(IconName::Pencil),
-        );
-        for (label, delta, disabled) in [
-            ("Move Up", -1, i == 0),
-            ("Move Down", 1, i + 1 == sections.len()),
-        ] {
-            menu = menu.item(
-                self.item(label, move |desk, _, cx| {
+        section_menu::management(menu, &sections, section, |item, action| {
+            self.bind(item, move |desk, w, cx| match action {
+                Edit::Rename => desk.section_prompt(Some(id), None, w, cx),
+                Edit::Delete => {
+                    let changes = desk.sidebar_sections(cx).delete(id);
+                    desk.commit_sections(Ok(changes), None, None, cx);
+                }
+                Edit::Move(direction) => {
                     let data = desk.sidebar_sections(cx);
-                    if let Some(index) = data.items.iter().position(|s| s.id == id) {
-                        desk.commit_sections(
-                            data.reorder(id, index.saturating_add_signed(delta)),
-                            None,
-                            None,
-                            cx,
-                        );
+                    if let Some(target) = direction.target(&data.items, id) {
+                        desk.commit_sections(data.reorder(id, target), None, None, cx);
                     }
-                })
-                .disabled(disabled),
-            );
-        }
-        menu.separator().item(
-            self.item("Delete Section", move |desk, _, cx| {
-                let changes = desk.sidebar_sections(cx).delete(id);
-                desk.commit_sections(Ok(changes), None, None, cx);
+                }
             })
-            .icon(IconName::Trash)
-            .danger(),
-        )
+        })
     }
 }

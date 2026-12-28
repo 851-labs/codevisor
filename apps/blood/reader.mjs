@@ -64,6 +64,7 @@ export async function runReader(
     start,
     favorite,
     pin,
+    section,
     star,
     rename,
     archive,
@@ -150,11 +151,12 @@ export async function runReader(
         )
         continue
       }
-      if (/^@(toggle|pin|project-star|rename|archive):/.test(route)) {
+      if (/^@(toggle|pin|section|project-star|rename|archive):/.test(route)) {
         const key = route.split(":", 1)[0]
         const change = {
           "@toggle": toggle,
           "@pin": pin,
+          "@section": section,
           "@project-star": star,
           "@rename": rename,
           "@archive": archive

@@ -1,12 +1,16 @@
 use super::{Desk, groups::Source};
 use crate::profile::{Grouping, ServerState, sidebar::workspaces::Offer};
-use desktop_core::{ConnectionId, sections::Sections};
+use desktop_core::{ConnectionId, navigation::Navigation, sections::Sections};
 use gpui::{App, Context};
+use std::collections::HashSet;
+
+#[cfg(test)]
+mod tests;
 
 impl Desk {
     pub(crate) fn searchable_workspaces<'a>(
         desks: impl Iterator<Item = &'a Self>,
-    ) -> std::collections::HashSet<(&'a str, &'a str)> {
+    ) -> HashSet<(&'a str, &'a str)> {
         let sources = desks
             .map(|desk| (desk.machine.id.as_str(), &desk.nav, &desk.state))
             .collect::<Vec<_>>();
@@ -46,10 +50,11 @@ impl Desk {
     }
 
     pub(super) fn unambiguous_member(&self, id: &str, cx: &App) -> bool {
-        !self.sidebar_desks(cx).any(|desk| {
-            desk.client.connection_id() != self.client.connection_id()
-                && desk.nav.workspace(id).is_some()
-        })
+        let peers = self
+            .sidebar_desks(cx)
+            .filter(|desk| desk.client.connection_id() != self.client.connection_id())
+            .map(|desk| (desk.machine.id.as_str(), &desk.nav));
+        sole_owner(&self.machine.id, id, peers, self.workspace_offers())
     }
 
     pub(super) fn sidebar_sources<'a>(&'a self, cx: &'a App) -> Vec<Source<'a>> {
@@ -109,6 +114,31 @@ impl Desk {
     pub(super) fn sidebar_sections(&self, cx: &App) -> Sections {
         Sections::merged(self.sidebar_desks(cx).map(|desk| &desk.sections.data))
     }
+}
+
+fn sole_owner<'a>(
+    owner: &str,
+    id: &str,
+    peers: impl Iterator<Item = (&'a str, &'a Navigation)>,
+    offers: &[Offer],
+) -> bool {
+    let mut live = HashSet::new();
+    for (server, nav) in peers {
+        if nav.workspace(id).is_some() {
+            return false;
+        }
+        live.insert(server);
+    }
+
+    !offers.iter().any(|offer| {
+        let server = offer.owner().server.as_str();
+        server != owner
+            && !live.contains(server)
+            && offer
+                .rows()
+                .iter()
+                .any(|row| row.id.eq_ignore_ascii_case(id))
+    })
 }
 
 impl ServerState {

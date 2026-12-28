@@ -231,6 +231,7 @@ if (["check", "test", "lint"].includes(command)) {
             preferences: settings.change,
             favorite: picker.change,
             pin: client.pin,
+            section: client.section,
             star: client.star,
             rename: client.rename,
             archive: client.archive,

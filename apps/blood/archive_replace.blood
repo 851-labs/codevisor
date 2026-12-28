@@ -1,6 +1,7 @@
 namespace codevisor
 
 priv fn remove_workspace(mut nav: Navigation, i: u64) {
+    forget_section_row(mut nav.section_order, nav.workspaces[i].id)
     let removed = nav.workspaces.remove(i) ?? Workspace { id: "", name: "", project: "" }
     if removed.archived || removed.heading.is_empty() { return }
     for j in 0..nav.workspaces.len() {

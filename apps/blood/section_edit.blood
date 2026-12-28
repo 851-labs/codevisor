@@ -1,0 +1,174 @@
+namespace codevisor
+
+@derive(std.Json) struct SectionChange {
+    revision: str
+    action: str
+    key: str
+    workspace: str
+    title: str
+}
+
+struct SectionMenu {
+    serial: u64 = 0
+    generation: u64 = 0
+    revision: str = ""
+    workspace: str = ""
+    heading: str = ""
+    prompt: bool = false
+    input: ui.TextField = ui.TextField {}
+    phase: NamePhase = .Editing
+    write: Option<SectionChange> = .None
+}
+
+fn sections_available(s: State) -> bool {
+    if s.navigation.section_revision.is_empty() || s.bots || archive_queued(s) || rename_queued(s) { return false }
+    for w in s.navigation.workspaces { if !w.archived { return true } }
+    false
+}
+
+fn current_sections(s: State) -> bool {
+    s.menu == .SidebarOptions && s.section.generation == s.generation &&
+        s.section.revision == s.navigation.section_revision && sections_available(s)
+}
+
+fn section_field() -> ui.Id {
+    ui.key("root").child("section-name").child("place").child("sheet").child("entry").child("name")
+}
+
+fn section_name_valid(s: State) -> bool {
+    if !s.section.prompt || !current_sections(s) || s.section.write is .Some || !s.section.input.marked_line.is_empty() { return false }
+    let value = std.text.trim(s.section.input.value)
+    valid_section_title(value) && (s.section.heading.is_empty() || value != section_title(s.navigation, s.section.heading))
+}
+
+fn edit_section(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !current_sections(s) || s.section.write is .Some { return }
+    s.section.prompt = true
+    if !s.section.heading.is_empty() {
+        let name = section_title(s.navigation, s.section.heading)
+        s.section.input.set(name)
+        s.section.input.select_all()
+    }
+    cmds.focus(section_field())
+}
+
+fn section_prompt(s: State, mut v: ui.View<Msg>) {
+    let busy = s.section.write is .Some
+    let creating = s.section.heading.is_empty()
+    let value = std.text.trim(s.section.input.value)
+    let hint = if !current_sections(s) { "The workspace list changed. Reopen the menu to try again." }
+        else if s.section.phase == .Failed { "Couldn’t save this section. Check the list and try again." }
+        else if !value.is_empty() && !valid_section_title(value) { "Use a single line with at most 128 characters." }
+        else { "" }
+    let dialog = InputAlert {
+        key: "section-name", field: "name", prompt: "Section Name"
+        title: if creating { "New Section" } else { "Rename Section" }
+        confirm: if busy { "Saving…" } else if creating { "Create" } else { "Rename" }
+        busy, enabled: section_name_valid(s), hint: move hint
+    }
+    let serial = s.section.serial
+    input_alert(s.colors, dialog, s.section.input, mut v,
+        |move change| .SidebarMenu { action: .EditName { serial, change: move change } },
+        || .SidebarMenu { action: .SaveName { serial } })
+}
+
+fn queue_section(mut s: State, action: str, key: str, title: str, mut cmds: ui.Cmds<Msg>) {
+    if !current_sections(s) || s.section.write is .Some { return }
+    if !s.section.workspace.is_empty() {
+        let .Some(i) = active_workspace_index(s.navigation, s.section.workspace) else { return }
+        if !s.navigation.workspaces[i].pinnable { return }
+        if action == "assign" && s.navigation.workspaces[i].section == key {
+            dismiss_sidebar_menu(mut s, mut cmds)
+            return
+        }
+    }
+    s.section.write = .Some(SectionChange {
+        action: action.clone(), key: key.clone(), title: title.clone()
+        workspace: s.section.workspace.clone(), revision: s.section.revision.clone()
+    })
+    s.section.phase = .Queued
+    s.section.input.read_only = true
+    cmds.after(std.time.millis(1), .Poll)
+}
+
+fn section_input(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Msg>) {
+    if s.section.write is .Some || !s.section.prompt { return }
+    if action is .EditName { serial, change } && serial == s.section.serial {
+        let _ = s.section.input.apply_change(change)
+        s.section.phase = .Editing
+    } else if action is .SaveName { serial } && serial == s.section.serial && section_name_valid(s) {
+        let operation = if s.section.heading.is_empty() { "create" } else { "rename" }
+        let key = s.section.heading.clone()
+        let value = std.text.trim(s.section.input.value).clone()
+        queue_section(mut s, operation, key, value, mut cmds)
+    }
+}
+
+priv fn confirmed_layout(nav: Navigation, change: SectionChange, reply: Reply) -> bool {
+    if !reply.ok || reply.route != "@section" { return false }
+    let .Some(layout) = reply.layout else { return false }
+    if change.action == "create" {
+        if !reply.key.starts_with("section:local-") { return false }
+    } else if change.key != reply.key { return false }
+    let index = custom_index(layout.sections, reply.key)
+    let count = nav.sections.len()
+    if change.action == "delete" { return index is .None && layout.sections.len() + 1 == count }
+    if change.action == "create" {
+        if layout.sections.len() != count + 1 || index != .Some(count) { return false }
+    } else if layout.sections.len() != count { return false }
+    if change.action == "up" || change.action == "down" {
+        let .Some(from) = custom_index(nav.sections, change.key) else { return false }
+        let .Some(to) = index else { return false }
+        if change.action == "up" && from != to + 1 { return false }
+        if change.action == "down" && to != from + 1 { return false }
+        if layout.sections[from].key != nav.sections[to].key { return false }
+    }
+    if reply.key != "list" {
+        let .Some(i) = index else { return false }
+        if !change.title.is_empty() && layout.sections[i].title != change.title { return false }
+    }
+    if change.workspace.is_empty() { return true }
+    for row in layout.rows {
+        if row.id == change.workspace { return row.section == reply.key }
+    }
+    false
+}
+
+fn section_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(change) = s.section.write else { return }
+    let ok = false
+    if s.section.phase != .Saving {
+        let json = std.json.encode<SectionChange>(change)
+        if current_sections(s) && requests.try_send("@section:${json}") is .Ok {
+            s.section.phase = .Saving
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+    } else {
+        if !tick { return }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        if confirmed_layout(s.navigation, change, reply) && reply.layout is .Some(layout) && s.navigation.section_revision == change.revision {
+            ok = apply_sections(mut s, layout)
+        }
+    }
+    s.section.write = .None
+    if !ok && s.section.prompt {
+        s.section.phase = .Failed
+        s.section.input.read_only = false
+        cmds.focus(section_field())
+        return
+    }
+    s.navigation.section_error = !ok
+    dismiss_sidebar_menu(mut s, mut cmds)
+}
+
+fn sidebar_warning(s: State, width: f32, mut v: ui.View<Msg>) {
+    if !s.navigation.pin_error && !s.navigation.section_error { return }
+    let message = if s.navigation.section_error { "Couldn’t update workspace sections" } else { "Couldn’t access saved workspace pins" }
+    compact(mut v, "pin-error", message, 12.0, ui.FACE_REGULAR, width - 16.0, s.colors.destructive)
+    v.on_click(.HidePinWarning)
+    v.describe_click_label("${message}. Dismiss")
+}

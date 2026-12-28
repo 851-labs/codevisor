@@ -15,7 +15,7 @@ export function liveActions({
   view,
   routes,
   inspector,
-  sections,
+  groups,
   preferences,
   projectNavigation,
   verifyTab,
@@ -61,10 +61,8 @@ export function liveActions({
   const listed = new Set(view.workspaces.map((w) => w.id))
   function activeOrder(fresh, id, listing) {
     assignProjectGroups(fresh.workspaces, info, listing, preferences, view.projects)
-    return groupedWorkspaces(
-      fresh.workspaces.filter((w) => listed.has(w.id) || w.id === id),
-      sections
-    )
+    const rows = fresh.workspaces.filter((w) => listed.has(w.id) || w.id === id)
+    return groups ? groups.project(rows, listing).workspaces : groupedWorkspaces(rows)
   }
   function registerActive(entry, listing) {
     inspector.register([entry], routes)
@@ -72,6 +70,7 @@ export function liveActions({
     listed.add(entry.id)
     sidebar?.register(entry, listing)
     pins?.register(entry, listing)
+    groups?.register(entry, listing)
     rename?.register(entry, listing)
   }
   function replace(id, listing, archived) {
@@ -106,6 +105,7 @@ export function liveActions({
       sides?.remove(id)
       sidebar?.remove(id)
       pins?.remove(id)
+      groups?.remove(id)
       workspace.archive_rank = index + 1
     } else registerActive(workspace, listing)
     const pinned = pins?.current?.()?.filter((key) => listed.has(key))

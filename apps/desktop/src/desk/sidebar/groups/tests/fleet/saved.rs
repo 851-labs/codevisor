@@ -163,6 +163,23 @@ fn saved_sidebar_uses_only_owner_pins_and_unambiguous_custom_memberships() {
 }
 
 #[test]
+fn repeated_rows_for_one_owner_keep_their_section_until_another_machine_claims_the_id() {
+    let mut home = Host::new("mac", 2);
+    home.sections = fixture(0).2;
+    home.nav.workspaces.push(home.nav.workspaces[1].clone());
+    let mut prefs = Preferences::default();
+    let unrelated = Offer::fixture(&["other"], &mut prefs, None);
+    let list = listing(&home, &unrelated, &prefs);
+    assert_eq!(list.groups[0].id, Id::Custom(SECTION));
+    assert_eq!(titles(&list, &list.groups[0]), ["Workspace 1"]);
+
+    let collision = Offer::fixture(&["1"], &mut prefs, None);
+    let list = listing(&home, &collision, &prefs);
+    assert_eq!(list.groups[0].id, Id::Custom(SECTION));
+    assert!(titles(&list, &list.groups[0]).is_empty());
+}
+
+#[test]
 fn saved_sidebar_combines_only_verified_copies_of_the_same_repository() {
     let mut home = Host::new("mac", 1);
     home.state.grouping = Grouping::Project;

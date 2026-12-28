@@ -3,6 +3,7 @@ use super::{
     drag::Target,
     groups::{Id, PAGE},
     roster,
+    tree::Tree,
 };
 use crate::profile::ServerState;
 use desktop_core::{
@@ -25,6 +26,40 @@ impl Placement {
             Self::Drop(target) => target.clone(),
             Self::Assign(section) => section.map_or(Id::List, Id::Custom),
         }
+    }
+
+    fn workspace<'a, 'tree>(
+        &self,
+        nav: &'a Navigation,
+        id: &str,
+        tree: impl FnOnce() -> Tree<'tree>,
+    ) -> Option<&'a Workspace> {
+        let ws = nav.workspace(id).filter(|ws| !ws.is_archived)?;
+        match self {
+            Self::Drop(Id::Archive) => None,
+            Self::Drop(Id::Pinned) if !tree().can_pin(&ws.server_id, &ws.id) => None,
+            _ => Some(ws),
+        }
+    }
+
+    fn changes(&self, id: &str, data: &Sections, unique: impl FnOnce() -> bool) -> Option<Changes> {
+        let section = match self {
+            Self::Drop(Id::Pinned) => return Some(Changes::default()),
+            Self::Drop(group) => group.section(),
+            Self::Assign(section) => *section,
+        };
+        if section.is_some_and(|s| data.get(s).is_none()) {
+            return None;
+        }
+
+        let current = data.membership(id);
+        if matches!(self, Self::Assign(_)) && current == section {
+            return None;
+        }
+        if (section.is_some() || current.is_some()) && !unique() {
+            return None;
+        }
+        Some(data.move_member(id, section))
     }
 }
 
@@ -219,28 +254,14 @@ impl Desk {
         order: Option<Order>,
         cx: &mut Context<Self>,
     ) {
-        let target = placement.target();
-        if target == Id::Archive || !self.nav.workspace(&id).is_some_and(|w| !w.is_archived) {
+        let Some(ws) = placement.workspace(&self.nav, &id, || self.listing(cx).tree) else {
             return;
-        }
+        };
         let data = self.sidebar_sections(cx);
-        if let Some(s) = target.section()
-            && data.get(s).is_none()
-        {
+        let Some(changes) =
+            placement.changes(&ws.id, &data, || self.unambiguous_member(&ws.id, cx))
+        else {
             return;
-        }
-        if target != Id::Pinned
-            && !self.unambiguous_member(&id, cx)
-            && (matches!(placement, Placement::Assign(_))
-                || target.section().is_some()
-                || data.membership(&id).is_some())
-        {
-            return;
-        }
-        let changes = if target == Id::Pinned {
-            Changes::default()
-        } else {
-            data.move_member(&id, target.section())
         };
         self.commit_sections(Ok(changes), order, Some((id, placement)), cx);
     }
@@ -271,12 +292,12 @@ impl Desk {
     }
 
     fn confirm_placement(&mut self, ws: String, placement: Placement, cx: &mut Context<Self>) {
-        let target = placement.target();
+        let workspace = placement.workspace(&self.nav, &ws, || self.listing(cx).tree);
+        let Some(target) = apply_placement(&mut self.state, workspace, placement) else {
+            return;
+        };
         let section = target.key();
         let nested = target.nested();
-        if !apply_placement(&mut self.state, &self.nav, ws, placement) {
-            return;
-        }
         let collapsed = &self.sidebar_host(cx).state.collapsed;
         if collapsed.contains(&section) || (nested && collapsed.contains(&Id::List.key())) {
             self.edit_sidebar(cx, |state| expand_target(state, &section, nested));
@@ -349,26 +370,23 @@ impl Desk {
 
 fn apply_placement(
     state: &mut ServerState,
-    nav: &Navigation,
-    ws: String,
+    workspace: Option<&Workspace>,
     placement: Placement,
-) -> bool {
-    if nav.workspace(&ws).is_none_or(|w| w.is_archived) {
-        return false;
-    }
+) -> Option<Id> {
+    let id = &workspace?.id;
     let target = placement.target();
     match placement {
-        Placement::Assign(_) if state.pinned.contains(&ws) => return false,
+        Placement::Assign(_) if state.pinned.contains(id) => return None,
         Placement::Assign(_) => {}
         Placement::Drop(Id::Pinned) => {
-            state.pinned.insert(ws);
+            state.pinned.insert(id.clone());
         }
         Placement::Drop(_) => {
-            state.pinned.remove(&ws);
+            state.pinned.remove(id);
         }
     }
     expand_target(state, &target.key(), target.nested());
-    true
+    Some(target)
 }
 
 fn expand_target(state: &mut ServerState, section: &str, nested: bool) {
@@ -395,103 +413,4 @@ fn archived_memberships(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn navigation() -> Navigation {
-        let mut nav = Navigation::default();
-        for id in ["live", "archived", "unassigned", "also-archived"] {
-            nav.workspaces.push(
-                serde_json::from_value(json!({
-                    "id": id, "name": id, "handle": id, "projectId": "p",
-                    "serverId": "host", "isArchived": id != "live", "createdAt": ""
-                }))
-                .unwrap(),
-            );
-        }
-        nav
-    }
-
-    #[test]
-    fn cleanup_removes_only_confirmed_archived_memberships() {
-        let section = Uuid::from_u128(1);
-        let stamp = json!({"wallMs": 1, "counter": 0});
-        let mut entries = vec![json!({
-            "key": format!("section:{section}"), "timestamp": stamp,
-            "value": {"name": "In progress", "position": "1111111111111"}
-        })];
-        for id in ["live", "archived", "also-archived", "absent"] {
-            entries.push(json!({
-                "key": format!("member:{id}"), "timestamp": stamp, "value": {"section": section}
-            }));
-        }
-        let sections: Sections = serde_json::from_value(json!({"entries": entries})).unwrap();
-        let changes = archived_memberships(&sections, &navigation().workspaces, |_| true);
-        let changes = serde_json::to_value(changes).unwrap();
-        assert_eq!(
-            changes,
-            json!([
-                {"entries": [{"key": "member:archived", "deleted": true, "value": null}]},
-                {"entries": [{"key": "member:also-archived", "deleted": true, "value": null}]}
-            ])
-        );
-    }
-
-    #[test]
-    fn reveal_waits_only_for_the_first_section_order() {
-        let mut state = SectionState {
-            read: Some(Task::ready(())),
-            ..Default::default()
-        };
-        assert!(state.awaiting_order());
-        assert!(!SectionState::default().awaiting_order());
-        state.ready = true;
-        assert!(!state.awaiting_order());
-    }
-
-    #[test]
-    fn assigning_section_membership_never_changes_a_local_pin() {
-        let nav = navigation();
-        let mut state = ServerState::default();
-        let id = Uuid::from_u128(34);
-        let key = Id::Custom(id).key();
-        state.pinned.insert("live".into());
-        state.collapsed.insert(key.clone());
-        apply_placement(&mut state, &nav, "live".into(), Placement::Assign(Some(id)));
-        assert!(state.pinned.contains("live"));
-        assert!(state.collapsed.contains(&key));
-        apply_placement(&mut state, &nav, "live".into(), Placement::Assign(None));
-        assert!(state.pinned.contains("live"));
-        apply_placement(
-            &mut state,
-            &nav,
-            "live".into(),
-            Placement::Drop(Id::Custom(id)),
-        );
-        assert!(!state.pinned.contains("live"));
-        assert!(!state.collapsed.contains(&key));
-        state.collapsed.insert(key.clone());
-        apply_placement(&mut state, &nav, "live".into(), Placement::Assign(Some(id)));
-        assert!(!state.pinned.contains("live"));
-        assert!(!state.collapsed.contains(&key));
-    }
-
-    #[test]
-    fn a_late_drop_cannot_repin_an_archived_workspace_or_expand_its_target() {
-        let nav = navigation();
-        let mut state = ServerState::default();
-        state.collapsed.insert(Id::Pinned.key());
-        apply_placement(
-            &mut state,
-            &nav,
-            "archived".into(),
-            Placement::Drop(Id::Pinned),
-        );
-        assert!(state.pinned.is_empty());
-        assert!(state.collapsed.contains(&Id::Pinned.key()));
-        apply_placement(&mut state, &nav, "live".into(), Placement::Drop(Id::Pinned));
-        assert!(state.pinned.contains("live"));
-        assert!(!state.collapsed.contains(&Id::Pinned.key()));
-    }
-}
+mod tests;
