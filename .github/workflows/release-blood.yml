@@ -110,6 +110,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             apps/blood/ci
+            apps/blood/brand
             scripts/release
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -161,9 +162,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          sparse-checkout: |
-            apps/blood/ci
-            scripts/release
+          sparse-checkout: apps/blood/ci
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: .node-version

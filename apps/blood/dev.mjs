@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -89,6 +89,7 @@ function executable() {
   <key>CFBundleExecutable</key><string>Codevisor Blood</string>
   <key>CFBundleIdentifier</key><string>com.851labs.Codevisor.Blood.Development.${bundleId}</string>
   <key>CFBundleName</key><string>Codevisor Blood</string>
+  <key>CFBundleIconFile</key><string>Preview.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSDownloadsFolderUsageDescription</key><string>Codevisor Blood saves images here when you choose Download.</string>
@@ -120,6 +121,12 @@ if (command === "test") {
         ? join(output, "Codevisor Blood.app/Contents/Resources")
         : output
     mkdirSync(resources, { recursive: true })
+    if (process.platform === "darwin")
+      copyFileSync(join(cwd, "brand/Preview.icns"), join(resources, "Preview.icns"))
+    if (preview && process.platform === "win32") {
+      const { installIcon } = await import("./ci/icon.mjs")
+      installIcon(binary)
+    }
     const extra = readFileSync(join(cwd, "syntax-credits.txt"))
     writeFileSync(join(resources, "ThirdPartyNotices.txt"), Buffer.concat([syntaxNotices(), extra]))
   } else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())

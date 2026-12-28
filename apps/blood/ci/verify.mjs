@@ -17,6 +17,7 @@ const expected = [
   contents + "/Resources/",
   ...[
     "LICENSE",
+    "Preview.icns",
     "Blood-LICENSE.txt",
     "ThirdPartyNotices.txt",
     "THIRD-PARTY-NOTICES.md",
@@ -63,6 +64,9 @@ export function verifyBundle(folder, env) {
   const plist = readFileSync(join(folder, contents, "Info.plist"), "utf8")
   if (plist !== releasePlist({ ...env, GITHUB_RUN_ATTEMPT: env.BLOOD_BUILD_ATTEMPT }))
     throw new Error("Unexpected preview metadata")
+  const preview = readFileSync(join(folder, contents, "Resources/Preview.icns"))
+  if (!preview.equals(readFileSync(new URL("../brand/Preview.icns", import.meta.url))))
+    throw new Error("Unexpected Blood icon")
   checkMachO(readFileSync(join(folder, binary)))
 }
 

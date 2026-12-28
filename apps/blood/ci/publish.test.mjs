@@ -75,8 +75,10 @@ function fixture(t) {
     assert.equal(operation, "api")
     if (action === `repos/${repo}/git/matching-refs/tags/${tag}`)
       return JSON.stringify(session.references ?? [])
-    if (action === `repos/${repo}/releases?per_page=100`)
-      return JSON.stringify(session.prior ? [remote] : [])
+    if (action === `repos/${repo}/releases?per_page=100`) {
+      assert.deepEqual(args.slice(2), ["--jq", "map({id, tag_name})"])
+      return JSON.stringify(session.prior ? [{ id: remote.id, tag_name: remote.tag_name }] : [])
+    }
     if (action === `repos/${repo}/git/ref/tags/${tag}`)
       return JSON.stringify({ object: { sha: session.ref, type: "commit" } })
     assert.equal(action, `repos/${repo}/releases/7`)

@@ -87,7 +87,9 @@ export function publishPreview({ env = process.env, root = resolve("dist"), gh =
   const existing = tags.find((ref) => ref.ref === `refs/tags/${tag}`)
   if (existing && (existing.object?.type !== "commit" || existing.object.sha !== commit))
     throw new Error("Unexpected existing tag")
-  const releases = JSON.parse(gh("api", `${base}/releases?per_page=100`))
+  const releases = JSON.parse(
+    gh("api", `${base}/releases?per_page=100`, "--jq", "map({id, tag_name})")
+  )
   const matches = releases.filter((entry) => entry.tag_name === tag)
   if (matches.length > 1 || (existing && matches.length === 0))
     throw new Error("Ambiguous Blood release")
