@@ -1,0 +1,28 @@
+namespace codevisor
+
+const WORKING_FRAME_MS: u64 = 125
+
+fn step_working_frame(mut pulse: SidebarPulse, now: u64) -> bool {
+    let frame = if pulse.reduced { 0u64 } else { (now / WORKING_FRAME_MS) % 10 }
+    pulse.last = now
+    let changed = frame != pulse.frame
+    pulse.frame = frame
+    changed
+}
+
+fn working_mark(s: State, tint: ui.Color, mut v: ui.View<Msg>) {
+    let frame = if s.pulse.reduced || v.springs.pref != .Full { 0u64 } else { s.pulse.frame }
+    let masks: [u64; 10] = [11, 25, 57, 56, 60, 52, 38, 39, 7, 15]
+    let dots = masks[frame % masks.len()]
+    let pixel = 1.0f32 / std.num.max(1.0f32, s.density)
+    v.canvas_static("working", ui.Size { w: 18.0, h: 18.0 }) { mut c =>
+        let grid = ui.canvas.Pt.new(c.bounds.w * 0.5 - 2.4 + pixel * 0.5, c.bounds.h * 0.5 - 3.5 + pixel)
+        let dot = ui.canvas.StrokeStyle { width: 1.875, ink: tint }
+        for i in 0..6 {
+            if (dots & (1u64 << i)) == 0 { continue }
+            let center = grid.translate((i / 3).to_f32() * 3.333, (i % 3).to_f32() * 3.333)
+            c.arc(center, 0.0, 0.0, 6.2831855, dot)
+        }
+    }
+    v.decorative()
+}

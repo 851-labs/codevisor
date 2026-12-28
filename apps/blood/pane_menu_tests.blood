@@ -120,3 +120,17 @@ test "dismissing pane actions outside the menu resumes the new tab search" {
     app.input(.Commit { text: "le" })
     assert app.state.reader.blank is .Some(page) && page.query == "File"
 }
+
+priv fn expect_pane_mark(mut app: PaneMenuScene, action: TileAction, title: str, glyph: str) {
+    expect_action_mark(command_catalog(app.state), .Arrange { action }, glyph, "", "w", "file:beta")
+    let anchor = pane_menu_anchor(app.state)
+    app.input(.Activate { id: anchor })
+    expect_mark(app.scene, picker_id().child("pane").child(title).child("symbol"), glyph, 13.0)
+}
+
+test "Command actions change from Float to Return to Workspace for the same split" {
+    let app = pane_menu_scene(twin_state(false))
+    expect_pane_mark(mut app, .Float, "Float", "macwindow.on.rectangle")
+    app.input(.Key { key: .Enter })
+    expect_pane_mark(mut app, .Dock, "Return to Workspace", "pip.exit")
+}

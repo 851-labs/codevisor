@@ -165,7 +165,20 @@ priv const TOOL_POINTS: f32 = 13.0
 priv const CALL_LINE: f32 = 16.0
 priv const DISCLOSURE_SIDE: f32 = 10.0
 
-priv fn marker(kind: str) -> str {
+priv fn marker(kind: str, icon: str) -> str {
+    match icon {
+        "magnifyingglass" => "magnifyingglass"
+        "book" => "book"
+        "globe" => "globe"
+        "display" => "desktopcomputer"
+        "codevisor.mark" => "codevisor.mark"
+        "point.3.connected.trianglepath.dotted" => "point.3.connected.trianglepath.dotted"
+        "puzzlepiece.extension" => "puzzlepiece.extension"
+        _ => kind_marker(kind)
+    }
+}
+
+priv fn kind_marker(kind: str) -> str {
     match kind {
         "read" => "doc.text"
         "edit" => "pencil"
@@ -285,8 +298,7 @@ priv fn work_marks(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64,
         } else if disclosure {
             activity_chevron(s, mut v, "icon", part.key, expanded)
         } else {
-            let glyph = if step.labels.is_empty() { step_marker(step) } else { call_marker(step, step.labels.len() - 1) }
-            work_glyph(s, mut v, glyph, TOOL_SIDE, colors.detail)
+            work_glyph(s, mut v, step_marker(step), TOOL_SIDE, colors.detail)
         }
         if index + 1 < part.steps.len() {
             v.rect("after", ui.Box { w: .Fixed(RAIL_WIDTH), h: .Fill, style: rail })
@@ -295,15 +307,14 @@ priv fn work_marks(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64,
 }
 
 priv fn step_marker(step: WorkStep) -> str {
-    if step.icon.is_empty() { return marker(step.kind) }
-    step.icon.clone()
+    if step.labels.is_empty() { return marker(step.kind, step.icon) }
+    call_marker(step, step.labels.len() - 1)
 }
 
 priv fn call_marker(step: WorkStep, index: u64) -> str {
     let call = step.labels[index]
-    if !call.icon.is_empty() { return call.icon.clone() }
-    if !call.kind.is_empty() { return marker(call.kind) }
-    marker(step.kind)
+    if call.kind.is_empty() { return marker(step.kind, call.icon) }
+    marker(call.kind, call.icon)
 }
 
 priv fn work_call(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, i: u64, width: f32) {

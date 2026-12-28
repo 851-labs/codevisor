@@ -1,0 +1,194 @@
+namespace codevisor
+
+priv fn lift_scene(pref: ui.MotionPref = .Full, reduced: bool = false) -> SidebarTest {
+    let app = SidebarTest { state: section_scene(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.state.pulse.reduced = reduced
+    app.scene.prefer(pref)
+    app.lift_tick(0)
+    move app
+}
+
+priv fn SidebarTest.lift_tick(mut app: SidebarTest, ms: u64) {
+    app.input(.Tick { now_ns: 1_000_000_000 + ms * 1_000_000 })
+}
+
+priv fn SidebarTest.lift_alpha(app: SidebarTest, id: ui.Id) -> f32 {
+    let .Some(i) = app.scene.slab.shown.find(id) else { assert false; return 0.0 }
+    app.scene.slab.shown.alpha[i]
+}
+
+priv fn lift_card() -> ui.Id {
+    ui.key("root").child("sidebar-lift").child("place").child("ghost")
+}
+
+priv fn SidebarTest.drag_to(mut app: SidebarTest, source: ui.Id, y: f32) {
+    let start = app.middle(source)
+    app.input(.Down { x: 120.0, y: start })
+    app.input(.Move { x: 120.0, y })
+    assert app.scene.is_dragging() && app.scene.rect_of(lift_card()) is .Some
+}
+
+test "A four-point lift fades the source and ghost while the card follows vertical input immediately" {
+    for kind in [SidebarKind.Section, SidebarKind.Workspace, SidebarKind.Tab] {
+        let app = lift_scene()
+        let list = workspace_list_id(app.state)
+        let source = match kind {
+            .Section => list.index(1)
+            .Workspace => list.child("b")
+            .Tab => list.child("side").child("tab")
+        }
+        let frame = app.rect(source)
+        let y = app.middle(source)
+        app.input(.Down { x: 120.0, y })
+        app.input(.Move { x: 123.75, y })
+        assert app.lift_alpha(source) == 1.0 && app.scene.rect_of(lift_card()) is .None
+        app.input(.Move { x: 124.0, y })
+        assert app.rect(lift_card()) == frame && app.lift_alpha(lift_card()) == 0.0
+
+        app.lift_tick(50)
+        let quick = motion.Spring { duration: 0.2, bounce: 0.15 }
+        let progress = motion.sample(quick, 0.0, 0.0, 1.0, 0.05).x
+        assert (app.lift_alpha(lift_card()) - progress).abs() < 0.002
+        assert (app.lift_alpha(source) - (1.0 - 0.6 * progress)).abs() < 0.002
+        assert app.lift_alpha(list.child("c")) == 1.0
+        app.input(.Move { x: 205.0, y: y + 6.0 })
+        assert app.rect(lift_card()) == frame.offset(0.0, 6.0)
+        assert app.rect(source) == frame && app.scene.control(lift_card()) is .None
+        assert app.scene.a11y.node(lift_card()) is .None
+
+        app.lift_tick(600)
+        assert app.lift_alpha(source) == 0.4 && app.lift_alpha(lift_card()) == 1.0
+        app.input(.Up { x: 120.0, y })
+        assert app.state.lift is .None && !app.scene.is_dragging()
+        assert app.scene.rect_of(lift_card()) is .None && app.state.section.write is .None
+        assert section_open(app.state, "section:b") && app.state.tab == .Some(0)
+        app.lift_tick(650)
+        assert (app.lift_alpha(source) - (0.4 + 0.6 * progress)).abs() < 0.002
+        let .Some(card) = app.scene.slab.shown.find(lift_card()) else { assert false; return }
+        assert app.scene.slab.shown.presented[card] == frame
+        let leaving = app.lift_alpha(lift_card())
+        assert leaving > 0.0 && leaving < 1.0
+        app.lift_tick(1200)
+        assert app.lift_alpha(source) == 1.0 && app.scene.slab.shown.find(lift_card()) is .None
+    }
+}
+
+test "A drop commits the final pointer location before the fade and the departing card passes clicks through" {
+    let app = lift_scene()
+    let list = workspace_list_id(app.state)
+    let source = list.child("c")
+    let start = app.middle(list.index(0))
+    app.drag_to(source, start)
+    app.lift_tick(80)
+    let cue = ui.key("root").child("sidebar-lift").child("cue").child("target")
+    assert app.rect(cue) == app.rect(list.index(0))
+    app.move_to(source)
+    assert app.scene.slab.shown.find(cue) is .None
+
+    let target = list.index(1)
+    let y = app.middle(target)
+    app.input(.Up { x: 120.0, y })
+    assert app.state.section.write is .Some(write) && write.workspace == "c" && write.key == "section:b"
+    assert app.state.lift is .None && app.state.workspace == .Some(0)
+
+    app.lift_tick(100)
+    assert app.lift_alpha(lift_card()) > 0.0
+    assert app.scene.pick(.Control, 120.0, y) is .Some(hit) && hit.target.owner.key == target.bits
+    app.input(.Down { x: 120.0, y })
+    app.input(.Up { x: 120.0, y })
+    assert section_open(app.state, "section:b")
+    app.lift_tick(330)
+    app.input(.Activate { id: target })
+    assert !section_open(app.state, "section:b")
+}
+
+test "A second unchanged drop restarts the toggle guard without blocking workspace selection" {
+    let app = lift_scene(.Instant)
+    let list = workspace_list_id(app.state)
+    let heading = list.index(1)
+    let y = app.middle(heading)
+    for ms in [0u64, 100u64] {
+        app.lift_tick(ms)
+        app.drag_to(heading, y + 4.0)
+        app.input(.Up { x: 120.0, y })
+        assert app.state.lift is .None && app.state.section.write is .None
+    }
+
+    app.lift_tick(250)
+    app.input(.Activate { id: heading })
+    assert section_open(app.state, "section:b")
+    let row = app.middle(list.child("c"))
+    app.input(.Down { x: 120.0, y: row })
+    app.input(.Up { x: 120.0, y: row })
+    assert app.state.workspace == .Some(2)
+
+    app.lift_tick(349)
+    app.input(.Down { x: 120.0, y })
+    app.input(.Up { x: 120.0, y })
+    assert section_open(app.state, "section:b")
+    app.lift_tick(350)
+    app.input(.Activate { id: heading })
+    assert !section_open(app.state, "section:b")
+}
+
+test "Reduced motion snaps both sides of a lift and keeps the post-drop toggle guard" {
+    for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
+        let app = lift_scene(pref, pref == .Full)
+        let list = workspace_list_id(app.state)
+        let source = list.child("b")
+        let y = app.middle(source) + 5.0
+        app.drag_to(source, y)
+        assert app.lift_alpha(source) == 0.4 && app.lift_alpha(lift_card()) == 1.0
+        app.input(.Up { x: 120.0, y })
+        assert app.lift_alpha(source) == 1.0 && app.scene.slab.shown.find(lift_card()) is .None
+        assert app.scene.next_deadline_ns() == .Some(1_250_000_000)
+        app.lift_tick(249)
+        app.input(.Activate { id: list.index(1) })
+        assert section_open(app.state, "section:b")
+        app.lift_tick(250)
+        app.input(.Activate { id: list.index(1) })
+        assert !section_open(app.state, "section:b")
+    }
+}
+
+test "Project disclosure ignores activation during a lift while ordinary list disclosure stays available after drop" {
+    let app = lift_scene(.Instant)
+    app.state.navigation.grouping = "project"
+    app.state.navigation.workspaces[2].project_group = "atlas"
+    app.state.navigation.workspaces[2].project_title = "Atlas"
+    app.scene.invalidate()
+    app.redraw()
+    let list = workspace_list_id(app.state)
+    let group = list.child("project:atlas")
+    let source = list.child("b")
+    let y = app.middle(source) + 5.0
+    assert app.scene.control(group) is .Some
+    app.drag_to(source, y)
+    app.input(.Activate { id: group })
+    assert section_open(app.state, "project:atlas")
+    app.input(.Cancel)
+    app.drag_to(source, y)
+    app.input(.Up { x: 120.0, y })
+    app.input(.Activate { id: group })
+    assert section_open(app.state, "project:atlas")
+    app.input(.Activate { id: list.index(2) })
+    assert !section_open(app.state, "list")
+}
+
+test "Escape during the lift leaves no drop or toggle delay" {
+    let app = lift_scene()
+    let list = workspace_list_id(app.state)
+    let heading = list.index(1)
+    let y = app.middle(heading)
+    app.drag_to(list.child("c"), y)
+    app.lift_tick(45)
+    assert app.state.lift is .Some(lift) && lift.indicator is .Some
+    app.input(.Key { key: .Escape })
+    assert app.scene.slab.shown.find(lift_card()) is .None
+    app.input(.Up { x: 120.0, y })
+    app.input(.Activate { id: heading })
+    assert !section_open(app.state, "section:b")
+    app.lift_tick(600)
+    assert app.state.section.write is .None && app.state.pin is .None
+    assert app.lift_alpha(list.child("c")) == 1.0 && app.scene.slab.shown.find(lift_card()) is .None
+}

@@ -196,7 +196,7 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
         items.push(CommandChoice {
             group: "Tabs & Splits"
             title: if next { "Next Tab in Workspace" } else { "Previous Tab in Workspace" }
-            glyph: if next { "chevron.right.square" } else { "chevron.left.square" }
+            glyph: if next { "arrow.right.square" } else { "arrow.left.square" }
             keys: if shortcuts { key } else { "" }, target: .Adjacent { next }, owner: w.id.clone()
         })
     }
@@ -225,7 +225,7 @@ priv fn tab_history_commands(s: State, i: u64, mut items: Vec<CommandChoice>) {
     if w.archived || w.id.is_empty() { return }
     if s.tab is .Some(j) && can_close_tab(s, i, j) {
         items.push(CommandChoice {
-            group: "Tabs & Splits", title: "Close Tab", keys: CLOSE_KEYS, glyph: "xmark"
+            group: "Tabs & Splits", title: "Close Tab", keys: CLOSE_KEYS, glyph: "xmark.square"
             target: .Close, owner: w.id.clone(), route: w.tabs[j].id.clone()
         })
     }

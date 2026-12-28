@@ -219,8 +219,11 @@ fn checkout_badge(s: State, width: f32, mut v: ui.View<Msg>) {
 
 fn workspace_list(s: State, mut v: ui.View<Msg>) {
     let width = sidebar_width(s, v.width())
-    v.scroll("workspaces", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 8.0), gap: 1.0 }) { mut v =>
+    v.scroll("workspaces", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+        let list = SidebarRowList { reduced: s.pulse.reduced }
+        let start = v.node_count()
         checkout_badge(s, width, mut v)
+        if v.node_count() > start { list.gap(mut v) }
         let paint = sidebar_row_paint(s, mut v, "new", s.workspace is .None)
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }) { mut v =>
             v.on_click(.Compose)
@@ -232,36 +235,63 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
         }
         let sections = sidebar_sections(s)
         for i in 0..sections.len() {
-            draw_section(s, sections[i], if i == 0 { .First } else { .Following }, width, mut v)
+            draw_section(s, sections[i], if i == 0 { .First } else { .Following }, width, mut list, mut v)
         }
-        if more_archives(s) { show_more_archives(s.colors, mut v) }
+        list.layout(mut v)
     }
 }
 
-priv fn draw_section(s: State, section: SidebarBucket, position: HeaderPosition, width: f32, mut v: ui.View<Msg>) {
+priv fn draw_section(s: State, section: SidebarBucket, position: HeaderPosition, width: f32, mut list: SidebarRowList, mut v: ui.View<Msg>) {
     if !section.title.is_empty() {
         let key = section.key
         let expanded = if key == "archived" { s.archive_limit > 0 } else { section_open(s, key) }
         let index = if section.rows.is_empty() { section.slot } else { section.rows[0] }
+        list.gap(mut v)
         sidebar_heading(s, index, section.title, key, expanded, position, width, mut v)
     }
+
+    let list_open = section_open(s, "list")
     let group = ""
     for i in section.rows {
-        let rows = workspace_rows(s, i)
-        let next = if section_open(s, "list") { sidebar_group(s, i) } else { "" }
-        if group != next {
-            if !next.is_empty() { sidebar_group_heading(s, i, next, width, mut v) }
-            group = move next
+        let next = sidebar_group(s, i)
+        let starts_group = group != next && !next.is_empty()
+        if starts_group {
+            list.row(next, list_open, mut v) { mut v =>
+                sidebar_group_heading(s, i, next, width, mut v)
+            }
         }
-        if !rows.visible { continue }
-        let seats = tab_seats(s, i, true)
+        group = move next
+        draw_workspace_rows(s, i, group, list_open, width, mut list, mut v)
+    }
+    if section.key == "archived" {
+        list.row("more-archives", more_archives(s), mut v) { mut v =>
+            show_more_archives(s.colors, mut v)
+        }
+    }
+}
+
+priv fn draw_workspace_rows(s: State, i: u64, group: str, list_open: bool, width: f32, mut list: SidebarRowList, mut v: ui.View<Msg>) {
+    let rows = workspace_rows(s, i)
+    let seats = tab_seats(s, i, true)
+    let w = s.navigation.workspaces[i]
+    let available = sidebar_row_room(width)
+    list.row(w.id, rows.visible, mut v) { mut v =>
         let current = s.workspace == .Some(i) && (rows.archived || s.tab == seats[0].tab)
-        let home: Option<str> = if seats[0].tab is .Some(j) { .Some(s.navigation.workspaces[i].tabs[j].id.clone()) } else { .None }
-        let indent: f32 = if group.is_empty() { 0.0 } else { SIDEBAR_INDENT }
-        let room = sidebar_row_room(width) - indent
-        workspace_row(s, i, group, current, home, room, mut v)
-        for seat in seats {
-            if !seat.home && seat.tab is .Some(j) && rows.shows(j) { sidebar_tab(s, i, j, seat.split, indent, room, mut v) }
+        let home: Option<str> = if seats[0].tab is .Some(j) { .Some(w.tabs[j].id.clone()) } else { .None }
+        let heading = if list_open || !rows.visible { group } else { "" }
+        let indent: f32 = if heading.is_empty() { 0.0 } else { SIDEBAR_INDENT }
+        workspace_row(s, i, heading, current, home, available - indent, mut v)
+    }
+    if rows.archived { return }
+
+    for seat in seats {
+        if seat.home { continue }
+        let .Some(j) = seat.tab else { continue }
+        let visible = rows.visible && rows.shows(j)
+        list.row(w.tabs[j].id, visible, mut v) { mut v =>
+            let nested = !group.is_empty() && (list_open || !visible)
+            let indent: f32 = if nested { SIDEBAR_INDENT } else { 0.0 }
+            sidebar_tab(s, i, j, seat.split, indent, available - indent, mut v)
         }
     }
 }
@@ -269,7 +299,8 @@ priv fn draw_section(s: State, section: SidebarBucket, position: HeaderPosition,
 priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<str>, available: f32, mut v: ui.View<Msg>) {
     let w = s.navigation.workspaces[i]
     let nested = !group.is_empty()
-    let paint = sidebar_row_paint(s, mut v, w.id, current, drag_opacity(s, .Workspace, w.id))
+    let opacity = drag_opacity(s, .Workspace, w.id, mut v)
+    let paint = sidebar_row_paint(s, mut v, w.id, current, opacity)
     let actions = if paint.hover { workspace_buttons(s, i) } else { WorkspaceButtons {} }
     let details = sidebar_details(s)
     let badge = actions.slots() == 0.0 && details.machine && group != "machine:local" && !s.navigation.machine.is_empty()
@@ -358,7 +389,8 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, indent: f32, availabl
     let w = s.navigation.workspaces[i]
     let tab = w.tabs[j]
     let current = s.workspace == .Some(i) && s.tab == .Some(j)
-    let paint = sidebar_row_paint(s, mut v, tab.id, current, drag_opacity(s, .Tab, tab.id))
+    let opacity = drag_opacity(s, .Tab, tab.id, mut v)
+    let paint = sidebar_row_paint(s, mut v, tab.id, current, opacity)
     let close = paint.hover && can_close_tab(s, i, j)
     let room = available - SIDEBAR_INDENT
     v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: SIDEBAR_INDENT + indent } }) { mut v =>

@@ -15,7 +15,7 @@ struct PreviewChat {
 @derive(Copy, Eq) enum PreviewPhase { Ordinary, WaitingForTests, Testing }
 
 priv const PREVIEW_LINES: u64 = 32
-priv const PREVIEW_REPLY_MS: u64 = 800
+const PREVIEW_REPLY_MS: u64 = 800
 priv const PREVIEW_TEST_MS: u64 = 400
 
 fn preview_chats() -> Vec<PreviewChat> {

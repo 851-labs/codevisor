@@ -59,8 +59,7 @@ test "a highlighted workspace keeps its live status in the foreground ahead of h
             assert ring.border == .Some(foreground) && ring.border_w == 1.25
             assert ring.bg == .Some(foreground.with_alpha(0.18))
         } else if mark == "working" {
-            assert declared_text(scene, row.child(mark)) == "⠹"
-            assert appearance_node(scene, row.child(mark)).color == .Some(foreground)
+            expect_working(scene, row.child(mark), foreground, "124")
         } else {
             expect_mark(scene, row.child(mark), "hand.raised.fill", 13.0, 0, .Some(0xffffff))
         }

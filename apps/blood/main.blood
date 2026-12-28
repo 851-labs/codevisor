@@ -179,6 +179,7 @@ struct State {
     favorite: Option<FavoriteWrite> = .None
     section: SectionMenu = SectionMenu {}
     lift: Option<SidebarLift> = .None
+    sidebar_drop_ns: Option<u64> = .None
     pin: Option<PinWrite> = .None
     attention: SidebarAttention = SidebarAttention {}
     line_prompt: LinePrompt = LinePrompt {}
@@ -329,7 +330,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Navigate { step } => navigate(mut s, step, mut cmds)
         .SidebarMenu { action } => sidebar_action(mut s, move action, mut cmds)
-        .ToggleSection { key } => toggle_section(mut s, key)
+        .ToggleSection { key } => toggle_sidebar_heading(mut s, key)
         .MoreArchives => if more_archives(s) { s.archive_limit += ARCHIVE_PAGE }
         .Workspace { id, tab } => {
             dismiss_drawer(mut s)

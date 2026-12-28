@@ -21,3 +21,34 @@ test "mixed activity shows the last mark when closed and each call's mark when o
     expect_mark(scene, calls.child("call-1").child("icon"), "book", 13.0)
     expect_mark(scene, calls.child("call-2").child("icon"), "terminal", 13.0)
 }
+
+test "integration headings and calls draw only supported local marks" {
+    let group = WorkStep { kind: "integration", text: "Used 5 integration tools", labels: [
+        ToolLabel { text: "Searched available tools", icon: "magnifyingglass" },
+        ToolLabel { text: "Visit site", icon: "globe" },
+        ToolLabel { text: "Ask server", icon: "point.3.connected.trianglepath.dotted" },
+        ToolLabel { text: "Run workflow", icon: "star" },
+        ToolLabel { text: "Inspect app", icon: "display" }
+    ] }
+    let local = WorkStep { kind: "integration", text: "List machines", icon: "codevisor.mark" }
+    let unknown = WorkStep { kind: "integration", text: "Run workflow", icon: "star" }
+    let s = loaded_work([move group, move local, move unknown])
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    scene.prefer(.Instant)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let timeline = work_answer().child("timeline")
+    let heading = timeline.index(0).child("heading")
+    expect_mark(scene, heading.child("marks").child("icon"), "desktopcomputer", 13.0)
+    expect_mark(scene, timeline.index(1).child("heading").child("marks").child("icon"), "codevisor.mark", 13.0)
+    expect_mark(scene, timeline.index(2).child("heading").child("marks").child("icon"), "puzzlepiece.extension", 13.0)
+
+    scene.input_with(mut s, .Activate { id: heading }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let calls = timeline.index(0).child("contents").child("step")
+    expect_mark(scene, calls.child("call-0").child("icon"), "magnifyingglass", 13.0)
+    expect_mark(scene, calls.child("call-1").child("icon"), "globe", 13.0)
+    expect_mark(scene, calls.child("call-2").child("icon"), "point.3.connected.trianglepath.dotted", 13.0)
+    expect_mark(scene, calls.child("call-3").child("icon"), "puzzlepiece.extension", 13.0)
+    expect_mark(scene, calls.child("call-4").child("icon"), "desktopcomputer", 13.0)
+}

@@ -1,0 +1,69 @@
+namespace codevisor
+
+fn expect_action_mark(items: Vec<CommandChoice>, target: CommandTarget, glyph: str, keys: str = "", owner: str = "", route: str = "") {
+    let found = false
+    for item in items {
+        if item.target != target { continue }
+        assert !found
+        assert item.glyph == glyph && !mark_path(item.glyph).is_empty()
+        assert item.keys == keys && item.owner == owner && item.route == route
+        found = true
+    }
+    assert found
+}
+
+test "Command actions keep New Tab bound to the workspace that offered it" {
+    let s = picker_workspace()
+    filtered_menu(mut s, "New Tab")
+    assert s.commands.visible.len() == 1
+    expect_action_mark(s.commands.choices, .NewTab { placement: .Tab }, "plus.square.on.square", "⌘T", "workspace", "home")
+
+    let version = s.commands.version
+    s.navigation.workspaces[0].id = "replacement"
+    command_event(mut s, .Run { version, index: 0 })
+    assert s.menu == .Closed && s.reader.wanted == "home"
+
+    pick_command(mut s, "New Tab")
+    assert choosing_tab(s)
+}
+
+test "Command actions pair the tab arrows with the shortcuts available in the current sidebar layout" {
+    let s = source_fixture("Notes")
+    for visible in [false, true] {
+        s.sidebar = visible
+        let items = command_catalog(s)
+        expect_action_mark(items, .Adjacent { next: false }, "arrow.left.square", if visible { "" } else { "⇧⌘[" }, "w")
+        expect_action_mark(items, .Adjacent { next: true }, "arrow.right.square", if visible { "" } else { "⇧⌘]" }, "w")
+    }
+}
+
+test "Command actions use a square for Close Tab while the sidebar menu keeps its plain xmark" {
+    let app = sidebar_test()
+    expect_action_mark(command_catalog(app.state), .Close, "xmark.square", "⌘W", "a", "side")
+
+    let menu = app.menu_for(workspace_list_id(app.state).child("side"))
+    expect_mark(app.scene, menu.child("close").child("symbol"), "xmark", 13.0)
+}
+
+test "Command actions show the same Go to Line mark in the palette and File Actions" {
+    let app = editing_app("First\nSecond")
+    let glyph = "text.line.first.and.arrowtriangle.forward"
+    expect_action_mark(command_catalog(app.s), .GoToLine, glyph, "⌃G", "", "file:notes")
+
+    open_source_menu(mut app)
+    expect_mark(app.scene, source_menu_id().child("Go to Line…").child("symbol"), glyph, 13.0)
+}
+
+test "Command actions distinguish Download from Save As in the image menu" {
+    let s = transfer_fixture()
+    let scene = transfer_scene(s)
+    let menu = source_menu_id()
+    expect_mark(scene, menu.child("Download").child("symbol"), "arrow.down.to.line", 13.0)
+    expect_mark(scene, menu.child("Save As…").child("symbol"), "square.and.arrow.down", 13.0)
+}
+
+test "Command actions distinguish Git pull requests from branches in sidebar property commands" {
+    let items = command_catalog(section_scene())
+    expect_action_mark(items, .Property { property: .PullRequest, shown: false }, "git-pull-request")
+    expect_action_mark(items, .Property { property: .Branch, shown: true }, "git-branch")
+}

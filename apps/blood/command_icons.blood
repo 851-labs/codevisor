@@ -50,6 +50,10 @@ priv fn command_workspace_icon(s: State, item: CommandChoice, i: u64, tint: u32,
 
 priv fn command_indicator(s: State, mark: str, tint: u32, mut v: ui.View<Msg>) -> bool {
     if mark.is_empty() { return false }
+    if mark == "working" {
+        working_mark(s, ink(tint), mut v)
+        return true
+    }
     let glyph = status_symbol(mark)
     if !glyph.is_empty() {
         symbol(mut v, mark, glyph, 13.0, 18.0, tint)
