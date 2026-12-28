@@ -1,0 +1,125 @@
+namespace codevisor
+
+struct ReplyMotion {
+    ready: bool = false
+    route: str = ""
+    message: str = ""
+    source: str = ""
+    owner: ui.Id = ui.Id.none()
+    offsets: Vec<u64> = []
+    timing: StreamTiming = StreamTiming {}
+    now_ms: u64 = 0
+    playing: bool = false
+}
+
+@derive(Copy) struct StreamShade {
+    start: u64
+    end: u64
+    alpha: f32
+}
+
+fn streaming_tail(page: Reply) -> bool {
+    if !page.following || page.lines.is_empty() { return false }
+    let line = page.lines[page.lines.len() - 1]
+    !line.user && line.streaming && !line.message.is_empty() && !line.text.is_empty()
+}
+
+fn begin_stream_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
+    let animate = scene.motion.pref == .Full && !s.pulse.reduced && s.pulse.active
+    let repaint = s.reader.advance_words(now, animate)
+    if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        if pair.peer.advance_words(now, animate) { repaint = true }
+        s.split = .Some(move pair)
+    }
+    if repaint { scene.invalidate() }
+}
+
+fn Reader.advance_words(mut reader: Reader, now: u64, animate: bool) -> bool {
+    if reader.reply is .Some(page) && page.ok && !reader.superseded && page.route == reader.wanted {
+        return reader.stream.advance(page, now, animate)
+    }
+    let repaint = reader.stream.playing
+    if reader.stream.ready { reader.stream = ReplyMotion {} }
+    repaint
+}
+
+priv fn ReplyMotion.advance(mut stream: ReplyMotion, page: Reply, now: u64, animate: bool) -> bool {
+    let painted = stream.playing
+    let entering = !stream.ready || stream.route != page.route
+    if entering { stream = ReplyMotion { ready: true, route: page.route.clone() } }
+    let generating = streaming_tail(page)
+    if !generating && !stream.continues(page) {
+        if !stream.message.is_empty() { stream = ReplyMotion { ready: true, route: page.route.clone() } }
+        return painted
+    }
+
+    let index = page.lines.len() - 1
+    let line = page.lines[index]
+    let changed = stream.message != line.message
+    if changed {
+        stream.message = line.message.clone()
+        stream.timing = StreamTiming {}
+    }
+    let last = stream.now_ms
+    let updated = changed || stream.source != line.text
+    stream.owner = ui.key("reply").child(page.route).child(line.message).index(index)
+    if updated {
+        let source = project_stream(line.text, mut stream.offsets)
+        stream.source = line.text.clone()
+        stream.timing.update(source, now, animate && !entering)
+    } else if !animate && painted {
+        stream.timing.settle()
+    }
+
+    stream.now_ms = now
+    stream.playing = stream.timing.active(now)
+    painted != stream.playing || (stream.playing && (updated || now != last))
+}
+
+priv fn ReplyMotion.continues(stream: ReplyMotion, page: Reply) -> bool {
+    if stream.message.is_empty() || page.lines.is_empty() { return false }
+    let last = page.lines[page.lines.len() - 1]
+    !last.user && !last.streaming && last.message == stream.message &&
+        (stream.playing || last.text != stream.source)
+}
+
+priv fn project_stream(source: str, mut offsets: Vec<u64>) -> str {
+    offsets.clear()
+    let rendered = ""
+    for block in answer_blocks(source) {
+        if !rendered.is_empty() { rendered.push("\n") }
+        offsets.push(rendered.len())
+        if block.kind is .Fence || block.kind is .Rule { continue }
+        rendered.push(visible_text(block.text, inline_runs(block.text)))
+    }
+    move rendered
+}
+
+fn reply_motion(s: State, route: str) -> view ReplyMotion from { s } {
+    if s.split is .Some(pair) && pair.peer.wanted == route { return pair.peer.stream }
+    s.reader.stream
+}
+
+fn ReplyMotion.matches(stream: ReplyMotion, owner: ui.Id, text: str) -> bool {
+    stream.playing && stream.owner == owner && stream.source == text
+}
+
+fn ReplyMotion.shades(stream: ReplyMotion, block: u64, text: str, runs: Vec<Run>) -> Vec<StreamShade> {
+    let shades = Vec.new<StreamShade>()
+    if !stream.playing || block >= stream.offsets.len() { return move shades }
+    let base = stream.offsets[block]
+    for run in runs {
+        let i = run.start
+        while i < run.end {
+            let alpha = stream.timing.opacity(base + i - run.start, stream.now_ms)
+            let start = i
+            i = std.text.next_grapheme(text, i)
+            while i < run.end && stream.timing.opacity(base + i - run.start, stream.now_ms) == alpha {
+                i = std.text.next_grapheme(text, i)
+            }
+            if alpha < 1.0 { shades.push(StreamShade { start, end: std.num.min(i, run.end), alpha }) }
+        }
+        base += run.end - run.start
+    }
+    move shades
+}

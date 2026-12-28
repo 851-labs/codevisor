@@ -226,8 +226,10 @@ fn PreviewWalkthrough.input(mut app: PreviewWalkthrough, move event: ui.Input) {
 
 fn PreviewWalkthrough.frame(mut app: PreviewWalkthrough) {
     let now = app.scene.now_ns / WALKTHROUGH_NS_PER_MS
+    if finish_preview_stop(mut app.pipe.room, mut app.state, now) { app.scene.invalidate() }
     app.pipe.tick(app.requests, app.replies, now)
     if refresh_preview_peer(mut app.pipe.room, mut app.state, now) { app.scene.invalidate() }
+    begin_stream_frame(mut app.state, mut app.scene, now)
     begin_send_frame(mut app.state, mut app.scene, now)
     let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
 

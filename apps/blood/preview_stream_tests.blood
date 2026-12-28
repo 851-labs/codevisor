@@ -1,0 +1,166 @@
+namespace codevisor
+
+test "a confirmed stream grows by whole phrases under one message ID and settles once" {
+    let room = PreviewRoom {}
+    let start = room.chats[0].page()
+    let send = sample_submission(start, "Please STREAM the tests in motion")
+    assert submit_preview(mut room, send, 100).delivery == "accepted"
+    let echo = preview_reply(mut room, start.route, 349)
+    let row = echo.lines.len()
+    assert echo.following && echo.cursor > start.cursor && row == start.lines.len() + 1
+    assert echo.lines[row - 1].user && echo.lines[row - 1].outgoing == send.ticket
+    assert echo.lines[row - 1].text == send.text && !echo.lines[row - 1].streaming
+
+    let first = preview_reply(mut room, start.route, 350)
+    assert first.lines.len() == row + 1 && first.cursor > echo.cursor
+    let id = first.lines[row].message
+    assert !id.is_empty() && first.lines[row].streaming && !first.lines[row].user
+    send.retry = true
+    assert submit_preview(mut room, send, 500).delivery == "accepted"
+
+    let previous = first.clone()
+    for step in 2..18u64 {
+        let page = preview_reply(mut room, start.route, 100 + step * 250)
+        assert page.following && page.ticket.is_empty() && page.confirmed == send.ticket
+        assert page.cursor > previous.cursor && page.lines.len() == row + 1
+        let line = page.lines[row]
+        assert line.message == id && line.streaming && line.detail.is_empty()
+        let prefix = previous.lines[row].text
+        assert line.text.starts_with(prefix)
+        let added = line.text[prefix.len()..line.text.len()]
+        assert added.starts_with(" ") || added.starts_with("\n\n")
+        assert !std.text.trim(added).is_empty()
+        previous = move page
+    }
+
+    let last = preview_reply(mut room, start.route, 4599)
+    assert last.following && last.cursor == previous.cursor && last.lines[row].streaming
+    assert last.lines[row].text.contains("**System**") && last.lines[row].text.contains("`cycle(.System)`")
+    let done = preview_reply(mut room, start.route, 4600)
+    assert done.cursor > last.cursor && !done.following && done.confirmed == send.ticket
+    assert !done.ticket.is_empty() && done.ticket != send.ticket && done.lines.len() == row + 1
+    assert !done.lines[row].streaming && done.lines[row].message == id && done.lines[row].text == last.lines[row].text
+    assert !preview_stop(mut room.chats[0], send.ticket)
+    assert submit_preview(mut room, send, 4700).delivery == "blocked"
+    assert preview_reply(mut room, start.route, 5000).cursor == done.cursor
+}
+
+test "the focused preview pulse follows elapsed time across hiding and rereads without touching the next draft" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    s.sidebar = false
+    s.pulse.reduced = true
+    let .Some(i) = s.active_draft else { assert false; return }
+    s.drafts[i].field.insert("stream")
+    let ticket = composer_ticket(s)
+    let send = send_action(.Some(i), s.drafts[i].field, ticket)
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    read_preview(mut room, mut s, 100)
+    let .Some(echo) = s.reader.reply.clone() else { assert false; return }
+    assert echo.confirmed == ticket && s.drafts[i].delivery is .None && s.reader.scheduled
+    s.drafts[i].field.insert("Next question")
+
+    assert refresh_preview_pulse(mut room, mut s, 350)
+    let .Some(first) = s.reader.reply.clone() else { assert false; return }
+    let row = echo.lines.len()
+    assert first.lines[row].streaming && first.cursor > echo.cursor
+    s.pulse.active = false
+    assert !refresh_preview_pulse(mut room, mut s, 2600)
+    s.pulse.active = true
+    assert refresh_preview_pulse(mut room, mut s, 2600)
+    let .Some(resumed) = s.reader.reply.clone() else { assert false; return }
+    assert resumed.lines[row].text.starts_with(first.lines[row].text)
+    assert resumed.lines[row].text.contains("`cycle(.System)`") && resumed.lines[row].message == first.lines[row].message
+    assert !refresh_preview_pulse(mut room, mut s, 2600)
+    preview_poll(mut room, mut s, 50)
+    assert s.reader.reply is .Some(reloaded) && reloaded.cursor == resumed.cursor && reloaded.lines[row].text == resumed.lines[row].text
+    assert s.navigation.workspaces[0].mark == "working" && composer_ticket(s).is_empty()
+
+    assert refresh_preview_pulse(mut room, mut s, 4600)
+    assert s.reader.reply is .Some(done) && !done.following && !done.lines[row].streaming && done.cursor > resumed.cursor
+    assert !s.reader.scheduled && s.navigation.workspaces[0].mark.is_empty()
+    assert !composer_ticket(s).is_empty() && s.drafts[i].field.value() == "Next question"
+}
+
+test "a switched away stream expires on its own deadline and reopens at the settled answer" {
+    let room = PreviewRoom {}
+    let s = pulse_preview_state()
+    s.pulse.reduced = true
+    let send = sample_submission(room.chats[0].page(), "stream")
+    assert submit_preview(mut room, send, 0).delivery == "accepted"
+    let early = preview_reply(mut room, send.session, 500)
+    assert place_page(mut s, early)
+    let row = early.lines.len() - 1
+    assert early.lines[row].streaming
+    show_workspace(mut s, 0, .Some(0))
+    read_preview(mut room, mut s, 600)
+
+    assert refresh_preview_pulse(mut room, mut s, 4499)
+    assert s.navigation.workspaces[0].mark == "working"
+    assert refresh_preview_pulse(mut room, mut s, 4500)
+    assert s.navigation.workspaces[0].mark.is_empty() && room.chats[0].page_cursor() == early.cursor
+    assert s.reader.reply is .Some(other) && other.route != send.session && other.confirmed.is_empty()
+
+    show_workspace(mut s, 0, .None)
+    read_preview(mut room, mut s, 4501)
+    let .Some(done) = s.reader.reply else { assert false; return }
+    assert !done.following && done.confirmed == send.ticket && done.cursor > early.cursor
+    assert done.lines[row].message == early.lines[row].message && !done.lines[row].streaming
+    assert done.lines[row].text.starts_with(early.lines[row].text) && done.lines[row].text.len() > early.lines[row].text.len()
+}
+
+test "stopping a launch keeps the visible stream and a delayed stop cannot cancel the next send" {
+    let room = PreviewRoom {}
+    let index = room.chats.len()
+    let start = sample_opening(preview_launch())
+    start.project = ""
+    start.model = "demo-xl"
+    start.text = "Stream a walkthrough"
+    let opened = open_preview(mut room, start, 100)
+    let .Some(workspace) = opened.workspace else { assert false; return }
+    let .Some(home) = workspace.home else { assert false; return }
+    let partial = preview_reply(mut room, home.id, 1100)
+    assert partial.confirmed == start.ticket && partial.lines[1].streaming
+    assert partial.lines[1].text.contains("Local demo XL")
+    assert !preview_stop(mut room.chats[index], "")
+    assert !preview_stop(mut room.chats[index], "wrong")
+    assert preview_stop(mut room.chats[index], partial.confirmed)
+    assert !preview_stop(mut room.chats[index], partial.confirmed)
+
+    let canceled = preview_reply(mut room, home.id, 5000)
+    assert !canceled.following && canceled.cursor > partial.cursor && canceled.confirmed == start.ticket
+    assert canceled.lines.len() == 2 && !canceled.lines[1].streaming && canceled.lines[1].message == partial.lines[1].message
+    assert canceled.lines[1].text == "${partial.lines[1].text}\n\nCanceled."
+    let next = sample_submission(canceled, "motion")
+    assert submit_preview(mut room, next, 5100).delivery == "accepted"
+    assert !preview_stop(mut room.chats[index], start.ticket)
+    let waiting = preview_reply(mut room, home.id, 5899)
+    assert waiting.following && waiting.cursor > canceled.cursor && waiting.confirmed == next.ticket && waiting.lines.len() == 3
+    let done = preview_reply(mut room, home.id, 5900)
+    assert !done.following && done.cursor > waiting.cursor && done.lines.len() == 4
+    assert done.lines[1].text == canceled.lines[1].text && !done.lines[3].streaming && done.lines[3].text.contains("UI Playground")
+}
+
+test "stop settles ordinary prompts, test progress and the wait for the first phrase" {
+    stop_before_preview_answer("motion", 799)
+    stop_before_preview_answer("tests", 399)
+    stop_before_preview_answer("tests", 400)
+    stop_before_preview_answer("stream", 249)
+}
+
+priv fn stop_before_preview_answer(text: str, elapsed: u64) {
+    let room = PreviewRoom {}
+    let start = room.chats[0].page()
+    let send = sample_submission(start, text)
+    assert submit_preview(mut room, send, 0).delivery == "accepted"
+    let pending = preview_reply(mut room, send.session, elapsed)
+    assert pending.following && pending.confirmed == send.ticket
+    assert preview_stop(mut room.chats[0], send.ticket)
+
+    let done = preview_reply(mut room, send.session, 5000)
+    assert !done.following && done.cursor > pending.cursor && done.confirmed == send.ticket
+    assert done.lines.len() == start.lines.len() + 2 && !done.ticket.is_empty() && done.ticket != send.ticket
+    let answer = done.lines[done.lines.len() - 1]
+    assert !answer.user && !answer.streaming && answer.detail.is_empty() && answer.text.ends_with("Canceled.")
+    assert !answer.text.contains("Running")
+}

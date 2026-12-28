@@ -1,15 +1,15 @@
 namespace codevisor
 
-priv const SAMPLE_MODEL: str = "muse-reasoning-pro"
-priv const SAMPLE_EFFORT: str = "Extended thinking"
+const SAMPLE_MODEL: str = "muse-reasoning-pro"
+const SAMPLE_EFFORT: str = "Extended thinking"
 
-priv struct ComposerSample {
+struct ComposerSample {
     state: State
     scene: ui.Scene<Msg>
     shell: ui.FakeShell = ui.FakeShell {}
 }
 
-priv fn split_composer(effort: str = "High", ticket: str = "ready") -> State {
+fn split_composer(effort: str = "High", ticket: str = "ready") -> State {
     let home = Tab { id: "chat", title: "Chat", folder: "tree:0" }
     let file = Tab { id: "file:notes", title: "Notes", kind: "file", folder: "tree:0" }
     let workspace = Workspace { id: "w", name: "Work", project: "Tests", home: .Some(move home), tabs: [move file] }
@@ -38,24 +38,24 @@ priv fn launcher_composer() -> State {
     move s
 }
 
-priv fn render_composer(move state: State, width: f32 = 420.0) -> ComposerSample {
+fn render_composer(move state: State, width: f32 = 420.0) -> ComposerSample {
     let app = ComposerSample { state: move state, scene: ui.Scene.new<Msg>(width, 320.0) }
     picker_step(mut app.state, mut app.scene, mut app.shell)
     move app
 }
 
-priv fn ComposerSample.input(mut app: ComposerSample, event: ui.Input) {
+fn ComposerSample.input(mut app: ComposerSample, event: ui.Input) {
     app.scene.input_with(mut app.state, event, draw, on)
     picker_step(mut app.state, mut app.scene, mut app.shell)
 }
 
-priv fn ComposerSample.rect(app: ComposerSample, id: ui.Id) -> ui.Rect {
+fn ComposerSample.rect(app: ComposerSample, id: ui.Id) -> ui.Rect {
     let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
     assert rect.w > 0.0 && rect.h > 0.0
     rect
 }
 
-priv fn ComposerSample.click(mut app: ComposerSample, id: ui.Id) {
+fn ComposerSample.click(mut app: ComposerSample, id: ui.Id) {
     let rect = app.rect(id)
     let x = rect.x + rect.w * 0.5
     let y = rect.y + rect.h * 0.5
@@ -63,11 +63,11 @@ priv fn ComposerSample.click(mut app: ComposerSample, id: ui.Id) {
     app.input(.Up { x, y })
 }
 
-priv fn chat_tools() -> ui.Id {
+fn chat_tools() -> ui.Id {
     center_id().child("draft-0").child("card").child("content").child("tools")
 }
 
-priv fn ComposerSample.expect_row(app: ComposerSample, tools: ui.Id, keys: Vec<str>) {
+fn ComposerSample.expect_row(app: ComposerSample, tools: ui.Id, keys: Vec<str>) {
     let row = app.rect(tools)
     let attach = app.rect(tools.child("attach"))
     let send = app.rect(tools.child("send"))
@@ -82,7 +82,7 @@ priv fn ComposerSample.expect_row(app: ComposerSample, tools: ui.Id, keys: Vec<s
     assert edge <= send.x + 0.01
 }
 
-priv fn ComposerSample.expect_high(app: ComposerSample, tools: ui.Id) {
+fn ComposerSample.expect_high(app: ComposerSample, tools: ui.Id) {
     let model = tools.child("model")
     let harness = model.child("harness")
     let settings = tools.child("reasoning")

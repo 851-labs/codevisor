@@ -1,0 +1,233 @@
+namespace codevisor
+
+priv struct LabStreamScene {
+    lab: Lab = Lab { page: .Motion }
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn draw_lab_stream(lab: Lab, mut v: ui.View<Msg>) {
+    let width = v.width()
+    v.col("page", ui.Box {}) { mut v =>
+        lab_stream(lab, width, mut v)
+    }
+}
+
+priv fn dispatch_lab_stream(mut lab: Lab, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Lab { action: .Stream { event } } {
+        lab_stream_input(mut lab, event, mut cmds)
+    } else { assert false }
+    move cmds
+}
+
+priv fn lab_stream_scene(width: f32, dark: bool = false) -> LabStreamScene {
+    let app = LabStreamScene { scene: ui.Scene.new<Msg>(width, 260.0) }
+    app.lab.app.colors = palette(dark)
+    app.scene.prefer(.Instant)
+    let _ = lab_stream_tick(mut app.lab, 10_000)
+    app.draw()
+    move app
+}
+
+priv fn LabStreamScene.draw(mut app: LabStreamScene) {
+    let _ = app.scene.step_with(app.lab, mut app.shell, ui.OutlineText {}, draw_lab_stream)
+}
+
+priv fn LabStreamScene.input(mut app: LabStreamScene, event: ui.Input) {
+    app.scene.input_with(mut app.lab, event, draw_lab_stream, dispatch_lab_stream)
+    app.draw()
+}
+
+priv fn LabStreamScene.tick(mut app: LabStreamScene, now_ms: u64) -> bool {
+    if !lab_stream_tick(mut app.lab, now_ms) { return false }
+    app.scene.invalidate()
+    app.draw()
+    true
+}
+
+priv fn lab_stream_panel() -> ui.Id {
+    ui.key("page").child("stream")
+}
+
+priv fn lab_stream_button(key: str) -> ui.Id {
+    lab_stream_panel().child("tools").child("buttons").child(key)
+}
+
+priv fn lab_stream_editor() -> ui.Id {
+    lab_stream_panel().child("tools").child("entry").child("input")
+}
+
+priv fn LabStreamScene.rect(app: LabStreamScene, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert rect.w > 0.0 && rect.h > 0.0
+    rect
+}
+
+priv struct LabStreamInk {
+    text: str = ""
+    first_alpha: u8 = 0
+    last_alpha: u8 = 0
+    brightness: f32 = 0.0
+}
+
+priv fn LabStreamScene.ink(app: LabStreamScene) -> LabStreamInk {
+    let area = app.rect(lab_stream_panel().child("reply"))
+    let slab = app.scene.slab
+    let frame = ui.engine.FrameBuffers.empty()
+    frame.ensure_for(slab.v.decl, slab.shown)
+    ui.engine.encode_gpu(slab.v.decl, slab.shown, if app.lab.app.colors.dark { .Dark } else { .Light }, mut frame)
+
+    let result = LabStreamInk {}
+    for run in frame.runs {
+        let box = std.simd.f32x4.to_array(run.rect)
+        if box[1] < area.y || box[1] >= area.bottom() { continue }
+        let start = run.byte_off.to_u64()
+        let end = start + run.byte_len.to_u64()
+        let text = std.bytes.to_str(slab.v.decl.bytes[start..end]) ?? ""
+        if result.text.is_empty() {
+            result.first_alpha = run.rgba[3]
+            let color = ui.Color.srgb(run.rgba[0], run.rgba[1], run.rgba[2], 1.0)
+            result.brightness = luminance(color)
+        }
+        result.text.push(text)
+        result.last_alpha = run.rgba[3]
+    }
+    move result
+}
+
+test "Streaming reply keeps its text and keyboard controls inside the panel in both appearances" {
+    for width in [280.0f32, 487.0f32, 488.0f32, 860.0f32] {
+        for dark in [false, true] {
+            let app = lab_stream_scene(width, dark)
+            let panel = app.rect(lab_stream_panel())
+            let reply = app.rect(lab_stream_panel().child("reply"))
+            let field = app.rect(lab_stream_editor())
+            let replay = app.rect(lab_stream_button("replay"))
+            let step = app.rect(lab_stream_button("step"))
+            assert panel.right() <= width && panel.h < 220.0
+            assert reply.bottom() <= field.y && field.bottom() <= panel.bottom()
+            assert field.bottom() <= replay.y || field.right() <= replay.x
+            assert step.right() <= panel.right() && step.bottom() <= panel.bottom()
+
+            let paint = app.ink()
+            assert paint.text.starts_with("I’ve added") && paint.text.ends_with("path.")
+            assert paint.first_alpha == 255 && paint.last_alpha == 255
+            if dark { assert paint.brightness > 0.6 } else { assert paint.brightness < 0.1 }
+            assert app.scene.a11y.speak(lab_stream_editor()).contains("Type your own reply")
+            assert app.scene.a11y.node(lab_stream_button("hold")) is .Some(node) && node.flags & ui.DISABLED != 0
+        }
+    }
+}
+
+test "Pausing freezes the visible fade and resuming preserves the next append deadline" {
+    let app = lab_stream_scene(280.0)
+    let replay = lab_stream_button("replay")
+    let hold = lab_stream_button("hold")
+    let reply = lab_stream_panel().child("reply")
+    app.input(.Focus { id: replay })
+    app.input(.Key { key: .Enter })
+    assert app.tick(10_080)
+    let partial = app.ink()
+    assert partial.text == "I’ve" && partial.first_alpha > 0 && partial.first_alpha < 255
+
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == hold && app.scene.focus_visible()
+    app.input(.Key { key: .Enter })
+    assert app.scene.a11y.speak(hold).contains("Resume")
+    assert !app.tick(50_000)
+    app.scene.invalidate()
+    app.draw()
+    assert app.ink().first_alpha == partial.first_alpha
+
+    app.input(.Key { key: .Enter })
+    assert app.tick(50_059)
+    assert !app.scene.a11y.speak(reply).contains("added")
+    assert app.tick(50_060)
+    assert app.scene.a11y.speak(reply).contains("added a")
+    assert !app.tick(50_060) && !app.tick(50_040)
+}
+
+test "Late frames keep scheduled appends separate and render the final fade before going idle" {
+    let app = lab_stream_scene(860.0)
+    app.input(.Focus { id: lab_stream_editor() })
+    app.input(.Commit { text: "Some more to read" })
+    app.input(.Activate { id: lab_stream_button("replay") })
+    assert app.tick(10_310)
+    let paint = app.ink()
+    assert paint.text == "Some more to read" && paint.first_alpha == 255
+    assert paint.last_alpha > 0 && paint.last_alpha < 255
+    assert app.tick(11_000)
+    assert app.ink().last_alpha == 255 && !app.tick(11_001)
+
+    app.input(.Activate { id: lab_stream_button("replay") })
+    assert app.tick(11_081)
+    assert app.ink().text == "Some"
+}
+
+test "Typing after Unicode animates the appended word, keeps the prefix solid and stays local" {
+    let app = lab_stream_scene(280.0, true)
+    let field = lab_stream_editor()
+    app.lab.app.draft.insert("Unsent message")
+    app.input(.Focus { id: field })
+    app.input(.Commit { text: "🌙 café" })
+    assert app.tick(11_000)
+    app.input(.Commit { text: " dusk" })
+    assert app.tick(11_090)
+    let paint = app.ink()
+    assert paint.text == "🌙 café dusk" && paint.first_alpha == 255
+    assert paint.last_alpha > 0 && paint.last_alpha < 255
+    assert app.scene.a11y.speak(lab_stream_panel().child("reply")).contains("dusk")
+
+    app.input(.Key { key: .Backspace })
+    let _ = app.tick(12_000)
+    assert app.ink().text == "🌙 café dus"
+    let clear = lab_stream_panel().child("tools").child("entry").child("clear").child("button")
+    assert app.scene.a11y.speak(clear).contains("Restore example reply")
+    app.input(.Activate { id: clear })
+    assert app.scene.focused() == field && app.ink().text.contains("moonlit")
+    assert app.lab.app.draft.value() == "Unsent message" && app.lab.app.reader.wanted.is_empty()
+}
+
+test "Stepping interrupts autoplay and returning to Motion preserves the remaining gap" {
+    let app = lab_stream_scene(488.0)
+    app.input(.Activate { id: lab_stream_button("replay") })
+    app.input(.Activate { id: lab_stream_button("step") })
+    let prefix = app.ink()
+    assert prefix.text == "I’ve added a" && prefix.last_alpha == 255
+    assert !app.tick(15_000)
+
+    app.input(.Activate { id: lab_stream_button("hold") })
+    app.lab.page = .Composer
+    let cmds = ui.Cmds.new<Msg>()
+    lab_stream_input(mut app.lab, .Edit { text: "stale" }, mut cmds)
+    assert !app.tick(16_000)
+    app.lab.page = .Motion
+    assert !app.tick(42_000)
+    assert !app.tick(42_089)
+    assert app.tick(42_090)
+    assert app.scene.a11y.speak(lab_stream_panel().child("reply")).contains("added a moon")
+}
+
+test "Step exposes complete graphemes one update at a time and Reduce Motion can show the rest immediately" {
+    let app = lab_stream_scene(280.0)
+    let step = lab_stream_button("step")
+    let replay = lab_stream_button("replay")
+    app.input(.Focus { id: lab_stream_editor() })
+    app.input(.Commit { text: "a👩🏽‍💻é月 in bloom" })
+    app.input(.Activate { id: replay })
+    app.lab.reduced = true
+    assert app.tick(10_050)
+    assert app.ink().text == "a👩🏽‍💻é月 in bloom" && !app.tick(10_060)
+    assert app.scene.rect_of(lab_stream_button("hold")) is .None
+
+    app.input(.Focus { id: step })
+    app.input(.Key { key: .Enter })
+    let first = app.ink()
+    assert first.text == "a👩🏽‍💻é月" && first.last_alpha == 255
+    assert !app.tick(20_000)
+    app.input(.Key { key: .Enter })
+    assert app.ink().text == "a👩🏽‍💻é月 in bloo"
+    assert app.scene.a11y.speak(replay).contains("Show all")
+    app.input(.Activate { id: replay })
+    assert app.ink().text == "a👩🏽‍💻é月 in bloom" && !app.tick(21_000)
+}

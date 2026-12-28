@@ -61,6 +61,9 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
     let owner = ui.key("reply").child(route).child(line.message).index(row)
     let stamp = ui.stamp_mix(ui.Stamp.stamp(line.text), ui.Stamp.stamp((width, s.colors.dark, owner)))
     stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(s.density))
+    let stream = reply_motion(s, route)
+    let playing = stream.matches(owner, line.text)
+    if playing { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(stream.now_ms)) }
     if line.text.contains("```") || line.text.contains("~~~") {
         stamp = fence_view_stamp(s, owner, stamp)
     }
@@ -82,7 +85,7 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
         search = .Some(row)
     }
     if v.begin_memo("formatted", stamp) is .Some(group) {
-        answer(s, mut v, line.text, width, route, owner, search)
+        answer(s, mut v, line.text, width, route, owner, search, playing)
         v.end_memo(move group)
     }
 }
@@ -173,7 +176,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: u
         }
         if pending && draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
             outgoing_row(s, mut v, out, i, restorable(s.drafts[i].field, out.request.text, out.request.files) && !preparing_files(s, .Some(i)), width)
-        } else if reply.following {
+        } else if reply.following && !streaming_tail(reply) {
             v.spacer("before-working", .Fill, .Fixed(if s.bots { 12.0 } else { 19.0 }))
             if s.bots { typing_bubble(s.colors, mut v, s.pulse.reduced) }
             else { working_label(s, mut v, follower) }

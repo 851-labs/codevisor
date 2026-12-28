@@ -166,3 +166,62 @@ test("workspace routes require the local chat, project and pane together", () =>
   ])
     assert.equal(projectNavigation(info, { ...nav, ...patch }).routes.size, 0)
 })
+
+test("an explicitly final answer grows only on the live reader and settles on the same row", async (t) => {
+  const { root, detail, prompts } = await localServer(t)
+  const id = "1a53c958-5294-4bd1-a112-7854b6929154"
+  const tail = detail.items.at(-1)
+  Object.assign(tail, { id, isGenerating: true, text: "One" })
+  const live = await worktree(root, { live: true })
+  t.after(() => live.close())
+  const reader = await worktree(root)
+  t.after(() => reader.close())
+
+  assert.equal((await reader.open(sessionId)).lines.length, 1)
+  const first = await live.open(sessionId)
+  assert.deepEqual(first.lines.at(-1), {
+    user: false,
+    seconds: -1,
+    text: "One",
+    message: id,
+    streaming: true
+  })
+  assert.equal(first.following, true)
+  assert.equal(first.ticket, undefined)
+
+  detail.eventCursor++
+  tail.text = "One more"
+  const next = await live.open(sessionId)
+  assert.ok(next.cursor > first.cursor)
+  assert.equal(next.lines.length, first.lines.length)
+  assert.equal(next.lines.at(-1).message, id)
+  assert.equal(next.lines.at(-1).text, tail.text)
+  detail.eventCursor++
+  tail.isGenerating = false
+  const done = await live.open(sessionId)
+  assert.equal(done.lines.length, first.lines.length)
+  assert.equal(done.lines.at(-1).message, id)
+  assert.equal(done.lines.at(-1).streaming, undefined)
+  assert.deepEqual((await reader.open(sessionId)).lines, done.lines)
+  assert.equal(prompts.length, 0)
+})
+
+test("a delayed snapshot never republishes older generated text, even after settlement", async (t) => {
+  const { root, detail } = await localServer(t)
+  const tail = detail.items.at(-1)
+  Object.assign(tail, { id: "8574282b-d536-4836-8f64-68dbac6082d2", text: "Completed." })
+  const client = await worktree(root, { live: true })
+  t.after(() => client.close())
+  const done = await client.open(sessionId)
+  assert.equal(done.lines.at(-1).text, "Completed.")
+  detail.eventCursor--
+  tail.text = "Old draft"
+  tail.isGenerating = true
+  const old = await client.open(sessionId)
+  assert.equal(old.lines.length, 1)
+  assert.equal(old.following, true)
+  assert.equal(old.ticket, undefined)
+  delete detail.eventCursor
+  const invalid = await client.open(sessionId)
+  assert.equal(invalid.lines.length, 1)
+})

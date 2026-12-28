@@ -1,0 +1,287 @@
+namespace codevisor
+
+test "a short word starts after 20 ms and follows the Swift cubic fade for 150 ms" {
+    let timing = StreamTiming {}
+    let start = 9_100_000_000_000_000u64
+    timing.update("Hello", start, true)
+
+    assert timing.active(start)
+    assert timing.opacity(0, start + 20) == 0.0
+    assert timing.opacity(0, start + 21) > 0.0
+    assert (timing.opacity(2, start + 55) - 0.30448).abs() < 0.0001
+    assert (timing.opacity(4, start + 108) - 0.66162).abs() < 0.0001
+    assert timing.opacity(5, start + 108) == 1.0
+    assert timing.opacity(0, start + 169) < 1.0
+    assert timing.active(start + 169)
+    assert timing.opacity(0, start + 170) == 1.0
+    assert !timing.active(start + 170)
+}
+
+test "a long idle jump keeps millisecond precision for the next fade through the last clock tick" {
+    let timing = StreamTiming {}
+    timing.update("old", 0, true)
+    let next = std.u64.MAX - 170
+    timing.update("old new", next, true)
+
+    assert timing.opacity(3, next) == 1.0 && timing.opacity(4, next + 20) == 0.0
+    assert timing.opacity(4, next + 21) > 0.0
+    assert timing.active(std.u64.MAX - 1) && !timing.active(std.u64.MAX)
+}
+
+test "leading punctuation has its own fade and trailing punctuation and spaces follow their word" {
+    let timing = StreamTiming {}
+    timing.update("...go", 0, true)
+    assert timing.opacity(2, 40) > 0.0
+    assert timing.opacity(3, 40) == 0.0
+
+    let prose = StreamTiming {}
+    prose.update("Hello, world!  Next", 0, true)
+    let first = prose.opacity(0, 46)
+    assert first > 0.0 && first < 1.0
+    assert prose.opacity(5, 46) == first && prose.opacity(6, 46) == first
+    assert prose.opacity(7, 46) == 0.0
+    assert prose.opacity(7, 47) > 0.0
+    assert prose.opacity(14, 78) == prose.opacity(7, 78)
+    assert prose.opacity(15, 78) == 0.0
+    assert prose.opacity(15, 79) > 0.0
+    assert prose.active(228) && !prose.active(229)
+}
+
+test "word growth retains pending starts and visible fades while the queue head keeps eight ms spacing" {
+    let timing = StreamTiming {}
+    timing.update("Hel", 0, true)
+    timing.update("Hello", 15, true)
+    timing.update("Hello world", 20, true)
+    assert timing.opacity(4, 21) > 0.0
+    assert timing.opacity(6, 28) == 0.0
+    assert timing.opacity(6, 29) > 0.0
+
+    let first = timing.opacity(0, 70)
+    let second = timing.opacity(6, 70)
+    assert first > second && second > 0.0
+    timing.update("Hello world! more", 70, true)
+    assert timing.opacity(0, 70) == first
+    assert timing.opacity(6, 70) == second && timing.opacity(12, 70) == second
+    assert timing.opacity(13, 70) == 0.0
+    assert timing.opacity(13, 71) > 0.0
+}
+
+test "refilling the backlog pulls pending words forward without moving a started word" {
+    let timing = StreamTiming {}
+    timing.update("a b c", 0, true)
+    let first = timing.opacity(0, 30)
+    assert first > 0.0 && timing.opacity(2, 30) == 0.0
+    timing.update("a b c d", 30, true)
+    assert timing.opacity(0, 30) == first
+    assert timing.opacity(2, 31) > 0.0
+    assert timing.opacity(4, 38) == 0.0 && timing.opacity(4, 39) > 0.0
+    assert timing.opacity(6, 70) == 0.0 && timing.opacity(6, 71) > 0.0
+}
+
+test "baselining the same message and settling midstream leave the next append eligible" {
+    let timing = StreamTiming {}
+    timing.update("past", 0, true)
+    timing.update("past", 5, false)
+    assert !timing.active(5) && timing.opacity(0, 5) == 1.0
+
+    timing.update("past now", 500, true)
+    assert timing.opacity(4, 500) == 1.0
+    assert timing.opacity(5, 520) == 0.0 && timing.opacity(5, 521) > 0.0
+    timing.settle()
+    assert !timing.active(521) && timing.opacity(5, 521) == 1.0
+
+    timing.update("past now!", 600, true)
+    assert !timing.active(600) && timing.opacity(8, 600) == 1.0
+    timing.update("past now! go", 620, true)
+    assert timing.opacity(8, 620) == 1.0 && timing.opacity(10, 620) == 0.0
+    assert timing.active(620)
+}
+
+test "a correction restarts the changed suffix and contraction removes its deadlines" {
+    let timing = StreamTiming {}
+    timing.update("keep old tail", 0, true)
+    let first = timing.opacity(0, 80)
+    assert first > 0.0 && first < 1.0
+    assert timing.opacity(9, 80) > 0.0
+
+    timing.update("keep new tail", 80, true)
+    assert timing.opacity(0, 80) == first
+    assert timing.opacity(5, 80) == 0.0 && timing.opacity(5, 81) > 0.0
+    assert timing.opacity(9, 81) == 0.0
+
+    timing.update("keep ", 90, true)
+    assert timing.opacity(0, 90) > first
+    assert timing.active(171) && !timing.active(172)
+    timing.update("else", 200, true)
+    assert timing.opacity(0, 200) == 0.0
+    timing.update("", 201, true)
+    assert !timing.active(201) && timing.opacity(0, 201) == 1.0
+}
+
+test "a correction inside a multibyte character only replays its word" {
+    let timing = StreamTiming {}
+    timing.update("ok café", 0, false)
+    timing.update("ok cafè", 100, true)
+    assert timing.opacity(2, 100) == 1.0 && timing.opacity(3, 100) == 0.0
+    let corrected = timing.opacity(3, 145)
+    assert corrected > 0.0 && corrected < 1.0
+    assert timing.opacity(6, 145) == corrected && timing.opacity(7, 145) == corrected
+}
+
+test "removing a keycap inside a word replays the joined word and paces the suffix from it" {
+    let timing = StreamTiming {}
+    timing.update("keep ab1\u{fe0f}\u{20e3}cd tail", 0, false)
+    timing.update("keep ab1cd tail", 100, true)
+
+    assert timing.opacity(4, 100) == 1.0 && timing.opacity(5, 100) == 0.0
+    let joined = timing.opacity(5, 160)
+    assert joined > 0.0 && joined < 1.0
+    for byte in 6..11u64 { assert timing.opacity(byte, 160) == joined }
+    assert timing.opacity(11, 180) == 0.0 && timing.opacity(11, 181) > 0.0
+    assert timing.active(329) && !timing.active(330)
+}
+
+test "replacing an adjacent emoji with a modifier gives the entire cluster one grace period" {
+    let timing = StreamTiming {}
+    timing.update("ok 👍🚀!", 0, false)
+    timing.update("ok 👍🏽!", 100, true)
+    assert timing.opacity(2, 100) == 1.0 && timing.opacity(3, 100) == 0.0
+
+    let text = "ok 👍🏽!!"
+    timing.update(text, 109, true)
+    assert timing.active(158) && !timing.active(159)
+    for byte in 3..text.len() {
+        assert timing.opacity(byte, 158) == 0.0
+        assert timing.opacity(byte, 159) == 1.0
+    }
+}
+
+test "byte offsets share grapheme opacity while pacing counts UTF-16 units" {
+    let timing = StreamTiming {}
+    timing.update("e\u{301} — café", 0, true)
+    let first = timing.opacity(0, 51)
+    assert first > 0.0 && first < 1.0
+    for byte in 1..8u64 { assert timing.opacity(byte, 51) == first }
+    assert timing.opacity(8, 51) == 0.0 && timing.opacity(8, 52) > 0.0
+
+    let pair = StreamTiming {}
+    pair.update("👩 a b", 0, true)
+    assert pair.opacity(4, 49) == 0.0 && pair.opacity(4, 50) == 1.0
+    assert pair.opacity(5, 77) == 0.0 && pair.opacity(5, 78) > 0.0
+}
+
+test "a modifier and a trailing joiner extend one atomic reveal until the compound emoji stabilizes" {
+    let timing = StreamTiming {}
+    let complete = "👩🏽‍💻"
+    timing.update("👩", 0, true)
+    timing.update("👩🏽", 10, true)
+    timing.update("👩🏽\u{200d}", 18, true)
+    timing.update(complete, 25, true)
+    timing.update(complete, 60, true)
+    assert timing.active(74) && !timing.active(75)
+    for byte in 0..complete.len() {
+        assert timing.opacity(byte, 74) == 0.0
+        assert timing.opacity(byte, 75) == 1.0
+    }
+}
+
+test "default emoji, flags, keycaps and emoji presentation symbols reveal as a unit" {
+    for text in ["✅!", "🇨🇦", "1\u{20e3}", "©️"] {
+        let timing = StreamTiming {}
+        timing.update(text, 0, true)
+        assert timing.active(49) && !timing.active(50)
+        for byte in 0..text.len() {
+            assert timing.opacity(byte, 49) == 0.0
+            assert timing.opacity(byte, 50) == 1.0
+        }
+    }
+}
+
+test "a late emoji extension never hides a visible cluster or the prose before it" {
+    let timing = StreamTiming {}
+    timing.update("👍", 0, true)
+    timing.update("👍🏽", 50, true)
+    assert !timing.active(50)
+    assert timing.opacity(0, 50) == 1.0 && timing.opacity(7, 50) == 1.0
+
+    let symbol = StreamTiming {}
+    symbol.update("ok ©", 0, true)
+    let visible = symbol.opacity(3, 40)
+    assert visible > 0.0 && visible < 1.0
+    symbol.update("ok ©️", 40, true)
+    assert symbol.opacity(0, 40) == visible
+    assert symbol.opacity(3, 40) == 1.0 && symbol.opacity(7, 40) == 1.0
+    assert symbol.active(169) && !symbol.active(170)
+}
+
+test "an early variation selector replaces a pending text fade with a fresh grace period" {
+    let timing = StreamTiming {}
+    timing.update("©", 0, true)
+    timing.update("©️", 10, true)
+    assert timing.opacity(0, 59) == 0.0 && timing.active(59)
+    assert timing.opacity(0, 60) == 1.0 && !timing.active(60)
+}
+
+test "a trailing emoji respects the backlog and the earlier word finishes its full fade" {
+    let timing = StreamTiming {}
+    timing.update("go 🚀", 0, true)
+    assert timing.opacity(0, 51) > 0.0 && timing.opacity(3, 51) == 0.0
+    assert timing.opacity(3, 52) == 1.0
+    assert timing.active(169) && !timing.active(170)
+}
+
+test "duplicates do not change arrival gaps and a long pause rebuilds the short startup lead" {
+    let timing = StreamTiming {}
+    timing.update("a", 0, true)
+    timing.update("a", 500, true)
+    timing.update("a b", 600, true)
+    assert timing.opacity(2, 676) == 0.0 && timing.opacity(2, 677) > 0.0
+    timing.update("a b c", 1501, true)
+    assert timing.opacity(4, 1521) == 0.0 && timing.opacity(4, 1522) > 0.0
+}
+
+test "irregular arrival gaps add a smoothed jitter allowance to the next idle reveal" {
+    let timing = StreamTiming {}
+    timing.update("a", 0, true)
+    timing.update("a b", 280, true)
+    timing.update("a b c", 620, true)
+    assert timing.opacity(4, 710) == 0.0 && timing.opacity(4, 711) > 0.0
+}
+
+test "faster arrivals within a word lower the reserve gradually before the next word" {
+    let timing = StreamTiming {}
+    timing.update("a", 0, true)
+    timing.update("ab", 200, true)
+    timing.update("abc", 210, true)
+    timing.update("abcd", 220, true)
+    timing.update("abcde", 230, true)
+    timing.update("abcde f", 240, true)
+    assert timing.opacity(6, 301) == 0.0 && timing.opacity(6, 302) > 0.0
+}
+
+test "growth less than ten ms apart leaves the pending word on its existing schedule" {
+    let timing = StreamTiming {}
+    timing.update("a b", 0, true)
+    timing.update("a b!", 19, true)
+    timing.update("a b!!", 26, true)
+    assert timing.opacity(2, 47) == 0.0 && timing.opacity(2, 48) > 0.0
+}
+
+test "the full byte budget drains a dense burst and exceeding it cancels pending work" {
+    let timing = StreamTiming {}
+    let text = std.text.repeat("a ", 4096)
+    timing.update(text, 0, true)
+    assert timing.opacity(0, 52) == 0.0 && timing.opacity(2, 53) > 0.0
+    assert timing.opacity(8190, 1100) == 0.0
+    assert timing.opacity(8190, 1300) > 0.0
+    assert timing.active(1350) && !timing.active(1400)
+
+    text.push("z")
+    timing.update(text, 1350, true)
+    assert !timing.active(1350)
+    assert timing.opacity(8190, 1350) == 1.0 && timing.opacity(8192, 1350) == 1.0
+
+    timing.update("a ", 0, true)
+    assert timing.opacity(0, 20) == 0.0 && timing.opacity(0, 21) > 0.0
+    assert !timing.active(170)
+}

@@ -144,6 +144,15 @@ export class Delivery {
     return this.#record(route)?.confirmed
   }
 
+  currentSnapshot(route, page) {
+    const cursor = page.eventCursor
+    return (
+      Number.isSafeInteger(cursor) &&
+      cursor >= (this.#record(route)?.cursor ?? 0) &&
+      cursor === this.#cursors.get(route.id)
+    )
+  }
+
   following(route, navigation, page) {
     if (following(page) || page.eventCursor < this.#cursors.get(route.id)) return true
     if (page.eventCursor < this.#record(route)?.cursor) return true
