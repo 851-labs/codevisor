@@ -277,7 +277,10 @@ struct SessionTranscriptView: View {
       transcriptExtentProbe
       transcript
 
-      if showsInitialLoadingSpinner, isLoadingTranscriptContent {
+      if let name = controller.offlineEmptyState {
+        MachineOfflineView(name: name)
+          .padding(.bottom, composerHeight)
+      } else if showsInitialLoadingSpinner, isLoadingTranscriptContent {
         ProgressView()
           .controlSize(.small)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)

@@ -9,7 +9,9 @@ import TranscriptKit
 extension ChatScreen {
   @ViewBuilder
   var initialLoadingOverlay: some View {
-    if showsInitialLoadingSpinner, !isInitialTranscriptReady {
+    if let name = controller.offlineEmptyState {
+      MachineOfflineView(name: name)
+    } else if showsInitialLoadingSpinner, !isInitialTranscriptReady {
       ProgressView()
         .controlSize(.small)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)

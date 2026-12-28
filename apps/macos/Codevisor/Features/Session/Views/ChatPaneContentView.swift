@@ -26,8 +26,8 @@ struct ChatPaneContentView: View {
       switch resolver.chat(chatSessionId, on: hostWorkspace.serverId, machineKey: descriptor.chatMachineKey) {
       case let .ready(chatSession, chatProject):
         ready(chatSession, in: chatProject)
-      case .connecting:
-        MachineWaitView()
+      case .connecting(let machine):
+        MachineWaitView(offlineMachineName: environment.machines.offlineMachineName(for: machine.id))
       case .missing:
         PaneChatUnavailableView(action: resetToPlaceholder)
       }

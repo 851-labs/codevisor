@@ -216,7 +216,7 @@ struct WorkspaceScreen: View {
         serverUpdate: machines.updateActivity(for: resolvedServerId)
       )
     default:
-      MachineWaitView()
+      MachineWaitView(offlineMachineName: machines.offlineMachineName(for: resolvedServerId))
     }
   }
 

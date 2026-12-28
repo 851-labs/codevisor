@@ -307,6 +307,14 @@ public final class MachineController {
     }
   }
 
+  public func offlineMachineName(for id: String) -> String? {
+    guard !isDeviceOffline, reachesCloud, cloudProvider?.isCloudRosterVerified == true,
+      let presence = cloudMachine(forMachineId: id), !presence.online,
+      sandboxPower(forMachineId: id) == nil, reach(for: id) == .quiet
+    else { return nil }
+    return presence.name
+  }
+
   public var showsDeviceOffline: Bool { deviceOfflineNotice.isVisible }
 
   public func cloudConnectionChanged(isConnected: Bool) {

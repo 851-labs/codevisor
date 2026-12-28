@@ -7,7 +7,7 @@ struct HomeSidebarRowDetails: Equatable {
   var subtitle: String? = nil
   var rowStatus: SidebarRowStatus? = nil
   var showsStatusLabel = false
-  var machine: HomeSidebarRowMachine? = nil
+  var machine: SidebarRowMachine? = nil
   var pullRequest: ServerGitPullRequest? = nil
   var leadingRow: HomeSidebarTabRow? = nil
   var attention = HomeSessionStatus.idle
@@ -24,7 +24,7 @@ struct HomeSidebarRowDetails: Equatable {
     [
       title, attentionLabel, rowStatus?.title, subtitle,
       pullRequest.map { "pull request \($0.number)" },
-      machine.map { "on \($0.name)" },
+      machine?.accessibilityLabel,
     ].compactMap { $0 }.joined(separator: ", ")
   }
 

@@ -11,7 +11,7 @@ struct HomeSidebarWorkspace: Identifiable, Equatable {
   var subtitle: String? = nil
   var rowStatus: SidebarRowStatus? = nil
   var showsStatusLabel = false
-  var machine: HomeSidebarRowMachine? = nil
+  var machine: SidebarRowMachine? = nil
   var pullRequest: ServerGitPullRequest? = nil
   var leadingRow: HomeSidebarTabRow? = nil
   var primaryRowId: UUID? = nil
@@ -57,11 +57,6 @@ struct HomeSidebarWorkspace: Identifiable, Equatable {
     placed.sectionSlot = slot
     return placed
   }
-}
-
-struct HomeSidebarRowMachine: Equatable {
-  let name: String
-  let systemImage: String
 }
 
 struct HomeSidebarWorkspaceRef: Equatable {

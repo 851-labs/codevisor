@@ -26,6 +26,39 @@ struct SessionControllerTranscriptCacheTests {
     #expect(fixture.userTexts() == ["fresh"])
   }
 
+  @Test("Verified offline presence shows either a cached chat accessory or an empty state", arguments: [true, false])
+  func offlineMachine(cached: Bool) async throws {
+    let remote = accountMachine("laptop")
+    let fixture = try Fixture(serverId: remote.id, cached: cached)
+    defer { fixture.tearDown() }
+    let machines = MachineController(store: InMemoryStore(), projectList: ProjectListModel.fixture())
+    let provider = signIn(machines, machines: [remote])
+    let controller = fixture.controller
+    controller.machines = machines
+    machines.beginWaiting(for: remote.id, reason: .connecting)
+    if cached {
+      await awaitObserved { controller.showsCachedTranscript }
+      #expect(controller.transcriptSyncStatus == .reconnecting)
+    }
+
+    provider.cloudMachines = [makeCloudMachine(deviceId: "laptop", name: "Laptop", online: false)]
+    if cached {
+      #expect(controller.transcriptSyncStatus == .offline)
+      #expect(controller.offlineEmptyState == nil)
+      #expect(fixture.userTexts() == ["saved"])
+    } else {
+      #expect(controller.offlineEmptyState == "Laptop")
+      #expect(controller.transcriptSyncStatus == nil)
+    }
+
+    machines.cloudConnectionChanged(isConnected: false)
+    #expect(machines.offlineMachineName(for: remote.id) == nil)
+    provider.cloudMachines = [makeCloudMachine(deviceId: "laptop", name: "Laptop")]
+    machines.markReady(for: remote.id)
+    #expect(controller.offlineEmptyState == nil)
+    #expect(controller.transcriptSyncStatus != .offline)
+  }
+
   @Test("An opened chat shows its cached transcript before anything connects")
   func cachedTranscriptShowsWithoutConnecting() async throws {
     let fixture = try Fixture()
@@ -258,12 +291,14 @@ struct SessionControllerTranscriptCacheTests {
     let cacheFixture: ClientCacheFixture
     let cache: ClientCache
 
-    init() throws {
-      let project = Project.fromFolder(URL(fileURLWithPath: "/fixture/project"), serverId: "local")
+    init(serverId: String = "local", cached: Bool = true) throws {
+      let project = Project.fromFolder(URL(fileURLWithPath: "/fixture/project"), serverId: serverId)
       cacheFixture = try ClientCacheFixture()
       cache = try cacheFixture.makeCache()
       let saved = Self.openResponse(sessionId: sessionId, project: project, text: "saved")
-      cache.recordOpenedTranscript(saved, chat: CachedChatKey(machineId: "local", chatId: sessionId))
+      if cached {
+        cache.recordOpenedTranscript(saved, chat: CachedChatKey(machineId: serverId, chatId: sessionId))
+      }
       client = FakeSessionServerClient(sessionId: sessionId)
       client.openSessionResponse = try JSONDecoder().decode(
         ServerSessionOpenResponse.self, from: Self.openResponse(sessionId: sessionId, project: project, text: "fresh"))
@@ -272,7 +307,7 @@ struct SessionControllerTranscriptCacheTests {
       controller.clientCache = cache
       controller.configureExistingSession(
         ChatSession(
-          id: sessionId, projectId: project.id, serverId: "local", harnessId: "codex", agentSessionId: "agent-1",
+          id: sessionId, projectId: project.id, serverId: serverId, harnessId: "codex", agentSessionId: "agent-1",
           title: "Seen before", createdAt: Date(timeIntervalSince1970: 1)))
     }
 

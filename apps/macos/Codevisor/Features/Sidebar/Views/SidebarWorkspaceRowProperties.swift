@@ -18,8 +18,8 @@ struct SidebarWorkspaceRowProperties: View {
           .symbolRenderingMode(.monochrome)
           .foregroundStyle(.secondary)
           .frame(width: SidebarRowIcon.trailingSlot, height: SidebarRowIcon.trailingSlot)
-          .help(machine.name)
-          .accessibilityLabel("On \(machine.name)")
+          .help(machine.isOffline ? machine.accessibilityLabel : machine.name)
+          .accessibilityLabel(machine.accessibilityLabel)
       }
     }
   }

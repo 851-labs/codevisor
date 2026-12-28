@@ -92,10 +92,21 @@ extension SessionController {
     model != nil && model === cachedTranscriptModel
   }
 
-  public enum TranscriptSyncStatus { case reconnecting, syncing }
+  public enum TranscriptSyncStatus { case offline, reconnecting, syncing }
+
+  private var offlineMachineName: String? {
+    guard presentedThread == nil, transcriptSandboxPower == nil else { return nil }
+    return machines?.offlineMachineName(for: project.serverId)
+  }
+
+  public var offlineEmptyState: String? {
+    guard !hasTranscriptToShow else { return nil }
+    return offlineMachineName
+  }
 
   public var transcriptSyncStatus: TranscriptSyncStatus? {
     guard presentedThread == nil, transcriptSandboxPower == nil, !isAwaitingInitialHistory else { return nil }
+    if offlineMachineName != nil { return hasTranscriptToShow ? .offline : nil }
     if isReconnectingCachedTranscript || model?.streamSynchronization == .reconnecting { return .reconnecting }
     if model?.streamSynchronization == .catchingUp || model?.transcriptSync.isBusy == true { return .syncing }
     return nil
