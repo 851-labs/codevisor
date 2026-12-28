@@ -109,7 +109,7 @@ node apps/desktop/dev.mjs frame --worktree --projects --output tmp/evidence/pick
 
 The limit is eight distinct views and 67,108,864 physical pixels in total. Every `--sidebar-drawer` width must be below 720. Use a fresh output name. The clients stage all renders before publishing and verify the connection again before saving each image. A failed render leaves no images. A later verification or filename conflict leaves earlier published images intact and reports how many were saved.
 
-Pass `--timings` to `frame` to print elapsed milliseconds for connection, initialization, settling, rendering, PNG encoding and publication. Settling includes worktree data loads. Its breakdown counts redraw passes and time spent running GPUI tasks, checking readiness, drawing the window and waiting between passes. Background requests can overlap these phases. Cargo build time is reported separately.
+Pass `--timings` to `frame` to print elapsed milliseconds for connection, initialization, settling, rendering, PNG encoding and publication. Settling includes worktree data loads. The breakdown counts readiness checks (`passes`) and window redraws (`draws`) separately. Repeated checks during a pending data request can skip drawing. Layout, focus and the four consecutive ready frames still draw. The report also measures time running GPUI tasks, checking readiness, drawing and waiting between passes. Background requests can overlap these phases. Cargo build time is reported separately.
 
 Use `--rename` with a single local chat or file tab in either client’s worktree frame to inspect the focused Rename Workspace dialog. The renderer verifies the selected name without submitting it. Omit palette, drafts, inspector, drawer, custom layout and other overlaid content.
 

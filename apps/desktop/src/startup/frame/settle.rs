@@ -29,9 +29,25 @@ impl Frame {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameStatus {
+    Loading,
+    Layout,
+    Ready,
+}
+
+impl FrameStatus {
+    pub(crate) fn from_layout(ready: bool) -> Self {
+        if ready { Self::Ready } else { Self::Layout }
+    }
+}
+
 #[derive(Default)]
 struct FrameWork {
     passes: u32,
+    draws: u32,
+    loading: bool,
+    settled: u8,
     tasks: Duration,
     check: Duration,
     paint: Duration,
@@ -39,10 +55,29 @@ struct FrameWork {
 }
 
 impl FrameWork {
+    fn draw(&mut self, status: FrameStatus, render: impl FnOnce()) {
+        self.passes += 1;
+        self.settled = if status == FrameStatus::Ready {
+            self.settled + 1
+        } else {
+            0
+        };
+        let loading = status == FrameStatus::Loading;
+        if loading && self.loading {
+            return;
+        }
+        self.loading = loading;
+        self.draws += 1;
+        let started = Instant::now();
+        render();
+        self.paint += started.elapsed();
+    }
+
     fn report(&self) {
         eprintln!(
-            "frame passes {} tasks {}ms check {}ms paint {}ms wait {}ms",
+            "frame passes {} draws {} tasks {}ms check {}ms paint {}ms wait {}ms",
             self.passes,
+            self.draws,
             self.tasks.as_millis(),
             self.check.as_millis(),
             self.paint.as_millis(),
@@ -165,7 +200,7 @@ impl<'a> FrameDesk<'a> {
             .update(cx, |desk, cx| desk.apply_frame_display(spec, window, cx))
     }
 
-    fn ready(&mut self, spec: &Frame, window: &mut Window, cx: &mut App) -> Result<bool> {
+    fn ready(&mut self, spec: &Frame, window: &mut Window, cx: &mut App) -> Result<FrameStatus> {
         self.view.update(cx, |desk, cx| {
             desk.frame_ready(spec, self.draft.as_mut(), self.overlay.as_ref(), window, cx)
         })
@@ -185,7 +220,10 @@ impl<'a> FrameDesk<'a> {
         );
         let current =
             app.update_window(handle.into(), |_, window, cx| self.ready(spec, window, cx))??;
-        ensure!(current, "The requested view changed during capture.");
+        ensure!(
+            current == FrameStatus::Ready,
+            "The requested view changed during capture."
+        );
         self.check()
     }
 
@@ -197,28 +235,30 @@ impl<'a> FrameDesk<'a> {
         spec: &Frame,
     ) -> Result<()> {
         let started = Instant::now();
-        let mut settled = 0;
         let mut work = FrameWork::default();
         loop {
-            work.passes += 1;
             let pass = Instant::now();
             app.run_until_parked();
             let parked = Instant::now();
             work.tasks += parked - pass;
             self.check()?;
             let ready = app.update_window(handle.into(), |_, window, cx| {
-                let ready = self.ready(spec, window, cx)? && self.status.get() == Capture::Ready;
-                let checked = Instant::now();
-                work.check += checked - parked;
-                window.simulate_next_frame(cx);
-                window.refresh();
-                window.draw(cx).clear(cx);
-                work.paint += checked.elapsed();
-                Ok::<_, anyhow::Error>(ready)
+                let status = match self.ready(spec, window, cx)? {
+                    FrameStatus::Ready if self.status.get() != Capture::Ready => {
+                        FrameStatus::Layout
+                    }
+                    status => status,
+                };
+                work.check += parked.elapsed();
+                work.draw(status, || {
+                    window.simulate_next_frame(cx);
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                Ok::<_, anyhow::Error>(status == FrameStatus::Ready)
             })??;
             self.check()?;
-            settled = if ready { settled + 1 } else { 0 };
-            if settled >= READY_FRAMES {
+            if work.settled >= READY_FRAMES {
                 if spec.uses_snapshot() || spec.wants_overlay() || spec.tool_result.is_some() {
                     self.verify_view(app, handle, spec)?;
                 }
@@ -227,7 +267,7 @@ impl<'a> FrameDesk<'a> {
                         self.view
                             .update(cx, |desk, cx| desk.open_frame_overlay(spec, window, cx))
                     })??);
-                    settled = 0;
+                    work.settled = 0;
                     continue;
                 }
                 if spec.timings {
@@ -258,6 +298,38 @@ impl<'a> FrameDesk<'a> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn data_waits_paint_once_and_layout_or_focus_work_always_draws() {
+        use FrameStatus::*;
+        let mut work = FrameWork::default();
+        let mut draws = vec![];
+        for (pass, phase) in [
+            Loading, Loading, Loading, Layout, Layout, Loading, Loading, Ready,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            work.draw(phase, || draws.push(pass));
+        }
+        assert_eq!(draws, [0, 3, 4, 5, 7]);
+        assert_eq!((work.passes, work.draws), (8, 5));
+    }
+
+    #[test]
+    fn only_consecutive_ready_draws_count_toward_capture() {
+        use FrameStatus::*;
+        for interrupted in [Loading, Layout] {
+            let mut work = FrameWork::default();
+            let mut rendered = 0;
+            for phase in [Ready, Ready, Ready, interrupted, Ready, Ready, Ready] {
+                work.draw(phase, || rendered += 1);
+                assert!(work.settled < READY_FRAMES);
+            }
+            work.draw(Ready, || rendered += 1);
+            assert_eq!((work.settled, rendered), (READY_FRAMES, 8));
+        }
+    }
 
     #[test]
     fn only_one_fresh_list_event_from_the_bound_connection_can_complete_a_bots_frame() {
