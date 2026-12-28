@@ -92,6 +92,9 @@ test "split keyboard commands retain the anchor and closing the picker refocuses
 
 test "file browsing sends only registered folder keys and replaces the split picker in place" {
     let s = picker_workspace()
+    s.navigation.workspaces[0].closed.push(ClosedPane {
+        tab: Tab { id: "preview:7", title: "Old name", kind: "file", folder: "tree:1" }, index: 0
+    })
     assert add_new_tab(mut s, .Right)
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
@@ -118,6 +121,7 @@ test "file browsing sends only registered folder keys and replaces the split pic
     pick_visible(mut s, "Example.md")
     assert s.reader.wanted == "preview:7" && s.tab == .Some(4) && !choosing_tab(s)
     assert s.navigation.workspaces[0].tabs.len() == 5 && !s.navigation.workspaces[0].tabs[4].temporary
+    assert s.navigation.workspaces[0].closed.is_empty() && s.navigation.workspaces[0].tabs[4].title == "Example.md"
     assert s.split is .Some(pair) && pair.peer.wanted == "home" && pair.fraction == 0.625
     assert s.drafts.len() == 1 && s.drafts[0].field.value() == "Unsent draft"
     assert s.layouts.len() == 1 && s.layouts[0].companion == "preview:7"
@@ -163,6 +167,119 @@ test "an existing choice activates only the matching tab without a duplicate or 
     pick_visible(mut s, "Shell")
     assert s.tab == .Some(3) && !choosing_tab(s)
     assert s.navigation.workspaces[0].tabs.len() == 4
+}
+
+priv fn saved_chat_workspace() -> State {
+    let s = picker_workspace()
+    s.navigation.workspaces[0].closed.push(ClosedPane {
+        tab: Tab { id: "plan", title: "Planning", folder: "tree:1" }, index: 0
+    })
+    move s
+}
+
+test "Open Chat lists eligible closed chats after active ones and restores the current record across folders" {
+    let s = saved_chat_workspace()
+    s.navigation.workspaces[0].closed[0].tab.folder = "tree:2"
+    s.navigation.workspaces[0].closed.push(ClosedPane { tab: Tab { id: "side", title: "Old side" }, index: 0 })
+    s.navigation.workspaces[0].closed.push(ClosedPane { tab: Tab { id: "hidden", title: "Hidden", unsupported: true }, index: 0 })
+    s.navigation.workspaces[0].closed.push(ClosedPane { tab: Tab { id: "temp", title: "Temporary", temporary: true }, index: 0 })
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Open Chat")
+    let .Some(page) = s.reader.blank else { assert false; return }
+    assert page.visible.len() == 2 && page.choices[page.visible[0]].title == "Side discussion"
+    assert page.choices[page.visible[1]].title == "Planning" && page.choices[page.visible[1]].alias == "Closed"
+    tab_input(mut s, .Edit { text: "closed" })
+    assert s.reader.blank is .Some(filtered) && filtered.visible.len() == 1
+
+    s.navigation.workspaces[0].closed.swap(0, 2)
+    s.navigation.workspaces[0].closed[2].tab.title = "Updated plan"
+    s.navigation.workspaces[0].closed[2].tab.harness = "local"
+    pick_visible(mut s, "Planning")
+    let w = s.navigation.workspaces[0]
+    assert s.reader.wanted == "plan" && s.tab == .Some(4) && w.tabs.len() == 5
+    assert w.tabs[4].title == "Updated plan" && w.tabs[4].harness == "local" && w.tabs[4].folder == "tree:2"
+    assert w.closed.len() == 3 && w.closed[0].tab.id == "hidden" && w.closed[1].tab.id == "side"
+    assert s.active_draft == .Some(1) && s.drafts[0].field.value() == "Unsent draft"
+}
+
+test "a closed browser or terminal alone makes its category available and opens without a folder" {
+    for kind in ["browser", "terminal"] {
+        let w = Workspace { id: "workspace", name: "Code", project: "Project" }
+        w.closed.push(ClosedPane { tab: Tab { id: "${kind}:saved", kind: kind.clone(), title: "Saved" }, index: 0 })
+        let page = new_tab_page(w, "", "")
+        let category = if kind == "browser" { "Browser" } else { "Terminal" }
+        assert page.visible.len() == 1 && page.choices[page.visible[0]].title == category
+
+        let s = picker_workspace()
+        s.navigation.workspaces[0].tabs.clear()
+        s.navigation.workspaces[0].closed = move w.closed
+        assert add_new_tab(mut s, .Tab)
+        pick_visible(mut s, category)
+        pick_visible(mut s, "Saved")
+        let current = s.navigation.workspaces[0]
+        assert current.closed.is_empty() && current.tabs.len() == 1 && s.tab == .Some(0)
+        assert current.tabs[0].id == "${kind}:saved" && current.tabs[0].folder.is_empty()
+        assert !choosing_tab(s) && s.reader.wanted.is_empty() && s.active_draft is .None
+    }
+}
+
+test "a split reopens only a chat in its own folder and keeps its peer and divider" {
+    let s = saved_chat_workspace()
+    s.navigation.workspaces[0].closed.push(ClosedPane { tab: Tab { id: "away", title: "Away", folder: "tree:2" }, index: 0 })
+    s.navigation.workspaces[0].closed.push(ClosedPane {
+        tab: Tab { id: "browser:saved", kind: "browser", title: "Browser page", folder: "tree:1" }, index: 0
+    })
+    assert add_new_tab(mut s, .Below)
+    assert s.reader.blank is .Some(menu) && menu.visible.len() == 2
+    pick_visible(mut s, "Open Chat")
+    assert s.reader.blank is .Some(page) && page.visible.len() == 2
+    let generation = s.generation
+    adjust_split(mut s, generation, 0.625)
+    pick_visible(mut s, "Planning")
+    assert s.reader.wanted == "plan" && split_peer(s) is .Some(peer) && peer.tab is .None
+    assert s.split is .Some(pair) && pair.peer.wanted == "home" && pair.fraction == 0.625 && pair.axis == .Down
+    assert s.layouts.len() == 1 && s.layouts[0].companion == "plan"
+    assert s.navigation.workspaces[0].closed.len() == 2 && s.navigation.workspaces[0].closed[0].tab.id == "away"
+}
+
+test "a closed choice that has since opened focuses the active tab and forgets the stale record" {
+    let s = saved_chat_workspace()
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Open Chat")
+    s.navigation.workspaces[0].tabs.push(Tab { id: "plan", title: "Already open", folder: "tree:1" })
+    pick_visible(mut s, "Planning")
+    let w = s.navigation.workspaces[0]
+    assert s.tab == .Some(4) && s.reader.wanted == "plan" && w.tabs.len() == 5
+    assert w.tabs[4].title == "Already open" && w.closed.is_empty()
+}
+
+test "converting a stale closed choice or picking during a pending read leaves the picker intact" {
+    for change in ["route", "kind", "folder", "duplicate", "unsupported", "temporary", "archived", "pending", "peer"] {
+        let s = saved_chat_workspace()
+        assert add_new_tab(mut s, .Tab)
+        pick_visible(mut s, "Open Chat")
+        tab_input(mut s, .Edit { text: "Closed" })
+        let .Some(page) = s.reader.blank else { assert false; return }
+        assert page.visible.len() == 1
+        let .Some(tab) = page.choices[page.visible[0]].destination else { assert false; return }
+        let target = tab.clone()
+        if change == "route" { s.navigation.workspaces[0].closed[0].tab.id = "replacement" }
+        if change == "kind" { s.navigation.workspaces[0].closed[0].tab.kind = "browser" }
+        if change == "folder" { s.navigation.workspaces[0].closed[0].tab.folder = "tree:2" }
+        if change == "duplicate" { s.navigation.workspaces[0].closed.push(ClosedPane { tab: target.clone(), index: 0 }) }
+        if change == "unsupported" { s.navigation.workspaces[0].closed[0].tab.unsupported = true }
+        if change == "temporary" { s.navigation.workspaces[0].closed[0].tab.temporary = true }
+        if change == "archived" { s.navigation.workspaces[0].archived = true }
+        if change == "pending" { s.reader.pending = true }
+        if change == "peer" { s.peer_load.pending = true }
+
+        let count = s.navigation.workspaces[0].closed.len()
+        let generation = s.generation
+        let cmds = ui.Cmds.new<Msg>()
+        convert_tab(mut s, move target, mut cmds)
+        assert choosing_tab(s) && s.generation == generation && cmds.is_empty()
+        assert s.navigation.workspaces[0].closed.len() == count && s.navigation.workspaces[0].tabs[4].kind == "new-tab"
+    }
 }
 
 test "a new tab cannot be created in archives or while composing marked text" {

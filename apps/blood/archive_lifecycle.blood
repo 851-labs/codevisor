@@ -65,7 +65,7 @@ priv fn unsent(s: State, w: Workspace) -> bool {
         let linked = (w.home is .Some(t) && t.id == d.route) || for tab in w.tabs {
             if tab.id == d.route { break true }
         } else { false }
-        if d.workspace != w.id && !linked { continue }
+        if d.workspace != w.id && !linked && closed_index(w, d.route) is .None { continue }
         if d.field.doc.len() > 0 || !d.field.files.is_empty() || d.delivery is .Some || preparing_files(s, .Some(i)) { return true }
     }
     false

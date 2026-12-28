@@ -183,6 +183,10 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
         .Preview => preview_action(mut s, item.route, mut cmds)
         .Source { stamp, setting } => source_action(mut s, stamp, setting.action(), mut cmds)
         .Close => close_document(mut s, item.owner, item.route, mut cmds)
+        .Reopen => {
+            if s.drawer != .Closed { dismiss_drawer(mut s) }
+            reopen_pane(mut s, item.owner, item.route, mut cmds)
+        }
         .Split { axis } => {
             if start_split(mut s, item.owner, item.route, axis) { cmds.after(std.time.millis(0), .Poll) }
         }

@@ -51,9 +51,15 @@ test "Sidebar attention actions are independent of pins, section eligibility and
         let app = attention_app()
         app.state.navigation.section_revision = ""
         let menu = attention_menu(mut app, owner)
-        assert app.scene.rect_of(menu.child("close")) is .None && app.scene.rect_of(menu.child("pin")) is .None
+        assert app.scene.rect_of(menu.child("pin")) is .None
         let first = app.rect(menu.child("read"))
-        assert app.rect(menu).h == 34.0 && app.scene.a11y.speak(menu.child("read")).contains("Mark as Read")
+        assert app.scene.a11y.speak(menu.child("read")).contains("Mark as Read")
+        if owner == "side" {
+            assert app.rect(menu).w == 183.0 && app.rect(menu).h == 69.0
+            assert app.rect(menu.child("close")).y == first.bottom() + 11.0
+        } else {
+            assert app.rect(menu).h == 34.0 && app.scene.rect_of(menu.child("close")) is .None
+        }
         let x = first.x + 60.0
         let y = first.y + 12.0
         app.input(.Move { x, y })
@@ -74,8 +80,11 @@ test "Sidebar attention ignores a stale menu even when the icon and action are u
     assert app.state.reader.wanted == "side"
 }
 
-test "Sidebar attention never adds a Close Tab action for an unavailable or read-only chat" {
+test "Sidebar attention never adds a Close Tab action for an unavailable chat" {
     let app = sidebar_test()
+    app.state.navigation.workspaces[0].tabs[0].unsupported = true
+    app.scene.invalidate()
+    app.redraw()
     let tab = workspace_list_id(app.state).child("side")
     let y = app.middle(tab).to_i32()
     right_click(mut app.state, mut app.scene, 112, y)

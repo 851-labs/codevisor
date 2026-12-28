@@ -11,6 +11,7 @@ enum Msg {
     Source { stamp: SourceStamp, action: SourceAction }
     ResolveClose { discard: bool }
     Settings { action: SettingsAction }
+    ReopenPane { generation: u64, workspace: str, route: str }
     CloseDocument { workspace: str, route: str }
     KeepDocument { workspace: str, route: str }
     Picture { action: PictureAction }
@@ -195,19 +196,6 @@ struct State {
     inspection: ParameterInspection = ParameterInspection {}
 }
 
-fn main_allows(s: State, msg: Msg) -> bool {
-    if !s.sources.interaction.marked.is_empty() && source_composition_blocks(msg) { return false }
-    if s.settings.prompt != .None {
-        if msg is .Settings { action } { return action is .ConfirmExit }
-        return msg is .Poll
-    }
-    if s.closing is .Some { return msg is .ResolveClose || msg is .Poll || msg is .ResizePanels }
-    if !dialog_allows(s.menu, msg) { return false }
-    if msg is .ResizePanels { return true }
-    if showing_picture(s) && !gallery_allows(msg) { return false }
-    s.menu != .Harnesses || harness_action(msg) || msg is .ClearFenceCopy
-}
-
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if !main_allows(s, msg) { return move cmds }
     match move msg {
@@ -216,6 +204,9 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Source { stamp, action } => source_action(mut s, stamp, move action, mut cmds)
         .ResolveClose { discard } => resolve_close(mut s, discard, mut cmds)
         .Settings { action } => settings_main(mut s, action)
+        .ReopenPane { generation, workspace, route } => if s.generation == generation {
+            reopen_pane(mut s, workspace, route, mut cmds)
+        }
         .CloseDocument { workspace, route } => close_document(mut s, workspace, route, mut cmds)
         .KeepDocument { workspace, route } => keep_document(mut s, workspace, route)
         .TransferImage { generation, key, action } => start_file_transfer(mut s, generation, move key, action, mut cmds)
@@ -486,14 +477,4 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         }
         0u8
     }
-}
-
-fn composition_blocks(m: Msg) -> bool {
-    if m is .Repository { action, .. } { return action is .Submit || action is .Back }
-    if m is .NewTab { action, .. } { return !(action is .Edit) }
-    if m is .Find { action, .. } { return !(action is .Edit) }
-    if m is .SidebarMenu { action } { return !(action is .EditName) }
-    if m is .GoToLine { action, .. } { return !(action is .Edit) }
-    m is .Send || m is .Start || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
-    m is .ManageProjects || m is .Settings { action: .Open } || m is .ProjectSetup || m is .NewBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

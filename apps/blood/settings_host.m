@@ -76,7 +76,7 @@ uint64_t codevisor_open_permission(uint64_t which) {
     }
 }
 
-uint64_t codevisor_confirm_exit(uint64_t reason) {
+uint64_t codevisor_confirm_exit(uint64_t host, uint64_t reason) {
     @autoreleasepool {
         if (!NSThread.isMainThread || !NSApp || NSApp.modalWindow) return 0;
         NSAlert *alert = [[NSAlert alloc] init];
@@ -99,7 +99,13 @@ uint64_t codevisor_confirm_exit(uint64_t reason) {
         cancel.keyEquivalentModifierMask = 0;
 
         activateApplication();
-        return [alert runModal] == NSAlertFirstButtonReturn;
+        if ([alert runModal] == NSAlertFirstButtonReturn) return 1;
+        NSWindow *window = menuWindow(host);
+        if (NSApp.isActive && !NSApp.isHidden && window.isVisible && !window.isMiniaturized &&
+            !window.attachedSheet && (!NSApp.keyWindow || NSApp.keyWindow == alert.window)) {
+            [window makeKeyAndOrderFront:nil];
+        }
+        return 0;
     }
 }
 

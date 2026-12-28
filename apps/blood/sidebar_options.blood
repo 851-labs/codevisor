@@ -73,9 +73,10 @@ fn workspace_options(s: State, target: SidebarTarget) -> Vec<SidebarOption> {
         choices.push(move mark)
     }
     if !target.route.is_empty() {
-        if target.kind == "chat" { return move choices }
+        if !target.close { return move choices }
         if target.temporary { choices.push(row_option(.KeepTab)) }
         let close = row_option(.CloseTab)
+        close.divider = target.kind == "chat" && !choices.is_empty()
         close.shortcut = "⌘W"
         choices.push(move close)
         return move choices

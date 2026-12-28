@@ -224,6 +224,6 @@ priv fn place_pointer(mut b: SourceBuffer, point: SourcePoint) {
 
 fn source_composition_blocks(msg: Msg) -> bool {
     if msg is .Source { action, .. } { return action is .SaveCopy || action is .Revert || action is .ToggleWrap || action is .ToggleNumbers }
-    composition_blocks(msg) || msg is .PreviewFile || msg is .CloseDocument || msg is .Workspace ||
+    composition_blocks(msg) || msg is .PreviewFile || msg is .Workspace ||
         msg is .Open || msg is .Tree || msg is .Follow || msg is .CloseWindow
 }

@@ -52,12 +52,29 @@ fn install_tab_page(mut s: State) {
     s.reader.blank = .Some(new_tab_page(w, tab.folder, other))
 }
 
+fn refresh_tab_choices(mut s: State) {
+    let .Some(i) = s.workspace else { return }
+    let .Some(page) = s.reader.blank else { return }
+    if page.stage == .Files { return }
+    let w = s.navigation.workspaces[i]
+    let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
+    let next = new_tab_page(w, page.folder, other)
+    if page.stage != .Options {
+        next.stage = page.stage
+        next.choices = tab_targets(w, page.stage, page.folder, other)
+    }
+    next.version = page.version
+    next.filter(page.query.clone())
+    s.reader.blank = .Some(move next)
+}
+
 fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
     let .Some(i) = s.workspace else { return }
     let .Some(j) = s.tab else { return }
     let w = s.navigation.workspaces[i]
     let route = s.reader.wanted.clone()
     if !choosing_tab(s) || (s.reader.pending && !s.reader.superseded) || s.peer_load.pending || target.id.is_empty() { return }
+    if w.archived || target.unsupported || (w.home is .Some(home) && home.id == target.id) { return }
     if w.tabs[j].id != route || w.tabs[j].kind != "new-tab" || target.id == route { return }
     if s.split is .Some(pair) {
         if target.id == pair.peer.wanted || target.folder != pair.folder || split_peer(s) is .None ||
@@ -67,10 +84,15 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
     for k in 0..w.tabs.len() {
         let tab = w.tabs[k]
         if tab.id != target.id { continue }
-        if existing is .Some || tab.kind != target.kind || target.folder != tab.folder { return }
+        if existing is .Some || !matches_tab_choice(s, tab, target) { return }
         existing = .Some(k)
     }
-    if existing is .None {
+    if existing is .None && saved_kind(target.kind) {
+        let .Some(k) = closed_index(w, target.id) else { return }
+        let tab = w.closed[k].tab
+        if !matches_tab_choice(s, tab, target) { return }
+        target = tab.clone()
+    } else if existing is .None {
         if target.folder != w.tabs[j].folder { return }
         if target.kind != "file" && !(target.kind == "side" && target.id == "side-draft:${s.generation + 1}" && side_available(w, target.folder)) { return }
     }
@@ -86,6 +108,7 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
         target.temporary = false
         s.navigation.workspaces[i].tabs[j] = move target
     }
+    forget_closed(mut s.navigation.workspaces[i], selected)
     request(mut s)
     if previous is .Some(pair) {
         pair.selected = move selected
@@ -96,6 +119,13 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
     s.focus_launch = .Some(s.generation)
     if side_index(s) is .Some { focus_opened(mut s, mut cmds) }
     cmds.after(std.time.millis(0), .Poll)
+}
+
+priv fn matches_tab_choice(s: State, tab: Tab, target: Tab) -> bool {
+    if tab.id != target.id || tab.kind != target.kind || tab.folder != target.folder || tab.unsupported { return false }
+    if !saved_kind(tab.kind) { return true }
+    if s.split is .Some(pair) { return saved_tab_choice(tab, pair.folder, pair.peer.wanted) }
+    saved_tab_choice(tab, "", "")
 }
 
 fn tab_frame(mut s: State, frame: Frame) -> bool {

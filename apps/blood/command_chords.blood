@@ -21,6 +21,7 @@ fn command_chords(menu: CommandMenu, mut v: ui.View<Msg>) {
         CommandChord { keys: "⌘D", key: .Char { ch: 'd' } },
         CommandChord { keys: "⇧⌘D", key: .Char { ch: 'd' }, mods: shift },
         CommandChord { keys: CLOSE_KEYS, key: .Char { ch: 'w' } },
+        CommandChord { keys: REOPEN_KEYS, key: .Char { ch: 't' }, mods: shift },
         CommandChord { keys: "⌥⌘]", key: .Char { ch: ']' }, mods: option },
         CommandChord { keys: PREVIOUS_ITEM_KEYS, key: .Char { ch: '[' }, mods: shift },
         CommandChord { keys: NEXT_ITEM_KEYS, key: .Char { ch: ']' }, mods: shift },

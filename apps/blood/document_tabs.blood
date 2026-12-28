@@ -9,7 +9,9 @@ fn file_read_failed(s: State) -> bool {
 fn open_document(mut s: State, move tab: Tab, mode: DocumentMode, compact: bool) -> bool {
     let .Some(i) = s.workspace else { return false }
     if s.bots || tab.kind != "file" || tab.id.is_empty() || tab.folder.is_empty() || tab.folder != s.files_panel.root { return false }
+    let route = tab.id.clone()
     let .Some(j) = install_document(mut s.navigation.workspaces[i], move tab, mode == .Preview) else { return false }
+    forget_closed(mut s.navigation.workspaces[i], route)
     if compact && s.files_panel.visible { toggle_files(mut s) }
     if s.tab != .Some(j) || s.reader.wanted != s.navigation.workspaces[i].tabs[j].id || file_read_failed(s) {
         s.tab = .Some(j)
@@ -51,32 +53,34 @@ fn keep_document(mut s: State, workspace: str, route: str) {
 fn document_close_key(s: State, mut v: ui.View<Msg>) {
     let key = ui.KeyIn.Char { ch: 'w' }
     let command = ui.Mods { cmd: true }
-    if s.menu == .SidebarOptions && s.section.row is .Some(row) && !row.route.is_empty() && row.kind != "chat" { return }
+    if s.menu == .SidebarOptions && s.section.row is .Some(row) && row.close { return }
     if s.menu == .File || s.menu == .SidebarOptions {
         v.key(key, command, .Dismiss)
-    } else if (viewing_file(s) || choosing_tab(s) || side_index(s) is .Some) && s.workspace is .Some(i) {
-        v.key(key, command, .CloseDocument { workspace: s.navigation.workspaces[i].id.clone(), route: s.reader.wanted.clone() })
+    } else if s.workspace is .Some(i) && !s.navigation.workspaces[i].archived {
+        let w = s.navigation.workspaces[i]
+        if s.tab is .Some(j) {
+            v.key(key, command, .CloseDocument { workspace: w.id.clone(), route: w.tabs[j].id.clone() })
+        } else if w.tabs.is_empty() {
+            v.key(key, command, .CloseWindow)
+        }
     } else {
         v.key(key, command, .CloseWindow)
     }
 }
 
-fn closable_tab(tab: Tab) -> bool {
-    tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side"
-}
-
 fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) {
     if s.bots || s.menu != .Closed || route.is_empty() || showing_picture(s) { return }
-    let i = for index in 0..s.navigation.workspaces.len() {
-        if s.navigation.workspaces[index].id == workspace { break index }
-    } else { return }
-    let j = for index in 0..s.navigation.workspaces[i].tabs.len() {
-        let tab = s.navigation.workspaces[i].tabs[index]
-        if tab.id == route && closable_tab(tab) { break index }
-    } else { return }
+    let .Some(stop) = workspace_stop(s.navigation, workspace, .Some(route.clone()), false) else { return }
+    let .Some(i) = stop.workspace else { return }
+    let .Some(j) = stop.tab else { return }
+    if !can_close_tab(s, i, j) { return }
     if s.navigation.workspaces[i].tabs[j].kind == "side" {
         if keep_side(mut s, workspace, route, mut cmds) { return }
-    } else if should_keep_source(mut s, i, route, mut cmds) { return }
+    } else if s.navigation.workspaces[i].tabs[j].kind == "file" && should_keep_source(mut s, i, route, mut cmds) { return }
+    let beside = if split_plan(s, s.navigation.workspaces[i], route) is .Some(k) {
+        let plan = s.layouts[k]
+        if plan.anchor == route { plan.companion.clone() } else { plan.anchor.clone() }
+    } else { "" }
     if s.workspace == .Some(i) && split_peer(s) is .Some(peer) {
         if s.tab == .Some(j) {
             let ready = focus_other(mut s, true)
@@ -92,10 +96,12 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
     }
     forget_split(mut s.layouts, workspace, route)
     let closed = s.navigation.workspaces[i].tabs.remove(j) ?? Tab { id: "", title: "" }
+    remember_pane(mut s.navigation.workspaces[i], closed, j, move beside)
     if s.workspace != .Some(i) { return }
     let .Some(current) = s.tab else { return }
     if current != j {
         if current > j { s.tab = .Some(current - 1) }
+        refresh_tab_choices(mut s)
         return
     }
     if closed.kind == "new-tab" || closed.kind == "side" {

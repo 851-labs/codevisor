@@ -15,6 +15,7 @@ namespace codevisor
     folder: str = ""
     title: str = ""
     temporary: bool = false
+    close: bool = false
     attention: Option<AttentionChoice> = .None
 }
 
@@ -33,6 +34,7 @@ fn sidebar_target(s: State, i: u64, tab: Option<u64> = .None) -> SidebarTarget {
         target.folder = t.folder.clone()
         target.title = t.title.clone()
         target.temporary = t.temporary
+        target.close = can_close_tab(s, i, j)
         if !w.archived { target.attention = chat_attention(t) }
     } else { target.attention = workspace_attention(w) }
     move target
@@ -50,27 +52,19 @@ fn dismiss_hidden_row(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 fn sidebar_row_stop(s: State, owner: str, route: str) -> Option<Stop> {
     if owner.is_empty() || !sidebar_present(s) { return .None }
-    let found: Option<Stop> = .None
-    for i in 0..s.navigation.workspaces.len() {
-        let w = s.navigation.workspaces[i]
-        if w.id != owner { continue }
-        if found is .Some || !workspace_rows(s, i).visible { return .None }
-        let tab: Option<u64> = .None
-        if !route.is_empty() {
-            for j in 0..w.tabs.len() {
-                if w.tabs[j].id != route { continue }
-                if tab is .Some || !workspace_rows(s, i).shows(j) || !tab_has_options(w.tabs[j]) { return .None }
-                tab = .Some(j)
-            }
-            if tab is .None { return .None }
-            let rendered = for seat in tab_seats(s, i, true) {
-                if !seat.home && seat.tab == tab { break true }
-            } else { false }
-            if !rendered { return .None }
+    let key: Option<str> = if route.is_empty() { .None } else { .Some(route.clone()) }
+    let .Some(stop) = workspace_stop(s.navigation, owner, key, false) else { return .None }
+    let .Some(i) = stop.workspace else { return .None }
+    let rows = workspace_rows(s, i)
+    if !rows.visible { return .None }
+    if stop.tab is .Some(j) {
+        if !rows.shows(j) || !tab_has_options(s, i, j) { return .None }
+        for seat in tab_seats(s, i, true) {
+            if !seat.home && seat.tab == stop.tab { return .Some(stop) }
         }
-        found = .Some(Stop { workspace: .Some(i), tab })
+        return .None
     }
-    found
+    .Some(stop)
 }
 
 fn sidebar_target_current(s: State, target: SidebarTarget) -> bool {

@@ -39,7 +39,7 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
     if choice == .Confirmed { return true }
     if std.os.macos() {
         let prompt: u64 = if choice == .Unsaved && unsent_sides(s) { 3 } else if choice == .Unsaved { 2 } else if choice == .Working { 1 } else { 0 }
-        return SettingsHost.confirm(prompt) == 1
+        return SettingsHost.confirm(window.host_handle(), prompt) == 1
     }
     s.settings.prompt = choice
     scene.invalidate()
