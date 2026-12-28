@@ -330,6 +330,7 @@ fn is_text(name: &str, mime: &str) -> bool {
                 | "ini"
                 | "xml"
                 | "html"
+                | "htm"
                 | "css"
                 | "rs"
                 | "ts"
@@ -423,6 +424,15 @@ mod tests {
         ] {
             let image = preview_name("photo".into(), mime, Preview::Media(Kind::Image));
             assert_eq!(image, "photo");
+        }
+    }
+
+    #[test]
+    fn both_html_suffixes_route_to_the_text_viewer_without_a_mime_type() {
+        for name in ["article.html", "article.htm", "article.HTM"] {
+            assert!(is_text(name, ""), "{name}");
+            let file = File::named(Source::File("test".into()), name.into());
+            assert_eq!(file.preview, Preview::Text, "{name}");
         }
     }
 

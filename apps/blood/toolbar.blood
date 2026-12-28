@@ -95,7 +95,7 @@ fn prepare_toolbar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui
         let tint = s.colors.primary
         let bg = s.colors.surface
         let preview = toolbar_symbol(28, s.density)
-        let glyph = if previewing(s) { "chevron.left.forwardslash.chevron.right" } else { "eye" }
+        let glyph = current_file_toggle(s).glyph
         changed = s.toolbar_icons.preview.prepare(mut window, glyph, preview, bg, tint) || changed
         changed = s.toolbar_icons.actions.prepare(mut window, "ellipsis.circle", toolbar_symbol(21, s.density), bg, tint) || changed
     }

@@ -152,10 +152,10 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
     if (viewing_file(s) || choosing_tab(s)) && s.tab is .Some(j) {
         let tab = w.tabs[j]
         if can_preview(s) {
-            let reading = previewing(s)
+            let action = current_file_toggle(s)
             items.push(CommandChoice {
-                group: "File", title: if reading { "Show Source" } else { "Show Preview" }
-                glyph: if reading { "chevron.left.forwardslash.chevron.right" } else { "eye" }
+                group: "File", title: action.title.clone(), glyph: action.glyph.clone()
+                alias: if action.glyph == "pencil" { "Show Source" } else { "" }
                 target: .Preview, owner: w.id.clone(), route: tab.id.clone()
             })
         }

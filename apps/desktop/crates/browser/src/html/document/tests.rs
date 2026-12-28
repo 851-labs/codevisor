@@ -18,6 +18,53 @@ fn preserves_inline_css_content_and_structure_in_one_opaque_document() {
 }
 
 #[test]
+fn preserves_print_media_on_styles_that_would_hide_screen_content() {
+    let page =
+        Document::build("<style media='print'>body{display:none}</style><p>Screen</p>").unwrap();
+
+    assert_eq!(
+        page.html.strip_prefix(POLICY).unwrap(),
+        r#"<style media="print">body{display:none}</style><p>Screen</p>"#
+    );
+}
+
+#[test]
+fn style_media_is_escaped_as_one_attribute_and_other_attributes_are_dropped() {
+    let page = Document::build(
+        r#"<style type="TeXt/CsS" media='screen&#34;><img src=x>&amp;more'
+            onload="run()" nonce="abc">p{color:green}</style>"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        page.html.strip_prefix(POLICY).unwrap(),
+        r#"<style media="screen&quot;&gt;&lt;img src=x&gt;&amp;more">p{color:green}</style>"#
+    );
+}
+
+#[test]
+fn non_css_styles_are_omitted_from_the_document_and_outline() {
+    for attributes in [
+        "type='text/plain'",
+        "media='screen' type='text/cssx'",
+        "type='text/css&#34; onload=&#34;run()'",
+    ] {
+        let page = Document::build(&format!(
+            "<style {attributes}>body{{display:none}}<p>Hidden</p></style>\
+             <style type=''>p{{color:green}}</style><p>Visible</p>"
+        ))
+        .unwrap();
+
+        assert_eq!(
+            page.html.strip_prefix(POLICY).unwrap(),
+            "<style>p{color:green}</style><p>Visible</p>",
+            "{attributes}"
+        );
+        assert_eq!(page.outline.html(), "<p>Visible</p>", "{attributes}");
+    }
+}
+
+#[test]
 fn drops_programs_navigation_permissions_and_remote_resources() {
     let page = Document::build(
         r#"<base href="file:///"><meta http-equiv=refresh content="0;url=http://localhost">

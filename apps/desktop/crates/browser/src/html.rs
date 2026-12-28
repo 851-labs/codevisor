@@ -9,6 +9,7 @@ use document::Document;
 use gpui::{App, Context, Render, ScrollHandle, SharedString, Task, Window, prelude::*};
 use gpui_component::Sizable;
 pub(crate) use links::Link;
+use reload::{Reload, Step};
 use std::time::Duration;
 use surface::Surface;
 
@@ -21,7 +22,7 @@ pub struct HtmlPreview {
     preparing: Option<Task<()>>,
     covered: bool,
     surface: Option<Surface>,
-    unavailable: bool,
+    reload: Reload,
     workspace: bool,
     open: Open,
     scroll: ScrollHandle,
@@ -47,7 +48,7 @@ impl HtmlPreview {
             preparing: None,
             covered: false,
             surface: None,
-            unavailable: false,
+            reload: Reload::default(),
             workspace,
             open: Box::new(open),
             scroll: ScrollHandle::new(),
@@ -67,6 +68,10 @@ impl HtmlPreview {
     pub fn cover(&mut self, covered: bool, cx: &mut Context<Self>) {
         if self.covered != covered {
             self.covered = covered;
+            #[cfg(target_os = "macos")]
+            if let Some(surface) = &self.surface {
+                surface.cover(covered);
+            }
             cx.notify();
         }
     }
@@ -93,7 +98,7 @@ impl HtmlPreview {
                 this.content = match page {
                     Some(doc) => Content::Ready(doc),
                     None => {
-                        this.surface = None;
+                        this.detach_surface();
                         Content::TooLarge
                     }
                 };
@@ -108,30 +113,44 @@ impl HtmlPreview {
             .as_ref()
             .is_some_and(|s| *s.host != window.window_handle())
         {
-            self.surface = None;
-            self.unavailable = false;
+            self.detach_surface();
         }
-        if self.covered || self.unavailable || self.preparing.is_some() {
+        if self.covered || self.preparing.is_some() {
             return;
         }
         let Content::Ready(page) = &self.content else {
             return;
         };
-        if self.surface.is_none() {
-            self.surface = Surface::open(window, cx);
-        }
-        if !self
-            .surface
-            .as_mut()
-            .is_some_and(|surface| surface.apply(&page.html, self.revision, cx))
-        {
-            self.unsupported(cx);
+
+        match self.reload.next(self.revision) {
+            Step::Open => {
+                self.surface = self.reload.attach(Surface::open(window, cx));
+            }
+            Step::Measure => {
+                if let Some(surface) = &mut self.surface {
+                    surface.measure(cx);
+                }
+            }
+            Step::Load => {
+                if let Some(surface) = &mut self.surface
+                    && !surface.load(&page.html, cx)
+                {
+                    self.failed(cx);
+                }
+            }
+            Step::Wait => {}
         }
     }
 
-    fn unsupported(&mut self, cx: &mut Context<Self>) {
+    fn detach_surface(&mut self) {
+        if self.surface.take().is_some() {
+            self.reload = Reload::default();
+        }
+    }
+
+    fn failed(&mut self, cx: &mut Context<Self>) {
         self.surface = None;
-        self.unavailable = true;
+        self.reload.failed();
         cx.notify();
     }
 
@@ -157,6 +176,15 @@ impl Render for HtmlPreview {
             .items_center()
             .justify_center();
         if self.covered {
+            #[cfg(target_os = "macos")]
+            if self.reload.can_cover(self.revision)
+                && let Some(surface) = &self.surface
+            {
+                return root
+                    .relative()
+                    .child(surface.element(window, cx))
+                    .child(gpui::div().absolute().inset_0().occlude());
+            }
             return root;
         }
         match &self.content {
@@ -167,8 +195,8 @@ impl Render for HtmlPreview {
                 )
                 .p_4(),
             ),
-            Content::Ready(page) if self.unavailable => root.child(self.fallback(page, cx)),
-            _ => match self.surface.as_ref().filter(|surface| surface.ready) {
+            Content::Ready(page) if self.reload.fallback() => root.child(self.fallback(page, cx)),
+            _ => match self.surface.as_ref().filter(|_| !self.reload.opening()) {
                 Some(surface) => root.child(surface.element(window, cx)),
                 None => root.child(Spinner::new().small()),
             },

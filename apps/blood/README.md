@@ -97,7 +97,9 @@ Source files open with line numbers visible and wrapping off. Scroll horizontall
 
 Use the eye button to switch a Markdown file between source and a formatted preview. Short source lines highlight heading text and inline links outside code fences. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
 
-For verified writable files, Blood edits a local copy in memory. Typing keeps a temporary tab open. Tab inserts two spaces or indents the selected lines. Shift-Tab removes one indentation level. Use ⌘Z to undo and ⇧⌘Z to redo. Source and Markdown preview share the draft. You can keep up to 24 edited files open. Reopening a file checks the original version and flags changes while preserving your edits.
+In the macOS worktree app, use the eye button on an HTML or HTM file to preview your current draft in WebKit. Each file keeps its own page while you switch panes, float, resize or dock it. Static text, basic inline CSS, disclosures and jumps to headings within the page work. Scripts, forms, images, external links and other resources are disabled. Find returns to the editor. Other platforms and headless frames show HTML source.
+
+For verified writable files, Blood edits a local copy in memory. Typing keeps a temporary tab open. Tab inserts two spaces or indents the selected lines. Shift-Tab removes one indentation level. Use ⌘Z to undo and ⇧⌘Z to redo. Source, Markdown and HTML previews share the draft. You can keep up to 24 edited files open. Reopening a file checks the original version and flags changes while preserving your edits.
 
 Choose File Actions → Save a Copy… or press ⌘S to export UTF-8 text with LF line endings. Pick a new, visible text filename in an existing folder you own. On Unix, the folder must disallow writes by other users. Blood leaves the workspace file and existing copies untouched. Choose Discard Changes… to return to the last verified contents. Save your work before quitting. Unsaved edits have no disk backup.
 

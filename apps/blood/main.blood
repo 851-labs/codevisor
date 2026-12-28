@@ -98,6 +98,7 @@ enum Msg {
 
 struct State {
     settings: SettingsState = SettingsState {}
+    html: HtmlPreview = HtmlPreview {}
     find: FindPanel = FindPanel {}
     find_icons: FindIcons = FindIcons {}
     work_icons: WorkIcons = WorkIcons {}
@@ -234,7 +235,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .CopyCode { .. } | .CopyFence { .. } => {
             if s.menu is .File { dismiss_menu(mut s, mut cmds) }
         }
-        .PreviewFile { route } => toggle_preview(mut s, route)
+        .PreviewFile { route } => preview_action(mut s, route, mut cmds)
         .Follow { route, href } => follow(mut s, route, href)
         .DismissLink => s.link_target = ""
         .EntireFile { route } => {
@@ -454,7 +455,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             (std.json.decode<Launch>(input)?, args[0] == "--reader")
         } else { (Launch {}, false) }
     }
-    provide { ui.WindowHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let mode = ui.SurfaceMode.Standard { unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 320.0 }
         let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
         let dark = settings_appearance(settings, SystemAppearance.dark() == 1)

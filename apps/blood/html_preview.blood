@@ -1,0 +1,162 @@
+namespace codevisor
+
+extern service HtmlHost {
+    fn available() -> u64 = "codevisor_html_available"
+    fn prepare(input: [u8], mut out: [u8]) -> u64 = "codevisor_prepare_html"
+    fn begin(host: u64, slot: u64, generation: u64, text: [u8]) -> u64 = "codevisor_html_begin"
+    fn place(host: u64, slot: u64, generation: u64, geometry: [f32], visible: u64) -> u64 = "codevisor_html_place"
+    fn stop(host: u64, slot: u64) = "codevisor_html_stop"
+}
+
+const HTML_SLOT: u32 = 1u32
+const HTML_COMPANION: u32 = 2u32
+
+@derive(Copy, Eq) enum HtmlStatus { Loading, Ready, Failed }
+
+struct HtmlPreview {
+    enabled: bool = false
+    first: HtmlPage = HtmlPage {}
+    second: HtmlPage = HtmlPage {}
+}
+
+@derive(Copy, Eq) struct HtmlRevision {
+    serial: u64
+    revision: u64
+}
+
+@derive(Copy) struct HtmlPage {
+    stamp: Option<HtmlRevision> = .None
+    generation: u64 = 0
+    status: HtmlStatus = .Loading
+}
+
+fn html_file(tab: Tab) -> bool {
+    tab.kind == "file" && (tab.format == "html" || tab.format == "htm")
+}
+
+fn html_preview_available(s: State, tab: Tab) -> bool {
+    s.html.enabled && html_file(tab) && source_index(s) is .Some
+}
+
+fn html_preview_interactive(s: State) -> bool {
+    s.menu == .Closed && s.drawer == .Closed && !showing_picture(s) && s.closing is .None &&
+        s.settings.prompt == .None && s.link_target.is_empty()
+}
+
+fn html_preview_mode(s: State) -> u64 {
+    if html_preview_interactive(s) { return 1 }
+    if s.drawer == .Closed && !showing_picture(s) && s.closing is .None && s.settings.prompt == .None &&
+       s.link_target.is_empty() && (s.menu is .File || s.menu == .Commands || s.menu == .GoToLine || s.menu == .Pane) { return 2 }
+    0
+}
+
+@derive(Copy, Eq) enum HtmlPurpose { Display, Toggle }
+
+fn html_source(s: State, passive: bool, purpose: HtmlPurpose = .Display) -> Option<u64> {
+    if !s.html.enabled { return .None }
+    if !passive {
+        if purpose == .Display && !previewing(s) { return .None }
+        let .Some(i) = s.workspace else { return .None }
+        let .Some(j) = s.tab else { return .None }
+        if !html_file(s.navigation.workspaces[i].tabs[j]) { return .None }
+        return source_index(s)
+    }
+    let .Some(pair) = s.split else { return .None }
+    if pair.peer.pending || pair.peer.superseded { return .None }
+    let .Some(other) = split_peer(s) else { return .None }
+    let .Some(i) = other.workspace else { return .None }
+    let .Some(j) = other.tab else { return .None }
+    let tab = s.navigation.workspaces[i].tabs[j]
+    if !html_file(tab) || (purpose == .Display && !tab.preview) { return .None }
+    let .Some(reply) = pair.peer.reply else { return .None }
+    if !reply.ok || reply.document is .None || reply.route != tab.id { return .None }
+    peer_source(s, pair, reply)
+}
+
+fn html_first(s: State, passive: bool) -> bool {
+    if s.split is .Some(pair) { return (pair.selected == pair.anchor) != passive }
+    !passive
+}
+
+fn html_page_status(s: State, passive: bool) -> HtmlStatus {
+    if html_first(s, passive) { s.html.first.status } else { s.html.second.status }
+}
+
+fn html_preview_view(s: State, passive: bool, mut v: ui.View<Msg>) {
+    let first = html_first(s, passive)
+    let status = html_page_status(s, passive)
+    v.surface("web", if first { HTML_SLOT } else { HTML_COMPANION }, .Fill, .Fill)
+    if status == .Failed {
+        reader_status(s.colors, "HTML preview unavailable. Switch to source to review the file.", mut v)
+    } else if status != .Ready {
+        reader_status(s.colors, "Loading preview…", mut v)
+    }
+}
+
+priv fn html_status(code: u64) -> HtmlStatus {
+    match code {
+        1u64 => .Loading
+        2u64 => .Ready
+        _ => .Failed
+    }
+}
+
+fn stop_html(host: u64) needs { HtmlHost } {
+    HtmlHost.stop(host, HTML_SLOT.to_u64())
+    HtmlHost.stop(host, HTML_COMPANION.to_u64())
+}
+
+priv fn clear_html(mut page: HtmlPage, host: u64, id: u32) needs { HtmlHost } {
+    if page.stamp is .None { return }
+    HtmlHost.stop(host, id.to_u64())
+    page.stamp = .None
+    page.status = .Loading
+}
+
+fn html_revision(doc: SourceFile) -> HtmlRevision {
+    HtmlRevision { serial: doc.serial, revision: doc.buffer.doc.rev() }
+}
+
+priv fn sync_html_page(mut page: HtmlPage, id: u32, sources: SourceShelf, source: Option<u64>,
+                       mode: u64, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
+    let host = window.host_handle()
+    let .Some(slot) = scene.surface(id) else {
+        clear_html(mut page, host, id)
+        return false
+    }
+    let .Some(i) = source else {
+        clear_html(mut page, host, id)
+        return false
+    }
+    let doc = sources.docs[i]
+    let stamp = html_revision(doc)
+    let original = page.status
+    if page.stamp != .Some(stamp) {
+        page.generation += 1
+        page.stamp = .Some(stamp)
+        page.status = html_status(HtmlHost.begin(host, id.to_u64(), page.generation, std.bytes.of_str(doc.buffer.value())))
+    }
+    if page.status != .Failed {
+        let r = slot.rect
+        let c = ui.engine.clip_to(slot.clip, r)
+        let k = window.ui_scale()
+        let header = if slot.overlay { FLOAT_BAR * k } else { 0.0 }
+        let geometry: [f32; 9] = [r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, c.w * k, c.h * k, header]
+        let show = if slot.visible { mode } else { 0u64 }
+        page.status = html_status(HtmlHost.place(host, id.to_u64(), page.generation, geometry, show))
+    }
+    original != page.status
+}
+
+fn sync_html(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
+    if !s.html.enabled { return false }
+    if s.html.first.stamp is .None && s.html.second.stamp is .None && scene.surfaces().len() == 0 { return false }
+    let first = html_first(s, false)
+    let mode = html_preview_mode(s)
+    let covered = if mode == 0 { 0u64 } else { 2u64 }
+    let a = html_source(s, !first)
+    let b = html_source(s, first)
+    let x = sync_html_page(mut s.html.first, HTML_SLOT, s.sources, a, if first { mode } else { covered }, window, scene)
+    let y = sync_html_page(mut s.html.second, HTML_COMPANION, s.sources, b, if first { covered } else { mode }, window, scene)
+    x || y
+}

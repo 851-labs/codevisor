@@ -221,7 +221,7 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
         let buttons: f32 = if inspector { 60.0 } else { 0.0 }
         let inset: f32 = buttons + if visible { 28.0 } else { 156.0 }
         if file {
-            let reserved: f32 = if can_preview(s) { 93.0 } else { 53.0 }
+            let reserved = file_bar_width(s) + 11.0
             source_heading(s, title, available - inset - reserved, mut v)
         } else if is_archive(s) {
             v.col("heading", ui.Box { align: .Start }) { mut v =>

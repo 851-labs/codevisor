@@ -1,0 +1,290 @@
+namespace codevisor
+
+priv fn prepared_html(source: str, capacity: u64 = 786432) -> str needs { HtmlHost } {
+    let buffer = std.buf.filled<u8>(capacity, 0u8)
+    let out = std.buf.slice_mut<u8>(mut buffer, 0, capacity)
+    let length = HtmlHost.prepare(std.bytes.of_str(source), mut out)
+    assert length <= capacity
+    std.bytes.to_str(out[0..length]) ?? ""
+}
+
+test "HTML previews retain static structure, disclosure and character data" {
+    if !std.os.macos() { return }
+    provide { HtmlHost } {
+        let result = prepared_html("<!doctype html><html lang='en'><body><article><h1>Field notes</h1><details><summary>Materials</summary><p>Café &amp; 茶 🍵</p></details></article></body></html>")
+        assert result.contains("<h1>Field notes</h1>")
+        assert result.contains("<details><summary>Materials</summary>")
+        assert result.contains("Café &amp; 茶 🍵")
+        assert !result.contains("open")
+        let opened = prepared_html("<details open><summary>Read</summary>More</details>")
+        assert opened.contains("<details open>")
+    }
+}
+
+test "HTML previews condition styles on media and never activate non-CSS" {
+    if !std.os.macos() { return }
+    provide { HtmlHost } {
+        let result = prepared_html("<html><head><style media='print'>body{display:none}</style><style type='text/other'>p { color: red }</style><style>summary { font-weight: 600; }</style></head><body><p style='color: #112233'>OK</p></body></html>")
+        assert result.contains("<style media=\"print\">body { display: none }")
+        assert !result.contains("color: red")
+        assert result.contains("summary { font-weight: 600 }")
+        assert result.contains("style=\"color: #112233\"")
+    }
+}
+
+test "HTML previews strip active content, resources and external links" {
+    if !std.os.macos() { return }
+    provide { HtmlHost } {
+        let result = prepared_html("<!doctype html><html><head><meta http-equiv='refresh' content='0;url=bad'><base href='file:///bad'><script>hiddenText</script></head><body onload='hiddenText'><a href='https://example.invalid'>visible</a><a href='#label'>jump</a><p id='label' style='background:url(bad)'>here</p><iframe src='bad'></iframe><img src='bad'><form action='bad'><input></form><svg><script>hiddenText</script></svg></body></html>")
+        assert result.contains("default-src 'none'") && result.contains("form-action 'none'")
+        assert result.contains("<a>visible</a>") && result.contains("<a href=\"#label\">jump</a>")
+        for excluded in ["https:", "file:", "hiddenText", "onload", "bad", "<svg", "<form", "<img", "<iframe", "<script", "<input", "<base"] {
+            assert !result.contains(excluded)
+        }
+    }
+}
+
+test "HTML previews reject unsupported declarations and over-limit documents" {
+    if !std.os.macos() { return }
+    provide { HtmlHost } {
+        for text in ["<!DOCTYPE html SYSTEM 'anything'><p>test</p>", "<?xml version='1.0'?><p>test</p>",
+                     "<!ENTITY name 'hidden'><body>test</body>", "<xi:include href='x'/>", ""] {
+            assert prepared_html(text).is_empty()
+        }
+        assert prepared_html("<p>hello</p>", 4).is_empty()
+        assert prepared_html(std.text.repeat("x", 131073)).is_empty()
+        assert prepared_html(std.text.repeat("<i></i>", 8200)).is_empty()
+    }
+}
+
+test "HTML previews require the current verified source and a native host" {
+    let s = source_fixture("<p>OK</p>", false)
+    s.navigation.workspaces[0].tabs[0].format = "htm"
+    assert !can_preview(s)
+    s.html.enabled = true
+    assert can_preview(s) && !previewing(s)
+    toggle_preview(mut s, "file:notes")
+    assert previewing(s)
+    s.reader.pending = true
+    assert !can_preview(s) && !previewing(s)
+    s.reader.pending = false
+    s.reader.superseded = true
+    assert !can_preview(s)
+    s.reader.superseded = false
+    s.navigation.workspaces[0].archived = true
+    assert !can_preview(s)
+    s.navigation.workspaces[0].archived = false
+    s.sources.docs[0].folder = "tree:other"
+    assert !can_preview(s)
+}
+
+test "HTML previews replace the editor with a clipped native slot until Find" {
+    let app = editing_app("<p>notes</p>")
+    app.s.navigation.workspaces[0].tabs[0].format = "html"
+    app.s.html.enabled = true
+    app.command('a')
+    app.input(.Commit { text: "<h1>Edited</h1>" })
+    toggle_preview(mut app.s, "file:notes")
+    app.scene.invalidate()
+    app.step()
+    assert previewing(app.s) && html_preview_interactive(app.s)
+    let .Some(slot) = app.scene.surface(HTML_SLOT) else { assert false; return }
+    assert slot.visible && slot.rect.y == 52.0 && slot.rect.h == 308.0 && slot.rect.w > 300.0
+    assert app.scene.field_route(app.field) is .None
+    assert app.value() == "<h1>Edited</h1>"
+    app.s.menu = .Commands
+    assert !html_preview_interactive(app.s) && html_preview_mode(app.s) == 2
+    app.s.menu = .Closed
+    app.s.drawer = .Sidebar
+    assert !html_preview_interactive(app.s)
+    app.s.drawer = .Closed
+    app.command('f')
+    assert find_open(app.s) && !previewing(app.s)
+    assert app.scene.surface(HTML_SLOT) is .None
+    assert app.value() == "<h1>Edited</h1>"
+}
+
+test "Show Source returns keyboard input to the editor after a preview click" {
+    for kind in ["html", "md"] {
+        let app = editing_app("Original")
+        app.s.navigation.workspaces[0].tabs[0].format = kind.clone()
+        app.s.html.enabled = true
+        let action = content_id().child("main").child("header").child("actions").child("items").child("preview").child("button")
+        app.command('a')
+        app.input(.Commit { text: "Draft" })
+        app.input(.Activate { id: action })
+        assert previewing(app.s)
+        app.input(.Focus { id: action })
+        app.input(.Activate { id: action })
+        assert !previewing(app.s)
+        assert app.scene.focused() == app.field
+        app.command('z')
+        assert app.value() == "Original"
+    }
+}
+
+test "file toolbar and command palette distinguish editable and read-only previews" {
+    for editable in [false, true] {
+        let app = editing_app("# Heading", editable)
+        let bar = content_id().child("main").child("header").child("actions")
+        let button = bar.child("items").child("preview").child("button")
+        let .Some(initial) = app.scene.rect_of(bar) else { assert false; return }
+        assert initial.w == 82.0
+        app.input(.Activate { id: button })
+        let .Some(rendered) = app.scene.rect_of(bar) else { assert false; return }
+        let .Some(hit) = app.scene.rect_of(button) else { assert false; return }
+        assert initial.right() == rendered.right()
+        assert rendered.w == (if editable { 75.0 } else { 82.0 })
+        assert hit.w == (if editable { 32.0 } else { 39.0 })
+        let title = if editable { "Show Editor" } else { "Show Source" }
+        let glyph = if editable { "pencil" } else { "chevron.left.forwardslash.chevron.right" }
+        assert app.scene.a11y.speak(button).contains(title)
+        let entries = command_catalog(app.s)
+        let count = 0u64
+        for item in entries {
+            if item.target is .Preview {
+                assert item.title == title && item.glyph == glyph
+                count += 1
+            }
+        }
+        assert count == 1
+    }
+}
+
+test "file actions cover the native HTML surface with a blocking dismissal layer" {
+    let app = editing_app("<details>Article</details>")
+    app.s.navigation.workspaces[0].tabs[0].format = "html"
+    app.s.html.enabled = true
+    toggle_preview(mut app.s, "file:notes")
+    app.scene.invalidate()
+    app.step()
+    app.input(.Activate { id: file_menu_trigger() })
+    assert app.s.menu is .File && html_preview_mode(app.s) == 2
+    let .Some(place) = app.scene.surface(HTML_SLOT) else { assert false; return }
+    let document = center_id().child("document").child("tools")
+    let dismiss = document.child("dismiss")
+    let .Some(bounds) = app.scene.rect_of(dismiss) else { assert false; return }
+    assert bounds == place.rect
+    let .Some(hit) = app.scene.slab.v.decl.find(document) else { assert false; return }
+    assert app.scene.slab.v.decl.is_overlay(hit.to_u64())
+    assert app.scene.slab.v.decl.style_of(hit.to_u64()).blocks_input
+    let menu = document.child("popover").child("file-menu")
+    let go = menu.child("Go to Line…")
+    assert app.scene.a11y.node(go) is .Some
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == go
+    app.input(.Down { x: bounds.x + 40.0, y: bounds.y + 19.0 })
+    app.input(.Up { x: bounds.x + 40.0, y: bounds.y + 19.0 })
+    assert app.s.menu == .Closed && previewing(app.s)
+    assert app.scene.surface(HTML_SLOT) == .Some(place)
+}
+
+test "HTML previews keep hidden descendants out of the rendered document" {
+    if !std.os.macos() { return }
+    provide { HtmlHost } {
+        let result = prepared_html("<body><div hidden><b>Draft</b></div><p HIDDEN='until-found'>Secret</p><p>Public</p></body>")
+        assert result.contains("<p>Public</p>")
+        assert !result.contains("Draft") && !result.contains("Secret")
+    }
+}
+
+priv fn open_html_pair() -> State {
+    let s = twin_state(false)
+    s.html.enabled = true
+    for i in 0..2 {
+        s.navigation.workspaces[0].tabs[i].format = "html"
+        s.navigation.workspaces[0].tabs[i].preview = true
+    }
+    move s
+}
+
+test "HTML previews stay visible and in their own slots when switching split focus" {
+    let s = open_html_pair()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let .Some(a) = scene.surface(1u32) else { assert false; return }
+    let .Some(b) = scene.surface(2u32) else { assert false; return }
+    assert a.visible && b.visible && a.rect.x < b.rect.x && a.rect.w == b.rect.w
+    let click = b.rect.x + 21.0
+    scene.input_with(mut s, .Down { x: click, y: 140.0 }, draw, on)
+    scene.input_with(mut s, .Up { x: click, y: 140.0 }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.reader.wanted == "file:beta"
+    assert scene.surface(1u32) is .Some(left) && left.rect == a.rect
+    assert scene.surface(2u32) is .Some(right) && right.rect == b.rect
+    scene.input_with(mut s, .Key { key: .Char { ch: '[' }, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.reader.wanted == "file:alpha"
+    assert scene.surface(1u32) is .Some(left) && left.rect == a.rect
+    assert scene.surface(2u32) is .Some(right) && right.rect == b.rect
+}
+
+test "HTML previews keep both files mounted under Pane Actions and through float and dock" {
+    let s = open_html_pair()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    let .Some(docked) = scene.surface(HTML_SLOT) else { assert false; return }
+    let .Some(neighbor) = scene.surface(HTML_COMPANION) else { assert false; return }
+    s.menu = .Pane
+    assert html_preview_mode(s) == 2
+    s.menu = .Closed
+    assert float_selected(mut s)
+    scene.invalidate()
+    picker_step(mut s, mut scene, mut shell)
+    let .Some(a) = scene.surface(HTML_SLOT) else { assert false; return }
+    let .Some(b) = scene.surface(HTML_COMPANION) else { assert false; return }
+    assert a.rect == ui.Rect.new(848.0, 104.0, 420.0, 440.0)
+    assert a.overlay
+    assert b.rect.w == 1010.0 && b.rect.h == 768.0
+    let title = center_id().child("floating").child("title")
+    let toggle = title.child("preview").child("actions").child("button")
+    assert scene.rect_of(toggle) is .Some
+    let cmds = ui.Cmds.new<Msg>()
+    float_action(mut s, .Dock, mut cmds)
+    scene.invalidate()
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.surface(HTML_SLOT) is .Some(left) && left.rect == docked.rect
+    assert scene.surface(HTML_COMPANION) is .Some(right) && right.rect == neighbor.rect
+}
+
+test "a ready HTML preview accepts input through a floating card while the header and grips stay above" {
+    let s = open_html_pair()
+    assert float_selected(mut s)
+    s.html.first.status = .Ready
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    let .Some(slot) = scene.surface(HTML_SLOT) else { assert false; return }
+    assert slot.overlay && slot.visible
+    let .Some(card) = scene.slab.v.decl.find(center_id()) else { assert false; return }
+    let style = scene.slab.v.decl.style_of(card.to_u64())
+    assert !style.blocks_input && style.bg is .None
+    let .Some(bar) = scene.slab.v.decl.find(center_id().child("floating")) else { assert false; return }
+    assert scene.slab.v.decl.style_of(bar.to_u64()).blocks_input
+    scene.input_with(mut s, .Down { x: 915.0, y: 84.0 }, draw, on)
+    scene.input_with(mut s, .Move { x: 870.0, y: 134.0 }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.surface(HTML_SLOT) is .Some(moved) && moved.rect == ui.Rect.new(803.0, 154.0, 420.0, 440.0)
+}
+
+test "HTML previews keep the verified document revision across focus but retire stale companion views" {
+    let s = open_html_pair()
+    let .Some(first) = html_source(s, false) else { assert false; return }
+    let original = html_revision(s.sources.docs[first])
+    assert focus_other(mut s, true)
+    let .Some(other) = html_source(s, true) else { assert false; return }
+    assert original == html_revision(s.sources.docs[other])
+    assert html_first(s, true)
+    assert s.sources.docs[other].buffer.replace("new")
+    assert original != html_revision(s.sources.docs[other])
+    s.navigation.workspaces[0].tabs[0].preview = false
+    assert html_source(s, true) is .None
+    assert html_source(s, true, .Toggle) == .Some(other)
+    s.navigation.workspaces[0].tabs[0].preview = true
+    s.sources.docs[other].folder = "tree:other"
+    assert html_source(s, true) is .None
+    assert html_source(s, true, .Toggle) is .None
+    assert html_source(s, false) is .Some
+}

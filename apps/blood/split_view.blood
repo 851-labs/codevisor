@@ -121,7 +121,9 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
             } else { reader_status(s.colors, if pair.peer.reply is .None { "Loading…" } else { "Pane unavailable" }, mut v) }
         }
         let tint = if pair.floating is .Some { ui.Color.clear() } else { ui.Color.from_rgb(s.colors.surface, 0.30) }
-        let style = v.style(ui.Style { bg: .Some(tint), blocks_input: true })
+        let docked = pair.floating is .Some(card) && card.active(pair)
+        let native = !docked && html_file(tab) && html_source(s, true) is .Some
+        let style = v.style(ui.Style { bg: .Some(tint), blocks_input: true, overlay: native })
         v.row("activate", ui.Box { h: .Fill, style }) { mut v =>
             v.on_click(.Tile { generation, action: .Switch })
             v.describe_click_label("Focus ${tab.title}")

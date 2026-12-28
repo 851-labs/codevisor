@@ -1,7 +1,4 @@
-use super::{
-    HtmlPreview,
-    reload::{Reload, Step},
-};
+use super::HtmlPreview;
 use crate::platform::{Config, Event, Events, Preview, PreviewQuery, ScrollPosition, WebView};
 use futures::{
     channel::oneshot,
@@ -12,22 +9,23 @@ use std::{rc::Rc, time::Duration};
 
 pub(super) struct Surface {
     pub host: Rc<AnyWindowHandle>,
-    pub ready: bool,
     view: WebView,
-    reload: Reload,
     transition: Option<Task<()>>,
     _driver: Task<()>,
 }
 
 impl Surface {
-    pub(super) fn open(window: &mut Window, cx: &mut Context<HtmlPreview>) -> Option<Self> {
+    pub(super) fn open(
+        window: &mut Window,
+        cx: &mut Context<HtmlPreview>,
+    ) -> anyhow::Result<Option<Self>> {
         #[cfg(target_os = "linux")]
         if !crate::platform::inline_previews() {
-            return None;
+            return Ok(None);
         }
         let config = Config::Preview(Preview::Html);
         let (tx, rx) = async_channel::bounded(32);
-        let view = WebView::new(&config, Events::new(tx, &config), window, cx).ok()?;
+        let view = WebView::new(&config, Events::new(tx, &config), window, cx)?;
         let host = Rc::new(window.window_handle());
         let attached = Rc::downgrade(&host);
         let driver = cx.spawn_in(window, async move |preview, cx| {
@@ -67,34 +65,28 @@ impl Surface {
                 }
             }
         });
-        Some(Self {
+        Ok(Some(Self {
             host,
             view,
-            ready: false,
-            reload: Reload::default(),
             transition: None,
             _driver: driver,
-        })
+        }))
     }
 
-    pub(super) fn apply(
-        &mut self,
-        document: &str,
-        revision: u64,
-        cx: &mut Context<HtmlPreview>,
-    ) -> bool {
-        if self.ready {
-            match self.reload.next(revision) {
-                Step::Wait => {}
-                Step::Measure => self.query(PreviewQuery::ReadPosition, cx),
-                Step::Load => {
-                    if self.view.load_preview(document).is_err() {
-                        return false;
-                    }
-                    self.watch_load(cx);
-                }
-            }
+    #[cfg(target_os = "macos")]
+    pub(super) fn cover(&self, covered: bool) {
+        self.view.cover_html(covered);
+    }
+
+    pub(super) fn measure(&mut self, cx: &mut Context<HtmlPreview>) {
+        self.query(PreviewQuery::ReadPosition, cx);
+    }
+
+    pub(super) fn load(&mut self, document: &str, cx: &mut Context<HtmlPreview>) -> bool {
+        if self.view.load_preview(document).is_err() {
+            return false;
         }
+        self.watch_load(cx);
         true
     }
 
@@ -107,23 +99,12 @@ impl Surface {
             let _ = weak.update(cx, |this, cx| {
                 if let Some(surface) = &this.surface
                     && host.ptr_eq(&Rc::downgrade(&surface.host))
-                    && surface.reload.loading()
+                    && this.reload.loading()
                 {
-                    this.unsupported(cx);
+                    this.failed(cx);
                 }
             });
         }));
-    }
-
-    fn loaded(&mut self, cx: &mut Context<HtmlPreview>) {
-        if !self.reload.loading() {
-            return;
-        }
-        self.transition = None;
-        if let Some(position) = self.reload.loaded() {
-            self.query(PreviewQuery::Restore(position), cx);
-        }
-        cx.notify();
     }
 
     fn query(&mut self, action: PreviewQuery<'_>, cx: &mut Context<HtmlPreview>) {
@@ -138,10 +119,10 @@ impl Surface {
                 _ => None,
             };
             let _ = weak.update(cx, |this, cx| {
-                if let Some(surface) = &mut this.surface
+                if let Some(surface) = &this.surface
                     && host.ptr_eq(&Rc::downgrade(&surface.host))
                 {
-                    surface.reload.complete(position);
+                    this.reload.complete(position);
                     cx.notify();
                 }
             });
@@ -157,20 +138,14 @@ impl HtmlPreview {
     fn on_preview_event(&mut self, event: Event, _window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::PreviewLink(link) => self.follow(link, _window, cx),
-            Event::PreviewLoaded(Preview::Html) => {
-                if let Some(surface) = self.surface.as_mut() {
-                    surface.loaded(cx);
-                }
-            }
+            Event::PreviewLoaded(Preview::Html) => self.loaded(cx),
             Event::Ready => {
-                if let Some(surface) = self.surface.as_mut() {
-                    surface.ready = true;
-                    cx.notify();
-                }
+                self.reload.ready();
+                cx.notify();
             }
-            Event::Failed(_) => self.unsupported(cx),
+            Event::Failed(_) => self.failed(cx),
             #[cfg(target_os = "windows")]
-            Event::Cancelled => self.unsupported(cx),
+            Event::Cancelled => self.failed(cx),
             #[cfg(not(target_os = "macos"))]
             Event::Key(crate::platform::keys::Shortcut::Desktop(stroke)) if !self.covered => {
                 _window.defer(cx, move |window, cx| {
@@ -179,5 +154,19 @@ impl HtmlPreview {
             }
             _ => {}
         }
+    }
+
+    fn loaded(&mut self, cx: &mut Context<Self>) {
+        if !self.reload.loading() {
+            return;
+        }
+        let Some(surface) = &mut self.surface else {
+            return;
+        };
+        surface.transition = None;
+        if let Some(position) = self.reload.loaded() {
+            surface.query(PreviewQuery::Restore(position), cx);
+        }
+        cx.notify();
     }
 }

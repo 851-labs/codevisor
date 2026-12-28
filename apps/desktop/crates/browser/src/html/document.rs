@@ -99,18 +99,17 @@ impl Body {
         self.tags += 1;
         self.max_attributes = self.max_attributes.max(tag.attrs.len());
         let name = tag.name.as_ref();
-        if tag.kind == EndTag && self.raw.take().is_some() {
-            if name == "style" {
+        if tag.kind == EndTag
+            && let Some(raw) = self.raw.take()
+        {
+            if matches!(raw, Raw::Css) {
                 self.html.push_str("</style>");
             }
             return TokenSinkResult::Continue;
         }
         if tag.kind == StartTag {
             let raw = match name {
-                "style" => {
-                    self.html.push_str("<style>");
-                    Some(Raw::Css)
-                }
+                "style" => Some(self.start_style(&tag)),
                 "script" | "title" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript"
                 | "textarea" => Some(Raw::Hidden),
                 _ => None,
@@ -136,9 +135,7 @@ impl Body {
                 && let Some(attr) = tag.attrs.iter().find(|a| a.name.local.as_ref() == "href")
                 && let Some(href) = self.links.prepare(&attr.value, self.workspace)
             {
-                self.html.push_str(" href=\"");
-                escape(&mut self.html, &href, true);
-                self.html.push('"');
+                write_attribute(&mut self.html, "href", &href);
                 self.outline.link(&href);
             }
             for attr in tag.attrs {
@@ -147,9 +144,7 @@ impl Body {
                     if key == "id" || key == "name" {
                         self.outline.anchor(&attr.value);
                     }
-                    let _ = write!(self.html, " {key}=\"");
-                    escape(&mut self.html, &attr.value, true);
-                    self.html.push('"');
+                    write_attribute(&mut self.html, key, &attr.value);
                     if name == "img" && key == "alt" {
                         self.outline.text(&attr.value);
                     }
@@ -161,6 +156,24 @@ impl Body {
             self.html.push('>');
         }
         TokenSinkResult::Continue
+    }
+
+    fn start_style(&mut self, tag: &Tag) -> Raw {
+        let mut media = None;
+        for attr in &tag.attrs {
+            match attr.name.local.as_ref() {
+                "type" if !is_css_type(&attr.value) => return Raw::Hidden,
+                "media" => media = Some(&attr.value),
+                _ => {}
+            }
+        }
+
+        self.html.push_str("<style");
+        if let Some(value) = media {
+            write_attribute(&mut self.html, "media", value);
+        }
+        self.html.push('>');
+        Raw::Css
     }
 }
 
@@ -189,6 +202,16 @@ impl TokenSink for Body {
         }
         TokenSinkResult::Continue
     }
+}
+
+fn is_css_type(value: &str) -> bool {
+    value.is_empty() || value.eq_ignore_ascii_case("text/css")
+}
+
+fn write_attribute(out: &mut String, key: &str, value: &str) {
+    let _ = write!(out, " {key}=\"");
+    escape(out, value, true);
+    out.push('"');
 }
 
 fn escape(out: &mut String, text: &str, attribute: bool) {
