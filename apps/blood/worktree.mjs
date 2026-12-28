@@ -452,6 +452,7 @@ export async function worktree(
       await images.verify()
     },
     picture: pictures.load,
+    thumbnail: pictures.thumbnail,
     original: pictures.original,
     ...(frame ? {} : { workspaceOriginal: images.original }),
     open,

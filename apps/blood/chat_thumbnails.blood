@@ -1,0 +1,158 @@
+namespace codevisor
+
+const CHAT_THUMBNAIL_LIMIT: u64 = 8
+const THUMBNAIL_REQUEST: str = "@picture:thumbnail:"
+
+struct ChatThumbnail {
+    key: str
+    route: str = ""
+    image: ui.ImageId = ui.ImageId.none()
+    data: PictureData = PictureData {}
+}
+
+fn thumbnail_keys(reader: Reader) -> Vec<str> {
+    let keys = Vec.new<str>()
+    if reader.superseded || reader.wanted.is_empty() || reader.wanted.contains(":") { return [] }
+    let .Some(page) = reader.reply else { return [] }
+    if !page.ok || page.archived || page.route != reader.wanted { return [] }
+    for i in 0..page.lines.len() {
+        let line = page.lines[page.lines.len() - 1 - i]
+        if !line.user || !picture_key(line.message) { continue }
+        for j in 0..line.files.len() {
+            let file = line.files[line.files.len() - 1 - j]
+            if !file.image || !picture_key(file.preview) || keys.contains(file.preview) { continue }
+            keys.push(file.preview.clone())
+            if keys.len() == CHAT_THUMBNAIL_LIMIT { return move keys }
+        }
+    }
+    move keys
+}
+
+fn thumbnail_index(tray: Attachments, route: str, key: str) -> Option<u64> {
+    if key.is_empty() { return .None }
+    for i in 0..tray.thumbnails.len() {
+        let entry = tray.thumbnails[i]
+        if entry.route == route && entry.key == key { return .Some(i) }
+    }
+    .None
+}
+
+fn next_thumbnail(s: State) -> str {
+    if s.bots || s.reader.pending || s.attachments.thumbnail_request is .Some { return "" }
+    let .Some(page) = s.reader.reply else { return "" }
+    let keys = thumbnail_keys(s.reader)
+    for key in keys {
+        if thumbnail_index(s.attachments, page.route, key) is .Some { continue }
+        let retained = false
+        for line in page.lines {
+            for file in line.files {
+                if file.preview == key && known_image(s.attachments, page.route, line.outgoing, file) is .Some {
+                    retained = true
+                }
+            }
+        }
+        if !retained { return key.clone() }
+    }
+    ""
+}
+
+fn valid_thumbnail(data: PictureData) -> bool {
+    data.width <= 640 && data.height <= 560 && data.levels.is_empty() && valid_picture(data)
+}
+
+fn install_thumbnails(mut s: State, move thumbnails: Vec<ChatThumbnail>) -> bool {
+    if thumbnails.is_empty() { return true }
+    if s.bots || thumbnails.len() > CHAT_THUMBNAIL_LIMIT || !s.attachments.thumbnails.is_empty() { return false }
+    let keys = thumbnail_keys(s.reader)
+    for i in 0..thumbnails.len() {
+        if !keys.contains(thumbnails[i].key) || !valid_thumbnail(thumbnails[i].data) { return false }
+        for j in 0..i {
+            if thumbnails[i].key == thumbnails[j].key { return false }
+        }
+        thumbnails[i].route = s.reader.wanted.clone()
+    }
+    s.attachments.thumbnails = move thumbnails
+    true
+}
+
+fn retire_thumbnails(mut s: State) {
+    if s.attachments.thumbnails.is_empty() { return }
+    let keys = thumbnail_keys(s.reader)
+    let other = if s.split is .Some(pair) { thumbnail_keys(pair.peer) } else { Vec.new<str>() }
+    let n = s.attachments.thumbnails.len()
+    while n > 0 {
+        n -= 1
+        let entry = s.attachments.thumbnails[n]
+        if entry.route == s.reader.wanted && keys.contains(entry.key) { continue }
+        if s.split is .Some(pair) && entry.route == pair.peer.wanted && other.contains(entry.key) { continue }
+        let old = s.attachments.thumbnails.remove(n) ?? ChatThumbnail { key: "" }
+        if !old.image.is_none() { s.attachments.textures.push(old.image) }
+    }
+}
+
+fn upload_thumbnails(mut tray: Attachments, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let changed = false
+    for i in 0..tray.thumbnails.len() {
+        if tray.thumbnails[i].data.pixels.is_empty() { continue }
+        let pixels = std.mem.replace(mut tray.thumbnails[i].data.pixels, [])
+        let w = tray.thumbnails[i].data.width
+        let h = tray.thumbnails[i].data.height
+        tray.thumbnails[i].image = window.upload_image(pixels, w, h)
+        changed = true
+    }
+    changed
+}
+
+fn drain_thumbnail(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(pending) = s.attachments.thumbnail_request else { return false }
+    if tick && replies.try_recv() is .Ok(reply) {
+        let valid = !s.bots && s.reader.wanted == pending.route && thumbnail_keys(s.reader).contains(pending.key)
+        let answered = reply.route == "${THUMBNAIL_REQUEST}${pending.key}" && reply.ok && valid_thumbnail(reply.picture)
+        let .Some(item) = std.mem.replace(mut s.attachments.thumbnail_request, .None) else { return false }
+        if valid {
+            if answered { item.data = move reply.picture }
+            s.attachments.thumbnails.push(move item)
+        }
+        return false
+    }
+    cmds.after(std.time.millis(16), .Poll)
+    true
+}
+
+fn request_thumbnail(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) {
+    if !idle_reader(s) || s.pulse.pending || s.command_bots.pending || s.bot_link.pending is .Some ||
+        showing_picture(s) || s.menu != .Closed { return }
+    let key = next_thumbnail(s)
+    if key.is_empty() { return }
+    if requests.try_send("${THUMBNAIL_REQUEST}${key}") is .Ok {
+        s.attachments.thumbnail_request = .Some(ChatThumbnail { route: s.reader.wanted.clone(), key: move key })
+        cmds.after(std.time.millis(16), .Poll)
+    }
+}
+
+struct ThumbnailAnchor {
+    port: ui.Id
+    row: u64
+    message: str
+    offset: f32
+}
+
+fn hold_thumbnail_row(mut r: Reading, s: State, scene: ui.Scene<Msg>) {
+    if !s.jump_visible || !r.visible { return }
+    let .Some(page) = s.reader.reply else { return }
+    let id = history_id(page.route)
+    let .Some(port) = scene.rect_of(id) else { return }
+    let row = first_visible(scene, id, port.y, 0)
+    if row >= page.lines.len() || page.lines[row].message.is_empty() { return }
+    let .Some(rect) = scene.rect_of(id.index(row)) else { return }
+    r.thumbnail = .Some(ThumbnailAnchor {
+        port: id, row, message: page.lines[row].message.clone(), offset: scene.scroll_of(id) + rect.y - port.y
+    })
+}
+
+fn thumbnail_shift(anchor: ThumbnailAnchor, s: State, scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> f32 {
+    let .Some(page) = s.reader.reply else { return 0.0 }
+    if anchor.port != id || anchor.row >= page.lines.len() || page.lines[anchor.row].message != anchor.message { return 0.0 }
+    let .Some(rect) = scene.rect_of(id.index(anchor.row)) else { return 0.0 }
+    scene.scroll_of(id) + rect.y - port.y - anchor.offset
+}

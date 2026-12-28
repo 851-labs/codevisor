@@ -34,7 +34,7 @@ node apps/blood/dev.mjs frame --dev --no-build --settings --output tmp/evidence/
 
 The launcher reads the checkout's server port record and verifies the local process, boot, health and machine identity. It requests navigation and workspace sections and starts model discovery in the background. You can navigate while the picker loads or type a search before the models arrive. Reopen the picker to retry a failed lookup.
 
-Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It shows attachments on user messages and omits live generation, tool results and attributed messages from the initial page. Opening a delivered image requests its contents after rechecking the chat, message and attachment. The default worktree connection is read-only.
+Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes bounded text and image previews to the UI over private process pipes. It shows attachments on user messages and omits live generation, tool results and attributed messages from the initial page. Each image request rechecks the chat, message and attachment. The default worktree connection is read-only.
 
 Expand **Archived** to browse local project archives, ten at a time. The list includes up to 128 recent workspaces and 64 tabs per workspace. Select a row for its main tab, then use Command-1 through Command-9 or search for a tab in Command-K. Chat history is read-only even with `--live`. Terminals stay stopped and other files remain closed. Blood rechecks the archive and machine when opening a tab.
 
@@ -199,6 +199,8 @@ If a receipt is lost, Retry checks conversation history, session detail and queu
 Choose **+ → Files** to attach up to ten files, or **Photos** to filter the system file picker for images. A message can contain files alone. The client holds a temporary copy of each selection until you remove it, delivery is confirmed or the app closes. Uploads require `--live` and an explicit send. Retrying uses verified upload receipts from this run. The upload includes the file name and contents. The selected folder path stays local. Both clients shorten uploaded names over 210 UTF-8 bytes to leave room for server processing.
 
 Use `--attachment <path>` on a worktree run or frame to open with a file already attached. Repeat it for more files. Frames accept up to 32 MiB per file and never upload. Add `--opening` to a New Chat frame with `--harness` and `--model` to inspect pending messages. Add `--lightbox` with an attached image to inspect the image viewer. The output includes the image and its filename.
+
+When you select or capture a local worktree chat, Blood automatically requests thumbnails for up to eight recent images on its current page. It reads files up to 4 MiB from the verified local server and fits each thumbnail within 640×560 pixels. Larger or unavailable images keep their file labels. The full viewer loads separately when you open an image.
 
 Open an attached image to view it. Left and Right move through images in that message or draft. Double-click to zoom, then drag or scroll to pan. On macOS you can also pinch to zoom. Escape or ⌘W returns to the composer.
 

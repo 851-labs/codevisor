@@ -443,11 +443,15 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let (launch, live) = provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() == 2 && (args[0] == "--frame" || args[0] == "--frame-picture") {
+        if args.len() == 2 && (args[0] == "--frame" || args[0] == "--frame-picture" || args[0] == "--frame-thumbnails") {
+            let thumbnails = if args[0] == "--frame-thumbnails" {
+                let .Some(batch) = read_thumbnails()? else { return 2u8 }
+                move batch
+            } else { Vec.new<ChatThumbnail>() }
             let picture = if args[0] == "--frame-picture" { read_picture()? } else { PictureData {} }
             let frame = std.json.decode<Frame>(launch_input()?)?
             provide { SyntaxHost, ui.WindowHost, SystemAppearance } {
-                return render_frame(move frame, args[1], move picture)
+                return render_frame(move frame, args[1], move picture, move thumbnails)
             }
         }
         if args.len() > 0 && (args[0] == "--snapshot" || args[0] == "--reader") {

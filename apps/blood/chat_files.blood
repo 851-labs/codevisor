@@ -66,6 +66,11 @@ fn received_files(s: State, route: str, line: Line, width: f32, mut v: ui.View<M
             let picture = s.attachments.sent[i]
             let size = attachment_size(picture.width.to_f32(), picture.height.to_f32(), width - 40.0)
             user_image(file.id, file.name, picture.image, size, mut v)
+        } else if file.image && thumbnail_index(s.attachments, route, file.preview) is .Some(j) &&
+                  !s.attachments.thumbnails[j].image.is_none() {
+            let item = s.attachments.thumbnails[j]
+            let size = attachment_size(item.data.width.to_f32(), item.data.height.to_f32(), width - 40.0)
+            user_image(file.id, file.name, item.image, size, mut v)
         } else {
             user_chip(s.colors, file.id, file.name, width, mut v)
         }

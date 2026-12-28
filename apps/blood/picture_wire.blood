@@ -56,6 +56,21 @@ fn read_picture() -> PictureData needs { std.sys.Stdio } fails { std.sys.IoError
     PictureData { width, height, pixels: move pixels, levels: move levels }
 }
 
+fn read_thumbnails() -> Option<Vec<ChatThumbnail>> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let count = picture_bytes(1)?
+    if count.len() != 1 || count[0] == 0u8 || count[0].to_u64() > CHAT_THUMBNAIL_LIMIT { return .None }
+    let items = Vec.new<ChatThumbnail>()
+    for _ in 0..count[0].to_u64() {
+        let bytes = picture_bytes(36)?
+        let token = std.bytes.to_str(bytes.view_of()) ?? ""
+        if !picture_key(token) { return .None }
+        let data = read_picture()?
+        if !valid_thumbnail(data) { return .None }
+        items.push(ChatThumbnail { key: token.clone(), data: move data })
+    }
+    .Some(move items)
+}
+
 fn load_picture(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str("${route}\n"))?
     let picture = read_picture()?

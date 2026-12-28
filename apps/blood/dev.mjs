@@ -196,7 +196,12 @@ if (command === "test") {
       if (command === "frame") {
         if (values.timings)
           console.error("frame initialize %dms", Math.round(performance.now() - started))
-        await renderFrame(binary, cwd, values, navigation, { open, metal, verify: client?.verify })
+        await renderFrame(binary, cwd, values, navigation, {
+          open,
+          metal,
+          verify: client?.verify,
+          thumbnail: client?.thumbnail
+        })
       } else {
         let page
         if (values.tab !== undefined) {
@@ -219,6 +224,7 @@ if (command === "test") {
           await runReader(binary, cwd, input, open, {
             files: client.files,
             picture: client.picture,
+            thumbnail: client.thumbnail,
             original: client.original,
             workspaceOriginal: client.workspaceOriginal,
             close: () => client.close(),

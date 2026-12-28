@@ -72,6 +72,7 @@ export async function runReader(
     toggle,
     files,
     picture,
+    thumbnail,
     original,
     workspaceOriginal,
     close,
@@ -126,7 +127,8 @@ export async function runReader(
         if (route.startsWith("@workspace-picture:")) parts = await workspaceResponse(route, open)
         else if (route.startsWith("@workspace-original:"))
           parts = await originalResponse(route, workspaceOriginal)
-        else if (route.startsWith("@picture:")) parts = await pictureResponse(route, files, picture)
+        else if (route.startsWith("@picture:"))
+          parts = await pictureResponse(route, files, picture, thumbnail)
         else parts = await copyResponse(route, files, original, workspaceOriginal)
         if (child.stdin.destroyed) break
         for (const bytes of parts) child.stdin.write(bytes)

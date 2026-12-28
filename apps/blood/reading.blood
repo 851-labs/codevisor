@@ -8,6 +8,7 @@ struct Place {
 
 struct Reading {
     pages: Vec<Place> = []
+    thumbnail: Option<ThumbnailAnchor> = .None
     companion: ui.Id = ui.Id.none()
     visible: bool = false
     revealed: u64 = 0
@@ -86,6 +87,7 @@ fn scroll_end(scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> Option<f32> {
 }
 
 fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let thumbnail = std.mem.replace(mut reading.thumbnail, .None)
     if s.opening is .Some && s.workspace is .None && !s.bots {
         reading.visible = false
         return follow_opening(mut reading, mut scene)
@@ -106,6 +108,9 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     let held = current && reading.visible && s.activity.hold_scroll
     s.activity.hold_scroll = false
     let target = position(mut reading, s.reader.wanted, y, bottom)
+    if current && thumbnail is .Some(anchor) && target == y {
+        target = std.num.clamp(y + thumbnail_shift(anchor, s, scene, id, port), 0.0, bottom)
+    }
     if held { target = std.num.clamp(y, 0.0, bottom) }
     if earlier { target = std.num.clamp(y + bottom - previous, 0.0, bottom) }
     s.reader.prepended = false

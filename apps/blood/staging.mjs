@@ -13,8 +13,15 @@ const imagePixelLimit = 48_000_000
 const pictureEdge = 2048
 const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
 
+export const thumbnailWidth = 640
+export const thumbnailHeight = 560
+
 export function decodePicture(bytes) {
   return decodeRaster(bytes, pictureEdge, pictureEdge)
+}
+
+export function decodeThumbnail(bytes) {
+  return decodeRaster(bytes, thumbnailWidth, thumbnailHeight)
 }
 
 export async function reducePicture({ pixels, width, height }, size) {

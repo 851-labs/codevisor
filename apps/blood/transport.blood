@@ -116,6 +116,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
         let prefix = "@workspace-picture:"
         if route.starts_with("@picture:") || route.starts_with(prefix) {
             let picture = load_picture(route) ?? Reply { route: "@picture", ok: false }
+            if route.starts_with(THUMBNAIL_REQUEST) { picture.route = route.clone() }
             if route.starts_with(prefix) { picture.route = route[prefix.len()..route.len()].clone() }
             let _ = replies.send(move picture)
             continue
@@ -166,6 +167,8 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
+    defer retire_thumbnails(mut s)
+    if drain_thumbnail(mut s, replies, tick, mut cmds) { return }
     if project_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if bot_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if command_bot_tick(mut s, requests, replies, tick, mut cmds) { return }
@@ -268,12 +271,14 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         }
         pump(mut s.files_panel.read, requests, replies, false, mut cmds)
         finish_files(mut s.files_panel)
-        if !s.files_panel.read.pending { let _ = read_companion(mut s, requests, replies, false, mut cmds) }
+        if !s.files_panel.read.pending && !read_companion(mut s, requests, replies, false, mut cmds) {
+            request_thumbnail(mut s, requests, mut cmds)
+        }
     }
 }
 
 fn initial_reader_poll(s: State) -> bool {
-    s.inspection.status == .Queued ||
+    !next_thumbnail(s).is_empty() || s.inspection.status == .Queued ||
         (s.reader.raster && !s.reader.pending && !s.reader.wanted.is_empty() && s.reader.reply is .None)
 }
 
@@ -307,6 +312,10 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     while window.is_open() {
         retire_file_images(mut state)
         update_textures(mut state.attachments, mut window)
+        if upload_thumbnails(mut state.attachments, mut window) {
+            hold_thumbnail_row(mut reading, state, scene)
+            scene.invalidate()
+        }
         let scale = SystemAppearance.scale(host) * window.ui_scale()
         if scale > 0.0 && state.density != scale {
             state.density = scale
