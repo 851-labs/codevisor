@@ -1,6 +1,6 @@
 use super::*;
 use crate::{TranscriptEvent, rows};
-use gpui::{Focusable, px, size};
+use gpui::{Bounds, Focusable, point, px, size};
 use std::cell::Cell;
 
 const SESSION: &str = "7267a7f6-83cf-485b-b134-e5c41b88da77";
@@ -88,6 +88,30 @@ fn chat_find_waits_for_the_real_query_including_a_completed_empty_result() {
         cx.update(|window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
+            let pane = view.read(cx);
+            let viewport = pane.list.viewport_bounds();
+            let upper = pane
+                .search
+                .results
+                .current()
+                .and_then(|hit| pane.documents.get(&hit.id, cx))
+                .map(|text| text.bounds().bottom())
+                .unwrap_or(viewport.top());
+            let plate = Bounds::new(
+                point(viewport.right() - px(356.), upper + px(12.)),
+                size(px(340.), px(36.)),
+            )
+            .scale(window.scale_factor());
+            let gradients: Vec<_> = window
+                .painted_quads()
+                .iter()
+                .filter(|quad| quad.background.as_solid().is_none())
+                .map(|quad| quad.bounds)
+                .collect();
+            assert!(
+                gradients.contains(&plate),
+                "Expected {plate:?} in {viewport:?} for {query}, got {gradients:?}"
+            );
             assert_eq!(ready(window, cx).unwrap(), count == 0);
             window.refresh();
             window.draw(cx).clear(cx);

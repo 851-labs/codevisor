@@ -98,3 +98,56 @@ test "fence memo keys track syntax arrivals and only their own horizontal offset
     }
     assert s.fence_offsets.len() == 32 && s.fence_offsets[0].offset == 32.0
 }
+
+test "returning to the same fence result reveals it again after a manual pan" {
+    let start = std.text.repeat("long line ", 80)
+    let code = "${start}balcony"
+    let v = ui.View.new<Msg>(16, 420.0, 600.0)
+    let font = run_font(.Fence, 0, .Plain)
+    let target = test_view_target(0, code)
+    let lines = code.split("\n")
+    for extra in ["", "\n\nbalcony"] {
+        let s = find_chat_fixture("~~~js\n${code}\n~~~${extra}")
+        find_query(mut s, "balcony")
+        let found = fence_viewport(s, mut v, lines, font, 372.0, target, .Some(0), 0)
+        assert found.pan.offset > 300.0
+        remember_fence_pan(mut s.fence_offsets, FencePosition { target, offset: 13.0, match_id: found.match_id })
+        refresh_find(mut s, false)
+        assert fence_viewport(s, mut v, lines, font, 372.0, target, .Some(0), 0).pan.offset == 13.0
+        step_find(mut s.find, true)
+        if !extra.is_empty() { step_find(mut s.find, false) }
+        let back = fence_viewport(s, mut v, lines, font, 372.0, target, .Some(0), 0)
+        assert back.pan.offset == found.pan.offset
+        remember_fence_pan(mut s.fence_offsets, FencePosition { target, offset: 19.0, match_id: back.match_id })
+        let cmds = ui.Cmds.new<Msg>()
+        let generation = s.generation
+        find_action(mut s, generation, .Dismiss, mut cmds)
+        open_find(mut s, false, ui.Id.none(), mut cmds)
+        assert fence_viewport(s, mut v, lines, font, 372.0, target, .Some(0), 0).pan.offset == found.pan.offset
+    }
+}
+
+priv fn neighboring_answers(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box {}) { mut v =>
+        for route in ["chat", "neighbor"] {
+            v.col(route, ui.Box {}) { mut v =>
+                let line = Line { user: false, text: if route == "chat" { "~~~js\nred\n~~~" } else { "~~~js\ncat\n~~~" } }
+                cached_answer(s, mut v, line, 400.0, route, 0)
+            }
+        }
+    }
+}
+
+test "Find never marks a neighboring answer at identical fence coordinates" {
+    let scene = ui.Scene.new<Msg>(420.0, 600.0)
+    scene.prefer(.Instant)
+    let host = ui.FakeShell {}
+    let s = find_chat_fixture("~~~js\nred\n~~~")
+    find_query(mut s, "red")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, neighboring_answers)
+    for route in ["chat", "neighbor"] {
+        let row = ui.key("root").child(route).child("body").index(0).child("code").child("source").index(0).child("marked")
+        assert (scene.rect_of(row.child("current")) is .Some) == (route == "chat")
+        assert (scene.rect_of(row.child("line")) is .Some) == (route == "neighbor")
+    }
+}

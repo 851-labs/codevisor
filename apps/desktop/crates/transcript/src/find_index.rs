@@ -1,3 +1,4 @@
+mod folded;
 mod refresh;
 mod visible;
 
@@ -5,8 +6,7 @@ use crate::{
     model::Turn,
     rows::{Kind, Line, Row},
 };
-use icu_normalizer::DecomposingNormalizer;
-use icu_properties::{CodePointSetData, props::Diacritic};
+use folded::{Folded, Rendered, fold};
 use markdown::mdast::Node;
 use std::{
     collections::HashMap,
@@ -16,7 +16,7 @@ use std::{
 
 #[derive(Clone, Default)]
 pub(crate) struct Index {
-    cache: HashMap<String, (Weak<Turn>, Arc<str>)>,
+    cache: HashMap<String, (Weak<Turn>, Arc<Folded>)>,
 }
 
 #[derive(Debug, Default)]
@@ -144,12 +144,7 @@ impl Index {
                 continue;
             }
             let Some(text) = row.text() else { continue };
-            let entry = self.cache.entry(row.id.clone()).or_default();
-            if !entry.0.ptr_eq(&Arc::downgrade(&row.turn)) {
-                let plain = visible::row_text(row, text);
-                *entry = (Arc::downgrade(&row.turn), fold(&plain).into());
-            }
-            let count = entry.1.matches(&result.query).count();
+            let count = self.count_in(row, text, &result.query);
             if count == 0 {
                 continue;
             }
@@ -167,6 +162,20 @@ impl Index {
         self.cache.retain(|_, (turn, _)| turn.strong_count() > 0);
         result.active = start.unwrap_or_else(|| result.count.saturating_sub(1));
         (self, result)
+    }
+
+    fn count_in(&mut self, row: &Row, text: &str, query: &str) -> usize {
+        let turn = Arc::downgrade(&row.turn);
+        if let Some((cached, folded)) = self.cache.get(&row.id)
+            && cached.ptr_eq(&turn)
+        {
+            return folded.count(query);
+        }
+
+        let folded = Folded::new(&visible::row_text(row, text));
+        let count = folded.count(query);
+        self.cache.insert(row.id.clone(), (turn, Arc::new(folded)));
+        count
     }
 }
 
@@ -207,24 +216,10 @@ impl Results {
         let Some(row) = self.rows.iter().find(|r| r.id == id) else {
             return Vec::new();
         };
-        let mut offsets = Vec::with_capacity(text.len());
-        let mut normalized = String::new();
-        for (i, c) in text.char_indices() {
-            push_folded(&mut normalized, c);
-            offsets.resize(normalized.len(), i);
-        }
-        offsets.push(text.len());
-        normalized
-            .match_indices(&self.query)
+        Rendered::new(text)
+            .spans(&self.query)
             .zip(row.indices.clone())
-            .map(|((at, s), index)| {
-                let end = at + s.len();
-                let after_last = text.ceil_char_boundary(offsets[end - 1] + 1);
-                (
-                    offsets[at]..offsets[end].max(after_last),
-                    index == self.active,
-                )
-            })
+            .map(|(span, index)| (span, index == self.active))
             .collect()
     }
 }
@@ -237,30 +232,6 @@ fn findable(row: &Row) -> bool {
             .response()
             .is_some_and(|(response, _)| response == key),
         _ => false,
-    }
-}
-
-fn fold(text: &str) -> String {
-    if text.is_ascii() {
-        return text.to_ascii_lowercase();
-    }
-    let mut result = String::with_capacity(text.len());
-    for c in text.chars() {
-        push_folded(&mut result, c);
-    }
-    result
-}
-
-fn push_folded(result: &mut String, c: char) {
-    if c.is_ascii() {
-        result.push(c.to_ascii_lowercase());
-        return;
-    }
-    let diacritics = CodePointSetData::new::<Diacritic>();
-    for ch in DecomposingNormalizer::new_nfkd().normalize_iter(std::iter::once(c)) {
-        if ch.is_ascii() || !diacritics.contains(ch) {
-            result.extend(ch.to_lowercase());
-        }
     }
 }
 

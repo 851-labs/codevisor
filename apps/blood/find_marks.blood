@@ -61,7 +61,21 @@ fn current_row(marks: Vec<FindMark>, start: u64, end: u64) -> bool {
     false
 }
 
-fn paint_marks(colors: Palette, mut v: ui.View<Msg>, text: str, run: Run, marks: Vec<FindMark>, font: ui.Font, x: f32, pitch: f32, source: bool) {
+@derive(Copy, Eq) enum MatchSurface { Source, Answer, Fence }
+
+fn match_fill(colors: Palette, surface: MatchSurface, current: bool) -> ui.Color {
+    if surface == .Source {
+        return ui.Color.from_rgb(colors.action, if colors.dark { 0.46 } else { 0.28 })
+    }
+    let base = ink(if surface == .Fence { colors.fence } else { colors.surface })
+    if current {
+        return base.over_srgb(ink(if colors.dark { 0xff9230 } else { 0xff8d28 }), if colors.dark { 0.75 } else { 0.85 })
+    }
+    base.over_srgb(ink(if colors.dark { 0xffd600 } else { 0xffcc00 }), if colors.dark { 0.35 } else { 0.5 })
+}
+
+fn paint_marks(colors: Palette, mut v: ui.View<Msg>, text: str, run: Run, marks: Vec<FindMark>, font: ui.Font, x: f32, pitch: f32, surface: MatchSurface) {
+    let source = surface == .Source
     let i = intersecting(marks, run.start)
     while i < marks.len() && marks[i].span.start < run.end {
         let mark = marks[i]
@@ -69,11 +83,7 @@ fn paint_marks(colors: Palette, mut v: ui.View<Msg>, text: str, run: Run, marks:
         let end = std.num.min(run.end, mark.span.end)
         let left = v.measure_text(text[run.start..start], font)
         let right = v.measure_text(text[run.start..end], font)
-        let fill = if source {
-            ui.Color.from_rgb(colors.action, if colors.dark { 0.46 } else { 0.28 })
-        } else if mark.current {
-            ui.Color.from_rgb(if colors.dark { 0xff9f0a } else { 0xff9500 }, if colors.dark { 0.75 } else { 0.85 })
-        } else { ui.Color.from_rgb(if colors.dark { 0xffd60a } else { 0xffcc00 }, if colors.dark { 0.35 } else { 0.5 }) }
+        let fill = match_fill(colors, surface, mark.current)
         let inset: f32 = if source { 0.0 } else { 1.0 }
         let at = ui.Rect { x: x + left - inset, y: 0.0, w: std.num.max(1.0, right - left) + inset * 2.0, h: pitch }
         let _ = v.paint_rect(ui.PaintRect { at, fill, radius: if source { 0.0 } else { 3.0 } })
@@ -90,7 +100,7 @@ fn marked_source_line(colors: Palette, mut v: ui.View<Msg>, text: str, markdown:
             let b = ui.Box { h: .Fixed(16.0) }
             let lower = if i == 0 { 0u64 } else { rows[i - 1].end }
             let group = if current_row(marks, lower, run.end) { v.open_col("current", b) } else { v.open_col_ix(i, b) }
-            paint_marks(colors, mut v, text, run, marks, styles.font, 0.0, 16.0, true)
+            paint_marks(colors, mut v, text, run, marks, styles.font, 0.0, 16.0, .Source)
             if rows.len() == 1 { source_line(mut v, text, markdown, width, styles) }
             else { v.text("source", text[run.start..run.end], styles.plain) }
             v.end(move group)

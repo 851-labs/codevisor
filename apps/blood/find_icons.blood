@@ -20,10 +20,10 @@ fn prepare_find_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
         let changed = s.find_icons.disclosure.prepare(mut window, glyph, arrow, colors.surface, colors.body)
         return s.find_icons.close.prepare(mut window, "xmark", close, colors.surface, colors.body) || changed
     }
-    let step = if s.find.hits.is_empty() { colors.disabled_label } else { colors.body }
+    let step = if s.find.hits.is_empty() { colors.muted } else { colors.label }
     let search = SymbolStyle { points: 13.0, weight: 1u8, side: 18, ..style }
-    let changed = s.find_icons.search.prepare(mut window, "magnifyingglass", search, colors.glass, colors.secondary_label)
-    changed = s.find_icons.previous.prepare(mut window, "chevron.up", style, colors.glass, step) || changed
-    changed = s.find_icons.next.prepare(mut window, "chevron.down", style, colors.glass, step) || changed
-    s.find_icons.close.prepare(mut window, "xmark", style, colors.glass, colors.secondary_label) || changed
+    let changed = s.find_icons.search.prepare(mut window, "magnifyingglass", search, colors.toolbar, colors.muted)
+    changed = s.find_icons.previous.prepare(mut window, "chevron.up", style, colors.toolbar, step) || changed
+    changed = s.find_icons.next.prepare(mut window, "chevron.down", style, colors.toolbar, step) || changed
+    s.find_icons.close.prepare(mut window, "xmark", style, colors.toolbar, colors.composer_icon) || changed
 }
