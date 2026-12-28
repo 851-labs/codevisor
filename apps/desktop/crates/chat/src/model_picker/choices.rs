@@ -5,7 +5,8 @@ use crate::{
     config::{Catalog, Configuration, Modes},
 };
 
-use super::{Model, preferences::ModelKey, results::fold};
+use super::{Model, preferences::ModelKey};
+use desktop_ui::choices::search_key;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PickerKind {
@@ -94,7 +95,7 @@ impl Catalog {
                 }
             }
             if let Some(account) = harness.account_label(current.and_then(|a| a.account)) {
-                let keyword = fold(account);
+                let keyword = search_key(account);
                 for row in &mut menu.rows[first..] {
                     row.search.push(' ');
                     row.search.push_str(&keyword);
@@ -274,7 +275,7 @@ impl Row {
             _ => None,
         };
         Self {
-            search: fold(&format!("{title} {group} {detail} {keywords}")),
+            search: search_key(&format!("{title} {group} {detail} {keywords}")),
             title,
             group: group.to_owned(),
             detail: detail.to_owned(),

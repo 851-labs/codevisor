@@ -36,13 +36,14 @@ priv struct OverviewResults {
     rows: Vec<u64> = []
 }
 
-priv fn overview_results(nav: Navigation, query: str) -> OverviewResults {
+priv fn overview_results(nav: Navigation, raw: str) -> OverviewResults {
+    let query = PickerSearch.new(raw)
     let ordered = ordered_projects(nav, "")
     let results = OverviewResults {}
     for choice in ordered.choices {
         let .Some(i) = choice.index else { continue }
         results.total += 1
-        if matches(nav.projects[i].name, query) { results.rows.push(i) }
+        if query.matches(nav.projects[i].name) { results.rows.push(i) }
     }
     move results
 }

@@ -47,10 +47,10 @@ fn TabPage.filter(mut page: TabPage, move text: str) {
     page.cursor = 0
     page.reveal = true
     page.visible.clear()
-    let query = std.text.trim(page.query)
+    let query = PickerSearch.new(std.text.trim(page.query))
     for i in 0..page.choices.len() {
         let row = page.choices[i]
-        if matches(row.title, query) || matches(row.alias, query) { page.visible.push(i) }
+        if query.matches(row.title) || query.matches(row.alias) { page.visible.push(i) }
     }
 }
 

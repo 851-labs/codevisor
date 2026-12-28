@@ -1,4 +1,5 @@
 use desktop_core::ConnectionId;
+use desktop_ui::choices::search_key;
 use gpui::KeybindingKeystroke;
 use gpui_kit_assets::IconName;
 
@@ -44,7 +45,7 @@ impl Choice {
     pub(crate) fn new(title: impl Into<String>, glyph: impl Into<Glyph>) -> Self {
         let title = title.into();
         Self {
-            terms: vec![fold(&title)],
+            terms: vec![search_key(&title)],
             title,
             glyph: glyph.into(),
             workspace: None,
@@ -55,7 +56,7 @@ impl Choice {
     }
 
     pub(crate) fn alias(mut self, term: &str) -> Self {
-        self.terms.push(fold(term));
+        self.terms.push(search_key(term));
         self
     }
 
@@ -102,7 +103,7 @@ impl Choice {
                 self.subtitle.push_str(" · ");
             }
             self.subtitle.push_str(detail);
-            self.terms.push(fold(detail));
+            self.terms.push(search_key(detail));
         }
         self
     }
@@ -145,7 +146,7 @@ pub(super) struct Results {
 
 impl Results {
     pub fn filter(sections: &[Section], query: &str) -> Self {
-        let query = fold(query.trim());
+        let query = search_key(query.trim());
         let mut results = Self {
             rows: Vec::new(),
             items: Vec::new(),
@@ -154,7 +155,7 @@ impl Results {
         };
         let mut base = 0;
         for (section, group) in sections.iter().enumerate() {
-            let all = query.is_empty() || fold(&group.title).contains(&query);
+            let all = query.is_empty() || search_key(&group.title).contains(&query);
             let mut first = true;
             for (item, choice) in group.choices.iter().enumerate() {
                 if !all && !choice.terms.iter().any(|term| term.contains(&query)) {
@@ -244,42 +245,6 @@ impl Results {
             offset_in_item: gpui::px(top - self.offsets[item_ix]),
         })
     }
-}
-
-fn fold(text: &str) -> String {
-    if text.is_ascii() {
-        return text.to_ascii_lowercase();
-    }
-    let mut result = String::with_capacity(text.len());
-    for ch in text.chars().flat_map(char::to_lowercase) {
-        match ch {
-            '\u{0300}'..='\u{036f}' => continue,
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' => result.push('a'),
-            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => result.push('c'),
-            'ď' => result.push('d'),
-            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => result.push('e'),
-            'ĝ' | 'ğ' | 'ġ' | 'ģ' => result.push('g'),
-            'ĥ' => result.push('h'),
-            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ǐ' => result.push('i'),
-            'ĵ' => result.push('j'),
-            'ķ' => result.push('k'),
-            'ĺ' | 'ļ' | 'ľ' => result.push('l'),
-            'ñ' | 'ń' | 'ņ' | 'ň' => result.push('n'),
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ō' | 'ŏ' | 'ő' | 'ǒ' => result.push('o'),
-            'ŕ' | 'ŗ' | 'ř' => result.push('r'),
-            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => result.push('s'),
-            'ß' => result.push_str("ss"),
-            'ţ' | 'ť' | 'ț' => result.push('t'),
-            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ǔ' => {
-                result.push('u')
-            }
-            'ŵ' => result.push('w'),
-            'ý' | 'ÿ' | 'ŷ' => result.push('y'),
-            'ź' | 'ż' | 'ž' => result.push('z'),
-            _ => result.push(ch),
-        }
-    }
-    result
 }
 
 #[cfg(test)]
@@ -428,6 +393,37 @@ mod tests {
         assert_eq!(search("  "), [0, 1, 2]);
         assert!(search("Atlas Remote").is_empty());
         assert!(search("Finish Atlas").is_empty());
+    }
+
+    #[test]
+    fn multilingual_commands_match_their_original_actions_and_distinct_fields() {
+        let sections = [section(
+            "Places",
+            vec![
+                item("Việt Nam").details(["Straße", "Hà Nội"]),
+                item("VIE\u{302}\u{323}T map").alias("Άνοιξη"),
+                item("Κόσμος").details(["Łódź"]),
+                item("ø"),
+            ],
+        )];
+        let search = |query: &str| {
+            let results = Results::filter(&sections, query);
+            (0..results.items.len())
+                .filter_map(|cursor| results.selected(cursor))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(search("viet"), [0, 1]);
+        assert_eq!(search("việT"), [0, 1]);
+        assert_eq!(search("strasse"), [0]);
+        assert_eq!(search("hA Noi"), [0]);
+        assert_eq!(search("ΑΝΟΙΞΗ"), [1]);
+        assert_eq!(search("ΚΟΣΜΟΣ"), [2]);
+        assert_eq!(search("łodz"), [2]);
+        assert!(search("lodz").is_empty());
+        assert!(search("Nam Strasse").is_empty());
+        assert!(search("strasse ha").is_empty());
+        assert!(!search("ō").contains(&3));
+        assert_eq!(search("ø"), [3]);
     }
 
     #[test]

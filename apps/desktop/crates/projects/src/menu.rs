@@ -1,9 +1,8 @@
 mod keys;
 pub(crate) use keys::{Command, MenuHost, bindings, install};
 
+use desktop_ui::choices::search_key;
 use gpui::{ListAlignment, ListState, px};
-use icu_normalizer::DecomposingNormalizer;
-use icu_properties::{CodePointSetData, props::Diacritic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Move {
@@ -37,7 +36,7 @@ impl Default for Matches {
 impl Matches {
     pub fn new(keys: impl IntoIterator<Item = String>, query: &str) -> Self {
         let mut result = Self {
-            keys: keys.into_iter().map(|s| fold(&s)).collect(),
+            keys: keys.into_iter().map(|s| search_key(&s)).collect(),
             visible: Vec::new(),
             current: None,
             footer: false,
@@ -65,7 +64,7 @@ impl Matches {
 
     pub fn filter(&mut self, query: &str) {
         let trimmed = query.trim();
-        let query = fold(trimmed);
+        let query = search_key(trimmed);
         let terms: Vec<_> = query.split_whitespace().collect();
         self.visible.clear();
         self.visible.extend(
@@ -148,18 +147,6 @@ impl Matches {
             self.scroll.scroll_to_reveal_item(index);
         }
     }
-}
-
-fn fold(text: &str) -> String {
-    if text.is_ascii() {
-        return text.to_ascii_lowercase();
-    }
-    let diacritics = CodePointSetData::new::<Diacritic>();
-    DecomposingNormalizer::new_nfd()
-        .normalize_iter(text.chars())
-        .filter(|c| c.is_ascii() || !diacritics.contains(*c))
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 #[cfg(test)]

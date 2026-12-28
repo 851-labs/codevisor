@@ -9,6 +9,8 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     scroll::Scrollbar,
 };
+mod search;
+pub use search::search_key;
 mod status;
 pub use status::{announce, result_count};
 mod inline;

@@ -1,7 +1,5 @@
+use desktop_ui::choices::search_key;
 use std::collections::HashMap;
-
-use icu_normalizer::DecomposingNormalizer;
-use icu_properties::{CodePointSetData, props::Diacritic};
 
 use crate::navigation::{Cursor, Move, Navigation};
 
@@ -85,7 +83,7 @@ impl Results {
             self.visible.extend_from_slice(&self.ordered);
             return;
         }
-        let query = fold(&self.query);
+        let query = search_key(&self.query);
         let terms: Vec<_> = query.split_whitespace().collect();
         let models = self.menu.kind == PickerKind::Models;
         self.visible
@@ -237,16 +235,4 @@ impl PickerMenu {
         rows.splice(0..0, promoted.into_iter().map(|(_, item)| item));
         rows
     }
-}
-
-pub(super) fn fold(value: &str) -> String {
-    if value.is_ascii() {
-        return value.to_ascii_lowercase();
-    }
-    let accents = CodePointSetData::new::<Diacritic>();
-    DecomposingNormalizer::new_nfd()
-        .normalize_iter(value.chars())
-        .filter(|c| c.is_ascii() || !accents.contains(*c))
-        .flat_map(char::to_lowercase)
-        .collect()
 }

@@ -45,7 +45,7 @@ Click a relative Markdown link in a chat to preview a text file in the same veri
 
 On macOS the launcher uses Blood's shader reload API to tune glyph coverage for the native font. It checks the two Metal source files in the pinned UI package before loading them, leaving the package unchanged. Other package versions, unavailable sources and large initial snapshots use the standard Blood renderer.
 
-Press Command-K to search commands, workspaces and active local bots. Type a command, section, workspace, project or bot name. Use the arrow keys or Control-N/J and Control-P/K to move. Home and End jump to the first and last results. Press Return to choose or use a visible command’s shortcut. Escape or a second Command-K dismisses the palette. Opening a workspace returns to its last visited tab in this window.
+Press Command-K to search commands, workspaces and active local bots. Type a command, section, workspace, project or bot name. Search ignores case and common accents, so `viet` finds `Việt` and `strasse` finds `Straße`. Use the arrow keys or Control-N/J and Control-P/K to move. Home and End jump to the first and last results. Press Return to choose or use a visible command’s shortcut. Escape or a second Command-K dismisses the palette. Opening a workspace returns to its last visited tab in this window.
 
 Go to Bot works from both Code and Bots, including bots in collapsed sections. From Code, Blood checks the selected bot on the worktree server before switching. In Bots, searching and dismissing the palette keeps your thread open. Browsing bots works without `--live`.
 
