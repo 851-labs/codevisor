@@ -1,0 +1,176 @@
+namespace codevisor
+
+struct BotOption {
+    owner: u64
+    index: u64
+    title: str
+    heading: str = ""
+    selected: bool
+}
+
+fn bot_option_title(items: Vec<OptionItem>, key: str) -> str {
+    for item in items {
+        if item.id == key { return item.name.clone() }
+    }
+    "Select…"
+}
+
+fn bot_parameter(b: BotForm, field: ModelParameter) -> str {
+    for p in b.parameters {
+        if p.field == field.field { return p.value.clone() }
+    }
+    field.current.clone()
+}
+
+priv fn add_bot_options(mut rows: Vec<BotOption>, options: Vec<OptionItem>, selected: str, search: PickerSearch, owner: u64, group: str) {
+    let all = !group.is_empty() && search.matches(group)
+    let first = rows.len()
+    for i in 0..options.len() {
+        let item = options[i]
+        if !all && !search.matches(item.name) && !search.matches(item.id) { continue }
+        let heading = if rows.len() == first { group.clone() } else { "" }
+        rows.push(BotOption { owner, index: i, title: item.name.clone(), heading, selected: item.id == selected })
+    }
+}
+
+fn bot_options(b: BotForm, query: str) -> Vec<BotOption> {
+    let search = PickerSearch.new(query)
+    let rows = Vec.new<BotOption>()
+    if b.picker == .Models {
+        for i in 0..b.catalog.len() {
+            let p = b.catalog[i]
+            if b.harness == p.id {
+                add_bot_options(mut rows, p.models, b.model, search, i, p.name)
+            } else {
+                add_bot_options(mut rows, p.models, "", search, i, p.name)
+            }
+        }
+    } else if b.selected is .Some(p) {
+        if b.picker == .Effort { add_bot_options(mut rows, p.efforts, p.effort, search, 0, "") }
+        else if b.picker is .Parameter { index } && index < p.parameters.len() {
+            let field = p.parameters[index]
+            add_bot_options(mut rows, field.options, bot_parameter(b, field), search, index, "")
+        }
+    }
+    move rows
+}
+
+fn bot_menu_id() -> ui.Id {
+    ui.key("root").child("bot-options").child("place").child("menu")
+}
+
+fn bot_menu_key(picker: BotPicker) -> str {
+    if picker is .Parameter { index } { return "field-${index}" }
+    if picker == .Models { "model" } else { "effort" }
+}
+
+fn bot_menu_anchor(picker: BotPicker) -> ui.Id {
+    ui.key("root").child("bot-form").child("sheet").child("scroll").child("fields")
+        .child("models").child(bot_menu_key(picker)).child("choice")
+}
+
+fn open_bot_picker(mut b: BotForm, picker: BotPicker, mut cmds: ui.Cmds<Msg>) {
+    if b.models != .Ready || b.selected is .None || b.picker != .None { return }
+    b.picker = picker
+    b.query = ""
+    b.options = bot_options(b, "")
+    if b.options.is_empty() { b.picker = .None; return }
+    b.cursor = 0
+    for i in 0..b.options.len() {
+        if b.options[i].selected { b.cursor = i; break }
+    }
+    b.version += 1
+    b.reveal = true
+    cmds.focus(bot_menu_id().child("filter").child("search"))
+}
+
+fn close_bot_picker(mut b: BotForm, mut cmds: ui.Cmds<Msg>) {
+    let anchor = bot_menu_anchor(b.picker)
+    b.picker = .None
+    b.query = ""
+    b.options.clear()
+    b.version += 1
+    b.reveal = false
+    b.anchor = .None
+    cmds.focus(anchor.child("button"))
+}
+
+fn bot_picker_action(mut s: State, move action: BotFormAction, mut cmds: ui.Cmds<Msg>) {
+    let n = s.bot_form.options.len()
+    match move action {
+        .Query { query } => {
+            s.bot_form.options = bot_options(s.bot_form, query)
+            s.bot_form.query = move query
+            s.bot_form.cursor = 0
+            s.bot_form.version += 1
+            s.bot_form.reveal = true
+        }
+        .Move { next } => {
+            if n == 0 { return }
+            let i = s.bot_form.cursor
+            if next && i + 1 < n { s.bot_form.cursor += 1 }
+            else if !next && i > 0 { s.bot_form.cursor -= 1 }
+            s.bot_form.reveal = true
+        }
+        .Hover { row, version } => {
+            if row < n && version == s.bot_form.version { s.bot_form.cursor = row }
+        }
+        .Pick { row, version } => {
+            if row < n && version == s.bot_form.version { accept_bot_option(mut s, row, mut cmds) }
+        }
+        .Accept => {
+            let row = s.bot_form.cursor
+            if row < n { accept_bot_option(mut s, row, mut cmds) }
+        }
+        _ => ()
+    }
+}
+
+priv fn accept_bot_option(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    let picker = s.bot_form.picker
+    let row = s.bot_form.options[i].clone()
+    close_bot_picker(mut s.bot_form, mut cmds)
+    if row.selected { return }
+    s.bot_form.note = ""
+    if picker == .Models {
+        if row.owner >= s.bot_form.catalog.len() { return }
+        let p = s.bot_form.catalog[row.owner]
+        if row.index >= p.models.len() { return }
+        let owner = p.id.clone()
+        let model = p.models[row.index].id.clone()
+        bot_selection(mut s, owner, model)
+        cmds.focus(bot_name_field())
+    } else if std.mem.replace(mut s.bot_form.selected, .None) is .Some(selected) {
+        let p = move selected
+        if picker == .Effort && row.index < p.efforts.len() {
+            p.effort = p.efforts[row.index].id.clone()
+        } else if picker is .Parameter { index } && index < p.parameters.len() {
+            let field = p.parameters[index]
+            if row.index < field.options.len() {
+                let picks = Vec.new<ParameterPick>()
+                for choice in s.bot_form.parameters {
+                    if choice.field != field.field { picks.push(choice.clone()) }
+                }
+                let value = field.options[row.index].id.clone()
+                picks.push(ParameterPick { field: field.field.clone(), value })
+                s.bot_form.parameters = move picks
+            }
+        }
+        s.bot_form.selected = .Some(move p)
+    }
+}
+
+fn follow_bot_options(mut b: BotForm, mut scene: ui.Scene<Msg>) -> bool {
+    if b.picker == .None { return false }
+    let anchor = scene.rect_of(bot_menu_anchor(b.picker))
+    if anchor != b.anchor {
+        b.anchor = anchor
+        b.reveal = true
+        scene.invalidate()
+        return true
+    }
+    if !b.reveal { return false }
+    b.reveal = false
+    if b.cursor >= b.options.len() { return false }
+    reveal_row(bot_menu_id().child("results"), "option-${b.cursor}", 0.0, b.cursor == 0, mut scene) ?? false
+}

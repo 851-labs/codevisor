@@ -62,7 +62,7 @@ fn cancel_bot_jump(mut s: State) {
     refresh_commands(mut s)
 }
 
-priv fn open_chosen_bot(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) -> bool {
+fn open_chosen_bot(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) -> bool {
     if !valid_bot_rows(reply.bots) || reply.selected_bot.is_empty() { return false }
     for row in reply.bots {
         if row.id != reply.selected_bot || row.archived { continue }
@@ -105,7 +105,7 @@ fn command_bot_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.
     }
     if !s.command_bots.pending {
         if s.command_bots.wanted.is_empty() { return false }
-        if s.pulse.pending || !idle_reader(s) {
+        if s.pulse.pending || s.bot_link.pending is .Some || !idle_reader(s) {
             cmds.after(std.time.millis(32), .Poll)
             return false
         }

@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy) enum SearchSource { NewTab { passive: bool }, Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Parameters, Harnesses, Commands }
+@derive(Copy) enum SearchSource { BotOptions, NewTab { passive: bool }, Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Parameters, Harnesses, Commands }
 
 priv fn arrow_message(commands: bool, next: bool) -> Msg {
     if commands { .Commands { action: .Move { next } } } else { .MovePicker { next } }
@@ -20,7 +20,7 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
     let commands = source is .Commands || source is .NewTab
     let projects = source is .Projects || source is .Locations
     let parameter = source is .Parameters
-    let catalog = parameter || source is .Models
+    let catalog = parameter || source is .Models || source is .BotOptions
     let palette = source is .Commands
     let dark_picker = (catalog || projects || palette) && s.colors.dark
     let field = if dark_picker {
@@ -69,6 +69,10 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
                 v.describe_pane_title("Search new tab options")
                 tab_picker_keys(s, mut v)
             }
+        } else if source is .BotOptions {
+            let generation = s.bot_form.generation
+            v.field("search", "Search", query, spec, |move text| .BotSetup { generation, action: .Query { query: move text } })
+            bot_menu_keys(s.bot_form, mut v)
         } else if source is .Commands {
             v.field("search", "Search commands and workspaces…", query, spec, |move text| .Commands { action: .Filter { query: move text } })
             v.describe_pane_title("Command palette")

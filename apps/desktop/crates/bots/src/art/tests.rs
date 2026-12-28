@@ -21,6 +21,24 @@ fn still() -> Arc<RenderImage> {
     desktop_ui::raster::raster(pixel).unwrap()
 }
 
+#[cfg(feature = "ui-frames")]
+#[test]
+fn frame_portraits_wait_for_the_right_image_and_stop_on_permanent_failure() {
+    let mut cache = local_cache();
+    let look = mascot("mint");
+    let key = Picture::new(&look, Pose::Portrait);
+    cache.images.put(
+        Picture::new(&look, Pose::Figure),
+        Entry::Ready(Asset::Still(still())),
+    );
+    cache.images.put(key.clone(), loading());
+    assert!(!cache.frame_portrait_ready(&look).unwrap());
+    cache.images.put(key.clone(), Entry::Unavailable);
+    assert!(cache.frame_portrait_ready(&look).is_err());
+    cache.images.put(key, Entry::Ready(Asset::Still(still())));
+    assert!(cache.frame_portrait_ready(&look).unwrap());
+}
+
 #[test]
 fn a_local_portrait_shares_an_in_flight_request_and_settles_after_failure() {
     let mut cache = local_cache();

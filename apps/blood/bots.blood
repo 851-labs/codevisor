@@ -147,6 +147,10 @@ priv fn step_bot(list: BotList, next: bool) -> Option<u64> {
     .None
 }
 
+fn can_refresh_bots(s: State) -> bool {
+    s.bots && s.navigation.bot_access && s.directory.thread.is_empty() && s.directory.phase != .Loading
+}
+
 fn bot_action(mut s: State, move action: BotAction) {
     if !s.bots || !s.navigation.bot_access || s.menu != .Closed { return }
     if action is .Reload {

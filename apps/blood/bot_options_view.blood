@@ -1,0 +1,81 @@
+namespace codevisor
+
+fn bot_menu_keys(b: BotForm, mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { ctrl: true }
+    v.on_key(.Down, ui.Mods {}, b.message(.Move { next: true }))
+    v.on_key(.Up, ui.Mods {}, b.message(.Move { next: false }))
+    v.on_key(.Char { ch: 'n' }, ctrl, b.message(.Move { next: true }))
+    v.on_key(.Char { ch: 'p' }, ctrl, b.message(.Move { next: false }))
+    v.on_key(.Char { ch: 'j' }, ctrl, b.message(.Move { next: true }))
+    v.on_key(.Char { ch: 'k' }, ctrl, b.message(.Move { next: false }))
+    v.on_key(.Enter, ui.Mods {}, b.message(.Accept))
+}
+
+priv fn menu_size(b: BotForm) -> ui.Size {
+    let w: f32 = if b.picker == .Models { 324.0 } else { 220.0 }
+    let h = 41.0 + b.options.len().to_f32() * 24.0
+    if b.options.is_empty() { h = 97.0 }
+    for i in 0..b.options.len() {
+        if !b.options[i].heading.is_empty() { h += if i == 0 { 27.0 } else { 38.0 } }
+    }
+    ui.Size { w, h: std.num.min(430.0, h) }
+}
+
+fn bot_menu_view(s: State, mut v: ui.View<Msg>) {
+    let b = s.bot_form
+    let size = ui.Size { w: v.width(), h: v.height() }
+    let rect = picker_bounds(b.anchor, size, menu_size(b), 4.0)
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("bot-options", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.key(.Escape, ui.Mods {}, b.message(.Cancel))
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(b.message(.Cancel))
+        v.decorative()
+        v.stack("place", ui.Box { h: .Fill, pad: ui.Insets { top: rect.y, left: rect.x } }) { mut v =>
+            let shadow = v.style(ui.Style { radius: 16.0, shadow_blur: 22.0, shadow_dy: 5.0, shadow_alpha: 0.23 })
+            v.rect("shadow", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), style: shadow })
+            let menu = choice_panel(s.colors, mut v)
+            let pad = ui.Insets { left: 5.0, top: 5.0, right: 5.0, bottom: 4.0 }
+            v.col("menu", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: menu }) { mut v =>
+                chooser_search(s, b.query, .BotOptions, mut v)
+                v.spacer("gap", .Fill, .Fixed(4.0))
+                if b.options.is_empty() {
+                    v.row("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        label(mut v, "text", "No matching options", 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+                    }
+                } else {
+                    v.scroll("results", ui.Box { h: .Fill }) { mut v =>
+                        for i in 0..b.options.len() { bot_menu_option(s, i, rect.w, mut v) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn bot_menu_option(s: State, row: u64, width: f32, mut v: ui.View<Msg>) {
+    let item = s.bot_form.options[row]
+    let version = s.bot_form.version
+    let generation = s.bot_form.generation
+    let active = row == s.bot_form.cursor
+    if !item.heading.is_empty() {
+        if row > 0 { choice_divider(row, s.colors, mut v) }
+        let pad = ui.Insets { left: 31.0, top: 4.0 }
+        v.row("group-${row}", ui.Box { h: .Fixed(27.0), align: .Center, pad }) { mut v =>
+            compact(mut v, "heading", item.heading, 12.0, ui.FACE_REGULAR, width - 49.0, s.colors.group_title)
+            v.describe_heading()
+        }
+    }
+    let style = selection(s.colors, mut v, active)
+    let pad = ui.Insets { left: 11.0 }
+    v.row("option-${row}", ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
+        v.on_click(.BotSetup { generation, action: .Pick { row, version } })
+        describe_choice(mut v, item.title, item.selected)
+        choice_check(s, item.selected, mut v)
+        single_line(mut v, "title", item.title, 13.0, width - 49.0, s.colors.choice_text)
+    }
+    v.on_input(|move event| {
+        if event.kind is .Move && !active { return .Send(.BotSetup { generation, action: .Hover { row, version } }) }
+        .Pass
+    })
+}

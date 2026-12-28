@@ -5,6 +5,7 @@ const badgeSide = 18
 const choiceSide = 2 * badgeSide
 const makeup = { blush: false, freckles: false, lashes: false }
 const source = new URL("../../packages/bot-mascot/dist/index.js", import.meta.url)
+const serverRequire = createRequire(new URL("../server/package.json", import.meta.url))
 
 export function drawing(look, library) {
   if (!look || typeof look.color !== "string") return undefined
@@ -73,13 +74,39 @@ async function renderRows(rows, bots, head, designs) {
   }
 }
 
-async function renderMascot(library, config, side, head) {
-  const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
+export async function renderMascot(library, config, side, head) {
+  const sharp = serverRequire("sharp")
   const viewBox = head ? library.portraitViewBox(config.hat) : library.FIGURE_VIEW_BOX
   const svg = library.renderBotMascotSvg({ ...config, viewBox, size: 384 })
   const image = sharp(Buffer.from(svg)).ensureAlpha()
   if (!head) return (await image.resize(side, side).raw().toBuffer()).toString("base64")
   return croppedPortrait(sharp, image, side)
+}
+
+export async function renderSwatch(colors, side) {
+  const sharp = serverRequire("sharp")
+  const radius = side / 2
+  const valid = colors.length > 0 && colors.every((hex) => /^#[0-9a-f]{6}$/i.test(hex))
+  if (!valid) throw new Error("Invalid mascot swatch")
+
+  const { paint, gradient } = swatchFill(colors)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">
+    ${gradient}
+    <circle cx="${radius}" cy="${radius}" r="${radius}" fill="${paint}"/>
+  </svg>`
+  const pixels = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer()
+  return pixels.toString("base64")
+}
+
+function swatchFill(colors) {
+  if (colors.length === 1) return { paint: colors[0], gradient: "" }
+
+  const stops = colors.map((hex, index) => {
+    const offset = index / (colors.length - 1)
+    return `<stop offset="${offset}" stop-color="${hex}"/>`
+  })
+  const gradient = `<linearGradient id="fill" x2="0" y2="1">${stops.join("")}</linearGradient>`
+  return { paint: "url(#fill)", gradient }
 }
 
 async function centeredSamples(sharp, image, size) {

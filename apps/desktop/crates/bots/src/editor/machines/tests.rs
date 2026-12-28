@@ -147,6 +147,33 @@ fn only_a_create_uses_a_connected_peer_as_the_write_client() {
 }
 
 #[test]
+fn editor_icons_follow_the_confirmed_machine_when_targets_change() {
+    let home = Client::new("https://home.invalid", None).unwrap();
+    let peer = Client::new("https://peer.invalid", None).unwrap();
+    let mut host = EditorHost::default();
+    host.set(
+        BotEditorOptions::default()
+            .with_machine("here", home.clone())
+            .with_machine("peer", peer.clone()),
+    );
+    let (_, live) = host.snapshot(&home);
+    let studio = serde_json::from_value(json!({
+        "id": "here", "name": "Studio", "machineId": "first", "icon": "macstudio"
+    }))
+    .unwrap();
+    let source = Route::home(home, studio, live).unwrap();
+    let destination = serde_json::from_value(json!({
+        "id": "peer", "name": "Laptop", "icon": "laptopcomputer", "isCurrent": false, "online": true
+    }))
+    .unwrap();
+    assert_eq!(
+        source.peer(&destination, peer).unwrap().icon(),
+        Some("laptopcomputer")
+    );
+    assert_eq!(source.icon(), Some("macstudio"));
+}
+
+#[test]
 fn open_sheets_follow_connection_lifetimes_without_losing_unrelated_routes() {
     let home = Client::new("https://home.invalid", None).unwrap();
     let peer = Client::new("https://peer.invalid", None).unwrap();

@@ -95,6 +95,7 @@ impl LiveRoutes {
 pub(in crate::editor) struct Identity {
     id: String,
     name: String,
+    icon: Option<String>,
     machine_id: Option<String>,
 }
 
@@ -124,6 +125,7 @@ impl Instance {
 struct Endpoint {
     id: String,
     name: String,
+    icon: Option<String>,
     label: Option<String>,
     client: Client,
     instance: Instance,
@@ -157,6 +159,7 @@ impl Route {
             home: Endpoint {
                 id: machine.id,
                 name: machine.name,
+                icon: machine.icon,
                 label: None,
                 client,
                 instance,
@@ -174,6 +177,7 @@ impl Route {
         route.peer = Some(Endpoint {
             id: to.id.clone(),
             name: to.name.clone(),
+            icon: to.icon.clone(),
             label: to.label.clone(),
             instance: self.live.instance(&to.id, &client)?,
             client,
@@ -213,6 +217,10 @@ impl Route {
 
     fn target(&self) -> &Endpoint {
         self.peer.as_ref().unwrap_or(&self.home)
+    }
+
+    pub(in crate::editor) fn icon(&self) -> Option<&str> {
+        self.target().icon.as_deref()
     }
 
     pub(crate) fn id(&self) -> &str {

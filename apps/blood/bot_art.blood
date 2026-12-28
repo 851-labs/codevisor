@@ -22,7 +22,7 @@ fn bot_pixels(text: str, size: u64) -> Vec<u8> {
     move data
 }
 
-priv fn texture(mut window: ui.Window, base64: str, w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
+fn bot_texture(mut window: ui.Window, base64: str, w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
     let data = bot_pixels(base64, w * h * 4)
     if data.is_empty() { return ui.ImageId.none() }
     window.upload_image(data, w, h)
@@ -42,14 +42,14 @@ priv fn release_list(mut list: BotList, mut window: ui.Window) needs { ui.Window
 priv fn replace_list(mut list: BotList, mut window: ui.Window, style: BotArtwork) needs { ui.WindowHost } {
     release_list(mut list, mut window)
     list.images.compact = style == .Badge
-    list.images.crew = texture(mut window, list.crew, 608, 304)
+    list.images.crew = bot_texture(mut window, list.crew, 608, 304)
     list.crew = ""
     for i in 0..list.rows.len() {
         let side = list.rows[i].side
         let image = if style == .Badge && !list.rows[i].badge.is_empty() {
-            texture(mut window, list.rows[i].badge, 18, 18)
+            bot_texture(mut window, list.rows[i].badge, 18, 18)
         } else if side <= 96 && side > 0 {
-            texture(mut window, list.rows[i].figure, side, side)
+            bot_texture(mut window, list.rows[i].figure, side, side)
         } else { ui.ImageId.none() }
         list.images.figures.push(image)
         if style == .Directory { list.rows[i].figure = "" }
@@ -82,8 +82,8 @@ fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
         }
     }
     if update && s.reader.reply is .Some(loaded) {
-        s.directory.images.portrait = texture(mut window, loaded.portrait, 88, 88)
-        s.directory.images.peer = texture(mut window, loaded.peer_portrait, 88, 88)
+        s.directory.images.portrait = bot_texture(mut window, loaded.portrait, 88, 88)
+        s.directory.images.peer = bot_texture(mut window, loaded.peer_portrait, 88, 88)
         s.directory.images.owner = loaded.route.clone()
         if std.mem.replace(mut s.reader.reply, .None) is .Some(result) {
             let saved = move result
@@ -96,13 +96,15 @@ fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
     changed || menu
 }
 
-fn empty_bots(colors: Palette, crew: ui.ImageId, width: f32, mut v: ui.View<Msg>) {
+fn empty_bots(s: State, width: f32, mut v: ui.View<Msg>) {
+    let colors = s.colors
+    let crew = s.directory.images.crew
     let text = "Bots are assistants that stick around. Give each one a name and a look, then message it any time."
     let w = std.num.min(360.0, width)
     let font = ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
     let style = v.style(ui.Style { color: .Some(ink(colors.secondary_label)), font })
     v.col("empty", ui.Box { align: .Center }) { mut v =>
-        if !crew.is_none() {
+        if !crew.is_none() && v.height() >= 368.0 {
             v.image("crew", ui.Size { w: 304.0, h: 152.0 }, crew)
         } else { symbol(mut v, "symbol", "sparkles", 40.0, 48.0, colors.blank_icon) }
         v.spacer("above", .Fill, .Fixed(18.0))
@@ -110,7 +112,11 @@ fn empty_bots(colors: Palette, crew: ui.ImageId, width: f32, mut v: ui.View<Msg>
         v.spacer("below", .Fill, .Fixed(8.0))
         let rows = prompt_rows(mut v, text, font, w)
         for i in 0..rows.len() {
-            v.text_box("line-${i}", text[rows[i].start..rows[i].end], .Fixed(w), .Fixed(16.0), style)
+            v.text_box("line-${i}", text[rows[i].start..rows[i].end], .Fixed(w), .Fixed(17.0), style)
+        }
+        if s.navigation.bot_access {
+            v.spacer("gap", .Fill, .Fixed(24.0))
+            bot_pill(colors, "new-bot", "New Bot", 100.0, .Primary, true, .NewBot { generation: s.generation }, mut v, 32.0)
         }
     }
 }

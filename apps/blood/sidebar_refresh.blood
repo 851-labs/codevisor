@@ -152,7 +152,7 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             }
         }
     } else if now >= s.pulse.due && !s.navigation.workspaces.is_empty() &&
-            (sidebar_in_use(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() {
+            (sidebar_in_use(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() && s.bot_link.pending is .None && s.bot_link.jobs.is_empty() {
         s.pulse.pending = requests.try_send("@sidebar") is .Ok
         if !s.pulse.pending { s.pulse.due = now + 1000 }
     }

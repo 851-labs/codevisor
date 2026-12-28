@@ -1,0 +1,239 @@
+namespace codevisor
+
+priv fn bot_test_provider(model: str = "alpha") -> Provider {
+    Provider {
+        id: "garden", name: "Garden", configured: model.clone()
+        models: [OptionItem { id: "alpha", name: "Alpha" }, OptionItem { id: "beta", name: "Beta" }]
+        efforts: [OptionItem { id: "low", name: "Low" }, OptionItem { id: "high", name: "High" }]
+        effort: "high"
+    }
+}
+
+priv fn bot_test_state(live: bool = false) -> State {
+    let b = BotForm {
+        generation: 2, key: "editor", visit: 7, live, models: .Ready
+        harness: "garden", model: "alpha", catalog: [bot_test_provider()]
+        selected: .Some(bot_test_provider()), look: BotLook { color: "lilac" }
+    }
+    b.name.value = "  Mint  "
+    State {
+        navigation: Navigation { bot_access: true, machine: "Local", symbol: "macmini" }
+        bots: true, menu: .BotEditor, bot_form: move b
+    }
+}
+
+priv fn bot_reply_job(kind: BotWork, visit: u64 = 7) -> BotJob {
+    BotJob { kind, generation: 2, visit, payload: "" }
+}
+
+priv fn bot_picture_response(portrait: str) -> Reply {
+    let look = BotLook { color: "lilac", hat: "beanie" }
+    let artwork = BotArtworkPage { look: move look, portrait: portrait.clone() }
+    Reply { ok: true, route: "@bot-form", key: "editor", artwork: .Some(move artwork) }
+}
+
+test "Done returns focus to the name field only when the current portrait is accepted" {
+    let s = bot_test_state()
+    s.bot_form.panel = .Some(MascotPanel { generation: 7 })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_bot_work(mut s, bot_reply_job(.Artwork, 6), bot_picture_response("late"), mut cmds)
+    assert s.bot_form.artwork is .None && cmds.is_empty()
+    finish_bot_work(mut s, bot_reply_job(.Artwork), bot_picture_response(""), mut cmds)
+    assert s.bot_form.artwork is .Some && cmds.is_empty()
+    finish_bot_work(mut s, bot_reply_job(.Artwork), bot_picture_response("done"), mut cmds)
+    assert cmds.pop() is .Some(.Focus { key }) && key == bot_name_field()
+    assert s.bot_form.model == "alpha" && s.bot_form.name.value == "  Mint  "
+}
+
+test "disabled and marked names cannot enqueue a bot creation even through a direct action" {
+    let s = bot_test_state()
+    let cmds = ui.Cmds.new<Msg>()
+    bot_form_action(mut s, 2, .Create, mut cmds)
+    assert s.bot_link.jobs.is_empty() && !s.bot_form.saving
+    s.bot_form.live = true
+    s.bot_form.name.marked_line = "n"
+    bot_form_action(mut s, 2, .Create, mut cmds)
+    assert s.bot_link.jobs.is_empty() && !s.bot_form.saving
+    s.bot_form.name.marked_line = ""
+    bot_form_action(mut s, 1, .Create, mut cmds)
+    assert s.bot_link.jobs.is_empty()
+    bot_form_action(mut s, 2, .Create, mut cmds)
+    bot_form_action(mut s, 2, .Create, mut cmds)
+    bot_form_action(mut s, 2, .Cancel, mut cmds)
+    assert s.bot_link.jobs.len() == 1 && s.bot_form.saving && s.bot_form.name.read_only
+    assert s.bot_link.jobs[0].kind == .Create && s.menu == .BotEditor
+}
+
+test "an uncertain response freezes the exact draft for checking again" {
+    let s = bot_test_state(true)
+    let cmds = ui.Cmds.new<Msg>()
+    submit_bot(mut s)
+    let payload = s.bot_link.jobs[0].payload.clone()
+    let reply = Reply { route: "@bot-form", ok: false, reason: "unconfirmed" }
+    finish_bot_work(mut s, bot_reply_job(.Create), move reply, mut cmds)
+    assert !s.bot_form.saving && s.bot_form.uncertain && s.bot_form.name.read_only
+    bot_form_action(mut s, 2, .EditLook, mut cmds)
+    bot_form_action(mut s, 2, .Choose { picker: .Models }, mut cmds)
+    assert s.bot_form.panel is .None && s.bot_form.picker == .None
+    submit_bot(mut s)
+    assert s.bot_link.jobs.len() == 2 && s.bot_link.jobs[1].payload == payload
+}
+
+test "picker changes isolate the selected provider and require new settings for another model" {
+    let s = bot_test_state()
+    let cmds = ui.Cmds.new<Msg>()
+    bot_form_action(mut s, 2, .Choose { picker: .Effort }, mut cmds)
+    bot_form_action(mut s, 2, .Query { query: "low" }, mut cmds)
+    bot_form_action(mut s, 2, .Accept, mut cmds)
+    assert s.bot_form.selected is .Some(p) && p.effort == "low"
+    assert s.bot_form.catalog[0].effort == "high"
+    bot_form_action(mut s, 2, .Choose { picker: .Models }, mut cmds)
+    let v = s.bot_form.version
+    bot_form_action(mut s, 2, .Query { query: "beta" }, mut cmds)
+    bot_form_action(mut s, 2, .Pick { row: 0, version: v }, mut cmds)
+    assert s.bot_form.picker == .Models && s.bot_form.model == "alpha"
+    bot_form_action(mut s, 2, .Accept, mut cmds)
+    assert s.bot_form.model == "beta" && s.bot_form.models == .Selecting
+    assert s.bot_form.selected is .None && s.bot_form.name.value == "  Mint  "
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].kind == .Select
+    bot_catalog(mut s, [bot_test_provider("alpha")])
+    assert s.bot_form.models == .Failed && s.bot_form.selected is .None
+}
+
+test "New Bot restores the last available conversation and preserves the Code draft on cancel" {
+    let s = State { navigation: Navigation { bot_access: true } }
+    let cmds = ui.Cmds.new<Msg>()
+    s.draft = Prompt.new("a draft")
+    s.directory.selected = "later"
+    begin_bot_form(mut s, mut cmds)
+    assert s.menu == .BotEditor && s.bots && s.reader.wanted == "@bots"
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].kind == .Open
+    s.reader.reply = .Some(Reply {
+        route: "@bots", ok: true
+        bots: [BotRow { id: "first", name: "Atlas" }, BotRow { id: "later", name: "Fern" }]
+    })
+    assert finish_bots(mut s)
+    assert s.menu == .BotEditor && s.reader.wanted == "bot:later"
+    dismiss_bot_form(mut s, mut cmds)
+    assert s.menu == .Closed && s.bots && s.directory.selected == "later"
+    switch_mode(mut s, false, mut cmds)
+    assert !s.bots && s.draft.value() == "a draft"
+}
+
+test "a canceled open must drain before a new editor can use the same reader" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = State { navigation: Navigation { bot_access: true } }
+    begin_bot_form(mut s, mut cmds)
+    s.command_bots.pending = true
+    assert !bot_form_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err
+    s.command_bots.pending = false
+    assert bot_form_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first.starts_with("@bot-form:")
+    dismiss_bot_form(mut s, mut cmds)
+    begin_bot_form(mut s, mut cmds)
+    assert bot_form_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err
+    assert replies.try_send(bot_picture_response("late")) is .Ok
+    assert bot_form_tick(mut s, requests, replies, true, mut cmds)
+    assert s.bot_form.artwork is .None && s.bot_form.key.is_empty()
+    assert requests.try_recv() is .Ok(again) && again.starts_with("@bot-form:")
+    assert replies.try_send(bot_picture_response("current")) is .Ok
+    assert bot_form_tick(mut s, requests, replies, true, mut cmds)
+    assert s.bot_form.key == "editor" && !s.bot_form.live
+    assert s.bot_form.artwork is .Some(art) && art.portrait == "current"
+    assert requests.try_recv() is .Ok(poll) && poll.contains("poll")
+}
+
+test "only the bot matching the submitted key can take focus and acknowledge creation" {
+    let s = bot_test_state(true)
+    s.bots = false
+    let cmds = ui.Cmds.new<Msg>()
+    let reply = Reply {
+        ok: true, route: "@bot-form", key: "editor", selected_bot: "wrong"
+        bots: [BotRow { id: "wrong", name: "Fern" }, BotRow { id: "editor", name: "Mint" }]
+    }
+    s.bot_form.saving = true
+    finish_bot_work(mut s, bot_reply_job(.Create), reply.clone(), mut cmds)
+    assert !s.bots && s.menu == .BotEditor && s.bot_form.uncertain
+    assert s.bot_link.jobs.is_empty()
+    reply.selected_bot = "editor"
+    finish_bot_work(mut s, bot_reply_job(.Create), move reply, mut cmds)
+    assert s.bots && s.menu == .Closed && s.directory.selected == "editor"
+    assert s.reader.wanted == "bot:editor"
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].kind == .Close
+}
+
+test "choosing the original parameter again keeps that explicit value in the creation intent" {
+    let s = bot_test_state()
+    let provider = bot_test_provider()
+    provider.parameters.push(ModelParameter {
+        field: "speed", name: "Speed", current: "standard"
+        options: [OptionItem { id: "standard", name: "Standard" }, OptionItem { id: "fast", name: "Fast" }]
+    })
+    s.bot_form.selected = .Some(move provider)
+    let cmds = ui.Cmds.new<Msg>()
+    for query in ["Fast", "Standard"] {
+        bot_form_action(mut s, 2, .Choose { picker: .Parameter { index: 0 } }, mut cmds)
+        bot_form_action(mut s, 2, .Query { query: query.clone() }, mut cmds)
+        bot_form_action(mut s, 2, .Accept, mut cmds)
+        assert s.bot_form.parameters.len() == 1
+    }
+    assert s.bot_form.parameters[0].field == "speed" && s.bot_form.parameters[0].value == "standard"
+}
+
+test "a change of accessory adopts the displayed tint and Cancel discards only appearance" {
+    let s = bot_test_state()
+    let cmds = ui.Cmds.new<Msg>()
+    s.bot_form.costume = BotLook { color: "lilac", hat: "beanie", hat_color: "red" }
+    s.bot_form.panel = .Some(MascotPanel {
+        generation: 7, part: "hat"
+        items: [MascotTile { id: "party", title: "Party", tint: "red" }]
+    })
+    costume_action(mut s, 7, .Item { key: "party" }, mut cmds)
+    assert s.bot_form.costume.hat == "party" && s.bot_form.costume.hat_color == "red"
+    assert s.bot_link.jobs.len() == 1
+    costume_action(mut s, 7, .Cancel, mut cmds)
+    assert s.bot_form.look.hat == "none" && s.bot_form.panel is .None
+    assert s.bot_form.name.value == "  Mint  " && s.bot_form.model == "alpha"
+    finish_bot_work(mut s, bot_reply_job(.Artwork), bot_picture_response("late"), mut cmds)
+    assert s.bot_form.artwork is .None
+}
+
+test "New Bot keeps the two 38 point cards and footer in the centered desktop sheet" {
+    let s = bot_test_state()
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let sheet = ui.key("root").child("bot-form").child("sheet")
+    let fields = sheet.child("scroll").child("fields")
+    let create = sheet.child("buttons").child("create")
+    assert scene.rect_of(sheet) is .Some(frame) && frame == ui.Rect.new(410.0, 197.0, 460.0, 425.0)
+    assert scene.rect_of(fields.child("identity")) is .Some(card) && card == ui.Rect.new(434.0, 342.0, 412.0, 76.0)
+    assert scene.rect_of(fields.child("models")) is .Some(model) && model == ui.Rect.new(434.0, 474.0, 412.0, 76.0)
+    assert scene.rect_of(create) is .Some(action) && action == ui.Rect.new(777.0, 570.0, 69.0, 28.0)
+    assert scene.a11y.node(create) is .Some(button) && button.flags & ui.DISABLED != 0
+    assert scene.a11y.node(sheet) is .Some(dialog) && dialog.role == .Dialog
+    assert scene.a11y.node(bot_name_field()) is .Some(input) && input.role == .TextField
+}
+
+test "New Bot keeps the actions outside the scroller at minimum window size" {
+    let s = bot_test_state(true)
+    s.bot_form.note = "Check the name."
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let sheet = ui.key("root").child("bot-form").child("sheet")
+    let buttons = sheet.child("buttons")
+    let .Some(port) = scene.rect_of(sheet.child("scroll")) else { assert false; return }
+    let .Some(message) = scene.rect_of(sheet.child("notice")) else { assert false; return }
+    assert port.h > 0.0 && port.bottom() <= message.y && message.bottom() <= 272.0
+    assert scene.rect_of(buttons.child("cancel")) is .Some(cancel) && cancel == ui.Rect.new(32.0, 272.0, 70.0, 28.0)
+    assert scene.rect_of(buttons.child("create")) is .Some(create) && create == ui.Rect.new(319.0, 272.0, 69.0, 28.0)
+}

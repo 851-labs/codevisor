@@ -1,0 +1,185 @@
+namespace codevisor
+
+priv struct MascotSample {
+    panel: MascotPanel
+    opened: bool = false
+    sent: Vec<MascotAction> = []
+}
+
+priv struct MascotScene {
+    sample: MascotSample
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn draw_mascot_sample(s: MascotSample, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        v.button_box("open", "Customize", .Fill, .Fill, ui.StyleId.none(), .Compose)
+        if s.opened { mascot_panel(palette(true), s.panel, mut v) }
+    }
+}
+
+priv fn record_mascot_input(mut s: MascotSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Compose => {
+            assert !s.opened
+            s.opened = true
+            cmds.focus(mascot_focus())
+        }
+        .Customize { generation, action } => {
+            assert generation == s.panel.generation
+            if action is .Part { key } {
+                s.panel.part = key.clone()
+                s.panel.swatches.clear()
+            }
+            if action is .Retry { s.panel.busy = true }
+            s.sent.push(move action)
+        }
+        _ => { assert false }
+    }
+    move cmds
+}
+
+priv fn mascot_scene(move panel: MascotPanel, width: f32 = 800.0, height: f32 = 640.0) -> MascotScene {
+    panel.generation = 37
+    let sample = MascotSample { panel: move panel }
+    let app = MascotScene { sample: move sample, scene: ui.Scene.new<Msg>(width, height) }
+    app.scene.prefer(.Instant)
+    app.step()
+    app.input(.Activate { id: ui.key("root").child("open") })
+    move app
+}
+
+priv fn MascotScene.step(mut app: MascotScene) {
+    let _ = app.scene.step_with(app.sample, mut app.shell, ui.OutlineText {}, draw_mascot_sample)
+}
+
+priv fn MascotScene.input(mut app: MascotScene, event: ui.Input) {
+    app.scene.input_with(mut app.sample, event, draw_mascot_sample, record_mascot_input)
+    app.step()
+}
+
+priv fn MascotScene.click(mut app: MascotScene, x: f32, y: f32) {
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn MascotScene.rect(app: MascotScene, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn mascot_sheet_id() -> ui.Id {
+    ui.key("root").child("mascot").child("sheet")
+}
+
+test "the mascot dialog takes focus, isolates the parent and sends one Done on Return" {
+    let app = mascot_scene(MascotPanel {})
+    let sheet = mascot_sheet_id()
+    assert app.scene.a11y.node(sheet) is .Some(dialog) && dialog.role == .Dialog
+    assert app.scene.a11y.node(ui.key("root").child("open")) is .None
+    assert app.scene.focused() == mascot_focus()
+    assert app.scene.a11y.speak(mascot_focus()).contains("Color")
+    assert app.scene.a11y.node(mascot_focus()) is .Some(color) && color.flags & ui.SELECTED != 0
+    app.click(2.0, 2.0)
+    app.input(.Focus { id: mascot_focus() })
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == sheet.child("sections").child("hat").child("button")
+    app.input(.Key { key: .Space })
+    assert app.sample.sent.len() == 1 && app.sample.sent[0] is .Part { key } && key == "hat"
+    assert app.scene.focused() == sheet.child("sections").child("hat").child("button")
+    app.input(.Key { key: .Enter })
+    assert app.sample.sent.len() == 2 && app.sample.sent[1] is .Done
+}
+
+test "the full sheet centers two rows of nine colors and maps the same space to five accessory columns" {
+    let image = ui.ImageId { raw: 1u32 }
+    let panel = MascotPanel { figure: image }
+    for i in 0..18 {
+        panel.swatches.push(MascotTile { id: "c${i}", title: "Color ${i}", image, selected: i == 0 })
+    }
+    for i in 0..6 { panel.items.push(MascotTile { id: "h${i}", title: "Hat ${i}", image }) }
+    let app = mascot_scene(move panel)
+    let sheet = mascot_sheet_id()
+    let detail = sheet.child("detail")
+    assert app.rect(sheet) == ui.Rect.new(60.0, 40.0, 680.0, 560.0)
+    assert app.rect(mascot_focus()) == ui.Rect.new(70.0, 50.0, 170.0, 32.0)
+    assert app.rect(detail.child("preview").child("figure")) == ui.Rect.new(406.5, 54.0, 180.0, 180.0)
+    let actions = detail.child("actions")
+    assert app.rect(actions.child("cancel")) == ui.Rect.new(586.0, 556.0, 70.0, 28.0)
+    assert app.rect(actions.child("done")) == ui.Rect.new(664.0, 556.0, 60.0, 28.0)
+
+    let first = detail.child("choices-color").child("swatches").child("row-0").child("c0")
+    let disc = app.rect(first.child("art").child("image"))
+    assert disc.w == 24.0 && disc.h == 24.0
+    assert std.f32.abs(disc.x + 12.0 - 337.0) < 0.5 && std.f32.abs(disc.y + 12.0 - 298.0) < 0.5
+    assert app.scene.a11y.node(first.child("button")) is .Some(swatch) && swatch.flags & ui.SELECTED != 0
+    app.click(654.0, 338.0)
+    assert app.sample.sent.len() == 1 && app.sample.sent[0] is .Swatch { key } && key == "c17"
+    app.click(90.0, 98.0)
+    let items = detail.child("choices-hat").child("items")
+    assert app.rect(items.child("row-0").child("h4")) == ui.Rect.new(639.0, 281.0, 80.0, 80.0)
+    app.click(311.0, 413.0)
+    assert app.sample.sent.len() == 3 && app.sample.sent[2] is .Item { key } && key == "h5"
+}
+
+test "compact eyewear tints and accessories scroll together while the category strip and footer stay reachable" {
+    let panel = MascotPanel { part: "eyewear", swatches: [MascotTile { id: "blue", title: "Blue" }] }
+    for i in 0..12 { panel.items.push(MascotTile { id: "g${i}", title: "Glasses ${i}" }) }
+    let app = mascot_scene(move panel, 420.0, 320.0)
+    let sheet = mascot_sheet_id()
+    let detail = sheet.child("detail")
+    let port = detail.child("choices-eyewear")
+    let tint = port.child("swatches").child("row-0").child("blue").child("button")
+    let sections = app.rect(sheet.child("sections"))
+    let done = app.rect(detail.child("actions").child("done"))
+    let viewport = app.rect(port)
+    assert sections.y > 0.0 && sections.bottom() <= viewport.y
+    assert viewport.bottom() <= done.y && done.bottom() < 320.0 && done.right() < 420.0
+    assert app.scene.a11y.speak(tint).contains("Blue")
+    app.input(.Activate { id: tint })
+    assert app.sample.sent.len() == 1 && app.sample.sent[0] is .Swatch { key } && key == "blue"
+    app.input(.Wheel { x: 210.0, y: viewport.y + 20.0, dy: 1000.0 })
+    assert app.scene.scroll_of(port) > 0.0
+    assert app.rect(sheet.child("sections")) == sections && app.rect(detail.child("actions").child("done")) == done
+    let last = app.rect(port.child("items").child("row-2").child("g11"))
+    assert last.x >= viewport.x && last.right() <= viewport.right() && last.bottom() <= viewport.bottom()
+    app.click(last.x + 15.0, last.y + 15.0)
+    assert app.sample.sent.len() == 2 && app.sample.sent[1] is .Item { key } && key == "g11"
+    app.click(done.x + 30.0, done.y + 14.0)
+    assert app.sample.sent.len() == 3 && app.sample.sent[2] is .Done
+}
+
+test "a failed preview can retry once and busy controls ignore repeated input except cancellation" {
+    let panel = MascotPanel { failed: true, swatches: [MascotTile { id: "red", title: "Red" }] }
+    let app = mascot_scene(move panel)
+    let detail = mascot_sheet_id().child("detail")
+    let retry = detail.child("preview").child("retry")
+    let done = detail.child("actions").child("done")
+    let red = detail.child("choices-color").child("swatches").child("row-0").child("red").child("button")
+    app.input(.Activate { id: done })
+    assert app.sample.sent.is_empty()
+    app.input(.Focus { id: retry })
+    app.input(.Key { key: .Enter })
+    assert app.sample.sent.len() == 1 && app.sample.sent[0] is .Retry
+    app.input(.Activate { id: retry })
+    app.input(.Activate { id: red })
+    app.input(.Key { key: .Enter })
+    app.click(90.0, 98.0)
+    app.click(694.0, 570.0)
+    assert app.sample.sent.len() == 1
+    app.input(.Key { key: .Escape })
+    assert app.sample.sent.len() == 2 && app.sample.sent[1] is .Cancel
+}
+
+test "Auto tint draws a color and wand while preserving its selected accessible control" {
+    let auto = MascotTile { id: "auto", title: "Auto", rgb: .Some(0xcc8844), selected: true }
+    let app = mascot_scene(MascotPanel { part: "hat", swatches: [move auto] })
+    let key = mascot_sheet_id().child("detail").child("choices-hat").child("swatches").child("row-0").child("auto")
+    let disc = app.rect(key.child("art").child("disc"))
+    let wand = app.rect(key.child("badge").child("wand"))
+    assert disc.w == 24.0 && disc.h == 24.0
+    assert wand == ui.Rect.new(disc.x + 4.0, disc.y + 4.0, 16.0, 16.0)
+    assert app.scene.a11y.node(key.child("button")) is .Some(choice) && choice.flags & ui.SELECTED != 0
+    assert app.scene.a11y.speak(key.child("button")).contains("Auto")
+}

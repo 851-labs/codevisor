@@ -4,8 +4,8 @@ use crate::{
     search::SearchMenu,
     sheet,
 };
-use desktop_ui::{Spinner, muted, row};
-use gpui::{Anchor, Context, Div, WeakEntity, prelude::*, px};
+use desktop_ui::{Spinner, material, muted, row, system_icon};
+use gpui::{Anchor, Context, Div, FontWeight, WeakEntity, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -18,15 +18,19 @@ impl Editor {
     pub(super) fn identity(&self, cx: &Context<Self>) -> Div {
         let input = Input::new(&self.name)
             .aria_label("Bot name")
-            .small()
+            .large()
+            .h(px(30.))
+            .text_right()
+            .p_0()
+            .text_size(px(13.))
             .appearance(false)
             .disabled(matches!(
                 self.operation,
                 Some(Operation::Saving | Operation::Sandbox(_))
             ));
         sheet::card(cx)
-            .child(sheet::field("Name").child(input.w(px(260.))))
-            .child(sheet::divider(cx))
+            .child(sheet::field("Name").child(input.flex_1().min_w_0()))
+            .child(sheet::field_divider(cx))
             .child(sheet::field("Machine").child(self.machine_picker(cx)))
             .when_some(self.sandbox_notice(), |card, notice| {
                 card.child(self.sandbox_status(notice, cx))
@@ -103,14 +107,32 @@ impl Editor {
                     )
                 });
         }
-        let trigger = dropdown("machine", self.machine_name(), self.operation.is_some())
-            .ghost()
-            .dropdown_caret(false)
-            .icon(if self.profiles.selected.is_some() {
-                IconName::Box
-            } else {
-                IconName::Monitor
-            })
+        let symbol = if self.profiles.selected.is_some() {
+            desktop_icons::Symbol::System("shippingbox", IconName::Box)
+        } else {
+            let name = match &self.destination {
+                Some(peer) => peer.icon.as_deref(),
+                None => self.machine.as_ref().and_then(|machine| machine.icon()),
+            };
+            desktop_icons::machine(name)
+        };
+        let trigger = material::picker_button("pick-machine", cx)
+            .disabled(self.operation.is_some())
+            .px(px(2.))
+            .max_w(px(260.))
+            .child(
+                row()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .text_size(px(13.))
+                    .child(symbol.view(15, cx.theme().foreground))
+                    .child(
+                        gpui::div()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.machine_name().to_owned()),
+                    ),
+            )
             .accessibility_label(format!("Machine, {}", self.machine_name()));
         row().child(
             SearchMenu::popup("bot-machine", trigger, self.machine_menu.as_ref(), cx)
@@ -160,12 +182,9 @@ impl Editor {
             fields = fields.child(self.model_field("Model", model, true, cx));
         }
         for field in active.parameters() {
-            fields = fields.child(sheet::divider(cx)).child(self.model_field(
-                &field.name,
-                field,
-                false,
-                cx,
-            ));
+            fields = fields
+                .child(sheet::field_divider(cx))
+                .child(self.model_field(&field.name, field, false, cx));
         }
         group.child(fields).when_some(
             self.destination
@@ -198,7 +217,7 @@ impl Editor {
             _ => None,
         };
         let value = pending.unwrap_or_else(|| field.current_name());
-        let popup = dropdown(&field.id, value, self.operation.is_some())
+        let popup = dropdown(&field.id, value, self.operation.is_some(), cx)
             .accessibility_label(format!("{label}, {value}"))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 let Some(view) = editor.upgrade() else {
@@ -221,13 +240,31 @@ impl Editor {
     }
 }
 
-fn dropdown(id: &str, label: &str, disabled: bool) -> Button {
-    Button::new(format!("pick-{id}"))
-        .label(label.to_owned())
-        .small()
-        .max_w(px(245.))
-        .dropdown_caret(true)
+fn dropdown(id: &str, label: &str, disabled: bool, cx: &gpui::App) -> Button {
+    material::picker_button(format!("pick-{id}"), cx)
+        .max_w(px(260.))
+        .px(px(3.))
         .disabled(disabled)
+        .child(
+            row()
+                .min_w_0()
+                .text_size(px(13.))
+                .gap(px(12.))
+                .child(gpui::div().min_w_0().truncate().child(label.to_owned()))
+                .child(
+                    row()
+                        .flex_none()
+                        .size(px(20.))
+                        .justify_center()
+                        .rounded_full()
+                        .bg(material::label(cx).opacity(0.08))
+                        .child(
+                            system_icon("chevron.up.chevron.down", IconName::ChevronsUpDown, 10)
+                                .weight(FontWeight::BOLD)
+                                .color(cx.theme().foreground),
+                        ),
+                ),
+        )
 }
 
 fn choices(

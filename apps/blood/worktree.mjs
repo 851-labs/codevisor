@@ -1,5 +1,6 @@
 import { activityTarget, readActivity } from "./activity.mjs"
 import { archiveViews, readArchive } from "./archives.mjs"
+import { botSetup } from "./bot-setup.mjs"
 import { botDirectory } from "./bots.mjs"
 import { conversation } from "./conversation.mjs"
 import { following } from "./delivery.mjs"
@@ -449,6 +450,14 @@ export async function worktree(
     ...(frame ? {} : { workspaceOriginal: images.original }),
     open,
     favicon,
+    botForm: frame
+      ? undefined
+      : botSetup({
+          info: after,
+          get: checkedRead,
+          directory: bots,
+          post: live ? (path, body) => write("POST", path, body) : undefined
+        }),
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
     archive: actions?.archive,

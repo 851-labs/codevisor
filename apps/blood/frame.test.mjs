@@ -96,6 +96,7 @@ test("the Bots palette retains workspace destinations without copying unrelated 
   const workspace = { id: "w", name: "Work", project: "Garden", tabs: [] }
   const nav = {
     bot_access: true,
+    new_bot_art: [0, 128, 255],
     workspaces: [workspace],
     projects: [{ id: "garden", name: "Garden" }]
   }
@@ -109,6 +110,7 @@ test("the Bots palette retains workspace destinations without copying unrelated 
   assert.deepEqual(reads, ["@bots", "bot:echo"])
   assert.equal(frame.palette, true)
   assert.deepEqual(frame.page, page)
+  assert.deepEqual(frame.navigation.new_bot_art, nav.new_bot_art)
   assert.deepEqual(frame.navigation.workspaces, [workspace])
   assert.equal(frame.navigation.projects, undefined)
 })

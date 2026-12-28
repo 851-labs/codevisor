@@ -90,6 +90,95 @@ export async function panelDetails(frame, open, root) {
   frame.info = reply
 }
 
+export async function botFrame(values, frame, open, frameOptions) {
+  const allowed = new Set([
+    ...sharedFlags,
+    "no-build",
+    "bots",
+    "palette",
+    "palette-query",
+    "updates",
+    "thread",
+    "info",
+    "attachment",
+    "lightbox",
+    "draft-stdin",
+    "sidebar-drawer"
+  ])
+  const conflict = Object.keys(frameOptions).some(
+    (flag) => !allowed.has(flag) && values[flag] != null
+  )
+  const composing = values["draft-stdin"] || values.attachment || values.lightbox
+  if (
+    !frame.navigation.bot_access ||
+    values.bots.length !== 1 ||
+    conflict ||
+    (composing && (!values.worktree || values.thread))
+  )
+    throw new Error("Use --bots once with --worktree. Drafts need an active bot conversation.")
+  const thread = values.thread?.[0]
+  const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
+  if (values.thread && (values.thread.length !== 1 || !uuid.test(thread)))
+    throw new Error("Use --thread once with a thread UUID.")
+  const {
+    checkout,
+    machine,
+    symbol,
+    harnesses,
+    artwork,
+    branch_art,
+    new_bot_art,
+    workspaces,
+    has_updates,
+    updates
+  } = frame.navigation
+  frame.navigation = {
+    checkout,
+    machine,
+    symbol,
+    harnesses,
+    artwork,
+    branch_art,
+    new_bot_art,
+    bot_access: true
+  }
+  if (has_updates) Object.assign(frame.navigation, { has_updates, updates })
+  if (frame.palette) frame.navigation.workspaces = workspaces
+  const bots = await open("@bots")
+  if (!bots.ok || bots.route !== "@bots" || !Array.isArray(bots.bots))
+    throw new Error("The bot list is unavailable.")
+  frame.bots = bots
+  const selected = bots.bots.find((row) => !row.archived)
+  if (selected) {
+    const route = "bot:" + selected.id
+    frame.page = await open(route)
+    if (!frame.page.ok || frame.page.route !== route)
+      throw new Error("The bot conversation is unavailable.")
+  }
+  if (values.info) {
+    if (!frame.page) throw new Error("No active bot workspace.")
+    await panelDetails(frame, open, frame.page.route)
+  }
+  if (composing && !frame.page?.bot_scope) throw new Error("No active bot composer.")
+  if (thread) {
+    if (
+      !frame.page?.lines?.some(
+        (row) => row.thread === thread && ["voice", "thread"].includes(row.marker)
+      )
+    )
+      throw new Error("The selected bot has no visible events for this thread.")
+    const route = frame.page.route + ":" + thread
+    frame.thread = thread
+    frame.thread_page = await open(route)
+    if (
+      !frame.thread_page?.ok ||
+      frame.thread_page.route !== route ||
+      !frame.thread_page.thread_title
+    )
+      throw new Error("The bot thread is unavailable.")
+  }
+}
+
 export async function commandBots(open, directory) {
   if (directory && !directory.some((row) => !row.archived && row.side > 0)) return []
   const route = directory ? "@bot-portraits" : "@bot-choices"

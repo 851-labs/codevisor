@@ -49,8 +49,9 @@ fn prepare_panel_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.W
     let commands = prepare_command_images(mut s, mut window)
     let toolbar = prepare_toolbar_icons(mut s, mut window)
     let sidebar = prepare_sidebar_icons(mut s, mut window)
+    let form = prepare_bot_form_images(mut s, mut window)
     let bots = prepare_bot_images(mut s, mut window)
-    prepare_section_icons(mut s, mut window) || toolbar || sidebar || bots || commands || projects || find || activity
+    prepare_section_icons(mut s, mut window) || toolbar || sidebar || form || bots || commands || projects || find || activity
 }
 
 fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {

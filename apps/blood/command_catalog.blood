@@ -2,6 +2,8 @@ namespace codevisor
 
 @derive(Copy, Eq) enum CommandTarget {
     NewChat
+    NewBot
+    RefreshBots
     NewTab { placement: TabPlacement }
     Settings
     Updates
@@ -61,10 +63,22 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         group: "General", title: "New Chat", glyph: "square.and.pencil"
         keys: NEW_CHAT_KEYS, target: .NewChat
     })
+    if s.navigation.bot_access {
+        items.push(CommandChoice {
+            group: "General", title: "New Bot…", glyph: "mascot.badge.plus"
+            alias: "Create Bot", target: .NewBot
+        })
+    }
     items.push(CommandChoice {
         group: "General", title: "Settings…", glyph: "gearshape"
         alias: "Preferences", keys: SETTINGS_KEYS, target: .Settings
     })
+    if can_refresh_bots(s) {
+        items.push(CommandChoice {
+            group: "General", title: "Refresh Bots", glyph: "arrow.clockwise"
+            alias: "Reload Bots", keys: "⌘R", target: .RefreshBots
+        })
+    }
     if s.navigation.has_updates {
         items.push(CommandChoice {
             group: "General", title: "Show Updates…", glyph: "arrow.down.circle"

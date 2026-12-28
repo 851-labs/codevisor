@@ -59,6 +59,7 @@ namespace codevisor
     project_stars: Vec<str> = []
     pin_error: bool = false
     harnesses: Vec<HarnessStatus> = []
+    artwork: Option<BotArtworkPage> = .None
     bots: Vec<BotRow> = []
     selected_bot: str = ""
     crew: str = ""
@@ -116,13 +117,15 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
             else if route.starts_with("@project-star:") { "@project-star" }
             else if route.starts_with("@preferences:") { "@preferences" }
             else if route.starts_with("@pin:") { "@pin" }
+            else if route.starts_with("@bot-form:") { "@bot-form" }
             else if route.starts_with("@rename:") { "@rename" }
             else if route.starts_with("@archive:") { "@archive" }
             else if route.starts_with("@save-source:") { "@save-source" }
             else if route.starts_with("@save-workspace-picture:") { "@save-workspace-picture" }
             else if route.starts_with("@save-picture:") { "@save-picture" }
             else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
-        let reply = query(route) ?? Reply { route: move fallback, ok: false }
+        let reason = if fallback == "@bot-form" { "unconfirmed" } else { "" }
+        let reply = query(route) ?? Reply { route: move fallback, ok: false, reason: reason.clone() }
         let _ = replies.send(move reply)
     }
 }
@@ -146,6 +149,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if bot_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if command_bot_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.peer_load.pending && read_companion(mut s, requests, replies, tick, mut cmds) { return }
     if s.pulse.pending {

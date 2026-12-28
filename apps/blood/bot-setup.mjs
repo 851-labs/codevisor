@@ -1,0 +1,139 @@
+import { randomUUID } from "node:crypto"
+
+import { botConfig } from "./bot-config.mjs"
+import { botCreation } from "./bot-create.mjs"
+import { botLooks } from "./bot-looks.mjs"
+
+const route = "@bot-form"
+const prefix = route + ":"
+
+export function botSetup({ info, get, post, directory }) {
+  let editor
+  let busy = false
+
+  async function open() {
+    editor = undefined
+    const looks = botLooks(await get("bot-mascots"))
+    const key = randomUUID()
+    const models = botConfig(get)
+    const creation = botCreation({ info, get, post })
+    const picture = await artwork(looks, looks.initial, "portrait")
+    editor = { key, models, looks, creation }
+    discover(editor, models.choices())
+    return { key, ...picture, enabled: typeof post === "function" }
+  }
+
+  async function create(current, request) {
+    if (!post || current.task) fail()
+    exact(request, ["name", "look", "harness", "model", "effort", "parameters"])
+    const { look, ...fields } = request
+    const input = { ...fields, mascot: mascot(look) }
+    const expected = await current.creation.create(current.key, input, async (draft) => {
+      const options = botLooks(await get("bot-mascots"))
+      const appearance = options.validate(draft.mascot)
+      const configSelections = await current.models.configuration(draft)
+      return { configSelections, mascot: appearance, account: current.models.selectedAccount }
+    })
+    current.committed = true
+    return directory.created(expected, current.creation.verify)
+  }
+
+  async function handle({ op, key, ...fields }) {
+    if (op === "open") {
+      exact(fields, [])
+      if (key !== undefined || editor?.uncertain) fail()
+      return open()
+    }
+    const current = editor
+    if (!current || key !== current.key) fail()
+    if (op === "close") {
+      exact(fields, [])
+      editor = undefined
+      return { key }
+    }
+    if (op === "create") {
+      exact(fields, ["request"])
+      try {
+        const result = await create(current, fields.request)
+        current.uncertain = true
+        return { key, ...result }
+      } catch (error) {
+        if (error?.pending || current.committed) current.uncertain = true
+        fail()
+      }
+    }
+    if (current.uncertain) fail()
+    if (op === "look") {
+      exact(fields, ["part", "look"])
+      return { key, ...(await artwork(current.looks, mascot(fields.look), fields.part)) }
+    }
+    if (op === "poll") {
+      exact(fields, [])
+      if (!current.task) fail()
+      if (!current.task.done) return { key, waiting: true }
+      const { catalog } = current.task
+      current.task = undefined
+      if (!catalog) fail()
+      return { key, catalog }
+    }
+    if (current.task) fail()
+    if (op === "select") {
+      exact(fields, ["harness", "model"])
+      discover(
+        current,
+        current.models.select(fields).then((selected) => [selected])
+      )
+    } else if (op === "reload") {
+      exact(fields, [])
+      discover(current, current.models.choices())
+    } else fail()
+    return { key, waiting: true }
+  }
+
+  return async function botForm(line) {
+    if (busy || typeof line !== "string" || !line.startsWith(prefix) || line.length > 65536)
+      return { route, ok: false }
+    busy = true
+    try {
+      const request = JSON.parse(line.slice(prefix.length))
+      const body = await handle(request)
+      return { route, ok: true, ...body }
+    } catch {
+      return { route, ok: false, ...(editor?.uncertain && { reason: "unconfirmed" }) }
+    } finally {
+      busy = false
+    }
+  }
+}
+
+function discover(current, loading) {
+  const task = { done: false }
+  current.task = task
+  loading.then(
+    (catalog) => Object.assign(task, { done: true, catalog }),
+    () => {
+      task.done = true
+    }
+  )
+}
+
+function exact(value, keys) {
+  if (Object.keys(value).length !== keys.length || !keys.every((key) => Object.hasOwn(value, key)))
+    fail()
+}
+
+function mascot(look) {
+  exact(look, ["color", "hat", "hat_color", "eyewear", "eyewear_color"])
+  const { color, hat, hat_color: hatColor, eyewear, eyewear_color: eyewearColor } = look
+  return { color, hat, hatColor, eyewear, eyewearColor }
+}
+
+async function artwork(looks, input, part) {
+  const { look, ...art } = await looks.render(input, part)
+  const { color, hat, hatColor: hat_color, eyewear, eyewearColor: eyewear_color } = look
+  return { artwork: { look: { color, hat, hat_color, eyewear, eyewear_color }, ...art } }
+}
+
+function fail() {
+  throw new Error("Bot editor unavailable")
+}

@@ -56,6 +56,8 @@ fn ToolbarPlate.button(plate: ToolbarPlate, mut v: ui.View<Msg>, width: f32, hei
 }
 
 struct ToolbarIcons {
+    new_bot: ui.ImageId = ui.ImageId.none()
+    new_bot_tint: Option<u32> = .None
     attach: TemplateImage = TemplateImage {}
     sidebar: TemplateImage = TemplateImage {}
     inspector: TemplateImage = TemplateImage {}
@@ -79,6 +81,16 @@ fn prepare_toolbar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui
     changed = s.toolbar_icons.inspector.prepare(mut window, "sidebar.trailing", button, panel, s.colors.label) || changed
     let attach = toolbar_symbol(16, s.density, 14.0, 1u8)
     changed = s.toolbar_icons.attach.prepare(mut window, "plus", attach, s.colors.card, s.colors.composer_icon) || changed
+    if s.bots && s.navigation.bot_access && s.navigation.new_bot_art.len() == 1296 && s.toolbar_icons.new_bot_tint != .Some(s.colors.primary) {
+        let tint = s.colors.primary
+        let table = template_coverage(ink(s.colors.surface), ink(tint))
+        let image = new_bot_image(mut window, s.navigation.new_bot_art, tint, table, s.toolbar_icons.new_bot)
+        if !image.is_none() {
+            s.toolbar_icons.new_bot = image
+            s.toolbar_icons.new_bot_tint = .Some(tint)
+            changed = true
+        }
+    }
     if viewing_file(s) {
         let tint = s.colors.primary
         let bg = s.colors.surface

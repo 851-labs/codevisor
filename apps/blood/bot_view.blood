@@ -15,7 +15,7 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
             } else if list.phase == .Failed {
                 reader_status(s.colors, "Couldn’t load bots", mut v)
             } else if list.rows.is_empty() {
-                empty_bots(s.colors, s.directory.images.crew, width, mut v)
+                empty_bots(s, width, mut v)
             } else if selected is .None {
                 empty_state(s.colors, mut v, "bubble.left.and.bubble.right", "No Bot Selected", "Choose a bot from the sidebar to continue the conversation.", width)
             } else if s.reader.reply is .Some(reply) {
@@ -39,7 +39,7 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
 }
 
 priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, mut v: ui.View<Msg>) {
-    v.row("tools", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets { right: 12.0 } }) { mut v =>
+    v.row("tools", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets { right: 7.0 } }) { mut v =>
         if !sidebar {
             v.spacer("traffic", .Fixed(95.0), .Fill)
             panel_button(s, mut v, .ShowSidebar)
@@ -52,9 +52,20 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, m
             }
             v.spacer("inset", .Fixed(11.0), .Fill)
             icon_button(mut v, "back", button, .Bot { action: .CloseThread })
+        } else if s.navigation.bot_access && !s.directory.rows.is_empty() {
+            let plate = toolbar_plate(s.colors, mut v, false, 38.0)
+            let button = IconButton {
+                title: "New Bot", glyph: "plus.bubble", size: 38.0
+                face: 16.0, side: 19.0, color: s.colors.primary
+                inset: ui.Insets { left: 5.0, bottom: 1.0 }
+                image: s.toolbar_icons.new_bot, plate: .Some(plate)
+            }
+            v.spacer("inset", .Fixed(if sidebar { 7.0 } else { 11.0 }), .Fill)
+            icon_button(mut v, "new-bot", button, .NewBot { generation: s.generation })
         }
         v.space()
-        if s.navigation.bot_access && s.directory.thread.is_empty() && s.directory.phase != .Loading {
+        let failed = s.directory.phase == .Failed || (s.reader.reply is .Some(reply) && !reply.ok)
+        if failed && can_refresh_bots(s) {
             let reload = IconButton {
                 title: "Refresh bots"
                 glyph: "arrow.clockwise"
@@ -78,7 +89,7 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, m
     if sidebar { return }
     let .Some(i) = selected else { return }
     let bot = s.directory.rows[i]
-    let layout = bot_heading_layout(width, 144.0)
+    let layout = bot_heading_layout(width, if s.navigation.bot_access { 186.0 } else { 144.0 })
     v.col("portrait", ui.Box { h: .Fixed(74.0), align: .Center, pad: layout.padding(4.0) }) { mut v =>
         let portrait = s.directory.images.portrait
         if portrait.is_none() { bot_avatar(bot, 44.0, mut v) }

@@ -198,7 +198,7 @@ fn unclaimed(s: State, workspace: str, session: str) -> bool {
 }
 
 fn focus_opened(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu == .Commands || s.menu == .GoToLine || s.menu == .Rename || s.menu == .Archive || s.menu == .Updates { return }
+    if s.menu == .BotEditor || s.menu == .Commands || s.menu == .GoToLine || s.menu == .Rename || s.menu == .Archive || s.menu == .Updates { return }
     let .Some(generation) = s.focus_launch else { return }
     if generation == s.generation { focus_pane(s, s.split is .Some, mut cmds) }
     s.focus_launch = .None

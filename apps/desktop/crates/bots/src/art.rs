@@ -91,6 +91,18 @@ impl Artwork {
         self.still(mascot, Pose::Portrait, cx)
     }
 
+    #[cfg(feature = "ui-frames")]
+    pub(crate) fn frame_portrait_ready(
+        &self,
+        mascot: &Mascot,
+        cx: &mut App,
+    ) -> anyhow::Result<bool> {
+        self.0.update(cx, |cache, cx| {
+            let _ = cache.lookup(mascot, Pose::Portrait, cx);
+            cache.frame_portrait_ready(mascot)
+        })
+    }
+
     pub fn cached_portrait(&self, mascot: &Mascot, cx: &App) -> Option<Arc<RenderImage>> {
         self.0.read(cx).cached_portrait(mascot)
     }
@@ -178,6 +190,15 @@ impl Cache {
             client,
             images: LruCache::new(NonZeroUsize::new(48).unwrap()),
             permits: Arc::new(Semaphore::new(DOWNLOAD_SLOTS)),
+        }
+    }
+
+    #[cfg(feature = "ui-frames")]
+    fn frame_portrait_ready(&self, mascot: &Mascot) -> anyhow::Result<bool> {
+        match self.images.peek(&Picture::new(mascot, Pose::Portrait)) {
+            Some(Entry::Ready(Asset::Still(_))) => Ok(true),
+            Some(Entry::Loading { .. }) => Ok(false),
+            _ => anyhow::bail!("The selected bot’s portrait could not be loaded."),
         }
     }
 

@@ -13,6 +13,19 @@ fn SymbolStyle.edge(spec: SymbolStyle) -> u64 {
     spec.side * spec.scale
 }
 
+fn new_bot_image(mut window: ui.Window, art: Vec<u8>, tint: u32, table: Vec<u8>, slot: ui.ImageId) -> ui.ImageId needs { ui.WindowHost } {
+    if art.len() != 36 * 36 || table.len() != 256 { return ui.ImageId.none() }
+    let rgba = Vec.with_capacity<u8>(art.len() * 4)
+    let channels = ui.rgb_bytes(tint)
+    for alpha in art {
+        rgba.push(channels[0])
+        rgba.push(channels[1])
+        rgba.push(channels[2])
+        rgba.push(table[alpha.to_u64()])
+    }
+    window.replace_image(slot, rgba, 36, 36)
+}
+
 fn template_coverage(backdrop: ui.Color, tint: ui.Color) -> Vec<u8> {
     let table = Vec.with_capacity<u8>(256)
     let base = luminance(backdrop)
