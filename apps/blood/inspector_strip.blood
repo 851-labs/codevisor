@@ -189,7 +189,7 @@ priv fn section_button(s: State, strip: SectionStrip, i: u64, mut v: ui.View<Msg
     let tab = strip.tabs[i]
     let active = strip.current == i
     let title = tab.section.title()
-    let color: u32 = if active { s.colors.label } else { s.colors.secondary_label }
+    let color = if active { s.colors.label } else { section_ink(s) }
     let bearing = if !active && s.density > 1.0 { 11.0f32 } else { 10.0f32 }
     let row = ui.Box { w: .Fixed(tab.frame.w), h: .Fixed(27.0), gap: 4.0, align: .Center, pad: ui.Insets { left: bearing } }
     v.row(title, row) { mut v =>
@@ -198,8 +198,8 @@ priv fn section_button(s: State, strip: SectionStrip, i: u64, mut v: ui.View<Msg
         describe_choice(mut v, title, active)
         if i > 0 { v.on_key(.Left, ui.Mods {}, pick(strip.tabs[i - 1], strip.view, .Arrow)) }
         if i + 1 < strip.tabs.len() { v.on_key(.Right, ui.Mods {}, pick(strip.tabs[i + 1], strip.view, .Arrow)) }
-        if tab.section == .Harness && inspector_chat(s) is .Some(name) && harness_index(s, name) is .Some(index) {
-            v.image("icon", ui.Size { w: tab.icon, h: tab.icon }, s.icons[index])
+        if tab.section == .Harness && inspector_harness_index(s) is .Some(index) {
+            v.image("icon", ui.Size { w: tab.icon, h: tab.icon }, inspector_harness_icon(s, index, active))
         } else if s.section_icons.lookup(tab.section, active) is .Some(image) {
             let inset = (27.0 - tab.icon) / 2.0
             let top = (inset * s.density + 0.5).to_u64().to_f32() / s.density

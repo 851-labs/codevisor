@@ -233,15 +233,22 @@ impl Inspector {
             })
             .text_color(material::label(cx))
             .font_weight(FontWeight::SEMIBOLD)
-            .children(labels)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_full()
+                    .overflow_hidden()
+                    .children(labels),
+            )
     }
 
     fn tab_label(&self, tab: Tab, weight: FontWeight, pixel: Pixels) -> Div {
         let (name, symbol, glyph) = tab.label();
         let image = if tab == Tab::Harness
-            && let Some(chat) = self.data.session(self.session_id.as_deref())
+            && let Some(id) = self.harness_icon_id()
         {
-            desktop_icons::harness(&chat.harness_id, ICON_SIZE.into()).into_any_element()
+            desktop_icons::harness(id, ICON_SIZE.into()).into_any_element()
         } else {
             system_icon(
                 symbol,
@@ -277,7 +284,7 @@ impl Inspector {
             .h(TAB_HEIGHT)
             .px(px(10.))
             .cursor_pointer()
-            .text_color(material::secondary(cx))
+            .text_color(material::panel_detail(cx))
             .child(self.tab_label(tab, FontWeight::NORMAL, pixel))
             .on_mouse_down(
                 MouseButton::Left,

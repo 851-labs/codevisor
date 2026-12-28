@@ -1,0 +1,46 @@
+namespace codevisor
+
+@derive(Copy)
+struct PanelGloss {
+    dark: bool
+    highlight: ui.StyleId
+    upper: ui.StyleId
+    lower: ui.StyleId
+}
+
+fn panel_plate(colors: Palette, mut v: ui.View<Msg>, radius: f32, density: f32) -> ToolbarPlate {
+    let dark = colors.dark
+    let base = ink(colors.panel)
+    let tint = ink(if dark { 0xc3ccff } else { 0xffffff })
+    let light_edge: f32 = if density > 1.0 { 0.17 } else { 0.34 }
+    let edge = ui.Color.from_rgb(0, if dark { 0.94 } else { light_edge })
+    let rim = v.style(ui.Style {
+        radius: radius + SLIDING_EDGE, bg: .Some(edge), shadow_alpha: 0.024, shadow_blur: 9.0, shadow_dy: 4.0
+    })
+    let surface = v.style(ui.Style {
+        radius, clip_children: true
+        gradient: .Some(ui.Gradient {
+            from: base.over_srgb(tint, if dark { 0.164 } else { 0.12 })
+            to: base.over_srgb(tint, if dark { 0.187 } else { 0.56 })
+            vertical: true
+        })
+    })
+    let highlight = v.style(ui.Style { bg: .Some(tint.scale_alpha(if dark { 0.146 } else { 0.92 })) })
+    let clear = tint.scale_alpha(0.0)
+    let upper = v.style(ui.Style { gradient: .Some(ui.Gradient {
+        from: tint.scale_alpha(if dark { 0.034 } else { 0.53 }), to: clear, vertical: true
+    }) })
+    let lower = v.style(ui.Style { gradient: .Some(ui.Gradient {
+        from: clear, to: tint.scale_alpha(if dark { 0.019 } else { 0.18 }), vertical: true
+    }) })
+    let light = PanelGloss { dark, highlight, upper, lower }
+    ToolbarPlate { rim, surface, gloss: .Panel { light } }
+}
+
+fn PanelGloss.draw(gloss: PanelGloss, mut v: ui.View<Msg>) {
+    v.rect("rim-top", ui.Box { h: .Fixed(1.0), style: gloss.highlight })
+    v.rect("upper", ui.Box { h: .Fixed(6.0), style: gloss.upper })
+    v.spacer("body", .Fill, .Fill)
+    v.rect("lower", ui.Box { h: .Fixed(5.0), style: gloss.lower })
+    v.rect("rim-bottom", ui.Box { h: .Fixed(1.0), style: gloss.highlight })
+}

@@ -19,18 +19,19 @@ fn files_panel(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
 }
 
 priv fn file_list(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
+    let secondary = inspector_ink(s.colors)
     v.scroll(s.files_panel.root, ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
         for i in 0..s.files_panel.rows.len() {
-            file_row(s.files_panel.rows[i], i, s, width, drawer, mut v)
+            file_row(s.files_panel.rows[i], i, s, width, drawer, secondary, mut v)
         }
         if s.files_panel.failed {
-            label(mut v, "error", "Folder unavailable", 12.0, ui.FACE_REGULAR, s.colors.secondary)
+            label(mut v, "error", "Folder unavailable", 12.0, ui.FACE_REGULAR, secondary)
         } else if s.files_panel.read.wanted == s.files_panel.root {
-            label(mut v, "loading", "Loading files…", 12.0, ui.FACE_REGULAR, s.colors.secondary)
+            label(mut v, "loading", "Loading files…", 12.0, ui.FACE_REGULAR, secondary)
         } else if s.files_panel.truncated {
-            label(mut v, "limit", "Preview limit reached", 12.0, ui.FACE_REGULAR, s.colors.secondary)
+            label(mut v, "limit", "Preview limit reached", 12.0, ui.FACE_REGULAR, secondary)
         } else if s.files_panel.rows.is_empty() {
-            label(mut v, "empty", "No files", 12.0, ui.FACE_REGULAR, s.colors.secondary)
+            label(mut v, "empty", "No files", 12.0, ui.FACE_REGULAR, secondary)
         }
         let port = v.scope_id()
         let blank = TreeRow { port, key: port.child("blank"), index: .None, compact: drawer }
@@ -54,7 +55,7 @@ priv fn file_gap(i: u64, joined: bool, fill: u32, strong: bool, colors: Palette,
     }
 }
 
-priv fn file_row(row: FileRow, i: u64, s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
+priv fn file_row(row: FileRow, i: u64, s: State, width: f32, drawer: bool, secondary: u32, mut v: ui.View<Msg>) {
     let active = file_selected(s.files_panel.selection, row.tab.id)
     let strong = active && !s.files_panel.focus.is_empty()
     let fill = if strong { s.colors.focused_file } else { s.colors.list_selection }
@@ -79,18 +80,7 @@ priv fn file_row(row: FileRow, i: u64, s: State, width: f32, drawer: bool, mut v
         let flags = selection_flags(active)
         v.describe(if row.expanded { flags | ui.EXPANDED } else { flags }, "")
         v.describe_click_label(row.tab.title)
-        let accent = if strong { 0xffffffu32 } else { s.colors.file_disclosure }
-        let bearing = ui.Insets { left: if s.density > 1.0 { 1.0 } else { 0.0 } }
-        v.row("disclosure", ui.Box { w: .Fixed(10.0), h: .Fill, pad: bearing, align: .Center, justify: .Center }) { mut v =>
-            if directory {
-                if s.files_panel.read.wanted == row.tab.id {
-                    ui.kit.spinner(mut v, "busy", 10.0, ink(accent))
-                } else {
-                    let arrow = if row.expanded { "chevron.down" } else { "chevron.right" }
-                    weighted_symbol(mut v, "arrow", arrow, 9.5, 12.0, 2, accent)
-                }
-            }
-        }
+        inspector_disclosure(s, row, strong, secondary, mut v)
         let disclosure_gap = (3.5 * s.density + 0.5).to_u64().to_f32() / s.density
         v.spacer("gap", .Fixed(disclosure_gap), .Fill)
         if directory {
@@ -100,7 +90,7 @@ priv fn file_row(row: FileRow, i: u64, s: State, width: f32, drawer: bool, mut v
                 v.image("folder", ui.Size { w: 15.0, h: 15.0 }, s.folder)
             }
         } else {
-            file_symbol(row.tab, s, 15.0, 15.0, mut v)
+            inspector_file_symbol(row.tab, s, active, secondary, mut v)
         }
         v.spacer("indent", .Fixed(6.0), .Fill)
         file_title(mut v, row.tab.title, ui.FACE_REGULAR, width - 61.0 - left, if strong { 0xffffff } else { s.colors.label })

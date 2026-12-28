@@ -4,15 +4,22 @@ mod resolve;
 mod workspace;
 pub(super) use resolve::bot_workspace;
 
-use super::{Desk, Destination};
-use crate::profile::sidebar::{Bot, Chat, Code, Memory, Mode, Owner, Workspace};
+use super::{
+    Desk, Destination,
+    panels::{Header, Panels, Side},
+};
+use crate::profile::{
+    ServerState,
+    sidebar::{Bot, Chat, Code, Memory, Mode, Owner, Workspace},
+};
 use desktop_core::ConnectionId;
 use gpui::{App, Context, Window};
+use gpui_component::WindowExt;
 use uuid::Uuid;
 
 #[derive(Default)]
 pub(super) struct Selection {
-    pending: Option<Mode>,
+    pending: Option<ModeRequest>,
     keep_code: bool,
     rejoin: Option<connect::Pending>,
     workspace: Option<workspace::Pending>,
@@ -20,11 +27,32 @@ pub(super) struct Selection {
     notification: Option<notification::Pending>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModeRequest {
+    Restore(Mode),
+    Switch(Mode),
+}
+
+impl ModeRequest {
+    fn mode(self) -> Mode {
+        match self {
+            Self::Restore(mode) | Self::Switch(mode) => mode,
+        }
+    }
+
+    fn resolve(self, mut restore: Restore, panels: Panels) -> Restore {
+        if self == Self::Switch(restore.mode) && panels.drawer == Some(Side::Sidebar) {
+            restore.presentation = Presentation::Sidebar;
+        }
+        restore
+    }
+}
+
 impl Selection {
     fn home_edit(&self, mode: Mode) -> bool {
         mode == Mode::Code
             && (self.keep_code
-                || self.pending == Some(Mode::Code)
+                || self.pending.map(ModeRequest::mode) == Some(Mode::Code)
                 || self.notification.is_some()
                 || self.workspace.is_some())
     }
@@ -33,9 +61,62 @@ impl Selection {
 pub(crate) struct Restore {
     pub connection: ConnectionId,
     mode: Mode,
+    presentation: Presentation,
     target: Target,
     fallback: bool,
     missing_bot: bool,
+}
+
+impl Restore {
+    fn new(connection: ConnectionId, mode: Mode, target: Target) -> Self {
+        Self {
+            connection,
+            mode,
+            target,
+            presentation: Presentation::Destination,
+            fallback: false,
+            missing_bot: false,
+        }
+    }
+
+    fn presentation(
+        &self,
+        pending: Option<ModeRequest>,
+        current: Mode,
+        panels: Panels,
+    ) -> Option<Presentation> {
+        let request = pending?;
+        if self.mode != current || request.mode() != current {
+            return None;
+        }
+        Some(match (request, panels.drawer) {
+            (ModeRequest::Switch(_), Some(Side::Sidebar)) | (ModeRequest::Restore(_), None) => {
+                self.presentation
+            }
+            _ => Presentation::Destination,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Presentation {
+    Destination,
+    Sidebar,
+}
+
+impl Presentation {
+    fn restore_sidebar(self, panels: &mut Panels, state: &ServerState) -> bool {
+        if self != Self::Sidebar || panels.drawer.is_some() {
+            return false;
+        }
+        let mut compact = *panels;
+        compact.drawer = Some(Side::Sidebar);
+        if compact.header(Side::Sidebar, state) != Some(Header::DrawerModePicker) {
+            return false;
+        }
+        panels.drawer = Some(Side::Sidebar);
+        true
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -166,7 +247,7 @@ impl Desk {
 
     pub(crate) fn begin_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(mode) = self.selection_memory(cx).and_then(|s| s.mode) {
-            self.request_mode(mode, w, cx);
+            self.request_mode(ModeRequest::Restore(mode), w, cx);
         }
     }
 
@@ -176,21 +257,21 @@ impl Desk {
             return;
         }
         self.write_selection(mode, None, None, cx);
-        self.request_mode(mode, w, cx);
+        self.request_mode(ModeRequest::Switch(mode), w, cx);
         self.show(false, w, cx);
     }
 
-    fn request_mode(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
+    fn request_mode(&mut self, request: ModeRequest, w: &mut Window, cx: &mut Context<Self>) {
         self.clear_launch_selection();
         self.selection.rejoin = None;
         self.selection.workspace = None;
         self.selection.notification = None;
-        self.selection.pending = Some(mode);
+        self.selection.pending = Some(request);
         self.state.selected = None;
         self.pending = None;
         self.pending_session = None;
         self.pending_tool = None;
-        self.configure_mode(mode == Mode::Bots, w, cx);
+        self.configure_mode(request.mode() == Mode::Bots, w, cx);
         cx.notify();
     }
 
@@ -217,7 +298,7 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.request_mode(restore.mode, w, cx);
+        self.request_mode(ModeRequest::Restore(restore.mode), w, cx);
     }
 
     pub(crate) fn apply_selection(
@@ -226,7 +307,14 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.configure_mode(restore.mode == Mode::Bots, w, cx);
+        let Some(presentation) =
+            restore.presentation(self.selection.pending, self.mode(), self.panels)
+        else {
+            return;
+        };
+        let focus = w
+            .focused(cx)
+            .filter(|handle| self.panels.drawer == Some(Side::Sidebar) && handle.is_rendered(w));
         self.cancel_selection();
         self.selection.keep_code = restore.fallback;
         match restore.target {
@@ -239,6 +327,15 @@ impl Desk {
                 }
             }
         }
+        if self.mode() == restore.mode
+            && self.can_use_sidebar(cx)
+            && !w.has_active_prompt()
+            && !w.has_active_dialog(cx)
+            && presentation.restore_sidebar(&mut self.panels, &self.state)
+        {
+            focus.as_ref().unwrap_or(&self.focus).focus(w, cx);
+            cx.notify();
+        }
         if restore.missing_bot {
             self.notice = Some("This bot’s conversation is unavailable on its machine.".into());
             cx.notify();
@@ -250,11 +347,96 @@ impl Desk {
 mod tests {
     use super::*;
 
+    fn workspace(mode: Mode) -> Restore {
+        let connection = desktop_core::Client::worktree(4321, 41, "boot".into())
+            .unwrap()
+            .connection_id();
+        let destination = Destination {
+            workspace: "notes".into(),
+            pane: "main".into(),
+        };
+        Restore::new(connection, mode, Target::Destination(Some(destination)))
+    }
+
+    #[test]
+    fn switching_modes_keeps_the_compact_sidebar_over_the_restored_workspace() {
+        let state = ServerState::default();
+        let mut panels = Panels::new(540.);
+        panels.drawer = Some(Side::Sidebar);
+        for mode in [Mode::Bots, Mode::Code] {
+            let request = ModeRequest::Switch(mode);
+            let plan = request.resolve(workspace(mode), panels);
+            let presentation = plan.presentation(Some(request), mode, panels).unwrap();
+            panels.drawer = None;
+            assert!(presentation.restore_sidebar(&mut panels, &state));
+            assert_eq!(
+                panels.header(Side::Sidebar, &state),
+                Some(Header::DrawerModePicker)
+            );
+            assert!(!state.sidebar);
+        }
+    }
+
+    #[test]
+    fn a_delayed_mode_restore_respects_dismissal_replacement_and_cancellation() {
+        let request = ModeRequest::Switch(Mode::Bots);
+        let mut panels = Panels::new(540.);
+        panels.drawer = Some(Side::Sidebar);
+        let plan = request.resolve(workspace(Mode::Bots), panels);
+        assert_eq!(plan.presentation(None, Mode::Bots, panels), None);
+        assert_eq!(plan.presentation(Some(request), Mode::Code, panels), None);
+        assert_eq!(
+            plan.presentation(Some(ModeRequest::Switch(Mode::Code)), Mode::Bots, panels),
+            None
+        );
+
+        for drawer in [None, Some(Side::Inspector)] {
+            panels.drawer = drawer;
+            assert_eq!(
+                plan.presentation(Some(request), Mode::Bots, panels),
+                Some(Presentation::Destination)
+            );
+            let closed = request.resolve(workspace(Mode::Bots), panels);
+            assert_eq!(
+                closed.presentation(Some(request), Mode::Bots, panels),
+                Some(Presentation::Destination)
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_mode_switch_carries_the_sidebar_to_a_compact_peer() {
+        let state = ServerState::default();
+        let mut source = Panels::new(540.);
+        source.drawer = Some(Side::Sidebar);
+        let request = ModeRequest::Restore(Mode::Code);
+        let mut peer = Panels::new(540.);
+        let explicit = workspace(Mode::Code);
+        let startup = request.resolve(workspace(Mode::Code), source);
+        for plan in [explicit, startup] {
+            assert_eq!(
+                plan.presentation(Some(request), Mode::Code, peer),
+                Some(Presentation::Destination)
+            );
+        }
+
+        let plan = ModeRequest::Switch(Mode::Code).resolve(workspace(Mode::Code), source);
+        let presentation = plan.presentation(Some(request), Mode::Code, peer).unwrap();
+        assert!(presentation.restore_sidebar(&mut peer, &state));
+        assert_eq!(peer.drawer, Some(Side::Sidebar));
+        peer.drawer = Some(Side::Inspector);
+        assert!(!presentation.restore_sidebar(&mut peer, &state));
+        assert_eq!(peer.drawer, Some(Side::Inspector));
+        let mut docked = Panels::new(1100.);
+        assert!(!presentation.restore_sidebar(&mut docked, &state));
+        assert_eq!(docked.drawer, None);
+    }
+
     #[test]
     fn typing_overrides_delayed_code_restoration_once_and_never_steals_bots_mode() {
         let mut state = Selection::default();
         assert!(!state.home_edit(Mode::Code));
-        state.pending = Some(Mode::Code);
+        state.pending = Some(ModeRequest::Restore(Mode::Code));
         assert!(state.home_edit(Mode::Code));
         assert!(!state.home_edit(Mode::Bots));
         state.pending = None;

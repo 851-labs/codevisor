@@ -91,15 +91,6 @@ impl Desk {
         let hidden = self.hidden_files.take();
         let families = self.sync_child_agents(session.as_deref().map(|id| (connection, id)), w, cx);
         let update = |inspector: &mut Inspector, w: &mut Window, cx: &mut Context<Inspector>| {
-            if agent {
-                let source = self
-                    .sidebar_desk(connection, cx)
-                    .filter(|owner| !owner.loading && owner.offline.is_none())
-                    .map(|owner| (&owner.machine, &owner.client, &owner.nav));
-                if inspector.set_agent_place(source) {
-                    cx.notify();
-                }
-            }
             inspector.set_task_source(task_source, cx);
             inspector.set_can_open_in_tab(self.bots.is_none(), cx);
             inspector.set_collapsed_sections(&self.state.inspector_collapsed, cx);
@@ -109,12 +100,17 @@ impl Desk {
             );
             inspector.set_developer_mode(self.features.read(cx).developer_mode(), cx);
             let server = self.machine_for(connection).map_or("", |m| m.id.as_str());
-            let nav = self
+            let source = self
                 .sidebar_desk(connection, cx)
-                .filter(|host| !host.loading && host.offline.is_none())
-                .map(|host| &host.nav);
+                .filter(|owner| !owner.loading && owner.offline.is_none())
+                .map(|owner| (&owner.machine, &owner.client, &owner.nav));
+            let place_changed = agent && inspector.set_agent_place(source);
+            let harness_changed = inspector.set_session_harness(source);
+            let nav = source.map(|(_, _, nav)| nav);
             if inspector.update_agent_families(server, nav, &families) {
                 inspector.agents_changed(cx);
+            } else if place_changed || harness_changed {
+                cx.notify();
             }
             inspector.set_chat_active(chat_active, self.state.inspector_tab, w, cx);
             inspector.set_active_file(active, cx);

@@ -1,9 +1,17 @@
+mod panel;
+
+pub use panel::sidebar_tint;
+
 use gpui::{App, BoxShadow, Div, ElementId, Hsla, SharedString, black, prelude::*, px, rgb, white};
 use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     popover::Popover,
 };
+
+pub fn panel_detail(cx: &App) -> Hsla {
+    sidebar_tint(cx.theme().sidebar, cx.theme().is_dark(), false)
+}
 
 pub struct ListSelection {
     pub focused: Hsla,
@@ -223,11 +231,14 @@ pub fn toolbar_surface<T: Styled>(body: T, backdrop: Option<Hsla>, cx: &App) -> 
 
 pub fn toolbar_plate(backdrop: Hsla, cx: &App) -> Div {
     let plate = gpui::div().absolute().inset_0().m(px(1.));
+    if backdrop == cx.theme().sidebar {
+        return panel::capsule(plate, backdrop, cx.theme().is_dark());
+    }
     polished(plate, backdrop, Plate::Capsule, cx)
 }
 
 pub fn sliding_selection(body: Div, backdrop: Hsla, cx: &App) -> Div {
-    polished(body.overflow_hidden(), backdrop, Plate::Capsule, cx)
+    panel::capsule(body, backdrop, cx.theme().is_dark())
 }
 
 pub(crate) fn sidebar_lift(body: Div, cx: &App) -> Div {

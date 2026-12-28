@@ -37,8 +37,10 @@ impl Desk {
         connecting: impl Fn(&str) -> bool,
         cx: &App,
     ) -> Option<Restore> {
-        let mode = self.selection.pending?;
-        if !self.visible
+        let request = self.selection.pending?;
+        let mode = request.mode();
+        if mode != self.mode()
+            || !self.visible
             || self.loading
             || self.offline.is_some()
             || self.modal_open()
@@ -66,17 +68,15 @@ impl Desk {
                 Candidate::Gone
             }
         });
-        match resolved {
-            Candidate::Pending => None,
-            Candidate::Ready(restore) => Some(restore),
-            Candidate::Gone => Some(Restore {
-                connection: self.client.connection_id(),
-                mode,
-                target: Target::Destination(None),
+        let restore = match resolved {
+            Candidate::Pending => return None,
+            Candidate::Ready(restore) => restore,
+            Candidate::Gone => Restore {
                 fallback: saved.code.is_some(),
-                missing_bot: false,
-            }),
-        }
+                ..Restore::new(self.client.connection_id(), mode, Target::Destination(None))
+            },
+        };
+        Some(request.resolve(restore, self.panels))
     }
 
     fn candidate<'a>(
@@ -135,13 +135,7 @@ impl Desk {
             |id| self.has_launch(id),
             |ws| self.workspace_candidate(ws, connecting, cx),
         )
-        .map(|target| Restore {
-            connection: self.client.connection_id(),
-            mode: Mode::Code,
-            target,
-            fallback: false,
-            missing_bot: false,
-        })
+        .map(|target| Restore::new(self.client.connection_id(), Mode::Code, target))
     }
 
     fn workspace_candidate(
@@ -240,11 +234,8 @@ impl Desk {
         }
         let destination = bot_workspace(&owner.nav, bot.machine_id, bot.session_id);
         Candidate::Ready(Restore {
-            connection: bot.connection,
-            mode: Mode::Bots,
             missing_bot: destination.is_none(),
-            target: Target::Destination(destination),
-            fallback: false,
+            ..Restore::new(bot.connection, Mode::Bots, Target::Destination(destination))
         })
     }
 }

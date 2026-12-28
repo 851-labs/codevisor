@@ -1,0 +1,59 @@
+namespace codevisor
+
+test "workspace inspector secondary labels and disclosures follow the sidebar without dimming file titles" {
+    for dark in [false, true] {
+        let s = strip_session()
+        s.colors = palette(dark)
+        s.files_panel.rows.push(FileRow { tab: Tab { id: "dir", title: "Code", kind: "folder" }, depth: 0 })
+        s.files_panel.rows.push(FileRow { tab: Tab { id: "doc", title: "Notes", kind: "file" }, depth: 0 })
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let secondary = sidebar_detail(s.colors, false)
+        let links = strip_key().child("Links")
+        assert appearance_node(scene, links.child("label")).color == .Some(ink(secondary))
+        expect_work_icon(scene, links.child("icon"), "link", 10.0, 0, secondary)
+        assert appearance_node(scene, strip_key().child("Files").child("label")).color == .Some(ink(s.colors.label))
+        let tree = tree_port("tree:1", false)
+        let arrow = tree.child("dir").child("disclosure").child("arrow")
+        expect_work_icon(scene, arrow, "chevron.right", 9.5, 2, secondary)
+        assert work_rect(scene, arrow).w == 10.0
+        let doc = tree.child("doc")
+        expect_work_icon(scene, doc.child("symbol").child("file"), "text.document", 14.0, 0, secondary)
+        assert appearance_node(scene, doc.child("title")).color == .Some(ink(s.colors.label))
+        assert work_rect(scene, doc.child("title")).x == work_rect(scene, doc).x + 39.0
+    }
+}
+
+test "file mask slots exclude color variants, duplicate entries and existing sidebar textures" {
+    let s = strip_session()
+    s.colors = palette(true)
+    s.navigation.files = [icon_bytes(1024), icon_bytes(1024), icon_bytes(1024), icon_bytes(1024)]
+    s.navigation.dark_files = [icon_bytes(4096)]
+    let image = ui.ImageId { raw: 7u32 }
+    s.sidebar_icons.dark = .Some(true)
+    s.sidebar_icons.masks.push(SidebarMask { art: SidebarArt { file: true, index: 1 }, normal: image, selected: ui.ImageId.none() })
+    for art in [1u64, 2u64, 3u64, 3u64, 4u64] {
+        let tab = Tab { id: "file-${art}", title: "Notes", kind: "file", art }
+        s.files_panel.rows.push(FileRow { tab: move tab, depth: 0 })
+    }
+    let keys: [u64; 2] = [0u64; 2]
+    assert inspector_file_keys(s, mut keys) == 2
+    assert keys[0] == 3 && keys[1] == 4
+    assert inspector_file_mask(s, 2) == image
+    s.colors = palette(false)
+    assert inspector_file_keys(s, mut keys) == 2
+    assert keys[0] == 1 && keys[1] == 2
+}
+
+test "inactive Harness uses its own mask only for the matching chat" {
+    let s = strip_session()
+    let original = ui.ImageId { raw: 3u32 }
+    let tinted = ui.ImageId { raw: 4u32 }
+    s.navigation.harnesses = ["codex", "other"]
+    s.icons = [original, original]
+    s.section_icons.harness = InspectorHarness { index: .Some(0), image: tinted }
+    assert inspector_harness_icon(s, 0, false) == tinted
+    assert inspector_harness_icon(s, 0, true) == original
+    assert inspector_harness_icon(s, 1, false) == original
+}

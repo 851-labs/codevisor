@@ -41,6 +41,8 @@ impl Tree {
         let highlighted = selection.is_some_and(|look| look.emphasized);
         let secondary = if highlighted {
             cx.theme().primary_foreground.opacity(0.75)
+        } else if self.compact {
+            material::panel_detail(cx)
         } else {
             material::secondary(cx)
         };
