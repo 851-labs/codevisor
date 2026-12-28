@@ -1,6 +1,6 @@
 import type { PluginCatalogEntry } from "@codevisor/api"
 
-import type { McpIconSources } from "../infra/tool-icons.js"
+import type { McpIconSources, PluginIconSources } from "../infra/tool-icons.js"
 import type { PluginCatalog } from "./plugin-catalog.js"
 
 type InstalledIconSources = (
@@ -11,7 +11,7 @@ type CatalogLookup = Pick<PluginCatalog, "entry">
 
 export const pluginIconSources =
   (installed: InstalledIconSources | undefined, catalog: CatalogLookup) =>
-  async (id: string): Promise<McpIconSources | undefined> => {
+  async (id: string): Promise<PluginIconSources | undefined> => {
     const sources = await installed?.(id)
     if (sources !== undefined && ownsIcon(sources)) return sources
 
@@ -24,10 +24,13 @@ export const pluginIconSources =
 const ownsIcon = (sources: McpIconSources): boolean =>
   sources.url !== undefined || sources.icons !== undefined
 
-const catalogIconSources = (entry: PluginCatalogEntry): McpIconSources => {
-  const url = entry.url ?? entry.iconUrl
+const catalogIconSources = (entry: PluginCatalogEntry): PluginIconSources => {
+  if (entry.url === undefined && entry.iconUrl !== undefined) {
+    return { catalogIconUrl: entry.iconUrl }
+  }
+
   return {
-    ...(url === undefined ? {} : { url }),
+    ...(entry.url === undefined ? {} : { url: entry.url }),
     ...(entry.iconUrl === undefined ? {} : { icons: [{ src: entry.iconUrl }] }),
     ...(entry.docsUrl === undefined ? {} : { websiteUrl: entry.docsUrl })
   }

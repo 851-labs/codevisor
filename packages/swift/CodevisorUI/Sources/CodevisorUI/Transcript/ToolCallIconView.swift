@@ -103,8 +103,10 @@ enum ToolIconImages {
       switch artwork {
       case let .site(origin):
         return "\(namespace)|site|\(origin)|\(dark)"
-      case let .mcpServer(id, host):
-        return "\(namespace)|mcp|\(id)|\(host ?? "")|\(dark)"
+      case let .mcpServer(id, nil):
+        return "\(namespace)|plugin|\(id)|\(dark)"
+      case let .mcpServer(id, host?):
+        return "\(namespace)|mcp|\(id)|\(host)|\(dark)"
       case let .app(bundleId, _):
         return "\(namespace)|app|\(bundleId)"
       }

@@ -34,6 +34,8 @@ export interface McpIconSources {
   readonly websiteUrl?: string | undefined
 }
 
+export type PluginIconSources = McpIconSources | { readonly catalogIconUrl: string }
+
 export type ToolIconTheme = "light" | "dark"
 
 export interface ToolIconStore {
@@ -48,7 +50,7 @@ export interface ToolIconStore {
 
 export interface ToolIconStoreOptions {
   readonly dir: string
-  readonly mcpSources?: (serverId: string) => Promise<McpIconSources | undefined>
+  readonly mcpSources?: (serverId: string) => Promise<PluginIconSources | undefined>
   readonly fetchImpl?: typeof fetch
   readonly appIcon?: AppIconLoader
   readonly now?: () => number
@@ -247,13 +249,14 @@ export const makeToolIconStore = (options: ToolIconStoreOptions): ToolIconStore 
 
   const cached = async (
     key: string,
-    resolve: () => Promise<Resolved>,
+    resolve: (previous?: ToolIconAsset) => Promise<Resolved>,
     isOutdated: (record: CacheRecord) => boolean = () => false
   ): Promise<ToolIconAsset | undefined> => {
+    const entry = await readCache(key)
     const refresh = (): Promise<ToolIconAsset | undefined> => {
       const running = inFlight.get(key)
       if (running !== undefined) return running
-      const task = resolve()
+      const task = resolve(entry?.asset)
         .then(async (resolved) => {
           await writeCache(key, resolved)
           return resolved.asset
@@ -262,7 +265,6 @@ export const makeToolIconStore = (options: ToolIconStoreOptions): ToolIconStore 
       inFlight.set(key, task)
       return task
     }
-    const entry = await readCache(key)
     if (entry === undefined) return refresh()
     const age = now() - entry.record.fetchedAt
     const outdated = isOutdated(entry.record)
@@ -272,6 +274,15 @@ export const makeToolIconStore = (options: ToolIconStoreOptions): ToolIconStore 
     }
     if (age >= HIT_TTL_MS || outdated) background(refresh())
     return entry.asset
+  }
+
+  const catalogIcon = async (url: string): Promise<ToolIconAsset | undefined> => {
+    const protocol = URL.parse(url)?.protocol
+    if (protocol !== "https:" && protocol !== "data:") return undefined
+
+    return cached(`catalog:${url}`, async (previous) => ({
+      asset: (await imageAt(url)) ?? previous
+    }))
   }
 
   return {
@@ -303,6 +314,10 @@ export const makeToolIconStore = (options: ToolIconStoreOptions): ToolIconStore 
     },
     mcp: async (serverId, host, theme) => {
       const sources = await options.mcpSources?.(serverId).catch(() => undefined)
+      if (sources !== undefined && "catalogIconUrl" in sources) {
+        return catalogIcon(sources.catalogIconUrl)
+      }
+
       const key = `mcp:${theme}:${serverId}:${sources?.url ?? host ?? ""}`
       return cached(
         key,
