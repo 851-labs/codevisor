@@ -2,6 +2,7 @@ mod catalog;
 mod destinations;
 mod palette;
 pub(crate) use palette::application_palette;
+pub(super) use palette::shortcut;
 mod panes;
 mod projects;
 

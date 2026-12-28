@@ -24,6 +24,7 @@ struct IconButton {
     color: u32
     surface: ui.StyleId = ui.StyleId.none()
     plate: Option<ToolbarPlate> = .None
+    feedback: Option<u32> = .None
     enabled: bool = true
 }
 
@@ -40,13 +41,20 @@ fn IconButton.contents(b: IconButton, mut v: ui.View<Msg>, w: f32, move msg: Msg
         if b.image.is_none() { weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color) }
         else { v.image("icon", ui.Size { w: b.side, h: b.side }, b.image) }
     }
-    button_target(mut v, b.title, move msg)
+    button_target(mut v, b.title, move msg, b.feedback)
     if !b.enabled { v.describe(ui.DISABLED, "") }
 }
 
-fn button_target(mut v: ui.View<Msg>, title: str, move msg: Msg) {
+fn button_target(mut v: ui.View<Msg>, title: str, move msg: Msg, feedback: Option<u32> = .None) {
     let clear = ui.Color.clear()
-    let target = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
+    let style = ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true }
+    if feedback is .Some(tint) {
+        style.corners = .Capsule
+        style.hover_bg = .Some(ui.Color.from_rgb(tint, 0.06))
+        style.pressed_bg = .Some(ui.Color.from_rgb(tint, 0.14))
+        style.focus_for = v.scope_id().child("button")
+    }
+    let target = v.style(style)
     v.button_box("button", title, .Fill, .Fill, target, move msg)
 }
 
@@ -140,17 +148,20 @@ fn truncated(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, widt
 
 @derive(Copy, Eq) enum PanelControl { ShowInspector, HideInspector, ShowSidebar, HideSidebar }
 
-fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl, key: str = "toggle") {
-    let colors = s.colors
-    let trailing = control == .ShowInspector || control == .HideInspector
-    let title = match control {
+fn PanelControl.title(control: PanelControl) -> str {
+    match control {
         .ShowInspector => "Show Inspector"
         .HideInspector => "Hide Inspector"
         .ShowSidebar => "Show Sidebar"
         .HideSidebar => "Hide Sidebar"
     }
+}
+
+fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl, key: str = "toggle") {
+    let colors = s.colors
+    let trailing = control == .ShowInspector || control == .HideInspector
     let button = IconButton {
-        title
+        title: control.title()
         glyph: if trailing { "sidebar.trailing" } else { "sidebar.leading" }
         size: 38.0
         inset: ui.Insets { bottom: if s.density > 1.0 { 1.0 } else { 0.0 } }
@@ -159,6 +170,7 @@ fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl, key: str =
         image: if trailing { s.toolbar_icons.inspector.image } else { s.toolbar_icons.sidebar.image }
         weight: 2
         color: colors.label
+        feedback: .Some(colors.label)
         plate: .Some(toolbar_plate(colors, mut v, control == .HideInspector || control == .HideSidebar, 36.0, s.density))
     }
     icon_button(mut v, key, button, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
@@ -171,20 +183,6 @@ fn selection_flags(active: bool) -> u8 {
 fn describe_choice(mut v: ui.View<Msg>, label: str, active: bool) {
     v.describe(selection_flags(active), "")
     v.describe_click_label(label)
-}
-
-priv fn mode_option(s: State, mut v: ui.View<Msg>, title: str, bots: bool) {
-    let colors = s.colors
-    let selected = s.bots == bots
-    let bg = if selected { ink(colors.segment) } else { ui.Color.clear() }
-    let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { bg } else { ink(colors.hover) }), radius: 15.0 })
-    let pad = ui.Insets { left: if bots && s.density > 1.0 { 2.5 } else if bots { 0.5 } else { 0.25 } }
-    v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, pad, style }) { mut v =>
-        v.on_click(.Mode { bots })
-        describe_choice(mut v, title, selected)
-        let weight = if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
-        label(mut v, "name", title, 13.0, weight, colors.label)
-    }
 }
 
 fn content_id() -> ui.Id {
@@ -203,15 +201,7 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
             ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }
         }
         v.row("header", bar) { mut v =>
-            v.stack("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0) }) { mut v =>
-                let plate = toolbar_plate(s.colors, mut v, true, 36.0, s.density)
-                plate.button(mut v, 114.0, 38.0)
-                v.row("segments", ui.Box { h: .Fill, pad: ui.Insets.all(5.0), gap: 6.0 }) { mut v =>
-                    mode_option(s, mut v, "Bots", true)
-                    mode_option(s, mut v, "Code", false)
-                }
-            }
-            v.describe_pane_title("Sidebar Mode")
+            sidebar_mode(s, mut v)
             if !drawer { panel_button(s, mut v, .HideSidebar) }
         }
         if s.bots { bot_list(s, mut v) } else { workspace_list(s, mut v) }

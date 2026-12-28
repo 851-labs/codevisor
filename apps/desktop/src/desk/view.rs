@@ -4,7 +4,7 @@ mod presentation;
 use presentation::Toolbar;
 
 use super::{Desk, commands::Command, panels::Side};
-use crate::controls::{keyboard_button, panel_toggle, tool};
+use crate::controls::{keyboard_button, tool};
 use desktop_ui::{column, row};
 use gpui::{
     App, Context, DragMoveEvent, ExternalPaths, FontWeight, InputEvent, Window, WindowControlArea,
@@ -32,39 +32,6 @@ fn restore_pointer_on_file_drag(
 }
 
 impl Desk {
-    pub(super) fn sidebar_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
-        panel_toggle(
-            "sidebar-toggle",
-            Side::Sidebar.action_title(self.panels.visible(Side::Sidebar, &self.state)),
-            "sidebar.leading",
-            IconName::PanelLeft,
-            if self.docked_sidebar() {
-                cx.theme().sidebar
-            } else {
-                cx.theme().background
-            },
-            cx,
-        )
-        .map(|d| keyboard_button(d, cx))
-        .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleSidebar, w, cx)))
-    }
-    fn inspector_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
-        panel_toggle(
-            "inspector",
-            Side::Inspector.action_title(self.panels.visible(Side::Inspector, &self.state)),
-            "sidebar.trailing",
-            IconName::PanelRight,
-            if self.docked_inspector() {
-                cx.theme().sidebar
-            } else {
-                cx.theme().background
-            },
-            cx,
-        )
-        .map(|d| keyboard_button(d, cx))
-        .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleInspector, w, cx)))
-    }
-
     pub(super) fn inspector_header(
         &self,
         inspector: &super::inspect::Details,

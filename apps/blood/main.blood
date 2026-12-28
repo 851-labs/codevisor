@@ -42,7 +42,7 @@ enum Msg {
     Inspect { action: StripAction }
     Tree { row: TreeRow, action: TreeAction }
     ReloadFiles
-    Mode { bots: bool }
+    Mode { bots: bool, focus: ModeFocus = .Content }
     Bot { action: BotAction }
     Compose
     Workspace { id: str, tab: Option<str> }
@@ -279,7 +279,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .BotSetup { generation, action } => bot_form_action(mut s, generation, move action, mut cmds)
         .Customize { generation, action } => costume_action(mut s, generation, move action, mut cmds)
         .Bot { action } => bot_action(mut s, move action)
-        .Mode { bots } => switch_mode(mut s, bots, mut cmds)
+        .Mode { bots, focus } => switch_mode(mut s, bots, mut cmds, focus)
         .Open { menu } => open_menu(mut s, menu, mut cmds)
         .Filter { query } => {
             if has_picker(s.menu) && s.menu != .Attach && s.menu != .Pane {

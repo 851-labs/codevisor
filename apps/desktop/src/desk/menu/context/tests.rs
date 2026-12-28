@@ -343,3 +343,24 @@ fn search_and_save_track_the_selected_document() {
     assert!(!offers(&state, &Find));
     assert!(offers(&state, &ReloadTerminalConfig));
 }
+
+#[test]
+fn toolbar_commands_require_their_workspace_and_respect_runner_ownership() {
+    let mut state = State {
+        surface: Surface::Desk,
+        ..Default::default()
+    };
+    for action in [ToggleSidebar, Bots, Code] {
+        assert!(state.allows(action));
+    }
+    assert!(!state.allows(ToggleInspector));
+    state.layout = Some(Layout::default());
+    assert!(state.allows(ToggleInspector));
+    state.runner = true;
+    assert!(!state.allows(Bots));
+    assert!(state.allows(Code));
+    for action in [ToggleSidebar, ToggleInspector, Bots, Code] {
+        assert!(!State::project_picker().allows(action));
+        assert!(!State::default().allows(action));
+    }
+}

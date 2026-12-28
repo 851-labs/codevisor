@@ -82,3 +82,11 @@ fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
 fn session_options(s: State, reply: Reply, tools: ComposerTools, mut v: ui.View<Msg>) {
     tools.chips(s, reply.harness, reply.model, reply.effort, .Session, mut v)
 }
+
+fn update_bot_draft(mut s: State, focused: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    let old = s.active_draft
+    switch_draft(mut s)
+    if old == s.active_draft || s.drawer != .Closed || s.menu != .Closed || showing_picture(s) { return }
+    if focused == sidebar_mode_button(s.drawer, true) || focused == sidebar_mode_button(s.drawer, false) { return }
+    if s.active_draft is .Some(i) { cmds.focus(draft_id(.Some(i))) }
+}

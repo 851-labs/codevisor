@@ -43,3 +43,13 @@ uint64_t codevisor_blood_sidebar(uint64_t host, float x, float y, const uint8_t 
     (void)length;
     return 0;
 }
+
+void codevisor_panel_help(uint64_t host, uint64_t slot, const float *area, uint64_t count,
+                          const uint8_t *data, uint64_t length) {
+    (void)host;
+    (void)slot;
+    (void)area;
+    (void)count;
+    (void)data;
+    (void)length;
+}

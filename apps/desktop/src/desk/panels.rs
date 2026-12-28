@@ -395,7 +395,13 @@ impl Desk {
             .inset_0()
             .occlude()
             .bg(black().opacity(0.12))
-            .on_click(cx.listener(|this, _, window, cx| this.close_drawer(window, cx)));
+            .role(gpui::Role::Button)
+            .aria_label(side.action_title(true))
+            .on_sidebar_action(cx, move |this, event, window, cx| {
+                if event.standard_click() && this.panels.drawer == Some(side) {
+                    this.close_drawer(window, cx);
+                }
+            });
         let inset = px(8.);
         let content = div()
             .id("drawer-content")

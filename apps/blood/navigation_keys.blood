@@ -178,12 +178,20 @@ fn navigate(mut s: State, step: Step, mut cmds: ui.Cmds<Msg>) {
     } else { show_composer(mut s, mut cmds) }
 }
 
-fn switch_mode(mut s: State, bots: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || bots == s.bots { return }
-    s.bots = bots
-    if bots { load_bots(mut s.directory, s.navigation.bot_access) }
-    request(mut s)
-    if !bots && s.drawer == .Closed {
+@derive(Copy, Eq) enum ModeFocus { Content, Picker }
+
+fn switch_mode(mut s: State, bots: bool, mut cmds: ui.Cmds<Msg>, focus: ModeFocus = .Content) {
+    if s.menu != .Closed { return }
+    let changed = bots != s.bots
+    if changed {
+        s.bots = bots
+        if bots { load_bots(mut s.directory, s.navigation.bot_access) }
+        request(mut s)
+    }
+    if focus == .Picker {
+        s.focus_launch = .None
+        cmds.focus(sidebar_mode_button(s.drawer, bots))
+    } else if changed && !bots && s.drawer == .Closed {
         if s.workspace is .None { cmds.focus(draft_id(.None)) }
         else { s.focus_launch = .Some(s.generation) }
     }

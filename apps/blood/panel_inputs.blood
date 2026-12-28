@@ -1,0 +1,56 @@
+namespace codevisor
+
+priv const MODE_TITLE: str = "Sidebar Mode"
+
+fn sidebar_mode_button(drawer: Drawer, bots: bool) -> ui.Id {
+    let parent = if drawer == .Sidebar { ui.key("root").child("drawer").child("place") } else { content_id() }
+    let group = parent.child("sidebar").child("header").child("mode").child("segments")
+    group.child(mode_title(bots)).child("button")
+}
+
+fn sidebar_mode(s: State, mut v: ui.View<Msg>) {
+    let box = ui.Box { w: .Fixed(114.0), h: .Fixed(38.0), pad: ui.Insets.all(1.0) }
+    v.stack("mode", box) { mut v =>
+        let plate = toolbar_plate(s.colors, mut v, true, 36.0, s.density)
+        plate.button(mut v, 114.0, 38.0)
+        v.decorative()
+        v.row("segments", ui.Box.fill()) { mut v =>
+            mode_option(s, true, mut v)
+            mode_option(s, false, mut v)
+        }
+        v.describe_pane_title(MODE_TITLE)
+        v.describe(0u8, MODE_TITLE)
+    }
+}
+
+priv fn mode_title(bots: bool) -> str {
+    if bots { "Bots" } else { "Code" }
+}
+
+priv fn mode_option(s: State, bots: bool, mut v: ui.View<Msg>) {
+    let title = mode_title(bots)
+    let selected = s.bots == bots
+    v.stack(title, ui.Box.fill()) { mut v =>
+        let pad = ui.Insets { top: 4.0, bottom: 4.0, left: if bots { 4.0 } else { 3.0 }, right: if bots { 3.0 } else { 4.0 } }
+        v.col("inset", ui.Box { h: .Fill, pad }) { mut v =>
+            mode_face(s, title, bots, selected, mut v)
+        }
+        v.decorative()
+        button_target(mut v, title, .Mode { bots }, .Some(s.colors.label))
+        v.describe(selection_flags(selected), "")
+        v.on_key(.Enter, ui.Mods {}, .Mode { bots, focus: .Picker })
+        v.on_key(.Space, ui.Mods {}, .Mode { bots, focus: .Picker })
+        let key = if bots { ui.KeyIn.Right } else { ui.KeyIn.Left }
+        v.on_key(key, ui.Mods {}, .Mode { bots: !bots, focus: .Picker })
+    }
+}
+
+priv fn mode_face(s: State, title: str, bots: bool, selected: bool, mut v: ui.View<Msg>) {
+    let bg = if selected { ink(s.colors.segment) } else { ui.Color.clear() }
+    let style = v.style(ui.Style { bg: .Some(bg), radius: 15.0 })
+    let pad = ui.Insets { left: if bots && s.density > 1.0 { 2.5 } else if bots { 0.5 } else { 0.25 } }
+    v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad, style }) { mut v =>
+        let weight = if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+        label(mut v, "name", title, 13.0, weight, s.colors.label)
+    }
+}

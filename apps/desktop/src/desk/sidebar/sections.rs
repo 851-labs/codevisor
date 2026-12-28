@@ -75,6 +75,7 @@ pub(in crate::desk) struct SectionState {
     pub(super) limit: usize,
     pub(in crate::desk) reveal: super::reveal::Reveal,
     pub(super) scroll: gpui::ScrollHandle,
+    pub(super) mode_focus: std::cell::OnceCell<gpui::FocusHandle>,
     pub(super) keyboard: std::cell::RefCell<super::keyboard::Keyboard>,
     pub(super) drag: Surface,
 }
@@ -99,6 +100,7 @@ impl Default for SectionState {
             limit: PAGE,
             reveal: Default::default(),
             scroll: gpui::ScrollHandle::new(),
+            mode_focus: Default::default(),
             keyboard: Default::default(),
             drag: Surface::default(),
         }

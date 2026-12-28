@@ -17,21 +17,14 @@ pub fn tool(
         .child(icon(glyph, 15.))
 }
 
-pub fn panel_toggle(
-    id: &'static str,
-    label: &'static str,
-    symbol: &'static str,
-    glyph: IconName,
-    backdrop: gpui::Hsla,
-    cx: &App,
-) -> Stateful<Div> {
+pub fn panel_icon(symbol: &'static str, glyph: IconName, cx: &App) -> impl IntoElement {
     let dimensions = desktop_ui::dimensions(cx);
     let slot = if cfg!(target_os = "macos") { 24 } else { 19 };
     let icon = desktop_ui::system_icon(symbol, glyph, slot)
         .points(dimensions.panel_symbol)
         .physical_size()
         .color(desktop_ui::material::label(cx));
-    toolbar_button(id, label, backdrop, cx).child(PanelIcon(icon))
+    PanelIcon(icon)
 }
 
 #[derive(IntoElement)]
@@ -55,8 +48,21 @@ pub fn toolbar_button(
     backdrop: gpui::Hsla,
     cx: &App,
 ) -> Stateful<Div> {
+    toolbar_control(id, backdrop, cx)
+        .role(Role::Button)
+        .aria_label(label)
+        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+}
+
+pub fn toolbar_control(id: &'static str, backdrop: gpui::Hsla, cx: &App) -> Stateful<Div> {
     let dimensions = desktop_ui::dimensions(cx);
-    icon_button(id, label, cx)
+    let tint = cx.theme().foreground;
+    row()
+        .id(id)
+        .cursor_pointer()
+        .justify_center()
+        .flex_none()
+        .rounded_full()
         .group(id)
         .relative()
         .size(px(dimensions.panel_button))
@@ -64,10 +70,12 @@ pub fn toolbar_button(
         .child(
             desktop_ui::material::toolbar_plate(backdrop, cx).child(
                 gpui::div()
+                    .id("feedback")
                     .absolute()
                     .inset_0()
                     .rounded_full()
-                    .group_hover(id, |view| view.bg(cx.theme().foreground.opacity(0.07))),
+                    .group_hover(id, |view| view.bg(tint.opacity(0.07)))
+                    .group_active(id, |view| view.bg(tint.opacity(0.14))),
             ),
         )
 }

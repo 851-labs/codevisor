@@ -14,6 +14,7 @@ mod keyboard;
 mod menu;
 mod navigation;
 pub(super) mod order;
+mod picker;
 mod pins;
 pub(super) use pins::WorkspacePin;
 mod reveal;
@@ -128,48 +129,6 @@ impl Desk {
                 .child(picker.map(desktop_ui::titlebar_control))
                 .child(self.sidebar_toggle(cx)),
         })
-    }
-
-    fn mode_picker(&self, scale: f32, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let dimensions = desktop_ui::dimensions(cx);
-        let dark = cx.theme().is_dark();
-        let dense = cfg!(target_os = "macos") && scale > 1.;
-        let muted = desktop_ui::material::label(cx).opacity(if dark { 0.108 } else { 0.08 });
-        desktop_ui::material::sliding_selection(row(), appearance::sidebar(cx), cx)
-            .id("sidebar-mode")
-            .role(Role::Group)
-            .aria_label("Sidebar Mode")
-            .w(px(dimensions.mode_width - 2.))
-            .h(px(dimensions.panel_button - 2.))
-            .m(px(1.))
-            .p(px(4.))
-            .gap(px(6.))
-            .children([("Bots", true), ("Code", false)].map(|(label, bots)| {
-                let selected = self.bots.is_some() == bots;
-                row()
-                    .id(label)
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .aria_selected(selected)
-                    .map(|button| keyboard_button(button, cx))
-                    .flex_1()
-                    .h_full()
-                    .justify_center()
-                    .pl(px(match (bots, dense) {
-                        (true, true) => 2.5,
-                        (true, false) => 1.5,
-                        (false, _) => 0.5,
-                    }))
-                    .when(!dense, |d| d.pt(px(2.)))
-                    .text_color(desktop_ui::material::label(cx))
-                    .cursor_pointer()
-                    .rounded_full()
-                    .when(selected, |d| d.bg(muted).font_weight(FontWeight::MEDIUM))
-                    .on_sidebar_action(cx, move |this, _, window, cx| {
-                        this.switch_mode(bots, window, cx)
-                    })
-                    .child(label)
-            }))
     }
 
     fn new_chat(&self, selected: bool, cx: &Context<Self>) -> gpui::Stateful<Div> {
