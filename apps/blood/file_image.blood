@@ -9,16 +9,17 @@ struct FileImage {
     fitted: FittedPhoto = FittedPhoto {}
 }
 
+@derive(Copy) enum FileZoom { Increase, Decrease, Fit, Toggle }
+
 @derive(Copy) enum FileImageAction {
     Zoom { action: ZoomAction, view: ui.Size }
+    Center { image: ui.ImageId, view: ui.Size, step: FileZoom }
     Retry
 }
 
 fn file_image_action(mut s: State, generation: u64, command: FileImageAction) {
-    if s.generation != generation || !s.reader.raster || !viewing_file(s) || s.reader.pending ||
-       s.menu != .Closed || s.drawer != .Closed { return }
+    if s.generation != generation || !active_image_pane(s) { return }
     let .Some(reply) = s.reader.reply else { return }
-    if s.reader.wanted != reply.route { return }
     match command {
         .Retry => if !reply.ok {
             s.reader.reply = .None
@@ -28,6 +29,36 @@ fn file_image_action(mut s: State, generation: u64, command: FileImageAction) {
             let size = s.reader.photo.size
             adjust_zoom(mut s.reader.photo.zoom, view, size, action)
         }
+        .Center { image, view, step } => if reply.ok && !image.is_none() && image == s.reader.photo.image {
+            zoom_file_center(mut s.reader.photo, view, step)
+        }
+    }
+}
+
+priv fn active_image_pane(s: State) -> bool {
+    if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) ||
+       s.settings.prompt != .None || s.closing is .Some { return false }
+    let r = s.reader
+    if !r.raster || r.pending || r.superseded || r.wanted.is_empty() || !ready_pane(r) { return false }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    if i >= s.navigation.workspaces.len() || j >= s.navigation.workspaces[i].tabs.len() { return false }
+    let tab = s.navigation.workspaces[i].tabs[j]
+    viewing_file(s) && !is_archive(s) && tab.raster && tab.id == r.wanted
+}
+
+priv const FILE_ZOOM_FACTOR: f64 = 1.25
+
+priv fn zoom_file_center(mut photo: FileImage, view: ui.Size, step: FileZoom) {
+    let size = photo.size
+    if zoom_frame(photo.zoom, view, size).fit.w <= 0.0 { return }
+    let x = view.w * 0.5
+    let y = view.h * 0.5
+    match step {
+        .Increase => pinch_zoom(mut photo.zoom, view, size, x, y, (FILE_ZOOM_FACTOR - 1.0).to_f32())
+        .Decrease => pinch_zoom(mut photo.zoom, view, size, x, y, (1.0 / FILE_ZOOM_FACTOR - 1.0).to_f32())
+        .Fit => photo.zoom = ImageZoom {}
+        .Toggle => adjust_zoom(mut photo.zoom, view, size, .Toggle { x, y })
     }
 }
 
@@ -94,10 +125,14 @@ fn file_image_view(s: State, r: Reader, tab: Tab, width: f32, passive: bool, mut
     v.col("image", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, style }) { mut v =>
         if loaded {
             let frame = zoom_frame(photo.zoom, view, photo.size)
+            if !passive && frame.fit.w > 0.0 && active_image_pane(s) && r.reply is .Some(page) && page.ok {
+                file_zoom_shortcuts(generation, photo.image, view, tab.title, frame.scale, mut v)
+            }
             let zoom = v.style(ui.Style { scale: frame.scale, anchor_x: frame.anchor_x, anchor_y: frame.anchor_y })
             let texture = file_texture(photo, frame, s.density, s.colors.surface)
             v.image_styled("picture", frame.fit, texture, zoom)
             v.describe_image(tab.title)
+            v.describe(0u8, file_zoom_status(frame.scale))
         } else if r.reply is .Some(reply) && !reply.ok {
             label(mut v, "message", "Couldn’t open this image", 13.0, ui.FACE_REGULAR, s.colors.secondary)
             if !passive {
@@ -108,4 +143,29 @@ fn file_image_view(s: State, r: Reader, tab: Tab, width: f32, passive: bool, mut
         }
     }
     if loaded && !passive { v.on_input(|move e| zoom_input(move e, view, generation, true)) }
+}
+
+priv fn file_zoom_shortcuts(generation: u64, image: ui.ImageId, view: ui.Size, title: str, scale: f32, mut v: ui.View<Msg>) {
+    let increase = FileImageAction.Center { image, view, step: .Increase }
+    let decrease = FileImageAction.Center { image, view, step: .Decrease }
+    let fit = FileImageAction.Center { image, view, step: .Fit }
+    for shift in [false, true] {
+        let mods = ui.Mods { cmd: true, shift }
+        v.key(.Char { ch: '=' }, mods, .ImageFile { generation, action: increase })
+        v.key(.Char { ch: '+' }, mods, .ImageFile { generation, action: increase })
+        v.key(.Char { ch: '-' }, mods, .ImageFile { generation, action: decrease })
+        v.key(.Char { ch: '0' }, mods, .ImageFile { generation, action: fit })
+    }
+
+    let label = if scale > 1.0 { "Fit ${title} to pane" } else { "Zoom in on ${title}" }
+    let activate = if scale > 1.0 { fit } else { FileImageAction.Center { image, view, step: .Toggle } }
+    v.on_click(.ImageFile { generation, action: activate })
+    v.describe_click_label(label)
+    v.describe(0u8, "${label}, ${file_zoom_status(scale)}")
+}
+
+priv fn file_zoom_status(scale: f32) -> str {
+    if scale == 1.0 { return "Fit to pane" }
+    let percent = std.f32.round(scale * 100.0).to_u64()
+    "Zoom ${percent}% of fit"
 }

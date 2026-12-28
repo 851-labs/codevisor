@@ -101,6 +101,7 @@ function executable() {
   <key>CFBundleName</key><string>Codevisor Blood</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSDownloadsFolderUsageDescription</key><string>Codevisor Blood saves images here when you choose Download.</string>
 </dict>
 </plist>
 `
@@ -184,6 +185,7 @@ if (["check", "test", "lint"].includes(command)) {
             files: client.files,
             picture: client.picture,
             original: client.original,
+            workspaceOriginal: client.workspaceOriginal,
             close: () => client.close(),
             submit: client.submit,
             start: client.start,

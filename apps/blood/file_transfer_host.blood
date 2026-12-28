@@ -1,0 +1,89 @@
+namespace codevisor
+
+fn process_file_transfers(mut s: State, host: u64, now: u64) -> bool needs { SystemAppearance, ui.desktop.Host } {
+    if !s.transfers.notice.is_empty() && now >= s.transfers.until {
+        s.transfers.notice = ""
+        return true
+    }
+    let .Some(job) = s.transfers.job else { return false }
+    if job.stage == .Ready || job.stage == .Waiting { return false }
+    let revision = if job.action == .Copy { SystemAppearance.clipboard_revision() } else { 0u64 }
+    if job.stage == .Prepare {
+        let dialog = job.action == .Save
+        prepare_file_transfer(mut s, revision)
+        if dialog { SystemAppearance.file_panel_ended(host) }
+        return true
+    }
+    publish_file_transfer(mut s, host, now, revision)
+    true
+}
+
+fn prepare_file_transfer(mut s: State, revision: u64) needs { ui.desktop.Host } {
+    let .Some(job) = std.mem.replace(mut s.transfers.job, .None) else { return }
+    if job.stage != .Prepare { s.transfers.job = .Some(move job); return }
+    if !current_transfer(s, job.generation, job.key) || s.menu != .Closed { return }
+    job.stage = .Ready
+    if job.action == .Save {
+        let parts = job.name.split(".")
+        let ext = parts[parts.len() - 1]
+        let result = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+            prompt: .Some("Save"), default_name: .Some(job.name.clone()), allowed_extensions: [ext.clone()]
+        }) ?? .Some("")
+        let .Some(path) = result else { return }
+        if path.is_empty() { job.stage = .Failed }
+        job.path = move path
+    }
+    if job.action == .Copy { job.revision = revision }
+    s.transfers.job = .Some(move job)
+}
+
+fn publish_file_transfer(mut s: State, host: u64, now: u64, revision: u64) needs { SystemAppearance, ui.desktop.Host } {
+    let .Some(job) = std.mem.replace(mut s.transfers.job, .None) else { return }
+    if job.stage != .Publish && job.stage != .Failed { s.transfers.job = .Some(move job); return }
+    if job.action != .Save && (!current_transfer(s, job.generation, job.key) || s.menu != .Closed) { return }
+    if job.action == .Copy && job.revision != revision { return }
+    let ok = job.stage == .Publish && transfer_result(job, host)
+    s.transfers.notice = transfer_notice(job.action, ok)
+    s.transfers.until = now + if ok { 1600000000u64 } else { 4500000000u64 }
+}
+
+priv fn transfer_result(job: FileTransfer, host: u64) -> bool needs { SystemAppearance, ui.desktop.Host } {
+    match job.action {
+        .Save => !job.path.is_empty()
+        .Copy => {
+            let written = try ui.desktop.clipboard_write_png(job.data.view_of())
+            written is .Ok
+        }
+        .Share => SystemAppearance.share_image(host, std.bytes.of_str(job.name), job.data.view_of()) == 1
+        .Download => SystemAppearance.download_image(std.bytes.of_str(job.name), job.data.view_of()) == 1
+    }
+}
+
+priv fn transfer_notice(action: FileTransferAction, ok: bool) -> str {
+    match action {
+        .Save => if ok { "Saved" } else { "Couldn’t save. Choose a new filename." }
+        .Copy => if ok { "Copied" } else { "Couldn’t copy this image" }
+        .Share => if ok { "" } else { "Couldn’t share this image" }
+        .Download => if ok { "Saved to Downloads" } else { "Couldn’t download this image" }
+    }
+}
+
+fn file_transfer_controls(s: State, mut v: ui.View<Msg>) {
+    if s.menu != .Closed || s.drawer != .Closed || s.closing is .Some || showing_picture(s) || s.settings.prompt != .None { return }
+    let key = transferable_image(s)
+    if !key.is_empty() && s.transfers.job is .None {
+        let generation = s.generation
+        v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .TransferImage { generation, key: key.to_owned(), action: .Copy })
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .TransferImage { generation, key: key.to_owned(), action: .Save })
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .TransferImage { generation, key: key.to_owned(), action: .Save })
+    }
+    let line = if s.transfers.job is .Some(job) && job.stage == .Waiting {
+        match job.action {
+            .Download => "Downloading…"
+            .Copy => "Copying…"
+            .Save => "Saving…"
+            .Share => "Preparing to share…"
+        }
+    } else { s.transfers.notice }
+    if !line.is_empty() { image_notice(s.colors, line, mut v) }
+}

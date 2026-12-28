@@ -161,7 +161,14 @@ for (const registered of [false, true]) {
     assert.equal(item.raster, true)
     assert.equal(fixture.downloads, 0)
     const packet = Buffer.concat(await workspaceResponse(prefix + item.id, client.open))
-    assert.deepEqual(packet, Buffer.concat([Buffer.from([0, 2, 0, 1]), pixels, Buffer.of(0)]))
+    assert.deepEqual(
+      packet.subarray(0, -36),
+      Buffer.concat([Buffer.from([0, 2, 0, 1]), pixels, Buffer.of(0)])
+    )
+    assert.match(
+      packet.subarray(-36).toString("ascii"),
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+    )
     assert.equal(fixture.downloads, 1)
     fixture.nav.checkouts[0].retiredAt = createdAt
     assert.deepEqual(await workspaceResponse(prefix + item.id, client.open), [Buffer.alloc(4)])

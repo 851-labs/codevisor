@@ -59,7 +59,13 @@ fn read_picture() -> PictureData needs { std.sys.Stdio } fails { std.sys.IoError
 fn load_picture(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str("${route}\n"))?
     let picture = read_picture()?
-    Reply { route: "@picture", ok: valid_picture(picture), picture: move picture }
+    let key = if route.starts_with("@workspace-picture:") && valid_picture(picture) {
+        let bytes = picture_bytes(36)?
+        let token = std.bytes.to_str(bytes.view_of()) ?? ""
+        if !picture_key(token) { return Reply { route: "@picture", ok: false } }
+        token.clone()
+    } else { "" }
+    Reply { route: "@picture", ok: valid_picture(picture), key: move key, picture: move picture }
 }
 
 fn accept_picture(mut s: State, revision: u64, move data: PictureData) {
@@ -121,16 +127,22 @@ fn picture_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     true
 }
 
-fn load_clipboard_picture(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn load_export_bytes(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str("${route}\n"))?
     let header = picture_bytes(4)?
-    let failed = Reply { route: "@copy-picture", ok: false }
+    let raw = route.starts_with("@workspace-original:")
+    let label = if raw { "@workspace-original" } else { "@copy-picture" }
+    let prefix = if raw { "@workspace-original:" } else { "@copy-picture:workspace:" }
+    let key = if route.starts_with(prefix) { route[prefix.len()..route.len()].clone() } else { "" }
+    let failed = Reply { route: label.clone(), ok: false }
     if header.len() != 4 { return move failed }
     let length = ((header[0].to_u64() * 256 + header[1].to_u64()) * 256 + header[2].to_u64()) * 256 + header[3].to_u64()
-    if length == 0 || length > ui.desktop.MAX_CLIPBOARD_PNG_BYTES { return move failed }
-    let png = picture_bytes(length)?
-    if png.len() != length { return move failed }
-    Reply { route: "@copy-picture", ok: true, png: move png }
+    let limit = if raw { 33554432u64 } else { ui.desktop.MAX_CLIPBOARD_PNG_BYTES }
+    if length == 0 || length > limit { return move failed }
+    let bytes = picture_bytes(length)?
+    if bytes.len() != length { return move failed }
+    if raw { return Reply { route: label.clone(), key: move key, ok: true, original: move bytes } }
+    Reply { route: label.clone(), key: move key, ok: true, png: move bytes }
 }
 
 fn copy_picture(mut s: State) needs { ui.desktop.Host } {

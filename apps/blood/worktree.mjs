@@ -128,6 +128,7 @@ export async function worktree(
   const images = inspectorImages({
     inspector,
     routes,
+    eventCursor: navigation.eventCursor,
     info: after,
     get: checkedRead,
     port: record.port,
@@ -442,6 +443,7 @@ export async function worktree(
     },
     picture: pictures.load,
     original: pictures.original,
+    ...(frame ? {} : { workspaceOriginal: images.original }),
     open,
     favicon,
     submit: delivery?.submit.bind(delivery),

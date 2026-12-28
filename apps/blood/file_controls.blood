@@ -32,53 +32,6 @@ fn file_action_items(s: State, preview: bool, mut v: ui.View<Msg>) {
     icon_button(mut v, "more", more, .Open { menu: .File })
 }
 
-fn file_menu(s: State, tab: Tab, source: str, mut v: ui.View<Msg>) {
-    let colors = s.colors
-    let index = source_index(s)
-    let editable = index is .Some(i) && s.sources.docs[i].editable
-    let compact = find_open(s) && v.height() < 368.0
-    let pad = ui.Insets.xy(6.0, if compact { 4.0 } else { 6.0 })
-    let style = v.style(glass(colors, 12.0))
-    v.rect("dismiss", ui.Box { h: .Fill })
-    v.on_click(.Dismiss)
-    v.col("popover", ui.Box { h: .Fill, align: .End, pad: ui.Insets.xy(7.0, 1.0) }) { mut v =>
-        v.col("file-menu", ui.Box { w: .Fixed(208.0), pad, style }) { mut v =>
-            v.row("status", ui.Box { h: .Fixed(22.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                symbol(mut v, "lock", if editable { "pencil" } else { "lock" }, 11.0, 16.0, colors.choice_hint)
-                label(mut v, "label", if editable { "Editing a local copy" } else { "Read-only preview" }, 12.0, ui.FACE_REGULAR, colors.muted)
-            }
-            hairline(colors, mut v)
-            let height: f32 = if !compact { 26.0 } else if s.navigation.pin_error { 20.0 } else { 22.0 }
-            let row = ui.Box { h: .Fixed(height), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }
-            file_menu_items(s, index, row, mut v)
-            file_item(colors, row, mut v, "Copy File Name", "doc", .CopyCode { text: tab.title.clone() })
-            if !source.is_empty() { file_item(colors, row, mut v, "Copy Contents", "doc.on.doc", .CopyCode { text: source.clone() }) }
-        }
-    }
-}
-
-priv fn file_menu_items(s: State, index: Option<u64>, row: ui.Box, mut v: ui.View<Msg>) {
-    if can_prompt_line(s) {
-        file_item(s.colors, row, mut v, "Go to Line…", "number", .GoToLine { generation: s.generation, action: .Open })
-    }
-    for toggle in source_toggles(s, index) { source_toggle_item(s.colors, toggle, row, mut v) }
-
-    let .Some(i) = index else { return }
-    if s.sources.save is .Some { return }
-    let doc = s.sources.docs[i]
-    let stamp = doc.stamp(s.generation)
-    if doc.can_export() { file_item(s.colors, row, mut v, "Save a Copy…", "square.and.arrow.down", .Source { stamp, action: .SaveCopy }) }
-    if doc.changed { file_item(s.colors, row, mut v, "Discard Changes…", "arrow.uturn.backward", .Source { stamp, action: .Revert }) }
-}
-
-priv fn file_item(colors: Palette, row: ui.Box, mut v: ui.View<Msg>, title: str, glyph: str, move action: Msg) {
-    v.row(title, row) { mut v =>
-        v.on_click(move action)
-        v.describe_click_label(title)
-        file_item_label(colors, mut v, title, glyph)
-    }
-}
-
 fn file_item_label(colors: Palette, mut v: ui.View<Msg>, title: str, glyph: str) {
     symbol(mut v, "symbol", glyph, 13.0, 16.0, colors.file_symbol)
     label(mut v, "title", title, 13.0, ui.FACE_REGULAR, colors.primary)

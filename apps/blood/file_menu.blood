@@ -1,0 +1,153 @@
+namespace codevisor
+
+@derive(Copy) priv struct FileFocus {
+    generation: u64
+    id: ui.Id
+    before: ui.Id
+    after: ui.Id
+}
+
+priv struct FileItem {
+    title: str
+    glyph: str
+    action: Msg
+    checked: Option<bool> = .None
+}
+
+fn file_menu_trigger() -> ui.Id {
+    content_id().child("main").child("header").child("actions").child("items").child("more").child("button")
+}
+
+fn file_menu(s: State, tab: Tab, source: str, mut v: ui.View<Msg>) {
+    let colors = s.colors
+    let compact = find_open(s) && v.height() < 368.0
+    let pad = ui.Insets.xy(6.0, if compact { 4.0 } else { 6.0 })
+    let style = v.style(glass(colors, 12.0))
+    v.rect("dismiss", ui.Box { h: .Fill })
+    v.on_click(.Dismiss)
+    v.col("popover", ui.Box { h: .Fill, align: .End, pad: ui.Insets.xy(7.0, 1.0) }) { mut v =>
+        v.col("file-menu", ui.Box { w: .Fixed(208.0), pad, style }) { mut v =>
+            file_rows(s, tab, source, compact, mut v)
+        }
+    }
+}
+
+priv fn file_rows(s: State, tab: Tab, source: str, compact: bool, mut v: ui.View<Msg>) {
+    let colors = s.colors
+    let entries = image_items(s)
+    let transfers = entries.len()
+    let index = source_index(s)
+    source_items(s, index, mut entries)
+    entries.push(FileItem { title: "Copy File Name", glyph: "doc", action: .CopyCode { text: tab.title.clone() } })
+    if !source.is_empty() {
+        entries.push(FileItem { title: "Copy Contents", glyph: "doc.on.doc", action: .CopyCode { text: source.clone() } })
+    }
+    let root = v.scope_id()
+    let ids = Vec.new<ui.Id>()
+    for entry in entries {
+        let id = root.child(entry.title)
+        ids.push(if entry.checked is .Some { id.child("button") } else { id })
+    }
+    let generation = s.generation
+    file_keys(mut v, generation, ids[ids.len() - 1], ids[0], false)
+    v.key(.Home, ui.Mods {}, .FocusFileItem { generation, id: ids[0] })
+    v.key(.End, ui.Mods {}, .FocusFileItem { generation, id: ids[ids.len() - 1] })
+    let height: f32 = if !compact { 26.0 } else if s.navigation.pin_error { 20.0 } else { 22.0 }
+    for i in 0..entries.len() {
+        if i == transfers {
+            if transfers > 0 { hairline(colors, mut v) }
+            file_status(colors, index is .Some(n) && s.sources.docs[n].editable, mut v)
+            hairline(colors, mut v)
+        }
+        let before = ids[if i > 0 { i - 1 } else { ids.len() - 1 }]
+        let after = ids[(i + 1) % ids.len()]
+        let focus = FileFocus { generation, id: ids[i], before, after }
+        file_menu_row(colors, mut entries[i], height, focus, mut v)
+    }
+}
+
+priv fn file_menu_row(colors: Palette, mut entry: FileItem, height: f32, focus: FileFocus, mut v: ui.View<Msg>) {
+    let action = std.mem.replace(mut entry.action, .Dismiss)
+    let item = entry
+    let row = ui.Box { h: .Fixed(height), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }
+    let bg = if v.hover_within(v.scope_id().child(item.title)) { ink(colors.hover) } else { ui.Color.clear() }
+    let face = v.style(ui.Style { bg: .Some(bg), radius: 5.0, focus_for: focus.id })
+    if item.checked is .Some(checked) {
+        v.stack(item.title, ui.Box { h: row.h, style: face }) { mut v =>
+            v.row("face", row) { mut v =>
+                file_item_label(colors, mut v, item.title, item.glyph)
+                if checked {
+                    v.space()
+                    symbol(mut v, "check", "checkmark", 12.0, 14.0, colors.primary)
+                }
+            }
+            v.decorative()
+            let clear = ui.Color.clear()
+            let hit = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
+            v.button_box("button", item.title, .Fill, .Fill, hit, move action)
+            v.describe_switch(checked)
+            file_keys(mut v, focus.generation, focus.before, focus.after, true)
+        }
+    } else {
+        v.row(item.title, ui.Box { style: face, ..row }) { mut v =>
+            v.on_click(move action)
+            v.describe_click_label(item.title)
+            file_keys(mut v, focus.generation, focus.before, focus.after, true)
+            file_item_label(colors, mut v, item.title, item.glyph)
+        }
+    }
+}
+
+priv fn file_keys(mut v: ui.View<Msg>, generation: u64, before: ui.Id, after: ui.Id, focused: bool) {
+    for reverse in [false, true] {
+        let id = if reverse { before } else { after }
+        let arrow = if reverse { ui.KeyIn.Up } else { ui.KeyIn.Down }
+        let mods = ui.Mods { shift: reverse }
+        if focused {
+            v.on_key(arrow, ui.Mods {}, .FocusFileItem { generation, id })
+            v.on_key(.Tab, mods, .FocusFileItem { generation, id })
+        } else {
+            v.key(arrow, ui.Mods {}, .FocusFileItem { generation, id })
+            v.key(.Tab, mods, .FocusFileItem { generation, id })
+        }
+    }
+}
+
+priv fn file_status(colors: Palette, editable: bool, mut v: ui.View<Msg>) {
+    v.row("status", ui.Box { h: .Fixed(22.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        symbol(mut v, "lock", if editable { "pencil" } else { "lock" }, 11.0, 16.0, colors.choice_hint)
+        label(mut v, "label", if editable { "Editing a local copy" } else { "Read-only preview" }, 12.0, ui.FACE_REGULAR, colors.muted)
+    }
+}
+
+priv fn image_items(s: State) -> Vec<FileItem> {
+    let key = transferable_image(s)
+    if key.is_empty() || s.transfers.job is .Some { return [] }
+    let generation = s.generation
+    let entries = Vec.new<FileItem>()
+    if s.transfers.native {
+        entries.push(FileItem { title: "Download", glyph: "arrow.down.circle", action: .TransferImage { generation, key: key.to_owned(), action: .Download } })
+    }
+    entries.push(FileItem { title: "Save As…", glyph: "square.and.arrow.down", action: .TransferImage { generation, key: key.to_owned(), action: .Save } })
+    entries.push(FileItem { title: "Copy", glyph: "doc.on.doc", action: .TransferImage { generation, key: key.to_owned(), action: .Copy } })
+    if s.transfers.native {
+        entries.push(FileItem { title: "Share…", glyph: "square.and.arrow.up", action: .TransferImage { generation, key: key.to_owned(), action: .Share } })
+    }
+    move entries
+}
+
+priv fn source_items(s: State, index: Option<u64>, mut items: Vec<FileItem>) {
+    if can_prompt_line(s) {
+        items.push(FileItem { title: "Go to Line…", glyph: "number", action: .GoToLine { generation: s.generation, action: .Open } })
+    }
+    for toggle in source_toggles(s, index) {
+        let action = Msg.Source { stamp: toggle.stamp, action: toggle.setting.action() }
+        items.push(FileItem { title: toggle.title.clone(), glyph: toggle.glyph.clone(), checked: .Some(toggle.checked), action: move action })
+    }
+    let .Some(i) = index else { return }
+    if s.sources.save is .Some { return }
+    let doc = s.sources.docs[i]
+    let stamp = doc.stamp(s.generation)
+    if doc.can_export() { items.push(FileItem { title: "Save a Copy…", glyph: "square.and.arrow.down", action: .Source { stamp, action: .SaveCopy } }) }
+    if doc.changed { items.push(FileItem { title: "Discard Changes…", glyph: "arrow.uturn.backward", action: .Source { stamp, action: .Revert } }) }
+}
