@@ -1,3 +1,6 @@
+mod resize;
+pub(super) use resize::Resize;
+
 use super::{Desk, inspect::Details, sidebar::SidebarButton};
 use crate::{
     controls::{keyboard_button, tool},
@@ -6,10 +9,12 @@ use crate::{
 use desktop_inspector::InspectorTab;
 use desktop_ui::column;
 use gpui::{
-    BoxShadow, Context, Div, DragMoveEvent, EntityId, Render, Stateful, Window, black, div,
-    prelude::*, px,
+    BoxShadow, Context, Div, EntityId, Pixels, Stateful, Window, black, div, prelude::*, px,
 };
 use gpui_kit_assets::IconName;
+
+const GRIP_WIDTH: f32 = 5.;
+const MIN_CONTENT_WIDTH: f32 = 320.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Side {
@@ -72,15 +77,29 @@ impl Side {
         }
         let (min, max) = self.bounds();
         let next = width.round().clamp(min, max);
-        let current = match self {
-            Sidebar => &mut state.sidebar_width,
-            Inspector => &mut state.inspector_width,
-        };
-        if *current == next {
+        if self.width(state) == next {
             return false;
         }
-        *current = next;
+        match self {
+            Sidebar => state.sidebar_width = next,
+            Inspector => state.inspector_width = next,
+        }
         true
+    }
+
+    fn grip(self, width: f32) -> Div {
+        let inset = px(width - (GRIP_WIDTH - 1.) / 2.);
+        let handle = div()
+            .absolute()
+            .top(px(crate::appearance::TITLEBAR_HEIGHT))
+            .bottom_0()
+            .w(px(GRIP_WIDTH))
+            .occlude()
+            .cursor_col_resize();
+        match self {
+            Sidebar => handle.left(inset),
+            Inspector => handle.right(inset),
+        }
     }
 }
 
@@ -132,6 +151,18 @@ impl Panels {
         }
     }
 
+    fn limit(self, side: Side, state: &ServerState, viewport: f32) -> u16 {
+        let (min, max) = side.bounds();
+        if side == Inspector && self.sidebar && state.sidebar {
+            return (viewport - Sidebar.width(state) - MIN_CONTENT_WIDTH).clamp(min, max) as u16;
+        }
+        max as u16
+    }
+
+    fn can_resize(self, side: Side, state: &ServerState) -> bool {
+        self.drawer.is_none() && self.docks(side) && self.visible(side, state)
+    }
+
     pub(super) fn header(self, side: Side, state: &ServerState) -> Option<Header> {
         if !self.visible(side, state) {
             return None;
@@ -156,18 +187,103 @@ impl Panels {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Resize(Side, EntityId);
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Column {
+    side: Side,
+    profile: EntityId,
+    view: EntityId,
+    limit: u16,
+}
 
-impl Render for Resize {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
+struct Drag {
+    column: Column,
+    press: Option<Press>,
+}
+
+struct Press {
+    x: Pixels,
+    width: f32,
+    latest: Option<f32>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Motion {
+    Interrupted,
+    Unchanged,
+    Resized,
+}
+
+impl Drag {
+    fn new(column: Column) -> Self {
+        Self {
+            column,
+            press: None,
+        }
+    }
+
+    fn press(&mut self, width: f32, x: Pixels) {
+        self.press = Some(Press {
+            x,
+            width,
+            latest: None,
+        });
+    }
+
+    fn resize(&mut self, target: Option<Column>, state: &mut ServerState, x: Pixels) -> Motion {
+        let Some(press) = &mut self.press else {
+            return Motion::Interrupted;
+        };
+        let side = self.column.side;
+        let current = side.width(state);
+        if target != Some(self.column) || current != press.latest.unwrap_or(press.width) {
+            return Motion::Interrupted;
+        }
+        let delta = f32::from(x - press.x);
+        let limit = f32::from(self.column.limit);
+        let initial = press.width.min(limit);
+        let proposed = match side {
+            Sidebar => initial + delta,
+            Inspector => initial - delta,
+        };
+        let width = if proposed.round() >= limit {
+            press.width.max(limit)
+        } else {
+            proposed
+        };
+        if width == current || !side.resize(state, width) {
+            return Motion::Unchanged;
+        }
+        press.latest = Some(side.width(state));
+        Motion::Resized
+    }
+
+    fn finish(
+        &mut self,
+        profile: EntityId,
+        state: &ServerState,
+        saved: Option<&ServerState>,
+    ) -> bool {
+        let Some(press) = self.press.take() else {
+            return false;
+        };
+        let side = self.column.side;
+        let width = side.width(state);
+        self.column.profile == profile
+            && press.latest == Some(width)
+            && saved.map_or(press.width, |s| side.width(s)) != width
     }
 }
 
 impl Desk {
     pub(super) fn docked_sidebar(&self) -> bool {
         self.panels.sidebar && self.state.sidebar
+    }
+
+    pub(super) fn column_width(&self, side: Side, window: &Window) -> f32 {
+        let limit = self
+            .panels
+            .limit(side, &self.state, window.viewport_size().width.into());
+        side.width(&self.state).min(f32::from(limit))
     }
 
     pub(super) fn docked_inspector(&self) -> bool {
@@ -215,46 +331,6 @@ impl Desk {
             self.refresh_palette_workspaces(cx);
             cx.notify();
         }
-    }
-
-    pub(super) fn resize_column(
-        &mut self,
-        e: &DragMoveEvent<Resize>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Resize(side, owner) = *e.drag(cx);
-        if owner != cx.entity_id() || !self.panels.docks(side) {
-            return;
-        }
-        let x = e.event.position.x - e.bounds.origin.x;
-        let width = match side {
-            Sidebar => x,
-            Inspector => e.bounds.size.width - x,
-        };
-        if side.resize(&mut self.state, width.into()) {
-            self.save(cx);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn resize_handle(&self, side: Side, cx: &Context<Self>) -> Stateful<Div> {
-        let offset = px(side.width(&self.state) - 3.);
-        div()
-            .id(match side {
-                Sidebar => "resize-sidebar",
-                Inspector => "resize-inspector",
-            })
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(6.))
-            .when(side == Sidebar, |d| d.left(offset))
-            .when(side == Inspector, |d| d.right(offset))
-            .cursor_col_resize()
-            .on_drag(Resize(side, cx.entity_id()), |drag, _, _, cx| {
-                cx.new(|_| *drag)
-            })
     }
 
     pub(super) fn inspector_panel(&self, details: &Details, width: f32, cx: &Context<Self>) -> Div {

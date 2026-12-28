@@ -21,6 +21,10 @@ const defaults = { menu_bar: false, ask_quit: true, ask_working: true, appearanc
 const customized = { menu_bar: true, ask_quit: false, ask_working: false, appearance: "dark" }
 const rejected = { route: "@preferences", ok: false }
 const filename = "general-preferences.json"
+const outsideWidths = [
+  ["sidebar_width", "259", "361"],
+  ["inspector_width", "219", "401"]
+]
 
 function fixture(t) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "blood-general-")))
@@ -70,9 +74,13 @@ test("each change applies one typed value to the latest snapshot across clients"
   for (const [client, key, input, value] of [
     [store, "menu_bar", "true", true],
     [other, "ask_quit", "false", false],
+    [store, "sidebar_width", "260", 260],
     [store, "ask_working", "false", false],
+    [other, "inspector_width", "400", 400],
     [other, "appearance", "dark", "dark"],
+    [store, "sidebar_width", "360", 360],
     [store, "menu_bar", "false", false],
+    [other, "inspector_width", "220", 220],
     [other, "appearance", "system", "system"],
     [store, "ask_working", "true", true],
     [other, "ask_quit", "true", true],
@@ -91,10 +99,55 @@ test("each change applies one typed value to the latest snapshot across clients"
 
 test("an unchanged request preserves the original file and returns the current snapshot", (t) => {
   const { store, path, seed } = fixture(t)
-  const original = JSON.stringify(customized, null, 2)
+  const saved = { ...customized, sidebar_width: 317 }
+  const original = JSON.stringify(saved, null, 2)
   seed(original)
-  assert.deepEqual(store.change(request("ask_quit", "false")), accepted("ask_quit", customized))
+  assert.deepEqual(store.change(request("ask_quit", "false")), accepted("ask_quit", saved))
+  assert.deepEqual(store.change(request("sidebar_width", "317")), accepted("sidebar_width", saved))
   assert.equal(readFileSync(path, "utf8"), original)
+})
+
+test("only canonical integer strings in the selected column's range can create widths", (t) => {
+  const { store, repo } = fixture(t)
+  for (const [key, low, high] of outsideWidths) {
+    for (const value of [
+      low,
+      high,
+      "300.1",
+      "300.0",
+      "3e2",
+      "0300",
+      " 300",
+      "+300",
+      300,
+      ["300"],
+      null
+    ]) {
+      assert.deepEqual(store.change(request(key, value)), rejected)
+    }
+  }
+  assert.deepEqual(readdirSync(repo), [])
+})
+
+test("malformed stored widths lock the profile without rounding or replacing it", (t) => {
+  const { store, path, seed } = fixture(t)
+  for (const [key, low, high] of outsideWidths) {
+    for (const token of [
+      low,
+      high,
+      "300.00000000000000001",
+      "3e2",
+      '"300"',
+      "null",
+      '{"rawJSON":"300"}'
+    ]) {
+      const raw = `{"${key}":${token},${JSON.stringify(customized).slice(1)}`
+      seed(raw)
+      assertUnavailable(store)
+      assert.deepEqual(store.change(request(key, "300")), rejected)
+      assert.equal(readFileSync(path, "utf8"), raw)
+    }
+  }
 })
 
 test("changes stay in this checkout's general preferences and leave other profiles alone", (t) => {

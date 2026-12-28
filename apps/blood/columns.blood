@@ -1,0 +1,145 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum ColumnSide { Sidebar, Inspector }
+
+fn ColumnSide.bounds(side: ColumnSide) -> (f32, f32) {
+    if side == .Sidebar { (260.0, 360.0) } else { (220.0, 400.0) }
+}
+
+fn ColumnSide.key(side: ColumnSide) -> str {
+    if side == .Sidebar { "resize-sidebar" } else { "resize-inspector" }
+}
+
+fn ColumnSide.handle(side: ColumnSide) -> ui.Id {
+    ui.key("root").child(side.key()).child("handle")
+}
+
+priv fn ColumnSide.title(side: ColumnSide) -> str {
+    if side == .Sidebar { "Resize Sidebar" } else { "Resize Inspector" }
+}
+
+priv fn ColumnSide.signed(side: ColumnSide, delta: f32) -> f32 {
+    if side == .Sidebar { delta } else { -delta }
+}
+
+@derive(Copy) struct ColumnPreview {
+    side: ColumnSide
+    initial: f32
+    width: f32
+    viewport: f32
+    generation: u64
+}
+
+@derive(Copy) enum ColumnAction {
+    Start
+    Drag { dx: f32, finish: bool }
+    Step { dx: f32 }
+    Cancel
+    Focus
+}
+
+priv fn requested_width(s: State, side: ColumnSide, viewport: f32) -> f32 {
+    if s.column_preview is .Some(preview) && preview.side == side && preview.generation == s.generation &&
+        preview.viewport == viewport && column_controls(s) { return preview.width }
+    preferred_column(s.settings, side)
+}
+
+fn sidebar_width(s: State, viewport: f32) -> f32 {
+    if sidebar_collapsed(s, viewport) { return 270.0 }
+    requested_width(s, .Sidebar, viewport)
+}
+
+priv fn inspector_limit(s: State, viewport: f32) -> f32 {
+    let sidebar = if s.sidebar && !sidebar_collapsed(s, viewport) { sidebar_width(s, viewport) } else { 0.0f32 }
+    let (low, high) = ColumnSide.Inspector.bounds()
+    std.num.clamp(std.f32.floor(viewport - sidebar - 320.0), low, high)
+}
+
+fn inspector_width(s: State, viewport: f32) -> f32 {
+    if inspector_collapsed(s, viewport) { return 300.0 }
+    std.num.min(inspector_limit(s, viewport), requested_width(s, .Inspector, viewport))
+}
+
+fn column_controls(s: State) -> bool {
+    s.drawer == .Closed && s.menu == .Closed && s.closing is .None && !showing_picture(s) &&
+        s.settings.prompt == .None && s.lift is .None
+}
+
+priv fn adjustable(s: State, side: ColumnSide, viewport: f32) -> bool {
+    if !std.f32.is_finite(viewport) || !column_controls(s) { return false }
+    if side == .Sidebar { return s.sidebar && !sidebar_collapsed(s, viewport) }
+    s.files_panel.visible && !inspector_collapsed(s, viewport)
+}
+
+fn change_column(mut s: State, side: ColumnSide, viewport: f32, generation: u64, action: ColumnAction, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || !adjustable(s, side, viewport) { return }
+    let (low, high) = side.bounds()
+    let upper = if side == .Inspector { inspector_limit(s, viewport) } else { high }
+    let initial = std.num.min(upper, preferred_column(s.settings, side))
+    match action {
+        .Cancel => s.column_preview = .None
+        .Focus => cmds.focus(side.handle())
+        .Start => s.column_preview = .Some(ColumnPreview { side, viewport, generation, initial, width: initial })
+        .Drag { dx, finish } => {
+            let .Some(preview) = s.column_preview else { return }
+            if finish { s.column_preview = .None }
+            if preview.side != side || preview.generation != generation || preview.viewport != viewport ||
+                preview.initial != initial || !std.f32.is_finite(dx) { return }
+            let width = std.num.clamp(std.f32.round(initial + side.signed(dx)), low, upper)
+            if !finish {
+                s.column_preview = .Some(ColumnPreview { side, viewport, generation, initial, width })
+            } else if width != initial { persist_column(mut s.settings, side, width) }
+        }
+        .Step { dx } => {
+            if s.column_preview is .Some || !std.f32.is_finite(dx) { return }
+            let width = std.num.clamp(std.f32.round(initial + side.signed(dx)), low, upper)
+            if width != initial { persist_column(mut s.settings, side, width) }
+        }
+    }
+}
+
+@derive(Copy) priv struct ColumnGrip {
+    side: ColumnSide
+    generation: u64
+    viewport: f32
+}
+
+priv fn ColumnGrip.message(grip: ColumnGrip, action: ColumnAction) -> Msg {
+    .AdjustColumn { side: grip.side, viewport: grip.viewport, generation: grip.generation, action }
+}
+
+priv fn ColumnGrip.drag(grip: ColumnGrip, event: ui.DragEvent) -> Option<Msg> {
+    if event.kind == .Start { return .Some(grip.message(.Start)) }
+    if event.kind == .Cancel { return .Some(grip.message(.Cancel)) }
+    .Some(grip.message(.Drag { dx: event.dx, finish: event.kind == .End }))
+}
+
+fn column_handle(s: State, side: ColumnSide, width: f32, viewport: f32, mut v: ui.View<Msg>) {
+    if width <= 0.0 || !column_controls(s) { return }
+    let grip = ColumnGrip { side, viewport, generation: s.generation }
+    let inset = width - 2.0
+    let left = if side == .Sidebar { inset } else { viewport - inset - 5.0 }
+    let pad = ui.Insets { left, top: 52.0 }
+    v.col(side.key(), ui.Box { h: .Fill, pad }) { mut v =>
+        let clear = ui.Color.clear()
+        let style = v.style(ui.Style {
+            pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true
+        })
+        v.button_box("handle", side.title(), .Fixed(5.0), .Fill, style, grip.message(.Focus))
+        v.describe(0u8, "${width.to_u64()} points, use Left and Right to resize")
+        v.on_key(.Left, ui.Mods {}, grip.message(.Step { dx: -16.0 }))
+        v.on_key(.Right, ui.Mods {}, grip.message(.Step { dx: 16.0 }))
+        v.on_drag(|event| grip.drag(event))
+    }
+}
+
+fn sync_column_cursor(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) needs { ui.WindowHost } {
+    let capture = scene.drag_id()
+    if s.column_preview is .Some(preview) && (capture != preview.side.handle() || preview.generation != s.generation || !column_controls(s)) {
+        s.column_preview = .None
+        scene.invalidate()
+    }
+    let target = if capture.is_none() { scene.hovered() } else { capture }
+    let resize = target == ColumnSide.Sidebar.handle() || target == ColumnSide.Inspector.handle()
+    let _ = window.set_cursor(if resize && s.pulse.active { .ResizeEW } else { .Default })
+}

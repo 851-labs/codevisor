@@ -1,0 +1,139 @@
+namespace codevisor
+
+test "Dock widths default independently and an unchanged or invalid resize queues nothing" {
+    let prefs = std.json.decode<GeneralPreferences>("{\"sidebar_width\":360}")?
+    let settings = initial_settings(.Some(move prefs), false, .None)
+    assert preferred_column(settings, .Sidebar) == 360.0
+    assert preferred_column(settings, .Inspector) == 260.0
+    persist_column(mut settings, .Sidebar, 360.0)
+    persist_column(mut settings, .Inspector, 260.0)
+    persist_column(mut settings, .Sidebar, 259.0)
+    persist_column(mut settings, .Inspector, 401.0)
+    persist_column(mut settings, .Sidebar, 311.5)
+    assert settings.write is .None && settings.revision == 0
+
+    persist_column(mut settings, .Sidebar, 260.0)
+    persist_column(mut settings, .Sidebar, 360.0)
+    assert settings.write is .None && preferred_column(settings, .Sidebar) == 360.0
+}
+
+test "Frame and locked settings keep resizes in this window and preserve read errors" {
+    let frame = SettingsState {}
+    let settings = initial_settings(.None, false, .None)
+    persist_column(mut settings, .Sidebar, 310.0)
+    assert preferred_column(settings, .Sidebar) == 310.0 && settings.write is .None
+    assert preferred_column(frame, .Sidebar) == 270.0
+
+    let bad = GeneralPreferences { inspector_width: .Some(219) }
+    let locked = initial_settings(.Some(move bad), false, .None)
+    assert locked.locked && preferred_column(locked, .Inspector) == 260.0
+    persist_column(mut locked, .Inspector, 400.0)
+    assert preferred_column(locked, .Inspector) == 400.0 && locked.write is .None
+    assert !locked.error.is_empty() && preferred_column(frame, .Inspector) == 260.0
+}
+
+priv fn column_receipt(key: str, move prefs: GeneralPreferences) -> Reply {
+    Reply { route: "@preferences", ok: true, key: key.clone(), preferences: .Some(move prefs) }
+}
+
+test "A pending setting keeps its receipt while a resize waits for the latest profile" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = State { settings: initial_settings(.Some(GeneralPreferences {}), false, .None) }
+    set_preference(mut s.settings, .Quit)
+    persist_column(mut s.settings, .Sidebar, 280.0)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.contains("ask_quit")
+    persist_column(mut s.settings, .Sidebar, 310.0)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok(_)) && s.settings.prefs.ask_quit
+    assert preferred_column(s.settings, .Sidebar) == 310.0
+
+    let saved = GeneralPreferences { ask_quit: false, appearance: "dark", inspector_width: .Some(224) }
+    assert replies.try_send(column_receipt("ask_quit", saved.clone())) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !s.settings.prefs.ask_quit && settings_appearance(s.settings, false)
+    assert preferred_column(s.settings, .Sidebar) == 310.0 && preferred_column(s.settings, .Inspector) == 224.0
+    read_views(mut s, requests, replies, true, mut cmds)
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    let prefix = "@preferences:"
+    assert line.starts_with(prefix)
+    let change = std.json.decode<PreferenceWrite>(line[prefix.len()..line.len()])?
+    assert change.key == "sidebar_width" && change.value == "310"
+
+    saved.sidebar_width = .Some(310)
+    assert replies.try_send(column_receipt("sidebar_width", move saved)) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !profile_queued(s) && !s.settings.prefs.ask_quit && s.settings.error.is_empty()
+}
+
+test "A stale width receipt cannot undo a return to the default or a resize on the other side" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let settings = initial_settings(.Some(GeneralPreferences {}), false, .None)
+    persist_column(mut settings, .Sidebar, 300.0)
+    preferences_tick(mut settings, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.contains("sidebar_width") && line.contains("300")
+    persist_column(mut settings, .Sidebar, 320.0)
+    persist_column(mut settings, .Sidebar, 270.0)
+    persist_column(mut settings, .Inspector, 240.0)
+    persist_column(mut settings, .Inspector, 220.0)
+    let saved = GeneralPreferences { sidebar_width: .Some(300) }
+    assert replies.try_send(column_receipt("sidebar_width", saved.clone())) is .Ok
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert preferred_column(settings, .Sidebar) == 270.0 && preferred_column(settings, .Inspector) == 220.0
+
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.contains("sidebar_width") && line.contains("270")
+    saved.sidebar_width = .Some(270)
+    assert replies.try_send(column_receipt("sidebar_width", saved.clone())) is .Ok
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert preferred_column(settings, .Inspector) == 220.0
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.contains("inspector_width") && line.contains("220")
+    persist_column(mut settings, .Inspector, 230.0)
+    persist_column(mut settings, .Inspector, 220.0)
+    saved.inspector_width = .Some(220)
+    assert replies.try_send(column_receipt("inspector_width", move saved)) is .Ok
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert settings.write is .None && settings.error.is_empty()
+    assert settings.prefs.sidebar_width == .Some(270) && settings.prefs.inspector_width == .Some(220)
+}
+
+test "Rejected resizes keep the newest width through a later unrelated settings receipt" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let settings = initial_settings(.Some(GeneralPreferences {}), false, .None)
+    persist_column(mut settings, .Inspector, 290.0)
+    preferences_tick(mut settings, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.contains("290")
+    persist_column(mut settings, .Inspector, 310.0)
+    assert replies.try_send(Reply { route: "@preferences", ok: false }) is .Ok
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert preferred_column(settings, .Inspector) == 310.0 && !settings.error.is_empty()
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.contains("310")
+
+    let stale = GeneralPreferences { inspector_width: .Some(290), ask_quit: false }
+    assert replies.try_send(column_receipt("inspector_width", move stale)) is .Ok
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert settings.write is .None && !settings.pending && !settings.error.is_empty()
+    assert settings.prefs.ask_quit && preferred_column(settings, .Inspector) == 310.0
+
+    set_preference(mut settings, .Dark)
+    preferences_tick(mut settings, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.contains("appearance")
+    assert replies.try_send(column_receipt("appearance", GeneralPreferences { appearance: "dark" })) is .Ok
+    preferences_tick(mut settings, requests, replies, true, mut cmds)
+    assert settings_appearance(settings, false) && preferred_column(settings, .Inspector) == 310.0
+    assert settings.write is .None
+}

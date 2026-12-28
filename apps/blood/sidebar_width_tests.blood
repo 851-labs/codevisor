@@ -1,0 +1,205 @@
+namespace codevisor
+
+priv const LONG_SIDEBAR_TITLE: str = "Review the workspace changes and check the latest build before publishing the release notes"
+
+priv fn sidebar_at_width(move s: State, width: f32) -> SidebarTest {
+    persist_column(mut s.settings, .Sidebar, width)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn titled_sidebar() -> State {
+    let s = section_scene()
+    s.navigation.checkout = LONG_SIDEBAR_TITLE
+    s.navigation.sections[0].title = LONG_SIDEBAR_TITLE
+    s.navigation.workspaces[0].name = LONG_SIDEBAR_TITLE
+    s.navigation.workspaces[0].tabs[0].title = LONG_SIDEBAR_TITLE
+    move s
+}
+
+test "Sidebar width moves titles and subtitles with both badges before the resize is released" {
+    let s = titled_sidebar()
+    s.navigation.machine = "Studio"
+    s.navigation.workspaces[0].pull_request = .Some(SidebarPullRequest { number: 14, state: "open" })
+    s.navigation.workspaces[0].status = "working"
+    let app = sidebar_at_width(move s, 260.0)
+    let list = workspace_list_id(app.state)
+    let row = list.child("a")
+    let detail = row.child("detail")
+    let name = detail.child("name")
+    let tab = list.child("side").child("tab").child("title")
+    let narrow = declared_text(app.scene, name)
+    assert narrow.ends_with("…")
+    app.input(.Down { x: 260.0, y: 510.0 })
+    for width in [260.0f32, 360.0f32] {
+        app.input(.Move { x: width, y: 510.0 })
+        let pr = app.rect(row.child("pull-request"))
+        assert app.rect(name).right() == pr.x - 7.0
+        assert app.rect(detail.child("subtitle").child("project")).right() == pr.x - 7.0
+        assert app.rect(row.child("machine")).right() == width - 20.0
+        assert app.rect(list.child("checkout").child("name")).right() == width - 20.0
+        assert app.rect(list.index(0).child("name")).right() == width - 44.0
+        assert app.rect(tab).right() == width - 20.0
+    }
+    assert declared_text(app.scene, name).len() > narrow.len()
+    assert app.scene.a11y.speak(row).contains(LONG_SIDEBAR_TITLE)
+    app.input(.Cancel)
+    assert declared_text(app.scene, name) == narrow
+}
+
+priv fn project_sidebar() -> State {
+    let s = titled_sidebar()
+    s.navigation.grouping = "project"
+    s.navigation.machine = "Studio"
+    s.navigation.projects = [Project { id: "repo", name: LONG_SIDEBAR_TITLE }]
+    s.navigation.workspaces[2] = Workspace {
+        id: "c", name: LONG_SIDEBAR_TITLE, project: "Repo", section: "list", project_group: "repo"
+        group_project: "repo", project_title: LONG_SIDEBAR_TITLE, pinnable: true, archive_control: true
+        tabs: [
+            Tab { id: "notes", title: LONG_SIDEBAR_TITLE, kind: "file", folder: "tree" },
+            Tab { id: "log", title: "Log", kind: "file", folder: "tree" }
+        ]
+    }
+    s.layouts.push(SplitTab {
+        workspace: "c", folder: "tree", anchor: "notes", companion: "log"
+        selected: "notes", axis: .Across, fraction: 0.5, second: false
+    })
+    move s
+}
+
+test "Sidebar width keeps nested split and rollover controls aligned and routes a wide edge context click" {
+    let app = sidebar_at_width(project_sidebar(), 360.0)
+    let list = workspace_list_id(app.state)
+    let row = list.child("c").child("row")
+    let tab = list.child("notes").child("tab")
+    let origin = draft_id(app.state.active_draft)
+    app.input(.Focus { id: origin })
+    app.state.commands.origin = app.scene.focused()
+    let split = app.rect(tab.child("split"))
+    assert split.right() == 340.0 && app.rect(tab.child("title")).right() == split.x - 7.0
+    app.move_to(tab)
+    assert app.rect(tab.child("close")) == split
+    app.move_to(row)
+    assert app.rect(row.child("detail").child("name")).right() == app.rect(row.child("pin")).x - 7.0
+    let archive = app.rect(row.child("archive-action"))
+    assert archive.right() == 340.0 && app.scene.focused() == origin
+    right_click(mut app.state, mut app.scene, (archive.x + 8.0).to_i32(), (archive.y + 8.0).to_i32())
+    app.redraw()
+    assert app.state.menu == .SidebarOptions && app.state.section.row is .Some(target) && target.owner == "c"
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == origin && app.state.reader.wanted == "side"
+}
+
+test "Sidebar width leaves room for group compose and suppresses heading hover on blur, menu and drag" {
+    let app = sidebar_at_width(project_sidebar(), 260.0)
+    let list = workspace_list_id(app.state)
+    let group = list.child("project:repo")
+    let heading = list.index(0)
+    let compose = group.child("new").child("button")
+    assert app.rect(group.child("title")).w == 189.0
+    app.move_to(group)
+    assert app.style(group).bg == .Some(ink(app.state.colors.hover))
+    assert app.rect(group.child("title")).w == 159.0 && app.rect(compose).right() == 240.0
+    assert app.scene.rect_of(group.child("chevron")) is .Some
+    app.state.pulse.active = false
+    app.scene.invalidate()
+    app.redraw()
+    assert app.style(group).bg == .Some(ui.Color.clear()) && app.style(group).hover_bg is .None
+    assert app.scene.rect_of(group.child("project")) is .Some && app.scene.rect_of(compose) is .None
+    app.move_to(heading)
+    assert app.scene.rect_of(heading.child("chevron")) is .None
+    app.state.pulse.active = true
+    app.scene.invalidate()
+    app.redraw()
+    assert app.rect(heading.child("chevron")).x == app.rect(heading.child("name")).right() + 6.0
+    let menu = app.menu_for(heading)
+    assert app.scene.rect_of(menu.child("rename")) is .Some && app.scene.rect_of(heading.child("chevron")) is .None
+    app.input(.Key { key: .Escape })
+    let y = app.middle(list.child("a"))
+    app.input(.Down { x: 120.0, y })
+    app.move_to(group)
+    assert app.state.lift is .Some(drag) && drag.moving
+    assert app.scene.rect_of(group.child("chevron")) is .None && app.scene.rect_of(compose) is .None
+    app.input(.Cancel)
+}
+
+test "Sidebar width allows drags from the widened edge and sizes the preview for each row" {
+    let app = sidebar_at_width(titled_sidebar(), 355.0)
+    let list = workspace_list_id(app.state)
+    let ghost = ui.key("root").child("sidebar-lift").child("place").child("ghost")
+    for source in [list.index(0), list.child("a"), list.child("side")] {
+        let y = app.middle(source)
+        app.input(.Down { x: 300.0, y })
+        app.move_to(list.index(1))
+        if source == list.index(0) {
+            assert app.rect(ghost.child("name")).w == 289.0
+        } else if source == list.child("a") {
+            let detail = ghost.child("detail")
+            assert app.rect(detail.child("name")).w == 283.0 && app.rect(detail.child("project")).w == 283.0
+        } else {
+            assert app.rect(ghost.child("title")).w == 270.0
+        }
+        app.input(.Cancel)
+    }
+}
+
+priv fn bot_sidebar_at_width(width: f32) -> SidebarTest {
+    let s = State { navigation: Navigation { bot_access: true } }
+    let rows: Vec<BotRow> = [
+        BotRow { id: "a", name: LONG_SIDEBAR_TITLE, preview: LONG_SIDEBAR_TITLE },
+        BotRow { id: "old", name: "Earlier", archived: true, section: "archived", heading: LONG_SIDEBAR_TITLE }
+    ]
+    let list = Reply { route: "@bots", ok: true, bots: move rows }
+    assert bot_frame(mut s, list, .Some(Reply { route: "bot:a", ok: true }))
+    sidebar_at_width(move s, width)
+}
+
+test "Sidebar width reflows both bot preview lines with the title and keeps the drawer independent" {
+    let app = bot_sidebar_at_width(260.0)
+    let list = workspace_list_id(app.state)
+    let labels = list.child("bot:a").child("labels")
+    let preview = labels.child("preview")
+    let narrow = declared_text(app.scene, preview)
+    assert app.rect(labels.child("name")).w == 172.0 && app.rect(preview).w == 172.0
+    assert app.rect(labels.child("more")).w == 172.0 && app.rect(list.index(1).child("name")).w == 194.0
+    persist_column(mut app.state.settings, .Sidebar, 360.0)
+    app.scene.invalidate()
+    app.redraw()
+    assert declared_text(app.scene, preview).len() > narrow.len()
+    assert app.rect(labels.child("name")).w == 272.0 && app.rect(preview).w == 272.0
+    assert app.rect(labels.child("more")).w == 272.0 && app.rect(list.index(1).child("name")).w == 294.0
+    resize_panels(mut app.state, 640.0)
+    app.input(.Resize { width: 640.0, height: 820.0 })
+    app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } })
+    let drawer = workspace_list_id(app.state).child("bot:a").child("labels")
+    assert app.rect(drawer.child("name")).w == 182.0 && app.rect(drawer.child("preview")).w == 182.0
+}
+
+test "Sidebar width preserves bot selection over hover and fades the whole archived row" {
+    let app = bot_sidebar_at_width(360.0)
+    let list = workspace_list_id(app.state)
+    let selected = list.child("bot:a")
+    let archived = list.child("bot:old")
+    let heading = list.index(1)
+    app.input(.Activate { id: heading })
+    app.move_to(selected)
+    assert app.style(selected).bg == .Some(ink(app.state.colors.selected)) && app.style(selected).hover_bg is .None
+    app.move_to(archived)
+    assert app.style(archived).bg == .Some(ink(app.state.colors.hover)) && app.style(archived).opacity == 0.6
+    app.state.pulse.active = false
+    app.scene.invalidate()
+    app.redraw()
+    assert app.style(archived).bg == .Some(ui.Color.clear())
+    app.move_to(heading)
+    assert app.scene.rect_of(heading.child("chevron")) is .None
+    app.state.pulse.active = true
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(heading.child("chevron")) is .Some
+    app.input(.Key { key: .Up, mods: ui.Mods { cmd: true, opt: true } })
+    app.move_to(archived)
+    assert app.state.directory.selected == "old"
+    assert app.style(archived).bg == .Some(ink(app.state.colors.selected)) && app.style(archived).opacity == 0.6
+}

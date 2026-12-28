@@ -2,6 +2,7 @@ namespace codevisor
 
 fn sidebar_ghost(s: State, lift: SidebarLift, mut v: ui.View<Msg>) {
     let frame = lift.event.rect
+    let width = sidebar_width(s, v.width())
     let top = std.num.clamp(frame.y + lift.event.dy, 0.0, std.num.max(0.0, v.height() - frame.h))
     v.stack("sidebar-lift", ui.Box.fill()) { mut v =>
         v.decorative()
@@ -10,20 +11,20 @@ fn sidebar_ghost(s: State, lift: SidebarLift, mut v: ui.View<Msg>) {
             let card = v.style(lifted_plate(s.colors))
             let inset: f32 = if lift.item.kind == .Section { 12.0 } else { 10.0 }
             v.row("ghost", ui.Box {
-                w: .Fixed(frame.w), h: .Fixed(frame.h), gap: 7.0, align: .Center
+                w: .Fixed(frame.w), h: .Fixed(frame.h), gap: SIDEBAR_ROW_GAP, align: .Center
                 pad: ui.Insets.xy(inset, 0.0), style: card
             }) { mut v =>
-                ghost_label(s, lift.item, mut v)
+                ghost_label(s, lift.item, width, mut v)
             }
         }
         if lift.indicator is .Some(target) { drag_indicator(s.colors, target, lift.viewport, mut v) }
     }
 }
 
-priv fn ghost_label(s: State, item: SidebarItem, mut v: ui.View<Msg>) {
+priv fn ghost_label(s: State, item: SidebarItem, width: f32, mut v: ui.View<Msg>) {
     if item.kind == .Section {
         let text = section_title(s.navigation, item.id)
-        compact(mut v, "name", text, 11.0, ui.FACE_SEMIBOLD, 204.0, sidebar_heading_color(s.colors))
+        sidebar_section_label(s.colors, text, width, mut v)
     } else if item.kind == .Tab {
         let .Some(stop) = workspace_stop(s.navigation, item.workspace, .Some(item.id.clone()), false) else { return }
         let .Some(i) = stop.workspace else { return }
@@ -31,9 +32,9 @@ priv fn ghost_label(s: State, item: SidebarItem, mut v: ui.View<Msg>) {
         let tab = s.navigation.workspaces[i].tabs[j]
         tab_icon(tab, s, mut v, .Some(false))
         let face = if tab.temporary { s.typefaces.italic } else { ui.FACE_REGULAR }
-        truncated(mut v, "title", tab.title, 13.0, face, 185.0, s.colors.label)
+        truncated(mut v, "title", tab.title, 13.0, face, width - 85.0, s.colors.label)
     } else if active_workspace_index(s.navigation, item.id) is .Some(i) {
-        lifted_workspace_label(s, i, mut v)
+        lifted_workspace_label(s, i, width, mut v)
     }
 }
 

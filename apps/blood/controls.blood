@@ -140,7 +140,7 @@ fn truncated(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, widt
 
 @derive(Copy, Eq) enum PanelControl { ShowInspector, HideInspector, ShowSidebar, HideSidebar }
 
-fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl) {
+fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl, key: str = "toggle") {
     let colors = s.colors
     let trailing = control == .ShowInspector || control == .HideInspector
     let title = match control {
@@ -160,7 +160,7 @@ fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl) {
         color: colors.label
         plate: .Some(toolbar_plate(colors, mut v, control == .HideInspector || control == .HideSidebar, 36.0))
     }
-    icon_button(mut v, "toggle", button, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
+    icon_button(mut v, key, button, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
 }
 
 fn selection_flags(active: bool) -> u8 {
@@ -190,9 +190,12 @@ fn content_id() -> ui.Id {
 
 fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
     let side = panel_surface(s.colors, drawer, mut v)
-    v.col("sidebar", ui.Box { w: .Fixed(270.0), h: .Fill, style: side }) { mut v =>
+    let width = if drawer { 270.0f32 } else { sidebar_width(s, v.width()) }
+    v.col("sidebar", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         let bar = if drawer {
             ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center, pad: ui.Insets { top: 10.0 } }
+        } else if width < 264.0 {
+            ui.Box { h: .Fixed(52.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 91.0 } }
         } else {
             ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }
         }
@@ -205,6 +208,7 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
                     mode_option(s.colors, mut v, "Code", false, !s.bots)
                 }
             }
+            v.describe_pane_title("Sidebar Mode")
             if !drawer { panel_button(s, mut v, .HideSidebar) }
         }
         if s.bots { bot_list(s, mut v) } else { workspace_list(s, mut v) }

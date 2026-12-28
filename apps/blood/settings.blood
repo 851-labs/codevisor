@@ -12,6 +12,8 @@ namespace codevisor
     sidebar_project: Option<bool> = .None
     sidebar_branch: Option<bool> = .None
     sidebar_handle: Option<bool> = .None
+    sidebar_width: Option<u64> = .None
+    inspector_width: Option<u64> = .None
 }
 
 @derive(std.Json) struct PreferenceWrite { key: str, value: str }
@@ -43,6 +45,8 @@ struct SettingsState {
     history: SettingsHistory = SettingsHistory {}
     server: ServerRead = ServerRead {}
     prefs: GeneralPreferences = GeneralPreferences {}
+    sidebar_width: Option<ColumnOverride> = .None
+    inspector_width: Option<ColumnOverride> = .None
     persist: bool = false
     locked: bool = false
     error: str = ""
@@ -67,7 +71,7 @@ fn initial_settings(prefs: Option<GeneralPreferences>, failed: bool, appearance:
     let result = SettingsState { override: appearance, locked: failed }
     if prefs is .Some(value) {
         result.persist = true
-        if !failed && valid_appearance(value.appearance) { result.prefs = value.clone() }
+        if !failed && valid_preferences(value) { result.prefs = value.clone() }
         else { result.locked = true }
     }
     if result.locked { result.error = "Couldn’t read local settings. Your saved choices haven’t been changed." }
@@ -85,6 +89,10 @@ fn settings_appearance(settings: SettingsState, system: bool) -> bool {
 
 priv fn valid_appearance(value: str) -> bool {
     value == "system" || value == "light" || value == "dark"
+}
+
+priv fn valid_preferences(p: GeneralPreferences) -> bool {
+    valid_appearance(p.appearance) && valid_column_widths(p)
 }
 
 priv fn toggle_setting(key: str, value: bool) -> PreferenceWrite {
@@ -106,6 +114,8 @@ priv fn preference_change(p: GeneralPreferences, key: PreferenceKey) -> Preferen
 
 priv fn value_matches(p: GeneralPreferences, change: PreferenceWrite) -> bool {
     let value = change.value
+    if change.key == "sidebar_width" { return p.sidebar_width is .Some(width) && value == "${width}" }
+    if change.key == "inspector_width" { return p.inspector_width is .Some(width) && value == "${width}" }
     if change.key == "sidebar_grouping" { return p.sidebar_grouping == value && sidebar_choice(value).value() == value }
     if change.key == "appearance" { return valid_appearance(value) && p.appearance == value }
     if value != "true" && value != "false" { return false }
@@ -156,18 +166,22 @@ fn preferences_tick(mut settings: SettingsState, requests: std.sync.Channel<str>
             return
         }
         if reply.ok && reply.route == "@preferences" && reply.key == change.key &&
-            reply.preferences is .Some(p) && valid_appearance(p.appearance) && value_matches(p, change) {
+            reply.preferences is .Some(p) && valid_preferences(p) && value_matches(p, change) {
             settings.prefs = p.clone()
-            settings.pending = false
-            settings.write = .None
-            settings.revision += 1
+            finish_preference(mut settings, mut cmds)
             return
         }
     }
     settings.error = "Couldn’t save that setting. Try again."
+    finish_preference(mut settings, mut cmds)
+}
+
+priv fn finish_preference(mut settings: SettingsState, mut cmds: ui.Cmds<Msg>) {
     settings.write = .None
     settings.pending = false
     settings.revision += 1
+    queue_column_write(mut settings)
+    if settings.write is .Some { cmds.after(std.time.millis(1), .Poll) }
 }
 
 fn settings_main(mut s: State, action: SettingsAction) {

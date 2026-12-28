@@ -36,6 +36,7 @@ enum Msg {
     AdjustFloat { change: FloatChange }
     Tile { generation: u64, action: TileAction }
     ResizePanels { width: f32 }
+    AdjustColumn { side: ColumnSide, viewport: f32, generation: u64, action: ColumnAction }
     ToggleFiles
     ToggleDetails
     Inspect { action: StripAction }
@@ -114,6 +115,7 @@ struct State {
     typefaces: Typefaces = Typefaces {}
     automatic_appearance: bool = false
     compact_inspector: bool = false
+    column_preview: Option<ColumnPreview> = .None
     compact_sidebar: bool = false
     drawer: Drawer = .Closed
     inspector_open: bool = false
@@ -260,6 +262,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .AdjustSplit { generation, fraction } => adjust_split(mut s, generation, fraction)
         .AdjustFloat { change } => adjust_float(mut s, change, mut cmds)
         .Tile { generation, action } => tile(mut s, generation, action, mut cmds)
+        .AdjustColumn { side, viewport, generation, action } => change_column(mut s, side, viewport, generation, action, mut cmds)
         .ResizePanels { width } => {
             resize_panels(mut s, width)
             dismiss_hidden_row(mut s, mut cmds)
@@ -405,8 +408,8 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     let inspector = s.files_panel.visible && !narrow
     let drawer = s.drawer == .Inspector && s.files_panel.visible && narrow
     let visible = s.sidebar && !sidebar_collapsed(s, width)
-    let inset: f32 = if visible { 270.0 } else { 0.0 }
-    let detail: f32 = if inspector { 260.0 } else { 0.0 }
+    let inset: f32 = if visible { sidebar_width(s, width) } else { 0.0 }
+    let detail: f32 = if inspector { inspector_width(s, width) } else { 0.0 }
     let main_width = width - inset - detail
     let root = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
     v.row("content", ui.Box { h: .Fill, style: root }) { mut v =>
@@ -415,8 +418,10 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
             sidebar_warning(s, main_width, mut v)
             center(s, visible, main_width, height, mut v)
         }
-        if inspector { files_panel(s, detail, mut v) }
+        if inspector { files_panel(s, detail, false, mut v) }
     }
+    column_handle(s, .Sidebar, inset, width, mut v)
+    column_handle(s, .Inspector, detail, width, mut v)
     if drawer || (s.drawer == .Sidebar && sidebar_collapsed(s, width)) { panel_drawer(s, width, drawer, mut v) }
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
     if !s.files_panel.root.is_empty() {

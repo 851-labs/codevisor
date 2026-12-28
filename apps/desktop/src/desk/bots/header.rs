@@ -76,7 +76,7 @@ impl Desk {
             width -= crate::desk::panels::Side::Sidebar.width(&self.state);
         }
         if self.docked_inspector() {
-            width -= crate::desk::panels::Side::Inspector.width(&self.state);
+            width -= self.column_width(crate::desk::panels::Side::Inspector, window);
         }
         let button = desktop_ui::dimensions(cx).panel_button;
         let traffic = if cfg!(target_os = "macos") { 95. } else { 20. };

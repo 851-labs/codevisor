@@ -1,0 +1,61 @@
+namespace codevisor
+
+@derive(Copy) struct ColumnOverride { width: u64, queued: bool }
+
+fn preferred_column(settings: SettingsState, side: ColumnSide) -> f32 {
+    let local = if side == .Sidebar { settings.sidebar_width } else { settings.inspector_width }
+    if local is .Some(choice) { return choice.width.to_f32() }
+    saved_column(settings.prefs, side).to_f32()
+}
+
+fn persist_column(mut settings: SettingsState, side: ColumnSide, width: f32) {
+    if !side.accepts_width(width) || width == preferred_column(settings, side) { return }
+    let save = settings.persist && !settings.locked
+    let choice = ColumnOverride { width: width.to_u64(), queued: save }
+    if side == .Sidebar { settings.sidebar_width = .Some(choice) }
+    else { settings.inspector_width = .Some(choice) }
+    settings.revision += 1
+    if !save { return }
+
+    settings.error = ""
+    if settings.pending { return }
+    let key = if side == .Sidebar { "sidebar_width" } else { "inspector_width" }
+    if settings.write is .Some(change) && change.key != key { return }
+    settings.write = .None
+    queue_column_write(mut settings)
+}
+
+fn valid_column_widths(prefs: GeneralPreferences) -> bool {
+    for side in [ColumnSide.Sidebar, .Inspector] {
+        if !side.accepts_width(saved_column(prefs, side).to_f32()) { return false }
+    }
+    true
+}
+
+priv fn ColumnSide.accepts_width(side: ColumnSide, width: f32) -> bool {
+    let (low, high) = side.bounds()
+    width >= low && width <= high && width == std.f32.floor(width)
+}
+
+priv fn saved_column(prefs: GeneralPreferences, side: ColumnSide) -> u64 {
+    if side == .Sidebar { prefs.sidebar_width ?? 270u64 } else { prefs.inspector_width ?? 260u64 }
+}
+
+fn queue_column_write(mut settings: SettingsState) {
+    let sidebar = saved_column(settings.prefs, .Sidebar)
+    let inspector = saved_column(settings.prefs, .Inspector)
+    column_write(mut settings.sidebar_width, sidebar, "sidebar_width", mut settings.write)
+    column_write(mut settings.inspector_width, inspector, "inspector_width", mut settings.write)
+}
+
+priv fn column_write(mut local: Option<ColumnOverride>, saved: u64, key: str, mut write: Option<PreferenceWrite>) {
+    let .Some(choice) = local else { return }
+    let width = choice.width
+    if width == saved {
+        local = .None
+        return
+    }
+    if !choice.queued || write is .Some { return }
+    local = .Some(ColumnOverride { width, queued: false })
+    write = .Some(PreferenceWrite { key: key.clone(), value: "${width}" })
+}

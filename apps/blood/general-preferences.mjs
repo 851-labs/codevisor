@@ -10,8 +10,13 @@ const maxRequestBytes = 256
 const requestFields = ["key", "value"]
 const defaults = { menu_bar: false, ask_quit: true, ask_working: true, appearance: "system" }
 const requiredKeys = Object.keys(defaults)
+const widthBounds = new Map([
+  ["sidebar_width", [260, 360]],
+  ["inspector_width", [220, 400]]
+])
 const preferenceKeys = new Set([
   ...requiredKeys,
+  ...widthBounds.keys(),
   "sidebar_grouping",
   "sidebar_pr",
   "sidebar_machine",
@@ -35,7 +40,7 @@ export function generalPreferences(repo) {
     const snapshot = readProfile()
     const { profile } = snapshot
     if (missingProfile(repo, profile)) Object.assign(profile, defaults)
-    if (!validPreferences(profile)) throw new Error("Invalid Blood general preferences")
+    decodePreferences(profile)
     return snapshot
   }
 
@@ -82,13 +87,25 @@ function missingProfile(repo, profile) {
   return !lstatSync(path, { throwIfNoEntry: false })
 }
 
-function validPreferences(profile) {
-  return (
-    requiredKeys.every((key) => Object.hasOwn(profile, key)) &&
-    Object.keys(profile).every(
-      (key) => preferenceKeys.has(key) && choices(key).includes(profile[key])
-    )
-  )
+function decodePreferences(profile) {
+  if (!requiredKeys.every((key) => Object.hasOwn(profile, key)))
+    throw new Error("Incomplete Blood general preferences")
+
+  for (const [key, value] of Object.entries(profile)) {
+    if (!preferenceKeys.has(key)) throw new Error("Unknown Blood general preference")
+    if (widthBounds.has(key)) {
+      if (!JSON.isRawJSON(value)) throw new Error("Expected a numeric Blood column width")
+      profile[key] = columnWidth(key, value.rawJSON)
+    } else if (!choices(key).includes(value)) throw new Error("Invalid Blood general preference")
+  }
+}
+
+function columnWidth(key, text) {
+  const [min, max] = widthBounds.get(key)
+  const width = Number(text)
+  const valid = Number.isInteger(width) && String(width) === text && width >= min && width <= max
+  if (!valid) throw new Error("Invalid Blood column width")
+  return width
 }
 
 function choices(key) {
@@ -109,6 +126,8 @@ function parseRequest(line) {
 
   const { key, value } = request
   if (!preferenceKeys.has(key)) return undefined
+  if (typeof value !== "string") return undefined
+  if (widthBounds.has(key)) return { key, value: columnWidth(key, value) }
   const choice = choices(key).find((option) => String(option) === value)
   if (choice === undefined) return undefined
   return { key, value: choice }

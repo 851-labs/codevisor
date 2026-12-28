@@ -19,12 +19,12 @@ priv fn row_app() -> SidebarTest {
     move app
 }
 
-priv fn SidebarTest.style(app: SidebarTest, id: ui.Id) -> ui.Style {
+fn SidebarTest.style(app: SidebarTest, id: ui.Id) -> ui.Style {
     let .Some(i) = app.scene.slab.v.decl.find(id) else { assert false; return ui.Style {} }
     app.scene.slab.v.decl.style_of(i.to_u64())
 }
 
-priv fn SidebarTest.move_to(mut app: SidebarTest, id: ui.Id) {
+fn SidebarTest.move_to(mut app: SidebarTest, id: ui.Id) {
     let r = app.rect(id)
     app.input(.Move { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 })
 }
@@ -39,7 +39,7 @@ priv fn SidebarTest.press(mut app: SidebarTest, id: ui.Id) {
     app.input(.Up { x, y })
 }
 
-priv fn SidebarTest.menu_for(mut app: SidebarTest, id: ui.Id) -> ui.Id {
+fn SidebarTest.menu_for(mut app: SidebarTest, id: ui.Id) -> ui.Id {
     let y = app.middle(id).to_i32()
     right_click(mut app.state, mut app.scene, 119, y)
     app.redraw()

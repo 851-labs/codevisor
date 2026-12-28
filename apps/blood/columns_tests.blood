@@ -1,0 +1,192 @@
+namespace codevisor
+
+priv fn column_scene() -> SidebarTest {
+    let app = SidebarTest { state: picker_workspace(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    toggle_files(mut app.state)
+    let file = Tab { id: "file:old", title: "Old.txt", kind: "file" }
+    app.state.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: [move file] })
+    finish_files(mut app.state.files_panel)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.expect_columns(app: SidebarTest, total: f32, left: f32, right: f32) {
+    let body = content_id()
+    assert app.rect(body.child("main")) == ui.Rect.new(left, 0.0, total - left - right, 820.0)
+    if left > 0.0 { assert app.rect(body.child("sidebar")).w == left }
+    else { assert app.scene.rect_of(body.child("sidebar")) is .None }
+    if right > 0.0 { assert app.rect(body.child("inspector")).w == right }
+    else { assert app.scene.rect_of(body.child("inspector")) is .None }
+}
+
+test "Docked columns have five point grips under the titlebar without eating adjacent presses" {
+    let app = column_scene()
+    app.expect_columns(1280.0, 270.0, 260.0)
+    for side in [ColumnSide.Sidebar, ColumnSide.Inspector] {
+        let id = side.handle()
+        let at: f32 = if side == .Sidebar { 270.0 } else { 1019.0 }
+        assert app.rect(id) == ui.Rect.new(at - 2.0, 52.0, 5.0, 768.0)
+        for outside in [-2.25f32, 3.0f32] {
+            app.input(.Down { x: at + outside, y: 503.0 })
+            assert app.scene.drag_id() != id
+            app.input(.Cancel)
+        }
+        app.input(.Down { x: at, y: 49.0 })
+        assert app.scene.drag_id() != id
+        app.input(.Cancel)
+        for inside in [-2.0f32, 2.75f32] {
+            app.input(.Down { x: at + inside, y: 503.0 })
+            assert app.scene.drag_id() == id
+            app.input(.Up { x: at + inside, y: 503.0 })
+            assert !app.scene.is_dragging() && app.state.column_preview is .None
+        }
+    }
+    app.expect_columns(1280.0, 270.0, 260.0)
+}
+
+test "Docked columns apply drag deltas from the original press across redraws and commit once" {
+    let app = column_scene()
+    app.state.settings.persist = true
+    app.input(.Down { x: 272.0, y: 410.0 })
+    app.input(.Move { x: 289.0, y: 600.0 })
+    app.expect_columns(1280.0, 287.0, 260.0)
+    app.input(.Move { x: 330.0, y: 374.0 })
+    app.expect_columns(1280.0, 328.0, 260.0)
+    assert app.state.settings.write is .None
+    assert app.state.reader.wanted == "home" && app.state.lift is .None
+    app.input(.Up { x: 330.0, y: 378.0 })
+    app.expect_columns(1280.0, 328.0, 260.0)
+    assert app.state.column_preview is .None
+    assert app.state.settings.write is .Some(write) && write.key == "sidebar_width" && write.value == "328"
+}
+
+test "Docked columns clamp at both limits, unwind an interrupted drag and return from overshoot" {
+    let app = column_scene()
+    app.input(.Down { x: 269.0, y: 375.0 })
+    app.input(.Move { x: 409.0, y: 375.0 })
+    app.expect_columns(1280.0, 360.0, 260.0)
+    app.input(.Move { x: 151.0, y: 392.0 })
+    app.expect_columns(1280.0, 260.0, 260.0)
+    app.input(.Cancel)
+    app.expect_columns(1280.0, 270.0, 260.0)
+    app.input(.Down { x: 1018.0, y: 613.0 })
+    app.input(.Move { x: 818.0, y: 648.0 })
+    app.expect_columns(1280.0, 270.0, 400.0)
+    app.input(.Move { x: 1128.0, y: 465.0 })
+    app.expect_columns(1280.0, 270.0, 220.0)
+    app.input(.Up { x: 942.0, y: 439.0 })
+    app.expect_columns(1280.0, 270.0, 336.0)
+}
+
+test "Docked columns keep the inspector header and its file targets when wider than the drawer" {
+    let app = column_scene()
+    app.input(.Down { x: 1020.0, y: 332.0 })
+    app.input(.Move { x: 944.0, y: 351.0 })
+    app.input(.Up { x: 944.0, y: 355.0 })
+    let port = content_id().child("inspector")
+    let title = port.child("header").child("toggle").child("button")
+    assert app.rect(title) == ui.Rect.new(951.0, 7.0, 38.0, 38.0)
+    let row = port.child("tree:1").child("file:old")
+    assert app.rect(row) == ui.Rect.new(954.0, 101.0, 316.0, 22.0)
+    app.input(.Activate { id: row })
+    assert app.state.reader.wanted == "file:old" && app.state.files_panel.visible
+    app.input(.Activate { id: title })
+    assert app.state.drawer == .Closed && !app.state.files_panel.visible
+    app.expect_columns(1280.0, 270.0, 0.0)
+    app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: true } })
+    app.expect_columns(1280.0, 270.0, 336.0)
+}
+
+test "Docked columns speak their width and a focused grip moves in the physical arrow direction" {
+    let app = column_scene()
+    for side in [ColumnSide.Sidebar, ColumnSide.Inspector] {
+        let id = side.handle()
+        let speech = app.scene.a11y.speak(id)
+        assert speech.contains("Resize") && speech.contains("points")
+        app.input(.Activate { id })
+        assert app.scene.focused() == id
+        app.input(.Key { key: .Left })
+        if side == .Sidebar { app.expect_columns(1280.0, 260.0, 260.0) }
+        else { app.expect_columns(1280.0, 276.0, 276.0) }
+        app.input(.Key { key: .Right })
+        app.expect_columns(1280.0, 276.0, 260.0)
+    }
+}
+
+priv fn SidebarTest.resize_columns(mut app: SidebarTest, width: f32) {
+    resize_panels(mut app.state, width)
+    app.input(.Resize { width, height: 820.0 })
+}
+
+test "Docked columns preserve preferred widths through constrained space and compact drawers" {
+    let app = column_scene()
+    persist_column(mut app.state.settings, .Sidebar, 360.0)
+    persist_column(mut app.state.settings, .Inspector, 400.0)
+    app.resize_columns(960.0)
+    app.expect_columns(960.0, 360.0, 280.0)
+    assert preferred_column(app.state.settings, .Inspector) == 400.0
+    app.resize_columns(719.0)
+    app.expect_columns(719.0, 0.0, 0.0)
+    for side in [ColumnSide.Sidebar, ColumnSide.Inspector] {
+        app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: side == .Inspector } })
+        let port = ui.key("root").child("drawer").child("place")
+        if side == .Sidebar { assert app.rect(port.child("sidebar")).w == 270.0 }
+        else { assert app.rect(port.child("inspector")).w == 300.0 }
+        assert app.scene.rect_of(ColumnSide.Sidebar.handle()) is .None
+        assert app.scene.rect_of(ColumnSide.Inspector.handle()) is .None
+        app.input(.Key { key: .Escape })
+    }
+    app.resize_columns(1280.0)
+    app.expect_columns(1280.0, 360.0, 400.0)
+    app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    assert app.state.menu == .Commands
+    assert app.scene.rect_of(ColumnSide.Sidebar.handle()) is .None
+    assert app.scene.rect_of(ColumnSide.Inspector.handle()) is .None
+}
+
+test "Docked columns keep the compact Swift sidebar toolbar position until 264 points" {
+    let app = column_scene()
+    let header = content_id().child("sidebar").child("header")
+    for width in [260.0f32, 263.0f32, 264.0f32, 270.0f32, 328.0f32, 360.0f32] {
+        persist_column(mut app.state.settings, .Sidebar, width)
+        app.scene.invalidate()
+        app.redraw()
+        let left = if width < 264.0 { 91.0f32 } else { width - 165.0 }
+        assert app.rect(header.child("mode")) == ui.Rect.new(left, 7.0, 114.0, 38.0)
+        assert app.rect(header.child("toggle")) == ui.Rect.new(left + 120.0, 7.0, 38.0, 38.0)
+    }
+}
+
+test "Docked columns reject releases after a resize or workspace change during a drag" {
+    for resized in [true, false] {
+        let app = column_scene()
+        app.state.settings.persist = true
+        app.input(.Down { x: 1019.0, y: 340.0 })
+        app.input(.Move { x: 996.0, y: 340.0 })
+        app.expect_columns(1280.0, 270.0, 283.0)
+        if resized { app.resize_columns(1200.0) }
+        else {
+            app.state.generation += 1
+            app.redraw()
+        }
+        app.input(.Move { x: 964.0, y: 340.0 })
+        app.input(.Up { x: 964.0, y: 340.0 })
+        assert preferred_column(app.state.settings, .Inspector) == 260.0
+        assert app.state.settings.write is .None
+    }
+}
+
+test "Docked columns begin at the visible constrained width without forgetting a larger preference" {
+    let app = column_scene()
+    persist_column(mut app.state.settings, .Sidebar, 360.0)
+    persist_column(mut app.state.settings, .Inspector, 400.0)
+    app.resize_columns(960.0)
+    app.input(.Down { x: 679.0, y: 340.0 })
+    app.input(.Move { x: 699.0, y: 340.0 })
+    app.expect_columns(960.0, 360.0, 260.0)
+    app.input(.Up { x: 640.0, y: 340.0 })
+    app.expect_columns(960.0, 360.0, 280.0)
+    app.resize_columns(1280.0)
+    app.expect_columns(1280.0, 360.0, 400.0)
+}

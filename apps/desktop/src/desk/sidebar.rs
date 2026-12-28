@@ -63,7 +63,7 @@ impl Desk {
             .w(px(width))
             .h_full()
             .bg(appearance::sidebar(cx))
-            .children(self.sidebar_header(cx));
+            .children(self.sidebar_header(width, cx));
         if let Some(b) = &self.bots {
             return sidebar.child(b.sidebar.clone()).children(self.footer(cx));
         }
@@ -110,7 +110,7 @@ impl Desk {
         sidebar
     }
 
-    fn sidebar_header(&self, cx: &Context<Self>) -> Option<Div> {
+    fn sidebar_header(&self, width: f32, cx: &Context<Self>) -> Option<Div> {
         let header = self.panels.header(Side::Sidebar, &self.state)?;
         let bar = row().flex_none().w_full();
         let picker = self.mode_picker(cx);
@@ -119,10 +119,12 @@ impl Desk {
             Header::Titlebar => bar
                 .h(px(appearance::TITLEBAR_HEIGHT))
                 .gap(px(6.))
-                .pl(px(8.))
-                .pr(px(7.))
+                .when_else(
+                    width < 264.,
+                    |bar| bar.pl(px(91.)),
+                    |bar| bar.pl(px(8.)).pr(px(7.)).child(div().flex_1()),
+                )
                 .map(desktop_ui::titlebar)
-                .child(div().flex_1())
                 .child(picker.map(desktop_ui::titlebar_control))
                 .child(self.sidebar_toggle(cx)),
         })

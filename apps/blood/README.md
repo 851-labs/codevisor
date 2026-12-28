@@ -81,6 +81,8 @@ Hover over a group and click the compose icon to open New Chat. A project group 
 
 Press Command-Option-Up or Command-Option-Down to step through New Chat, workspaces and visible tabs. With the sidebar visible, Command-Shift-[ and Command-Shift-] follow the same order. With it hidden, they cycle through tabs in the current workspace. Command-1 through Command-9 select tabs directly, starting with the main chat. Click a section heading to collapse or expand it. The active workspace and selected tab stay visible.
 
+Drag the inside edge of the docked sidebar or inspector to resize it. You can also focus the divider and use Left or Right to move it 16 points. Blood remembers widths of 260–360 points for the sidebar and 220–400 points for the inspector in this checkout. The inspector narrows temporarily to leave 320 points for the center pane.
+
 At narrow widths, Command-B opens the sidebar in a drawer below 720 points. The inspector uses a trailing drawer below 960 points. Press Escape or click outside a drawer to dismiss it.
 
 Click or drag across the inspector tabs to switch sections. When a tab has focus, Left and Right select the adjacent section. Use the scroll wheel or the arrows at either edge to reveal more tabs without changing the selection.
