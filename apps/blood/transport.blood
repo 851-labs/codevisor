@@ -333,7 +333,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             panel_hints(state, scene, host, window.ui_scale())
             publish_source_cursor(mut window, state, scene, mut source_ime_active)
         }
-        settings_present(mut panel, mut state, window, metal)
+        settings_present(mut panel, mut state, window, metal, mut scene)
         let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
         clear_events(mut events)
         let marked = scene.eph.preedit_text().len() > 0
@@ -347,7 +347,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         let focused = scene.focused()
         if state.menu == .Closed { state.commands.origin = focused }
         let gestures = begin_gestures(window, state)
-        let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
+        let alive = poll_editor_inputs(mut window, 16, mut events, mut scene, mut state, |mut s, move m, move cmds| {
             if (marked && composition_blocks(m)) || (composing && source_composition_blocks(m)) { return move cmds }
             if !main_allows(s, m) { return move cmds }
             let m = source_dispatch(s, host, move m)

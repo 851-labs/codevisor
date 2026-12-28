@@ -4,31 +4,6 @@ priv fn side_busy(s: State, i: u64) -> bool {
     preparing_files(s, .Some(i)) || (s.opening is .Some(o) && o.target == .Some(i))
 }
 
-priv fn side_draft(s: State, d: ChatDraft) -> bool {
-    if d.route.is_empty() || !d.bot_scope.is_empty() { return false }
-    if d.route.starts_with("side-draft:") { return true }
-    for w in s.navigation.workspaces {
-        if w.archived || (!d.workspace.is_empty() && w.id != d.workspace) { continue }
-        for tab in w.tabs {
-            if tab.kind == "chat" && tab.id == d.route { return true }
-        }
-        for saved in w.closed {
-            if saved.tab.kind == "chat" && saved.tab.id == d.route { return true }
-        }
-    }
-    false
-}
-
-fn unsent_sides(s: State) -> bool {
-    for i in 0..s.drafts.len() {
-        let d = s.drafts[i]
-        if (side_busy(s, i) || d.field.doc.len() > 0 || !d.field.files.is_empty()) && side_draft(s, d) {
-            return true
-        }
-    }
-    false
-}
-
 fn keep_side(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) -> bool {
     if !route.starts_with("side-draft:") { return true }
     for i in 0..s.drafts.len() {

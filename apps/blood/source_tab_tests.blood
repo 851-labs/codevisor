@@ -1,0 +1,54 @@
+namespace codevisor
+
+test "Tab and Shift-Tab leave read-only source and preserve a backward selection on return" {
+    let app = editing_app("  雪", false)
+    app.input(.Key { key: .End })
+    app.input(.Key { key: .Left, mods: ui.Mods { shift: true } })
+    assert app.s.sources.docs[0].buffer.selected() == "雪"
+
+    let sidebar = PanelHint.Toggle { control: .ShowSidebar }
+    let next = sidebar.target(app.s)
+    let previous = file_actions_button()
+    for shift in [false, true] {
+        app.input(.Key { key: .Tab, mods: ui.Mods { shift } })
+        let target = if shift { previous } else { next }
+        assert app.scene.focused() == target && app.scene.focus_visible()
+        assert !app.s.sources.interaction.focused
+
+        app.input(.Key { key: .Tab, mods: ui.Mods { shift: !shift } })
+        assert app.scene.focused() == app.field && app.s.sources.interaction.focused
+        let selection = app.s.sources.docs[0].buffer.selection
+        assert selection.anchor == 5 && selection.caret == 2
+        assert app.s.sources.docs[0].buffer.doc.rev() == 0
+    }
+}
+
+test "the offline file preview can be entered and left by keyboard without keeping the tab" {
+    let launch = preview_launch()
+    let s = State { demonstration: true, sidebar: false, navigation: move launch.navigation }
+    let .Some(home) = launch.page else { assert false; return }
+    assert place_page(mut s, home)
+
+    let room = PreviewRoom {}
+    let tree = preview_reply(mut room, s.files_panel.root, 0)
+    assert !tree.entries.is_empty()
+    assert open_document(mut s, tree.entries[0].clone(), .Preview, false)
+    let page = preview_reply(mut room, s.reader.wanted, 0)
+    assert place_page(mut s, page)
+    let .Some(tab) = s.tab else { assert false; return }
+
+    let inspector = PanelHint.Toggle { control: .ShowInspector }
+    let button = inspector.target(s)
+    let field = source_editor_id(s).child("input")
+    let app = EditorApp { s: move s, field, scene: ui.Scene.new<Msg>(800.0, 360.0) }
+    app.step()
+    app.input(.Focus { id: button })
+    assert app.scene.focused() == button
+
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == field
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == button
+    assert app.s.navigation.workspaces[0].tabs[tab].temporary
+    assert !unsaved_sources(app.s, "")
+}

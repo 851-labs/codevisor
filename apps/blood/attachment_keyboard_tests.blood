@@ -1,0 +1,93 @@
+namespace codevisor
+
+test "attachment keyboard navigation attaches Trail Notes when Return immediately follows Tab" {
+    let s = preview_state()
+    s.demonstration = true
+    let .Some(index) = s.active_draft else { assert false; return }
+    let scene = ui.Scene.new<Msg>(960.0, 740.0)
+    let shell = ui.FakeShell {}
+    open_attachment_picker(mut s, mut scene, mut shell)
+
+    let menu = picker_id().child("attach")
+    scene.input_with(mut s, .Key { key: .Tab }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.focused() == menu.child("Sample image")
+    scene.input_with(mut s, .Key { key: .Tab }, draw, on)
+    assert scene.focused() == menu.child("Sample text file")
+    assert s.drafts[index].field.files.is_empty()
+
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == .Closed && scene.focused() == draft_id(.Some(index))
+    assert s.attachments.cards.len() == 1 && s.attachments.cards[0].file.name == "Trail Notes.txt"
+    assert s.drafts[index].field.files.len() == 1
+    assert s.drafts[index].field.files[0] == s.attachments.cards[0].file.id
+}
+
+test "attachment keyboard navigation keeps Return and Space on the arrow selection after Shift-Tab" {
+    for key in [ui.KeyIn.Enter, .Space] {
+        confirm_attachment_after_arrow(key)
+    }
+}
+
+priv fn confirm_attachment_after_arrow(key: ui.KeyIn) {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    let scene = ui.Scene.new<Msg>(800.0, 640.0)
+    let shell = ui.FakeShell {}
+    open_attachment_picker(mut s, mut scene, mut shell)
+
+    let menu = picker_id().child("attach")
+    scene.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: true } }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.focused() == menu.child("Files")
+    assert scene.a11y.speak(menu.child("Files")) == "Files, button, selected"
+    assert scene.a11y.speak(menu.child("Photos")) == "Photos, button"
+
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.focused() == menu.child("Photos")
+    assert scene.a11y.speak(menu.child("Files")) == "Files, button"
+    assert scene.a11y.speak(menu.child("Photos")) == "Photos, button, selected"
+    scene.input_with(mut s, .Key { key }, draw, on)
+    assert s.menu == .Closed && s.attachments.batch is .Some(batch) && batch.images
+}
+
+priv fn open_attachment_picker(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+    scene.prefer(.Instant)
+    picker_step(mut s, mut scene, mut shell)
+    let trigger = attachment_anchor(s.active_draft).child("button")
+    scene.input_with(mut s, .Activate { id: trigger }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == .Attach && s.picker.anchor is .Some
+}
+
+test "Tab stays on enabled choices and wraps in the attachment picker" {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    let scene = ui.Scene.new<Msg>(800.0, 640.0)
+    let shell = ui.FakeShell {}
+    open_attachment_picker(mut s, mut scene, mut shell)
+    let menu = picker_id().child("attach")
+    for i in 0..6 {
+        let shift = i >= 3
+        scene.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift } }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+        let label = if i % 2 == 0 { "Photos" } else { "Files" }
+        assert scene.focused() == menu.child(label)
+        assert s.menu == .Attach && s.attachments.batch is .None
+    }
+}
+
+test "attachment keyboard selection resolves Return before the next menu redraw" {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    let scene = ui.Scene.new<Msg>(800.0, 640.0)
+    let shell = ui.FakeShell {}
+    open_attachment_picker(mut s, mut scene, mut shell)
+
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Closed
+    assert s.attachments.batch is .Some(batch) && !batch.images
+}

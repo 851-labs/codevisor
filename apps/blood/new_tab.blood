@@ -151,15 +151,35 @@ priv fn open_tab_route(w: Workspace, route: str) -> bool {
     false
 }
 
+priv fn sidebar_tab_origin(s: State, w: Workspace) -> bool {
+    if active_workspace_index(s.navigation, w.id) != s.workspace { return false }
+    if s.split is .Some && split_peer(s) is .None { return false }
+    if s.tab is .Some(j) {
+        let tab = w.tabs[j]
+        if tab.unsupported || tab.id.is_empty() { return false }
+        if tab.kind == "browser" || tab.kind == "terminal" { return s.reader.wanted.is_empty() }
+        return tab.id == s.reader.wanted
+    }
+    if w.home is .Some(home) { return !home.unsupported && home.id == s.reader.wanted }
+    s.reader.wanted.is_empty()
+}
+
 fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cmds: ui.Cmds<Msg>) {
-    if generation != s.generation || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) { return }
+    if generation != s.generation || s.menu != .Closed || s.drawer == .Inspector || showing_picture(s) { return }
+    let .Some(i) = s.workspace else { return }
+    if i >= s.navigation.workspaces.len() { return }
+    let w = s.navigation.workspaces[i]
+    if s.tab is .Some(index) && index >= w.tabs.len() { return }
+
     if action is .Open { placement } {
-        if add_new_tab(mut s, placement) { focus_opened(mut s, mut cmds) }
+        if s.drawer == .Sidebar && !sidebar_tab_origin(s, w) { return }
+        if !add_new_tab(mut s, placement) { return }
+        if s.drawer == .Sidebar { dismiss_drawer(mut s) }
+        focus_opened(mut s, mut cmds)
         return
     }
-    let .Some(i) = s.workspace else { return }
+    if s.drawer != .Closed { return }
     let .Some(j) = s.tab else { return }
-    let w = s.navigation.workspaces[i]
     if w.archived || w.tabs[j].kind != "new-tab" || w.tabs[j].id != s.reader.wanted { return }
     let .Some(page) = std.mem.replace(mut s.reader.blank, .None) else { return }
     let peer = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }

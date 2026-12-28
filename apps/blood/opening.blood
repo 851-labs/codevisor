@@ -221,16 +221,19 @@ fn focus_opened(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 fn focus_survivor(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.focus_launch = .None
-    if find_open(s) { cmds.focus(find_field(s.find.source)) }
-    else { focus_pane(s, true, mut cmds) }
+    focus_pane(s, true, mut cmds)
 }
 
 priv fn focus_pane(s: State, source: bool, mut cmds: ui.Cmds<Msg>) {
     if choosing_tab(s) {
         cmds.focus(tab_search())
+    } else if find_open(s) {
+        if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) { return }
+        if s.closing is .Some || s.settings.prompt != .None || find_composing(s) { return }
+        cmds.focus(find_field(s.find.source))
     } else if s.active_draft is .Some(i) && editable(s, .Some(i), .None) {
         cmds.focus(draft_id(.Some(i)))
-    } else if source && source_index(s) is .Some && !previewing(s) && !find_open(s) {
+    } else if source && source_index(s) is .Some && !previewing(s) {
         cmds.focus(source_editor_id(s).child("input"))
     }
 }

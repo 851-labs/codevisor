@@ -399,3 +399,31 @@ test "square search counts the stacked tab once and keeps the tab actions in nam
     app.press(add.child("button"))
     assert app.lab.marks.expanded && app.lab.marks.selected == "plus.square.on.square"
 }
+
+priv fn LabTest.composer_input(mut app: LabTest, event: ui.Input) {
+    app.input(event)
+    if retain_lab_selection(mut app.lab, mut app.scene) { app.step() }
+}
+
+test "Playground paste and Shift Return follow a click and keyboard movement out of a multiline selection" {
+    let app = selected_lab_draft()
+    let dock = ui.key("lab").child("workspace").child("composer").child("stage").child("dock")
+    let row = work_rect(app.scene, dock.child("card").child("content").child("draft-line-0"))
+    let x = row.x + 1.0
+    let y = row.y + row.h * 0.5
+    app.composer_input(.Down { x, y })
+    app.composer_input(.Up { x, y })
+    app.composer_input(.Key { key: .Right })
+    assert app.scene.focused() == lab_input()
+    assert app.lab.app.draft.selection.empty() && app.lab.app.draft.selection.caret == 1
+
+    app.scene.input_with(mut app.lab, lab_shortcut('v'), lab_draw, |mut lab, move msg, move cmds| {
+        assert msg is .PasteDraft { line } && lab_active_line(lab, line)
+        lab_paste_result(mut lab, .Some("X\r\nY"), mut cmds)
+        move cmds
+    })
+    app.step()
+    app.composer_input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    assert app.lab.app.draft.value() == " X\nY\n 🌿\nsecond  "
+    assert app.lab.flight.sent.is_empty()
+}

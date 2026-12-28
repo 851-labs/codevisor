@@ -19,9 +19,9 @@ enum Msg {
     Picture { action: PictureAction }
     TransferImage { generation: u64, key: str, action: FileTransferAction }
     ImageFile { generation: u64, action: FileImageAction }
-    MoveAttachment { next: bool }
+    FocusAttachment { images: Option<bool> = .None }
     PageFiles { target: Option<u64>, next: bool }
-    ChooseFiles { target: Option<u64>, images: bool }
+    ChooseFiles { target: Option<u64>, images: Option<bool> = .None }
     RemoveAttachment { target: Option<u64>, id: str }
     HideFileWarning
     HideSidebarWarning
@@ -345,12 +345,14 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.reader.rechecks += 1
             }
         }
-        .MoveAttachment { next } => if s.menu == .Attach {
-            let last = if s.picker.active is .Some(i) { i == 0 } else { !next }
-            s.picker.active = if last { .Some(1) } else { .Some(0) }
+        .FocusAttachment { images } => if s.menu == .Attach {
+            let images = images ?? (s.picker.active == .Some(1))
+            s.picker.active = if images { .Some(0) } else { .Some(1) }
+            cmds.focus(picker_id().child("attach").child(attachment_label(s, images)))
         }
         .ChooseFiles { target, images } => {
             if s.menu != .Attach || s.active_draft != target { return move cmds }
+            let images = images ?? (s.picker.active != .Some(1))
             dismiss_menu(mut s, mut cmds)
             choose_files(mut s, target, images)
             if s.demonstration { cmds.focus(draft_id(target)) }

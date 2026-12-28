@@ -1,0 +1,145 @@
+namespace codevisor
+
+priv struct DraftScene {
+    state: State
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(820.0, 620.0)
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn draft_scene(move state: State) -> DraftScene {
+    let app = DraftScene { state: move state }
+    app.scene.prefer(.Instant)
+    app.step()
+    let id = draft_id(app.state.active_draft)
+    app.input(.Focus { id })
+    move app
+}
+
+priv fn new_chat_draft(text: str) -> DraftScene {
+    let state = State { sidebar: false }
+    state.draft.insert(text)
+    draft_scene(move state)
+}
+
+priv fn DraftScene.step(mut app: DraftScene) {
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    if retain_prompt_selection(mut app.state, mut app.scene) {
+        let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    }
+}
+
+priv fn DraftScene.input(mut app: DraftScene, event: ui.Input) {
+    let paste = app.scene.clipboard.clone()
+    app.scene.input_with(mut app.state, event, draw, |mut s, move msg, move cmds| {
+        if msg is .PasteDraft { line } {
+            draft_key(mut s, line, .Insert { text: paste.clone() }, mut cmds)
+            return move cmds
+        }
+        on(mut s, move msg, move cmds)
+    })
+    if event is .Up || event is .Key {
+        let clicked = event is .Up && over_focused_field(app.scene)
+        let _ = retain_prompt_selection(mut app.state, mut app.scene, clicked)
+    }
+}
+
+priv fn DraftScene.click(mut app: DraftScene, id: ui.Id, end: bool = false) {
+    let row = work_rect(app.scene, id)
+    let x = if end { row.right() - 1.0 } else { row.x + 1.0 }
+    let y = row.y + row.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+test "Shift Return at the projected end of an earlier chat row inserts a line there and keeps typing focused" {
+    let app = draft_scene(live_chat())
+    let first = center_id().child("draft-0").child("card").child("content").child("draft-line-0")
+    app.click(first, true)
+    app.step()
+    assert app.scene.focused() == draft_id(.Some(0))
+    assert app.state.drafts[0].field.selection.caret == 1
+
+    app.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    app.step()
+    app.input(.Commit { text: "middle" })
+    assert app.state.drafts[0].field.value() == "a\nmiddle\nhello 🌿"
+    assert app.state.drafts[0].delivery is .None
+}
+
+test "typing and paste before the next frame use the clicked row and leave the next key at its new caret" {
+    let middle = center_id().child("form").child("card").child("content").child("draft-line-1")
+    for paste in [false, true] {
+        let app = new_chat_draft("🌿\ntwo\nlast")
+        app.click(middle)
+        if paste { app.scene.clipboard = "X\r\n\tY" }
+        let ch: u32 = if paste { 'v' } else { 'x' }
+        app.input(.Key { key: .Char { ch }, mods: ui.Mods { cmd: paste } })
+        app.input(.Commit { text: "!" })
+        if paste { assert app.state.draft.value() == "🌿\nX\n\tY!two\nlast" }
+        else { assert app.state.draft.value() == "🌿\nx!two\nlast" }
+        assert app.scene.focused() == draft_id(.None)
+    }
+}
+
+test "clicking in the active row clears Select All before a commit in the same batch" {
+    let app = new_chat_draft("one\ntwo")
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.step()
+    assert app.state.draft.selected() == "one\ntwo"
+
+    app.click(draft_id(.None))
+    app.input(.Commit { text: "X" })
+    assert app.state.draft.value() == "one\nXtwo"
+}
+
+test "an earlier row keeps its IME preedit until the composed text commits at the click" {
+    let app = new_chat_draft("one\ntwo")
+    let first = center_id().child("form").child("card").child("content").child("draft-line-0")
+    app.click(first)
+    app.input(.Preedit { text: "き", cursor_end: 3 })
+    app.step()
+    assert app.scene.eph.preedit is .Some(mark) && mark.field == draft_id(.None)
+    assert app.state.draft.value() == "one\ntwo"
+
+    app.input(.Commit { text: "木", composed: true })
+    assert app.state.draft.value() == "木one\ntwo"
+    assert app.scene.eph.preedit is .None && app.scene.focused() == draft_id(.None)
+}
+
+test "Shift Return immediately after a click in another line uses the new caret" {
+    let app = draft_scene(live_chat())
+    let first = center_id().child("draft-0").child("card").child("content").child("draft-line-0")
+    app.click(first)
+    app.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    app.input(.Commit { text: "X" })
+    assert app.state.drafts[0].field.value() == "\nXa\nhello 🌿"
+    assert app.state.drafts[0].delivery is .None
+}
+
+test "a rapid click after Select All on a trailing empty line preserves preceding lines" {
+    let app = new_chat_draft("one\n")
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.step()
+    assert app.state.draft.selected() == "one\n"
+
+    app.click(draft_id(.None))
+    app.input(.Commit { text: "X" })
+    assert app.state.draft.value() == "one\nX"
+}
+
+test "an immediate Return on another row submits the whole draft exactly once" {
+    let app = draft_scene(live_chat())
+    let first = center_id().child("draft-0").child("card").child("content").child("draft-line-0")
+    app.click(first)
+    app.input(.Key { key: .Enter })
+    app.input(.Key { key: .Enter })
+    assert app.state.drafts[0].delivery is .Some(out) && out.request.text == "a\nhello 🌿" && out.request.ticket == "ticket"
+    assert app.state.drafts[0].field.doc.len() == 0
+}
+
+test "a single line click followed by Option Return uses the latest caret" {
+    let app = new_chat_draft("one")
+    app.click(draft_id(.None))
+    app.input(.Key { key: .Enter, mods: ui.Mods { opt: true } })
+    assert app.state.draft.value() == "\none"
+}

@@ -1,0 +1,102 @@
+namespace codevisor
+
+priv fn refresh_thread_state() -> State {
+    let s = slim_test_state()
+    s.drafts[0].field.insert("Unsent")
+    let event = Line { user: false, text: "Exchange", notice: true, marker: "thread", thread: "room" }
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, lines: [move event], bot_scope: "scope" })
+    bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
+    assert s.reader.wanted == "bot:a:room" && s.active_draft is .None
+    s.reader.reply = .Some(Reply { route: "bot:a:room", ok: true, thread_title: "Pair", before: "17" })
+    move s
+}
+
+priv fn press_bot_refresh(mut s: State, shift: bool = false) {
+    let scene = ui.Scene.new<Msg>(1100.0, 720.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    if s.menu == .Commands {
+        scene.input_with(mut s, .Focus { id: command_search() }, draw, on)
+        assert scene.focused() == command_search()
+    }
+    let mods = ui.Mods { cmd: true, shift }
+    scene.input_with(mut s, .Key { key: .Char { ch: 'r' }, mods }, draw, on)
+}
+
+test "Command R reads the latest thread page in place and leaves the home draft alone" {
+    let s = refresh_thread_state()
+    let generation = s.generation
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+
+    press_bot_refresh(mut s)
+    bot_action(mut s, .Earlier { route: "bot:a:room", cursor: "17" })
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "bot:a:room"
+    assert s.reader.reply is .Some(old) && old.before == "17"
+    bot_action(mut s, .Reload)
+    let page = Reply { route: "bot:a:room", ok: true, thread_title: "Pair", before: "25" }
+    assert replies.try_send(move page) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+
+    assert s.reader.reply is .Some(fresh) && fresh.before == "25"
+    assert !s.reader.pending && !(requests.try_recv() is .Ok)
+    assert s.directory.selected == "a" && s.directory.thread == "room" && s.generation == generation
+    assert s.active_draft is .None && s.drafts[0].field.value() == "Unsent" && s.flight is .None
+}
+
+test "the palette runs only visible Refresh Bots shortcuts even with another row highlighted" {
+    let s = refresh_thread_state()
+    filtered_menu(mut s, "New Chat")
+    assert !s.commands.visible.is_empty()
+    press_bot_refresh(mut s)
+    assert s.menu == .Commands && !s.reader.refresh
+
+    let _ = on(mut s, .Commands { action: .Filter { query: "General" } }, ui.Cmds.new<Msg>())
+    assert s.commands.choices[s.commands.visible[s.commands.cursor]].target == .NewChat
+    press_bot_refresh(mut s, true)
+    assert s.menu == .Commands && !s.reader.refresh
+    press_bot_refresh(mut s)
+    assert s.menu == .Closed && s.reader.refresh && s.reader.wanted == "bot:a:room"
+}
+
+test "Command R in the filtered roster palette still reloads the list" {
+    let s = slim_test_state()
+    filtered_menu(mut s, "Reload Bots")
+    assert s.commands.visible.len() == 1
+    press_bot_refresh(mut s)
+    assert s.menu == .Closed && s.directory.phase == .Loading && s.reader.wanted == "@bots"
+}
+
+test "refresh cannot redirect an absent or stale thread to the roster" {
+    let s = refresh_thread_state()
+    let generation = s.generation
+    s.reader.reply = .None
+    bot_action(mut s, .Reload)
+    assert !s.reader.refresh && s.reader.wanted == "bot:a:room"
+
+    s.reader.reply = .Some(Reply { route: "bot:a:old", ok: true })
+    filtered_menu(mut s, "Refresh Bots")
+    assert s.commands.visible.is_empty()
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    bot_action(mut s, .Reload)
+    assert !s.reader.refresh && s.generation == generation
+
+    s.reader.reply = .Some(Reply { route: "bot:a:room", ok: false })
+    filtered_menu(mut s, "Refresh Bots")
+    assert s.commands.visible.len() == 1
+    press_bot_refresh(mut s)
+    assert s.reader.refresh && s.reader.wanted == "bot:a:room"
+}
+
+test "a refresh chosen before access changes cannot reload the thread" {
+    let s = refresh_thread_state()
+    filtered_menu(mut s, "Refresh Bots")
+    assert s.commands.visible.len() == 1
+    s.navigation.bot_access = false
+    press_bot_refresh(mut s)
+    assert s.menu == .Closed && !s.reader.refresh && s.reader.wanted == "bot:a:room"
+}

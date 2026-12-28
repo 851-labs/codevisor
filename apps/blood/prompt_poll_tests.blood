@@ -1,0 +1,45 @@
+namespace codevisor
+
+test "one editor poll keeps Shift Return and typing on the clicked earlier draft line before redraw" {
+    provide { ui.WindowHost } {
+        let width: f32 = 820.0
+        let height: f32 = 620.0
+        let window = ui.Window.open(width, height, "Draft input", .Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+        assert window.is_open()
+        defer window.close()
+
+        let state = live_chat()
+        let scene = ui.Scene.new<Msg>(width, height)
+        scene.prefer(.Instant)
+        let _ = scene.step_with(state, mut window, ui.OutlineText {}, draw)
+        let input = draft_id(.Some(0))
+        scene.input_with(mut state, .Focus { id: input }, draw, on)
+
+        let first = center_id().child("draft-0").child("card").child("content").child("draft-line-0")
+        post_prompt_line_edit(window, work_rect(scene, first))
+
+        let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+        let capacity = 8u64
+        let buffer = std.buf.filled<ui.engine.HostEvent>(capacity, empty)
+        let events = std.buf.slice_mut<ui.engine.HostEvent>(mut buffer, 0u64, capacity)
+        assert poll_editor_inputs(mut window, 0u64, mut events, mut scene, mut state, on)
+
+        assert state.drafts[0].field.value() == "a\nx\nhello 🌿"
+        assert state.drafts[0].field.selection.caret == 3
+        assert scene.focused() == input
+        assert state.drafts[0].delivery is .None
+    }
+}
+
+priv fn post_prompt_line_edit(window: ui.Window, row: ui.Rect) needs { ui.WindowHost } {
+    let units_per_point: f32 = 16.0
+    let x = ((row.right() - 1.0) * units_per_point).to_i32()
+    let y = ((row.y + row.h * 0.5) * units_per_point).to_i32()
+    assert window.post_event(ui.engine.EV_DOWN, 0u32, x, y)
+    assert window.post_event(ui.engine.EV_UP, 0u32, x, y)
+
+    let shift = 2u32
+    let ch: u32 = 'x'
+    assert window.post_event(ui.engine.EV_KEY, shift, ui.engine.HOST_KEY_ENTER, 0)
+    assert window.post_event(ui.engine.EV_TEXT, 0u32, 0, ch.to_i32())
+}

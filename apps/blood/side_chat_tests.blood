@@ -198,7 +198,8 @@ test "discarding a side draft releases only that tab's files and restores its sp
     resolve_close(mut s, true, mut cmds)
     assert s.closing is .None && s.split is .None && s.reader.wanted == "home"
     assert s.attachments.cards.len() == 1 && s.attachments.release.len() == 1 && s.attachments.release[0] == "two"
-    assert s.drafts[0].field.files.len() == 1 && !unsent_sides(s)
+    assert s.drafts[0].field.files.len() == 1 && unsaved_drafts(s)
+    assert s.drafts.len() < 2 || s.drafts[1].field.files.is_empty()
 }
 
 test "a compact Side Chat wraps its heading or gives the composer all available height" {

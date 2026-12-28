@@ -50,21 +50,31 @@ fn keep_document(mut s: State, workspace: str, route: str) {
     s.navigation.workspaces[i].tabs[j].temporary = false
 }
 
+fn last_workspace_pane(s: State) -> bool {
+    let .Some(i) = s.workspace else { return false }
+    if s.bots || i >= s.navigation.workspaces.len() { return false }
+    let w = s.navigation.workspaces[i]
+    if w.archived { return false }
+    if w.home is .Some { return s.tab is .None && w.tabs.is_empty() }
+    s.tab == .Some(0) && w.tabs.len() == 1
+}
+
 fn document_close_key(s: State, mut v: ui.View<Msg>) {
     let key = ui.KeyIn.Char { ch: 'w' }
     let command = ui.Mods { cmd: true }
+    if s.settings.prompt != .None || s.closing is .Some { return }
     if s.menu == .SidebarOptions && s.section.row is .Some(row) && row.close { return }
     if s.menu == .File || s.menu == .SidebarOptions {
         v.key(key, command, .Dismiss)
-    } else if s.workspace is .Some(i) && !s.navigation.workspaces[i].archived {
-        let w = s.navigation.workspaces[i]
-        if s.tab is .Some(j) {
-            v.key(key, command, .CloseDocument { workspace: w.id.clone(), route: w.tabs[j].id.clone() })
-        } else if w.tabs.is_empty() {
-            v.key(key, command, .CloseWindow)
-        }
-    } else {
+    } else if s.workspace is .None {
         v.key(key, command, .CloseWindow)
+    } else if s.workspace is .Some(i) && i < s.navigation.workspaces.len() {
+        let w = s.navigation.workspaces[i]
+        if w.archived || w.tabs.is_empty() || last_workspace_pane(s) {
+            v.key(key, command, .CloseWindow)
+        } else if s.tab is .Some(j) && j < w.tabs.len() {
+            v.key(key, command, .CloseDocument { workspace: w.id.clone(), route: w.tabs[j].id.clone() })
+        }
     }
 }
 

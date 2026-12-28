@@ -1,0 +1,149 @@
+namespace codevisor
+
+priv fn compact_tab_scene() -> SidebarTest {
+    let state = picker_workspace()
+    let width = 640.0f32
+    resize_panels(mut state, width)
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(width, 620.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.tab_command(mut app: SidebarTest, ch: u32, shift: bool = false) {
+    app.input(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true, shift } })
+}
+
+priv fn SidebarTest.focus_sidebar(mut app: SidebarTest) {
+    app.tab_command('b')
+    assert app.state.drawer == .Sidebar
+    let button = sidebar_mode_button(.Sidebar, false)
+    app.input(.Focus { id: button })
+    assert app.scene.focused() == button
+}
+
+test "Command T from the sidebar puts typing in the new tab search" {
+    let app = compact_tab_scene()
+    app.focus_sidebar()
+    app.tab_command('t')
+
+    assert app.state.drawer == .Closed && app.state.split is .None
+    assert app.scene.focused() == tab_search() && app.state.focus_launch is .None
+    app.input(.Commit { text: "File" })
+    assert app.state.reader.blank is .Some(page) && page.query == "File"
+    assert app.state.drafts[0].field.value() == "Unsent draft"
+}
+
+test "sidebar split shortcuts focus the new pane and closing it restores the original Find query" {
+    for vertical in [false, true] {
+        let app = compact_tab_scene()
+        app.tab_command('f')
+        app.input(.Commit { text: "Original" })
+        assert find_open(app.state) && app.scene.focused() == find_field(false)
+        app.focus_sidebar()
+        app.tab_command('d', vertical)
+
+        let axis = if vertical { SplitAxis.Down } else { SplitAxis.Across }
+        assert app.state.split is .Some(pair) && pair.axis == axis && pair.second && pair.peer.wanted == "home"
+        assert app.state.drawer == .Closed && app.scene.focused() == tab_search()
+        app.input(.Commit { text: "Chat" })
+        assert app.state.reader.blank is .Some(page) && page.query == "Chat"
+
+        app.tab_command('w')
+        assert app.state.split is .None && app.state.reader.wanted == "home"
+        assert find_open(app.state) && app.state.find.query.value == "Original"
+        assert app.scene.focused() == find_field(false)
+    }
+}
+
+test "a command palette split transfers focus past the sidebar to the picker" {
+    let app = compact_tab_scene()
+    app.focus_sidebar()
+    app.state.commands.origin = app.scene.focused()
+    ui.dispatch_with(mut app.scene, mut app.state, .Commands { action: .Toggle }, draw, on)
+    app.redraw()
+    assert app.state.menu == .Commands && app.scene.focused() == command_search()
+    app.tab_command('d')
+    assert app.state.menu == .Closed && app.state.drawer == .Closed
+    assert app.state.split is .Some(pair) && pair.axis == .Across
+    assert app.scene.focused() == tab_search()
+}
+
+priv fn expect_blocked_tab(mut s: State, generation: u64, placement: TabPlacement) {
+    let drawer = s.drawer
+    let menu = s.menu
+    let current = s.generation
+    let count = s.navigation.workspaces[0].tabs.len()
+    let msg = Msg.NewTab { generation, action: .Open { placement } }
+    let cmds = on(mut s, move msg, ui.Cmds.new<Msg>())
+    assert cmds.is_empty() && s.drawer == drawer && s.menu == menu
+    assert s.generation == current && s.navigation.workspaces[0].tabs.len() == count
+    assert !choosing_tab(s) && s.split is .None
+}
+
+test "queued tab creation respects dialogs and the inspector drawer" {
+    let s = picker_workspace()
+    resize_panels(mut s, 640.0)
+    toggle_sidebar(mut s)
+    let generation = s.generation
+    s.menu = .Rename
+    expect_blocked_tab(mut s, generation, .Tab)
+    s.menu = .Closed
+    toggle_files(mut s)
+    assert s.drawer == .Inspector
+    expect_blocked_tab(mut s, generation, .Right)
+}
+
+test "an obsolete shortcut cannot redirect a new sidebar selection" {
+    let s = picker_workspace()
+    let previous = s.generation
+    show_workspace(mut s, 0, .Some(1))
+    resize_panels(mut s, 640.0)
+    toggle_sidebar(mut s)
+    assert s.reader.wanted == "side" && s.generation != previous
+    expect_blocked_tab(mut s, previous, .Tab)
+
+    let current = s.generation
+    s.navigation.workspaces[0].tabs[1].id = "replacement"
+    expect_blocked_tab(mut s, current, .Tab)
+    s.navigation.workspaces[0].tabs.clear()
+    expect_blocked_tab(mut s, current, .Tab)
+    assert s.reader.wanted == "side" && s.drawer == .Sidebar
+}
+
+test "an unsupported file cannot redirect a sidebar shortcut to a new tab" {
+    let s = picker_workspace()
+    show_workspace(mut s, 0, .Some(0))
+    resize_panels(mut s, 640.0)
+    toggle_sidebar(mut s)
+    let generation = s.generation
+    s.navigation.workspaces[0].tabs[0].unsupported = true
+    expect_blocked_tab(mut s, generation, .Tab)
+    assert s.reader.wanted == "file:old" && s.drawer == .Sidebar
+}
+
+test "a rejected split leaves the sidebar in place without an orphan picker" {
+    let s = picker_workspace()
+    resize_panels(mut s, 640.0)
+    toggle_sidebar(mut s)
+    let generation = s.generation
+    s.files_panel.root = "tree:other"
+    assert tab_available(s, .Below)
+    expect_blocked_tab(mut s, generation, .Below)
+    assert s.reader.wanted == "home" && s.drawer == .Sidebar
+}
+
+test "the sidebar shields an existing picker from edits and nested splits" {
+    let s = picker_workspace()
+    assert add_new_tab(mut s, .Right)
+    resize_panels(mut s, 640.0)
+    toggle_sidebar(mut s)
+    let generation = s.generation
+    let edit = Msg.NewTab { generation, action: .Edit { text: "hidden" } }
+    let split = Msg.NewTab { generation, action: .Open { placement: .Below } }
+    let _ = on(mut s, move edit, ui.Cmds.new<Msg>())
+    let _ = on(mut s, move split, ui.Cmds.new<Msg>())
+    assert s.drawer == .Sidebar && s.generation == generation
+    assert s.reader.blank is .Some(page) && page.query.is_empty()
+    assert s.split is .Some(pair) && pair.axis == .Across && pair.peer.wanted == "home"
+}
