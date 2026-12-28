@@ -18,12 +18,11 @@ fn workspace_details(s: State, width: f32, mut v: ui.View<Msg>) {
                 v.col("card", ui.Box { w: .Fixed(width - 20.0), h: .Hug, style }) { mut v =>
                     if p.details is .Some(data) {
                         let room = width - 70.0
-                        let icons = s.section_icons.details
-                        detail_row(mut v, s.colors, "Project", icons.project, "folder", data.project, room, true)
-                        detail_row(mut v, s.colors, "Branch", icons.branch, "arrow.triangle.branch", data.branch, room, false)
-                        detail_row(mut v, s.colors, "Worktree", icons.worktree, "arrow.trianglehead.branch", data.worktree, room, false)
-                        detail_row(mut v, s.colors, "Size", icons.size, "internaldrive", data.size, room, false)
-                        detail_row(mut v, s.colors, "Machine", icons.machine, s.navigation.symbol, s.navigation.machine, room, false)
+                        detail_row(mut v, s.colors, "Project", "folder", data.project, room, true)
+                        detail_row(mut v, s.colors, "Branch", "git-branch", data.branch, room, false)
+                        detail_row(mut v, s.colors, "Worktree", "arrow.trianglehead.branch", data.worktree, room, false)
+                        detail_row(mut v, s.colors, "Size", "internaldrive", data.size, room, false)
+                        detail_row(mut v, s.colors, "Machine", s.navigation.symbol, s.navigation.machine, room, false)
                     } else {
                         detail_status(s.colors, p.failed, mut v)
                     }
@@ -75,7 +74,7 @@ priv fn detail_status(colors: Palette, failed: bool, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn detail_row(mut v: ui.View<Msg>, colors: Palette, name: str, image: ui.ImageId, glyph: str, value: str, limit: f32, first: bool) {
+priv fn detail_row(mut v: ui.View<Msg>, colors: Palette, name: str, glyph: str, value: str, limit: f32, first: bool) {
     if value.is_empty() { return }
     let pad = ui.Insets.xy(10.0, 0.0)
     if !first {
@@ -90,11 +89,7 @@ priv fn detail_row(mut v: ui.View<Msg>, colors: Palette, name: str, image: ui.Im
         v.on_click(.CopyCode { text: value.clone() })
         v.describe(0u8, "${name}, ${value}")
         v.describe_click_label("Copy ${name}")
-        if image.is_none() {
-            symbol(mut v, "symbol", glyph, 13.0, 20.0, colors.secondary_label)
-        } else {
-            v.image("symbol", ui.Size { w: 20.0, h: 20.0 }, image)
-        }
+        symbol(mut v, "symbol", glyph, 13.0, 20.0, colors.secondary_label)
         compact(mut v, "value", value, 13.0, ui.FACE_REGULAR, limit, colors.label)
     }
 }

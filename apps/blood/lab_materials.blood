@@ -1,0 +1,378 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum LabBackdrop { Dusk, Tide, Bloom }
+
+struct LabMaterials {
+    backdrop: LabBackdrop = .Dusk
+    frosted: bool = true
+    label: str = ""
+    glyph: str = "sparkles"
+    position: ui.canvas.Pt = ui.canvas.Pt.new(0.5, 0.5)
+    dragging: Option<LensDrag> = .None
+}
+
+@derive(Copy) priv struct LensDrag {
+    origin: ui.canvas.Pt
+    moved: bool = false
+}
+
+enum LabMaterial {
+    Backdrop { scene: LabBackdrop }
+    Frost { enabled: bool }
+    Drag { gesture: ui.DragEvent, room: ui.Size }
+    Nudge { dx: f32, dy: f32 }
+    Label { text: str }
+    Glyph { name: str }
+    Reset
+}
+
+fn lab_materials(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let height = std.num.clamp(w * 0.41, 312.0, 390.0)
+    let art = lab.materials.backdrop.colors()
+    let style = v.style(ui.Style { radius: 16.0, clip_children: true, gradient: .Some(art.sky()) })
+    v.stack("landscape", ui.Box { h: .Fixed(height), style }) { mut v =>
+        art.landscape(w, height, lab.app.colors.dark, mut v)
+        glass_lens(lab.materials, lab.app.colors, w, height, mut v)
+        material_controls(lab, w, mut v)
+    }
+    if w < 640.0 {
+        material_sample(lab, w, true, mut v)
+        material_sample(lab, w, false, mut v)
+        return
+    }
+    let width = (w - 18.0) * 0.5
+    v.row("samples", ui.Box { gap: 18.0 }) { mut v =>
+        material_sample(lab, width, true, mut v)
+        material_sample(lab, width, false, mut v)
+    }
+}
+
+fn lab_materials_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let .Lab { action } = move msg else { return }
+    let .Material { event } = move action else { return }
+    match move event {
+        .Backdrop { scene } => lab.materials.backdrop = scene
+        .Frost { enabled } => lab.materials.frosted = enabled
+        .Drag { gesture, room } => lab.materials.drag(gesture, room)
+        .Nudge { dx, dy } => {
+            let position = lab.materials.position
+            lab.materials.offset(position, dx, dy)
+        }
+        .Label { text } => lab.materials.label = move text
+        .Glyph { name } => lab.materials.glyph = move name
+        .Reset => lab.materials = LabMaterials {}
+    }
+}
+
+priv fn material_message(move event: LabMaterial) -> Msg {
+    .Lab { action: .Material { event: move event } }
+}
+
+priv fn LabMaterials.offset(mut m: LabMaterials, origin: ui.canvas.Pt, dx: f32, dy: f32) {
+    m.position = ui.canvas.Pt.new(std.num.clamp(origin.x + dx, 0.0, 1.0), std.num.clamp(origin.y + dy, 0.0, 1.0))
+}
+
+priv fn LabMaterials.drag(mut m: LabMaterials, gesture: ui.DragEvent, room: ui.Size) {
+    if gesture.kind == .Start { m.dragging = .Some(LensDrag { origin: m.position }); return }
+    let .Some(drag) = m.dragging else { return }
+    if gesture.kind != .Move { m.dragging = .None }
+    if gesture.kind == .Cancel { m.position = drag.origin; return }
+    let stationary = !drag.moved && std.f32.abs(gesture.dx) < 3.0 && std.f32.abs(gesture.dy) < 3.0
+    if stationary {
+        if gesture.kind == .End { m.frosted = !m.frosted }
+        return
+    }
+    if gesture.kind == .Move { m.dragging = .Some(LensDrag { moved: true, ..drag }) }
+    m.offset(drag.origin, gesture.dx / room.w, gesture.dy / room.h)
+}
+
+priv fn LabBackdrop.title(scene: LabBackdrop) -> str {
+    match scene { .Dusk => "Dusk", .Tide => "Tide", .Bloom => "Bloom" }
+}
+
+priv fn LabBackdrop.adjacent(scene: LabBackdrop, next: bool) -> LabBackdrop {
+    match scene {
+        .Dusk => if next { .Tide } else { .Bloom }
+        .Tide => if next { .Bloom } else { .Dusk }
+        .Bloom => if next { .Dusk } else { .Tide }
+    }
+}
+
+@derive(Copy) priv struct Horizon {
+    west: u32
+    east: u32
+    sun: u32
+    far: u32
+    middle: u32
+    near: u32
+    base: u32
+}
+
+priv fn LabBackdrop.colors(scene: LabBackdrop) -> Horizon {
+    match scene {
+        .Dusk => Horizon {
+            west: 0xbe94df, east: 0xffba83, sun: 0xffecac, far: 0xdf6885
+            middle: 0x9353a4, near: 0x5654ad, base: 0x252657
+        }
+        .Tide => Horizon {
+            west: 0x74addd, east: 0xa0e4ca, sun: 0xe7ffc4, far: 0x3ab3ab
+            middle: 0x3479a6, near: 0x225b89, base: 0x112f4a
+        }
+        .Bloom => Horizon {
+            west: 0x9675d9, east: 0xf5a4c9, sun: 0xffdaee, far: 0xc456a0
+            middle: 0x784ebb, near: 0x56458f, base: 0x392047
+        }
+    }
+}
+
+priv fn Horizon.sky(art: Horizon) -> ui.Gradient {
+    ui.Gradient { from: ink(art.west), to: ink(art.east) }
+}
+
+priv fn material_disc(mut v: ui.View<Msg>, x: f32, y: f32, r: f32, fill: ui.Color, line: f32 = 0.0) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x - r, y - r, r * 2.0, r * 2.0), radius: r, fill
+        border_w: 0.8, border_color: ui.Color.from_rgb(0xffffff, line)
+    })
+}
+
+priv fn Horizon.landscape(art: Horizon, w: f32, h: f32, dark: bool, mut v: ui.View<Msg>) {
+    let x = w * 0.69
+    let y = h * 0.29
+    material_disc(mut v, x, y, h * 0.46, ui.Color.from_rgb(art.sun, 0.07), 0.18)
+    material_disc(mut v, x, y, h * 0.35, ui.Color.from_rgb(art.sun, 0.1), 0.30)
+    material_disc(mut v, x, y, h * 0.25, ui.Color.from_rgb(art.sun, 0.15))
+    material_disc(mut v, x, y, h * 0.18, ink(art.sun), 0.62)
+
+    let sweep = w * w / (2.8 * h) + h * 0.68
+    material_disc(mut v, w * 0.02, sweep + h * 0.09, sweep, ui.Color.from_rgb(art.far, 0.88), 0.32)
+    material_disc(mut v, w * 0.97, sweep + h * 0.26, sweep, ui.Color.from_rgb(art.middle, 0.84), 0.24)
+    let light = ui.Gradient { from: ui.Color.from_rgb(art.east, 0.0), to: ui.Color.from_rgb(art.west, 0.52) }
+    let veil = v.style(ui.Style { gradient: .Some(light) })
+    v.col("foothills", ui.Box { h: .Fill, style: veil }) { mut v =>
+        material_disc(mut v, w * 0.19, sweep + h * 0.50, sweep, ui.Color.from_rgb(art.near, 0.86), 0.23)
+        material_disc(mut v, w * 1.04, sweep + h * 0.43, sweep, ui.Color.from_rgb(art.base, 0.68), 0.23)
+        for i in 0..4u64 {
+            let r = sweep - 12.0 - i.to_f32() * 7.0
+            material_disc(mut v, w * 1.04, sweep + h * 0.43, r, ui.Color.clear(), 0.18)
+        }
+    }
+    let shade = ui.Gradient { from: ui.Color.from_rgb(art.base, 0.0), to: ink(art.base), vertical: true }
+    let style = v.style(ui.Style { gradient: .Some(shade) })
+    v.col("valley", ui.Box { h: .Fill, pad: ui.Insets { top: h * 0.46 } }) { mut v =>
+        v.rect("depth", ui.Box { h: .Fill, style })
+    }
+    if dark {
+        let night = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(art.base, 0.27)) })
+        v.rect("night", ui.Box { h: .Fill, style: night })
+    }
+}
+
+priv const LENS_WIDTH: f32 = 222.0
+priv const LENS_HEIGHT: f32 = 76.0
+priv const LENS_MARGIN: f32 = 18.0
+priv const MATERIAL_BAR: f32 = 96.0
+
+priv fn glass_lens(m: LabMaterials, c: Palette, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let room = ui.Size { w: w - LENS_WIDTH - LENS_MARGIN * 2.0, h: h - LENS_HEIGHT - MATERIAL_BAR - LENS_MARGIN * 2.0 }
+    let pad = ui.Insets { left: LENS_MARGIN + m.position.x * room.w, top: LENS_MARGIN + m.position.y * room.h }
+    v.stack("position", ui.Box { h: .Fill, pad }) { mut v =>
+        let box = ui.Box.fixed(LENS_WIDTH, LENS_HEIGHT)
+        let shadow = v.style(ui.Style { corners: .Capsule, shadow_alpha: 0.19, shadow_dy: 7.0, shadow_blur: 14.0 })
+        v.rect("shadow", box.with_style(shadow))
+        let frost = v.spring("frost", if m.frosted { 1.0 } else { 0.0 }, motion.SWIFT)
+        let style = v.style(lens_surface(c, std.num.clamp(frost, 0.0, 1.0)))
+        let body = ui.Box { align: .Center, justify: .Center, gap: 13.0, style, ..box }
+        v.row("lens", body) { mut v =>
+            let title = if std.text.trim(m.label).is_empty() { "Liquid Glass" } else { m.label }
+            v.on_click(material_message(.Frost { enabled: !m.frosted }))
+            v.on_drag(|gesture| .Some(material_message(.Drag { gesture, room })))
+            v.describe_click_label(title)
+            v.describe(0u8, "${title}. Drag or use arrow keys to move. Press Return to change the finish.")
+            v.on_key(.Left, ui.Mods {}, material_message(.Nudge { dx: -0.1, dy: 0.0 }))
+            v.on_key(.Right, ui.Mods {}, material_message(.Nudge { dx: 0.1, dy: 0.0 }))
+            v.on_key(.Up, ui.Mods {}, material_message(.Nudge { dx: 0.0, dy: -0.1 }))
+            v.on_key(.Down, ui.Mods {}, material_message(.Nudge { dx: 0.0, dy: 0.1 }))
+            symbol(mut v, "mark", m.glyph, 27.0, 32.0, c.label)
+            v.col("copy", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                compact(mut v, "label", title, 19.0, ui.FACE_SEMIBOLD, 149.0, c.label)
+                lab_caption(mut v, "hint", "Drag or click", c.label, 12.0, false)
+            }
+        }
+    }
+}
+
+priv fn lens_surface(c: Palette, frost: f32) -> ui.Style {
+    let alpha = if c.dark { 0.60f32 } else { 0.19f32 }
+    ui.Style {
+        overlay: true, blocks_input: false, glass: .Pill, corners: .Capsule, frost
+        bg: .Some(ui.Color.from_rgb(c.surface, alpha + frost * 0.16))
+        pressed_bg: .Some(ui.Color.from_rgb(c.surface, alpha + 0.23))
+        border: .Some(ui.Color.from_rgb(0xffffff, if c.dark { 0.30 } else { 0.57 }))
+        glass_rim: .Some(ui.GlassRim {
+            width: 1.0, glow_spread: 7.0, glow: 0.08, prism: 0.12
+            sheen: 0.68, corner: 0.56, wash: 0.035
+        })
+    }
+}
+
+priv fn material_controls(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let edge = std.num.min(36.0, w * 0.06)
+    let pad = ui.Insets { left: edge, right: edge, bottom: 20.0 }
+    v.col("controls", ui.Box { h: .Fill, justify: .End, pad }) { mut v =>
+        v.row("bar", ui.Box { align: .Center }) { mut v =>
+            v.col("buttons", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+                lab_caption(mut v, "title", "Smooth buttons", 0xffffff, 12.0, true)
+                v.row("finish", ui.Box { w: .Hug, h: .Fixed(38.0), align: .Center, gap: 8.0 }) { mut v =>
+                    finish_button(lab, "Clear", 68.0, false, mut v)
+                    finish_button(lab, "Frosted", 82.0, true, mut v)
+                }
+            }
+            v.space()
+            v.col("plates", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+                lab_caption(mut v, "title", "Toolbar plates", 0xffffff, 12.0, true)
+                backdrop_toolbar(lab, w >= 460.0, mut v)
+            }
+        }
+    }
+}
+
+priv fn finish_button(lab: Lab, title: str, width: f32, enabled: bool, mut v: ui.View<Msg>) {
+    let selected = lab.materials.frosted == enabled
+    let role: SheetPill = if selected { .Primary } else { .Cancel }
+    let msg = material_message(.Frost { enabled })
+    sheet_pill(lab.app.colors, title, title, width, role, true, move msg, mut v, 32.0)
+    v.describe(selection_flags(selected), "")
+}
+
+priv fn backdrop_toolbar(lab: Lab, named: bool, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let scene = lab.materials.backdrop
+    let width = if named { 152.0f32 } else { 76.0f32 }
+    let plate = toolbar_plate(c, mut v, false, 36.0, lab.app.density)
+    v.row("toolbar", ui.Box { w: .Hug, h: .Fixed(38.0), gap: 8.0, align: .Center }) { mut v =>
+        v.stack("cycle", ui.Box.fixed(width, 38.0)) { mut v =>
+            plate.button(mut v, width, 38.0)
+            v.row("arrows", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                backdrop_arrow(c, scene, false, mut v)
+                if named {
+                    v.row("current", ui.Box { justify: .Center }) { mut v =>
+                        lab_caption(mut v, "name", scene.title(), c.primary, 13.0, true)
+                    }
+                }
+                backdrop_arrow(c, scene, true, mut v)
+            }
+        }
+        let reset = IconButton {
+            title: "Reset materials", glyph: "arrow.clockwise", size: 38.0, face: 15.0, side: 20.0
+            color: c.label, feedback: .Some(c.label)
+            plate: .Some(toolbar_plate(c, mut v, true, 36.0, lab.app.density))
+        }
+        icon_button(mut v, "reset", reset, material_message(.Reset))
+    }
+}
+
+priv fn backdrop_arrow(c: Palette, scene: LabBackdrop, next: bool, mut v: ui.View<Msg>) {
+    let button = IconButton {
+        title: if next { "Next backdrop" } else { "Previous backdrop" }
+        glyph: if next { "chevron.right" } else { "chevron.left" }
+        size: 38.0, face: 13.0, side: 18.0, weight: 2, color: c.label, feedback: .Some(c.label)
+    }
+    let msg = material_message(.Backdrop { scene: scene.adjacent(next) })
+    icon_button(mut v, if next { "next" } else { "previous" }, button, move msg)
+}
+
+priv fn material_sample(lab: Lab, width: f32, menu: bool, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let art = lab.materials.backdrop.colors()
+    let w = width - 32.0
+    let card = ui.Box { w: .Fixed(width), pad: ui.Insets.all(16.0), gap: 13.0, style: v.style(lab_surface(c)) }
+    v.col(if menu { "menu" } else { "composer" }, card) { mut v =>
+        v.row("heading", ui.Box { align: .Center }) { mut v =>
+            lab_caption(mut v, "title", if menu { "Menu frost" } else { "Framed composer" }, c.primary, 15.0, true)
+            v.describe_heading()
+            v.space()
+            lab_caption(mut v, "detail", if menu { "Backdrop" } else { "Glass label" }, c.secondary, 12.0, false)
+        }
+        let gradient = ui.Gradient { from: ink(art.middle), to: ink(art.west) }
+        let style = v.style(ui.Style { radius: 11.0, clip_children: true, gradient: .Some(gradient) })
+        let stage = ui.Box { h: .Fixed(156.0), align: .Center, justify: .Center, style }
+        v.col("stage", stage) { mut v =>
+            let x = if menu { w * 0.12 } else { w * 0.88 }
+            material_disc(mut v, x, -24.0, w * 0.45, ui.Color.from_rgb(art.east, 0.86), 0.35)
+            material_disc(mut v, w - x, 210.0, w * 0.50, ui.Color.from_rgb(art.near, 0.84), 0.25)
+            if menu { material_menu(c, lab.materials.backdrop, mut v) }
+            else { material_composer(lab, std.num.min(w - 36.0, 430.0), mut v) }
+        }
+    }
+}
+
+priv fn material_menu(c: Palette, current: LabBackdrop, mut v: ui.View<Msg>) {
+    let panel = picker_panel(c, mut v, 14.0)
+    let base = v.lookup_style(panel)
+    let style = v.style(ui.Style {
+        blocks_input: false, shadow_alpha: 0.14, shadow_blur: 13.0, shadow_dy: 5.0, ..base
+    })
+    v.col("picker", ui.Box { w: .Fixed(192.0), pad: ui.Insets.all(6.0), style }) { mut v =>
+        for scene in [LabBackdrop.Dusk, .Tide, .Bloom] {
+            let name = scene.title()
+            let active = scene == current
+            let item = selection(c, mut v, active)
+            let row = ui.Box { h: .Fixed(30.0), pad: ui.Insets.xy(9.0, 0.0), gap: 9.0, align: .Center, style: item }
+            v.row(name, row) { mut v =>
+                v.on_click(material_message(.Backdrop { scene }))
+                describe_choice(mut v, name, active)
+                let art = scene.colors()
+                let tint = ui.Gradient { from: ink(art.east), to: ink(art.middle), vertical: true }
+                let swatch = v.style(ui.Style { corners: .Circle, gradient: .Some(tint) })
+                v.rect("swatch", ui.Box.fixed(16.0, 16.0).with_style(swatch))
+                lab_caption(mut v, "name", name, c.body, 13.0, false)
+                v.space()
+                if active { weighted_symbol(mut v, "check", "checkmark", 12.0, 16.0, 2, c.label) }
+            }
+        }
+    }
+}
+
+priv fn material_composer(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let m = lab.materials
+    let face = card_face(w, 90.0, true)
+    let style = v.style(card_background(c))
+    v.stack("card", ui.Box { w: .Fixed(w), h: .Fixed(90.0), style }) { mut v =>
+        card_lighting(c, face, lab.app.density, mut v)
+        v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(14.0, 12.0), gap: 10.0 }) { mut v =>
+            let field = v.style(ui.Style {
+                bg: .Some(ui.Color.clear()), font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+                color: .Some(ink(if m.label.is_empty() { c.muted } else { c.input }))
+                pad: ui.Insets.xy(2.0, 5.0), caret_ink: .Some(ink(c.action))
+            })
+            let spec = ui.FieldSpec { h: .Fixed(28.0), style: field }
+            v.field("label", "Edit the glass label", m.label, spec, |move text| material_message(.Label { text: move text }))
+            v.row("tools", ui.Box { h: .Fixed(28.0), gap: 4.0, align: .Center }) { mut v =>
+                for glyph in ["sparkles", "leaf", "flame", "bolt", "star"] {
+                    material_glyph(c, glyph, m.glyph == glyph, mut v)
+                }
+                v.space()
+                let enabled = !m.label.is_empty()
+                let clear = IconButton {
+                    title: "Clear glass label", glyph: "xmark.circle.fill", face: 15.0, side: 19.0, size: 28.0
+                    enabled, color: if enabled { c.secondary } else { c.disabled_label }
+                    feedback: if enabled { .Some(c.label) } else { .None }
+                }
+                icon_button(mut v, "clear", clear, material_message(.Label { text: "" }))
+            }
+        }
+    }
+}
+
+priv fn material_glyph(c: Palette, glyph: str, active: bool, mut v: ui.View<Msg>) {
+    let button = IconButton {
+        title: "Use ${glyph}", glyph: glyph.clone(), face: 15.0, side: 19.0, size: 28.0
+        feedback: .Some(c.label), color: if active { c.action } else { c.secondary }
+    }
+    v.stack(glyph, ui.Box.fixed(button.size, button.size)) { mut v =>
+        button.contents(mut v, button.size, material_message(.Glyph { name: glyph.clone() }))
+        v.describe(selection_flags(active), "")
+    }
+}

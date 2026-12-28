@@ -1,21 +1,42 @@
 namespace codevisor
 
-test "template icons use bounded physical pixels for each screen scale" {
-    let spec = SymbolStyle { side: 14, points: 10.0, weight: 2u8, scale: 1 }
-    assert spec.edge() == 14
-    assert (SymbolStyle { scale: 2, ..spec }).edge() == 28
-    assert (SymbolStyle { scale: 3, ..spec }).edge() == 0
-    assert (SymbolStyle { scale: 0, ..spec }).edge() == 0
-    assert (SymbolStyle { points: 15.0, ..spec }).edge() == 0
-    assert (SymbolStyle { weight: 4u8, ..spec }).edge() == 0
-    assert (SymbolStyle { side: 65, ..spec }).edge() == 0
+test "section marks keep their optical alignment and tab widths when selection moves at either density" {
+    for density in [1.0f32, 2.0f32] {
+        let s = strip_session()
+        s.density = density
+        let host = ui.FakeShell {}
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        scene.prefer(.Instant)
+        let links = strip_key().child("Links")
+        let files = strip_key().child("Files")
+        let link = links.child("slot").child("icon")
+        let folder = files.child("slot").child("icon")
+        let bearing = if density > 1.0 { 11.0f32 } else { 10.0f32 }
+        let top = if density > 1.0 { 6.5f32 } else { 7.0f32 }
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let before = work_rect(scene, links)
+        let last = work_rect(scene, files)
+        assert work_rect(scene, link) == ui.Rect.new(before.x + bearing, before.y + 7.0, 13.0, 13.0)
+        assert work_rect(scene, folder) == ui.Rect.new(last.x + 10.0, last.y + top, 14.0, 14.0)
+        expect_mark(scene, folder, "folder", 10.0, 2, .Some(s.colors.label))
+
+        scene.input_with(mut s, .Focus { id: files }, draw, on)
+        scene.input_with(mut s, .Key { key: .Left }, draw, on)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert s.files_panel.section == .Links
+        assert work_rect(scene, links) == before && work_rect(scene, files) == last
+        assert work_rect(scene, link) == ui.Rect.new(before.x + 10.0, before.y + top, 14.0, 14.0)
+        assert work_rect(scene, folder) == ui.Rect.new(last.x + bearing, last.y + top, 14.0, 14.0)
+        expect_mark(scene, link, "link", 10.0, 2, .Some(s.colors.label))
+        expect_mark(scene, folder, "folder", 10.0, 0, .Some(sidebar_detail(s.colors, false)))
+    }
 }
 
-test "natural symbol masks retain transparent edges and solid strokes in both appearances" {
+test "image masks retain transparent edges and solid strokes in both appearances" {
     for dark in [false, true] {
         let colors = palette(dark)
         let base = ink(colors.panel)
-        for rgb in [colors.label, colors.secondary_label, colors.panel] {
+        for rgb in [colors.label, colors.secondary_label, sidebar_detail(colors, false), colors.panel] {
             let table = template_coverage(base, ink(rgb))
             assert table.len() == 256 && table[0] == 0u8 && table[255] == 255u8
             for i in 1..256 { assert table[i] >= table[i - 1] }
@@ -28,41 +49,20 @@ test "natural symbol masks retain transparent edges and solid strokes in both ap
     }
 }
 
-test "the symbol table distinguishes weight, appearance and backing scale" {
-    let selected = ui.ImageId { raw: 2u32 }
-    let regular = ui.ImageId { raw: 1u32 }
-    let icons = SectionIcons {
-        scale: 2, dark: false
-        tabs: [
-            SectionImage { section: .Links, regular: ui.ImageId.none(), selected: ui.ImageId.none() }
-            SectionImage { section: .Files, regular, selected }
-        ]
-    }
-    assert icons.current(2, false) && !icons.current(1, false) && !icons.current(2, true)
-    assert icons.lookup(.Files, true) == .Some(selected)
-    assert icons.lookup(.Files, false) == .Some(regular)
-    assert icons.lookup(.Links, true) is .None && icons.lookup(.Harness, false) is .None
-    assert Section.Links.symbol_size(true) > Section.Links.symbol_size(false)
-    assert Section.Files.symbol_size(true) == Section.Files.symbol_size(false)
-}
-
-test "each section icon preserves its tab width when its selected symbol is wider" {
-    let s = strip_session()
-    let host = ui.FakeShell {}
+test "workspace details distinguish Git branches from worktrees and reflect the current machine" {
+    let s = info_session()
+    fill_details(mut s, WorkspaceDetails { project: "Garden", branch: "main", worktree: "irises" })
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
-    scene.prefer(.Instant)
-    for section in SECTIONS {
-        s.section_icons.tabs.push(SectionImage {
-            section, regular: ui.ImageId { raw: 1u32 }, selected: ui.ImageId { raw: 2u32 }
-        })
-    }
-    let links = strip_key().child("Links")
+    let host = ui.FakeShell {}
+    let card = info_key().child("details").child("card")
+    let machine = card.child("Machine").child("symbol")
+    let tint = s.colors.secondary_label
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let .Some(before) = scene.rect_of(links) else { assert false; return }
-    scene.input_with(mut s, .Focus { id: strip_key().child("Files") }, draw, on)
-    scene.input_with(mut s, .Key { key: .Left }, draw, on)
+    expect_mark(scene, card.child("Branch").child("symbol"), "git-branch", 13.0, 0, .Some(tint))
+    expect_mark(scene, card.child("Worktree").child("symbol"), "arrow.trianglehead.branch", 13.0, 0, .Some(tint))
+    expect_mark(scene, machine, "macstudio", 13.0, 0, .Some(tint))
+    s.navigation.symbol = "laptopcomputer"
+    scene.invalidate()
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let .Some(after) = scene.rect_of(links) else { assert false; return }
-    assert s.files_panel.section == .Links
-    assert before.x == after.x && before.w == after.w
+    expect_mark(scene, machine, "laptopcomputer", 13.0, 0, .Some(tint))
 }

@@ -12,16 +12,33 @@ test "workspace inspector secondary labels and disclosures follow the sidebar wi
         let secondary = sidebar_detail(s.colors, false)
         let links = strip_key().child("Links")
         assert appearance_node(scene, links.child("label")).color == .Some(ink(secondary))
-        expect_work_icon(scene, links.child("icon"), "link", 10.0, 0, secondary)
+        expect_mark(scene, links.child("slot").child("icon"), "link", 10.0, 0, .Some(secondary))
         assert appearance_node(scene, strip_key().child("Files").child("label")).color == .Some(ink(s.colors.label))
         let tree = tree_port("tree:1", false)
-        let arrow = tree.child("dir").child("disclosure").child("arrow")
-        expect_work_icon(scene, arrow, "chevron.right", 9.5, 2, secondary)
-        assert work_rect(scene, arrow).w == 10.0
+        let folder = tree.child("dir")
+        let disclosure = folder.child("disclosure")
+        let arrow = disclosure.child("arrow")
+        expect_mark(scene, arrow, "chevron.right", 9.5, 2, .Some(secondary))
+        let row = work_rect(scene, folder)
+        let placement = ui.Rect.new(row.x + 4.0, row.y + 6.0, 10.0, 10.0)
+        assert work_rect(scene, arrow) == placement
         let doc = tree.child("doc")
-        expect_work_icon(scene, doc.child("symbol").child("file"), "text.document", 14.0, 0, secondary)
+        let file = doc.child("symbol").child("file")
+        expect_mark(scene, file, "text.document", 14.0, 0, .Some(secondary))
+        assert work_rect(scene, file).w == 15.0 && work_rect(scene, file).h == 15.0
         assert appearance_node(scene, doc.child("title")).color == .Some(ink(s.colors.label))
         assert work_rect(scene, doc.child("title")).x == work_rect(scene, doc).x + 39.0
+
+        pick_entry(mut s, 0, "dir", false)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(arrow) is .None && work_rect(scene, disclosure.child("busy")) == placement
+        s.files_panel.read.reply = .Some(Reply { route: "dir", ok: true })
+        finish_files(mut s.files_panel)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(disclosure.child("busy")) is .None && work_rect(scene, arrow) == placement
+        expect_mark(scene, arrow, "chevron.down", 9.5, 2, .Some(0xffffff))
     }
 }
 
@@ -52,8 +69,19 @@ test "inactive Harness uses its own mask only for the matching chat" {
     let tinted = ui.ImageId { raw: 4u32 }
     s.navigation.harnesses = ["codex", "other"]
     s.icons = [original, original]
+    s.navigation.artwork = [icon_bytes(4096), icon_bytes(1024)]
+    assert inspector_harness_slot(s) is .None
+    assert inspector_harness_icon(s, 0, false) == original
+    s.navigation.artwork[0] = icon_bytes(1024)
+    assert inspector_harness_slot(s) == .Some(0)
     s.section_icons.harness = InspectorHarness { index: .Some(0), image: tinted }
     assert inspector_harness_icon(s, 0, false) == tinted
     assert inspector_harness_icon(s, 0, true) == original
     assert inspector_harness_icon(s, 1, false) == original
+    let shared = ui.ImageId { raw: 5u32 }
+    s.sidebar_icons.dark = .Some(s.colors.dark)
+    s.sidebar_icons.masks.push(SidebarMask { art: SidebarArt { file: false, index: 0 }, normal: shared, selected: ui.ImageId.none() })
+    assert inspector_harness_slot(s) is .None
+    assert inspector_harness_icon(s, 0, false) == shared
+    assert inspector_harness_icon(s, 0, true) == original
 }

@@ -1,16 +1,16 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
-import { createRequire } from "node:module"
+import { lstatSync, mkdirSync, writeFileSync } from "node:fs"
 import { basename, delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { filePalette, newBotMask, pageArt } from "./artwork.mjs"
+import { filePalette, harnessArt, pageArt } from "./artwork.mjs"
 import { parseBuildArgs, testClient } from "./dev-build.mjs"
 import { generalPreferences } from "./general-preferences.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
+import { playgroundOptions, playgroundPlan, runPlayground } from "./playground.mjs"
 import { launchPacket, macTypography } from "./typography.mjs"
 import { windowsCompile } from "./windows-build.mjs"
 
@@ -26,6 +26,7 @@ const flags = {}
 if (launch || command === "build") flags.dev = { type: "boolean" }
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
+if (command === "playground") Object.assign(flags, playgroundOptions)
 if (command === "test") flags.filter = { type: "string", short: "k", multiple: true }
 if (command === "run")
   Object.assign(flags, {
@@ -40,6 +41,7 @@ if (command === "run")
     effort: frameOptions.effort
   })
 const { values, tokens, build } = parseBuildArgs(command, options, flags)
+const playground = command === "playground" && playgroundPlan(values, options)
 if (options.filter((arg) => /^--tab(?:=|$)/.test(arg)).length > 1)
   throw new Error("Choose one --tab.")
 if (values.attachment && (!values.worktree || values.attachment.length > 10))
@@ -52,44 +54,6 @@ if (command === "run" && (values.live || values.tab !== undefined) && !values.wo
 const frame = command === "frame" && frameWorktree(values, tokens)
 const repo = resolve(cwd, "../..")
 const output = join(repo, "tmp/blood", build.directory)
-
-async function harnessArt() {
-  const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
-  const symbols = join(repo, "packages/swift/CodevisorUI/Symbols")
-  const harnesses = readdirSync(symbols)
-    .filter((name) => /^harness-[a-z0-9_-]+\.svg$/i.test(name))
-    .slice(0, 64)
-    .map((name) => name.slice(8, -4))
-  async function mask(name) {
-    try {
-      const alpha = await sharp(join(symbols, name + ".svg"), { density: 192 })
-        .resize(32, 32, { fit: "contain", background: "#0000" })
-        .ensureAlpha()
-        .extractChannel("alpha")
-        .raw()
-        .toBuffer()
-      return Array.from(alpha)
-    } catch {
-      return []
-    }
-  }
-  const symbolsForPR = [
-    "pull-request",
-    "pull-request-draft",
-    "pull-request-closed",
-    "merge",
-    "branch-check",
-    "branch-x",
-    "branch-dot"
-  ]
-  const [artwork, branch_art, new_bot_art, pull_request_art] = await Promise.all([
-    Promise.all(harnesses.map((id) => mask("harness-" + id))),
-    mask("git-branch"),
-    newBotMask(sharp, repo),
-    Promise.all(symbolsForPR.map(async (name) => ({ name, mask: await mask("git-" + name) })))
-  ])
-  return { harnesses, artwork, branch_art, new_bot_art, pull_request_art }
-}
 
 function compile(args, libraries = []) {
   const env = libraries.length
@@ -140,7 +104,7 @@ if (command === "test") {
   await testClient(values.filter, compile, prepareSyntax)
 } else if (command === "check" || command === "lint") {
   compile(["--frozen", command])
-} else if (command === "build" || launch) {
+} else if (command === "build" || launch || playground) {
   mkdirSync(output, { recursive: true })
   const binary = executable()
   if (!values["no-build"]) {
@@ -158,7 +122,9 @@ if (command === "test") {
       "Build the Blood client first with node apps/blood/dev.mjs build" +
         (build.args.includes("--dev") ? " --dev" : "")
     )
-  if (launch) {
+  if (playground) {
+    await runPlayground(binary, cwd, playground, await macTypography(tool, cwd))
+  } else if (launch) {
     const started = performance.now()
     const typography = macTypography(tool, cwd)
     let client
@@ -175,7 +141,7 @@ if (command === "test") {
       const snapshot = client?.snapshot ?? { workspaces: [] }
       const picker = client && pickerSettings(modelFavorites(repo), command === "run")
       const [icons, palette, pages, updates, metal] = await Promise.all([
-        client ? harnessArt() : {},
+        client ? harnessArt(repo) : {},
         client ? filePalette(repo, snapshot.workspaces) : { files: [] },
         pageArt(snapshot.workspaces, client?.favicon),
         client?.initialUpdates,
@@ -259,5 +225,5 @@ if (command === "test") {
     }
   }
 } else {
-  throw new Error("Use run, frame, build, check, lint or test.")
+  throw new Error("Use run, frame, playground, build, check, lint or test.")
 }

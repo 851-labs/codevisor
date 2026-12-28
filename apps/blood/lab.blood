@@ -1,0 +1,182 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum LabPage { Marks, Controls, Materials, Type, Composer, Motion }
+
+enum LabAction {
+    Page { page: LabPage }
+    Appearance
+    Mark { name: str }
+    Weight { level: u8 }
+    Size { points: u64 }
+    Accent
+    Mirror
+    Control { event: LabControl }
+    Material { event: LabMaterial }
+    Sample { text: str }
+    Flight { event: LabFlight }
+}
+
+struct Lab {
+    app: State = lab_client()
+    page: LabPage = .Marks
+    closed: bool = false
+    reduced: bool = false
+    controls: LabControls = LabControls {}
+    materials: LabMaterials = LabMaterials {}
+    type_sample: str = "The quick brown fox jumps over the lazy dog."
+    marks: LabMarks = LabMarks {}
+    flight: LabPlayback = LabPlayback {}
+}
+
+priv fn lab_pages() -> [LabPage; 6] {
+    [LabPage.Marks, .Controls, .Materials, .Type, .Composer, .Motion]
+}
+
+priv fn LabPage.key(page: LabPage) -> str {
+    match page {
+        .Marks => "marks"
+        .Controls => "controls"
+        .Materials => "materials"
+        .Type => "type"
+        .Composer => "composer"
+        .Motion => "motion"
+    }
+}
+
+priv fn LabPage.title(page: LabPage) -> str {
+    match page {
+        .Marks => "Icons"
+        .Controls => "Controls"
+        .Materials => "Materials"
+        .Type => "Type & color"
+        .Composer => "Composer"
+        .Motion => "Motion"
+    }
+}
+
+priv fn LabPage.glyph(page: LabPage) -> str {
+    match page {
+        .Marks => "square.grid.2x2.fill"
+        .Controls => "sliders"
+        .Materials => "layers"
+        .Type => "typography"
+        .Composer => "square.and.pencil"
+        .Motion => "wave"
+    }
+}
+
+fn lab_section(key: str) -> Option<LabPage> {
+    for page in lab_pages() {
+        if page.key() == key { return .Some(page) }
+    }
+    .None
+}
+
+fn lab_on(mut lab: Lab, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .CloseWindow { lab.closed = true }
+    else if msg is .Lab { action: .Appearance } { lab.app.colors = palette(!lab.app.colors.dark) }
+    else if msg is .Lab { action: .Page { page } } {
+        if page != lab.page {
+            if page == .Composer { lab.app.bots = false }
+            lab.page = page
+            cmds.focus(ui.Id.none())
+        }
+    } else {
+        match lab.page {
+            .Marks => lab_marks_input(mut lab.marks, move msg, mut cmds)
+            .Controls => lab_controls_input(mut lab, move msg, mut cmds)
+            .Materials => lab_materials_input(mut lab, move msg, mut cmds)
+            .Type => lab_type_input(mut lab, move msg, mut cmds)
+            .Composer | .Motion => lab_flight_input(mut lab, move msg, mut cmds)
+        }
+    }
+    move cmds
+}
+
+fn lab_draw(lab: Lab, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let style = v.style(ui.Style { bg: .Some(ink(c.surface)) })
+    let compact = v.width() < 876.0
+    let side = if compact { 64.0f32 } else { 200.0f32 }
+    let w = std.num.max(360.0, v.width() - side - 48.0)
+    v.row("lab", ui.Box { h: .Fill, style }) { mut v =>
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseWindow)
+        lab_sidebar(lab, side, compact, mut v)
+        v.col("workspace", ui.Box { h: .Fill }) { mut v =>
+            lab_title(lab, w, mut v)
+            let key = lab.page.key()
+            v.scroll(key, ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, right: 24.0, top: 2.0, bottom: 26.0 }, gap: 18.0 }) { mut v =>
+                match lab.page {
+                    .Marks => lab_marks(lab, w, mut v)
+                    .Controls => lab_controls(lab, w, mut v)
+                    .Materials => lab_materials(lab, w, mut v)
+                    .Type => lab_type(lab, w, mut v)
+                    .Composer | .Motion => lab_flight(lab, w, mut v)
+                }
+            }
+        }
+    }
+}
+
+fn lab_surface(c: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(ink(c.surface).over_srgb(ink(c.label), if c.dark { 0.035 } else { 0.012 }))
+        border: .Some(ui.Color.from_rgb(c.label, 0.11)), border_w: 1.0, radius: 16.0
+    }
+}
+
+fn lab_caption(mut v: ui.View<Msg>, key: str, text: str, color: u32, pt: f32, bold: bool) {
+    label(mut v, key, text, pt, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, color)
+}
+
+priv fn lab_sidebar(lab: Lab, side: f32, compact: bool, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let style = v.style(ui.Style { bg: .Some(ink(c.panel)) })
+    let pad = ui.Insets { left: 10.0, right: 10.0, top: 54.0, bottom: 14.0 }
+    v.col("sidebar", ui.Box { w: .Fixed(side), h: .Fill, style, pad, gap: 3.0 }) { mut v =>
+        if !compact {
+            v.row("brand", ui.Box { h: .Fixed(40.0), pad: ui.Insets.xy(11.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
+                symbol(mut v, "logo", "chevron.left.forwardslash.chevron.right", 18.0, 22.0, c.label)
+                lab_caption(mut v, "name", "Blood Playground", c.label, 13.0, true)
+            }
+            v.spacer("inset", .Fill, .Fixed(8.0))
+        }
+        for page in lab_pages() { lab_tab(c, page, lab.page == page, compact, mut v) }
+        v.space()
+        if !compact {
+            v.row("status", ui.Box { h: .Fixed(28.0), pad: ui.Insets.xy(12.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
+                symbol(mut v, "lock", "lock", 12.0, 14.0, c.secondary)
+                lab_caption(mut v, "title", "Local examples", c.secondary, 12.0, false)
+            }
+        }
+    }
+}
+
+priv fn lab_tab(c: Palette, page: LabPage, selected: bool, compact: bool, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { radius: 9.0, bg: if selected { .Some(ink(c.list_selection)) } else { .None } })
+    v.stack(page.key(), ui.Box { h: .Fixed(36.0), style }) { mut v =>
+        v.row("row", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 9.0 }) { mut v =>
+            symbol(mut v, "mark", page.glyph(), 15.0, 20.0, if selected { c.text_link } else { c.primary })
+            if !compact { lab_caption(mut v, "name", page.title(), c.label, 13.0, selected) }
+        }
+        v.decorative()
+        button_target(mut v, page.title(), .Lab { action: .Page { page } }, .Some(c.label))
+        v.describe(selection_flags(selected), "")
+    }
+}
+
+priv fn lab_title(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let pad = ui.Insets { left: 24.0, right: 24.0, top: 12.0 }
+    v.row("bar", ui.Box { h: .Fixed(86.0), pad, align: .Center, gap: 16.0 }) { mut v =>
+        lab_caption(mut v, "title", lab.page.title(), c.label, if w < 500.0 { 22.0 } else { 26.0 }, true)
+        v.space()
+        if lab.page == .Marks && w >= 620.0 { lab_search(lab, mut v) }
+        let toggle = IconButton {
+            title: if c.dark { "Switch to light mode" } else { "Switch to dark mode" }
+            glyph: if c.dark { "sun" } else { "moon" }, face: 16.0, side: 21.0, size: 34.0
+            feedback: .Some(c.label), plate: .Some(toolbar_plate(c, mut v, false, 32.0, lab.app.density)), color: c.primary
+        }
+        icon_button(mut v, "theme", toggle, .Lab { action: .Appearance })
+    }
+}

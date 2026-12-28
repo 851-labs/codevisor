@@ -1,0 +1,127 @@
+namespace codevisor
+
+priv struct ControlsScene {
+    lab: Lab = Lab { page: .Controls }
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn draw_control_page(lab: Lab, mut v: ui.View<Msg>) {
+    let width = v.width()
+    v.col("page", ui.Box { gap: 18.0 }) { mut v =>
+        lab_controls(lab, width, mut v)
+    }
+}
+
+priv fn controls_scene(width: f32 = 872.0, dark: bool = false) -> ControlsScene {
+    let app = ControlsScene { scene: ui.Scene.new<Msg>(width, 1160.0) }
+    app.lab.app.colors = palette(dark)
+    app.scene.prefer(.Instant)
+    app.step()
+    move app
+}
+
+priv fn ControlsScene.step(mut app: ControlsScene) {
+    let _ = app.scene.step_with(app.lab, mut app.shell, ui.OutlineText {}, draw_control_page)
+}
+
+priv fn ControlsScene.input(mut app: ControlsScene, event: ui.Input) {
+    app.scene.input_with(mut app.lab, event, draw_control_page, lab_on)
+    app.step()
+}
+
+priv fn ControlsScene.output(app: ControlsScene) -> str {
+    declared_text(app.scene, ui.key("page").child("output").child("message").child("value"))
+}
+
+priv fn ControlsScene.disabled(app: ControlsScene, id: ui.Id) -> bool {
+    let .Some(node) = app.scene.a11y.node(id) else { assert false; return false }
+    node.flags & ui.DISABLED != 0
+}
+
+test "Controls search filters handles and accepts a keyboard choice in the active mode" {
+    let app = controls_scene()
+    let picker = ui.key("page").child("choices").child("selection")
+    let search = picker.child("search")
+    let field = search.child("filter").child("search")
+    let results = picker.child("results")
+    app.input(.Focus { id: field })
+    app.input(.Commit { text: "@WeB" })
+    assert app.scene.rect_of(results.child("item-0")) is .None
+    assert declared_text(app.scene, results.child("item-1").child("name")) == "Harbor"
+    app.input(.Key { key: .Enter })
+    assert app.lab.controls.query.is_empty() && app.output() == "Selected Harbor"
+    assert app.scene.a11y.node(results.child("item-1")) is .Some(row) && row.flags & ui.SELECTED != 0
+
+    let modes = picker.child("header").child("picker").child("mode").child("segments")
+    app.input(.Activate { id: modes.child("Bots").child("button") })
+    assert app.lab.app.bots && app.scene.rect_of(results.child("item-1")) is .None
+    app.input(.Focus { id: field })
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Enter })
+    assert app.output() == "Selected Scribe"
+    assert app.lab.app.menu == .Closed && app.lab.app.bot_form.query.is_empty()
+    assert app.lab.app.bot_link.jobs.is_empty()
+}
+
+test "Controls keeps confirmation, disabled buttons and the live result tied to the selected sample" {
+    let app = controls_scene()
+    let page = ui.key("page")
+    let results = page.child("choices").child("selection").child("results")
+    let actions = page.child("actions")
+    let buttons = actions.child("buttons")
+    let open = buttons.child("pills").child("open")
+    let star = buttons.child("icons").child("favorite").child("button")
+    let alert = actions.child("confirmation").child("actions")
+    let confirm = alert.child("confirm")
+    app.input(.Activate { id: star })
+    assert app.scene.rect_of(results.child("item-0").child("star")) is .Some
+    app.input(.Activate { id: alert.child("cancel") })
+    assert !app.disabled(open)
+    app.input(.Activate { id: confirm })
+    assert app.output() == "Archived Atlas" && app.disabled(star) && app.disabled(open)
+    app.input(.Activate { id: open })
+    assert app.output() == "Archived Atlas"
+
+    app.input(.Activate { id: results.child("item-1") })
+    assert !app.disabled(open) && app.disabled(buttons.child("pills").child("share"))
+    app.input(.Activate { id: open })
+    assert app.output() == "Opened Harbor"
+    app.input(.Activate { id: results.child("item-0") })
+    assert app.disabled(open)
+    app.input(.Activate { id: confirm })
+    assert app.output() == "Restored Atlas" && !app.disabled(open)
+    assert app.lab.app.pin is .None && app.lab.app.favorite is .None && app.lab.app.menu == .Closed
+}
+
+test "Controls stacks at minimum width and keeps settings and empty searches local" {
+    let app = controls_scene(360.0, true)
+    let page = ui.key("page")
+    let selection = page.child("selection")
+    let settings = page.child("switches").child("settings")
+    let handles = settings.child("handles").child("toggle").child("switch").child("control")
+    let sync = settings.child("sync").child("toggle").child("switch").child("control")
+    let field = selection.child("search").child("filter").child("search")
+    let confirm = page.child("confirmation").child("actions").child("confirm")
+    let open = page.child("buttons").child("pills").child("open")
+    app.input(.Activate { id: handles })
+    assert app.disabled(sync)
+    assert declared_text(app.scene, selection.child("results").child("item-0").child("handle")) == "@desktop"
+    assert app.lab.app.settings.prefs.sidebar_handle is .None && app.lab.app.settings.write is .None
+    app.input(.Focus { id: field })
+    app.input(.Commit { text: "雪" })
+    assert app.disabled(confirm) && app.disabled(open)
+    app.input(.Key { key: .Enter })
+    assert app.output() == "0 matches"
+    app.input(.Activate { id: selection.child("search").child("clear").child("button") })
+    assert app.scene.focused() == field && !app.disabled(confirm)
+
+    app.input(.Activate { id: page.child("output").child("reset") })
+    assert app.scene.rect_of(selection.child("results").child("item-0").child("handle")) is .None
+    let .Some(first) = app.scene.rect_of(selection) else { assert false; return }
+    let .Some(second) = app.scene.rect_of(settings) else { assert false; return }
+    assert second.y >= first.bottom()
+    for id in [open, confirm, page.child("output").child("reset")] {
+        assert app.scene.rect_of(id) is .Some(rect) && rect.w > 0.0 && rect.right() <= 360.0
+    }
+}

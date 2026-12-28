@@ -1,0 +1,194 @@
+namespace codevisor
+
+struct LabMarks {
+    selected: str = "mascot.badge.plus"
+    query: str = ""
+    points: u64 = 20
+    level: u8 = 0
+    accent: bool = true
+    mirror: bool = false
+}
+
+fn lab_marks_input(mut marks: LabMarks, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Filter { query } { marks.query = query.clone(); return }
+    let .Lab { action } = move msg else { return }
+    match move action {
+        .Mark { name } => if !mark_path(name).is_empty() { marks.selected = move name }
+        .Weight { level } => if level < 4 { marks.level = level }
+        .Size { points } => if points >= 10 && points <= 32 { marks.points = points }
+        .Accent => marks.accent = !marks.accent
+        .Mirror => marks.mirror = !marks.mirror
+        _ => {}
+    }
+}
+
+fn lab_search(lab: Lab, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let query = lab.marks.query
+    let id = v.scope_id().child("lookup").child("input")
+    let edge = v.style(ui.Style {
+        corners: .Capsule, bg: .Some(ui.Color.from_rgb(c.label, 0.055))
+        focus_for: id
+    })
+    v.row("lookup", ui.Box { w: .Fixed(244.0), h: .Fixed(32.0), pad: ui.Insets.xy(11.0, 0.0), align: .Center, gap: 6.0, style: edge }) { mut v =>
+        symbol(mut v, "lens", "magnifyingglass", 13.0, 16.0, c.secondary)
+        let style = v.style(ui.Style {
+            bg: .Some(ui.Color.clear()), color: .Some(ink(if query.is_empty() { c.secondary } else { c.primary }))
+            caret_ink: .Some(ink(c.accent)), font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.zero()
+        })
+        let spec = ui.FieldSpec { h: .Fixed(20.0), style }
+        v.field("input", "Search icons", query, spec, |move text| .Filter { query: move text })
+        if !query.is_empty() {
+            v.on_key(.Escape, ui.Mods {}, .Filter { query: "" })
+            let clear = IconButton {
+                title: "Clear search", glyph: "xmark.circle.fill", face: 14.0, side: 16.0, size: 18.0
+                color: c.secondary, feedback: .Some(c.label)
+            }
+            icon_button(mut v, "clear", clear, .Filter { query: "" })
+        }
+    }
+}
+
+priv fn mark_choice(mut v: ui.View<Msg>, c: Palette, name: str, width: f32, on: bool, move action: LabAction) {
+    let style = v.style(ui.Style {
+        corners: .Capsule, pad: ui.Insets { top: 6.0 }, font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+        bg: .Some(if on { ink(c.action) } else { ui.Color.from_rgb(c.label, 0.055) })
+        hover_bg: .Some(if on { ink(c.accent) } else { ui.Color.from_rgb(c.label, 0.1) })
+        color: .Some(ink(if on { 0xffffff } else { c.primary }))
+    }.with_focus_for(v.scope_id().child(name)))
+    v.button_box(name, name, .Fixed(width), .Fixed(27.0), style, .Lab { action: move action })
+    v.describe(selection_flags(on), "")
+}
+
+priv fn mark_sizes(lab: Lab, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let marks = lab.marks
+    v.row("sizes", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        for point in [12u64, 16u64, 20u64, 24u64, 32u64] {
+            mark_choice(mut v, c, "${point} pt", 47.0, marks.points == point, .Size { points: point })
+        }
+    }
+}
+
+priv fn mark_weights(lab: Lab, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let names = ["Regular", "Medium", "Semibold", "Bold"]
+    v.row("weights", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        for i in 0..4 {
+            let width: f32 = if i == 3 { 52.0 } else if i == 2 { 76.0 } else { 68.0 }
+            mark_choice(mut v, c, names[i], width, lab.marks.level == i.to_u8(), .Weight { level: i.to_u8() })
+        }
+    }
+}
+
+priv fn mark_paint_options(lab: Lab, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    v.row("paint", ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+        mark_choice(mut v, c, "Two tones", 82.0, lab.marks.accent, .Accent)
+        mark_choice(mut v, c, "Mirror", 58.0, lab.marks.mirror, .Mirror)
+    }
+}
+
+priv fn mark_sample(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let big = w >= 762.0
+    let wide = w >= 536.0
+    let marks = lab.marks
+    let style = v.style(lab_surface(c))
+    v.col("sample", ui.Box { style, gap: 13.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.row("preview", ui.Box { gap: 18.0, align: .Center }) { mut v =>
+            let tile = v.style(ui.Style { radius: 16.0, bg: .Some(ui.Color.from_rgb(c.accent, 0.085)) })
+            v.row("plate", ui.Box { w: .Fixed(96.0), h: .Fixed(96.0), align: .Center, justify: .Center, style: tile }) { mut v =>
+                lab_glyph(lab, marks.selected, 56.0, 74.0, mut v)
+            }
+            v.col("details", ui.Box { gap: 11.0 }) { mut v =>
+                truncated(mut v, "name", marks.selected, 17.0, ui.FACE_SEMIBOLD, w - 150.0, c.label)
+                if wide { mark_sizes(lab, mut v) } else { mark_paint_options(lab, mut v) }
+                if big {
+                    v.row("options", ui.Box { gap: 14.0 }) { mut v =>
+                        mark_weights(lab, mut v)
+                        mark_paint_options(lab, mut v)
+                    }
+                }
+            }
+        }
+        if !wide { mark_sizes(lab, mut v) }
+        if !big {
+            v.row("additional", ui.Box { gap: 14.0 }) { mut v =>
+                mark_weights(lab, mut v)
+                if wide { mark_paint_options(lab, mut v) }
+            }
+        }
+    }
+}
+
+priv fn lab_glyph(lab: Lab, name: str, points: f32, side: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let marks = lab.marks
+    let style = MarkStyle {
+        points, primary: ink(c.primary)
+        strength: mark_weight(marks.level)
+        mirror: marks.mirror
+        accent: if marks.accent { .Some(ink(c.accent)) } else { .None }
+    }
+    codevisor_mark(mut v, "icon", name, ui.Size { w: side, h: side }, style)
+}
+
+fn lab_marks(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    if w < 620.0 { lab_search(lab, mut v) }
+    mark_sample(lab, w, mut v)
+    let search = PickerSearch.new(lab.marks.query)
+    let seen = 0u64
+    for group in mark_catalog() {
+        let names = Vec.new<str>()
+        let all = search.matches(group.title)
+        for name in group.names {
+            if all || search.matches(name) { names.push(name.clone()) }
+        }
+        if names.is_empty() { continue }
+        seen += names.len()
+        lab_mark_group(lab, group.title, names, w, mut v)
+    }
+    if seen == 0 {
+        empty_state(c, mut v, "magnifyingglass", "No matching icons", "Try another name or category.", w)
+    }
+}
+
+priv fn lab_mark_group(lab: Lab, title: str, names: Vec<str>, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let size = lab.marks.points.to_f32()
+    let side = std.num.max(48.0, size * 1.25 + 18.0)
+    let columns = std.num.max(1u64, (w / (side + 8.0)).to_u64())
+    let rows = (names.len() + columns - 1) / columns
+    v.col(title, ui.Box { gap: 7.0 }) { mut v =>
+        v.row("heading", ui.Box { h: .Fixed(24.0), gap: 7.0, align: .Center }) { mut v =>
+            lab_caption(mut v, "title", title, c.primary, 14.0, true)
+            v.describe_heading()
+            lab_caption(mut v, "count", "${names.len()}", c.secondary, 12.0, false)
+        }
+        for row in 0..rows {
+            v.row("row-${row}", ui.Box { h: .Fixed(side), gap: 8.0 }) { mut v =>
+                for column in 0..columns {
+                    let index = row * columns + column
+                    if index >= names.len() { break }
+                    let name = names[index]
+                    let active = lab.marks.selected == name
+                    let tile = v.style(ui.Style {
+                        radius: 12.0
+                        bg: .Some(ui.Color.from_rgb(if active { c.accent } else { c.label }, if active { 0.13 } else { 0.04 }))
+                        border_w: 1.0, border: .Some(ui.Color.from_rgb(if active { c.accent } else { c.label }, if active { 0.8 } else { 0.05 }))
+                    })
+                    v.stack(name, ui.Box { w: .Fixed(side), h: .Fixed(side), style: tile }) { mut v =>
+                        v.row("face", ui.Box { align: .Center, justify: .Center, h: .Fill }) { mut v =>
+                            lab_glyph(lab, name, size, side - 6.0, mut v)
+                        }
+                        v.decorative()
+                        button_target(mut v, name, .Lab { action: .Mark { name: name.clone() } }, .Some(c.label))
+                        v.describe(selection_flags(active), "")
+                    }
+                }
+            }
+        }
+    }
+}

@@ -4,6 +4,7 @@ struct Place {
     route: str
     offset: f32 = 0.0
     bottom: f32 = 0.0
+    sending: bool = false
 }
 
 struct Reading {
@@ -50,7 +51,9 @@ priv fn recent_page(mut pages: Vec<Place>, route: str) -> u64 {
 
 priv fn chat_position(mut page: Place, restored: bool, y: f32, bottom: f32) -> f32 {
     let current = if restored { page.offset } else { y }
-    let follows = current >= page.bottom - 1.0 && (restored || page.bottom != bottom)
+    let moving = page.sending && std.f32.abs(current - page.offset) <= 1.0
+    page.sending = false
+    let follows = moving || (current >= page.bottom - 1.0 && (restored || page.bottom != bottom))
     page.offset = if follows { bottom } else { std.num.clamp(current, 0.0, bottom) }
     page.bottom = bottom
     page.offset
@@ -93,7 +96,8 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         return follow_opening(mut reading, mut scene)
     }
     reading.opening_bottom = .None
-    if !(s.reader.reply is .Some(reply) && reply.ok && !reply.route.is_empty() && reply.route == s.reader.wanted && !reply.lines.is_empty()) {
+    if !(s.reader.reply is .Some(reply) && reply.ok && !reply.route.is_empty() && reply.route == s.reader.wanted &&
+        (!reply.lines.is_empty() || reply.following || (s.active_draft is .Some(i) && s.drafts[i].delivery is .Some))) {
         reading.visible = false
         return false
     }
@@ -107,6 +111,7 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     let previous = if earlier { reading.pages[last - 1].bottom } else { 0.0 }
     let held = current && reading.visible && s.activity.hold_scroll
     s.activity.hold_scroll = false
+    let redirected = false
     let target = position(mut reading, s.reader.wanted, y, bottom)
     if current && thumbnail is .Some(anchor) && target == y {
         target = std.num.clamp(y + thumbnail_shift(anchor, s, scene, id, port), 0.0, bottom)
@@ -121,18 +126,26 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         if top < 0.0 || row.y + row.h > port.y + port.h {
             target = std.num.clamp(y + top - 24.0, 0.0, bottom)
         } else { target = y }
+        redirected = true
         reading.revealed = s.reveal_generation
     }
+    let requested = s.jump_requested
     if s.jump_requested {
         target = bottom
         s.jump_requested = false
     }
     if s.find.open && !s.find.source && s.find.route == s.reader.wanted {
         if s.find.anchor is .None { s.find.first = first_visible(scene, id, port.y, 0) }
+        let reveal = s.find.reveal
         target = find_position(mut s.find, scene, id, port, y, target, bottom)
+        redirected = redirected || (reveal && !s.find.reveal)
     }
-    reading.pages[reading.pages.len() - 1].offset = target
-    let visible = bottom - target > 1.0
+    if s.sending is .Some { target = send_scroll(mut s, y, target, bottom, port, requested, redirected) }
+    let moving = s.sending is .Some(send) && send.shift is .Some
+    let last_page = reading.pages.len() - 1
+    reading.pages[last_page].offset = target
+    reading.pages[last_page].sending = moving
+    let visible = bottom - target > 1.0 && !moving
     let changed = visible != s.jump_visible
     s.jump_visible = visible
     if (target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64)) && !changed { return false }
@@ -216,6 +229,10 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     let ring = follow_find_ring(mut s, mut scene)
     let anchored = place_picker(mut s, mut scene)
     if follow_history(mut reading, mut s, mut scene) || sidebar || drag || files || editor || companion || source || ring || anchored || selection || fitted {
+        kind = scene.step_host_with(s, mut window, draw)
+    }
+    if settle_send(mut s, scene) {
+        scene.invalidate()
         kind = scene.step_host_with(s, mut window, draw)
     }
     if follow_sections(mut s, mut scene) || follow_bot_options(mut s.bot_form, mut scene) || follow_commands(mut s, mut scene) || follow_tab(mut s, mut scene) || follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }

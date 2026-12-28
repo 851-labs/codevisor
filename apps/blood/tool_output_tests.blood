@@ -191,6 +191,8 @@ test "keyboard Copy confirms only a successful write and identical sibling outpu
     scene.invalidate()
     tool_output_frame(app, mut scene)
     let second = sample_output_id(app).child("panel").child("actions").child("copy")
+    assert appearance_node(scene, second.child("caption").child("action")).color == .Some(ui.Color.clear())
+    tool_output_input(mut app, mut scene, .Focus { id: second })
     check_copy_button(scene, second, "Copy", "doc.on.doc")
     tool_output_input(mut app, mut scene, .Activate { id: second })
     assert app.sent.len() == 3

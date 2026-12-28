@@ -8,42 +8,17 @@ fn section_ink(s: State) -> u32 {
     if s.bots { s.colors.secondary_label } else { inspector_ink(s.colors) }
 }
 
-@derive(Copy) struct InspectorArrows {
-    right: ui.ImageId = ui.ImageId.none()
-    down: ui.ImageId = ui.ImageId.none()
-}
-
-fn inspector_arrow_style(scale: u64) -> SymbolStyle {
-    SymbolStyle { points: 9.5, weight: 2u8, side: 10, scale }
-}
-
-fn inspector_arrows(mut window: ui.Window, scale: u64, tint: u32, coverage: Vec<u8>, prior: InspectorArrows) -> InspectorArrows needs { ui.WindowHost, SystemAppearance } {
-    let style = inspector_arrow_style(scale)
-    InspectorArrows {
-        right: template_image(mut window, "chevron.right", style, tint, coverage, prior.right)
-        down: template_image(mut window, "chevron.down", style, tint, coverage, prior.down)
-    }
-}
-
 fn inspector_disclosure(s: State, row: FileRow, strong: bool, secondary: u32, mut v: ui.View<Msg>) {
     let tint = if strong { 0xffffffu32 } else { secondary }
-    let style = inspector_arrow_style(s.section_icons.scale)
-    let side = style.side.to_f32()
+    let side = 10.0f32
     v.row("disclosure", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center }) { mut v =>
         if row.tab.kind != "folder" { return }
         if s.files_panel.read.wanted == row.tab.id {
             ui.kit.spinner(mut v, "busy", side, ink(tint))
             return
         }
-        let arrows = if strong { s.section_icons.focused } else { s.section_icons.disclosure }
-        let image = if row.expanded { arrows.down } else { arrows.right }
-        if image.is_none() {
-            let name = if row.expanded { "chevron.down" } else { "chevron.right" }
-            weighted_symbol(mut v, "arrow", name, style.points, side, style.weight, tint)
-        } else {
-            v.image("arrow", ui.Size { w: side, h: side }, image)
-            v.decorative()
-        }
+        let name = if row.expanded { "chevron.down" } else { "chevron.right" }
+        weighted_symbol(mut v, "arrow", name, 9.5, side, 2, tint)
     }
 }
 
@@ -77,6 +52,7 @@ fn inspector_harness_icon(s: State, index: u64, active: bool) -> ui.ImageId {
 fn inspector_harness_slot(s: State) -> Option<u64> {
     if s.bots { return .None }
     let .Some(index) = inspector_harness_index(s) else { return .None }
+    if index >= s.navigation.artwork.len() || s.navigation.artwork[index].len() != 1024 { return .None }
     if !inspector_sidebar_mask(s, false, index).is_none() { return .None }
     .Some(index)
 }

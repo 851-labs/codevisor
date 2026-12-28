@@ -5,7 +5,7 @@ fn tab_art(art: u64, icons: Vec<ui.ImageId>, size: f32, mut v: ui.View<Msg>) -> 
 }
 
 fn image_slot(art: u64, icons: Vec<ui.ImageId>, size: f32, slot: f32, mut v: ui.View<Msg>) -> bool {
-    if art == 0 || art > icons.len() || icons[art - 1].is_none() { return false }
+    if art == 0 || art > icons.len() { return false }
     colored_art(icons[art - 1], size, slot, mut v)
 }
 
@@ -19,34 +19,22 @@ priv fn colored_art(image: ui.ImageId, size: f32, slot: f32, mut v: ui.View<Msg>
 
 fn file_symbol(tab: Tab, s: State, size: f32, slot: f32, mut v: ui.View<Msg>, selected: Option<bool> = .None) {
     if !tab.model_file && tab.art > 0 && colored_art(sidebar_mask(s, true, tab.art - 1, selected), size, slot, mut v) { return }
-    if !tab.model_file && image_slot(tab.art, s.files, size, slot, mut v) { return }
     let tint = if selected is .Some(sel) { sidebar_detail(s.colors, sel) } else { s.colors.secondary_label }
-    file_fallback(tab, size, slot, tint, ui.ImageId.none(), mut v)
+    file_art(tab, s.files, size, slot, tint, mut v)
 }
 
 fn inspector_file_symbol(tab: Tab, s: State, selected: bool, secondary: u32, mut v: ui.View<Msg>) {
     let size = 15.0f32
-    if selected {
-        file_symbol(tab, s, size, size, mut v)
-        return
-    }
-    if !tab.model_file {
-        if colored_art(inspector_file_mask(s, tab.art), size, size, mut v) { return }
-        if image_slot(tab.art, s.files, size, size, mut v) { return }
-    }
-    let image = if tab.model_file { s.section_icons.cube } else { s.section_icons.document }
-    file_fallback(tab, size, size, secondary, image, mut v)
+    if !selected && !tab.model_file && colored_art(inspector_file_mask(s, tab.art), size, size, mut v) { return }
+    let tint = if selected { s.colors.secondary_label } else { secondary }
+    file_art(tab, s.files, size, size, tint, mut v)
 }
 
-priv fn file_fallback(tab: Tab, size: f32, slot: f32, tint: u32, image: ui.ImageId, mut v: ui.View<Msg>) {
+priv fn file_art(tab: Tab, files: Vec<ui.ImageId>, size: f32, slot: f32, tint: u32, mut v: ui.View<Msg>) {
+    if !tab.model_file && image_slot(tab.art, files, size, slot, mut v) { return }
     let name = if tab.model_file { "cube" } else { "text.document" }
     v.row("symbol", ui.Box { w: .Fixed(slot), h: .Fixed(size), align: .Center, justify: .Center }) { mut v =>
-        if image.is_none() {
-            symbol(mut v, "file", name, size - 1.0, size + 4.0, tint)
-        } else {
-            v.image("file", ui.Size { w: size, h: size }, image)
-            v.decorative()
-        }
+        symbol(mut v, "file", name, size - 1.0, slot, tint)
     }
 }
 

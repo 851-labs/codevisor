@@ -56,9 +56,6 @@ namespace codevisor
 @derive(std.Json) struct Navigation {
     observed_ms: i64 = 0
     artwork: Vec<Vec<u8>> = []
-    branch_art: Vec<u8> = []
-    pull_request_art: Vec<GitSymbol> = []
-    new_bot_art: Vec<u8> = []
     harnesses: Vec<str> = []
     files: Vec<Vec<u8>> = []
     dark_files: Vec<Vec<u8>> = []
@@ -212,7 +209,8 @@ fn checkout_badge(s: State, width: f32, mut v: ui.View<Msg>) {
     if !s.navigation.checkout.is_empty() {
         let badge = v.style(ui.Style { radius: 8.5, bg: .Some(ink(0xd6b429)) })
         v.row("checkout", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: badge }) { mut v =>
-            s.sidebar_icons.badge.draw(mut v, "bug", 18.0, "ladybug.fill", 0x000000)
+            symbol(mut v, "bug", "ladybug.fill", 15.75, 18.0, 0x000000)
+            v.decorative()
             compact(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, width - 66.0, 0x000000)
         }
     }
@@ -226,7 +224,8 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }) { mut v =>
             v.on_click(.Compose)
             describe_choice(mut v, "New chat", s.workspace is .None)
-            s.sidebar_icons.compose.draw(mut v, "compose", 18.0, "square.and.pencil", sidebar_detail(s.colors, s.workspace is .None))
+            symbol(mut v, "compose", "square.and.pencil", 12.2, 18.0, sidebar_detail(s.colors, s.workspace is .None))
+            v.decorative()
             label(mut v, "label", "New chat", 13.0, ui.FACE_REGULAR, s.colors.label)
         }
         let sections = sidebar_sections(s)
@@ -338,11 +337,7 @@ priv fn workspace_label(s: State, i: u64, room: f32, badge: bool, pr: bool, curr
     }
     if pr && w.pull_request is .Some(request) { pull_request_badge(s, mut v, request) }
     if badge {
-        if s.machine_icon.image.is_none() {
-            symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, sidebar_detail(s.colors, current))
-        } else {
-            v.image("machine", ui.Size { w: 16.0, h: 16.0 }, s.machine_icon.image)
-        }
+        symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, sidebar_detail(s.colors, current))
         v.describe_image("On ${s.navigation.machine}")
     }
 }

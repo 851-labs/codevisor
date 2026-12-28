@@ -1,0 +1,181 @@
+namespace codevisor
+
+@derive(Copy) enum LabFlight {
+    Replay
+    Pause
+    Seek { ms: u64 }
+    Speed
+    UseSample
+    Reset
+}
+
+struct LabPlayback {
+    now: u64 = 0
+    last: u64 = 0
+    elapsed: u64 = 80
+    playing: bool = false
+    slow: bool = false
+    sent: str = ""
+}
+
+priv const REPLAY_END: u64 = 760
+priv const EXAMPLE_MESSAGE: str = "Give the garden a moonlit sky."
+
+fn lab_tick(mut lab: Lab, now: u64) -> bool {
+    let last = lab.flight.last
+    lab.flight.now = now
+    if !lab.flight.playing || now <= last { return false }
+    let factor = if lab.flight.slow { 4u64 } else { 1u64 }
+    let ticks = std.num.min(REPLAY_END, (now - last) / factor)
+    if ticks == 0 { return false }
+    lab.flight.elapsed = std.num.min(REPLAY_END, lab.flight.elapsed + ticks)
+    lab.flight.last = last + ticks * factor
+    if lab.flight.elapsed == REPLAY_END { lab.flight.playing = false }
+    lab.page == .Composer || lab.page == .Motion
+}
+
+priv fn start_lab_flight(mut play: LabPlayback, reduced: bool) {
+    play.elapsed = if reduced { REPLAY_END } else { 0 }
+    play.last = play.now
+    play.playing = !reduced
+}
+
+fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Lab { action: .Flight { event } } {
+        match event {
+            .Replay => start_lab_flight(mut lab.flight, lab.reduced)
+            .Pause => {
+                lab.flight.last = lab.flight.now
+                lab.flight.playing = !lab.reduced && !lab.flight.playing && lab.flight.elapsed < REPLAY_END
+            }
+            .Seek { ms } => {
+                lab.flight.elapsed = std.num.min(REPLAY_END, ms)
+                lab.flight.playing = false
+            }
+            .Speed => lab.flight.slow = !lab.flight.slow
+            .UseSample => {
+                lab.app.draft.replace(EXAMPLE_MESSAGE)
+                cmds.focus(lab_input())
+            }
+            .Reset => {
+                lab.flight = LabPlayback { now: lab.flight.now }
+                lab.app.draft = Prompt {}
+            }
+        }
+        return
+    }
+    if lab.page != .Composer { return }
+    match move msg {
+        .Edit { target, change } => edit_draft(mut lab.app, target, change)
+        .DraftKey { line, key } => {
+            if active_line(lab.app, line) {
+                prompt_key(mut lab.app.draft, key)
+                cmds.focus(lab_input())
+            }
+        }
+        .Start { ticket, revision } => {
+            if ticket != "playground" || !ready_start(lab.app) || lab.app.draft.doc.rev() != revision { return }
+            lab.flight.sent = lab.app.draft.submission()
+            lab.app.draft = Prompt {}
+            start_lab_flight(mut lab.flight, lab.reduced)
+            cmds.focus(lab_input())
+        }
+        .Open { menu: .Models } => {
+            if lab.app.model is .Some(choice) { lab.app.model = .Some(Choice { model: 1 - choice.model, provider: 0 }) }
+        }
+        _ => {}
+    }
+}
+
+fn lab_client() -> State {
+    let catalog: Vec<Provider> = [Provider {
+        id: "example", name: "Example", efforts: [], effort: ""
+        models: [OptionItem { id: "canvas", name: "Canvas" }, OptionItem { id: "sketch", name: "Sketch" }]
+    }]
+    State {
+        navigation: Navigation { launch: "playground", catalog: move catalog }
+        model: .Some(Choice { provider: 0, model: 0 })
+        discovery: .Ready
+    }
+}
+
+priv fn lab_input() -> ui.Id {
+    ui.key("lab").child("workspace").child("composer").child("stage").child("dock").child("card").child("content").child("input")
+}
+
+fn lab_flight(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let playback = lab.page == .Motion
+    let play = lab.flight
+    let clip = v.style(ui.Style { radius: 16.0, clip_children: true, ..lab_surface(c) })
+    let height = std.num.clamp(v.height() - 320.0, 262.0, 512.0)
+    let width = std.num.min(720.0, w - 48.0)
+    let sample = if play.sent.is_empty() && playback { EXAMPLE_MESSAGE } else { play.sent }
+    let layout = attached_layout(lab.app, mut v, .None, width, height - 180.0)
+    v.stack("stage", ui.Box { h: .Fixed(height), style: clip }) { mut v =>
+        let pad = ui.Insets { top: height - 114.0 - layout.extra, left: (w - width) * 0.5 }
+        v.col("dock", ui.Box { w: .Fixed(width + pad.left), pad }) { mut v =>
+            composer(lab.app, lab.app.draft, layout, mut v, playback, .Launch)
+        }
+        if !sample.is_empty() { lab_bubble(lab, sample, width, height, w, mut v) }
+    }
+    if !playback {
+        v.row("draft", ui.Box { gap: 8.0, h: .Fixed(32.0), align: .Center }) { mut v =>
+            if w >= 580.0 { lab_caption(mut v, "note", "Send a message locally or switch the sample model.", c.secondary, 13.0, false) }
+            v.space()
+            flight_button(c, "clear", "Reset", 70.0, false, .Reset, mut v)
+            flight_button(c, "example", "Insert example", 118.0, true, .UseSample, mut v)
+        }
+        lab_caption(mut v, "explain", "Messages stay in this window.", c.secondary, 12.0, false)
+    } else {
+        playback_controls(lab, w, mut v)
+    }
+}
+
+priv fn lab_bubble(lab: Lab, sample: str, width: f32, height: f32, w: f32, mut v: ui.View<Msg>) {
+    let text = measure_send(mut v, sample, width)
+    let target = ui.Rect.new((w + width) * 0.5 - text.size.w, 28.0, text.size.w, text.size.h)
+    let editor = ui.Rect.new((w - width) * 0.5 + 12.0, height - 95.0, width - 24.0, 16.0)
+    let source = SendSource { editor, text: editor, line_height: 16.0, accent: true }
+    let motion = SendMotion {}
+    let landing = SendTarget { row: target, bubble: .Some(target), viewport_bottom: height }
+    motion.stage(0, source, .Some(target))
+    let _ = motion.receive(0)
+    let _ = motion.mount(0, landing)
+    let _ = motion.start_ready(0, landing)
+    let frame = motion.frame(lab.flight.elapsed)
+    paint_send(lab.app.colors, text, frame.bubble ?? target, frame.fill, frame.opacity, mut v)
+}
+
+priv fn flight_button(c: Palette, key: str, name: str, w: f32, primary: bool, event: LabFlight, mut v: ui.View<Msg>) {
+    sheet_pill(c, key, name, w, if primary { .Primary } else { .Cancel }, true, .Lab { action: .Flight { event } }, mut v)
+}
+
+priv fn playback_controls(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let play = lab.flight
+    let narrow = w < 520.0
+    v.row("player", ui.Box { gap: 8.0, align: .Center, h: .Fixed(32.0) }) { mut v =>
+        flight_button(c, "play", "Replay", 72.0, true, .Replay, mut v)
+        if !lab.reduced {
+            let hold = if play.playing { "Pause" } else { "Resume" }
+            sheet_pill(c, "hold", hold, 76.0, .Cancel, play.elapsed < REPLAY_END, .Lab { action: .Flight { event: .Pause } }, mut v)
+            flight_button(c, "speed", if play.slow { "0.25×" } else { "1×" }, 58.0, play.slow, .Speed, mut v)
+        }
+        v.space()
+        lab_caption(mut v, "age", "${play.elapsed} ms", c.primary, 13.0, true)
+    }
+    let bar = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.selected)) })
+    let now = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.action)) })
+    v.stack("track", ui.Box { h: .Fixed(4.0), style: bar }) { mut v =>
+        v.rect("progress", ui.Box { h: .Fill, w: .Fixed(w * play.elapsed.to_f32() / REPLAY_END.to_f32()), style: now })
+    }
+    v.row("samples", ui.Box { gap: 6.0, h: .Fixed(30.0), align: .Center }) { mut v =>
+        for at in [0u64, 40u64, 80u64, 150u64, 240u64, 400u64, REPLAY_END] {
+            if narrow && (at == 40 || at == 240) { continue }
+            flight_button(c, "at-${at}", "${at} ms", 66.0, play.elapsed == at, .Seek { ms: at }, mut v)
+        }
+    }
+    let note = if lab.reduced { "Reduce Motion is on. Choose a time to inspect a still." } else { "Send transition  ·  Response 0.4 s  ·  Damping 0.74" }
+    lab_caption(mut v, "timing", note, c.secondary, 12.0, false)
+}

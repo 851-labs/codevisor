@@ -121,28 +121,9 @@ export async function botFrame(values, frame, open, frameOptions) {
   const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
   if (values.thread && (values.thread.length !== 1 || !uuid.test(thread)))
     throw new Error("Use --thread once with a thread UUID.")
-  const {
-    checkout,
-    machine,
-    symbol,
-    harnesses,
-    artwork,
-    branch_art,
-    new_bot_art,
-    workspaces,
-    has_updates,
-    updates
-  } = frame.navigation
-  frame.navigation = {
-    checkout,
-    machine,
-    symbol,
-    harnesses,
-    artwork,
-    branch_art,
-    new_bot_art,
-    bot_access: true
-  }
+  const { checkout, machine, symbol, harnesses, artwork, workspaces, has_updates, updates } =
+    frame.navigation
+  frame.navigation = { checkout, machine, symbol, harnesses, artwork, bot_access: true }
   if (has_updates) Object.assign(frame.navigation, { has_updates, updates })
   if (frame.palette) frame.navigation.workspaces = workspaces
   const bots = await open("@bots")

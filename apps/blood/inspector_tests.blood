@@ -227,15 +227,15 @@ test "fallback and model glyphs respect their tree and sidebar slots" {
     let port = tree_port("tree:1", false)
     let doc = port.child("file:f").child("symbol")
     let model = port.child("preview:2").child("symbol")
-    assert declared_text(scene, doc.child("file")) == "text.document"
-    assert declared_text(scene, model.child("file")) == "cube"
+    expect_mark(scene, doc.child("file"), "text.document", 14.0)
+    expect_mark(scene, model.child("file"), "cube", 14.0)
     let .Some(one) = scene.rect_of(doc) else { assert false; return }
     let .Some(two) = scene.rect_of(model) else { assert false; return }
     assert one.w == 15.0 && two.w == one.w && two.x == one.x
     scene.input_with(mut s, .Activate { id: port.child("preview:2") }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let sidebar = workspace_list_id(s).child("preview:2").child("tab").child("symbol")
-    assert declared_text(scene, sidebar.child("file")) == "cube"
+    expect_mark(scene, sidebar.child("file"), "cube", 13.0)
     let .Some(slot) = scene.rect_of(sidebar) else { assert false; return }
     assert slot.w == 18.0 && slot.h == 14.0
 }

@@ -130,7 +130,8 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
         if paint.hover {
             weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 10.0, 18.0, 2, color)
         } else if machine {
-            s.sidebar_icons.heading.draw(mut v, "machine", 18.0, nav.symbol, color)
+            symbol(mut v, "machine", nav.symbol, 13.0, 18.0, color)
+            v.decorative()
         } else {
             symbol(mut v, "project", "folder", 13.0, 18.0, color)
         }

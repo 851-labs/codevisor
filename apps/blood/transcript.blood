@@ -142,7 +142,8 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State) {
             let pad = ui.Insets { top: if stamped { 0.0 } else { gap } }
             let style = if s.highlight is .Some(h) && h.route == reply.route && h.source == reply.lines[i].message {
                 v.style(ui.Style { bg: .Some(ink(s.colors.highlight)), radius: 8.0 })
-            } else { ui.StyleId.none() }
+            } else if reply.lines[i].user { send_message_style(s, reply.lines[i].outgoing, mut v) }
+            else { ui.StyleId.none() }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
                 let line = reply.lines[i]
                 if s.bots && !line.user && !line.party.is_empty() {

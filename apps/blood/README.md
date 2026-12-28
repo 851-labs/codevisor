@@ -2,14 +2,28 @@
 
 This experimental native desktop client uses Blood and its UI package. It runs independently of the shipping clients. Development has been verified on Apple silicon and Windows x64 with Blood 0.0.24.
 
+## UI playground
+
+Run the interactive gallery or export a local frame. Both use the same Blood drawing code as the app.
+
+```sh
+node apps/blood/dev.mjs playground --dev
+node apps/blood/dev.mjs playground --section motion --dev --no-build --dark
+node apps/blood/dev.mjs playground --section materials --dev --no-build --size 1120x760 --scale 2 --output tmp/evidence/materials.png
+```
+
+Choose `marks`, `controls`, `materials`, `type`, `composer` or `motion`. Switch the theme in the title bar, drag the lens across different backgrounds, and scrub the Send transition. The composer uses a local example model and keeps submitted text in memory. The playground never opens a worktree reader, sends prompts or saves preferences. Reduce Motion disables playback. The time buttons still show individual frames.
+
+See [drawing icons and comparing against Swift](parity/README.md) for optical sizing, measured icon bounds and the comparison CLI.
+
 ## Start the client
 
-Install [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) on your PATH or set `BLOOD_BIN` to the absolute path of the compiler. Fetch the locked toolchain packages once from the client directory. Use a cache outside the checkout.
+Install [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) on your PATH or set `BLOOD_BIN` to the absolute path of the compiler. Fetch the locked toolchain packages once from the client directory. Use a cache outside the checkout. The first fetch creates provenance receipts. All subsequent checks, tests and builds use the frozen lockfile.
 
 Build from the full checkout. The macOS and Linux builds also use `cc`, a C++17 compiler (`c++`) and `ar` to link the syntax highlighter shared with the Rust desktop client. The first build or test compiles the bundled Tree-sitter grammars into `tmp/blood/syntax`. Later runs reuse them until the inputs change.
 
 ```sh
-(cd apps/blood && "${BLOOD_BIN:-blood}" --frozen pkg fetch)
+(cd apps/blood && "${BLOOD_BIN:-blood}" pkg fetch)
 node apps/blood/dev.mjs run
 ```
 
@@ -304,4 +318,4 @@ Both clients accept up to eight distinct views and 67,108,864 physical pixels in
 
 Use `--timings` to report initialization, preparation, rendering and file output.
 
-The default is `--size 1280x820 --scale 1`. Use `--scale 2` for a Retina reference. For comparisons, use the [desktop screenshot tool](../desktop/README.md#compare-with-swift). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.
+The default is `--size 1280x820 --scale 1`. Use `--scale 2` for a Retina reference. For comparisons, use the [Blood screenshot tool](parity/README.md). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.

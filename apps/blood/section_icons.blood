@@ -14,110 +14,38 @@ fn Section.symbol_size(section: Section, active: bool) -> u64 {
     }
 }
 
-@derive(Copy) struct SectionImage {
-    section: Section
-    regular: ui.ImageId
-    selected: ui.ImageId
-}
-
 struct SectionIcons {
-    scale: u64 = 0
     dark: bool = false
     panel: u32 = 0
     secondary: u32 = 0
-    tabs: Vec<SectionImage> = []
     harness: InspectorHarness = InspectorHarness {}
     files: Vec<InspectorFileMask> = []
-    document: ui.ImageId = ui.ImageId.none()
-    cube: ui.ImageId = ui.ImageId.none()
-    disclosure: InspectorArrows = InspectorArrows {}
-    focused: InspectorArrows = InspectorArrows {}
-    details: DetailIcons = DetailIcons {}
-    next: ui.ImageId = ui.ImageId.none()
-    previous: ui.ImageId = ui.ImageId.none()
 }
 
-fn SectionIcons.lookup(icons: SectionIcons, section: Section, active: bool) -> Option<ui.ImageId> {
-    for tab in icons.tabs {
-        if tab.section != section { continue }
-        let image = if active { tab.selected } else { tab.regular }
-        if !image.is_none() { return .Some(image) }
-    }
-    .None
-}
-
-fn SectionIcons.current(icons: SectionIcons, scale: u64, dark: bool) -> bool {
-    icons.scale == scale && icons.dark == dark
-}
-
-fn prepare_panel_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
-    let find = prepare_find_icons(mut s, mut window)
-    let activity = prepare_work_icons(mut s, mut window)
-    let projects = prepare_picker_icons(mut s, mut window)
-    let commands = prepare_command_images(mut s, mut window)
-    let toolbar = prepare_toolbar_icons(mut s, mut window)
-    let sidebar = prepare_sidebar_icons(mut s, mut window)
+fn prepare_panel_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let sidebar = sidebar_in_use(s) && prepare_list_icons(mut s, mut window)
     let form = prepare_bot_form_images(mut s, mut window)
     let bots = prepare_bot_images(mut s, mut window)
-    prepare_section_icons(mut s, mut window) || toolbar || sidebar || form || bots || commands || projects || find || activity
+    prepare_section_icons(mut s, mut window) || sidebar || form || bots
 }
 
-fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
     if !s.files_panel.visible { return false }
-    let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
     let tint = section_ink(s)
     let index = inspector_harness_slot(s)
     let keys: [u64; 8] = [0u64; 8]
     let count = inspector_file_keys(s, mut keys)
     let prior = s.section_icons
-    let current = prior.current(scale, s.colors.dark) && prior.panel == s.colors.panel &&
-        prior.secondary == tint && prior.details.symbol == s.navigation.symbol
-    let files_current = current && inspector_files_current(prior.files, keys, count)
-    let harness_current = current && prior.harness.index == index
+    let current = prior.dark == s.colors.dark && prior.panel == s.colors.panel && prior.secondary == tint
+    let files_current = (current || count == 0) && inspector_files_current(prior.files, keys, count)
+    let harness_current = (current || index is .None) && prior.harness.index == index
     if files_current && harness_current { return false }
-    let panel = ink(s.colors.panel)
-    let secondary = template_coverage(panel, ink(tint))
-    let harness = if harness_current { prior.harness } else { inspector_harness_mask(s, index, tint, secondary, mut window) }
-    if current {
-        if !files_current { s.section_icons.files = inspector_file_masks(s, keys, count, tint, secondary, mut window) }
-        s.section_icons.harness = harness
-        return true
-    }
-    let result = SectionIcons { scale, dark: s.colors.dark, panel: s.colors.panel, secondary: tint, harness }
-    result.files = inspector_file_masks(s, keys, count, tint, secondary, mut window)
-    prepare_tree_symbols(mut result, prior, s.colors, secondary, s.bots, mut window)
-    let foreground = template_coverage(panel, ink(s.colors.label))
-    for section in SECTIONS {
-        let name = section.symbol()
-        let plain = SymbolStyle { scale, side: section.symbol_size(false), points: 10.0, weight: 0u8 }
-        let bold = SymbolStyle { scale, side: section.symbol_size(true), points: 10.0, weight: 2u8 }
-        let normal_slot = s.section_icons.lookup(section, false) ?? ui.ImageId.none()
-        let active_slot = s.section_icons.lookup(section, true) ?? ui.ImageId.none()
-        let regular = template_image(mut window, name, plain, tint, secondary, normal_slot)
-        let selected = template_image(mut window, name, bold, s.colors.label, foreground, active_slot)
-        result.tabs.push(SectionImage { section, regular, selected })
-    }
-    let arrow = SymbolStyle { points: 11.0, weight: 2u8, side: 14, scale }
-    result.previous = template_image(mut window, "chevron.left", arrow, s.colors.label, foreground, s.section_icons.previous)
-    result.next = template_image(mut window, "chevron.right", arrow, s.colors.label, foreground, s.section_icons.next)
-    result.details = detail_icons(s, mut window, scale)
-    s.section_icons = move result
-    true
-}
 
-priv fn prepare_tree_symbols(mut result: SectionIcons, prior: SectionIcons, colors: Palette, coverage: Vec<u8>, bots: bool, mut window: ui.Window) needs { ui.WindowHost, SystemAppearance } {
-    if bots {
-        for image in [prior.document, prior.cube, prior.disclosure.right, prior.disclosure.down, prior.focused.right, prior.focused.down] {
-            if !image.is_none() { window.release_image(image) }
-        }
-        return
-    }
-    let scale = result.scale
-    let tint = result.secondary
-    let file = SymbolStyle { scale, points: 14.0, side: 15, weight: 0u8 }
-    result.document = template_image(mut window, "text.document", file, tint, coverage, prior.document)
-    result.cube = template_image(mut window, "cube", file, tint, coverage, prior.cube)
-    result.disclosure = inspector_arrows(mut window, scale, tint, coverage, prior.disclosure)
-    let focused = template_coverage(ink(colors.focused_file), ink(0xffffff))
-    result.focused = inspector_arrows(mut window, scale, 0xffffff, focused, prior.focused)
+    let coverage = template_coverage(ink(s.colors.panel), ink(tint))
+    if !files_current { s.section_icons.files = inspector_file_masks(s, keys, count, tint, coverage, mut window) }
+    if !harness_current { s.section_icons.harness = inspector_harness_mask(s, index, tint, coverage, mut window) }
+    s.section_icons.dark = s.colors.dark
+    s.section_icons.panel = s.colors.panel
+    s.section_icons.secondary = tint
+    true
 }

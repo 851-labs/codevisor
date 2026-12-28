@@ -61,3 +61,56 @@ test "Unknown and full color sidebar icons never become tinted templates" {
     nav.workspaces.push(move single)
     assert sidebar_art(nav, Stop { workspace: .Some(50) }, true).is_empty()
 }
+
+test "A pull request refresh updates the spoken status in place beside the machine badge" {
+    let app = sidebar_test()
+    app.state.navigation.machine = "Studio"
+    app.state.navigation.symbol = "macstudio"
+    let pending = SidebarPullRequest { number: 42, state: "open", checks: "pending" }
+    app.state.navigation.workspaces[1].pull_request = .Some(move pending)
+    app.scene.invalidate()
+    app.redraw()
+
+    let row = workspace_list_id(app.state).child("b")
+    let badge = row.child("pull-request")
+    let machine = row.child("machine")
+    let slot = app.rect(badge)
+    let device = app.rect(machine)
+    assert app.scene.a11y.speak(badge).contains("Pull request 42, Open, checks running")
+    assert app.scene.a11y.speak(machine).contains("On Studio")
+
+    app.state.navigation.workspaces[1].pull_request = .Some(SidebarPullRequest { number: 42, state: "merged" })
+    app.scene.invalidate()
+    app.redraw()
+    assert app.rect(badge) == slot && app.rect(machine) == device
+    assert app.scene.a11y.speak(badge).contains("Pull request 42, Merged")
+    assert !app.scene.a11y.speak(badge).contains("checks running")
+}
+
+test "Installing replaces the update arrow without shifting the footer label" {
+    let app = sidebar_test()
+    app.state.navigation.has_updates = true
+    app.state.navigation.updates = .Some(UpdateReport { count: 1 })
+    app.scene.invalidate()
+    app.redraw()
+
+    let footer = content_id().child("sidebar").child("updates-footer")
+    let glyph = footer.child("glyph")
+    let arrow = app.rect(glyph.child("icon"))
+    let x = app.rect(footer.child("status")).x
+    assert arrow.w == 14.0 && arrow.h == 14.0
+    assert app.scene.rect_of(glyph.child("busy")) is .None
+    assert app.scene.a11y.speak(footer).contains("1 update available")
+
+    app.state.navigation.updates = .Some(UpdateReport { installing: true })
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(glyph.child("icon")) is .None
+    assert app.rect(glyph.child("busy")) == arrow
+    assert app.rect(footer.child("status")).x == x
+    assert declared_text(app.scene, footer.child("status")) == "Updating…"
+    let .Some(node) = app.scene.a11y.node(footer) else { assert false; return }
+    let start = node.label_at.to_u64()
+    let bytes = app.scene.a11y.curr.name_bytes()
+    assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == "Updating…"
+}

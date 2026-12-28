@@ -1,4 +1,4 @@
-#import <AppKit/AppKit.h>
+#import "native_marks.h"
 #include <stdint.h>
 
 extern void *blood_mac_nswindow(uint64_t host);
@@ -17,7 +17,7 @@ enum {
 @property(nonatomic, readonly) uint64_t host;
 @property(nonatomic, weak, readonly) NSWindow *window;
 - (instancetype)initWithWindow:(NSWindow *)window host:(uint64_t)host;
-- (void)configureMenu;
+- (void)configureMenuWithIcon:(NSImage *)icon;
 - (BOOL)setMenuBarEnabled:(BOOL)enabled;
 - (BOOL)consumeSettingsIntent;
 - (void)detach;
@@ -43,9 +43,11 @@ uint64_t codevisor_settings_intent(uint64_t host) {
     }
 }
 
-void codevisor_configure_menu(uint64_t host) {
+void codevisor_configure_menu(uint64_t host, const uint8_t *path, uint64_t length) {
     @autoreleasepool {
-        [menuForHost(host, YES) configureMenu];
+        CodevisorMenuHost *owner = menuForHost(host, YES);
+        if (!owner) return;
+        [owner configureMenuWithIcon:nativeMarkImage(path, length, 18)];
     }
 }
 
@@ -158,19 +160,6 @@ static void activateApplication(void) {
     }
 }
 
-static NSImage *statusIcon(void) {
-    if (@available(macOS 11.0, *)) {
-        NSImage *icon = [NSImage imageWithSystemSymbolName:@"chevron.left.forwardslash.chevron.right"
-                                 accessibilityDescription:@"Codevisor Blood"];
-        if (!icon) {
-            icon = [NSImage imageWithSystemSymbolName:@"terminal" accessibilityDescription:@"Codevisor Blood"];
-        }
-        icon.template = YES;
-        return icon;
-    }
-    return nil;
-}
-
 static NSArray<NSWindow *> *windowsToKeepVisible(void) {
     NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
     for (NSWindow *window in NSApp.orderedWindows) {
@@ -218,6 +207,7 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
     NSMenuItem *_settingsItem;
     NSMenuItem *_separator;
     NSStatusItem *_statusItem;
+    NSImage *_statusIcon;
     BOOL _settingsRequested;
 }
 
@@ -236,11 +226,17 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
         name:NSWindowWillCloseNotification object:_window];
 }
 
-- (void)configureMenu {
+- (void)configureMenuWithIcon:(NSImage *)icon {
+    [self attach];
+    if (icon) {
+        icon.accessibilityDescription = @"Codevisor Blood";
+        _statusIcon = icon;
+        _statusItem.button.image = icon;
+    }
+
     NSMenuItem *application = NSApp.mainMenu.itemArray.firstObject;
     NSMenu *menu = application.submenu;
     if (!menu || _settingsItem.menu == menu) return;
-    [self attach];
     [self removeSettingsItem];
 
     _settingsItem = [[NSMenuItem alloc] initWithTitle:@"Settings…" action:@selector(requestSettings:)
@@ -269,11 +265,11 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
 }
 
 - (BOOL)installStatusItem {
-    NSImage *icon = statusIcon();
-    if (!icon) return NO;
+    if (!_statusIcon) return NO;
     NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     if (!item) return NO;
-    item.button.image = icon;
+    item.button.image = _statusIcon;
+    item.button.accessibilityLabel = @"Codevisor Blood";
     item.button.toolTip = @"Codevisor Blood";
     item.menu = [self statusMenu];
     if (!item.button || !item.isVisible) {
@@ -357,6 +353,7 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
         applyDockPolicy(_host, YES);
         [self removeStatusItem];
     }
+    _statusIcon = nil;
     _settingsRequested = NO;
     if (menuOwner == self) menuOwner = nil;
 }

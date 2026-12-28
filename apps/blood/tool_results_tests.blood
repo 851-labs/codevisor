@@ -39,7 +39,7 @@ test "only the clicked result loads, closing the heading hides its output and re
     let arrow = action.child("arrow").child("disclosure")
     assert scene.a11y.node(steps.child("call-1")) is .Some(other) && other.role == .Group
     assert scene.a11y.node(child) is .Some(call) && call.role == .Button && call.flags & ui.EXPANDED == 0
-    assert declared_text(scene, arrow) == "chevron.right"
+    expect_mark(scene, arrow, "chevron.right", 10.0, 2)
     let title = work_rect(scene, action.child("title"))
     assert work_rect(scene, action.child("arrow")).x == title.right() + 6.0
     let x = title.x + 9.0
@@ -50,7 +50,7 @@ test "only the clicked result loads, closing the heading hides its output and re
     assert s.activity.outputs.len() == 1 && s.activity.outputs[0].route == route
     assert s.activity.sections[0].steps[0].expanded
     assert scene.a11y.node(child) is .Some(open) && open.flags & ui.EXPANDED != 0
-    assert declared_text(scene, arrow) == "chevron.down"
+    expect_mark(scene, arrow, "chevron.down", 10.0, 2)
     let area = steps.child("output-2").child("output-${route}")
     assert scene.rect_of(area.child("loading")) is .Some
     next_activity(mut s.activity)
@@ -85,14 +85,15 @@ test "a single call uses its own heading, preserves its mark and aligns the outp
     let single = work_answer().child("timeline").index(1)
     let heading = single.child("heading")
     let icon = heading.child("marks").child("icon")
-    assert declared_text(scene, icon) == "book"
+    expect_mark(scene, icon, "book", 13.0)
     scene.input_with(mut s, .Activate { id: heading }, draw, on)
     next_activity(mut s.activity)
     assert s.activity.read.wanted == key
     supply_result(mut s, "One result")
     scene.invalidate()
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert declared_text(scene, icon) == "chevron.down"
+    assert work_rect(scene, icon).w == 10.0
+    expect_mark(scene, icon, "chevron.down", 10.0, 2)
     let title = work_rect(scene, heading.child("step").child("label"))
     let panel = single.child("contents").child("step").child("output-${key}").child("panel")
     assert work_rect(scene, panel).x == title.x

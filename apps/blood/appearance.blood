@@ -12,7 +12,6 @@ extern service SystemAppearance {
     fn reduce_motion() -> u64 = "codevisor_reduce_motion"
     fn dark() -> u64 = "codevisor_dark_appearance"
     fn folder(mut pixels: [u8]) -> u64 = "codevisor_folder_icon"
-    fn symbol(name: [u8], points: f32, weight: u64, size: u64, scale: u64, mut rgba: [u8]) -> u64 = "codevisor_symbol_icon"
 }
 
 fn folder_icon(mut window: ui.Window, scale: f32, previous: ui.ImageId) -> ui.ImageId needs { ui.WindowHost, SystemAppearance } {

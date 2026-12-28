@@ -1,0 +1,56 @@
+namespace codevisor
+
+struct SendText {
+    size: ui.Size
+    lines: Vec<str>
+}
+
+priv fn bubble_font() -> ui.Font {
+    ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
+}
+
+fn measure_send(mut v: ui.View<Msg>, prompt: str, width: f32) -> SendText {
+    let font = bubble_font()
+    let limit = std.num.max(1.0, width - 64.0)
+    let parts = prompt.split("\n")
+    let measured = 1.0f32
+    for part in parts {
+        measured = std.num.max(measured, v.measure_text(part, font))
+    }
+    let content = std.num.min(limit, measured)
+    let lines = Vec.new<str>()
+    for part in parts {
+        let rows = prompt_rows(mut v, part, font, content)
+        for span in rows {
+            lines.push(part[span.start..span.end].clone())
+        }
+    }
+    let size = ui.Size { w: content + 24.0, h: lines.len().to_f32() * 16.0 + 16.0 }
+    SendText { size, lines: move lines }
+}
+
+fn SendText.paint(text: SendText, colors: Palette, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { font: bubble_font(), color: .Some(ink(colors.body)) })
+    for i in 0..text.lines.len() {
+        let line = text.lines[i]
+        if line.is_empty() {
+            v.spacer("blank-${i}", .Fill, .Fixed(16.0))
+        } else {
+            v.text_box("body-${i}", line, .Fill, .Fixed(16.0), style)
+        }
+    }
+}
+
+fn paint_send(c: Palette, text: SendText, rect: ui.Rect, fill: f32, alpha: f32, mut v: ui.View<Msg>) {
+    if alpha <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 { return }
+    let surface = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(c.bubble, ui.clamp01(fill)))
+        radius: 16.0, squircle: true, clip_children: true, opacity: ui.clamp01(alpha)
+    })
+    v.col("flight", ui.Box { pad: ui.Insets { left: rect.x, top: rect.y } }) { mut v =>
+        v.col("bubble", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad: ui.Insets.xy(12.0, 8.0), style: surface }) { mut v =>
+            text.paint(c, mut v)
+        }
+    }
+    v.decorative()
+}

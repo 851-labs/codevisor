@@ -1,0 +1,436 @@
+namespace codevisor
+
+@derive(Copy) struct SendSource {
+    editor: ui.Rect
+    text: ui.Rect
+    line_height: f32
+    accent: bool = false
+}
+
+@derive(Copy) struct SendLanding {
+    trailing: f32
+    top: f32
+    max_width: f32
+}
+
+@derive(Copy) struct SendTarget {
+    row: ui.Rect
+    viewport_bottom: f32
+    bottom_spacer: f32 = 0.0
+    bubble: Option<ui.Rect> = .None
+    attachments: bool = false
+}
+
+struct SendStage {
+    source: SendSource
+    predicted: Option<ui.Rect>
+    at: u64
+    expires: u64
+}
+
+@derive(Copy) enum SendPhase {
+    Idle
+    Background
+    Waiting
+    Mounted { at: u64 }
+    Flying { at: u64, target: SendTarget }
+    Lifting { at: u64, offset: f32 }
+    Landed
+}
+
+@derive(Copy, Eq) enum SendNotice { None, Started, Completed, StartedAndCompleted }
+
+struct SendMotion {
+    reduced: bool = false
+    staged: Option<SendStage> = .None
+    received: Option<u64> = .None
+    phase: SendPhase = .Idle
+    rides: Vec<SendShift> = []
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+}
+
+@derive(Copy) struct SendShift {
+    at: u64
+    x: f32 = 0.0
+    y: f32
+}
+
+struct SendFrame {
+    bubble: Option<ui.Rect> = .None
+    fill: f32 = 1.0
+    opacity: f32 = 1.0
+    row_opacity: f32 = 1.0
+    row_dx: f32 = 0.0
+    row_dy: f32 = 0.0
+    row_scale: f32 = 1.0
+    follower: f32 = 1.0
+    stage_age: Option<u64> = .None
+    flight_age: Option<u64> = .None
+    ride_x: f32 = 0.0
+    ride_y: f32 = 0.0
+}
+
+struct SendAttachment {
+    start: ui.Rect
+    predicted: Option<ui.Rect> = .None
+    target: Option<ui.Rect> = .None
+    aspect: f32 = 0.0
+    start_radius: f32
+    end_radius: f32
+}
+
+@derive(Copy) struct SendAttachmentFrame {
+    card: ui.Rect
+    picture: ui.Size
+    radius: f32
+    opacity: f32
+    crossfade: f32
+}
+
+fn SendLanding.new_chat(page: ui.Rect) -> Option<SendLanding> {
+    if page.w <= 0.0 { return .None }
+    let padding: f32 = 24.0
+    let row = std.num.clamp(page.w - padding * 2.0, 1.0, 832.0)
+    let left = std.num.max(padding, (page.w - row) * 0.5)
+    .Some(SendLanding { trailing: page.x + left + row, top: page.y + 28.0, max_width: std.num.max(1.0, row - 40.0) })
+}
+
+fn SendLanding.attachment(mut landing: SendLanding, size: ui.Size) -> ui.Rect {
+    let card = ui.Rect.new(landing.trailing - size.w, landing.top, size.w, size.h)
+    landing.top = card.bottom() + 8.0
+    card
+}
+
+fn SendSource.start(source: SendSource) -> ui.Rect {
+    let text = source.visible()
+    ui.Rect.new(source.editor.x - SEND_INSET_X, text.y - SEND_INSET_Y,
+        source.editor.w + 2.0 * SEND_INSET_X, text.h + 2.0 * SEND_INSET_Y)
+}
+
+fn SendSource.predicted(source: SendSource, landing: SendLanding, wrapped_height: f32 = 0.0) -> ui.Rect {
+    let text = source.visible()
+    let limit = std.num.max(0.0, landing.max_width - 2.0 * SEND_INSET_X)
+    let single = source.line_height > 0.0 && text.h < source.line_height * 1.5
+    let width = if single { std.num.min(text.w, limit) } else { limit }
+    let multiline = source.line_height > 0.0 && !single
+    let rewrap = (multiline || text.w > width + 0.5) && width > 0.0 && wrapped_height > 0.0
+    let height = if rewrap { wrapped_height } else { text.h }
+    let bubble_width = width + 2.0 * SEND_INSET_X
+    ui.Rect.new(landing.trailing - bubble_width, landing.top, bubble_width, height + 2.0 * SEND_INSET_Y)
+}
+
+fn SendMotion.stage(mut m: SendMotion, now: u64, source: SendSource, predicted: Option<ui.Rect> = .None, held: bool = false) {
+    if m.reduced || !(m.phase is .Idle) || source.editor.w <= 0.0 || source.editor.h <= 0.0 { return }
+    let lifetime = if held { 15000u64 } else { SEND_STAGE_MS }
+    m.staged = .Some(SendStage { source, predicted, at: now, expires: std.u64.saturating_add(now, lifetime) })
+}
+
+fn SendMotion.release(mut m: SendMotion, now: u64) {
+    if m.staged is .Some(s) && now < s.expires && !(m.phase is .Flying) {
+        let extended = SendStage { source: s.source, at: s.at, predicted: s.predicted, expires: std.u64.saturating_add(now, SEND_STAGE_MS) }
+        m.staged = .Some(move extended)
+    }
+}
+
+fn SendMotion.receive(mut m: SendMotion, now: u64, foreground: bool = true) -> SendNotice {
+    if !(m.phase is .Idle) { return .None }
+    if !foreground {
+        m.phase = .Background
+        return .None
+    }
+    m.received = .Some(now)
+    m.phase = .Waiting
+    if m.reduced { return m.finish() }
+    .None
+}
+
+fn SendMotion.mount(mut m: SendMotion, now: u64, target: SendTarget) -> SendNotice {
+    if !(m.phase is .Waiting) { return .None }
+    if m.reduced || m.expired(now) { return m.finish() }
+    if m.staged is .Some(s) && now < s.expires {
+        m.phase = .Mounted { at: now }
+        return .None
+    }
+    m.lift(now, target)
+}
+
+fn SendMotion.start_ready(mut m: SendMotion, now: u64, target: SendTarget, ready: bool = true) -> SendNotice {
+    let .Mounted { at } = m.phase else { return .None }
+    if m.reduced { return m.finish() }
+    if !ready && send_age(now, at) <= 100 { return .None }
+    if !(m.staged is .Some(s) && now < s.expires) || target.row.w <= 0.0 || target.row.h <= 0.0 {
+        return m.lift(now, target)
+    }
+    let measured = target
+    if target.bubble is .Some(b) && (b.w <= 0.0 || b.h <= 0.0) { measured.bubble = .None }
+    m.phase = .Flying { at: now, target: measured }
+    .Started
+}
+
+fn SendMotion.follow(mut m: SendMotion, now: u64, row: ui.Rect, scrolling: bool = false) {
+    let .Flying { target, .. } = m.phase else { return }
+    let dx = row.x - target.row.x - m.dx
+    let dy = row.y - target.row.y - m.dy
+    if !scrolling && std.f32.abs(dx) <= 0.5 && std.f32.abs(dy) <= 0.5 { return }
+    m.dx += dx
+    m.dy += dy
+    if !scrolling { m.rides.push(SendShift { at: now, x: -dx, y: -dy }) }
+}
+
+fn SendMotion.advance(mut m: SendMotion, now: u64) -> SendNotice {
+    if m.phase is .Idle || m.phase is .Background || m.phase is .Landed { return .None }
+    if m.reduced || m.expired(now) { return m.finish() }
+    .None
+}
+
+fn SendMotion.interrupt(mut m: SendMotion) -> SendNotice {
+    m.received = .None
+    if m.phase is .Flying || m.phase is .Lifting { return m.finish() }
+    if !(m.phase is .Landed) { m.phase = .Idle }
+    .None
+}
+
+fn SendMotion.history(m: SendMotion, now: u64, before: f32, after: f32, viewport: f32) -> Option<SendShift> {
+    let .Some(at) = m.received else { return .None }
+    if m.reduced || (m.phase is .Landed && send_age(now, at) >= SEND_WINDOW_MS) { return .None }
+    let offset = before - after
+    if std.f32.abs(offset) <= 0.5 || std.f32.abs(offset) >= viewport * 1.5 { return .None }
+    .Some(SendShift { at: now, y: offset })
+}
+
+fn SendShift.offset(shift: SendShift, now: u64) -> f32 {
+    shift.y * SEND_CONTENT.left(send_age(now, shift.at))
+}
+
+fn SendMotion.frame(m: SendMotion, now: u64) -> SendFrame {
+    let frame = SendFrame {}
+    if m.reduced || m.phase is .Background { return move frame }
+    if m.received is .Some(at) { frame.follower = send_fade(send_age(now, at), 260, SEND_FADE_MS) }
+    if m.expired(now) || m.phase is .Landed { return move frame }
+    if m.phase is .Lifting { at, offset } {
+        let age = send_age(now, at)
+        frame.row_dy = offset * SEND_RISE.left(age)
+        frame.row_opacity = send_fade(age, 0, SEND_FILL_MS)
+        return move frame
+    }
+    if m.phase is .Mounted { at } && send_age(now, at) < 1500 { frame.row_opacity = 0.0 }
+    let .Some(stage) = m.staged else { return move frame }
+    let age = send_age(now, stage.at)
+    frame.stage_age = .Some(age)
+    let start = stage.source.start()
+    frame.bubble = .Some(start)
+    if stage.source.accent { frame.fill = 0.0 }
+    if stage.predicted is .Some(end) {
+        frame.bubble = .Some(send_morph(start, end, end, age, 0))
+        if stage.source.accent { frame.fill = send_fade(age, 0, SEND_FILL_MS) }
+    }
+    if m.phase is .Flying { at, target } {
+        m.fly(mut frame, stage, target, now, send_age(now, at))
+    } else if now >= stage.expires {
+        frame.opacity = 1.0 - send_fade(now - stage.expires, 0, 150)
+        if frame.opacity == 0.0 { return SendFrame { follower: frame.follower } }
+    }
+    move frame
+}
+
+fn SendFrame.attachment(frame: SendFrame, piece: SendAttachment) -> Option<SendAttachmentFrame> {
+    let .Some(age) = frame.stage_age else { return .None }
+    let from = piece.start
+    let aim = if piece.predicted is .Some(p) { p } else { from }
+    let flying = frame.flight_age is .Some && piece.target is .Some(b) && b.w > 0.0 && b.h > 0.0
+    let elapsed = if frame.flight_age is .Some(t) { t } else { 0u64 }
+    let end = if flying && piece.target is .Some(t) { t } else { aim }
+    let fade = send_fade(elapsed, 0, SEND_FADE_MS)
+    let opacity = if flying { 1.0 } else { frame.opacity }
+    if frame.flight_age is .Some && !flying { opacity = 1.0 - fade }
+    if opacity == 0.0 { return .None }
+    let x = send_weights(SEND_PIECE_SLIDE, age, elapsed)
+    let y = send_weights(SEND_PIECE_RISE, age, elapsed)
+    let grow = send_weights(SEND_PIECE_GROW, age, elapsed)
+    let w = grow.value(from.w, aim.w, end.w)
+    let h = grow.value(from.h, aim.h, end.h)
+    let cx = x.value(from.x + from.w * 0.5, aim.x + aim.w * 0.5, end.x + end.w * 0.5)
+    let cy = y.value(from.y + from.h * 0.5, aim.y + aim.h * 0.5, end.y + end.h * 0.5)
+    let original = send_picture(from, piece.aspect, true)
+    let aimed = send_picture(aim, piece.aspect, true)
+    let final = send_picture(end, piece.aspect, !flying)
+    let width = grow.value(original.w, aimed.w, final.w)
+    let height = grow.value(original.h, aimed.h, final.h)
+    let radius = if flying { grow.value(piece.start_radius, piece.start_radius, piece.end_radius) } else { piece.start_radius }
+    .Some(SendAttachmentFrame {
+        card: ui.Rect.new(cx - w * 0.5 + frame.ride_x, cy - h * 0.5 + frame.ride_y, w, h)
+        picture: ui.Size { w: width, h: height }
+        radius
+        opacity
+        crossfade: if flying && piece.aspect <= 0.0 { fade } else { 0.0 }
+    })
+}
+
+fn send_progress(elapsed_ms: u64) -> f32 {
+    0.12 + 0.78 * send_fade(elapsed_ms, 0, 12000)
+}
+
+priv const SEND_INSET_X: f32 = 12.0
+priv const SEND_INSET_Y: f32 = 8.0
+priv const SEND_STAGE_MS: u64 = 2000
+priv const SEND_WINDOW_MS: u64 = 2500
+priv const SEND_FILL_MS: u64 = 100
+priv const SEND_FADE_MS: u64 = 200
+priv const SEND_RISE: SendSpring = SendSpring { response: 0.4, damping: 0.74 }
+priv const SEND_SLIDE: SendSpring = SendSpring { response: 0.15, damping: 1.0 }
+priv const SEND_CONTENT: SendSpring = SendSpring { response: 0.25, damping: 1.0 }
+priv const SEND_PIECE_RISE: SendSpring = SendSpring { response: 0.38, damping: 0.86 }
+priv const SEND_PIECE_SLIDE: SendSpring = SendSpring { response: 0.5, damping: 0.92 }
+priv const SEND_PIECE_GROW: SendSpring = SendSpring { response: 0.45, damping: 0.9 }
+
+priv fn SendSource.visible(source: SendSource) -> ui.Rect {
+    let text = source.text
+    let editor = source.editor
+    let x = std.num.max(text.x, editor.x)
+    let y = std.num.max(text.y, editor.y)
+    let w = std.num.min(text.right(), editor.right()) - x
+    let h = std.num.min(text.bottom(), editor.bottom()) - y
+    if w <= 0.0 || h <= 0.0 { return text }
+    ui.Rect.new(x, y, w, h)
+}
+
+priv fn SendMotion.lift(mut m: SendMotion, now: u64, target: SendTarget) -> SendNotice {
+    let offset = target.viewport_bottom - target.bottom_spacer + 48.0 - target.row.y
+    if offset <= 1.0 { return m.finish() }
+    m.staged = .None
+    m.phase = .Lifting { at: now, offset }
+    .Started
+}
+
+priv fn SendMotion.finish(mut m: SendMotion) -> SendNotice {
+    let started = m.phase is .Flying || m.phase is .Lifting
+    m.phase = .Landed
+    m.staged = .None
+    m.rides.clear()
+    if started { return .Completed }
+    .StartedAndCompleted
+}
+
+priv fn SendMotion.expired(m: SendMotion, now: u64) -> bool {
+    match m.phase {
+        .Waiting => m.received is .Some(at) && send_age(now, at) > SEND_WINDOW_MS
+        .Lifting { at, .. } => SEND_RISE.settled(send_age(now, at))
+        .Flying { at, target } => {
+            let age = send_age(now, at)
+            let pieces_only = target.attachments && target.bubble is .None
+            let bubble_done = pieces_only || SEND_RISE.settled(age)
+            let pieces_done = SEND_PIECE_SLIDE.settled(age) && SEND_PIECE_RISE.settled(age) && SEND_PIECE_GROW.settled(age)
+            bubble_done && (!target.attachments || pieces_done)
+        }
+        .Idle | .Background | .Mounted { .. } | .Landed => false
+    }
+}
+
+priv fn SendMotion.fly(m: SendMotion, mut frame: SendFrame, stage: SendStage, target: SendTarget, now: u64, age: u64) {
+    frame.flight_age = .Some(age)
+    frame.row_opacity = 0.0
+    frame.ride_x = m.dx
+    frame.ride_y = m.dy
+    for shift in m.rides {
+        let left = SEND_CONTENT.left(send_age(now, shift.at))
+        frame.ride_x += shift.x * left
+        frame.ride_y += shift.y * left
+    }
+    if target.bubble is .None {
+        frame.opacity = 1.0 - send_fade(age, 0, SEND_FADE_MS)
+        if target.attachments { return }
+        frame.row_opacity = 1.0
+        if stage.predicted is .None {
+            let left = SEND_RISE.left(age)
+            frame.bubble = .None
+            frame.row_scale = 1.0 - 0.04 * left
+            frame.row_dx = frame.ride_x - m.dx
+            frame.row_dy = (stage.source.editor.bottom() - target.row.bottom()) * left + frame.ride_y - m.dy
+            return
+        }
+    }
+    let from = stage.source.start()
+    let aim = if stage.predicted is .Some(p) { p } else { from }
+    let end = if target.bubble is .Some(b) { b } else { target.row }
+    let rect = send_morph(from, aim, end, send_age(now, stage.at), age)
+    if target.bubble is .None {
+        frame.row_dx = rect.x - end.x + frame.ride_x - m.dx
+        frame.row_dy = rect.y - end.y + frame.ride_y - m.dy
+    }
+    if stage.source.accent && stage.predicted is .None { frame.fill = send_fade(age, 0, SEND_FILL_MS) }
+    frame.bubble = .Some(ui.Rect.new(rect.x + frame.ride_x, rect.y + frame.ride_y, rect.w, rect.h))
+}
+
+priv fn send_morph(from: ui.Rect, aim: ui.Rect, end: ui.Rect, age: u64, elapsed: u64) -> ui.Rect {
+    let slide = send_weights(SEND_SLIDE, age, elapsed)
+    let rise = send_weights(SEND_RISE, age, elapsed)
+    ui.Rect.new(slide.value(from.x, aim.x, end.x), rise.value(from.y, aim.y, end.y),
+        slide.value(from.w, aim.w, end.w), slide.value(from.h, aim.h, end.h))
+}
+
+priv fn send_picture(rect: ui.Rect, aspect: f32, fill: bool) -> ui.Size {
+    if aspect <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 { return ui.Size { w: rect.w, h: rect.h } }
+    if (rect.w / rect.h > aspect) == fill { return ui.Size { w: rect.w, h: rect.w / aspect } }
+    ui.Size { w: rect.h * aspect, h: rect.h }
+}
+
+@derive(Copy) priv struct SendWeights {
+    initial: f32
+    correction: f32
+}
+
+priv fn send_weights(spring: SendSpring, age: u64, elapsed: u64) -> SendWeights {
+    SendWeights { initial: spring.left(age), correction: spring.left(elapsed) }
+}
+
+priv fn SendWeights.value(weights: SendWeights, from: f32, aim: f32, end: f32) -> f32 {
+    end + (from - aim) * weights.initial + (aim - end) * weights.correction
+}
+
+@derive(Copy) priv struct SendSpring {
+    response: f64
+    damping: f64
+}
+
+priv fn SendSpring.settled(spring: SendSpring, age: u64) -> bool {
+    let t = age.to_f64() / 1000.0
+    let omega = std.f64.TAU / spring.response
+    let z = spring.damping
+    if z == 1.0 {
+        let step = std.f64.floor(t * 240.0) / 240.0
+        return (1.0 + omega * step) * std.f64.exp(-omega * step) <= 0.002
+    }
+    let amplitude = 1.0 / std.f64.sqrt(1.0 - z * z)
+    t >= std.f64.ln(amplitude / 0.002) / (z * omega)
+}
+
+priv fn SendSpring.left(spring: SendSpring, age: u64) -> f32 {
+    if age == 0 { return 1.0 }
+    if spring.settled(age) { return 0.0 }
+    let t = std.f64.TAU / spring.response * (age.to_f64() / 1000.0)
+    let z = spring.damping
+    let decay = std.f64.exp(-z * t)
+    if z == 1.0 { return ((1.0 + t) * decay).to_f32() }
+    let frequency = std.f64.sqrt(1.0 - z * z)
+    let (sine, cosine) = std.f64.sin_cos(frequency * t)
+    (decay * (cosine + z / frequency * sine)).to_f32()
+}
+
+priv fn send_age(now: u64, at: u64) -> u64 {
+    std.u64.saturating_sub(now, at)
+}
+
+priv fn send_fade(age: u64, delay: u64, duration: u64) -> f32 {
+    if age <= delay { return 0.0 }
+    if age - delay >= duration { return 1.0 }
+    let x = (age - delay).to_f64() / duration.to_f64()
+    let low: f64 = 0.0
+    let high: f64 = 1.0
+    for _ in 0..24u64 {
+        let t = (low + high) * 0.5
+        let position = t * t * (1.74 - 0.74 * t)
+        if position < x { low = t } else { high = t }
+    }
+    (high * high * (3.0 - 2.0 * high)).to_f32()
+}

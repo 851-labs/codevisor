@@ -131,7 +131,7 @@ priv fn tab_option(s: State, page: TabPage, index: u64, width: f32, mut v: ui.Vi
     let version = page.version
     let generation = s.generation
     let primary = if active { 0xffffff } else { s.colors.label }
-    let hint = if active { 0xffffff } else { s.colors.inactive }
+    let hint = command_detail_ink(s.colors, active)
     let style = v.style(ui.Style {
         bg: .Some(if active { ink(command_accent(s.colors)) } else { ui.Color.clear() })
         radius: 5.0, clip_children: true
@@ -140,10 +140,7 @@ priv fn tab_option(s: State, page: TabPage, index: u64, width: f32, mut v: ui.Vi
     v.row("row-${index}", ui.Box { h: .Fixed(24.0), pad, align: .Center, gap: 7.0, style }) { mut v =>
         v.on_click(.NewTab { generation, action: .Pick { version, index } })
         describe_choice(mut v, item.title, active)
-        if s.command_icons.lookup(item.glyph, active) is .Some(icon) {
-            v.image("icon", ui.Size { w: 18.0, h: 18.0 }, icon)
-            v.decorative()
-        } else { symbol(mut v, "icon", item.glyph, 13.0, 18.0, hint) }
+        symbol(mut v, "icon", item.glyph, 13.0, 18.0, hint)
         compact(mut v, "title", item.title, 13.0, ui.FACE_REGULAR, width - 46.0, primary)
     }
     v.on_input(|move event| {

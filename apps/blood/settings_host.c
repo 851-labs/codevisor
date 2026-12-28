@@ -11,8 +11,10 @@ uint64_t codevisor_settings_intent(uint64_t host) {
     return 0;
 }
 
-void codevisor_configure_menu(uint64_t host) {
+void codevisor_configure_menu(uint64_t host, const uint8_t *path, uint64_t length) {
     (void)host;
+    (void)path;
+    (void)length;
 }
 
 void codevisor_release_menu(uint64_t host) {

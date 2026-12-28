@@ -1,0 +1,168 @@
+namespace codevisor
+
+struct SendPieces {
+    priv cards: Vec<SendPiece> = []
+    priv count: u64 = 0
+    priv route: str = ""
+    priv ticket: str = ""
+    priv confirmed: Option<u64> = .None
+}
+
+priv struct SendPiece {
+    slot: u64
+    id: str
+    name: str
+    size: ui.Size
+    motion: SendAttachment
+}
+
+fn capture_pieces(s: State, files: Vec<str>, strip: ui.Id, scene: ui.Scene<Msg>) -> SendPieces {
+    if files.is_empty() { return SendPieces {} }
+    let pieces = SendPieces { count: files.len(), route: s.reader.wanted.clone(), ticket: attachment_ticket(s) }
+    for slot in 0..files.len() {
+        let id = files[slot]
+        let .Some(i) = card_index(s.attachments, id) else { continue }
+        let item = s.attachments.cards[i]
+        let start = scene.rect_of(strip.child(id)) ?? ui.Rect.zero()
+        let size = ui.Size { w: item.file.width.to_f32(), h: item.file.height.to_f32() }
+        let photo = has_picture(item)
+        let motion = SendAttachment {
+            start, aspect: if photo { size.w / size.h } else { 0.0 }
+            start_radius: if photo { 12.0 } else { 8.0 }, end_radius: 16.0
+        }
+        pieces.cards.push(SendPiece { slot, id: id.clone(), name: item.file.name.clone(), size, motion: move motion })
+    }
+    move pieces
+}
+
+fn SendPieces.predict(mut pieces: SendPieces, mut landing: SendLanding, mut measure: ui.View<Msg>) {
+    if pieces.cards.is_empty() { return }
+    for i in 0..pieces.cards.len() {
+        let size = pieces.cards[i].sent_size(landing.max_width, mut measure)
+        pieces.cards[i].motion.predicted = .Some(landing.attachment(size))
+    }
+}
+
+fn SendPieces.aim(mut pieces: SendPieces, message: ui.Id, confirmed: Option<u64>, s: State, scene: ui.Scene<Msg>) {
+    pieces.confirmed = confirmed
+    let row = pieces.echo(s.reader)
+    for i in 0..pieces.cards.len() {
+        let piece = pieces.cards[i]
+        let target = Option<ui.Rect>.None
+        if confirmed is .None {
+            target = scene.rect_of(message.child(piece.id))
+        } else if row is .Some(j) && s.reader.reply is .Some(page) {
+            target = scene.rect_of(message.child(page.lines[j].files[piece.slot].id))
+        }
+        pieces.cards[i].motion.target = target
+    }
+}
+
+fn SendPieces.paint(pieces: SendPieces, s: State, frame: SendFrame, origin: ui.Rect, mut v: ui.View<Msg>) {
+    if frame.stage_age is .None || pieces.cards.is_empty() { return }
+    let row = pieces.echo(s.reader)
+    v.stack("pieces", ui.Box.fill()) { mut v =>
+        for piece in pieces.cards {
+            let start = piece.motion.start
+            if start.w <= 0.0 || start.h <= 0.0 { continue }
+            let .Some(sample) = frame.attachment(piece.motion) else { continue }
+            if sample.card.w <= 0.0 || sample.card.h <= 0.0 { continue }
+            let pad = ui.Insets { left: sample.card.x - origin.x, top: sample.card.y - origin.y }
+            v.col(piece.id, ui.Box { h: .Fill, pad }) { mut v =>
+                piece.paint_card(s, sample, row, mut v)
+            }
+        }
+    }
+    v.decorative()
+}
+
+priv fn attachment_ticket(s: State) -> str {
+    if s.opening is .Some(o) && o.target == s.active_draft { return o.request.ticket.clone() }
+    if s.active_draft is .Some(i) && i < s.drafts.len() && s.drafts[i].delivery is .Some(out) {
+        return out.request.ticket.clone()
+    }
+    if s.reader.reply is .Some(page) { return page.ticket.clone() }
+    s.navigation.launch.clone()
+}
+
+priv fn SendPiece.sent_size(piece: SendPiece, width: f32, mut measure: ui.View<Msg>) -> ui.Size {
+    if piece.motion.aspect > 0.0 { return attachment_size(piece.size.w, piece.size.h, width) }
+    ui.Size { w: sent_chip_width(piece.name, width, mut measure), h: 30.0 }
+}
+
+priv fn chip_name_width(width: f32) -> f32 {
+    std.num.clamp(width - 48.0, 0.0, 212.0)
+}
+
+priv fn SendPieces.echo(pieces: SendPieces, reader: Reader) -> Option<u64> {
+    let .Some(page) = reader.reply else { return .None }
+    if reader.superseded || !page.ok || page.archived || page.route != pieces.route || reader.wanted != page.route { return .None }
+    if pieces.ticket.is_empty() || page.confirmed != pieces.ticket { return .None }
+    let row = Option<u64>.None
+    for i in 0..page.lines.len() {
+        let line = page.lines[i]
+        if !line.user || line.outgoing != pieces.ticket { continue }
+        if row is .Some || line.files.len() != pieces.count { return .None }
+        if pieces.confirmed is .Some(index) && index != i { return .None }
+        for j in 0..line.files.len() {
+            if line.files[j].id.is_empty() { return .None }
+            for k in 0..j {
+                if line.files[j].id == line.files[k].id { return .None }
+            }
+        }
+        row = .Some(i)
+    }
+    row
+}
+
+priv fn SendPiece.texture(piece: SendPiece, s: State, row: Option<u64>) -> ui.ImageId {
+    let tray = s.attachments
+    if card_index(tray, piece.id) is .Some(i) {
+        let card = tray.cards[i]
+        if card.file.name == piece.name && has_picture(card) && !card.image.is_none() { return card.image }
+    }
+    let .Some(index) = row else { return ui.ImageId.none() }
+    let .Some(page) = s.reader.reply else { return ui.ImageId.none() }
+    let line = page.lines[index]
+    let file = line.files[piece.slot]
+    if known_image(tray, page.route, line.outgoing, file) is .Some(i) { return tray.sent[i].image }
+    if file.image && thumbnail_index(tray, page.route, file.preview) is .Some(i) { return tray.thumbnails[i].image }
+    ui.ImageId.none()
+}
+
+priv fn SendPiece.paint_card(piece: SendPiece, s: State, sample: SendAttachmentFrame, row: Option<u64>, mut v: ui.View<Msg>) {
+    let photo = piece.motion.aspect > 0.0
+    let image = if photo { piece.texture(s, row) } else { ui.ImageId.none() }
+    if photo && image.is_none() { return }
+    let colors = s.colors
+    let edge = if photo { ui.clamp01((piece.motion.end_radius - sample.radius) / 4.0) } else { 1.0 - sample.crossfade }
+    let face = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(colors.bubble, if photo { edge } else { 1.0 }))
+        border: .Some(ui.Color.from_rgb(colors.border, edge)), border_w: 1.0
+        radius: sample.radius, squircle: true, clip_children: true, opacity: ui.clamp01(sample.opacity)
+    })
+    let box = ui.Box { w: .Fixed(sample.card.w), h: .Fixed(sample.card.h), style: face }
+    v.stack("card", box) { mut v =>
+        if photo {
+            v.row("crop", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                v.image("picture", sample.picture, image)
+            }
+        } else {
+            file_snapshot(colors, piece.name, sample.card.w, false, 1.0 - sample.crossfade, mut v)
+            let name = if row is .Some(i) && s.reader.reply is .Some(page) { page.lines[i].files[piece.slot].name } else { piece.name }
+            file_snapshot(colors, name, sample.card.w, true, sample.crossfade, mut v)
+        }
+    }
+}
+
+priv fn file_snapshot(colors: Palette, name: str, width: f32, sent: bool, alpha: f32, mut v: ui.View<Msg>) {
+    if alpha <= 0.0 { return }
+    let style = v.style(ui.Style { opacity: alpha })
+    let pad = ui.Insets.xy(if sent { 12.0 } else { 10.0 }, 0.0)
+    let limit = if sent { chip_name_width(width) } else { ui.nonneg_f32(width - 44.0) }
+    let box = ui.Box { h: .Fill, gap: 6.0, pad, align: .Center, style }
+    v.row(if sent { "chip" } else { "file" }, box) { mut v =>
+        symbol(mut v, "icon", "doc", if sent { 14.0 } else { 15.0 }, 18.0, colors.subtitle)
+        compact(mut v, "name", name, 12.0, ui.FACE_REGULAR, limit, colors.body)
+    }
+}

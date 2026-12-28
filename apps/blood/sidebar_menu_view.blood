@@ -214,11 +214,11 @@ priv fn sidebar_setting(s: State, mut v: ui.View<Msg>, page: SidebarPage, index:
     let checked = if group { sidebar_grouping(s) == by } else { item.shown(s) }
     let name = if group { group_name(by) } else { item.title() }
     let key = if group { by.value() } else { item.key() }
-    let icon = if group { ui.ImageId.none() } else {
+    let glyph = if group { by.glyph() } else {
         match item {
-            .Branch => s.sidebar_icons.git.branch
-            .PullRequest => s.sidebar_icons.git.request
-            _ => ui.ImageId.none()
+            .Branch => "git-branch"
+            .PullRequest => "git-pull-request"
+            _ => item.glyph()
         }
     }
     let action = if group { SidebarAction.Select { by } } else { SidebarAction.Set { item, shown: !checked } }
@@ -233,13 +233,7 @@ priv fn sidebar_setting(s: State, mut v: ui.View<Msg>, page: SidebarPage, index:
         describe_choice(mut v, name, checked)
         if checked { weighted_symbol(mut v, "check", "checkmark", 11.0, 12.0, 2, s.colors.primary) }
         else { v.spacer("space", .Fixed(12.0), .Fill) }
-        if icon.is_none() {
-            file_item_label(s.colors, mut v, name, if group { by.glyph() } else { item.glyph() })
-        } else {
-            v.image("symbol", ui.Size { w: 16.0, h: 16.0 }, icon)
-            v.decorative()
-            label(mut v, "title", name, 13.0, ui.FACE_REGULAR, s.colors.primary)
-        }
+        file_item_label(s.colors, mut v, name, glyph)
     }
     v.on_input(|move ev| {
         if ev.kind is .Move && !active { return .Send(.SidebarMenu { action: .Hover { page, index } }) }

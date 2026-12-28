@@ -21,12 +21,12 @@ priv fn expect_source_toggle(scene: ui.Scene<Msg>, title: str, glyph: str, check
     let item = source_menu_id().child(title)
     let face = item.child("face")
     assert declared_text(scene, face.child("title")) == title
-    assert declared_text(scene, face.child("symbol")) == glyph
+    expect_mark(scene, face.child("symbol"), glyph, 13.0)
     let .Some(node) = scene.a11y.node(item.child("button")) else { assert false; return }
     assert node.role == .Switch && (node.flags & ui.CHECKED != 0) == checked
     if !checked { assert scene.rect_of(face.child("check")) is .None; return }
 
-    assert declared_text(scene, face.child("check")) == "checkmark"
+    expect_mark(scene, face.child("check"), "checkmark", 12.0)
     let .Some(text) = scene.rect_of(face.child("title")) else { assert false; return }
     let .Some(mark) = scene.rect_of(face.child("check")) else { assert false; return }
     let .Some(button) = scene.rect_of(item.child("button")) else { assert false; return }

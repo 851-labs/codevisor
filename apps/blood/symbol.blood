@@ -1,22 +1,5 @@
 namespace codevisor
 
-@derive(Copy) struct SymbolStyle {
-    points: f32
-    weight: u8
-    side: u64
-    scale: u64
-}
-
-fn SymbolStyle.edge(spec: SymbolStyle) -> u64 {
-    if spec.side == 0 || spec.side > 64 || (spec.scale != 1 && spec.scale != 2) { return 0 }
-    if !(spec.points > 0.0 && spec.points <= spec.side.to_f32()) || spec.weight > 3u8 { return 0 }
-    spec.side * spec.scale
-}
-
-fn new_bot_image(mut window: ui.Window, art: Vec<u8>, tint: u32, table: Vec<u8>, slot: ui.ImageId) -> ui.ImageId needs { ui.WindowHost } {
-    tinted_mask_image(mut window, art, 36, tint, table, slot)
-}
-
 fn tinted_mask_image(mut window: ui.Window, art: Vec<u8>, side: u64, tint: u32, table: Vec<u8>, slot: ui.ImageId) -> ui.ImageId needs { ui.WindowHost } {
     if side == 0 || side > 64 || art.len() != side * side || table.len() != 256 { return ui.ImageId.none() }
     let rgba = Vec.with_capacity<u8>(art.len() * 4)
@@ -42,75 +25,4 @@ fn template_coverage(backdrop: ui.Color, tint: ui.Color) -> Vec<u8> {
         table.push((alpha * 255.0 + 0.5).to_u8())
     }
     move table
-}
-
-fn template_image(mut window: ui.Window, name: str, style: SymbolStyle, color: u32, table: Vec<u8>, slot: ui.ImageId) -> ui.ImageId needs { ui.WindowHost, SystemAppearance } {
-    let image = replace_template(mut window, name, style, color, table, slot)
-    if image.is_none() && !slot.is_none() { window.release_image(slot) }
-    image
-}
-
-priv fn replace_template(mut window: ui.Window, name: str, style: SymbolStyle, color: u32, table: Vec<u8>, slot: ui.ImageId) -> ui.ImageId needs { ui.WindowHost, SystemAppearance } {
-    let edge = style.edge()
-    if edge == 0 || table.len() != 256 || name.is_empty() || name.len() > 128 { return ui.ImageId.none() }
-    let length = edge * edge * 4
-    let buffer = std.buf.filled<u8>(length, 0u8)
-    let pixels = std.buf.slice_mut<u8>(mut buffer, 0, length)
-    if SystemAppearance.symbol(std.bytes.of_str(name), style.points, style.weight.to_u64(), style.side, style.scale, mut pixels) == 0 {
-        return ui.ImageId.none()
-    }
-    let channels = ui.rgb_bytes(color)
-    for i in 0..(edge * edge) {
-        let index = i * 4
-        let coverage = pixels[index + 3].to_u64()
-        pixels[index] = channels[0]
-        pixels[index + 1] = channels[1]
-        pixels[index + 2] = channels[2]
-        pixels[index + 3] = table[coverage]
-    }
-    window.replace_image(slot, pixels, edge, edge)
-}
-
-struct TemplateImage {
-    side: u64 = 0
-    name: str = ""
-    scale: u64 = 0
-    backdrop: u32 = 0
-    tint: u32 = 0
-    points: f32 = 0.0
-    weight: u8 = 0u8
-    image: ui.ImageId = ui.ImageId.none()
-}
-
-fn TemplateImage.prepare(mut icon: TemplateImage, mut window: ui.Window, name: str, style: SymbolStyle, backdrop: u32, tint: u32) -> bool needs { ui.WindowHost, SystemAppearance } {
-    if icon.scale == style.scale && icon.tint == tint && icon.backdrop == backdrop &&
-        icon.name == name && icon.side == style.side && icon.points == style.points && icon.weight == style.weight { return false }
-    let coverage = template_coverage(ink(backdrop), ink(tint))
-    let image = template_image(mut window, name, style, tint, coverage, icon.image)
-    icon = TemplateImage { name: name.clone(), side: style.side, scale: style.scale, points: style.points, weight: style.weight, tint, backdrop, image }
-    true
-}
-
-fn TemplateImage.draw(icon: TemplateImage, mut v: ui.View<Msg>, key: str, side: f32, fallback: str, tint: u32) {
-    if icon.image.is_none() || icon.name != fallback {
-        symbol(mut v, key, fallback, 12.0, side, tint)
-    } else {
-        v.image(key, ui.Size { w: side, h: side }, icon.image)
-        v.decorative()
-    }
-}
-
-fn prepare_sidebar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
-    if s.drawer != .Sidebar && (!s.sidebar || s.compact_sidebar) { return false }
-    let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
-    let style = SymbolStyle { scale, points: 12.0, side: 16, weight: 0u8 }
-    let changed = if s.bots { false } else { prepare_list_icons(mut s, mut window, scale) }
-    let tint = sidebar_detail(s.colors, false)
-    if !s.navigation.machine.is_empty() && !s.navigation.workspaces.is_empty() {
-        changed = s.machine_icon.prepare(mut window, s.navigation.symbol, style, s.colors.panel, tint) || changed
-    }
-    if updates_visible(s.navigation) {
-        changed = s.update_icon.prepare(mut window, "arrow.down.circle", SymbolStyle { side: 14, ..style }, s.colors.panel, tint) || changed
-    }
-    changed
 }

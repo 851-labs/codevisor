@@ -287,7 +287,8 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     defer stop_gestures(window)
     state.html.enabled = live && HtmlHost.available() == 1
     defer stop_html(host)
-    SettingsHost.configure(host)
+    let status_mark = mark_path("chevron.left.forwardslash.chevron.right")
+    SettingsHost.configure(host, std.bytes.of_str(status_mark))
     defer SettingsHost.release(host)
     state.settings.server.connected = live
     state.transfers.native = live && SystemAppearance.file_actions() == 1
@@ -378,6 +379,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         pipeline.check(mut window, mut scene)
         if live && syntax.tick(mut state, jobs, results) { scene.invalidate() }
+        begin_send_frame(mut state, mut scene, now / 1000000)
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
         if sync_html(mut state, window, scene) {
             scene.invalidate()

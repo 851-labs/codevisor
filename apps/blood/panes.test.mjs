@@ -4,7 +4,7 @@ import { createRequire } from "node:module"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { newBotMask, pageArt } from "./artwork.mjs"
+import { harnessArt, pageArt } from "./artwork.mjs"
 import { projectNavigation } from "./worktree.mjs"
 
 const page = {
@@ -98,17 +98,13 @@ test("stored page artwork is bounded, checked and shared by identical references
   assert.ok(!JSON.stringify(workspaces).includes(hash))
 })
 
-test("the New Bot mask keeps the mascot outline and cuts the plus out of its badge", async () => {
-  const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
-  const mask = await newBotMask(sharp, fileURLToPath(new URL("../../", import.meta.url)))
-  const side = 36
-  const alpha = (x, y) => mask[y * side + x]
-  assert.equal(mask.length, side * side)
-  assert.equal(alpha(0, 0), 0)
-  assert.equal(alpha(3, 21), 255)
-  assert.equal(alpha(26, 8), 0)
-  assert.equal(alpha(26, 5), 0)
-  assert.equal(alpha(29, 8), 0)
-  assert.equal(alpha(30, 12), 255)
-  assert.equal(alpha(24, 17), 0)
+test("harness logos use one 32px alpha mask per harness without extra symbol data", async () => {
+  const repo = fileURLToPath(new URL("../../", import.meta.url))
+  const { harnesses, artwork, ...extra } = await harnessArt(repo)
+  assert.deepEqual(extra, {})
+  assert.equal(artwork.length, harnesses.length)
+  const codex = artwork[harnesses.indexOf("codex")]
+  assert.equal(codex?.length, 32 * 32)
+  assert.ok(codex.includes(0))
+  assert.ok(codex.some((alpha) => alpha > 0))
 })

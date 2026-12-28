@@ -1,0 +1,189 @@
+namespace codevisor
+
+priv struct LabTest {
+    lab: Lab
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn LabTest.step(mut app: LabTest) {
+    let _ = app.scene.step_with(app.lab, mut app.shell, ui.OutlineText {}, lab_draw)
+}
+
+priv fn LabTest.input(mut app: LabTest, event: ui.Input) {
+    app.scene.input_with(mut app.lab, event, lab_draw, lab_on)
+    app.step()
+}
+
+priv fn LabTest.press(mut app: LabTest, id: ui.Id) {
+    assert app.scene.rect_of(id) is .Some
+    app.input(.Activate { id })
+}
+
+priv fn lab_test(page: LabPage, width: f32 = 1120.0) -> LabTest {
+    let app = LabTest {
+        lab: Lab { page }
+        scene: ui.Scene.new<Msg>(width, 760.0)
+    }
+    app.scene.prefer(.Instant)
+    app.step()
+    move app
+}
+
+test "Playground Send clears its whole editor and stages one local message with no reader or retained selection" {
+    let app = lab_test(.Composer)
+    let root = ui.key("lab").child("workspace").child("composer")
+    let input = root.child("stage").child("dock").child("card").child("content").child("input")
+    app.press(root.child("draft").child("example"))
+    let sent = app.lab.app.draft.doc.to_str()
+    assert !sent.is_empty() && app.scene.focused() == input
+    let stale = Msg.Start { revision: app.lab.app.draft.doc.rev(), ticket: "playground" }
+    app.scene.input_with(mut app.lab, .Key { key: .Enter, mods: ui.Mods {} }, lab_draw, lab_on)
+    app.step()
+    assert app.lab.flight.sent == sent && app.lab.flight.playing
+    assert app.lab.app.draft.value().is_empty()
+    assert app.scene.focused() == input && app.lab.app.opening is .None && app.lab.app.reader.wanted.is_empty()
+    assert lab_tick(mut app.lab, 100)
+    let _ = lab_on(mut app.lab, move stale, ui.Cmds.new<Msg>())
+    assert app.lab.flight.elapsed == 100
+    assert lab_tick(mut app.lab, 900) && !app.lab.flight.playing
+    assert !lab_tick(mut app.lab, 1000)
+    app.press(root.child("draft").child("clear"))
+    assert app.lab.flight.sent.is_empty() && app.lab.app.draft.doc.len() == 0
+}
+
+test "Playground filtering, resizing, and theme selection keep the chosen icon and leave the app offline" {
+    let app = lab_test(.Marks)
+    let root = ui.key("lab").child("workspace")
+    let bar = root.child("bar")
+    let search = bar.child("lookup").child("input")
+    app.scene.input_with(mut app.lab, .Focus { id: search }, lab_draw, lab_on)
+    app.scene.input_with(mut app.lab, .Commit { text: "photo" }, lab_draw, lab_on)
+    app.step()
+    let grid = root.child("marks")
+    assert app.scene.rect_of(grid.child("Controls")) is .None
+    let icon = grid.child("Files and media").child("row-0").child("photo")
+    app.press(icon.child("button"))
+    assert app.lab.marks.selected == "photo"
+    let details = grid.child("sample").child("preview").child("details")
+    app.press(details.child("sizes").child("32 pt"))
+    assert app.lab.marks.points == 32
+    let dark = app.lab.app.colors.dark
+    app.press(bar.child("theme").child("button"))
+    assert app.lab.app.colors.dark != dark && app.lab.marks.query == "photo"
+    assert app.lab.marks.selected == "photo" && !app.lab.app.settings.persist
+    assert app.lab.app.opening is .None && app.lab.app.reader.wanted.is_empty()
+}
+
+test "Playground playback supports pause and scrubbing with no more draws after ending" {
+    let app = lab_test(.Motion, 480.0)
+    let panel = ui.key("lab").child("workspace").child("motion")
+    let controls = panel.child("player")
+    app.press(controls.child("play"))
+    assert lab_tick(mut app.lab, 50) && app.lab.flight.elapsed == 50
+    app.press(controls.child("hold"))
+    assert !lab_tick(mut app.lab, 110) && app.lab.flight.elapsed == 50
+    app.press(panel.child("samples").child("at-150"))
+    assert app.lab.flight.elapsed == 150 && !app.lab.flight.playing
+    app.press(controls.child("speed"))
+    app.press(controls.child("hold"))
+    assert lab_tick(mut app.lab, 310) && app.lab.flight.elapsed == 200
+    app.lab.reduced = true
+    app.press(controls.child("play"))
+    assert !app.lab.flight.playing && app.lab.flight.elapsed == 760
+    assert !lab_tick(mut app.lab, 1600)
+}
+
+priv fn expect_lab_focus(scene: ui.Scene<Msg>, button: ui.Id) {
+    assert scene.focused() == button && scene.focus_visible()
+    let .Some(node) = scene.slab.v.decl.find(button) else { assert false; return }
+    assert scene.slab.shown.focus_anchor == node
+    assert appearance_node(scene, button).focus_for == button
+}
+
+priv fn expect_lab_tab_contrast(scene: ui.Scene<Msg>, tab: ui.Id) {
+    let decl = scene.slab.v.decl
+    let .Some(bg) = appearance_node(scene, tab).bg else { assert false; return }
+    let .Some(mark) = decl.find(tab.child("row").child("mark")) else { assert false; return }
+    for canvas in decl.canvases {
+        if canvas.node != mark { continue }
+        assert canvas.to > canvas.from
+        let rgba = std.simd.f16x4.to_array(decl.strokes[canvas.from.to_u64()].ink)
+        let fg = ui.Color { r: rgba[0].to_f32(), g: rgba[1].to_f32(), b: rgba[2].to_f32(), a: rgba[3].to_f32() }
+        let light = std.num.max(luminance(fg), luminance(bg))
+        let dark = std.num.min(luminance(fg), luminance(bg))
+        assert fg.a == 1.0 && (light + 0.05) / (dark + 0.05) >= 3.0
+        return
+    }
+    assert false
+}
+
+test "Compact Playground navigation shows focus and keeps selected icons legible in both themes" {
+    let app = lab_test(.Controls, 800.0)
+    let tabs = ui.key("lab").child("sidebar")
+    let selected = tabs.child("controls")
+    let theme = ui.key("lab").child("workspace").child("bar").child("theme").child("button")
+    for dark in [false, true] {
+        if app.lab.app.colors.dark != dark { app.input(.Activate { id: theme }) }
+        assert app.lab.app.colors.dark == dark
+        app.input(.Focus { id: tabs.child("marks").child("button") })
+        app.input(.Key { key: .Tab })
+        expect_lab_focus(app.scene, selected.child("button"))
+        expect_lab_tab_contrast(app.scene, selected)
+    }
+}
+
+test "Playground clear buttons show keyboard focus while enabled" {
+    let app = lab_test(.Marks)
+    let workspace = ui.key("lab").child("workspace")
+    let lookup = workspace.child("bar").child("lookup")
+    app.input(.Focus { id: lookup.child("input") })
+    app.input(.Commit { text: "photo" })
+    app.input(.Key { key: .Tab })
+    expect_lab_focus(app.scene, lookup.child("clear").child("button"))
+
+    app.input(.Activate { id: ui.key("lab").child("sidebar").child("materials").child("button") })
+    let content = workspace.child("materials").child("samples").child("composer").child("stage").child("card").child("content")
+    let tools = content.child("tools")
+    let clear = tools.child("clear").child("button")
+    assert app.scene.a11y.node(clear) is .Some(node) && node.flags & ui.DISABLED != 0
+    app.input(.Focus { id: content.child("label") })
+    app.input(.Commit { text: "Glass" })
+    app.input(.Focus { id: tools.child("star").child("button") })
+    app.input(.Key { key: .Tab })
+    expect_lab_focus(app.scene, clear)
+}
+
+test "Controls arrows move focus with the mode even when the destination is already selected" {
+    for width in [480.0f32, 1120.0f32] {
+        let app = lab_test(.Controls, width)
+        let page = ui.key("lab").child("workspace").child("controls")
+        let row = if width == 480.0 { page } else { page.child("choices") }
+        let modes = row.child("selection").child("header").child("picker").child("mode").child("segments")
+        let code = modes.child("Code").child("button")
+        let bots = modes.child("Bots").child("button")
+        app.input(.Focus { id: bots })
+        app.input(.Key { key: .Right })
+        assert !app.lab.app.bots && app.scene.focused() == code
+        app.input(.Key { key: .Left })
+        assert app.lab.app.bots && app.scene.focused() == bots
+        app.input(.Key { key: .Enter })
+        assert app.lab.app.bots && app.scene.focused() == bots
+        app.input(.Key { key: .Right })
+        assert !app.lab.app.bots && app.scene.focused() == code
+    }
+}
+
+test "Materials announces selection on the focused glyph button and clears the previous selection" {
+    let app = lab_test(.Materials)
+    let samples = ui.key("lab").child("workspace").child("materials").child("samples")
+    let tools = samples.child("composer").child("stage").child("card").child("content").child("tools")
+    let sparkles = tools.child("sparkles").child("button")
+    let leaf = tools.child("leaf").child("button")
+    assert app.scene.a11y.speak(sparkles) == "Use sparkles, button, selected"
+    app.input(.Focus { id: leaf })
+    app.input(.Key { key: .Enter })
+    assert app.scene.focused() == leaf && app.scene.a11y.speak(leaf) == "Use leaf, button, selected"
+    assert app.scene.a11y.speak(sparkles) == "Use sparkles, button"
+    assert app.scene.a11y.node(sparkles) is .Some(node) && node.flags & ui.SELECTABLE != 0
+}

@@ -1,0 +1,118 @@
+namespace codevisor
+
+priv struct MaterialsScene {
+    lab: Lab = Lab { page: .Materials }
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn draw_materials_page(lab: Lab, mut v: ui.View<Msg>) {
+    let width = v.width()
+    v.col("page", ui.Box { gap: 18.0 }) { mut v =>
+        lab_materials(lab, width, mut v)
+    }
+}
+
+priv fn materials_scene(width: f32) -> MaterialsScene {
+    let app = MaterialsScene { scene: ui.Scene.new<Msg>(width, 940.0) }
+    app.scene.prefer(.Instant)
+    app.step()
+    move app
+}
+
+priv fn MaterialsScene.step(mut app: MaterialsScene) {
+    let _ = app.scene.step_with(app.lab, mut app.shell, ui.OutlineText {}, draw_materials_page)
+}
+
+priv fn MaterialsScene.input(mut app: MaterialsScene, event: ui.Input) {
+    app.scene.input_with(mut app.lab, event, draw_materials_page, lab_on)
+    app.step()
+}
+
+priv fn MaterialsScene.style(app: MaterialsScene, id: ui.Id) -> ui.Style {
+    let .Some(node) = app.scene.slab.v.decl.find(id) else { assert false; return ui.Style {} }
+    app.scene.slab.v.decl.style_of(node.to_u64())
+}
+
+priv fn MaterialsScene.rect(app: MaterialsScene, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert rect.w > 0.0 && rect.h > 0.0
+    rect
+}
+
+test "Materials changes the glass finish independently of the frosted backdrop picker" {
+    let app = materials_scene(872.0)
+    let page = ui.key("page")
+    let art = page.child("landscape")
+    let lens = art.child("position").child("lens")
+    let bar = art.child("controls").child("bar")
+    let toolbar = bar.child("plates").child("toolbar")
+    let picker = page.child("samples").child("menu").child("stage").child("picker")
+    let dusk = app.style(art).gradient
+    let glass = app.style(lens)
+    assert glass.glass is .Pill && glass.frost == 1.0 && glass.overlay && !glass.blocks_input
+    app.input(.Activate { id: bar.child("buttons").child("finish").child("Clear") })
+    assert app.style(lens).glass is .Pill && app.style(lens).frost == 0.0
+    assert app.style(picker).frost == 1.0 && app.style(picker).overlay && !app.style(picker).blocks_input
+
+    app.input(.Activate { id: picker.child("Bloom") })
+    assert app.style(art).gradient != dusk && app.style(lens).frost == 0.0
+    let cycle = toolbar.child("cycle").child("arrows")
+    assert declared_text(app.scene, cycle.child("current").child("name")) == "Bloom"
+    app.input(.Activate { id: cycle.child("next").child("button") })
+    assert app.style(art).gradient == dusk
+    assert app.scene.rect_of(picker.child("Dusk").child("check")) is .Some
+    assert app.scene.rect_of(picker.child("Bloom").child("check")) is .None
+}
+
+test "Materials keeps the glass above the compact toolbar and rolls back a cancelled drag" {
+    let app = materials_scene(360.0)
+    let page = ui.key("page")
+    let art = page.child("landscape")
+    let lens = art.child("position").child("lens")
+    let bar = art.child("controls").child("bar")
+    assert app.rect(page.child("composer")).y >= app.rect(page.child("menu")).bottom()
+    assert app.rect(bar.child("buttons")).right() <= app.rect(bar.child("plates")).x
+    assert app.rect(bar.child("plates")).right() <= 360.0
+
+    let initial = app.rect(lens)
+    let x = initial.x + initial.w * 0.5
+    let y = initial.y + initial.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.style(lens).frost == 0.0 && app.rect(lens) == initial
+    app.input(.Down { x, y })
+    app.input(.Move { x: x + 20.0, y: y + 12.0 })
+    assert app.rect(lens).x > initial.x && app.rect(lens).y > initial.y
+    app.input(.Cancel)
+    assert app.rect(lens) == initial
+    app.input(.Down { x, y })
+    app.input(.Up { x: 550.0, y: 450.0 })
+    let moved = app.rect(lens)
+    assert app.style(lens).frost == 0.0
+    assert moved.x > initial.x && moved.right() <= app.rect(art).right()
+    assert moved.y > initial.y && moved.bottom() < app.rect(bar).y
+    app.input(.Focus { id: lens })
+    app.input(.Key { key: .Left })
+    assert app.rect(lens).x < moved.x
+}
+
+test "Materials edits the glass label in the composer frame without changing the app draft" {
+    let app = materials_scene(872.0)
+    let page = ui.key("page")
+    let art = page.child("landscape")
+    let title = art.child("position").child("lens").child("copy").child("label")
+    let card = page.child("samples").child("composer").child("stage").child("card")
+    let content = card.child("content")
+    assert declared_text(app.scene, title) == "Liquid Glass"
+    app.input(.Focus { id: content.child("label") })
+    app.input(.Commit { text: "Été" })
+    assert declared_text(app.scene, title) == "Été"
+    app.input(.Activate { id: content.child("tools").child("leaf").child("button") })
+    assert app.lab.materials.glyph == "leaf" && app.lab.app.draft.value().is_empty()
+    let toolbar = art.child("controls").child("bar").child("plates").child("toolbar")
+    app.input(.Activate { id: toolbar.child("reset").child("button") })
+    assert app.lab.materials.glyph == "sparkles" && app.lab.materials.label.is_empty()
+    assert app.scene.a11y.speak(art.child("position").child("lens")).contains("Liquid Glass")
+    assert declared_text(app.scene, title) == "Liquid Glass"
+}

@@ -1,0 +1,197 @@
+namespace codevisor
+
+struct Sending {
+    ticket: str
+    text: str
+    files: Vec<str>
+    route: str
+    generation: u64
+    target: Option<u64>
+    launch: bool
+    motion: SendMotion = SendMotion {}
+    pieces: SendPieces = SendPieces {}
+    copy: SendText = SendText { size: ui.Size { w: 0.0, h: 0.0 }, lines: [] }
+    pane: ui.Rect = ui.Rect.zero()
+    started: Option<u64> = .None
+    now: u64 = 0
+    shift: Option<SendShift> = .None
+    position: f32 = 0.0
+    scrolling: bool = false
+}
+
+fn stage_send(mut s: State, ticket: str, text: str, files: Vec<str>, launch: bool) {
+    s.sending = .None
+    if s.bots || ticket.is_empty() { return }
+    s.sending = .Some(Sending {
+        ticket: ticket.clone(), text: text.clone(), files: files.clone(), route: s.reader.wanted.clone()
+        generation: s.generation, target: s.active_draft, launch, motion: SendMotion { reduced: s.pulse.reduced }
+    })
+}
+
+fn Sending.current(send: Sending, s: State) -> bool {
+    !s.bots && s.generation == send.generation && s.reader.wanted == send.route && s.active_draft == send.target
+}
+
+priv fn Sending.pending(send: Sending, s: State) -> bool {
+    if send.launch {
+        return s.opening is .Some(o) && o.target == send.target && o.request.ticket == send.ticket && busy_start(s)
+    }
+    send.target is .Some(i) && i < s.drafts.len() && s.drafts[i].delivery is .Some(out) &&
+        out.request.ticket == send.ticket && out.progress == .Sending
+}
+
+priv fn Sending.capture(mut send: Sending, s: State, mut scene: ui.Scene<Msg>) {
+    send.started = .Some(send.now)
+    defer { let _ = send.motion.receive(send.now) }
+    if send.motion.reduced { return }
+    let .Some(pane) = scene.rect_of(center_id()) else { return }
+    let .Some(editor) = scene.rect_of(draft_id(send.target)) else { return }
+    send.pane = pane
+    let width = transcript_width(pane.w)
+    let body = if send.target is .Some(i) { "draft-${i}" } else { "form" }
+    let content = center_id().child(body).child("card").child("content")
+    send.pieces = capture_pieces(s, send.files, content.child("attachments"), scene)
+    send.copy = measure_send(mut scene.slab.v, send.text, width)
+    let text = measure_send(mut scene.slab.v, send.text, editor.w + 64.0)
+    let size = text.size
+    let field = editor
+    if scene.rect_of(content.child("top-inset")) is .Some(top) &&
+        scene.rect_of(content.child("bottom-inset")) is .Some(bottom) && bottom.y > top.bottom() {
+        field.y = top.bottom()
+        field.h = bottom.y - field.y
+    }
+    let area = ui.Rect.new(field.x, field.y, size.w - 24.0, std.num.min(field.h, size.h - 16.0))
+    let source = SendSource { editor: field, text: area, line_height: PROMPT_LINE_HEIGHT, accent: true }
+    let prediction = Option<ui.Rect>.None
+    if send.launch && SendLanding.new_chat(pane) is .Some(landing) {
+        let end = landing
+        send.pieces.predict(mut end, mut scene.slab.v)
+        if !send.text.is_empty() { prediction = .Some(source.predicted(end, send.copy.size.h - 16.0)) }
+    }
+    send.motion.stage(send.now, source, prediction, send.launch)
+}
+
+priv fn delivery_time(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
+    let .Some(flight) = s.flight else { return }
+    let before = flight.elapsed
+    let start = flight.started ?? now
+    flight.started = .Some(start)
+    flight.elapsed = std.u64.saturating_sub(now, start)
+    s.flight = .Some(flight)
+    if s.active_draft == .Some(flight.index) && !s.bots && flight.elapsed >= 1000 && before < 12000 &&
+        (before < 1000 || before / 64 != flight.elapsed / 64) { scene.invalidate() }
+}
+
+fn begin_send_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
+    delivery_time(mut s, mut scene, now)
+    let .Some(send) = std.mem.replace(mut s.sending, .None) else { return }
+    if !send.current(s) || send.motion.reduced != s.pulse.reduced {
+        let _ = send.motion.interrupt()
+        scene.invalidate()
+        return
+    }
+    send.now = now
+    if send.started is .None { send.capture(s, mut scene) }
+    if !(send.motion.phase is .Landed) || send.shift is .Some { scene.invalidate() }
+    let _ = send.motion.advance(now)
+    if send.motion.phase is .Landed && send.shift is .None { return }
+    s.sending = .Some(move send)
+}
+
+priv fn send_scroll(mut s: State, current: f32, target: f32, bottom: f32, port: ui.Rect, initial: bool, redirected: bool) -> f32 {
+    let .Some(send) = std.mem.replace(mut s.sending, .None) else { return target }
+    defer { s.sending = .Some(move send) }
+    if send.launch || s.bots || send.motion.reduced || send.route != s.reader.wanted { return target }
+    if initial && current < bottom && target == bottom {
+        send.shift = send.motion.history(send.now, bottom, current, port.h)
+    } else if send.shift is .Some && (std.f32.abs(send.position - current) > 1.0 || redirected) {
+        send.shift = .None
+        send.scrolling = true
+    }
+    if send.shift is .Some(shift) {
+        let dy = shift.offset(send.now)
+        if dy <= 0.5 {
+            send.shift = .None
+            send.position = bottom
+            return bottom
+        }
+        send.position = std.num.clamp(bottom - dy, 0.0, bottom)
+    } else {
+        if !initial && send.motion.phase is .Flying && std.f32.abs(send.position - current) > 1.0 { send.scrolling = true }
+        send.position = target
+    }
+    send.position
+}
+
+@derive(Copy) priv struct LandingRow {
+    id: ui.Id
+    port: ui.Id
+    confirmed: Option<u64> = .None
+}
+
+priv fn Sending.destination(send: Sending, s: State) -> Option<LandingRow> {
+    if send.launch {
+        if !send.pending(s) { return .None }
+        let port = center_id().child("opening")
+        return .Some(LandingRow { id: port.child("prompt"), port })
+    }
+    let .Some(i) = send.target else { return .None }
+    let .Some(reply) = s.reader.reply else { return .None }
+    if !reply.ok || reply.route != send.route || i >= s.drafts.len() { return .None }
+    let port = history_id(send.route)
+    let confirmed = Option<u64>.None
+    for j in 0..reply.lines.len() {
+        let line = reply.lines[j]
+        if !line.user || line.outgoing != send.ticket { continue }
+        if reply.confirmed != send.ticket || confirmed is .Some || line.text != send.text || line.files.len() != send.files.len() { return .None }
+        confirmed = .Some(j)
+    }
+    if confirmed is .Some(index) {
+        let row = port.index(index)
+        let id = if send.files.is_empty() { row } else { row.child("user") }
+        return .Some(LandingRow { id, port, confirmed })
+    }
+    let .Some(out) = s.drafts[i].delivery else { return .None }
+    if out.request.ticket != send.ticket || !(out.progress == .Sending || out.progress == .Accepted) { return .None }
+    .Some(LandingRow { id: port.child("outgoing"), port })
+}
+
+priv fn Sending.align(mut send: Sending, s: State, scene: ui.Scene<Msg>) -> bool {
+    let .Some(node) = send.destination(s) else { return false }
+    let .Some(row) = scene.rect_of(node.id) else { return false }
+    let .Some(port) = scene.rect_of(node.port) else { return false }
+    let .Some(area) = scene.rect_of(center_id()) else { return false }
+    if send.pane.w > 0.0 && (send.pane.w != area.w || send.pane.h != area.h) { return false }
+    send.pane = area
+    let bubble = scene.rect_of(node.id.child("bubble"))
+    if bubble is .None && !send.text.is_empty() { return false }
+    let anchor = bubble ?? row
+    let target = SendTarget { row: anchor, bubble, attachments: !send.files.is_empty(), viewport_bottom: port.bottom() }
+    if send.motion.phase is .Waiting {
+        if send.launch { send.motion.release(send.now) }
+        send.pieces.aim(node.id, node.confirmed, s, scene)
+        let _ = send.motion.mount(send.now, target)
+        let _ = send.motion.start_ready(send.now, target)
+    } else {
+        send.motion.follow(send.now, anchor, send.scrolling || send.shift is .Some)
+    }
+    true
+}
+
+fn settle_send(mut s: State, scene: ui.Scene<Msg>) -> bool {
+    let .Some(send) = std.mem.replace(mut s.sending, .None) else { return false }
+    if send.motion.phase is .Landed || send.started is .None {
+        s.sending = .Some(move send)
+        return false
+    }
+    let phase = send.motion.phase
+    let x = send.motion.dx
+    let y = send.motion.dy
+    if !send.current(s) || !send.align(s, scene) {
+        let _ = send.motion.interrupt()
+        return true
+    }
+    let redraw = phase is .Waiting || x != send.motion.dx || y != send.motion.dy
+    s.sending = .Some(move send)
+    redraw
+}

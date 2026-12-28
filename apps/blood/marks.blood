@@ -1,0 +1,197 @@
+namespace codevisor
+
+@derive(Copy) struct MarkStyle {
+    points: f32
+    primary: ui.Color
+    accent: Option<ui.Color> = .None
+    strength: f32 = 1.0
+    radians: f32 = 0.0
+    mirror: bool = false
+}
+
+fn mark_weight(weight: u8) -> f32 {
+    match weight {
+        0 => 1.0
+        1 => 1.12
+        2 => 1.26
+        _ => 1.4
+    }
+}
+
+fn mark_in(mut v: ui.View<Msg>, key: str, name: str, pt: f32, size: ui.Size, weight: u8, color: ui.Color) {
+    let style = MarkStyle { points: pt, primary: color, strength: mark_weight(weight) }
+    codevisor_mark(mut v, key, name, size, style)
+}
+
+fn codevisor_mark(mut v: ui.View<Msg>, key: str, name: str, size: ui.Size, style: MarkStyle) {
+    v.canvas_static(key, size) { mut c =>
+        let path = mark_path(name)
+        if path.is_empty() {
+            let _ = draw_mark(mut c, mark_path("questionmark.circle"), style)
+        } else {
+            let _ = draw_mark(mut c, path, style)
+        }
+    }
+}
+
+priv struct MarkGrid {
+    center: ui.canvas.Pt
+    unit: f32
+    horizontal: f32
+    cos: f32
+    sin: f32
+    weight: f32
+    stroke: ui.canvas.StrokeStyle
+}
+
+priv fn MarkGrid.new(bounds: ui.Rect, style: MarkStyle) -> MarkGrid {
+    let side = std.num.min(bounds.w, bounds.h)
+    let unit = std.num.min(style.points / 19.0, side / 24.0)
+    let weight = std.num.clamp(style.strength, 0.6, 1.65)
+    MarkGrid {
+        center: ui.canvas.Pt.new(bounds.w * 0.5, bounds.h * 0.5)
+        unit, horizontal: if style.mirror { -unit } else { unit }
+        cos: std.f32.cos(style.radians), sin: std.f32.sin(style.radians)
+        weight
+        stroke: ui.canvas.StrokeStyle { width: unit * 1.9 * weight, ink: style.primary, caps: ui.CAP_ROUND }
+    }
+}
+
+priv fn MarkGrid.pt(g: MarkGrid, x: f32, y: f32) -> ui.canvas.Pt {
+    let u = (x - 12.0) * g.horizontal
+    let v = (y - 12.0) * g.unit
+    g.center.translate(g.cos * u - g.sin * v, g.sin * u + g.cos * v)
+}
+
+priv fn MarkGrid.box(g: MarkGrid, mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    let right = x + w
+    let bottom = y + h
+    let r = std.num.min(radius, std.num.min(w, h) * 0.5)
+    let a = g.pt(x + r, y)
+    let b = g.pt(right - r, y)
+    let d = g.pt(right, y + r)
+    let e = g.pt(right, bottom - r)
+    let f = g.pt(right - r, bottom)
+    let k = g.pt(x + r, bottom)
+    let m = g.pt(x, bottom - r)
+    let n = g.pt(x, y + r)
+    if w > 2.0 * r {
+        c.line(a, b, g.stroke)
+        c.line(f, k, g.stroke)
+    }
+    if h > 2.0 * r {
+        c.line(d, e, g.stroke)
+        c.line(m, n, g.stroke)
+    }
+    if r > 0.0 {
+        c.quad_bezier(b, g.pt(right, y), d, g.stroke)
+        c.quad_bezier(e, g.pt(right, bottom), f, g.stroke)
+        c.quad_bezier(k, g.pt(x, bottom), m, g.stroke)
+        c.quad_bezier(n, g.pt(x, y), a, g.stroke)
+    }
+}
+
+priv fn MarkGrid.block(g: MarkGrid, mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32) {
+    let a = g.pt(x, y)
+    let b = g.pt(x + w, y)
+    let d = g.pt(x + w, y + h)
+    let e = g.pt(x, y + h)
+    c.tri_solid(a, b, d, g.stroke.ink, ui.engine.TRI_SHARP_CA)
+    c.tri_solid(a, d, e, g.stroke.ink, ui.engine.TRI_SHARP_AB)
+}
+
+priv fn MarkGrid.circle(g: MarkGrid, mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, filled: bool) {
+    let center = g.pt(x, y)
+    let radius = g.unit * r
+    if filled {
+        let side = radius * (1.0 + (g.weight - 1.0) * 0.45)
+        c.arc(center, 0.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: side * 2.0, ink: g.stroke.ink })
+    } else {
+        c.arc(center, radius, 0.0, 6.2831855, g.stroke)
+    }
+}
+
+priv fn mark_arity(op: u8) -> u64 {
+    match op {
+        'M' | 'L' => 2
+        'Q' | 'B' => 4
+        'O' | 'D' => 3
+        'R' => 5
+        'T' => 6
+        'W' => 1
+        _ => 0
+    }
+}
+
+priv fn mark_coordinate(path: str, mut at: u64) -> f32 {
+    if at + 1 >= path.len() || path.byte(at) != ' ' { return -1.0 }
+    at += 1
+    if !std.text.is_ascii_digit(path.byte(at)) { return -1.0 }
+    let number = (path.byte(at) - '0').to_f32()
+    at += 1
+    if at < path.len() && std.text.is_ascii_digit(path.byte(at)) {
+        number = number * 10.0 + (path.byte(at) - '0').to_f32()
+        at += 1
+    }
+    if at < path.len() && path.byte(at) == '.' {
+        at += 1
+        if at >= path.len() || !std.text.is_ascii_digit(path.byte(at)) { return -1.0 }
+        number += (path.byte(at) - '0').to_f32() * 0.1
+        at += 1
+    }
+    number
+}
+
+fn draw_mark(mut c: ui.canvas.Ctx, path: str, style: MarkStyle) -> bool {
+    if path.is_empty() || path.len() > 1024 || !(style.points > 0.0) { return false }
+    let g = MarkGrid.new(c.bounds, style)
+    let at = 0u64
+    let pen = g.center
+    let start = pen
+    let begun = false
+    let args: [f32; 6] = [0.0f32; 6]
+    while at < path.len() {
+        if at != 0 {
+            if path.byte(at) != ' ' || at + 1 >= path.len() { return false }
+            at += 1
+        }
+        let op = path.byte(at)
+        at += 1
+        for i in 0..mark_arity(op) {
+            let value = mark_coordinate(path, mut at)
+            if value < 0.0 || value > 24.0 { return false }
+            args[i] = value
+        }
+        match op {
+            'M' => {
+                pen = g.pt(args[0], args[1])
+                start = pen
+                begun = true
+            }
+            'L' | 'Q' | 'Z' => {
+                if !begun { return false }
+                if op == 'Q' {
+                    let next = g.pt(args[2], args[3])
+                    c.quad_bezier(pen, g.pt(args[0], args[1]), next, g.stroke)
+                    pen = next
+                } else {
+                    let next = if op == 'Z' { start } else { g.pt(args[0], args[1]) }
+                    if pen != next { c.line(pen, next, g.stroke) }
+                    pen = next
+                }
+            }
+            'O' | 'D' => g.circle(mut c, args[0], args[1], args[2], op == 'D')
+            'R' => g.box(mut c, args[0], args[1], args[2], args[3], args[4])
+            'B' => g.block(mut c, args[0], args[1], args[2], args[3])
+            'T' => c.tri_solid(g.pt(args[0], args[1]), g.pt(args[2], args[3]), g.pt(args[4], args[5]), g.stroke.ink, 0u32)
+            'W' => {
+                if args[0] < 1.0 || args[0] > 5.0 { return false }
+                g.stroke.width = g.unit * args[0] * g.weight
+            }
+            'A' => g.stroke.ink = if style.accent is .Some(tint) { tint } else { style.primary }
+            'P' => g.stroke.ink = style.primary
+            _ => return false
+        }
+    }
+    c.dropped() == 0
+}

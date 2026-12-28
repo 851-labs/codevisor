@@ -1,0 +1,145 @@
+namespace codevisor
+
+fn lab_type(lab: Lab, w: f32, mut v: ui.View<Msg>) {
+    let c = lab.app.colors
+    let inset: f32 = 20.0
+    let width = w - 2.0 * inset
+    let stacked = width < 560.0
+    let card = ui.Box { pad: ui.Insets.all(inset), gap: 16.0, style: v.style(lab_surface(c)) }
+    v.col("specimen", card) { mut v =>
+        sample_editor(c, lab.type_sample, mut v)
+        specimen_scale(c, lab.type_sample, stacked, mut v)
+    }
+    v.col("palette", card) { mut v =>
+        label(mut v, "title", "Semantic colors", 15.0, ui.FACE_SEMIBOLD, c.primary)
+        v.describe_heading()
+        specimen_palette(c, width, if stacked { 2 } else { 4 }, mut v)
+    }
+}
+
+fn lab_type_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Lab { action } && action is .Sample { text } {
+        lab.type_sample = text.clone()
+    }
+}
+
+priv fn sample_editor(c: Palette, sample: str, mut v: ui.View<Msg>) {
+    v.col("editor", ui.Box { gap: 10.0 }) { mut v =>
+        label(mut v, "title", "Sample text", 15.0, ui.FACE_SEMIBOLD, c.primary)
+        v.describe_heading()
+        let id = v.scope_id().child("entry").child("sample")
+        let entry = v.style(ui.Style {
+            bg: .Some(ink(c.surface)), radius: 9.0
+            border: .Some(ink(c.border)), border_w: 1.0
+        }.with_focus_for(id))
+        v.row("entry", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: entry }) { mut v =>
+            let style = v.style(ui.Style {
+                font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+                color: .Some(ink(if sample.is_empty() { c.muted } else { c.body }))
+                bg: .Some(ui.Color.clear()), caret_ink: .Some(ink(c.accent))
+                pad: ui.Insets.xy(0.0, 5.0)
+            })
+            let spec = ui.FieldSpec { h: .Fixed(26.0), style }
+            v.field("sample", "Sample text", sample, spec, |move text| .Lab { action: .Sample { text: move text } })
+        }
+    }
+}
+
+priv fn specimen_scale(c: Palette, sample: str, stacked: bool, mut v: ui.View<Msg>) {
+    let body = ui.Style { font: run_font(.Paragraph, 0, .Plain), color: .Some(ink(c.body)) }
+    let detail = ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(c.detail)) }
+    specimen_row(c, sample, stacked, "Heading", run_style(c, .Heading, 1, .Plain), mut v)
+    specimen_row(c, sample, stacked, "Subheading", run_style(c, .Heading, 2, .Plain), mut v)
+    specimen_row(c, sample, stacked, "Body", body, mut v)
+    specimen_row(c, sample, stacked, "Monospace", run_style(c, .Fence, 0, .Plain), mut v)
+    specimen_row(c, sample, stacked, "Detail", detail, mut v)
+}
+
+priv fn specimen_row(c: Palette, sample: str, stacked: bool, name: str, paint: ui.Style, mut v: ui.View<Msg>) {
+    let font = paint.font
+    let weight = if font.face == ui.FACE_BOLD { "Bold" } else { "Regular" }
+    let metrics = "${font.size_pt.to_u64()} pt · ${weight}"
+    let style = v.style(paint)
+    let rule = v.style(ui.Style { bg: .Some(ink(c.divider)) })
+    v.rect("rule-${name}", ui.Box { h: .Fixed(1.0), style: rule })
+    if stacked {
+        v.col(name, ui.Box { gap: 8.0 }) { mut v =>
+            v.row("info", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                specimen_info(c, name, metrics, mut v)
+            }
+            v.text_box("preview", sample, .Fill, .Hug, style)
+        }
+        return
+    }
+    v.row(name, ui.Box { gap: 16.0, align: .Center }) { mut v =>
+        v.col("info", ui.Box { w: .Fixed(132.0), gap: 3.0 }) { mut v =>
+            specimen_info(c, name, metrics, mut v)
+        }
+        v.text_box("preview", sample, .Fill, .Hug, style)
+    }
+}
+
+priv fn specimen_info(c: Palette, name: str, metrics: str, mut v: ui.View<Msg>) {
+    label(mut v, "role", name, 12.0, ui.FACE_SEMIBOLD, c.primary)
+    label(mut v, "metrics", metrics, 12.0, ui.FACE_REGULAR, c.secondary)
+}
+
+priv struct SpecimenColor {
+    name: str
+    rgb: u32
+}
+
+priv fn specimen_palette(c: Palette, width: f32, columns: u64, mut v: ui.View<Msg>) {
+    let colors: Vec<SpecimenColor> = [
+        SpecimenColor { name: "Primary", rgb: c.primary },
+        SpecimenColor { name: "Body", rgb: c.body },
+        SpecimenColor { name: "Secondary", rgb: c.secondary },
+        SpecimenColor { name: "Detail", rgb: c.detail },
+        SpecimenColor { name: "Accent", rgb: c.accent },
+        SpecimenColor { name: "Text link", rgb: c.text_link },
+        SpecimenColor { name: "Destructive", rgb: c.destructive },
+        SpecimenColor { name: "Failure", rgb: c.failure },
+        SpecimenColor { name: "Surface", rgb: c.surface },
+        SpecimenColor { name: "Panel", rgb: c.panel },
+        SpecimenColor { name: "Selected", rgb: c.selected },
+        SpecimenColor { name: "Border", rgb: c.border }
+    ]
+    let gap: f32 = 12.0
+    let cell = (width + gap) / columns.to_f32() - gap
+    let start = 0u64
+    while start < colors.len() {
+        v.row("group-${start}", ui.Box { gap }) { mut v =>
+            for i in start..std.num.min(start + columns, colors.len()) {
+                specimen_swatch(c, colors[i], cell, mut v)
+            }
+        }
+        start += columns
+    }
+}
+
+priv fn specimen_swatch(c: Palette, color: SpecimenColor, width: f32, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style {
+        bg: .Some(ink(color.rgb)), radius: 8.0
+        border: .Some(ui.Color.from_rgb(c.label, 0.10)), border_w: 1.0
+    })
+    v.col(color.name, ui.Box { w: .Fixed(width), gap: 7.0 }) { mut v =>
+        v.rect("chip", ui.Box { h: .Fixed(38.0), style })
+        v.decorative()
+        v.col("info", ui.Box { gap: 3.0 }) { mut v =>
+            label(mut v, "role", color.name, 12.0, ui.FACE_SEMIBOLD, c.primary)
+            label(mut v, "hex", specimen_hex(color.rgb), 11.0, ui.FACE_MONO, c.secondary)
+        }
+    }
+}
+
+priv fn specimen_hex(rgb: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let channels = ui.rgb_bytes(rgb)
+    let result = "#"
+    for i in 0..3 {
+        let high = channels[i].to_u64() / 16
+        let low = channels[i].to_u64() % 16
+        result = "${result}${digits[high..(high + 1)]}${digits[low..(low + 1)]}"
+    }
+    move result
+}
