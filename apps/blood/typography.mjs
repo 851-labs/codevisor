@@ -31,7 +31,7 @@ export function textPipeline(root) {
     .replace('#include "ui_types.metal.inc"', () => types)
     .replace(
       "txb_text_coverage(cov, luminance, pol)",
-      "txb_text_coverage(pow(saturate(cov), 0.74f), luminance, pol)"
+      "txb_text_coverage(pow(saturate(cov), pol == 2u ? mix(0.43f, 0.74f, saturate(u.scale - 1.0f)) : 0.74f), luminance, pol)"
     )
 }
 

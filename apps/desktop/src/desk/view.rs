@@ -173,6 +173,9 @@ impl Desk {
                     .min_w_0()
                     .text_size(px(if controls.is_some() { 13. } else { 15. }))
                     .when(controls.is_none(), |title| title.pb(px(1.)))
+                    .when(controls.is_some() && window.scale_factor() < 1.5, |title| {
+                        title.pt(px(2.))
+                    })
                     .when(self.archived(), |title| {
                         title.flex().flex_col().line_height(px(18.))
                     })

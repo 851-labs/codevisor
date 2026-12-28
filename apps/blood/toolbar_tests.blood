@@ -28,6 +28,10 @@ test "toolbar gloss and icon density never shrink the panel hit areas" {
         let .Some(more) = scene.rect_of(actions.child("more").child("button")) else { assert false; return }
         assert preview.w == 39.0 && more.w == 36.0
         assert preview.x + preview.w == more.x
+        let .Some(eye) = scene.rect_of(actions.child("preview").child("face").child("icon")) else { assert false; return }
+        let .Some(menu) = scene.rect_of(actions.child("more").child("face").child("icon")) else { assert false; return }
+        assert eye.x + eye.w / 2.0 == preview.x + preview.w / 2.0 - 1.0
+        assert menu.x + menu.w / 2.0 == more.x + more.w / 2.0 + 1.0
         let x = preview.x + preview.w - 1.0
         let y = preview.y + preview.h * 0.5
         scene.input_with(mut state, .Down { x, y }, draw, on)
@@ -38,10 +42,10 @@ test "toolbar gloss and icon density never shrink the panel hit areas" {
 }
 
 test "toolbar symbols rasterize at screen resolution without scaling their logical hit areas" {
-    let small = toolbar_symbol(24, 1.0)
-    let large = toolbar_symbol(24, 2.0)
-    assert small.edge() == 24 && small.points == 16.5
-    assert large.edge() == 48 && large.points == 33.0
+    let small = panel_symbol(1.0)
+    let large = panel_symbol(2.0)
+    assert small.edge() == 24 && small.points == 16.75
+    assert large.edge() == 48 && large.points == 33.5
     let attach = toolbar_symbol(16, 2.0, 14.0, 1u8)
     assert attach.edge() == 32 && attach.points == 28.0 && attach.weight == 1u8
     assert toolbar_symbol(28, 2.0).edge() == 56

@@ -28,7 +28,7 @@ impl FilePane {
             .relative()
             .pl(px(4.5))
             .pr(px(2.5))
-            .child(material::toolbar_plate(cx.theme().background, cx).left(px(1.5)))
+            .child(material::toolbar_plate(cx.theme().background, cx))
             .children(self.preview_control(cx));
         Some(
             bar.child(
@@ -37,6 +37,9 @@ impl FilePane {
                     .rounded_full()
                     .w(px(36.))
                     .h(px(32.))
+                    .when(cfg!(target_os = "macos"), |d| {
+                        d.pr(px(0.)).pl(px(2.)).pt(px(2.))
+                    })
                     .child(
                         system_icon("ellipsis.circle", I::CircleEllipsis, 21)
                             .points(16.5)

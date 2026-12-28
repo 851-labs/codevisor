@@ -16,6 +16,7 @@ struct Palette {
     destructive: u32 = 0xff3b30
     failure: u32 = 0xb83832
     inactive: u32 = 0x989898
+    composer_icon: u32 = 0x989898
     disclosure: u32 = 0xbbbbbb
     toolbar: u32 = 0xf7f7f7
     title: u32 = 0x4d4d4d
@@ -80,7 +81,7 @@ fn palette(dark: bool) -> Palette {
     if !dark { return Palette {} }
     Palette {
         dark: true
-        surface: 0x21222d
+        surface: 0x20222e
         primary: 0xe5e5e7
         body: 0xe5e5e7
         label: 0xffffff
@@ -94,29 +95,30 @@ fn palette(dark: bool) -> Palette {
         destructive: 0xff453a
         failure: 0xff716b
         inactive: 0xababaf
+        composer_icon: 0x888a9a
         disclosure: 0x777781
         toolbar: 0x444652
         title: 0xd8d8dd
-        panel: 0x23263a
-        selected: 0x3e4152
+        panel: 0x23263c
+        selected: 0x3f4155
         list_selection: 0x464646
         focused_file: 0x0059d1
         hover: 0x343749
         segmented: 0x222536
-        segment: 0x373a4c
+        segment: 0x535672
         panel_heading: 0x9999a6
         glass: 0x282934
         border: 0x444551
         location_top: 0x30313d
         location_border: 0x454652
         divider: 0x474853
-        card: 0x22232d
-        card_top: 0x2a2b35
-        placeholder: 0x8e8e96
+        card: 0x3c3e4d
+        card_top: 0x3b3d4c
+        placeholder: 0x6e717f
         input: 0xe5e5e7
         send: 0x0a84ff
-        disabled: 0x383943
-        disabled_label: 0x696a74
+        disabled: 0x454755
+        disabled_label: 0x6b6d78
         search: 0x41424d
         search_icon: 0xc4c4cf
         search_hint: 0xbcbcc5
