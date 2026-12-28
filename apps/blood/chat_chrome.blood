@@ -1,0 +1,168 @@
+namespace codevisor
+
+const CHAT_TITLEBAR: f32 = 52.0
+
+fn overlays_chat(s: State) -> bool {
+    if s.bots || s.workspace is .None || s.split is .Some || s.reader.blank is .Some ||
+       s.attention.failed || s.navigation.section_error || s.navigation.pin_error ||
+       s.reader.wanted.is_empty() || side_index(s) is .Some || is_archive(s) || viewing_file(s) { return false }
+    let .Some(reply) = s.reader.reply else { return false }
+    reply.ok && reply.route == s.reader.wanted && has_messages(s, reply)
+}
+
+fn shield_chat(mut v: ui.View<Msg>, generation: u64) {
+    v.on_input(|move event| {
+        if event.kind is .Down { return .Take }
+        if event.kind is .Wheel { dy, .. } && dy != 0.0 {
+            return .Send(.ScrollChat { generation, dy })
+        }
+        .Pass
+    })
+}
+
+fn chat_separator(s: State, mut v: ui.View<Msg>) {
+    let height = 1.0 / std.num.max(1.0, s.density)
+    let color = if s.colors.dark { ui.Color.from_rgb(0xffffff, 0.05) } else { ui.Color.from_rgb(0x000000, 0.216) }
+    let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color) })
+    v.col("separator", ui.Box { pad: ui.Insets { top: CHAT_TITLEBAR } }) { mut v =>
+        v.rect("line", ui.Box { h: .Fixed(height), style })
+    }
+}
+
+@derive(Copy, Eq) struct ChatGlass {
+    scrolled: bool = false
+    coverage: f32 = 0.0
+}
+
+fn titlebar_overlap(s: State, scene: ui.Scene<Msg>, id: ui.Id, bounds: ui.Rect, y: f32, target: f32) -> ChatGlass {
+    if !overlays_chat(s) || target <= 0.5 { return ChatGlass {} }
+    let result = ChatGlass { scrolled: true }
+    let shown = scene.slab.shown
+    let nodes = scene.slab.v.decl
+    if nodes.images.is_empty() { return result }
+    let .Some(start) = nodes.find(id) else { return result }
+    let end = nodes.end[start.to_u64()]
+    let top = bounds.y + target - y
+    for item in nodes.images {
+        if item.node < start || item.node >= end { continue }
+        let i = item.node.to_u64()
+        if i >= shown.presented.len() || i >= shown.id.len() || shown.id[i] != nodes.id[i] { continue }
+        let frame = shown.presented[i]
+        let overlap = std.num.min(frame.bottom(), top + CHAT_TITLEBAR) - std.num.max(frame.y, top)
+        result.coverage = std.num.max(result.coverage, overlap / CHAT_TITLEBAR)
+    }
+    result
+}
+
+fn chat_titlebar(s: State) -> ui.Style {
+    let media = std.num.min(1.0, s.titlebar.coverage * 2.0)
+    let tint = if !std.os.macos() { 0.95 } else if s.colors.dark { 0.90 - 0.12 * media }
+        else { 0.72 - 0.44 * media }
+    ui.Style {
+        overlay: true, blocks_input: false, frost: 1.0 - media * 0.13
+        bg: .Some(ui.Color.from_rgb(s.colors.surface, tint))
+    }
+}
+
+fn glass_composer(c: Palette) -> ui.Style {
+    ui.Style {
+        overlay: true, blocks_input: false, frost: 1.0, glass: .Surface
+        bg: .Some(ui.Color.from_rgb(if c.dark { c.card } else { 0xffffff }, if !std.os.macos() { 0.97 } else if c.dark { 0.965 } else { 0.887 }))
+        border: .Some(ui.Color.from_rgb(if c.dark { 0x888ca0 } else { 0x333333 }, if c.dark { 0.36 } else { 0.48 }))
+        radius: CARD_RADIUS
+    }
+}
+
+priv fn dock_fade(s: State, available: f32, layout: DraftLayout, bottom: f32, mut v: ui.View<Msg>) {
+    let height = composer_height(layout)
+    let start = height * 0.15
+    let end = std.num.max(height * 0.5, height - CARD_RADIUS)
+    let edge = (available - layout.width) * 0.5
+    let shadow = v.style(ui.Style {
+        overlay: true, blocks_input: false, radius: CARD_RADIUS, shadow_blur: 12.0, shadow_dy: 6.0
+        shadow_alpha: if s.colors.dark { 0.11 } else { 0.093 }
+        bg: .Some(ui.Color.from_rgb(s.colors.surface, 0.01))
+    })
+    let base = s.colors.surface
+    let clear = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(base)) })
+    v.col("fade", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        for i in 0..8 {
+            let from = ui.Color.from_rgb(base, fade_stop(i))
+            let to = ui.Color.from_rgb(base, fade_stop(i + 1))
+            let band = v.style(ui.Style {
+                overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from, to, vertical: true })
+            })
+            v.rect("band-${i}", ui.Box { h: .Fixed((end - start) / 8.0), style: band })
+        }
+        v.rect("bottom", ui.Box { h: .Fixed(bottom + height - end), style: clear })
+        shield_chat(mut v, s.generation)
+    }
+    v.col("shade", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: edge, right: edge, bottom } }) { mut v =>
+        v.rect("shadow", ui.Box { h: .Fixed(height), style: shadow })
+    }
+}
+
+priv fn fade_stop(i: u64) -> f32 {
+    let t = i.to_f32() * 0.125
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn glass_lighting(c: Palette, face: ui.Rect, density: f32, mut v: ui.View<Msg>) {
+    if face.w <= 0.0 || face.h <= 0.0 { return }
+    let pad = ui.Insets.xy(face.x, face.y)
+    let clip = v.style(ui.Style { radius: CARD_RADIUS, clip_children: true })
+    let clear = ui.Color.from_rgb(c.card, 0.0)
+    let shade = if c.dark { ui.Color.from_rgb(0x55586a, 0.27) } else { ui.Color.from_rgb(0x000000, 0.035) }
+    let pixel = 1.0 / std.num.max(density, 1.0)
+    let light = ui.Color.from_rgb(0xffffff, if c.dark { 0.084 } else { 0.84 })
+    v.col("recess", ui.Box { h: .Fill, pad }) { mut v =>
+        v.stack("paper", ui.Box { h: .Fill, style: clip }) { mut v =>
+            v.col("top", ui.Box { h: .Fill }) { mut v =>
+                wash(mut v, "highlight", light, light, pixel)
+                wash(mut v, "top", if c.dark { shade } else { clear }, shade, 6.0)
+                wash(mut v, "falloff", shade, clear, 17.0)
+                v.space()
+                wash(mut v, "bottom", clear, if c.dark { shade } else { light }, 5.0)
+                wash(mut v, "rim-bottom", light, light, pixel)
+            }
+            v.row("sides", ui.Box { h: .Fill }) { mut v =>
+                shade_edge(mut v, "leading", shade, clear, SIDE_SHADE)
+                v.space()
+                shade_edge(mut v, "trailing", clear, shade, SIDE_SHADE)
+            }
+        }
+    }
+}
+
+fn layered_chat(s: State, available: f32, mut v: ui.View<Msg>) {
+    let .Some(reply) = s.reader.reply else { return }
+    let width = transcript_width(available)
+    let link: f32 = if s.link_target.is_empty() { 0.0 } else { 32.0 }
+    let dock = chat_dock_layout(s, reply, width, mut v)
+    let height = if dock is .Some(d) { composer_height(d.layout) + d.bottom } else { 0.0 }
+    let inset = ui.Insets { top: CHAT_TITLEBAR, bottom: height + link }
+    if link > 0.0 {
+        v.col("links", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: height } }) { mut v =>
+            link_actions(s.colors, mut v, s.link_target, width, .Some(s.generation))
+        }
+    }
+    if dock is .Some(d) {
+        let edge = (available - d.layout.width) * 0.5
+        let pad = ui.Insets { left: edge, right: edge, bottom: d.bottom }
+        dock_fade(s, available, d.layout, d.bottom, mut v)
+        v.col("draft-${d.index}", ui.Box { h: .Fill, justify: .End, pad }) { mut v =>
+            composer(s, s.drafts[d.index].field, d.layout, mut v, false, .Glass)
+        }
+    }
+    messages(s, reply, available, mut v, inset)
+}
+
+fn chat_viewport(s: State, scene: ui.Scene<Msg>, bounds: ui.Rect) -> ui.Rect {
+    if !overlays_chat(s) { return bounds }
+    let leaf = center_id()
+    let top = bounds.y + CHAT_TITLEBAR
+    let bottom = if scene.rect_of(leaf.child("links").child("link")) is .Some(row) { row.y }
+        else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("card")) is .Some(card) { card.y }
+        else { bounds.bottom() }
+    ui.Rect.new(bounds.x, top, bounds.w, std.num.max(1.0, bottom - top))
+}

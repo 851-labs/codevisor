@@ -36,10 +36,10 @@ fn file_find_bar(s: State, available: f32, mut v: ui.View<Msg>) {
     }
 }
 
-fn chat_find_bar(s: State, available: f32, mut v: ui.View<Msg>) {
+fn chat_find_bar(s: State, available: f32, mut v: ui.View<Msg>, top: f32 = 0.0) {
     let trailing = std.num.min(16.0, available * 0.1)
     let width = std.num.min(340.0, available - trailing)
-    let offset = ui.Insets { top: 12.0, right: trailing }
+    let offset = ui.Insets { top: top + 12.0, right: trailing }
     let pad = ui.Insets { left: std.num.min(10.0, width * 0.2), right: std.num.min(4.0, width * 0.1) }
     let style = v.style(ui.Style {
         overlay: true, blocks_input: true, frost: 1.0

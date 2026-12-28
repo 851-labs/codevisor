@@ -1,0 +1,188 @@
+namespace codevisor
+
+priv struct ChromeTest {
+    s: State
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(820.0, 620.0)
+    r: Reading = Reading {}
+    host: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn ChromeTest.draw_page(mut app: ChromeTest) {
+    app.scene.invalidate()
+    let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
+    if follow_history(mut app.r, mut app.s, mut app.scene) {
+        let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
+    }
+}
+
+priv fn ChromeTest.bounds(app: ChromeTest, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn chrome_card() -> ui.Id {
+    center_id().child("draft-0").child("card")
+}
+
+test "Chat glass spans both edges without changing the resting row or composer gap" {
+    let app = ChromeTest { s: long_chat() }
+    app.draw_page()
+    let id = history_id("chat")
+    let port = app.bounds(id)
+    assert port == ui.Rect.new(0.0, 0.0, 820.0, 620.0)
+    let card = app.bounds(chrome_card())
+    assert card.h == 90.0 && card.bottom() == port.bottom() - 15.0
+    assert app.bounds(id.index(23)).bottom() == card.y - 80.0
+    let bar = content_id().child("main").child("header")
+    let line = content_id().child("main").child("separator").child("line")
+    assert app.bounds(line).y == 52.0 && app.bounds(line).h == 1.0
+    let top = appearance_node(app.scene, bar)
+    assert app.bounds(bar).h == 52.0 && top.overlay && top.frost > 0.0
+    let panel = appearance_node(app.scene, chrome_card())
+    assert panel.overlay && panel.frost > 0.0
+    app.scene.input_with(mut app.s, .Wheel { x: 400.0, y: 22.0, dy: -2400.0 }, draw, on)
+    app.draw_page()
+    assert app.scene.scroll_of(id) == 0.0 && app.scene.rect_of(line) is .None
+    assert app.bounds(id.index(0)).y == 80.0
+    let jump = center_id().child("messages").child("jump").child("latest")
+    assert app.bounds(jump).bottom() == card.y - 8.0
+    app.scene.input_with(mut app.s, .Wheel { x: 6.0, y: card.y + 30.0, dy: 44.0 }, draw, on)
+    app.draw_page()
+    assert app.scene.scroll_of(id) > 0.0
+}
+
+test "Chat glass tracks a growing draft, selected link and Find without moving a detached reader" {
+    let app = ChromeTest { s: long_chat() }
+    let id = history_id("chat")
+    app.draw_page()
+    let before = app.bounds(chrome_card())
+    app.s.drafts[0].field.insert("First\nSecond\nThird")
+    app.s.link_target = "https://example.invalid"
+    app.draw_page()
+    let card = app.bounds(chrome_card())
+    assert card.bottom() == before.bottom() && card.h > before.h
+    assert app.bounds(id.index(23)).bottom() == card.y - 112.0
+    assert app.bounds(id).bottom() == card.bottom() + 15.0
+    app.scene.input_with(mut app.s, .Wheel { x: 300.0, y: 162.0, dy: -198.0 }, draw, on)
+    app.draw_page()
+    let y = app.scene.scroll_of(id)
+    app.s.link_target = ""
+    app.s.drafts[0].field = Prompt.new("")
+    app.scene.input_with(mut app.s, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } }, draw, on)
+    app.draw_page()
+    assert app.scene.scroll_of(id) == y && app.bounds(chrome_card()) == before
+    let bar = center_id().child("messages").child("find").child("bar")
+    assert app.bounds(bar).y == 64.0
+}
+
+priv fn ChromeTest.link_at(mut app: ChromeTest, y: f32) {
+    let id = history_id("chat")
+    let link = id.index(12).child("answer").child("body").index(0).child("row").child("run-0")
+    let rect = app.bounds(link)
+    let dy = rect.y + rect.h * 0.5 - y
+    assert app.scene.eph.scroll_by(id, dy, app.r.pages[0].bottom, 0u64)
+    app.draw_page()
+    let target = app.bounds(link)
+    assert target.y < y && target.bottom() > y
+    let x = target.x + 7.0
+    app.scene.input_with(mut app.s, .Down { x, y }, draw, on)
+    app.scene.input_with(mut app.s, .Up { x, y }, draw, on)
+}
+
+test "Chat glass blocks covered document links but preserves activation in exposed history" {
+    let app = ChromeTest { s: linked() }
+    let lines = Vec.new<Line>()
+    for i in 0..32 {
+        lines.push(Line { user: false, text: "[Plant](Plant.md#L3)" })
+    }
+    let .Some(page) = std.mem.replace(mut app.s.reader.reply, .None) else { assert false; return }
+    page.lines = move lines
+    app.s.reader.reply = .Some(move page)
+    app.draw_page()
+    app.link_at(26.0)
+    assert app.s.reader.wanted == "chat"
+    let card = app.bounds(chrome_card())
+    app.link_at(card.y + 38.0)
+    assert app.s.reader.wanted == "chat"
+    app.link_at(card.bottom() + 3.0)
+    assert app.s.reader.wanted == "chat"
+    app.link_at(200.0)
+    assert app.s.reader.wanted == "preview:1"
+}
+
+test "Chat glass keeps Find clickable over a tall draft in a short window" {
+    let app = ChromeTest { s: long_chat(), scene: ui.Scene.new<Msg>(420.0, 320.0) }
+    app.s.drafts[0].field.insert(std.text.repeat("A few words\n", 12))
+    app.draw_page()
+    let search = ui.Mods { cmd: true }
+    app.scene.input_with(mut app.s, .Key { key: .Char { ch: 'f' }, mods: search }, draw, on)
+    app.draw_page()
+    assert find_open(app.s)
+    let bar = chat_find_bar_id()
+    let button = app.bounds(bar.child("close").child("button"))
+    let card = app.bounds(chrome_card())
+    let x = button.x + button.w * 0.5
+    let y = button.y + button.h * 0.5
+    assert y > card.y && x < card.right()
+    app.scene.input_with(mut app.s, .Down { x, y }, draw, on)
+    app.scene.input_with(mut app.s, .Up { x, y }, draw, on)
+    app.draw_page()
+    assert !find_open(app.s)
+    assert app.s.drafts[0].field.value() == std.text.repeat("A few words\n", 12)
+}
+
+test "Chat glass scrolls history instead of nested output hidden under the title bar" {
+    let app = ChromeTest { s: output_turn() }
+    app.scene.prefer(.Instant)
+    let route = output_route(app.s, 2)
+    toggle_output(mut app.s, TEST_TURN, 0, route)
+    next_activity(mut app.s.activity)
+    supply_result(mut app.s, std.text.repeat("log output\n", 60))
+    let .Some(page) = std.mem.replace(mut app.s.reader.reply, .None) else { assert false; return }
+    for i in 0..20 { page.lines.push(Line { user: false, text: "More ${i}" }) }
+    app.s.reader.reply = .Some(move page)
+    app.draw_page()
+    let group = result_group().child("contents").child("step").child("output-2")
+    let nested = group.child("output-${route}").child("panel").child("scroll")
+    let port = history_id("garden")
+    let output = app.bounds(nested)
+    let delta = output.y - 8.0
+    assert app.scene.eph.scroll_by(port, delta, app.r.pages[0].bottom, 0u64)
+    app.draw_page()
+    let before = app.scene.scroll_of(port)
+    let rect = app.bounds(nested)
+    assert rect.y == 8.0 && rect.bottom() > 90.0
+    let x = rect.x + rect.w * 0.5
+    app.scene.input_with(mut app.s, .Wheel { x, y: 26.0, dy: 15.0 }, draw, on)
+    app.draw_page()
+    assert app.scene.scroll_of(nested) == 0.0
+    assert app.scene.scroll_of(port) == before + 15.0
+    app.scene.input_with(mut app.s, .Wheel { x, y: 70.0, dy: 20.0 }, draw, on)
+    app.draw_page()
+    assert app.scene.scroll_of(nested) > 0.0
+    assert app.scene.scroll_of(port) == before + 15.0
+}
+
+test "Chat glass changes with the actual image crossing the toolbar in both directions" {
+    let page = thumbnail_page()
+    for i in 0..25 { page.lines.push(Line { user: false, text: "New item ${i}" }) }
+    let app = ChromeTest { s: find_fixture(page) }
+    let item = ChatThumbnail { key: thumbnail_key(0), data: thumbnail_pixels(), image: ui.ImageId { raw: 6u32 } }
+    assert install_thumbnails(mut app.s, [move item])
+    app.draw_page()
+    let id = history_id("chat")
+    let range = app.r.pages[0].bottom
+    let full = app.scene.scroll_of(id)
+    assert full == range && app.s.titlebar.coverage == 0.0
+    let picture = id.index(0).child("user").child("file0").child("picture")
+    let y = app.bounds(picture).y
+    assert app.scene.eph.scroll_by(id, y - 26.0, range, 0u64)
+    app.draw_page()
+    assert app.s.titlebar.coverage == 0.5
+    assert app.scene.eph.scroll_by(id, 60.0, range, 0u64)
+    app.draw_page()
+    assert app.s.titlebar.coverage == 1.0
+    assert app.scene.eph.scroll_by(id, -range, range, 0u64)
+    app.draw_page()
+    assert app.s.titlebar == ChatGlass {}
+}
