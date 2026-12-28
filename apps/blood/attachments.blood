@@ -25,6 +25,8 @@ struct Attachments {
     enabled: bool = false
     cards: Vec<Attachment> = []
     sent: Vec<SentPicture> = []
+    thumbnails: Vec<ChatThumbnail> = []
+    thumbnail_request: Option<ChatThumbnail> = .None
     victim: u64 = 0
     batch: Option<FileBatch> = .None
     release: Vec<str> = []

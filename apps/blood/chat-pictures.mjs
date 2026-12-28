@@ -3,12 +3,17 @@ import { isDeepStrictEqual } from "node:util"
 
 import { conversation } from "./conversation.mjs"
 import { validId } from "./records.mjs"
+import { decodeThumbnail } from "./staging.mjs"
+import { thumbnailTokens } from "./transcript-thumbnails.mjs"
 
 const maxBytes = 32 * 1024 * 1024
+const thumbnailBytes = 4 * 1024 * 1024
+const thumbnailTimeoutMs = 1500
 const types = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
 
 export class ChatPictures {
   #handles = new Map()
+  #thumbnails = new Set()
   #inspect
   #download
   #verify
@@ -23,6 +28,7 @@ export class ChatPictures {
     const previous = new Map()
     for (const handle of this.#handles.values()) previous.set(handle.key, handle)
     this.#handles.clear()
+    this.#thumbnails.clear()
     if (!displayedChat(expected, reply)) return
 
     const tab = Object.freeze({ ...expected })
@@ -33,17 +39,31 @@ export class ChatPictures {
       this.#handles.set(handle.token, handle)
       file.preview = handle.token
     }
+    this.#thumbnails = thumbnailTokens(reply)
   }
 
-  async read(token) {
+  read(token) {
+    return this.#read(token, "original")
+  }
+
+  thumbnail(token) {
+    return this.#read(token, "thumbnail")
+  }
+
+  async #read(token, kind) {
     const handle = this.#handles.get(token)
     if (!handle) throw unavailable()
-    const { expected, fileId } = handle.identity
+    const { expected, fileId, sizeBytes } = handle.identity
+    const thumbnail = kind === "thumbnail"
+    if (thumbnail && sizeBytes > thumbnailBytes) throw unavailable()
+
     const requireCurrent = (verified) => {
       if (verified === false || this.#handles.get(token) !== handle) throw unavailable()
+      if (thumbnail && !this.#thumbnails.has(token)) throw unavailable()
     }
 
     try {
+      requireCurrent()
       requireCurrent(await this.#verify())
       const page = await this.#inspect(expected)
       requireCurrent()
@@ -53,11 +73,18 @@ export class ChatPictures {
       const fresh = pictures(expected, page, reply).get(handle.key)
       if (!isDeepStrictEqual(fresh?.identity, handle.identity)) throw unavailable()
 
-      const response = await this.#download(fileId)
-      const bytes = await originalBytes(response, handle.identity, requireCurrent)
+      let deadline
+      if (thumbnail) deadline = AbortSignal.timeout(thumbnailTimeoutMs)
+      const response = await this.#download(fileId, deadline)
+      const bytes = await originalBytes(response, handle.identity, requireCurrent, deadline)
       requireCurrent()
       requireCurrent(await this.#verify())
-      return bytes
+      if (!thumbnail) return bytes
+
+      const picture = await decodeThumbnail(bytes)
+      requireCurrent()
+      requireCurrent(await this.#verify())
+      return picture
     } catch {
       throw unavailable()
     }
@@ -142,10 +169,13 @@ function matchesResponse(response, { name, mimeType, sizeBytes }) {
   )
 }
 
-async function originalBytes(response, identity, requireCurrent) {
+async function originalBytes(response, identity, requireCurrent, deadline) {
   if (!response?.body || response.bodyUsed) throw unavailable()
   const reader = response.body.getReader()
+  const cancel = () => reader.cancel().catch(() => {})
+  deadline?.addEventListener("abort", cancel, { once: true })
   try {
+    deadline?.throwIfAborted()
     requireCurrent()
     if (!matchesResponse(response, identity)) throw unavailable()
 
@@ -153,6 +183,7 @@ async function originalBytes(response, identity, requireCurrent) {
     let offset = 0
     while (true) {
       const { done, value } = await reader.read()
+      deadline?.throwIfAborted()
       requireCurrent()
       if (done) break
       if (!(value instanceof Uint8Array) || value.byteLength > bytes.length - offset)
@@ -163,9 +194,11 @@ async function originalBytes(response, identity, requireCurrent) {
     if (offset !== bytes.length) throw unavailable()
     return bytes
   } catch {
-    await reader.cancel()
+    if (deadline) void cancel()
+    else await reader.cancel()
     throw unavailable()
   } finally {
+    deadline?.removeEventListener("abort", cancel)
     reader.releaseLock()
   }
 }

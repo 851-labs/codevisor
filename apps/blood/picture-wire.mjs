@@ -1,7 +1,14 @@
-import { checkedRaster, clipboardPng, reducePicture } from "./staging.mjs"
+import {
+  checkedRaster,
+  clipboardPng,
+  reducePicture,
+  thumbnailHeight,
+  thumbnailWidth
+} from "./staging.mjs"
 
 export const pictureKey = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
+const thumbnailPrefix = "@picture:thumbnail:"
 const sourceRoute =
   /^@(copy-)?picture:(draft|chat|workspace):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?::(\d{1,5})x(\d{1,5})@(\d{1,4}))?$/
 
@@ -66,7 +73,23 @@ export async function workspaceResponse(route, open) {
   }
 }
 
-export async function pictureResponse(route, files, chat) {
+export async function thumbnailPacket(token, load) {
+  if (typeof token !== "string" || !pictureKey.test(token) || !load) return undefined
+  try {
+    const picture = await load(token)
+    if (picture.width > thumbnailWidth || picture.height > thumbnailHeight) return undefined
+    return [...pixels(picture), Buffer.from([0])]
+  } catch {
+    return undefined
+  }
+}
+
+export async function pictureResponse(route, files, chat, thumbnail) {
+  if (typeof route !== "string") return [Buffer.alloc(4)]
+  if (route.startsWith(thumbnailPrefix)) {
+    const packet = await thumbnailPacket(route.slice(thumbnailPrefix.length), thumbnail)
+    return packet ?? [Buffer.alloc(4)]
+  }
   const match = sourceRoute.exec(route)
   if (!match || match[1] || match[2] === "workspace") return [Buffer.alloc(4)]
   try {

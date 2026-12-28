@@ -26,9 +26,8 @@ import { imageFrame, imageSelected, validateImage } from "./frame-image.mjs"
 import { newTabFrame, splitFrame, validateNewTab, validateSplit } from "./frame-split.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { selectModel } from "./model-selection.mjs"
-import { imagePacket } from "./picture-wire.mjs"
 import { Selections } from "./staging.mjs"
-import { launchPacket } from "./typography.mjs"
+import { frameInputs } from "./transcript-thumbnails.mjs"
 
 export { selectModel }
 
@@ -385,15 +384,14 @@ function renderPlan(values, client) {
 export async function renderFrame(binary, cwd, values, navigation, client) {
   const { options, targets, open, verify } = renderPlan(values, client)
   const timing = frameTimer(options.timings)
-  const { image, ...content } = await frameData(options, navigation, open)
-  const mode = image ? "--frame-picture" : "--frame"
+  const data = await frameData(options, navigation, open)
+  const inputFor = await frameInputs(data, client)
   const batch = targets.length > 1
 
   await publishFrames(targets, verify ?? (() => {}), async (path, display, index) => {
-    const frame = { ...content, ...display }
     const label = batch ? `frame ${index + 1}/${targets.length}` : "frame"
     try {
-      const input = await frameInput(frame, image, client.metal)
+      const { frame, mode, input } = await inputFor(display)
       timing(label + " prepare")
       renderNative(binary, cwd, mode, path, input, frame)
       if (batch) timing(label + " render")
@@ -413,13 +411,6 @@ function frameTimer(enabled) {
     console.error(stage + " %dms", Math.round(end - start))
     start = end
   }
-}
-
-async function frameInput(frame, image, metal) {
-  const startup = launchPacket(frame, metal) + "\n"
-  if (!image) return startup
-  const layers = await imagePacket(image, frame.lightbox ? frame : undefined)
-  return Buffer.concat([...layers, Buffer.from(startup)])
 }
 
 function renderNative(binary, cwd, mode, path, input, frame) {

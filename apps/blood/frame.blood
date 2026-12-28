@@ -383,7 +383,7 @@ fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost,
     false
 }
 
-fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 needs { SyntaxHost, ui.WindowHost, SystemAppearance, std.sys.Clock } {
+fn render_frame(move frame: Frame, path: str, move picture: PictureData, move thumbnails: Vec<ChatThumbnail>) -> u8 needs { SyntaxHost, ui.WindowHost, SystemAppearance, std.sys.Clock } {
     if !valid_frame_hover(frame) { return 2u8 }
     if frame.settings && frame.palette_query is .Some { return 2u8 }
     if frame.width < 420 || frame.width > 2560 || frame.height < 320 || frame.height > 1600 ||
@@ -401,6 +401,11 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
     if !prepare_frame(mut state, frame) { return 3u8 }
     let _ = prepare_panel_icons(mut state, mut window)
     update_textures(mut state.attachments, mut window)
+    if !install_thumbnails(mut state, move thumbnails) { return 3u8 }
+    let _ = upload_thumbnails(mut state.attachments, mut window)
+    for item in state.attachments.thumbnails {
+        if item.image.is_none() { return 3u8 }
+    }
     if state.reader.raster {
         if !frame.lightbox.is_empty() || !valid_picture(picture) { return 3u8 }
         state.reader.reply = .Some(Reply { route: state.reader.wanted.clone(), ok: true, picture: move picture })

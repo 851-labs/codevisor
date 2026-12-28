@@ -1,0 +1,167 @@
+namespace codevisor
+
+priv fn thumbnail_key(n: u64) -> str {
+    "0155ea1f-3b9e-4aad-8b17-32d04735664${n}"
+}
+
+priv fn thumbnail_file(n: u64) -> ChatFile {
+    ChatFile { id: "file${n}", name: "Test.png", image: true, preview: thumbnail_key(n) }
+}
+
+priv fn thumbnail_page(n: u64 = 1) -> Reply {
+    let files = Vec.new<ChatFile>()
+    for i in 0..n { files.push(thumbnail_file(i)) }
+    let line = Line { user: true, message: thumbnail_key(9), text: "", files: move files }
+    Reply { route: "chat", ok: true, lines: [move line] }
+}
+
+priv fn thumbnail_pixels() -> PictureData {
+    PictureData { width: 2, height: 1, pixels: [1u8, 2u8, 3u8, 255u8, 1u8, 2u8, 3u8, 255u8] }
+}
+
+test "chat thumbnails on initial selection are bounded and prefer recent images" {
+    let s = find_fixture(thumbnail_page(10))
+    assert initial_reader_poll(s)
+    let keys = thumbnail_keys(s.reader)
+    assert keys.len() == 8
+    assert keys[0] == thumbnail_key(9) && keys[7] == thumbnail_key(2)
+    assert next_thumbnail(s) == thumbnail_key(9)
+    s.bots = true
+    assert next_thumbnail(s).is_empty()
+}
+
+test "chat thumbnails require a current visible user attachment with a reader handle" {
+    for mode in 0..9u64 {
+        let page = thumbnail_page()
+        if mode == 0 { page.ok = false }
+        if mode == 1 { page.archived = true }
+        if mode == 2 { page.lines[0].user = false }
+        if mode == 3 { page.lines[0].files[0].image = false }
+        if mode == 4 { page.lines[0].files[0].preview = "file0" }
+        if mode == 5 { page.lines[0].files[0].preview = "" }
+        if mode == 6 { page.lines[0].message = "" }
+        if mode == 7 { page.route = "changed" }
+        let r = Reader { wanted: "chat", reply: .Some(move page), superseded: mode == 8 }
+        assert thumbnail_keys(r).is_empty()
+    }
+}
+
+test "chat thumbnails drain an outstanding response before opening the next chat" {
+    let s = find_fixture(thumbnail_page())
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let key = thumbnail_key(0)
+    let route = "@picture:thumbnail:${key}"
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(a) && a == route
+    assert !idle_reader(s)
+    s.reader = Reader { wanted: "next" }
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    assert replies.try_send(Reply { route: route.clone(), ok: true, picture: thumbnail_pixels() }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(b) && b == "next"
+    assert s.attachments.thumbnails.is_empty()
+    assert s.reader.pending && s.reader.reply is .None
+}
+
+test "chat thumbnails schedule once after failures without intercepting explicit lightbox actions" {
+    let s = find_fixture(thumbnail_page(2))
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let first = thumbnail_key(1)
+    let last = thumbnail_key(0)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(a) && a == "@picture:thumbnail:${first}"
+    assert replies.try_send(Reply { route: "@picture:thumbnail:${first}", ok: false }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(b) && b == "@picture:thumbnail:${last}"
+    assert replies.try_send(Reply { route: "@picture:thumbnail:${last}", ok: true, picture: thumbnail_pixels() }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert idle_reader(s)
+    assert s.attachments.thumbnails.len() == 2 && next_thumbnail(s).is_empty()
+    assert s.attachments.thumbnails[0].data.pixels.is_empty()
+    assert s.attachments.thumbnails[1].data.pixels.len() == 8
+    let open = PictureAction.Open { key: first.clone(), delivered: true }
+    let _ = on(mut s, .Picture { action: move open }, ui.Cmds.new<Msg>())
+    assert showing_picture(s)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(c) && c.starts_with("@picture:chat:${first}")
+}
+
+test "chat thumbnails validate the frame before using its pixels" {
+    let s = find_fixture(thumbnail_page(2))
+    let key = thumbnail_key(0)
+    let bad = ChatThumbnail { key: thumbnail_key(8), data: thumbnail_pixels() }
+    assert !install_thumbnails(mut s, [move bad])
+    let good = ChatThumbnail { key: key.clone(), data: thumbnail_pixels() }
+    let copy = ChatThumbnail { key: key.clone(), data: thumbnail_pixels() }
+    assert !install_thumbnails(mut s, [move good, move copy])
+    assert s.attachments.thumbnails.is_empty()
+    let data = thumbnail_pixels()
+    data.height = 2
+    assert !install_thumbnails(mut s, [ChatThumbnail { key: key.clone(), data: move data }])
+    assert install_thumbnails(mut s, [ChatThumbnail { key: key.clone(), data: thumbnail_pixels() }])
+    assert next_thumbnail(s) == thumbnail_key(1)
+}
+
+test "chat thumbnails keep stable textures until their visible handle changes" {
+    let s = find_fixture(thumbnail_page())
+    let key = thumbnail_key(0)
+    assert install_thumbnails(mut s, [ChatThumbnail { key: key.clone(), data: thumbnail_pixels() }])
+    let image = ui.ImageId { raw: 9u32 }
+    s.attachments.thumbnails[0].image = image
+    s.reader.reply = .Some(thumbnail_page())
+    retire_thumbnails(mut s)
+    assert s.attachments.thumbnails.len() == 1 && s.attachments.textures.is_empty()
+    let page = thumbnail_page()
+    page.lines[0].files[0].preview = thumbnail_key(2)
+    s.reader.reply = .Some(move page)
+    retire_thumbnails(mut s)
+    assert s.attachments.thumbnails.is_empty()
+    assert s.attachments.textures.len() == 1 && s.attachments.textures[0].raw == image.raw
+    assert next_thumbnail(s) == thumbnail_key(2)
+}
+
+test "chat thumbnails keep a detached reader on the same visible reply and follow only at the bottom" {
+    for detached in [true, false] {
+        let page = thumbnail_page()
+        for i in 0..14u64 {
+            page.lines.push(Line { user: false, text: "Reply ${i}", message: "reply-${i}" })
+        }
+        let s = find_fixture(page)
+        let id = history_id("chat")
+        let scene = ui.Scene.new<Msg>(720.0, 360.0)
+        let host = ui.FakeShell {}
+        let r = Reading {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert follow_history(mut r, mut s, mut scene)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        if detached {
+            scene.input_with(mut s, .Wheel { x: 340.0, y: 136.0, dy: -80.0 }, draw, on)
+            let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+            assert follow_history(mut r, mut s, mut scene)
+            let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        }
+        let old = scene.scroll_of(id)
+        assert s.jump_visible == detached && old > 0.0
+        let .Some(before) = scene.rect_of(id.index(12)) else { assert false; return }
+        let item = ChatThumbnail { key: thumbnail_key(0), data: thumbnail_pixels(), image: ui.ImageId { raw: 7u32 } }
+        assert install_thumbnails(mut s, [move item])
+        hold_thumbnail_row(mut r, s, scene)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert follow_history(mut r, mut s, mut scene)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let .Some(after) = scene.rect_of(id.index(12)) else { assert false; return }
+        assert after.y == before.y && s.jump_visible == detached
+        assert scene.scroll_of(id) == old + 130.0
+        assert !follow_history(mut r, mut s, mut scene)
+    }
+}
