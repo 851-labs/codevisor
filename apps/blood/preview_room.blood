@@ -12,7 +12,7 @@ struct PreviewReceipt { request: str, reply: Reply }
 
 const PREVIEW_HARNESS: str = "local"
 const PREVIEW_LABEL: str = "Local demo"
-priv const PREVIEW_MODEL: str = "demo"
+const PREVIEW_MODEL: str = "demo"
 priv const PREVIEW_PROJECT: str = "themes"
 priv const PREVIEW_NAME: str = "Theme Switcher"
 priv const PREVIEW_CHAT_LIMIT: u64 = 24
@@ -24,7 +24,7 @@ fn preview_launch() -> Launch {
     workspace.tabs.push(room.chats[1].tab())
     let navigation = Navigation {
         checkout: "Offline preview", launch: room.ticket()
-        catalog: [preview_provider()]
+        catalog: preview_providers(PREVIEW_MODEL)
         projects: [Project { id: PREVIEW_PROJECT, name: PREVIEW_NAME }]
         workspaces: [move workspace]
     }
@@ -43,6 +43,8 @@ fn preview_reply(mut room: PreviewRoom, route: str, now: u64) -> Reply {
     }
     if route.starts_with("@stage:") { return Reply { route: "@stage", ok: false } }
     if route.len() > 4096 { return Reply { route: "", ok: false } }
+    if preview_activity(room, route) is .Some(reply) { return move reply }
+    if preview_bots(route) is .Some(reply) { return move reply }
     if route == "@sidebar" { return Reply { route: "@sidebar", ok: true, unchanged: true } }
     if route == "@models" || route.starts_with("@parameters:") {
         return preview_models(room, route) ?? Reply { route: route.clone(), ok: false }
@@ -60,23 +62,17 @@ fn preview_reply(mut room: PreviewRoom, route: str, now: u64) -> Reply {
     Reply { route: route.clone(), ok: false }
 }
 
-priv fn preview_provider() -> Provider {
-    Provider {
-        id: PREVIEW_HARNESS, name: "Offline preview", configured: PREVIEW_MODEL
-        models: [OptionItem { id: PREVIEW_MODEL, name: PREVIEW_LABEL }]
-        efforts: [], effort: ""
-    }
-}
-
 priv fn preview_models(room: PreviewRoom, route: str) -> Reply fails { std.json.Bad } {
+    let selected = PREVIEW_MODEL.clone()
     if route != "@models" {
         let prefix = "@parameters:"
         let query = std.json.decode<ModelQuery>(route[prefix.len()..route.len()])?
-        let available = query.harness == PREVIEW_HARNESS && query.model == PREVIEW_MODEL &&
+        let available = query.harness == PREVIEW_HARNESS && !preview_label(query.model).is_empty() &&
             room.destination(query.project, query.workspace) is .Some
+        selected = query.model.clone()
         if !available { return Reply { route: route.clone(), ok: false } }
     }
-    Reply { route: route.clone(), ok: true, catalog: [preview_provider()] }
+    Reply { route: route.clone(), ok: true, catalog: preview_providers(selected) }
 }
 
 priv fn PreviewRoom.ticket(room: PreviewRoom) -> str { "launch-${room.serial}" }
@@ -120,8 +116,7 @@ priv fn preview_open(mut room: PreviewRoom, route: str, now: u64) -> Reply fails
 priv fn preview_create(mut room: PreviewRoom, start: StartRequest, now: u64, mut reply: Reply) {
     if room.chats.len() >= PREVIEW_CHAT_LIMIT { reply.reason = "limit"; return }
     if !preview_prompt(start.text, start.files) { reply.reason = "prompt"; return }
-    if start.harness != PREVIEW_HARNESS || start.model != PREVIEW_MODEL ||
-       !start.effort.is_empty() || !start.parameters.is_empty() { reply.reason = "model"; return }
+    if !preview_config_allowed(start) { reply.reason = "model"; return }
     let main = start.run_location == "projectDirectory" && start.workspace.is_empty()
     let side = start.run_location == "sideChat" && !start.workspace.is_empty()
     if !main && !side { reply.reason = "owner"; return }
@@ -129,7 +124,7 @@ priv fn preview_create(mut room: PreviewRoom, start: StartRequest, now: u64, mut
         reply.reason = if side { "owner" } else { "project" }
         return
     }
-    let chat = PreviewChat { index: room.chats.len(), home, title: opening_title(start.text) }
+    let chat = PreviewChat { index: room.chats.len(), home, label: preview_label(start.model), title: opening_title(start.text) }
     chat.submit(start.ticket, start.text, now)
     if side {
         reply.key = home.id()
@@ -210,4 +205,23 @@ priv fn PreviewHome.read(home: PreviewHome, route: str) -> Option<Reply> {
         })
     }
     .None
+}
+
+fn refresh_preview_peer(mut room: PreviewRoom, mut s: State, now: u64) -> bool {
+    if !s.demonstration || s.bots || s.peer_load.pending || split_peer(s) is .None { return false }
+    let .Some(pair) = s.split else { return false }
+    let .Some(page) = pair.peer.reply else { return false }
+    if !page.following || !page.ok || page.route != pair.peer.wanted { return false }
+    for i in 0..room.chats.len() {
+        if room.chats[i].route() != page.route || room.chats[i].confirmed != page.confirmed { continue }
+        room.chats[i].advance(now)
+        let chat = room.chats[i]
+        let cursor = chat.page_cursor()
+        if cursor <= page.cursor { return false }
+        let .Some(updated) = std.mem.replace(mut s.split, .None) else { return false }
+        updated.peer.reply = .Some(chat.page())
+        s.split = .Some(move updated)
+        return true
+    }
+    false
 }

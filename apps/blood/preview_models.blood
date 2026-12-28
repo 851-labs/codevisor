@@ -1,0 +1,42 @@
+namespace codevisor
+
+fn preview_providers(selected: str) -> Vec<Provider> {
+    let models = preview_model_choices()
+    if preview_option_name(models, selected).is_empty() { return [] }
+    [Provider {
+        id: PREVIEW_HARNESS, name: "Offline preview", configured: selected.clone()
+        models: move models, efforts: preview_efforts(), effort: ""
+    }]
+}
+
+fn preview_config_allowed(start: StartRequest) -> bool {
+    if start.harness != PREVIEW_HARNESS || !start.parameters.is_empty() { return false }
+    if preview_label(start.model).is_empty() { return false }
+    start.effort.is_empty() || !preview_option_name(preview_efforts(), start.effort).is_empty()
+}
+
+fn preview_label(model: str) -> str {
+    preview_option_name(preview_model_choices(), model)
+}
+
+priv fn preview_model_choices() -> Vec<OptionItem> {
+    [
+        OptionItem { id: PREVIEW_MODEL, name: PREVIEW_LABEL },
+        OptionItem { id: "demo-xl", name: "Local demo XL" }
+    ]
+}
+
+priv fn preview_efforts() -> Vec<OptionItem> {
+    [
+        OptionItem { id: "low", name: "Low" },
+        OptionItem { id: "medium", name: "Medium" },
+        OptionItem { id: "high", name: "High" }
+    ]
+}
+
+priv fn preview_option_name(options: Vec<OptionItem>, id: str) -> str {
+    for item in options {
+        if item.id == id { return item.name.clone() }
+    }
+    ""
+}

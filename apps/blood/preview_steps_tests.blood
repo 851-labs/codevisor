@@ -1,0 +1,85 @@
+namespace codevisor
+
+test "the introductory disclosure opens simulated source and test output through the activity reader" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    let .Some(page) = s.reader.reply.clone() else { assert false; return }
+    let key = page.lines[1].detail
+    assert !key.is_empty() && page.lines[1].text.contains("simulated")
+    let other = room.chats[1].page()
+    assert other.lines[1].detail.is_empty()
+    toggle_activity(mut s, key)
+    read_preview(mut room, mut s, 0)
+    assert s.activity.sections.len() == 1 && s.activity.sections[0].loaded
+    let steps = s.activity.sections[0].steps.clone()
+    assert steps.len() == 2 && steps[0].kind == "read" && steps[1].kind == "execute"
+    for i in 0..steps.len() {
+        assert steps[i].text.contains("Simulated")
+        toggle_output(mut s, key, i, steps[i].result)
+        read_preview(mut room, mut s, 0)
+        assert s.activity.outputs.len() == i + 1
+        let result = s.activity.outputs[i]
+        assert !result.loading && result.text.contains("Simulated")
+    }
+    assert s.activity.outputs[0].text.contains("fn cycle")
+    assert s.activity.outputs[1].text.contains("1 test passed")
+    assert s.reader.reply is .Some(current) && current.lines[1].text == page.lines[1].text
+    toggle_activity(mut s, key)
+    assert s.activity.outputs.is_empty()
+}
+
+test "a simulated test update preserves the exact receipt and gives way to one answer at 800 ms" {
+    let room = PreviewRoom {}
+    let page = room.chats[0].page()
+    let send = sample_submission(page, "Show tests for my private example")
+    assert submit_preview(mut room, send, 100).delivery == "accepted"
+    let echo = preview_reply(mut room, page.route, 499)
+    let i = page.lines.len()
+    assert echo.lines.len() == i + 1 && echo.lines[i].outgoing == send.ticket
+    let progress = preview_reply(mut room, page.route, 500)
+    assert progress.following && progress.ticket.is_empty() && progress.confirmed == send.ticket
+    assert progress.cursor > echo.cursor && progress.lines.len() == i + 2
+    assert progress.lines[i + 1].text.contains("Simulation") && progress.lines[i + 1].detail.is_empty()
+
+    send.retry = true
+    assert submit_preview(mut room, send, 600).delivery == "accepted"
+    let changed = send.clone()
+    changed.text = progress.lines[i + 1].text.clone()
+    assert submit_preview(mut room, changed, 700).delivery == "blocked"
+    let waiting = preview_reply(mut room, page.route, 899)
+    assert waiting.following && waiting.cursor == progress.cursor
+    let done = preview_reply(mut room, page.route, 900)
+    assert !done.following && done.confirmed == send.ticket && done.cursor > progress.cursor
+    assert done.lines.len() == i + 2 && done.lines[i].text == send.text
+    assert submit_preview(mut room, send, 901).delivery == "blocked"
+    let key = done.lines[i + 1].detail
+    assert key != page.lines[1].detail
+    let .Some(activity) = preview_activity(room, key) else { assert false; return }
+    for step in activity.steps {
+        let .Some(result) = preview_activity(room, step.result) else { assert false; return }
+        assert !result.output.contains("private example")
+    }
+}
+
+test "full preview history retires the old disclosure and its results before displaying progress" {
+    let room = PreviewRoom {}
+    let page = room.chats[0].page()
+    let key = page.lines[1].detail.clone()
+    let .Some(activity) = preview_activity(room, key) else { assert false; return }
+    let route = activity.steps[0].result
+    assert preview_activity(room, "${route}:extra") is .None
+    for i in 0..15u64 {
+        let send = sample_submission(page, "tests")
+        let now = i * 1000
+        assert submit_preview(mut room, send, now).delivery == "accepted"
+        page = preview_reply(mut room, send.session, now + 800)
+    }
+    assert page.lines.len() == 32 && preview_activity(room, route) is .Some
+    let send = sample_submission(page, "tests")
+    assert submit_preview(mut room, send, 15000).delivery == "accepted"
+    let progress = preview_reply(mut room, send.session, 15400)
+    assert progress.lines.len() == 32 && progress.lines[0].user && progress.lines[30].outgoing == send.ticket
+    assert preview_activity(room, key) is .None && preview_activity(room, route) is .None
+    let done = preview_reply(mut room, send.session, 15800)
+    assert done.lines.len() == 32 && preview_activity(room, done.lines[31].detail) is .Some
+}

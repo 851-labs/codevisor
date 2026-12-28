@@ -1,0 +1,214 @@
+namespace codevisor
+
+priv fn float_tick(ms: u64) -> ui.Input {
+    .Tick { now_ns: 1_000_000_000 + ms * 1_000_000 }
+}
+
+priv fn float_scene(pref: ui.MotionPref = .Full, reduced: bool = false) -> SidebarTest {
+    let s = twin_state(false)
+    s.pulse.reduced = reduced
+    assert float_selected(mut s)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(pref)
+    app.input(float_tick(0))
+    move app
+}
+
+priv fn drop_at_corner(mut app: SidebarTest) {
+    app.input(.Down { x: 915.0, y: 84.0 })
+    app.input(.Move { x: 365.0, y: 336.0 })
+    app.input(.Up { x: 365.0, y: 336.0 })
+}
+
+priv fn drop_near_start(mut app: SidebarTest) {
+    app.input(.Down { x: 915.0, y: 84.0 })
+    app.input(.Move { x: 900.0, y: 98.0 })
+    app.input(.Up { x: 900.0, y: 98.0 })
+}
+
+priv fn expect_float_frame(app: SidebarTest, x: f32, y: f32, w: f32 = 420.0) {
+    let frame = app.rect(center_id())
+    assert std.f32.abs(frame.x - x) < 0.001 && std.f32.abs(frame.y - y) < 0.001
+    assert std.f32.abs(frame.w - w) < 0.001 && frame.h == 480.0
+}
+
+test "a float tracks every move immediately and springs only the final release to the two margins" {
+    let app = float_scene()
+    expect_float_frame(app, 848.0, 64.0)
+    app.input(.Down { x: 915.0, y: 84.0 })
+    app.input(.Move { x: 730.0, y: 205.0 })
+    expect_float_frame(app, 663.0, 185.0)
+    app.input(float_tick(80))
+    app.input(.Move { x: 368.0, y: 331.0 })
+    expect_float_frame(app, 301.0, 311.0)
+    assert app.state.layouts[0].floating is .Some(old) && old.frame is .None
+    app.input(.Up { x: 365.0, y: 336.0 })
+    expect_float_frame(app, 298.0, 316.0)
+    assert app.state.layouts[0].floating is .Some(saved) && saved.frame == .Some(ui.Rect.new(12.0, 276.0, 420.0, 480.0))
+
+    let spring = motion.Spring { duration: 0.35, bounce: 0.2 }
+    for ms in [24u64, 80, 135, 210, 280, 350] {
+        app.input(float_tick(80 + ms))
+        let seconds = ms.to_f32() / 1000.0
+        let x = motion.sample(spring, 298.0, 0.0, 282.0, seconds).x
+        let y = motion.sample(spring, 316.0, 0.0, 328.0, seconds).x
+        expect_float_frame(app, std.num.max(282.0, x), std.num.min(328.0, y))
+        let card = app.rect(center_id())
+        assert card.x >= 282.0 && card.bottom() <= 808.0
+    }
+    app.input(float_tick(1080))
+    assert app.rect(center_id()) == ui.Rect.new(282.0, 328.0, 420.0, 480.0)
+}
+
+test "a return to the same corner moves every real grip with the card and keeps the move label" {
+    let app = float_scene()
+    drop_near_start(mut app)
+    expect_float_frame(app, 833.0, 78.0)
+    app.input(float_tick(45))
+    let card = app.rect(center_id())
+    assert card.x > 833.0 && card.x < 848.0 && card.y > 64.0 && card.y < 78.0
+    let handles = pane_group_id().child("handles")
+    for i in 0..FLOAT_HANDLES.len() {
+        let id = handles.index(i).child("grip")
+        let grip = float_grip_rect(card, FLOAT_HANDLES[i])
+        let actual = app.rect(id)
+        assert std.f32.abs(actual.x - grip.x) < 0.001 && std.f32.abs(actual.y - grip.y) < 0.001
+        let hit = app.scene.pick(.Control, grip.x + grip.w * 0.5, grip.y + grip.h * 0.5)
+        assert hit is .Some(pick) && pick.target.owner.key == id.bits
+    }
+    assert app.scene.a11y.speak(handles.index(0).child("grip")) == "Move Alpha.md, button"
+}
+
+test "grabbing a sliding title uses the displayed hit even when the next tick has arrived" {
+    let app = float_scene()
+    drop_near_start(mut app)
+    app.input(float_tick(40))
+    let shown = app.rect(center_id())
+    let x = shown.x + 67.0
+    let y = shown.y + 20.0
+    app.scene.input_with(mut app.state, float_tick(160), draw, on)
+    app.input(.Down { x, y })
+    assert app.scene.is_dragging()
+    expect_float_frame(app, shown.x, shown.y)
+    app.input(.Move { x: x - 130.0, y: y + 50.0 })
+    app.input(float_tick(200))
+    expect_float_frame(app, shown.x - 130.0, shown.y + 50.0)
+    app.input(.Up { x: 363.0, y: 336.0 })
+    expect_float_frame(app, 296.0, 316.0)
+    app.input(float_tick(270))
+    let next = app.rect(center_id())
+    assert next.x > 282.0 && next.x < 296.0 && next.y > 316.0 && next.y < 328.0
+}
+
+test "resizing during a snap fixes the opposite edge and keeps the live frame on release" {
+    let app = float_scene()
+    drop_near_start(mut app)
+    app.input(float_tick(40))
+    let shown = app.rect(center_id())
+    let x = shown.x + 2.0
+    let y = shown.y + 100.0
+    assert x < 848.0
+    app.input(.Down { x, y })
+    expect_float_frame(app, shown.x, shown.y)
+    app.input(.Move { x: x - 35.0, y })
+    expect_float_frame(app, shown.x - 35.0, shown.y, 455.0)
+    app.input(.Up { x: x - 35.0, y })
+    app.input(float_tick(120))
+    expect_float_frame(app, shown.x - 35.0, shown.y, 455.0)
+    app.input(.Key { key: .Right })
+    expect_float_frame(app, shown.x - 19.0, shown.y, 439.0)
+    app.input(float_tick(1000))
+    expect_float_frame(app, shown.x - 19.0, shown.y, 439.0)
+}
+
+test "a new grab after the sidebar moves keeps the same pane coordinates and cancels cleanly" {
+    let app = float_scene()
+    drop_near_start(mut app)
+    app.input(float_tick(1000))
+    app.state.sidebar = false
+    app.scene.invalidate()
+    app.input(.Resize { width: 1010.0, height: 820.0 })
+    expect_float_frame(app, 578.0, 64.0)
+    app.input(.Down { x: 645.0, y: 84.0 })
+    expect_float_frame(app, 578.0, 64.0)
+    app.input(.Move { x: 635.0, y: 94.0 })
+    expect_float_frame(app, 568.0, 74.0)
+    app.input(.Cancel)
+    expect_float_frame(app, 578.0, 64.0)
+}
+
+test "an inactive card gains focus on release and its preview button follows a single axis snap" {
+    let app = float_scene()
+    app.input(.Down { x: 310.0, y: 120.0 })
+    app.input(.Up { x: 310.0, y: 120.0 })
+    assert app.state.reader.wanted == "file:beta"
+    app.input(.Down { x: 915.0, y: 84.0 })
+    app.input(.Move { x: 901.0, y: 211.0 })
+    app.input(.Up { x: 901.0, y: 211.0 })
+    assert app.state.reader.wanted == "file:alpha" && app.scene.focused() == source_editor_id(app.state).child("input")
+    expect_float_frame(app, 834.0, 191.0)
+    app.input(float_tick(50))
+    let shown = app.rect(center_id())
+    assert shown.x > 834.0 && shown.x < 848.0 && shown.y == 191.0
+    let preview = center_id().child("floating").child("title").child("preview").child("actions").child("button")
+    let button = app.rect(preview)
+    let x = button.x + 2.0
+    let y = button.y + 14.0
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert previewing(app.state)
+}
+
+test "reduced motion and instant capture retain live dragging and commit the snap directly" {
+    for pref in [ui.MotionPref.Full, .Reduced, .Instant] {
+        let app = float_scene(pref, pref == .Full)
+        app.input(.Down { x: 915.0, y: 84.0 })
+        app.input(.Move { x: 365.0, y: 336.0 })
+        expect_float_frame(app, 298.0, 316.0)
+        app.input(.Up { x: 365.0, y: 336.0 })
+        expect_float_frame(app, 282.0, 328.0)
+        app.input(float_tick(70))
+        expect_float_frame(app, 282.0, 328.0)
+    }
+}
+
+test "reducing motion mid snap finishes once and restoring motion never replays it" {
+    let app = float_scene()
+    drop_at_corner(mut app)
+    app.input(float_tick(40))
+    assert app.rect(center_id()).x > 282.0
+    app.state.pulse.reduced = true
+    app.scene.invalidate()
+    app.redraw()
+    expect_float_frame(app, 282.0, 328.0)
+    app.state.pulse.reduced = false
+    app.scene.invalidate()
+    app.input(float_tick(100))
+    expect_float_frame(app, 282.0, 328.0)
+}
+
+test "a workspace switch during release mounts the other float immediately and restores only the committed position" {
+    let app = float_scene()
+    let a = Tab { id: "file:a", kind: "file", title: "A", folder: "other" }
+    let b = Tab { id: "file:b", kind: "file", title: "B", folder: "other" }
+    app.state.navigation.workspaces.push(Workspace { id: "other", name: "Other", project: "Tests", tabs: [move a, move b] })
+    app.state.layouts.push(SplitTab {
+        workspace: "other", folder: "other", anchor: "file:a", companion: "file:b", selected: "file:a"
+        axis: .Across, fraction: 0.5, second: false
+        floating: .Some(FloatCard { anchor: true, frame: .Some(ui.Rect.new(204.0, 124.0, 360.0, 240.0)) })
+    })
+    drop_at_corner(mut app)
+    app.input(float_tick(40))
+    assert app.rect(center_id()).x > 282.0
+    show_workspace(mut app.state, 1, .Some(0))
+    app.scene.invalidate()
+    app.redraw()
+    let other = ui.Rect.new(474.0, 176.0, 360.0, 240.0)
+    assert app.rect(center_id()) == other
+    app.input(float_tick(80))
+    assert app.rect(center_id()) == other
+    show_workspace(mut app.state, 0, .Some(0))
+    app.scene.invalidate()
+    app.redraw()
+    expect_float_frame(app, 282.0, 328.0)
+}

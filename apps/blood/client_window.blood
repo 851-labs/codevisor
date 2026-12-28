@@ -22,7 +22,7 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 n
     let state = initial(mut window, move launch.navigation, discovery, dark, scale)
     state.demonstration = sample
     state.attachments.enabled = live
-    state.inspection.enabled = live
+    state.inspection.enabled = live || sample
     state.automatic_appearance = follows_system(settings)
     state.settings = move settings
     if !preset(mut state, launch.harness, launch.model, launch.effort) { return 3u8 }

@@ -10,7 +10,7 @@ namespace codevisor
     minimum: f32
 }
 
-priv const SPLIT_LINE: f32 = 1.0
+const SPLIT_LINE: f32 = 1.0
 priv const SPLIT_HIT: f32 = 13.0
 priv const SPLIT_INSET: f32 = (SPLIT_HIT - SPLIT_LINE) / 2.0
 priv const SPLIT_REACH: f32 = SPLIT_INSET + SPLIT_LINE
@@ -27,16 +27,21 @@ fn split_size(axis: SplitAxis, fraction: f32, length: f32) -> SplitSize {
     SplitSize { first, second: content - first, fraction: preferred, content, minimum }
 }
 
-fn split_grip(colors: Palette, generation: u64, axis: SplitAxis, size: SplitSize, mut v: ui.View<Msg>) {
+fn SplitSize.leading_extent(size: SplitSize, edge: Option<f32>) -> f32 {
+    let .Some(scale) = edge else { return size.first }
+    size.first + (size.second + SPLIT_LINE) * (1.0 - scale)
+}
+
+fn split_grip(colors: Palette, generation: u64, axis: SplitAxis, size: SplitSize, mut v: ui.View<Msg>, edge: Option<f32> = .None) {
     let grip = SplitGrip { generation, axis, size }
-    let adjustable = size.content > size.minimum * 2.0
+    let adjustable = edge is .None && size.content > size.minimum * 2.0
     let inset = if adjustable { SPLIT_INSET } else { 0.0f32 }
     let pad = axis.leading(size.first - inset)
     let style = v.style(ui.Style { clip_children: true, direction: .LeftToRight })
     v.stack_at("split-grip", generation, ui.Box { h: .Fill, pad, style }) { mut v =>
         let hovered = adjustable && v.hover_within(v.scope_id())
         let color = if hovered { colors.accent } else { colors.divider }
-        split_line(axis, inset, color, mut v)
+        split_line(axis, inset, color, edge, mut v)
         if adjustable { grip.controls(mut v) }
     }
 }
@@ -47,7 +52,7 @@ fn split_grip(colors: Palette, generation: u64, axis: SplitAxis, size: SplitSize
     size: SplitSize
 }
 
-priv fn SplitAxis.leading(axis: SplitAxis, offset: f32) -> ui.Insets {
+fn SplitAxis.leading(axis: SplitAxis, offset: f32) -> ui.Insets {
     if axis == .Across { ui.Insets { left: offset } } else { ui.Insets { top: offset } }
 }
 
@@ -56,8 +61,15 @@ priv fn SplitAxis.band(axis: SplitAxis, length: f32) -> ui.Box {
     else { ui.Box { w: .Fill, h: .Fixed(length) } }
 }
 
-priv fn split_line(axis: SplitAxis, inset: f32, color: u32, mut v: ui.View<Msg>) {
-    v.stack("rule", ui.Box { h: .Fill, pad: axis.leading(inset) }) { mut v =>
+priv fn split_line(axis: SplitAxis, inset: f32, color: u32, edge: Option<f32>, mut v: ui.View<Msg>) {
+    let rule = ui.Box { h: .Fill, pad: axis.leading(inset) }
+    if edge is .Some(scale) {
+        rule.style = v.style(ui.Style {
+            scale, anchor_x: if axis == .Across { 1.0 } else { 0.5 }
+            anchor_y: if axis == .Down { 1.0 } else { 0.5 }
+        })
+    }
+    v.stack("rule", rule) { mut v =>
         v.decorative()
         let style = v.style(ui.Style { bg: .Some(ink(color)) })
         v.rect("line", axis.band(SPLIT_LINE).with_style(style))

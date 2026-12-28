@@ -1,22 +1,27 @@
 namespace codevisor
 
 struct PreviewChat {
+    label: str = PREVIEW_LABEL
     index: u64
     home: PreviewHome
     title: str
     lines: Vec<Line> = []
     cursor: u64 = 0
     confirmed: str = ""
-    pending: Option<u64> = .None
+    pending: Option<PreviewTurn> = .None
 }
+
+@derive(Copy) struct PreviewTurn { sent: u64, phase: PreviewPhase }
+@derive(Copy, Eq) enum PreviewPhase { Ordinary, WaitingForTests, Testing }
 
 priv const PREVIEW_LINES: u64 = 32
 priv const PREVIEW_REPLY_MS: u64 = 800
+priv const PREVIEW_TEST_MS: u64 = 400
 
 fn preview_chats() -> Vec<PreviewChat> {
     let home = PreviewHome { index: 0, example: true }
     let intro = PreviewChat { index: 0, home, title: "Cycle through themes" }
-    intro.seed("How would you build a three-way theme switch in Blood?", theme_example())
+    intro.seed("How would you build a three-way theme switch in Blood?", theme_example(), true)
     let tests = PreviewChat { index: 1, home, title: "Test the cycle" }
     tests.seed("What if the switch skips a theme?", test_example())
     [move intro, move tests]
@@ -24,11 +29,22 @@ fn preview_chats() -> Vec<PreviewChat> {
 
 fn PreviewChat.route(chat: PreviewChat) -> str { "chat-${chat.index}" }
 
+fn PreviewChat.page_cursor(chat: PreviewChat) -> u64 {
+    let progress = chat.pending is .Some(turn) && turn.phase == .Testing
+    chat.cursor * 2 + if progress { 1u64 } else { 0u64 }
+}
+
 fn PreviewChat.page(chat: PreviewChat) -> Reply {
     let page = Reply {
-        route: chat.route(), ok: true, harness: PREVIEW_HARNESS, model: PREVIEW_LABEL
-        lines: chat.lines.clone(), cursor: chat.cursor, confirmed: chat.confirmed.clone()
+        route: chat.route(), ok: true, harness: PREVIEW_HARNESS, model: chat.label.clone()
+        lines: chat.lines.clone(), cursor: chat.page_cursor(), confirmed: chat.confirmed.clone()
         following: chat.pending is .Some, ticket: chat.ticket()
+    }
+    if chat.pending is .Some(turn) && turn.phase == .Testing {
+        page.lines.push(Line {
+            user: false, message: "progress-${chat.index}-${chat.cursor}"
+            text: "**Simulation** · Running the theme cycle test…"
+        })
     }
     for file in chat.home.files() {
         page.links.push(FileLink { href: file.title.clone(), tab: file.clone() })
@@ -53,15 +69,24 @@ fn PreviewChat.submit(mut chat: PreviewChat, ticket: str, text: str, now: u64) {
     }
     chat.prompt(text, ticket)
     chat.confirmed = ticket.clone()
-    chat.pending = .Some(now)
+    let tests = chat.home.example && PickerSearch.new("test").matches(text)
+    let phase = if tests { PreviewPhase.WaitingForTests } else { PreviewPhase.Ordinary }
+    chat.pending = .Some(PreviewTurn { sent: now, phase })
 }
 
 fn PreviewChat.advance(mut chat: PreviewChat, now: u64) {
-    let .Some(sent) = chat.pending else { return }
-    if std.u64.saturating_sub(now, sent) < PREVIEW_REPLY_MS { return }
+    let .Some(turn) = chat.pending else { return }
+    let elapsed = std.u64.saturating_sub(now, turn.sent)
+    if elapsed < PREVIEW_REPLY_MS {
+        if turn.phase == .WaitingForTests && elapsed >= PREVIEW_TEST_MS {
+            chat.pending = .Some(PreviewTurn { sent: turn.sent, phase: .Testing })
+        }
+        return
+    }
     let text = chat.lines[chat.lines.len() - 1].text
-    let answer = preview_answer(text, chat.home.example, chat.cursor)
-    chat.respond(move answer)
+    let tests = turn.phase != .Ordinary
+    let answer = if tests { test_example() } else { preview_answer(text, chat.home.example, chat.cursor) }
+    chat.respond(move answer, tests)
     chat.pending = .None
 }
 
@@ -70,9 +95,9 @@ priv fn PreviewChat.ticket(chat: PreviewChat) -> str {
     "send-${chat.index}-${chat.cursor}"
 }
 
-priv fn PreviewChat.seed(mut chat: PreviewChat, prompt: str, move answer: str) {
+priv fn PreviewChat.seed(mut chat: PreviewChat, prompt: str, move answer: str, activity: bool = false) {
     chat.prompt(prompt, "")
-    chat.respond(move answer)
+    chat.respond(move answer, activity)
 }
 
 priv fn PreviewChat.prompt(mut chat: PreviewChat, text: str, ticket: str) {
@@ -82,16 +107,17 @@ priv fn PreviewChat.prompt(mut chat: PreviewChat, text: str, ticket: str) {
     })
 }
 
-priv fn PreviewChat.respond(mut chat: PreviewChat, move answer: str) {
+priv fn PreviewChat.respond(mut chat: PreviewChat, move answer: str, activity: bool) {
     chat.cursor += 1
-    chat.lines.push(Line {
-        user: false, text: "**${PREVIEW_LABEL}** · ${answer}", message: "line-${chat.index}-${chat.cursor}"
-    })
+    let line = Line {
+        user: false, text: "**${chat.label}** · ${answer}", message: "line-${chat.index}-${chat.cursor}"
+    }
+    if activity { preview_disclosure(mut line) }
+    chat.lines.push(move line)
 }
 
 priv fn preview_answer(text: str, example: bool, cursor: u64) -> str {
-    if PickerSearch.new("test").matches(text) {
-        if example { return test_example() }
+    if !example && PickerSearch.new("test").matches(text) {
         return "A useful test for a toggle checks both directions. That catches a switch that can turn on only once.\n\n~~~blood\nfn toggle(on: bool) -> bool { !on }\n\ntest \"two taps restore the switch\" {\n    assert toggle(false)\n    assert !toggle(true)\n}\n~~~"
     }
     if PickerSearch.new("split").matches(text) || PickerSearch.new("side chat").matches(text) {
@@ -99,7 +125,7 @@ priv fn preview_answer(text: str, example: bool, cursor: u64) -> str {
     }
     if example && PickerSearch.new("theme").matches(text) { return theme_example() }
     if PickerSearch.new("motion").matches(text) || cursor % 4 == 3 {
-        return "Open **UI Playground** from the sidebar and choose **Motion**. Drag the slider to follow the message from the composer to its bubble, then replay it at a slower speed."
+        return "Open **UI Playground** from the sidebar and choose **Motion**. Select **80 ms**, **150 ms** and **400 ms** to follow the message from the composer to its bubble."
     }
     if example {
         return "Try tracing `cycle(.Dark)` in [theme.blood](theme.blood). The result is `.System`, so the next click returns to `.Light`. Send **tests** to see how each step is checked."

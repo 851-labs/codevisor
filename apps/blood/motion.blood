@@ -1,0 +1,16 @@
+namespace codevisor
+
+priv const QUICK_SPRING: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.15 }
+const SWIFT_QUICK: motion.Token = motion.Token { enter: QUICK_SPRING, exit: QUICK_SPRING }
+
+priv const INDICATOR_SPRING: motion.Spring = motion.Spring { duration: 0.16, bounce: 0.0 }
+const SWIFT_INDICATOR: motion.Token = motion.Token { enter: INDICATOR_SPRING, exit: INDICATOR_SPRING }
+
+priv const REFLOW_SPRING: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+const SWIFT_REFLOW: motion.Token = motion.Token { enter: REFLOW_SPRING, exit: REFLOW_SPRING }
+
+priv const FLOAT_SPRING: motion.Spring = motion.Spring { duration: 0.35, bounce: 0.2 }
+const SWIFT_FLOAT: motion.Token = motion.Token { enter: FLOAT_SPRING, exit: FLOAT_SPRING }
+
+priv const SPLIT_SPRING: motion.Spring = motion.Spring { duration: 0.22, bounce: 0.0 }
+const SWIFT_SPLIT: motion.Token = motion.Token { enter: SPLIT_SPRING, exit: SPLIT_SPRING }

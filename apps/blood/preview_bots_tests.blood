@@ -1,0 +1,82 @@
+namespace codevisor
+
+priv fn ferry_reply(route: str) -> Reply {
+    let room = PreviewRoom {}
+    let reply = preview_reply(mut room, route, 0)
+    assert reply.ok && reply.route == route
+    move reply
+}
+
+test "the offline bot marker opens its named conversation and Escape returns to a read-only home" {
+    let s = State { demonstration: true }
+    let list = ferry_reply("@bots")
+    assert list.bots.len() == 2
+    let home = ferry_reply("bot:${list.bots[0].id}")
+    assert bot_frame(mut s, list, .Some(home.clone()))
+    assert s.active_draft is .None && !editable(s, .None, .None)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    scene.prefer(.Instant)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let marker = for i in 0..home.lines.len() {
+        if home.lines[i].marker == "thread" { break i }
+    } else { assert false; return }
+    let event = history_id(home.route).index(marker).child("summary").child("event")
+    assert scene.a11y.speak(event).contains(list.bots[1].name)
+    scene.input_with(mut s, .Activate { id: event }, draw, on)
+    assert !s.directory.thread.is_empty() && s.reader.wanted != home.route
+
+    let thread = ferry_reply(s.reader.wanted)
+    assert thread.thread_title == "${list.bots[0].name} & ${list.bots[1].name}"
+    assert home.lines[marker].text == "${thread.lines.len()} messages with"
+    assert thread.lines.len() >= 2
+    assert thread.lines[0].party == "owner" && thread.lines[0].author == list.bots[0].name
+    assert thread.lines[1].party == "peer" && thread.lines[1].author == list.bots[1].name
+    s.reader.reply = .Some(move thread)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, on)
+    assert s.directory.thread.is_empty() && s.reader.wanted == home.route
+}
+
+test "each offline command opens its own bot with the matching sidebar summary and no send ticket" {
+    let choices = ferry_reply("@bot-choices")
+    assert choices.bots.len() == 2
+    let cmds = ui.Cmds.new<Msg>()
+    for choice in choices.bots {
+        let s = State { demonstration: true }
+        filtered_menu(mut s, choice.name)
+        assert s.command_bots.wanted == choices.route
+        finish_command_bots(mut s, choices.clone(), mut cmds)
+        assert s.commands.visible.len() == 1
+        let action = CommandAction.Run { version: s.commands.version, index: 0 }
+        command_action(mut s, move action, mut cmds)
+        let jump = ferry_reply(s.command_bots.wanted)
+        finish_command_bots(mut s, move jump, mut cmds)
+        assert s.bots && s.menu == .Closed
+        let .Some(i) = bot_index(s.directory, s.directory.selected) else { assert false; return }
+        let row = s.directory.rows[i]
+        assert row.name == choice.name && row.symbol == choice.symbol && !mark_path(row.symbol).is_empty()
+        let page = ferry_reply(s.reader.wanted)
+        assert page.route == "bot:${row.id}" && !page.lines.is_empty()
+        assert page.lines[0].stamp.contains("Fictional")
+        assert page.lines[page.lines.len() - 1].text == bot_summary(row)
+        assert page.bot_scope.is_empty() && page.ticket.is_empty() && !page.following
+    }
+}
+
+test "the offline inspector only serves demo homes and never resolves a foreign thread or a write" {
+    let list = ferry_reply("@bots")
+    for row in list.bots {
+        let info = ferry_reply("info:bot:${row.id}")
+        assert info.details is .Some(details) && !details.project.is_empty()
+        assert ferry_reply("links:bot:${row.id}").entries.is_empty()
+        assert ferry_reply("media:bot:${row.id}").entries.is_empty()
+    }
+    for route in [
+        "bot:unknown", "info:bot:unknown", "bot:demo-nightjar:twilight", "bot:demo-sunbeam:twilight:1",
+        "@bot-jump:unknown", "@bot-jump:demo-sunbeam", "@bot-form:{}", "@send:{}", "@sidebar"
+    ] {
+        assert preview_bots(route) is .None
+    }
+}

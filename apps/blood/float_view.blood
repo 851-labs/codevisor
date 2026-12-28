@@ -5,7 +5,7 @@ fn float_layout(s: State, pair: PanePair, other: Stop, card: FloatCard,
     let .Some(i) = other.workspace else { return }
     let w = s.navigation.workspaces[i]
     let area = ui.Size { w: width, h: ui.nonneg_f32(height - 52.0) }
-    let frame = card.bounds(pair, area)
+    let frame = card.presented(s, pair, area, mut v)
     v.stack("panes", ui.Box.fill()) { mut v =>
         for floating in [false, true] {
             let active = card.active(pair) == floating
@@ -132,5 +132,6 @@ priv fn FloatChange.step(change: FloatChange, dx: f32, dy: f32) -> Msg {
 }
 
 priv fn FloatChange.gesture(change: FloatChange, event: ui.DragEvent) -> Option<Msg> {
-    .Some(.AdjustFloat { change: FloatChange { dx: event.dx, dy: event.dy, drag: .Some(event.kind), ..change } })
+    let grip: Option<ui.Rect> = if event.kind == .Start { .Some(event.rect) } else { .None }
+    .Some(.AdjustFloat { change: FloatChange { dx: event.dx, dy: event.dy, drag: .Some(event.kind), grip, ..change } })
 }

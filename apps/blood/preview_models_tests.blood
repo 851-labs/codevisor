@@ -1,0 +1,108 @@
+namespace codevisor
+
+priv fn preview_model_state() -> State {
+    let launch = preview_launch()
+    let s = State { navigation: move launch.navigation, demonstration: true }
+    s.inspection.enabled = true
+    assert preset(mut s, launch.harness, launch.model, launch.effort)
+    move s
+}
+
+priv fn resolve_preview_choice(mut s: State, mut room: PreviewRoom, search: str) {
+    let choices = filtered_models(s.navigation.catalog, search)
+    assert choices.len() == 1
+    let _ = on(mut s, .SelectModel { choice: choices[0] }, ui.Cmds.new<Msg>())
+    request_parameters(mut s, false)
+    let path = s.reader.target()
+    let route = "${path}"
+    assert route.starts_with("@parameters:")
+    s.reader.reply = .Some(preview_reply(mut room, route, 0))
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+    assert s.inspection.status == .Ready
+}
+
+priv fn choose_preview_reasoning(mut s: State, title: str) {
+    let _ = on(mut s, .Open { menu: .Parameters }, ui.Cmds.new<Msg>())
+    assert s.menu == .Parameters
+    let .Some(choice) = s.model else { assert false; return }
+    let rows = parameter_rows(s, title)
+    assert rows.len() == 1
+    let action = parameter_action(s.navigation.catalog[choice.provider], choice.model, rows[0])
+    let _ = on(mut s, move action, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && parameter_summary(s) == title
+}
+
+test "New Chat keeps the local default and uses the selected preview model for follow-ups" {
+    let room = PreviewRoom {}
+    let s = preview_model_state()
+    assert chosen_model(s) is .Some(initial) && initial.harness == "local" &&
+        initial.model == "demo" && initial.effort.is_empty()
+    s.draft.insert("Describe the theme switch")
+    resolve_preview_choice(mut s, mut room, "XL")
+    choose_preview_reasoning(mut s, "High")
+    let revision = s.draft.doc.rev()
+    let ticket = composer_ticket(s)
+    let _ = on(mut s, .Start { revision, ticket: move ticket }, ui.Cmds.new<Msg>())
+    let .Some(job) = s.opening else { assert false; return }
+    assert job.request.model == "demo-xl" && job.request.effort == "high"
+    let payload = std.json.encode<StartRequest>(job.request)
+    let opened = preview_reply(mut room, "@launch:${payload}", 0)
+    let .Some(workspace) = opened.workspace else { assert false; return }
+    let .Some(home) = workspace.home else { assert false; return }
+    let first = preview_reply(mut room, home.id, 10000)
+    assert first.model == "Local demo XL" && !first.ticket.is_empty()
+    let send = Submission {
+        session: home.id.clone(), ticket: first.ticket.clone(), text: "Show the tests", retry: false
+    }
+    let json = std.json.encode<Submission>(send)
+    assert preview_reply(mut room, "@send:${json}", 10000).delivery == "accepted"
+    let next = preview_reply(mut room, home.id, 20000)
+    assert next.model == "Local demo XL" && next.confirmed == first.ticket && !next.following
+    assert next.lines.len() > first.lines.len() && next.lines[next.lines.len() - 1].text.contains("Local demo XL")
+}
+
+test "an unstarted side resolves its own local reasoning without changing the original chat" {
+    let room = PreviewRoom {}
+    let s = preview_model_state()
+    let launch = preview_launch()
+    let .Some(page) = launch.page else { assert false; return }
+    assert place_page(mut s, page)
+    assert add_new_tab(mut s, .Right)
+    pick_visible(mut s, "Side Chat")
+    let .Some(i) = side_index(s) else { assert false; return }
+    resolve_preview_choice(mut s, mut room, "XL")
+    choose_preview_reasoning(mut s, "Low")
+    s.drafts[i].field.insert("Explore the cycle")
+    let revision = s.drafts[i].field.doc.rev()
+    let ticket = composer_ticket(s)
+    let _ = on(mut s, .Send { index: i, revision, ticket: move ticket }, ui.Cmds.new<Msg>())
+    let .Some(job) = s.opening else { assert false; return }
+    assert job.target == .Some(i) && job.request.model == "demo-xl" && job.request.effort == "low"
+    let payload = std.json.encode<StartRequest>(job.request)
+    let opened = preview_reply(mut room, "@launch:${payload}", 0)
+    let .Some(side) = opened.side else { assert false; return }
+    assert preview_reply(mut room, side.id, 0).model == "Local demo XL"
+    assert preview_reply(mut room, page.route, 0).model == "Local demo"
+}
+
+test "preview accepts only local model and reasoning choices with no extra parameters" {
+    let start = StartRequest {
+        ticket: "sample", project: "", harness: "local", model: "demo", effort: "", text: "Try a theme"
+    }
+    assert preview_config_allowed(start)
+    start.effort = "medium"
+    assert preview_config_allowed(start)
+    start.harness = "other"
+    assert !preview_config_allowed(start)
+    start.harness = "local"
+    start.model = "unknown"
+    assert !preview_config_allowed(start)
+    assert preview_providers(start.model).is_empty() && preview_label(start.model).is_empty()
+    start.model = "demo"
+    start.effort = "unknown"
+    assert !preview_config_allowed(start)
+    start.effort = ""
+    start.parameters.push(ParameterPick { field: "reasoning", value: "low" })
+    assert !preview_config_allowed(start)
+}

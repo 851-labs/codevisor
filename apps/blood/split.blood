@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum TileAction { Switch, Separate, Rotate, Swap, Actions, OtherActions, Float, Dock, CloseFloat, FloatPreview, FocusFloat }
+@derive(Copy, Eq) enum TileAction { Switch, Separate, Rotate, Swap, Actions, OtherActions, Float, Dock, CloseFloat, FloatPreview, FocusFloat, Reveal }
 
 struct PanePair {
     workspace: str
@@ -12,6 +12,7 @@ struct PanePair {
     axis: SplitAxis
     second: bool = true
     fraction: f32 = 0.5
+    opening: Option<SplitOpening> = .None
     floating: Option<FloatCard> = .None
     drag: Option<FloatDrag> = .None
 }
@@ -85,7 +86,7 @@ priv fn companion(w: Workspace, active: Stop, j: u64) -> bool {
         split_index(w, tab.id) is .Some
 }
 
-fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis) -> bool {
+fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis, animate: bool = true) -> bool {
     if !can_split(s) || s.menu != .Closed { return false }
     let .Some(active) = stable_pane(s) else { return false }
     let .Some(i) = active.workspace else { return false }
@@ -103,7 +104,11 @@ fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis) -> boo
     let peer = std.mem.replace(mut s.reader, Reader { pending })
     let activity = std.mem.replace(mut s.activity, Activity {})
     show_workspace(mut s, i, .Some(j))
-    s.split = .Some(PanePair { workspace: move id, folder: move folder, anchor: move anchor, peer: move peer, activity: move activity, selected: move selected, axis })
+    let opening: Option<SplitOpening> = if animate && !s.pulse.reduced { .Some(SplitOpening { generation: s.generation }) } else { .None }
+    s.split = .Some(PanePair {
+        workspace: move id, folder: move folder, anchor: move anchor, peer: move peer
+        activity: move activity, selected: move selected, axis, opening
+    })
     if choosing_tab(s) { install_tab_page(mut s) }
     record_split(mut s)
     true
@@ -121,6 +126,7 @@ fn focus_other(mut s: State, refresh: bool) -> bool {
     s.activity = std.mem.replace(mut pair.activity, move activity)
     s.reader.scheduled = false
     if refresh && !viewing_file(s) && side_index(s) is .None { s.reader.refresh = true }
+    pair.opening = .None
     pair.drag = .None
     pair.second = !pair.second
     pair.selected = s.reader.wanted.clone()
@@ -133,6 +139,7 @@ fn adjust_split(mut s: State, generation: u64, fraction: f32) {
     if s.split is .Some(pair) && pair.floating is .Some { return }
     if generation != s.generation || split_peer(s) is .None || s.menu != .Closed || !std.f32.is_finite(fraction) { return }
     if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        pair.opening = .None
         pair.fraction = std.num.clamp(fraction, 0.0, 1.0)
         for i in 0..s.layouts.len() {
             if s.layouts[i].workspace == pair.workspace && s.layouts[i].anchor == pair.anchor {
@@ -147,6 +154,8 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
     if generation != s.generation || split_peer(s) is .None { return }
     if s.menu == .Pane && pane_menu_allows(s, action) { dismiss_pane_menu(mut s, mut cmds) }
     if s.menu != .Closed { return }
+    interrupt_split_opening(mut s, action, mut cmds)
+    if action == .Reveal { return }
     if action == .Actions || action == .OtherActions {
         if action == .OtherActions && !focus_other(mut s, true) { return }
         open_pane_menu(mut s, mut cmds)
@@ -196,7 +205,7 @@ fn install_frame_split(mut s: State, frame: Frame, other: Reply) -> bool {
         !frame.follow.is_empty() || frame.sidebar_drawer || frame.activity is .Some { return false }
     let .Some(i) = s.workspace else { return false }
     let workspace = s.navigation.workspaces[i].id.clone()
-    if !start_split(mut s, workspace, other.route, .Across) { return false }
+    if !start_split(mut s, workspace, other.route, .Across, false) { return false }
     s.reader.reply = .Some(other.clone())
     accept_source(mut s)
     if source_index(s) is .None { return false }

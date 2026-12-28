@@ -1,5 +1,7 @@
 namespace codevisor
 
+fn can_browse_bots(s: State) -> bool { s.demonstration || s.navigation.bot_access }
+
 @derive(std.Json) struct BotRow {
     id: str
     name: str
@@ -54,7 +56,7 @@ fn bot_index(list: BotList, id: str) -> Option<u64> {
 }
 
 fn bot_target(s: State) -> str {
-    if !s.navigation.bot_access { return "" }
+    if !can_browse_bots(s) { return "" }
     if s.directory.phase == .Loading { return "@bots" }
     if s.directory.phase != .Ready || bot_index(s.directory, s.directory.selected) is .None { return "" }
     if !s.directory.thread.is_empty() { return "bot:${s.directory.selected}:${s.directory.thread}" }
@@ -148,11 +150,11 @@ priv fn step_bot(list: BotList, next: bool) -> Option<u64> {
 }
 
 fn can_refresh_bots(s: State) -> bool {
-    s.bots && s.navigation.bot_access && s.directory.thread.is_empty() && s.directory.phase != .Loading
+    s.bots && can_browse_bots(s) && s.directory.thread.is_empty() && s.directory.phase != .Loading
 }
 
 fn bot_action(mut s: State, move action: BotAction) {
-    if !s.bots || !s.navigation.bot_access || s.menu != .Closed { return }
+    if !s.bots || !can_browse_bots(s) || s.menu != .Closed { return }
     if action is .Reload {
         if s.directory.phase == .Loading { return }
         load_bots(mut s.directory, true)

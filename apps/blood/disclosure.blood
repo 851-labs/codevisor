@@ -1,0 +1,16 @@
+namespace codevisor
+
+fn disclosure_target(expanded: bool) -> f32 {
+    if expanded { std.f32.PI * 0.5 } else { 0.0 }
+}
+
+fn disclosure_angle(s: State, mut v: ui.View<Msg>, key: str, expanded: bool, token: motion.Token) -> f32 {
+    let target = disclosure_target(expanded)
+    if s.pulse.reduced || key.is_empty() || v.now_ns == 0 { return target }
+    v.spring("disclosure:${key}", target, token)
+}
+
+fn disclosure_mark(mut v: ui.View<Msg>, key: str, radians: f32, points: f32, side: f32, color: u32) {
+    let style = MarkStyle { points, primary: ink(color), strength: mark_weight(2), radians }
+    codevisor_mark(mut v, key, "chevron.right", ui.Size { w: side, h: side }, style)
+}

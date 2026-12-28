@@ -25,26 +25,61 @@ fn split_layout(s: State, pair: PanePair, other: Stop, width: f32, height: f32, 
     let across = pair.axis == .Across
     let length = if across { width } else { ui.nonneg_f32(height - 52.0) }
     let size = split_size(pair.axis, pair.fraction, length)
-    let box = ui.Box { h: .Fill, gap: 1.0 }
-    let group = if across { v.open_row("panes", box) } else { v.open_col("panes", box) }
-    for n in 0..2u64 {
-        let active = (n == 1) == pair.second
+    let frame = split_frame(s, pair, v.springs.pref)
+    let revealing = frame.edge is .Some
+    let box = ui.Box { h: .Fill, gap: SPLIT_LINE }
+    let group = if revealing { v.open_stack("panes", ui.Box.fill()) }
+        else if across { v.open_row("panes", box) } else { v.open_col("panes", box) }
+    for second in [revealing, !revealing] {
+        let active = second == pair.second
         let index = if active { Stop { tab: s.tab } } else { other }
         let .Some(tab) = split_tab(w, index) else { continue }
-        let amount = if n == 0 { size.first } else { size.second }
+        let amount = if second { size.second } else { size.leading_extent(frame.edge) }
         let available = if across { amount } else { width }
-        let id = if active { "selected" } else { "peer" }
-        let clip = v.style(ui.Style { clip_children: true })
-        let pane = ui.Box { w: .Fixed(available), h: if across { .Fill } else { .Fixed(amount) }, align: .Center, style: clip }
-        v.col(id, pane) { mut v =>
-            v.col("leaf", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                pane_header(s, tab, available, active, mut v)
-                pane_body(s, tab, pair, active, available, mut v)
-            }
+        let pane = ui.Box { w: .Fixed(available), h: if across { .Fill } else { .Fixed(amount) }, align: .Center }
+        if revealing && active {
+            pane = ui.Box { h: .Fill, pad: pair.axis.leading(size.first + SPLIT_LINE) }
         }
+        split_pane(s, tab, pair, active, available, pane, frame, mut v)
     }
     v.end(move group)
-    split_grip(s.colors, s.generation, pair.axis, size, mut v)
+    split_grip(s.colors, s.generation, pair.axis, size, mut v, frame.edge)
+}
+
+priv fn split_pane(s: State, tab: Tab, pair: PanePair, active: bool, width: f32,
+                   pane: ui.Box, frame: SplitFrame, mut v: ui.View<Msg>) {
+    let id = if active { "selected" } else { "peer" }
+    let covered = active && frame.opacity < 1.0
+    let clip = v.style(ui.Style { clip_children: true })
+    let box = pane.with_style(clip)
+    let group = if covered { v.open_stack(id, box) } else { v.open_col(id, box) }
+    let native = covered && html_file(tab) && html_source(s, false) is .Some
+    let leaf = ui.Box { h: .Fill, align: .Center }
+    if native && frame.edge is .Some { leaf.style = v.style(ui.Style { opacity: 0.0 }) }
+    v.col("leaf", leaf) { mut v =>
+        pane_header(s, tab, width, active, mut v)
+        pane_body(s, tab, pair, active, width, mut v)
+    }
+    if covered { split_cover(s, tab, frame, native, mut v) }
+    v.end(move group)
+}
+
+priv fn split_cover(s: State, tab: Tab, frame: SplitFrame, native: bool, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style {
+        bg: .Some(ink(s.colors.surface)), opacity: 1.0 - frame.opacity
+        overlay: native && frame.edge is .None, blocks_input: false
+    })
+    v.rect("cover", ui.Box { h: .Fill, style })
+    if frame.edge is .None { v.decorative(); return }
+
+    let generation = s.generation
+    v.on_click(.Tile { generation, action: .Reveal })
+    v.describe_click_label("Show ${tab.title}")
+    v.on_input(|move event| {
+        if event.kind is .Down { return .Send(.Tile { generation, action: .Reveal }) }
+        if event.kind is .Wheel { return .Take }
+        .Pass
+    })
 }
 
 fn pane_body(s: State, tab: Tab, pair: PanePair, active: bool, width: f32, mut v: ui.View<Msg>) {

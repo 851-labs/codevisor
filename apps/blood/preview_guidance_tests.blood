@@ -1,0 +1,49 @@
+namespace codevisor
+
+priv fn preview_settings_scene(s: State) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(780.0, 560.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    move scene
+}
+
+test "Preview Settings distinguishes simulated replies from preferences that last until quit" {
+    let launch = preview_launch()
+    let prefs = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+    let s = State { demonstration: true, navigation: move launch.navigation, settings: move prefs }
+    let scene = preview_settings_scene(s)
+    let form = settings_detail().child("scroll").child("form")
+    let tabs = ui.key("settings").child("layout").child("sidebar").child("body").child("tabs")
+    let quit = form.child("general").child("choices").child("quit").child("switch").child("control")
+    settings_nav_input(mut s, mut scene, .Activate { id: quit })
+    assert exit_choice(s, .Application) == .Confirmed && s.settings.write is .None
+
+    settings_nav_input(mut s, mut scene, .Activate { id: tabs.child("account").child("Machines") })
+    let machine = form.child("machine").child("note").child("line-0")
+    assert scene.a11y.speak(machine).contains("simulates replies")
+    assert !declared_text(scene, machine).contains("--worktree")
+
+    settings_nav_input(mut s, mut scene, .Activate { id: tabs.child("Developer") })
+    let developer = form.child("developer")
+    let context = developer.child("context")
+    assert declared_text(scene, context.child("session")) == "Offline preview"
+    assert scene.rect_of(context.child("worktree")) is .None
+    let scope = scene.a11y.speak(developer.child("note").child("line-0"))
+    assert scope.contains("this window") && scope.contains("quit")
+}
+
+test "Preview project locations stay labeled as fictional when opening project details" {
+    let launch = preview_launch()
+    let s = State { demonstration: true, navigation: move launch.navigation }
+    settings_navigate(mut s.settings.history, .Projects)
+    let scene = preview_settings_scene(s)
+    let form = settings_detail().child("scroll").child("form")
+    let note = form.child("note").child("line-0")
+    assert scene.a11y.speak(note).contains("fictional")
+
+    let project = s.navigation.projects[0].id.clone()
+    let row = form.child("projects").child("list").child("project-${project}")
+    settings_nav_input(mut s, mut scene, .Activate { id: row.child("button") })
+    assert s.settings.history.project == project
+    assert scene.a11y.speak(note).contains("this window")
+}

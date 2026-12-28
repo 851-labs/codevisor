@@ -1,0 +1,258 @@
+namespace codevisor
+
+priv const TEST_INDICATOR_SPRING: motion.Spring = motion.Spring { duration: 0.16, bounce: 0.0 }
+priv const TEST_REVEAL_SPRING: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+
+priv fn activity_frame(mut s: State, mut scene: ui.Scene<Msg>, elapsed_ms: u64) {
+    let host = ui.FakeShell {}
+    scene.input_with(mut s, .Tick { now_ns: 1_000_000_000 + elapsed_ms * 1_000_000 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+}
+
+priv fn activity_opacity(scene: ui.Scene<Msg>, id: ui.Id) -> f32 {
+    let .Some(node) = scene.slab.v.decl.find(id) else { assert false; return 0.0 }
+    scene.slab.shown.alpha[node.to_u64()]
+}
+
+priv fn expect_activity_turn(scene: ui.Scene<Msg>, arrow: ui.Id, slot: ui.Rect, tint: u32, turn: f32) {
+    assert slot.w == 10.0 && slot.h == 10.0
+    let d = work_drawing(scene, arrow, slot, 1.0, tint)
+    let back = ui.canvas.Pt.mid(d.points[0], d.points[d.points.len() - 1])
+    let angle = turn * std.f32.PI * 0.5
+    assert (back.x + 1.5 * std.f32.cos(angle)).abs() < 0.002
+    assert (back.y + 1.5 * std.f32.sin(angle)).abs() < 0.002
+    assert scene.control(arrow) is .None
+}
+
+priv fn expect_activity_hit(scene: ui.Scene<Msg>, id: ui.Id, x: f32, y: f32) {
+    assert scene.pick(.Control, x, y) is .Some(hit) && hit.target.owner.key == id.bits
+}
+
+test "Worked opens from the trailing edge, reveals the loaded timeline and leaves the answer in place" {
+    let s = output_turn()
+    s.activity.sections[0].expanded = false
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    activity_frame(mut s, mut scene, 0)
+    let header = work_answer().child("worked")
+    let arrow = header.child("disclosure")
+    let slot = work_rect(scene, arrow)
+    let row = work_rect(scene, header)
+    let x = work_rect(scene, work_answer()).right() - 1.0
+    let y = row.y + 9.0
+    assert x > slot.right() && row.h == 18.0
+    expect_activity_hit(scene, header, x, y)
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    activity_frame(mut s, mut scene, 0)
+
+    let timeline = work_answer().child("timeline")
+    let heading = timeline.index(0).child("heading")
+    let answer = work_rect(scene, work_answer().child("body"))
+    assert work_rect(scene, timeline).y == row.bottom() + 4.0
+    assert activity_opacity(scene, heading) > 0.0 && activity_opacity(scene, heading) < 0.001
+    assert scene.control(heading) is .Some
+    assert scene.a11y.node(header) is .Some(open) && open.flags & ui.EXPANDED != 0
+    for ms in [40u64, 80u64, 160u64] {
+        activity_frame(mut s, mut scene, ms)
+        let seconds = ms.to_f32() / 1000.0
+        let turn = motion.sample(TEST_INDICATOR_SPRING, 0.0, 0.0, 1.0, seconds).x
+        let reveal = motion.sample(TEST_REVEAL_SPRING, 0.0, 0.0, 1.0, seconds).x
+        expect_activity_turn(scene, arrow, slot, s.colors.disclosure, turn)
+        assert (activity_opacity(scene, heading) - reveal).abs() < 0.002
+        assert (work_rect(scene, timeline).y - row.bottom() - 4.0 - 8.0 * reveal).abs() < 0.02
+        assert (work_rect(scene, work_answer().child("body")).y - answer.y).abs() < 0.001
+        expect_activity_hit(scene, header, x, y)
+        expect_activity_hit(scene, heading, x, work_rect(scene, heading).y + 9.0)
+    }
+    activity_frame(mut s, mut scene, 600)
+    assert work_rect(scene, timeline).y == row.bottom() + 12.0
+    assert activity_opacity(scene, heading) == 1.0
+    expect_work_header(scene, header, true, s.colors.disclosure)
+}
+
+test "deferred activity starts revealing at delivery and uses the last tool until hover" {
+    let s = active_work()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    activity_frame(mut s, mut scene, 0)
+    let header = work_answer().child("worked")
+    let timeline = work_answer().child("timeline")
+    scene.input_with(mut s, .Activate { id: header }, draw, on)
+    activity_frame(mut s, mut scene, 0)
+    next_activity(mut s.activity)
+    activity_frame(mut s, mut scene, 500)
+    expect_work_header(scene, header, true, s.colors.disclosure)
+    assert scene.rect_of(timeline) is .None && s.activity.read.wanted == TEST_TURN
+
+    let tools = WorkStep { kind: "read", text: "Used two tools", labels: [
+        ToolLabel { text: "Read", kind: "read" }, ToolLabel { text: "Ran", kind: "execute" }
+    ] }
+    s.activity.read.reply = .Some(Reply { route: TEST_TURN, ok: true, truncated: true, steps: [move tools] })
+    finish_activity(mut s.activity)
+    scene.invalidate()
+    activity_frame(mut s, mut scene, 500)
+    let heading = timeline.index(0).child("heading")
+    assert scene.control(heading) is .Some
+    assert declared_text(scene, timeline.child("more")) == "Showing recent activity"
+    activity_frame(mut s, mut scene, 550)
+    let expected = motion.sample(TEST_REVEAL_SPRING, 0.0, 0.0, 1.0, 0.05).x
+    assert (activity_opacity(scene, heading) - expected).abs() < 0.002
+    expect_work_header(scene, header, true, s.colors.disclosure)
+    expect_mark(scene, heading.child("marks").child("icon"), "terminal", 13.0)
+    scene.input_with(mut s, .Activate { id: heading }, draw, on)
+    activity_frame(mut s, mut scene, 550)
+    assert scene.rect_of(timeline.index(0).child("contents")) is .Some
+    assert s.activity.read.wanted.is_empty()
+}
+
+test "a rail disclosure turns in its hover slot and reverses from its current velocity on Enter" {
+    let s = output_turn()
+    s.activity.sections[0].steps[0].expanded = false
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    activity_frame(mut s, mut scene, 0)
+    let heading = result_group().child("heading")
+    let arrow = heading.child("marks").child("icon")
+    let row = work_rect(scene, heading)
+    let x = row.right() - 1.0
+    let y = row.y + 14.0
+    scene.input_with(mut s, .Move { x, y }, draw, on)
+    activity_frame(mut s, mut scene, 0)
+    let slot = ui.Rect.new(row.x + 4.0, row.y + 9.0, 10.0, 10.0)
+    expect_activity_turn(scene, arrow, slot, s.colors.disclosure, 0.0)
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    activity_frame(mut s, mut scene, 0)
+    let call = result_group().child("contents").child("step").child("call-0")
+    assert scene.control(call) is .Some && activity_opacity(scene, call) == 1.0
+    activity_frame(mut s, mut scene, 40)
+    let opened = motion.sample(TEST_INDICATOR_SPRING, 0.0, 0.0, 1.0, 0.04)
+    expect_activity_turn(scene, arrow, slot, s.colors.disclosure, opened.x)
+    expect_activity_hit(scene, heading, row.x + 9.0, y)
+    scene.input_with(mut s, .Focus { id: heading }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    activity_frame(mut s, mut scene, 40)
+    assert scene.focused() == heading && scene.control(call) is .None
+    assert scene.a11y.node(heading) is .Some(closed) && closed.flags & ui.EXPANDED == 0
+    expect_activity_turn(scene, arrow, slot, s.colors.disclosure, opened.x)
+    activity_frame(mut s, mut scene, 80)
+    let closing = motion.sample(TEST_INDICATOR_SPRING, opened.x, opened.v, 0.0, 0.04)
+    expect_activity_turn(scene, arrow, slot, s.colors.disclosure, closing.x)
+    scene.input_with(mut s, .Move { x, y: row.y - 1.0 }, draw, on)
+    activity_frame(mut s, mut scene, 90)
+    expect_mark(scene, arrow, "book", 13.0)
+}
+
+test "nested output keeps its reveal clock, focus and scroll anchor when loading finishes" {
+    let s = output_turn()
+    let scene = ui.Scene.new<Msg>(820.0, 490.0)
+    let reading = Reading {}
+    activity_frame(mut s, mut scene, 0)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    activity_frame(mut s, mut scene, 0)
+    let history = history_id("garden")
+    let offset = scene.scroll_of(history)
+    let calls = result_group().child("contents").child("step")
+    let call = calls.child("call-2")
+    let arrow = call.child("action").child("arrow").child("disclosure")
+    let slot = work_rect(scene, arrow)
+    let row = work_rect(scene, call)
+    let route = output_route(s, 2)
+    let output = calls.child("output-2").child("output-${route}")
+    let panel = output.child("panel")
+    expect_activity_hit(scene, call, row.right() - 1.0, row.y + 9.0)
+    scene.input_with(mut s, .Focus { id: call }, draw, on)
+    scene.input_with(mut s, .Key { key: .Space }, draw, on)
+    activity_frame(mut s, mut scene, 0)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted == route
+    activity_frame(mut s, mut scene, 40)
+    let start = motion.sample(TEST_REVEAL_SPRING, 0.0, 0.0, 1.0, 0.04).x
+    assert (activity_opacity(scene, output.child("loading")) - start).abs() < 0.002
+
+    supply_result(mut s, std.text.repeat("Sample line\n", 60))
+    scene.invalidate()
+    activity_frame(mut s, mut scene, 60)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    activity_frame(mut s, mut scene, 100)
+    let reveal = motion.sample(TEST_REVEAL_SPRING, 0.0, 0.0, 1.0, 0.1).x
+    let turn = motion.sample(TEST_INDICATOR_SPRING, 0.0, 0.0, 1.0, 0.1).x
+    expect_activity_turn(scene, arrow, slot, s.colors.disclosure, turn)
+    assert (activity_opacity(scene, panel) - reveal).abs() < 0.002
+    assert (work_rect(scene, panel).y - work_rect(scene, call).bottom() - 6.0 + 8.0 * (1.0 - reveal)).abs() < 0.02
+    assert scene.control(panel.child("actions").child("copy")) is .Some
+    assert scene.focused() == call && scene.scroll_of(history) == offset && s.jump_visible
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    activity_frame(mut s, mut scene, 100)
+    assert scene.focused() == call && scene.rect_of(output) is .None
+    assert scene.control(panel.child("actions").child("copy")) is .None
+}
+
+test "a restored output follows its call immediately and Latest still works during another reveal" {
+    let s = output_turn()
+    let route = output_route(s, 2)
+    toggle_output(mut s, TEST_TURN, 0, route)
+    next_activity(mut s.activity)
+    supply_result(mut s, "Ready")
+    let scene = ui.Scene.new<Msg>(820.0, 490.0)
+    let reading = Reading {}
+    activity_frame(mut s, mut scene, 0)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    let calls = result_group().child("contents").child("step")
+    let last = calls.child("call-2")
+    let panel = calls.child("output-2").child("output-${route}").child("panel")
+    assert activity_opacity(scene, panel) == 1.0
+    assert work_rect(scene, panel).y == work_rect(scene, last).bottom() + 6.0
+    let arrow = last.child("action").child("arrow").child("disclosure")
+    expect_mark(scene, arrow, "chevron.down", 10.0, 2)
+
+    scene.input_with(mut s, .Activate { id: calls.child("call-0") }, draw, on)
+    next_activity(mut s.activity)
+    supply_result(mut s, std.text.repeat("Earlier\n", 60))
+    scene.invalidate()
+    activity_frame(mut s, mut scene, 0)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    activity_frame(mut s, mut scene, 40)
+    assert activity_opacity(scene, panel) == 1.0
+    assert work_rect(scene, panel).y == work_rect(scene, last).bottom() + 6.0
+    assert s.jump_visible
+    let latest = center_id().child("messages").child("jump").child("latest")
+    scene.input_with(mut s, .Activate { id: latest.child("button") }, draw, on)
+    assert s.jump_requested
+    let _ = follow_history(mut reading, mut s, mut scene)
+    assert scene.scroll_of(history_id("garden")) == reading.pages[0].bottom && !s.jump_visible
+}
+
+test "Reduce Motion and instant scenes disclose at rest, including when the preference changes mid-turn" {
+    for instant in [false, true] {
+        let s = output_turn()
+        s.activity.sections[0].expanded = false
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        activity_frame(mut s, mut scene, 0)
+        let header = work_answer().child("worked")
+        let timeline = work_answer().child("timeline")
+        scene.input_with(mut s, .Activate { id: header }, draw, on)
+        activity_frame(mut s, mut scene, 0)
+        activity_frame(mut s, mut scene, 40)
+        assert activity_opacity(scene, timeline) < 1.0
+        if instant { scene.prefer(.Instant) } else { s.pulse.reduced = true }
+        scene.invalidate()
+        activity_frame(mut s, mut scene, 40)
+        expect_work_header(scene, header, true, s.colors.disclosure)
+        assert activity_opacity(scene, timeline) == 1.0
+        assert work_rect(scene, timeline).y == work_rect(scene, header).bottom() + 12.0
+
+        let calls = result_group().child("contents").child("step")
+        let call = calls.child("call-0")
+        let arrow = call.child("action").child("arrow").child("disclosure")
+        scene.input_with(mut s, .Activate { id: call }, draw, on)
+        activity_frame(mut s, mut scene, 50)
+        expect_mark(scene, arrow, "chevron.down", 10.0, 2)
+        let output = calls.child("output-0")
+        assert work_rect(scene, output).y == work_rect(scene, call).bottom()
+        assert activity_opacity(scene, output) == 1.0
+        scene.input_with(mut s, .Activate { id: header }, draw, on)
+        activity_frame(mut s, mut scene, 60)
+        expect_work_header(scene, header, false, s.colors.disclosure)
+        assert scene.control(call) is .None && scene.rect_of(timeline) is .None
+    }
+}

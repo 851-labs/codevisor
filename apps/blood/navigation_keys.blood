@@ -61,6 +61,7 @@ fn toggle_section(mut s: State, key: str) {
 
 fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, position: HeaderPosition, width: f32, mut v: ui.View<Msg>) {
     let hover = !section.is_empty() && sidebar_hover_at(s, mut v, workspace_list_id(s).index(i))
+    let angle = disclosure_angle(s, mut v, section, expanded, SWIFT_INDICATOR)
     let top: f32 = if position == .Following { 12.0 } else { 11.0 }
     let pad = ui.Insets { left: 12.0, right: 12.0, top, bottom: if position == .Bot { 5.0 } else { 4.0 } }
     let style = v.style(ui.Style { opacity: drag_opacity(s, .Section, section) })
@@ -73,7 +74,7 @@ fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, p
         sidebar_section_label(s.colors, title, width, mut v)
         if hover {
             v.spacer("gap", .Fill, .Fill)
-            weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 11.0, 16.0, 2, s.colors.subtitle)
+            disclosure_mark(mut v, "chevron", angle, 11.0, 16.0, s.colors.subtitle)
         }
     }
     if !s.bots && !s.navigation.section_revision.is_empty() && section.starts_with("section:") {
@@ -185,7 +186,10 @@ fn switch_mode(mut s: State, bots: bool, mut cmds: ui.Cmds<Msg>, focus: ModeFocu
     let changed = bots != s.bots
     if changed {
         s.bots = bots
-        if bots { load_bots(mut s.directory, s.navigation.bot_access) }
+        if bots {
+            let available = can_browse_bots(s)
+            load_bots(mut s.directory, available)
+        }
         request(mut s)
     }
     if focus == .Picker {

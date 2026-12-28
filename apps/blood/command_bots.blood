@@ -12,7 +12,7 @@ fn command_bot_list(s: State) -> view BotList from { s } {
 
 fn request_command_bots(mut s: State) {
     clear_command_bots(mut s)
-    if !s.navigation.bot_access { return }
+    if !can_browse_bots(s) { return }
     if !s.bots { s.command_bots.wanted = "@bot-choices"; return }
     if s.directory.phase != .Ready { return }
     for row in s.directory.rows {
@@ -21,7 +21,7 @@ fn request_command_bots(mut s: State) {
 }
 
 priv fn current_bot_request(s: State) -> bool {
-    s.navigation.bot_access && s.menu == .Commands && s.commands.generation == s.generation &&
+    can_browse_bots(s) && s.menu == .Commands && s.commands.generation == s.generation &&
         s.bots == (s.command_bots.wanted == "@bot-portraits") &&
         (!s.bots || s.directory.phase == .Ready)
 }

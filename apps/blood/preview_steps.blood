@@ -1,0 +1,44 @@
+namespace codevisor
+
+priv const PREVIEW_WORK: str = "preview-work:"
+
+fn preview_disclosure(mut line: Line) {
+    line.detail = "${PREVIEW_WORK}${line.message}"
+    line.seconds = 0
+    line.text.push("\n\nExpand **Worked for a moment** to see the simulated activity.")
+}
+
+fn preview_activity(room: PreviewRoom, route: str) -> Option<Reply> {
+    if !route.starts_with(PREVIEW_WORK) { return .None }
+    for chat in room.chats {
+        if !chat.home.example { continue }
+        for line in chat.lines {
+            if line.user || line.detail.is_empty() { continue }
+            let key = line.detail
+            if route == key {
+                return .Some(Reply { route: route.clone(), ok: true, steps: preview_steps(key) })
+            }
+            if route.starts_with("${key}:") { return preview_output(key, route) }
+        }
+    }
+    .None
+}
+
+priv fn preview_steps(key: str) -> Vec<WorkStep> {
+    [
+        WorkStep { kind: "read", text: "Simulated · Inspected theme.blood", result: "${key}:theme" },
+        WorkStep { kind: "execute", text: "Simulated · Ran the theme cycle test", result: "${key}:test" }
+    ]
+}
+
+priv fn preview_output(key: str, route: str) -> Option<Reply> {
+    if route == "${key}:theme" {
+        let sample = preview_source("theme.blood")
+        return .Some(Reply { route: route.clone(), ok: true, output: "Simulated file · theme.blood\n\n${sample}" })
+    }
+    if route == "${key}:test" {
+        let output = "Simulated result · theme_tests.blood\n\neach click advances one theme\n  System → Light  ✓\n  Light → Dark    ✓\n  Dark → System   ✓\n\n1 test passed · 3 checks"
+        return .Some(Reply { route: route.clone(), ok: true, output: move output })
+    }
+    .None
+}

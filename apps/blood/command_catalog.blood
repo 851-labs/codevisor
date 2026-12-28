@@ -110,7 +110,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
     tab_commands(s, mut items)
     split_commands(s, mut items)
     let roster = command_bot_list(s)
-    if roster.phase == .Ready && s.navigation.bot_access {
+    if roster.phase == .Ready && can_browse_bots(s) {
         for i in 0..roster.rows.len() {
             let bot = roster.rows[i]
             if bot.archived || bot.id.is_empty() { continue }
@@ -251,7 +251,7 @@ priv fn navigation_commands(s: State, mut items: Vec<CommandChoice>) {
             keys: FORWARD_KEYS, target: .History { next: true }
         })
     }
-    if s.bots || s.navigation.bot_access {
+    if s.bots || can_browse_bots(s) {
         items.push(CommandChoice {
             group: "Navigation", title: if s.bots { "Switch to Code" } else { "Switch to Bots" }
             glyph: if s.bots { "chevron.left.forwardslash.chevron.right" } else { "sparkles" }

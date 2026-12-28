@@ -1,0 +1,177 @@
+namespace codevisor
+
+priv fn disclosure_scene(move state: State) -> SidebarTest {
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.disclosure_frame(0)
+    move app
+}
+
+priv fn SidebarTest.disclosure_frame(mut app: SidebarTest, elapsed_ms: u64) {
+    app.input(.Tick { now_ns: 1_000_000_000 + elapsed_ms * 1_000_000 })
+}
+
+priv fn expect_disclosure_ink(app: SidebarTest, arrow: ui.Id, turn: f32, side: f32, unit: f32, tint: u32) {
+    let slot = app.rect(arrow)
+    assert slot.w == side && slot.h == side
+    let drawing = work_drawing(app.scene, arrow, slot, 2.394 * unit, tint)
+    assert drawing.points.len() == 6
+    let a = drawing.points[0]
+    let b = drawing.points[5]
+    assert (ui.canvas.Pt.dist(a, b) - 15.0 * unit).abs() < 0.001
+
+    let back = ui.canvas.Pt.mid(a, b)
+    let radians = turn * std.f32.PI * 0.5
+    assert (back.x + 3.6 * unit * std.f32.cos(radians)).abs() < 0.001
+    assert (back.y + 3.6 * unit * std.f32.sin(radians)).abs() < 0.001
+}
+
+priv fn expect_disclosure_action(app: SidebarTest, heading: ui.Id, title: str, action: str) {
+    assert app.scene.a11y.speak(heading).contains("${title}, button")
+    let decl = app.scene.slab.v.decl
+    let .Some(node) = decl.find(heading) else { assert false; return }
+    for mark in decl.marks {
+        if mark.node != node || mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let at = mark.value_at.to_u64()
+        let label = std.bytes.to_str(decl.bytes[at..(at + mark.value_len.to_u64())]) ?? ""
+        assert label == "${action} ${title}"
+        return
+    }
+    assert false
+}
+
+priv fn expect_section_turn(app: SidebarTest, heading: ui.Id, turn: f32) {
+    expect_disclosure_ink(app, heading.child("chevron"), turn, 16.0, 11.0 / 19.0, app.state.colors.subtitle)
+}
+
+test "a section click turns the original mark through the 160 ms spring and accepts a reversal" {
+    let app = disclosure_scene(section_scene())
+    let heading = workspace_list_id(app.state).index(1)
+    let arrow = heading.child("chevron")
+    assert app.scene.rect_of(arrow) is .None
+    app.move_to(heading)
+    let slot = app.rect(arrow)
+    expect_section_turn(app, heading, 1.0)
+
+    let y = app.middle(heading)
+    app.input(.Down { x: 100.0, y })
+    app.input(.Up { x: 100.0, y })
+    expect_disclosure_action(app, heading, "Second", "Expand")
+    expect_section_turn(app, heading, 1.0)
+    let spring = motion.Spring { duration: 0.16, bounce: 0.0 }
+    app.disclosure_frame(40)
+    let closing = motion.sample(spring, 1.0, 0.0, 0.0, 0.04)
+    expect_section_turn(app, heading, closing.x)
+
+    app.input(.Activate { id: heading })
+    expect_disclosure_action(app, heading, "Second", "Collapse")
+    expect_section_turn(app, heading, closing.x)
+    app.disclosure_frame(80)
+    expect_section_turn(app, heading, motion.sample(spring, closing.x, closing.v, 1.0, 0.04).x)
+    app.disclosure_frame(500)
+    expect_section_turn(app, heading, 1.0)
+    assert app.rect(arrow) == slot
+}
+
+test "a section turn follows its key when the first workspace index changes during a refresh" {
+    let app = disclosure_scene(section_scene())
+    let list = workspace_list_id(app.state)
+    app.move_to(list.index(1))
+    app.input(.Activate { id: list.index(1) })
+    app.disclosure_frame(20)
+    app.state.navigation.workspaces.swap(1, 2)
+    app.scene.invalidate()
+    app.redraw()
+    app.move_to(list.index(2))
+    app.disclosure_frame(60)
+    let spring = motion.Spring { duration: 0.16, bounce: 0.0 }
+    expect_section_turn(app, list.index(2), motion.sample(spring, 1.0, 0.0, 0.0, 0.06).x)
+    app.move_to(list.index(1))
+    expect_section_turn(app, list.index(1), 1.0)
+}
+
+test "bot archive opens from rest and retains its own turn while the pointer leaves the header" {
+    let app = disclosure_scene(garden_state())
+    let list = workspace_list_id(app.state)
+    let heading = list.index(3)
+    app.move_to(heading)
+    expect_section_turn(app, heading, 0.0)
+    app.input(.Activate { id: heading })
+    expect_disclosure_action(app, heading, "Archived", "Collapse")
+    app.move_to(list.index(1))
+    assert app.scene.rect_of(heading.child("chevron")) is .None
+    app.disclosure_frame(50)
+    expect_section_turn(app, list.index(1), 1.0)
+    app.move_to(heading)
+    let spring = motion.Spring { duration: 0.16, bounce: 0.0 }
+    expect_section_turn(app, heading, motion.sample(spring, 0.0, 0.0, 1.0, 0.05).x)
+    assert app.state.directory.selected == "a" && bot_visible(app.state.directory, 3)
+}
+
+test "a group replaces its icon on hover and changes direction immediately in the same slot" {
+    let app = disclosure_scene(grouping_example())
+    let list = workspace_list_id(app.state)
+    let group = list.child("machine:local")
+    let arrow = group.child("chevron")
+    let slot = app.rect(group.child("machine"))
+    let color = sidebar_detail(app.state.colors, false)
+    app.move_to(group)
+    assert app.rect(arrow) == slot
+    expect_disclosure_ink(app, arrow, 1.0, 18.0, 10.0 / 19.0, color)
+    app.input(.Activate { id: group })
+    expect_disclosure_ink(app, arrow, 0.0, 18.0, 10.0 / 19.0, color)
+    app.move_to(list.index(1))
+    assert app.scene.rect_of(arrow) is .None && app.rect(group.child("machine")) == slot
+}
+
+test "folder turns use the 200 ms spring and keep the focused row operable while changing direction" {
+    let app = disclosure_scene(tree_session())
+    let folder = tree_port("tree:1", false).child("tree:2")
+    let arrow = folder.child("disclosure").child("arrow")
+    let slot = app.rect(arrow)
+    app.input(.Focus { id: folder })
+    app.input(.Key { key: .Right })
+    assert app.state.files_panel.read.wanted == "tree:2"
+    app.disclosure_frame(16)
+    assert app.scene.rect_of(arrow) is .None
+    assert app.rect(folder.child("disclosure").child("busy")) == slot
+    app.state.files_panel.read.reply = .Some(Reply { route: "tree:2", ok: true })
+    finish_files(mut app.state.files_panel)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.a11y.node(folder) is .Some(open) && open.role == .Button && open.flags & ui.EXPANDED != 0
+    let spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+    app.disclosure_frame(50)
+    let opening = motion.sample(spring, 0.0, 0.0, 1.0, 0.05)
+    expect_disclosure_ink(app, arrow, opening.x, 10.0, 10.0 / 24.0, 0xffffff)
+    app.input(.Key { key: .Left })
+    assert app.scene.a11y.node(folder) is .Some(closed) && closed.flags & ui.EXPANDED == 0
+    assert app.scene.focused() == folder && app.rect(arrow) == slot
+    app.disclosure_frame(100)
+    let closing = motion.sample(spring, opening.x, opening.v, 0.0, 0.05)
+    expect_disclosure_ink(app, arrow, closing.x, 10.0, 10.0 / 24.0, 0xffffff)
+    app.disclosure_frame(500)
+    expect_mark(app.scene, arrow, "chevron.right", 9.5, 2, .Some(0xffffff))
+}
+
+test "reducing motion interrupts a turn and headless scene preferences snap later toggles" {
+    let app = disclosure_scene(section_scene())
+    let heading = workspace_list_id(app.state).index(2)
+    app.move_to(heading)
+    app.input(.Activate { id: heading })
+    app.disclosure_frame(40)
+    app.state.pulse.reduced = true
+    app.scene.invalidate()
+    app.redraw()
+    expect_section_turn(app, heading, 0.0)
+    app.input(.Activate { id: heading })
+    expect_section_turn(app, heading, 1.0)
+
+    app.state.pulse.reduced = false
+    app.scene.invalidate()
+    app.redraw()
+    app.scene.prefer(.Instant)
+    app.input(.Activate { id: heading })
+    expect_section_turn(app, heading, 0.0)
+    app.input(.Activate { id: heading })
+    expect_section_turn(app, heading, 1.0)
+}

@@ -1,0 +1,302 @@
+namespace codevisor
+
+priv struct SplitMotionScene {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+    now: u64 = 1_000_000_000
+}
+
+priv fn split_motion_scene(move state: State, pref: ui.MotionPref = .Full) -> SplitMotionScene {
+    let app = SplitMotionScene { state: move state, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(pref)
+    app.at(0)
+    move app
+}
+
+priv fn SplitMotionScene.step(mut app: SplitMotionScene) {
+    begin_split_frame(mut app.state, mut app.scene, app.now)
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+}
+
+priv fn SplitMotionScene.input(mut app: SplitMotionScene, move event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    app.step()
+}
+
+priv fn SplitMotionScene.at(mut app: SplitMotionScene, ms: u64) {
+    let now = 1_000_000_000 + ms * 1_000_000
+    app.now = now
+    app.input(.Tick { now_ns: now })
+}
+
+priv fn SplitMotionScene.open(mut app: SplitMotionScene, below: bool = false) {
+    let mods = ui.Mods { cmd: true, shift: below }
+    app.input(.Key { key: .Char { ch: 'd' }, mods })
+    assert choosing_tab(app.state) && app.scene.focused() == tab_search()
+}
+
+priv fn SplitMotionScene.rect(app: SplitMotionScene, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn SplitMotionScene.click(mut app: SplitMotionScene, id: ui.Id) {
+    let rect = app.rect(id)
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn SplitMotionScene.line(app: SplitMotionScene) -> ui.Rect {
+    let center = content_id().child("main").child("center")
+    let grip = center.child("split-grip").index(app.state.generation)
+    app.rect(grip.child("rule").child("line"))
+}
+
+priv fn SplitMotionScene.cover(app: SplitMotionScene) -> f32 {
+    let cover = pane_group_id().child("selected").child("cover")
+    let .Some(node) = app.scene.slab.v.decl.find(cover) else { return 0.0 }
+    app.scene.slab.shown.alpha[node.to_u64()]
+}
+
+priv fn SplitMotionScene.expect_edge(app: SplitMotionScene, below: bool, scale: f32) {
+    let area = app.rect(pane_group_id())
+    let peer = app.rect(pane_group_id().child("peer"))
+    let line = app.line()
+    assert app.cover() == 1.0
+    if below {
+        assert (line.y - peer.bottom()).abs() < 0.01
+        assert (line.y - (area.bottom() - (area.h + 1.0) * scale * 0.5)).abs() < 0.01
+        assert (line.w - area.w * scale).abs() < 0.01 && (line.h - scale).abs() < 0.001
+        assert (line.x + line.w * 0.5 - (area.x + area.w * 0.5)).abs() < 0.01
+    } else {
+        assert (line.x - peer.right()).abs() < 0.01
+        assert (line.x - (area.right() - (area.w + 1.0) * scale * 0.5)).abs() < 0.01
+        assert (line.h - area.h * scale).abs() < 0.01 && (line.w - scale).abs() < 0.001
+        assert (line.y + line.h * 0.5 - (area.y + area.h * 0.5)).abs() < 0.01
+    }
+}
+
+test "New Tab opens from the right or bottom, restores the grip at 220 ms and fades only the new leaf" {
+    for below in [false, true] {
+        let app = split_motion_scene(picker_workspace())
+        app.open(below)
+        let field = app.rect(tab_search())
+        app.expect_edge(below, 0.001)
+        assert app.scene.field_route(tab_search()) is .Some
+        assert app.scene.a11y.node(tab_search()) is .Some(search) && search.role is .TextField
+
+        app.at(110)
+        let smooth = motion.Spring { duration: 0.22, bounce: 0.0 }
+        let half = motion.sample(smooth, 0.0, 0.0, 1.0, 0.11).x
+        let end = motion.sample(smooth, 0.0, 0.0, 1.0, 0.22).x
+        app.expect_edge(below, 0.001 + 0.999 * half / end)
+        assert app.rect(tab_search()) == field && app.scene.focused() == tab_search()
+
+        let area = app.rect(pane_group_id())
+        let x = area.x + area.w * 0.5
+        let y = area.y + area.h * 0.5
+        app.at(219)
+        app.input(.Move { x, y })
+        assert !app.scene.a11y.speak(app.scene.hovered()).contains("Move divider")
+        app.at(220)
+        app.input(.Move { x: x + 0.5, y: y + 0.5 })
+        assert app.scene.a11y.speak(app.scene.hovered()).contains("Move divider")
+        assert app.cover() == 1.0
+        let line = app.line()
+        if below { assert line.h == 1.0 && line.w == area.w && line.y == y - 0.5 }
+        else { assert line.w == 1.0 && line.h == area.h && line.x == x - 0.5 }
+
+        app.at(270)
+        let fade = motion.sample(SWIFT_QUICK.enter, 0.0, 0.0, 1.0, 0.05).x
+        let full = motion.sample(SWIFT_QUICK.enter, 0.0, 0.0, 1.0, 0.2).x
+        assert (app.cover() - (1.0 - fade / full)).abs() < 0.001
+        assert app.cover() > 0.0 && app.cover() < 1.0
+        app.at(420)
+        assert app.cover() == 0.0 && app.line() == line
+        assert app.rect(tab_search()) == field && app.scene.focused() == tab_search()
+    }
+}
+
+test "a press over a still hidden choice reveals it without picking it or eating the next key" {
+    let app = split_motion_scene(picker_workspace())
+    app.open()
+    app.at(160)
+    let first = tab_card().child("results").child("row-0")
+    assert app.cover() == 1.0
+    let row = app.rect(first)
+    let x = row.x + row.w * 0.5
+    let y = row.y + row.h * 0.5
+    app.input(.Down { x, y })
+    assert app.cover() == 0.0 && app.scene.focused() == tab_search()
+    app.at(225)
+    app.input(.Up { x, y })
+    assert app.state.reader.blank is .Some(page) && page.stage == .Options
+    assert app.cover() == 0.0 && app.scene.focused() == tab_search()
+    app.input(.Commit { text: "File" })
+    app.at(500)
+    assert app.state.reader.blank is .Some(filtered) && filtered.query == "File"
+    app.click(first)
+    assert app.state.reader.blank is .Some(browser) && browser.stage == .Files
+}
+
+test "typing while the split is opening reaches the real search and never restarts the reveal" {
+    let app = split_motion_scene(picker_workspace())
+    app.open(true)
+    app.at(16)
+    app.input(.Commit { text: "File" })
+    assert app.state.reader.blank is .Some(filtered) && filtered.visible.len() == 1 && filtered.query == "File"
+    assert app.cover() == 0.0 && app.scene.focused() == tab_search()
+    app.input(.Key { key: .Escape })
+    app.at(80)
+    assert app.state.reader.blank is .Some(page) && page.query.is_empty()
+    assert app.cover() == 0.0 && app.scene.focused() == tab_search()
+}
+
+test "resizing keeps the sampled edge and a closed split cannot finish a subsequent opening" {
+    let app = split_motion_scene(picker_workspace())
+    app.open()
+    app.at(90)
+    let scale = app.line().w
+    assert scale > 0.001 && scale < 1.0
+    app.input(.Resize { width: 1400.0, height: 900.0 })
+    app.expect_edge(false, scale)
+    app.input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+    assert app.state.split is .None && app.scene.focused() == draft_id(.Some(0))
+    app.at(190)
+    app.open(true)
+    app.expect_edge(true, 0.001)
+    app.at(280)
+    app.expect_edge(true, scale)
+    app.at(420)
+    assert app.cover() > 0.0 && app.cover() < 1.0 && app.line().h == 1.0
+    app.at(610)
+    assert app.cover() == 0.0 && app.scene.focused() == tab_search()
+}
+
+test "New Tab choices accept clicks during the fade and keep keyboard navigation" {
+    let app = split_motion_scene(picker_workspace())
+    app.open()
+    app.at(260)
+    assert app.cover() > 0.0 && app.cover() < 1.0
+    app.click(tab_card().child("results").child("row-0"))
+    assert app.state.reader.blank is .Some(page) && page.stage != .Options
+    assert app.scene.focused() == tab_search() && app.cover() == 0.0
+    app.input(.Key { key: .Escape })
+    app.at(330)
+    assert app.state.reader.blank is .Some(options) && options.stage == .Options
+    assert app.scene.focused() == tab_search() && app.cover() == 0.0
+}
+
+test "switching panes mid reveal retains the draft and no late completion steals focus" {
+    let app = split_motion_scene(picker_workspace())
+    app.open()
+    app.at(40)
+    let mods = ui.Mods { cmd: true, opt: true }
+    app.input(.Key { key: .Char { ch: ']' }, mods })
+    assert app.state.reader.wanted == "home" && app.scene.focused() == draft_id(.Some(0))
+    assert app.cover() == 0.0 && app.line().w == 1.0
+    app.at(250)
+    assert app.scene.focused() == draft_id(.Some(0)) && app.state.drafts[0].field.value() == "Unsent draft"
+    app.input(.Key { key: .Char { ch: '[' }, mods })
+    assert app.scene.focused() == tab_search() && app.cover() == 0.0
+}
+
+test "the file command opens once and an early editor commit stays on the selected document" {
+    let app = split_motion_scene(picker_workspace())
+    app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    app.input(.Commit { text: "Split Right with Old.txt" })
+    assert app.state.commands.visible.len() == 1
+    app.input(.Key { key: .Enter })
+    assert app.state.reader.wanted == "file:old"
+    app.expect_edge(false, 0.001)
+
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    pump(mut app.state.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "file:old"
+    assert replies.try_send(Reply {
+        route: "file:old", ok: true, document: .Some("Notes")
+        document_id: "document:old", document_version: "1", document_writable: true
+    }) is .Ok
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move msg, move sink| {
+        let next = on(mut s, move msg, move sink)
+        read_views(mut s, requests, replies, true, mut next)
+        move next
+    })
+    app.at(65)
+    let editor = source_editor_id(app.state).child("input")
+    assert app.scene.focused() == editor && app.cover() == 1.0
+    assert app.scene.a11y.node(editor) is .Some(node) && node.role is .TextField
+    app.input(.Commit { text: "More " })
+    assert app.state.sources.docs[0].buffer.value() == "More Notes"
+    assert app.cover() == 0.0 && app.scene.focused() == editor
+    app.at(450)
+    assert app.scene.focused() == editor && app.state.drafts[0].field.value() == "Unsent draft"
+}
+
+test "first mount, restored layouts and resizing never start another split opening" {
+    let s = picker_workspace()
+    assert add_new_tab(mut s, .Right)
+    let app = split_motion_scene(move s)
+    assert app.cover() == 0.0 && app.line().w == 1.0
+    let selected = app.state.tab
+    show_workspace(mut app.state, 0, .Some(1))
+    app.scene.invalidate()
+    app.step()
+    assert app.state.split is .None
+    show_workspace(mut app.state, 0, selected)
+    app.scene.invalidate()
+    app.at(80)
+    assert app.cover() == 0.0 && app.line().w == 1.0 && choosing_tab(app.state)
+    app.input(.Resize { width: 1400.0, height: 900.0 })
+    let area = app.rect(pane_group_id())
+    assert app.line().x == area.x + (area.w - 1.0) * 0.5 && app.cover() == 0.0
+}
+
+test "adjusting the divider during the fade applies immediately and keeps the saved fraction" {
+    let app = split_motion_scene(picker_workspace())
+    app.open()
+    app.at(260)
+    assert app.cover() > 0.0 && app.cover() < 1.0
+    let line = app.line()
+    app.input(.Move { x: line.x, y: line.y + 40.0 })
+    let grip = app.scene.hovered()
+    assert app.scene.a11y.speak(grip).contains("Move divider left")
+    app.input(.Focus { id: grip })
+    app.input(.Key { key: .Right })
+    assert (app.line().x - line.x - 16.0).abs() < 0.01 && app.cover() == 0.0
+    assert app.scene.focused() == grip
+    let fraction = app.state.layouts[0].fraction
+    app.at(500)
+    assert app.state.split is .Some(pair) && pair.fraction == fraction && fraction > 0.5
+}
+
+test "instant and reduced motion skip both phases and reducing mid reveal cannot replay it" {
+    for pref in [ui.MotionPref.Instant, .Reduced, .Full] {
+        let app = split_motion_scene(picker_workspace(), pref)
+        app.state.pulse.reduced = pref == .Full
+        app.open()
+        assert app.cover() == 0.0 && app.line().w == 1.0
+        app.scene.prefer(.Full)
+        app.state.pulse.reduced = false
+        app.at(60)
+        assert app.cover() == 0.0 && app.scene.focused() == tab_search()
+    }
+
+    let app = split_motion_scene(picker_workspace())
+    app.open(true)
+    app.at(60)
+    assert app.cover() == 1.0 && app.line().h < 1.0
+    app.state.pulse.reduced = true
+    app.at(70)
+    assert app.cover() == 0.0 && app.line().h == 1.0
+    app.state.pulse.reduced = false
+    app.at(260)
+    assert app.cover() == 0.0 && app.scene.focused() == tab_search()
+}
