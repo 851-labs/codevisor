@@ -1,0 +1,97 @@
+namespace codevisor
+
+@derive(Copy) enum PickerSpeech {
+    Quiet
+    Changed { count: bool }
+    Waiting { count: bool, due: u64 }
+}
+
+fn picker_announcement(mut s: State, focused: ui.Id, composing: bool, now: u64) -> Option<str> {
+    if s.picker.speech is .Quiet { return .None }
+    if composing || !search_focused(s.menu, focused) {
+        s.picker.speech = .Quiet
+        return .None
+    }
+    if s.picker.speech is .Changed { count } {
+        s.picker.speech = .Waiting { count, due: now + 150000000 }
+        return .None
+    }
+    let .Waiting { count, due } = s.picker.speech else { return .None }
+    if now < due { return .None }
+    s.picker.speech = .Quiet
+    let text = spoken_choice(s).summary(count, s.picker.active)
+    if text.is_empty() { .None } else { .Some(move text) }
+}
+
+priv fn search_focused(menu: Menu, focused: ui.Id) -> bool {
+    if menu == .Models { return focused == model_search() }
+    if menu == .Parameters { return focused == parameter_search() }
+    if menu == .Projects { return focused == project_search() }
+    menu == .Locations && focused == location_search()
+}
+
+struct SpokenChoice {
+    results: u64
+    footer: str = ""
+    title: str = ""
+    checked: bool = false
+    favorite: bool = false
+}
+
+priv fn SpokenChoice.summary(row: SpokenChoice, count: bool, active: Option<u64>) -> str {
+    let total = row.results
+    let label = if !count { "" } else if total == 1 { "1 result" } else { "${total} results" }
+    let .Some(i) = active else { return move label }
+    let title = if i == total { row.footer } else { row.title }
+    if i > total || title.is_empty() { return move label }
+    let size = total + if row.footer.is_empty() { 0u64 } else { 1u64 }
+    let before = if count { "${label}, " } else { "" }
+    let selected = if row.checked { ", Selected" } else { "" }
+    let favorite = if row.favorite { ", Favorite" } else { "" }
+    "${before}${title}, ${i + 1} of ${size}${selected}${favorite}"
+}
+
+priv fn spoken_choice(s: State) -> SpokenChoice {
+    if s.menu == .Models {
+        let rows = ordered_models(s.navigation, s.query)
+        let row = SpokenChoice { results: rows.choices.len() }
+        if picker_has_footer(s) { row.footer = harness_footer_title() }
+        if s.picker.active is .Some(i) && i < row.results {
+            let choice = rows.choices[i]
+            row.title = s.navigation.catalog[choice.provider].models[choice.model].name.clone()
+            row.checked = s.model == .Some(choice)
+            row.favorite = i < rows.favorites
+        }
+        return move row
+    }
+    if s.menu == .Parameters && s.model is .Some(choice) {
+        let rows = parameter_rows(s, s.query)
+        let row = SpokenChoice { results: rows.len() }
+        if s.picker.active is .Some(i) && i < row.results {
+            row.title = parameter_title(s.navigation.catalog[choice.provider], rows[i])
+            row.checked = rows[i].checked
+        }
+        return move row
+    }
+    if s.menu == .Projects {
+        let rows = ordered_projects(s.navigation, s.query)
+        let row = SpokenChoice { results: rows.choices.len(), footer: project_footer_title(s.menu) }
+        if s.picker.active is .Some(i) && i < row.results {
+            let choice = rows.choices[i]
+            row.title = choice.title(s.navigation)
+            row.checked = choice.index == s.project
+            row.favorite = i < rows.favorites
+        }
+        return move row
+    }
+    if s.menu == .Locations {
+        let rows = available_locations(s.query)
+        let row = SpokenChoice { results: rows.len(), footer: project_footer_title(s.menu) }
+        if s.picker.active is .Some(i) && i < row.results {
+            row.title = location_title(rows[i])
+            row.checked = rows[i] == wants_worktree(s)
+        }
+        return move row
+    }
+    SpokenChoice { results: 0 }
+}

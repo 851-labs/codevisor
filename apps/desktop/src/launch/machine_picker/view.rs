@@ -5,11 +5,7 @@ use super::{
 use crate::controls::tool;
 use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{
-    Context, Div, Focusable, MouseButton, Render, Role, Stateful, Window,
-    accesskit::{Live, Node},
-    div, list,
-    prelude::*,
-    px,
+    Context, Div, Focusable, MouseButton, Render, Role, Stateful, Window, div, list, prelude::*, px,
 };
 use gpui_component::{ActiveTheme, Sizable, input::Input, scroll::Scrollbar, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
@@ -22,15 +18,7 @@ impl Render for MachinePicker {
             .role(Role::Group)
             .aria_label("Machine")
             .when(announce, |view| {
-                let message = self.announcement();
-                view.a11y_synthetic_children(move |builder| {
-                    let id = builder.synthetic_node_id("machine-picker-status");
-                    let mut status = Node::new(Role::Status);
-                    status.set_label(message);
-                    status.set_live(Live::Polite);
-                    status.set_live_atomic();
-                    builder.push_child(id, status);
-                })
+                desktop_ui::choices::announce(view, "machine-picker-status", self.announcement())
             })
             .size_full()
             .min_w_0()
@@ -76,8 +64,7 @@ impl MachinePicker {
         match self.results.len() {
             0 if self.results.loading => "Loading machines…".into(),
             0 => "No matching machines".into(),
-            1 => "1 result".into(),
-            count => format!("{count} results"),
+            count => desktop_ui::choices::result_count(count),
         }
     }
 

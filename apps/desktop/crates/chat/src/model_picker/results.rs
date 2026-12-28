@@ -192,7 +192,7 @@ impl Results {
         }
     }
 
-    fn count(&self) -> usize {
+    pub(super) fn count(&self) -> usize {
         self.visible.len() + usize::from(self.has_footer())
     }
 }

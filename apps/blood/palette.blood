@@ -46,6 +46,11 @@ struct Palette {
     search_text: u32 = 0x191919
     separator: u32 = 0xe2e2e2
     group_title: u32 = 0x7f7f7f
+    choice_surface: u32 = 0xffffff
+    choice_search: u32 = 0xe2e2e2
+    choice_symbol: u32 = 0x454545
+    choice_text: u32 = 0x4d4d4d
+    choice_separator: u32 = 0xe2e2e2
     choice_hint: u32 = 0x767676
     effort: u32 = 0x888888
     start_status: u32 = 0x747474
@@ -124,7 +129,12 @@ fn palette(dark: bool) -> Palette {
         search_hint: 0xbcbcc5
         search_text: 0xf4f4f5
         separator: 0x424350
-        group_title: 0xa5a5ae
+        group_title: 0xb9bbc9
+        choice_surface: 0x424353
+        choice_search: 0x565866
+        choice_symbol: 0xd3d5e2
+        choice_text: 0xebebec
+        choice_separator: 0x5b5d6b
         choice_hint: 0xa9a9ae
         effort: 0xababb5
         start_status: 0x9d9da5

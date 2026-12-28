@@ -61,3 +61,32 @@ test "dimmed windows reproduce the encoded shade in light and dark appearances" 
     assert black_opacity(ink(0xffffff), 0.0) == 0.0
     assert black_opacity(ink(0xffffff), 1.0) == 1.0
 }
+
+test "dark autocomplete colors follow the popover without changing the underlying composer" {
+    let s = picker_sample()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut host)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    let panel = picker_id().child("models")
+    let results = panel.child("results:")
+    for dark in [true, false, true] {
+        s.colors = palette(dark)
+        scene.invalidate()
+        picker_step(mut s, mut scene, mut host)
+        let surface = appearance_node(scene, panel)
+        let .Some(bg) = surface.bg else { assert false; return }
+        let title = results.child("a").child("provider")
+        let .Some(section) = scene.a11y.node(title) else { assert false; return }
+        assert section.role == .Heading
+        let heading = appearance_node(scene, title)
+        let option = appearance_node(scene, results.child("a:one").child("title"))
+        let tint = if dark { ink(0x424353) } else { ink(0xffffff) }
+        assert bg.r == tint.r && bg.g == tint.g && bg.b == tint.b
+        assert surface.blocks_input && surface.clip_children
+        assert heading.color == .Some(ink(if dark { 0xb9bbc9 } else { 0x7f7f7f }))
+        assert option.color == .Some(ink(if dark { 0xebebec } else { 0x4d4d4d }))
+        assert s.picker.active is .None
+        assert s.menu == .Models
+    }
+}

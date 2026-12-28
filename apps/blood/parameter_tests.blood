@@ -90,6 +90,9 @@ test "six effort buttons fit below the search field in a 220 by 212 parameter pa
     let shell = ui.FakeShell {}
     open_sample_parameters(mut s, mut scene, mut shell)
 
+    let field = picker_id().child("parameters").child("results:").child("field-0").child("title")
+    let .Some(heading) = scene.a11y.node(field) else { assert false; return }
+    assert heading.role == .Heading
     let .Some(anchor) = scene.rect_of(picker_anchor(.Parameters)) else { assert false; return }
     let .Some(panel) = scene.rect_of(picker_id().child("parameters")) else { assert false; return }
     let .Some(search) = scene.rect_of(parameter_search()) else { assert false; return }

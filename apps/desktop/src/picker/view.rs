@@ -43,11 +43,7 @@ impl Palette {
             .id("palette-results")
             .role(Role::ListBox)
             .aria_label(LABEL)
-            .aria_value(if count == 1 {
-                "1 result".to_owned()
-            } else {
-                format!("{count} results")
-            })
+            .aria_value(desktop_ui::choices::result_count(count))
             .relative()
             .min_h_0()
             .flex_1()

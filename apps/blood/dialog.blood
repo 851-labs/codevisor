@@ -21,25 +21,34 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
     let projects = source is .Projects || source is .Locations
     let parameter = source is .Parameters
     let catalog = parameter || source is .Models
-    let field = if (commands || catalog) && !s.colors.dark {
+    let dark_picker = (catalog || projects) && s.colors.dark
+    let field = if dark_picker {
+        v.style(ui.Style {
+            radius: 14.0
+            bg: .Some(ui.Color.from_rgb(0xf1f4ff, 0.068))
+            border_w: 0.5
+            border: .Some(ui.Color.from_rgb(s.colors.label, 0.075))
+        })
+    } else if (commands || catalog) && !s.colors.dark {
         let gradient = if commands { ui.Gradient { from: ink(0xe0e0e0), to: ink(0xe6e6e6), vertical: true } }
         else { ui.Gradient { from: ink(0xdddddd), to: ink(0xe1e1e1), vertical: true } }
         v.style(ui.Style { radius: 14.0, gradient: .Some(gradient) })
     } else { v.style(ui.Style { radius: 14.0, bg: .Some(ink(s.colors.search)) }) }
     let inset: f32 = if projects { 29.0 } else if catalog { 6.0 } else if commands { 10.0 } else { 8.0 }
-    let gap: f32 = if projects { 9.0 } else if parameter { 7.0 } else if catalog { 8.0 } else if commands { 6.0 } else { 8.0 }
+    let gap: f32 = if projects { 9.0 } else if catalog { 8.0 } else if commands { 6.0 } else { 8.0 }
     let side: f32 = if projects { 16.0 } else if commands || catalog { 18.0 } else { 15.0 }
     v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap, pad: ui.Insets { left: inset, bottom: if catalog { 2.0 } else { 0.0 }, right: if projects || parameter { 0.0 } else { inset } }, style: field }) { mut v =>
-        if projects || catalog { s.picker_icons.search.draw(mut v, "icon", side, "magnifyingglass", s.colors.search_icon) }
+        if projects || catalog { s.picker_icons.search.draw(mut v, "icon", side, "magnifyingglass", s.colors.choice_symbol) }
         else if commands && !s.command_icons.search.is_none() {
             v.col("prefix", ui.Box { w: .Fixed(side), h: .Fixed(side + 2.0) }) { mut v =>
                 v.image("icon", ui.Size { w: side, h: side }, s.command_icons.search)
                 v.decorative()
             }
         } else { symbol(mut v, "icon", "magnifyingglass", 17.0, side, s.colors.search_icon) }
+        let hint = if dark_picker { s.colors.choice_symbol } else { s.colors.search_hint }
         let search = v.style(ui.Style {
             bg: .Some(ui.Color.clear())
-            color: .Some(ink(if query.is_empty() { s.colors.search_hint } else { s.colors.search_text }))
+            color: .Some(ink(if query.is_empty() { hint } else { s.colors.search_text }))
             caret_ink: .Some(ink(s.colors.accent))
             pad: ui.Insets { left: if catalog { 0.0 } else { 1.0 }, bottom: if projects { 4.0 } else if catalog { 0.0 } else { 2.0 } }
             font: ui.Font.sized(13.0, ui.FACE_REGULAR)

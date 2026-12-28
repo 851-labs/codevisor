@@ -17,13 +17,13 @@ fn project_size(nav: Navigation, mut v: ui.View<Msg>) -> ui.Size {
 
 fn choice_divider(i: u64, colors: Palette, mut v: ui.View<Msg>) {
     v.col("divider-${i}", ui.Box { h: .Fixed(11.0), pad: ui.Insets { left: 31.0, right: 11.0, top: 5.0, bottom: 5.0 } }) { mut v =>
-        let line = v.style(ui.Style { bg: .Some(ink(colors.separator)) })
+        let line = v.style(ui.Style { bg: .Some(ink(colors.choice_separator)) })
         v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
     }
 }
 
 fn project_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
-    let panel = picker_panel(s.colors, mut v, 14.0)
+    let panel = choice_panel(s.colors, mut v)
     let rows = ordered_projects(s.navigation, s.query)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
     v.col("projects", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
@@ -63,7 +63,7 @@ priv fn project_item(s: State, choice: ProjectOption, active: bool, favorite: bo
         if choice.index is .None { s.picker_icons.none.draw(mut v, "icon", 16.0, "folder", c.group_title) }
         else { s.picker_icons.folder.draw(mut v, "icon", 16.0, "folder.fill", c.group_title) }
         v.spacer("after", .Fixed(8.0), .Fill)
-        project_label(name, width - 90.0, c.title, mut v)
+        project_label(name, width - 90.0, c.choice_text, mut v)
         let id = v.scope_id()
         if s.navigation.can_star_projects && s.project_star is .None && (active || v.hover_within(id)) {
             let action = if favorite { "Remove from Favorites" } else { "Add to Favorites" }
@@ -83,10 +83,14 @@ fn project_label(name: str, width: f32, color: u32, mut v: ui.View<Msg>) {
     }
 }
 
+fn project_footer_title(menu: Menu) -> str {
+    if menu == .Locations { "Manage Project…" } else { "Manage projects…" }
+}
+
 fn project_footer(s: State, index: u64, mut v: ui.View<Msg>) {
-    let title = if s.menu == .Locations { "Manage Project…" } else { "Manage projects…" }
+    let title = project_footer_title(s.menu)
     v.spacer("list-end", .Fill, .Fixed(4.0))
-    let line = v.style(ui.Style { bg: .Some(ink(s.colors.separator)) })
+    let line = v.style(ui.Style { bg: .Some(ink(s.colors.choice_separator)) })
     v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
     v.spacer("bottom-gap", .Fill, .Fixed(4.0))
     let item = selection(s.colors, mut v, s.picker.active == .Some(index))
@@ -94,6 +98,6 @@ fn project_footer(s: State, index: u64, mut v: ui.View<Msg>) {
         v.on_click(.ManageProjects)
         v.describe_click_label(title)
         s.picker_icons.manage.draw(mut v, "gear", 16.0, "gearshape.fill", s.colors.group_title)
-        project_label(title, 140.0, s.colors.title, mut v)
+        project_label(title, 140.0, s.colors.choice_text, mut v)
     }
 }

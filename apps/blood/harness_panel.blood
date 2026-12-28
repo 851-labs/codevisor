@@ -1,5 +1,7 @@
 namespace codevisor
 
+fn harness_footer_title() -> str { "Manage Harnesses…" }
+
 @derive(std.Json) struct HarnessStatus {
     id: str
     name: str
@@ -121,13 +123,14 @@ fn leave_harnesses(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
 
 fn harness_footer(s: State, index: u64, mut v: ui.View<Msg>) {
     v.spacer("list-end", .Fill, .Fixed(4.0))
-    let line = v.style(ui.Style { bg: .Some(ink(s.colors.separator)) })
+    let line = v.style(ui.Style { bg: .Some(ink(s.colors.choice_separator)) })
     v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
     v.spacer("bottom-gap", .Fill, .Fixed(4.0))
     let item = selection(s.colors, mut v, s.picker.active == .Some(index))
     v.row("manage", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 31.0 }, style: item }) { mut v =>
         v.on_click(.ManageHarnesses)
-        v.describe_click_label("Manage Harnesses…")
-        label(mut v, "title", "Manage Harnesses…", 13.0, ui.FACE_REGULAR, s.colors.title)
+        let title = harness_footer_title()
+        v.describe_click_label(title)
+        label(mut v, "title", title, 13.0, ui.FACE_REGULAR, s.colors.choice_text)
     }
 }

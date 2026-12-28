@@ -117,7 +117,7 @@ fn filtered_models(catalog: Vec<Provider>, query: str) -> Vec<Choice> {
 }
 
 fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
-    let panel = picker_panel(s.colors, mut v, 14.0)
+    let panel = choice_panel(s.colors, mut v)
     let rows = ordered_models(s.navigation, s.query)
     let results = rows.choices
     v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets { left: 5.0, right: 5.0, top: 6.0, bottom: 4.0 }, style: panel }) { mut v =>
@@ -159,6 +159,7 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
     if heading {
         v.row(provider.id, ui.Box { h: .Fixed(27.0), align: .Center, pad: ui.Insets { left: 31.0, top: 4.0 } }) { mut v =>
             compact(mut v, "provider", provider.name, 12.0, ui.FACE_REGULAR, 292.0, colors.group_title)
+            v.describe_heading()
         }
     }
     let style = selection(colors, mut v, active)
@@ -168,7 +169,7 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
         let checked = s.model == .Some(choice)
         describe_choice(mut v, provider.models[i].name, checked)
         choice_check(s, checked, mut v)
-        single_line(mut v, "title", provider.models[i].name, 13.0, width - 65.0, colors.title)
+        single_line(mut v, "title", provider.models[i].name, 13.0, width - 65.0, colors.choice_text)
         let id = v.scope_id()
         if s.navigation.can_favorite && s.favorite is .None && (active || v.hover_within(id)) {
             let action = if favorite { "Remove from Favorites" } else { "Add to Favorites" }

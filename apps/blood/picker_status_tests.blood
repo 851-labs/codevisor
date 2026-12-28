@@ -1,0 +1,79 @@
+namespace codevisor
+
+test "an autocomplete announces the latest query once after quiet input" {
+    let s = picker_sample()
+    s.navigation.has_harnesses = true
+    s.model = .Some(Choice { provider: 1, model: 0 })
+    s.navigation.favorites = [Favorite { harness: "b", model: "three" }]
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut host)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut host)
+    assert scene.focused() == model_search()
+    assert picker_announcement(mut s, scene.focused(), false, 0) is .None
+    scene.input_with(mut s, .Commit { text: "t" }, draw, on)
+    assert picker_announcement(mut s, scene.focused(), false, 1) is .None
+    scene.input_with(mut s, .Commit { text: "h" }, draw, on)
+    assert picker_announcement(mut s, scene.focused(), false, 100000000) is .None
+    assert picker_announcement(mut s, scene.focused(), false, 249999999) is .None
+    let spoken = picker_announcement(mut s, scene.focused(), false, 250000000)
+    assert spoken == .Some("1 result, Three, 1 of 2, Selected, Favorite")
+    assert picker_announcement(mut s, scene.focused(), false, 300000000) is .None
+
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert picker_announcement(mut s, scene.focused(), false, 350000000) is .None
+    let footer = picker_announcement(mut s, scene.focused(), false, 500000000)
+    assert footer == .Some("Manage Harnesses…, 2 of 2")
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.picker.speech is .Quiet
+}
+
+test "picker feedback is cancelled on blur, composition, or dismissal" {
+    for step in 0..3 {
+        let s = picker_sample()
+        s.menu = .Models
+        highlight_picker(mut s, .Some(true))
+        assert picker_announcement(mut s, model_search(), false, 0) is .None
+        assert s.picker.speech is .Waiting
+        if step == 2 { s.menu = .Closed }
+        let focus = if step == 0 { draft_id(.None) } else { model_search() }
+        assert picker_announcement(mut s, focus, step == 1, 200000000) is .None
+        assert s.picker.speech is .Quiet
+        s.menu = .Models
+        assert picker_announcement(mut s, model_search(), false, 400000000) is .None
+    }
+}
+
+priv fn filter_summary(mut s: State, menu: Menu, field: ui.Id, move query: str) -> Option<str> {
+    s.menu = menu
+    s.query = move query
+    highlight_picker(mut s, .None)
+    assert picker_announcement(mut s, field, false, 0) is .None
+    picker_announcement(mut s, field, false, 150000000)
+}
+
+test "autocomplete counts exclude footers and follow displayed project and location choices" {
+    let s = picker_sample()
+    s.navigation.projects = [Project { id: "p", name: "Prawn", git: true }]
+    s.navigation.project_stars = ["p"]
+    s.project = .Some(0)
+    let projects = filter_summary(mut s, .Projects, project_search(), "p")
+    assert projects == .Some("2 results, Prawn, 1 of 3, Selected, Favorite")
+    let locations = filter_summary(mut s, .Locations, location_search(), "directory")
+    assert locations == .Some("1 result, Project directory, 1 of 2, Selected")
+    assert filter_summary(mut s, .Projects, project_search(), "missing") == .Some("0 results")
+    assert filter_summary(mut s, .Models, model_search(), "first") == .Some("2 results, One, 1 of 2")
+}
+
+test "parameter announcements use visible options across groups" {
+    let s = picker_sample()
+    s.model = .Some(Choice { provider: 0, model: 0 })
+    s.navigation.catalog[0].efforts = [OptionItem { id: "high", name: "High" }]
+    s.navigation.catalog[0].parameters = [ModelParameter {
+        field: "speed", name: "Speed", current: "fast", speed: true
+        options: [OptionItem { id: "fast", name: "Fast" }]
+    }]
+    assert filter_summary(mut s, .Parameters, parameter_search(), "h") == .Some("1 result, High, 1 of 1")
+    assert filter_summary(mut s, .Parameters, parameter_search(), "speed") == .Some("1 result, Fast, 1 of 1, Selected")
+}

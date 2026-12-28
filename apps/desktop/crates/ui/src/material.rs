@@ -86,15 +86,19 @@ pub fn picker_button(id: impl Into<ElementId>, cx: &App) -> Button {
         .active(|button| button.opacity(0.8))
 }
 
-pub fn picker_popover(id: impl Into<ElementId>, cx: &App) -> Popover {
-    let dark = cx.theme().is_dark();
-    let surface = if dark {
-        cx.theme().background.blend(white().opacity(0.07))
+fn picker_surface(background: Hsla, dark: bool) -> Hsla {
+    if dark {
+        background.blend(gpui::rgba(0xdedfff20).into())
     } else {
         rgb(0xfefefe).into()
-    };
-    let rim = label(cx).opacity(if dark { 0.15 } else { 0.04 });
-    let shade = black().opacity(if dark { 0.22 } else { 0.055 });
+    }
+}
+
+pub fn picker_popover(id: impl Into<ElementId>, cx: &App) -> Popover {
+    let dark = cx.theme().is_dark();
+    let surface = picker_surface(cx.theme().background, dark);
+    let rim = label(cx).opacity(if dark { 0.035 } else { 0.04 });
+    let shade = black().opacity(if dark { 0.05 } else { 0.055 });
     Popover::new(id)
         .arrow(true)
         .p_0()
@@ -367,4 +371,24 @@ fn card_surface(panel: Div, mut shadows: Vec<BoxShadow>, cx: &App) -> Div {
             .inset(),
     ]);
     panel.bg(paper).shadow(shadows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_tracks_the_dark_window_tint_and_preserves_the_light_surface() {
+        let bytes = |color: Hsla| {
+            let gpui::Rgba { r, g, b, .. } = color.into();
+            [r, g, b].map(|v| (v * 255.).round() as u8)
+        };
+        let backdrop = rgb(0x20222e).into();
+        assert_eq!(bytes(picker_surface(backdrop, true)), [56, 58, 72]);
+        assert_eq!(bytes(picker_surface(white(), false)), [254; 3]);
+        assert_ne!(
+            picker_surface(black(), true),
+            picker_surface(backdrop, true)
+        );
+    }
 }

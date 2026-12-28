@@ -1,7 +1,7 @@
 use desktop_ui::{Spinner, choices, column, icon, row, system_icon};
 use gpui::{
-    Context, Div, ElementId, FontWeight, Pixels, Render, Role, SharedString, Stateful, Window, div,
-    list, prelude::*, px, relative,
+    Context, Div, ElementId, Focusable, FontWeight, Pixels, Render, Role, SharedString, Stateful,
+    Window, div, list, prelude::*, px, relative,
 };
 use gpui_component::{
     ActiveTheme, Sizable,
@@ -25,6 +25,15 @@ const MIN_WIDTH: f32 = 220.;
 const MAX_WIDTH: f32 = 402.;
 const ROW_PADDING_AND_CHECK: f32 = 68.;
 const STAR_WIDTH: f32 = 22.;
+const MANAGE: &str = "Manage Harnesses…";
+
+fn star_action(favorite: bool) -> (&'static str, IconName) {
+    if favorite {
+        ("Remove from Favorites", IconName::StarOff)
+    } else {
+        ("Add to Favorites", IconName::Star)
+    }
+}
 
 impl Row {
     pub(super) fn subtitle(&self) -> Option<&str> {
@@ -45,6 +54,33 @@ impl Row {
 }
 
 impl super::results::Results {
+    pub(super) fn announcement(&self) -> String {
+        let summary = choices::result_count(self.visible.len());
+        let Some(index) = self.index() else {
+            return summary;
+        };
+        let position = format!("{} of {}", index + 1, self.count());
+        if self.footer_active() {
+            return format!("{MANAGE}, {position}");
+        }
+        let Some(row) = self.row(index) else {
+            return summary;
+        };
+        let favorite = self.visible[index].favorite;
+        let mut value = format!("{}, {position}", row.accessible_label());
+        if row.selected {
+            value.push_str(", selected");
+        }
+        if favorite {
+            value.push_str(", favorite");
+        }
+        if self.star_focused {
+            let action = star_action(favorite).0;
+            return format!("{action}, {value}");
+        }
+        value
+    }
+
     pub(super) fn list_height(&self) -> Pixels {
         if self.menu.rows.is_empty() {
             return px(EMPTY_HEIGHT);
@@ -97,7 +133,14 @@ impl Render for ModelPicker {
             Discovery::Failed => Some("Couldn’t load other models. Reopen to retry."),
             Discovery::Complete => None,
         };
+        let announce = window.is_a11y_active() && self.focus_handle(cx).is_focused(window);
         keys::bindings(column(), cx)
+            .id("model-picker-content")
+            .role(Role::Group)
+            .aria_label(search)
+            .when(announce, |view| {
+                choices::announce(view, "model-picker-status", self.results.announcement())
+            })
             .w_full()
             .min_w_0()
             .min_h_0()
@@ -108,7 +151,7 @@ impl Render for ModelPicker {
             .pl(px(6.))
             .pr(px(4.))
             .gap(px(4.))
-            .child(choices::search_field(&self.search, search, cx))
+            .child(choices::picker_search(&self.search, search, cx))
             .when_some(status, |view, label| {
                 view.child(
                     row()
@@ -155,7 +198,7 @@ impl ModelPicker {
             .id("model-results")
             .role(Role::ListBox)
             .aria_label(self.kind().placeholder())
-            .aria_value(format!("{count} results"))
+            .aria_value(choices::result_count(count))
             .relative()
             .w_full()
             .h(self.results.list_height())
@@ -214,11 +257,7 @@ impl ModelPicker {
                 )
             });
         let option = if let Some(key) = &entry.key {
-            let (action, image) = if favorite {
-                ("Remove from Favorites", IconName::StarOff)
-            } else {
-                ("Add to Favorites", IconName::Star)
-            };
+            let (action, image) = star_action(favorite);
             let key = key.clone();
             let weak = cx.weak_entity();
             option
@@ -246,12 +285,15 @@ impl ModelPicker {
                         .pl(px(31.))
                         .pr(px(11.))
                         .py(px(5.))
-                        .child(div().h(px(1.)).bg(cx.theme().foreground.opacity(0.12))),
+                        .child(div().h(px(1.)).bg(choices::picker_separator(cx))),
                 )
             })
             .when_some(self.results.heading(index), |d, heading| {
                 d.child(
                     div()
+                        .id(("picker-heading", index))
+                        .role(Role::Heading)
+                        .aria_label(heading.to_owned())
                         .h(px(HEADING))
                         .pl(px(31.))
                         .pt(px(6.))
@@ -346,10 +388,14 @@ impl ModelPicker {
     }
 
     fn footer(&self, cx: &Context<Self>) -> Div {
-        let action = "Manage Harnesses…";
+        let action = MANAGE;
         div()
             .border_t_1()
-            .border_color(cx.theme().border)
+            .border_color(if cx.theme().is_dark() {
+                choices::picker_separator(cx)
+            } else {
+                cx.theme().border
+            })
             .pt(px(4.))
             .flex_none()
             .child(

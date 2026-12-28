@@ -9,6 +9,8 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     scroll::Scrollbar,
 };
+mod status;
+pub use status::{announce, result_count};
 mod inline;
 pub use inline::{highlight, inline_search};
 mod popover;
@@ -23,16 +25,20 @@ pub fn menu_label(cx: &gpui::App) -> gpui::Hsla {
 }
 
 pub fn group_label(cx: &gpui::App) -> gpui::Hsla {
-    crate::material::label(cx).opacity(if cx.theme().is_dark() { 0.56 } else { 0.5 })
+    if cx.theme().is_dark() {
+        gpui::rgb(0xb9bbc9).into()
+    } else {
+        crate::material::label(cx).opacity(0.5)
+    }
 }
 
-pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::App) -> Input {
+fn search_input(input: &Entity<InputState>, label: &'static str, tint: gpui::Hsla) -> Input {
     Input::new(input)
         .prefix(
             system_icon("magnifyingglass", IconName::Search, 16)
                 .points(13)
                 .natural_size()
-                .color(crate::material::label(cx).opacity(0.6)),
+                .color(tint),
         )
         .aria_label(label)
         .small()
@@ -48,12 +54,32 @@ pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::
         .max_h(px(28.))
         .rounded_full()
         .border(px(0.5))
+        .cleanable(true)
+}
+
+pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::App) -> Input {
+    search_input(input, label, crate::material::label(cx).opacity(0.6))
         .border_color(cx.theme().border.opacity(0.55))
         .bg(cx
             .theme()
             .foreground
             .opacity(if cx.theme().is_dark() { 0.13 } else { 0.15 }))
-        .cleanable(true)
+}
+
+pub fn picker_search(input: &Entity<InputState>, label: &'static str, cx: &gpui::App) -> Input {
+    if cx.theme().is_dark() {
+        search_input(input, label, gpui::rgb(0xd3d5e2).into())
+            .border_color(gpui::white().opacity(0.075))
+            .bg(gpui::white().opacity(0.158))
+    } else {
+        search_field(input, label, cx)
+    }
+}
+
+pub fn picker_separator(cx: &gpui::App) -> gpui::Hsla {
+    cx.theme()
+        .foreground
+        .opacity(if cx.theme().is_dark() { 0.2 } else { 0.12 })
 }
 
 pub struct Item {
