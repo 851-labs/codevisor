@@ -4,8 +4,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 function Get-BloodVisualStudio {
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $tools = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
-    $root = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires $tools -property installationPath
-    if ($LASTEXITCODE -ne 0 -or !$root) { throw 'Visual Studio 2022 with x64 C++ tools is required.' }
+    $root = & $vswhere -latest -products '*' -version '[17.0,)' -requires $tools -property installationPath
+    if ($LASTEXITCODE -ne 0 -or !$root) { throw 'Visual Studio 2022 or later with x64 C++ tools is required.' }
     return $root
 }
 
@@ -37,6 +37,7 @@ function Find-BloodClangDirectory([string]$VisualStudio) {
             Select-Object -ExpandProperty Path
         "$env:ProgramFiles\LLVM\bin\clang.exe"
         "$VisualStudio\VC\Tools\Llvm\x64\bin\clang.exe"
+        "$VisualStudio\VC\Tools\Llvm\bin\clang.exe"
     )
     foreach ($compiler in $candidates | Select-Object -Unique) {
         if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { continue }
