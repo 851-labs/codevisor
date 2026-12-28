@@ -1,5 +1,8 @@
 namespace codevisor
 
+priv const COMMAND_ART_SIZE: f32 = 15.0
+priv const COMMAND_MASK_SIDE: u64 = 32
+
 fn command_accent(colors: Palette) -> u32 {
     if colors.dark { 0x0282ff } else { 0x0278fc }
 }
@@ -10,16 +13,109 @@ fn command_detail_ink(colors: Palette, active: bool) -> u32 {
 
 fn command_glyph(s: State, item: CommandChoice, tint: u32, mut v: ui.View<Msg>) {
     if item.icon is .Some(i) {
-        if item.target == .Workspace && i < s.navigation.workspaces.len() && s.navigation.workspaces[i].id == item.owner {
-            workspace_icon(s, i, mut v)
-            return
-        }
+        if item.target == .Workspace && command_workspace_icon(s, item, i, tint, mut v) { return }
         if item.target == .Bot && command_avatar(s, i, item.route, mut v) { return }
     }
     if item.target is .Panel { section } && section == .Harness && inspector_chat(s) is .Some(harness) {
-        if harness_index(s, harness) is .Some(i) && tab_art(i + 1, s.icons, 15.0, mut v) { return }
+        let highlight: Option<u32> = if highlighted_command(s.commands, item) { .Some(tint) } else { .None }
+        if command_harness_art(s, harness, highlight, mut v) { return }
     }
     symbol(mut v, "icon", item.glyph, 13.0, 18.0, tint)
+}
+
+priv fn highlighted_command(menu: CommandMenu, item: CommandChoice) -> bool {
+    if menu.cursor >= menu.visible.len() { return false }
+    let current = menu.choices[menu.visible[menu.cursor]]
+    current.target == item.target && current.icon == item.icon && current.owner == item.owner
+}
+
+priv fn command_workspace_icon(s: State, item: CommandChoice, i: u64, tint: u32, mut v: ui.View<Msg>) -> bool {
+    if i >= s.navigation.workspaces.len() { return false }
+    let w = s.navigation.workspaces[i]
+    if w.id != item.owner { return false }
+    if !highlighted_command(s.commands, item) {
+        workspace_icon(s, i, mut v)
+        return true
+    }
+
+    if command_indicator(s, w.mark, tint, mut v) { return true }
+    if w.home is .Some(home) && (!w.archived || home.kind == "chat" || home.kind == "empty-chat") {
+        if command_harness_art(s, home.harness, .Some(tint), mut v) { return true }
+        symbol(mut v, "chat", "bubble.and.pencil", 13.0, 18.0, tint)
+    } else {
+        symbol(mut v, "workspace", item.glyph, 13.0, 18.0, tint)
+    }
+    true
+}
+
+priv fn command_indicator(s: State, mark: str, tint: u32, mut v: ui.View<Msg>) -> bool {
+    if mark.is_empty() { return false }
+    let glyph = status_symbol(mark)
+    if !glyph.is_empty() {
+        symbol(mut v, mark, glyph, 13.0, 18.0, tint)
+        v.decorative()
+        return true
+    }
+
+    let start = v.node_count()
+    if !indicator(s, mark, mut v) { return false }
+    let foreground = ink(tint)
+    for i in start..v.node_count() {
+        let base = v.decl.style_of(i)
+        let selected = ui.Style {
+            color: command_layer_ink(base.color, foreground)
+            bg: command_layer_ink(base.bg, foreground)
+            border: command_layer_ink(base.border, foreground)
+            ..base
+        }
+        let slot = v.decl.intern_style(ui.engine.NO_SLOT, selected)
+        v.decl.style[i] = slot
+    }
+    true
+}
+
+priv fn command_layer_ink(layer: Option<ui.Color>, foreground: ui.Color) -> Option<ui.Color> {
+    let .Some(color) = layer else { return .None }
+    .Some(foreground.with_alpha(color.a))
+}
+
+priv fn command_harness_art(s: State, harness: str, highlight: Option<u32>, mut v: ui.View<Msg>) -> bool {
+    let .Some(i) = harness_index(s, harness) else { return false }
+    let has_mask = i < s.navigation.artwork.len() && s.navigation.artwork[i].len() == COMMAND_MASK_SIDE * COMMAND_MASK_SIDE
+    if has_mask && highlight is .Some(tint) {
+        command_mask_icon(s.navigation.artwork[i], ink(tint), mut v)
+        return true
+    }
+    tab_art(i + 1, s.icons, COMMAND_ART_SIZE, mut v)
+}
+
+priv fn command_mask_icon(mask: Vec<u8>, foreground: ui.Color, mut v: ui.View<Msg>) {
+    v.row("art", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
+        v.stack("icon", ui.Box { w: .Fixed(COMMAND_ART_SIZE), h: .Fixed(COMMAND_ART_SIZE) }) { mut v =>
+            if !v.is_probe { paint_command_mask(mask, foreground, mut v) }
+        }
+        v.decorative()
+    }
+}
+
+priv fn paint_command_mask(mask: Vec<u8>, foreground: ui.Color, mut v: ui.View<Msg>) {
+    let side = COMMAND_MASK_SIDE
+    let pixel = COMMAND_ART_SIZE / side.to_f32()
+    for y in 0..side {
+        let row = y * side
+        let x = 0u64
+        while x < side {
+            let start = x
+            let alpha = mask[row + x]
+            x += 1
+            while x < side && mask[row + x] == alpha { x += 1 }
+            if alpha == 0 { continue }
+
+            let at = ui.Rect.new(start.to_f32() * pixel, y.to_f32() * pixel, (x - start).to_f32() * pixel, pixel)
+            let fill = foreground.with_alpha(alpha.to_f32() / 255.0)
+            let _ = v.paint_rect(ui.PaintRect { at, fill })
+        }
+    }
 }
 
 priv fn command_avatar(s: State, i: u64, route: str, mut v: ui.View<Msg>) -> bool {

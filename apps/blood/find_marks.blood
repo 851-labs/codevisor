@@ -81,8 +81,8 @@ fn paint_marks(colors: Palette, mut v: ui.View<Msg>, text: str, run: Run, marks:
         let mark = marks[i]
         let start = std.num.max(run.start, mark.span.start)
         let end = std.num.min(run.end, mark.span.end)
-        let left = v.measure_text(text[run.start..start], font)
-        let right = v.measure_text(text[run.start..end], font)
+        let left = source_width(mut v, text[run.start..start], font)
+        let right = source_width(mut v, text[run.start..end], font)
         let fill = match_fill(colors, surface, mark.current)
         let inset: f32 = if source { 0.0 } else { 1.0 }
         let at = ui.Rect { x: x + left - inset, y: 0.0, w: std.num.max(1.0, right - left) + inset * 2.0, h: pitch }

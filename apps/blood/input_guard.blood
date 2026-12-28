@@ -1,6 +1,7 @@
 namespace codevisor
 
 fn main_allows(s: State, msg: Msg) -> bool {
+    if msg is .CheckChat { return true }
     if !s.sources.interaction.marked.is_empty() && source_composition_blocks(msg) { return false }
     if s.settings.prompt != .None {
         if msg is .Settings { action } { return action is .ConfirmExit }

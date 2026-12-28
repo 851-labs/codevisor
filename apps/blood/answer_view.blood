@@ -13,15 +13,16 @@ fn answer(s: State, mut v: ui.View<Msg>, source: str, width: f32, route: str, ow
             remainder += gap - top
             list_index = if blocks[i].kind is .List { list_index + 1 } else { 0 }
             v.col_ix(i, ui.Box { pad: ui.Insets { top } }) { mut v =>
-                answer_block(s, mut v, blocks[i], width, route, owner, i, row)
+                answer_block(s, mut v, blocks[i], width, route, owner, i, row, top)
             }
         }
     }
 }
 
-fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64, row: Option<u64>) {
+fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64, row: Option<u64>, inset: f32 = 0.0) {
     let colors = s.colors
     let marks = if block.kind is .Fence { Vec.new<FindMark>() } else { find_marks(s.find, row, index, 0) }
+    let quoted = answer_passage(s, owner, row, index, 0)
     match block.kind {
         .Fence => {
             let target = FenceTarget { owner, block: owner.index(index).child(block.text) }
@@ -34,17 +35,17 @@ fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, r
             let column = std.num.max(18.0, v.measure_text(block.label, marker))
             v.row("item", ui.Box { gap: 6.0 }) { mut v =>
                 v.text_box("mark", block.label, .Fixed(column), .Fixed(20.0), style)
-                rich_line(colors, mut v, block.text, width - column - 6.0, .Paragraph, 0, route, marks)
+                rich_line(colors, mut v, block.text, width - column - 6.0, .Paragraph, 0, route, marks, quoted, column + 6.0)
             }
         }
         .Quote => {
             let rail = v.style(ui.Style { bg: .Some(ink(colors.quote_edge)) })
             v.row("quote", ui.Box { gap: 10.0 }) { mut v =>
                 v.rect("rail", ui.Box { w: .Fixed(2.0), h: .Fill, style: rail })
-                rich_line(colors, mut v, block.text, width - 12.0, .Quote, 0, route, marks)
+                rich_line(colors, mut v, block.text, width - 12.0, .Quote, 0, route, marks, quoted, 12.0)
             }
         }
-        _ => rich_line(colors, mut v, block.text, width, block.kind, block.level, route, marks)
+        _ => rich_line(colors, mut v, block.text, width, block.kind, block.level, route, marks, quoted, 0.0, inset)
     }
 }
 

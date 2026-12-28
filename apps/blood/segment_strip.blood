@@ -2,7 +2,11 @@ namespace codevisor
 
 priv const SEGMENT_MOVE: motion.Spring = motion.Spring { duration: 0.28, bounce: 0.0 }
 priv const SEGMENT_SLIDE: motion.Token = motion.Token { enter: SEGMENT_MOVE, exit: SEGMENT_MOVE }
+priv const SEGMENT_FADE: motion.Spring = motion.Spring { duration: 0.15, bounce: 0.0 }
+priv const SEGMENT_TINT: f32 = 0.12
 priv const SEGMENT_INSET: f32 = 40.0
+const SEGMENT_TOP: f32 = 8.0
+const SEGMENT_HEIGHT: f32 = 27.0
 
 @derive(Copy, Eq) struct Segment {
     x: f32
@@ -18,6 +22,12 @@ priv const SEGMENT_INSET: f32 = 40.0
 @derive(Copy) struct StripPosition {
     target: StripViewport
     manual: bool = false
+}
+
+@derive(Copy) struct StripIndicator {
+    frame: Segment
+    moving: bool
+    tint: f32
 }
 
 fn StripViewport.limit(view: StripViewport) -> f32 {
@@ -58,20 +68,48 @@ fn StripViewport.resolve(view: StripViewport, selection: Segment, saved: Option<
     StripPosition { target: view.reveal(selection) }
 }
 
-fn strip_present(mut v: ui.View<Msg>, pos: StripPosition) -> StripViewport {
+fn strip_present(mut v: ui.View<Msg>, pos: StripPosition, reduced: bool) -> StripViewport {
     let view = pos.target
-    if pos.manual { return view }
+    if reduced || pos.manual { return view }
     view.scroll(v.spring("offset", view.offset, SEGMENT_SLIDE))
 }
 
-fn strip_indicator(mut v: ui.View<Msg>, item: Segment, colors: Palette) {
-    let x = v.spring("indicator-x", item.x, SEGMENT_SLIDE)
-    let width = v.spring("indicator-width", item.w, SEGMENT_SLIDE)
-    let inset = ui.Insets { top: 8.0 - SLIDING_EDGE, left: x - SLIDING_EDGE }
-    v.col("position", ui.Box { h: .Fill, pad: inset }) { mut v =>
-        let plate = toolbar_plate(colors, mut v, true, 27.0)
-        plate.draw(mut v, "indicator", width, 27.0)
+priv fn strip_indicator(mut v: ui.View<Msg>, item: Segment, pressed: bool, reduced: bool) -> StripIndicator {
+    if reduced {
+        let tint: f32 = if pressed { SEGMENT_TINT } else { 0.0 }
+        return StripIndicator { frame: item, moving: false, tint }
     }
+
+    let frame = Segment {
+        x: v.spring("indicator-x", item.x, SEGMENT_SLIDE)
+        w: v.spring("indicator-width", item.w, SEGMENT_SLIDE)
+    }
+    let moving = frame != item
+    let token = motion.Token { enter: motion.INSTANT.enter, exit: SEGMENT_FADE }
+    let fade = v.spring("indicator-tint", if moving { SEGMENT_TINT } else { 0.0 }, token)
+    let tint = if pressed || moving { SEGMENT_TINT } else { fade }
+    StripIndicator { frame, moving, tint }
+}
+
+fn StripIndicator.draw(indicator: StripIndicator, mut v: ui.View<Msg>, colors: Palette, density: f32,
+                       highlights: |mut ui.View<Msg>| -> ()) {
+    let frame = indicator.frame
+    let inset = ui.Insets { top: SEGMENT_TOP - SLIDING_EDGE, left: frame.x - SLIDING_EDGE }
+    v.stack("position", ui.Box { h: .Fill, pad: inset }) { mut v =>
+        let plate = toolbar_plate(colors, mut v, true, SEGMENT_HEIGHT, density)
+        plate.draw(mut v, "indicator", frame.w, SEGMENT_HEIGHT)
+        if indicator.tint <= 0.0 { return }
+
+        let tint = ui.Color.from_rgb(0xffffff, indicator.tint)
+        let style = v.style(ui.Style { corners: .Capsule, bg: .Some(tint), clip_children: true })
+        let mask = ui.Box { w: .Fixed(frame.w), h: .Fixed(SEGMENT_HEIGHT), align: .End, style }
+        v.col("inset", ui.Box { h: .Fill, pad: ui.Insets.all(SLIDING_EDGE) }) { mut v =>
+            v.col("highlight", mask) { mut v =>
+                if indicator.moving { highlights(mut v) }
+            }
+        }
+    }
+    v.decorative()
 }
 
 priv fn fade(mut v: ui.View<Msg>, background: u32, from: f32, to: f32, key: str) {
@@ -81,10 +119,11 @@ priv fn fade(mut v: ui.View<Msg>, background: u32, from: f32, to: f32, key: str)
     v.decorative()
 }
 
-fn strip_edge(mut v: ui.View<Msg>, colors: Palette, view: StripViewport, trailing: bool, move action: Msg) {
+priv fn strip_edge(mut v: ui.View<Msg>, colors: Palette, view: StripViewport, trailing: bool, reduced: bool, move action: Msg) {
     let visible = view.overflow(trailing)
     let key = if trailing { "next" } else { "previous" }
-    let opacity = v.spring(key, if visible { 1.0 } else { 0.0 }, motion.SWIFT)
+    let target: f32 = if visible { 1.0 } else { 0.0 }
+    let opacity = if reduced { target } else { v.spring(key, target, motion.SWIFT) }
     if opacity <= 0.0 { return }
     let left = if trailing { view.width - SEGMENT_INSET } else { 0.0 }
     v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left } }) { mut v =>

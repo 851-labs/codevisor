@@ -1,0 +1,113 @@
+namespace codevisor
+
+const WORKING_PERIOD_NS: u64 = 1_200_000_000
+priv const BOT_FRAME_NS: u64 = 1_000_000_000 / 30
+priv const WORKING_TEXT: str = "Working…"
+priv const WORKING_HEIGHT: f32 = 15.0
+priv const WORKING_BAND_FRACTION: f32 = 0.33
+
+@derive(Copy) priv struct WorkingSweep {
+    width: f32
+    band: f32
+    center: f32
+}
+
+fn begin_working_frame(s: State, mut scene: ui.Scene<Msg>, now: u64, mut last_bot_frame: u64) {
+    if !s.pulse.active || !working_motion(s.pulse.reduced, scene.motion.pref, now) { return }
+
+    let tick = now / BOT_FRAME_NS
+    if s.bots && last_bot_frame == tick { return }
+    if !working_bot_visible(s, scene) && !working_chat_visible(s, scene) { return }
+
+    if s.bots { last_bot_frame = tick }
+    scene.invalidate()
+}
+
+fn working_label(s: State, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let width = v.measure_text(WORKING_TEXT, font)
+    let style = v.style(ui.Style { font, color: .Some(ink(s.colors.detail)) })
+    v.text_box("working", WORKING_TEXT, .Fixed(width), .Fixed(WORKING_HEIGHT), style)
+
+    let .Some(elapsed) = working_cycle_ns(v, s.pulse.reduced) else { return }
+    let sweep = WorkingSweep.at(width, elapsed)
+    sweep.paint(mut v, font, s.colors.label)
+}
+
+fn working_cycle_ns(v: ui.View<Msg>, reduced: bool) -> Option<u64> {
+    if !working_motion(reduced, v.springs.pref, v.now_ns) { return .None }
+    .Some(v.now_ns % WORKING_PERIOD_NS)
+}
+
+priv fn working_motion(reduced: bool, pref: ui.MotionPref, now: u64) -> bool {
+    !reduced && pref == .Full && now != 0
+}
+
+priv fn working_bot_visible(s: State, scene: ui.Scene<Msg>) -> bool {
+    if !s.bots || s.directory.phase != .Ready || !sidebar_present(s) { return false }
+    let list = workspace_list_id(s)
+    let .Some(port) = scene.rect_of(list) else { return false }
+    for i in 0..s.directory.rows.len() {
+        let row = s.directory.rows[i]
+        if row.status != "working" || !bot_visible(s.directory, i) { continue }
+        let bubble = list.child("bot:${row.id}").child("labels").child("typing")
+        if working_indicator_visible(scene, bubble, port) { return true }
+    }
+    false
+}
+
+priv fn working_chat_visible(s: State, scene: ui.Scene<Msg>) -> bool {
+    let .Some(page) = s.reader.reply else { return false }
+    let active = page.ok && page.following && !page.route.is_empty() && page.route == s.reader.wanted
+    if !active { return false }
+
+    let history = history_id(page.route)
+    let .Some(port) = scene.rect_of(history) else { return false }
+    let key = if s.bots { "typing" } else { "working" }
+    working_indicator_visible(scene, history.child(key), port)
+}
+
+priv fn working_indicator_visible(scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> bool {
+    let .Some(bounds) = scene.rect_of(id) else { return false }
+    let horizontal = std.num.max(bounds.x, port.x) < std.num.min(bounds.right(), port.right())
+    let vertical = std.num.max(bounds.y, port.y) < std.num.min(bounds.bottom(), port.bottom())
+    horizontal && vertical
+}
+
+priv fn WorkingSweep.at(width: f32, elapsed: u64) -> WorkingSweep {
+    let band = std.num.max(width * WORKING_BAND_FRACTION, 1.0)
+    let progress = elapsed.to_f32() / WORKING_PERIOD_NS.to_f32()
+    let center = (width + band) * progress - band * 0.5
+    WorkingSweep { width, band, center }
+}
+
+priv fn WorkingSweep.opacity(sweep: WorkingSweep, x: f32) -> f32 {
+    let transparent = 0.18f32
+    let shoulder = 0.42f32
+    let near_peak = 0.9f32
+    let position = 0.5 - (x - sweep.center).abs() / sweep.band
+    if position <= transparent { return 0.0 }
+    if position < shoulder { return near_peak * (position - transparent) / (shoulder - transparent) }
+    near_peak + (1.0 - near_peak) * (position - shoulder) / (0.5 - shoulder)
+}
+
+priv fn WorkingSweep.paint(sweep: WorkingSweep, mut v: ui.View<Msg>, font: ui.Font, tint: u32) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let direction = v.style(ui.Style { direction: .LeftToRight })
+    let overlay = ui.Box { w: .Fixed(sweep.width), h: .Fixed(0.0), align: .End, style: direction }
+    v.row("working-light", overlay) { mut v =>
+        v.decorative()
+        for i in 0..std.f32.ceil(sweep.width).to_u64() {
+            let x = i.to_f32()
+            let width = std.num.min(1.0, sweep.width - x)
+            let opacity = sweep.opacity(x + width * 0.5)
+            v.col_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(WORKING_HEIGHT), style: clip }) { mut v =>
+                if opacity > 0.0 {
+                    let at = ui.Rect.new(-x, 0.0, sweep.width, WORKING_HEIGHT)
+                    let color = ui.Color.from_rgb(tint, opacity)
+                    let _ = v.paint_text(WORKING_TEXT, ui.PaintText { at, font, color })
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,384 @@
+namespace codevisor
+
+priv const WALKTHROUGH_NS_PER_MS: u64 = 1_000_000
+priv const WALKTHROUGH_LIMIT_NS: u64 = 3_000_000_000
+
+priv struct PreviewWalkthrough {
+    state: State
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(1280.0, 820.0)
+    shell: ui.FakeShell = ui.FakeShell {}
+    reading: Reading = Reading {}
+    pipe: PreviewPipe = PreviewPipe {}
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+test "preview walkthrough confirms one send and replaces visible progress with an expandable answer" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let start = app.page()
+    let history = history_id(start.route)
+    let row = start.lines.len()
+    let answer = history.index(row + 1).child("answer")
+    let prompt = "tests"
+    assert !start.ticket.is_empty() && !start.following
+    assert app.scene.rect_of(history.child("working")) is .None
+    app.expect_send(false)
+    app.enter(prompt)
+    app.send()
+    app.expect_draft("")
+    assert app.text(history.child("outgoing").child("bubble")) == prompt
+
+    let echo = app.next_page(start.cursor)
+    assert echo.route == start.route && echo.lines.len() == row + 1
+    app.expect_receipt(echo, row, start.ticket, prompt)
+    app.expect_working(echo)
+    app.enter("Next question")
+    app.expect_send(false)
+
+    let progress = app.next_page(echo.cursor)
+    app.expect_working(progress)
+    app.expect_receipt(progress, row, start.ticket, prompt)
+    assert progress.lines.len() == row + 2
+    assert !progress.lines[row + 1].user && progress.lines[row + 1].detail.is_empty()
+    let running = app.text(answer.child("body"))
+    assert !running.is_empty() && app.scene.rect_of(answer.child("worked")) is .None
+
+    app.settle()
+    let done = app.page()
+    app.expect_receipt(done, row, start.ticket, prompt)
+    assert done.cursor > progress.cursor && done.lines.len() == progress.lines.len()
+    assert !done.following && !done.ticket.is_empty() && done.ticket != start.ticket
+    assert !done.lines[row + 1].user && !done.lines[row + 1].detail.is_empty()
+    assert app.scene.rect_of(history.child("working")) is .None
+    let final_text = app.text(answer.child("body"))
+    assert !final_text.is_empty() && !final_text.contains(running)
+    app.expect_draft("Next question")
+    app.expect_send(true)
+    let _ = app.expand(answer, done.lines[row + 1].detail)
+}
+
+test "preview walkthrough opens the sample activity and reads both simulated results" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let home = app.page()
+    let row = for i in 0..home.lines.len() {
+        let line = home.lines[i]
+        if !line.user && !line.detail.is_empty() { break i }
+    } else { assert false; return }
+    let answer = history_id(home.route).index(row).child("answer")
+    let original = app.text(answer.child("body"))
+    assert !original.is_empty()
+
+    let steps = app.expand(answer, home.lines[row].detail)
+    let timeline = answer.child("timeline")
+    let source = app.read_result(timeline, steps, "read")
+    let execution = app.read_result(timeline, steps, "execute")
+    assert source != execution
+
+    app.click(answer.child("worked"))
+    assert app.scene.rect_of(timeline) is .None
+    assert app.text(answer.child("body")) == original
+}
+
+test "preview walkthrough starts a new chat from the sidebar and confirms the first message" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let home = app.page()
+    let ticket = app.state.navigation.launch.clone()
+    let new_chat = workspace_list_id(app.state).child("new")
+    app.click(new_chat)
+    app.settle()
+    assert app.state.workspace is .None && app.state.active_draft is .None
+
+    let prompt = "Explain a toggle"
+    app.enter(prompt)
+    app.expect_send(true)
+    app.input(.Key { key: .Enter })
+    assert busy_start(app.state)
+    app.settle()
+
+    let page = app.page()
+    assert page.route != home.route && app.state.navigation.launch != ticket
+    app.expect_receipt(page, 0, ticket, prompt)
+    assert !page.following && page.lines.len() == 2 && !page.lines[1].user
+    assert !app.text(history_id(page.route).index(1).child("answer").child("body")).is_empty()
+    app.expect_draft("")
+}
+
+test "preview walkthrough restores the visible split and its independent drafts after changing tabs" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let home = app.page()
+    let .Some(index) = app.state.workspace else { assert false; return }
+    let workspace = app.state.navigation.workspaces[index]
+    let other = for tab in workspace.tabs {
+        if tab.kind == "chat" && tab.id != home.route { break tab.id.clone() }
+    } else { assert false; return }
+    let list = workspace_list_id(app.state)
+    let original = list.child(workspace.id)
+    app.enter("Main draft")
+    app.open_side_chat()
+
+    let ticket = app.state.navigation.launch.clone()
+    let prompt = "Explain the theme cycle"
+    app.enter(prompt)
+    app.send()
+    app.settle()
+    let side = app.page()
+    assert side.route != home.route && side.route != other
+    assert side.lines.len() == 2 && !side.lines[1].user
+    app.expect_receipt(side, 0, ticket, prompt)
+    app.expect_split(side.route, home.route)
+    app.enter("Side draft")
+
+    app.click(list.child(other))
+    app.settle()
+    let sibling = app.page()
+    assert sibling.route == other && app.state.split is .None
+    assert app.scene.rect_of(history_id(side.route)) is .None
+    app.expect_draft("")
+
+    app.click(original)
+    app.settle()
+    app.expect_split(side.route, home.route)
+    let restored = app.page()
+    app.expect_receipt(restored, 0, ticket, prompt)
+    assert restored.lines.len() == side.lines.len()
+    app.expect_draft("Side draft")
+
+    let header = pane_group_id().child("peer").child("leaf").child("bar").child("title")
+    app.click(header.child("select"))
+    app.settle()
+    app.expect_split(home.route, side.route)
+    app.expect_draft("Main draft")
+}
+
+priv fn preview_walkthrough() -> PreviewWalkthrough {
+    let launch = preview_launch()
+    let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+    let state = State { demonstration: true, navigation: move launch.navigation, settings: move settings }
+    state.inspection.enabled = true
+    state.pulse.reduced = true
+    assert preset(mut state, launch.harness, launch.model, launch.effort)
+    let app = PreviewWalkthrough { state: move state }
+    let .Some(page) = launch.page else { assert false; return move app }
+    assert place_page(mut app.state, page)
+    app.scene.prefer(.Instant)
+    let _ = app.scene.eph.focus_to(draft_id(app.state.active_draft))
+    app.frame()
+    move app
+}
+
+priv fn close_walkthrough(move app: PreviewWalkthrough) {
+    std.sync.Channel.release(move app.requests)
+    std.sync.Channel.release(move app.replies)
+}
+
+priv fn walkthrough_input(mut state: State, mut scene: ui.Scene<Msg>, event: ui.Input,
+                          requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) {
+    let focused = scene.focused()
+    if state.menu == .Closed { state.commands.origin = focused }
+    scene.input_with(mut state, event, draw, |mut s, move msg, move cmds| {
+        let tick = msg is .Poll
+        let next = on(mut s, move msg, move cmds)
+        read_views(mut s, requests, replies, tick, mut next, focused)
+        move next
+    })
+}
+
+priv fn PreviewWalkthrough.input(mut app: PreviewWalkthrough, move event: ui.Input) {
+    walkthrough_input(mut app.state, mut app.scene, event, app.requests, app.replies)
+    app.frame()
+}
+
+priv fn PreviewWalkthrough.frame(mut app: PreviewWalkthrough) {
+    let now = app.scene.now_ns / WALKTHROUGH_NS_PER_MS
+    app.pipe.tick(app.requests, app.replies, now)
+    if refresh_preview_peer(mut app.pipe.room, mut app.state, now) { app.scene.invalidate() }
+    begin_send_frame(mut app.state, mut app.scene, now)
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+
+    let sidebar = follow_sidebar(mut app.reading, app.state, mut app.scene)
+    let peer = follow_companion(mut app.reading, mut app.state, mut app.scene)
+    let history = follow_history(mut app.reading, mut app.state, mut app.scene)
+    let commands = follow_commands(mut app.state, mut app.scene)
+    let tabs = follow_tab(mut app.state, mut app.scene)
+    let repositioned = sidebar || peer || history || commands || tabs
+    if repositioned {
+        let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    }
+}
+
+priv fn PreviewWalkthrough.settle(mut app: PreviewWalkthrough, after: Option<u64> = .None) {
+    let limit = app.scene.now_ns + WALKTHROUGH_LIMIT_NS
+    while app.scene.next_deadline_ns() is .Some(due) {
+        let now_ns = std.num.max(due, app.scene.now_ns + WALKTHROUGH_NS_PER_MS)
+        if now_ns > limit { break }
+        app.input(.Tick { now_ns })
+        let advanced = after is .Some(cursor) && app.state.reader.reply is .Some(page) && page.cursor > cursor
+        if advanced { return }
+    }
+    assert app.scene.next_deadline_ns() is .None
+    if app.state.reader.reply is .Some(page) { assert !page.following }
+    assert app.state.flight is .None && app.state.opening is .None
+    assert !app.state.reader.pending && !app.state.reader.scheduled && !app.state.reader.refresh
+    assert !app.state.peer_load.pending && !app.state.activity.read.pending && !app.state.command_bots.pending
+    assert app.pipe.route.is_empty() && app.pipe.waiting is .None
+}
+
+priv fn PreviewWalkthrough.page(app: PreviewWalkthrough) -> Reply {
+    let .Some(page) = app.state.reader.reply else { assert false; return Reply { route: "", ok: false } }
+    assert page.ok && page.route == app.state.reader.wanted && !page.lines.is_empty()
+    assert app.scene.rect_of(history_id(page.route)) is .Some
+    page.clone()
+}
+
+priv fn PreviewWalkthrough.next_page(mut app: PreviewWalkthrough, cursor: u64) -> Reply {
+    app.settle(.Some(cursor))
+    let page = app.page()
+    assert page.cursor > cursor
+    move page
+}
+
+priv fn PreviewWalkthrough.click(mut app: PreviewWalkthrough, id: ui.Id) {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return }
+    assert rect.w > 0.0 && rect.h > 0.0 && app.scene.control(id) is .Some
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn PreviewWalkthrough.text(app: PreviewWalkthrough, root: ui.Id) -> str {
+    let decl = app.scene.slab.v.decl
+    let .Some(node) = decl.find(root) else { assert false; return "" }
+    let result = ""
+    for i in node.to_u64()..decl.end[node.to_u64()].to_u64() {
+        if decl.text_len[i] > 0 { result.push(declared_text(app.scene, decl.id[i])) }
+    }
+    move result
+}
+
+priv fn PreviewWalkthrough.enter(mut app: PreviewWalkthrough, text: str) {
+    assert app.scene.focused() == draft_id(app.state.active_draft)
+    app.input(.Commit { text: text.clone() })
+    app.expect_draft(text)
+}
+
+priv fn PreviewWalkthrough.expect_draft(app: PreviewWalkthrough, text: str) {
+    assert app.scene.field_route(draft_id(app.state.active_draft)) is .Some
+    assert launch_field(app.state, app.state.active_draft).value() == text
+}
+
+priv fn PreviewWalkthrough.send_button(app: PreviewWalkthrough) -> ui.Id {
+    let key = if app.state.active_draft is .Some(i) { "draft-${i}" } else { "form" }
+    let card = center_id().child(key).child("card").child("content")
+    card.child("tools").child("send").child("button")
+}
+
+priv fn PreviewWalkthrough.expect_send(app: PreviewWalkthrough, enabled: bool) {
+    let .Some(button) = app.scene.a11y.node(app.send_button()) else { assert false; return }
+    assert button.role == .Button && (button.flags & ui.DISABLED == 0) == enabled
+}
+
+priv fn PreviewWalkthrough.send(mut app: PreviewWalkthrough) {
+    app.expect_send(true)
+    let button = app.send_button()
+    app.click(button)
+    assert app.state.flight is .Some || busy_start(app.state)
+}
+
+priv fn PreviewWalkthrough.expect_receipt(app: PreviewWalkthrough, page: Reply, row: u64, ticket: str, prompt: str) {
+    assert !ticket.is_empty() && page.confirmed == ticket && row < page.lines.len()
+    let line = page.lines[row]
+    assert line.user && line.outgoing == ticket && line.text == prompt
+    let history = history_id(page.route)
+    assert app.text(history.index(row).child("bubble")) == prompt
+    assert app.scene.rect_of(history.child("outgoing")) is .None
+    assert app.state.active_draft is .Some(i) && app.state.drafts[i].delivery is .None
+}
+
+priv fn PreviewWalkthrough.expect_working(app: PreviewWalkthrough, page: Reply) {
+    assert page.following && page.ticket.is_empty() && app.state.reader.scheduled
+    let history = history_id(page.route)
+    let working = history.child("working")
+    let .Some(port) = app.scene.rect_of(history) else { assert false; return }
+    let .Some(label) = app.scene.rect_of(working) else { assert false; return }
+    let visible = chat_viewport(app.state, app.scene, port)
+    assert label.y >= visible.y && label.bottom() <= visible.bottom()
+    assert declared_text(app.scene, working) == "Working…"
+}
+
+priv fn PreviewWalkthrough.expand(mut app: PreviewWalkthrough, answer: ui.Id, key: str) -> Vec<WorkStep> {
+    let header = answer.child("worked")
+    app.click(header)
+    app.settle()
+    assert app.scene.a11y.node(header) is .Some(node) && node.flags & ui.EXPANDED != 0
+    assert app.scene.rect_of(answer.child("timeline")) is .Some
+    for part in app.state.activity.sections {
+        if part.key != key { continue }
+        assert part.loaded && !part.failed && !part.steps.is_empty()
+        return part.steps.clone()
+    }
+    assert false
+    return []
+}
+
+priv fn PreviewWalkthrough.read_result(mut app: PreviewWalkthrough, timeline: ui.Id, steps: Vec<WorkStep>, kind: str) -> str {
+    let i = for index in 0..steps.len() {
+        if steps[index].kind == kind { break index }
+    } else { assert false; return "" }
+    let row = timeline.index(i)
+    let heading = row.child("heading")
+    let route = steps[i].result
+    assert !route.is_empty() && declared_text(app.scene, heading.child("step").child("label")) == steps[i].text
+    app.click(heading)
+    app.settle()
+    let panel = row.child("contents").child("step").child("output-${route}").child("panel")
+    assert app.scene.rect_of(panel) is .Some(bounds) && bounds.h > 0.0
+    let output = app.text(panel.child("scroll").child("text"))
+    assert !output.is_empty()
+    app.click(heading)
+    assert app.scene.rect_of(panel) is .None
+    move output
+}
+
+priv fn PreviewWalkthrough.open_side_chat(mut app: PreviewWalkthrough) {
+    app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    app.settle()
+    assert app.scene.focused() == command_search()
+    let split = "Split Right"
+    app.input(.Commit { text: split.clone() })
+    let commands = app.state.commands.visible.len()
+    app.choose(command_id(), commands, split)
+    assert app.scene.focused() == tab_search()
+    let .Some(menu) = app.state.reader.blank else { assert false; return }
+    let options = menu.visible.len()
+    app.choose(tab_card(), options, "Side Chat")
+    app.settle()
+    assert side_index(app.state) is .Some
+}
+
+priv fn PreviewWalkthrough.choose(mut app: PreviewWalkthrough, card: ui.Id, count: u64, title: str) {
+    for i in 0..count {
+        let row = card.child("results").child("row-${i}")
+        if declared_text(app.scene, row.child("title")) != title { continue }
+        app.click(row)
+        return
+    }
+    assert false
+}
+
+priv fn PreviewWalkthrough.expect_split(app: PreviewWalkthrough, active: str, peer: str) {
+    assert app.state.reader.reply is .Some(current) && current.ok && current.route == active
+    assert app.state.reader.wanted == active
+    let .Some(pair) = app.state.split else { assert false; return }
+    assert pair.selected == active && pair.peer.wanted == peer
+    assert pair.peer.reply is .Some(page) && page.ok && page.route == peer
+    let .Some(first) = app.scene.rect_of(history_id(active)) else { assert false; return }
+    let companion = peer_id().child("chat").child("history-${peer}")
+    let .Some(second) = app.scene.rect_of(companion) else { assert false; return }
+    assert first.w > 0.0 && first.h > 0.0 && second.w > 0.0 && second.h > 0.0
+    assert first.right() <= second.x || second.right() <= first.x
+}

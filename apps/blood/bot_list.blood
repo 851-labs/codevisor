@@ -43,8 +43,10 @@ fn bot_list(s: State, mut v: ui.View<Msg>) {
                 v.col("labels", ui.Box { h: .Fixed(50.0) }) { mut v =>
                     truncated(mut v, "name", row.name, 13.0, ui.FACE_SEMIBOLD, room, s.colors.primary)
                     v.spacer("gap", .Fill, .Fixed(2.0))
-                    if row.status == "working" { typing_bubble(s.colors, mut v) }
-                    else { bot_preview(s.colors, row.status, text, room, mut v) }
+                    if row.status == "working" {
+                        typing_bubble(s.colors, mut v, s.pulse.reduced)
+                        v.decorative()
+                    } else { bot_preview(s.colors, row.status, text, room, mut v) }
                 }
             }
             v.spacer("gap-${i}", .Fill, .Fixed(2.0))
@@ -78,12 +80,31 @@ fn bot_avatar(row: BotRow, size: f32, mut v: ui.View<Msg>) {
     }
 }
 
-fn typing_bubble(colors: Palette, mut v: ui.View<Msg>) {
+priv const TYPING_FRAMES: u64 = WORKING_PERIOD_NS * 30 / 1_000_000_000
+priv const TYPING_LAG: f32 = 0.7
+
+fn typing_bubble(colors: Palette, mut v: ui.View<Msg>, reduced: bool = false) {
+    let angle = typing_angle(v, reduced)
     let style = bubble_style(colors, mut v)
     v.row("typing", ui.Box { w: .Fixed(60.0), h: .Fixed(32.0), gap: 4.0, align: .Center, justify: .Center, style }) { mut v =>
-        let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors.secondary, 0.6)), radius: 4.0 })
         for i in 0..3 {
+            let color = ui.Color.from_rgb(colors.secondary, typing_opacity(angle, i))
+            let dot = v.style(ui.Style { bg: .Some(color), radius: 4.0 })
             v.rect("dot-${i}", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+            v.decorative()
         }
     }
+    v.describe_image("Working")
+}
+
+priv fn typing_angle(v: ui.View<Msg>, reduced: bool) -> Option<f32> {
+    let .Some(elapsed) = working_cycle_ns(v, reduced) else { return .None }
+    let frame = elapsed * TYPING_FRAMES / WORKING_PERIOD_NS
+    .Some(2.0 * std.f32.PI * frame.to_f32() / TYPING_FRAMES.to_f32())
+}
+
+priv fn typing_opacity(angle: Option<f32>, index: u64) -> f32 {
+    let .Some(phase) = angle else { return 0.6 }
+    let pulse = std.f32.sin(phase - index.to_f32() * TYPING_LAG)
+    0.35 + 0.65 * std.num.max(0.0, pulse)
 }

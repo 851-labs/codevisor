@@ -7,46 +7,73 @@ namespace codevisor
     size: str = ""
 }
 
+priv const DETAIL_ROW_HEIGHT: f32 = 36.0
+priv const DETAIL_DIVIDER: f32 = 1.0
+priv const DETAIL_INSET: f32 = 6.0
+
 fn workspace_details(s: State, width: f32, mut v: ui.View<Msg>) {
-    let p = s.files_panel
     let pad = ui.Insets { top: 9.0, bottom: 10.0 }
-    v.scroll("overview", ui.Box { w: .Fixed(width), h: .Fill, pad, gap: 6.0 }) { mut v =>
-        inspector_heading(mut v, s.colors, "Details", s.details_collapsed, .ToggleDetails)
-        if !s.details_collapsed {
-            v.row("details", ui.Box { h: .Hug, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                let style = inspector_card(s.colors, mut v)
-                v.col("card", ui.Box { w: .Fixed(width - 20.0), h: .Hug, style }) { mut v =>
-                    if p.details is .Some(data) {
-                        let room = width - 70.0
-                        detail_row(mut v, s.colors, "Project", "folder", data.project, room, true)
-                        detail_row(mut v, s.colors, "Branch", "git-branch", data.branch, room, false)
-                        detail_row(mut v, s.colors, "Worktree", "arrow.trianglehead.branch", data.worktree, room, false)
-                        detail_row(mut v, s.colors, "Size", "internaldrive", data.size, room, false)
-                        detail_row(mut v, s.colors, "Machine", s.navigation.symbol, s.navigation.machine, room, false)
-                    } else {
-                        detail_status(s.colors, p.failed, mut v)
-                    }
-                }
+    v.scroll("overview", ui.Box { w: .Fixed(width), h: .Fill, pad }) { mut v =>
+        details_heading(s, mut v)
+        let progress = inspector_progress(s, mut v, "details:${s.files_panel.root}", !s.details_collapsed)
+        if progress == 0.0 && s.details_collapsed { return }
+        details_card(s, width, progress, mut v)
+    }
+}
+
+priv fn details_heading(s: State, mut v: ui.View<Msg>) {
+    let collapsed = s.details_collapsed
+    let pad = ui.Insets { left: 20.0, right: 17.5 }
+    let hover = s.pulse.active && v.hover_within(v.scope_id().child("Details"))
+    v.row("Details", ui.Box { h: .Fixed(14.0), align: .Center, pad }) { mut v =>
+        v.on_click(.ToggleDetails)
+        v.describe(if collapsed { 0u8 } else { ui.EXPANDED }, "")
+        v.describe_click_label(if collapsed { "Expand Details" } else { "Collapse Details" })
+        label(mut v, "title", "Details", 11.0, ui.FACE_SEMIBOLD, s.colors.secondary_label)
+        v.space()
+        let angle = disclosure_angle(s, mut v, s.files_panel.root, !collapsed, SWIFT_INDICATOR)
+        if hover { disclosure_mark(mut v, "toggle", angle, 11.0, 16.0, s.colors.secondary_label) }
+    }
+}
+
+priv fn details_card(s: State, width: f32, progress: f32, mut v: ui.View<Msg>) {
+    let p = s.files_panel
+    let ready = p.details is .Some
+    let arrival = inspector_arrival(s, mut v, "listed:${p.root}", ready)
+    let fade = if ready { arrival } else { 1.0f32 }
+    let height = progress * (DETAIL_ROW_HEIGHT + extra_detail_height(s) * fade)
+    let pad = ui.Insets { top: DETAIL_INSET * progress, left: 10.0, right: 10.0 }
+    v.row("details", ui.Box { h: .Hug, pad }) { mut v =>
+        let style = inspector_card(s.colors, progress * fade, mut v)
+        v.col("card", ui.Box { w: .Fixed(width - 20.0), h: .Fixed(height), style }) { mut v =>
+            if s.details_collapsed {
+                v.describe(ui.DISABLED, "")
+                v.decorative()
+            }
+            if p.details is .Some(data) {
+                detail_rows(s, data, width - 70.0, mut v)
+            } else {
+                detail_status(s.colors, p.failed, mut v)
             }
         }
     }
 }
 
-fn inspector_heading(mut v: ui.View<Msg>, colors: Palette, title: str, collapsed: bool, move action: Msg) {
-    let pad = ui.Insets { left: 20.0, right: 17.5 }
-    let hover = v.hover_within(v.scope_id().child(title))
-    v.row(title, ui.Box { h: .Fixed(14.0), align: .Center, pad }) { mut v =>
-        v.on_click(move action)
-        let status = if collapsed { "Collapsed" } else { "Expanded" }
-        v.describe(if collapsed { 0u8 } else { ui.EXPANDED }, "${title}, ${status}")
-        v.describe_click_label(if collapsed { "Expand ${title}" } else { "Collapse ${title}" })
-        label(mut v, "title", title, 11.0, ui.FACE_SEMIBOLD, colors.secondary_label)
-        v.space()
-        if hover {
-            let glyph = if collapsed { "chevron.right" } else { "chevron.down" }
-            weighted_symbol(mut v, "toggle", glyph, 11.0, 16.0, 2, colors.secondary_label)
-        }
+priv fn extra_detail_height(s: State) -> f32 {
+    let .Some(data) = s.files_panel.details else { return 0.0 }
+    let height = 0.0f32
+    for length in [data.branch.len(), data.worktree.len(), data.size.len(), s.navigation.machine.len()] {
+        if length != 0 { height += DETAIL_ROW_HEIGHT + DETAIL_DIVIDER }
     }
+    height
+}
+
+priv fn detail_rows(s: State, data: WorkspaceDetails, room: f32, mut v: ui.View<Msg>) {
+    detail_row(mut v, s.colors, "Project", "folder", data.project, room, true)
+    detail_row(mut v, s.colors, "Branch", "git-branch", data.branch, room, false)
+    detail_row(mut v, s.colors, "Worktree", "arrow.trianglehead.branch", data.worktree, room, false)
+    detail_row(mut v, s.colors, "Size", "internaldrive", data.size, room, false)
+    detail_row(mut v, s.colors, "Machine", s.navigation.symbol, s.navigation.machine, room, false)
 }
 
 priv fn panel_label(colors: Palette) -> ui.Color {
@@ -57,13 +84,13 @@ fn inspector_fill(colors: Palette) -> ui.Color {
     ink(colors.panel).over_srgb(panel_label(colors), 0.034)
 }
 
-fn inspector_card(colors: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+priv fn inspector_card(colors: Palette, opacity: f32, mut v: ui.View<Msg>) -> ui.StyleId {
     let bg = inspector_fill(colors)
-    v.style(ui.Style { radius: 10.0, bg: .Some(bg), clip_children: true })
+    v.style(ui.Style { radius: 10.0, bg: .Some(bg), clip_children: true, opacity })
 }
 
 priv fn detail_status(colors: Palette, failed: bool, mut v: ui.View<Msg>) {
-    v.row("status", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+    v.row("status", ui.Box { h: .Fixed(DETAIL_ROW_HEIGHT), pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
         if failed {
             v.on_click(.ReloadFiles)
             v.describe_click_label("Retry loading details")
@@ -80,12 +107,12 @@ priv fn detail_row(mut v: ui.View<Msg>, colors: Palette, name: str, glyph: str, 
     if !first {
         let tone = inspector_fill(colors).over_srgb(panel_label(colors), 0.05)
         let style = v.style(ui.Style { bg: .Some(tone) })
-        v.row("before-${name}", ui.Box { h: .Fixed(1.0), pad }) { mut v =>
+        v.row("before-${name}", ui.Box { h: .Fixed(DETAIL_DIVIDER), pad }) { mut v =>
             v.rect("line", ui.Box { w: .Fill, h: .Fill, style })
             v.decorative()
         }
     }
-    v.row(name, ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0, pad }) { mut v =>
+    v.row(name, ui.Box { h: .Fixed(DETAIL_ROW_HEIGHT), align: .Center, gap: 10.0, pad }) { mut v =>
         v.on_click(.CopyCode { text: value.clone() })
         v.describe(0u8, "${name}, ${value}")
         v.describe_click_label("Copy ${name}")

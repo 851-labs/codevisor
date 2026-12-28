@@ -9,6 +9,7 @@ struct FileRow {
 }
 
 struct FilesPanel {
+    motion: InspectorReveal = InspectorReveal {}
     root: str = ""
     section: Section = .Files
     harness: bool = false
@@ -124,7 +125,11 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
         if row.expanded {
             let end = index + 1
             while end < s.files_panel.rows.len() && s.files_panel.rows[end].depth > row.depth {
+                if s.files_panel.rows[end].tab.id == s.files_panel.read.wanted { want(mut s.files_panel, "") }
                 end = end + 1
+            }
+            if !s.pulse.reduced && end > index + 1 {
+                remember_fold(mut s.files_panel, index, end)
             }
             let folded = Vec.new<FileRow>()
             for j in 0..s.files_panel.rows.len() {

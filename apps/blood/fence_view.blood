@@ -59,14 +59,40 @@ fn fence_viewport(s: State, mut v: ui.View<Msg>, lines: Vec<str>, font: ui.Font,
     viewport.match_id = target.block.index(hit.part).index(hit.span.start).index(hit.span.end)
     viewport.match_id = viewport.match_id.index(s.generation).index(s.find.visit)
     if viewport.match_id == manual { return viewport }
-    let start = source_width(mut v, text[0..hit.span.start], font)
-    let end = start + source_width(mut v, text[hit.span.start..hit.span.end], font)
-    let x = viewport.pan.offset
-    if start < x || end > x + room {
-        let extra = std.num.max(0.0, (room - (end - start)) / 2.0)
-        viewport.pan.offset = std.num.clamp(start - extra, 0.0, viewport.pan.limit)
-    }
+    viewport.pan.reveal(mut v, text, hit.span, room, font)
     viewport
+}
+
+fn SourcePan.reveal(mut pan: SourcePan, mut v: ui.View<Msg>, text: str, span: FindRange, room: f32, font: ui.Font) {
+    let start = source_width(mut v, text[0..span.start], font)
+    let end = start + source_width(mut v, text[span.start..span.end], font)
+    if start < pan.offset || end > pan.offset + room {
+        let extra = std.num.max(0.0, (room - (end - start)) / 2.0)
+        pan.offset = std.num.clamp(start - extra, 0.0, pan.limit)
+    }
+}
+
+fn quoted_fence_pan(s: State, mut scene: ui.Scene<Msg>, id: ui.Id, row: u64, h: Highlight, line: Line) -> Option<FencePosition> {
+    if !quoted_line(s, line, h.route) || line.user || h.hits.is_empty() { return .None }
+    let hit = h.hits[0]
+    if hit.role != .Fence { return .None }
+    let blocks = answer_blocks(line.text)
+    if hit.block >= blocks.len() || blocks[hit.block].kind != .Fence { return .None }
+    let code = blocks[hit.block].text
+    let lines = code.split("\n")
+    if hit.part >= lines.len() { return .None }
+    let text = lines[hit.part]
+    if hit.span.start >= hit.span.end || hit.span.end > text.len() { return .None }
+    let .Some(bounds) = scene.rect_of(answer_location(id.index(row), hit)) else { return .None }
+    let owner = ui.key("reply").child(h.route).child(h.source).index(row)
+    let target = FenceTarget { owner, block: owner.index(hit.block).child(code) }
+    let font = run_font(.Fence, 0, .Plain)
+    let view = fence_viewport(s, mut scene.slab.v, lines, font, bounds.w, target, .Some(row), hit.block)
+    if view.pan.limit <= 0.0 { return .None }
+    let initial = view.pan.offset
+    view.pan.reveal(mut scene.slab.v, text, hit.span, std.num.max(1.0, bounds.w - 20.0), font)
+    if initial == view.pan.offset { return .None }
+    .Some(FencePosition { target, offset: view.pan.offset, match_id: view.match_id })
 }
 
 fn FenceViewport.input(view: FenceViewport, target: FenceTarget, move event: ui.InputEvent) -> ui.Reply<Msg> {
@@ -96,6 +122,9 @@ fn fence_body(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, tar
                         v.describe(0u8, text)
                         let run = Run { start: 0, end: text.len() }
                         paint_marks(s.colors, mut v, text, run, marks, font, x, font.line_height, .Fence)
+                        if answer_passage(s, target.owner, row, index, i) is .Some(range) {
+                            paint_passage(s.colors, mut v, text, run, range, font, x, 0.0, font.line_height, s.colors.fence)
+                        }
                         if tokens.is_empty() {
                             let at = x
                             for span in code_runs(text, block.label) {

@@ -1,0 +1,120 @@
+namespace codevisor
+
+priv fn working_chat() -> State {
+    find_fixture(Reply { route: "chat", ok: true, following: true, cursor: 1 })
+}
+
+priv fn fire_chat_timer(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    assert cmds.len() == 1
+    let .Some(effect) = cmds.pop() else { assert false; return }
+    let .After { msg, .. } = move effect else { assert false; return }
+    assert msg is .CheckChat { generation } && generation == s.generation
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+    assert s.reader.refresh && !s.reader.scheduled
+}
+
+test "a working chat refreshes and rearms while another draft waits for discard" {
+    let s = working_chat()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, true, mut cmds)
+
+    s.drafts.push(ChatDraft { workspace: "w", route: "side-draft:other", field: Prompt.new("keep me") })
+    let focus = ui.Cmds.new<Msg>()
+    assert keep_side(mut s, "w", "side-draft:other", mut focus)
+    assert s.closing is .Some
+    let _ = on(mut s, .CloseWindow, ui.Cmds.new<Msg>())
+    assert !s.settings.close_main
+    fire_chat_timer(mut s, mut cmds)
+
+    let polls = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut polls)
+    assert requests.try_recv() is .Ok(route) && route == "chat"
+    assert replies.try_send(Reply { route: "chat", ok: true, following: true, cursor: 2 }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(page) && page.cursor == 2
+    fire_chat_timer(mut s, mut cmds)
+    assert s.reader.rechecks == 2 && s.closing is .Some
+    assert s.drafts[1].field.value() == "keep me"
+}
+
+test "settings exit and harness dialogs admit chat timers while blocking window close" {
+    for settings in [false, true] {
+        let s = working_chat()
+        let cmds = ui.Cmds.new<Msg>()
+        follow_chat(mut s, mut cmds)
+        if settings { s.settings.prompt = .Quit }
+        else { s.menu = .Harnesses }
+
+        let _ = on(mut s, .CloseWindow, ui.Cmds.new<Msg>())
+        assert !s.settings.close_main
+        fire_chat_timer(mut s, mut cmds)
+        assert s.reader.rechecks == 1
+        if settings { assert s.settings.prompt == .Quit }
+        else { assert s.menu == .Harnesses }
+    }
+}
+
+priv fn refresh_once(mut s: State, move reply: Reply) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    s.reader.pending = true
+    assert replies.try_send(move reply) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert !s.reader.pending
+}
+
+test "a working chat still follows verified replies after 160 refreshes while delivery recovery stays bounded" {
+    let s = working_chat()
+    s.reader.rechecks = 160
+    let cmds = ui.Cmds.new<Msg>()
+    refresh_once(mut s, Reply { ok: true, route: "chat", following: true, cursor: 1 })
+    follow_chat(mut s, mut cmds)
+    assert cmds.len() == 1 && s.reader.scheduled
+    let _ = cmds.pop()
+    s.reader.scheduled = false
+    refresh_once(mut s, Reply { ok: true, route: "chat", following: true, cursor: 2 })
+    follow_chat(mut s, mut cmds)
+    assert cmds.len() == 1 && s.reader.scheduled
+    let _ = cmds.pop()
+    s.reader.scheduled = false
+    refresh_once(mut s, Reply { ok: true, route: "chat", cursor: 3 })
+    follow_chat(mut s, mut cmds)
+    assert cmds.is_empty() && !s.reader.scheduled
+}
+
+test "a working chat limits consecutive rejected snapshots and resumes on a verified response" {
+    let s = working_chat()
+    let cmds = ui.Cmds.new<Msg>()
+    for i in 0..160 {
+        s.reader.rechecks = i + 1
+        let wrong = i % 2 == 0
+        refresh_once(mut s, Reply { ok: true, route: if wrong { "other" } else { "chat" }, cursor: 0 })
+    }
+    follow_chat(mut s, mut cmds)
+    assert cmds.is_empty() && !s.reader.scheduled
+    refresh_once(mut s, Reply { ok: true, route: "chat", following: true, cursor: 2 })
+    follow_chat(mut s, mut cmds)
+    assert cmds.len() == 1 && s.reader.scheduled
+}
+
+test "startup wakes a preloaded working chat once and coalesces outstanding refreshes" {
+    assert !initial_reader_poll(find_chat_fixture("Done"))
+    let s = working_chat()
+    assert initial_reader_poll(s)
+    let cmds = ui.Cmds.new<Msg>()
+    follow_chat(mut s, mut cmds)
+    assert !initial_reader_poll(s)
+    follow_chat(mut s, mut cmds)
+    fire_chat_timer(mut s, mut cmds)
+
+    assert !initial_reader_poll(s)
+    follow_chat(mut s, mut cmds)
+    assert cmds.is_empty() && !s.reader.scheduled
+}

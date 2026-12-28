@@ -113,12 +113,20 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     if held { target = std.num.clamp(y, 0.0, bottom) }
     if earlier { target = std.num.clamp(y + bottom - previous, 0.0, bottom) }
     s.reader.prepended = false
+    let panned = false
     if reading.revealed != s.reveal_generation && s.highlight is .Some(h) &&
        h.route == s.reader.wanted && s.reader.reply is .Some(page) &&
        quote_target(page.lines, h.source) is .Some(i) && scene.rect_of(id.index(i)) is .Some(row) {
-        let top = row.y - port.y + turn_gap(page.lines, i)
-        if top < 0.0 || row.y + row.h > port.y + port.h {
-            target = std.num.clamp(y + top - 24.0, 0.0, bottom)
+        let range = quote_vertical_span(scene, id.index(i), h, page.lines[i])
+        if quoted_fence_pan(s, mut scene, id, i, h, page.lines[i]) is .Some(pan) {
+            remember_fence_pan(mut s.fence_offsets, pan)
+            panned = true
+        }
+        let first = if range is .Some(pair) { pair.start } else { row.y + turn_gap(page.lines, i) }
+        let end = if range is .Some(pair) { pair.end } else { row.bottom() }
+        let top = first - port.y
+        if top < 0.0 || end > port.bottom() {
+            target = std.num.clamp(y + top - port.h * 0.35, 0.0, bottom)
         } else { target = y }
         redirected = true
         reading.revealed = s.reveal_generation
@@ -145,7 +153,7 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     reading.pages[last_page].sending = moving
     let visible = bottom - target > 1.0 && !moving
     let glass = titlebar_overlap(s, scene, id, bounds, y, target)
-    let changed = visible != s.jump_visible || glass != s.titlebar
+    let changed = visible != s.jump_visible || glass != s.titlebar || panned
     s.titlebar = glass
     s.jump_visible = visible
     if (target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64)) && !changed { return false }

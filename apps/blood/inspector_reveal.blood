@@ -1,0 +1,188 @@
+namespace codevisor
+
+const INSPECTOR_ROW_HEIGHT: f32 = 22.0
+const INSPECTOR_ROW_GAP: f32 = 1.0
+priv const FOLDER_SLOW_NS: u64 = 800_000_000
+priv const FOLDER_CLEANUP_NS: u64 = 400_000_000
+
+struct InspectorReveal {
+    reading: Option<FolderRead> = .None
+    arrivals: Vec<FolderArrival> = []
+    closing: Option<FolderExit> = .None
+}
+
+struct FolderExit {
+    route: str
+    since: u64 = 0
+    children: Vec<FileRow> = []
+}
+
+fn remember_fold(mut p: FilesPanel, index: u64, end: u64) {
+    let closing = FolderExit { route: p.rows[index].tab.id.clone() }
+    for i in (index + 1)..end {
+        closing.children.push(p.rows[i].clone())
+    }
+    p.motion.closing = .Some(move closing)
+}
+
+priv struct FolderRead {
+    route: str
+    delay: FolderDelay
+}
+
+@derive(Copy) priv enum FolderDelay {
+    Waiting { since: u64 }
+    Slow
+}
+
+priv struct FolderArrival {
+    route: str
+    since: u64
+}
+
+@derive(Copy) struct InspectorFold {
+    first: u64 = 0
+    end: u64 = 0
+    progress: f32 = 1.0
+}
+
+@derive(Copy) struct InspectorPlacement {
+    height: f32 = INSPECTOR_ROW_HEIGHT
+    gap: f32 = INSPECTOR_ROW_GAP
+    opacity: f32 = 1.0
+    folding: bool = false
+}
+
+fn begin_inspector_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
+    let idle = s.files_panel.motion.reading is .None && s.files_panel.motion.arrivals.is_empty() && s.files_panel.motion.closing is .None
+    if !s.files_panel.visible || shown_section(s) != .Files {
+        if !idle { s.files_panel.motion = InspectorReveal {} }
+        return
+    }
+    if idle && s.files_panel.read.wanted.is_empty() { return }
+
+    let animate = !s.pulse.reduced && scene.motion.pref == .Full && now != 0
+    let reveal = std.mem.replace(mut s.files_panel.motion, InspectorReveal {})
+    let ended = reveal.retire(s.files_panel, now, animate)
+    let changed = reveal.observe(s.files_panel, now, animate)
+    s.files_panel.motion = move reveal
+    if ended || changed { scene.invalidate() }
+}
+
+fn folder_expanded(p: FilesPanel, row: FileRow) -> bool {
+    row.expanded || (row.tab.kind == "folder" && p.read.wanted == row.tab.id)
+}
+
+fn inspector_slow(p: FilesPanel, route: str) -> bool {
+    if p.read.wanted != route { return false }
+    p.motion.reading is .Some(read) && read.route == route && read.delay is .Slow
+}
+
+fn inspector_progress(s: State, mut v: ui.View<Msg>, key: str, expanded: bool, token: motion.Token = SWIFT_REFLOW) -> f32 {
+    let target: f32 = if expanded { 1.0 } else { 0.0 }
+    if s.pulse.reduced || v.now_ns == 0 { return target }
+    ui.clamp01(v.spring(key, target, token))
+}
+
+fn inspector_arrival(s: State, mut v: ui.View<Msg>, key: str, ready: bool) -> f32 {
+    let token = if ready { SWIFT_REFLOW } else { motion.INSTANT }
+    inspector_progress(s, mut v, key, ready, token)
+}
+
+fn folder_fold(s: State, i: u64, mut v: ui.View<Msg>) -> InspectorFold {
+    let p = s.files_panel
+    let row = p.rows[i]
+    if row.tab.kind != "folder" || s.pulse.reduced || v.springs.pref != .Full { return InspectorFold {} }
+
+    let ready = listed_folder(p.rows, i)
+    let held = ready && p.motion.holds(row.tab.id)
+    if ready && (held || p.reveal) && focus_in_folder(p, i) { return InspectorFold {} }
+    if !ready && p.motion.closing is .Some(exit) && exit.route == row.tab.id {
+        let progress = inspector_progress(s, mut v, row.tab.id, false)
+        return InspectorFold { first: i + 1, end: i + 1, progress }
+    }
+    let progress = inspector_arrival(s, mut v, row.tab.id, ready)
+    if !ready || (!held && progress == 1.0) { return InspectorFold {} }
+
+    let end = i + 1
+    while end < p.rows.len() && p.rows[end].depth > row.depth {
+        end += 1
+    }
+    InspectorFold { first: i + 1, end, progress }
+}
+
+fn InspectorFold.placement(fold: InspectorFold, i: u64) -> InspectorPlacement {
+    if i < fold.first || i >= fold.end { return InspectorPlacement {} }
+    let stride = INSPECTOR_ROW_HEIGHT + INSPECTOR_ROW_GAP
+    let extent = fold.progress * (fold.end - fold.first).to_f32() * stride
+    let visible = std.num.clamp(extent - (i - fold.first).to_f32() * stride, 0.0, stride)
+    InspectorPlacement {
+        height: std.num.min(visible, INSPECTOR_ROW_HEIGHT)
+        gap: ui.nonneg_f32(visible - INSPECTOR_ROW_HEIGHT)
+        opacity: fold.progress, folding: true
+    }
+}
+
+priv fn InspectorReveal.observe(mut reveal: InspectorReveal, p: FilesPanel, now: u64, animate: bool) -> bool {
+    let route = p.read.wanted
+    if reveal.reading is .Some(read) && read.route == route {
+        let .Waiting { since } = read.delay else { return false }
+        if std.u64.saturating_sub(now, since) < FOLDER_SLOW_NS { return false }
+        reveal.reading = .Some(FolderRead { route: route.clone(), delay: .Slow })
+        return true
+    }
+
+    if reveal.reading is .None && route.is_empty() { return false }
+    if std.mem.replace(mut reveal.reading, .None) is .Some(prior) {
+        if animate && listed_route(p, prior.route) {
+            reveal.arrivals.push(FolderArrival { route: move prior.route, since: now })
+        }
+    }
+    if !route.is_empty() {
+        reveal.reading = .Some(FolderRead { route: route.clone(), delay: .Waiting { since: now } })
+    }
+    true
+}
+
+priv fn InspectorReveal.retire(mut reveal: InspectorReveal, p: FilesPanel, now: u64, animate: bool) -> bool {
+    let count = reveal.arrivals.len()
+    reveal.arrivals.retain { arrival =>
+        animate && std.u64.saturating_sub(now, arrival.since) < FOLDER_CLEANUP_NS && listed_route(p, arrival.route)
+    }
+    let retired = count != reveal.arrivals.len()
+    if std.mem.replace(mut reveal.closing, .None) is .Some(exit) {
+        if exit.since == 0 { exit.since = now }
+        if !animate || std.u64.saturating_sub(now, exit.since) >= FOLDER_CLEANUP_NS { return true }
+        let .Some(i) = file_row_index(p.rows, exit.route) else { return true }
+        if p.rows[i].expanded || p.rows[i].tab.kind != "folder" { return true }
+        reveal.closing = .Some(move exit)
+    }
+    retired
+}
+
+priv fn InspectorReveal.holds(reveal: InspectorReveal, route: str) -> bool {
+    for arrival in reveal.arrivals {
+        if arrival.route == route { return true }
+    }
+    false
+}
+
+priv fn listed_route(p: FilesPanel, route: str) -> bool {
+    if route == p.root { return false }
+    let .Some(i) = file_row_index(p.rows, route) else { return false }
+    listed_folder(p.rows, i)
+}
+
+priv fn listed_folder(rows: Vec<FileRow>, i: u64) -> bool {
+    rows[i].expanded && i + 1 < rows.len() && rows[i + 1].depth > rows[i].depth
+}
+
+priv fn focus_in_folder(p: FilesPanel, i: u64) -> bool {
+    if !p.reveal && (p.focus.is_empty() || p.focus == p.rows[i].tab.id) { return false }
+    for j in (i + 1)..p.rows.len() {
+        if p.rows[j].depth <= p.rows[i].depth { break }
+        let id = p.rows[j].tab.id
+        if id == p.focus || (p.reveal && id == p.selection.cursor) { return true }
+    }
+    false
+}

@@ -1,0 +1,121 @@
+namespace codevisor
+
+priv fn expect_command_unread(scene: ui.Scene<Msg>, row: ui.Id, selected: bool, color: ui.Color) {
+    let .Some(node) = scene.a11y.node(row) else { assert false; return }
+    assert (node.flags & ui.SELECTED != 0) == selected
+    assert node.flags & ui.DISABLED == 0
+    let dot = row.child("indicator").child("unread")
+    expect_command_slot(scene, row, "indicator")
+    assert appearance_node(scene, dot).bg == .Some(color)
+    if selected { assert appearance_node(scene, row.child("title")).color == .Some(color) }
+}
+
+test "unread dots follow the command highlight and recover their theme color when it moves" {
+    for dark in [false, true] {
+        let s = command_state()
+        s.colors = palette(dark)
+        s.navigation.workspaces[0].mark = "unread"
+        s.navigation.workspaces[1].mark = "unread"
+        filtered_menu(mut s, "Go to Workspace")
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let shell = ui.FakeShell {}
+        scene.prefer(.Instant)
+        let results = command_id().child("results")
+        let first = results.child("row-0")
+        let second = results.child("row-1")
+        let blue = ink(if dark { 0x28b8ff } else { 0x007aff })
+        command_step(mut s, mut scene, mut shell)
+        expect_command_unread(scene, first, true, ink(0xffffff))
+        expect_command_unread(scene, second, false, blue)
+
+        let _ = on(mut s, .Commands { action: .Move { next: true } }, ui.Cmds.new<Msg>())
+        scene.invalidate()
+        command_step(mut s, mut scene, mut shell)
+        expect_command_unread(scene, first, false, blue)
+        expect_command_unread(scene, second, true, ink(0xffffff))
+    }
+}
+
+test "a highlighted workspace keeps its live status in the foreground ahead of harness artwork" {
+    let s = command_harness_session(icon_bytes(1024))
+    s.commands.filter("Go to Workspace")
+    s.pulse.frame = 2
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let row = command_id().child("results").child("row-0")
+    for mark in ["error", "actionRequired", "working", "approval"] {
+        s.navigation.workspaces[0].mark = mark.clone()
+        scene.invalidate()
+        command_step(mut s, mut scene, mut shell)
+        assert scene.rect_of(row.child("art")) is .None
+        let .Some(foreground) = appearance_node(scene, row.child("title")).color else { assert false; return }
+        let badge = row.child("indicator").child(mark)
+        if mark == "error" {
+            assert appearance_node(scene, badge).bg == .Some(foreground)
+            assert picker_glyph_rect(scene, badge).w == 8.0
+        } else if mark == "actionRequired" {
+            let ring = appearance_node(scene, badge)
+            assert ring.border == .Some(foreground) && ring.border_w == 1.25
+            assert ring.bg == .Some(foreground.with_alpha(0.18))
+        } else if mark == "working" {
+            assert declared_text(scene, row.child(mark)) == "⠹"
+            assert appearance_node(scene, row.child(mark)).color == .Some(foreground)
+        } else {
+            expect_mark(scene, row.child(mark), "hand.raised.fill", 13.0, 0, .Some(0xffffff))
+        }
+    }
+}
+
+priv fn command_paint_at(scene: ui.Scene<Msg>, icon: ui.Id, x: f32, y: f32) -> ui.Color {
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(icon) else { assert false; return ui.Color.clear() }
+    let color = ui.Color.clear()
+    for paint in decl.paints {
+        if paint.node != node || !paint.mark.at.contains(x, y) { continue }
+        assert color.a == 0.0
+        color = paint.mark.fill
+    }
+    color
+}
+
+priv fn expect_command_mask(scene: ui.Scene<Msg>, row: ui.Id) {
+    let icon = row.child("art").child("icon")
+    let frame = picker_glyph_rect(scene, icon)
+    assert frame.w == 15.0 && frame.h == 15.0
+    assert command_image(scene, icon).is_none() && scene.rect_of(row.child("icon")) is .None
+    let .Some(foreground) = appearance_node(scene, row.child("title")).color else { assert false; return }
+    assert command_paint_at(scene, icon, 2.0, 2.0) == foreground
+    assert command_paint_at(scene, icon, 12.0, 2.0) == foreground.with_alpha(128.0 / 255.0)
+    assert command_paint_at(scene, icon, 2.0, 12.0) == ui.Color.clear()
+}
+
+test "workspace and inspector highlights use the matching harness mask without flattening its alpha" {
+    for dark in [false, true] {
+        let mask = Vec.filled<u8>(1024, 0u8)
+        for y in 0..16 {
+            for x in 0..32 { mask[y * 32 + x] = if x < 16 { 255u8 } else { 128u8 } }
+        }
+        let s = command_harness_session(move mask)
+        s.colors = palette(dark)
+        s.navigation.workspaces.push(Workspace { id: "other", name: "Other", project: "Garden" })
+        refresh_commands(mut s)
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let shell = ui.FakeShell {}
+        scene.prefer(.Instant)
+        let results = command_id().child("results")
+        let row = results.child("row-0")
+        for query in ["Show Harness", "Go to Workspace"] {
+            s.commands.filter(query.clone())
+            scene.invalidate()
+            command_step(mut s, mut scene, mut shell)
+            expect_command_mask(scene, row)
+        }
+
+        let _ = on(mut s, .Commands { action: .Move { next: true } }, ui.Cmds.new<Msg>())
+        scene.invalidate()
+        command_step(mut s, mut scene, mut shell)
+        assert command_image(scene, row.child("art").child("icon")).raw == 7u32
+        expect_mark(scene, results.child("row-1").child("workspace"), "square.grid.2x2.fill", 13.0, 0, .Some(0xffffff))
+    }
+}

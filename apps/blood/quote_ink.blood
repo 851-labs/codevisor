@@ -1,0 +1,114 @@
+namespace codevisor
+
+@derive(Copy) struct Passage {
+    span: FindRange
+    opacity: f32
+}
+
+fn quoted_line(s: State, line: Line, route: str) -> bool {
+    let .Some(h) = s.highlight else { return false }
+    h.route == route && line.message == h.source && line.user == h.user &&
+        !h.hits.is_empty() && h.text == line.text
+}
+
+fn passage(h: Highlight, block: u64, part: u64) -> Option<Passage> {
+    let i = first_hit(h.hits, 0, block, part)
+    if i >= h.hits.len() || h.hits[i].block != block || h.hits[i].part != part { return .None }
+    .Some(Passage { span: h.hits[i].span, opacity: quote_opacity(h) })
+}
+
+fn answer_passage(s: State, owner: ui.Id, row: Option<u64>, block: u64, part: u64) -> Option<Passage> {
+    let .Some(h) = s.highlight else { return .None }
+    let .Some(i) = row else { return .None }
+    if h.user || owner != ui.key("reply").child(h.route).child(h.source).index(i) { return .None }
+    let .Some(reply) = s.reader.reply else { return .None }
+    if i >= reply.lines.len() || !quoted_line(s, reply.lines[i], reply.route) { return .None }
+    passage(h, block, part)
+}
+
+fn raw_passage(quoted: Option<Passage>, spans: Vec<Run>) -> Option<Passage> {
+    let .Some(p) = quoted else { return .None }
+    let raw = raw_marks([FindMark { span: p.span, current: false }], spans)
+    if raw.is_empty() { return .None }
+    .Some(Passage { span: raw[0].span, ..p })
+}
+
+fn passage_style(style: ui.Style, colors: Palette, run: Run, quoted: Option<Passage>) -> ui.Style {
+    let .Some(p) = quoted else { return style }
+    if p.span.start > run.start || p.span.end < run.end { return style }
+    let .Some(text) = style.color else { return style }
+    let tint = ink(colors.action)
+    let strength = 0.3 * p.opacity
+    let foreground = text.over_srgb(tint, strength)
+    let background: Option<ui.Color> = if style.bg is .Some(bg) { .Some(bg.over_srgb(tint, strength)) } else { .None }
+    ui.Style { color: .Some(foreground), bg: background, ..style }
+}
+
+fn paint_spans(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, range: Passage) {
+    let x = 0.0f32
+    let left = 0.0f32
+    let right = 0.0f32
+    for run in spans {
+        if run.start >= range.span.end { break }
+        let font = run_font(kind, level, run.style)
+        if passage_span(mut v, text, run, range.span, font) is .Some(bounds) {
+            let (first, last) = bounds
+            if right == 0.0 { left = x + first }
+            right = x + last
+        }
+        x += source_width(mut v, text[run.start..run.end], font)
+    }
+    if right <= left { return }
+    let pitch = run_font(kind, level, .Plain).line_height
+    passage_mark(colors, mut v, range.opacity, left, 0.0, right - left, pitch, colors.surface)
+}
+
+priv fn passage_span(mut v: ui.View<Msg>, text: str, run: Run, span: FindRange, font: ui.Font) -> Option<(f32, f32)> {
+    let start = std.num.max(run.start, span.start)
+    let end = std.num.min(run.end, span.end)
+    if start >= end || end > text.len() { return .None }
+    let left = source_width(mut v, text[run.start..start], font)
+    let right = source_width(mut v, text[run.start..end], font)
+    .Some((left, right))
+}
+
+fn paint_passage(colors: Palette, mut v: ui.View<Msg>, text: str, run: Run, range: Passage, font: ui.Font,
+    x: f32, y: f32, pitch: f32, surface: u32) {
+    let .Some(pair) = passage_span(mut v, text, run, range.span, font) else { return }
+    let (left, right) = pair
+    passage_mark(colors, mut v, range.opacity, x + left, y, right - left, pitch, surface, font.trim_line_height)
+}
+
+fn passage_tint(colors: Palette, surface: u32) -> ui.Color {
+    let base = ink(surface)
+    let alpha = 0.3f32
+    let goal = base.over_srgb(ink(colors.action), alpha)
+    let a = std.num.max(alpha, std.num.max(tint_alpha(base.r, goal.r), std.num.max(tint_alpha(base.g, goal.g), tint_alpha(base.b, goal.b))))
+    ui.Color {
+        r: ui.clamp01(base.r + (goal.r - base.r) / a)
+        g: ui.clamp01(base.g + (goal.g - base.g) / a)
+        b: ui.clamp01(base.b + (goal.b - base.b) / a)
+        a
+    }
+}
+
+priv fn tint_alpha(base: f32, goal: f32) -> f32 {
+    if goal < base { return (base - goal) / base }
+    if goal > base { return (goal - base) / (1.0 - base) }
+    0.0
+}
+
+priv const PASSAGE_RADIUS: f32 = 3.0
+
+fn is_passage_mark(mark: ui.PaintRect) -> bool {
+    mark.radius == PASSAGE_RADIUS && mark.fill.a > 0.0 && mark.fill.a < 1.0
+}
+
+priv fn passage_mark(colors: Palette, mut v: ui.View<Msg>, opacity: f32, x: f32, y: f32, width: f32, pitch: f32, surface: u32, trimmed: bool = false) {
+    let h = if pitch >= 20.0 { pitch - 4.0 } else { pitch }
+    let top = if trimmed { y } else { y + 0.5 * (pitch - h) }
+    let at = ui.Rect.new(x - 1.0, top, width + 2.0, h)
+    let accent = passage_tint(colors, surface)
+    let fill = accent.with_alpha(accent.a * opacity)
+    let _ = v.paint_rect(ui.PaintRect { at, fill, radius: PASSAGE_RADIUS })
+}

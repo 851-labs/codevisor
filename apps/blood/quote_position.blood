@@ -1,0 +1,43 @@
+namespace codevisor
+
+@derive(Copy) struct QuotePosition {
+    start: f32
+    end: f32
+}
+
+fn quote_vertical_span(scene: ui.Scene<Msg>, row: ui.Id, h: Highlight, line: Line) -> Option<QuotePosition> {
+    if h.text != line.text || h.user != line.user || h.hits.is_empty() { return .None }
+    if line.user {
+        let parent = if line.files.is_empty() { row } else { row.child("user") }
+        return passage_bounds(scene, parent.child("bubble"))
+    }
+
+    if h.hits.len() == 1 {
+        let single = answer_location(row, h.hits[0]).child("row")
+        if scene.rect_of(single) is .Some(r) {
+            return .Some(QuotePosition { start: r.y, end: r.bottom() })
+        }
+    }
+    passage_bounds(scene, row.child("answer").child("body"))
+}
+
+priv fn passage_bounds(scene: ui.Scene<Msg>, root: ui.Id) -> Option<QuotePosition> {
+    let decl = scene.slab.v.decl
+    let .Some(first) = decl.find(root) else { return .None }
+    let limit = decl.end[first.to_u64()]
+    let bounds: Option<QuotePosition> = .None
+    for paint in decl.paints {
+        if paint.node < first || paint.node >= limit || !is_passage_mark(paint.mark) { continue }
+        let i = paint.node.to_u64()
+        let .Some(group) = scene.rect_of(decl.id[i]) else { continue }
+        let scale = scene.slab.shown.scale_y_at(i)
+        let start = group.y + paint.mark.at.y * scale
+        let end = group.y + paint.mark.at.bottom() * scale
+        if bounds is .Some(prior) {
+            start = std.num.min(start, prior.start)
+            end = std.num.max(end, prior.end)
+        }
+        bounds = .Some(QuotePosition { start, end })
+    }
+    bounds
+}

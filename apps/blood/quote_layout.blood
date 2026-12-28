@@ -1,0 +1,101 @@
+namespace codevisor
+
+priv struct QuoteLayout {
+    width: f32
+    space: f32
+    start: u64 = 0
+    end: u64 = 0
+    used: f32 = 0.0
+    rows: Vec<Run> = []
+}
+
+fn quote_layout(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> Vec<Run> {
+    if width <= 0.0 { return [] }
+    let layout = QuoteLayout { width, space: v.measure_text(" ", font) }
+    let at = 0u64
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        if text[at..next] == " " {
+            at = next
+            continue
+        }
+        if quote_newline(text[at..next]) {
+            layout.spaces(at, 0.0)
+            layout.finish(next)
+            at = next
+            continue
+        }
+
+        let end = quote_word_end(text, next)
+        let advance = v.measure_text(text[at..end], font)
+        layout.spaces(at, advance)
+        if layout.used > 0.0 && layout.used + advance > width { layout.finish(at) }
+        if advance > width {
+            layout.split_word(mut v, text, font, at, end)
+        } else { layout.used += advance }
+        layout.end = end
+        at = end
+    }
+    layout.spaces(text.len(), 0.0)
+    layout.finish(text.len())
+    move layout.rows
+}
+
+priv fn quote_newline(cluster: str) -> bool {
+    cluster == "\n" || cluster == "\r" || cluster == "\r\n"
+}
+
+priv fn quote_word_end(text: str, start: u64) -> u64 {
+    let at = start
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        let cluster = text[at..next]
+        if cluster == " " || quote_newline(cluster) { break }
+        at = next
+    }
+    at
+}
+
+priv fn QuoteLayout.finish(mut layout: QuoteLayout, next: u64) {
+    layout.rows.push(Run { start: layout.start, end: layout.end })
+    layout.start = next
+    layout.end = next
+    layout.used = 0.0
+}
+
+priv fn QuoteLayout.spaces(mut layout: QuoteLayout, word: u64, advance: f32) {
+    while layout.end < word {
+        let count = word - layout.end
+        let gap = layout.space * count.to_f32()
+        if layout.used + gap + advance <= layout.width {
+            layout.used += gap
+            return
+        }
+        let room = std.num.max(0.0, layout.width - layout.used)
+        let fit = if room >= gap { count } else { (room / layout.space).to_u64() }
+        let next = layout.end + std.num.clamp(fit, 1u64, count)
+        layout.finish(next)
+    }
+}
+
+priv fn QuoteLayout.split_word(mut layout: QuoteLayout, mut v: ui.View<Msg>, text: str, font: ui.Font, start: u64, end: u64) {
+    let stops: Vec<u64> = [start]
+    let at = start
+    while at < end {
+        at = std.text.next_grapheme(text, at)
+        stops.push(at)
+    }
+
+    let metrics = PromptLayout { font, width: layout.width }
+    let first = 0u64
+    loop {
+        let next = fitting_prefix(mut v, metrics, text, stops, first)
+        if stops[next] == end {
+            layout.used = v.measure_text(text[stops[first]..end], font)
+            return
+        }
+        layout.end = stops[next]
+        layout.finish(stops[next])
+        first = next
+    }
+}

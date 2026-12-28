@@ -1,5 +1,7 @@
 namespace codevisor
 
+priv const COMMAND_RADIUS: f32 = 18.0
+
 fn command_id() -> ui.Id {
     ui.key("root").child("commands").child("place").child("panel")
 }
@@ -56,30 +58,19 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
         let pixel = 1.0 / std.num.max(1.0, s.density)
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(frame.x - pixel, frame.y, frame.w + 2.0 * pixel, frame.h)
-            fill: ui.Color.clear(), radius: 18.0
+            fill: ui.Color.clear(), radius: COMMAND_RADIUS
             border_w: pixel, border_color: ui.Color.from_rgb(0, if s.colors.dark { 0.85 } else { 0.23 })
         })
         let offset = ui.Insets { left: frame.x, top: frame.y }
         v.stack("place", ui.Box { w: .Fill, h: .Fill, pad: offset }) { mut v =>
-            let shadow = v.style(ui.Style { radius: 18.0, shadow_alpha: soft_shadow(ink(s.colors.surface), 0.1), shadow_blur: 46.0, shadow_dy: 8.0 })
+            let shadow = v.style(ui.Style {
+                radius: COMMAND_RADIUS, shadow_alpha: soft_shadow(ink(s.colors.surface), 0.1)
+                shadow_blur: 46.0, shadow_dy: 8.0, blocks_input: false
+            })
             v.rect("shadow", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), style: shadow })
-            let style = if s.colors.dark {
-                let lift = std.num.max(0.0, 1.0 - frame.h / 160.0) * 0.06
-                let tint = ui.Color.from_rgb(s.colors.choice_surface, 0.65).over_srgb(ink(s.colors.label), lift)
-                v.style(ui.Style {
-                    radius: 18.0, overlay: true, blocks_input: true, clip_children: true
-                    bg: .Some(tint), frost: 1.0, glass: .Surface
-                    border: .Some(ui.Color.from_rgb(s.colors.label, 0.115))
-                    glass_rim: .Some(ui.GlassRim { sheen: 0.16, corner: 0.08, wash: 0.006 })
-                })
-            } else {
-                v.style(ui.Style {
-                    overlay: true, blocks_input: true, clip_children: true
-                    radius: 18.0, border: .Some(ui.Color.from_rgb(s.colors.label, 0.59)), border_w: 1.0
-                    bg: .Some(ink(s.colors.card))
-                    frost: 1.0
-                })
-            }
+            v.decorative()
+
+            let style = v.style(command_surface(s, frame.h))
             let pad = ui.Insets { top: 5.0, left: 5.0, right: 5.0 }
             v.col("panel", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, style }) { mut v =>
                 chooser_search(s, s.commands.query, .Commands, mut v)
@@ -93,6 +84,22 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+priv fn command_surface(s: State, height: f32) -> ui.Style {
+    let colors = s.colors
+    let tint = if colors.dark {
+        let lift = std.num.max(0.0, 1.0 - height / 160.0) * 0.06
+        ui.Color.from_rgb(colors.choice_surface, 0.65).over_srgb(ink(colors.label), lift)
+    } else { ui.Color.from_rgb(colors.card, 0.90) }
+    let material = panel_glass(colors, COMMAND_RADIUS, tint, command_covers_overlay(s))
+    ui.Style { border_w: if colors.dark { 0.0 } else { 1.0 }, ..material }
+}
+
+priv fn command_covers_overlay(s: State) -> bool {
+    if s.drawer != .Closed { return true }
+    if s.split is .Some(pair) && pair.floating is .Some { return true }
+    html_source(s, false) is .Some || html_source(s, true) is .Some
 }
 
 priv fn command_list(s: State, width: f32, mut v: ui.View<Msg>) {

@@ -1,0 +1,295 @@
+namespace codevisor
+
+priv struct WorkingSample {
+    state: State = State {}
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(240.0, 120.0)
+    frame: ui.engine.FrameBuffers = ui.engine.FrameBuffers.empty()
+}
+
+priv fn draw_working_sample(s: State, mut v: ui.View<Msg>) {
+    v.scroll("history", ui.Box { h: .Fill, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
+        working_label(s, mut v)
+        typing_bubble(s.colors, mut v, s.pulse.reduced)
+    }
+}
+
+priv fn WorkingSample.at(mut app: WorkingSample, now_ns: u64) {
+    let shell = ui.FakeShell {}
+    app.scene.input_with(mut app.state, .Tick { now_ns }, draw_working_sample, on)
+    app.scene.invalidate()
+    let _ = app.scene.step_with(app.state, mut shell, ui.OutlineText {}, draw_working_sample)
+    let slab = app.scene.slab
+    app.frame.ensure_for(slab.v.decl, slab.shown)
+    ui.engine.encode_gpu(slab.v.decl, slab.shown, if app.state.colors.dark { .Dark } else { .Light }, mut app.frame)
+}
+
+priv fn expect_working_name(scene: ui.Scene<Msg>, id: ui.Id, expected: str) {
+    let .Some(node) = scene.a11y.node(id) else { assert false; return }
+    let start = node.label_at.to_u64()
+    let bytes = scene.a11y.curr.name_bytes()
+    assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == expected
+}
+
+priv fn working_clip(frame: ui.engine.FrameBuffers, run: ui.engine.TextRun) -> ui.Rect {
+    let clip = std.simd.f32x4.to_array(run.clip)
+    if run.align & ui.engine.RUN_CLIP_INDEX != 0 {
+        let index = clip[0].to_bits().to_u64()
+        clip = std.simd.f32x4.to_array(frame.clips[index].rect)
+    }
+    ui.Rect.new(clip[0], clip[1], clip[2], clip[3])
+}
+
+priv fn WorkingSample.expect_sweep(app: WorkingSample, bounds: ui.Rect, fraction: f32) {
+    let id = ui.key("history").child("working")
+    assert work_rect(app.scene, id) == bounds
+    assert declared_text(app.scene, id) == "Working…"
+    assert app.scene.a11y.node(id) is .Some(label) && label.role == .Label
+    expect_working_name(app.scene, id, "Working…")
+    assert app.scene.control(id) is .None
+
+    let primary = if app.state.colors.dark { 255u8 } else { 0u8 }
+    let peak = 0u8
+    let center = 0.0f32
+    let lit = 0.0f32
+    for i in 1..app.frame.runs.len() {
+        let run = app.frame.runs[i]
+        let rect = std.simd.f32x4.to_array(run.rect)
+        assert ui.Rect.new(rect[0], rect[1], rect[2], rect[3]) == bounds
+        assert run.rgba[0] == primary && run.rgba[1] == primary && run.rgba[2] == primary
+        let clip = working_clip(app.frame, run)
+        assert clip.y == bounds.y && clip.h == bounds.h
+        lit += clip.w
+        if run.rgba[3] > peak {
+            peak = run.rgba[3]
+            center = clip.x + clip.w * 0.5
+        }
+    }
+    assert peak >= 245
+    assert (center - bounds.x - fraction * bounds.w).abs() < 0.55
+    assert (lit - 0.2112 * bounds.w).abs() <= 1.0
+}
+
+priv fn expect_typing_dots(scene: ui.Scene<Msg>, id: ui.Id, bounds: ui.Rect, expected: [f32; 3]) {
+    assert work_rect(scene, id) == bounds
+    assert bounds.w == 60.0 && bounds.h == 32.0
+    for i in 0..3 {
+        let dot = id.child("dot-${i}")
+        let x = bounds.x + 14.0 + i.to_f32() * 12.0
+        assert work_rect(scene, dot) == ui.Rect.new(x, bounds.y + 12.0, 8.0, 8.0)
+        let .Some(color) = work_style(scene, dot).bg else { assert false; return }
+        assert (color.a - expected[i]).abs() < 0.001
+        assert scene.a11y.node(dot) is .None
+    }
+}
+
+test "Working sweeps left to right on the shared 1.2 second clock without shifting the transcript" {
+    let app = WorkingSample {}
+    app.at(0)
+    let bounds = work_rect(app.scene, ui.key("history").child("working"))
+    let next = ui.key("history").child("typing")
+    let below = work_rect(app.scene, next)
+    assert below.y == bounds.bottom()
+
+    app.at(300_000_000)
+    app.expect_sweep(bounds, 0.1675)
+    app.at(600_000_000)
+    app.expect_sweep(bounds, 0.5)
+    app.state.colors = palette(true)
+    app.at(900_000_000)
+    app.expect_sweep(bounds, 0.8325)
+    assert work_rect(app.scene, next) == below
+    app.at(1_200_000_000)
+    assert app.frame.runs.len() == 1
+    app.at(1_200_000_300_000_000)
+    app.expect_sweep(bounds, 0.1675)
+}
+
+test "the working bot row samples three staggered half waves at 30 Hz and keeps the same hit area" {
+    let app = SidebarTest { state: garden_state(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    let row = workspace_list_id(app.state).child("bot:b")
+    let id = row.child("labels").child("typing")
+    app.input(.Tick { now_ns: 33_333_333 })
+    let bounds = app.rect(id)
+    let hit = app.rect(row)
+    expect_typing_dots(app.scene, id, bounds, [0.35, 0.35, 0.35])
+    app.scene.invalidate()
+    app.input(.Tick { now_ns: 33_333_334 })
+    expect_typing_dots(app.scene, id, bounds, [0.46287, 0.35, 0.35])
+    app.scene.invalidate()
+    app.input(.Tick { now_ns: 300_000_000 })
+    expect_typing_dots(app.scene, id, bounds, [1.0, 0.84715, 0.46048])
+    app.scene.invalidate()
+    app.input(.Tick { now_ns: 600_000_000 })
+    expect_typing_dots(app.scene, id, bounds, [0.35, 0.76874, 0.99054])
+    assert app.rect(row) == hit && app.scene.control(row) is .Some
+    assert app.scene.a11y.node(id) is .None
+
+    app.state.pulse.reduced = true
+    app.scene.invalidate()
+    app.input(.Tick { now_ns: 700_000_000 })
+    expect_typing_dots(app.scene, id, bounds, [0.6, 0.6, 0.6])
+}
+
+test "an unset clock, reduced motion and instant scenes keep both indicators static and accessible" {
+    let app = WorkingSample {}
+    let history = ui.key("history")
+    let bubble = history.child("typing")
+    app.at(0)
+    let bounds = work_rect(app.scene, bubble)
+    expect_typing_dots(app.scene, bubble, bounds, [0.6, 0.6, 0.6])
+    assert app.frame.runs.len() == 1
+
+    app.at(300_000_000)
+    assert app.frame.runs.len() > 1
+    for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
+        app.state.pulse.reduced = pref == .Full
+        app.scene.prefer(pref)
+        app.at(600_000_000)
+        assert app.frame.runs.len() == 1
+        assert work_style(app.scene, history.child("working")).color == .Some(ink(app.state.colors.detail))
+        expect_working_name(app.scene, history.child("working"), "Working…")
+        expect_working_name(app.scene, bubble, "Working")
+        expect_typing_dots(app.scene, bubble, bounds, [0.6, 0.6, 0.6])
+        assert !app.scene.wants_frame()
+    }
+}
+
+priv fn working_scene(move state: State, width: f32 = 1280.0, height: f32 = 820.0) -> SidebarTest {
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(width, height) }
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.working_frame(mut app: SidebarTest, now_ns: u64, mut last: u64) -> ui.engine.FrameKind {
+    app.scene.input_with(mut app.state, .Tick { now_ns }, draw, on)
+    assert app.scene.pending is .Idle
+    begin_working_frame(app.state, mut app.scene, now_ns, mut last)
+    app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+}
+
+test "a collapsed section animates only a working bot kept on screen by selection" {
+    for selected in [false, true] {
+        let s = garden_state()
+        if selected { bot_action(mut s, .Select { id: "b" }) }
+        bot_action(mut s, .Toggle { section: "desk" })
+        let app = working_scene(move s)
+        let bubble = workspace_list_id(app.state).child("bot:b").child("labels").child("typing")
+        assert (app.scene.rect_of(bubble) is .Some) == selected
+
+        let last = 0u64
+        let frame = app.working_frame(300_000_000, mut last)
+        if selected { assert frame is .Rebuild } else { assert frame is .Idle }
+    }
+}
+
+test "a partially visible bot row waits for its typing bubble to enter the list before taking a frame" {
+    let app = working_scene(garden_state(), 1280.0, 190.0)
+    let list = workspace_list_id(app.state)
+    let row = list.child("bot:b")
+    let bubble = row.child("labels").child("typing")
+    let port = app.rect(list)
+    assert app.rect(row).y < port.bottom() && app.rect(bubble).y >= port.bottom()
+    let last = 0u64
+    assert app.working_frame(300_000_000, mut last) is .Idle
+
+    let .Some(limit) = scroll_end(app.scene, list, port) else { assert false; return }
+    let shift = app.rect(bubble).y - port.bottom() + 1.0
+    assert app.scene.eph.scroll_by(list, shift, limit, 0u64)
+    app.redraw()
+    assert app.rect(bubble).y == port.bottom() - 1.0
+    assert app.working_frame(300_000_001, mut last) is .Rebuild
+}
+
+test "the compact bot drawer requests one frame per 30 Hz interval and stops on dismissal" {
+    let s = garden_state()
+    resize_panels(mut s, 640.0)
+    toggle_sidebar(mut s)
+    let app = working_scene(move s, 640.0)
+    let last = 0u64
+    assert app.working_frame(33_333_333, mut last) is .Rebuild
+    assert app.working_frame(66_666_665, mut last) is .Idle
+    assert app.working_frame(66_666_666, mut last) is .Rebuild
+
+    dismiss_drawer(mut app.state)
+    assert app.working_frame(100_000_000, mut last) is .Idle
+}
+
+test "a following bot chat can animate without a sidebar once its pending message is echoed" {
+    let s = slim_test_state()
+    s.sidebar = false
+    s.drafts[0].field.insert("Next")
+    send_current(mut s)
+    let page = Reply { route: "bot:a", ok: true, bot_scope: "scope", following: true }
+    s.reader.reply = .Some(page.clone())
+    let app = working_scene(move s)
+    let history = history_id("bot:a")
+    assert app.scene.rect_of(history.child("outgoing")) is .Some
+    assert app.scene.rect_of(history.child("typing")) is .None
+    let last = 0u64
+    assert app.working_frame(300_000_000, mut last) is .Idle
+
+    page.confirmed = "ticket"
+    app.state.reader.reply = .Some(move page)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(history.child("typing")) is .Some
+    assert app.working_frame(300_000_001, mut last) is .Rebuild
+    assert app.working_frame(310_000_000, mut last) is .Idle
+}
+
+test "a following reply waits for the Working label to appear before requesting frames" {
+    let app = working_scene(live_chat())
+    let history = history_id("home")
+    let label = history.child("working")
+    assert app.scene.rect_of(history) is .Some && app.scene.rect_of(label) is .None
+
+    app.state.reader.reply = .Some(Reply { route: "home", ok: true, following: true })
+    let last = 0u64
+    assert app.working_frame(300_000_000, mut last) is .Idle
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(label) is .Some
+    assert app.working_frame(310_000_000, mut last) is .Rebuild
+}
+
+test "only the active chat with a successful following reply drives the Working sweep at full cadence" {
+    let s = live_chat()
+    let page = Reply { route: "home", ok: true, following: true }
+    s.reader.reply = .Some(page.clone())
+    let app = working_scene(move s)
+    assert app.scene.rect_of(history_id("home").child("working")) is .Some
+    let last = 0u64
+    assert app.working_frame(0, mut last) is .Idle
+    assert app.working_frame(300_000_000, mut last) is .Rebuild
+    assert app.working_frame(310_000_000, mut last) is .Rebuild
+
+    app.state.pulse.active = false
+    assert app.working_frame(320_000_000, mut last) is .Idle
+    app.state.pulse.active = true
+    app.state.reader.wanted = "other"
+    assert app.working_frame(330_000_000, mut last) is .Idle
+    app.state.reader.wanted = "home"
+    page.ok = false
+    app.state.reader.reply = .Some(page.clone())
+    assert app.working_frame(340_000_000, mut last) is .Idle
+    page.ok = true
+    page.following = false
+    app.state.reader.reply = .Some(move page)
+    assert app.working_frame(350_000_000, mut last) is .Idle
+}
+
+test "static motion preferences leave a visible typing bubble idle" {
+    let app = working_scene(garden_state())
+    let bubble = workspace_list_id(app.state).child("bot:b").child("labels").child("typing")
+    assert app.scene.rect_of(bubble) is .Some
+    let last = 0u64
+    for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
+        app.state.pulse.reduced = pref == .Full
+        app.scene.prefer(pref)
+        app.redraw()
+        assert app.working_frame(300_000_000, mut last) is .Idle
+    }
+    app.scene.prefer(.Full)
+    app.redraw()
+    assert app.working_frame(300_000_000, mut last) is .Rebuild
+}

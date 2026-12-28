@@ -141,3 +141,52 @@ priv fn next_find_fold(text: str, mut at: u64, mode: FindMode) -> CaseFold {
         .Chat => transcript_fold(decoded.c)
     }
 }
+
+fn quote_match(text: str, query: str, folded: bool) -> Option<FindRange> {
+    let pattern = quote_pattern(query, folded, text.len())
+    if pattern.is_empty() { return .None }
+    let starts = Vec.filled<Option<u64>>(pattern.len(), .None)
+    let window = FindWindow { mode: .Chat, pattern: move pattern, starts: move starts }
+
+    let at = 0u64
+    let edge = 0u64
+    while at < text.len() {
+        let start: Option<u64> = if at == edge { .Some(at) } else { .None }
+        let scalar = next_quote_scalar(text, mut at, folded)
+        while edge < at { edge = std.text.cluster_in(text, edge, text.len()).end }
+        if window.advance(scalar, start, at == edge) is .Some(first) {
+            return .Some(FindRange { start: first, end: at })
+        }
+    }
+    .None
+}
+
+priv fn quote_pattern(query: str, folded: bool, limit: u64) -> Vec<FindStep> {
+    let pattern = Vec.with_capacity<FindStep>(std.num.min(query.len(), limit))
+    let prefix = 0u64
+    let at = 0u64
+    while at < query.len() {
+        if pattern.len() == limit { return [] }
+        let scalar = next_quote_scalar(query, mut at, folded)
+        if !pattern.is_empty() { prefix = extend_find_prefix(pattern, prefix, scalar) }
+        pattern.push(FindStep { scalar, prefix })
+    }
+    move pattern
+}
+
+priv fn next_quote_scalar(text: str, mut at: u64, folded: bool) -> u32 {
+    let current = std.text.decode_char(text, at)
+    at += current.len
+    if !folded || !quote_space(current.c) { return current.c }
+
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if !quote_space(next.c) { break }
+        at += next.len
+    }
+    ' '
+}
+
+priv fn quote_space(c: std.text.Char) -> bool {
+    c == ' ' || c == 9u32 || c == 10u32 || c == 13u32 || c == 0xa0
+}

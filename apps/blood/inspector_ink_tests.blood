@@ -32,6 +32,11 @@ test "workspace inspector secondary labels and disclosures follow the sidebar wi
         pick_entry(mut s, 0, "dir", false)
         scene.invalidate()
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(disclosure.child("busy")) is .None && work_rect(scene, arrow) == placement
+        expect_mark(scene, arrow, "chevron.down", 9.5, 2, .Some(0xffffff))
+        begin_inspector_frame(mut s, mut scene, 1_000_000_000)
+        begin_inspector_frame(mut s, mut scene, 1_800_000_000)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert scene.rect_of(arrow) is .None && work_rect(scene, disclosure.child("busy")) == placement
         s.files_panel.read.reply = .Some(Reply { route: "dir", ok: true })
         finish_files(mut s.files_panel)

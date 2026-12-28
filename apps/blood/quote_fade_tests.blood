@@ -1,0 +1,255 @@
+namespace codevisor
+
+struct QuoteFadeScene {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+    reading: Reading = Reading {}
+}
+
+priv fn quote_fade_scene(height: f32 = 920.0, pref: ui.MotionPref = .Full, reduced: bool = false) -> QuoteFadeScene {
+    let app = QuoteFadeScene { state: quoted_state(), scene: ui.Scene.new<Msg>(720.0, height) }
+    app.state.pulse.reduced = reduced
+    app.scene.prefer(pref)
+    app.at(0)
+    move app
+}
+
+priv fn quote_badge_id() -> ui.Id {
+    history_id("chat").index(11).child("bubble").index(0).child("badge-0")
+}
+
+priv fn QuoteFadeScene.input(mut app: QuoteFadeScene, move event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    let now = app.scene.now_ns
+    let text = ui.OutlineText { advance: ui.engine.HostText.headless().fallback_adv }
+    begin_quote_frame(mut app.state, mut app.scene, now)
+    let _ = app.scene.step_with(app.state, mut app.shell, text, draw)
+    if follow_history(mut app.reading, mut app.state, mut app.scene) {
+        let _ = app.scene.step_with(app.state, mut app.shell, text, draw)
+    }
+}
+
+fn QuoteFadeScene.at(mut app: QuoteFadeScene, ms: u64) {
+    app.input(.Tick { now_ns: 1_000_000_000 + ms * 1_000_000 })
+}
+
+priv fn QuoteFadeScene.opacity(app: QuoteFadeScene) -> f32 {
+    let .Some(mark) = quote_paint(app.scene) else { return 0.0 }
+    mark.fill.a / passage_tint(app.state.colors, app.state.colors.surface).a
+}
+
+priv fn quote_paint(scene: ui.Scene<Msg>) -> Option<ui.PaintRect> {
+    let decl = scene.slab.v.decl
+    let ink = history_id("chat").index(0).child("answer").child("body").index(0).child("row")
+    let .Some(node) = decl.find(ink) else { return .None }
+    for paint in decl.paints {
+        if paint.node == node && paint.mark.radius == 3.0 { return .Some(paint.mark) }
+    }
+    .None
+}
+
+priv fn QuoteFadeScene.expect_clear(app: QuoteFadeScene) {
+    assert app.state.highlight is .None && quote_paint(app.scene) is .None
+    assert appearance_node(app.scene, history_id("chat").index(0)).bg is .None
+}
+
+test "composited quote color matches thirty percent sRGB system accent over each real surface" {
+    for dark in [true, false] {
+        let c = palette(dark)
+        let action = if dark { 0x0a84ffu32 } else { 0x007affu32 }
+        for background in [c.bubble, c.surface, c.fence] {
+            let base = ink(background)
+            let desired = base.over_srgb(ink(action), 0.3)
+            let color = passage_tint(c, background)
+            let a = color.a
+            assert a >= 0.3 && a < 1.0
+            assert (color.r * a + base.r * (1.0 - a) - desired.r).abs() < 0.0001
+            assert (color.g * a + base.g * (1.0 - a) - desired.g).abs() < 0.0001
+            assert (color.b * a + base.b * (1.0 - a) - desired.b).abs() < 0.0001
+        }
+    }
+}
+
+test "a quote holds for 1600 ms then eases out just the source background over 900 ms" {
+    let app = quote_fade_scene()
+    app.input(.Activate { id: quote_badge_id() })
+    let row = history_id("chat").index(0)
+    let bounds = app.scene.rect_of(row)
+    assert appearance_node(app.scene, row).bg is .None
+    let .Some(mark) = quote_paint(app.scene) else { assert false; return }
+    let run = row.child("answer").child("body").index(0).child("row").child("run-0")
+    let text = ink(app.state.colors.primary)
+    assert appearance_node(app.scene, run).color == .Some(text.over_srgb(ink(0x007aff), 0.3))
+    let expected = ink(0xffffff).over_srgb(ink(0x007aff), 0.3)
+    let amount = mark.fill.a
+    assert (1.0 - amount + mark.fill.r * amount - expected.r).abs() < 0.002
+    assert (1.0 - amount + mark.fill.g * amount - expected.g).abs() < 0.002
+    assert (1.0 - amount + mark.fill.b * amount - expected.b).abs() < 0.002
+    assert mark.at.x == -1.0 && mark.at.w < 150.0 && mark.at.w > 10.0
+    assert mark.at.h == 16.0
+    assert appearance_node(app.scene, history_id("chat").index(1)).bg is .None
+    app.at(1599)
+    assert app.opacity() == 1.0
+    app.at(1600)
+    assert app.opacity() == 1.0
+    app.at(1825)
+    assert (app.opacity() - 0.62186).abs() < 0.0001
+    app.at(2050)
+    assert (app.opacity() - 0.31536).abs() < 0.0001
+    app.at(2275)
+    assert (app.opacity() - 0.09346).abs() < 0.0001
+    app.at(2499)
+    assert app.opacity() > 0.0 && app.opacity() < 0.0001
+    app.at(2500)
+    app.expect_clear()
+    assert app.scene.rect_of(row) == bounds
+    assert appearance_node(app.scene, run).color == .Some(text)
+}
+
+test "quoted words exclude the plugin and Worked disclosure and preserve surrounding geometry" {
+    let app = quote_fade_scene()
+    let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+    page.lines[0].seconds = 5
+    page.lines[0].apps.push(PluginLabel { title: "Garden", tool: "list" })
+    page.lines[0].text = "Before **View checked**, then after"
+    app.state.reader.reply = .Some(move page)
+    app.scene.invalidate()
+    app.at(1)
+    let row = history_id("chat").index(0)
+    let answer = row.child("answer")
+    let plugin = answer.child("plugin-0")
+    let run = answer.child("body").index(0).child("row").child("run-1")
+    let card = work_rect(app.scene, plugin)
+    let text = work_rect(app.scene, run)
+    let below = work_rect(app.scene, history_id("chat").index(1))
+    app.input(.Activate { id: quote_badge_id() })
+    let .Some(mark) = quote_paint(app.scene) else { assert false; return }
+    let body = work_rect(app.scene, answer.child("body").index(0).child("row"))
+    assert mark.at.x > 0.0 && (body.x + mark.at.x - text.x + 1.0).abs() < 1.0
+    assert (mark.at.w - text.w - 2.0).abs() < 1.0 && mark.at.y + body.y >= card.bottom()
+    assert appearance_node(app.scene, row).bg is .None
+    app.at(2100)
+    assert work_rect(app.scene, plugin) == card && work_rect(app.scene, run) == text
+    assert work_rect(app.scene, history_id("chat").index(1)) == below
+    app.at(2501)
+    app.expect_clear()
+}
+
+test "different badges for one source resolve distinct text and ignore stale revisions" {
+    let app = quote_fade_scene()
+    let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+    page.lines[0].text = "seeds, then blooms"
+    page.lines[11].text = "“seeds” “blooms”"
+    page.lines[11].quotes = [
+        QuoteMark { start: 0, end: 11, label: "seeds", source: "first" },
+        QuoteMark { start: 12, end: 24, label: "blooms", source: "first" }
+    ]
+    app.state.reader.reply = .Some(move page)
+    app.scene.invalidate()
+    app.at(1)
+    app.input(.Activate { id: quote_badge_id() })
+    let .Some(first) = quote_paint(app.scene) else { assert false; return }
+    let second = history_id("chat").index(11).child("bubble").index(0).child("badge-1")
+    app.input(.Activate { id: second })
+    let .Some(last) = quote_paint(app.scene) else { assert false; return }
+    assert last.at.x > first.at.right()
+    assert !reveal_quote(mut app.state, "chat", 11, "first", 2)
+    let .Some(revised) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+    revised.lines[0].text = "🌱"
+    app.state.reader.reply = .Some(move revised)
+    app.scene.invalidate()
+    app.at(2)
+    assert quote_paint(app.scene) is .None
+}
+
+test "Find and an overlapping quotation keep separate highlights and scrolling targets" {
+    let app = quote_fade_scene()
+    find_query(mut app.state, "checked")
+    app.scene.invalidate()
+    app.at(10)
+    let id = history_id("chat")
+    let .Some(i) = app.state.find.current else { assert false; return }
+    let current = current_find_row(id, false, app.state.find.hits[i])
+    let original = work_rect(app.scene, current)
+    app.input(.Activate { id: quote_badge_id() })
+    assert app.state.highlight is .Some && app.state.find.open && app.state.find.current == .Some(i)
+    assert work_rect(app.scene, current) == original
+    let decl = app.scene.slab.v.decl
+    let .Some(node) = decl.find(current) else { assert false; return }
+    let count = 0u64
+    for paint in decl.paints { if paint.node == node { count += 1 } }
+    assert count == 2
+    app.at(2510)
+    assert app.state.highlight is .None && app.state.find.open && app.state.find.current == .Some(i)
+    assert work_rect(app.scene, current) == original
+}
+
+test "keyboard replay restores full strength and outlives the first quote deadline without moving focus" {
+    let app = quote_fade_scene()
+    let badge = quote_badge_id()
+    app.input(.Focus { id: badge })
+    app.input(.Key { key: .Enter })
+    app.at(2050)
+    assert app.opacity() > 0.0 && app.opacity() < 1.0
+    assert app.scene.focused() == badge
+
+    app.input(.Key { key: .Space })
+    assert app.opacity() == 1.0
+    app.at(2500)
+    assert app.opacity() == 1.0
+    app.at(3650)
+    assert app.opacity() == 1.0
+    app.at(4100)
+    assert (app.opacity() - 0.31536).abs() < 0.0001
+    app.at(4550)
+    app.expect_clear()
+    assert app.scene.focused() == badge
+}
+
+test "jumping to latest interrupts the highlight and no later frame pulls the reader back" {
+    let app = quote_fade_scene(460.0)
+    let history = history_id("chat")
+    let bottom = app.scene.scroll_of(history)
+    assert bottom > 10.0
+    app.input(.Activate { id: quote_badge_id() })
+    app.at(1900)
+    assert app.scene.scroll_of(history) < 10.0 && app.opacity() > 0.0
+
+    let latest = center_id().child("messages").child("jump").child("latest").child("button")
+    app.input(.Activate { id: latest })
+    app.expect_clear()
+    assert app.scene.scroll_of(history) == bottom
+    app.at(2300)
+    app.at(2500)
+    app.expect_clear()
+    assert app.scene.scroll_of(history) == bottom && !app.state.jump_visible
+}
+
+test "reduced and instant motion preserve the source jump and end the static cue at 1600 ms" {
+    for pref in [ui.MotionPref.Reduced, .Instant, .Full] {
+        let app = quote_fade_scene(460.0, pref, pref == .Full)
+        app.input(.Activate { id: quote_badge_id() })
+        app.at(1599)
+        assert app.opacity() == 1.0 && app.scene.scroll_of(history_id("chat")) < 10.0
+        app.at(1600)
+        app.expect_clear()
+        app.scene.prefer(.Full)
+        app.state.pulse.reduced = false
+        app.at(2000)
+        app.expect_clear()
+    }
+}
+
+test "enabling Reduce Motion during a fade clears it permanently for that reveal" {
+    let app = quote_fade_scene()
+    app.input(.Activate { id: quote_badge_id() })
+    app.at(1800)
+    assert app.opacity() > 0.0 && app.opacity() < 1.0
+    app.state.pulse.reduced = true
+    app.at(1801)
+    app.expect_clear()
+    app.state.pulse.reduced = false
+    app.at(2000)
+    app.expect_clear()
+}

@@ -15,6 +15,7 @@ struct Reader {
     earlier_error: bool = false
     prepended: bool = false
     rechecks: u64 = 0
+    stale_reads: u64 = 0
     reply: Option<Reply> = .None
 }
 
@@ -56,6 +57,7 @@ fn request(mut s: State) {
     s.reader.prepended = false
     s.reader.refresh = false
     s.reader.rechecks = 0
+    s.reader.stale_reads = 0
     s.reader.superseded = s.reader.pending
     s.reader.wanted = ""
     s.reader.lookup = ""
@@ -104,6 +106,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
                     r.earlier = ""
                     if r.earlier_error { return }
                 }
+                r.stale_reads = if keep { std.num.min(160u64, r.stale_reads + 1) } else { 0u64 }
                 if !keep && reply.route == r.target() && (!r.raster || (reply.ok && valid_picture(reply.picture))) {
                     r.reply = .Some(move reply)
                 } else if !keep {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { parseArgs } from "node:util"
 
 import { parseFrameArgs } from "../desktop/dev-settings.mjs"
@@ -16,6 +17,12 @@ export function parseBuildArgs(command, args, options) {
     build.args.push("codevisor.preview.main")
   }
   return { values, tokens, build }
+}
+
+export function developmentBundleId(checkout, build) {
+  const hash = createHash("sha256").update(checkout)
+  if (build.directory !== "build") hash.update("\0").update(build.directory)
+  return `com.851labs.Codevisor.Blood.Development.${hash.digest("hex").slice(0, 12)}`
 }
 
 export function buildPlan(dev) {

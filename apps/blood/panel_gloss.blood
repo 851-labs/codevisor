@@ -3,6 +3,7 @@ namespace codevisor
 @derive(Copy)
 struct PanelGloss {
     dark: bool
+    pixel: f32
     highlight: ui.StyleId
     upper: ui.StyleId
     lower: ui.StyleId
@@ -33,14 +34,16 @@ fn panel_plate(colors: Palette, mut v: ui.View<Msg>, radius: f32, density: f32) 
     let lower = v.style(ui.Style { gradient: .Some(ui.Gradient {
         from: clear, to: tint.scale_alpha(if dark { 0.019 } else { 0.18 }), vertical: true
     }) })
-    let light = PanelGloss { dark, highlight, upper, lower }
+    let pixel = 1.0 / std.num.max(1.0, density)
+    let light = PanelGloss { dark, pixel, highlight, upper, lower }
     ToolbarPlate { rim, surface, gloss: .Panel { light } }
 }
 
 fn PanelGloss.draw(gloss: PanelGloss, mut v: ui.View<Msg>) {
-    v.rect("rim-top", ui.Box { h: .Fixed(1.0), style: gloss.highlight })
+    let glint = ui.Box { h: .Fixed(gloss.pixel), style: gloss.highlight }
+    v.rect("rim-top", glint)
     v.rect("upper", ui.Box { h: .Fixed(6.0), style: gloss.upper })
     v.spacer("body", .Fill, .Fill)
     v.rect("lower", ui.Box { h: .Fixed(5.0), style: gloss.lower })
-    v.rect("rim-bottom", ui.Box { h: .Fixed(1.0), style: gloss.highlight })
+    v.rect("rim-bottom", glint)
 }

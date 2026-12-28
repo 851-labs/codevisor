@@ -5,6 +5,10 @@ const messageUuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 const separator = "\0"
 const quoteLimit = 16
 const titleLimit = 80
+const excerptBudget = 4096
+const inlineLimit = 127
+const linkBytes = 1536
+const destinationBytes = 1024
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 
 export function hasHiddenTag(text) {
@@ -42,21 +46,266 @@ export function quotedPrompt(source, display) {
   return project(display(parts.join("")), quotes)
 }
 
+export function createQuoteBinder() {
+  let remaining = excerptBudget
+  const documents = new WeakMap()
+  return ({ mark, exact }, source) => {
+    mark.source = source.message
+    if (!documents.has(source)) documents.set(source, visibleSource(source))
+    const text = documents.get(source)
+    if (!text) {
+      mark.truncated = true
+      return
+    }
+
+    const excerpt = verifiedExcerpt(text, exact, mark.label, remaining)
+    if (excerpt === undefined) {
+      mark.truncated = true
+      return
+    }
+    if (excerpt === mark.label) return
+
+    mark.excerpt = excerpt
+    remaining -= Buffer.byteLength(excerpt)
+  }
+}
+
+function verifiedExcerpt(text, exact, label, remaining) {
+  const budget = exact === label ? excerptBudget : remaining
+  if (Buffer.byteLength(exact) > budget) return undefined
+  if (/[\p{Bidi_Control}\p{Cc}]/u.test(exact.replace(/[\t\n\r]/gu, ""))) return undefined
+  if (matchesExcerpt(text, exact)) return exact
+
+  const words = foldSpaces(exact).trim()
+  return matchesExcerpt(foldSpaces(text), words, true) ? words : undefined
+}
+
+function matchesExcerpt(text, query, unique = false) {
+  if (!query) return false
+  const clusters = graphemes.segment(text)
+  let found = false
+  for (let at = text.indexOf(query); at >= 0; at = text.indexOf(query, at + 1)) {
+    if (!atBoundary(clusters, at) || !atBoundary(clusters, at + query.length)) continue
+    if (!unique) return true
+    if (found) return false
+    found = true
+  }
+  return found
+}
+
+function foldSpaces(text) {
+  return text.replace(/[ \t\n\r\u00a0]+/gu, " ")
+}
+
+function visibleSource({ user, text, quotes }) {
+  if (!user) return renderedAnswer(text)
+  if (!quotes?.length) return text
+
+  const bytes = Buffer.from(text)
+  const parts = []
+  let cursor = 0
+  for (const { start, end } of quotes) {
+    parts.push(bytes.toString("utf8", cursor, start))
+    cursor = end
+  }
+  parts.push(bytes.toString("utf8", cursor))
+  if (parts.every((part) => !part.trim())) return ""
+  return parts.join(separator)
+}
+
+function renderedAnswer(text) {
+  const lines = text.replaceAll("\r\n", "\n").split("\n")
+  const blocks = []
+  const paragraph = []
+  function finishParagraph() {
+    if (!paragraph.length) return
+    blocks.push(renderedInline(paragraph.join(" ")))
+    paragraph.length = 0
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
+    const fence = /^(`{3,}|~{3,})/u.exec(line)?.[0]
+    const prose = proseBlock(line)
+    if (!fence && prose === line && line) {
+      paragraph.push(line)
+      if (lines[i].endsWith("  ")) finishParagraph()
+      continue
+    }
+
+    finishParagraph()
+    if (fence) {
+      const code = []
+      while (++i < lines.length && !closesFence(lines[i].trim(), fence)) {
+        code.push(withoutDestinations(lines[i]))
+      }
+      blocks.push(code.join("\n"))
+    } else if (prose) blocks.push(renderedInline(prose))
+  }
+  finishParagraph()
+  return blocks.filter(Boolean).join("\n\n")
+}
+
+function closesFence(line, fence) {
+  return line.startsWith(fence) && /^(`+|~+)$/u.test(line)
+}
+
+function proseBlock(line) {
+  if (/^(?:-{3,}|\*{3,}|_{3,})$/u.test(line)) return ""
+  if (line.startsWith("> ")) return line.slice(2)
+  return line.replace(/^(?:#{1,6}|[-*+]|\d{1,9}[.)]) /u, "").trimStart()
+}
+
+function withoutDestinations(text) {
+  let start = text.indexOf("](")
+  if (start < 0) return text
+
+  const visible = []
+  let cursor = 0
+  while (start >= 0) {
+    visible.push(text.slice(cursor, start), separator)
+    cursor = destinationEnd(text, start + 2)
+    start = text.indexOf("](", cursor)
+  }
+  visible.push(text.slice(cursor))
+  return visible.join("")
+}
+
+function destinationEnd(text, start) {
+  let depth = 1
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "\\") i++
+    else if (text[i] === "(") depth++
+    else if (text[i] === ")") depth--
+    if (depth === 0) return i + 1
+  }
+  return text.length
+}
+
+function renderedInline(text) {
+  if (!/[[_*`~]/u.test(text)) return withoutDestinations(text)
+  const scan = { parts: [], cursor: 0, remaining: inlineLimit }
+  const tokens = /\\(?:\*+|_+|~+|`+|.)|\[|`+|\*+|_+|~+|\r/gsu
+  const clusters = graphemes.segment(text)
+  while (scan.remaining > 0) {
+    const match = tokens.exec(text)
+    if (!match) break
+    const [token] = match
+    if (token === "\r") scan.open = undefined
+    if (token === "\r" || token.startsWith("\\")) continue
+    if (!atBoundary(clusters, match.index) || !atBoundary(clusters, tokens.lastIndex)) continue
+
+    if (token === "[" || token.startsWith("`")) {
+      const span = inlineContent(text, match, clusters)
+      if (!span && token === "[") continue
+      if (!span || scan.remaining < 2) break
+      scan.parts.push(text.slice(scan.cursor, match.index), span.body)
+      scan.cursor = span.end
+      tokens.lastIndex = span.end
+      scan.remaining -= 2
+      continue
+    }
+    emphasis(scan, text, token, match.index)
+  }
+  scan.parts.push(text.slice(scan.cursor))
+  return withoutDestinations(scan.parts.join(""))
+}
+
+function atBoundary(clusters, index) {
+  const cluster = clusters.containing(index)
+  return !cluster || cluster.index === index
+}
+
+function inlineContent(text, match, clusters) {
+  const [token] = match
+  if (token === "[") return namedLink(text, match.index, clusters)
+
+  const start = match.index + token.length
+  const ticks = /`+/gu
+  ticks.lastIndex = start
+  for (const close of text.matchAll(ticks)) {
+    const end = close.index + close[0].length
+    if (close[0] !== token || !atBoundary(clusters, end)) continue
+    return { body: text.slice(start, close.index), end }
+  }
+  return undefined
+}
+
+function namedLink(text, index, clusters) {
+  if (text[index - 1] === "!") return undefined
+  const link = /\[([^[\]\\\n`]+)\]\(([^\p{Cc} ()<>\\]+)\)/uy
+  link.lastIndex = index
+  const match = link.exec(text)
+  if (!match) return undefined
+
+  const [raw, body, destination] = match
+  if (Buffer.byteLength(raw) > linkBytes || Buffer.byteLength(destination) > destinationBytes)
+    return undefined
+  if (!atBoundary(clusters, index + 1 + body.length) || !atBoundary(clusters, link.lastIndex))
+    return undefined
+  return { body, end: link.lastIndex }
+}
+
+function emphasis(scan, text, token, start) {
+  if (token.length > 2) {
+    scan.open = undefined
+    return
+  }
+  if (token === "~") return
+
+  const end = start + token.length
+  const left = neighbor(text[start - 1])
+  const right = neighbor(text[end])
+  const intraword = token === "**"
+  const closes = left !== "space" && (intraword || right !== "word")
+  const suffix = text[end] === "." && neighbor(text[end + 1]) === "word"
+  if (closes && scan.open) {
+    const open = scan.open
+    scan.open = undefined
+    const file = token.startsWith("_") && suffix
+    if (open.token === token && !file) {
+      scan.parts[open.index] = ""
+      scan.parts.push(text.slice(scan.cursor, start))
+      scan.cursor = end
+      scan.remaining--
+      return
+    }
+  }
+
+  if (right === "space" || (!intraword && left === "word")) return
+  if (token.startsWith("*") && (text[end] === "/" || suffix)) return
+  scan.parts.push(text.slice(scan.cursor, start))
+  scan.open = { token, index: scan.parts.length }
+  scan.parts.push(token)
+  scan.cursor = end
+  scan.remaining--
+}
+
+function neighbor(char) {
+  if (!char || /\p{White_Space}/u.test(char)) return "space"
+  if (/[\p{ASCII}\u2000-\u206f]/u.test(char) && !/[a-z0-9]/iu.test(char)) return "punctuation"
+  return "word"
+}
+
+function normalizedWords(text) {
+  return text.replace(/\p{White_Space}+/gu, " ").trim()
+}
+
 function readQuote(content, display) {
   const header = readHeader(content)
   if (!header) return undefined
 
   const body = content.slice(header.end)
-  const words = display(body)
+  const decoded = display(body)
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&")
-    .replace(/\p{White_Space}+/gu, " ")
-    .trim()
+  const words = normalizedWords(decoded)
   if (!words || hasHiddenTag(words) || /\p{Cc}/u.test(words)) return undefined
 
   const legacy = body.startsWith("\n") && body.endsWith("\n")
-  return { role: header.role, message: header.message, label: title(words), legacy }
+  const exact = legacy ? decoded.slice(1, -1) : decoded
+  return { role: header.role, message: header.message, words, exact, legacy }
 }
 
 function readHeader(content) {
@@ -108,9 +357,10 @@ function append(prompt, text) {
   prompt.bytes += Buffer.byteLength(text)
 }
 
-function appendQuote(prompt, { label, role, message }) {
+function appendQuote(prompt, { words, exact, role, message }) {
+  const label = title(words)
   const start = prompt.bytes
   append(prompt, "“" + label + "”")
   const mark = { start, end: prompt.bytes, label }
-  prompt.quotes.push({ mark, role, message })
+  prompt.quotes.push({ mark, role, message, exact })
 }

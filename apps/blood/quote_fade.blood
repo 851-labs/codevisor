@@ -1,0 +1,48 @@
+namespace codevisor
+
+@derive(Copy) struct QuoteFade {
+    started: u64
+    animated: bool
+    opacity: f32 = 1.0
+}
+
+priv const QUOTE_HOLD_MS: u64 = 1600
+priv const QUOTE_FADE_MS: u64 = 900
+
+fn show_quote(mut s: State, route: str, row: u64, source: str, index: u64, mut cmds: ui.Cmds<Msg>) {
+    if !reveal_quote(mut s, route, row, source, index) { return }
+    s.jump_requested = false
+
+    let duration = if s.pulse.reduced { QUOTE_HOLD_MS } else { QUOTE_HOLD_MS + QUOTE_FADE_MS }
+    cmds.after(std.time.millis(duration.to_i64()), .ClearHighlight { generation: s.reveal_generation })
+}
+
+fn begin_quote_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
+    let .Some(h) = std.mem.replace(mut s.highlight, .None) else { return }
+    if s.jump_requested || s.bots || h.route != s.reader.wanted {
+        scene.invalidate()
+        return
+    }
+
+    let animate = scene.motion.pref == .Full && !s.pulse.reduced
+    let fade = h.fade ?? QuoteFade { started: now, animated: animate }
+    fade.animated = fade.animated && animate
+    let next = fade.sample(now)
+    if next != fade.opacity { scene.invalidate() }
+    if next == 0.0 { return }
+
+    fade.opacity = next
+    h.fade = .Some(fade)
+    s.highlight = .Some(move h)
+}
+
+fn quote_opacity(h: Highlight) -> f32 {
+    if h.fade is .Some(fade) { fade.opacity } else { 1.0 }
+}
+
+priv fn QuoteFade.sample(fade: QuoteFade, now: u64) -> f32 {
+    let elapsed = std.u64.saturating_sub(now, fade.started) / 1_000_000
+    if !fade.animated && elapsed >= QUOTE_HOLD_MS { return 0.0 }
+    let opacity = 1.0 - send_fade(elapsed, QUOTE_HOLD_MS, QUOTE_FADE_MS)
+    std.num.min(fade.opacity, opacity)
+}
