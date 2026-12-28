@@ -28,12 +28,11 @@ fn settings_window() -> SettingsWindow {
 }
 
 fn settings_draw(s: State, mut v: ui.View<Msg>) {
-    let base = if s.colors.dark { 0x242424u32 } else { 0xffffffu32 }
-    let style = v.style(ui.Style { bg: .Some(ink(base)) })
+    let style = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
     v.stack("settings", ui.Box { h: .Fill, style }) { mut v =>
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Settings { action: .Close })
         v.key(.Escape, ui.Mods {}, .Settings { action: .Close })
-        if s.settings.history.current == .General && s.settings.server.connected {
+        if settings_can_refresh(s.settings) {
             v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Settings { action: .RefreshServer })
         }
         settings_scroll_keys(s, mut v)
@@ -90,6 +89,7 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, me
         }
     }
     if panel.window.host_handle() == 0 { return }
+    s.settings.visible = true
     if entering { refresh_server(mut s.settings) }
     if panel.dark != s.colors.dark {
         panel.dark = s.colors.dark
@@ -139,6 +139,7 @@ fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events:
     }
     if s.settings.dismiss || (!alive && !application_quit(events)) {
         s.settings.dismiss = false
+        s.settings.visible = false
         retire_server_read(mut s.settings.server)
         SettingsHost.restore(host, panel.window.host_handle())
         panel.window.close()

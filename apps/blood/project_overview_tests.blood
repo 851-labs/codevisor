@@ -1,260 +1,184 @@
 namespace codevisor
 
-priv struct OverviewSample {
-    state: State
-    sent: Vec<Msg> = []
-}
-
-priv fn overview_sample() -> OverviewSample {
+priv fn overview_sample() -> State {
     let navigation = Navigation {
         projects: [
-            Project { id: "garden-notes", name: "Notes" },
+            Project { id: "notes", name: "Notes" },
             Project { id: "hidden", name: "Garden Archive", unavailable: true },
-            Project { id: "first", name: "Garden", git: true, locations: 3 },
+            Project { id: "first", name: "Garden", git: true, locations: 2 },
             Project { id: "second", name: "Garden", git: true, worktree: true }
         ]
-        project_stars: ["", "first", "hidden"]
+        project_stars: ["notes"]
+        project_access: true
+        machine: "My Mac"
+        symbol: "desktopcomputer"
     }
-    let state = State { menu: .ProjectOverview, navigation: move navigation, project: .Some(3) }
-    OverviewSample { state: move state }
+    let s = State { navigation: move navigation, project: .Some(3) }
+    s.settings.history.current = .Projects
+    s.settings.visible = true
+    s.settings.server.projects = .Some([
+        ProjectInfo { id: "first", repository: "host/group/rose", locations: ["/red", "/white"], base_branch: "origin/trunk" },
+        ProjectInfo { id: "second", repository: "host/group/herbs", locations: ["/mint"] },
+        ProjectInfo { id: "notes", locations: ["/recipes"] }
+    ])
+    move s
 }
 
-priv fn draw_overview_sample(app: OverviewSample, mut v: ui.View<Msg>) {
-    v.stack("root", ui.Box { h: .Fill }) { mut v =>
-        v.scroll("behind", ui.Box { h: .Fill }) { mut v =>
-            v.key(.Escape, ui.Mods {}, .ToggleSidebar)
-            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseWindow)
-            v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
-            v.button_box("new", "New Chat", .Fill, .Fixed(40.0), ui.StyleId.none(), .Compose)
-            v.spacer("content", .Fill, .Fixed(1000.0))
-        }
-        project_overview(app.state, mut v)
-    }
-}
-
-priv fn overview_step(app: OverviewSample, mut scene: ui.Scene<Msg>) {
-    let shell = ui.FakeShell {}
-    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_overview_sample)
-}
-
-priv fn overview_scene(app: OverviewSample) -> ui.Scene<Msg> {
-    let scene = ui.Scene.new<Msg>(640.0, 480.0)
-    overview_step(app, mut scene)
+priv fn project_scene(s: State, width: f32, height: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(width, height)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
     move scene
 }
 
-priv fn record_overview_input(mut app: OverviewSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if msg is .FilterProjects { return on(mut app.state, move msg, move cmds) }
-    app.sent.push(move msg)
-    move cmds
+priv fn project_form_id() -> ui.Id {
+    settings_detail().child("scroll").child("form")
 }
 
-priv fn overview_input(mut app: OverviewSample, mut scene: ui.Scene<Msg>, event: ui.Input) {
-    scene.input_with(mut app, event, draw_overview_sample, record_overview_input)
+priv fn overview_list_id() -> ui.Id {
+    project_form_id().child("projects").child("list")
 }
 
-priv fn overview_click(mut app: OverviewSample, mut scene: ui.Scene<Msg>, x: f32, y: f32) {
-    overview_input(mut app, mut scene, .Down { x, y })
-    overview_input(mut app, mut scene, .Up { x, y })
+priv fn settings_projects_key(mut s: State, mut scene: ui.Scene<Msg>, ch: u32) {
+    settings_nav_input(mut s, mut scene, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true } })
 }
 
-priv fn overview_panel_id() -> ui.Id {
-    ui.key("root").child("project-overview").child("sheet")
-}
-
-priv fn overview_info(query: str, index: u64) -> ui.Id {
-    overview_panel_id().child("list:${query}").child("rows").child("project-${index}").child("info")
-}
-
-priv fn overview_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
-    let .Some(rect) = scene.rect_of(id) else { assert false; return ui.Rect.zero() }
-    assert rect.w > 0.0 && rect.h > 0.0
-    rect
-}
-
-test "Projects shows only available local choices with their own location counts and Git defaults" {
-    let app = overview_sample()
-    let scene = overview_scene(app)
-    let sheet = overview_panel_id()
-    assert scene.a11y.node(sheet) is .Some(panel) && panel.role == .Dialog
-    assert declared_text(scene, sheet.child("top").child("heading")) == "Projects"
-    assert declared_text(scene, sheet.child("top").child("mode")) == "Read-only"
-    assert declared_text(scene, sheet.child("scope")).contains("local projects verified for this worktree")
-    assert declared_text(scene, sheet.child("filter").child("count")) == "3 projects"
-    assert scene.rect_of(overview_info("", 1)) is .None
-
-    let directory = overview_info("", 0)
-    assert declared_text(scene, directory.child("heading").child("name")) == "Notes"
-    assert declared_text(scene, directory.child("locations")) == "Directory · 1 registered location"
-    assert scene.rect_of(directory.child("default")) is .None
-
-    let first = overview_info("", 2)
-    let second = overview_info("", 3)
-    assert overview_rect(scene, first).bottom() < overview_rect(scene, directory).y
-    assert declared_text(scene, first.child("locations")) == "Git repository · 3 registered locations"
-    assert declared_text(scene, first.child("default")) == "Default run location · Project directory"
-    assert declared_text(scene, second.child("locations")) == "Git repository · 1 registered location"
-    assert declared_text(scene, second.child("default")) == "Default run location · New worktree"
-}
-
-test "search matches names only and preserves the selected project among identical names" {
-    let app = overview_sample()
-    let scene = overview_scene(app)
-    overview_input(mut app, mut scene, .Focus { id: overview_search() })
-    assert scene.focused() == overview_search()
-    let query = "  GaRdEn  "
-    overview_input(mut app, mut scene, .Commit { text: query.clone() })
-    overview_step(app, mut scene)
-    assert app.state.project_query == query && app.state.project == .Some(3)
-    assert declared_text(scene, overview_panel_id().child("filter").child("count")) == "2 of 3 projects"
-    assert scene.rect_of(overview_info(query, 0)) is .None
-    assert scene.rect_of(overview_info(query, 1)) is .None
-
-    let other = overview_info(query, 2).child("heading")
-    let selected = overview_info(query, 3).child("heading")
-    assert declared_text(scene, other.child("name")) == "Garden"
-    assert declared_text(scene, selected.child("name")) == "Garden"
-    assert scene.rect_of(other.child("selected")) is .None
-    assert declared_text(scene, selected.child("selected")) == "Selected"
-    assert scene.a11y.node(selected.child("name")) is .Some(name) && name.flags & ui.SELECTED != 0
-
-    overview_input(mut app, mut scene, .Key { key: .Enter })
-    assert app.sent.is_empty()
-    overview_input(mut app, mut scene, .Commit { text: "x" })
-    overview_step(app, mut scene)
-    assert declared_text(scene, overview_panel_id().child("empty").child("message")) == "No matching projects"
-    assert scene.focused() == overview_search() && app.sent.is_empty()
-}
-
-test "an empty or unavailable local listing is distinct from a search miss" {
-    for unavailable in [false, true] {
-        let state = State { menu: .ProjectOverview, project_query: "notes" }
-        if unavailable {
-            state.navigation.projects.push(Project { id: "gone", name: "Notes", unavailable: true })
-        }
-        let app = OverviewSample { state: move state }
-        let scene = overview_scene(app)
-        let message = overview_panel_id().child("empty").child("message")
-        assert declared_text(scene, message) == "No local projects available"
-        assert scene.control(overview_search()) is .Some
+test "Projects uses verified name order without changing the composer and preserves the Swift row frames" {
+    let s = overview_sample()
+    for size in [ui.Size { w: 780.0, h: 560.0 }, ui.Size { w: 900.0, h: 612.0 }] {
+        let scene = project_scene(s, size.w, size.h)
+        expect_settings_toolbar(scene, "Projects", (false, false))
+        let list = overview_list_id()
+        let width = size.w - 225.0
+        let rose = list.child("project-first")
+        let mint = list.child("project-second")
+        assert scene.rect_of(rose) == .Some(ui.Rect.new(205.0, 72.0, width, 54.0))
+        assert scene.rect_of(mint) == .Some(ui.Rect.new(205.0, 127.0, width, 54.0))
+        assert scene.rect_of(list.child("project-notes")) == .Some(ui.Rect.new(205.0, 182.0, width, 54.0))
+        assert scene.rect_of(list.child("divider-1").child("rule")) == .Some(ui.Rect.new(215.0, 126.0, width - 20.0, 1.0))
+        assert scene.rect_of(list.child("project-hidden")) is .None
+        assert scene.a11y.speak(rose.child("button")).contains("Garden, host/group/rose")
+        assert scene.a11y.speak(mint.child("button")).contains("Garden, host/group/herbs")
+        assert scene.a11y.speak(list.child("project-notes").child("button")).contains("/recipes")
     }
+    assert s.navigation.projects[0].name == "Notes" && s.project == .Some(3)
 }
 
-test "Escape and Command-W dismiss Projects while search is focused and Tab reaches Done" {
-    let app = overview_sample()
-    let scene = overview_scene(app)
-    let done = overview_panel_id().child("top").child("done")
-    overview_input(mut app, mut scene, .Focus { id: overview_search() })
-    overview_input(mut app, mut scene, .Key { key: .Escape })
-    assert app.sent.len() == 1 && app.sent[0] is .Dismiss
-    overview_step(app, mut scene)
-    overview_input(mut app, mut scene, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
-    assert app.sent.len() == 2 && app.sent[1] is .Dismiss
-    overview_step(app, mut scene)
-    overview_input(mut app, mut scene, .Key { key: .Tab })
-    assert scene.focused() == done && declared_text(scene, done) == "Done"
-    overview_input(mut app, mut scene, .Key { key: .Enter })
-    assert app.sent.len() == 3 && app.sent[2] is .Dismiss
-    overview_step(app, mut scene)
-    overview_input(mut app, mut scene, .Key { key: .Tab })
-    assert scene.focused() == overview_search()
+test "Projects search in Settings finds a second location and preserves duplicate names in Back and Forward" {
+    let s = overview_sample()
+    let scene = project_scene(s, 900.0, 612.0)
+    settings_projects_key(mut s, mut scene, 'f')
+    assert scene.focused() == settings_project_search()
+    settings_nav_input(mut s, mut scene, .Commit { text: " whIte " })
+    let list = overview_list_id()
+    let count = project_form_id().child("projects").child("count")
+    assert declared_text(scene, count) == "1 of 3 projects"
+    assert scene.rect_of(list.child("project-second")) is .None
+    settings_nav_input(mut s, mut scene, .Down { x: 520.0, y: 100.0 })
+    settings_nav_input(mut s, mut scene, .Up { x: 520.0, y: 100.0 })
+    assert s.settings.history.project == "first" && s.project == .Some(3)
+    expect_settings_toolbar(scene, "Garden", (true, false))
+    let detail = project_form_id()
+    assert declared_text(scene, detail.child("repository").child("base").child("value")) == "origin/trunk"
+    let locations = detail.child("locations").child("list")
+    assert declared_text(scene, locations.child("location-1").child("folder")) == "/white"
+    settings_projects_key(mut s, mut scene, '[')
+    assert listing_projects(s) && s.settings.project_query == " whIte "
+    assert declared_text(scene, count) == "1 of 3 projects"
+    settings_projects_key(mut s, mut scene, ']')
+    assert s.settings.history.project == "first"
+    assert !s.settings.add_project && !s.settings.dismiss
 }
 
-test "project rows are read-only and the sheet shields controls underneath until Done" {
-    let app = overview_sample()
-    app.state.menu = .Closed
-    let scene = overview_scene(app)
-    let behind = ui.key("root").child("behind")
-    let new_chat = behind.child("new")
-    assert scene.rect_of(overview_panel_id()) is .None
-    assert scene.control(new_chat) is .Some
-    assert scene.scroll_range(4.0, 4.0) is .Some(range) && range.most > 0.0
-    overview_input(mut app, mut scene, .Focus { id: new_chat })
-    assert scene.focused() == new_chat
+test "Projects distinguishes a search miss from an empty list and lets Escape clear the query before dismissal" {
+    let s = overview_sample()
+    let scene = project_scene(s, 900.0, 612.0)
+    settings_projects_key(mut s, mut scene, 'f')
+    settings_nav_input(mut s, mut scene, .Commit { text: "absent" })
+    let message = overview_list_id().child("empty").child("message")
+    assert declared_text(scene, message) == "No matching projects"
+    settings_nav_input(mut s, mut scene, .Key { key: .Escape })
+    assert !s.settings.dismiss && s.settings.project_query.is_empty()
+    assert scene.rect_of(overview_list_id().child("project-first")) is .Some
+    settings_projects_key(mut s, mut scene, 'w')
+    assert s.settings.dismiss && !s.settings.close_main
+    s.settings.server.projects = .Some([])
+    let empty = project_scene(s, 900.0, 612.0)
+    assert declared_text(empty, message) == "No Projects"
+}
 
-    app.state.menu = .ProjectOverview
+test "Projects detail follows the primary identifier through reordering and reports removed projects" {
+    let s = overview_sample()
+    s.menu = .Locations
+    let _ = on(mut s, .ManageProjects, ui.Cmds.new<Msg>())
+    assert s.settings.requested && s.menu == .Closed && s.settings.history.project == "second"
+    let _ = s.navigation.projects.remove(0)?
+    let scene = project_scene(s, 780.0, 560.0)
+    let run = project_form_id().child("repository").child("run").child("value")
+    assert declared_text(scene, run) == "New worktree"
+    s.navigation.projects[2].unavailable = true
     scene.invalidate()
-    overview_step(app, mut scene)
-    assert scene.focused() != new_chat && scene.a11y.node(new_chat) is .None
-    overview_click(mut app, mut scene, 4.0, 4.0)
-    overview_input(mut app, mut scene, .Wheel { x: 4.0, y: 4.0, dy: 80.0 })
-    overview_input(mut app, mut scene, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
-    overview_input(mut app, mut scene, .Activate { id: new_chat })
-    let name = overview_info("", 0).child("heading").child("name")
-    let rect = overview_rect(scene, name)
-    overview_click(mut app, mut scene, rect.x + 2.0, rect.y + 2.0)
-    overview_input(mut app, mut scene, .Activate { id: name })
-    assert scene.scroll_of(behind) == 0.0 && app.sent.is_empty()
-    let done = overview_rect(scene, overview_panel_id().child("top").child("done"))
-    overview_click(mut app, mut scene, done.x + done.w / 2.0, done.y + done.h / 2.0)
-    assert app.sent.len() == 1 && app.sent[0] is .Dismiss
+    settings_nav_render(s, mut scene)
+    let gone = project_form_id().child("unavailable")
+    assert declared_text(scene, gone.child("title")) == "Project Unavailable"
+    settings_nav_input(mut s, mut scene, .Activate { id: gone.child("back") })
+    assert listing_projects(s) && scene.rect_of(overview_list_id().child("project-second")) is .None
 }
 
-priv fn long_overview_sample() -> OverviewSample {
-    let app = overview_sample()
-    app.state.project = .Some(2)
-    for _ in 0..16 { app.state.navigation.projects[2].name.push("界é🌱Garden") }
-    for i in 4..12u64 {
-        app.state.navigation.projects.push(Project { id: "p-${i}", name: "Library ${i}" })
+test "Projects Add button hands off only from the live list when the main window is free" {
+    let s = overview_sample()
+    let scene = project_scene(s, 900.0, 612.0)
+    let button = ui.key("settings").child("layout").child("detail").child("toolbar").child("add").child("button")
+    assert scene.rect_of(button) == .Some(ui.Rect.new(856.0, 8.0, 36.0, 36.0))
+    assert scene.a11y.speak(button).contains("Add Project")
+    s.menu = .Commands
+    settings_nav_input(mut s, mut scene, .Activate { id: button })
+    assert !s.settings.dismiss && !s.settings.add_project
+    s.menu = .Closed
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    settings_nav_input(mut s, mut scene, .Activate { id: button })
+    assert s.settings.dismiss && s.settings.add_project && s.menu == .Closed
+    assert s.project == .Some(3) && s.settings.write is .None
+}
+
+test "Projects truncates long Unicode paths in the middle and scrolls without moving toolbar search" {
+    let s = overview_sample()
+    let name = ""
+    for _ in 0..24 { name.push("界é🌱Garden") }
+    let rows: Vec<ProjectInfo> = []
+    for i in 0..20u64 {
+        let id = "p-${i}"
+        s.navigation.projects.push(Project { id: id.clone(), name: name.clone() })
+        rows.push(ProjectInfo { id: move id, locations: ["/top/${name}/end"] })
     }
-    move app
+    s.settings.server.projects = .Some(move rows)
+    let scene = project_scene(s, 780.0, 560.0)
+    let search = scene.rect_of(settings_project_search())
+    let title = overview_list_id().child("project-p-0").child("content").child("labels").child("subtitle")
+    let text = declared_text(scene, title)
+    assert text.starts_with("/top/") && text.ends_with("/end") && text.contains("…")
+    assert search is .Some && scene.rect_of(title) is .Some(r) && r.right() < 760.0
+    settings_nav_input(mut s, mut scene, .Key { key: .End })
+    assert scroll_settings(mut s, mut scene)
+    settings_nav_render(s, mut scene)
+    assert scene.rect_of(settings_project_search()) == search
+    assert scene.scroll_of(settings_detail().child("scroll")) > 0.0
 }
 
-priv fn assert_overview_layout(scene: ui.Scene<Msg>, size: ui.Size, name: str) {
-    let sheet = overview_panel_id()
-    let panel = overview_rect(scene, sheet)
-    assert panel.x == (size.w - panel.w) / 2.0 && panel.y == (size.h - panel.h) / 2.0
-    assert panel.x > 0.0 && panel.y > 0.0
-    let mode = overview_rect(scene, sheet.child("top").child("mode"))
-    let done = overview_rect(scene, sheet.child("top").child("done"))
-    let search = overview_rect(scene, overview_search())
-    let count = overview_rect(scene, sheet.child("filter").child("count"))
-    let list = overview_rect(scene, sheet.child("list:"))
-    let scope = overview_rect(scene, sheet.child("scope"))
-    assert mode.right() < done.x && done.right() < panel.right()
-    assert done.bottom() < search.y && search.right() < count.x && count.right() < panel.right()
-    assert search.bottom() < list.y && list.bottom() < scope.y && scope.bottom() < panel.bottom()
-
-    let first = overview_info("", 2)
-    let heading = first.child("heading")
-    let title = overview_rect(scene, heading.child("name"))
-    let selected = overview_rect(scene, heading.child("selected"))
-    let locations = overview_rect(scene, first.child("locations"))
-    let location = overview_rect(scene, first.child("default"))
-    assert declared_text(scene, heading.child("name")) == name
-    assert title.h > 2.0 * selected.h && title.right() < selected.x && selected.right() < list.right()
-    assert title.bottom() <= locations.y && locations.bottom() <= location.y
-    assert location.bottom() < overview_rect(scene, overview_info("", 0)).y
-}
-
-test "long names wrap and the whole list scrolls without moving search, scope or Done" {
-    for size in [ui.Size { w: 420.0, h: 320.0 }, ui.Size { w: 1280.0, h: 820.0 }] {
-        let app = long_overview_sample()
-        let scene = ui.Scene.new<Msg>(size.w, size.h)
-        overview_step(app, mut scene)
-        assert_overview_layout(scene, size, app.state.navigation.projects[2].name)
-        let sheet = overview_panel_id()
-        let list = sheet.child("list:")
-        let port = overview_rect(scene, list)
-        let rows = overview_rect(scene, list.child("rows"))
-        let search = overview_rect(scene, overview_search())
-        let scope = overview_rect(scene, sheet.child("scope"))
-        let done = overview_rect(scene, sheet.child("top").child("done"))
-        let last = overview_info("", 11)
-        assert overview_rect(scene, last).bottom() > port.bottom()
-
-        overview_input(mut app, mut scene, .Wheel { x: port.x + 16.0, y: port.y + 16.0, dy: rows.h })
-        overview_step(app, mut scene)
-        assert overview_rect(scene, last).bottom() <= port.bottom()
-        assert overview_rect(scene, overview_search()) == search
-        assert overview_rect(scene, sheet.child("scope")) == scope
-        assert overview_rect(scene, sheet.child("top").child("done")) == done
-
-        overview_input(mut app, mut scene, .Focus { id: overview_search() })
-        overview_input(mut app, mut scene, .Commit { text: "Library" })
-        overview_step(app, mut scene)
-        let first_match = overview_rect(scene, overview_info("Library", 4))
-        assert first_match.y >= port.y && first_match.bottom() <= port.bottom()
-        assert app.sent.is_empty()
-    }
+test "Projects shows the connected machine’s verified clone folder after the list without an editable field" {
+    let s = overview_sample()
+    s.settings.server.connected = true
+    s.settings.server.clone_folder = "/local/clones"
+    let scene = project_scene(s, 900.0, 612.0)
+    let group = project_form_id().child("clone-location")
+    let row = group.child("card").child("machine")
+    assert declared_text(scene, group.child("heading").child("name")) == "Clone Location"
+    assert scene.rect_of(row) == .Some(ui.Rect.new(205.0, 292.0, 675.0, 40.0))
+    let path = row.child("location").child("path")
+    assert declared_text(scene, path) == "/local/clones"
+    assert scene.a11y.node(path) is .Some(node) && node.role != .TextField
+    settings_projects_key(mut s, mut scene, 'r')
+    assert scene.rect_of(path) is .None
+    assert s.settings.server.queued && s.settings.write is .None
 }

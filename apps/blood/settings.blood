@@ -23,6 +23,9 @@ namespace codevisor
     ConfirmExit { confirmed: bool }
     ManageHarnesses
     RefreshServer
+    AddProject
+    SearchProjects
+    ClearProjectSearch
 }
 
 struct SettingsState {
@@ -43,6 +46,10 @@ struct SettingsState {
     permission: u64 = 0
     revision: u64 = 0
     manage_harnesses: bool = false
+    visible: bool = false
+    add_project: bool = false
+    project_query: str = ""
+    project_search: bool = false
 }
 
 fn initial_settings(prefs: Option<GeneralPreferences>, failed: bool, appearance: Option<bool>) -> SettingsState {
@@ -156,6 +163,20 @@ fn settings_main(mut s: State, action: SettingsAction) {
 }
 
 fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .FilterProjects { query } {
+        if listing_projects(s) {
+            s.settings.project_query = query.clone()
+            s.settings.scroll = .Some(.Start)
+        }
+        return move cmds
+    }
+    if msg is .InspectProject { id } {
+        if listing_projects(s) && settings_project_index(s, id) is .Some {
+            settings_visit(mut s.settings.history, .Projects, id)
+            s.settings.scroll = .Some(.Start)
+        }
+        return move cmds
+    }
     let .Settings { action } = msg else { return move cmds }
     match action {
         .Close => s.settings.dismiss = true
@@ -163,6 +184,18 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         .Step { next } => settings_step(mut s.settings.history, next)
         .Scroll { kind } => s.settings.scroll = .Some(kind)
         .RefreshServer => refresh_server(mut s.settings)
+        .SearchProjects => if listing_projects(s) {
+            s.settings.project_search = true
+            cmds.focus(settings_project_search())
+        }
+        .ClearProjectSearch => if listing_projects(s) {
+            clear_project_search(mut s.settings)
+            s.settings.scroll = .Some(.Start)
+        }
+        .AddProject => if listing_projects(s) && settings_can_add_project(s) {
+            s.settings.add_project = true
+            s.settings.dismiss = true
+        }
         .Set { key } => {
             if s.settings.history.current == .General { set_preference(mut s.settings, key) }
         }

@@ -4,10 +4,9 @@ fn settings_content(s: State, width: f32, mut v: ui.View<Msg>) {
     let tab = s.settings.history.current
     let inner = width - 40.0
     let pad = ui.Insets.all(20.0)
-    if tab == .Projects || tab == .Updates {
+    if tab == .Updates {
         v.col("catalog", ui.Box { h: .Fill, pad, gap: 12.0 }) { mut v =>
-            if tab == .Projects { settings_projects(s, mut v) }
-            else { settings_updates(s, inner, mut v) }
+            settings_updates(s, inner, mut v)
         }
         return
     }
@@ -22,6 +21,7 @@ fn settings_content(s: State, width: f32, mut v: ui.View<Msg>) {
                 .Shortcuts => settings_shortcuts(s, mut v)
                 .Notifications => settings_notifications(s, inner, mut v)
                 .Machines => settings_machine(s, inner, mut v)
+                .Projects => settings_projects(s, inner, mut v)
                 .Harnesses => settings_harnesses(s, inner, mut v)
                 .Developer => settings_developer(s, inner, mut v)
                 _ => {}

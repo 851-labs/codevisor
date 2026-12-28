@@ -111,3 +111,75 @@ test "Confirmed server switches are read-only and unset privacy never looks like
     assert scene.a11y.speak(row.child("value")).contains("Not set")
     assert !profile_queued(s)
 }
+
+test "Settings drops a pending General reply before installing verified Projects and drops Projects when leaving" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = State {}
+    let cmds = ui.Cmds.new<Msg>()
+    s.settings.server.connected = true
+    refresh_server(mut s.settings)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@server-preferences"
+    settings_navigate(mut s.settings.history, .Projects)
+    refresh_server(mut s.settings)
+    refresh_server(mut s.settings)
+    assert s.settings.server.pending && s.settings.server.queued
+    assert replies.try_send(policy_reply()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.server.value is .None && s.settings.server.projects is .None
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@settings-projects"
+    let sample = Reply {
+        ok: true, route: "@settings-projects", clone_folder: "/src"
+        project_rows: .Some([ProjectInfo { id: "p", locations: ["/src/p"] }])
+    }
+    assert replies.try_send(sample.clone()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.server.projects is .Some(rows) && rows.len() == 1 && rows[0].id == "p"
+    assert s.settings.server.clone_folder == "/src"
+    assert !profile_queued(s) && !profile_pending(s)
+    refresh_server(mut s.settings)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@settings-projects"
+    settings_navigate(mut s.settings.history, .General)
+    refresh_server(mut s.settings)
+    assert replies.try_send(move sample) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.server.projects is .None && s.settings.server.clone_folder.is_empty()
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@server-preferences"
+    assert s.settings.write is .None
+}
+
+test "Settings rejects ambiguous or malformed Projects and their associated clone location" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = State {}
+    let cmds = ui.Cmds.new<Msg>()
+    s.settings.server.connected = true
+    settings_navigate(mut s.settings.history, .Projects)
+    let first = ProjectInfo { id: "first" }
+    let rows: Vec<ProjectInfo> = []
+    for i in 0..128 { rows.push(ProjectInfo { id: "project-${i}" }) }
+    assert valid_project_info(rows)
+    rows.push(first.clone())
+    assert !valid_project_info(rows)
+    assert !valid_project_info([ProjectInfo { id: "" }])
+    assert !valid_project_info([ProjectInfo { id: "empty", locations: [""] }])
+    refresh_server(mut s.settings)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@settings-projects"
+    let sample = Reply {
+        ok: true, route: "@settings-projects", clone_folder: "/src"
+        project_rows: .Some([first.clone(), first.clone()])
+    }
+    assert replies.try_send(move sample) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.server.projects is .None && s.settings.server.clone_folder.is_empty()
+    assert !profile_queued(s) && !profile_pending(s)
+}

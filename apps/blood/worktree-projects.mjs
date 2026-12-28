@@ -5,6 +5,7 @@ import { modelScope } from "./model-scope.mjs"
 import { localProjects } from "./project-choices.mjs"
 import { projectPanel } from "./project-panel.mjs"
 import { projectStars } from "./project-stars.mjs"
+import { settingsProjects } from "./settings-projects.mjs"
 
 export function worktreeProjects({
   repo,
@@ -30,7 +31,8 @@ export function worktreeProjects({
       get: frame ? undefined : get
     })
     const settings = modelScope({ sides, info, navigation: listing, projects, get })
-    return { folders, page, stars, settings, cursor: listing.eventCursor }
+    const verify = frame ? undefined : settingsProjects(info, listing, projects)
+    return { folders, page, stars, settings, verify, cursor: listing.eventCursor }
   }
 
   let current = prepare(navigation, view.projects)
@@ -51,6 +53,15 @@ export function worktreeProjects({
       latest = result.eventCursor
     }
     return result
+  }
+
+  async function inspectProjects() {
+    const installed = current
+    try {
+      const listing = await readProject("navigation")
+      if (installed === current && listing.eventCursor === latest) return installed.verify(listing)
+    } catch {}
+    throw new Error("Could not verify project settings")
   }
 
   function install({ navigation: listing, project }) {
@@ -81,6 +92,7 @@ export function worktreeProjects({
       return current.settings
     },
     folders: { get: (id) => current.folders?.get(id) },
+    inspectProjects: frame ? undefined : inspectProjects,
     star: frame ? undefined : (raw) => current.stars.change(raw),
     addProject: frame ? undefined : projectPanel({ info, get: readProject, post, install, clones })
   }

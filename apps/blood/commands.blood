@@ -36,7 +36,6 @@ fn dialog_allows(menu: Menu, m: Msg) -> bool {
         .Archive => archive_allows(m)
         .Rename => rename_allows(m)
         .GoToLine => m is .GoToLine || (!(m is .Commands) && command_allows(m))
-        .ProjectOverview => m is .FilterProjects || (!(m is .Commands) && command_allows(m))
         .Updates => m is .RefreshUpdates || (!(m is .Commands) && command_allows(m))
         _ => true
     }

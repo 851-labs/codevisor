@@ -1,68 +1,42 @@
 namespace codevisor
 
-fn overview_search() -> ui.Id {
-    ui.key("root").child("project-overview").child("sheet").child("filter").child("search")
+fn settings_project_search() -> ui.Id {
+    ui.key("settings").child("layout").child("detail").child("toolbar").child("filter").child("search")
 }
 
-fn project_overview(s: State, mut v: ui.View<Msg>) {
-    if s.menu != .ProjectOverview { return }
-    let shade = sheet_backdrop(s.colors, mut v)
-    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: shade }
-    v.col("project-overview", center) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Dismiss)
-        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
-        overview_sheet(s, mut v)
+fn projects_toolbar(s: State, mut v: ui.View<Msg>) {
+    let colors = s.colors
+    if !listing_projects(s) {
+        let id = s.settings.history.project
+        if settings_project_index(s, id) is .Some(index) {
+            settings_title(colors, s.navigation.projects[index].name, mut v)
+        } else {
+            settings_title(colors, "Project", mut v)
+        }
+        return
+    }
+    settings_title(colors, "Projects", mut v)
+    v.space()
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Settings { action: .SearchProjects })
+    if s.navigation.projects.len() > 6 || s.settings.project_search || !s.settings.project_query.is_empty() {
+        overview_filter(colors, s.settings.project_query, mut v)
+    }
+    if s.navigation.project_access {
+        let enabled = settings_can_add_project(s)
+        let b = IconButton {
+            title: "Add Project", glyph: "plus", size: 36.0, side: 20.0, face: 16.0
+            enabled, color: if enabled { colors.primary } else { colors.inactive }
+            surface: v.style(toolbar_surface(colors, 18.0))
+        }
+        icon_button(mut v, "add", b, .Settings { action: .AddProject })
     }
 }
 
-priv fn overview_sheet(s: State, mut v: ui.View<Msg>) {
-    let width = std.num.min(v.width() - 32.0, 520.0)
-    let height = std.num.min(v.height() - 32.0, 420.0)
-    let pad = ui.Insets.all(if height < 360.0 { 12.0 } else { 18.0 })
-    let panel = sheet_panel(s.colors, mut v)
-    let results = overview_results(s.navigation, std.text.trim(s.project_query))
-    v.col("sheet", ui.Box { w: .Fixed(width), h: .Fixed(height), pad, gap: 10.0, style: panel }) { mut v =>
-        v.describe_dialog()
-        v.describe_pane_title("Projects")
-        overview_toolbar(s.colors, mut v)
-        overview_filter(s.colors, s.project_query, results, mut v)
-        overview_list(s, results, mut v)
-        overview_detail(s.colors.title, "scope", "Only local projects verified for this worktree are shown.", mut v)
-    }
-}
-
-priv struct OverviewResults {
-    total: u64 = 0
-    rows: Vec<u64> = []
-}
-
-priv fn overview_results(nav: Navigation, raw: str) -> OverviewResults {
-    let query = PickerSearch.new(raw)
-    let ordered = ordered_projects(nav, "")
-    let results = OverviewResults {}
-    for choice in ordered.choices {
-        let .Some(i) = choice.index else { continue }
-        results.total += 1
-        if query.matches(nav.projects[i].name) { results.rows.push(i) }
-    }
-    move results
-}
-
-priv fn overview_toolbar(colors: Palette, mut v: ui.View<Msg>) {
-    v.row("top", ui.Box { h: .Fixed(28.0), align: .Center, gap: 10.0 }) { mut v =>
-        label(mut v, "heading", "Projects", 17.0, ui.FACE_SEMIBOLD, colors.primary)
-        v.describe_heading()
-        label(mut v, "mode", "Read-only", 12.0, ui.FACE_MEDIUM, colors.title)
-        v.space()
-        sheet_button(colors, "done", "Done", 62.0, true, .Dismiss, mut v)
-    }
-}
-
-priv fn overview_filter(colors: Palette, query: str, results: OverviewResults, mut v: ui.View<Msg>) {
-    let field = v.style(ui.Style { radius: 14.0, bg: .Some(ink(colors.search)) })
+priv fn overview_filter(colors: Palette, query: str, mut v: ui.View<Msg>) {
+    let field = v.style(ui.Style { radius: 14.0, bg: .Some(ink(colors.search)) }.with_focus_for(settings_project_search()))
     let pad = ui.Insets.xy(8.0, 0.0)
-    v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad, style: field }) { mut v =>
-        symbol(mut v, "icon", "magnifyingglass", 17.0, 15.0, colors.search_icon)
+    v.row("filter", ui.Box { w: .Fixed(200.0), h: .Fixed(28.0), align: .Center, gap: 6.0, pad, style: field }) { mut v =>
+        symbol(mut v, "icon", "magnifyingglass", 13.0, 15.0, colors.search_icon)
         v.decorative()
         let style = v.style(ui.Style {
             bg: .Some(ui.Color.clear())
@@ -73,87 +47,112 @@ priv fn overview_filter(colors: Palette, query: str, results: OverviewResults, m
         })
         let spec = ui.FieldSpec { h: .Fixed(18.0), style }
         v.field("search", "Search projects", query, spec, |move text| .FilterProjects { query: move text })
-        if results.total == 0 { return }
-        label(mut v, "count", overview_count(results), 11.0, ui.FACE_MEDIUM, colors.search_hint)
-        if !results.rows.is_empty() { v.describe_live_polite() }
+        if !query.is_empty() {
+            v.on_key(.Escape, ui.Mods {}, .Settings { action: .ClearProjectSearch })
+            let b = IconButton {
+                title: "Clear Search", glyph: "xmark.circle.fill", size: 17.0, face: 14.0, side: 16.0, color: colors.muted
+            }
+            icon_button(mut v, "clear", b, .Settings { action: .ClearProjectSearch })
+        }
     }
 }
 
-priv fn overview_count(results: OverviewResults) -> str {
-    let count = results.rows.len()
-    let noun = if results.total == 1 { "project" } else { "projects" }
-    if count == results.total { return "${count} ${noun}" }
-    "${count} of ${results.total} ${noun}"
-}
-
-priv fn overview_list(s: State, results: OverviewResults, mut v: ui.View<Msg>) {
-    if results.rows.is_empty() {
-        let message = if results.total == 0 { "No local projects available" } else { "No matching projects" }
-        v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            label(mut v, "message", message, 13.0, ui.FACE_REGULAR, s.colors.muted)
-            v.describe_live_polite()
-        }
+fn settings_projects(s: State, width: f32, mut v: ui.View<Msg>) {
+    if !listing_projects(s) {
+        project_settings_detail(s, width, mut v)
         return
     }
-
-    let surface = v.style(ui.Style { radius: 12.0, bg: .Some(ink(s.colors.surface)), clip_children: true })
-    let clip = v.style(ui.Style { radius: 12.0, clip_children: true })
-    let divider = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
-    v.scroll("list:${s.project_query}", ui.Box { h: .Fill, style: clip }) { mut v =>
-        v.col("rows", ui.Box { style: surface }) { mut v =>
+    let c = s.colors
+    let results = settings_results(s)
+    let card = project_card(c, mut v)
+    v.col("projects", ui.Box { gap: 10.0 }) { mut v =>
+        v.col("list", card) { mut v =>
+            if results.rows.is_empty() {
+                let title = if results.total > 0 { "No matching projects" } else { "No Projects" }
+                v.row("empty", ui.Box { h: .Fixed(38.0), align: .Center, justify: .Center }) { mut v =>
+                    label(mut v, "message", title, 13.0, ui.FACE_REGULAR, c.muted)
+                    v.describe_live_polite()
+                }
+            }
             for i in 0..results.rows.len() {
-                if i > 0 { v.rect("divider-${i}", ui.Box { h: .Fixed(1.0), style: divider }) }
-                overview_row(s, results.rows[i], mut v)
+                if i > 0 { project_rule(c, "divider-${i}", mut v) }
+                let item = results.rows[i]
+                overview_row(c, s.navigation.projects[item.index], item.subtitle, width, mut v)
             }
         }
-    }
-}
-
-priv fn overview_row(s: State, index: u64, mut v: ui.View<Msg>) {
-    let project = s.navigation.projects[index]
-    let selected = s.project == .Some(index)
-    let pad = ui.Insets.xy(12.0, 9.0)
-    v.row("project-${index}", ui.Box { pad, gap: 10.0, align: .Start }) { mut v =>
-        let tint = if selected { s.colors.accent } else { s.colors.muted }
-        symbol(mut v, "icon", "folder.fill", 15.0, 18.0, tint)
-        v.decorative()
-        v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-            overview_name(s.colors, project.name, selected, mut v)
-            overview_metadata(s.colors.muted, project, mut v)
+        if !s.settings.project_query.is_empty() && results.total > 0 {
+            let n = results.rows.len()
+            let total = results.total
+            let noun = if total == 1 { "project" } else { "projects" }
+            label(mut v, "count", "${n} of ${total} ${noun}", 12.0, ui.FACE_REGULAR, c.muted)
+            v.describe_live_polite()
         }
     }
+    if s.settings.server.connected && !s.navigation.machine.is_empty() {
+        clone_location_section(s, width, mut v)
+    }
 }
 
-priv fn overview_name(colors: Palette, name: str, selected: bool, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(ink(colors.body)) })
-    v.row("heading", ui.Box { gap: 10.0, align: .Start }) { mut v =>
-        v.text_box("name", name, .Fill, .Hug, style)
-        if selected {
-            v.describe(ui.SELECTED, "")
-            label(mut v, "selected", "Selected", 12.0, ui.FACE_MEDIUM, colors.title)
+priv fn clone_location_section(s: State, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let card = project_card(c, mut v)
+    let folder = s.settings.server.clone_folder
+    let loading = s.settings.server.pending || s.settings.server.queued
+    v.col("clone-location", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(c, "Clone Location", mut v)
+        v.col("card", card) { mut v =>
+            let pad = ui.Insets.xy(10.0, 0.0)
+            v.row("machine", ui.Box { h: .Fixed(40.0), align: .Center, pad, gap: 10.0 }) { mut v =>
+                project_machine(s, width, mut v)
+                v.space()
+                if folder.is_empty() {
+                    let message = if loading { "Loading…" } else { "Unavailable" }
+                    label(mut v, "status", message, 13.0, ui.FACE_REGULAR, c.muted)
+                } else {
+                    let style = v.style(ui.Style {
+                        radius: 6.0, bg: .Some(ink(if c.dark { 0x191b1cu32 } else { 0xffffffu32 }))
+                        border_w: 1.0, border: .Some(ui.Color.from_rgb(c.label, 0.1))
+                    })
+                    let inset = ui.Insets.xy(6.0, 0.0)
+                    v.row("location", ui.Box { w: .Fixed(302.0), h: .Fixed(26.0), align: .Center, pad: inset, style }) { mut v =>
+                        middle_label(mut v, "path", folder, 13.0, ui.FACE_REGULAR, 290.0, c.primary)
+                    }
+                }
+            }
         }
+        form_note(c, "This machine’s clone location is read-only. Press ⌘R to refresh.", width, mut v)
     }
 }
 
-priv fn overview_metadata(color: u32, project: Project, mut v: ui.View<Msg>) {
-    let count = project.locations
-    let locations = if count == 1 { "1 registered location" } else { "${count} registered locations" }
-    if !project.git {
-        overview_detail(color, "locations", "Directory · ${locations}", mut v)
-        return
+fn project_card(c: Palette, mut v: ui.View<Msg>) -> ui.Box {
+    let bg = sheet_card_color(c)
+    let style = v.style(ui.Style { bg: .Some(bg), radius: 12.0, clip_children: true })
+    ui.Box { style }
+}
+
+fn project_rule(c: Palette, key: str, mut v: ui.View<Msg>) {
+    let style = form_rule(c, mut v)
+    v.row(key, ui.Box { h: .Fixed(1.0), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        v.rect("rule", ui.Box { h: .Fill, style })
     }
-
-    let location = location_title(project.worktree)
-    overview_detail(color, "locations", "Git repository · ${locations}", mut v)
-    overview_detail(color, "default", "Default run location · ${location}", mut v)
 }
 
-priv fn overview_detail(color: u32, key: str, text: str, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ink(color)) })
-    v.text_box(key, text, .Fill, .Hug, style)
-}
-
-fn settings_projects(s: State, mut v: ui.View<Msg>) {
-    let results = overview_results(s.navigation, "")
-    overview_list(s, results, mut v)
+priv fn overview_row(c: Palette, project: Project, subtitle: str, width: f32, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { hover_bg: .Some(ink(c.hover)) })
+    let pad = ui.Insets { left: 10.0, right: 9.0 }
+    v.stack("project-${project.id}", ui.Box { h: .Fixed(54.0), style }) { mut v =>
+        v.row("content", ui.Box { h: .Fill, pad, gap: 11.0, align: .Center }) { mut v =>
+            symbol(mut v, "folder", "folder.fill", 14.0, 18.0, c.muted)
+            v.decorative()
+            v.col("labels", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                truncated(mut v, "name", project.name, 13.0, ui.FACE_REGULAR, width - 72.0, c.primary)
+                v.decorative()
+                middle_label(mut v, "subtitle", subtitle, 12.0, ui.FACE_REGULAR, width - 72.0, c.muted)
+                v.decorative()
+            }
+            weighted_symbol(mut v, "chevron", "chevron.right", 11.0, 10.0, 1, c.disclosure)
+            v.decorative()
+        }
+        button_target(mut v, "${project.name}, ${subtitle}", .InspectProject { id: project.id.clone() })
+    }
 }

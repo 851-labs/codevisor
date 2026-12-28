@@ -281,8 +281,9 @@ impl SettingsPane {
             return layout.child(body.overflow_hidden().child(view.clone()));
         }
         let ui = Ui::new(self, cx);
+        let projects = ui.project_toolbar();
         layout.child(
-            body.child(self.toolbar(cx))
+            body.child(self.toolbar(&ui, projects.as_ref()))
                 .when_some(self.error.as_ref(), |col, error| {
                     col.child(
                         div()
@@ -322,7 +323,7 @@ fn header() -> Div {
 
 fn content_scroll(tab: SettingsTab, dialog: bool) -> Stateful<Div> {
     let top = match (tab, dialog) {
-        (General, false) => CONTENT_INSET,
+        (General | Projects, false) => CONTENT_INSET,
         _ => px(6.),
     };
     column()

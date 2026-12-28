@@ -202,19 +202,23 @@ impl RenderOnce for Editor {
             .gap(px(6.))
             .min_w_0()
             .w(gpui::relative(0.65))
-            .max_w(px(360.))
+            .max_w(px(302.))
             .child(
                 div()
                     .id(format!("clone-folder-{}", folder.machine.id()))
                     .flex_1()
                     .min_w_0()
+                    .rounded(px(6.))
                     .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-                    .child(
+                    .child(folder_input(
                         Input::new(&input)
                             .small()
+                            .bordered(true)
+                            .focus_bordered(true)
                             .aria_label(label)
                             .disabled(self.busy),
-                    ),
+                        cx.theme(),
+                    )),
             )
             .when(
                 dirty || settings.base_folder != settings.default_base_folder,
@@ -248,9 +252,35 @@ impl RenderOnce for Editor {
     }
 }
 
+fn folder_input<T: Styled>(field: T, theme: &gpui_component::Theme) -> T {
+    field
+        .h(px(26.))
+        .px(px(6.))
+        .text_size(px(13.))
+        .rounded(px(6.))
+        .bg(if theme.is_dark() {
+            gpui::black().opacity(0.38)
+        } else {
+            gpui::white()
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_line_folder_input_keeps_the_native_field_height_and_padding() {
+        use crate::grouped::tests::fixed;
+        let theme = gpui_component::Theme::default();
+        let mut field = folder_input(div(), &theme);
+        let style = field.style();
+        assert_eq!(fixed(style.size.height), px(26.));
+        assert_eq!(fixed(style.padding.left), px(6.));
+        assert_eq!(fixed(style.padding.right), px(6.));
+        assert_eq!(fixed(style.text.font_size), px(13.));
+        assert_eq!(fixed(style.corner_radii.top_left), px(6.));
+    }
 
     #[test]
     fn clone_folder_paths_belong_to_the_destination_and_reset_uses_null() {

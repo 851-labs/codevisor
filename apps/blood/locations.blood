@@ -60,13 +60,13 @@ fn choose_location(mut s: State, project: str, worktree: bool, mut cmds: ui.Cmds
 
 fn manage_project(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.opening is .Some { return }
+    let project = ""
     if s.menu == .Locations {
         let .Some(i) = git_project(s) else { return }
-        s.project_query = s.navigation.projects[i].name.clone()
-    } else if s.menu == .Projects { s.project_query = "" } else { return }
-    s.picker = Picker {}
-    s.menu = .ProjectOverview
-    cmds.focus(overview_search())
+        project = s.navigation.projects[i].id.clone()
+    } else if s.menu != .Projects { return }
+    dismiss_menu(mut s, mut cmds)
+    present_projects(mut s, project)
 }
 
 fn location_keys(s: State, mut v: ui.View<Msg>) {
