@@ -34,7 +34,10 @@ export function stamp(settings, files) {
 
 function sources(dir) {
   return readdirSync(dir, { recursive: true })
-    .toSorted()
+    .toSorted((left, right) => {
+      if (left < right) return -1
+      return left > right ? 1 : 0
+    })
     .map((item) => join(dir, item))
 }
 

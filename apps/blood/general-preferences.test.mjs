@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
+import { inspect } from "node:util"
 
 import { generalPreferences } from "./general-preferences.mjs"
 
@@ -208,7 +209,7 @@ test("only an unambiguous key and matching string value can create preferences",
     request("appearance", null),
     request("appearance", ["dark"])
   ]) {
-    assert.deepEqual(store.change(line), rejected, String(line))
+    assert.deepEqual(store.change(line), rejected, inspect(line))
   }
   assert.deepEqual(readdirSync(repo), [])
 })
