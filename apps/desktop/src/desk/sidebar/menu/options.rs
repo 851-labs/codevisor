@@ -11,6 +11,8 @@ use gpui_kit_assets::IconName;
 pub(super) struct Submenu {
     pub(super) label: &'static str,
     pub(super) icon: IconName,
+    #[cfg(target_os = "macos")]
+    pub(super) symbol: &'static str,
     choices: Vec<Choice>,
 }
 
@@ -32,6 +34,8 @@ pub(super) fn submenus(selected: Grouping, state: &ServerState) -> [Submenu; 2] 
         Submenu {
             label: "Grouping",
             icon: IconName::LayoutPanelLeft,
+            #[cfg(target_os = "macos")]
+            symbol: "rectangle.3.group",
             choices: grouping
                 .into_iter()
                 .map(|option| Choice {
@@ -43,6 +47,8 @@ pub(super) fn submenus(selected: Grouping, state: &ServerState) -> [Submenu; 2] 
         Submenu {
             label: "Properties",
             icon: IconName::List,
+            #[cfg(target_os = "macos")]
+            symbol: "list.bullet",
             choices: RowDetail::ALL
                 .into_iter()
                 .map(|detail| Choice {
@@ -56,14 +62,21 @@ pub(super) fn submenus(selected: Grouping, state: &ServerState) -> [Submenu; 2] 
 
 impl Submenu {
     pub(super) fn populate(&self, menu: PopupMenu, owner: &Menu) -> PopupMenu {
-        let mut menu = menu
+        let menu = menu
             .min_w(px(118.))
             .accessibility_label(self.label)
             .check_side(Side::Left);
+        self.items(owner)
+            .into_iter()
+            .fold(menu, |menu, (_, item)| menu.item(item))
+    }
+
+    pub(super) fn items(&self, owner: &Menu) -> Vec<(&'static str, PopupMenuItem)> {
+        let mut items = Vec::new();
         let none_checked = !self.choices.iter().any(|choice| choice.checked);
         for &Choice { change, checked } in &self.choices {
             if matches!(change, Change::Toggle(RowDetail::Status)) {
-                menu = menu.separator();
+                items.push(("", PopupMenuItem::separator()));
             }
             let (label, icon) = change.appearance();
             let item = PopupMenuItem::element(move |_, _| {
@@ -81,11 +94,14 @@ impl Submenu {
             } else {
                 item
             };
-            menu = menu.item(owner.bind(item, move |desk, _, cx| {
-                desk.edit_sidebar(cx, |state| change.apply(state));
-            }));
+            items.push((
+                change.symbol(),
+                owner.bind(item, move |desk, _, cx| {
+                    desk.edit_sidebar(cx, |state| change.apply(state));
+                }),
+            ));
         }
-        menu
+        items
     }
 }
 
@@ -106,8 +122,8 @@ impl Change {
         }
     }
 
-    fn glyph(self, fallback: IconName) -> AnyElement {
-        let name = match self {
+    fn symbol(self) -> &'static str {
+        match self {
             Self::GroupBy(Grouping::Flat) => "rectangle.slash",
             Self::GroupBy(Grouping::Machine) | Self::Toggle(RowDetail::Machine) => {
                 "desktopcomputer"
@@ -115,24 +131,29 @@ impl Change {
             Self::GroupBy(Grouping::Project) | Self::Toggle(RowDetail::Project) => "folder",
             Self::Toggle(RowDetail::Status) => "bolt.circle",
             Self::Toggle(RowDetail::Handle) => "at",
-            Self::Toggle(RowDetail::Branch | RowDetail::PullRequest) => {
-                let asset: &'static [u8] = if matches!(self, Self::Toggle(RowDetail::Branch)) {
-                    include_bytes!(
-                        "../../../../../../packages/swift/CodevisorUI/Symbols/git-branch.svg"
-                    )
-                } else {
-                    include_bytes!(
-                        "../../../../../../packages/swift/CodevisorUI/Symbols/git-pull-request.svg"
-                    )
-                };
-                return row()
-                    .size(px(16.))
-                    .justify_center()
-                    .child(Icon::default().data(asset).size(px(13.)))
-                    .into_any_element();
-            }
-        };
-        system_icon(name, fallback, 16)
+            Self::Toggle(RowDetail::Branch) => "git-branch",
+            Self::Toggle(RowDetail::PullRequest) => "git-pull-request",
+        }
+    }
+
+    fn glyph(self, fallback: IconName) -> AnyElement {
+        if let Self::Toggle(RowDetail::Branch | RowDetail::PullRequest) = self {
+            let asset: &'static [u8] = if matches!(self, Self::Toggle(RowDetail::Branch)) {
+                include_bytes!(
+                    "../../../../../../packages/swift/CodevisorUI/Symbols/git-branch.svg"
+                )
+            } else {
+                include_bytes!(
+                    "../../../../../../packages/swift/CodevisorUI/Symbols/git-pull-request.svg"
+                )
+            };
+            return row()
+                .size(px(16.))
+                .justify_center()
+                .child(Icon::default().data(asset).size(px(13.)))
+                .into_any_element();
+        }
+        system_icon(self.symbol(), fallback, 16)
             .points(13)
             .into_any_element()
     }

@@ -46,7 +46,7 @@ use crate::{
 
 use desktop_ui::{Spinner, column, muted, row};
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px};
-use gpui_component::{ActiveTheme, menu::ContextMenuExt};
+use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 use tabs::TabIndex;
 pub(super) use tabs::visible_side_tab;
@@ -102,7 +102,7 @@ impl Desk {
                     )
                     .children(self.groups(new_chat_index, &mut frame, &mut clock, cx))
                     .map(|sidebar| self.drop_area(sidebar, cx))
-                    .context_menu(move |m, w, cx| menu.sidebar(m, w, cx)),
+                    .map(|list| menu.attach(list, menu::Subject::Background)),
             )
             .children(self.footer(cx));
         frame.finish(&self.sections.scroll);
@@ -283,8 +283,7 @@ impl Desk {
         };
         if let Id::Custom(id) = group.id {
             let menu = Menu::new(cx);
-            header
-                .context_menu(move |m, _, cx| menu.section(id, m, cx))
+            menu.attach(header, menu::Subject::Section(id))
                 .into_any_element()
         } else {
             header.into_any_element()

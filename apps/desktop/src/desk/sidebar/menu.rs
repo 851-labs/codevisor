@@ -1,4 +1,6 @@
 mod items;
+#[cfg(target_os = "macos")]
+mod native;
 mod options;
 mod rows;
 
@@ -8,10 +10,12 @@ mod tests;
 use super::{Action, Desk, Row};
 use desktop_core::sections::Section;
 use desktop_ui::section_menu::{self, Edit, MOVE_TO_SECTION, option_icon};
-use gpui::{Context, DismissEvent, Entity, Focusable, Window, px};
+use gpui::{
+    Context, DismissEvent, Entity, Focusable, InteractiveElement, ParentElement, Styled, Window, px,
+};
 use gpui_component::{
     dialog::Cancel,
-    menu::{PopupMenu, PopupMenuItem},
+    menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem},
 };
 use gpui_kit_assets::IconName;
 use rows::{Entry, Placement, Tab, Workspace};
@@ -22,7 +26,42 @@ use crate::desk::popup::Menu;
 const MENU_WIDTH: f32 = 173.;
 const TAB_WIDTH: f32 = 157.;
 
+#[derive(Clone)]
+pub(super) enum Subject {
+    Background,
+    Section(Uuid),
+    Heading(super::groups::Id),
+    Row(Row),
+}
+
 impl Menu {
+    pub(super) fn attach<E: InteractiveElement + ParentElement + Styled>(
+        self,
+        line: E,
+        subject: Subject,
+    ) -> ContextMenu<E> {
+        #[cfg(target_os = "macos")]
+        let (line, anchor) = native::anchor(line);
+        line.context_menu(move |menu, window, cx| {
+            #[cfg(target_os = "macos")]
+            if self.native_sidebar(&subject, &anchor, window, cx) {
+                return menu;
+            }
+            match &subject {
+                Subject::Background => self.sidebar(menu, window, cx),
+                Subject::Section(id) => self.section(*id, menu, cx),
+                Subject::Heading(id) => {
+                    self.cover_browser(cx);
+                    self.heading_items(id, cx)
+                        .into_iter()
+                        .fold(menu, |m, (_, item)| m.item(item))
+                }
+                Subject::Row(row) if row.pane_id().is_some() => self.tab(row, menu, window, cx),
+                Subject::Row(row) => self.workspace(row, menu, window, cx),
+            }
+        })
+    }
+
     fn create(&self) -> PopupMenuItem {
         let item = section_menu::create();
         self.bind(item, move |desk, window, cx| {
@@ -148,22 +187,27 @@ impl Menu {
         sections: &[Section],
         current: Option<Uuid>,
     ) -> PopupMenu {
-        let moving = row.clone();
-        let create = self.bind(section_menu::create(), move |desk, w, cx| {
-            desk.section_prompt(None, Some(moving.clone()), w, cx)
-        });
         section_menu::destinations(
             menu,
             sections,
             current,
-            |item, target| {
-                let row = row.clone();
-                self.bind(item, move |desk, w, cx| {
-                    row.perform(Action::Assign(target), desk, w, cx);
-                })
-            },
-            create,
+            |item, target| self.assign_to(row, item, target),
+            self.create_at(row),
         )
+    }
+
+    fn assign_to(&self, row: &Row, item: PopupMenuItem, target: Option<Uuid>) -> PopupMenuItem {
+        let row = row.clone();
+        self.bind(item, move |desk, w, cx| {
+            row.perform(Action::Assign(target), desk, w, cx);
+        })
+    }
+
+    fn create_at(&self, row: &Row) -> PopupMenuItem {
+        let moving = row.clone();
+        self.bind(section_menu::create(), move |desk, w, cx| {
+            desk.section_prompt(None, Some(moving.clone()), w, cx)
+        })
     }
 
     pub(super) fn workspace(
@@ -201,19 +245,23 @@ impl Menu {
             return menu.label("Sections unavailable");
         }
         section_menu::management(menu, &sections, section, |item, action| {
-            self.bind(item, move |desk, w, cx| match action {
-                Edit::Rename => desk.section_prompt(Some(id), None, w, cx),
-                Edit::Delete => {
-                    let changes = desk.sidebar_sections(cx).delete(id);
-                    desk.commit_sections(Ok(changes), None, None, cx);
+            self.section_item(id, item, action)
+        })
+    }
+
+    fn section_item(&self, id: Uuid, item: PopupMenuItem, action: Edit) -> PopupMenuItem {
+        self.bind(item, move |desk, w, cx| match action {
+            Edit::Rename => desk.section_prompt(Some(id), None, w, cx),
+            Edit::Delete => {
+                let changes = desk.sidebar_sections(cx).delete(id);
+                desk.commit_sections(Ok(changes), None, None, cx);
+            }
+            Edit::Move(direction) => {
+                let data = desk.sidebar_sections(cx);
+                if let Some(target) = direction.target(&data.items, id) {
+                    desk.commit_sections(data.reorder(id, target), None, None, cx);
                 }
-                Edit::Move(direction) => {
-                    let data = desk.sidebar_sections(cx);
-                    if let Some(target) = direction.target(&data.items, id) {
-                        desk.commit_sections(data.reorder(id, target), None, None, cx);
-                    }
-                }
-            })
+            }
         })
     }
 }

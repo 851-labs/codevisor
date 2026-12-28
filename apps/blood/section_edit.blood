@@ -10,6 +10,7 @@ namespace codevisor
 }
 
 struct SectionMenu {
+    extended: bool = false
     serial: u64 = 0
     generation: u64 = 0
     revision: str = ""

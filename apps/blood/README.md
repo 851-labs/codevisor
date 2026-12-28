@@ -55,6 +55,8 @@ Choose New Bot… in the command palette, or New Bot in Bots, to draft a local b
 
 Go to Bot works from both Code and Bots, including bots in collapsed sections. From Code, Blood checks the selected bot on the worktree server before switching. In Bots, searching and dismissing the palette keeps your thread open. Browsing bots works without `--live`.
 
+On macOS, right-click or Control-click a workspace, tab or empty area of the sidebar to open the system menu. Press Escape to return to your previous selection.
+
 Hover over a workspace to pin or unpin it, or right-click its row. Both actions are also available in Command-K for the current workspace. Blood picks up the worktree server’s pins on launch. Your changes stay in `tmp/blood/profile/workspace-pins.json` for this checkout and take precedence over that workspace’s synced preference. Unpinning returns a row to its original section. The active tab stays selected.
 
 Right-click an empty part of the workspace sidebar to create a section. Right-click a workspace and choose Move to Section to put it in an existing or new section, or choose No Section. Right-click a heading to rename, move or delete it. Deleting a section keeps its workspaces. A pinned workspace stays under Pinned until you unpin it.
@@ -81,7 +83,7 @@ Click or drag across the inspector tabs to switch sections. When a tab has focus
 
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.
 
-Files reuses one temporary preview per workspace. On macOS its tab title is italic until you keep the file open. Double-click a file or its selected sidebar tab to keep it open. To close a file, hover over its row and click the close button or press Command-W in the file. You can also right-click a background tab and choose **Keep Tab** for a temporary preview or **Close Tab**. Closing a local draft with unsaved changes asks for confirmation. Opening, keeping and closing tabs affects only the current Blood window. Restarting reloads the server’s tabs.
+Files reuses one temporary preview per workspace. On macOS its tab title is italic until you keep the file open. Double-click a file or its selected sidebar tab to keep it open. To close a file, hover over its row and click the close button or press Command-W in the file. Right-click a background file to choose **Close Tab**. For **Keep Tab** on a temporary preview, hold Option as you right-click on macOS. Other platforms include both commands in the same menu. Closing a local draft with unsaved changes asks for confirmation. Opening, keeping and closing tabs affects only the current Blood window. Restarting reloads the server’s tabs.
 
 Use Up and Down to move the selection, Left and Right to navigate folders, Space to preview, and Command-O or Command-Down to keep a file open. Type a filename prefix to jump to it. Case folding applies to ASCII letters. Shift extends the selection and Command-click toggles individual files. Command-A selects all visible entries. Clicking below the list clears the selection.
 
