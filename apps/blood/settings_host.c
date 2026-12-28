@@ -33,3 +33,12 @@ uint64_t codevisor_confirm_exit(uint64_t working) {
     (void)working;
     return 0;
 }
+
+uint64_t codevisor_blood_sidebar(uint64_t host, float x, float y, const uint8_t *data, uint64_t length) {
+    (void)host;
+    (void)x;
+    (void)y;
+    (void)data;
+    (void)length;
+    return 0;
+}

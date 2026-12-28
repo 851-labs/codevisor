@@ -14,7 +14,7 @@ use serde_json::json;
 mod interaction;
 mod marks;
 
-fn target(archived: bool, tab: bool) -> Row {
+pub(super) fn target(archived: bool, tab: bool) -> Row {
     let workspace = serde_json::from_value(json!({
         "id":"ws","name":"Prawn","projectId":"p","serverId":"host",
         "handle":"prawn","createdAt":"start","isArchived":archived
@@ -31,7 +31,7 @@ fn target(archived: bool, tab: bool) -> Row {
     Row::new(connection(), &workspace, pane.as_ref())
 }
 
-fn session(unread: bool) -> Session {
+pub(super) fn session(unread: bool) -> Session {
     serde_json::from_value(json!({
         "id":"chat","serverId":"host","projectId":"p","workspaceId":"ws",
         "title":"Side","harnessId":"h","createdAt":"start",

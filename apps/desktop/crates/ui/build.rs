@@ -3,7 +3,11 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
-    let sources = ["src/local_network/macos.m", "src/system_icon/macos.m"];
+    let sources = [
+        "src/local_network/macos.m",
+        "src/system_icon/macos.m",
+        "../../native/SidebarMenu.m",
+    ];
     for source in sources {
         println!("cargo:rerun-if-changed={source}");
     }

@@ -19,11 +19,7 @@ use desktop_ui::{icon, row};
 use gpui::{
     AnyElement, App, Context, Div, MouseButton, Role, Stateful, Window, div, prelude::*, px,
 };
-use gpui_component::{
-    ActiveTheme,
-    menu::{ContextMenuExt, PopupMenu},
-    tooltip::Tooltip,
-};
+use gpui_component::{ActiveTheme, menu::PopupMenuItem, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
 const HEADER: &str = "sidebar-group";
@@ -86,8 +82,8 @@ impl Desk {
         if group.roots.is_empty() && !group.saved.is_empty() {
             return header.into_any_element();
         }
-        self.draggable(header, Target::Header(id.clone()), title.to_owned(), cx)
-            .context_menu(move |menu_view, _, cx| menu.heading(&id, menu_view, cx))
+        let header = self.draggable(header, Target::Header(id.clone()), title.to_owned(), cx);
+        menu.attach(header, super::menu::Subject::Heading(id))
             .into_any_element()
     }
 
@@ -315,34 +311,37 @@ fn disclosure_action(closed: bool) -> (&'static str, IconName) {
 }
 
 impl Menu {
-    fn heading(&self, id: &Id, menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    pub(super) fn heading_items(&self, id: &Id, cx: &App) -> Vec<(&'static str, PopupMenuItem)> {
         let Some(owner) = self.0.upgrade() else {
-            return menu;
+            return vec![];
         };
-        self.cover_browser(cx);
         let desk = owner.read(cx);
         let Some(group) = desk.current_group(id, cx) else {
-            return menu;
+            return vec![];
         };
         let closed = group.closed;
         let (label, glyph) = disclosure_action(closed);
         let toggle = id.clone();
-        let menu = menu.item(
+        let symbol = if closed { "chevron.down" } else { "chevron.up" };
+        let mut items = vec![(
+            symbol,
             self.item(label, move |desk, _, cx| {
                 desk.set_group_closed(&toggle, !closed, cx)
             })
             .icon(glyph),
-        );
-        let Some(chat) = desk.group_chat(&group, cx) else {
-            return menu;
-        };
-        let id = group.id;
-        menu.separator().item(
-            self.item("New Chat", move |desk, w, cx| {
-                desk.open_group_chat(&id, &chat, w, cx)
-            })
-            .icon(IconName::SquarePen),
-        )
+        )];
+        if let Some(chat) = desk.group_chat(&group, cx) {
+            let id = group.id;
+            items.push(("", PopupMenuItem::separator()));
+            items.push((
+                "square.and.pencil",
+                self.item("New Chat", move |desk, w, cx| {
+                    desk.open_group_chat(&id, &chat, w, cx)
+                })
+                .icon(IconName::SquarePen),
+            ));
+        }
+        items
     }
 }
 

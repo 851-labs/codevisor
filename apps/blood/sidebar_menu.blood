@@ -7,7 +7,7 @@ enum SidebarAction {
     Release
     CancelDrag
     Open { x: f32, y: f32 }
-    TabMenu { x: f32, y: f32, workspace: str, route: str }
+    TabMenu { x: f32, y: f32, workspace: str, route: str, extended: bool }
     Row { target: SidebarTarget, operation: SidebarOperation }
     Target { x: f32, y: f32, heading: str, workspace: str }
     Choose { serial: u64, page: SidebarPage, key: str }
@@ -84,8 +84,13 @@ fn change_grouping(mut s: State, by: SidebarGrouping) {
     set_preference(mut s.settings, .Group { by })
 }
 
+priv fn sidebar_press(ev: ui.InputEvent) -> bool {
+    if ev.kind is .Down { button: .Right, .. } { return true }
+    std.os.macos() && ev.mods.ctrl && ev.kind is .Down { button: .Left, .. }
+}
+
 fn sidebar_context(move ev: ui.InputEvent) -> ui.Reply<Msg> {
-    if ev.kind is .Down { button: .Right, .. } && ev.y >= 52.0 {
+    if sidebar_press(ev) && ev.y >= 52.0 {
         let action = SidebarAction.Open { x: ev.x + ev.rect.x, y: ev.y + ev.rect.y }
         return .Send(.SidebarMenu { action: move action })
     }
@@ -93,7 +98,7 @@ fn sidebar_context(move ev: ui.InputEvent) -> ui.Reply<Msg> {
 }
 
 fn section_context(move ev: ui.InputEvent, heading: str, workspace: str) -> ui.Reply<Msg> {
-    if !(ev.kind is .Down { button: .Right, .. }) { return .Pass }
+    if !sidebar_press(ev) { return .Pass }
     let action = SidebarAction.Target {
         x: ev.rect.x + ev.x, y: ev.rect.y + ev.y, heading: heading.clone(), workspace: workspace.clone()
     }
@@ -101,9 +106,9 @@ fn section_context(move ev: ui.InputEvent, heading: str, workspace: str) -> ui.R
 }
 
 fn sidebar_tab_context(move ev: ui.InputEvent, workspace: str, route: str, preview: bool) -> ui.Reply<Msg> {
-    if ev.kind is .Down { button: .Right, .. } {
+    if sidebar_press(ev) {
         let action = SidebarAction.TabMenu {
-            x: ev.rect.x + ev.x, y: ev.rect.y + ev.y, workspace: workspace.clone(), route: route.clone()
+            x: ev.rect.x + ev.x, y: ev.rect.y + ev.y, workspace: workspace.clone(), route: route.clone(), extended: ev.mods.opt
         }
         return .Send(.SidebarMenu { action: move action })
     }
@@ -120,7 +125,7 @@ fn dismiss_sidebar_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     restore_command_focus(s, s.commands.origin, same, mut cmds)
 }
 
-priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) {
+priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace: str, route: str, extended: bool, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Closed || !sidebar_interactive(s) { return }
     let row: Option<SidebarTarget> = .None
     if !workspace.is_empty() {
@@ -135,7 +140,7 @@ priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace:
     } else if !can_change_sidebar(s) { return }
     s.section = SectionMenu {
         serial: s.section.serial + 1, generation: s.generation, revision: s.navigation.section_revision.clone()
-        heading: heading.clone(), workspace: workspace.clone(), row: move row
+        heading: heading.clone(), workspace: workspace.clone(), row: move row, extended
     }
     s.menu = .SidebarOptions
     let active: Option<u64> = if workspace.is_empty() && !sections_available(s) { .Some(0) } else { .None }
@@ -162,15 +167,15 @@ fn sidebar_action(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Ms
         return
     }
     if action is .Open { x, y } {
-        open_sidebar_menu(mut s, x, y, "", "", "", mut cmds)
+        open_sidebar_menu(mut s, x, y, "", "", "", false, mut cmds)
         return
     }
     if action is .Target { x, y, heading, workspace } {
-        open_sidebar_menu(mut s, x, y, heading, workspace, "", mut cmds)
+        open_sidebar_menu(mut s, x, y, heading, workspace, "", false, mut cmds)
         return
     }
-    if action is .TabMenu { x, y, workspace, route } {
-        open_sidebar_menu(mut s, x, y, "", workspace, route, mut cmds)
+    if action is .TabMenu { x, y, workspace, route, extended } {
+        open_sidebar_menu(mut s, x, y, "", workspace, route, extended, mut cmds)
         return
     }
     if action is .Row { target, operation } {

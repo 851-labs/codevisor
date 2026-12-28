@@ -295,6 +295,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     let pipeline = TextPipeline { loading: !metal.is_empty() && window.reload_shaders(metal) }
     let panel = settings_window()
     let syntax = SyntaxQueue {}
+    let sidebar_serial = 0u64
     let source_ime_active = false
     defer panel.window.close()
     let revision = state.settings.revision
@@ -430,6 +431,24 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             let app = !alive && application_quit(events)
             let source = if app { ExitSource.Application } else if panel.menu_bar { ExitSource.Hide } else { ExitSource.Window }
             if close_or_hide(mut state, mut scene, mut window, source) { break }
+        }
+        if alive && state.menu == .SidebarOptions && !state.section.prompt && sidebar_serial != state.section.serial {
+            sidebar_serial = state.section.serial
+            let data = native_sidebar(state)
+            if !data.is_empty() && state.picker.anchor is .Some(point) {
+                let scale = window.ui_scale()
+                let selection = SettingsHost.sidebar(host, point.x * scale, point.y * scale, std.bytes.of_str(data))
+                if selection > 0 {
+                    scene.input_with(mut state, .Cancel, draw, on)
+                    let serial = sidebar_serial
+                    ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move _, move cmds| {
+                        native_sidebar_reply(mut s, serial, data, selection, mut cmds)
+                        if live { read_views(mut s, requests, replies, false, mut cmds) }
+                        else if s.settings.write is .Some { preferences_tick(mut s.settings, requests, replies, false, mut cmds) }
+                        move cmds
+                    })
+                }
+            }
         }
         let queued = state.settings.write is .Some
         settings_poll(mut panel, mut state, host, mut events)

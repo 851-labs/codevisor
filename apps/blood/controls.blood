@@ -30,14 +30,18 @@ struct IconButton {
 fn icon_button(mut v: ui.View<Msg>, key: str, b: IconButton, move msg: Msg) {
     let w = if b.width > 0.0 { b.width } else { b.size }
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(b.size), style: b.surface }) { mut v =>
-        if b.plate is .Some(plate) { plate.button(mut v, w, b.size) }
-        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: b.inset }) { mut v =>
-            if b.image.is_none() { weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color) }
-            else { v.image("icon", ui.Size { w: b.side, h: b.side }, b.image) }
-        }
-        button_target(mut v, b.title, move msg)
-        if !b.enabled { v.describe(ui.DISABLED, "") }
+        b.contents(mut v, w, move msg)
     }
+}
+
+fn IconButton.contents(b: IconButton, mut v: ui.View<Msg>, w: f32, move msg: Msg) {
+    if b.plate is .Some(plate) { plate.button(mut v, w, b.size) }
+    v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: b.inset }) { mut v =>
+        if b.image.is_none() { weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color) }
+        else { v.image("icon", ui.Size { w: b.side, h: b.side }, b.image) }
+    }
+    button_target(mut v, b.title, move msg)
+    if !b.enabled { v.describe(ui.DISABLED, "") }
 }
 
 fn button_target(mut v: ui.View<Msg>, title: str, move msg: Msg) {

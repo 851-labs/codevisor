@@ -14,7 +14,7 @@ mod tests;
 pub const MOVE_TO_SECTION: &str = "Move to Section";
 
 #[derive(Debug, PartialEq, Eq)]
-enum SectionEntry<'a> {
+pub enum SectionEntry<'a> {
     Choice {
         label: &'a str,
         target: Option<Uuid>,
@@ -24,7 +24,7 @@ enum SectionEntry<'a> {
     Create,
 }
 
-fn section_entries(sections: &[Section], current: Option<Uuid>) -> Vec<SectionEntry<'_>> {
+pub fn section_entries(sections: &[Section], current: Option<Uuid>) -> Vec<SectionEntry<'_>> {
     let choice = |label, target| SectionEntry::Choice {
         label,
         target,
@@ -84,13 +84,21 @@ fn menu_row(window: &Window, above: Above, last: bool) -> Div {
 }
 
 impl Edit {
-    fn item(self) -> PopupMenuItem {
-        let (label, symbol, icon) = match self {
+    fn appearance(self) -> (&'static str, &'static str, IconName) {
+        match self {
             Self::Rename => ("Rename Section…", "pencil", IconName::Pencil),
             Self::Move(SectionMove::Up) => ("Move Up", "arrow.up", IconName::ArrowUp),
             Self::Move(SectionMove::Down) => ("Move Down", "arrow.down", IconName::ArrowDown),
             Self::Delete => ("Delete Section", "trash", IconName::Trash),
-        };
+        }
+    }
+
+    fn symbol(self) -> &'static str {
+        self.appearance().1
+    }
+
+    fn item(self) -> PopupMenuItem {
+        let (label, symbol, icon) = self.appearance();
         PopupMenuItem::element(move |window, cx| {
             let above = match self {
                 Self::Rename => Above::Top,
@@ -179,20 +187,34 @@ pub fn management(
     section: &Section,
     bind: impl Fn(PopupMenuItem, Edit) -> PopupMenuItem,
 ) -> PopupMenu {
+    menu_items(sections, section, bind).into_iter().fold(
+        menu.min_w(content_width(160.))
+            .accessibility_label(section.name.clone()),
+        |menu, (_, item)| menu.item(item),
+    )
+}
+
+pub fn menu_items(
+    sections: &[Section],
+    section: &Section,
+    bind: impl Fn(PopupMenuItem, Edit) -> PopupMenuItem,
+) -> [(&'static str, PopupMenuItem); 5] {
     let movement = |direction: SectionMove| {
         let action = Edit::Move(direction);
         let item = action.item();
-        if direction.target(sections, section.id).is_none() {
+        let item = if direction.target(sections, section.id).is_none() {
             item.disabled(true)
         } else {
             bind(item, action)
-        }
+        };
+        (action.symbol(), item)
     };
-    menu.min_w(content_width(160.))
-        .accessibility_label(section.name.clone())
-        .item(bind(Edit::Rename.item(), Edit::Rename))
-        .item(movement(SectionMove::Up))
-        .item(movement(SectionMove::Down))
-        .separator()
-        .item(bind(Edit::Delete.item(), Edit::Delete))
+    let choice = |action: Edit| (action.symbol(), bind(action.item(), action));
+    [
+        choice(Edit::Rename),
+        movement(SectionMove::Up),
+        movement(SectionMove::Down),
+        ("", PopupMenuItem::separator()),
+        choice(Edit::Delete),
+    ]
 }

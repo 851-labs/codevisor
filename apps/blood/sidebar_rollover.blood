@@ -162,5 +162,14 @@ fn row_button(s: State, mut v: ui.View<Msg>, id: str, operation: SidebarOperatio
         color: sidebar_detail(s.colors, selected), enabled
     }
     let action = SidebarAction.Row { target: target.clone(), operation }
-    icon_button(mut v, id, b, .SidebarMenu { action: move action })
+    v.stack(id, ui.Box { w: .Fixed(b.size), h: .Fixed(b.size) }) { mut v =>
+        b.contents(mut v, b.size, .SidebarMenu { action: move action })
+        let owner = target.owner.clone()
+        if target.route.is_empty() {
+            v.on_input(|move event| section_context(move event, "", owner))
+        } else {
+            let route = target.route.clone()
+            v.on_input(|move event| sidebar_tab_context(move event, owner, route, false))
+        }
+    }
 }

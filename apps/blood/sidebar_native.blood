@@ -1,0 +1,135 @@
+namespace codevisor
+
+priv const SIDEBAR_MENU_LIMIT: u64 = 256
+priv const SIDEBAR_MENU_BYTES: u64 = 262_144
+
+@derive(std.Json) priv struct NativeSidebarRow {
+    title: str
+    symbol: str
+    shortcut: str = ""
+    divider: bool = false
+    enabled: bool = true
+    checked: bool = false
+    parent: u64
+}
+
+priv struct NativeSidebarMenu {
+    rows: Vec<NativeSidebarRow> = []
+    selection: u64
+    page: SidebarPage = .Root
+    action: Option<SidebarAction> = .None
+}
+
+fn native_sidebar(s: State) -> str {
+    let menu = sidebar_snapshot(s, 0)
+    menu.encode()
+}
+
+fn native_sidebar_reply(mut s: State, serial: u64, menu: str, selection: u64, mut cmds: ui.Cmds<Msg>) {
+    if selection == 0 || serial != s.section.serial || menu.is_empty() { return }
+    if selection > SIDEBAR_MENU_LIMIT + 1 || menu.len() > SIDEBAR_MENU_BYTES { return }
+    let fresh = sidebar_snapshot(s, selection)
+    if fresh.encode() != menu { return }
+    if selection == 1 {
+        dismiss_sidebar_menu(mut s, mut cmds)
+        return
+    }
+
+    let .Some(action) = std.mem.replace(mut fresh.action, .None) else { return }
+    let page = fresh.page
+    if page != .Root { sidebar_action(mut s, .Enter { page }, mut cmds) }
+    else if s.picker.sidebar != .Root { sidebar_action(mut s, .Back, mut cmds) }
+    if s.picker.sidebar == page { sidebar_action(mut s, move action, mut cmds) }
+}
+
+priv fn sidebar_snapshot_current(s: State) -> bool {
+    if s.menu != .SidebarOptions || s.section.prompt || s.section.dragging { return false }
+    if s.section.generation != s.generation || s.section.revision != s.navigation.section_revision { return false }
+    if !sidebar_present(s) || !sidebar_interactive(s) { return false }
+    if s.section.row is .Some(target) {
+        return s.section.heading.is_empty() && s.section.workspace == target.owner && sidebar_target_current(s, target)
+    }
+    if !s.section.workspace.is_empty() { return false }
+    if !s.section.heading.is_empty() { return sections_available(s) }
+    can_change_sidebar(s)
+}
+
+priv fn sidebar_snapshot(s: State, selection: u64) -> NativeSidebarMenu {
+    let menu = NativeSidebarMenu { selection }
+    if !sidebar_snapshot_current(s) { return move menu }
+    let roots = sidebar_options(s, .Root)
+    menu.options(roots, s.section, .Root, 0)
+    for i in 0..roots.len() {
+        let parent = i + 1
+        match roots[i].child {
+            .Root => {}
+            .Grouping => menu.grouping(s, parent)
+            .Properties => menu.properties(s, parent)
+            .Destinations => {
+                let items = sidebar_options(s, .Destinations)
+                if items.is_empty() || menu.rows.len() + items.len() > SIDEBAR_MENU_LIMIT {
+                    return NativeSidebarMenu { selection }
+                }
+                menu.options(items, s.section, .Destinations, parent)
+            }
+        }
+    }
+    move menu
+}
+
+priv fn NativeSidebarMenu.encode(menu: NativeSidebarMenu) -> str {
+    if menu.rows.is_empty() || menu.rows.len() > SIDEBAR_MENU_LIMIT { return "" }
+    let json = std.json.encode<Vec<NativeSidebarRow>>(menu.rows)
+    if json.len() > SIDEBAR_MENU_BYTES { return "" }
+    move json
+}
+
+priv fn NativeSidebarMenu.selected(menu: NativeSidebarMenu, parent: u64) -> bool {
+    menu.selection == menu.rows.len() + 2 && (parent == 0 || menu.rows[parent - 1].enabled)
+}
+
+priv fn NativeSidebarMenu.options(mut menu: NativeSidebarMenu, items: Vec<SidebarOption>, section: SectionMenu, page: SidebarPage, parent: u64) {
+    for item in items {
+        if item.operation == .KeepTab && !section.extended { continue }
+        if menu.selected(parent) && item.enabled && item.child == .Root {
+            menu.page = page
+            menu.action = .Some(.Choose { serial: section.serial, page, key: item.key.clone() })
+        }
+        menu.rows.push(NativeSidebarRow {
+            title: item.title.clone(), symbol: item.glyph.clone(), shortcut: item.shortcut.clone()
+            divider: item.divider, enabled: item.enabled, checked: item.checked, parent
+        })
+    }
+}
+
+priv fn NativeSidebarMenu.grouping(mut menu: NativeSidebarMenu, s: State, parent: u64) {
+    let current = sidebar_grouping(s)
+    for by in SIDEBAR_CHOICES {
+        if menu.selected(parent) {
+            menu.page = .Grouping
+            menu.action = .Some(.Select { by })
+        }
+        menu.rows.push(NativeSidebarRow {
+            title: group_name(by), symbol: by.glyph(), checked: by == current, parent
+        })
+    }
+}
+
+priv fn NativeSidebarMenu.properties(mut menu: NativeSidebarMenu, s: State, parent: u64) {
+    for i in 0..SIDEBAR_PROPERTIES.len() {
+        let item = SIDEBAR_PROPERTIES[i]
+        let checked = item.shown(s)
+        if menu.selected(parent) {
+            menu.page = .Properties
+            menu.action = .Some(.Set { item, shown: !checked })
+        }
+        let symbol = match item {
+            .PullRequest => "git-pull-request"
+            .Branch => "git-branch"
+            _ => item.glyph()
+        }
+        menu.rows.push(NativeSidebarRow {
+            title: item.title(), symbol: move symbol, divider: i == 2, checked, parent
+        })
+    }
+}

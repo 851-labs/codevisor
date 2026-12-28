@@ -1,0 +1,236 @@
+namespace codevisor
+
+@derive(std.Json) priv struct SidebarWireRow {
+    title: str
+    symbol: str
+    shortcut: str
+    divider: bool
+    enabled: bool
+    checked: bool
+    parent: u64
+}
+
+priv struct SidebarPresentation {
+    serial: u64
+    menu: str
+}
+
+priv fn sidebar_presentation(mut s: State, move action: SidebarAction) -> SidebarPresentation {
+    s.commands.origin = draft_id(s.active_draft)
+    let cmds = ui.Cmds.new<Msg>()
+    sidebar_action(mut s, move action, mut cmds)
+    assert s.menu == .SidebarOptions && cmds.pop() is .Some(.Focus { key }) && key.is_none()
+    let menu = native_sidebar(s)
+    assert !menu.is_empty()
+    SidebarPresentation { serial: s.section.serial, menu: move menu }
+}
+
+priv fn SidebarPresentation.reply(original: SidebarPresentation, mut s: State, selection: u64, mut cmds: ui.Cmds<Msg>) {
+    native_sidebar_reply(mut s, original.serial, original.menu, selection, mut cmds)
+}
+
+test "Native sidebar orders roots before both settings pages regardless of anchor and dispatches the selected group" {
+    let s = section_scene()
+    s.navigation.grouping = "machine"
+    let original = sidebar_presentation(mut s, .Open { x: 8.0, y: 618.0 })
+    s.picker.anchor = .Some(ui.Rect.new(910.0, 12.0, 0.0, 0.0))
+    assert native_sidebar(s) == original.menu
+    let rows = std.json.decode<Vec<SidebarWireRow>>(original.menu)?
+    assert rows.len() == 12
+    for i in 0..3 { assert rows[i].parent == 0 && rows[i].enabled }
+    assert rows[0].title == "New Section…" && rows[0].symbol == "folder.badge.plus" && !rows[0].divider
+    assert rows[1].title == "Grouping" && rows[1].divider && rows[2].title == "Properties"
+    for i in 3..6 { assert rows[i].parent == 2 }
+    assert rows[3].title == "None" && !rows[3].checked && rows[3].symbol == "rectangle.slash"
+    assert rows[4].title == "Project" && rows[5].title == "Machine" && rows[5].checked
+    for i in 6..12 { assert rows[i].parent == 3 && rows[i].divider == (i == 8) }
+    assert rows[6].title == "PR" && rows[6].symbol == "git-pull-request" && rows[6].checked
+    assert rows[8].title == "Status" && rows[8].symbol == "bolt.circle"
+    assert rows[10].title == "Branch" && rows[10].symbol == "git-branch" && !rows[10].checked
+
+    let cmds = ui.Cmds.new<Msg>()
+    original.reply(mut s, 3, mut cmds)
+    original.reply(mut s, 4, mut cmds)
+    assert s.menu == .SidebarOptions && s.picker.sidebar == .Root && cmds.is_empty()
+    original.reply(mut s, 6, mut cmds)
+    assert s.menu == .Closed && s.settings.prefs.sidebar_grouping == "project"
+    assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+}
+
+test "Native sidebar without a section store toggles a checked property at its shifted index" {
+    let s = section_scene()
+    s.navigation.section_revision = ""
+    s.navigation.row_details.branch = true
+    let original = sidebar_presentation(mut s, .Open { x: 0.0, y: 0.0 })
+    let rows = std.json.decode<Vec<SidebarWireRow>>(original.menu)?
+    assert rows.len() == 11 && rows[0].title == "Grouping" && !rows[0].divider
+    assert rows[9].parent == 2 && rows[9].title == "Branch" && rows[9].checked
+    let cmds = ui.Cmds.new<Msg>()
+    original.reply(mut s, 11, mut cmds)
+    assert s.menu == .Closed && s.settings.prefs.sidebar_branch == .Some(false)
+}
+
+test "Native workspace rows keep action order, shortcuts and checked destinations and assign by key" {
+    let s = section_scene()
+    s.navigation.machine = "Studio"
+    s.navigation.workspaces[0].rename = true
+    s.navigation.workspaces[0].archive_control = true
+    s.navigation.sections[1].title = "Notes \"花\" \\ 🌿"
+    let original = sidebar_presentation(mut s, .Target { x: 42.0, y: 7.0, workspace: "a", heading: "" })
+    let rows = std.json.decode<Vec<SidebarWireRow>>(original.menu)?
+    assert rows.len() == 8 && rows[0].title == "Pin" && rows[1].title == "Rename"
+    assert rows[2].title == "Move to Section" && rows[2].divider && rows[2].parent == 0
+    assert rows[3].title == "Archive" && rows[3].shortcut == "⇧⌘A" && rows[3].divider
+    for i in 4..8 { assert rows[i].parent == 3 }
+    assert rows[4].title == "No Section" && !rows[4].checked && !rows[4].divider
+    assert rows[5].title == "First" && rows[5].checked && rows[5].divider
+    assert rows[6].title == "Notes \"花\" \\ 🌿" && !rows[6].checked && !rows[6].divider
+    assert rows[7].title == "New Section…" && rows[7].divider
+    assert !original.menu.contains("section:b")
+
+    let cmds = ui.Cmds.new<Msg>()
+    original.reply(mut s, 4, mut cmds)
+    assert s.picker.sidebar == .Root && s.section.write is .None && cmds.is_empty()
+    original.reply(mut s, 8, mut cmds)
+    assert s.section.write is .Some(w) && w.action == "assign" && w.workspace == "a" && w.key == "section:b"
+    assert native_sidebar(s).is_empty() && s.navigation.workspaces[0].section == "section:a"
+}
+
+test "Native section options reject disabled moves and out of range replies and protect a rename prompt" {
+    let s = section_scene()
+    let original = sidebar_presentation(mut s, .Target { x: 21.0, y: 31.0, workspace: "", heading: "section:a" })
+    let rows = std.json.decode<Vec<SidebarWireRow>>(original.menu)?
+    assert rows.len() == 4 && rows[0].title == "Rename Section…"
+    assert rows[1].title == "Move Up" && !rows[1].enabled
+    assert rows[2].title == "Move Down" && rows[2].enabled
+    assert rows[3].title == "Delete Section" && rows[3].divider && rows[3].symbol == "trash"
+    let cmds = ui.Cmds.new<Msg>()
+    original.reply(mut s, 3, mut cmds)
+    original.reply(mut s, 6, mut cmds)
+    original.reply(mut s, 999, mut cmds)
+    assert s.menu == .SidebarOptions && s.section.write is .None && !s.section.prompt && cmds.is_empty()
+
+    original.reply(mut s, 2, mut cmds)
+    assert s.section.prompt && s.section.input.selected() == "First" && native_sidebar(s).is_empty()
+    assert cmds.pop() is .Some(.Focus { key }) && key == section_field()
+    original.reply(mut s, 1, mut cmds)
+    assert s.section.prompt && s.menu == .SidebarOptions && cmds.is_empty()
+}
+
+test "Native preview offers Close Tab first and does not promote the temporary tab" {
+    let s = section_scene()
+    s.navigation.workspaces[1].tabs = [Tab { id: "preview:1", title: "Notes", kind: "file", temporary: true }]
+    let preview = sidebar_presentation(mut s, .TabMenu { x: 10.0, y: 30.0, workspace: "b", route: "preview:1", extended: false })
+    let rows = std.json.decode<Vec<SidebarWireRow>>(preview.menu)?
+    assert rows.len() == 1 && rows[0].title == "Close Tab" && rows[0].shortcut == "⌘W"
+    let cmds = ui.Cmds.new<Msg>()
+    preview.reply(mut s, 2, mut cmds)
+    assert s.menu == .Closed && s.navigation.workspaces[1].tabs.is_empty()
+    assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+}
+
+test "Native child tab keeps and closes the clicked preview while the active draft retains focus" {
+    let s = section_scene()
+    s.navigation.workspaces[1].tabs = [Tab { id: "preview:1", title: "Notes", kind: "file", temporary: true }]
+    let open = SidebarAction.TabMenu { x: 10.0, y: 30.0, workspace: "b", route: "preview:1", extended: true }
+    let preview = sidebar_presentation(mut s, open.clone())
+    let rows = std.json.decode<Vec<SidebarWireRow>>(preview.menu)?
+    assert rows.len() == 2 && rows[0].title == "Keep Tab" && rows[0].shortcut.is_empty()
+    assert rows[1].title == "Close Tab" && rows[1].shortcut == "⌘W" && rows[1].parent == 0
+    let cmds = ui.Cmds.new<Msg>()
+    preview.reply(mut s, 2, mut cmds)
+    assert s.menu == .Closed && !s.navigation.workspaces[1].tabs[0].temporary
+    assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+
+    let kept = sidebar_presentation(mut s, move open)
+    assert kept.menu == "[{\"title\":\"Close Tab\",\"symbol\":\"xmark\",\"shortcut\":\"⌘W\",\"divider\":false,\"enabled\":true,\"checked\":false,\"parent\":0}]"
+    kept.reply(mut s, 2, mut cmds)
+    assert s.menu == .Closed && s.navigation.workspaces[1].tabs.is_empty()
+    assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+    assert s.workspace == .Some(0) && s.tab == .Some(0) && s.drafts[0].field.value() == "Remember me"
+}
+
+test "Unavailable presentation preserves the portable menu and cancellation only dismisses the original serial" {
+    let s = section_scene()
+    assert native_sidebar(s).is_empty()
+    let open = SidebarAction.Target { x: 12.0, y: 24.0, workspace: "b", heading: "" }
+    let original = sidebar_presentation(mut s, open.clone())
+    let cmds = ui.Cmds.new<Msg>()
+    original.reply(mut s, 0, mut cmds)
+    assert s.menu == .SidebarOptions && s.section.workspace == "b" && cmds.is_empty()
+    original.reply(mut s, 1, mut cmds)
+    assert s.menu == .Closed && s.pin is .None && cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+    let current = sidebar_presentation(mut s, move open)
+    assert current.menu == original.menu && current.serial != original.serial
+    original.reply(mut s, 1, mut cmds)
+    original.reply(mut s, 2, mut cmds)
+    assert s.menu == .SidebarOptions && s.pin is .None && cmds.is_empty()
+    current.reply(mut s, 2, mut cmds)
+    assert s.menu == .Closed && s.pin is .Some(p) && p.change.id == "b" && p.change.pinned
+    assert s.reader.wanted == "side" && s.drafts[0].field.value() == "Remember me"
+}
+
+test "Native replies recheck the entire menu before entering a submenu or dismissing" {
+    let s = section_scene()
+    let original = sidebar_presentation(mut s, .Open { x: 4.0, y: 80.0 })
+    let cmds = ui.Cmds.new<Msg>()
+    let altered = original.menu.clone()
+    altered.push(" ")
+    native_sidebar_reply(mut s, original.serial, altered, 2, mut cmds)
+    assert !s.section.prompt
+    s.navigation.row_details.branch = true
+    let changed = native_sidebar(s)
+    assert !changed.is_empty() && changed != original.menu
+    original.reply(mut s, 6, mut cmds)
+    original.reply(mut s, 1, mut cmds)
+    assert s.menu == .SidebarOptions && s.picker.sidebar == .Root && cmds.is_empty()
+    assert s.settings.prefs.sidebar_grouping == "automatic"
+}
+
+test "Native section replies reject a changed revision or generation even with identical move options" {
+    for revision in [false, true] {
+        let s = section_scene()
+        let original = sidebar_presentation(mut s, .Target { x: 0.0, y: 0.0, heading: "section:a", workspace: "" })
+        if revision { s.navigation.section_revision = "v2" }
+        else { s.generation += 1 }
+        assert native_sidebar(s).is_empty()
+        let cmds = ui.Cmds.new<Msg>()
+        original.reply(mut s, 4, mut cmds)
+        original.reply(mut s, 1, mut cmds)
+        assert s.menu == .SidebarOptions && s.section.write is .None && cmds.is_empty()
+    }
+}
+
+test "Native replies reject a hidden or replaced chat target even when the action labels would match" {
+    for change in ["ticket", "hidden"] {
+        let s = section_scene()
+        s.navigation.workspaces[0].tabs[0].attention = .Some(AttentionChoice { ticket: "first", unread: true })
+        let original = sidebar_presentation(mut s, .TabMenu { x: 7.0, y: 18.0, workspace: "a", route: "side", extended: false })
+        assert original.menu.contains("Mark as Read") && !original.menu.contains("first")
+        if change == "ticket" {
+            s.navigation.workspaces[0].tabs[0].attention = .Some(AttentionChoice { ticket: "next", unread: true })
+        }
+        if change == "hidden" { s.sidebar = false }
+        assert native_sidebar(s).is_empty()
+        let cmds = ui.Cmds.new<Msg>()
+        original.reply(mut s, 2, mut cmds)
+        assert s.attention.write is .None && s.menu == .SidebarOptions && cmds.is_empty()
+    }
+}
+
+test "Native sidebar bounds the complete array and rejects disabled destination creation before entry" {
+    let s = section_scene()
+    for i in 2..252 {
+        s.navigation.sections.push(SidebarSection { key: "section:test${i}", title: "Section ${i}" })
+    }
+    let original = sidebar_presentation(mut s, .Target { x: 7.0, y: 18.0, workspace: "b", heading: "" })
+    let rows = std.json.decode<Vec<SidebarWireRow>>(original.menu)?
+    assert rows.len() == 256 && rows[255].title == "New Section…" && !rows[255].enabled
+    let cmds = ui.Cmds.new<Msg>()
+    original.reply(mut s, 257, mut cmds)
+    assert s.picker.sidebar == .Root && !s.section.prompt && cmds.is_empty()
+    s.navigation.sections.push(SidebarSection { key: "section:extra", title: "Extra" })
+    assert native_sidebar(s).is_empty()
+    s.navigation.sections = [SidebarSection { key: "section:b", title: std.text.repeat("é", 131_072) }]
+    assert native_sidebar(s).is_empty()
+}

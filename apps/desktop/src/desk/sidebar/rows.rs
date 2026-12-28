@@ -16,7 +16,7 @@ use desktop_ui::{icon, muted, row};
 use gpui::{
     Animation, AnimationExt, App, Context, Div, MouseButton, Role, Stateful, prelude::*, px,
 };
-use gpui_component::{ActiveTheme, menu::ContextMenuExt, tooltip::Tooltip};
+use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 use layout::accessory;
 pub(super) use layout::{LEADING, Label, TRAILING, Trailing, action_button};
@@ -325,7 +325,7 @@ impl Desk {
                 };
                 let menu = Menu::new(cx);
                 elements.push(
-                    line.context_menu(move |m, w, cx| menu.workspace(&target, m, w, cx))
+                    menu.attach(line, super::menu::Subject::Row(target))
                         .into_any_element(),
                 );
                 for tab in tabs.side {
@@ -367,7 +367,7 @@ impl Desk {
                     } else {
                         let menu = Menu::new(cx);
                         elements.push(
-                            line.context_menu(move |m, w, cx| menu.tab(&row, m, w, cx))
+                            menu.attach(line, super::menu::Subject::Row(row))
                                 .into_any_element(),
                         );
                     }

@@ -293,3 +293,64 @@ test "Sidebar rollover discarding a modified background file restores keyboard f
     assert app.scene.focused() == origin
     check_focus_unchanged(app)
 }
+
+priv fn control_click(mut app: SidebarTest, id: ui.Id) {
+    let frame = app.rect(id)
+    let ev = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 8u32
+        a: ((frame.x + frame.w * 0.5) * 16.0).to_i32()
+        b: ((frame.y + frame.h * 0.5) * 16.0).to_i32()
+        t_ns: 10000000
+    }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut app.scene, mut app.state, draw, on)
+    let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: 0u32, t_ns: 20000000, ..ev }
+    let _ = ui.engine.dispatch_host_event_with(up, mut app.scene, mut app.state, draw, on)
+    app.redraw()
+}
+
+test "macOS Control-click uses the row context menu across nested hover buttons" {
+    if !std.os.macos() { return }
+    for key in ["body", "pin", "archive-action", "close"] {
+        let app = row_app()
+        let list = workspace_list_id(app.state)
+        let row = if key == "close" { list.child("preview:1") } else { list.child("b") }
+        app.move_to(row)
+        let hot = if key == "body" { row } else if key == "close" { row.child("tab").child("close") } else { row.child(key) }
+        control_click(mut app, hot)
+        assert app.state.menu == .SidebarOptions
+        assert app.state.section.row is .Some(target) && target.owner == "b"
+        assert app.state.pin is .None && app.state.lift is .None && !archive_queued(app.state)
+        assert app.state.reader.wanted == "side" && app.state.navigation.workspaces[1].tabs.len() == 1
+        app.input(.Key { key: .Escape })
+        assert app.state.menu == .Closed
+        app.move_to(list.child("b"))
+        app.press(list.child("b").child("pin"))
+        assert app.state.pin is .Some
+    }
+}
+
+test "Native menu release after an Option secondary press leaves hover actions interactive" {
+    let app = row_app()
+    let list = workspace_list_id(app.state)
+    let row = list.child("preview:1")
+    let down = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: (1u32 << ui.engine.BUTTON_SHIFT) | 4u32
+        a: 119 * 16, b: (app.middle(row) * 16.0).to_i32(), t_ns: 10000000
+    }
+    let _ = ui.engine.dispatch_host_event_with(down, mut app.scene, mut app.state, draw, on)
+    assert app.state.menu == .SidebarOptions && app.state.section.extended
+    let serial = app.state.section.serial
+    let menu = native_sidebar(app.state)
+    assert menu.contains("Keep Tab")
+    app.input(.Cancel)
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move _, move cmds| {
+        native_sidebar_reply(mut s, serial, menu, 1, mut cmds)
+        move cmds
+    })
+    app.redraw()
+    assert app.state.menu == .Closed && app.state.navigation.workspaces[1].tabs[0].temporary
+    app.move_to(list.child("b"))
+    app.press(list.child("b").child("pin"))
+    assert app.state.pin is .Some
+    check_focus_unchanged(app)
+}

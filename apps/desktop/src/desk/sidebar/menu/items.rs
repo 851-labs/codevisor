@@ -24,9 +24,27 @@ pub(super) enum Item {
     Divider,
 }
 
+impl Item {
+    pub(super) fn symbol(&self) -> &'static str {
+        match self {
+            Self::Mark(mark) if mark.attention.unread => "message",
+            Self::Mark(_) => "message.badge",
+            Self::NewTab(_) => "plus",
+            Self::Pin(true) => "pin.slash",
+            Self::Pin(false) | Self::Keep => "pin",
+            Self::Rename(_) => "pencil",
+            Self::Archive(_) => "archivebox",
+            Self::Restore(_) => "arrow.uturn.backward",
+            Self::Close(_) => "xmark",
+            Self::Divider => "",
+        }
+    }
+}
+
 impl Menu {
     pub(super) fn row_item(&self, target: &Row, item: Item, single: bool) -> PopupMenuItem {
-        let symbol_item = |label: &'static str, symbol, icon| button(label, symbol, icon, single);
+        let symbol = item.symbol();
+        let symbol_item = |label: &'static str, icon| button(label, symbol, icon, single);
         let perform = |item, action: Action| {
             let target = target.clone();
             self.bind(item, move |desk, window, cx| {
@@ -34,15 +52,14 @@ impl Menu {
             })
         };
         match item {
-            Item::Mark(mark) => self.mark_item(target, mark, single),
+            Item::Mark(mark) => self.mark_item(target, mark, symbol, single),
             Item::NewTab(state) => {
-                let item = symbol_item("New Tab", "plus", IconName::Plus);
+                let item = symbol_item("New Tab", IconName::Plus);
                 perform(state.apply(item), Action::NewTab)
             }
             Item::Pin(was_pinned) => {
                 let (title, icon) = pin_menu_item(was_pinned);
-                let symbol = if was_pinned { "pin.slash" } else { "pin" };
-                perform(symbol_item(title, symbol, icon), Action::Pin { was_pinned })
+                perform(symbol_item(title, icon), Action::Pin { was_pinned })
             }
             Item::Rename(row) => {
                 let title = if row.pane_id().is_some() {
@@ -50,30 +67,36 @@ impl Menu {
                 } else {
                     "Rename"
                 };
-                let item = symbol_item(title, "pencil", IconName::Pencil);
+                let item = symbol_item(title, IconName::Pencil);
                 self.bind(item, move |desk, w, cx| row.rename(desk, w, cx))
             }
             Item::Archive(state) => {
                 let target = target.clone();
-                let item = symbol_item("Archive", "archivebox", IconName::Archive);
+                let item = symbol_item("Archive", IconName::Archive);
                 self.bind(state.apply(item), move |desk, w, cx| {
                     target.archive(desk, w, cx)
                 })
             }
             Item::Restore(enabled) => {
-                let item = symbol_item("Restore", "arrow.uturn.backward", IconName::ArchiveRestore);
+                let item = symbol_item("Restore", IconName::ArchiveRestore);
                 perform(item.disabled(!enabled), Action::Restore)
             }
-            Item::Keep => perform(symbol_item("Keep Tab", "pin", IconName::Pin), Action::Keep),
+            Item::Keep => perform(symbol_item("Keep Tab", IconName::Pin), Action::Keep),
             Item::Close(state) => {
-                let item = symbol_item("Close Tab", "xmark", IconName::X);
+                let item = symbol_item("Close Tab", IconName::X);
                 perform(state.apply(item), Action::Close)
             }
             Item::Divider => PopupMenuItem::separator(),
         }
     }
 
-    fn mark_item(&self, row: &Row, mark: Mark, single: bool) -> PopupMenuItem {
+    fn mark_item(
+        &self,
+        row: &Row,
+        mark: Mark,
+        symbol: &'static str,
+        single: bool,
+    ) -> PopupMenuItem {
         let item = self.mark(mark.connection, mark.session.clone(), mark.attention);
         let PopupMenuItem::Item {
             label,
@@ -83,10 +106,10 @@ impl Menu {
         else {
             return item;
         };
-        let (symbol, icon) = if mark.attention.unread {
-            ("message", IconName::MessageSquare)
+        let icon = if mark.attention.unread {
+            IconName::MessageSquare
         } else {
-            ("message.badge", IconName::MessageSquareDot)
+            IconName::MessageSquareDot
         };
         let owner = self.0.clone();
         let target = row.clone();
