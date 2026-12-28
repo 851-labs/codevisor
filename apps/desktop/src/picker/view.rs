@@ -310,7 +310,7 @@ fn glyph(
         ),
         Glyph::Error => slot.child(div().rounded_full().size(px(8.)).bg(red)),
         Glyph::Unread => slot.child(div().rounded_full().size(px(10.)).bg(blue)),
-        Glyph::Symbol(name) => slot.child(super::symbols::render(*name, &choice.title, ICON_SIZE)),
+        Glyph::Symbol(name) => super::symbols::render(slot, *name, &choice.title, ICON_SIZE),
         Glyph::Harness(id) => slot.child(desktop_icons::harness(id, 13.)),
         Glyph::Bot(key) => match art {
             Some(art) => art.avatar(key, slot, cx),

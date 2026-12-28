@@ -1,5 +1,46 @@
 use super::*;
 
+#[test]
+fn new_project_is_an_empty_sheet_only_on_the_plain_worktree_launch_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    assert!(!read(&input).unwrap().new_project);
+    input["newProject"] = json!(true);
+    let frame = read(&input).unwrap();
+    assert!(frame.new_project && frame.opens_desk_overlay());
+    assert!(!frame.uses_snapshot() && !frame.wants_picker());
+    for key in [
+        "settings",
+        "bots",
+        "palette",
+        "models",
+        "projects",
+        "locations",
+        "parameters",
+        "inspector",
+        "opening",
+        "rename",
+        "goToLine",
+        "tools",
+    ] {
+        let mut bad = input.clone();
+        bad[key] = json!(true);
+        assert!(read(&bad).is_err(), "{key}");
+    }
+    for (key, value) in [
+        ("project", json!(PROJECT)),
+        ("tab", json!(PROJECT)),
+        ("file", json!(PROJECT)),
+        ("draft", json!("hello")),
+        ("folders", json!(["private"])),
+        ("newProject", json!("yes")),
+    ] {
+        let mut bad = input.clone();
+        bad[key] = value;
+        assert!(read(&bad).is_err(), "{key}");
+    }
+}
+
 const PROJECT: &str = "aa7a394c-fe11-49c9-85c2-02d426d269fe";
 
 #[test]

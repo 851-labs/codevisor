@@ -1,0 +1,297 @@
+namespace codevisor
+
+priv struct ProjectSheetApp {
+    s: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn sheet_folders(count: u64) -> ProjectForm {
+    let b = ProjectForm { generation: 37, key: "sample" }
+    for i in 0..count {
+        b.folders.push(FolderSuggestion { key: "f${i}", name: "Garden ${i}", path: "/sample/Garden ${i}" })
+    }
+    move b
+}
+
+priv fn project_sheet_app(move form: ProjectForm, live: bool = true, width: f32 = 1280.0, height: f32 = 820.0) -> ProjectSheetApp {
+    let s = State {
+        menu: .AddProject, project_form: move form, folder: ui.ImageId { raw: 1u32 }
+        navigation: Navigation { can_add_project: live }
+    }
+    let app = ProjectSheetApp { s: move s, scene: ui.Scene.new<Msg>(width, height) }
+    app.scene.prefer(.Instant)
+    app.step()
+    move app
+}
+
+priv fn ProjectSheetApp.step(mut app: ProjectSheetApp) {
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+}
+
+priv fn ProjectSheetApp.input(mut app: ProjectSheetApp, event: ui.Input) {
+    app.scene.input_with(mut app.s, event, draw, on)
+    app.step()
+}
+
+priv fn ProjectSheetApp.rect(app: ProjectSheetApp, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn ProjectSheetApp.click(mut app: ProjectSheetApp, id: ui.Id) {
+    let rect = app.rect(id)
+    let x = rect.x + rect.w / 2.0
+    let y = rect.y + rect.h / 2.0
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn ProjectSheetApp.button(app: ProjectSheetApp, id: ui.Id, title: str, enabled: bool) {
+    let .Some(node) = app.scene.a11y.node(id) else { assert false; return }
+    let start = node.label_at.to_u64()
+    let bytes = app.scene.a11y.curr.name_bytes()
+    assert node.role == .Button
+    assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == title
+    assert (node.flags & ui.DISABLED == 0) == enabled
+}
+
+priv fn project_test_sheet() -> ui.Id {
+    ui.key("root").child("project-form").child("sheet")
+}
+
+priv fn project_test_tile(row: u64, index: u64) -> ui.Id {
+    project_test_sheet().child("grid").child("suggestions").child("row-${row}").child("f${index}")
+}
+
+priv fn project_test_cancel() -> ui.Id {
+    project_test_sheet().child("buttons").child("cancel")
+}
+
+test "Add Project centers the desktop sheet and spaces four folder tiles across the inset viewport" {
+    let app = project_sheet_app(sheet_folders(5))
+    let sheet = project_test_sheet()
+    assert app.scene.a11y.node(sheet) is .Some(dialog) && dialog.role == .Dialog
+    assert app.rect(sheet) == ui.Rect.new(400.0, 248.0, 480.0, 324.0)
+    let header = sheet.child("header")
+    assert app.rect(header) == ui.Rect.new(420.0, 268.0, 440.0, 16.0)
+    assert declared_text(app.scene, header.child("title")) == "Add Project"
+    assert app.scene.a11y.node(header.child("title")) is .Some(title) && title.role == .Heading
+    assert app.rect(sheet.child("grid").child("suggestions")) == ui.Rect.new(420.0, 296.0, 440.0, 216.0)
+    let first = project_test_tile(0, 0)
+    assert app.rect(first) == ui.Rect.new(431.5, 304.0, 96.0, 108.0)
+    assert app.rect(first.child("face").child("icon").child("folder")) == ui.Rect.new(455.5, 312.0, 48.0, 48.0)
+    assert app.rect(first.child("face").child("caption")).y == 368.0
+    assert app.rect(project_test_tile(0, 3)).x == 752.5
+    assert app.rect(project_test_tile(1, 4)).y == 416.0
+    assert app.rect(project_choose_id()) == ui.Rect.new(420.0, 524.0, 126.0, 28.0)
+    assert app.rect(project_test_cancel()) == ui.Rect.new(729.0, 524.0, 70.0, 28.0)
+    assert app.rect(project_add_id()) == ui.Rect.new(807.0, 524.0, 53.0, 28.0)
+    app.button(project_choose_id(), "Choose Folder…", true)
+    app.button(project_test_cancel(), "Cancel", true)
+    app.button(project_add_id(), "Add", false)
+}
+
+test "a long folder uses two centered lines with a middle ellipsis and retains its accessible name" {
+    let b = sheet_folders(1)
+    let name = "Garden-with-a-very-long-composed-name-and-many-additional-letters-🌱end"
+    b.folders[0].name = name.clone()
+    let app = project_sheet_app(move b)
+    let tile = project_test_tile(0, 0)
+    let caption = tile.child("face").child("caption")
+    let first = declared_text(app.scene, caption.child("first"))
+    let last = declared_text(app.scene, caption.child("last"))
+    assert first.starts_with("Garden") && !first.contains("…")
+    assert last.contains("…") && last.ends_with("end")
+    let box = app.rect(caption)
+    assert box.h == 32.0 && box.w <= 96.0
+    assert std.f32.abs(box.x + box.w / 2.0 - app.rect(tile).x - 48.0) < 0.5
+    app.button(tile.child("button"), name, true)
+    let hint = project_test_sheet().child("header").child("tooltip")
+    assert app.scene.rect_of(hint) is .None
+    app.input(.Move { x: box.x + 5.0, y: box.y + 5.0 })
+    assert declared_text(app.scene, hint.child("title")) == "/sample/Garden 0"
+    app.input(.Move { x: 1.0, y: 1.0 })
+    assert app.scene.rect_of(hint) is .None
+}
+
+test "repeated clicks only select the requested folder and Return submits the selection" {
+    let app = project_sheet_app(sheet_folders(2))
+    let first = project_test_tile(0, 0).child("button")
+    let second = project_test_tile(0, 1).child("button")
+    app.input(.Focus { id: project_choose_id() })
+    assert app.scene.focused() == project_choose_id()
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == project_test_cancel()
+    app.click(second)
+    app.click(second)
+    assert app.s.project_form.selected == .Some(1) && !app.s.project_form.saving
+    assert app.scene.a11y.node(second) is .Some(active) && active.flags & ui.SELECTED != 0
+    assert app.scene.a11y.node(first) is .Some(other) && other.flags & ui.SELECTED == 0
+    app.button(project_add_id(), "Add", true)
+    app.input(.Focus { id: first })
+    assert app.scene.focused() == first
+    app.input(.Key { key: .Space })
+    assert app.s.project_form.selected == .Some(0) && !app.s.project_form.saving
+    app.input(.Key { key: .Enter })
+    assert app.s.project_form.saving && app.s.project_link.jobs.len() == 1
+    assert app.s.project_link.jobs[0].kind == .Add
+}
+
+test "the Add Project grid follows keyboard selection at regular and narrow widths" {
+    for width in [1280.0f32, 420.0] {
+        let columns = if width > 480.0 { 4u64 } else { 3u64 }
+        let app = project_sheet_app(sheet_folders(11), true, width, 600.0)
+        app.input(.Focus { id: project_choose_id() })
+        app.input(.Key { key: .Down })
+        assert app.s.project_form.selected == .Some(0)
+        app.input(.Key { key: .Right })
+        app.input(.Key { key: .Down })
+        assert app.s.project_form.selected == .Some(columns + 1)
+        assert app.scene.focused() == project_test_tile(1, columns + 1).child("button")
+        app.input(.Key { key: .Left })
+        app.input(.Key { key: .Up })
+        assert app.s.project_form.selected == .Some(0)
+        app.input(.Key { key: .End })
+        let _ = follow_project(mut app.s, mut app.scene)
+        app.step()
+        let port = app.rect(project_test_sheet().child("grid").child("suggestions"))
+        let last = app.rect(project_test_tile(10 / columns, 10))
+        assert last.y >= port.y && last.bottom() <= port.bottom()
+        assert app.s.project_form.selected == .Some(10)
+        app.input(.Key { key: .Down })
+        assert app.s.project_form.selected == .Some(10)
+        app.input(.Key { key: .Home })
+        let _ = follow_project(mut app.s, mut app.scene)
+        app.step()
+        assert app.rect(project_test_tile(0, 0)).y == port.y + 8.0
+        assert app.s.project_form.selected == .Some(0) && app.s.project_link.jobs.is_empty()
+    }
+}
+
+test "empty space clears a recent folder and a double click requires the same selected folder" {
+    let app = project_sheet_app(sheet_folders(2))
+    let port = app.rect(project_test_sheet().child("grid").child("suggestions"))
+    let first = project_test_tile(0, 0).child("button")
+    app.click(first)
+    assert app.s.project_form.selected == .Some(0)
+    let x = port.right() - 22.0
+    let y = port.y + 44.0
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.s.project_form.selected is .None && !can_register_project(app.s)
+    app.click(first)
+    let cmds = ui.Cmds.new<Msg>()
+    project_setup(mut app.s, 37, .OpenFolder { index: 1 }, mut cmds)
+    assert app.s.project_link.jobs.is_empty()
+    project_setup(mut app.s, 37, .OpenFolder { index: 0 }, mut cmds)
+    assert app.s.project_link.jobs.len() == 1 && app.s.project_form.saving
+}
+
+test "read-only users can select a folder and inspect the live mode requirement without submitting" {
+    let app = project_sheet_app(sheet_folders(1), false, 420.0, 320.0)
+    let notice = project_test_sheet().child("header").child("mode")
+    assert app.scene.a11y.speak(notice).contains("Run with --live to add projects.")
+    app.button(project_choose_id(), "Choose Folder…", true)
+    app.input(.Activate { id: project_test_tile(0, 0).child("button") })
+    assert app.s.project_form.selected == .Some(0)
+    app.button(project_add_id(), "Add", false)
+    app.input(.Activate { id: project_add_id() })
+    app.input(.Key { key: .Enter })
+    assert app.s.menu == .AddProject && !app.s.project_form.saving
+    app.input(.Key { key: .Escape })
+    assert app.s.menu == .Closed
+}
+
+test "Choose Folder requests a picker and locks selection until that choice returns" {
+    let app = project_sheet_app(sheet_folders(1))
+    app.input(.Focus { id: project_choose_id() })
+    app.input(.Key { key: .Space })
+    assert app.s.project_form.choosing && !app.s.project_form.saving
+    app.button(project_choose_id(), "Choose Folder…", false)
+    app.button(project_test_tile(0, 0).child("button"), "Garden 0", false)
+    app.button(project_test_cancel(), "Cancel", true)
+    app.input(.Activate { id: project_test_cancel() })
+    assert app.s.menu == .Closed
+}
+
+test "the compact sheet reflows into three columns and scrolls the last choice above the note and footer" {
+    let b = sheet_folders(10)
+    b.note = "Choose another folder."
+    let app = project_sheet_app(move b, true, 420.0, 320.0)
+    let sheet = project_test_sheet()
+    let port = app.rect(sheet.child("grid").child("suggestions"))
+    let note = app.rect(sheet.child("notice"))
+    let buttons = app.rect(sheet.child("buttons"))
+    assert app.rect(sheet) == ui.Rect.new(8.0, 8.0, 404.0, 304.0)
+    assert port.w == 364.0 && port.bottom() + 12.0 == note.y
+    assert note.bottom() + 12.0 == buttons.y && buttons.bottom() == 300.0
+    assert app.rect(project_test_tile(0, 2)).right() <= port.right() - 8.0
+    assert app.rect(project_test_tile(1, 3)).y == port.y + 120.0
+    app.input(.Wheel { x: port.x + 16.0, y: port.y + 16.0, dy: 1000.0 })
+    let last = project_test_tile(3, 9).child("button")
+    assert app.rect(last).bottom() <= port.bottom() && app.rect(last).y >= port.y
+    assert app.rect(sheet.child("buttons")) == buttons
+    app.click(last)
+    assert app.s.project_form.selected == .Some(9)
+    app.input(.Focus { id: project_add_id() })
+    assert app.scene.focused() == project_add_id()
+    app.click(project_add_id())
+    assert app.s.project_form.saving
+}
+
+test "empty and loading suggestions have distinct placeholders and pending discovery stays cancellable" {
+    let idle = project_sheet_app(sheet_folders(0))
+    let placeholder = project_test_sheet().child("grid").child("suggestions").child("placeholder")
+    assert idle.scene.a11y.speak(placeholder).contains("No Recent Folders")
+    for loading in [true, false] {
+        let app = project_sheet_app(ProjectForm { generation: 37, loading, checking: !loading })
+        if loading { assert app.scene.a11y.speak(placeholder).contains("Finding Recent Folders") }
+        else { assert app.scene.a11y.speak(project_test_sheet().child("notice")).contains("Checking Folder") }
+        app.button(project_test_cancel(), "Cancel", true)
+        app.button(project_add_id(), "Add", false)
+        app.input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+        assert app.s.menu == .Closed && !app.s.settings.close_main
+    }
+}
+
+test "a failed open offers a retry before a folder picker can be requested" {
+    let app = project_sheet_app(ProjectForm { generation: 37, note: "Couldn’t load projects. Try again." })
+    app.button(project_choose_id(), "Try Again", true)
+    app.click(project_choose_id())
+    assert app.s.project_form.loading && !app.s.project_form.choosing
+    assert app.s.project_link.jobs.len() == 1 && app.s.project_link.jobs[0].kind == .Open
+}
+
+test "an uncertain result preserves the selected folder and offers only Cancel and Check Again" {
+    let b = sheet_folders(2)
+    b.uncertain = true
+    b.selected = .Some(1)
+    b.note = "Couldn’t confirm the project."
+    let app = project_sheet_app(move b, true, 420.0, 320.0)
+    app.button(project_choose_id(), "Choose Folder…", false)
+    app.button(project_test_tile(0, 0).child("button"), "Garden 0", false)
+    app.button(project_test_cancel(), "Cancel", true)
+    app.button(project_add_id(), "Check Again", true)
+    assert app.rect(project_choose_id()).right() < app.rect(project_test_cancel()).x
+    assert app.rect(project_add_id()).right() == 392.0
+    app.click(project_test_tile(0, 0))
+    assert app.s.project_form.selected == .Some(1)
+    app.input(.Key { key: .Enter })
+    assert app.s.project_form.saving
+}
+
+test "submission locks all controls and both dismissal shortcuts" {
+    let b = sheet_folders(1)
+    b.selected = .Some(0)
+    b.saving = true
+    let app = project_sheet_app(move b)
+    app.button(project_test_tile(0, 0).child("button"), "Garden 0", false)
+    app.button(project_choose_id(), "Choose Folder…", false)
+    app.button(project_test_cancel(), "Cancel", false)
+    app.button(project_add_id(), "Add", false)
+    app.input(.Key { key: .Escape })
+    app.input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+    app.click(project_test_cancel())
+    assert app.s.menu == .AddProject && app.s.project_form.saving && !app.s.settings.close_main
+}

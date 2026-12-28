@@ -45,7 +45,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     }
     const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
     const prompt = path.startsWith("sessions/") && path.endsWith("/prompt")
-    let allowed = [200, 201]
+    let allowed = method === "POST" && path === "projects" ? [201] : [200, 201]
     if (method === "PATCH" || path === "sessions/wait" || path.endsWith("/archive")) allowed = [200]
     else if (prompt || /^projects\/[a-z0-9_-]+\/worktree-setups$/i.test(path)) allowed = [202]
     if (prompt && response.status === 422 && body.attachments?.length) {

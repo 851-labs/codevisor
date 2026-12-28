@@ -13,11 +13,9 @@ import { inspectorImages, installImageTab } from "./inspector-images.mjs"
 import { Inspector } from "./inspector.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
-import { modelScope } from "./model-scope.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { pinPanel } from "./pin-panel.mjs"
 import { localProjects } from "./project-choices.mjs"
-import { projectStars } from "./project-stars.mjs"
 import { acceptsBoot, worktreeRecord } from "./records.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
@@ -29,6 +27,7 @@ import { projectUpdates } from "./updates.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
 import { projectNavigation } from "./workspaces.mjs"
 import { read, readJson, worktreeWriter } from "./worktree-http.mjs"
+import { worktreeProjects } from "./worktree-projects.mjs"
 
 export { projectCatalog, projectNavigation }
 
@@ -104,14 +103,6 @@ export async function worktree(
   const { routes, ...view } = projectNavigation(after, navigation)
   view.projects = localProjects(after, navigation)
   const selected = frameFolder(frame, after, navigation, view, checkedRead)
-  const stars = projectStars({
-    repo,
-    info: after,
-    navigation,
-    view,
-    preferences,
-    get: frame ? undefined : checkedRead
-  })
   view.observed_ms = Date.now()
   view.has_sandbox_choices = profiles
   if (reportUpdates) view.has_updates = true
@@ -244,12 +235,17 @@ export async function worktree(
       get: checkedRead
     })
   }
-  const settings = modelScope({
-    sides,
+  const post = live ? (path, body) => write("POST", path, body) : undefined
+  const projects = worktreeProjects({
+    repo,
     info: after,
     navigation,
-    projects: view.projects,
-    get: checkedRead
+    view,
+    sides,
+    preferences,
+    get: checkedRead,
+    post,
+    frame
   })
   let catalog
   let actions
@@ -268,12 +264,13 @@ export async function worktree(
       verifyTab,
       sidebar,
       pins,
-      catalog: (key) => settings.catalog(key, catalog),
+      folders: projects.folders,
+      catalog: (key) => projects.settings.catalog(key, catalog),
       get: checkedRead,
       rename,
       retired: archives.routes,
       archiveOptions: { rows: archiveRows, repo, write, evidence },
-      post: (path, body) => write("POST", path, body)
+      post
     })
   }
   const delivery = actions?.delivery
@@ -282,7 +279,7 @@ export async function worktree(
     : discoverModels(async () => projectCatalog(await checkedRead("capabilities")))
   function refresh() {
     catalog = undefined
-    settings.refresh()
+    projects.settings.refresh()
     models?.refresh()
   }
   async function saveHarness(path, body) {
@@ -365,7 +362,7 @@ export async function worktree(
     if (id === "@sidebar" && sidebar) return sidebar.poll()
     if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
     if (!frame && id.startsWith("@parameters:")) {
-      const reply = settings.open(id, catalog)
+      const reply = projects.settings.open(id, catalog)
       if (reply.ok && !reply.waiting) await checkMachine()
       return reply
     }
@@ -456,14 +453,15 @@ export async function worktree(
           info: after,
           get: checkedRead,
           directory: bots,
-          post: live ? (path, body) => write("POST", path, body) : undefined
+          post
         }),
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
     archive: actions?.archive,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : pins.change,
-    star: frame ? undefined : stars.change,
+    star: projects.star,
+    addProject: projects.addProject,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {
       stop.abort()

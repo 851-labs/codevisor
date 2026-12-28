@@ -60,6 +60,7 @@ export async function runReader(
   {
     submit,
     botForm,
+    addProject,
     start,
     favorite,
     pin,
@@ -135,14 +136,17 @@ export async function runReader(
         child.stdin.write(JSON.stringify(reply) + "\n")
         continue
       }
-      if (route.startsWith("@bot-form:")) {
-        const reply = await botForm?.(route)
+      if (route.startsWith("@bot-form:") || route.startsWith("@add-project:")) {
+        const project = route.startsWith("@add-project:")
+        const form = project ? addProject : botForm
+        const key = project ? "@add-project" : "@bot-form"
+        const reply = await form?.(route)
         if (child.stdin.destroyed) break
         const packet = reply && JSON.stringify(reply) + "\n"
         child.stdin.write(
           packet && Buffer.byteLength(packet) < 2 ** 20
             ? packet
-            : '{"route":"@bot-form","ok":false,"reason":"unconfirmed"}\n'
+            : JSON.stringify({ route: key, ok: false, reason: "unconfirmed" }) + "\n"
         )
         continue
       }

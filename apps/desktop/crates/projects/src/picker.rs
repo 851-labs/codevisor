@@ -1,4 +1,4 @@
-mod add;
+pub(crate) mod add;
 mod checkout;
 mod choices;
 #[cfg(feature = "ui-frames")]
@@ -29,6 +29,8 @@ use crate::{
 use add::AddProject;
 use choices::Choices;
 use location::RunLocation;
+
+const FULL_HEIGHT: f32 = 450.;
 
 pub struct ProjectPicker {
     routes: Routes,
@@ -132,6 +134,13 @@ impl ProjectPicker {
             window,
             cx,
         )
+    }
+
+    pub fn preferred_height(&self, cx: &App) -> Option<f32> {
+        match &self.page {
+            Page::Add(add) if add.read(cx).is_recent() => None,
+            _ => Some(FULL_HEIGHT),
+        }
     }
 
     pub fn checkout(
@@ -242,6 +251,25 @@ impl ProjectPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut picker = Self::unloaded(client, machine, entry, window, cx);
+        if matches!(picker.entry, Entry::Checkout(_)) {
+            picker.error = Some("Waiting for verified machines.".into());
+        } else {
+            picker.reload(window, cx);
+            if matches!(picker.entry, Entry::AddProject { .. }) {
+                picker.add(window, cx);
+            }
+        }
+        picker
+    }
+
+    fn unloaded(
+        client: Client,
+        machine: Option<String>,
+        entry: Entry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         crate::menu::install(cx);
         let search = field("Search", window, cx);
         cx.subscribe_in(&search, window, Self::on_input).detach();
@@ -262,7 +290,7 @@ impl ProjectPicker {
         let prefs = cx.global::<ProjectPreferences>();
         let source = machine.as_deref().unwrap_or_else(|| client.base_url());
         let choices = Choices::new(&catalog, source, entry.current(source, prefs), prefs, "");
-        let mut picker = Self {
+        Self {
             routes: Routes::new(client, machine),
             pending: None,
             entry,
@@ -275,16 +303,7 @@ impl ProjectPicker {
             peers: Peers::Unloaded,
             error: None,
             parked_pointer: None,
-        };
-        if matches!(picker.entry, Entry::Checkout(_)) {
-            picker.error = Some("Waiting for verified machines.".into());
-        } else {
-            picker.reload(window, cx);
-            if matches!(picker.entry, Entry::AddProject { .. }) {
-                picker.add(window, cx);
-            }
         }
-        picker
     }
 
     pub fn machine_id(&self) -> &str {

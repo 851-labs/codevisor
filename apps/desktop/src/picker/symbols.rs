@@ -1,4 +1,4 @@
-use gpui::{AnyElement, IntoElement};
+use gpui::{Div, prelude::*, px};
 use gpui_kit_assets::IconName as I;
 
 const MENU_FONT_SIZE: u8 = 13;
@@ -10,14 +10,21 @@ enum Symbol {
     Fallback,
 }
 
-pub(super) fn render(icon: I, title: &str, size: f32) -> AnyElement {
+pub(super) fn render(slot: Div, icon: I, title: &str, size: f32) -> Div {
     match symbol(icon, title) {
-        Symbol::System(name) => desktop_ui::system_icon(name, icon, size.round() as u8)
-            .points(MENU_FONT_SIZE)
-            .natural_size()
-            .into_any_element(),
-        Symbol::NewBot => desktop_icons::new_bot(size).into_any_element(),
-        Symbol::Fallback => desktop_ui::icon(icon, size).into_any_element(),
+        Symbol::System(name) => slot
+            .when(icon == I::FolderPlus, |slot| slot.relative().left(px(1.)))
+            .child(
+                desktop_ui::system_icon(name, icon, size.round() as u8)
+                    .points(MENU_FONT_SIZE)
+                    .natural_size(),
+            ),
+        Symbol::NewBot => slot
+            .relative()
+            .left(px(1.))
+            .top(px(1.))
+            .child(desktop_icons::new_bot(14.)),
+        Symbol::Fallback => slot.child(desktop_ui::icon(icon, size)),
     }
 }
 

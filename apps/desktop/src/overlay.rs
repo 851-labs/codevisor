@@ -1,4 +1,5 @@
 use crate::picker::Palette;
+use desktop_projects::ProjectPicker;
 pub(crate) use desktop_ui::alert;
 use desktop_ui::{column, material};
 use gpui::{
@@ -7,13 +8,23 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme, FocusTrapElement};
 
+const PANEL_RADIUS: f32 = 18.;
+
 pub struct Overlay(Surface);
+
+enum DialogHeight {
+    Fixed(f32),
+    ProjectPicker {
+        picker: Entity<ProjectPicker>,
+        _observer: Subscription,
+    },
+}
 
 enum Surface {
     Dialog {
         view: AnyView,
         width: f32,
-        height: f32,
+        height: DialogHeight,
         files: Option<Box<crate::desk::FileSource>>,
         alert: bool,
     },
@@ -28,7 +39,7 @@ impl Overlay {
         Self(Surface::Dialog {
             view: view.into(),
             width,
-            height,
+            height: DialogHeight::Fixed(height),
             files: None,
             alert: false,
         })
@@ -38,7 +49,7 @@ impl Overlay {
         Self(Surface::Dialog {
             view: view.into(),
             width: alert::WIDTH,
-            height,
+            height: DialogHeight::Fixed(height),
             files: None,
             alert: true,
         })
@@ -76,6 +87,30 @@ impl Overlay {
 
     pub(crate) fn contains<T: 'static>(&self, entity: &Entity<T>) -> bool {
         matches!(&self.0, Surface::Dialog {view,..} if view.entity_id() == entity.entity_id())
+    }
+
+    pub(crate) fn project_picker<T: 'static>(
+        picker: Entity<ProjectPicker>,
+        cx: &mut Context<T>,
+    ) -> Self {
+        let mut height = picker.read(cx).preferred_height(cx);
+        let observer = cx.observe(&picker, move |_, picker, cx| {
+            let next = picker.read(cx).preferred_height(cx);
+            if next != height {
+                height = next;
+                cx.notify();
+            }
+        });
+        Self(Surface::Dialog {
+            view: picker.clone().into(),
+            width: 480.,
+            height: DialogHeight::ProjectPicker {
+                picker,
+                _observer: observer,
+            },
+            files: None,
+            alert: false,
+        })
     }
 
     pub(crate) fn palette<T: 'static>(picker: Entity<Palette>, cx: &mut Context<T>) -> Self {
@@ -146,17 +181,7 @@ impl Overlay {
                         .inset_0()
                         .on_mouse_down(MouseButton::Left, dismiss),
                 )
-                .child(
-                    panel(*width, *height, cx)
-                        .map(|panel| {
-                            if *alert {
-                                alert::surface(panel, cx)
-                            } else {
-                                panel.border_1().border_color(cx.theme().border)
-                            }
-                        })
-                        .child(view.clone()),
-                ),
+                .child(dialog_panel(*width, height, *alert, cx).child(view.clone())),
         }
         .id("desktop-overlay")
         .role(gpui::Role::Dialog)
@@ -164,8 +189,32 @@ impl Overlay {
     }
 }
 
+fn dialog_panel(width: f32, height: &DialogHeight, alert: bool, cx: &App) -> Div {
+    let height = match height {
+        DialogHeight::Fixed(height) => Some(*height),
+        DialogHeight::ProjectPicker { picker, .. } => picker.read(cx).preferred_height(cx),
+    };
+    let panel = panel(width, cx);
+    let Some(height) = height else {
+        return panel.child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(PANEL_RADIUS))
+                .border_1()
+                .border_color(cx.theme().border),
+        );
+    };
+    let panel = panel.h(px(height));
+    if alert {
+        alert::surface(panel, cx)
+    } else {
+        panel.border_1().border_color(cx.theme().border)
+    }
+}
+
 fn palette_panel(height: f32, cx: &App) -> Div {
-    let panel = panel(440., height, cx);
+    let panel = panel(440., cx).h(px(height));
     let surface = material::picker_fill(cx);
     if !cx.theme().is_dark() {
         return panel.bg(surface);
@@ -180,16 +229,15 @@ fn palette_panel(height: f32, cx: &App) -> Div {
     ))
 }
 
-fn panel(width: f32, height: f32, cx: &App) -> Div {
+fn panel(width: f32, cx: &App) -> Div {
     column()
         .relative()
         .occlude()
         .w(px(width))
         .max_w_full()
-        .h(px(height))
         .max_h_full()
         .overflow_hidden()
-        .rounded(px(18.))
+        .rounded(px(PANEL_RADIUS))
         .shadow_xl()
         .bg(cx.theme().background)
 }

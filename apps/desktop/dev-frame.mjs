@@ -14,6 +14,7 @@ import {
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { isatty } from "node:tty"
 
+import { newProjectOption, validateNewProject } from "./dev-frame-add-project.mjs"
 import { paletteOptions, validatePaletteQuery } from "./dev-frame-palette.mjs"
 import { frameTarget, validateFrameIds, validateSingleTab } from "./dev-frame-target.mjs"
 import {
@@ -37,6 +38,7 @@ const frameFlags = {
   worktree: { type: "boolean", multiple: true },
   bots: { type: "boolean", multiple: true },
   ...paletteOptions,
+  "new-project": newProjectOption,
   rename: { type: "boolean" },
   thread: { type: "string", multiple: true },
   tab: { type: "string", multiple: true },
@@ -73,6 +75,7 @@ const frameFlags = {
 
 export function frameOptions(args, server) {
   const { values, tokens } = parseFrameArgs({ args, options: frameFlags })
+  validateNewProject(values)
   validatePaletteQuery(values)
   if (values.settings) return settingsFrame(values)
   const target = frameTarget(values, tokens, layoutFlags)
@@ -161,6 +164,7 @@ function worktreeFrame(flags, tokens, record, target) {
       bootId,
       ...(bots ? { bots } : {}),
       ...(palette ? { palette } : {}),
+      ...(values["new-project"] ? { newProject: true } : {}),
       ...(values["palette-query"] ? { paletteQuery: values["palette-query"][0] } : {}),
       ...(values.rename ? { rename: true } : {}),
       ...(line ? { goToLine: true } : {}),

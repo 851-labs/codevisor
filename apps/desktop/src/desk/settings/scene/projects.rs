@@ -98,7 +98,7 @@ impl Scene {
         )
         .detach();
         picker.read(cx).focus_handle(cx).focus(w, cx);
-        self.overlay = Some(Overlay::new(picker, 480., 450.));
+        self.overlay = Some(Overlay::project_picker(picker, cx));
         cx.notify();
     }
 

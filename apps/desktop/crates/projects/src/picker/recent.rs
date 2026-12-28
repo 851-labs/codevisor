@@ -9,8 +9,6 @@ use crate::{
     routes::Route,
 };
 
-pub(super) const COLUMNS: usize = 4;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Retry {
     Projects,
@@ -93,7 +91,7 @@ impl Folders {
         self.selected_path.as_deref()
     }
 
-    pub fn navigate(&mut self, key: &str) -> Option<usize> {
+    pub fn navigate(&mut self, key: &str, columns: usize) -> Option<usize> {
         let last = self.items.len().checked_sub(1)?;
         let current = self
             .items
@@ -103,8 +101,8 @@ impl Folders {
             ("home", _) => 0,
             ("end", _) => last,
             ("up" | "down" | "left" | "right", None) => 0,
-            ("up", Some(i)) => i.saturating_sub(COLUMNS),
-            ("down", Some(i)) => (i + COLUMNS).min(last),
+            ("up", Some(i)) => i.saturating_sub(columns),
+            ("down", Some(i)) => (i + columns).min(last),
             ("left", Some(i)) => i.saturating_sub(1),
             ("right", Some(i)) => (i + 1).min(last),
             _ => return None,
@@ -200,23 +198,28 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_moves_by_tile_and_row_with_a_partial_last_row() {
+    fn keyboard_moves_by_tile_and_visible_row_even_after_reflow() {
         let mut grid = Folders::default();
-        assert_eq!(grid.navigate("down"), None);
+        assert_eq!(grid.navigate("down", 4), None);
         grid.replace(folders(&["/a", "/b", "/c", "/d", "/e", "/f"]), None);
-        for (key, path) in [
-            ("right", "/a"),
-            ("right", "/b"),
-            ("down", "/f"),
-            ("down", "/f"),
-            ("left", "/e"),
-            ("up", "/a"),
-            ("left", "/a"),
-            ("end", "/f"),
-            ("home", "/a"),
+        for (key, columns, path) in [
+            ("right", 4, "/a"),
+            ("right", 4, "/b"),
+            ("down", 4, "/f"),
+            ("down", 4, "/f"),
+            ("left", 4, "/e"),
+            ("up", 4, "/a"),
+            ("left", 4, "/a"),
+            ("end", 4, "/f"),
+            ("up", 3, "/c"),
+            ("down", 2, "/e"),
+            ("up", 1, "/d"),
+            ("down", 4, "/f"),
+            ("home", 4, "/a"),
         ] {
-            grid.navigate(key);
-            assert_eq!(grid.selected(), Some(path), "{key}");
+            let index = grid.navigate(key, columns).unwrap();
+            assert_eq!(grid.selected(), Some(path), "{key} in {columns} columns");
+            assert_eq!(grid.items[index].path, path);
         }
         grid.select(None);
         assert_eq!(grid.selected(), None);

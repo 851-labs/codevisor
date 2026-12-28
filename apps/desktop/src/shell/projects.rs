@@ -100,7 +100,7 @@ impl Shell {
         )
         .detach();
         picker.read(cx).focus_handle(cx).focus(w, cx);
-        self.connection_overlay = Some(Overlay::new(picker, 480., 450.));
+        self.connection_overlay = Some(Overlay::project_picker(picker, cx));
         cx.notify();
     }
 }

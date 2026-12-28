@@ -56,6 +56,9 @@ namespace codevisor
     favorites: Vec<Favorite> = []
     favorite: bool = false
     pinned: Vec<str> = []
+    folders: Vec<FolderSuggestion> = []
+    chosen: str = ""
+    project_page: Option<ProjectPage> = .None
     project_stars: Vec<str> = []
     pin_error: bool = false
     harnesses: Vec<HarnessStatus> = []
@@ -117,6 +120,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
             else if route.starts_with("@project-star:") { "@project-star" }
             else if route.starts_with("@preferences:") { "@preferences" }
             else if route.starts_with("@pin:") { "@pin" }
+            else if route.starts_with("@add-project:") { "@add-project" }
             else if route.starts_with("@bot-form:") { "@bot-form" }
             else if route.starts_with("@rename:") { "@rename" }
             else if route.starts_with("@archive:") { "@archive" }
@@ -124,7 +128,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
             else if route.starts_with("@save-workspace-picture:") { "@save-workspace-picture" }
             else if route.starts_with("@save-picture:") { "@save-picture" }
             else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
-        let reason = if fallback == "@bot-form" { "unconfirmed" } else { "" }
+        let reason = if fallback == "@bot-form" || fallback == "@add-project" { "unconfirmed" } else { "" }
         let reply = query(route) ?? Reply { route: move fallback, ok: false, reason: reason.clone() }
         let _ = replies.send(move reply)
     }
@@ -149,6 +153,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if project_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if bot_form_tick(mut s, requests, replies, tick, mut cmds) { return }
     if command_bot_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.peer_load.pending && read_companion(mut s, requests, replies, tick, mut cmds) { return }
@@ -319,6 +324,12 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             SystemAppearance.file_panel_ended(host)
             scene.invalidate()
         }
+        let project_picker = state.project_form.choosing
+        if project_picker {
+            choose_project_folder(mut state)
+            SystemAppearance.file_panel_ended(host)
+            scene.invalidate()
+        }
         let picker = state.attachments.batch is .Some(batch) && batch.choose
         let source = state.active_draft
         let generation = state.generation
@@ -408,7 +419,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
                 })
             }
         }
-        if (!queued && state.settings.write is .Some) || state.settings.server.dispatch {
+        if project_picker || (!queued && state.settings.write is .Some) || state.settings.server.dispatch {
             state.settings.server.dispatch = false
             ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move m, move cmds| {
                 let next = on(mut s, move m, move cmds)

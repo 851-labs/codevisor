@@ -26,6 +26,7 @@ const { frameOptions, frameWorktree, renderFrame, selectModel } = frames
 const flags = {}
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
+if (command === "test") flags.filter = { type: "string", short: "k", multiple: true }
 if (command === "run")
   Object.assign(flags, {
     light: { type: "boolean" },
@@ -111,7 +112,10 @@ function executable() {
 }
 
 if (["check", "test", "lint"].includes(command)) {
-  run(tool, ["--frozen", command])
+  const filters = values.filter ?? []
+  if (filters.some((term) => !term.trim() || term.startsWith("-")))
+    throw new Error("Use a nonempty test name for each --filter.")
+  run(tool, ["--frozen", command, ...filters.flatMap((term) => ["-k", term])])
 } else if (command === "build" || launch) {
   mkdirSync(output, { recursive: true })
   const binary = executable()
@@ -189,6 +193,7 @@ if (["check", "test", "lint"].includes(command)) {
             workspaceOriginal: client.workspaceOriginal,
             close: () => client.close(),
             botForm: client.botForm,
+            addProject: client.addProject,
             submit: client.submit,
             start: client.start,
             preferences: settings.change,

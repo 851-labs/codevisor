@@ -213,7 +213,25 @@ impl ProjectPicker {
                 cx,
             )
         });
+        self.show_add(add, window, cx);
+    }
+
+    pub(super) fn show_add(
+        &mut self,
+        add: Entity<AddProject>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.subscribe_in(&add, window, Self::on_add).detach();
+        let mut recent = add.read(cx).is_recent();
+        cx.observe(&add, move |_, add, cx| {
+            let next = add.read(cx).is_recent();
+            if recent != next {
+                recent = next;
+                cx.notify();
+            }
+        })
+        .detach();
         self.page = Page::Add(add);
         cx.notify();
     }

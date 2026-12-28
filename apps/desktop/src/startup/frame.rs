@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, ensure};
 pub(crate) use controls::FileLayout;
-use controls::target_uuid;
+use controls::{input_text, target_uuid};
 use desktop_chat::FrameDraft;
 use desktop_core::{Client, navigation::Navigation, sync::verified_navigation};
 use desktop_inspector::InspectorTab;
@@ -62,6 +62,8 @@ pub(crate) struct Frame {
     pub bots: bool,
     #[serde(default)]
     pub palette: bool,
+    #[serde(default)]
+    pub new_project: bool,
     #[serde(default, deserialize_with = "input_text")]
     pub palette_query: Option<String>,
     #[serde(default)]
@@ -164,10 +166,6 @@ fn frame_delay(ready: bool, elapsed: Duration) -> Duration {
     } else {
         FRAME_STEP.saturating_sub(elapsed)
     }
-}
-
-fn input_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(input).map(Some)
 }
 
 pub fn render() -> Result<()> {

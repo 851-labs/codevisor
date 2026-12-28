@@ -1,0 +1,212 @@
+namespace codevisor
+
+priv fn project_session(live: bool = true) -> State {
+    let nav = Navigation {
+        project_access: true, can_add_project: live, bot_access: true
+        projects: [Project { id: "tree", name: "Tree" }]
+    }
+    let s = State { navigation: move nav, project: .Some(0), draft: Prompt.new("keep my text") }
+    s.draft.files.push("keep my file")
+    move s
+}
+
+priv fn sample_form() -> ProjectForm {
+    ProjectForm {
+        key: "panel", generation: 9, selected: .Some(0)
+        folders: [FolderSuggestion { key: "opaque", name: "Garden", path: "/chosen/Garden" }]
+    }
+}
+
+priv fn added_page() -> ProjectPage {
+    ProjectPage {
+        selected: "garden"
+        projects: [Project { id: "garden", name: "Garden" }, Project { id: "tree", name: "Tree" }]
+        can_star_projects: true, project_stars: ["tree"]
+    }
+}
+
+test "New Project follows the two General creation commands and Enter opens an isolated sheet" {
+    let s = project_session(false)
+    filtered_menu(mut s, "new")
+    assert s.commands.visible.len() >= 3
+    assert s.commands.choices[s.commands.visible[0]].target == .NewChat
+    assert s.commands.choices[s.commands.visible[1]].target == .NewBot
+    assert s.commands.choices[s.commands.visible[2]].target == .NewProject
+    let action = CommandAction.Run { version: s.commands.version, index: 2 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.menu == .AddProject && s.project_form.loading && !s.bots
+    assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].kind == .Open
+    assert s.draft.value() == "keep my text" && s.project == .Some(0)
+    let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+    assert s.menu == .AddProject
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.project == .Some(0)
+}
+
+test "a plain read-only frame offers Choose Folder on first open and keeps the 324 point sheet" {
+    let frame = Frame { navigation: Navigation { project_access: true }, new_project: true }
+    let s = project_session(false)
+    assert prepare_frame(mut s, frame)
+    assert s.menu == .AddProject && s.project_link.jobs.is_empty()
+    let scene = frame_scene(frame)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let sheet = ui.key("root").child("project-form").child("sheet")
+    assert scene.a11y.speak(project_choose_id()).contains("Choose Folder")
+    assert scene.rect_of(sheet) == .Some(ui.Rect.new(400.0, 248.0, 480.0, 324.0))
+    assert scene.focused() == project_choose_id()
+    assert !can_register_project(s)
+}
+
+test "an add project frame rejects live navigation and mixed content" {
+    let frame = Frame { navigation: Navigation {}, new_project: true }
+    let live = project_session()
+    assert !prepare_frame(mut live, frame)
+    let offline = State {}
+    assert !prepare_frame(mut offline, frame)
+    let read = project_session(false)
+    frame.draft = "another view"
+    assert !prepare_frame(mut read, frame)
+}
+
+test "native folder selection permits a single directory and never sends a registration by itself" {
+    provide { ui.desktop.Host.Memory } {
+        let s = project_session()
+        s.project_form = sample_form()
+        s.menu = .AddProject
+        let cmds = ui.Cmds.new<Msg>()
+        project_setup(mut s, 9, .Choose, mut cmds)
+        choose_project_folder(mut s)
+        assert s.project_link.jobs.is_empty() && s.project_form.selected == .Some(0)
+        let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
+        assert calls.len() == 1 && !calls[0].can_choose_files && calls[0].can_choose_directories && !calls[0].allows_multiple
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/folder/one", "/folder/two"]))
+        project_setup(mut s, 9, .Choose, mut cmds)
+        choose_project_folder(mut s)
+        assert !s.project_form.note.is_empty() && s.project_link.jobs.is_empty()
+        assert s.project_form.selected is .None && !can_register_project(s)
+        project_setup(mut s, 9, .Select { index: 0 }, mut cmds)
+        assert s.project_form.selected == .Some(0)
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/folder/🌷"]))
+        project_setup(mut s, 9, .Choose, mut cmds)
+        choose_project_folder(mut s)
+        assert s.project_form.checking && !can_register_project(s) && s.project_form.selected is .None
+        assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].kind == .Choose
+        assert s.project_link.jobs[0].payload.contains("/folder/🌷")
+        assert s.project == .Some(0) && s.navigation.projects.len() == 1
+        let failure = Reply { route: "@add-project", ok: false }
+        let job = s.project_link.jobs[0].clone()
+        finish_project_work(mut s, job, move failure, mut cmds)
+        assert s.project_form.selected is .None && !can_register_project(s)
+    }
+}
+
+test "only a matching native Add Project confirmation registers the checked path" {
+    for live in [false, true] {
+        for matches in [false, true] {
+            provide { ui.desktop.Host.Memory } {
+                let s = project_session(live)
+                s.project_form = sample_form()
+                s.menu = .AddProject
+                let cmds = ui.Cmds.new<Msg>()
+                ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/new/Apple"]))
+                project_setup(mut s, 9, .Choose, mut cmds)
+                choose_project_folder(mut s)
+                let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
+                let prompt: str = if live { "Add Project" } else { "Choose Folder" }
+                assert calls[calls.len() - 1].prompt == .Some(prompt)
+                let .Ok(job) = try s.project_link.jobs.remove(0) else { assert false; return }
+                assert job.kind == .Choose && !s.project_form.saving
+                let path: str = if matches { "/new/Apple" } else { "/changed/Apple" }
+                let row = FolderSuggestion { key: "apple", name: "Apple", path }
+                let reply = Reply {
+                    route: "@add-project", ok: true, key: "panel", chosen: "apple", folders: [move row]
+                }
+                finish_project_work(mut s, job, move reply, mut cmds)
+                assert s.project_form.confirmed_path.is_empty()
+                assert s.project_form.saving == (live && matches)
+                if live && matches {
+                    assert s.project_link.jobs.len() == 1 && s.project_link.jobs[0].kind == .Add
+                    assert s.project_link.jobs[0].payload.contains("apple")
+                } else { assert s.project_link.jobs.is_empty() }
+            }
+        }
+    }
+}
+
+test "confirmed adds open the chosen project without replacing the draft or its attachments" {
+    let s = project_session()
+    s.project_form = sample_form()
+    s.menu = .AddProject
+    let cmds = ui.Cmds.new<Msg>()
+    project_setup(mut s, 8, .Add, mut cmds)
+    assert !s.project_form.saving && s.project_link.jobs.is_empty()
+    project_setup(mut s, 9, .Add, mut cmds)
+    project_setup(mut s, 9, .Add, mut cmds)
+    project_setup(mut s, 9, .Cancel, mut cmds)
+    assert s.menu == .AddProject && s.project_form.saving && s.project_link.jobs.len() == 1
+    let job = s.project_link.jobs[0].clone()
+    assert job.payload.contains("opaque") && !job.payload.contains("/chosen")
+    let reply = Reply { route: "@add-project", ok: true, key: "panel", project_page: .Some(added_page()) }
+    finish_project_work(mut s, job, move reply, mut cmds)
+    assert s.menu == .Closed && s.workspace is .None && !s.bots && s.project == .Some(0)
+    assert s.navigation.projects[0].id == "garden" && s.navigation.can_star_projects
+    assert s.navigation.project_stars == ["tree"]
+    assert s.draft.value() == "keep my text" && s.draft.files == ["keep my file"]
+}
+
+test "a bot stays open and remaps its saved New Chat choice by identity" {
+    let s = project_session()
+    s.bots = true
+    s.menu = .AddProject
+    let cmds = ui.Cmds.new<Msg>()
+    assert accept_project(mut s, added_page(), mut cmds)
+    assert s.bots && s.menu == .Closed && s.project == .Some(1)
+    assert s.navigation.projects[1].id == "tree"
+}
+
+test "a missing registration receipt preserves the folder until Check Again confirms it" {
+    let s = project_session()
+    s.project_form = sample_form()
+    s.menu = .AddProject
+    let cmds = ui.Cmds.new<Msg>()
+    let job = ProjectJob { kind: .Add, generation: 9, payload: "" }
+    finish_project_work(mut s, job, Reply { route: "@add-project", ok: false, reason: "unconfirmed" }, mut cmds)
+    assert s.project_form.uncertain && can_register_project(s)
+    project_setup(mut s, 9, .Clear, mut cmds)
+    assert s.project_form.selected == .Some(0)
+    let page = added_page()
+    page.projects[0].unavailable = true
+    let reply = Reply { route: "@add-project", ok: true, key: "panel", project_page: .Some(move page) }
+    finish_project_work(mut s, job, move reply, mut cmds)
+    assert s.project_form.uncertain && s.navigation.projects.len() == 1
+    let again = Reply { route: "@add-project", ok: true, key: "panel", project_page: .Some(added_page()) }
+    finish_project_work(mut s, job, move again, mut cmds)
+    assert s.menu == .Closed && s.navigation.projects.len() == 2
+}
+
+test "the form defers to sidebar refresh and drains a canceled request before another sheet" {
+    let s = project_session()
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    begin_project_form(mut s, ui.Id.none(), mut cmds)
+    s.pulse.pending = true
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Err && s.project_link.pending is .None
+    s.pulse.pending = false
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first.starts_with("@add-project:")
+    assert !idle_reader(s)
+    dismiss_project_form(mut s, mut cmds)
+    begin_project_form(mut s, ui.Id.none(), mut cmds)
+    assert replies.try_send(Reply { route: "@add-project", ok: true, key: "expired" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.project_form.loading && s.project_form.key.is_empty()
+    assert requests.try_recv() is .Ok(second) && second.starts_with("@add-project:")
+    assert replies.try_send(Reply { route: "@add-project", ok: true, key: "fresh" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !s.project_form.loading && s.project_form.key == "fresh"
+}
