@@ -30,6 +30,19 @@ struct Confirmed(String);
 impl EventEmitter<Confirmed> for SectionName {}
 impl EventEmitter<DismissEvent> for SectionName {}
 
+impl SectionName {
+    fn new(name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = sheet::input(name.unwrap_or_default(), "Name", window, cx);
+        if name.is_some() {
+            input.update(cx, |field, cx| field.select_all(window, cx));
+        }
+        Self {
+            input,
+            rename: name.is_some(),
+        }
+    }
+}
+
 impl Sheet for SectionName {
     const WIDTH: f32 = 340.;
 
@@ -72,18 +85,15 @@ impl BotSidebar {
             return;
         }
         let name = match prompt {
-            SectionPrompt::Create { .. } => "",
+            SectionPrompt::Create { .. } => None,
             SectionPrompt::Rename(id) => {
                 let Some(section) = self.roster.sections.get(id) else {
                     return;
                 };
-                &section.name
+                Some(section.name.as_str())
             }
         };
-        let view = cx.new(|cx| SectionName {
-            input: sheet::input(name, "Name", window, cx),
-            rename: matches!(prompt, SectionPrompt::Rename(_)),
-        });
+        let view = cx.new(|cx| SectionName::new(name, window, cx));
         let generation = std::rc::Rc::downgrade(&self.generation);
         cx.subscribe(&view, move |sidebar, _, confirmed: &Confirmed, cx| {
             if generation.upgrade().is_none() {
@@ -140,3 +150,6 @@ impl BotSidebar {
         });
     }
 }
+
+#[cfg(all(test, feature = "ui-frames"))]
+mod tests;

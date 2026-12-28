@@ -1,0 +1,194 @@
+namespace codevisor
+
+fn section_scene() -> State {
+    let a = Workspace {
+        id: "a", project: "Alpha", name: "One", section: "section:a", heading: "First", pinnable: true
+        home: .Some(Tab { id: "home", title: "Welcome" })
+        tabs: [Tab { id: "side", title: "Garden" }]
+    }
+    let b = Workspace { id: "b", project: "Beta", name: "Two", section: "section:b", heading: "Second", pinnable: true }
+    let c = Workspace { id: "c", project: "Gamma", name: "Three", section: "list", heading: "Workspaces", pinnable: true }
+    let sections: Vec<SidebarSection> = [SidebarSection { key: "section:a", title: "First" }, SidebarSection { key: "section:b", title: "Second" }]
+    let s = State { navigation: Navigation { checkout: "Test", section_revision: "v1", sections: move sections, workspaces: [move a, move b, move c] } }
+    assert place_page(mut s, Reply { route: "side", ok: true })
+    s.drafts[0].field.insert("Remember me")
+    move s
+}
+
+fn reordered_sections() -> SectionLayout {
+    SectionLayout {
+        revision: "v2"
+        sections: [SidebarSection { key: "section:b", title: "Second" }, SidebarSection { key: "section:a", title: "First" }]
+        rows: [
+            SectionRow { id: "b", section: "section:b" }
+            SectionRow { id: "a", section: "section:a" }
+            SectionRow { id: "c", section: "list" }
+        ]
+    }
+}
+
+test "Section movement keeps keyboard traversal aligned without changing the active tab or draft" {
+    let s = section_scene()
+    let revision = s.generation
+    let history = s.visits.through
+    assert apply_sections(mut s, reordered_sections())
+    let order = sidebar_order(s)
+    assert order.len() == 3 && order[0] == 1 && order[1] == 0 && order[2] == 2
+    let groups = sidebar_sections(s)
+    assert groups[0].key == "section:b" && groups[0].rows[0] == 1 && groups[1].rows[0] == 0
+    assert s.workspace == .Some(0) && s.tab == .Some(0) && s.generation == revision && s.visits.through == history
+    assert s.drafts[0].field.value() == "Remember me"
+    let cmds = ui.Cmds.new<Msg>()
+    navigate(mut s, .Sidebar { next: false }, mut cmds)
+    assert s.workspace == .Some(0) && s.tab is .None
+    navigate(mut s, .Sidebar { next: false }, mut cmds)
+    assert s.workspace == .Some(1)
+}
+
+test "Section updates reject partial or ambiguous memberships without mutating visible rows" {
+    for k in 0..6 {
+        let s = section_scene()
+        let layout = reordered_sections()
+        if k == 0 { layout.rows[0].id = "other" }
+        if k == 1 { layout.rows[0].id = "a" }
+        if k == 2 { layout.rows[0].section = "section:other" }
+        if k == 3 { layout.sections[0].key = "section:a" }
+        if k == 4 { layout.rows = [] }
+        if k == 5 { layout.revision = "" }
+        assert !apply_sections(mut s, layout)
+        assert s.navigation.section_revision == "v1" && s.navigation.sections[0].key == "section:a"
+        assert s.navigation.workspaces[0].section == "section:a"
+    }
+}
+
+test "Removing a custom section clears its collapse flag without affecting pins or other disclosures" {
+    let s = section_scene()
+    s.navigation.pinned = ["a"]
+    s.collapsed = ["section:a", "section:b", "list"]
+    let layout = reordered_sections()
+    layout.sections = [SidebarSection { key: "section:b", title: "Second" }]
+    layout.rows[1].section = "list"
+    assert apply_sections(mut s, layout)
+    assert workspace_section(s.navigation, 0) == "pinned" && s.navigation.workspaces[0].section == "list"
+    assert s.collapsed.len() == 2 && !section_open(s, "section:b") && !section_open(s, "list")
+    s.navigation.pinned = []
+    assert workspace_section(s.navigation, 0) == "list" && workspace_rows(s, 0).visible
+    assert sidebar_sections(s)[0].title == "Second"
+}
+
+test "Section placement survives inserting a workspace beside reordered rows" {
+    let s = section_scene()
+    assert apply_sections(mut s, reordered_sections())
+    let w = Workspace { id: "four", project: "Delta", name: "Fourth", section: "section:b" }
+    let index = insert_workspace(mut s, w, "a")
+    let order = sidebar_order(s)
+    assert order.len() == 4 && order[0] == 2 && order[1] == index && order[2] == 1
+    assert s.workspace == .Some(1)
+    assert s.navigation.workspaces[order[0]].id == "b"
+    assert s.navigation.workspaces[order[2]].id == "a"
+}
+
+test "Section name validation counts surrogate pairs and refuses control characters" {
+    let title = ""
+    for _ in 0..64 { title = "${title}🌿" }
+    assert valid_section_title(title)
+    assert !valid_section_title("${title}a") && !valid_section_title("Plants\nSupplies")
+    assert !valid_section_title(" ") && !valid_section_title("")
+}
+
+test "Changes through a workspace context menu wait for a verified assignment before moving the row" {
+    for ok in [true, false] {
+        let s = section_scene()
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        let open = SidebarAction.Target { x: 95.0, y: 220.0, workspace: "b", heading: "" }
+        sidebar_action(mut s, move open, mut cmds)
+        sidebar_action(mut s, .Enter { page: .Destinations }, mut cmds)
+        choose_sidebar_option(mut s, .Destinations, "list", mut cmds)
+        assert s.section.write is .Some(c) && c.workspace == "b" && c.action == "assign" && c.key == "list"
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(request) && request.starts_with("@section:") && request.contains("v1")
+        dismiss_menu(mut s, mut cmds)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert s.menu == .SidebarOptions && !(requests.try_recv() is .Ok(_))
+        assert s.navigation.workspaces[1].section == "section:b"
+        let layout = SectionLayout {
+            revision: "v2", sections: s.navigation.sections.clone()
+            rows: [SectionRow { id: "a", section: "section:a" }, SectionRow { id: "b", section: "list" }, SectionRow { id: "c", section: "list" }]
+        }
+        let result = Reply { route: "@section", ok: true, key: if ok { "list" } else { "section:b" }, layout: .Some(move layout) }
+        assert replies.try_send(move result) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert s.menu == .Closed && s.navigation.section_error == !ok && s.section.write is .None
+        let expected = if ok { "list" } else { "section:b" }
+        assert s.navigation.workspaces[1].section == expected && s.workspace == .Some(0) && s.tab == .Some(0)
+        assert s.drafts[0].field.value() == "Remember me"
+    }
+}
+
+test "Section creation from an inactive workspace retains the edit on failure and retries with the same owner" {
+    let s = section_scene()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    sidebar_action(mut s, .Target { x: 90.0, y: 230.0, workspace: "b", heading: "" }, mut cmds)
+    sidebar_action(mut s, .Enter { page: .Destinations }, mut cmds)
+    choose_sidebar_option(mut s, .Destinations, "create", mut cmds)
+    s.section.input.set("  Temporary  ")
+    let serial = s.section.serial
+    for attempt in 0..2 {
+        sidebar_action(mut s, .SaveName { serial }, mut cmds)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(packet) && packet.starts_with("@section:") && packet.contains("Temporary")
+        assert s.section.write is .Some(c) && c.workspace == "b" && c.action == "create"
+        let layout = SectionLayout {
+            revision: "v2"
+            sections: [
+                SidebarSection { key: "section:a", title: "First" }, SidebarSection { key: "section:b", title: "Second" }
+                SidebarSection { key: "section:local-c", title: "Temporary" }
+            ]
+            rows: [SectionRow { id: "a", section: "section:a" }, SectionRow { id: "b", section: "section:local-c" }, SectionRow { id: "c", section: "list" }]
+        }
+        let reply = Reply { route: "@section", ok: attempt == 1, key: "section:local-c", layout: .Some(move layout) }
+        assert replies.try_send(move reply) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        if attempt == 0 {
+            assert s.section.phase == .Failed && s.section.input.value == "  Temporary  " && section_name_valid(s)
+            assert s.navigation.sections.len() == 2
+        }
+    }
+    assert s.navigation.sections.len() == 3 && s.navigation.workspaces[1].section == "section:local-c"
+    assert s.menu == .Closed && s.section.write is .None && s.workspace == .Some(0)
+}
+
+test "A section move requires the requested neighboring placement before adopting a new revision" {
+    for applied in [false, true] {
+        let s = section_scene()
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        sidebar_action(mut s, .Target { x: 55.0, y: 100.0, workspace: "", heading: "section:a" }, mut cmds)
+        choose_sidebar_option(mut s, .Root, "down", mut cmds)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(request) && request.contains("down")
+        let layout = reordered_sections()
+        if !applied {
+            layout.sections.swap(0, 1)
+            layout.rows.swap(0, 1)
+        }
+        let reply = Reply { route: "@section", ok: true, key: "section:a", layout: .Some(move layout) }
+        assert replies.try_send(move reply) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert s.navigation.section_error == !applied
+        assert (s.navigation.section_revision == "v2") == applied
+        assert (s.navigation.sections[0].key == "section:b") == applied
+        assert s.drafts[0].field.value() == "Remember me"
+    }
+}

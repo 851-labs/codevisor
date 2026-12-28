@@ -178,6 +178,7 @@ fn insert_workspace(mut s: State, workspace: Workspace, before: str) -> u64 {
        s.navigation.workspaces[index].heading == workspace.heading {
         s.navigation.workspaces[index].heading = ""
     }
+    if !workspace.archived { insert_section_row(mut s.navigation, workspace.id, before) }
     s.navigation.workspaces.push(workspace.clone())
     let i = count
     while i > index {

@@ -76,15 +76,15 @@ fn rename_current(s: State) -> bool {
     row.rename && row.id == s.rename.id && row.name == s.rename.before
 }
 
-fn valid_name(name: str) -> bool {
-    if name.is_empty() || name.len() > 768 { return false }
+fn valid_name(name: str, limit: u64 = 256) -> bool {
+    if name.is_empty() || name.len() > limit * 3 { return false }
     let units = 0u64
     for i in 0..name.len() {
         let b = name.byte(i)
         if b < 32u8 || b == 127u8 || (b == 194u8 && name.byte(i + 1) < 160u8) { return false }
         if b < 128u8 || b >= 192u8 { units += if b >= 240u8 { 2u64 } else { 1u64 } }
     }
-    units <= 256
+    units <= limit
 }
 
 fn can_rename(s: State) -> bool {

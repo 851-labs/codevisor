@@ -15,6 +15,8 @@ desktop-callbacks = { path = "../callbacks" }
 gpui.workspace = true
 gpui-base.workspace = true
 gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+uuid.workspace = true
 desktop-core.workspace = true
 icu_normalizer = "2"
 serde.workspace = true

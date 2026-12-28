@@ -1,0 +1,149 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum SidebarOperation {
+    NewSection, Rename, Up, Down, Delete, Assign, Pin, Unpin, RenameWorkspace, Archive, Submenu
+}
+
+struct SidebarOption {
+    key: str
+    title: str
+    glyph: str = ""
+    operation: SidebarOperation
+    child: SidebarPage = .Root
+    divider: bool = false
+    enabled: bool = true
+    checked: bool = false
+}
+
+priv fn create_option(nav: Navigation, divider: bool) -> SidebarOption {
+    SidebarOption {
+        key: "create", title: "New Section…", glyph: "folder.badge.plus"
+        operation: .NewSection, divider, enabled: nav.sections.len() < 128
+    }
+}
+
+priv fn destinations(nav: Navigation, workspace: str) -> Vec<SidebarOption> {
+    let .Some(i) = active_workspace_index(nav, workspace) else { return [] }
+    let current = nav.workspaces[i].section
+    let rows = Vec.new<SidebarOption>()
+    rows.push(SidebarOption { key: "list", title: "No Section", operation: .Assign, checked: current == "list" })
+    for item in nav.sections {
+        let first = rows.len() == 1
+        rows.push(SidebarOption {
+            key: item.key.clone(), title: item.title.clone()
+            operation: .Assign, divider: first, checked: item.key == current
+        })
+    }
+    rows.push(create_option(nav, true))
+    move rows
+}
+
+priv fn heading_options(nav: Navigation, heading: str) -> Vec<SidebarOption> {
+    let .Some(i) = custom_index(nav.sections, heading) else { return [] }
+    [
+        SidebarOption { key: "rename", title: "Rename Section…", glyph: "pencil", operation: .Rename }
+        SidebarOption { key: "up", title: "Move Up", glyph: "arrow.up", operation: .Up, enabled: i > 0 }
+        SidebarOption { key: "down", title: "Move Down", glyph: "arrow.down", operation: .Down, enabled: i + 1 < nav.sections.len() }
+        SidebarOption { key: "delete", title: "Delete Section", glyph: "trash", operation: .Delete, divider: true }
+    ]
+}
+
+priv fn workspace_options(s: State, id: str) -> Vec<SidebarOption> {
+    let .Some(i) = active_workspace_index(s.navigation, id) else { return [] }
+    let row = s.navigation.workspaces[i]
+    if !row.pinnable { return [] }
+    let pinned = has_pin(s.navigation.pinned, id)
+    let choices = Vec.new<SidebarOption>()
+    choices.push(SidebarOption {
+        key: "pin", title: if pinned { "Unpin" } else { "Pin" }, glyph: if pinned { "pin.slash" } else { "pin" }
+        operation: if pinned { .Unpin } else { .Pin }, enabled: s.pin is .None
+    })
+    if s.workspace == .Some(i) && row.rename {
+        choices.push(SidebarOption { key: "rename", title: "Rename", glyph: "pencil", operation: .RenameWorkspace })
+    }
+    choices.push(SidebarOption {
+        key: "move", title: "Move to Section", glyph: "folder", child: .Destinations
+        operation: .Submenu, divider: true
+    })
+    if s.workspace == .Some(i) && row.archive_control && s.opening is .None {
+        choices.push(SidebarOption { key: "archive", title: "Archive", glyph: "archivebox", operation: .Archive, divider: true })
+    }
+    move choices
+}
+
+fn sidebar_options(s: State, page: SidebarPage) -> Vec<SidebarOption> {
+    if page == .Destinations { return destinations(s.navigation, s.section.workspace) }
+    if page != .Root { return [] }
+    if !s.section.heading.is_empty() { return heading_options(s.navigation, s.section.heading) }
+    if !s.section.workspace.is_empty() { return workspace_options(s, s.section.workspace) }
+    let choices = Vec.new<SidebarOption>()
+    let create = sections_available(s)
+    if create { choices.push(create_option(s.navigation, false)) }
+    choices.push(SidebarOption {
+        key: "grouping", title: "Grouping", glyph: "rectangle.3.group"
+        operation: .Submenu, child: .Grouping, divider: create
+    })
+    choices.push(SidebarOption {
+        key: "properties", title: "Properties", glyph: "list.bullet"
+        operation: .Submenu, child: .Properties
+    })
+    move choices
+}
+
+fn menu_has_page(s: State, page: SidebarPage) -> Option<u64> {
+    if page == .Root { return .None }
+    let options = sidebar_options(s, .Root)
+    for i in 0..options.len() {
+        if options[i].child == page { return .Some(i) }
+    }
+    .None
+}
+
+fn choose_sidebar_option(mut s: State, page: SidebarPage, key: str, mut cmds: ui.Cmds<Msg>) {
+    if !current_sections(s) || s.picker.sidebar != page { return }
+    for item in sidebar_options(s, page) {
+        if item.key != key || !item.enabled { continue }
+        let heading = s.section.heading.clone()
+        let owner = s.section.workspace.clone()
+        let origin = s.commands.origin
+        match item.operation {
+            .NewSection | .Rename => edit_section(mut s, mut cmds)
+            .Up | .Down | .Delete => queue_section(mut s, key, heading, "", mut cmds)
+            .Assign => queue_section(mut s, "assign", key, "", mut cmds)
+            .Pin | .Unpin => {
+                dismiss_sidebar_menu(mut s, mut cmds)
+                change_row_pin(mut s, owner, item.operation == .Pin)
+            }
+            .RenameWorkspace => {
+                dismiss_sidebar_menu(mut s, mut cmds)
+                begin_rename(mut s, owner, origin, mut cmds)
+            }
+            .Archive => {
+                dismiss_sidebar_menu(mut s, mut cmds)
+                begin_archive(mut s, owner, false, origin, mut cmds)
+            }
+            .Submenu => {}
+        }
+        return
+    }
+}
+
+fn move_sidebar_choice(mut s: State, next: bool) {
+    let page = s.picker.sidebar
+    let rows = sidebar_options(s, page)
+    let count = match page {
+        .Root | .Destinations => rows.len()
+        .Grouping => SIDEBAR_CHOICES.len()
+        .Properties => SIDEBAR_PROPERTIES.len()
+    }
+    if count == 0 { return }
+    let active = s.picker.active ?? (if next { count - 1 } else { 0u64 })
+    for _ in 0..count {
+        active = (active + (if next { 1 } else { count - 1 })) % count
+        if rows.is_empty() || rows[active].enabled {
+            s.picker.active = .Some(active)
+            s.picker.reveal = true
+            return
+        }
+    }
+}

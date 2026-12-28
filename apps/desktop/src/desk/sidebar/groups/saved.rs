@@ -18,15 +18,23 @@ impl<'a> Memberships<'a> {
             .collect();
         let mut ambiguous = HashSet::new();
         if !sections.items.is_empty() && sources.len() + saved.len() > 1 {
-            let live = sources
-                .iter()
-                .flat_map(|s| s.nav.workspaces.iter().map(|ws| &ws.id));
-            let cached = saved
-                .iter()
-                .flat_map(|offer| offer.rows().iter().map(|row| &row.id));
-            let mut known = HashSet::new();
-            for id in live.chain(cached) {
-                if !known.insert(id.to_ascii_lowercase()) {
+            let live = sources.iter().flat_map(|source| {
+                source
+                    .nav
+                    .workspaces
+                    .iter()
+                    .map(move |ws| (&source.machine.id, &ws.id))
+            });
+            let cached = saved.iter().flat_map(|offer| {
+                let server = &offer.owner().server;
+                offer.rows().iter().map(move |row| (server, &row.id))
+            });
+            let mut owners = HashMap::new();
+            for (server, id) in live.chain(cached) {
+                if owners
+                    .insert(id.to_ascii_lowercase(), server)
+                    .is_some_and(|other| other != server)
+                {
                     ambiguous.insert(id.to_ascii_lowercase());
                 }
             }

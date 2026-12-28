@@ -12,6 +12,7 @@ struct Reading {
     visible: bool = false
     revealed: u64 = 0
     sidebar: str = ""
+    section_revision: str = ""
     grouping: SidebarGrouping = .Flat
     pinned: bool = false
     opening_bottom: Option<f32> = .None
@@ -154,10 +155,11 @@ fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> b
     } else { "new" }
     let pinned = !s.bots && s.workspace is .Some(i) && has_pin(s.navigation.pinned, s.navigation.workspaces[i].id)
     let grouping = sidebar_grouping(s)
-    if reading.sidebar == key && reading.pinned == pinned && reading.grouping == grouping { return false }
+    if reading.sidebar == key && reading.pinned == pinned && reading.grouping == grouping && reading.section_revision == s.navigation.section_revision { return false }
     let .Some(changed) = reveal_row(port, key, 8.0, false, mut scene) else { return false }
     reading.pinned = pinned
     reading.grouping = grouping
+    reading.section_revision = s.navigation.section_revision.clone()
     reading.sidebar = key.clone()
     changed
 }
@@ -210,7 +212,7 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     if follow_history(mut reading, mut s, mut scene) || sidebar || files || editor || companion || source || ring || anchored || selection || fitted {
         kind = scene.step_host_with(s, mut window, draw)
     }
-    if follow_bot_options(mut s.bot_form, mut scene) || follow_commands(mut s, mut scene) || follow_tab(mut s, mut scene) || follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }
+    if follow_sections(mut s, mut scene) || follow_bot_options(mut s.bot_form, mut scene) || follow_commands(mut s, mut scene) || follow_tab(mut s, mut scene) || follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }
     kind
 }
 

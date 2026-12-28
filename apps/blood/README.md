@@ -57,6 +57,10 @@ Go to Bot works from both Code and Bots, including bots in collapsed sections. F
 
 In a workspace, choose Pin Workspace or Unpin Workspace from Command-K. Blood picks up the worktree server’s pins on launch. Your changes stay in `tmp/blood/profile/workspace-pins.json` for this checkout and take precedence over that workspace’s synced preference. Unpinning returns a row to its original section. The active tab stays selected.
 
+Right-click an empty part of the workspace sidebar to create a section. Right-click a workspace and choose Move to Section to put it in an existing or new section, or choose No Section. Right-click a heading to rename, move or delete it. Deleting a section keeps its workspaces. A pinned workspace stays under Pinned until you unpin it.
+
+Blood reads the server’s section list on launch. In both `--worktree` and `--worktree --live`, these section edits stay in `tmp/blood/profile/workspace-sections.json` for this checkout. They do not change the server or other clients.
+
 With `--live`, choose **Rename Workspace…** in Command-K. Type the new name and press Return, or press Escape to cancel. Saving updates the workspace and its main chat on the local worktree server. Side chats retain their own titles. The client checks for changed ownership and names before writing. The server cannot reject an intervening edit between that check and the write.
 
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.

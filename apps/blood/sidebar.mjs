@@ -1,3 +1,7 @@
+import { pinPanel } from "./pin-panel.mjs"
+import { sectionPanel } from "./section-panel.mjs"
+import { assignProjectGroups, sidebarGrouping, sidebarProperties } from "./sidebar-groups.mjs"
+import { workspacePins } from "./workspace-pins.mjs"
 import { projectNavigation, unique, workspaceGit, workspaceSessions } from "./workspaces.mjs"
 import { read as readLocal } from "./worktree-http.mjs"
 
@@ -13,6 +17,16 @@ export async function readSidebar(port, frame) {
       : null
   ])
   return { navigation, sections, preferences, roster }
+}
+
+export function prepareSidebar(context, { preferences, roster, sections }) {
+  const { repo, info, navigation, view } = context
+  view.grouping = sidebarGrouping(info, preferences, roster)
+  view.row_details = sidebarProperties(preferences)
+  assignProjectGroups(view.workspaces, info, navigation, preferences, view.projects)
+  const pins = pinPanel({ ...context, preferences, store: workspacePins(repo) })
+  const groups = sectionPanel({ ...context, sections })
+  return { pins, groups }
 }
 
 const route = "@sidebar"

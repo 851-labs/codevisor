@@ -21,9 +21,12 @@ fn workspace_order(nav: Navigation) -> Vec<u64> {
             }
         }
     }
+    for id in nav.section_order {
+        if active_workspace_index(nav, id) is .Some(i) && workspace_section(nav, i) != "pinned" { order.push(i) }
+    }
     for i in 0..nav.workspaces.len() {
         let w = nav.workspaces[i]
-        if w.archived || !w.pinnable || !has_pin(nav.pinned, w.id) { order.push(i) }
+        if w.archived || (!has_pin(nav.section_order, w.id) && (!w.pinnable || !has_pin(nav.pinned, w.id))) { order.push(i) }
     }
     move order
 }
@@ -36,6 +39,7 @@ fn workspace_section(nav: Navigation, i: u64) -> str {
 
 fn section_title(nav: Navigation, key: str) -> str {
     if key == "pinned" { return "Pinned" }
+    for item in nav.sections { if item.key == key { return item.title.clone() } }
     for w in nav.workspaces {
         if w.section == key && !w.heading.is_empty() { return w.heading.clone() }
     }
@@ -58,22 +62,29 @@ fn pin_command(s: State, mut items: Vec<CommandChoice>) {
 fn change_pin(mut s: State, id: str, pinned: bool) {
     if s.bots || s.menu != .Closed || s.pin is .Some { return }
     let .Some(i) = s.workspace else { return }
-    let w = s.navigation.workspaces[i]
-    if w.archived || !w.pinnable || id.is_empty() || id != w.id || has_pin(s.navigation.pinned, id) == pinned { return }
+    if s.navigation.workspaces[i].id == id { change_row_pin(mut s, id, pinned) }
+}
+
+fn change_row_pin(mut s: State, id: str, pinned: bool) {
+    if s.bots || s.menu != .Closed || s.pin is .Some || id.is_empty() { return }
+    let .Some(i) = active_workspace_index(s.navigation, id) else { return }
+    if !s.navigation.workspaces[i].pinnable || has_pin(s.navigation.pinned, id) == pinned { return }
     s.pin = .Some(PinWrite { change: PinChange { id: id.clone(), pinned } })
 }
 
 fn profile_queued(s: State) -> bool {
-    s.settings.server.queued || s.settings.server.pending ||
+    s.section.write is .Some || s.settings.server.queued || s.settings.server.pending ||
     s.settings.write is .Some || s.project_star is .Some || s.favorite is .Some || s.pin is .Some || rename_queued(s) || archive_queued(s) || updates_queued(s)
 }
 
 fn profile_pending(s: State) -> bool {
-    s.settings.server.pending || s.settings.pending || (s.project_star is .Some(w) && w.pending) || s.updates.pending || s.archive.pending || s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
+    s.section.phase == .Saving || s.settings.server.pending || s.settings.pending || (s.project_star is .Some(w) && w.pending) || s.updates.pending || s.archive.pending || s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
 }
 
 fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.settings.pending || (s.settings.write is .Some && !profile_pending(s)) {
+    if s.section.phase == .Saving || (s.section.write is .Some && !profile_pending(s)) {
+        section_tick(mut s, requests, replies, tick, mut cmds)
+    } else if s.settings.pending || (s.settings.write is .Some && !profile_pending(s)) {
         preferences_tick(mut s.settings, requests, replies, tick, mut cmds)
     } else if s.settings.server.pending || (s.settings.server.queued && !profile_pending(s)) {
         server_tick(mut s.settings, requests, replies, tick, mut cmds)

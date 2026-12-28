@@ -32,7 +32,36 @@ function section(title, position) {
   return { name, position, rows: [] }
 }
 
-export function workspaceSections(workspaces, document) {
+function applySections(groups, preferences) {
+  if (!preferences) return
+  for (const key of preferences.removed) groups.delete(key)
+  for (const { key, title } of preferences.titles) {
+    const group = groups.get(key)
+    if (group) group.name = title
+  }
+  for (const { key, title } of preferences.created) {
+    if (!groups.has(key)) groups.set(key, { name: title, rows: [] })
+  }
+}
+
+function ordered(groups, preferences) {
+  const sorted = Array.from(groups).toSorted(([a, left], [b, right]) => {
+    if (!left.position || !right.position) return Number(!!right.position) - Number(!!left.position)
+    if (left.position === right.position) return a.localeCompare(b)
+    return left.position < right.position ? -1 : 1
+  })
+  if (!preferences?.order.length) return sorted
+  const known = preferences.order.filter((id) => groups.has(id))
+  const slots = new Set(known)
+  let index = 0
+  return sorted.map((entry) => {
+    if (!slots.has(entry[0])) return entry
+    const key = known[index++]
+    return [key, groups.get(key)]
+  })
+}
+
+export function workspaceSections(workspaces, document, preferences, keys) {
   const records = latest(document)
   const groups = new Map()
   for (const [key, item] of records) {
@@ -40,18 +69,18 @@ export function workspaceSections(workspaces, document) {
     const group = section(item.value?.name, item.value?.position)
     if (group) groups.set(key, group)
   }
+  applySections(groups, preferences)
+  const members = new Map(preferences?.members.map((item) => [item.key, item.section]))
   const rest = []
   for (const workspace of workspaces) {
     const membership = records.get("member:" + workspace.id.toLowerCase())
     const id = membership?.deleted ? null : membership?.value?.section
-    const group = typeof id === "string" ? groups.get("section:" + id.toLowerCase()) : null
+    const inherited = typeof id === "string" ? "section:" + id.toLowerCase() : "list"
+    const group = groups.get(members.get(keys?.get(workspace.id)) ?? inherited)
     const rows = group?.rows ?? rest
     rows.push(workspace)
   }
-  const sorted = Array.from(groups).toSorted(([a, left], [b, right]) => {
-    if (left.position === right.position) return a.localeCompare(b)
-    return left.position < right.position ? -1 : 1
-  })
+  const sorted = ordered(groups, preferences)
   const sections = []
   const result = []
   for (const [key, group] of [...sorted, ["list", { name: "Workspaces", rows: rest }]]) {

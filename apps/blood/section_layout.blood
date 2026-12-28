@@ -1,0 +1,99 @@
+namespace codevisor
+
+@derive(std.Json) struct SectionRow { id: str, section: str }
+@derive(std.Json) struct SectionLayout {
+    revision: str
+    sections: Vec<SidebarSection>
+    rows: Vec<SectionRow>
+}
+
+fn valid_section_title(title: str) -> bool {
+    valid_name(title, 128) && std.text.trim(title) == title
+}
+
+fn active_workspace_index(nav: Navigation, id: str) -> Option<u64> {
+    let .Some(stop) = workspace_stop(nav, id, .None, false) else { return .None }
+    let .Some(i) = stop.workspace else { return .None }
+    if nav.workspaces[i].archived { .None } else { .Some(i) }
+}
+
+fn custom_index(sections: Vec<SidebarSection>, key: str) -> Option<u64> {
+    for i in 0..sections.len() {
+        if sections[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+fn forget_section_row(mut order: Vec<str>, id: str) {
+    for i in 0..order.len() {
+        if order[i] == id {
+            let _ = order.remove(i) ?? ""
+            return
+        }
+    }
+}
+
+fn insert_section_row(mut nav: Navigation, id: str, before: str) {
+    if nav.section_order.is_empty() { return }
+    let pos = nav.section_order.len()
+    nav.section_order.push(id.clone())
+    if !has_pin(nav.section_order, before) { return }
+    while pos > 0 {
+        let found = nav.section_order[pos - 1] == before
+        nav.section_order.swap(pos, pos - 1)
+        if found { return }
+        pos -= 1
+    }
+}
+
+priv fn layout_indices(nav: Navigation, layout: SectionLayout) -> Option<Vec<u64>> {
+    if layout.revision.is_empty() || layout.sections.len() > 256 { return .None }
+    for i in 0..layout.sections.len() {
+        let item = layout.sections[i]
+        if !item.key.starts_with("section:") || item.key.len() <= 8 || !valid_section_title(item.title) ||
+            custom_index(layout.sections, item.key) != .Some(i) { return .None }
+    }
+    let count = 0u64
+    for w in nav.workspaces { if !w.archived { count += 1 } }
+    if layout.rows.len() != count { return .None }
+    let indices = Vec.new<u64>()
+    let last = 0u64
+    for entry in layout.rows {
+        let .Some(i) = active_workspace_index(nav, entry.id) else { return .None }
+        for index in indices { if index == i { return .None } }
+        let rank = if entry.section == "list" { layout.sections.len() } else {
+            let .Some(j) = custom_index(layout.sections, entry.section) else { return .None }
+            j
+        }
+        if rank < last { return .None }
+        last = rank
+        indices.push(i)
+    }
+    .Some(move indices)
+}
+
+fn apply_sections(mut s: State, layout: SectionLayout) -> bool {
+    let .Some(indices) = layout_indices(s.navigation, layout) else { return false }
+    s.navigation.sections = layout.sections.clone()
+    s.navigation.section_revision = layout.revision.clone()
+    s.navigation.section_order = []
+    for j in 0..indices.len() {
+        let i = indices[j]
+        let entry = layout.rows[j]
+        let first = j == 0 || layout.rows[j - 1].section != entry.section
+        let heading = if !first { "" } else if entry.section == "list" { "Workspaces" } else {
+            section_title(s.navigation, entry.section)
+        }
+        s.navigation.workspaces[i].heading = move heading
+        s.navigation.workspaces[i].section = entry.section.clone()
+        s.navigation.section_order.push(entry.id.clone())
+    }
+    let j = s.collapsed.len()
+    while j > 0 {
+        j -= 1
+        if s.collapsed[j].starts_with("section:") && custom_index(layout.sections, s.collapsed[j]) is .None {
+            let _ = s.collapsed.remove(j) ?? ""
+        }
+    }
+    true
+}

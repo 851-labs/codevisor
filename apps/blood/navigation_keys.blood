@@ -75,6 +75,10 @@ fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, p
             weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 11.0, 16.0, 2, s.colors.subtitle)
         }
     }
+    if !s.bots && !s.navigation.section_revision.is_empty() && section.starts_with("section:") {
+        let heading = section.clone()
+        v.on_input(|move event| section_context(move event, heading, ""))
+    }
 }
 
 fn workspace_keys(mut v: ui.View<Msg>, field: bool) {

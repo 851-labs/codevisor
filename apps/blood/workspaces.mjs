@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+
 import { documentRoute, documentTab } from "./documents.mjs"
 import { chatCheckout } from "./inspector.mjs"
 import { validId } from "./records.mjs"
@@ -190,6 +192,37 @@ function closedChat(workspace, candidates = []) {
   const assigned = candidates.filter((session) => assignedChat(session, workspace))
   if (assigned.length === 1) return assigned[0]
   return assigned.find((session) => session.id === workspace.mainSessionId)
+}
+
+function stamp(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 128
+}
+
+export function workspaceKeys(info, navigation, rows) {
+  const projects = new Map(unique(navigation.projects).map((p) => [p.id, p]))
+  const workspaces = new Map(unique(navigation.workspaces).map((w) => [w.id, w]))
+  const sessions = new Map(unique(navigation.sessions ?? []).map((s) => [s.id, s]))
+  const result = new Map()
+  for (const row of rows) {
+    const w = workspaces.get(row.id)
+    const p = projects.get(w?.projectId)
+    if (
+      !w ||
+      w.serverId !== info.id ||
+      w.isArchived !== false ||
+      w.archivedAt ||
+      !stamp(w.createdAt) ||
+      !p ||
+      p.isBot ||
+      !stamp(p.createdAt)
+    )
+      continue
+    const main = sessions.get(w.mainSessionId ?? row.home?.id)
+    if (main && ownedChat(main)) continue
+    const identity = [info.id, info.machineId, p.id, p.createdAt, w.id, w.createdAt]
+    result.set(w.id, createHash("sha256").update(JSON.stringify(identity)).digest("hex"))
+  }
+  return result
 }
 
 export function ownedChat(session) {

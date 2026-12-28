@@ -1,9 +1,13 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum SidebarPage { Root, Grouping, Properties }
+@derive(Copy, Eq) enum SidebarPage { Root, Grouping, Properties, Destinations }
 
 enum SidebarAction {
     Open { x: f32, y: f32 }
+    Target { x: f32, y: f32, heading: str, workspace: str }
+    Choose { serial: u64, page: SidebarPage, key: str }
+    EditName { serial: u64, change: ui.FieldChange }
+    SaveName { serial: u64 }
     NewChat { index: u64, key: str, project: str, generation: u64 }
     Enter { page: SidebarPage }
     Back
@@ -83,11 +87,43 @@ fn sidebar_context(move ev: ui.InputEvent) -> ui.Reply<Msg> {
     .Pass
 }
 
+fn section_context(move ev: ui.InputEvent, heading: str, workspace: str) -> ui.Reply<Msg> {
+    if !(ev.kind is .Down { button: .Right, .. }) { return .Pass }
+    let action = SidebarAction.Target {
+        x: ev.rect.x + ev.x, y: ev.rect.y + ev.y, heading: heading.clone(), workspace: workspace.clone()
+    }
+    .Send(.SidebarMenu { action: move action })
+}
+
 fn dismiss_sidebar_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .SidebarOptions { return }
+    if s.menu != .SidebarOptions || s.section.write is .Some { return }
+    let same = s.section.generation == s.generation
     s.menu = .Closed
     s.picker = Picker {}
-    restore_command_focus(s, s.commands.origin, true, mut cmds)
+    s.section = SectionMenu { serial: s.section.serial }
+    restore_command_focus(s, s.commands.origin, same, mut cmds)
+}
+
+priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || !can_change_sidebar(s) || showing_picture(s) { return }
+    let targeted = !heading.is_empty() || !workspace.is_empty()
+    if targeted {
+        if !sections_available(s) { return }
+        if !heading.is_empty() {
+            if !workspace.is_empty() || custom_index(s.navigation.sections, heading) is .None { return }
+        } else {
+            let .Some(i) = active_workspace_index(s.navigation, workspace) else { return }
+            if !s.navigation.workspaces[i].pinnable { return }
+        }
+    }
+    s.section = SectionMenu {
+        serial: s.section.serial + 1, generation: s.generation, revision: s.navigation.section_revision.clone()
+        heading: heading.clone(), workspace: workspace.clone()
+    }
+    s.menu = .SidebarOptions
+    let active: Option<u64> = if !sections_available(s) { .Some(0) } else { .None }
+    s.picker = Picker { anchor: .Some(ui.Rect.new(x, y, 0.0, 0.0)), active }
+    cmds.focus(ui.Id.none())
 }
 
 fn sidebar_action(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Msg>) {
@@ -100,32 +136,35 @@ fn sidebar_action(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Ms
         return
     }
     if action is .Open { x, y } {
-        if s.menu != .Closed || !can_change_sidebar(s) || showing_picture(s) { return }
-        s.menu = .SidebarOptions
-        s.picker = Picker { anchor: .Some(ui.Rect.new(x, y, 0.0, 0.0)), active: .Some(0) }
-        cmds.focus(ui.Id.none())
+        open_sidebar_menu(mut s, x, y, "", "", mut cmds)
         return
     }
-    if s.menu != .SidebarOptions { return }
-    let current = s.picker.sidebar
-    let count = match current {
-        .Root => 2u64
-        .Grouping => SIDEBAR_CHOICES.len()
-        .Properties => SIDEBAR_PROPERTIES.len()
+    if action is .Target { x, y, heading, workspace } {
+        open_sidebar_menu(mut s, x, y, heading, workspace, mut cmds)
+        return
     }
-    let active = s.picker.active ?? 0
+    if s.menu != .SidebarOptions || s.section.write is .Some { return }
+    if s.section.prompt { section_input(mut s, move action, mut cmds); return }
+    let current = s.picker.sidebar
     match move action {
-        .Open { .. } | .NewChat { .. } => {}
-        .Enter { page } => if page != .Root && page != current {
+        .Open { .. } | .Target { .. } | .NewChat { .. } | .EditName { .. } | .SaveName { .. } => {}
+        .Choose { serial, page, key } => if serial == s.section.serial {
+            choose_sidebar_option(mut s, page, key, mut cmds)
+        }
+        .Enter { page } => if page != current && menu_has_page(s, page) is .Some {
             s.picker.sidebar = page
             s.picker.active = .Some(0)
+            s.picker.reveal = true
         }
         .Back => {
             s.picker.sidebar = .Root
-            s.picker.active = if current == .Properties { .Some(1) } else { .Some(0) }
+            s.picker.active = menu_has_page(s, current)
         }
-        .Hover { page, index } => if page == current && index < count { s.picker.active = .Some(index) }
-        .Move { next } => s.picker.active = .Some((active + (if next { 1 } else { count - 1 })) % count)
+        .Hover { page, index } => if page == current || page == .Root {
+            s.picker.sidebar = page
+            s.picker.active = .Some(index)
+        }
+        .Move { next } => move_sidebar_choice(mut s, next)
         .Select { by } => if current == .Grouping && by != .Automatic {
             dismiss_sidebar_menu(mut s, mut cmds)
             change_grouping(mut s, by)
