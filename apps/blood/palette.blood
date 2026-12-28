@@ -12,6 +12,7 @@ struct Palette {
     secondary_label: u32 = 0x878787
     detail: u32 = 0x808080
     action: u32 = 0x007aff
+    text_link: u32 = 0x0068da
     accent: u32 = 0x087fff
     destructive: u32 = 0xff3b30
     failure: u32 = 0xb83832
@@ -64,13 +65,13 @@ struct Palette {
     file_line: u32 = 0xe5f1ff
     overflow: u32 = 0xa8a8a8
     bubble: u32 = 0xeeeeee
-    quote: u32 = 0xd5d5d5
-    quote_icon: u32 = 0x6f6f6f
+    quote: u32 = 0xd1d1d1
+    quote_icon: u32 = 0x848484
     highlight: u32 = 0xfff2b7
     rail: u32 = 0xd9d9d9
     rule: u32 = 0xd8d8d8
-    tool: u32 = 0xefefef
-    tool_detail: u32 = 0x494949
+    tool: u32 = 0xf0f0f0
+    tool_detail: u32 = 0x474747
     code: u32 = 0xf0f0f0
     fence: u32 = 0xf0f0f0
     fence_rule: u32 = 0xd8d8d8
@@ -99,6 +100,7 @@ fn palette(dark: bool) -> Palette {
         secondary_label: 0xa9a9b1
         detail: 0x9d9da5
         action: 0x0a84ff
+        text_link: 0x419cff
         accent: 0x409cff
         destructive: 0xff453a
         failure: 0xff716b

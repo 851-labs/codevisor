@@ -1,9 +1,10 @@
 use crate::render::MessageStyle;
-use gpui::{App, FontWeight, IntoElement, Window, div, prelude::*, px};
+use desktop_ui::typography::SYSTEM_MEDIUM;
+use gpui::{App, FontWeight, Window, div, prelude::*, px};
 use gpui_base::text::{
-    MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node,
+    InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
+    MarkdownPlugin, markdown_ast::Node,
 };
-use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 use std::sync::LazyLock;
 
@@ -55,30 +56,54 @@ impl MarkdownPlugin for QuoteBadge {
         Some(MarkdownNode::new(self.name(), label.clone()).text(format!("“{label}”")))
     }
 
-    fn render(&self, node: &MarkdownNode, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        context: &InlineRenderContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
         let label = node.data::<String>().cloned().unwrap_or_default();
         let ink = self.0.ink(desktop_ui::material::label(cx));
-        desktop_ui::row()
+        let mut style = context.text_style().clone();
+        let line = window.text_system().shape_line(
+            " ".into(),
+            context.font_size(),
+            &[style.to_run(1)],
+            None,
+        );
+        let baseline = (context.line_height() + line.ascent - line.descent) / 2.;
+        style.font_weight = SYSTEM_MEDIUM;
+        let width = window
+            .text_system()
+            .layout_line(&label, px(12.), &[style.to_run(label.len())], None)
+            .width
+            .ceil()
+            .min(px(TITLE_LIMIT));
+        let badge = desktop_ui::row()
             .h(px(BADGE_HEIGHT))
             .px(px(6.))
             .gap(px(4.))
             .rounded(px(5.))
             .bg(ink.opacity(0.12))
             .child(
-                desktop_ui::system_icon("text.quote", IconName::Quote, 14)
-                    .points(10)
+                desktop_ui::system_icon("text.quote", IconName::Quote, 13)
+                    .points(10.2)
+                    .natural_size()
                     .weight(FontWeight::SEMIBOLD)
-                    .color(ink.opacity(0.6)),
+                    .color(ink.opacity(0.36)),
             )
             .child(
                 div()
-                    .max_w(px(TITLE_LIMIT))
+                    .w(width)
                     .text_size(px(12.))
                     .line_height(px(BADGE_HEIGHT))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.0.foreground(cx.theme()))
+                    .font_weight(SYSTEM_MEDIUM)
+                    .text_color(self.0.ink(desktop_ui::material::label(cx).opacity(0.85)))
                     .truncate()
                     .child(label),
-            )
+            );
+        let attachment = div().h(px(BADGE_HEIGHT + 1.)).child(badge);
+        Some(InlineElement::new(attachment).with_baseline(baseline))
     }
 }

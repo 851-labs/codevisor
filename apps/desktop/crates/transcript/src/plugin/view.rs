@@ -167,13 +167,14 @@ fn preview_label(app: &PluginApp, cx: &gpui::App) -> Div {
     column()
         .w_full()
         .h(px(80.))
-        .p(px(12.))
+        .px(px(11.))
+        .pt(px(12.))
         .line_height(px(16.))
         .gap(px(4.))
         .rounded(px(8.))
-        .bg(cx.theme().foreground.opacity(0.08))
+        .bg(crate::render::inset_surface(cx))
         .border_1()
-        .border_color(cx.theme().border)
+        .border_color(desktop_ui::material::label(cx).opacity(0.1))
         .text_color(desktop_ui::material::label(cx))
         .child(
             div()
@@ -186,7 +187,7 @@ fn preview_label(app: &PluginApp, cx: &gpui::App) -> Div {
             div()
                 .truncate()
                 .text_size(px(12.))
-                .text_color(cx.theme().muted_foreground)
+                .text_color(desktop_ui::material::label(cx).opacity(0.7))
                 .child(label),
         )
 }

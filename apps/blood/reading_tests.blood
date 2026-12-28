@@ -118,7 +118,7 @@ test "the entire transcript accepts scrolling while message content stays center
 
 test "the bottom spacer follows the last visible message and leaves compact bots alone" {
     let page = Reply { route: "chat", ok: true, lines: [Line { user: false, text: "Reply" }] }
-    assert history_clearance(page, false, false) == 79.0
+    assert history_clearance(page, false, false) == 80.0
     assert history_clearance(page, true, false) == 68.0
     page.lines.push(Line { user: true, text: "Next question" })
     assert history_clearance(page, false, false) == 68.0

@@ -240,9 +240,9 @@ impl Builder<'_> {
             timeline: None,
             earlier_history: None,
             turn: self.turn.clone(),
-            kind,
             depth,
             gap: if !self.first
+                && !matches!(kind, Kind::Plugin(_))
                 && self
                     .rows
                     .last()
@@ -262,6 +262,7 @@ impl Builder<'_> {
             } else {
                 TURN_GAP
             },
+            kind,
         });
         self.first = false;
     }

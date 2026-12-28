@@ -1,5 +1,11 @@
 use gpui::{FontWeight, Pixels, StyleRefinement, prelude::*, px};
 
+pub const SYSTEM_MEDIUM: FontWeight = if cfg!(target_os = "macos") {
+    FontWeight(530.)
+} else {
+    FontWeight::MEDIUM
+};
+
 pub fn heading_size(level: u8) -> Pixels {
     px(match level {
         1 => 22.,
