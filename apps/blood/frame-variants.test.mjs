@@ -134,7 +134,15 @@ test("variants keep the Bots palette and its restrictions", async (t) => {
     [1280, 820],
     [420, 320]
   ])
-  const flags = values("--worktree", "--no-build", "--bots", "--palette", "--variant=420x320")
+  const query = "  " + "🌿".repeat(63) + "  "
+  const flags = values(
+    "--worktree",
+    "--no-build",
+    "--bots",
+    "--palette",
+    "--palette-query=" + query,
+    "--variant=420x320"
+  )
   const view = { ...navigation, bot_access: true }
   const list = { route: "@bots", ok: true, bots: [] }
   const open = t.mock.fn(() => list)
@@ -150,6 +158,7 @@ test("variants keep the Bots palette and its restrictions", async (t) => {
   for (const { input } of requests) {
     const frame = JSON.parse(input)
     assert.equal(frame.palette, true)
+    assert.equal(frame.palette_query, query)
     assert.deepEqual(frame.bots, list)
     assert.deepEqual(frame.navigation.workspaces, navigation.workspaces)
   }

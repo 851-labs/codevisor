@@ -94,9 +94,13 @@ fn picker_surface(background: Hsla, dark: bool) -> Hsla {
     }
 }
 
+pub fn picker_fill(cx: &App) -> Hsla {
+    picker_surface(cx.theme().background, cx.theme().is_dark())
+}
+
 pub fn picker_popover(id: impl Into<ElementId>, cx: &App) -> Popover {
     let dark = cx.theme().is_dark();
-    let surface = picker_surface(cx.theme().background, dark);
+    let surface = picker_fill(cx);
     let rim = label(cx).opacity(if dark { 0.035 } else { 0.04 });
     let shade = black().opacity(if dark { 0.05 } else { 0.055 });
     Popover::new(id)

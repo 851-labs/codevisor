@@ -21,7 +21,7 @@ priv fn command_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeS
     if retain_prompt_selection(mut s, mut scene) || follow_commands(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
 }
 
-priv fn filtered_menu(mut s: State, text: str) {
+fn filtered_menu(mut s: State, text: str) {
     let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
     let _ = on(mut s, .Commands { action: .Filter { query: text.clone() } }, ui.Cmds.new<Msg>())
 }
@@ -32,6 +32,32 @@ priv fn pick_command(mut s: State, text: str) {
     let action = CommandAction.Run { version: s.commands.version, index: 0 }
     let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
     assert s.menu == .Closed
+}
+
+test "adding a trailing space cannot send Return to a different workspace" {
+    let s = command_state()
+    filtered_menu(mut s, "Go to Workspace")
+    assert s.commands.visible.len() == 2
+    let _ = on(mut s, .Commands { action: .Move { next: true } }, ui.Cmds.new<Msg>())
+    let choice = s.commands.choices[s.commands.visible[s.commands.cursor]].owner.clone()
+    s.commands.filter("Go to Workspace ")
+    assert s.commands.query == "Go to Workspace "
+    assert s.commands.choices[s.commands.visible[s.commands.cursor]].owner == choice
+    let run = CommandAction.Run { version: s.commands.version, index: s.commands.cursor }
+    let _ = on(mut s, .Commands { action: move run }, ui.Cmds.new<Msg>())
+    assert s.workspace is .Some(index) && s.navigation.workspaces[index].id == choice
+}
+
+test "Find in File takes precedence over a tab with Find in its title" {
+    let s = source_fixture("notes")
+    s.navigation.workspaces[0].tabs.push(Tab { id: "side", title: "Find notes", folder: "tree:0" })
+    filtered_menu(mut s, "find")
+    assert s.commands.choices[s.commands.visible[0]].target == .Find
+    let other = for i in s.commands.visible {
+        let item = s.commands.choices[i]
+        if item.target == .Tab && item.route == "side" { break true }
+    } else { false }
+    assert other
 }
 
 test "Command K preserves an edited draft, filters a section and restores the insertion point on Escape" {
@@ -176,7 +202,7 @@ test "an empty search never falls through to the composer and toggling always cl
     scene.input_with(mut s, .Commit { text: "unmatched query" }, draw, on)
     command_step(mut s, mut scene, mut shell)
     let .Some(after) = scene.rect_of(command_id()) else { assert false; return }
-    assert after.h < before.h && after.y == before.y
+    assert after.h == 97.0 && after.h < before.h && after.y == before.y
     scene.input_with(mut s, .Key { key: .Down }, draw, on)
     scene.input_with(mut s, .Key { key: .Enter }, draw, on)
     assert s.commands.visible.is_empty() && s.menu == .Commands
@@ -186,6 +212,66 @@ test "an empty search never falls through to the composer and toggling always cl
     scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: cmd }, draw, on)
     command_step(mut s, mut scene, mut shell)
     assert s.commands.query == "" && s.commands.cursor == 0 && s.commands.visible.len() >= 3
+}
+
+test "searching commands offers a clear button and restores the entire catalog and field focus" {
+    let s = command_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    let total = s.commands.visible.len()
+    let clear = command_id().child("filter").child("clear").child("button")
+    assert scene.rect_of(clear) is .None
+    scene.input_with(mut s, .Commit { text: "side" }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.commands.visible.len() == 1 && scene.rect_of(command_id()) == .Some(ui.Rect.new(420.0, 116.0, 440.0, 92.0))
+    let .Some(rect) = scene.rect_of(clear) else { assert false; return }
+    assert rect.x + rect.w == 855.0 && rect.h >= 22.0
+    assert scene.a11y.speak(clear).contains("Clear search")
+    let group = command_id().child("results").child("group-0").child("name")
+    assert scene.a11y.node(group) is .Some(node) && node.role == .Heading
+    scene.input_with(mut s, .Activate { id: clear }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert scene.focused() == command_search() && s.commands.query.is_empty()
+    assert s.commands.visible.len() == total && s.commands.cursor == 0
+    scene.input_with(mut s, .Commit { text: "settings" }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.commands.query == "settings" && s.commands.visible.len() == 1
+}
+
+test "the command announcement follows keyboard selection and stays silent on pointer movement" {
+    let s = command_state()
+    filtered_menu(mut s, "General")
+    let field = command_search()
+    assert picker_announcement(mut s, field, false, 0) is .None
+    assert picker_announcement(mut s, field, false, 150000000) == .Some("2 results, New Chat, 1 of 2")
+    let _ = on(mut s, .Commands { action: .Move { next: true } }, ui.Cmds.new<Msg>())
+    assert picker_announcement(mut s, field, false, 200000000) is .None
+    assert picker_announcement(mut s, field, false, 350000000) == .Some("Settings…, 2 of 2")
+    let hover = CommandAction.Hover { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move hover }, ui.Cmds.new<Msg>())
+    assert s.commands.cursor == 0 && s.commands.speech is .Quiet
+    s.commands.filter("missing")
+    assert picker_announcement(mut s, field, false, 400000000) is .None
+    assert picker_announcement(mut s, field, false, 550000000) == .Some("0 results")
+}
+
+test "Home and End select command results without touching the search text" {
+    let s = command_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "General" }, draw, on)
+    command_step(mut s, mut scene, mut shell)
+    assert s.commands.visible.len() > 1
+    scene.input_with(mut s, .Key { key: .End }, draw, on)
+    assert s.commands.cursor + 1 == s.commands.visible.len()
+    scene.input_with(mut s, .Key { key: .Home }, draw, on)
+    assert s.commands.cursor == 0 && s.commands.query == "General"
 }
 
 test "compact palettes reveal keyboard targets and let the user scroll away independently" {

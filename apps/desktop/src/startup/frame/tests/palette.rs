@@ -23,6 +23,38 @@ fn the_palette_is_opt_in_over_new_chat_local_tabs_and_bots() {
 }
 
 #[test]
+fn palette_queries_require_an_explicit_palette_and_one_valid_utf8_string() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    let query = format!("  {}  ", "🌿".repeat(63));
+    input["paletteQuery"] = json!(query);
+    assert!(read(&input).is_err());
+    input["palette"] = json!(true);
+    assert_eq!(read(&input).unwrap().palette_query.as_ref(), Some(&query));
+
+    let encoded = input.to_string();
+    let duplicate = format!(r#"{{"paletteQuery":"second",{}"#, &encoded[1..]);
+    assert!(Frame::read(duplicate.as_bytes()).is_err());
+    for invalid in [
+        Value::Null,
+        json!(false),
+        json!(["Settings"]),
+        json!(""),
+        json!(" \u{a0}\u{feff}"),
+        json!(format!("{query}x")),
+    ] {
+        input["paletteQuery"] = invalid;
+        assert!(read(&input).is_err());
+    }
+    for c in [
+        '\0', '\t', '\n', '\r', '\u{7f}', '\u{80}', '\u{9f}', '\u{2028}', '\u{2029}',
+    ] {
+        input["paletteQuery"] = json!(format!("a{c}b"));
+        assert!(read(&input).is_err());
+    }
+}
+
+#[test]
 fn palette_model_choices_are_exclusive_to_new_chat_without_a_chooser_or_draft() {
     let dir = tempfile::tempdir().unwrap();
     let mut input = request(&dir);

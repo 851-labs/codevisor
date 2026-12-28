@@ -37,7 +37,14 @@ impl Desk {
                 .map(FrameOverlay::Rename);
         }
         self.toggle_command_palette(window, cx);
-        FramePalette::opened(self.overlay.as_ref(), content, window, cx).map(FrameOverlay::Palette)
+        FramePalette::opened(
+            self.overlay.as_ref(),
+            content,
+            spec.palette_query.as_deref(),
+            window,
+            cx,
+        )
+        .map(FrameOverlay::Palette)
     }
 
     pub(super) fn frame_overlay_visible(
@@ -103,27 +110,35 @@ impl FramePalette {
     fn opened(
         overlay: Option<&Overlay>,
         content: FocusHandle,
-        window: &Window,
-        cx: &App,
+        query: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Result<Self> {
-        let picker = frame_picker(overlay)?.entity_id();
+        let picker = frame_picker(overlay)?;
         let input = window
             .focused(cx)
             .filter(|focus| *focus != content)
             .context("The Command Palette did not take focus.")?;
+        if let Some(query) = query {
+            picker.update(cx, |palette, cx| palette.set_frame_query(query, window, cx));
+        }
         Ok(Self {
-            picker,
+            picker: picker.entity_id(),
             input,
             content,
+            query: query.map(str::to_owned),
         })
     }
 
     fn visible(&self, overlay: Option<&Overlay>, window: &Window, cx: &App) -> Result<bool> {
         let picker = frame_picker(overlay)?;
+        let palette = picker.read(cx);
+        let ready = match &self.query {
+            Some(query) => palette.matches_frame_query(query, cx),
+            None => palette.selected_index() == Some(0),
+        };
         ensure!(
-            picker.entity_id() == self.picker
-                && picker.read(cx).selected_index() == Some(0)
-                && self.input.is_focused(window),
+            picker.entity_id() == self.picker && ready && self.input.is_focused(window),
             "The Command Palette changed during capture."
         );
         ensure!(
@@ -144,7 +159,7 @@ fn frame_picker(overlay: Option<&Overlay>) -> Result<&Entity<Palette>> {
 mod tests {
     use super::*;
     use crate::picker::{Choice, Glyph, PaletteScope, Section};
-    use gpui::{TestAppContext, div, prelude::*};
+    use gpui::{TestAppContext, VisualTestContext, div, prelude::*};
 
     struct Surface {
         content: Option<FocusHandle>,
@@ -164,9 +179,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_focused_palette_and_its_background_must_both_be_rendered() {
-        let mut app = TestAppContext::single();
+    fn open_palette<'a>(
+        app: &'a mut TestAppContext,
+        query: Option<&str>,
+    ) -> (Entity<Surface>, FramePalette, &'a mut VisualTestContext) {
         app.update(gpui_component::init);
         let (view, cx) = app.add_window_view(|window, cx| {
             let content = cx.focus_handle();
@@ -182,18 +198,97 @@ mod tests {
             view.update(cx, |surface, cx| {
                 let section = Section {
                     title: "Go to Workspace".into(),
-                    choices: vec![Choice::new("Garden", Glyph::Unread)],
+                    choices: vec![
+                        Choice::new("Garden", Glyph::Unread),
+                        Choice::new("Paper ☆", Glyph::Unread),
+                    ],
                 };
                 let picker =
                     cx.new(|cx| Palette::new(vec![section], PaletteScope::Workspace, window, cx));
                 surface.overlay = Some(Overlay::palette(picker, cx));
                 cx.notify();
                 let overlay = surface.overlay.as_ref();
-                let frame = FramePalette::opened(overlay, content, window, cx).unwrap();
-                assert!(!frame.visible(overlay, window, cx).unwrap());
+                let frame = FramePalette::opened(overlay, content, query, window, cx).unwrap();
+                if query.is_none() {
+                    assert!(!frame.visible(overlay, window, cx).unwrap());
+                }
                 frame
             })
         });
+        (view, frame, cx)
+    }
+
+    #[test]
+    fn a_filtered_frame_accepts_a_later_match_or_no_match_without_picking() {
+        for (query, expected) in [("  PaPER ☆  ", Some(1)), ("unmatched 🌿", None)] {
+            let mut app = TestAppContext::single();
+            let (view, frame, cx) = open_palette(&mut app, Some(query));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let overlay = view.read(cx).overlay.as_ref();
+                assert!(frame.visible(overlay, window, cx).unwrap());
+                let palette = frame_picker(overlay).unwrap().read(cx);
+                assert_eq!(palette.selected_index(), expected);
+                assert!(!palette.committed());
+            });
+        }
+    }
+
+    #[test]
+    fn a_resized_filtered_frame_reselects_the_first_result_after_a_panel_label_changes() {
+        let mut app = TestAppContext::single();
+        let (view, frame, cx) = open_palette(&mut app, Some("Paper"));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let overlay = view.read(cx).overlay.as_ref();
+            let picker = frame_picker(overlay).unwrap().clone();
+            let section = Section {
+                title: "View".into(),
+                choices: vec![Choice::new("Show Paper", Glyph::Unread)],
+            };
+            picker.update(cx, |palette, cx| {
+                palette.update_workspaces(0, vec![section], None, window, cx)
+            });
+            assert!(picker.read(cx).selected_index().is_none());
+            assert!(
+                frame
+                    .visible(view.read(cx).overlay.as_ref(), window, cx)
+                    .is_err()
+            );
+            picker.update(cx, Palette::reset_frame_cursor);
+            window.draw(cx).clear(cx);
+            assert!(
+                frame
+                    .visible(view.read(cx).overlay.as_ref(), window, cx)
+                    .unwrap()
+            );
+            assert_eq!(picker.read(cx).selected_index(), Some(0));
+        });
+    }
+
+    #[test]
+    fn clearing_a_search_restores_the_first_command_and_keeps_focus_in_the_input() {
+        let mut app = TestAppContext::single();
+        let (view, frame, cx) = open_palette(&mut app, Some("Paper"));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let clear = cx.debug_bounds("clear-command-search").unwrap();
+        cx.simulate_click(clear.center(), gpui::Modifiers::default());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let picker = frame_picker(view.read(cx).overlay.as_ref())
+                .unwrap()
+                .read(cx);
+            assert!(picker.matches_frame_query("", cx));
+            assert!(frame.input.is_focused(window));
+            assert_eq!(picker.selected_index(), Some(0));
+        });
+        assert!(cx.debug_bounds("clear-command-search").is_none());
+    }
+
+    #[test]
+    fn the_focused_palette_and_its_background_must_both_be_rendered() {
+        let mut app = TestAppContext::single();
+        let (view, frame, cx) = open_palette(&mut app, None);
         let visible =
             |window: &Window, cx: &App| frame.visible(view.read(cx).overlay.as_ref(), window, cx);
         cx.update(|window, cx| {

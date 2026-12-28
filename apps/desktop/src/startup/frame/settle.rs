@@ -62,6 +62,7 @@ pub(crate) struct FramePalette {
     pub picker: EntityId,
     pub input: FocusHandle,
     pub content: FocusHandle,
+    pub query: Option<String>,
 }
 
 pub(crate) struct FrameRename {

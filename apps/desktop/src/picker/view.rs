@@ -6,9 +6,14 @@ use super::{
     },
     shortcuts,
 };
-use desktop_ui::{Spinner, choices, column, icon, material, muted, row};
+use desktop_ui::{Spinner, choices, column, icon, material, muted, row, system_icon};
 use gpui::{App, Context, Div, IntoElement, Render, Role, Window, div, list, prelude::*, px};
-use gpui_component::{ActiveTheme, Sizable, scroll::Scrollbar};
+use gpui_component::{
+    ActiveTheme, Sizable, Size,
+    button::{Button, ButtonVariants},
+    input::Input,
+    scroll::Scrollbar,
+};
 use gpui_kit_assets::IconName;
 
 const LABEL: &str = "Command palette";
@@ -30,29 +35,78 @@ impl Render for Palette {
                     .w_full()
                     .flex_none()
                     .h(px(INPUT_HEIGHT))
-                    .child(choices::inline_search(&self.input, LABEL, cx).size_full()),
+                    .child(self.search(cx).size_full()),
             )
             .child(self.list(cx))
     }
 }
 
 impl Palette {
+    fn search(&self, cx: &App) -> Input {
+        let field =
+            choices::inline_search(&self.input, LABEL, cx).when(cx.theme().is_dark(), |field| {
+                field
+                    .prefix(
+                        system_icon("magnifyingglass", IconName::Search, 15)
+                            .points(13)
+                            .natural_size()
+                            .color(gpui::rgb(0xc8cad8).into()),
+                    )
+                    .border_color(gpui::white().opacity(0.012))
+                    .text_color(material::label(cx))
+                    .bg(gpui::white().opacity(0.098))
+            });
+        if self.input.read(cx).value().is_empty() {
+            return field;
+        }
+        let input = self.input.clone();
+        let clear = Button::new("clear-command-search")
+            .text()
+            .xsmall()
+            .tab_stop(false)
+            .accessibility_label("Clear search")
+            .debug_selector(|| "clear-command-search".into())
+            .size(px(25.))
+            .p_0()
+            .child(
+                system_icon("xmark.circle.fill", gpui_component::IconName::Close, 17)
+                    .points(13)
+                    .natural_size()
+                    .color(material::label(cx)),
+            )
+            .on_click(move |_, window, cx| {
+                input.update(cx, |input, cx| {
+                    if !input.is_composing() {
+                        input.clean(window, cx);
+                        input.focus(window, cx);
+                    }
+                });
+            });
+        field
+            .cleanable(false)
+            .suffix(div().mr(-Size::Small.input_px() - px(1.)).child(clear))
+    }
+
     fn list(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let count = self.results.items.len();
+        let message = self.results.announcement(&self.sections, self.cursor);
         column()
             .id("palette-results")
             .role(Role::ListBox)
             .aria_label(LABEL)
-            .aria_value(desktop_ui::choices::result_count(count))
+            .aria_value(choices::result_count(count))
+            .map(|results| choices::announce(results, "command-search-status", message))
             .relative()
             .min_h_0()
             .flex_1()
             .w_full()
             .overflow_hidden()
             .when(count == 0, |view| {
-                view.items_center()
-                    .justify_center()
-                    .child(muted(self.empty, cx))
+                view.items_center().justify_center().child(
+                    muted(self.empty, cx)
+                        .text_color(secondary(false, cx))
+                        .text_size(px(13.)),
+                )
             })
             .when(count > 0, |view| {
                 view.child(
@@ -68,7 +122,9 @@ impl Palette {
 
     fn row(&self, position: usize, cx: &Context<Self>) -> Div {
         match self.results.rows[position] {
-            Row::Heading(section) => heading(&self.sections[section].title, position == 0, cx),
+            Row::Heading(section) => {
+                heading(&self.sections[section].title, section, position == 0, cx)
+            }
             Row::Item(cursor) => {
                 let hit = &self.results.items[cursor];
                 let choice = hit.choice(&self.sections);
@@ -94,7 +150,7 @@ impl Palette {
                     .rounded(px(5.))
                     .when(last, |item| item.rounded_b(px(14.)))
                     .when(active, |item| {
-                        item.bg(choices::highlight(cx))
+                        item.bg(command_highlight(cx))
                             .text_color(gpui::white())
                             .aria_active_descendant()
                     })
@@ -140,7 +196,7 @@ impl Palette {
     }
 }
 
-fn heading(title: &str, first: bool, cx: &App) -> Div {
+fn heading(title: &str, section: usize, first: bool, cx: &App) -> Div {
     column()
         .w_full()
         .px(px(ITEM_INSET))
@@ -150,12 +206,17 @@ fn heading(title: &str, first: bool, cx: &App) -> Div {
                 column()
                     .h(px(DIVIDER))
                     .justify_center()
-                    .child(div().h(px(1.)).bg(material::label(cx).opacity(0.08))),
+                    .child(div().h(px(1.)).bg(
+                        material::label(cx).opacity(if cx.theme().is_dark() { 0.11 } else { 0.08 }),
+                    )),
             )
         })
         .child(
             muted(title.to_owned(), cx)
-                .text_color(material::secondary(cx))
+                .id(("palette-heading", section))
+                .role(Role::Heading)
+                .aria_label(title.to_owned())
+                .text_color(secondary(false, cx))
                 .ml(px(ICON_SIZE + GAP))
                 .mt(px(HEADING_TOP))
                 .mb(px(HEADING_BOTTOM))
@@ -191,9 +252,19 @@ fn label(choice: &Choice, active: bool, cx: &App) -> Div {
         })
 }
 
+fn command_highlight(cx: &App) -> gpui::Hsla {
+    if cx.theme().is_dark() {
+        gpui::rgb(0x0282ff).into()
+    } else {
+        choices::highlight(cx)
+    }
+}
+
 fn secondary(active: bool, cx: &App) -> gpui::Hsla {
     if active {
         gpui::white()
+    } else if cx.theme().is_dark() {
+        gpui::rgb(0x858796).into()
     } else {
         material::secondary(cx)
     }

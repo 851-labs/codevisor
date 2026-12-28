@@ -25,7 +25,7 @@ fn CommandImages.lookup(images: CommandImages, name: str, active: bool) -> Optio
 }
 
 fn command_accent(colors: Palette) -> u32 {
-    if colors.dark { colors.action } else { 0x0278fc }
+    if colors.dark { 0x0282ff } else { 0x0278fc }
 }
 
 priv fn collect_glyphs(choices: Vec<CommandChoice>, images: CommandImages) -> Vec<str> {
@@ -69,11 +69,11 @@ fn prepare_command_images(mut s: State, mut window: ui.Window) -> bool needs { u
     s.command_icons.visible = true
     let names = if tab { tab_glyphs(s.command_icons) } else { collect_glyphs(s.commands.choices, s.command_icons) }
     if names.is_empty() { return replaced }
-    let plain = template_coverage(ink(colors.card), ink(colors.inactive))
+    let plain = template_coverage(ink(colors.choice_surface), ink(colors.command_detail))
     let active = template_coverage(ink(command_accent(colors)), ink(0xffffff))
     let style = SymbolStyle { scale, side: 18, points: 13.0, weight: 0u8 }
     for name in names {
-        let primary = template_image(mut window, name, style, colors.inactive, plain, ui.ImageId.none())
+        let primary = template_image(mut window, name, style, colors.command_detail, plain, ui.ImageId.none())
         let highlighted = template_image(mut window, name, style, 0xffffff, active, ui.ImageId.none())
         s.command_icons.glyphs.push(ChoiceImages { name: name.clone(), primary, highlighted })
     }

@@ -45,7 +45,7 @@ Click a relative Markdown link in a chat to preview a text file in the same veri
 
 On macOS the launcher uses Blood's shader reload API to tune glyph coverage for the native font. It checks the two Metal source files in the pinned UI package before loading them, leaving the package unchanged. Other package versions, unavailable sources and large initial snapshots use the standard Blood renderer.
 
-Press Command-K to search commands and workspaces. Type a command, section, workspace or project name. Use the arrow keys or Control-N/J and Control-P/K to move, then Return to choose. Escape or a second Command-K dismisses the palette. Opening a workspace returns to its last visited tab in this window.
+Press Command-K to search commands and workspaces. Type a command, section, workspace or project name. Use the arrow keys or Control-N/J and Control-P/K to move. Home and End jump to the first and last results. Press Return to choose or use a visible command’s shortcut. Escape or a second Command-K dismisses the palette. Opening a workspace returns to its last visited tab in this window.
 
 In a workspace, choose Pin Workspace or Unpin Workspace from Command-K. Blood picks up the worktree server’s pins on launch. Your changes stay in `tmp/blood/profile/workspace-pins.json` for this checkout and take precedence over that workspace’s synced preference. Unpinning returns a row to its original section. The active tab stays selected.
 
@@ -198,7 +198,7 @@ Add `--archive` to a worktree frame with a selected eligible tab to show its Arc
 
 Capture the focused name field with `frame --worktree --tab "$SESSION_ID" --rename` and a fresh `--output` path. A file pane ID with the `file:` prefix also works. A frame can show live commands and dialogs without submitting edits.
 
-Add `--palette` to a worktree frame for New Chat, a local chat, a file tab or the Bots view to open the command palette without running a command. Use it separately from inspector, drawer, preview, thread, draft and model picker options.
+Add `--palette` to a worktree frame for New Chat, a local chat, a file tab or the Bots view to open the command palette without running a command. Use `--palette-query "side"` with `--palette` to filter the visible results. The query accepts up to 256 UTF-8 bytes on one line. Omit inspector, drawer, preview, thread, draft and model picker options.
 
 On a New Chat worktree frame, add `--project "$PROJECT_ID"` to select a local project by UUID. Add `--locations` to inspect the run-location menu for a Git project. Capturing the menu creates no worktrees.
 

@@ -7,20 +7,37 @@ namespace codevisor
 }
 
 fn picker_announcement(mut s: State, focused: ui.Id, composing: bool, now: u64) -> Option<str> {
+    if s.menu == .Commands {
+        let active = !composing && focused == command_search()
+        let .Some(count) = s.commands.speech.ready(active, now) else { return .None }
+        let i = s.commands.cursor
+        let row = SpokenChoice { results: s.commands.visible.len() }
+        if i < row.results {
+            let item = s.commands.choices[s.commands.visible[i]]
+            row.title = item.title.clone()
+        }
+        return .Some(row.summary(count, .Some(i)))
+    }
     if s.picker.speech is .Quiet { return .None }
-    if composing || !search_focused(s.menu, focused) {
-        s.picker.speech = .Quiet
-        return .None
-    }
-    if s.picker.speech is .Changed { count } {
-        s.picker.speech = .Waiting { count, due: now + 150000000 }
-        return .None
-    }
-    let .Waiting { count, due } = s.picker.speech else { return .None }
-    if now < due { return .None }
-    s.picker.speech = .Quiet
+    let active = !composing && search_focused(s.menu, focused)
+    let .Some(count) = s.picker.speech.ready(active, now) else { return .None }
     let text = spoken_choice(s).summary(count, s.picker.active)
     if text.is_empty() { .None } else { .Some(move text) }
+}
+
+priv fn PickerSpeech.ready(mut speech: PickerSpeech, focused: bool, now: u64) -> Option<bool> {
+    if !focused {
+        speech = .Quiet
+        return .None
+    }
+    if speech is .Changed { count } {
+        speech = .Waiting { count, due: now + 150000000 }
+        return .None
+    }
+    let .Waiting { count, due } = speech else { return .None }
+    if now < due { return .None }
+    speech = .Quiet
+    .Some(count)
 }
 
 priv fn search_focused(menu: Menu, focused: ui.Id) -> bool {

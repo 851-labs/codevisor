@@ -203,6 +203,20 @@ impl Results {
         (INPUT_INSET + INPUT_HEIGHT + list).min(MAX_HEIGHT)
     }
 
+    pub fn announcement(&self, sections: &[Section], cursor: Option<usize>) -> String {
+        let total = self.items.len();
+        let Some((index, hit)) = cursor.and_then(|i| self.items.get(i).map(|hit| (i, hit))) else {
+            return desktop_ui::choices::result_count(total);
+        };
+        let choice = hit.choice(sections);
+        let mut name = choice.title.clone();
+        if let Some(details) = choice.description() {
+            name.push_str(", ");
+            name.push_str(&details);
+        }
+        format!("{name}, {} of {total}", index + 1)
+    }
+
     pub fn selected(&self, cursor: usize) -> Option<usize> {
         self.items.get(cursor).map(|item| item.index)
     }
@@ -281,6 +295,26 @@ mod tests {
 
     fn item(title: &str) -> Choice {
         Choice::new(title, IconName::Search)
+    }
+
+    #[test]
+    fn announcements_count_visible_actions_without_group_headers() {
+        let sections = [
+            section("General", vec![item("New Chat"), item("Settings")]),
+            section(
+                "Workspace",
+                vec![item("New UI").details(["Project"]).status("Offline")],
+            ),
+        ];
+        let results = Results::filter(&sections, "new");
+        assert_eq!(results.announcement(&sections, None), "2 results");
+        assert_eq!(results.announcement(&sections, Some(0)), "New Chat, 1 of 2");
+        assert_eq!(
+            results.announcement(&sections, Some(1)),
+            "New UI, Project · Offline, 2 of 2"
+        );
+        let empty = Results::filter(&sections, "absent");
+        assert_eq!(empty.announcement(&sections, Some(0)), "0 results");
     }
 
     #[test]

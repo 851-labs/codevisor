@@ -14,6 +14,7 @@ const paletteFlags = new Set([
   ...sharedFlags,
   "no-build",
   "palette",
+  "palette-query",
   "bots",
   "tab",
   "harness",
@@ -128,6 +129,7 @@ export async function frameActions(values, frame, open) {
   if (values.palette) {
     validatePalette(values)
     frame.palette = true
+    if (values["palette-query"]) frame.palette_query = values["palette-query"][0]
   }
   if (values.projects) {
     if (!singleFlag(values.projects) || !singleFlag(values.worktree))

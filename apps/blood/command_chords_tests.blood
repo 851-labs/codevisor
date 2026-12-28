@@ -1,0 +1,203 @@
+namespace codevisor
+
+test "Control G runs Go to Line from the filtered Find group even when Find is highlighted" {
+    let app = editing_app("first\nsecond")
+    app.command('k')
+    app.input(.Commit { text: "Find" })
+    assert app.scene.focused() == command_search()
+    assert app.s.commands.choices[app.s.commands.visible[app.s.commands.cursor]].target == .Find
+
+    app.command('g')
+    app.input(.Key { key: .Char { ch: 'g' }, mods: ui.Mods { ctrl: true, shift: true } })
+    assert app.s.menu == .Commands && app.s.commands.query == "Find"
+    app.input(.Key { key: .Char { ch: 'g' }, mods: ui.Mods { ctrl: true } })
+    assert app.s.menu == .GoToLine && app.scene.focused() == line_field()
+    assert app.s.line_prompt.origin == app.field && !app.s.find.open
+}
+
+test "Command W respects the search filter and takes a changed file through discard confirmation" {
+    let app = editing_app("notes")
+    app.input(.Commit { text: "draft " })
+    app.command('k')
+    app.input(.Commit { text: "Go to Line" })
+    app.command('w')
+    assert app.s.menu == .Commands && app.s.closing is .None && !app.s.settings.close_main
+
+    app.command('a')
+    app.input(.Commit { text: "Close Tab" })
+    assert app.s.commands.query == "Close Tab" && app.scene.focused() == command_search()
+    app.command('w')
+    assert app.s.menu == .Closed && !app.s.settings.close_main
+    assert app.s.closing is .Some(close) && close.route == "file:notes"
+    assert app.scene.focused() == discard_cancel() && app.value() == "draft notes"
+}
+
+test "marked text allows palette filtering but blocks the displayed file commands" {
+    let s = source_fixture("one\ntwo")
+    filtered_menu(mut s, "")
+    s.sources.interaction.marked = "語"
+    for query in ["Go to Line", "Close Tab"] {
+        let edit = Msg.Commands { action: .Filter { query: query.clone() } }
+        assert !composition_blocks(edit)
+        let _ = on(mut s, move edit, ui.Cmds.new<Msg>())
+        assert s.commands.visible.len() == 1
+        let item = s.commands.choices[s.commands.visible[0]]
+        if query == "Go to Line" { assert item.target == .GoToLine && item.keys == "⌃G" }
+        else { assert item.target == .Close && item.keys == "⌘W" }
+
+        let run = Msg.Commands { action: .Run { version: s.commands.version, index: 0 } }
+        assert composition_blocks(run)
+        let _ = on(mut s, move run, ui.Cmds.new<Msg>())
+        assert s.menu == .Commands && s.sources.interaction.marked == "語"
+        assert s.reader.wanted == "file:notes" && s.closing is .None
+    }
+}
+
+priv struct ChordSample {
+    state: State
+    sent: Vec<Msg> = []
+}
+
+priv fn chord_sample(move state: State, query: str = "") -> ChordSample {
+    filtered_menu(mut state, query)
+    ChordSample { state: move state }
+}
+
+priv fn draw_chord_sample(app: ChordSample, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        command_panel(app.state, mut v)
+    }
+}
+
+priv fn record_chord(mut app: ChordSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    app.sent.push(move msg)
+    move cmds
+}
+
+priv fn chord_scene(mut app: ChordSample) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(880.0, 640.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_chord_sample)
+    scene.input_with(mut app, .Focus { id: command_search() }, draw_chord_sample, record_chord)
+    assert scene.focused() == command_search()
+    move scene
+}
+
+priv fn press_chord(mut app: ChordSample, mut scene: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) {
+    app.sent.clear()
+    scene.input_with(mut app, .Key { key, mods }, draw_chord_sample, record_chord)
+}
+
+priv fn expect_chord(mut app: ChordSample, mut scene: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods, target: CommandTarget, route: str = "") {
+    press_chord(mut app, mut scene, key, mods)
+    assert app.sent.len() == 1
+    let .Commands { action } = app.sent[0] else { assert false; return }
+    let .Run { version, index } = action else { assert false; return }
+    let menu = app.state.commands
+    assert version == menu.version && index < menu.visible.len()
+    let item = menu.choices[menu.visible[index]]
+    assert item.target == target
+    if !route.is_empty() { assert item.route == route }
+}
+
+test "only the first visible duplicate owns a shortcut regardless of the highlighted row" {
+    let menu = CommandMenu { choices: [
+        CommandChoice { group: "Tabs", title: "Hidden", glyph: "doc", target: .Tab, keys: "⌘3", route: "hidden" },
+        CommandChoice { group: "Tabs", title: "Visible label ⌘B", glyph: "doc", target: .Tab },
+        CommandChoice { group: "Tabs", title: "Visible first", glyph: "doc", target: .Tab, keys: "⌘3", route: "first" },
+        CommandChoice { group: "Tabs", title: "Visible last", glyph: "doc", target: .Tab, keys: "⌘3", route: "last" }
+    ] }
+    menu.filter("Visible")
+    menu.cursor = 2
+    let app = ChordSample { state: State { menu: .Commands, commands: move menu } }
+    let scene = chord_scene(mut app)
+    let cmd = ui.Mods { cmd: true }
+    expect_chord(mut app, mut scene, .Char { ch: '3' }, cmd, .Tab, "first")
+    press_chord(mut app, mut scene, .Char { ch: 'b' }, cmd)
+    assert app.sent.is_empty()
+}
+
+test "the palette ignores unknown displays, hidden choices and unsupported modifiers" {
+    let app = chord_sample(find_file_fixture("text"), "Find")
+    app.state.commands.choices.push(CommandChoice { group: "Find", title: "Unknown", glyph: "doc", target: .Find, keys: "⌘R" })
+    app.state.commands.filter("Find")
+    let scene = chord_scene(mut app)
+    let cmd = ui.Mods { cmd: true }
+    expect_chord(mut app, mut scene, .Char { ch: 'f' }, cmd, .Find)
+    let unbound: [u32; 5] = ['r', 'n', 'w', ',', '1']
+    for ch in unbound {
+        press_chord(mut app, mut scene, .Char { ch }, cmd)
+        assert app.sent.is_empty()
+    }
+    for mods in [ui.Mods { cmd: true, shift: true }, ui.Mods { cmd: true, opt: true }, ui.Mods { cmd: true, ctrl: true }] {
+        press_chord(mut app, mut scene, .Char { ch: 'f' }, mods)
+        assert app.sent.is_empty()
+    }
+}
+
+test "general, panel, archive and new tab shortcuts distinguish shared letters by exact modifiers" {
+    let s = picker_workspace()
+    s.navigation.workspaces[0].archive_control = true
+    s.navigation.machine = "Local"
+    let app = chord_sample(move s)
+    let scene = chord_scene(mut app)
+    let cmd = ui.Mods { cmd: true }
+    let shift = ui.Mods { cmd: true, shift: true }
+    let option = ui.Mods { cmd: true, opt: true }
+    expect_chord(mut app, mut scene, .Char { ch: 'n' }, cmd, .NewChat)
+    expect_chord(mut app, mut scene, .Char { ch: ',' }, cmd, .Settings)
+    expect_chord(mut app, mut scene, .Char { ch: 'b' }, cmd, .Sidebar)
+    expect_chord(mut app, mut scene, .Char { ch: 'b' }, option, .Inspector)
+    expect_chord(mut app, mut scene, .Char { ch: 'a' }, shift, .Archive { archived: false })
+    expect_chord(mut app, mut scene, .Char { ch: 't' }, cmd, .NewTab { placement: .Tab })
+    expect_chord(mut app, mut scene, .Char { ch: 'd' }, cmd, .NewTab { placement: .Right })
+    expect_chord(mut app, mut scene, .Char { ch: 'd' }, shift, .NewTab { placement: .Below })
+}
+
+test "brackets distinguish history, adjacent tabs and the displayed direction for switching panes" {
+    let s = twin_state(false)
+    s.sidebar = false
+    s.visits = SidebarHistory { through: 2, items: [Visit { workspace: "a" }, Visit { workspace: "w" }, Visit { workspace: "b" }] }
+    let app = chord_sample(move s)
+    let scene = chord_scene(mut app)
+    let cmd = ui.Mods { cmd: true }
+    let shift = ui.Mods { cmd: true, shift: true }
+    let option = ui.Mods { cmd: true, opt: true }
+    expect_chord(mut app, mut scene, .Char { ch: '[' }, cmd, .History { next: false })
+    expect_chord(mut app, mut scene, .Char { ch: ']' }, cmd, .History { next: true })
+    expect_chord(mut app, mut scene, .Char { ch: '[' }, shift, .Adjacent { next: false })
+    expect_chord(mut app, mut scene, .Char { ch: ']' }, shift, .Adjacent { next: true })
+    expect_chord(mut app, mut scene, .Char { ch: ']' }, option, .Arrange { action: .Switch })
+    press_chord(mut app, mut scene, .Char { ch: '[' }, option)
+    assert app.sent.is_empty()
+}
+
+test "numbered shortcuts use the tab positions printed by the catalog through nine" {
+    let w = Workspace { id: "work", name: "Notes", project: "Paper" }
+    for i in 0..10 { w.tabs.push(Tab { id: "tab-${i}", title: "Note ${i}" }) }
+    let s = State { navigation: Navigation { workspaces: [move w] } }
+    show_workspace(mut s, 0, .Some(0))
+    let app = chord_sample(move s, "Go to Tab")
+    let scene = chord_scene(mut app)
+    let cmd = ui.Mods { cmd: true }
+    let digits: [u32; 9] = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+    for i in 0..digits.len() {
+        expect_chord(mut app, mut scene, .Char { ch: digits[i] }, cmd, .Tab, "tab-${i}")
+    }
+    press_chord(mut app, mut scene, .Char { ch: '0' }, cmd)
+    assert app.sent.is_empty()
+}
+
+test "Command Option arrows only switch to the mode offered by the palette" {
+    let app = editing_app("notes")
+    app.s.navigation.bot_access = true
+    let mods = ui.Mods { cmd: true, opt: true }
+    app.command('k')
+    app.input(.Key { key: .Right, mods })
+    assert app.s.menu == .Commands && !app.s.bots
+    app.input(.Key { key: .Left, mods })
+    assert app.s.menu == .Closed && app.s.bots
+    app.command('k')
+    app.input(.Key { key: .Right, mods })
+    assert app.s.menu == .Closed && !app.s.bots
+}

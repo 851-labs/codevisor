@@ -14,6 +14,7 @@ import {
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { isatty } from "node:tty"
 
+import { paletteOptions, validatePaletteQuery } from "./dev-frame-palette.mjs"
 import { frameTarget, validateFrameIds, validateSingleTab } from "./dev-frame-target.mjs"
 import {
   frameEnvironment,
@@ -35,7 +36,7 @@ const frameFlags = {
   ...settingsOptions,
   worktree: { type: "boolean", multiple: true },
   bots: { type: "boolean", multiple: true },
-  palette: { type: "boolean", multiple: true },
+  ...paletteOptions,
   rename: { type: "boolean" },
   thread: { type: "string", multiple: true },
   tab: { type: "string", multiple: true },
@@ -72,6 +73,7 @@ const frameFlags = {
 
 export function frameOptions(args, server) {
   const { values, tokens } = parseFrameArgs({ args, options: frameFlags })
+  validatePaletteQuery(values)
   if (values.settings) return settingsFrame(values)
   const target = frameTarget(values, tokens, layoutFlags)
 
@@ -159,6 +161,7 @@ function worktreeFrame(flags, tokens, record, target) {
       bootId,
       ...(bots ? { bots } : {}),
       ...(palette ? { palette } : {}),
+      ...(values["palette-query"] ? { paletteQuery: values["palette-query"][0] } : {}),
       ...(values.rename ? { rename: true } : {}),
       ...(line ? { goToLine: true } : {}),
       ...(thread ? { thread } : {}),
@@ -247,7 +250,12 @@ const layoutFlags = [...overlayFlags, "inspector"]
 const findFlags = new Set([...overlayFlags, "find-stdin"])
 const lineFlags = new Set([...overlayFlags, "go-to-line"])
 const renameFlags = new Set([...overlayFlags, "rename"])
-const paletteFlags = new Set([...overlayFlags, "palette", "bots", ...choiceFlags])
+const paletteFlags = new Set([
+  ...overlayFlags,
+  ...Object.keys(paletteOptions),
+  "bots",
+  ...choiceFlags
+])
 const toolResultFlags = new Set([
   ...overlayFlags,
   "worked",

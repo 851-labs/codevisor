@@ -72,12 +72,11 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         })
     }
     panel_commands(s, mut items)
+    find_command(s, mut items)
+    line_command(s, mut items)
     new_tab_commands(s, mut items)
     tab_commands(s, mut items)
     split_commands(s, mut items)
-    find_command(s, mut items)
-    line_command(s, mut items)
-    navigation_commands(s, mut items)
     if s.bots && s.directory.phase == .Ready && s.navigation.bot_access {
         for i in 0..s.directory.rows.len() {
             let bot = s.directory.rows[i]
@@ -97,6 +96,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
             target: .Workspace, owner: w.id.clone(), icon: .Some(i)
         })
     }
+    navigation_commands(s, mut items)
     move items
 }
 

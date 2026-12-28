@@ -43,6 +43,46 @@ test "a compact New Chat palette focuses the visible search and leaves the compo
     assert s.workspace is .None && s.reader.wanted.is_empty() && s.draft.value().is_empty()
 }
 
+test "palette frames filter by alias without running the highlighted command" {
+    let query = "  PreFERences  "
+    let frame = Frame { navigation: Navigation {}, palette: true, palette_query: .Some(query.clone()) }
+    let s = State {}
+    assert prepare_frame(mut s, frame)
+    assert s.menu == .Commands && s.commands.query == query
+    assert s.commands.visible.len() == 1 && s.commands.cursor == 0
+    assert s.commands.choices[s.commands.visible[0]].target == .Settings
+    assert !s.settings.requested && s.settings.write is .None && s.workspace is .None
+}
+
+test "a full length unmatched palette query keeps the empty panel focused" {
+    let query = std.text.repeat("🌿", 64)
+    let frame = Frame { navigation: Navigation {}, palette: true, palette_query: .Some(query.clone()) }
+    let s = State {}
+    assert prepare_frame(mut s, frame)
+    assert s.commands.query == query && s.commands.visible.is_empty()
+    let scene = frame_scene(frame)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.focused() == command_search() && scene.rect_of(command_id().child("empty")) is .Some
+}
+
+test "palette query packets require the palette and valid single line text" {
+    let frame = Frame { navigation: Navigation {}, palette_query: .Some("Settings") }
+    let s = State {}
+    assert !prepare_frame(mut s, frame)
+    frame.palette = true
+    frame.settings = true
+    assert !prepare_frame(mut s, frame)
+    frame.settings = false
+    for query in [
+        "", " \u{00a0}\u{feff}", "x\ty", "x\ny", "x\u{007f}y", "x\u{0080}y",
+        "x\u{009f}y", "x\u{2028}y", "x\u{2029}y", std.text.repeat("é", 129)
+    ] {
+        frame.palette_query = .Some(query.clone())
+        assert !prepare_frame(mut s, frame) && s.menu == .Closed
+    }
+}
+
 test "the palette opens over the requested conversation or loaded file" {
     let main = Tab { id: "chat", title: "Main" }
     let file = Tab { id: "file:notes", kind: "file", title: "Notes.md", format: "md" }

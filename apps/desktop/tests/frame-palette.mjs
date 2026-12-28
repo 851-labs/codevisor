@@ -44,6 +44,23 @@ test("the palette preserves the worktree, selected content and display options",
   assert.deepEqual(request(`--tab=file:${id}`, "--palette"), { ...palette, file: id })
   assert.deepEqual(request("--bots", "--palette"), { ...palette, bots: true })
 
+  const paletteQuery = "  " + "🌿".repeat(63) + "  "
+  const variant = "--variant=420x320@1x:light"
+  assert.deepEqual(request("--palette-query", paletteQuery, "--palette", "--tab", id, variant), {
+    ...palette,
+    paletteQuery,
+    tab: id,
+    variants: [
+      {
+        width: 420,
+        height: 320,
+        scale: 1,
+        dark: false,
+        output: palette.output.replace(/\.png$/, "-420x320-1x-light.png")
+      }
+    ]
+  })
+
   const launch = { harness: "studio", model: "lab/Spark-1.3" }
   const selected = ["--palette", "--harness", launch.harness, "--model", launch.model]
   assert.deepEqual(request(...selected), { ...palette, launch })
@@ -51,6 +68,42 @@ test("the palette preserves the worktree, selected content and display options",
     ...palette,
     launch: { ...launch, effort: "max" }
   })
+})
+
+function unverified(...flags) {
+  return frameOptions(flags, assert.fail)
+}
+
+test("malformed palette queries fail before looking up the worktree", () => {
+  const palette = ["--worktree", "--palette"]
+  assert.throws(() => unverified("--worktree", "--palette-query=x"), /--palette-query.*--palette/)
+  assert.throws(() => unverified("--palette", "--palette-query=x"), /--worktree/)
+  assert.throws(() => unverified("--settings", "--palette-query=x"), /--settings.*--palette-query/)
+  assert.throws(() => unverified(...palette, "--palette-query"), /--palette-query/)
+  assert.throws(
+    () => unverified(...palette, "--palette-query=x", "--palette-query", "x"),
+    /--palette-query once/
+  )
+
+  for (const query of [
+    "",
+    " \u00a0\u2003\ufeff",
+    "🌿".repeat(64) + "x",
+    "x\0y",
+    "x\ty",
+    "x\ny",
+    "x\ry",
+    "x\u001fy",
+    "x\u007fy",
+    "x\u0080y",
+    "x\u009fy",
+    "x\u2028y",
+    "x\u2029y",
+    "x\ud800",
+    "\udc00y"
+  ]) {
+    assert.throws(() => unverified(...palette, "--palette-query", query), /--palette-query/)
+  }
 })
 
 test("the palette requires one worktree and an unambiguous target", (t) => {

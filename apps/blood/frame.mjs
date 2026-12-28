@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
+import { paletteOptions, validatePaletteQuery } from "../desktop/dev-frame-palette.mjs"
 import {
   frameEnvironment,
   settingsDisplay,
@@ -38,7 +39,7 @@ export const frameOptions = {
   projects: { type: "boolean", multiple: true },
   project: { type: "string", multiple: true },
   locations: { type: "boolean", multiple: true },
-  palette: { type: "boolean", multiple: true },
+  ...paletteOptions,
   rename: { type: "boolean", multiple: true },
   updates: { type: "boolean", multiple: true },
   archive: { type: "boolean", multiple: true },
@@ -67,6 +68,7 @@ export const frameOptions = {
 const defaultSize = "1280x820"
 
 function validateFrameOptions(values, tokens) {
+  validatePaletteQuery(values)
   validateImage(values, tokens)
   validateNewTab(values, tokens)
   validateSplit(values, tokens)
@@ -134,6 +136,7 @@ async function botFrame(values, frame, open) {
     "no-build",
     "bots",
     "palette",
+    "palette-query",
     "updates",
     "thread",
     "info",
