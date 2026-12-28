@@ -14,11 +14,25 @@ app="dist/sign/Codevisor Blood.app"
 output=dist/Codevisor-Blood-macOS-arm64.zip
 bundle=com.851labs.Codevisor.Blood.Preview
 
+original=()
+set_search_list() {
+  if [[ ${#original[@]} -gt 0 ]]; then
+    set -- "$@" "${original[@]}"
+  fi
+  security list-keychains -d user -s "$@"
+}
+
+restore=0
 cleanup() {
+  local status=$?
+  if [[ "$restore" = 1 ]]; then
+    set_search_list || status=1
+  fi
   if [[ -f "$keychain" ]]; then
     security delete-keychain "$keychain" || echo 'Temporary keychain could not be deregistered' >&2
   fi
   rm -rf "$work"
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -40,7 +54,18 @@ sign() {
   password="$(openssl rand -hex 32)"
   printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 --decode >"$work/signing.p12"
   unset APPLE_CERTIFICATE_BASE64
+  security list-keychains -d user >"$work/search"
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^[[:space:]]*\"(/[^\"]+)\"[[:space:]]*$ ]]; then
+      original+=("${BASH_REMATCH[1]}")
+    else
+      echo "Unexpected keychain search list" >&2
+      exit 1
+    fi
+  done <"$work/search"
+  restore=1
   security create-keychain -p "$password" "$keychain"
+  set_search_list "$keychain"
   security set-keychain-settings -lut 900 "$keychain"
   security unlock-keychain -p "$password" "$keychain"
   security import "$work/signing.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -f pkcs12 -T /usr/bin/codesign
@@ -53,8 +78,13 @@ sign() {
     echo "A unique, valid Developer ID Application identity from the expected team is required" >&2
     exit 1
   fi
+  if ! security find-identity -v -p codesigning |
+    awk -v signer="$identities" '$2 == signer { found=1 } END { exit !found }'; then
+    echo "The selected Developer ID is missing from the keychain search list" >&2
+    exit 1
+  fi
   umask 022
-  bash scripts/release/codesign-with-timestamp-retry.sh --force --keychain "$keychain" --sign "$identities" --options runtime --timestamp "$app"
+  bash scripts/release/codesign-with-timestamp-retry.sh --force --sign "$identities" --options runtime --timestamp "$app"
   verify_signature "$app"
 }
 
