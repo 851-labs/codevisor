@@ -4,6 +4,8 @@ import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
+import { glassPipeline } from "./material.mjs"
+
 const run = promisify(execFile)
 
 function source(root, file, expected) {
@@ -27,7 +29,7 @@ export function textPipeline(root) {
     "93149c92eacef8db3c6a3d49e2b0280407e2be532f9662ac72b737b9fff2909d"
   )
   if (!msl || !types) return ""
-  return msl
+  return glassPipeline(msl)
     .replace('#include "ui_types.metal.inc"', () => types)
     .replace(
       "txb_text_coverage(cov, luminance, pol)",

@@ -56,19 +56,22 @@ fn titlebar_overlap(s: State, scene: ui.Scene<Msg>, id: ui.Id, bounds: ui.Rect, 
 }
 
 fn chat_titlebar(s: State) -> ui.Style {
-    let media = std.num.min(1.0, s.titlebar.coverage * 2.0)
+    let fraction = std.num.min(1.0, s.titlebar.coverage * 2.0)
+    let media = fraction * fraction * (3.0 - 2.0 * fraction)
     let tint = if !std.os.macos() { 0.95 } else if s.colors.dark { 0.90 - 0.12 * media }
-        else { 0.72 - 0.44 * media }
+        else { 0.69 - 0.335 * media }
     ui.Style {
-        overlay: true, blocks_input: true, frost: 1.0 - media * 0.13
+        overlay: true, blocks_input: true, frost: 1.0 - media * 0.12
         bg: .Some(ui.Color.from_rgb(s.colors.surface, tint))
     }
 }
 
 fn glass_composer(c: Palette) -> ui.Style {
+    let fill = if c.dark { c.card } else if std.os.macos() { c.glass } else { 0xffffff }
+    let opacity = if !std.os.macos() { 0.97 } else if c.dark { 0.965 } else { 0.50 }
     ui.Style {
         overlay: true, blocks_input: false, frost: 1.0, glass: .Surface
-        bg: .Some(ui.Color.from_rgb(if c.dark { c.card } else { 0xffffff }, if !std.os.macos() { 0.97 } else if c.dark { 0.965 } else { 0.887 }))
+        bg: .Some(ui.Color.from_rgb(fill, opacity))
         border: .Some(ui.Color.from_rgb(if c.dark { 0x888ca0 } else { 0x333333 }, if c.dark { 0.36 } else { 0.48 }))
         radius: CARD_RADIUS
     }
@@ -113,7 +116,8 @@ fn glass_lighting(c: Palette, face: ui.Rect, density: f32, mut v: ui.View<Msg>) 
     let pad = ui.Insets.xy(face.x, face.y)
     let clip = v.style(ui.Style { radius: CARD_RADIUS, clip_children: true })
     let clear = ui.Color.from_rgb(c.card, 0.0)
-    let shade = if c.dark { ui.Color.from_rgb(0x55586a, 0.27) } else { ui.Color.from_rgb(0x000000, 0.035) }
+    let shade = if c.dark { ui.Color.from_rgb(0x55586a, 0.27) }
+        else { ui.Color.from_rgb(0x000000, if std.os.macos() { 0.055 } else { 0.035 }) }
     let pixel = 1.0 / std.num.max(density, 1.0)
     let light = ui.Color.from_rgb(0xffffff, if c.dark { 0.084 } else { 0.84 })
     v.col("recess", ui.Box { h: .Fill, pad }) { mut v =>

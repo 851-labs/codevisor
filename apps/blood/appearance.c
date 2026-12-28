@@ -22,6 +22,12 @@ uint64_t codevisor_dark_appearance(void) {
 }
 #endif
 
+uint64_t codevisor_metal_source(uint8_t *output, uint64_t capacity) {
+    (void)output;
+    (void)capacity;
+    return 0;
+}
+
 uint64_t codevisor_reduce_motion(void) {
 #if defined(_WIN32)
     BOOL enabled = TRUE;
