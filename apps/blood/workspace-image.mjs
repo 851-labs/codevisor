@@ -1,3 +1,4 @@
+import { hash } from "node:crypto"
 import { lstatSync, realpathSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
@@ -15,22 +16,38 @@ export function imageFile(title) {
 
 export async function readWorkspaceImage(request) {
   try {
-    const { root, path, verify, download } = request
+    const { root, path, verify, download, retain } = request
     const source = workspaceFile(root, path)
-    source.recheck(await verify())
-
-    const response = await download(path)
-    const bytes = await imageBytes(response, source)
-    source.recheck()
-    const { original, mimeType } = checkedRaster(bytes)
-    if (mimeType !== source.mimeType) throw unavailable()
-
+    const reader = { source, verify, download }
+    const original = await rasterBytes(reader)
     const picture = await decodePicture(original)
     source.recheck(await verify())
-    return picture
+    if (!retain) return picture
+
+    const digest = hash("sha256", original)
+    const exportKey = retain(readOriginal.bind(null, reader, digest))
+    return { ...picture, exportKey }
   } catch {
     throw unavailable()
   }
+}
+
+async function readOriginal(reader, digest) {
+  const original = await rasterBytes(reader)
+  if (hash("sha256", original) !== digest) throw unavailable()
+  reader.source.recheck(await reader.verify())
+  return original
+}
+
+async function rasterBytes({ source, verify, download }) {
+  source.recheck(await verify())
+  const response = await download(source.path)
+  const bytes = await imageBytes(response, source)
+  source.recheck()
+
+  const { original, mimeType } = checkedRaster(bytes)
+  if (mimeType !== source.mimeType) throw unavailable()
+  return original
 }
 
 function unavailable() {
@@ -61,6 +78,7 @@ function workspaceFile(root, path) {
 
   const before = snapshot(root, parts, path)
   return {
+    path,
     name,
     mimeType: fileType(name),
     size: Number(before.file.size),

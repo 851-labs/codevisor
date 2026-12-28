@@ -140,3 +140,16 @@ test "rendered previews and files without a source buffer keep navigation but hi
         }
     }
 }
+
+test "source File Actions moves out of the editor and into the requested switch on arrow keys" {
+    let app = editing_app("unchanged", false)
+    app.input(.Focus { id: app.field })
+    open_source_menu(mut app)
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == source_menu_id().child("Go to Line…")
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == source_menu_id().child("Wrap Lines").child("button")
+    app.input(.Key { key: .Enter })
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+    assert app.s.sources.docs[0].wrap && app.value() == "unchanged"
+}

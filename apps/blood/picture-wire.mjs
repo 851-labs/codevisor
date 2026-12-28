@@ -1,7 +1,9 @@
-import { clipboardPng, reducePicture } from "./staging.mjs"
+import { checkedRaster, clipboardPng, reducePicture } from "./staging.mjs"
+
+export const pictureKey = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 const sourceRoute =
-  /^@(copy-)?picture:(draft|chat):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?::(\d{1,5})x(\d{1,5})@(\d{1,4}))?$/
+  /^@(copy-)?picture:(draft|chat|workspace):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?::(\d{1,5})x(\d{1,5})@(\d{1,4}))?$/
 
 export function pixels({ width, height, pixels: data }) {
   if (
@@ -55,7 +57,10 @@ export async function workspaceResponse(route, open) {
   if (!/^@workspace-picture:(file:[a-z0-9_-]{1,128}|preview:\d{1,4})$/i.test(route))
     return [Buffer.alloc(4)]
   try {
-    return await imagePacket(await open(route))
+    const picture = await open(route)
+    if (typeof picture.exportKey !== "string" || !pictureKey.test(picture.exportKey))
+      return [Buffer.alloc(4)]
+    return [...(await imagePacket(picture)), Buffer.from(picture.exportKey, "ascii")]
   } catch {
     return [Buffer.alloc(4)]
   }
@@ -63,7 +68,7 @@ export async function workspaceResponse(route, open) {
 
 export async function pictureResponse(route, files, chat) {
   const match = sourceRoute.exec(route)
-  if (!match || match[1]) return [Buffer.alloc(4)]
+  if (!match || match[1] || match[2] === "workspace") return [Buffer.alloc(4)]
   try {
     const viewport = match[4] && {
       width: Number(match[4]),
@@ -79,16 +84,34 @@ export async function pictureResponse(route, files, chat) {
   }
 }
 
-export async function copyResponse(route, files, original) {
+function bytesPacket(bytes, limit) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > limit) return [Buffer.alloc(4)]
+  const header = Buffer.alloc(4)
+  header.writeUInt32BE(bytes.length)
+  return [header, bytes]
+}
+
+export async function originalResponse(route, workspaceOriginal) {
+  const prefix = "@workspace-original:"
+  const key = route.slice(prefix.length)
+  if (!route.startsWith(prefix) || !pictureKey.test(key)) return [Buffer.alloc(4)]
+  try {
+    const { original, mimeType } = checkedRaster(await workspaceOriginal(key))
+    if (!["image/png", "image/jpeg", "image/webp"].includes(mimeType)) return [Buffer.alloc(4)]
+    return bytesPacket(original, 32 * 1024 * 1024)
+  } catch {
+    return [Buffer.alloc(4)]
+  }
+}
+
+export async function copyResponse(route, files, original, workspaceOriginal) {
   const match = sourceRoute.exec(route)
   if (!match?.[1] || match[4]) return [Buffer.alloc(4)]
   try {
-    const bytes = await (match[2] === "draft" ? files.original(match[3]) : original(match[3]))
-    const png = await clipboardPng(bytes)
-    if (png.length > 64 * 1024 * 1024) return [Buffer.alloc(4)]
-    const header = Buffer.alloc(4)
-    header.writeUInt32BE(png.length)
-    return [header, png]
+    const key = match[3]
+    const read = match[2] === "workspace" ? workspaceOriginal : original
+    const bytes = await (match[2] === "draft" ? files.original(key) : read(key))
+    return bytesPacket(await clipboardPng(bytes), 64 * 1024 * 1024)
   } catch {
     return [Buffer.alloc(4)]
   }

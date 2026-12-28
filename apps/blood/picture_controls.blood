@@ -72,10 +72,14 @@ fn picture_notice(s: State, mut v: ui.View<Msg>) {
     let failed = s.lightbox.saved == .Some("")
     if !failed && s.lightbox.copied is .None { return }
     let line = if failed { "Couldn’t save. Choose a new filename." } else if s.lightbox.copied == .Some(true) { "Copied" } else { "Couldn’t copy this image" }
-    let style = picker_panel(s.colors, mut v, 12.0)
+    image_notice(s.colors, line, mut v)
+}
+
+fn image_notice(colors: Palette, line: str, mut v: ui.View<Msg>) {
+    let style = picker_panel(colors, mut v, 12.0)
     v.col("notice", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 16.0 } }) { mut v =>
         v.row("surface", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
-            label(mut v, "message", line, 12.0, ui.FACE_MEDIUM, s.colors.primary)
+            label(mut v, "message", line, 12.0, ui.FACE_MEDIUM, colors.primary)
         }
     }
 }

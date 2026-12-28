@@ -1,0 +1,201 @@
+namespace codevisor
+
+priv fn transfer_key() -> str { "5fc53b68-ce67-4b3e-a618-20261259d015" }
+
+priv fn transfer_fixture() -> State {
+    let a = Tab { id: "file:one", kind: "file", title: "Blue.png", raster: true, folder: "tree:0" }
+    let b = Tab { id: "file:two", kind: "file", title: "Red.png", raster: true, folder: "tree:0" }
+    let w = Workspace { id: "w", name: "Pictures", project: "Icons", tabs: [move a, move b] }
+    let s = State { navigation: Navigation { workspaces: [move w] } }
+    assert place_page(mut s, Reply { route: "file:one", ok: true })
+    s.reader.reply = .Some(Reply { route: "file:one", key: transfer_key(), ok: true })
+    s.reader.photo = FileImage { image: ui.ImageId { raw: 1u32 }, size: ui.Size { w: 1000.0, h: 800.0 } }
+    s.menu = .File
+    s.transfers.native = true
+    move s
+}
+
+priv fn transfer_scene(s: State) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    move scene
+}
+
+priv fn workspace_export(mut s: State, action: FileTransferAction) {
+    let msg = Msg.TransferImage { generation: s.generation, key: transfer_key(), action }
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+}
+
+test "a compact workspace image menu exposes the four native actions in order and activates Copy" {
+    let s = transfer_fixture()
+    let scene = transfer_scene(s)
+    let menu = center_id().child("document").child("popover").child("file-menu")
+    let y = 0.0
+    for title in ["Download", "Save As…", "Copy", "Share…", "Copy File Name"] {
+        let id = menu.child(title)
+        let .Some(rect) = scene.rect_of(id) else { assert false; return }
+        assert rect.y > y && rect.bottom() <= 320.0 && rect.h == 26.0
+        y = rect.y
+        assert scene.a11y.speak(id).contains(title.split("…")[0])
+    }
+    let .Some(copy) = scene.rect_of(menu.child("Copy")) else { assert false; return }
+    let x = copy.x + 40.0
+    let y = copy.y + 10.0
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.menu == .Closed && s.transfers.job is .Some(job) && job.action == .Copy && job.name == "Blue.png"
+}
+
+test "unavailable or passive workspaces cannot request a transfer with a stale image token" {
+    let s = transfer_fixture()
+    s.transfers.native = false
+    let menu = center_id().child("document").child("popover").child("file-menu")
+    let scene = transfer_scene(s)
+    assert scene.rect_of(menu.child("Download")) is .None && scene.rect_of(menu.child("Share…")) is .None
+    assert scene.rect_of(menu.child("Copy")) is .Some && scene.rect_of(menu.child("Save As…")) is .Some
+    workspace_export(mut s, .Download)
+    assert s.transfers.job is .None
+    let cmd = Msg.TransferImage { generation: s.generation, key: transfer_key(), action: .Save }
+    s.generation += 1
+    let _ = on(mut s, move cmd, ui.Cmds.new<Msg>())
+    assert s.transfers.job is .None
+    s.reader.pending = true
+    workspace_export(mut s, .Copy)
+    s.reader.pending = false
+    s.reader.photo.image = ui.ImageId.none()
+    workspace_export(mut s, .Save)
+    let loading = transfer_scene(s)
+    assert loading.rect_of(menu.child("Copy")) is .None && s.transfers.job is .None
+}
+
+test "image save requires a native destination and confirms the selected original exactly once" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    provide { SystemAppearance, ui.desktop.Host.Memory } {
+        for confirmed in [false, true] {
+            let s = transfer_fixture()
+            workspace_export(mut s, .Save)
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+            prepare_file_transfer(mut s, 0)
+            read_views(mut s, requests, replies, true, mut cmds)
+            assert s.transfers.job is .None && !(requests.try_recv() is .Ok)
+            workspace_export(mut s, .Save)
+            let destination = "/pictures/Blue 2.png"
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(destination.clone()))
+            prepare_file_transfer(mut s, 0)
+            read_views(mut s, requests, replies, false, mut cmds)
+            assert requests.try_recv() is .Ok(line) && line.starts_with("@save-workspace-picture:") && line.contains(transfer_key()) && line.contains(destination)
+            workspace_export(mut s, .Copy)
+            assert waiting_transfer(s)
+            let key = if confirmed { transfer_key() } else { "another" }
+            assert replies.try_send(Reply { route: "@save-workspace-picture", key, ok: true }) is .Ok
+            read_views(mut s, requests, replies, true, mut cmds)
+            publish_file_transfer(mut s, 0, 10, 0)
+            assert s.transfers.job is .None && !(requests.try_recv() is .Ok)
+            if confirmed { assert s.transfers.notice == "Saved" } else { assert s.transfers.notice.contains("Couldn’t save") }
+        }
+    }
+}
+
+test "workspace Copy publishes once only for a current image and unchanged clipboard" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    provide { SystemAppearance, ui.desktop.Host.Memory } {
+        for scenario in ["newer", "switched", "wrong", "sheet", "failed", "current"] {
+            let s = transfer_fixture()
+            s.menu = .Closed
+            let scene = transfer_scene(s)
+            scene.input_with(mut s, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }, draw, on)
+            assert scene.key_handled
+            prepare_file_transfer(mut s, 100)
+            read_views(mut s, requests, replies, true, mut cmds)
+            assert requests.try_recv() is .Ok(line) && line == "@copy-picture:workspace:${transfer_key()}"
+            let png: Vec<u8> = [137u8,80u8,78u8,71u8,13u8,10u8,26u8,10u8]
+            if scenario == "switched" { s.generation += 1 }
+            if scenario == "sheet" { s.menu = .Commands }
+            let key = if scenario == "wrong" { "stale" } else { transfer_key() }
+            let reply = Reply { route: "@copy-picture", key, ok: scenario != "failed", png: png.clone() }
+            assert replies.try_send(move reply) is .Ok
+            read_views(mut s, requests, replies, true, mut cmds)
+            publish_file_transfer(mut s, 0, 100, if scenario == "newer" { 101u64 } else { 100u64 })
+            publish_file_transfer(mut s, 0, 100, 100)
+            assert s.transfers.job is .None
+            let history = ui.desktop.MemoryDesktopCtrl.clipboard_png_history()
+            if scenario == "current" {
+                assert history.len() == 1 && history[0] == png && s.transfers.notice == "Copied"
+            } else { assert history.is_empty() }
+        }
+    }
+}
+
+test "a workspace export keeps its place behind an in flight sidebar request" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    for action in [FileTransferAction.Download, FileTransferAction.Share] {
+        let s = transfer_fixture()
+        s.pulse.pending = true
+        workspace_export(mut s, action)
+        provide { ui.desktop.Host.Memory } { prepare_file_transfer(mut s, 0) }
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert !(requests.try_recv() is .Ok)
+        s.pulse.pending = false
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert requests.try_recv() is .Ok(line) && line == "@workspace-original:${transfer_key()}"
+        assert replies.try_send(Reply { route: "@workspace-original", key: transfer_key(), ok: true, original: [31u8] }) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert s.transfers.job is .Some(job) && job.stage == .Publish && job.data.len() == 1 && job.data[0] == 31u8
+    }
+}
+
+priv fn menu_key(mut s: State, mut scene: ui.Scene<Msg>, key: ui.KeyIn, shift: bool = false) {
+    scene.input_with(mut s, .Key { key, mods: ui.Mods { shift } }, draw, on)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+}
+
+test "workspace image File Actions moves real focus through the displayed actions and activates just the chosen transfer" {
+    let s = transfer_fixture()
+    let scene = transfer_scene(s)
+    let menu = center_id().child("document").child("popover").child("file-menu")
+    menu_key(mut s, mut scene, .Down)
+    assert scene.focused() == menu.child("Download")
+    menu_key(mut s, mut scene, .Up)
+    assert scene.focused() == menu.child("Copy File Name")
+    menu_key(mut s, mut scene, .Tab, true)
+    assert scene.focused() == menu.child("Share…")
+    menu_key(mut s, mut scene, .Home)
+    assert scene.focused() == menu.child("Download")
+    menu_key(mut s, mut scene, .Tab)
+    assert scene.focused() == menu.child("Save As…")
+    assert s.transfers.job is .None
+    menu_key(mut s, mut scene, .Enter)
+    assert s.menu == .Closed && s.transfers.job is .Some(j) && j.action == .Save
+}
+
+test "portable image File Actions skips unavailable commands and dismisses without writing" {
+    let s = transfer_fixture()
+    s.transfers.native = false
+    let scene = transfer_scene(s)
+    let menu = center_id().child("document").child("popover").child("file-menu")
+    menu_key(mut s, mut scene, .Down)
+    assert scene.focused() == menu.child("Save As…")
+    menu_key(mut s, mut scene, .End)
+    assert scene.focused() == menu.child("Copy File Name")
+    menu_key(mut s, mut scene, .Up)
+    assert scene.focused() == menu.child("Copy")
+    menu_key(mut s, mut scene, .Escape)
+    assert s.menu == .Closed && s.transfers.job is .None
+    let more = content_id().child("main").child("header").child("actions").child("items").child("more").child("button")
+    assert scene.focused() == more
+}

@@ -3,7 +3,12 @@ import { once } from "node:events"
 import { createInterface } from "node:readline"
 
 import { activityTarget } from "./activity.mjs"
-import { copyResponse, pictureResponse, workspaceResponse } from "./picture-wire.mjs"
+import {
+  copyResponse,
+  originalResponse,
+  pictureResponse,
+  workspaceResponse
+} from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
 import { savePicture } from "./save-picture.mjs"
 import { saveSource } from "./save-source.mjs"
@@ -64,6 +69,7 @@ export async function runReader(
     files,
     picture,
     original,
+    workspaceOriginal,
     close,
     preferences,
     offline
@@ -100,8 +106,8 @@ export async function runReader(
         child.stdin.write(JSON.stringify(reply) + "\n")
         continue
       }
-      if (route.startsWith("@save-picture:")) {
-        const reply = await savePicture(route, files, original)
+      if (route.startsWith("@save-picture:") || route.startsWith("@save-workspace-picture:")) {
+        const reply = await savePicture(route, files, original, workspaceOriginal)
         if (child.stdin.destroyed) break
         child.stdin.write(JSON.stringify(reply) + "\n")
         continue
@@ -109,12 +115,15 @@ export async function runReader(
       if (
         route.startsWith("@picture:") ||
         route.startsWith("@copy-picture:") ||
+        route.startsWith("@workspace-original:") ||
         route.startsWith("@workspace-picture:")
       ) {
         let parts
         if (route.startsWith("@workspace-picture:")) parts = await workspaceResponse(route, open)
+        else if (route.startsWith("@workspace-original:"))
+          parts = await originalResponse(route, workspaceOriginal)
         else if (route.startsWith("@picture:")) parts = await pictureResponse(route, files, picture)
-        else parts = await copyResponse(route, files, original)
+        else parts = await copyResponse(route, files, original, workspaceOriginal)
         if (child.stdin.destroyed) break
         for (const bytes of parts) child.stdin.write(bytes)
         continue

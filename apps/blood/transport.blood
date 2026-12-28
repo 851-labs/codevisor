@@ -29,6 +29,7 @@ namespace codevisor
     archived: bool = false
     worktree: bool = false
     png: Vec<u8> = []
+    original: Vec<u8> = []
     picture: PictureData = PictureData {}
     asset: Option<SelectedFile> = .None
     route: str
@@ -98,8 +99,8 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     loop {
         let route = requests.recv() ?? ""
         if route.is_empty() { break }
-        if route.starts_with("@copy-picture:") {
-            let copy = load_clipboard_picture(route) ?? Reply { route: "@copy-picture", ok: false }
+        if route.starts_with("@copy-picture:") || route.starts_with("@workspace-original:") {
+            let copy = load_export_bytes(route) ?? Reply { route: "@copy-picture", ok: false }
             let _ = replies.send(move copy)
             continue
         }
@@ -117,6 +118,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
             else if route.starts_with("@rename:") { "@rename" }
             else if route.starts_with("@archive:") { "@archive" }
             else if route.starts_with("@save-source:") { "@save-source" }
+            else if route.starts_with("@save-workspace-picture:") { "@save-workspace-picture" }
             else if route.starts_with("@save-picture:") { "@save-picture" }
             else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
@@ -148,6 +150,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         cmds.after(std.time.millis(32), .Poll)
         return
     }
+    if waiting_transfer(s) && file_transfer_tick(mut s, requests, replies, tick, mut cmds) { return }
     if writing_source(s) && source_tick(mut s, requests, replies, tick, mut cmds) { return }
     if exporting(s) && export_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.lightbox.pending is .Some && picture_tick(mut s, requests, replies, tick, mut cmds) { return }
@@ -229,6 +232,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             delivery_tick(mut s, requests, replies, false, mut cmds)
             return
         }
+        if file_transfer_tick(mut s, requests, replies, false, mut cmds) { return }
         if source_tick(mut s, requests, replies, false, mut cmds) { return }
         follow_chat(mut s, mut cmds)
         check_picture(mut s)
@@ -260,6 +264,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     SettingsHost.configure(host)
     defer SettingsHost.release(host)
     state.settings.server.connected = live
+    state.transfers.native = live && SystemAppearance.file_actions() == 1
     let panel = settings_window()
     let source_ime_active = false
     defer panel.window.close()
@@ -285,6 +290,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             scene.invalidate()
         }
         if sync_file_images(mut state, mut window) { scene.invalidate() }
+        if process_file_transfers(mut state, host, ui.WindowHost.now_ns()) { scene.invalidate() }
         if !state.lightbox.data.pixels.is_empty() {
             update_picture(mut state, mut window)
             scene.invalidate()
@@ -299,10 +305,12 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         }
         if state.lightbox.save is .Some(save) && !save.copy && !save.pending && save.path.is_empty() {
             choose_picture_path(mut state)
+            SystemAppearance.file_panel_ended(host)
             scene.invalidate()
         }
         if state.sources.save is .Some(save) && !save.pending && save.path.is_empty() {
             choose_source_path(mut state)
+            SystemAppearance.file_panel_ended(host)
             scene.invalidate()
         }
         let picker = state.attachments.batch is .Some(batch) && batch.choose
@@ -310,6 +318,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         let generation = state.generation
         if picker {
             pick_files(mut state)
+            SystemAppearance.file_panel_ended(host)
             scene.invalidate()
         }
         let now = ui.WindowHost.now_ns()

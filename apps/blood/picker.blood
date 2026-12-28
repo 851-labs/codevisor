@@ -18,7 +18,33 @@ fn model_search() -> ui.Id {
     picker_id().child("models").child("filter").child("search")
 }
 
+fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
+    if menu == .Pane { return }
+    if s.opening is .Some && menu != .File && menu != .Attach { return }
+    if menu == .Attach && !can_pick(s, s.active_draft) { return }
+    if menu == .Parameters && (!has_parameters(s) || !parameters_ready(s)) { return }
+    if menu == .Locations && git_project(s) is .None { return }
+    if s.menu == menu { dismiss_menu(mut s, mut cmds); return }
+    s.picker = Picker {}
+    s.menu = menu
+    if menu == .File { cmds.focus(ui.Id.none()) }
+    if s.menu == .Projects || s.menu == .Locations {
+        s.query = ""
+        cmds.focus(if menu == .Projects { project_search() } else { location_search() })
+    }
+    if s.menu == .Parameters {
+        s.query = ""
+        cmds.focus(parameter_search())
+    }
+    if s.menu is .Models {
+        s.query = ""
+        check_models(mut s)
+        cmds.focus(model_search())
+    }
+}
+
 fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu == .File { cmds.focus(file_menu_trigger()) }
     if s.menu == .Pane { dismiss_pane_menu(mut s, mut cmds); return }
     if s.menu == .Updates { dismiss_updates(mut s, mut cmds); return }
     if s.menu == .Rename { dismiss_rename(mut s, mut cmds); return }

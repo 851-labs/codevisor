@@ -61,6 +61,7 @@ impl FilePane {
             .into_any_element(),
         )
     }
+
     fn file_menu(owner: &Entity<Self>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
         let pane = owner.read(cx);
         let item =
@@ -75,7 +76,7 @@ impl FilePane {
                     })
             };
         if let Content::File(source) = &pane.content {
-            menu = Source::menu(source, menu, cx);
+            menu = Source::menu(source, menu, cx).separator();
             if !pane.location.saved() {
                 menu = menu.item(item("View Changes", I::GitCompare, |this, _, cx| {
                     cx.emit(InspectorEvent::OpenDiff(this.location.path.clone()));

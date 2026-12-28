@@ -15,12 +15,23 @@ priv fn display_file(mut s: State, raw: u32) {
     s.file_images.push(s.reader.photo.image)
 }
 
-priv fn file_scene(s: State) -> ui.Scene<Msg> {
-    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+priv fn file_scene(s: State, width: f32 = 1280.0) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(width, 820.0)
     let shell = ui.FakeShell {}
     scene.prefer(.Instant)
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     move scene
+}
+
+priv fn file_input(mut s: State, mut scene: ui.Scene<Msg>, event: ui.Input) {
+    scene.input_with(mut s, event, draw, on)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+}
+
+priv fn zoom_key(mut s: State, mut scene: ui.Scene<Msg>, ch: u32, shift: bool = false) {
+    file_input(mut s, mut scene, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true, shift } })
+    assert scene.key_handled
 }
 
 test "a workspace raster uses the full clipped document pane without text controls or a modal" {
@@ -48,8 +59,99 @@ test "file actions are visible over workspace images without source commands" {
     assert scene.rect_of(menu.child("Copy File Name")) is .Some
     assert scene.rect_of(menu.child("Copy Contents")) is .None
     assert scene.rect_of(menu.child("Go to Line…")) is .None
+    scene.input_with(mut s, .Key { key: .Char { ch: '=' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert !scene.key_handled && s.reader.photo.zoom.position is .None
     scene.input_with(mut s, .Key { key: .Escape }, draw, on)
     assert s.menu == .Closed
+}
+
+test "workspace image zoom uses exact Command chords and reciprocal steps around the pane center" {
+    let s = image_files()
+    display_file(mut s, 7u32)
+    let scene = file_scene(s)
+    let picture = center_id().child("document").child("image").child("picture")
+    for mods in [ui.Mods {}, ui.Mods { shift: true }, ui.Mods { cmd: true, opt: true }, ui.Mods { cmd: true, ctrl: true }] {
+        scene.input_with(mut s, .Key { key: .Char { ch: '=' }, mods }, draw, on)
+        assert !scene.key_handled && s.reader.photo.zoom.position is .None
+    }
+
+    for shift in [false, true] {
+        zoom_key(mut s, mut scene, '=', shift)
+        assert s.reader.photo.zoom.position is .Some(first) && first.zoom == 0.625 && first.x == -126.25 && first.y == 68.375
+        zoom_key(mut s, mut scene, '+', shift)
+        assert s.reader.photo.zoom.position is .Some(second) && second.zoom == 0.78125 && second.y == -10.53125
+        zoom_key(mut s, mut scene, '-', shift)
+        assert scene.a11y.speak(picture).contains("125% of fit")
+        zoom_key(mut s, mut scene, '0', shift)
+        assert scene.a11y.speak(picture).contains("Fit to pane")
+    }
+    assert s.lightbox.zoom.position is .None && !showing_picture(s)
+}
+
+test "workspace image zoom activation toggles the named image and reports the displayed scale" {
+    let s = image_files()
+    display_file(mut s, 7u32)
+    let scene = file_scene(s)
+    let id = center_id().child("document").child("image")
+    let picture = id.child("picture")
+    assert scene.a11y.node(id) is .Some(button) && button.role == .Button
+    assert scene.a11y.speak(id).contains("Zoom in on Alpha.png")
+    assert scene.a11y.node(picture) is .Some(image) && image.role == .Image
+    file_input(mut s, mut scene, .Activate { id })
+    assert s.reader.photo.zoom.position is .Some(p) && p.x == -505.0 && p.y == -121.0
+    assert scene.a11y.speak(picture).contains("200% of fit")
+    assert scene.a11y.speak(id).contains("Fit Alpha.png to pane")
+    file_input(mut s, mut scene, .Activate { id })
+    assert scene.a11y.speak(picture).contains("Fit to pane")
+}
+
+test "workspace image zoom keeps pointer gestures separate from activation and resets a captured drag" {
+    let s = image_files()
+    display_file(mut s, 7u32)
+    let scene = file_scene(s)
+    let id = center_id().child("document").child("image")
+    let .Some(view) = scene.rect_of(id) else { assert false; return }
+    let x = view.x + 250.0
+    let y = view.y + view.h * 0.5
+    file_input(mut s, mut scene, .Down { x, y })
+    file_input(mut s, mut scene, .Up { x, y })
+    assert scene.a11y.speak(id.child("picture")).contains("Fit to pane")
+    file_input(mut s, mut scene, .Down { x, y })
+    file_input(mut s, mut scene, .Up { x, y })
+    assert s.reader.photo.zoom.position is .Some(clicked) && clicked.x == -250.0 && clicked.zoom == 1.0
+
+    file_input(mut s, mut scene, .Wheel { x, y, dx: 10.0, dy: -5.0 })
+    file_input(mut s, mut scene, .Down { x: x + 40.0, y })
+    file_input(mut s, mut scene, .Move { x: x + 70.0, y })
+    assert s.reader.photo.zoom.position is .Some(moved) && moved.x == -210.0 && moved.y == -126.0
+    zoom_key(mut s, mut scene, '0')
+    file_input(mut s, mut scene, .Move { x, y })
+    file_input(mut s, mut scene, .Up { x, y })
+    assert s.reader.photo.zoom.drag is .None && scene.a11y.speak(id.child("picture")).contains("Fit to pane")
+}
+
+test "workspace image zoom follows split focus and uses the selected pane dimensions" {
+    let s = image_files()
+    display_file(mut s, 5u32)
+    assert start_split(mut s, "w", "file:b", .Down)
+    display_file(mut s, 8u32)
+    let scene = file_scene(s)
+    let id = center_id().child("document").child("image")
+    let .Some(view) = scene.rect_of(id) else { assert false; return }
+    file_input(mut s, mut scene, .Activate { id: peer_id().child("image") })
+    assert s.reader.wanted == "file:b" && s.reader.photo.zoom.position is .None
+    zoom_key(mut s, mut scene, '+')
+    let .Some(position) = s.reader.photo.zoom.position else { assert false; return }
+    assert position.view.w == view.w && position.view.h == view.h
+    let previous_zoom = position.zoom
+    assert s.split is .Some(pair) && pair.peer.photo.zoom.position is .None
+
+    file_input(mut s, mut scene, .Key { key: .Char { ch: ']' }, mods: ui.Mods { cmd: true, opt: true } })
+    assert s.reader.wanted == "file:a" && s.reader.photo.zoom.position is .None
+    zoom_key(mut s, mut scene, '=')
+    zoom_key(mut s, mut scene, '0')
+    assert scene.a11y.speak(id.child("picture")).contains("Fit to pane")
+    assert s.split is .Some(other) && other.peer.photo.zoom.position is .Some(held) && held.zoom == previous_zoom
 }
 
 test "workspace photo gestures use pane coordinates and reject replaced or covered views" {

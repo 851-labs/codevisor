@@ -9,6 +9,7 @@ enum Msg {
     CloseDocument { workspace: str, route: str }
     KeepDocument { workspace: str, route: str }
     Picture { action: PictureAction }
+    TransferImage { generation: u64, key: str, action: FileTransferAction }
     ImageFile { generation: u64, action: FileImageAction }
     MoveAttachment { next: bool }
     PageFiles { target: Option<u64>, next: bool }
@@ -55,6 +56,7 @@ enum Msg {
     SelectModel { choice: Choice }
     SetParameter { harness: str, model: str, pick: ParameterPick }
     Filter { query: str }
+    FocusFileItem { generation: u64, id: ui.Id }
     MovePicker { next: bool }
     Favorite { choice: Choice, harness: str, model: str, favorite: bool }
     FocusFavorite
@@ -97,6 +99,7 @@ struct State {
     attachments: Attachments = Attachments {}
     lightbox: Lightbox = Lightbox {}
     file_images: Vec<ui.ImageId> = []
+    transfers: FileTransfers = FileTransfers {}
     colors: Palette = Palette {}
     typefaces: Typefaces = Typefaces {}
     automatic_appearance: bool = false
@@ -196,6 +199,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Settings { action } => settings_main(mut s, action)
         .CloseDocument { workspace, route } => close_document(mut s, workspace, route, mut cmds)
         .KeepDocument { workspace, route } => keep_document(mut s, workspace, route)
+        .TransferImage { generation, key, action } => start_file_transfer(mut s, generation, move key, action, mut cmds)
         .ImageFile { generation, action } => file_image_action(mut s, generation, action)
         .Picture { action } => picture_action(mut s, move action, mut cmds)
         .ToggleWorked { key } => toggle_activity(mut s, key)
@@ -217,7 +221,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .ClearFenceCopy { generation } => expire_copy(mut s.copies, generation)
         .CopyCode { .. } | .CopyFence { .. } => {
-            if s.menu is .File { s.menu = .Closed }
+            if s.menu is .File { dismiss_menu(mut s, mut cmds) }
         }
         .PreviewFile { route } => toggle_preview(mut s, route)
         .Follow { route, href } => follow(mut s, route, href)
@@ -262,6 +266,9 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.query = move query
                 highlight_picker(mut s, .None)
             }
+        }
+        .FocusFileItem { generation, id } => {
+            if s.generation == generation && s.menu == .File { cmds.focus(id) }
         }
         .MovePicker { next } => highlight_picker(mut s, .Some(next))
         .Favorite { choice, harness, model, favorite } => save_favorite(mut s, choice, harness, model, favorite, mut cmds)
@@ -352,30 +359,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     move cmds
 }
 
-fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
-    if menu == .Pane { return }
-    if s.opening is .Some && menu != .File && menu != .Attach { return }
-    if menu == .Attach && !can_pick(s, s.active_draft) { return }
-    if menu == .Parameters && (!has_parameters(s) || !parameters_ready(s)) { return }
-    if menu == .Locations && git_project(s) is .None { return }
-    if s.menu == menu { dismiss_menu(mut s, mut cmds); return }
-    s.picker = Picker {}
-    s.menu = menu
-    if s.menu == .Projects || s.menu == .Locations {
-        s.query = ""
-        cmds.focus(if menu == .Projects { project_search() } else { location_search() })
-    }
-    if s.menu == .Parameters {
-        s.query = ""
-        cmds.focus(parameter_search())
-    }
-    if s.menu is .Models {
-        s.query = ""
-        check_models(mut s)
-        cmds.focus(model_search())
-    }
-}
-
 fn content_id() -> ui.Id {
     ui.key("root").child("content")
 }
@@ -383,6 +366,7 @@ fn content_id() -> ui.Id {
 fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
         content(s, mut v)
+        file_transfer_controls(s, mut v)
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .ProjectOverview { project_overview(s, mut v) }

@@ -1,27 +1,33 @@
+import { pictureKey } from "./picture-wire.mjs"
 import { copyRequest, prepareCopy } from "./save-copy.mjs"
 import { checkedRaster } from "./staging.mjs"
 import { fileType } from "./upload-rules.mjs"
 
-const route = "@save-picture"
+const workspaceRoute = "@save-workspace-picture"
 const requestLimit = 64 * 1024
-const fields = ["key", "delivered", "path"]
-const pictureKey = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const supported = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
 
-export async function savePicture(line, files, readChat) {
+export async function savePicture(line, files, readChat, workspaceOriginal) {
+  const workspace = typeof line === "string" && line.startsWith(workspaceRoute + ":")
+  const route = workspace ? workspaceRoute : "@save-picture"
   const failure = { route, ok: false, key: "" }
   try {
-    const request = parseRequest(line)
-    if (!request) return failure
+    const fields = workspace ? ["key", "path"] : ["key", "delivered", "path"]
+    const request = copyRequest(line, route, fields, requestLimit)
+    if (!request || !pictureKey.test(request.key)) return failure
+    if (!workspace && typeof request.delivered !== "boolean") return failure
     failure.key = request.key
 
     const expectedMimeType = fileType(request.path)
-    if (!supported.has(expectedMimeType)) return failure
+    if (!supported.has(expectedMimeType) || (workspace && expectedMimeType === "image/gif"))
+      return failure
 
     const publish = prepareCopy(request.path)
     if (!publish) return failure
 
-    const bytes = await readOriginal(request, files, readChat)
+    const bytes = await (workspace
+      ? workspaceOriginal(request.key)
+      : readOriginal(request, files, readChat))
     const { original, mimeType } = checkedRaster(bytes)
     if (mimeType !== expectedMimeType) return failure
 
@@ -30,14 +36,6 @@ export async function savePicture(line, files, readChat) {
   } catch {
     return failure
   }
-}
-
-function parseRequest(line) {
-  const request = copyRequest(line, route, fields, requestLimit)
-  if (!request) return undefined
-  if (!pictureKey.test(request.key)) return undefined
-  if (typeof request.delivered !== "boolean") return undefined
-  return request
 }
 
 function readOriginal({ delivered, key }, files, readChat) {

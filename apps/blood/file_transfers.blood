@@ -1,0 +1,108 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum FileTransferAction { Download, Save, Copy, Share }
+@derive(Copy, Eq) enum TransferStage { Prepare, Ready, Waiting, Publish, Failed }
+
+@derive(std.Json) struct SaveWorkspaceImage {
+    key: str
+    path: str
+}
+
+struct FileTransfer {
+    action: FileTransferAction
+    generation: u64
+    key: str
+    name: str
+    stage: TransferStage = .Prepare
+    path: str = ""
+    revision: u64 = 0
+    data: Vec<u8> = []
+}
+
+struct FileTransfers {
+    native: bool = false
+    job: Option<FileTransfer> = .None
+    notice: str = ""
+    until: u64 = 0
+}
+
+fn transferable_image(s: State) -> view str from { s } {
+    let r = s.reader
+    if !r.raster || r.pending || r.superseded || r.photo.image.is_none() || !viewing_file(s) { return "" }
+    let .Some(i) = s.workspace else { return "" }
+    let .Some(j) = s.tab else { return "" }
+    let .Some(reply) = r.reply else { return "" }
+    let w = s.navigation.workspaces[i]
+    let tab = w.tabs[j]
+    if w.archived || !tab.raster || tab.id != r.wanted || !reply.ok || reply.route != r.wanted ||
+        reply.archived || !reply.bot_scope.is_empty() || !picture_key(reply.key) { return "" }
+    reply.key
+}
+
+fn current_transfer(s: State, generation: u64, key: str) -> bool {
+    generation == s.generation && !key.is_empty() && transferable_image(s) == key &&
+        s.drawer == .Closed && s.closing is .None && s.settings.prompt == .None && !showing_picture(s)
+}
+
+fn start_file_transfer(mut s: State, generation: u64, move key: str, action: FileTransferAction, mut cmds: ui.Cmds<Msg>) {
+    if s.transfers.job is .Some || (s.menu != .File && s.menu != .Closed) || !current_transfer(s, generation, key) { return }
+    if !s.transfers.native && (action == .Share || action == .Download) { return }
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    let name = s.navigation.workspaces[i].tabs[j].title.clone()
+    if s.menu == .File { dismiss_menu(mut s, mut cmds) }
+    s.transfers.notice = ""
+    s.transfers.job = .Some(FileTransfer { action, generation, key: move key, name: move name })
+    cmds.after(std.time.millis(16), .Poll)
+}
+
+fn waiting_transfer(s: State) -> bool {
+    s.transfers.job is .Some(j) && j.stage == .Waiting
+}
+
+fn file_transfer_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(job) = std.mem.replace(mut s.transfers.job, .None) else { return false }
+    if job.stage == .Waiting {
+        if tick && replies.try_recv() is .Ok(reply) {
+            finish_transfer(mut job, move reply)
+        }
+    } else if job.stage == .Ready {
+        if job.action != .Save && (!current_transfer(s, job.generation, job.key) || s.menu != .Closed) { return false }
+        let line = transfer_line(job)
+        job.stage = if !line.is_empty() && requests.try_send(move line) is .Ok { .Waiting } else { .Failed }
+    }
+    let waiting = job.stage == .Waiting
+    if waiting || job.stage == .Prepare { cmds.after(std.time.millis(16), .Poll) }
+    s.transfers.job = .Some(move job)
+    waiting
+}
+
+priv fn transfer_line(job: FileTransfer) -> str {
+    if !picture_key(job.key) { return "" }
+    match job.action {
+        .Copy => "@copy-picture:workspace:${job.key}"
+        .Download | .Share => "@workspace-original:${job.key}"
+        .Save => {
+            if job.path.is_empty() { return "" }
+            let json = std.json.encode<SaveWorkspaceImage>(SaveWorkspaceImage { key: job.key.clone(), path: job.path.clone() })
+            "@save-workspace-picture:${json}"
+        }
+    }
+}
+
+priv fn finish_transfer(mut job: FileTransfer, move reply: Reply) {
+    job.stage = .Failed
+    if !reply.ok || reply.key != job.key { return }
+    match job.action {
+        .Copy => {
+            if reply.route != "@copy-picture" || reply.png.is_empty() || reply.png.len() > ui.desktop.MAX_CLIPBOARD_PNG_BYTES { return }
+            job.data = move reply.png
+        }
+        .Download | .Share => {
+            if reply.route != "@workspace-original" || reply.original.is_empty() || reply.original.len() > 33554432 { return }
+            job.data = move reply.original
+        }
+        .Save => if reply.route != "@save-workspace-picture" { return }
+    }
+    job.stage = .Publish
+}

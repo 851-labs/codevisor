@@ -36,21 +36,3 @@ fn source_toggles(s: State, index: Option<u64>) -> Vec<SourceToggle> {
         }
     ]
 }
-
-fn source_toggle_item(colors: Palette, toggle: SourceToggle, row: ui.Box, mut v: ui.View<Msg>) {
-    let clear = ui.Color.clear()
-    let hit = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
-    v.stack(toggle.title, ui.Box { h: row.h }) { mut v =>
-        v.row("face", row) { mut v =>
-            file_item_label(colors, mut v, toggle.title, toggle.glyph)
-            if toggle.checked {
-                v.space()
-                symbol(mut v, "check", "checkmark", 12.0, 14.0, colors.primary)
-            }
-        }
-        v.decorative()
-        let msg = Msg.Source { stamp: toggle.stamp, action: toggle.setting.action() }
-        v.button_box("button", toggle.title, .Fill, .Fill, hit, move msg)
-        v.describe_switch(toggle.checked)
-    }
-}
