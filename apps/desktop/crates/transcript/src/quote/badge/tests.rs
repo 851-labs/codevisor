@@ -15,12 +15,21 @@ struct Document {
 impl Render for Document {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let clicked = self.clicked.clone();
-        div().w(px(172.)).child(
-            TextView::new(&self.text)
-                .markdown_extensions(extensions())
-                .on_link_click(move |url, _, _, _| clicked.lock().unwrap().push(url.to_string()))
-                .selectable(true)
-                .scrollable(false),
+        desktop_ui::column().child(
+            div()
+                .w(px(172.))
+                .text_size(px(13.))
+                .line_height(px(16.))
+                .debug_selector(|| "message".into())
+                .child(
+                    TextView::new(&self.text)
+                        .markdown_extensions(extensions())
+                        .on_link_click(move |url, _, _, _| {
+                            clicked.lock().unwrap().push(url.to_string())
+                        })
+                        .selectable(true)
+                        .scrollable(false),
+                ),
         )
     }
 }
@@ -137,7 +146,7 @@ fn an_oversized_quote_is_one_bounded_object_with_selectable_plain_text() {
             .unwrap();
         assert_eq!(first.top(), last.top());
         let width = last.left() - first.left();
-        assert!(width > px(100.) && width <= px(186.), "{width:?}");
+        assert!(width > px(100.) && width <= px(185.), "{width:?}");
     });
     document.update(cx, |doc, cx| {
         doc.text.update(cx, |state, cx| state.select_all(cx))
@@ -155,4 +164,39 @@ fn an_oversized_quote_is_one_bounded_object_with_selectable_plain_text() {
         copied.parts(|_, tag| tags.extend(tag.map(str::to_owned)));
         assert_eq!(tags, [source]);
     });
+}
+
+#[test]
+fn inline_quotes_reserve_the_attachment_baseline_only_once_per_line() {
+    for (source, height) in [
+        ("Text", 16.),
+        (
+            r#"<codevisor-quote role="assistant" message="a">Hi</codevisor-quote> Reply"#,
+            17.,
+        ),
+        (
+            r#"<codevisor-quote role="assistant" message="a">Hi</codevisor-quote> <codevisor-quote role="user" message="b">OK</codevisor-quote>"#,
+            17.,
+        ),
+    ] {
+        let mut app = TestAppContext::single();
+        app.update(gpui_component::init);
+        let markdown = projection::markdown(source, |_, _, _| {});
+        let (document, cx) = app.add_window_view(move |_, cx| Document {
+            text: cx.new(|cx| TextViewState::markdown(&markdown, cx).hit_testable(true)),
+            clicked: Arc::default(),
+        });
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let rendered = document.read_with(cx, |doc, cx| {
+            doc.text.read(cx).rendered_text().as_str().to_string()
+        });
+        assert_eq!(
+            cx.debug_bounds("message").unwrap().size.height,
+            px(height),
+            "{source} rendered as {rendered}"
+        );
+    }
 }

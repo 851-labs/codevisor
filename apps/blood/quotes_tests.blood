@@ -38,7 +38,11 @@ test "a linked quote opens the source in this conversation once and expires safe
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let quote = id.index(11).child("bubble").index(0).child("badge-0")
     let .Some(box) = scene.rect_of(quote) else { assert false; return }
-    assert box.h == 16.0 && box.w > 30.0 && box.w <= 186.0
+    assert box.h == 16.0 && box.w > 29.0 && box.w <= 185.0
+    let .Some(bubble) = scene.rect_of(id.index(11).child("bubble")) else { assert false; return }
+    assert bubble.h == 33.0 && box.y == bubble.y + 8.0
+    let .Some(title) = scene.rect_of(quote.child("label")) else { assert false; return }
+    assert title.x == box.x + 23.0
     scene.input_with(mut s, .Activate { id: quote }, draw, on)
     assert s.highlight is .Some(h) && h.source == "first"
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)

@@ -28,15 +28,17 @@ fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
             if has_work { worked_section(s, mut v, line, width) }
             for i in 0..line.apps.len() {
                 if i > 0 || has_work {
-                    v.spacer("before-plugin-${i}", .Fill, .Fixed(if i == 0 { 12.0 } else { 14.0 }))
+                    v.spacer("before-plugin-${i}", .Fill, .Fixed(12.0))
                 }
                 plugin_label(colors, mut v, line.apps[i], i, width)
             }
-            if !line.text.is_empty() && (has_work || !line.apps.is_empty()) {
-                let preceding: f32 = if line.apps.is_empty() { 12.0 } else { 14.0 }
-                v.spacer("before-answer", .Fill, .Fixed(preceding - 2.0))
+            if !line.text.is_empty() {
+                if has_work || !line.apps.is_empty() {
+                    let preceding: f32 = if line.apps.is_empty() { 12.0 } else { 14.0 }
+                    v.spacer("before-answer", .Fill, .Fixed(preceding - 2.0))
+                }
+                cached_answer(s, mut v, line, width, route, row)
             }
-            cached_answer(s, mut v, line, width, route, row)
         }
         return
     }
@@ -118,7 +120,7 @@ fn turn_gap(lines: Vec<Line>, i: u64) -> f32 {
 priv fn history_clearance(reply: Reply, pending: bool, bots: bool) -> f32 {
     if bots { return 28.0 }
     if pending || reply.lines.is_empty() || reply.lines[reply.lines.len() - 1].user { return 68.0 }
-    79.0
+    80.0
 }
 
 fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State) {

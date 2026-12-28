@@ -428,3 +428,51 @@ test("file-only messages carry safe display names and never expose storage locat
     assert.equal(lines(bad, "visible")[0].files, undefined)
   }
 })
+
+const chart = {
+  viewId: "chart",
+  serverId: "garden",
+  resourceUri: "ui://private/chart",
+  serverName: "Garden",
+  toolName: "rainfall"
+}
+
+test("a finished assistant turn can consist entirely of saved app cards", () => {
+  const apps = [chart, chart, { ...chart, viewId: "map", toolName: "map" }]
+  const expected = {
+    user: false,
+    text: "",
+    seconds: -1,
+    apps: [
+      { title: "Garden", tool: "rainfall" },
+      { title: "Garden", tool: "map" }
+    ]
+  }
+  for (const text of ["", "  \n "]) {
+    const items = [{ ...message, text, apps }]
+    const live = conversation(session, { session, items })
+    assert.deepEqual(live.lines, [expected])
+    assert.deepEqual(archivedConversation(archive, { session: archive, items }), [expected])
+  }
+})
+
+test("an empty message needs a valid visible card and ordinary assistant provenance", () => {
+  for (const bad of [
+    { apps: [] },
+    { apps: null },
+    { apps: [{ ...chart, viewId: "" }] },
+    { apps: [{ ...chart, resourceUri: "file:///a" }] },
+    { apps: [{ ...chart, serverName: "<codevisor-event>quiet" }] },
+    { role: "user" },
+    { role: "tool" },
+    { isGenerating: true },
+    { phase: "commentary" },
+    { origin: "event" },
+    { textResource: { itemId: "other" } },
+    { sentByAgentId: "owner" }
+  ]) {
+    const items = [{ ...message, text: "", apps: [chart], ...bad }]
+    assert.deepEqual(conversation(session, { session, items }).lines, [])
+    assert.deepEqual(archivedConversation(archive, { session: archive, items }), [])
+  }
+})

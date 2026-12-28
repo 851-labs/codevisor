@@ -310,3 +310,19 @@ test "a taller Worked disclosure leaves space for the prompt and reply without m
     assert body.y == header.bottom() + 10.0
     assert work_rect(scene, history.index(2)).y == body.bottom()
 }
+
+test "standalone plugin cards are spaced inside the group without a blank message" {
+    let s = active_work()
+    let label = PluginLabel { title: "Garden", tool: "rainfall" }
+    let line = Line { user: false, text: "", apps: [label.clone(), move label] }
+    assert place_page(mut s, Reply { route: "garden", ok: true, lines: [move line] })
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let answer = history_id("garden").index(0).child("answer")
+    let .Some(stack) = scene.rect_of(answer) else { assert false; return }
+    let .Some(first) = scene.rect_of(answer.child("plugin-0")) else { assert false; return }
+    let .Some(last) = scene.rect_of(answer.child("plugin-1")) else { assert false; return }
+    assert last.y == first.bottom() + 12.0 && stack.bottom() == last.bottom()
+    assert s.activity.sections.is_empty() && s.activity.read.wanted.is_empty()
+}

@@ -323,3 +323,17 @@ fn a_plugin_card_tracks_its_pane_across_reprojection_and_drops_it_on_return() {
     assert!(registry.get(&app).unwrap().tab.is_none());
     assert!(registry.bind(&tab).is_none());
 }
+
+#[test]
+fn adjacent_plugin_cards_share_a_group_gap_and_leave_room_before_text() {
+    let mut item = summary("turn", 1, json!([resource("a"), resource("b")]));
+    item["text"] = "The results are ready.".into();
+    let rows = lines(vec![item]);
+    let cards = rows
+        .iter()
+        .position(|line| line.plugin().is_some())
+        .unwrap();
+    assert!(rows[cards + 1].plugin().is_some());
+    assert_eq!(rows[cards + 1].message().unwrap().gap, 12.);
+    assert_eq!(rows[cards + 2].message().unwrap().gap, 14.);
+}

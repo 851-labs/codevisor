@@ -29,7 +29,7 @@ priv fn run_face(kind: Role, level: u64, style: StyleRun) -> u8 {
 }
 
 fn run_color(colors: Palette, kind: Role, style: StyleRun) -> u32 {
-    if style is .Link { return colors.action }
+    if style is .Link { return colors.text_link }
     if kind is .Quote { return colors.secondary }
     match style {
         .Keyword => colors.keyword

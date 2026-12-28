@@ -25,6 +25,14 @@ use gpui_base::ElementExt;
 use gpui_component::{ActiveTheme, Sizable, scroll::Scrollbar};
 use gpui_kit_assets::IconName;
 
+pub(crate) fn inset_surface(cx: &gpui::App) -> gpui::Hsla {
+    if cx.theme().is_dark() {
+        cx.theme().background.blend(gpui::white().opacity(0.067))
+    } else {
+        gpui::rgb(0xf0f0f0).into()
+    }
+}
+
 fn message_gap(row: &Row, cx: &gpui::App) -> f32 {
     use crate::segments::Break;
     let Kind::Fragment(_, range) = &row.kind else {

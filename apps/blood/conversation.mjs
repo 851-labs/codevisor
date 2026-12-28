@@ -49,19 +49,21 @@ function conversationRows(items, project) {
   const rows = []
   let budget = textBudget
   for (const item of items.slice(-messageLimit).toReversed()) {
+    if (!readable(item)) continue
     const files = userFiles(item)
-    if (!readable(item, files)) continue
+    const apps = pluginLabels(item)
+    if (!item.text.trim() && !files.length && !apps.length) continue
     budget -= Buffer.byteLength(item.text)
     if (budget < 0) break
 
-    const row = project(item, files)
+    const row = project(item, files, apps)
     if (row) rows.push(row)
   }
   return rows.toReversed()
 }
 
-function liveRow(item, files) {
-  const row = messageRow(item)
+function liveRow(item, files, apps) {
+  const row = messageRow(item, apps)
   if (!row) return undefined
 
   const { line } = row
@@ -73,8 +75,8 @@ function liveRow(item, files) {
   return row
 }
 
-function archivedLine(item, files) {
-  const line = messageRow(item, archivedText)?.line
+function archivedLine(item, files, apps) {
+  const line = messageRow(item, apps, archivedText)?.line
   if (!line) return undefined
 
   if (files.length) line.files = files.map(({ name }) => ({ id: "", name, image: false }))
@@ -86,13 +88,13 @@ function archivedText(text) {
   return text.replace(link, (_, title) => title || "Link").replaceAll("](", "] (")
 }
 
-function messageRow(item, display = (text) => text) {
+function messageRow(item, apps, display = (text) => text) {
   const prompt = displayedMessage(item, display)
   if (!prompt || hasHiddenTag(prompt.text)) return undefined
 
-  const line = { user: item.role === "user", text: prompt.text, seconds: elapsed(item) }
+  const text = apps.length && !prompt.text.trim() ? "" : prompt.text
+  const line = { user: item.role === "user", text, seconds: elapsed(item) }
   if (prompt.quotes.length) line.quotes = prompt.quotes.map(({ mark }) => mark)
-  const apps = pluginLabels(item)
   if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
   return { item, line, quotes: prompt.quotes }
 }
@@ -125,13 +127,12 @@ function safeFileName({ name }) {
   )
 }
 
-function readable(item, files) {
+function readable(item) {
   if (
     (item.role !== "user" && item.role !== "assistant") ||
     typeof item.text !== "string" ||
     item.text.length > messageBytes ||
     Buffer.byteLength(item.text) > messageBytes ||
-    (!item.text.trim() && !files.length) ||
     item.origin != null ||
     item.sentByAgentId != null ||
     item.sentByAgentMachineId != null ||

@@ -78,3 +78,13 @@ test "line targets retain context and keep missing lines at the start" {
     assert reveal_start(1600, 2000) == 1595
     assert reveal_start(43, 42) == 0
 }
+test "Markdown links use native text colors independently of action buttons and source code" {
+    let link = StyleRun.Link { lo: 0, hi: 1 }
+    assert run_color(palette(false), .Paragraph, link) == 0x0068da
+    assert run_color(palette(true), .Paragraph, link) == 0x419cff
+    for dark in [true, false] {
+        let colors = palette(dark)
+        assert run_color(colors, .Heading, link) != colors.action
+        assert run_color(colors, .List, link) != colors.link
+    }
+}

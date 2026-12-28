@@ -2,7 +2,7 @@ use crate::render::MessageStyle;
 use desktop_media::document::code;
 use gpui::{App, Overflow, SharedString, StyleRefinement, prelude::*, px};
 use gpui_base::text::TextViewStyle;
-use gpui_component::{ActiveTheme, text::TextView};
+use gpui_component::text::TextView;
 
 #[cfg(all(test, feature = "ui-frames"))]
 mod tests;
@@ -22,11 +22,7 @@ pub(super) fn for_message(view: TextViewStyle, message: MessageStyle, cx: &App) 
 }
 
 fn style(view: TextViewStyle, cx: &App) -> TextViewStyle {
-    let background = if cx.theme().is_dark() {
-        cx.theme().background.blend(gpui::white().opacity(0.067))
-    } else {
-        gpui::rgb(0xf0f0f0).into()
-    };
+    let background = crate::render::inset_surface(cx);
     let mut frame = code::frame(cx).whitespace_nowrap();
     frame.overflow.x = Some(Overflow::Scroll);
     view.with_code_background(background).with_code_block(frame)
