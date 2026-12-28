@@ -132,6 +132,7 @@ test "a split Side Chat resolves its local model and keeps the main transcript i
     let room = PreviewRoom {}
     let s = preview_state()
     let home = s.reader.wanted.clone()
+    s.demonstration = true
     s.inspection.enabled = true
     assert add_new_tab(mut s, .Right)
     pick_visible(mut s, "Side Chat")
@@ -149,6 +150,10 @@ test "a split Side Chat resolves its local model and keeps the main transcript i
     assert focus_other(mut s, true)
     read_preview(mut room, mut s, 1000)
     assert s.reader.wanted == home && s.reader.reply is .Some(original) && original.confirmed.is_empty()
+    assert refresh_preview_peer(mut room, mut s, 1000)
+    assert !refresh_preview_peer(mut room, mut s, 1100)
+    assert s.split is .Some(pair) && pair.peer.reply is .Some(other) && !other.following &&
+        other.confirmed == ticket && other.lines.len() == 2
     assert focus_other(mut s, true)
     read_preview(mut room, mut s, 1100)
     assert s.reader.reply is .Some(done) && done.lines.len() == 2 && done.lines[1].text.contains("theme_tests.blood")

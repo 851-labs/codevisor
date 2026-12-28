@@ -1,0 +1,83 @@
+namespace codevisor
+
+@derive(Copy) struct SplitOpening {
+    generation: u64
+    started: Option<u64> = .None
+    elapsed: u64 = 0
+}
+
+@derive(Copy) struct SplitFrame {
+    edge: Option<f32> = .None
+    opacity: f32 = 1.0
+}
+
+priv const SPLIT_REVEAL_NS: u64 = 220_000_000
+priv const SPLIT_FADE_NS: u64 = 200_000_000
+priv const SPLIT_EDGE_START: f32 = 0.001
+
+fn begin_split_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
+    let .Some(current) = s.split else { return }
+    let .Some(opening) = current.opening else { return }
+    let next = opening.advance(s, current, scene, now)
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    pair.opening = next
+    s.split = .Some(move pair)
+    scene.invalidate()
+}
+
+fn interrupt_split_opening(mut s: State, action: TileAction, mut cmds: ui.Cmds<Msg>) {
+    let .Some(current) = s.split else { return }
+    let .Some(opening) = current.opening else { return }
+    if action == .Reveal && (opening.started is .None || opening.elapsed >= SPLIT_REVEAL_NS ||
+        !opening.current(s, current)) { return }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    pair.opening = .None
+    s.split = .Some(move pair)
+    if action == .Reveal && ready_pane(s.reader) { focus_survivor(mut s, mut cmds) }
+}
+
+fn split_frame(s: State, pair: PanePair, pref: ui.MotionPref) -> SplitFrame {
+    let .Some(opening) = pair.opening else { return SplitFrame {} }
+    if pref != .Full || opening.started is .None || !opening.current(s, pair) { return SplitFrame {} }
+    if opening.elapsed < SPLIT_REVEAL_NS {
+        let progress = split_progress(SWIFT_SPLIT.enter, opening.elapsed)
+        let scale = SPLIT_EDGE_START + (1.0 - SPLIT_EDGE_START) * progress
+        return SplitFrame { edge: .Some(scale), opacity: 0.0 }
+    }
+    let fade = opening.elapsed - SPLIT_REVEAL_NS
+    SplitFrame { opacity: split_progress(SWIFT_QUICK.enter, fade) }
+}
+
+priv fn SplitOpening.advance(opening: SplitOpening, s: State, pair: PanePair, scene: ui.Scene<Msg>, now: u64) -> Option<SplitOpening> {
+    if scene.motion.pref != .Full || !opening.current(s, pair) || split_peer(s) is .None { return .None }
+    if scene.rect_of(center_id()) is .None || !scene.eph.preedit_text().is_empty() { return .None }
+    if opening.started is .Some && split_focus_changed(s, scene.focused()) { return .None }
+
+    let start = opening.started ?? now
+    let elapsed = std.num.max(opening.elapsed, std.u64.saturating_sub(now, start))
+    if elapsed >= SPLIT_REVEAL_NS + SPLIT_FADE_NS { return .None }
+    .Some(SplitOpening { started: .Some(start), elapsed, ..opening })
+}
+
+priv fn SplitOpening.current(opening: SplitOpening, s: State, pair: PanePair) -> bool {
+    if s.pulse.reduced || s.generation != opening.generation { return false }
+    if !pair.second || pair.floating is .Some || s.menu != .Closed || s.drawer != .Closed { return false }
+    if showing_picture(s) || find_open(s) || s.closing is .Some || s.settings.prompt != .None { return false }
+    if s.reader.blank is .Some(page) {
+        return page.stage == .Options && page.query.is_empty() && page.cursor == 0
+    }
+    !s.sources.interaction.reveal && s.sources.interaction.marked.is_empty()
+}
+
+priv fn split_focus_changed(s: State, focus: ui.Id) -> bool {
+    if focus.is_none() { return false }
+    if choosing_tab(s) { return focus != tab_search() }
+    focus != source_editor_id(s).child("input")
+}
+
+priv fn split_progress(spring: motion.Spring, elapsed: u64) -> f32 {
+    let seconds = elapsed.to_f32() / 1_000_000_000.0
+    let sample = motion.sample(spring, 0.0, 0.0, 1.0, seconds)
+    let end = motion.sample(spring, 0.0, 0.0, 1.0, spring.duration)
+    ui.clamp01(sample.x / end.x)
+}

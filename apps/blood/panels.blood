@@ -47,24 +47,39 @@ fn panel_surface(colors: Palette, drawer: bool, mut v: ui.View<Msg>) -> ui.Style
     let base = ui.Style { bg: .Some(ink(colors.panel)), clip_children: true }
     v.style(if drawer {
         let surface = ink(colors.surface).over_srgb(ink(0), DRAWER_DIM)
-        ui.Style { radius: 12.0, shadow_blur: 36.0, shadow_alpha: soft_shadow(surface, 0.22), shadow_dy: 6.0, blocks_input: true, ..base }
+        ui.Style {
+            radius: 12.0, shadow_blur: 36.0, shadow_alpha: soft_shadow(surface, 0.22), shadow_dy: 6.0
+            overlay: true, blocks_input: true, group_opacity: true, ..base
+        }
     } else { base })
 }
 
+fn panel_drawers(s: State, width: f32, mut v: ui.View<Msg>) {
+    let trailing = s.drawer == .Inspector && s.files_panel.visible
+    panel_drawer(s, width, trailing, mut v)
+}
+
 fn panel_drawer(s: State, width: f32, trailing: bool, mut v: ui.View<Msg>) {
-    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
-    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, black_opacity(ink(s.colors.surface), DRAWER_DIM))) })
+    let panels = panel_motion(s, width, trailing, mut v)
+    let active = panels.active != .Closed
+    let opacity = panels.opacity()
+    if !active && opacity == 0.0 { return }
+
+    let cover = v.style(ui.Style { overlay: true, blocks_input: active, clip_children: true })
     v.stack("drawer", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
-        v.key(.Escape, ui.Mods {}, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
-        v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
-        if !s.files_panel.root.is_empty() { v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles) }
-        if !trailing { navigation_keys(s, true, mut v) }
+        if active { drawer_keys(s, trailing, mut v) } else { v.decorative() }
+        let dim = black_opacity(ink(s.colors.surface), DRAWER_DIM) * opacity
+        let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, dim)) })
         v.rect("dismiss", ui.Box { w: .Fill, h: .Fill, style: shade })
-        v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
+        if active { v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar }) }
         v.decorative()
-        let pad = ui.Insets { left: if trailing { width - 308.0 } else { 8.0 }, top: 8.0, bottom: 8.0, right: 8.0 }
-        v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            if trailing { files_panel(s, 300.0, true, mut v) } else { sidebar(s, true, mut v) }
-        }
+        panels.place(s, width, mut v)
     }
+}
+
+priv fn drawer_keys(s: State, trailing: bool, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
+    if !s.files_panel.root.is_empty() { v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles) }
+    if !trailing { navigation_keys(s, true, mut v) }
 }

@@ -277,3 +277,99 @@ test "Playground rejects clipboard requests from stale lines and the passive Mot
     lab_copy_result(mut lab, cut, true, mut cmds)
     assert cmds.is_empty() && lab.app.draft.selected() == "later"
 }
+
+priv fn motion_panel() -> ui.Id {
+    ui.key("lab").child("workspace").child("motion")
+}
+
+priv fn timeline_button() -> ui.Id {
+    motion_panel().child("track").child("button")
+}
+
+test "Motion clicks pause at the pointer and Resume counts only time since resuming" {
+    let app = lab_test(.Motion, 480.0)
+    let player = motion_panel().child("player")
+    app.press(player.child("play"))
+    assert lab_tick(mut app.lab, 70)
+    app.scene.invalidate()
+    app.step()
+
+    let .Some(track) = app.scene.rect_of(timeline_button()) else { assert false; return }
+    let x = track.x + track.w * 0.5
+    let y = track.y + track.h * 0.5
+    app.input(.Down { x, y })
+    assert !app.lab.flight.playing && app.lab.flight.elapsed == 380
+    app.input(.Up { x, y })
+    assert app.scene.focused() == timeline_button()
+    assert declared_text(app.scene, player.child("age")) == "380 ms"
+    assert !lab_tick(mut app.lab, 1200)
+    app.press(player.child("hold"))
+    assert lab_tick(mut app.lab, 1215) && app.lab.flight.elapsed == 395
+}
+
+test "Motion captures a drag outside the track, clamps both ends and seeks on release" {
+    let app = lab_test(.Motion)
+    let .Some(track) = app.scene.rect_of(timeline_button()) else { assert false; return }
+    let x = track.x + track.w * 0.5
+    let y = track.y + track.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Move { x: track.x - 10.0, y: y - 40.0 })
+    assert app.lab.flight.elapsed == 0
+    app.input(.Move { x: track.right() + 10.0, y })
+    assert app.lab.flight.elapsed == 760
+    app.input(.Up { x, y: y + 40.0 })
+    assert app.lab.flight.elapsed == 380
+    app.input(.Move { x: track.x, y })
+    assert app.lab.flight.elapsed == 380
+
+    app.input(.Down { x: track.x + 1.0, y })
+    app.input(.Move { x, y })
+    app.input(.Cancel)
+    app.input(.Up { x: track.right(), y })
+    assert app.lab.flight.elapsed == 380 && !app.lab.flight.playing
+}
+
+test "Motion binds arrows and endpoints only to the focused timeline and announces the time" {
+    let app = lab_test(.Motion)
+    let button = timeline_button()
+    app.input(.Focus { id: motion_panel().child("player").child("speed") })
+    app.input(.Key { key: .Right })
+    assert app.lab.flight.elapsed == 80
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == button && app.scene.focus_visible()
+    app.input(.Key { key: .End })
+    app.input(.Key { key: .Right })
+    assert app.lab.flight.elapsed == 760
+    app.input(.Key { key: .Down })
+    assert app.lab.flight.elapsed == 750
+    app.input(.Key { key: .Home })
+    app.input(.Key { key: .Left })
+    assert app.lab.flight.elapsed == 0
+    app.input(.Key { key: .Up })
+    app.input(.Key { key: .Right })
+    assert app.lab.flight.elapsed == 20
+    app.input(.Key { key: .Left })
+    let spoken = app.scene.a11y.speak(button)
+    assert spoken.contains("Send timeline") && spoken.contains("10 ms of 760 ms")
+    app.press(button)
+    assert app.lab.flight.elapsed == 20
+}
+
+test "Reduce Motion lets the timeline inspect stills without starting playback or seeking in Composer" {
+    let app = lab_test(.Motion)
+    app.lab.reduced = true
+    app.press(motion_panel().child("player").child("play"))
+    let bubble = motion_panel().child("stage").child("flight").child("bubble")
+    let .Some(landed) = app.scene.rect_of(bubble) else { assert false; return }
+    app.input(.Focus { id: timeline_button() })
+    app.input(.Key { key: .Home })
+    let .Some(start) = app.scene.rect_of(bubble) else { assert false; return }
+    assert start.y > landed.y && app.lab.flight.elapsed == 0
+    assert !lab_tick(mut app.lab, 5000) && !app.lab.flight.playing
+
+    app.press(ui.key("lab").child("sidebar").child("composer").child("button"))
+    assert app.lab.page == .Composer && app.scene.rect_of(timeline_button()) is .None
+    let stale = Msg.Lab { action: .Flight { event: .Seek { ms: 400 } } }
+    let _ = lab_on(mut app.lab, move stale, ui.Cmds.new<Msg>())
+    assert app.lab.flight.elapsed == 0
+}

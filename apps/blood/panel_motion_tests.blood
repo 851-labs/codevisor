@@ -1,0 +1,182 @@
+namespace codevisor
+
+priv fn drawer_scene(initial: Drawer = .Closed) -> SidebarTest {
+    let s = picker_workspace()
+    resize_panels(mut s, 620.0)
+    if initial == .Sidebar { toggle_sidebar(mut s) }
+    if initial == .Inspector { toggle_files(mut s) }
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(620.0, 590.0) }
+    app.drawer_tick(0)
+    move app
+}
+
+priv fn SidebarTest.drawer_tick(mut app: SidebarTest, ms: u64) {
+    app.input(.Tick { now_ns: 1_000_000_000 + ms * 1_000_000 })
+}
+
+priv fn SidebarTest.drawer_shortcut(mut app: SidebarTest, side: Drawer) {
+    app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: side == .Inspector } })
+}
+
+priv fn drawer_id(side: Drawer) -> ui.Id {
+    ui.key("root").child("drawer").child("place").child(if side == .Sidebar { "sidebar" } else { "inspector" })
+}
+
+priv fn SidebarTest.expect_drawer(app: SidebarTest, side: Drawer, progress: f32) {
+    let id = drawer_id(side)
+    let bounds = app.rect(id)
+    let x = if side == .Sidebar { -278.0 + 286.0 * progress } else { 628.0 - 316.0 * progress }
+    let width: f32 = if side == .Sidebar { 270.0 } else { 300.0 }
+    assert (bounds.x - x).abs() < 0.001 && bounds.w == width
+    assert bounds.y == 8.0 && bounds.h == 574.0
+    let .Some(index) = app.scene.slab.shown.find(id) else { assert false; return }
+    assert (app.scene.slab.shown.alpha[index] - progress).abs() < 0.001
+    assert app.rect(content_id().child("main")) == ui.Rect.new(0.0, 0.0, 620.0, 590.0)
+}
+
+priv fn SidebarTest.expect_shade(app: SidebarTest, progress: f32) {
+    let dismiss = ui.key("root").child("drawer").child("dismiss")
+    let .Some(shade) = app.style(dismiss).bg else { assert false; return }
+    let full = black_opacity(ink(app.state.colors.surface), 0.12)
+    assert (shade.a - full * progress).abs() < 0.001
+    assert app.scene.a11y.node(dismiss) is .None
+}
+
+priv fn SidebarTest.click_drawer_point(mut app: SidebarTest, x: f32, y: f32) {
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+test "both compact drawers slide their padded width and fade with the Swift 200 ms spring in both directions" {
+    let root = ui.key("root").child("drawer")
+    let spring = motion.Spring { duration: 0.2, bounce: SWIFT_QUICK.enter.bounce }
+    for side in [Drawer.Sidebar, Drawer.Inspector] {
+        let app = drawer_scene()
+        assert app.scene.rect_of(root) is .None
+        app.drawer_shortcut(side)
+        app.expect_drawer(side, 0.0)
+        app.expect_shade(0.0)
+        assert app.scene.control(root.child("dismiss")) is .Some
+        for ms in [40u64, 90u64, 160u64] {
+            app.drawer_tick(ms)
+            let sample = motion.sample(spring, 0.0, 0.0, 1.0, ms.to_f32() / 1000.0)
+            let progress = std.num.clamp(sample.x, 0.0, 1.0)
+            app.expect_drawer(side, progress)
+            app.expect_shade(progress)
+        }
+        app.drawer_tick(600)
+        app.expect_drawer(side, 1.0)
+        app.expect_shade(1.0)
+        app.input(.Key { key: .Escape })
+        assert app.state.drawer == .Closed && app.scene.control(root.child("dismiss")) is .None
+        app.expect_drawer(side, 1.0)
+        app.drawer_tick(660)
+        let sample = motion.sample(spring, 1.0, 0.0, 0.0, 0.06)
+        app.expect_drawer(side, sample.x)
+        app.expect_shade(sample.x)
+        app.drawer_tick(1200)
+        assert app.scene.rect_of(root) is .None
+    }
+}
+
+test "a closing sidebar releases focus, accessibility and pointer hits before reversing from its current position" {
+    let app = drawer_scene(.Sidebar)
+    app.expect_drawer(.Sidebar, 1.0)
+    let sidebar = drawer_id(.Sidebar)
+    let bots = sidebar_mode_button(.Sidebar, true)
+    let toggle = content_id().child("main").child("header").child("toggle").child("button")
+    assert app.scene.control(toggle) is .None && app.scene.a11y.node(toggle) is .None
+    assert app.scene.a11y.speak(bots) == "Bots, button"
+    app.input(.Focus { id: bots })
+    assert app.scene.focused() == bots
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() != bots && app.scene.control(bots) is .None
+    assert app.scene.a11y.node(bots) is .None && app.scene.a11y.node(toggle) is .Some
+    app.input(.Activate { id: bots })
+    assert !app.state.bots && app.state.drawer == .Closed
+
+    app.drawer_tick(36)
+    let before = app.rect(sidebar)
+    let button = app.rect(toggle)
+    let x = button.x + button.w * 0.5
+    assert before.x < 8.0 && before.right() > x
+    app.click_drawer_point(x, button.y + button.h * 0.5)
+    assert app.state.drawer == .Sidebar && app.rect(sidebar) == before
+    app.drawer_tick(40)
+    assert app.rect(sidebar).x < before.x
+    app.drawer_tick(140)
+    let moving = app.rect(bots)
+    assert moving.x > 0.0 && app.scene.a11y.node(bots) is .Some
+    app.click_drawer_point(moving.x + moving.w * 0.5, moving.y + moving.h * 0.5)
+    assert app.state.bots && app.state.drawer == .Sidebar
+}
+
+test "switching sides keeps one scrim and only the incoming inspector accepts actions" {
+    let app = drawer_scene(.Sidebar)
+    let code = sidebar_mode_button(.Sidebar, false)
+    assert app.scene.control(code) is .Some
+    app.drawer_shortcut(.Inspector)
+    assert app.state.drawer == .Inspector && app.scene.control(code) is .None
+    assert app.scene.a11y.node(code) is .None
+    app.drawer_tick(90)
+    let progress = motion.sample(SWIFT_QUICK.enter, 0.0, 0.0, 1.0, 0.09).x
+    app.expect_drawer(.Sidebar, 1.0 - progress)
+    app.expect_drawer(.Inspector, progress)
+    app.expect_shade(1.0)
+    let tabs = drawer_id(.Inspector).child("sections").child("track").child("body").child("labels")
+    let links = tabs.child("Links")
+    let r = app.rect(links)
+    assert app.scene.a11y.node(links) is .Some
+    app.click_drawer_point(r.x + r.w * 0.5, r.y + r.h * 0.5)
+    assert app.state.files_panel.section == .Links && app.scene.focused() == links
+    app.input(.Key { key: .Right })
+    assert app.state.files_panel.section == .Files
+    app.drawer_tick(600)
+    assert app.scene.rect_of(drawer_id(.Sidebar)) is .None
+    app.click_drawer_point(400.0, 12.0)
+    assert app.state.drawer == .Inspector
+    app.click_drawer_point(110.0, 240.0)
+    assert app.state.drawer == .Closed && !app.state.files_panel.visible
+    assert app.scene.control(links) is .None && app.scene.a11y.node(links) is .None
+}
+
+test "reduced motion and instant scenes settle open drawers immediately and skip exits" {
+    for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
+        let app = drawer_scene()
+        app.drawer_shortcut(.Inspector)
+        app.drawer_tick(50)
+        assert app.rect(drawer_id(.Inspector)).x > 312.0
+        if pref == .Full {
+            app.state.pulse.reduced = true
+            app.scene.invalidate()
+        } else { app.scene.prefer(pref) }
+        app.redraw()
+        app.expect_drawer(.Inspector, 1.0)
+        app.drawer_shortcut(.Sidebar)
+        app.expect_drawer(.Sidebar, 1.0)
+        assert app.scene.rect_of(drawer_id(.Inspector)) is .None
+        app.input(.Key { key: .Escape })
+        assert app.scene.rect_of(ui.key("root").child("drawer")) is .None
+    }
+}
+
+test "redocking during travel removes the drawer and resizing back never resurrects it" {
+    let root = ui.key("root").child("drawer")
+    for side in [Drawer.Sidebar, Drawer.Inspector] {
+        let app = drawer_scene()
+        app.state.inspector_open = true
+        app.drawer_shortcut(side)
+        app.drawer_tick(60)
+        assert app.scene.rect_of(drawer_id(side)) is .Some
+        resize_panels(mut app.state, 1001.0)
+        app.input(.Resize { width: 1001.0, height: 590.0 })
+        assert app.state.drawer == .Closed && app.scene.rect_of(root) is .None
+        assert app.scene.control(ColumnSide.Sidebar.handle()) is .Some
+        assert app.scene.control(ColumnSide.Inspector.handle()) is .Some
+        resize_panels(mut app.state, 620.0)
+        app.input(.Resize { width: 620.0, height: 590.0 })
+        assert app.scene.rect_of(root) is .None && !app.state.files_panel.visible
+        app.drawer_shortcut(side)
+        app.expect_drawer(side, 0.0)
+    }
+}

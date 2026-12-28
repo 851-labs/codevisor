@@ -233,7 +233,9 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         }
         lab.tick()
         if std.mem.replace(mut local, .None) is .Some(pipe) {
-            pipe.tick(requests, replies, ui.WindowHost.now_ns() / 1000000)
+            let stamp = ui.WindowHost.now_ns() / 1000000
+            pipe.tick(requests, replies, stamp)
+            if refresh_preview_peer(mut pipe.room, mut state, stamp) { scene.invalidate() }
             local = .Some(move pipe)
         }
         retire_file_images(mut state)
@@ -295,7 +297,12 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         }
         if now >= next_appearance {
             next_appearance = now + 500000000u64
-            state.pulse.reduced = SystemAppearance.reduce_motion() == 1
+            let reduce = SystemAppearance.reduce_motion() == 1
+            if reduce != state.pulse.reduced {
+                state.pulse.reduced = reduce
+                scene.prefer(if reduce { .Instant } else { .Full })
+                scene.invalidate()
+            }
             if state.automatic_appearance {
                 apply_appearance(mut state, mut scene, mut window, SystemAppearance.dark() == 1)
             }
@@ -304,6 +311,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         pipeline.check(mut window, mut scene)
         if live && syntax.tick(mut state, jobs, results) { scene.invalidate() }
+        begin_split_frame(mut state, mut scene, now)
         begin_send_frame(mut state, mut scene, now / 1000000)
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
         if sync_html(mut state, window, scene) {

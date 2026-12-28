@@ -32,7 +32,7 @@ struct FilesPanel {
 
 priv fn selected_root(s: State) -> str {
     if s.bots {
-        if !s.navigation.bot_access || s.directory.phase != .Ready { return "" }
+        if !can_browse_bots(s) || s.directory.phase != .Ready { return "" }
         let .Some(index) = bot_index(s.directory, s.directory.selected) else { return "" }
         if s.directory.rows[index].archived { return "" }
         return "bot:${s.directory.selected}"

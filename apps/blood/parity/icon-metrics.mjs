@@ -20,6 +20,10 @@ export const iconLimits = Object.freeze({
 })
 
 export function measureIcon(reference, candidate, slot, scale) {
+  return measureLayers(reference, candidate, slot, scale).result
+}
+
+export function measureLayers(reference, candidate, slot, scale) {
   const rect = pixelRect(slot, scale)
   const expected = measurePatch(reference, rect, "reference")
   const actual = measurePatch(candidate, rect, "candidate")
@@ -28,12 +32,19 @@ export function measureIcon(reference, candidate, slot, scale) {
   const bothPresent = !expected.metrics.missing && !actual.metrics.missing
   if (bothPresent) issues.push(...compareInk(expected, actual))
 
-  return {
+  const result = {
     ok: issues.length === 0,
     issues: issues.map((issue) => `${slot.name} ${issue}`),
     reference: expected.metrics,
     candidate: actual.metrics
   }
+  return { result, source: silhouette(rect, expected.ink), target: silhouette(rect, actual.ink) }
+}
+
+function silhouette({ width, height }, ink) {
+  const layer = Buffer.alloc(width * height)
+  for (const pixel of ink) layer[pixel.y * width + pixel.x] = 1
+  return layer
 }
 
 function patchIssues({ metrics }, side) {

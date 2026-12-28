@@ -1,0 +1,76 @@
+namespace codevisor
+
+priv const DRAWER_INSET: f32 = 8.0
+priv const SIDEBAR_DRAWER_WIDTH: f32 = 270.0
+priv const INSPECTOR_DRAWER_WIDTH: f32 = 300.0
+
+@derive(Copy) struct PanelMotion {
+    active: Drawer
+    leading: f32
+    trailing: f32
+}
+
+fn panel_motion(s: State, width: f32, trailing: bool, mut v: ui.View<Msg>) -> PanelMotion {
+    let compact_sidebar = sidebar_collapsed(s, width)
+    let compact_inspector = inspector_collapsed(s, width) && !s.files_panel.root.is_empty()
+    let active = if trailing && compact_inspector { Drawer.Inspector }
+        else if compact_sidebar && s.drawer == .Sidebar { Drawer.Sidebar }
+        else { Drawer.Closed }
+
+    let leading = if compact_sidebar {
+        drawer_progress("sidebar-drawer", active == .Sidebar, s.pulse.reduced, mut v)
+    } else { 0.0f32 }
+    let inspector = if compact_inspector {
+        drawer_progress("inspector-drawer-${s.files_panel.root}", active == .Inspector, s.pulse.reduced, mut v)
+    } else { 0.0f32 }
+    PanelMotion { active, leading, trailing: inspector }
+}
+
+priv fn drawer_progress(key: str, open: bool, reduced: bool, mut v: ui.View<Msg>) -> f32 {
+    let target: f32 = if open { 1.0 } else { 0.0 }
+    if reduced || (open && v.now_ns == 0) { return target }
+    std.num.clamp(v.spring(key, target, SWIFT_QUICK), 0.0, 1.0)
+}
+
+fn PanelMotion.opacity(panels: PanelMotion) -> f32 {
+    std.num.min(1.0, panels.leading + panels.trailing)
+}
+
+fn PanelMotion.place(panels: PanelMotion, s: State, width: f32, mut v: ui.View<Msg>) {
+    let leading = panels.leading > 0.0 || panels.active == .Sidebar
+    let trailing = panels.trailing > 0.0 || panels.active == .Inspector
+    let sidebar_end = (SIDEBAR_DRAWER_WIDTH + 2.0 * DRAWER_INSET) * panels.leading
+    let inspector_travel = (INSPECTOR_DRAWER_WIDTH + 2.0 * DRAWER_INSET) * (1.0 - panels.trailing)
+    let inspector_end = std.num.max(width, INSPECTOR_DRAWER_WIDTH + DRAWER_INSET) + inspector_travel
+    let extent = if trailing { inspector_end } else { sidebar_end }
+    let pad = ui.Insets { top: DRAWER_INSET, bottom: DRAWER_INSET }
+    v.row("place", ui.Box { w: .Fixed(extent), h: .Fill, justify: .End, pad }) { mut v =>
+        if leading {
+            let start = v.node_count()
+            sidebar(s, true, mut v)
+            drawer_surface(start, panels.leading, panels.active == .Sidebar, mut v)
+        }
+        if leading && trailing {
+            let gap = inspector_end - INSPECTOR_DRAWER_WIDTH - sidebar_end
+            v.spacer("between", .Fixed(gap), .Fill)
+        }
+        if trailing {
+            let start = v.node_count()
+            files_panel(s, INSPECTOR_DRAWER_WIDTH, true, mut v)
+            drawer_surface(start, panels.trailing, panels.active == .Inspector, mut v)
+        }
+        v.spacer("inset", .Fixed(DRAWER_INSET), .Fill)
+    }
+}
+
+priv fn drawer_surface(start: u64, opacity: f32, active: bool, mut v: ui.View<Msg>) {
+    if active && opacity == 1.0 { return }
+    let base = v.decl.style_of(start)
+    let surface = ui.Style { opacity, blocks_input: active, ..base }
+    let slot = v.decl.intern_style(ui.engine.NO_SLOT, surface)
+    v.decl.style[start] = slot
+    if !active {
+        v.describe(ui.DISABLED, "")
+        v.decorative()
+    }
+}

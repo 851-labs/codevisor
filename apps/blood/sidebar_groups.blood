@@ -128,7 +128,7 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
         v.on_click(.ToggleSection { key: key.clone() })
         v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
         if paint.hover {
-            weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 10.0, 18.0, 2, color)
+            disclosure_mark(mut v, "chevron", disclosure_target(expanded), 10.0, 18.0, color)
         } else if machine {
             symbol(mut v, "machine", nav.symbol, 13.0, 18.0, color)
             v.decorative()

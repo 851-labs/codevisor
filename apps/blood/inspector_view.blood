@@ -80,7 +80,7 @@ priv fn file_row(row: FileRow, i: u64, s: State, width: f32, drawer: bool, secon
         let flags = selection_flags(active)
         v.describe(if row.expanded { flags | ui.EXPANDED } else { flags }, "")
         v.describe_click_label(row.tab.title)
-        inspector_disclosure(s, row, strong, secondary, mut v)
+        file_disclosure(s, row, strong, secondary, mut v)
         let disclosure_gap = (3.5 * s.density + 0.5).to_u64().to_f32() / s.density
         v.spacer("gap", .Fixed(disclosure_gap), .Fill)
         if directory {
@@ -96,4 +96,24 @@ priv fn file_row(row: FileRow, i: u64, s: State, width: f32, drawer: bool, secon
         file_title(mut v, row.tab.title, ui.FACE_REGULAR, width - 61.0 - left, if strong { 0xffffff } else { s.colors.label })
     }
     v.on_input(|move ev| tree_input(move ev, target, directory))
+}
+
+priv fn file_disclosure(s: State, row: FileRow, strong: bool, secondary: u32, mut v: ui.View<Msg>) {
+    if row.tab.kind == "folder" {
+        let loading = s.files_panel.read.wanted == row.tab.id
+        let expanded = row.expanded || loading
+        let angle = disclosure_angle(s, mut v, "arrow", expanded, SWIFT_REFLOW)
+        if !loading && angle != disclosure_target(expanded) {
+            folder_turn(mut v, angle, if strong { 0xffffff } else { secondary })
+            return
+        }
+    }
+    inspector_disclosure(s, row, strong, secondary, mut v)
+}
+
+priv fn folder_turn(mut v: ui.View<Msg>, angle: f32, color: u32) {
+    let side = 10.0f32
+    v.row("disclosure", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center }) { mut v =>
+        disclosure_mark(mut v, "arrow", angle, 9.5, side, color)
+    }
 }

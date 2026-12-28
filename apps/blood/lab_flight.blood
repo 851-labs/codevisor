@@ -49,6 +49,7 @@ fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 lab.flight.playing = !lab.reduced && !lab.flight.playing && lab.flight.elapsed < REPLAY_END
             }
             .Seek { ms } => {
+                if lab.page != .Motion { return }
                 lab.flight.elapsed = std.num.min(REPLAY_END, ms)
                 lab.flight.playing = false
             }
@@ -168,11 +169,7 @@ priv fn playback_controls(lab: Lab, w: f32, mut v: ui.View<Msg>) {
         v.space()
         lab_caption(mut v, "age", "${play.elapsed} ms", c.primary, 13.0, true)
     }
-    let bar = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.selected)) })
-    let now = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.action)) })
-    v.stack("track", ui.Box { h: .Fixed(4.0), style: bar }) { mut v =>
-        v.rect("progress", ui.Box { h: .Fill, w: .Fixed(w * play.elapsed.to_f32() / REPLAY_END.to_f32()), style: now })
-    }
+    lab_seek(c, play.elapsed, w, mut v)
     v.row("samples", ui.Box { gap: 6.0, h: .Fixed(30.0), align: .Center }) { mut v =>
         for at in [0u64, 40u64, 80u64, 150u64, 240u64, 400u64, REPLAY_END] {
             if narrow && (at == 40 || at == 240) { continue }
@@ -181,4 +178,61 @@ priv fn playback_controls(lab: Lab, w: f32, mut v: ui.View<Msg>) {
     }
     let note = if lab.reduced { "Reduce Motion is on. Choose a time to inspect a still." } else { "Send transition  ·  Response 0.4 s  ·  Damping 0.74" }
     lab_caption(mut v, "timing", note, c.secondary, 12.0, false)
+}
+
+priv const SEEK_STEP_MS: u64 = 10
+priv const SEEK_THUMB: f32 = 16.0
+
+priv fn lab_seek(c: Palette, elapsed: u64, width: f32, mut v: ui.View<Msg>) {
+    v.stack("track", ui.Box.fixed(width, 24.0)) { mut v =>
+        let travel = width - SEEK_THUMB
+        seek_rail(c, travel * elapsed.to_f32() / REPLAY_END.to_f32(), mut v)
+        seek_input(elapsed, mut v)
+    }
+}
+
+priv fn seek_rail(c: Palette, progress: f32, mut v: ui.View<Msg>) {
+    let played = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.action)) })
+    let remaining = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.selected)) })
+    let thumb = v.style(ui.Style {
+        corners: .Circle, bg: .Some(ink(c.action)), border: .Some(ink(c.surface)), border_w: 1.5
+        shadow_alpha: 0.2, shadow_blur: 2.0, shadow_dy: 0.5, focus_for: v.scope_id().child("button")
+    })
+    v.row("rail", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        v.rect("progress", ui.Box.fixed(progress, 4.0).with_style(played))
+        v.rect("thumb", ui.Box.fixed(SEEK_THUMB, SEEK_THUMB).with_style(thumb))
+        v.rect("remaining", ui.Box { h: .Fixed(4.0), style: remaining })
+    }
+    v.decorative()
+}
+
+priv fn seek_input(elapsed: u64, mut v: ui.View<Msg>) {
+    let previous = std.u64.saturating_sub(elapsed, SEEK_STEP_MS)
+    let next = std.num.min(elapsed + SEEK_STEP_MS, REPLAY_END)
+    let rtl = v.rtl()
+    button_target(mut v, "Send timeline", seek_message(next))
+    v.describe(0u8, "${elapsed} ms of ${REPLAY_END} ms. Use arrow keys, Home or End to seek.")
+    v.describe_range(elapsed.to_f32(), 0.0, REPLAY_END.to_f32(), true, true)
+    v.on_drag(|event| seek_pointer(event, rtl))
+    v.on_key(if rtl { .Right } else { .Left }, ui.Mods {}, seek_message(previous))
+    v.on_key(if rtl { .Left } else { .Right }, ui.Mods {}, seek_message(next))
+    v.on_key(.Down, ui.Mods {}, seek_message(previous))
+    v.on_key(.Up, ui.Mods {}, seek_message(next))
+    v.on_key(.Home, ui.Mods {}, seek_message(0))
+    v.on_key(.End, ui.Mods {}, seek_message(REPLAY_END))
+}
+
+priv fn seek_pointer(event: ui.DragEvent, rtl: bool) -> Option<Msg> {
+    if event.kind == .Cancel { return .None }
+    let travel = event.rect.w - SEEK_THUMB
+    if travel <= 0.0 { return .None }
+
+    let offset = event.x - event.rect.x - SEEK_THUMB * 0.5
+    let ratio = ui.clamp01(offset / travel)
+    let position = if rtl { 1.0 - ratio } else { ratio }
+    .Some(seek_message(std.f32.round(position * REPLAY_END.to_f32()).to_u64()))
+}
+
+priv fn seek_message(ms: u64) -> Msg {
+    .Lab { action: .Flight { event: .Seek { ms } } }
 }

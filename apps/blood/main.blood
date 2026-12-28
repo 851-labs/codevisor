@@ -406,7 +406,6 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     let height = v.height()
     let narrow = inspector_collapsed(s, width)
     let inspector = s.files_panel.visible && !narrow
-    let drawer = s.drawer == .Inspector && s.files_panel.visible && narrow
     let visible = s.sidebar && !sidebar_collapsed(s, width)
     let inset: f32 = if visible { sidebar_width(s, width) } else { 0.0 }
     let detail: f32 = if inspector { inspector_width(s, width) } else { 0.0 }
@@ -423,7 +422,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     send_overlay(s, mut v)
     column_handle(s, .Sidebar, inset, width, mut v)
     column_handle(s, .Inspector, detail, width, mut v)
-    if drawer || (s.drawer == .Sidebar && sidebar_collapsed(s, width)) { panel_drawer(s, width, drawer, mut v) }
+    panel_drawers(s, width, mut v)
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
     if !s.files_panel.root.is_empty() {
         v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)

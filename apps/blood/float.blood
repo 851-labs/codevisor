@@ -2,9 +2,10 @@ namespace codevisor
 
 const FLOAT_BAR: f32 = 40.0
 
-@derive(Copy) struct FloatCard {
+struct FloatCard {
     anchor: bool
     frame: Option<ui.Rect> = .None
+    release: Option<FloatRelease> = .None
 }
 
 @derive(Copy) struct FloatDrag {
@@ -12,6 +13,7 @@ const FLOAT_BAR: f32 = 40.0
     start: ui.Rect
     current: ui.Rect
     area: ui.Size
+    grab: FloatGrab
 }
 
 @derive(Copy) struct FloatChange {
@@ -21,6 +23,7 @@ const FLOAT_BAR: f32 = 40.0
     dx: f32 = 0.0
     dy: f32 = 0.0
     drag: Option<ui.DragKind> = .None
+    grip: Option<ui.Rect> = .None
 }
 
 fn FloatCard.active(card: FloatCard, pair: PanePair) -> bool {
@@ -84,12 +87,18 @@ fn adjust_float(mut s: State, change: FloatChange, mut cmds: ui.Cmds<Msg>) {
         !float_fits(change.area) || showing_picture(s) || s.closing is .Some ||
         !std.f32.is_finite(change.dx) || !std.f32.is_finite(change.dy) { return }
     let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
-    let title = change.handle == .Move && change.drag == .Some(.End) &&
-        pair.drag is .Some(drag) && drag.handle == change.handle
+    let title = change.released_title(pair.drag)
     let changed = move_card(mut pair, change)
     s.split = .Some(move pair)
     if changed { record_split(mut s) }
-    if changed || title { tile(mut s, change.generation, .FocusFloat, mut cmds) }
+    if changed || title is .Some { tile(mut s, change.generation, .FocusFloat, mut cmds) }
+    if !s.pulse.reduced && title is .Some(drag) { release_float(mut s, drag, change) }
+}
+
+priv fn FloatChange.released_title(change: FloatChange, drag: Option<FloatDrag>) -> Option<FloatDrag> {
+    if change.handle != .Move || change.drag != .Some(.End) { return .None }
+    if drag is .Some(active) && active.handle == .Move { return .Some(active) }
+    .None
 }
 
 priv fn move_card(mut pair: PanePair, change: FloatChange) -> bool {
@@ -102,8 +111,8 @@ priv fn move_card(mut pair: PanePair, change: FloatChange) -> bool {
     }
     if change.drag == .Some(.Start) || change.drag is .None {
         pair.drag = .None
-        let start = card.bounds(pair, area)
-        pair.drag = .Some(FloatDrag { handle, area, start, current: start })
+        pair.drag = .Some(card.grab(pair, change))
+        pair.floating = .Some(FloatCard { release: .None, ..card })
         if change.drag is .Some { return false }
     }
     let .Some(drag) = pair.drag else { return false }
@@ -118,7 +127,7 @@ priv fn move_card(mut pair: PanePair, change: FloatChange) -> bool {
         return false
     }
     pair.drag = .None
-    if current == drag.start { return false }
+    if current == drag.start || current == card.bounds(pair, area) { return false }
     pair.floating = .Some(FloatCard { anchor: card.anchor, frame: .Some(current) })
     true
 }

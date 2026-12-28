@@ -125,16 +125,18 @@ fn finish_activity(mut a: Activity) {
 
 fn worked_section(s: State, mut v: ui.View<Msg>, line: Line, width: f32) {
     let colors = s.colors
-    let current = work_index(visible_work(s, line.detail), line.detail)
+    let activity = visible_work(s, line.detail)
+    let current = work_index(activity, line.detail)
     let expanded = false
     let can_open = !line.detail.is_empty()
     if current is .Some(i) {
-        let part = visible_work(s, line.detail).sections[i]
+        let part = activity.sections[i]
         can_open = !part.loaded || !part.steps.is_empty() || part.truncated
         expanded = can_open && part.expanded
     }
     let title = if line.seconds < 0 { "Worked" } else { worked(line.seconds) }
-    v.row("worked", ui.Box { w: .Hug, min_h: WORK_LINE, align: .Center, gap: 6.0 }) { mut v =>
+    let hit_width = if can_open { ui.Sizing.Fill } else { ui.Sizing.Hug }
+    v.row("worked", ui.Box { w: hit_width, min_h: WORK_LINE, align: .Center, gap: 6.0 }) { mut v =>
         if can_open {
             v.on_click(.ToggleWorked { key: line.detail.clone() })
             v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
@@ -142,11 +144,13 @@ fn worked_section(s: State, mut v: ui.View<Msg>, line: Line, width: f32) {
         }
         let hovered = can_open && v.is_hovered(v.scope_id())
         label(mut v, "title", title, 12.0, ui.FACE_REGULAR, if hovered { colors.primary } else { colors.detail })
-        if can_open { work_disclosure(s, mut v, "disclosure", expanded) }
+        if can_open { activity_chevron(s, mut v, "disclosure", line.detail, expanded) }
     }
+    let ready = expanded && current is .Some(i) && activity.sections[i].loaded
+    let reveal = activity_reveal(s, mut v, line.detail, ready)
     if expanded && current is .Some(i) {
-        v.spacer("before-timeline", .Fill, .Fixed(12.0))
-        timeline(s, mut v, visible_work(s, line.detail).sections[i], width)
+        v.spacer("before-timeline", .Fill, .Fixed(12.0 - reveal.lift))
+        timeline(s, mut v, activity.sections[i], width, reveal)
     }
 }
 
@@ -178,7 +182,7 @@ priv fn marker(kind: str) -> str {
     }
 }
 
-priv fn timeline(s: State, mut v: ui.View<Msg>, part: WorkSection, width: f32) {
+priv fn timeline(s: State, mut v: ui.View<Msg>, part: WorkSection, width: f32, reveal: ActivityReveal) {
     let colors = s.colors
     if part.failed {
         v.row("retry", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center }) { mut v =>
@@ -192,7 +196,9 @@ priv fn timeline(s: State, mut v: ui.View<Msg>, part: WorkSection, width: f32) {
         label(mut v, "loading", "Loading activity…", 12.0, ui.FACE_REGULAR, colors.detail)
         return
     }
-    v.col("timeline", ui.Box {}) { mut v =>
+    let style = v.style(ui.Style { opacity: reveal.opacity })
+    let pad = ui.Insets { bottom: reveal.lift }
+    v.col("timeline", ui.Box { pad, style }) { mut v =>
         if part.truncated {
             label(mut v, "more", "Showing recent activity", 12.0, ui.FACE_REGULAR, colors.detail)
         }
@@ -277,7 +283,7 @@ priv fn work_marks(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64,
             let dot = v.style(ui.Style { bg: .Some(ink(colors.detail)), radius: diameter / 2.0 })
             v.rect("dot", ui.Box { w: .Fixed(diameter), h: .Fixed(diameter), style: dot })
         } else if disclosure {
-            work_disclosure(s, mut v, "icon", expanded)
+            activity_chevron(s, mut v, "icon", part.key, expanded)
         } else {
             let glyph = if step.labels.is_empty() { step_marker(step) } else { call_marker(step, step.labels.len() - 1) }
             work_glyph(s, mut v, glyph, TOOL_SIDE, colors.detail)
@@ -326,18 +332,17 @@ priv fn work_call(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, 
             v.row("action", ui.Box { gap: 6.0 }) { mut v =>
                 v.text_box("title", call.text, .Fixed(std.num.min(available, natural)), .Hug, style)
                 v.col("arrow", ui.Box { w: .Fixed(DISCLOSURE_SIDE), h: .Fixed(CALL_LINE), justify: .Center }) { mut v =>
-                    work_disclosure(s, mut v, "disclosure", opened is .Some)
+                    activity_chevron(s, mut v, "disclosure", call.result, opened is .Some)
                 }
             }
         } else {
             work_text(mut v, "title", call.text, tint, CALL_LINE)
         }
     }
+    let reveal = activity_reveal(s, mut v, call.result, opened is .Some)
     if opened is .Some(j) {
         let pad = ui.Insets { left: room, bottom: WORK_PADDING }
-        v.col("output-${i}", ui.Box { pad }) { mut v =>
-            tool_output(s.colors, mut v, visible_work(s, part.key).outputs[j], s.copies)
-        }
+        reveal.output(s, mut v, i, pad, visible_work(s, part.key).outputs[j])
     }
 }
 
@@ -364,5 +369,61 @@ fn plugin_label(colors: Palette, mut v: ui.View<Msg>, app: PluginLabel, i: u64, 
         let detail = if app.tool.is_empty() { "Interactive plugin" } else { "Interactive plugin · ${app.tool}" }
         compact(mut v, "title", app.title, 14.0, ui.FACE_BOLD, width - 24.0, colors.label)
         compact(mut v, "detail", detail, 12.0, ui.FACE_REGULAR, width - 24.0, colors.tool_detail)
+    }
+}
+
+priv const ACTIVITY_LIFT: f32 = 8.0
+priv const ACTIVITY_HIT_OPACITY: f32 = 0.0001
+
+@derive(Copy) priv struct ActivityReveal {
+    opacity: f32 = 1.0
+    lift: f32 = 0.0
+}
+
+priv fn activity_chevron(s: State, mut v: ui.View<Msg>, key: str, identity: str, expanded: bool) {
+    let target: f32 = if expanded { 1.0 } else { 0.0 }
+    let token = if v.now_ns == 0 { motion.INSTANT } else { SWIFT_INDICATOR }
+    let turn = if s.pulse.reduced { target } else { v.spring(identity, target, token) }
+    if v.now_ns == 0 || turn == target {
+        work_disclosure(s, mut v, key, expanded)
+        return
+    }
+
+    let size = ui.Size { w: DISCLOSURE_SIDE, h: DISCLOSURE_SIDE }
+    let style = MarkStyle {
+        points: DISCLOSURE_SIDE, strength: mark_weight(2), primary: ink(s.colors.disclosure)
+        radians: turn * std.f32.PI * 0.5
+    }
+    codevisor_mark(mut v, key, "chevron.right", size, style)
+    v.decorative()
+}
+
+priv fn activity_reveal(s: State, mut v: ui.View<Msg>, identity: str, visible: bool) -> ActivityReveal {
+    if identity.is_empty() || s.pulse.reduced { return ActivityReveal {} }
+
+    let entering = visible && v.now_ns != 0
+    let token = if entering { SWIFT_REFLOW } else { motion.INSTANT }
+    let progress = v.spring(identity, if visible { 1.0 } else { 0.0 }, token)
+    if !entering || progress >= 1.0 { return ActivityReveal {} }
+
+    ActivityReveal {
+        opacity: std.num.max(ACTIVITY_HIT_OPACITY, progress)
+        lift: ACTIVITY_LIFT * (1.0 - progress)
+    }
+}
+
+priv fn ActivityReveal.output(reveal: ActivityReveal, s: State, mut v: ui.View<Msg>, index: u64, pad: ui.Insets, result: ToolResult) {
+    let style = if reveal.lift > 0.0 {
+        v.style(ui.Style { enter_dy: -reveal.lift, transition: .Curve(SWIFT_REFLOW.enter) })
+    } else { ui.StyleId.none() }
+    v.col("output-${index}", ui.Box { pad, style }) { mut v =>
+        let root = v.node_count()
+        tool_output(s.colors, mut v, result, s.copies)
+        if reveal.opacity < 1.0 {
+            let base = v.decl.style_of(root)
+            let fade = ui.Style { opacity: reveal.opacity, ..base }
+            let slot = v.decl.intern_style(ui.engine.NO_SLOT, fade)
+            v.decl.style[root] = slot
+        }
     }
 }

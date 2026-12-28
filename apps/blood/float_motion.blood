@@ -1,0 +1,81 @@
+namespace codevisor
+
+@derive(Copy) struct FloatGrab {
+    id: u64
+    left: f32
+    top: f32
+}
+
+@derive(Copy) struct FloatRelease {
+    grab: FloatGrab
+    generation: u64
+    area: ui.Size
+    dx: f32
+    dy: f32
+}
+
+fn FloatCard.grab(card: FloatCard, pair: PanePair, change: FloatChange) -> FloatDrag {
+    let frame = card.bounds(pair, change.area)
+    let grip = float_grip_rect(frame, change.handle)
+    let hit = change.grip ?? grip
+    let start = frame
+    if change.grip is .Some && card.release is .Some(release) && release.matches(change.generation, change.area) {
+        start = release.at_press(frame, grip, hit)
+    }
+    let shown = float_grip_rect(start, change.handle)
+    let grab = FloatGrab {
+        id: std.sync.next_unique_id()
+        left: hit.x - shown.x, top: hit.y - shown.y
+    }
+    FloatDrag { handle: change.handle, area: change.area, start, current: start, grab }
+}
+
+fn release_float(mut s: State, drag: FloatDrag, change: FloatChange) {
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    if pair.floating is .Some(card) {
+        let live = float_adjust(drag.start, .Move, change.dx, change.dy, change.area, false)
+        let target = card.bounds(pair, change.area)
+        if live != target {
+            let release = FloatRelease {
+                grab: drag.grab, generation: s.generation, area: change.area
+                dx: live.x - target.x, dy: live.y - target.y
+            }
+            pair.floating = .Some(FloatCard { release: .Some(release), ..card })
+        }
+    }
+    s.split = .Some(move pair)
+}
+
+fn FloatCard.presented(card: FloatCard, s: State, pair: PanePair, area: ui.Size, mut v: ui.View<Msg>) -> ui.Rect {
+    let frame = card.bounds(pair, area)
+    if s.pulse.reduced { return frame }
+    if pair.drag is .Some(drag) {
+        if drag.handle == .Move { let _ = drag.grab.spring(1.0, mut v) }
+        return frame
+    }
+
+    let .Some(release) = card.release else { return frame }
+    if !release.matches(s.generation, area) { return frame }
+    let remaining = release.grab.spring(0.0, mut v)
+    float_clamp(frame.offset(release.dx * remaining, release.dy * remaining), area)
+}
+
+priv fn FloatRelease.matches(release: FloatRelease, generation: u64, area: ui.Size) -> bool {
+    release.generation == generation && release.area == area
+}
+
+priv fn FloatRelease.at_press(release: FloatRelease, frame: ui.Rect, grip: ui.Rect, hit: ui.Rect) -> ui.Rect {
+    let dx = hit.x - release.grab.left - grip.x
+    let dy = hit.y - release.grab.top - grip.y
+    if !on_snap_axis(dx, release.dx) || !on_snap_axis(dy, release.dy) { return frame }
+    float_clamp(frame.offset(dx, dy), release.area)
+}
+
+priv fn on_snap_axis(offset: f32, distance: f32) -> bool {
+    let tolerance = 0.001f32
+    offset >= std.num.min(0.0, distance) - tolerance && offset <= std.num.max(0.0, distance) + tolerance
+}
+
+priv fn FloatGrab.spring(grab: FloatGrab, target: f32, mut v: ui.View<Msg>) -> f32 {
+    v.spring("float-release-${grab.id}", target, SWIFT_FLOAT)
+}
