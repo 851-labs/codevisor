@@ -201,7 +201,26 @@ impl TranscriptPane {
             cx.notify();
             return Ok(false);
         }
-        Ok(true)
+        Ok(self.visible_syntax_ready(cx))
+    }
+
+    pub(crate) fn visible_syntax_ready(&self, cx: &gpui::App) -> bool {
+        let viewport = self.list.viewport_bounds();
+        for index in self.list.logical_scroll_top().item_ix..self.rows.len() {
+            let Some(bounds) = self.list.bounds_for_item(index) else {
+                return false;
+            };
+            if let Some(row) = self.rows[index].message()
+                && viewport.intersects(&bounds)
+                && !self.documents.syntax_ready(row, cx)
+            {
+                return false;
+            }
+            if bounds.bottom() >= viewport.bottom() {
+                break;
+            }
+        }
+        true
     }
 
     fn frame_activity_ready(
@@ -298,7 +317,7 @@ fn activity<'a>(rows: &'a [Line], item: &str) -> Result<&'a Row> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[cfg(debug_assertions)]
     mod find;
 
@@ -311,7 +330,7 @@ mod tests {
     use gpui::{App, TestAppContext};
     use serde_json::json;
 
-    fn worktree() -> Client {
+    pub(crate) fn worktree() -> Client {
         let client = Client::read_only_worktree(1375, 27, "boot".into()).unwrap();
         let machine = serde_json::from_value(json!({
             "id":"desk", "machineId":"install", "name":"Studio", "version":"1", "platform":"linux"
@@ -335,7 +354,7 @@ mod tests {
         })
     }
 
-    fn app() -> TestAppContext {
+    pub(crate) fn app() -> TestAppContext {
         let app = TestAppContext::single();
         app.update(|cx| {
             gpui_component::init(cx);

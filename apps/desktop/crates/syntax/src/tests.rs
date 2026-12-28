@@ -200,3 +200,47 @@ fn javascript_constants_recognize_unicode_decimal_digits() {
     }
     assert_ne!(paint(&spans, source, "A字"), constant);
 }
+
+#[test]
+fn code_info_strings_use_language_names_and_aliases_instead_of_path_extensions() {
+    for (label, path, text) in [
+        ("Ts", "test.ts", "const n: number = 1;"),
+        ("C++", "view.hpp", "struct Item {};"),
+        ("golang", "doc.go", "package main"),
+        (" js\tlinenums title", "app.js", "function greet() {}"),
+        ("  JSONC  ", "test.json", "{\"items\": []}"),
+        ("patch", "new.diff", "+new line\n"),
+        ("py", "script.py", "print(True)"),
+        ("rust", "src/lib.rs", "fn main() {}"),
+    ] {
+        assert!(supports_code(label), "{label}");
+        assert_eq!(highlight_code(label, text), Some(painted(path, text)));
+    }
+    for label in [
+        "",
+        " ",
+        "source.js",
+        ".js",
+        "other ts",
+        "markdown_inline",
+        "js\0",
+    ] {
+        assert!(!supports_code(label), "{label}");
+        assert!(highlight_code(label, "").is_none());
+    }
+    assert!(!supports_code(&format!("js {}", "a".repeat(4096))));
+    assert!(highlight_code("rust", &"a".repeat(MAX_BYTES + 1)).is_none());
+    assert_eq!(highlight_code("JS", ""), Some(vec![]));
+}
+
+#[test]
+fn entire_code_fence_keeps_multiline_comments_interpolation_and_utf8_offsets() {
+    let text = "/* 🌱\n苗 */\nconst plants = [\"basil\", \"lettuce\"];\nconsole.log(`Water ${plants.length} pots`);";
+    let spans = highlight_code("javascript", text).unwrap();
+    assert_eq!(spans, painted("garden.js", text));
+    assert_eq!(paint(&spans, text, "苗"), paint(&spans, text, "/*"));
+    assert_eq!(paint(&spans, text, "const").1, 0x01f97583);
+    assert_eq!(paint(&spans, text, "log").1, 0x01b392f0);
+    assert_eq!(paint(&spans, text, "Water").1, 0x019ecbff);
+    assert_ne!(paint(&spans, text, "Water"), paint(&spans, text, "length"));
+}

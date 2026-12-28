@@ -217,6 +217,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     let reading = s.reader.pending
     pump(mut s.reader, requests, replies, tick, mut cmds)
     if reading && !s.reader.pending {
+        invalidate_fence_syntax(mut s.sources)
         accept_source(mut s)
         if s.find.open { s.find.dirty = true }
     }

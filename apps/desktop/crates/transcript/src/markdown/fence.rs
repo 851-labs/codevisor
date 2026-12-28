@@ -8,8 +8,11 @@ use gpui_component::{ActiveTheme, text::TextView};
 mod tests;
 
 pub(super) fn for_message(view: TextViewStyle, message: MessageStyle, cx: &App) -> TextViewStyle {
-    if message != MessageStyle::BotBlock {
+    if message == MessageStyle::Plain {
         return style(view, cx);
+    }
+    if message != MessageStyle::BotBlock {
+        return view.with_code_block(code::frame(cx));
     }
     let clear = gpui::transparent_black();
     let table = view.table().clone().border_0().bg(clear);
@@ -20,12 +23,13 @@ pub(super) fn for_message(view: TextViewStyle, message: MessageStyle, cx: &App) 
 
 fn style(view: TextViewStyle, cx: &App) -> TextViewStyle {
     let background = if cx.theme().is_dark() {
-        cx.theme().muted
+        cx.theme().background.blend(gpui::white().opacity(0.067))
     } else {
         gpui::rgb(0xf0f0f0).into()
     };
-    view.with_code_background(background)
-        .with_code_block(code::frame(cx))
+    let mut frame = code::frame(cx).whitespace_nowrap();
+    frame.overflow.x = Some(Overflow::Scroll);
+    view.with_code_background(background).with_code_block(frame)
 }
 
 pub(crate) fn fenced(chunk: &str, language: &str) -> SharedString {

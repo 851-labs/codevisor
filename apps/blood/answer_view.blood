@@ -4,10 +4,13 @@ fn answer(s: State, mut v: ui.View<Msg>, source: str, width: f32, route: str, ow
     let blocks = answer_blocks(source)
     v.col("body", ui.Box {}) { mut v =>
         let list_index = 0u64
+        let remainder = 0.0f32
         for i in 0..blocks.len() {
-            let top: f32 = if i > 0 {
+            let gap: f32 = if i > 0 {
                 block_gap(blocks[i - 1].kind, blocks[i], list_index)
             } else if blocks[i].kind is .Heading { 1.0 } else { 0.0 }
+            let top = std.f32.round((gap + remainder) * s.density) / s.density
+            remainder += gap - top
             list_index = if blocks[i].kind is .List { list_index + 1 } else { 0 }
             v.col_ix(i, ui.Box { pad: ui.Insets { top } }) { mut v =>
                 answer_block(s, mut v, blocks[i], width, route, owner, i, row)
@@ -22,7 +25,7 @@ fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, r
     match block.kind {
         .Fence => {
             let target = FenceTarget { owner, block: owner.index(index).child(block.text) }
-            code_panel(colors, mut v, block, width, target, copied_index(s.copies, target) is .Some, s.find, row, index)
+            code_panel(s, mut v, block, width, target, row, index)
         }
         .Rule => hairline(colors, mut v)
         .List => {
@@ -50,8 +53,10 @@ fn hairline(colors: Palette, mut v: ui.View<Msg>) {
     v.rect("divider", ui.Box { h: .Fixed(1.0), style })
 }
 
-fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, target: FenceTarget, copied: bool, search: FindPanel, row: Option<u64>, index: u64) {
-    let panel = v.style(ui.Style { bg: .Some(ink(colors.code)), radius: 8.0, clip_children: true })
+fn code_panel(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, target: FenceTarget, row: Option<u64>, index: u64) {
+    let colors = s.colors
+    let copied = copied_index(s.copies, target) is .Some
+    let panel = v.style(ui.Style { bg: .Some(ink(colors.fence)), radius: 8.0, clip_children: true })
     v.col("code", ui.Box { style: panel }) { mut v =>
         let pad = ui.Insets.xy(12.0, 0.0)
         v.row("header", ui.Box { h: .Fixed(26.0), align: .Center, pad }) { mut v =>
@@ -62,18 +67,9 @@ fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f
                 fence_button(mut v, block.text, target, copied, ink(colors.code_button))
             }
         }
-        hairline(colors, mut v)
-        let lines = block.text.split("\n")
-        let body = ui.Insets { left: 10.0, right: 10.0, top: 11.0, bottom: 10.0 }
-        v.col("source", ui.Box { pad: body }) { mut v =>
-            for i in 0..lines.len() {
-                v.col_ix(i, ui.Box {}) { mut v =>
-                    let spans = code_runs(lines[i], block.label)
-                    let marks = find_marks(search, row, index, i)
-                    styled_line(colors, mut v, lines[i], spans, width - 20.0, .Fence, 0, "", marks)
-                }
-            }
-        }
+        let divider = v.style(ui.Style { bg: .Some(ink(colors.fence_rule)) })
+        v.rect("divider", ui.Box { h: .Fixed(1.0), style: divider })
+        fence_body(s, mut v, block, width, target, row, index)
     }
 }
 

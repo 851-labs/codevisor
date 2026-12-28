@@ -83,7 +83,7 @@ fn source_width(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32 {
 }
 
 fn source_text_paint(font: ui.Font, color: u32, x: f32, advance: f32) -> ui.PaintText {
-    let at = ui.Rect { x, y: 0.0, w: advance + 2.0, h: SOURCE_PITCH }
+    let at = ui.Rect { x, y: 0.0, w: advance + 2.0, h: font.line_height }
     ui.PaintText { at, color: ink(color), font }
 }
 

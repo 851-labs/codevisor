@@ -110,6 +110,17 @@ const Language *from_file(const uint8_t *name, uint64_t length) {
   return resolve({reinterpret_cast<const char *>(name), size_t(length)}, true);
 }
 
+const Language *from_fence(const uint8_t *info, uint64_t length) {
+  if (!info || !length || length > 4096) return nullptr;
+  Text label{reinterpret_cast<const char *>(info), size_t(length)};
+  constexpr auto spaces = " \t\r\n\f\v";
+  auto start = label.find_first_not_of(spaces);
+  if (start == Text::npos) return nullptr;
+  label.remove_prefix(start);
+  auto language = resolve(label.substr(0, label.find_first_of(spaces)), false);
+  return language && language->name != "markdown_inline" ? language : nullptr;
+}
+
 struct Grammar {
   const TSLanguage *language;
   Query highlights, locals, injections;
@@ -262,6 +273,19 @@ private:
   std::vector<Span> spans;
 };
 
+uint64_t highlight(const Language *language, const uint8_t *source, uint64_t bytes,
+                   uint32_t *out, uint64_t words) {
+  if (!language || !source || !out || bytes > 512 * 1024 || words > 4 * 262144) return UINT64_MAX;
+  try {
+    cvsyntax::Highlighter worker;
+    std::string_view text{reinterpret_cast<const char *>(source), size_t(bytes)};
+    worker.collect(*language, text);
+    return worker.write(text, out, size_t(words));
+  } catch (...) {
+    return UINT64_MAX;
+  }
+}
+
 }
 
 bool isDecimalDigit(std::string_view scalar) {
@@ -274,17 +298,18 @@ uint64_t codevisor_syntax_supported(const uint8_t *name, uint64_t length) {
   return cvsyntax::from_file(name, length) != nullptr;
 }
 
+uint64_t codevisor_fence_supported(const uint8_t *label, uint64_t length) {
+  return cvsyntax::from_fence(label, length) != nullptr;
+}
+
 uint64_t codevisor_source_ink(const uint8_t *name, uint64_t length,
                               const uint8_t *source, uint64_t bytes,
                               uint32_t *out, uint64_t words) {
-  auto language = cvsyntax::from_file(name, length);
-  if (!language || !source || !out || bytes > 512 * 1024 || words > 4 * 262144) return UINT64_MAX;
-  try {
-    cvsyntax::Highlighter worker;
-    std::string_view text{reinterpret_cast<const char *>(source), size_t(bytes)};
-    worker.collect(*language, text);
-    return worker.write(text, out, size_t(words));
-  } catch (...) {
-    return UINT64_MAX;
-  }
+  return cvsyntax::highlight(cvsyntax::from_file(name, length), source, bytes, out, words);
+}
+
+uint64_t codevisor_fence_ink(const uint8_t *label, uint64_t length,
+                             const uint8_t *source, uint64_t bytes,
+                             uint32_t *out, uint64_t words) {
+  return cvsyntax::highlight(cvsyntax::from_fence(label, length), source, bytes, out, words);
 }

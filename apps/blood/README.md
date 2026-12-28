@@ -35,7 +35,9 @@ Use `node apps/blood/dev.mjs frame --worktree --tab "archive:$PANE_ID" --output 
 
 Select Bots to browse this worktree’s local conversations. Use ⌘⌥↑ or ⌘⌥↓ to change conversations and ⌘R or Refresh Bots in the command palette to reload the list and selected conversation. The preview includes up to 32 delivered messages, with quoted text and filenames. Select a thread summary to read the exchange, then use Back or Escape to return. Load earlier messages at the top of a thread. Blood keeps up to 512 messages within its 1 MiB limit for the current thread. Each active home keeps its own Message draft and staged files until you quit. Threads and archived bots are read-only. Switching back to Code restores your previous workspace and draft.
 
-Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold, italic, strikethrough, inline code and fenced code. Italic uses the registered macOS system font. Nested emphasis is limited, and marked-up lines over 16 KiB fall back to plain text. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
+Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold, italic, strikethrough, inline code and fenced code. Italic uses the registered macOS system font. Nested emphasis is limited, and marked-up lines over 16 KiB fall back to plain text.
+
+Scroll sideways within a code block to read long lines. Find in chat can reveal matches beyond the right edge. Copy always includes the full block without its fences. On macOS and Linux, labeled reply blocks use the editor’s Tree-sitter queries and themes. The active conversation and its companion share a budget of 32 blocks and 64 KiB. Other blocks use basic coloring or plain text.
 
 Select a Worked disclosure to load public progress notes and tool summaries. Select a tool group to see individual actions. This view uses the most recent page of activity, capped at 64 entries, and skips partial commentary. If there is no separate activity the disclosure disappears after loading.
 

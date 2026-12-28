@@ -1,0 +1,100 @@
+namespace codevisor
+
+priv fn test_view_target(block: u64, text: str) -> FenceTarget {
+    let owner = ui.key("reply").child("chat").child("").index(0)
+    FenceTarget { owner, block: owner.index(block).child(text) }
+}
+
+test "long code fences scroll separately without wrapping, moving Copy, or consuming a vertical gesture" {
+    let long = std.text.repeat("let a = 1; ", 40)
+    let code = "~~~swift\n${long}\nsecond\n~~~"
+    let s = find_chat_fixture("${code}\n\n${code}\n\n${code}\n\n${code}\n\n${code}")
+    let scene = ui.Scene.new<Msg>(440.0, 450.0)
+    scene.prefer(.Instant)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let port = history_id("chat")
+    let body = port.index(0).child("answer").child("body")
+    let first = body.index(0).child("code")
+    let second = body.index(1).child("code")
+    let copy = first.child("header").child("copy")
+    let action = work_rect(scene, copy)
+    let source = work_rect(scene, first.child("source"))
+    let other = work_rect(scene, second)
+    assert work_rect(scene, first).h == 78.0 && other.h == 78.0
+    assert source.h == 51.0
+    let x = source.x + 33.0
+    let y = source.y + 18.0
+    scene.input_with(mut s, .Wheel { x, y, dx: 87.0, dy: 0.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.fence_offsets.len() == 1 && s.fence_offsets[0].offset == 87.0
+    assert s.fence_offsets[0].target == test_view_target(0, "${long}\nsecond")
+    assert scene.rect_of(copy) == .Some(action) && scene.rect_of(second) == .Some(other)
+    assert work_rect(scene, first.child("source").index(1)).y == source.y + 26.0
+    scene.input_with(mut s, .Wheel { x, y, dx: 24.0, dy: 0.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.fence_offsets.len() == 1 && s.fence_offsets[0].offset == 111.0
+    let before = scene.scroll_of(port)
+    scene.input_with(mut s, .Wheel { x, y, dx: 2.0, dy: 42.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.scroll_of(port) > before && s.fence_offsets[0].offset == 111.0
+}
+
+test "Find reveals a distant fence hit while the next manual gesture can still move it" {
+    let start = std.text.repeat("田🌿 ", 120)
+    let code = "before\n${start}balcony"
+    let s = find_chat_fixture("~~~js\n${code}\n~~~")
+    let lines = code.split("\n")
+    let v = ui.View.new<Msg>(16, 420.0, 600.0)
+    let font = run_font(.Fence, 0, .Plain)
+    let target = test_view_target(0, code)
+    find_query(mut s, "balcony")
+    let focus = fence_viewport(s, mut v, lines, font, 372.0, target, .Some(0), 0)
+    assert focus.pan.offset == focus.pan.limit && focus.pan.offset > 300.0
+    assert focus.match_id != ui.NO_KEY
+    remember_fence_pan(mut s.fence_offsets, FencePosition { target, offset: 125.0, match_id: focus.match_id })
+    let after = fence_viewport(s, mut v, lines, font, 372.0, target, .Some(0), 0)
+    assert after.pan.offset == 125.0
+    find_query(mut s, "before")
+    let home = fence_viewport(s, mut v, lines, font, 372.0, target, .Some(0), 0)
+    assert home.pan.offset == 0.0
+}
+
+test "a visible native fence uses the 12 point monospace face, 15 point pitch and full block byte offsets" {
+    let text = "🌿 x"
+    let v = ui.View.new<Msg>(16, 420.0, 600.0)
+    let font = run_font(.Fence, 0, .Plain)
+    let spans: Vec<SourceSpan> = [SourceSpan { start: 0, end: 9, light: 0x016a737d, dark: 0x019599a2 }]
+    for dark in [true, false] {
+        let cursor = SourceInkCursor { x: -1.0, width: 410.0, offset: 5 }
+        let .Some(head) = cursor.next_at_font(mut v, text, spans, palette(dark), font) else { assert false; return }
+        assert text[head.start..head.end] == "🌿"
+        assert head.paint.at.x == -1.0 && head.paint.at.h == 15.0
+        assert head.paint.font.face == ui.FACE_MONO && head.paint.font.size_pt == 12.0
+        assert head.paint.color == ink(if dark { 0x9599a2 } else { 0x6a737d })
+        let .Some(tail) = cursor.next_at_font(mut v, text, spans, palette(dark), font) else { assert false; return }
+        assert text[tail.start..tail.end] == " x"
+    }
+}
+
+test "fence memo keys track syntax arrivals and only their own horizontal offsets" {
+    let s = find_chat_fixture("~~~js\nconst n = 9;\n~~~")
+    let target = test_view_target(0, "const n = 9;")
+    let before = fence_view_stamp(s, target.owner, 99)
+    let _ = refresh_fence_syntax(mut s)
+    let .Some(job) = next_syntax_request(s, false) else { assert false; return }
+    let span = SourceSpan { start: 0, end: 5, light: 0x01d73a49, dark: 0x01f97583 }
+    assert accept_syntax(mut s.sources, SourceSyntax { key: .Some(job.key), spans: [span] })
+    let painted = fence_view_stamp(s, target.owner, 99)
+    assert painted != before
+    let elsewhere = ui.key("another-answer")
+    let same = fence_view_stamp(s, elsewhere, 99)
+    remember_fence_pan(mut s.fence_offsets, FencePosition { target, offset: 11.0 })
+    assert fence_view_stamp(s, target.owner, 99) != painted
+    assert fence_view_stamp(s, elsewhere, 99) == same
+    for i in 0..64 {
+        let entry = FencePosition { target: test_view_target(i, "content"), offset: i.to_f32() }
+        remember_fence_pan(mut s.fence_offsets, entry)
+    }
+    assert s.fence_offsets.len() == 32 && s.fence_offsets[0].offset == 32.0
+}

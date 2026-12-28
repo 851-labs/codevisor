@@ -2457,6 +2457,7 @@ dependencies = [
  "desktop-core",
  "desktop-icons",
  "desktop-media",
+ "desktop-syntax",
  "desktop-ui",
  "dirs",
  "futures-util",

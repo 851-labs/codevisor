@@ -1,7 +1,8 @@
 use desktop_ui::{Activate, row, system_icon};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, FontWeight, Overflow, SharedString, StyleRefinement, Task,
-    TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, rems, size,
+    App, Bounds, ClipboardItem, Context, FontWeight, Overflow, ScrollHandle, SharedString,
+    StyleRefinement, Task, TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px,
+    rems, size,
 };
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
@@ -61,6 +62,7 @@ impl Feedback {
 pub struct Header {
     code: SharedString,
     label: SharedString,
+    scroll: Option<ScrollHandle>,
 }
 
 impl Header {
@@ -68,6 +70,39 @@ impl Header {
         Self {
             code,
             label: title(language.as_deref()),
+            scroll: None,
+        }
+    }
+
+    pub fn track_block(mut self, start: Option<usize>, window: &mut Window, cx: &mut App) -> Self {
+        self.scroll = start.map(|start| {
+            window
+                .use_keyed_state(("codeblock-scroll", start), cx, |_, _| ScrollHandle::new())
+                .read(cx)
+                .clone()
+        });
+        self
+    }
+}
+
+fn reveal_column(scroll: &ScrollHandle, window: &mut Window) {
+    let Some(line) = window.take_autoscroll() else {
+        return;
+    };
+    window.request_autoscroll(line);
+    let bounds = scroll.bounds();
+    if line.center().y < bounds.top() || line.center().y >= bounds.bottom() {
+        return;
+    }
+    let mut offset = scroll.offset();
+    let inset = bounds.size.width * 0.2;
+    if line.left() < bounds.left() || line.right() > bounds.right() - inset {
+        let x =
+            (offset.x + bounds.left() + inset - line.left()).clamp(-scroll.max_offset().x, px(0.));
+        if offset.x != x {
+            offset.x = x;
+            scroll.set_offset(offset);
+            window.request_animation_frame();
         }
     }
 }
@@ -97,10 +132,22 @@ impl RenderOnce for Header {
         } else {
             gpui::rgb(0x797979).into()
         };
-        let divider = cx.theme().foreground.opacity(0.12);
+        let divider = if cx.theme().is_dark() {
+            gpui::white().opacity(0.095)
+        } else {
+            cx.theme().foreground.opacity(0.12)
+        };
         let offset = rems(0.5).to_pixels(window.rem_size());
         let chrome = canvas(
-            |_, window, _| window.content_mask().bounds,
+            move |_, window, _| {
+                if let Some(scroll) = &self.scroll {
+                    reveal_column(scroll, window);
+                    if !scroll.bounds().is_empty() {
+                        return scroll.bounds();
+                    }
+                }
+                window.content_mask().bounds
+            },
             move |button, frame, window, cx| {
                 let top = button.top() - offset;
                 let origin = point(frame.left(), top + height - px(0.5));

@@ -46,7 +46,7 @@ impl TranscriptPane {
         if !self.focus.is_rendered(window) || !prepare(&self.search.input, window, cx)? {
             return Ok(false);
         }
-        self.find_results_visible(viewport, window, cx)
+        Ok(self.find_results_visible(viewport, window, cx)? && self.visible_syntax_ready(cx))
     }
 
     fn find_results_visible(

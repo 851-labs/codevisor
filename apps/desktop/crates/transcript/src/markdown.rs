@@ -3,6 +3,7 @@ mod bubble_tests;
 mod fence;
 mod links;
 mod menu;
+mod syntax;
 pub(crate) use fence::{code, code_block, fenced};
 pub(crate) use menu::web_menu;
 
@@ -46,6 +47,7 @@ pub(crate) fn parse(source: &str) -> Option<Node> {
 #[derive(Default)]
 pub(crate) struct Documents {
     cache: HashMap<String, Document>,
+    syntax_lock: Arc<tokio::sync::Mutex<()>>,
     used: u64,
 }
 
@@ -56,6 +58,7 @@ struct Document {
     generation: Option<Highlights>,
     rendered: Option<RenderedText>,
     links: links::Links,
+    syntax: syntax::Syntax,
 }
 
 #[derive(PartialEq)]
@@ -127,6 +130,7 @@ impl Documents {
                 generation: None,
                 rendered: None,
                 links: links::Links::default(),
+                syntax: syntax::Syntax::default(),
             }
         });
         if !doc.turn.ptr_eq(&turn) {
@@ -166,6 +170,7 @@ impl Document {
         };
         if self.rendered.as_ref() != Some(&rendered) {
             self.links.update(id, &rendered, cx);
+            self.syntax.changed(style, rendered.source());
             self.rendered = Some(rendered.clone());
         } else if !scroll && self.generation.as_ref() == Some(&generation) {
             return;
@@ -346,7 +351,8 @@ impl TranscriptPane {
         let row_id = r.id.clone();
         let menu = menu::Message::new(r, cx);
         let links = menu.clone();
-        let view = rich::TextView::new(&state)
+        let (view, painted) = doc.code_blocks(r, style, cx);
+        let view = view
             .when(crate::quote::badge::enabled(r), |v| {
                 v.markdown_extensions(crate::quote::badge::for_message(style))
             })
@@ -354,14 +360,6 @@ impl TranscriptPane {
             .scrollable(false)
             .motion(stream_motion(r.turn.item.is_generating))
             .style(style.markdown(&doc.links, cx))
-            .code_block_actions(move |block, _, cx| {
-                if user {
-                    copy_button(block.code(), cx).into_any_element()
-                } else {
-                    desktop_media::document::code::Header::new(block.code(), block.lang())
-                        .into_any_element()
-                }
-            })
             .table_actions(|table, _, cx| copy_button(table.markdown.clone().into(), cx))
             .image_source(move |uri| {
                 let turn = turn.upgrade();
@@ -446,8 +444,11 @@ impl TranscriptPane {
             .when(style != MessageStyle::BotBlock, |d| {
                 d.line_height(px(if user { TEXT_HEIGHT } else { pitch }))
             })
-            .when(full_width, |d| d.w_full().my(px(-line_inset(pitch))))
+            .when(full_width, |d| {
+                d.overflow_x_hidden().w_full().my(px(-line_inset(pitch)))
+            })
             .child(view)
+            .children(painted)
             .children(badges)
             .children(underline);
         column()

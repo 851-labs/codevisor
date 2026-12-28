@@ -44,7 +44,11 @@ struct SourceTextRun {
 
 fn SourceInkCursor.next_paint(mut cursor: SourceInkCursor, mut v: ui.View<Msg>, text: str,
                                    spans: Vec<SourceSpan>, colors: Palette) -> Option<SourceTextRun> {
-    let font = source_font()
+    cursor.next_at_font(mut v, text, spans, colors, source_font())
+}
+
+fn SourceInkCursor.next_at_font(mut cursor: SourceInkCursor, mut v: ui.View<Msg>, text: str,
+                                 spans: Vec<SourceSpan>, colors: Palette, font: ui.Font) -> Option<SourceTextRun> {
     while cursor.pos < text.len() && cursor.x < cursor.width {
         if cursor.pos == cursor.limit && !cursor.begin_chunk(mut v, text, font, spans) { continue }
 
