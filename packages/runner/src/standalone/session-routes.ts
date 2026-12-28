@@ -1,4 +1,6 @@
 import {
+  ArchiveAgentRequest,
+  ArchivedAgent,
   CHAT_KEY_HEADER,
   EventEnvelope,
   ReorderQueuedPromptsRequest,
@@ -128,7 +130,6 @@ const attachEvents = (
 }
 
 interface SessionRoutes extends MachineSessionRoutes {
-  readonly changed: () => void
   readonly agentRequest: ReturnType<typeof sessionRequest>
   readonly post: PostChatBatch
 }
@@ -139,6 +140,7 @@ const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript(?:\/[^/]+\/(?:detai
 const queueRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/queue(?:\/([^/]+)(\/send-now)?)?$/i
 
 const workspaceRoute = /^\/v1\/workspaces\/([a-f0-9-]+)$/i
+const archiveRoute = /^\/v1\/agents\/([a-f0-9-]+)\/archive$/i
 const agentRoute = /^\/v1\/agents\/([a-f0-9-]+)$/i
 const sessionRoute = /^\/v1\/sessions\/([a-f0-9-]+)$/i
 const configResponse = Schema.decodeUnknownSync(
@@ -171,7 +173,8 @@ export const sessionRoutes = (
   options: UploadClientOptions,
   configure: ChatCommands["configure"],
   managed?: ProjectRoutes,
-  deliver?: ChatCommands["deliver"]
+  deliver?: ChatCommands["deliver"],
+  retire?: ChatCommands["retire"]
 ): SessionRoutes => {
   const request = sessionRequest(options)
   const navigation =
@@ -184,7 +187,9 @@ export const sessionRoutes = (
     for (const wake of watchers.get(id) ?? []) wake()
   }
   const agentRequest: ReturnType<typeof sessionRequest> = async (id, action, query, body) => {
-    if (body === undefined) return request(id, action, query)
+    if (body === undefined || action === "claude-token") return request(id, action, query, body)
+    if (action === "agents" && ["status", "list"].includes(stringField(body, "action") ?? ""))
+      return request(id, action, query, body)
     const queueAction = action === "queue" && stringField(body, "action")
     const live =
       (action === "prompt" && stringField(body, "delivery") === "steer") ||
@@ -201,11 +206,18 @@ export const sessionRoutes = (
         )
       )
     else result = await request(id, action, query, body)
+    if (action === "archive") {
+      const { agentId, archived } = Schema.decodeUnknownSync(ArchivedAgent)(result)
+      if (archived) {
+        changed(agentId)
+        await retire?.(agentId)
+      }
+      return result
+    }
     changed(id)
     return result
   }
   return {
-    changed: () => navigation?.changed(),
     agentRequest,
     ...(navigation && { shellEvents: navigation.shellEvents }),
     async post(id, batch) {
@@ -221,6 +233,13 @@ export const sessionRoutes = (
           writeJson(response, 200, result)
           return true
         }
+      }
+      const archive = archiveRoute.exec(url.pathname)
+      if (archive && req.method === "POST") {
+        const body = await readSchema(req, ArchiveAgentRequest)
+        const result = await agentRequest(archive[1]!.toUpperCase(), "archive", "", body)
+        writeJson(response, 200, result)
+        return true
       }
       const patch = sessionRoute.exec(url.pathname)
       const agent = agentRoute.exec(url.pathname)

@@ -97,18 +97,16 @@ impl MachinesPane {
     }
 
     fn local_status(&mut self, cx: &mut Context<Self>) {
-        let linux = self
-            .data
-            .info
-            .as_ref()
-            .is_some_and(|i| i.platform == "linux");
+        let setup = self.data.info.as_ref().is_some_and(|i| {
+            i.platform == "linux" && i.features.iter().any(|f| f == "desktop-setup-v1")
+        });
         let api = self.api.clone();
         self.read =
             Some(desktop_ui::run(
                 cx,
                 async move {
                     Ok(tokio::join!(
-                        api.local_detail(linux),
+                        api.local_detail(setup),
                         api.server.get::<ServerInfo>("/v1/info")
                     ))
                 },

@@ -174,11 +174,6 @@ impl Notice {
                 "Another Codevisor server manages this desktop. Check its setup there.".into(),
                 None,
             ),
-            Phase::UpdateNeeded => (
-                Some(I::Download),
-                format!("Update Codevisor on {name} to set up a desktop."),
-                None,
-            ),
             Phase::NotShared => (
                 Some(I::TriangleAlert),
                 format!("The desktop on {name} started, but it isn't shared with Codevisor yet."),

@@ -33,11 +33,11 @@ pub(crate) enum Status {
     ManagedElsewhere,
     NotShared,
     CheckFailed,
-    UpdateNeeded,
+    SetupUnavailable,
 }
 
 pub(crate) fn supported(info: &Info, remote: bool) -> bool {
-    remote && info.platform == "linux"
+    remote && info.platform == "linux" && info.features.iter().any(|f| f == "desktop-setup-v1")
 }
 
 pub(crate) fn advertises_sharing(info: &Info) -> bool {
@@ -220,11 +220,8 @@ fn path(word: &str) -> bool {
 
 impl Status {
     fn failed(error: &anyhow::Error) -> Self {
-        if error
-            .downcast_ref::<ServerError>()
-            .is_some_and(|server| server.status.as_u16() == 404)
-        {
-            Self::UpdateNeeded
+        if missing_route(error) {
+            Self::SetupUnavailable
         } else {
             Self::CheckFailed
         }
@@ -250,7 +247,7 @@ impl Status {
                 format!("The desktop on {name} started, but it isn't shared with Codevisor yet.")
             }
             Self::CheckFailed => format!("Couldn't check the desktop on {name}."),
-            Self::UpdateNeeded => format!("Update Codevisor on {name} to set up a desktop."),
+            Self::SetupUnavailable => format!("Desktop setup isn’t available on {name}."),
         }
     }
 
@@ -276,13 +273,12 @@ impl ScreenPane {
         }
         let symbol = match status {
             Status::Administrator(_) => IconName::KeyRound,
-            Status::UpdateNeeded => IconName::CircleArrowDown,
             _ => IconName::Monitor,
         };
         let body = body
             .child(icon(symbol, 34.).text_color(cx.theme().muted_foreground))
             .child(muted(message, cx).max_w(px(380.)));
-        if *status == Status::UpdateNeeded {
+        if *status == Status::SetupUnavailable {
             return body;
         }
         let mut buttons = row().gap_2().justify_center().flex_wrap();

@@ -96,6 +96,11 @@ chatPromptRoutes.post(
           .where(eq(schema.cloudChat.chatId, chatId))
           .for("update")
         if (chat === undefined || chat.userId !== caller.userId) return { status: "missing" }
+        if (
+          chat.workspaceId &&
+          (await Effect.runPromise(postgresChatRows(tx, cipher, chat).archived))
+        )
+          throw new SandboxFailure(409, "This agent is archived.")
         const moved = await followSandbox(tx, chat, cipher, key)
         const assigned = moved?.chat ?? chat
         const sent = await Effect.runPromise(sendChatPrompt(tx, cipher, assigned, promptId, prompt))

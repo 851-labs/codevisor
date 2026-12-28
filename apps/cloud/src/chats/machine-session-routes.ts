@@ -1,4 +1,5 @@
 import {
+  ArchiveAgentRequest,
   CHAT_KEY_HEADER,
   SessionDetail,
   sentByAgentFields,
@@ -44,7 +45,13 @@ import {
   type SessionAccess
 } from "./machine-session.js"
 import { promptAttachments } from "./prompt-attachments.js"
-import { runnerAgents, claudeToken, runnerAgentStatus } from "./runner-agents.js"
+import { assertOpenAgent } from "./runner-agent-archive.js"
+import {
+  archiveRunnerAgent,
+  runnerAgents,
+  claudeToken,
+  runnerAgentStatus
+} from "./runner-agents.js"
 
 type SessionContext = Context<MachineEnv>
 const sessionPath = "/api/machine/sessions/:chatId"
@@ -86,6 +93,13 @@ const bodyOf = async <S extends Schema.ConstraintDecoder<unknown>>(
   if (parsed._tag === "None") throw new SandboxFailure(400, "Invalid session request")
   return parsed.value
 }
+
+machineSessionRoutes.post(`${sessionPath}/archive`, (c) =>
+  respond(c, async (access) => {
+    const { callerAgentId } = await bodyOf(c, ArchiveAgentRequest)
+    return c.env.DB.transaction((tx) => archiveRunnerAgent(tx, access, callerAgentId))
+  })
+)
 
 machineSessionRoutes.post(`${sessionPath}/agents`, (c) =>
   respond(c, async (access) =>
@@ -255,7 +269,8 @@ machineSessionRoutes.post(`${sessionPath}/config`, (c) =>
     if (!["model", "effort", "speed"].includes(configId) || !value.trim() || value.length > 512)
       throw new SandboxFailure(400, "Invalid harness setting")
     return c.env.DB.transaction(async (tx) => {
-      const { values, runnerStart } = await loadSession(tx, access, "update")
+      const { values, runnerStart, session } = await loadSession(tx, access, "update")
+      assertOpenAgent(session)
       if (
         runnerStart.harnessId !== "codex" &&
         !(runnerStart.harnessId === "claude-code" && values.session?.createdByAgentId)
@@ -326,7 +341,8 @@ machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
     if (!refs.success) throw new SandboxFailure(400, "Invalid attachments")
     const { chatId, cipher } = access
     const result = await c.env.DB.transaction(async (tx) => {
-      const { chat } = await loadSession(tx, access, "update")
+      const { chat, session } = await loadSession(tx, access, "update")
+      assertOpenAgent(session)
       const previous = await previousDelivery(tx, chatId, promptId)
       if (previous) return { delivered: previous }
       const sent = await Effect.runPromise(
@@ -363,7 +379,8 @@ machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
 
 const control = (c: SessionContext, command: RunnerChatCommand) =>
   respond(c, async (access, key) => {
-    const { chat } = await c.env.DB.transaction((tx) => loadSession(tx, access, "share"))
+    const { chat, session } = await c.env.DB.transaction((tx) => loadSession(tx, access, "share"))
+    assertOpenAgent(session)
     await sendCommand(c.env, c.req.raw, chat, key, command)
     return { queued: true }
   })

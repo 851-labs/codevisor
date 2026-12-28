@@ -28,6 +28,7 @@ export interface ChatCommandsOptions {
     | ((binding: ChatBinding, chatId: string) => Promise<HarnessAccountContext>)
     | undefined
   readonly tools?: ((chatId: string) => ToolGatewayConfig) | undefined
+  readonly cleanup?: ((chatId: string, cwd: string) => Promise<void>) | undefined
   readonly forget?: ((chatId: string) => void) | undefined
   readonly runtime: AgentRuntimeService
   readonly bindings: ChatBindings
@@ -47,6 +48,7 @@ export interface ChatCommands {
     save: () => Promise<Selections>
   ) => Promise<unknown>
   readonly run: (chatId: string, command: RunnerChatCommand) => Promise<void>
+  readonly retire: (chatId: string) => Promise<void>
   readonly pauseForUpdate: () => Promise<void>
   readonly settleLostTurns: () => Promise<void>
   readonly idle: () => Promise<void>
@@ -67,6 +69,7 @@ export const makeChatCommands = ({
   attachments,
   tools,
   forget,
+  cleanup,
   runtime,
   bindings,
   recover,
@@ -297,6 +300,25 @@ export const makeChatCommands = ({
         bindings.markHandled(key)
       })
     },
+    retire: (chatId) =>
+      serialize(chatId, async () => {
+        const binding = bindings.get(chatId)
+        const id = binding?.agentSessionId
+        try {
+          if (id && runtime.loadedAgentSessionIds().includes(id)) {
+            try {
+              if (binding.promptId) await Effect.runPromise(runtime.cancel(id))
+            } finally {
+              await Effect.runPromise(runtime.closeAgentSession(id))
+            }
+          }
+          if (binding) await cleanup?.(chatId, binding.cwd)
+        } finally {
+          handoff.finish(chatId)
+          forget?.(chatId)
+          bindings.remove(chatId)
+        }
+      }),
     pauseForUpdate: async () => {
       await Promise.all(chatTails.values())
       try {

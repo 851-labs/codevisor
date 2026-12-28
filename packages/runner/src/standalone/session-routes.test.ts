@@ -103,6 +103,21 @@ const serve = async (
   return { calls, socketAt, baseUrl: server.baseUrl, url: server.baseUrl + root, post: routes.post }
 }
 
+it.each([{}, { callerAgentId: crypto.randomUUID() }])(
+  "archives a child by its app UUID without archiving its workspace with %j",
+  async (body) => {
+    const { calls, baseUrl } = await serve(() => ({ agentId: chatId, archived: true }))
+    const response = await fetch(baseUrl + "/v1/agents/" + chatId.toLowerCase() + "/archive", {
+      method: "POST",
+      body: JSON.stringify(body)
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ agentId: chatId, archived: true })
+    expect(new URL(calls[0]!.url).pathname).toBe(machine + "/archive")
+    expect(await calls[0]!.json()).toEqual(body)
+  }
+)
+
 it("forwards only session operations using the runner's credentials and preserves Cloud failures", async () => {
   const { calls, url } = await serve((path) => {
     if (path.pathname.endsWith("/transcript"))
@@ -203,9 +218,16 @@ it("projects the recovered chat into navigation and broadcasts later sidebar cha
     createdAt
   }
   let attached = true
+  const child = {
+    ...session,
+    id: "6396460F-AAF4-4082-93ED-55C70CAD2C9F",
+    createdByAgentId: chatId,
+    isArchived: false
+  }
+  const children: Array<typeof child> = []
   const { baseUrl, url, socketAt, calls } = await serve(
     (path) => {
-      if (path.pathname.endsWith("/navigation")) return attached ? [session] : []
+      if (path.pathname.endsWith("/navigation")) return attached ? [session, ...children] : []
       return { accepted: true }
     },
     {
@@ -263,6 +285,18 @@ it("projects the recovered chat into navigation and broadcasts later sidebar cha
   expect(await (await fetch(baseUrl + "/v1/events/cursor")).json()).toEqual({
     cursor: change.payload.eventCursor
   })
+  children.push(child)
+  expect(await (await fetch(baseUrl + "/v1/workspace-panes")).json()).toHaveLength(2)
+  expect(await read()).toMatchObject({ kind: "navigation.changed" })
+  child.isArchived = true
+  expect(await (await fetch(baseUrl + "/v1/workspace-panes")).json()).toEqual([
+    expect.objectContaining({ resourceId: chatId })
+  ])
+  expect(await read()).toMatchObject({
+    kind: "navigation.changed",
+    payload: { deleted: [{ table: "workspace_panes", id: child.id }], sessions: [session, child] }
+  })
+  children.pop()
   attached = false
   expect(await (await fetch(baseUrl + "/v1/sessions")).json()).toEqual([])
   expect(await read()).toMatchObject({
@@ -273,6 +307,7 @@ it("projects the recovered chat into navigation and broadcasts later sidebar cha
       panes: [],
       deleted: [
         { table: "sessions", id: chatId },
+        { table: "sessions", id: child.id },
         { table: "workspace_panes", id: chatId },
         { table: "workspaces", id: workspaceId }
       ]

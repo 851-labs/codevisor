@@ -19,7 +19,7 @@ public struct MachineDesktopSetup {
     case noDesktop(setUpBefore: Bool)
     case ready
     case settingUp(String)
-    case updateNeeded
+    case unavailable
   }
 
   @ObservableState
@@ -52,7 +52,7 @@ public struct MachineDesktopSetup {
       guard sharedByMachine else { return false }
 
       switch phase {
-      case .checking, .ready, .updateNeeded: return true
+      case .checking, .ready, .unavailable: return true
       case .failed: return status == nil
       case .asking, .needsAdministrator, .noDesktop, .settingUp: return false
       }
@@ -315,7 +315,9 @@ public struct MachineDesktopSetup {
   }
 
   static func phase(for error: any Error, else sentence: String) -> Phase {
-    if case .httpStatus(404, _) = error as? CodevisorServerClientError { return .updateNeeded }
+    if case .httpStatus(let code, _) = error as? CodevisorServerClientError, code == 404 || code == 501 {
+      return .unavailable
+    }
 
     return .failed(sentence)
   }

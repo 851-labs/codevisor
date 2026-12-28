@@ -47,6 +47,8 @@ const setup = () => {
     async (chat, action, query, body) => {
       calls.push({ chat, action, query, body })
       if (action === "navigation") return [agent]
+      if (action === "archive" && chat === id.toUpperCase())
+        return { agentId: chat, archived: true }
       if (chat !== id) throw new HttpFailure(404, "Missing chat")
       if (action === "agent") return { agentId: id, state: "working", lastReply: "hello" }
       if (action === "queue" && Object(body).action === "edit")
@@ -204,4 +206,7 @@ it("uses verified sender identity and normal prompt and queue operations", async
   expect(calls.at(-1)).toMatchObject({ body: { action: "delete", id: "q" } })
   await call("agents.cancel", args)
   expect(calls.at(-1)).toMatchObject({ action: "cancel" })
+  expect(await call("agents.archive", args)).toMatchObject({
+    result: { result: { agentId: id.toUpperCase(), archived: true } }
+  })
 })

@@ -8,6 +8,11 @@ import { z } from "zod"
 
 type Call = (body: unknown) => Promise<unknown>
 
+interface AgentOperations {
+  readonly call: Call
+  readonly archive: (agentId: string) => Promise<unknown>
+}
+
 const result = async (work: () => Promise<unknown>): Promise<CallToolResult> => {
   try {
     return { content: [{ type: "text", text: JSON.stringify(await work()) }] }
@@ -31,12 +36,12 @@ const wait = async (call: Call, agentId: string, timeout: number, signal: AbortS
 
 const agentId = z.uuid()
 const prompt = z.string().trim().min(1).max(1_000_000)
-const registerTools = (server: McpServer, call: Call) => {
+const registerTools = (server: McpServer, { call, archive }: AgentOperations) => {
   server.registerTool(
     "agents_start",
     {
       description:
-        "Start a Claude Code subagent in this sandbox. Share your current files including uncommitted edits, or request a separate Git worktree based on HEAD. Send a self-contained task. Use agents_wait to get the answer.",
+        "Start a Claude Code subagent in this sandbox. Share your current files including uncommitted edits, or request a separate Git worktree based on HEAD. Send a self-contained task. Use agents_wait to get the answer, then agents_archive when you no longer need the helper.",
       inputSchema: z.strictObject({
         title: z.string().trim().min(1).max(200),
         prompt,
@@ -50,10 +55,19 @@ const registerTools = (server: McpServer, call: Call) => {
     "agents_list",
     {
       description:
-        "List the Claude Code subagents started by this chat, including after a restart.",
+        "List the unarchived Claude Code subagents started by this chat, including after a restart.",
       inputSchema: z.strictObject({})
     },
     () => result(() => call({ action: "list" }))
+  )
+  server.registerTool(
+    "agents_archive",
+    {
+      description:
+        "Archive a subagent you started when you have its reply or its work is merged. This stops active work, clears queued messages and closes the tab. Shared files stay in place. Push work you need from a separate worktree first.",
+      inputSchema: z.strictObject({ agentId })
+    },
+    (args) => result(() => archive(args.agentId))
   )
   server.registerTool(
     "agents_message",
@@ -74,16 +88,21 @@ const registerTools = (server: McpServer, call: Call) => {
   server.registerTool(
     "agents_wait",
     {
-      description: "Wait for a Claude Code subagent's reply. If still working, wait again.",
+      description:
+        "Wait for a Claude Code subagent's reply. If still working, wait again. Archive the agent with agents_archive when finished.",
       inputSchema: z.strictObject({ agentId, timeoutSeconds: z.int().min(1).max(300).default(60) })
     },
     (args, ctx) => result(() => wait(call, args.agentId, args.timeoutSeconds, ctx.mcpReq.signal))
   )
 }
 
-export const serveAgentTools = async (req: IncomingMessage, res: ServerResponse, call: Call) => {
+export const serveAgentTools = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  operations: AgentOperations
+) => {
   const server = new McpServer({ name: "codevisor", version: "1" })
-  registerTools(server, call)
+  registerTools(server, operations)
   const transport = new NodeStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true

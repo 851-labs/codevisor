@@ -149,7 +149,7 @@ public final class MachineController {
   }
 
   public func linuxDesktopMachine(for id: String) -> CodevisorMachine? {
-    guard statusByMachineId[id]?.isLinux == true, let machine = machine(for: id), !machine.isLocal
+    guard statusByMachineId[id]?.supportsDesktopSetup == true, let machine = machine(for: id), !machine.isLocal
     else { return nil }
     return machine
   }

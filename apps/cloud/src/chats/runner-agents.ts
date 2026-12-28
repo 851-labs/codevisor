@@ -23,6 +23,7 @@ import {
   sessionEvents,
   type SessionAccess
 } from "./machine-session.js"
+import { archiveChild, assertOpenAgent } from "./runner-agent-archive.js"
 
 const prompt = z.string().trim().min(1).max(1_000_000)
 const start = z.strictObject({
@@ -124,7 +125,12 @@ export const runnerAgentStatus = async (tx: CloudQueries, child: Loaded) => {
 const listChildren = async (tx: CloudQueries, access: SessionAccess, parent: Loaded) => {
   const chats = await machineNavigation(tx, { ...access, chatId: parent.session.projectId })
   return chats
-    .filter((chat) => chat.createdByAgentId === access.chatId && chat.harnessId === "claude-code")
+    .filter(
+      (chat) =>
+        !chat.isArchived &&
+        chat.createdByAgentId === access.chatId &&
+        chat.harnessId === "claude-code"
+    )
     .map((chat) => ({
       agentId: chat.id,
       title: chat.title,
@@ -158,7 +164,7 @@ export const runnerAgents = async (
         throw new SandboxFailure(404, "No such Claude agent for this chat")
       child = await loadSession(
         tx,
-        { ...access, chatId: input.agentId },
+        { ...access, chatId: input.agentId.toUpperCase() },
         input.action === "status" ? "share" : "update"
       )
     }
@@ -166,6 +172,7 @@ export const runnerAgents = async (
     const agentId = child.chat.chatId
     const title = child.session.title
     if (input.action === "status") return { response: await runnerAgentStatus(tx, child) }
+    assertOpenAgent(child.session)
     const promptId = crypto.randomUUID()
     const sent = await Effect.runPromise(
       sendChatPrompt(tx, access.cipher, child.chat, promptId, { text: input.prompt })
@@ -196,6 +203,22 @@ export const runnerAgents = async (
   return result.response
 }
 
+export const archiveRunnerAgent = async (
+  tx: CloudQueries,
+  access: SessionAccess,
+  callerAgentId?: string
+) => {
+  const child = await loadSession(tx, access, "update")
+  const chatId = child.session.createdByAgentId
+  if (!chatId) throw new SandboxFailure(403, "Only child agents can be archived here.")
+  if (callerAgentId !== undefined && callerAgentId.toUpperCase() !== chatId.toUpperCase())
+    throw new SandboxFailure(404, "No such Claude agent for this chat")
+  const parent = await parentSession(tx, { ...access, chatId })
+  if (!isChild(parent, child))
+    throw new SandboxFailure(403, "This agent belongs to another workspace")
+  return archiveChild(tx, child)
+}
+
 export const claudeToken = async (
   env: CloudEnv,
   access: SessionAccess,
@@ -205,6 +228,7 @@ export const claudeToken = async (
   await requireConsent(services, access.userId)
   const assignment = await env.DB.transaction(async (tx) => {
     const child = await loadSession(tx, access, "share")
+    assertOpenAgent(child.session)
     const { createdByAgentId, harnessAccountId } = child.session
     if (!createdByAgentId || !harnessAccountId)
       throw new SandboxFailure(403, "No Claude sign-in for this chat")

@@ -20,8 +20,8 @@ struct MachineDesktopSetupStatus: View {
       case .noDesktop(let setUpBefore): noDesktop(setUpBefore)
       case .needsAdministrator(let sentence): administratorNeeded(sentence)
       case .failed(let sentence): failed(sentence)
-      case .updateNeeded:
-        notice("arrow.down.circle", MachineDesktopWords.updateNeeded(on: store.machineName), nil)
+      case .unavailable:
+        notice("display", MachineDesktopWords.unavailable(on: store.machineName), nil)
       }
     }
     .padding(size == .pane ? 24 : 16)

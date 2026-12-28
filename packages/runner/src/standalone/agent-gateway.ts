@@ -9,7 +9,6 @@ import {
   claudeGatewayRoute,
   HttpFailure,
   isDirectLocalRequest,
-  stringField,
   makeClaudeGateway
 } from "@codevisor/machine-routes"
 import { Schema } from "effect"
@@ -33,10 +32,9 @@ interface Options {
   readonly root: string
   readonly dataDir: string
   readonly install: () => Promise<void>
-  readonly changed?: () => void
 }
 
-export const agentGateway = async ({ request, root, dataDir, install, changed }: Options) => {
+export const agentGateway = async ({ request, root, dataDir, install }: Options) => {
   const callers = new Map<string, string>()
   const token = async (chatId: string, rejected?: string) =>
     decode(await request(chatId, "claude-token", "", { rejected }))
@@ -54,11 +52,9 @@ export const agentGateway = async ({ request, root, dataDir, install, changed }:
     if (!chatId) return res.writeHead(401).end()
     if (req.method !== "POST") return res.writeHead(405).end()
     const { serveAgentTools } = await import("./agent-tools.js")
-    return serveAgentTools(req, res, async (body) => {
-      const result = await request(chatId, "agents", "", body)
-      const action = stringField(body, "action")
-      if (action === "start" || action === "message") changed?.()
-      return result
+    return serveAgentTools(req, res, {
+      call: (body) => request(chatId, "agents", "", body),
+      archive: (id) => request(id.toUpperCase(), "archive", "", { callerAgentId: chatId })
     })
   }
   const server = createServer((req, res) => {

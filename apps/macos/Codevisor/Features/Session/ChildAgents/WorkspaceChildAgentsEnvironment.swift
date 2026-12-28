@@ -5,6 +5,7 @@ import SwiftUI
 struct WorkspaceChildAgentsEnvironment: ViewModifier {
   @Environment(AppEnvironment.self) private var environment
   @ClientPreference(SidebarPreferenceKey.pinnedWorkspaces, default: []) private var pinnedWorkspaceIDs: [String]
+  @State private var archiveError: String?
   @State private var renamingWorkspace: Workspace?
   @State private var renamingChat: ChatSession?
   @State private var sectionPrompt: SectionPrompt?
@@ -15,6 +16,14 @@ struct WorkspaceChildAgentsEnvironment: ViewModifier {
   func body(content: Content) -> some View {
     content
       .environment(\.workspaceChildAgents, childAgents)
+      .alert(
+        "Couldn’t archive agent",
+        isPresented: Binding(get: { archiveError != nil }, set: { if !$0 { archiveError = nil } })
+      ) {
+        Button("OK") { archiveError = nil }
+      } message: {
+        Text(archiveError ?? "")
+      }
       .modifier(WorkspaceRenamePrompt(request: $renamingWorkspace))
       .modifier(AgentRenamePrompt(request: $renamingChat))
       .modifier(SectionPromptModifier(prompt: $sectionPrompt, store: environment.workspaceSections))
@@ -24,7 +33,7 @@ struct WorkspaceChildAgentsEnvironment: ViewModifier {
     guard let store else { return nil }
     return WorkspaceChildAgents(
       environment: environment, store: store, commands: commands, renameChat: { renamingChat = $0 },
-      selection: $selection, revealRequest: revealRequest)
+      reportArchiveError: { archiveError = $0 }, selection: $selection, revealRequest: revealRequest)
   }
 
   private var commands: WorkspaceRowCommands {

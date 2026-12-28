@@ -92,6 +92,16 @@ struct InlineMarkdownTests {
     #expect(attributed.runs.allSatisfy { $0.link == nil })
   }
 
+  @Test(
+    "Sandbox output links cannot escape the output directory",
+    arguments: [
+      "sandbox:/mnt/data/%2e%2e%2Fsecret", "sandbox:/mnt/data/%2Ehidden", "sandbox:/mnt/data/%5csecret",
+      "sandbox://host/mnt/data/x", "sandbox:/other/x", "sandbox:/mnt/data/a%00b",
+    ])
+  func invalidSandboxLinks(target: String) {
+    #expect(inline("[Output](\(target))").runs.allSatisfy { $0.link == nil })
+  }
+
   private func inline(_ markdown: String, theme: MarkdownTheme? = nil) -> AttributedString {
     let text = MarkdownParser().parseInline(markdown)
     guard let theme else { return InlineMarkdown.attributedString(from: text) }

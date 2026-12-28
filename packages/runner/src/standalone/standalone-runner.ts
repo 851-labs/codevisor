@@ -18,6 +18,7 @@ import { openEventJournal } from "../event-journal.js"
 import { makeEventDelivery } from "../runner-events.js"
 import type { RunnerHost } from "../runner-host.js"
 import { machineServices } from "../runner-process.js"
+import { retireAgentCheckout } from "./agent-checkout.js"
 import { agentGateway } from "./agent-gateway.js"
 import { syncProjectBranch } from "./branch-sync.js"
 import { openChatBindings } from "./chat-bindings.js"
@@ -31,7 +32,7 @@ import { withRunnerArtifacts } from "./runner-artifacts.js"
 import { makeRunnerFiles } from "./runner-files.js"
 import { runnerGateway } from "./runner-gateway.js"
 import { withGeneratedImages } from "./runner-generated-images.js"
-import { sessionRoutes, sessionRequest } from "./session-routes.js"
+import { sessionRoutes } from "./session-routes.js"
 import {
   discoverEndpoints,
   readStandaloneConfig,
@@ -82,10 +83,9 @@ export const startStandaloneRunner = async (
   const agents =
     project &&
     (await agentGateway({
-      request: sessionRequest(cloud),
+      request: (id, action, query, body) => sessions.agentRequest(id, action, query, body),
       root: project.folderPath,
       dataDir: options.dataDir,
-      changed: () => sessions.changed(),
       install: claudeInstaller(services.runtime)
     }))
   const commands = makeChatCommands({
@@ -99,6 +99,7 @@ export const startStandaloneRunner = async (
     tools: agents?.tools,
     attachments: files?.attachments,
     forget: agents?.forget,
+    cleanup: project ? (id, cwd) => retireAgentCheckout(project.folderPath, id, cwd) : undefined,
     activity: branches?.activity,
     runtime: services.runtime,
     bindings,
@@ -117,7 +118,8 @@ export const startStandaloneRunner = async (
         await uploads.uploaded()
       }
     },
-    services.runtime.steer ? commands.deliver : undefined
+    services.runtime.steer ? commands.deliver : undefined,
+    commands.retire
   )
   const uploads: ChatUploads = uploadChatEvents({
     journal,

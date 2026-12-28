@@ -166,6 +166,8 @@ const invoke = async (
       await request(id, "queue", "", { action: "delete", id: queueId })
       return { ok: true, status: 204 }
     }
+    case "codevisor.agents.archive":
+      return request(id.toUpperCase(), "archive", "", {})
     case "codevisor.agents.cancel":
       return request(id, "cancel", "", {})
     case "codevisor.agents.answer": {

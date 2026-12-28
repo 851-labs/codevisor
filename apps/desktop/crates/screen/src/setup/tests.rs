@@ -9,6 +9,8 @@ fn status(data: Value) -> Status {
 fn only_remote_linux_checks_setup_and_never_instead_of_a_shared_screen_or_host_decision() {
     let mut info: Info =
         serde_json::from_value(json!({"platform":"linux","name":"Host","kind":"local"})).unwrap();
+    assert!(!supported(&info, true));
+    info.features.push("desktop-setup-v1".into());
     assert!(supported(&info, true));
     assert!(!supported(&info, false));
     assert!(!advertises_sharing(&info));
@@ -120,7 +122,7 @@ fn administrator_handoff_uses_only_the_server_setup_command_shape() {
 #[test]
 fn setup_errors_never_show_server_output_or_offer_setup_on_a_failed_check() {
     for (code, message) in [
-        (404, "Update Codevisor on Host to set up a desktop."),
+        (404, "Desktop setup isn’t available on Host."),
         (500, "Couldn't check the desktop on Host."),
         (403, "Couldn't check the desktop on Host."),
     ] {

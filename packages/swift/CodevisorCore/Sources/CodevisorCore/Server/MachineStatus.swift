@@ -31,6 +31,7 @@ public struct MachineStatus: Sendable, Equatable {
 
   public var uploadLimitBytes: Int { maxUploadBytes ?? Self.legacyUploadLimitBytes }
 
+  public var supportsDesktopSetup: Bool { isLinux && features.contains("desktop-setup-v1") }
   public var supportsScreenSharing: Bool { features.contains("screen-sharing-v1") }
   public var supportsComputerUseStreaming: Bool { features.contains("computer-use-stream-v1") }
   public var supportsLivePreview: Bool { features.contains("live-preview-v1") }

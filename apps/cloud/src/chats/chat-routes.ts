@@ -54,6 +54,7 @@ type BatchResult =
       readonly revision: number
       readonly command: PromptCommand | undefined
     }
+  | { readonly status: "retired"; readonly through: number }
   | { readonly status: "notYours" }
 
 type ChatRecordRow = typeof schema.cloudChat.$inferSelect
@@ -156,6 +157,8 @@ chatRoutes.post(
         const chat = await lockedChat(tx, chatId, machine)
         if (chat === undefined) return { status: "notYours" }
         const rows = postgresChatRows(tx, cipher, chat)
+        if (chat.workspaceId && (await Effect.runPromise(rows.archived)))
+          return { status: "retired", through: batch.events.at(-1)?.seq ?? batch.after }
         const state: TurnState = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
         const context = {
           store: cloudChatStore(tx, rows, state, machine.deviceId, cipher),
@@ -174,6 +177,7 @@ chatRoutes.post(
         }
         return { status: "applied", outcome, revision: rows.revision(), command }
       })
+      if (result.status === "retired") return c.json({ through: result.through })
       if (result.status === "notYours") {
         return c.json({ error: "another machine runs this chat" }, 403)
       }
