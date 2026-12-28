@@ -1,0 +1,130 @@
+namespace codevisor
+
+fn sidebar_menu(s: State, mut v: ui.View<Msg>) {
+    let .Some(anchor) = s.picker.anchor else { return }
+    let x = std.num.clamp(anchor.x + 1.0, 8.0, v.width() - 181.0)
+    let y = std.num.clamp(anchor.y - 6.0, 8.0, v.height() - 66.0)
+    let page = s.picker.sidebar
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("sidebar-options", ui.Box { h: .Fill, style: cover }) { mut v =>
+        if page == .Root { v.key(.Escape, ui.Mods {}, .Dismiss) }
+        else {
+            v.key(.Escape, ui.Mods {}, .SidebarMenu { action: .Back })
+            v.key(.Left, ui.Mods {}, .SidebarMenu { action: .Back })
+        }
+        v.key(.Up, ui.Mods {}, .SidebarMenu { action: .Move { next: false } })
+        v.key(.Down, ui.Mods {}, .SidebarMenu { action: .Move { next: true } })
+        v.rect("dismiss", ui.Box { h: .Fill })
+        v.on_click(.Dismiss)
+        v.decorative()
+        sidebar_panel(s, mut v, .Root, ui.Rect.new(x, y, 173.0, 58.0))
+        if page != .Root {
+            let h: f32 = if page == .Properties { 165.0 } else { 82.0 }
+            let left = if x + 286.0 <= v.width() - 8.0 { x + 168.0 } else { std.num.max(8.0, x - 113.0) }
+            let top = std.num.min(y + (if page == .Properties { 24.0 } else { 0.0 }), v.height() - h - 8.0)
+            sidebar_panel(s, mut v, page, ui.Rect.new(left, top, 118.0, h))
+        }
+    }
+}
+
+priv fn sidebar_panel(s: State, mut v: ui.View<Msg>, page: SidebarPage, rect: ui.Rect) {
+    let key = if page == .Root { "parent" } else { "sub" }
+    v.stack(key, ui.Box { h: .Fill, pad: ui.Insets { left: rect.x, top: rect.y } }) { mut v =>
+        let shadow = v.style(ui.Style { radius: 12.0, shadow_blur: 14.0, shadow_dy: 5.0, shadow_alpha: 0.15 })
+        let body = ui.Box { h: .Fixed(rect.h), w: .Fixed(rect.w) }
+        v.rect("shadow", ui.Box { style: shadow, ..body })
+        let style = picker_panel(s.colors, mut v, 12.0)
+        v.col("menu", ui.Box { style, pad: ui.Insets.all(5.0), ..body }) { mut v =>
+            match page {
+                .Root => {
+                    v.describe_pane_title("Sidebar")
+                    menu_page(s, mut v, .Grouping, 0)
+                    menu_page(s, mut v, .Properties, 1)
+                }
+                .Grouping => {
+                    v.describe_pane_title("Grouping")
+                    for i in 0..SIDEBAR_CHOICES.len() { sidebar_setting(s, mut v, page, i) }
+                }
+                .Properties => {
+                    v.describe_pane_title("Properties")
+                    for i in 0..SIDEBAR_PROPERTIES.len() {
+                        if i == 2 {
+                            v.col("divider", ui.Box { h: .Fixed(11.0), pad: ui.Insets.all(5.0) }) { mut v =>
+                                let line = v.style(ui.Style { bg: .Some(ink(s.colors.choice_separator)) })
+                                v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+                            }
+                        }
+                        sidebar_setting(s, mut v, page, i)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn menu_page(s: State, mut v: ui.View<Msg>, page: SidebarPage, index: u64) {
+    let group = page == .Grouping
+    let expanded = s.picker.sidebar == page
+    let active = s.picker.sidebar == .Root && s.picker.active == .Some(index)
+    let title = if group { "Grouping" } else { "Properties" }
+    let key = if group { "grouping" } else { "properties" }
+    let glyph = if group { "rectangle.3.group" } else { "list.bullet" }
+    if active {
+        v.key(.Right, ui.Mods {}, .SidebarMenu { action: .Enter { page } })
+        v.key(.Enter, ui.Mods {}, .SidebarMenu { action: .Enter { page } })
+        v.key(.Space, ui.Mods {}, .SidebarMenu { action: .Enter { page } })
+    }
+    let style = selection(s.colors, mut v, expanded || active)
+    v.row(key, ui.Box { h: .Fixed(24.0), gap: 6.0, align: .Center, style, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.on_click(.SidebarMenu { action: .Enter { page } })
+        v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
+        v.describe_click_label(title)
+        file_item_label(s.colors, mut v, title, glyph)
+        v.spacer("space", .Fill, .Fill)
+        weighted_symbol(mut v, "more", "chevron.right", 10.0, 12.0, 2, s.colors.secondary_label)
+    }
+    v.on_input(|move ev| {
+        if ev.kind is .Move && !expanded { return .Send(.SidebarMenu { action: .Enter { page } }) }
+        .Pass
+    })
+}
+
+priv fn sidebar_setting(s: State, mut v: ui.View<Msg>, page: SidebarPage, index: u64) {
+    let group = page == .Grouping
+    let by = if group { SIDEBAR_CHOICES[index] } else { SidebarGrouping.Automatic }
+    let item = SIDEBAR_PROPERTIES[index]
+    let checked = if group { sidebar_grouping(s) == by } else { item.shown(s) }
+    let name = if group { group_name(by) } else { item.title() }
+    let key = if group { by.value() } else { item.key() }
+    let icon = if group { ui.ImageId.none() } else {
+        match item {
+            .Branch => s.sidebar_icons.git.branch
+            .PullRequest => s.sidebar_icons.git.request
+            _ => ui.ImageId.none()
+        }
+    }
+    let action = if group { SidebarAction.Select { by } } else { SidebarAction.Set { item, shown: !checked } }
+    let active = s.picker.active == .Some(index)
+    if active {
+        v.key(.Enter, ui.Mods {}, .SidebarMenu { action: action.clone() })
+        v.key(.Space, ui.Mods {}, .SidebarMenu { action: action.clone() })
+    }
+    let style = selection(s.colors, mut v, active)
+    v.row(key, ui.Box { h: .Fixed(24.0), gap: 4.0, align: .Center, style, pad: ui.Insets.xy(3.0, 0.0) }) { mut v =>
+        v.on_click(.SidebarMenu { action: move action })
+        describe_choice(mut v, name, checked)
+        if checked { weighted_symbol(mut v, "check", "checkmark", 11.0, 12.0, 2, s.colors.primary) }
+        else { v.spacer("space", .Fixed(12.0), .Fill) }
+        if icon.is_none() {
+            file_item_label(s.colors, mut v, name, if group { by.glyph() } else { item.glyph() })
+        } else {
+            v.image("symbol", ui.Size { w: 16.0, h: 16.0 }, icon)
+            v.decorative()
+            label(mut v, "title", name, 13.0, ui.FACE_REGULAR, s.colors.primary)
+        }
+    }
+    v.on_input(|move ev| {
+        if ev.kind is .Move && !active { return .Send(.SidebarMenu { action: .Hover { page, index } }) }
+        .Pass
+    })
+}

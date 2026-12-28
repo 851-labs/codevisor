@@ -108,7 +108,7 @@ test "A saved grouping overrides discovery and does not change the active route"
     assert sidebar_grouping(s) == .Flat
 }
 
-test "Sidebar secondary click opens Grouping without navigating, supports arrows and Escape" {
+test "Sidebar secondary click opens sidebar options without navigating, supports arrows and Escape" {
     let s = grouping_example()
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
@@ -121,10 +121,16 @@ test "Sidebar secondary click opens Grouping without navigating, supports arrows
     let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, t_ns: 20000000, ..button }
     assert ui.engine.dispatch_host_event_with(up, mut scene, mut s, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert s.menu == .Grouping && s.workspace is .None
-    let key = ui.key("root").child("grouping").child("place").child("menu")
-    assert scene.a11y.speak(key.child("machine")).contains("Machine")
-    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    assert s.menu == .SidebarOptions && s.workspace is .None
+    let base = ui.key("root").child("sidebar-options")
+    let key = base.child("parent").child("menu")
+    assert scene.a11y.speak(key.child("grouping")).contains("Grouping")
+    scene.input_with(mut s, .Key { key: .Right }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let group = base.child("sub").child("menu")
+    assert scene.a11y.speak(group.child("machine")).contains("Machine")
+    assert scene.rect_of(group) is .Some(r) && r.w == 118.0 && r.h == 82.0
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     scene.input_with(mut s, .Key { key: .Enter }, draw, on)
     assert s.menu == .Closed && sidebar_grouping(s) == .Project && s.workspace is .None

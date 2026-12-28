@@ -97,7 +97,7 @@ impl Desk {
                     .child(
                         frame
                             .row(keyboard::Key::NewChat, true, cx)
-                            .primary(self.new_chat(cx), cx),
+                            .primary(self.new_chat(window, cx), cx),
                     )
                     .children(self.groups(new_chat_index, &mut frame, &mut clock, cx))
                     .context_menu(move |m, w, cx| menu.sidebar(m, w, cx)),
@@ -163,7 +163,7 @@ impl Desk {
             }))
     }
 
-    fn new_chat(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+    fn new_chat(&self, window: &gpui::Window, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let selected = self.workspace().is_none() && self.selected_launch().is_none();
         let hover = cx.theme().foreground.opacity(0.06);
         row()
@@ -181,7 +181,10 @@ impl Desk {
             .text_color(desktop_ui::material::label(cx))
             .rounded(px(8.5))
             .when(selected, |d| d.bg(appearance::selected(cx)))
-            .when(!selected, |d| d.hover(move |d| d.bg(hover)))
+            .when(
+                !selected && window.is_window_active() && !window.has_active_prompt(),
+                |d| d.hover(move |d| d.bg(hover)),
+            )
             .on_sidebar_action(cx, |this, _, w, cx| this.perform(Command::NewChat, w, cx))
             .child(
                 desktop_ui::system_icon("square.and.pencil", IconName::SquarePen, 14)

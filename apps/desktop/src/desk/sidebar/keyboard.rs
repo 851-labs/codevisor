@@ -5,7 +5,7 @@ use desktop_ui::Activate;
 use gpui::{
     App, Context, Div, FocusHandle, KeyDownEvent, ScrollHandle, Stateful, Window, prelude::*,
 };
-use gpui_component::WindowExt;
+use gpui_component::{ActiveTheme, WindowExt};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -48,6 +48,19 @@ pub(super) enum Key {
 }
 
 impl Key {
+    fn hover_tint(&self, active: bool, selected: bool) -> bool {
+        active
+            && !selected
+            && matches!(
+                self,
+                Self::Pending(..)
+                    | Self::Saved(..)
+                    | Self::CloudArchive(_)
+                    | Self::Workspace(..)
+                    | Self::Tab(..)
+            )
+    }
+
     fn show_keyboard_actions(
         &self,
         focused: bool,
@@ -79,6 +92,7 @@ pub(super) struct Controls {
     actions: Vec<(Slot, FocusHandle)>,
     visible: usize,
     show_action: bool,
+    hover_tint: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -141,6 +155,9 @@ impl Controls {
     }
 
     pub fn primary(&self, row: Stateful<Div>, cx: &App) -> Stateful<Div> {
+        let row = row.when(self.hover_tint, |row| {
+            row.hover(|style| style.bg(cx.theme().foreground.opacity(0.06)))
+        });
         focus_ring(row.track_focus(&self.primary), cx)
     }
 
@@ -207,6 +224,7 @@ impl Frame<'_> {
             && desk.can_use_sidebar(cx);
         let hovered = self.keys.hovered.clone();
         let keys = self.row(key, selected, cx);
+        keys.hover_tint &= active;
         let reveal = Reveal::for_row(
             active,
             hovered.as_ref() == Some(&keys.primary),
@@ -225,7 +243,12 @@ impl Frame<'_> {
             actions: Vec::new(),
             visible: 0,
             show_action: false,
+            hover_tint: false,
         });
+        row.hover_tint = key.hover_tint(
+            self.window.is_window_active() && !self.window.has_active_prompt(),
+            selected,
+        );
         let focused = row.focused(self.window);
         let stop = tab_stop(
             self.keys.rows.len(),

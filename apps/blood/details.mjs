@@ -1,6 +1,7 @@
 import { posix, win32 } from "node:path"
 
 import { validId } from "./records.mjs"
+import { gitHead, redactedLabel } from "./sidebar-git.mjs"
 import { display, unique } from "./workspaces.mjs"
 
 const sizeTimeoutMs = 2_000
@@ -22,7 +23,7 @@ export function projectDetails(owner, listing) {
 
   return {
     project: label(project.name),
-    branch: head(selectedGit(owner, workspace, checkout)),
+    branch: display(gitHead(selectedGit(owner, workspace, checkout))),
     worktree: label(checkout?.worktreeName ?? session?.worktreeName)
   }
 }
@@ -186,31 +187,10 @@ function selectedGit(owner, workspace, checkout) {
   return checkout.git ?? workspace.git
 }
 
-function head(git) {
-  const branch = git?.branch
-  if (typeof branch === "string" && !invalidBranch.test(branch)) {
-    const name = safeText(branch)
-    if (name) return name
-  }
-  const hash = git?.detachedHead
-  if (typeof hash !== "string" || !/^[a-f0-9]{4,64}$/i.test(hash)) return ""
-  return hash + " (detached)"
-}
-
 function label(value) {
   if (typeof value !== "string" || /[\\/]/.test(value)) return ""
-  return safeText(value.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim())
+  return display(redactedLabel(value.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim()))
 }
-
-function safeText(value) {
-  if (privateMarkup.test(value) || secret.test(value)) return ""
-  return display(value.replace(identifier, "…"))
-}
-
-const invalidBranch = /[\s\p{Cc}\p{Cs}\p{Cf}\\:~]|(?:^|[=("'])\/|\/$|\/\/|(?:^|\/)\.\.?(?:\/|$)/u
-const privateMarkup = /<\/?codevisor-|\]\(|:\/\//i
-const secret = /\bbearer\s+\S|(?:token|api[_-]?key|password)["']?\s*[:=]/i
-const identifier = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi
 
 async function workspaceSize(get, workspace) {
   const timeout = Promise.withResolvers()

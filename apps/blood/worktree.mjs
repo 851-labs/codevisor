@@ -23,7 +23,7 @@ import { workspaceSections } from "./sections.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
 import { safeProjectPath } from "./settings-projects.mjs"
 import { sideTargets } from "./side-targets.mjs"
-import { assignProjectGroups, sidebarGrouping } from "./sidebar-groups.mjs"
+import { assignProjectGroups, sidebarGrouping, sidebarProperties } from "./sidebar-groups.mjs"
 import { readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { projectUpdates } from "./updates.mjs"
@@ -107,6 +107,7 @@ export async function worktree(
   view.observed_ms = Date.now()
   view.has_sandbox_choices = profiles
   view.grouping = sidebarGrouping(after, preferences, roster)
+  view.row_details = sidebarProperties(preferences)
   assignProjectGroups(view.workspaces, after, navigation, preferences, view.projects)
   if (reportUpdates) view.has_updates = true
   const pins = pinPanel({

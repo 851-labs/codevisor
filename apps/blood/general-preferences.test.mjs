@@ -259,3 +259,39 @@ test("unknown grouping choices cannot silently replace saved settings", (t) => {
   seed(JSON.stringify({ ...defaults, sidebar_grouping: "other" }))
   assertUnavailable(store)
 })
+
+test("sidebar properties save independently on top of a legacy profile", (t) => {
+  const { seed, repo, store, path } = fixture(t)
+  const saved = { ...customized, sidebar_grouping: "machine" }
+  seed(JSON.stringify(saved))
+  assert.deepEqual(store.load().preferences, saved)
+  for (const key of [
+    "sidebar_pr",
+    "sidebar_machine",
+    "sidebar_status",
+    "sidebar_project",
+    "sidebar_branch",
+    "sidebar_handle"
+  ]) {
+    for (const enabled of [false, true]) {
+      saved[key] = enabled
+      assert.deepEqual(store.change(request(key, String(enabled))), accepted(key, saved))
+      assert.deepEqual(generalPreferences(repo).load().preferences, saved)
+    }
+    for (const value of [false, 1, "on", "True", "hide", null]) {
+      assert.deepEqual(store.change(request(key, value)), rejected)
+    }
+  }
+  assert.deepEqual(store.change(request("sidebar_title", "false")), rejected)
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), saved)
+})
+
+test("invalid sidebar properties lock the profile without rewriting it", (t) => {
+  const { seed, store, path } = fixture(t)
+  for (const bad of ["true", ["status"], 1, null]) {
+    const raw = JSON.stringify({ ...customized, sidebar_status: bad })
+    seed(raw)
+    assertUnavailable(store)
+    assert.equal(readFileSync(path, "utf8"), raw)
+  }
+})

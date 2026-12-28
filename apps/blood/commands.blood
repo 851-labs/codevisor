@@ -30,7 +30,7 @@ fn command_allows(m: Msg) -> bool {
 
 fn dialog_allows(menu: Menu, m: Msg) -> bool {
     match menu {
-        .Grouping => m is .SidebarMenu || (!(m is .Commands) && command_allows(m))
+        .SidebarOptions => m is .SidebarMenu || (!(m is .Commands) && command_allows(m))
         .Commands => command_allows(m)
         .BotEditor => bot_form_allows(m)
         .AddProject => m is .ProjectSetup || m is .Repository || (!(m is .Commands) && command_allows(m))
@@ -175,6 +175,7 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
         .Updates => show_updates(mut s, origin, mut cmds)
         .Sidebar => toggle_sidebar(mut s)
         .Grouping { by } => change_grouping(mut s, by)
+        .Property { property, shown } => change_property(mut s, property, shown)
         .Inspector => toggle_files(mut s)
         .Panel { section } => show_section(mut s, section)
         .Find => open_find(mut s, false, origin, mut cmds)

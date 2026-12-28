@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { archivedConversation } from "./conversation.mjs"
 import { validId } from "./records.mjs"
-import { display, unique } from "./workspaces.mjs"
+import { display, unique, workspaceGit } from "./workspaces.mjs"
 
 const workspaceLimit = 128
 const tabLimit = 64
@@ -69,6 +69,7 @@ function archiveIndex(info, navigation) {
   return {
     info,
     cursor: eventCursor,
+    git: workspaceGit(info, navigation),
     projects: new Map(local.map((project) => [project.id, project])),
     panes: Map.groupBy(unique(panes), (pane) => pane.workspaceId),
     links: new Set(unique(links, "resourceId")),
@@ -154,6 +155,7 @@ function workspaceView(index, workspace, routes) {
     name: display(workspace.name) || "Workspace",
     project: display(project.name),
     handle: display(workspace.handle),
+    ...index.git.fields(workspace),
     home,
     tabs
   }

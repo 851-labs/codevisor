@@ -247,7 +247,7 @@ test "searching commands offers a clear button and restores the entire catalog a
     let total = s.commands.visible.len()
     let clear = command_id().child("filter").child("clear").child("button")
     assert scene.rect_of(clear) is .None
-    scene.input_with(mut s, .Commit { text: "side" }, draw, on)
+    scene.input_with(mut s, .Commit { text: "toggle sidebar" }, draw, on)
     command_step(mut s, mut scene, mut shell)
     assert s.commands.visible.len() == 1 && scene.rect_of(command_id()) == .Some(ui.Rect.new(420.0, 116.0, 440.0, 92.0))
     let .Some(rect) = scene.rect_of(clear) else { assert false; return }
@@ -389,4 +389,16 @@ test "the shared composer retains a grapheme selection from a later wrapped row 
     command_step(mut s, mut scene, mut shell)
     scene.input_with(mut s, .Commit { text: "OK" }, draw, on)
     assert s.draft.value().ends_with("line. OK")
+}
+
+test "the short sidebar search keeps its toggle first and includes every property once" {
+    let s = command_state()
+    filtered_menu(mut s, "side")
+    assert s.commands.visible.len() == SIDEBAR_PROPERTIES.len() + 1
+    assert s.commands.choices[s.commands.visible[0]].target == .Sidebar
+    for i in 0..SIDEBAR_PROPERTIES.len() {
+        let item = SIDEBAR_PROPERTIES[i]
+        let expected = CommandTarget.Property { property: item, shown: !item.shown(s) }
+        assert s.commands.choices[s.commands.visible[i + 1]].target == expected
+    }
 }

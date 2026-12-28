@@ -36,6 +36,8 @@ namespace codevisor
     project_rank: u64 = 0
     side_project: str = ""
     handle: str = ""
+    branch: str = ""
+    pull_request: Option<SidebarPullRequest> = .None
     status: str = ""
     mark: str = ""
     working_since_ms: i64 = 0
@@ -53,6 +55,7 @@ namespace codevisor
     observed_ms: i64 = 0
     artwork: Vec<Vec<u8>> = []
     branch_art: Vec<u8> = []
+    pull_request_art: Vec<GitSymbol> = []
     new_bot_art: Vec<u8> = []
     harnesses: Vec<str> = []
     files: Vec<Vec<u8>> = []
@@ -75,6 +78,7 @@ namespace codevisor
     launch: str = ""
     machine: str = ""
     grouping: str = "flat"
+    row_details: SidebarDetails = SidebarDetails {}
     sections: Vec<SidebarSection> = []
     has_sandbox_choices: bool = false
     symbol: str = "desktopcomputer"
@@ -218,11 +222,14 @@ priv fn draw_section(s: State, section: SidebarBucket, position: HeaderPosition,
 priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<str>, mut v: ui.View<Msg>) {
     let w = s.navigation.workspaces[i]
     let nested = !group.is_empty()
-    let badge = group != "machine:local" && !s.navigation.machine.is_empty()
+    let details = sidebar_details(s)
+    let badge = details.machine && group != "machine:local" && !s.navigation.machine.is_empty()
+    let pr = details.pr && w.pull_request is .Some
     let indent: f32 = if nested { 8.0 } else { 0.0 }
-    let room: f32 = (if badge { 182.0 } else { 198.0 }) - indent
-    let status = status_text(w, s.navigation.observed_ms)
-    let text = subtitle(w, group.starts_with("project:"))
+    let room: f32 = (if badge { 182.0 } else { 198.0 }) - indent - (if pr { 23.0 } else { 0.0 })
+    let status = if details.status { status_text(w, s.navigation.observed_ms) } else { "" }
+    let grouped = sidebar_grouping(s) == .Project && !w.archived && workspace_section(s.navigation, i) != "pinned"
+    let text = subtitle(w, grouped, details)
     let height: f32 = if text.is_empty() && status.is_empty() { 28.0 } else { 41.0 }
     let style = selection(s.colors, mut v, current)
     let row = ui.Box { h: .Fixed(height), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }
@@ -234,28 +241,30 @@ priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<
             v.describe_click_label(w.name)
             let faded = v.style(ui.Style { opacity: 0.6 })
             v.row("archive", ui.Box { h: .Fill, gap: 7.0, align: .Center, style: faded }) { mut v =>
-                workspace_label(s, i, room, badge, current, status, text, mut v)
+                workspace_label(s, i, room, badge, pr, current, status, text, mut v)
             }
         } else {
-            describe_workspace_row(mut v, w.name, status, w.mark, current)
+            let spoken = if details.status { status.clone() } else { status_title(w.mark) }
+            describe_workspace_row(mut v, w.name, spoken, w.mark, current, text)
             if nested {
                 v.row("row", row) { mut v =>
-                    workspace_label(s, i, room, badge, current, status, text, mut v)
+                    workspace_label(s, i, room, badge, pr, current, status, text, mut v)
                 }
             } else {
-                workspace_label(s, i, room, badge, current, status, text, mut v)
+                workspace_label(s, i, room, badge, pr, current, status, text, mut v)
             }
         }
     }
 }
 
-priv fn workspace_label(s: State, i: u64, room: f32, badge: bool, current: bool, status: str, text: str, mut v: ui.View<Msg>) {
+priv fn workspace_label(s: State, i: u64, room: f32, badge: bool, pr: bool, current: bool, status: str, text: str, mut v: ui.View<Msg>) {
     let w = s.navigation.workspaces[i]
     workspace_icon(s, i, mut v, .Some(current))
     v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
         compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, s.colors.label)
         if !text.is_empty() || !status.is_empty() { workspace_subtitle(s.colors, w, status, text, room, current, mut v) }
     }
+    if pr && w.pull_request is .Some(request) { pull_request_badge(s, mut v, request) }
     if badge {
         if s.machine_icon.image.is_none() {
             symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, sidebar_detail(s.colors, current))

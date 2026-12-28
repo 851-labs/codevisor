@@ -1,5 +1,4 @@
 use super::*;
-use crate::profile::Grouping;
 use serde_json::json;
 
 const SECTION: Uuid = Uuid::from_u128(82);
@@ -361,8 +360,10 @@ fn activity_distinguishes_approval_from_input_and_limits_from_other_failures() {
         let status = StatusIndex::default()
             .resolve(WorkspaceActivity::Chat(&chat))
             .unwrap();
-        let label = subtitle(&state, ws, Some(status.title()), "Project", false, None);
-        assert_eq!(label, format!("{title} · Project · handle-0"));
+        let label = row_status(&state, Some(status)).unwrap().title();
+        let details = subtitle(&state, ws, &Id::List, || Some("Project"), None);
+        assert_eq!(label, title);
+        assert_eq!(details, "Project · handle-0");
     }
 }
 
@@ -370,32 +371,14 @@ fn activity_distinguishes_approval_from_input_and_limits_from_other_failures() {
 fn terminal_activity_respects_the_workspace_status_preference() {
     let (nav, mut state, _, _) = fixture(1);
     let ws = &nav.workspaces[0];
-    let label = |state: &ServerState| subtitle(state, ws, Some("Working"), "Project", false, None);
-    assert_eq!(label(&state), "Working · Project · handle-0");
+    let status = Some(Status::Working(None));
+    assert_eq!(row_status(&state, status), status);
     state.row_details.remove(&RowDetail::Status);
-    assert_eq!(label(&state), "Project · handle-0");
-}
-
-#[test]
-fn subtitle_omits_project_heading_duplicate_branch_and_handle_matching_title() {
-    let (mut nav, mut state, _, _) = fixture(1);
-    let w = &mut nav.workspaces[0];
-    state.row_details.insert(RowDetail::Branch);
+    assert_eq!(row_status(&state, status), None);
     assert_eq!(
-        subtitle(&state, w, None, "My project", false, Some("handle-0")),
-        "My project · handle-0"
+        subtitle(&state, ws, &Id::List, || Some("Project"), None),
+        "Project · handle-0"
     );
-    assert_eq!(
-        subtitle(&state, w, None, "My project", true, Some("handle-0")),
-        "handle-0"
-    );
-    w.name = w.handle.clone();
-    assert_eq!(
-        subtitle(&state, w, None, "Project", true, Some("feature")),
-        "feature"
-    );
-    state.row_details.remove(&RowDetail::Branch);
-    assert!(subtitle(&state, w, None, "Project", true, Some("feature")).is_empty());
 }
 
 #[test]
@@ -495,3 +478,4 @@ fn a_collapsed_group_or_list_keeps_only_the_selected_draft() {
 }
 
 mod fleet;
+mod subtitles;

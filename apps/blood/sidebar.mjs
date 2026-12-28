@@ -1,4 +1,4 @@
-import { projectNavigation, unique, workspaceSessions } from "./workspaces.mjs"
+import { projectNavigation, unique, workspaceGit, workspaceSessions } from "./workspaces.mjs"
 import { read as readLocal } from "./worktree-http.mjs"
 
 export async function readSidebar(port, frame) {
@@ -36,11 +36,12 @@ function checkoutKey(checkouts, w, pane, session) {
   return [id, checkout.createdAt, checkout.path, checkout.worktreeId]
 }
 
-function identities(navigation, workspaces, routes, server) {
+function identities(navigation, workspaces, routes, info) {
   const listed = indexed(navigation.workspaces)
   const panes = indexed(navigation.panes)
   const checkouts = indexed(navigation.checkouts)
-  const { mainChat, sessions } = workspaceSessions(navigation, server)
+  const git = workspaceGit(info, navigation)
+  const { mainChat, sessions } = workspaceSessions(navigation, info.id)
   const byId = new Map()
   for (const row of workspaces) {
     const w = listed.get(row.id)
@@ -72,6 +73,7 @@ function identities(navigation, workspaces, routes, server) {
     const root = main && !row.home ? checkoutKey(checkouts, w, null, main) : ""
     byId.set(row.id, {
       key: JSON.stringify([w.serverId, w.projectId, w.createdAt]),
+      git: git.identity(w),
       main:
         root === undefined
           ? undefined
@@ -96,9 +98,9 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
   let result
   let generation = 0
   let reload = false
-  const known = identities(navigation, view.workspaces, routes, info.id)
+  const known = identities(navigation, view.workspaces, routes, info)
   function register(row, listing) {
-    const record = identities(listing, [row], routes, info.id).get(row.id)
+    const record = identities(listing, [row], routes, info).get(row.id)
     if (record) known.set(row.id, record)
     refresh()
   }
@@ -129,7 +131,7 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
   }
   function changes(listing) {
     const fresh = projectNavigation(info, listing)
-    const observed = identities(listing, fresh.workspaces, fresh.routes, info.id)
+    const observed = identities(listing, fresh.workspaces, fresh.routes, info)
     const sidebar = []
     for (const row of fresh.workspaces) {
       const old = known.get(row.id)
@@ -151,6 +153,10 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
         }
       }
       const entry = { id: row.id, tabs }
+      if (old.git !== undefined && old.git === current.git) {
+        if (row.branch) entry.branch = row.branch
+        if (row.pull_request) entry.pull_request = row.pull_request
+      }
       const matches =
         old.main &&
         old.main === current.main &&
@@ -168,7 +174,7 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
         if (matches && row.home && current.mainId === row.home.id)
           entry.main_session_id = row.home.id
       }
-      if (tabs.length || entry.status || entry.mark || entry.home || entry.name) sidebar.push(entry)
+      if (hasDetails(entry)) sidebar.push(entry)
     }
     return sidebar
   }
@@ -208,4 +214,16 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
     return reply
   }
   return { poll, register, remove, refresh }
+}
+
+function hasDetails(entry) {
+  return (
+    entry.tabs.length > 0 ||
+    entry.status ||
+    entry.mark ||
+    entry.home ||
+    entry.name ||
+    entry.branch ||
+    entry.pull_request
+  )
 }

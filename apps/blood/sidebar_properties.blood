@@ -1,0 +1,100 @@
+namespace codevisor
+
+@derive(std.Json, Copy) struct SidebarDetails {
+    pr: bool = true
+    machine: bool = true
+    status: bool = true
+    project: bool = true
+    branch: bool = false
+    handle: bool = true
+}
+
+@derive(std.Json, Eq) struct SidebarPullRequest {
+    number: u64
+    state: str
+    draft: bool = false
+    checks: str = "none"
+}
+
+@derive(Copy, Eq)
+enum SidebarProperty { PullRequest, Machine, Status, Project, Branch, Handle }
+
+const SIDEBAR_PROPERTIES: [SidebarProperty; 6] = [.PullRequest, .Machine, .Status, .Project, .Branch, .Handle]
+
+fn SidebarProperty.key(item: SidebarProperty) -> str {
+    match item {
+        .PullRequest => "sidebar_pr"
+        .Machine => "sidebar_machine"
+        .Status => "sidebar_status"
+        .Project => "sidebar_project"
+        .Branch => "sidebar_branch"
+        .Handle => "sidebar_handle"
+    }
+}
+
+fn SidebarProperty.title(item: SidebarProperty) -> str {
+    match item {
+        .PullRequest => "PR"
+        .Machine => "Machine"
+        .Status => "Status"
+        .Project => "Project"
+        .Branch => "Branch"
+        .Handle => "Handle"
+    }
+}
+
+fn SidebarProperty.glyph(item: SidebarProperty) -> str {
+    match item {
+        .PullRequest => "arrow.triangle.merge"
+        .Machine => "desktopcomputer"
+        .Status => "bolt.circle"
+        .Project => "folder"
+        .Branch => "arrow.triangle.branch"
+        .Handle => "at"
+    }
+}
+
+fn SidebarProperty.shown(item: SidebarProperty, s: State) -> bool {
+    let details = s.navigation.row_details
+    item.saved(s.settings.prefs) ?? match item {
+        .PullRequest => details.pr
+        .Machine => details.machine
+        .Status => details.status
+        .Project => details.project
+        .Branch => details.branch
+        .Handle => details.handle
+    }
+}
+
+fn sidebar_details(s: State) -> SidebarDetails {
+    SidebarDetails {
+        pr: SidebarProperty.PullRequest.shown(s)
+        machine: SidebarProperty.Machine.shown(s)
+        status: SidebarProperty.Status.shown(s)
+        project: SidebarProperty.Project.shown(s)
+        branch: SidebarProperty.Branch.shown(s)
+        handle: SidebarProperty.Handle.shown(s)
+    }
+}
+
+fn SidebarProperty.saved(item: SidebarProperty, prefs: GeneralPreferences) -> Option<bool> {
+    match item {
+        .PullRequest => prefs.sidebar_pr
+        .Machine => prefs.sidebar_machine
+        .Status => prefs.sidebar_status
+        .Project => prefs.sidebar_project
+        .Branch => prefs.sidebar_branch
+        .Handle => prefs.sidebar_handle
+    }
+}
+
+fn SidebarProperty.set(item: SidebarProperty, mut prefs: GeneralPreferences, shown: bool) {
+    match item {
+        .PullRequest => prefs.sidebar_pr = .Some(shown)
+        .Machine => prefs.sidebar_machine = .Some(shown)
+        .Status => prefs.sidebar_status = .Some(shown)
+        .Project => prefs.sidebar_project = .Some(shown)
+        .Branch => prefs.sidebar_branch = .Some(shown)
+        .Handle => prefs.sidebar_handle = .Some(shown)
+    }
+}

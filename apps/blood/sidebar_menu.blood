@@ -1,9 +1,14 @@
 namespace codevisor
 
+@derive(Copy, Eq) enum SidebarPage { Root, Grouping, Properties }
+
 enum SidebarAction {
     Open { x: f32, y: f32 }
     NewChat { index: u64, key: str, project: str, generation: u64 }
-    Hover { index: u64 }
+    Enter { page: SidebarPage }
+    Back
+    Hover { page: SidebarPage, index: u64 }
+    Set { item: SidebarProperty, shown: bool }
     Move { next: bool }
     Select { by: SidebarGrouping }
 }
@@ -19,7 +24,7 @@ fn SidebarGrouping.glyph(by: SidebarGrouping) -> str {
     }
 }
 
-priv fn group_name(by: SidebarGrouping) -> str {
+fn group_name(by: SidebarGrouping) -> str {
     match by {
         .Automatic => "Automatic"
         .Flat => "None"
@@ -28,12 +33,12 @@ priv fn group_name(by: SidebarGrouping) -> str {
     }
 }
 
-priv fn can_change_grouping(s: State) -> bool {
+priv fn can_change_sidebar(s: State) -> bool {
     !s.bots && !s.settings.locked && s.settings.write is .None && s.sources.interaction.marked.is_empty()
 }
 
 fn sidebar_commands(s: State, mut items: Vec<CommandChoice>) {
-    if !can_change_grouping(s) || s.navigation.workspaces.is_empty() { return }
+    if !can_change_sidebar(s) || s.navigation.workspaces.is_empty() { return }
     let current = sidebar_grouping(s)
     for by in [SidebarGrouping.Flat, .Project, .Machine, .Automatic] {
         if by == .Automatic && sidebar_choice(s.settings.prefs.sidebar_grouping) == .Automatic { continue }
@@ -48,10 +53,25 @@ fn sidebar_commands(s: State, mut items: Vec<CommandChoice>) {
             alias: "Grouping ${group_name(by)}", target: .Grouping { by }
         })
     }
+    for item in SIDEBAR_PROPERTIES {
+        let shown = !item.shown(s)
+        let action = if shown { "Show" } else { "Hide" }
+        let title = item.title()
+        items.push(CommandChoice {
+            title: "${action} ${title} in Sidebar", group: "Properties"
+            alias: "Sidebar Properties ${title}", glyph: item.glyph()
+            target: .Property { property: item, shown }
+        })
+    }
+}
+
+fn change_property(mut s: State, item: SidebarProperty, shown: bool) {
+    if !can_change_sidebar(s) || s.menu != .Closed || item.shown(s) == shown { return }
+    set_preference(mut s.settings, .Property { item, shown })
 }
 
 fn change_grouping(mut s: State, by: SidebarGrouping) {
-    if !can_change_grouping(s) || s.menu != .Closed { return }
+    if !can_change_sidebar(s) || s.menu != .Closed { return }
     set_preference(mut s.settings, .Group { by })
 }
 
@@ -63,8 +83,8 @@ fn sidebar_context(move ev: ui.InputEvent) -> ui.Reply<Msg> {
     .Pass
 }
 
-fn dismiss_grouping(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Grouping { return }
+fn dismiss_sidebar_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .SidebarOptions { return }
     s.menu = .Closed
     s.picker = Picker {}
     restore_command_focus(s, s.commands.origin, true, mut cmds)
@@ -80,75 +100,39 @@ fn sidebar_action(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Ms
         return
     }
     if action is .Open { x, y } {
-        if s.menu != .Closed || !can_change_grouping(s) || showing_picture(s) { return }
-        s.menu = .Grouping
-        let current = sidebar_grouping(s)
-        let active = if current == .Machine { 2u64 } else if current == .Project { 1u64 } else { 0u64 }
-        s.picker = Picker { anchor: .Some(ui.Rect.new(x, y, 0.0, 0.0)), active: .Some(active) }
+        if s.menu != .Closed || !can_change_sidebar(s) || showing_picture(s) { return }
+        s.menu = .SidebarOptions
+        s.picker = Picker { anchor: .Some(ui.Rect.new(x, y, 0.0, 0.0)), active: .Some(0) }
         cmds.focus(ui.Id.none())
         return
     }
-    if s.menu != .Grouping { return }
-    let count = SIDEBAR_CHOICES.len()
+    if s.menu != .SidebarOptions { return }
+    let current = s.picker.sidebar
+    let count = match current {
+        .Root => 2u64
+        .Grouping => SIDEBAR_CHOICES.len()
+        .Properties => SIDEBAR_PROPERTIES.len()
+    }
     let active = s.picker.active ?? 0
     match move action {
         .Open { .. } | .NewChat { .. } => {}
-        .Hover { index } => if index < count { s.picker.active = .Some(index) }
+        .Enter { page } => if page != .Root && page != current {
+            s.picker.sidebar = page
+            s.picker.active = .Some(0)
+        }
+        .Back => {
+            s.picker.sidebar = .Root
+            s.picker.active = if current == .Properties { .Some(1) } else { .Some(0) }
+        }
+        .Hover { page, index } => if page == current && index < count { s.picker.active = .Some(index) }
         .Move { next } => s.picker.active = .Some((active + (if next { 1 } else { count - 1 })) % count)
-        .Select { by } => {
-            dismiss_grouping(mut s, mut cmds)
+        .Select { by } => if current == .Grouping && by != .Automatic {
+            dismiss_sidebar_menu(mut s, mut cmds)
             change_grouping(mut s, by)
         }
-    }
-}
-
-fn grouping_menu(s: State, mut v: ui.View<Msg>) {
-    let .Some(anchor) = s.picker.anchor else { return }
-    let x = std.num.clamp(anchor.x, 8.0, v.width() - 198.0)
-    let y = std.num.clamp(anchor.y, 8.0, v.height() - 122.0)
-    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
-    v.stack("grouping", ui.Box { h: .Fill, style: cover }) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Dismiss)
-        v.key(.Up, ui.Mods {}, .SidebarMenu { action: .Move { next: false } })
-        v.key(.Down, ui.Mods {}, .SidebarMenu { action: .Move { next: true } })
-        v.rect("dismiss", ui.Box { h: .Fill })
-        v.on_click(.Dismiss)
-        v.decorative()
-        v.stack("place", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y } }) { mut v =>
-            let shadow = v.style(ui.Style { radius: 12.0, shadow_blur: 14.0, shadow_dy: 5.0, shadow_alpha: 0.15 })
-            let body = ui.Box { h: .Fixed(114.0), w: .Fixed(190.0) }
-            v.rect("shadow", ui.Box { style: shadow, ..body })
-            let style = picker_panel(s.colors, mut v, 12.0)
-            v.col("menu", ui.Box { style, pad: ui.Insets.all(6.0), ..body }) { mut v =>
-                v.describe_pane_title("Grouping")
-                v.row("heading", ui.Box { h: .Fixed(24.0), pad: ui.Insets.xy(9.0, 0.0), align: .Center }) { mut v =>
-                    label(mut v, "title", "Grouping", 11.0, ui.FACE_SEMIBOLD, s.colors.secondary_label)
-                }
-                for i in 0..SIDEBAR_CHOICES.len() { grouping_item(s, mut v, i) }
-            }
+        .Set { item, shown } => if current == .Properties {
+            dismiss_sidebar_menu(mut s, mut cmds)
+            change_property(mut s, item, shown)
         }
     }
-}
-
-priv fn grouping_item(s: State, mut v: ui.View<Msg>, index: u64) {
-    let by = SIDEBAR_CHOICES[index]
-    let active = s.picker.active == .Some(index)
-    let checked = sidebar_grouping(s) == by
-    if active {
-        v.key(.Enter, ui.Mods {}, .SidebarMenu { action: .Select { by } })
-        v.key(.Space, ui.Mods {}, .SidebarMenu { action: .Select { by } })
-    }
-    let style = selection(s.colors, mut v, active)
-    let name = group_name(by)
-    v.row(by.value(), ui.Box { h: .Fixed(26.0), gap: 6.0, align: .Center, style, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        v.on_click(.SidebarMenu { action: .Select { by } })
-        describe_choice(mut v, name, checked)
-        if checked { weighted_symbol(mut v, "check", "checkmark", 12.0, 14.0, 2, s.colors.primary) }
-        else { v.spacer("space", .Fixed(14.0), .Fill) }
-        file_item_label(s.colors, mut v, name, by.glyph())
-    }
-    v.on_input(|move ev| {
-        if ev.kind is .Move && !active { return .Send(.SidebarMenu { action: .Hover { index } }) }
-        .Pass
-    })
 }

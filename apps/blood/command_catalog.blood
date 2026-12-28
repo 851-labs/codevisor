@@ -13,6 +13,7 @@ namespace codevisor
     Archive { archived: bool }
     Sidebar
     Grouping { by: SidebarGrouping }
+    Property { property: SidebarProperty, shown: bool }
     Inspector
     Panel { section: Section }
     Preview

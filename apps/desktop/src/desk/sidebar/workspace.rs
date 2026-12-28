@@ -5,10 +5,9 @@ use super::{
     rows::{LEADING, Label, Trailing, action_button},
 };
 use desktop_core::navigation::{Pane, PullRequest, Workspace};
-use desktop_ui::SystemIcon;
+use desktop_ui::{SystemIcon, row};
 use gpui::{
-    App, Context, Div, FontWeight, HighlightStyle, Hsla, MouseButton, Stateful, StyledText, Window,
-    div, prelude::*, px,
+    App, Context, Div, FontWeight, Hsla, MouseButton, Stateful, Window, div, prelude::*, px,
 };
 use gpui_kit_assets::IconName;
 
@@ -313,42 +312,59 @@ impl Status {
 }
 
 pub(super) struct Subtitle {
-    pub text: String,
-    prefix: Option<(usize, Hsla)>,
+    text: String,
+    status: Option<(String, Status)>,
 }
 
 impl From<String> for Subtitle {
     fn from(text: String) -> Self {
-        Self { text, prefix: None }
+        Self { text, status: None }
     }
 }
 
 impl Subtitle {
-    pub fn new(text: String, label: Option<&str>, status: Option<Status>, cx: &App) -> Self {
-        let prefix = label
-            .zip(status)
-            .filter(|(s, _)| text.starts_with(s))
-            .map(|(s, status)| (s.len(), status.color(cx)));
-        Self { text, prefix }
+    pub fn new(mut text: String, status: Option<(String, Status)>) -> Self {
+        if status.is_some() && !text.is_empty() {
+            text.insert_str(0, " · ");
+        }
+        Self { text, status }
+    }
+
+    pub fn has_content(&self) -> bool {
+        self.status.is_some() || !self.text.is_empty()
     }
 
     pub fn render(self, cx: &App, selected: bool) -> Div {
-        let highlights = self.prefix.map(|(n, color)| {
-            (
-                0..n,
-                HighlightStyle {
-                    color: Some(color),
-                    font_weight: Some(gpui::FontWeight::MEDIUM),
-                    ..Default::default()
-                },
-            )
-        });
-        div()
+        row()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .text_size(px(9.8))
-            .font_weight(FontWeight::SEMIBOLD)
             .line_height(px(13.))
             .text_color(crate::appearance::sidebar_detail(cx, selected))
-            .truncate()
-            .child(StyledText::new(self.text).with_highlights(highlights))
+            .children(
+                self.status
+                    .map(|(label, status)| status_label(label, status.color(cx))),
+            )
+            .when(!self.text.is_empty(), |line| {
+                line.child(detail_label(self.text))
+            })
     }
+}
+
+fn status_label(label: String, color: Hsla) -> Div {
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .child(label)
+}
+
+fn detail_label(text: String) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text)
 }

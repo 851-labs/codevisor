@@ -1,0 +1,82 @@
+namespace codevisor
+
+@derive(std.Json) struct GitSymbol { name: str, mask: Vec<u8> }
+
+struct GitImages {
+    dark: Option<bool> = .None
+    icons: Vec<ui.ImageId> = []
+    branch: ui.ImageId = ui.ImageId.none()
+    request: ui.ImageId = ui.ImageId.none()
+}
+
+fn SidebarPullRequest.symbol(pr: SidebarPullRequest) -> str {
+    if pr.state == "merged" { return "merge" }
+    if pr.state == "closed" { return "pull-request-closed" }
+    if pr.draft { return "pull-request-draft" }
+    if pr.checks == "passing" { return "branch-check" }
+    if pr.checks == "failing" { return "branch-x" }
+    if pr.checks == "pending" { return "branch-dot" }
+    "pull-request"
+}
+
+fn SidebarPullRequest.description(pr: SidebarPullRequest) -> str {
+    let state = if pr.state == "merged" { "Merged" } else if pr.state == "closed" { "Closed" } else if pr.draft { "Draft" } else { "Open" }
+    let checks = if pr.checks == "passing" { ", checks passing" } else if pr.checks == "failing" { ", checks failing" }
+        else if pr.checks == "pending" { ", checks running" } else { "" }
+    "Pull request ${pr.number}, ${state}${checks}"
+}
+
+fn git_tint(name: str, dark: bool) -> u32 {
+    if name == "merge" { return if dark { 0xa371f7 } else { 0x8250df } }
+    if name == "pull-request-closed" || name == "branch-x" { return if dark { 0xf85149 } else { 0xcf222e } }
+    if name == "pull-request-draft" { return if dark { 0x8b949e } else { 0x59636e } }
+    if name == "branch-dot" { return if dark { 0xd29922 } else { 0x9a6700 } }
+    if dark { 0x3fb950 } else { 0x1a7f37 }
+}
+
+priv fn git_image(mut window: ui.Window, mask: Vec<u8>, backdrop: u32, color: u32, prior: ui.ImageId) -> ui.ImageId needs { ui.WindowHost } {
+    let coverage = template_coverage(ink(backdrop), ink(color))
+    let image = tinted_mask_image(mut window, mask, 32, color, coverage, prior)
+    if image.is_none() && !prior.is_none() { window.release_image(prior) }
+    image
+}
+
+fn prepare_git_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let colors = s.colors
+    let same = s.sidebar_icons.git.dark == .Some(colors.dark)
+    if same && !s.sidebar_icons.git.icons.is_empty() { return false }
+    if s.navigation.pull_request_art.is_empty() { return false }
+    if s.sidebar_icons.git.icons.is_empty() && s.menu != .SidebarOptions {
+        let needed = for w in s.navigation.workspaces {
+            if w.pull_request is .Some { break true }
+        } else { false }
+        if !needed { return false }
+    }
+    let icons = Vec.new<ui.ImageId>()
+    for i in 0..s.navigation.pull_request_art.len() {
+        let art = s.navigation.pull_request_art[i]
+        let prior = if i < s.sidebar_icons.git.icons.len() { s.sidebar_icons.git.icons[i] } else { ui.ImageId.none() }
+        icons.push(git_image(mut window, art.mask, colors.panel, git_tint(art.name, colors.dark), prior))
+        if art.name == "pull-request" {
+            s.sidebar_icons.git.request = git_image(mut window, art.mask, colors.popover, colors.file_symbol, s.sidebar_icons.git.request)
+        }
+    }
+    s.sidebar_icons.git.dark = .Some(colors.dark)
+    s.sidebar_icons.git.icons = move icons
+    s.sidebar_icons.git.branch = git_image(mut window, s.navigation.branch_art, colors.popover, colors.file_symbol, s.sidebar_icons.git.branch)
+    true
+}
+
+fn pull_request_badge(s: State, mut v: ui.View<Msg>, pr: SidebarPullRequest) {
+    let name = pr.symbol()
+    let icons = s.sidebar_icons.git.icons
+    let image = for i in 0..s.navigation.pull_request_art.len() {
+        if s.navigation.pull_request_art[i].name == name && i < icons.len() { break icons[i] }
+    } else { ui.ImageId.none() }
+    if image.is_none() {
+        symbol(mut v, "pull-request", "arrow.triangle.merge", 12.0, 16.0, git_tint(name, s.colors.dark))
+    } else {
+        v.image("pull-request", ui.Size { w: 16.0, h: 16.0 }, image)
+    }
+    v.describe_image(pr.description())
+}

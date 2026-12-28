@@ -122,6 +122,87 @@ test("chat and workspace marks change independently and clear together", async (
   await f.refresh(advance(navigation, approval.eventCursor), [])
 })
 
+test("a Git-only refresh sends the current fields and drops each when it disappears", async (t) => {
+  const { navigation } = chat()
+  const f = fixture(t, navigation)
+  const entry = { id: "workspace", tabs: [] }
+  const branch = advance(navigation)
+  branch.checkouts[0].git = { branch: "feature/search" }
+  await f.refresh(branch, [{ ...entry, branch: "feature/search" }])
+
+  const review = advance(branch)
+  const pullRequest = {
+    number: 23,
+    state: "open",
+    checks: "pending",
+    isDraft: true,
+    title: "Private title",
+    url: "https://private.invalid/repo/pull/23"
+  }
+  review.workspaces[0].git = { pullRequest }
+  await f.refresh(review, [
+    { ...entry, pull_request: { number: 23, state: "open", draft: true, checks: "pending" } }
+  ])
+
+  const detached = advance(review)
+  detached.workspaces[0].git = { branch: null, detachedHead: "aBc123" }
+  await f.refresh(detached, [{ ...entry, branch: "aBc123 (detached)" }])
+
+  const empty = advance(detached)
+  empty.workspaces[0].git = { branch: null, pullRequest: null }
+  await f.refresh(empty, [])
+  await f.unchanged(empty.eventCursor)
+})
+
+test("Git follows the approved default checkout independently of the home chat", async (t) => {
+  const { navigation } = chat()
+  const [checkout] = navigation.checkouts
+  navigation.checkouts.push({ ...checkout, id: "side", path: "/side" })
+  navigation.panes[0].checkoutId = "side"
+  Object.assign(navigation.sessions[0], { checkoutId: "side", cwd: "/side" })
+  const f = fixture(t, navigation)
+  const entry = { id: "workspace", tabs: [], ...working }
+  const initial = busy(navigation)
+  initial.workspaces[0].git = { branch: "main", pullRequest: { number: 7, state: "merged" } }
+  const badge = { number: 7, state: "merged", draft: false, checks: "none" }
+  await f.refresh(initial, [{ ...entry, branch: "main", pull_request: badge }])
+
+  let through = initial.eventCursor
+  for (const [table, patch] of [
+    ["projects", { createdAt: later }],
+    ["workspaces", { defaultCheckoutId: "side", rootDirectory: "/side" }],
+    ["checkouts", { createdAt: later }],
+    ["checkouts", { worktreeId: "replacement" }],
+    ["checkouts", { retiredAt: later }],
+    ["checkouts", { projectId: "other" }],
+    ["checkouts", { serverId: "remote" }]
+  ]) {
+    const changed = advance(initial, through)
+    Object.assign(changed[table][0], patch)
+    await f.refresh(changed, [entry])
+    through = changed.eventCursor
+  }
+
+  const moved = advance(initial, through)
+  moved.workspaces[0].rootDirectory = "/moved"
+  moved.checkouts[0].path = "/moved"
+  await f.refresh(moved, [entry])
+
+  const replaced = advance(initial, moved.eventCursor)
+  replaced.workspaces[0].createdAt = later
+  await f.refresh(replaced, [])
+})
+
+test("an initially ambiguous checkout cannot gain Git when a duplicate disappears", async (t) => {
+  const { navigation } = chat()
+  const initial = structuredClone(navigation)
+  initial.checkouts.push({ ...initial.checkouts[0], id: "duplicate" })
+  const f = fixture(t, initial)
+  const valid = advance(navigation)
+  valid.workspaces[0].git = { branch: "main" }
+  await f.refresh(valid, [])
+})
+
 test("a terminal-only workspace reports working and clears on idle", async (t) => {
   const navigation = terminalOnly()
   const f = fixture(t, navigation)
