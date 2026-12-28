@@ -27,6 +27,11 @@ const settingsFlags = new Set(Object.keys(settingsOptions))
 
 export function parseFrameArgs({ args, options }) {
   const parsed = frameFlags(args, options)
+  if (parsed.values.dev) {
+    const capture = parsed.tokens.filter(({ name }) => name !== "dev")
+    if (parsed.tokens.length - capture.length > 1) throw new Error("Use --dev once.")
+    parsed.tokens = capture
+  }
   if (parsed.values.settings) validateFlags(parsed.tokens, "--settings", settingsFlags)
   if (parsed.values.section !== undefined && !parsed.values.settings)
     throw new Error("Use --section with --settings.")

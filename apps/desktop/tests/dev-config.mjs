@@ -6,6 +6,7 @@ import { test } from "node:test"
 
 import {
   buildEnvironment,
+  cargoArgs,
   developmentCloud,
   macInfoPlist,
   softwareRendering,
@@ -27,15 +28,24 @@ const libraries = [
   "desktop-settings"
 ]
 
-test("the default UI command retains the desktop and library suites and extra Cargo arguments", () => {
+test("UI commands share the default targets and preserve extra Cargo arguments", () => {
   const extra = ["-p", "desktop-media", "a_filter", "--", "--only"]
-  assert.deepEqual(uiTestArgs(extra), [
-    ...testOptions,
-    "--bins",
-    "--lib",
-    ...[desktop, ...libraries].flatMap((name) => ["-p", name]),
-    ...extra
-  ])
+  for (const command of ["test", "check", "clippy"]) {
+    assert.deepEqual(cargoArgs(command + "-ui", extra), [
+      command,
+      "--locked",
+      "--all-features",
+      "--bins",
+      "--lib",
+      ...[desktop, ...libraries].flatMap((name) => ["-p", name]),
+      ...extra
+    ])
+  }
+})
+
+test("raw Cargo commands bypass UI selection", () => {
+  const args = ["-p", "desktop-chat", "--", "--only=unknown"]
+  assert.deepEqual(cargoArgs("test", args), ["test", ...args])
 })
 
 test("focused suites keep the desktop feature graph and only run the requested test target", () => {
@@ -60,17 +70,61 @@ test("focused suites keep the desktop feature graph and only run the requested t
   }
 })
 
-test("conflicting, missing and unrecognized UI test suites fail before starting Cargo", () => {
+test("repeated selectors keep library order and leave test filters and harness flags intact", () => {
+  const forwarded = ["--", "--only=unknown", "--bins", "--exact"]
+  const args = ["--only=desktop-transcript", "--offline", "--only", "desktop-chat", "copy"]
+  assert.deepEqual(cargoArgs("test-ui", [...args, ...forwarded]), [
+    ...testOptions,
+    "-p",
+    desktop,
+    "--lib",
+    "-p",
+    "desktop-transcript",
+    "-p",
+    "desktop-chat",
+    "--offline",
+    "copy",
+    ...forwarded
+  ])
+})
+
+test("check and clippy can select desktop binaries alongside extra libraries", () => {
+  const args = ["--only", "desktop-media", "--only=" + desktop, "--only=desktop-core"]
+  const targets = ["-p", desktop, "--bins", "--lib", "-p", "desktop-media", "-p", "desktop-core"]
+  const options = ["--locked", "--all-features", ...targets]
+  const lint = ["--no-deps", "--", "-D", "warnings"]
+  assert.deepEqual(cargoArgs("check-ui", args), ["check", ...options])
+  assert.deepEqual(cargoArgs("clippy-ui", [...args, ...lint]), ["clippy", ...options, ...lint])
+})
+
+test("missing, duplicate and unrecognized UI packages fail before starting Cargo", () => {
   for (const args of [
     ["--only"],
     ["--only", "unknown"],
     ["--only="],
-    ["--only", desktop, "--only=desktop-browser"],
-    ["--only", "desktop-chat", "--bins"],
-    ["--workspace", "--only", desktop],
-    ["--only", desktop, "-p", "desktop-ui"]
+    ["--only", desktop, "--only", "--", "desktop-chat"],
+    ["--only", desktop, "--only=unknown"],
+    ["--only", desktop, "--only", desktop],
+    ["--only=desktop-chat", "--only", desktop, "--only", "desktop-chat"]
   ])
     assert.throws(() => uiTestArgs(args), /--only/)
+})
+
+test("focused UI packages reject competing Cargo package and target selectors", () => {
+  for (const args of [
+    ["--only", "desktop-chat", "--bins"],
+    ["--workspace", "--only", desktop],
+    ["--only", desktop, "-p", "desktop-ui"],
+    ["--only=desktop-chat", "-pdesktop-ui"],
+    ["--package=desktop-ui", "--only", desktop],
+    ["--only", desktop, "--lib", "--only=desktop-browser"],
+    ["--only", desktop, "--all-targets"],
+    ["--only", desktop, "--test=development"],
+    ["--only", desktop, "--example=preview"],
+    ["--only", desktop, "--benches"],
+    ["--only", desktop, "--doc"]
+  ])
+    assert.throws(() => uiTestArgs(args), /package or target selectors/)
 })
 
 test("the worktree launcher discovers only the local development Cloud origin", (t) => {

@@ -52,17 +52,16 @@ On macOS and Linux, use `node apps/desktop/dev.mjs run-ui` when alternating betw
 
 The `transcript` group adjusts line height, paragraph and heading spacing, the gap before a list, list indentation and code panels. Spacing supports fractional logical pixels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
 
-Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, media, browser, inspector, syntax, Bots, Settings and project suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
+`test-ui`, `check-ui` and `clippy-ui` default to the desktop binaries and the UI, icons, chat, bots, browser, transcript, inspector, syntax, projects and settings libraries. Select `desktop-media` and `desktop-core` separately with `--only`. Media's PDF tests enable embedded fonts and character maps that can cause Cargo to build extra variants of the chat and desktop tests.
+
+Repeat `--only <package>` or `--only=<package>` once per distinct package before `--`. Include `codevisor-desktop` to target the binaries alongside libraries. All three commands keep the desktop package in the build with `--all-features --locked` so dependencies share the same features. A trailing test name filters the selected suites.
 
 ```sh
-node apps/desktop/dev.mjs test-ui --only desktop-transcript copy_confirms
-node apps/desktop/dev.mjs test-ui --only codevisor-desktop
+node apps/desktop/dev.mjs test-ui --only desktop-transcript copy_confirms -- --nocapture
 node apps/desktop/dev.mjs test-ui --only desktop-media
-node apps/desktop/dev.mjs test-ui --only desktop-syntax
-node apps/desktop/dev.mjs test-ui --only desktop-bots
+node apps/desktop/dev.mjs check-ui --only desktop-chat --only=desktop-transcript
+node apps/desktop/dev.mjs clippy-ui --only codevisor-desktop --only desktop-ui --no-deps -- -D warnings
 ```
-
-The focused command accepts the default packages, `desktop-media` and `desktop-core`. On macOS, run media separately when iterating on the app. Its PDF tests enable embedded fonts and character maps that otherwise cause Cargo to build additional variants of the chat and desktop test executables.
 
 On macOS and Linux, the debug frame command uses GPUI's offscreen renderer with a temporary profile. It opens no app window and requests no screen recording permission. Native window controls, backdrop materials and focus can differ from a visible app.
 

@@ -4,10 +4,9 @@ import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { parseArgs } from "node:util"
 
-import { parseFrameArgs } from "../desktop/dev-settings.mjs"
 import { filePalette, newBotMask, pageArt } from "./artwork.mjs"
+import { parseBuildArgs, testClient } from "./dev-build.mjs"
 import { generalPreferences } from "./general-preferences.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
@@ -15,7 +14,6 @@ import { pickerSettings } from "./picker-settings.mjs"
 import { launchPacket, macTypography } from "./typography.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
-const output = resolve(cwd, "../../tmp/blood/build")
 const tool = process.env.BLOOD_BIN || "blood"
 const bundleId = createHash("sha256").update(cwd).digest("hex").slice(0, 12)
 const [command = "run", ...options] = process.argv.slice(2)
@@ -24,6 +22,7 @@ let frames = {}
 if (launch) frames = await import("./frame.mjs")
 const { frameOptions, frameWorktree, renderFrame, selectModel } = frames
 const flags = {}
+if (launch || command === "build") flags.dev = { type: "boolean" }
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
 if (command === "test") flags.filter = { type: "string", short: "k", multiple: true }
@@ -39,8 +38,7 @@ if (command === "run")
     model: frameOptions.model,
     effort: frameOptions.effort
   })
-const parse = command === "frame" ? parseFrameArgs : parseArgs
-const { values, tokens } = parse({ args: options, options: flags })
+const { values, tokens, build } = parseBuildArgs(command, options, flags)
 if (options.filter((arg) => /^--tab(?:=|$)/.test(arg)).length > 1)
   throw new Error("Choose one --tab.")
 if (values.attachment && (!values.worktree || values.attachment.length > 10))
@@ -52,6 +50,7 @@ if (command === "run" && (values.live || values.tab !== undefined) && !values.wo
   throw new Error("Use --worktree to open a tab or enable live sends.")
 const frame = command === "frame" && frameWorktree(values, tokens)
 const repo = resolve(cwd, "../..")
+const output = join(repo, "tmp/blood", build.directory)
 
 async function harnessArt() {
   const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
@@ -91,15 +90,14 @@ async function harnessArt() {
   return { harnesses, artwork, branch_art, new_bot_art, pull_request_art }
 }
 
-function run(program, args, input, libraries = []) {
-  const stdio = input ? ["pipe", "inherit", "inherit"] : "inherit"
+function compile(args, libraries = []) {
   const env = libraries.length
     ? {
         ...process.env,
         LIBRARY_PATH: [...libraries, process.env.LIBRARY_PATH].filter(Boolean).join(delimiter)
       }
     : process.env
-  const child = spawnSync(program, args, { cwd, stdio, input, env })
+  const child = spawnSync(tool, args, { cwd, stdio: "inherit", env })
   if (child.error) throw child.error
   if (child.status !== 0) process.exit(child.status ?? 1)
 }
@@ -132,19 +130,16 @@ async function prepareSyntax() {
   return buildSyntax(output, tool)
 }
 
-if (["check", "test", "lint"].includes(command)) {
-  const filters = values.filter ?? []
-  if (filters.some((term) => !term.trim() || term.startsWith("-")))
-    throw new Error("Use a nonempty test name for each --filter.")
-  let libraries = []
-  if (command === "test") libraries = await prepareSyntax()
-  run(tool, ["--frozen", command, ...filters.flatMap((term) => ["-k", term])], undefined, libraries)
+if (command === "test") {
+  await testClient(values.filter, compile, prepareSyntax)
+} else if (command === "check" || command === "lint") {
+  compile(["--frozen", command])
 } else if (command === "build" || launch) {
   mkdirSync(output, { recursive: true })
   const binary = executable()
   if (!values["no-build"]) {
     const libraries = await prepareSyntax()
-    run(tool, ["--frozen", "build", "-o", binary], undefined, libraries)
+    compile([...build.args, "-o", binary], libraries)
     const { syntaxNotices } = await import("../desktop/syntax/grammars.mjs")
     const resources =
       process.platform === "darwin"
@@ -153,7 +148,10 @@ if (["check", "test", "lint"].includes(command)) {
     mkdirSync(resources, { recursive: true })
     writeFileSync(join(resources, "ThirdPartyNotices.txt"), syntaxNotices())
   } else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
-    throw new Error("Build the Blood client first with node apps/blood/dev.mjs build")
+    throw new Error(
+      "Build the Blood client first with node apps/blood/dev.mjs build" +
+        (build.args.includes("--dev") ? " --dev" : "")
+    )
   if (launch) {
     const started = performance.now()
     const typography = macTypography(tool, cwd)
