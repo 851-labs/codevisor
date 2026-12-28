@@ -1,7 +1,7 @@
 mod project;
 
 use super::{Catalog, Control, Launcher, Menu, ModelSelection};
-use crate::startup::frame::{Frame, LaunchChoice};
+use crate::startup::frame::{Frame, FrameStatus, LaunchChoice};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::{
     FrameDraft, Setting,
@@ -43,10 +43,13 @@ impl Launcher {
         draft: Option<&mut FrameDraft<'_>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<bool> {
+    ) -> Result<FrameStatus> {
         self.load_pending_machines(cx);
-        if self.fleet.loading_catalog() || !self.models_ready() {
-            return Ok(false);
+        if self.fleet.loading_catalog() || self.loading.is_some() {
+            return Ok(FrameStatus::Loading);
+        }
+        if !self.models_ready() {
+            return Ok(FrameStatus::Layout);
         }
         ensure!(
             matches!(self.fleet.catalog.machines.as_slice(), [machine]
@@ -64,7 +67,9 @@ impl Launcher {
         if spec.opening && self.following_active() {
             ensure!(self.draft.slot.is_some(), "Opening draft was not reserved.");
             if spec.lightbox {
-                return self.frame_lightbox(window, cx);
+                return self
+                    .frame_lightbox(window, cx)
+                    .map(FrameStatus::from_layout);
             }
             let next = self
                 .following
@@ -74,8 +79,10 @@ impl Launcher {
                 self.writing_follow_up() && self.error.is_none() && self.routed(),
                 "Opening was interrupted."
             );
-            return Ok(next.editor.focus_handle(cx).is_rendered(window)
-                && next.editor.read(cx).text_bounds().is_some());
+            return Ok(FrameStatus::from_layout(
+                next.editor.focus_handle(cx).is_rendered(window)
+                    && next.editor.read(cx).text_bounds().is_some(),
+            ));
         }
         ensure!(
             self.error.is_none() && !self.configuration_locked() && self.routed(),
@@ -84,11 +91,26 @@ impl Launcher {
         if let Some(id) = spec.project
             && !self.prepare_frame_project(id, spec, cx)?
         {
-            return Ok(false);
+            return Ok(FrameStatus::Layout);
         }
-        if !self.prepare_frame_choice(spec.launch.as_ref(), cx)? || self.loading_skills() {
-            return Ok(false);
+        let choice = self.prepare_frame_choice(spec.launch.as_ref(), cx)?;
+        if choice != FrameStatus::Ready {
+            return Ok(choice);
         }
+        if self.loading_skills() {
+            return Ok(FrameStatus::Loading);
+        }
+        self.prepare_frame_composer(spec, draft, window, cx)
+            .map(FrameStatus::from_layout)
+    }
+
+    fn prepare_frame_composer(
+        &mut self,
+        spec: &Frame,
+        draft: Option<&mut FrameDraft<'_>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
         if let Some(draft) = draft
             && !draft.prepare(&self.editor, window, cx)?
         {
@@ -127,14 +149,14 @@ impl Launcher {
         &mut self,
         choice: Option<&LaunchChoice>,
         cx: &mut Context<Self>,
-    ) -> Result<bool> {
+    ) -> Result<FrameStatus> {
         match self.selection.frame_step(&self.catalog, choice)? {
-            FrameStep::Ready => return Ok(true),
-            FrameStep::Wait => {}
+            FrameStep::Ready => return Ok(FrameStatus::Ready),
+            FrameStep::Wait => return Ok(FrameStatus::Loading),
             FrameStep::Pick(PickerEvent::Model(model)) => self.resolve_model(model, false, cx),
             FrameStep::Pick(setting) => self.configure(&setting, cx),
         }
-        Ok(false)
+        Ok(FrameStatus::Layout)
     }
 
     fn show_frame_models(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<bool> {

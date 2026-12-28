@@ -25,7 +25,7 @@ use gpui_component::Root;
 pub(crate) use open_image::{ImageTab, OpenImage, RegisteredFile};
 use serde::Deserialize;
 use settle::FrameDesk;
-pub(crate) use settle::{FrameOverlay, FramePalette, FrameRename};
+pub(crate) use settle::{FrameOverlay, FramePalette, FrameRename, FrameStatus};
 use std::{
     cell::OnceCell,
     io::{self, Read},

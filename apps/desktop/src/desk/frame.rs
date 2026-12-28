@@ -11,7 +11,7 @@ mod snapshot;
 mod split;
 
 use super::{Content, Desk, Destination, panels::Side};
-use crate::startup::frame::{Frame, FrameFind, FrameOverlay, FramePalette};
+use crate::startup::frame::{Frame, FrameFind, FrameOverlay, FramePalette, FrameStatus};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::FrameDraft;
 use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
@@ -32,10 +32,10 @@ impl Desk {
         overlay: Option<&FrameOverlay>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<bool> {
+    ) -> Result<FrameStatus> {
         if let Some(overlay) = overlay {
             if !self.frame_overlay_visible(overlay, window, cx)? {
-                return Ok(false);
+                return Ok(FrameStatus::Layout);
             }
         } else if spec.uses_snapshot() || (spec.wants_overlay() && self.visible) {
             ensure!(
@@ -46,7 +46,7 @@ impl Desk {
         if spec.uses_snapshot() {
             self.verify_frame_snapshot(spec)?;
             if !self.reload.is_closed() || !self.focus.is_rendered(window) {
-                return Ok(false);
+                return Ok(FrameStatus::Layout);
             }
         }
         let ready = if let Some(id) = spec.archive {
@@ -60,20 +60,28 @@ impl Desk {
         } else if spec.bots {
             self.bots_frame_ready(spec, window, cx)? && self.bot_draft_ready(draft, window, cx)?
         } else {
-            self.frame_content_ready(spec, draft, overlay, window, cx)?
+            match self.frame_content_ready(spec, draft, overlay, window, cx)? {
+                FrameStatus::Ready => true,
+                status => return Ok(status),
+            }
         };
         let sidebar = spec.sidebar_drawer || self.panels.visible(Side::Sidebar, &self.state);
-        if !ready || (sidebar && self.update_fetch.is_some()) {
-            return Ok(false);
+        if !ready {
+            return Ok(FrameStatus::Layout);
+        }
+        if sidebar && self.update_fetch.is_some() {
+            return Ok(FrameStatus::Loading);
         }
         if !self.frame_inspector_ready(spec, window, cx)? {
-            return Ok(false);
+            return Ok(FrameStatus::Layout);
         }
         if spec.wants_overlay() {
-            return self.overlay_content_ready(spec, window, cx);
+            return self
+                .overlay_content_ready(spec, window, cx)
+                .map(FrameStatus::from_layout);
         }
         if !spec.sidebar_drawer {
-            return Ok(true);
+            return Ok(FrameStatus::Ready);
         }
         ensure!(
             self.frame_unobscured(window, cx),
@@ -87,7 +95,7 @@ impl Desk {
             self.panels.drawer == Some(Side::Sidebar),
             "The sidebar drawer is not visible."
         );
-        Ok(was_visible)
+        Ok(FrameStatus::from_layout(was_visible))
     }
 
     fn frame_unobscured(&self, window: &mut Window, cx: &mut App) -> bool {
@@ -101,10 +109,10 @@ impl Desk {
         overlay: Option<&FrameOverlay>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<bool> {
+    ) -> Result<FrameStatus> {
         ensure!(self.offline.is_none(), "The worktree connection was lost.");
         if self.loading {
-            return Ok(false);
+            return Ok(FrameStatus::Loading);
         }
         let target = match (spec.file, spec.tab) {
             (Some(id), _) if spec.preview || spec.wants_find() || spec.go_to_line => Some(
@@ -127,10 +135,10 @@ impl Desk {
             self.visible = true;
             self.state.sidebar = spec.sidebar;
             self.select_frame_destination(spec, target, window, cx);
-            return Ok(false);
+            return Ok(FrameStatus::Layout);
         }
         if (spec.sidebar || spec.wants_overlay()) && self.sections.awaiting_order() {
-            return Ok(false);
+            return Ok(FrameStatus::Loading);
         }
         let Some(target) = target else {
             ensure!(
@@ -146,10 +154,14 @@ impl Desk {
             "The selected tab changed during rendering."
         );
         if let Some(FrameOverlay::Find(find)) = overlay {
-            return self.frame_find_ready(spec, find, &target, window, cx);
+            return self
+                .frame_find_ready(spec, find, &target, window, cx)
+                .map(FrameStatus::from_layout);
         }
         if spec.file.is_some() {
-            return self.frame_file_ready(&target, spec.preview, window, cx);
+            return self
+                .frame_file_ready(&target, spec.preview, window, cx)
+                .map(FrameStatus::from_layout);
         }
         match self.views.get(&target.pane) {
             Some(Content::Chat(id, view)) if spec.tab.is_some() => {
@@ -187,6 +199,7 @@ impl Desk {
                     }
                     view.prepare_frame(spec.worked, spec.tools, offset, cx)
                 })
+                .map(FrameStatus::from_layout)
             }
             _ => anyhow::bail!("The selected tab is unavailable."),
         }
