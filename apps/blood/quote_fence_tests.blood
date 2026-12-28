@@ -1,0 +1,53 @@
+namespace codevisor
+
+priv fn quoted_code(prefix: str) -> State {
+    let marked = QuoteMark { start: 0, end: 12, label: "target", source: "first" }
+    let code = Line { user: false, text: "~~~js\nsecond\n${prefix}target\n~~~", message: "first" }
+    let user = Line { user: true, text: "“target”", quotes: [move marked] }
+    find_fixture(Reply { route: "chat", ok: true, lines: [move code, move user] })
+}
+
+test "quote reveal pans a distant code hit into view exactly once even across measurement chunks" {
+    let s = quoted_code(std.text.repeat("a", 4097))
+    let reading = Reading {}
+    let scene = ui.Scene.new<Msg>(520.0, 510.0)
+    let host = ui.FakeShell {}
+    let text = ui.OutlineText { advance: 6.0 }
+    let _ = scene.step_with(s, mut host, text, draw)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    assert reveal_quote(mut s, "chat", 1, "first", 0)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, text, draw)
+    assert follow_history(mut reading, mut s, mut scene)
+    assert s.fence_offsets.len() == 1 && s.fence_offsets[0].offset > 1000.0
+    let _ = scene.step_with(s, mut host, text, draw)
+    let body = history_id("chat").index(0).child("answer").child("body").index(0)
+    let line = body.child("code").child("source").index(1).child("marked").child("line")
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(line) else { assert false; return }
+    let room = work_rect(scene, line).w
+    let seen = false
+    for p in decl.paints {
+        if p.node != node { continue }
+        seen = true
+        assert p.mark.at.x > 0.0 && p.mark.at.right() <= room
+    }
+    assert seen
+    s.fence_offsets[0].offset = 12.0
+    let _ = follow_history(mut reading, mut s, mut scene)
+    assert s.fence_offsets[0].offset == 12.0
+    s.highlight = .None
+    let _ = follow_history(mut reading, mut s, mut scene)
+    assert s.fence_offsets[0].offset == 12.0
+}
+
+test "quote reveal leaves a visible code hit at its original horizontal position" {
+    let s = quoted_code("  ")
+    let reading = Reading {}
+    let scene = ui.Scene.new<Msg>(520.0, 510.0)
+    let host = ui.FakeShell {}
+    assert reveal_quote(mut s, "chat", 1, "first", 0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    assert s.fence_offsets.is_empty()
+}

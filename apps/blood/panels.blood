@@ -42,16 +42,29 @@ fn inspector_collapsed(s: State, width: f32) -> bool {
 }
 
 priv const DRAWER_DIM: f32 = 0.12
+priv const DRAWER_RADIUS: f32 = 12.0
+
+fn panel_glass(colors: Palette, radius: f32, tint: ui.Color, covered: bool = false) -> ui.Style {
+    let fallback = !std.os.macos() || covered
+    let fill = if fallback { tint.with_alpha(0.97) } else { tint }
+    let rim = if colors.dark {
+        ui.GlassRim { sheen: 0.16, corner: 0.08, wash: 0.006 }
+    } else {
+        ui.GlassRim { width: 1.0, sheen: 0.32, corner: 0.16, glow: 0.02, wash: 0.012 }
+    }
+    ui.Style {
+        radius, overlay: true, blocks_input: true, clip_children: true
+        bg: .Some(fill), frost: 1.0, glass: .Surface, glass_rim: .Some(rim)
+        border: .Some(ui.Color.from_rgb(0xffffff, if colors.dark { 0.115 } else { 0.59 }))
+    }
+}
 
 fn panel_surface(colors: Palette, drawer: bool, mut v: ui.View<Msg>) -> ui.StyleId {
-    let base = ui.Style { bg: .Some(ink(colors.panel)), clip_children: true }
-    v.style(if drawer {
-        let surface = ink(colors.surface).over_srgb(ink(0), DRAWER_DIM)
-        ui.Style {
-            radius: 12.0, shadow_blur: 36.0, shadow_alpha: soft_shadow(surface, 0.22), shadow_dy: 6.0
-            overlay: true, blocks_input: true, group_opacity: true, ..base
-        }
-    } else { base })
+    if !drawer { return v.style(ui.Style { bg: .Some(ink(colors.panel)), clip_children: true }) }
+
+    let tint = ui.Color.from_rgb(colors.glass, if colors.dark { 0.90 } else { 0.80 })
+    let material = panel_glass(colors, DRAWER_RADIUS, tint)
+    v.style(ui.Style { corners: .Squircle, group_opacity: true, ..material })
 }
 
 fn panel_drawers(s: State, width: f32, mut v: ui.View<Msg>) {
@@ -73,8 +86,32 @@ fn panel_drawer(s: State, width: f32, trailing: bool, mut v: ui.View<Msg>) {
         v.rect("dismiss", ui.Box { w: .Fill, h: .Fill, style: shade })
         if active { v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar }) }
         v.decorative()
+
+        drawer_shadow(s, width, false, panels.leading, mut v)
+        drawer_shadow(s, width, true, panels.trailing, mut v)
         panels.place(s, width, mut v)
     }
+}
+
+priv fn drawer_shadow(s: State, width: f32, trailing: bool, progress: f32, mut v: ui.View<Msg>) {
+    if progress <= 0.0 { return }
+    let inset = 8.0f32
+    let w = if trailing { inspector_width(s, width) } else { sidebar_width(s, width) }
+    let travel = w + 2.0 * inset
+    let extent = if trailing { std.num.max(width, w + inset) + travel * (1.0 - progress) } else { travel * progress }
+
+    let surface = ink(s.colors.surface).over_srgb(ink(0), DRAWER_DIM)
+    let style = v.style(ui.Style {
+        radius: DRAWER_RADIUS, corners: .Squircle, opacity: progress, blocks_input: false
+        shadow_blur: 36.0, shadow_alpha: soft_shadow(surface, 0.22), shadow_dy: 6.0
+    })
+    let key = if trailing { "inspector-shadow" } else { "sidebar-shadow" }
+    let pad = ui.Insets.xy(0.0, inset)
+    v.row(key, ui.Box { w: .Fixed(extent), h: .Fill, justify: .End, pad }) { mut v =>
+        v.rect("shadow", ui.Box { w: .Fixed(w), h: .Fill, style })
+        v.spacer("inset", .Fixed(inset), .Fill)
+    }
+    v.decorative()
 }
 
 priv fn drawer_keys(s: State, trailing: bool, mut v: ui.View<Msg>) {

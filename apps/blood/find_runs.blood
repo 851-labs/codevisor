@@ -1,10 +1,11 @@
 namespace codevisor
 
-fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, length: f32) {
+fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, length: f32, quoted: Option<Passage> = .None) {
     let font = run_font(kind, level, spans[0].style)
     let pitch = font.line_height
     let rows = Vec.new<RowRuns>()
     let raw = raw_marks(marks, spans)
+    let passage = raw_passage(quoted, spans)
     if length <= width {
         rows.push(RowRuns { spans: spans.clone(), width: length })
     } else if spans.len() == 1 || kind is .Fence {
@@ -40,16 +41,18 @@ fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
             if runs.is_empty() { continue }
             let end = runs[runs.len() - 1].end
             let active = current_row(raw, lower, end)
+            let anchored = passage is .Some(p) && p.span.start >= lower && p.span.start < end
             lower = end
             let b = ui.Box { h: .Fixed(pitch), align }
-            let group = if active { v.open_row("current", b) } else { v.open_row_ix(i, b) }
+            let group = if active { v.open_row("current", b) } else if anchored { v.open_row("passage", b) } else { v.open_row_ix(i, b) }
             let x = 0.0
             for run in runs {
                 let face = run_font(kind, level, run.style)
                 paint_marks(colors, mut v, text, run, raw, face, x, pitch, .Answer)
                 x += v.measure_text(text[run.start..run.end], face)
             }
-            render_runs(colors, mut v, text, runs, kind, level, route)
+            if passage is .Some(range) { paint_spans(colors, mut v, text, runs, kind, level, range) }
+            render_runs(colors, mut v, text, runs, kind, level, route, passage)
             v.end(move group)
         }
     }

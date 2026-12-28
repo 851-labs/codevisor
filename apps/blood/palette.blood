@@ -67,7 +67,6 @@ struct Palette {
     bubble: u32 = 0xeeeeee
     quote: u32 = 0xd1d1d1
     quote_icon: u32 = 0x848484
-    highlight: u32 = 0xfff2b7
     rail: u32 = 0xd9d9d9
     rule: u32 = 0xd8d8d8
     tool: u32 = 0xf0f0f0
@@ -155,7 +154,6 @@ fn palette(dark: bool) -> Palette {
         bubble: 0x31323c
         quote: 0x484951
         quote_icon: 0xaeafb9
-        highlight: 0x655627
         rail: 0x464753
         rule: 0x444551
         tool: 0x2f303b

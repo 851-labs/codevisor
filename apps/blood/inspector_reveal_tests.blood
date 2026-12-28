@@ -1,0 +1,368 @@
+namespace codevisor
+
+priv const INSPECTOR_TEST_REFLOW: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+priv const INSPECTOR_TEST_TURN: motion.Spring = motion.Spring { duration: 0.16, bounce: 0.0 }
+
+priv fn SidebarTest.inspector_frame(mut app: SidebarTest, ms: u64) {
+    let now = 1_000_000_000u64 + ms * 1_000_000
+    app.scene.input_with(mut app.state, .Tick { now_ns: now }, draw, on)
+    begin_inspector_frame(mut app.state, mut app.scene, now)
+    app.redraw()
+}
+
+priv fn SidebarTest.open_folder(mut app: SidebarTest, id: ui.Id, ms: u64) {
+    app.input(.Focus { id })
+    app.input(.Key { key: .Right })
+    app.inspector_frame(ms)
+    assert app.scene.focused() == id
+}
+
+priv fn SidebarTest.list_folder(mut app: SidebarTest, route: str, ms: u64) {
+    let entries: Vec<Tab> = [
+        Tab { id: "preview:6", title: "First.txt", kind: "file" },
+        Tab { id: "preview:7", title: "Second.txt", kind: "file" },
+        Tab { id: "preview:8", title: "Third.txt", kind: "file" }
+    ]
+    app.state.files_panel.read.reply = .Some(Reply { route: route.clone(), ok: true, entries: move entries })
+    finish_files(mut app.state.files_panel)
+    app.scene.invalidate()
+    app.inspector_frame(ms)
+}
+
+priv fn details_scene() -> SidebarTest {
+    let s = info_session()
+    fill_details(mut s, WorkspaceDetails { project: "Garden", branch: "main" })
+    disclosure_scene(move s)
+}
+
+priv fn expect_details_fold(app: SidebarTest, progress: f32, turn: f32) {
+    let header = info_key().child("Details")
+    let card = info_key().child("details").child("card")
+    let rect = app.rect(card)
+    assert (rect.h - 110.0 * progress).abs() < 0.01
+    assert (rect.y - app.rect(header).bottom() - 6.0 * progress).abs() < 0.01
+    assert (activity_opacity(app.scene, card) - progress).abs() < 0.001
+    let project = app.rect(card.child("Project"))
+    assert project.y == rect.y && project.h == 36.0
+    expect_disclosure_ink(app, header.child("toggle"), turn, 16.0, 11.0 / 19.0, app.state.colors.secondary_label)
+}
+
+test "Details turns independently of its top clip, drops actions on collapse and reverses from the keyboard" {
+    let app = details_scene()
+    let header = info_key().child("Details")
+    let card = info_key().child("details").child("card")
+    let project = card.child("Project")
+    let slot = app.rect(header)
+    app.move_to(header)
+    expect_details_fold(app, 1.0, 1.0)
+    assert app.scene.control(project) is .Some
+    app.input(.Focus { id: header })
+    app.input(.Key { key: .Enter })
+    assert app.state.details_collapsed && app.scene.focused() == header
+    expect_disclosure_action(app, header, "Details", "Expand")
+    assert app.scene.control(project) is .None && app.scene.a11y.node(project) is .None
+
+    app.disclosure_frame(40)
+    let closing = motion.sample(INSPECTOR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04)
+    let turning = motion.sample(INSPECTOR_TEST_TURN, 1.0, 0.0, 0.0, 0.04)
+    expect_details_fold(app, closing.x, turning.x)
+    app.input(.Key { key: .Enter })
+    expect_disclosure_action(app, header, "Details", "Collapse")
+    expect_details_fold(app, closing.x, turning.x)
+    app.disclosure_frame(80)
+    let opening = motion.sample(INSPECTOR_TEST_REFLOW, closing.x, closing.v, 1.0, 0.04)
+    let returning = motion.sample(INSPECTOR_TEST_TURN, turning.x, turning.v, 1.0, 0.04)
+    expect_details_fold(app, opening.x, returning.x)
+    app.disclosure_frame(600)
+    expect_details_fold(app, 1.0, 1.0)
+    assert app.rect(header) == slot && app.scene.focused() == header
+    assert app.scene.control(project) is .Some && app.scene.a11y.node(project) is .Some
+}
+
+test "late Details data starts at the status height and reveals only the available rows" {
+    let app = disclosure_scene(info_session())
+    let card = info_key().child("details").child("card")
+    app.disclosure_frame(1200)
+    let status = app.rect(card)
+    assert status.h == 36.0 && app.scene.rect_of(card.child("status")) is .Some
+    fill_details(mut app.state, WorkspaceDetails { project: "Garden", worktree: "iris", size: "1 MB" })
+    app.scene.invalidate()
+    app.redraw()
+    assert app.rect(card) == status && app.scene.rect_of(card.child("status")) is .None
+    app.disclosure_frame(1250)
+    let progress = motion.sample(INSPECTOR_TEST_REFLOW, 0.0, 0.0, 1.0, 0.05).x
+    assert (app.rect(card).h - 36.0 - 111.0 * progress).abs() < 0.01
+    assert (activity_opacity(app.scene, card) - progress).abs() < 0.001
+    assert app.rect(card).y == status.y && app.scene.control(card.child("Machine")) is .None
+    app.disclosure_frame(1800)
+    assert app.rect(card).h == 147.0 && app.scene.control(card.child("Machine")) is .Some
+    assert app.scene.rect_of(card.child("Branch")) is .None
+}
+
+test "a Details reply received while collapsed stays hidden and unfolds from zero on Enter" {
+    let app = disclosure_scene(info_session())
+    let header = info_key().child("Details")
+    let card = info_key().child("details").child("card")
+    app.input(.Focus { id: header })
+    app.input(.Key { key: .Enter })
+    app.disclosure_frame(600)
+    fill_details(mut app.state, WorkspaceDetails { project: "Garden", size: "1 MB" })
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(card) is .None && app.scene.focused() == header
+    app.input(.Key { key: .Enter })
+    app.disclosure_frame(650)
+    app.move_to(header)
+    let progress = motion.sample(INSPECTOR_TEST_REFLOW, 0.0, 0.0, 1.0, 0.05).x
+    let turn = motion.sample(INSPECTOR_TEST_TURN, 0.0, 0.0, 1.0, 0.05).x
+    expect_details_fold(app, progress, turn)
+    app.disclosure_frame(1200)
+    assert declared_text(app.scene, card.child("Size").child("value")) == "1 MB"
+    assert app.scene.control(card.child("Size")) is .Some && app.scene.focused() == header
+}
+
+test "a pending folder turns at once but waits 800 ms for the spinner in the same slot" {
+    let app = disclosure_scene(tree_session())
+    let folder = tree_port("tree:1", false).child("tree:2")
+    let arrow = folder.child("disclosure").child("arrow")
+    let busy = folder.child("disclosure").child("busy")
+    let slot = app.rect(arrow)
+    app.open_folder(folder, 0)
+    app.inspector_frame(50)
+    let turn = motion.sample(INSPECTOR_TEST_REFLOW, 0.0, 0.0, 1.0, 0.05).x
+    expect_disclosure_ink(app, arrow, turn, 10.0, 10.0 / 24.0, 0xffffff)
+    assert app.scene.rect_of(busy) is .None && app.state.files_panel.read.wanted == "tree:2"
+    app.inspector_frame(799)
+    assert app.rect(arrow) == slot && app.scene.rect_of(busy) is .None
+    expect_mark(app.scene, arrow, "chevron.down", 9.5, 2, .Some(0xffffff))
+    app.inspector_frame(800)
+    assert app.rect(busy) == slot && app.scene.rect_of(arrow) is .None
+    assert app.scene.focused() == folder && app.scene.control(folder) is .Some
+    app.state.files_panel.read.reply = .Some(Reply { route: "tree:2", ok: false })
+    finish_files(mut app.state.files_panel)
+    app.inspector_frame(801)
+    assert app.rect(arrow) == slot && app.scene.rect_of(busy) is .None
+    assert app.scene.focused() == folder && app.state.files_panel.failed
+    app.inspector_frame(1400)
+    expect_mark(app.scene, arrow, "chevron.right", 9.5, 2, .Some(0xffffff))
+}
+
+test "a delayed reply reveals children from the top and keeps the next sibling focused" {
+    let app = disclosure_scene(tree_session())
+    let port = tree_port("tree:1", false)
+    let folder = port.child("tree:2")
+    let first = port.child("preview:6")
+    let second = port.child("preview:7")
+    let third = port.child("preview:8")
+    let sibling = port.child("preview:3")
+    let initial = app.rect(sibling)
+    app.open_folder(folder, 0)
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == sibling
+    app.inspector_frame(1500)
+    assert app.scene.rect_of(first) is .None && app.rect(sibling) == initial
+    app.list_folder("tree:2", 1500)
+    assert app.scene.rect_of(folder.child("disclosure").child("busy")) is .None
+    assert app.rect(first).h == 0.0 && app.rect(sibling) == initial
+    assert app.scene.focused() == sibling
+
+    app.inspector_frame(1550)
+    let progress = motion.sample(INSPECTOR_TEST_REFLOW, 0.0, 0.0, 1.0, 0.05).x
+    let height = 69.0 * progress
+    assert app.rect(first).y == initial.y && app.rect(first).h == 22.0
+    assert (app.rect(second).h - (height - 23.0)).abs() < 0.01 && app.rect(third).h == 0.0
+    assert (app.rect(sibling).y - initial.y - height).abs() < 0.01
+    assert (activity_opacity(app.scene, first) - progress).abs() < 0.001
+    assert app.scene.control(first) is .None && app.scene.control(second) is .None
+    assert app.scene.focused() == sibling && app.scene.control(sibling) is .Some
+    app.inspector_frame(1899)
+    assert app.scene.control(first) is .None
+    app.inspector_frame(1900)
+    assert app.scene.control(first) is .Some && app.scene.control(third) is .Some
+    assert app.rect(sibling).y == initial.y + 69.0 && app.scene.focused() == sibling
+    app.input(.Key { key: .Up })
+    assert app.scene.focused() == third && app.state.files_panel.selection.cursor == "preview:8"
+}
+
+test "folding a folder moves the next row smoothly while hidden descendants lose control immediately" {
+    let app = disclosure_scene(tree_session())
+    let port = tree_port("tree:1", false)
+    let folder = port.child("tree:2")
+    let first = port.child("preview:6")
+    let sibling = port.child("preview:3")
+    let initial = app.rect(sibling)
+    app.open_folder(folder, 0)
+    app.list_folder("tree:2", 0)
+    app.inspector_frame(500)
+    let opened = app.rect(sibling)
+    assert opened.y == initial.y + 69.0
+    app.input(.Key { key: .Left })
+    assert app.state.files_panel.rows.len() == 4 && app.scene.control(first) is .None
+    assert app.scene.a11y.node(first) is .None && app.scene.focused() == folder
+    assert app.rect(sibling) == opened
+    app.inspector_frame(550)
+    let progress = motion.sample(INSPECTOR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.05).x
+    assert (app.rect(sibling).y - initial.y - 69.0 * progress).abs() < 0.01
+    assert app.scene.control(first) is .None && app.scene.control(sibling) is .Some
+    app.inspector_frame(1000)
+    assert app.rect(sibling) == initial
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == sibling
+}
+
+test "reopening a closing folder resumes at the current height and only shows the new listing" {
+    let app = disclosure_scene(tree_session())
+    let port = tree_port("tree:1", false)
+    let folder = port.child("tree:2")
+    let sibling = port.child("preview:3")
+    let initial = app.rect(sibling)
+    app.open_folder(folder, 0)
+    app.list_folder("tree:2", 0)
+    app.inspector_frame(500)
+    app.input(.Key { key: .Left })
+    app.inspector_frame(550)
+    let halfway = app.rect(sibling)
+    assert halfway.y > initial.y && halfway.y < initial.y + 69.0
+    app.input(.Key { key: .Right })
+    app.inspector_frame(550)
+    assert app.rect(sibling) == halfway
+    app.list_folder("tree:2", 550)
+    assert (app.rect(sibling).y - halfway.y).abs() < 0.01
+    assert app.state.files_panel.motion.closing is .None
+    app.inspector_frame(1050)
+    assert app.scene.control(port.child("preview:7")) is .Some
+    assert app.rect(sibling).y == initial.y + 69.0
+    app.input(.Key { key: .Left })
+    app.state.pulse.reduced = true
+    app.inspector_frame(1051)
+    assert app.state.files_panel.motion.closing is .None
+    assert app.rect(sibling) == initial
+}
+
+test "Right focuses the first child while the folder still has zero visible height" {
+    let app = disclosure_scene(tree_session())
+    let port = tree_port("tree:1", false)
+    let folder = port.child("tree:2")
+    let first = port.child("preview:6")
+    let second = port.child("preview:7")
+    app.open_folder(folder, 0)
+    app.inspector_frame(35)
+    app.list_folder("tree:2", 35)
+    assert app.rect(first).h == 0.0 && app.scene.control(first) is .None
+    app.input(.Key { key: .Right })
+    assert app.rect(first).h == 22.0 && app.scene.focused() == first
+    assert app.state.files_panel.focus == "preview:6" && app.state.files_panel.selection.cursor == "preview:6"
+    app.inspector_frame(55)
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == second && app.state.files_panel.focus == "preview:7"
+    app.input(.Key { key: .Up, mods: ui.Mods { cmd: true } })
+    assert app.scene.focused() == folder
+    app.input(.Key { key: .Left })
+    app.inspector_frame(80)
+    assert app.scene.rect_of(first) is .None && app.scene.control(second) is .None
+    assert app.scene.focused() == folder && app.state.reader.wanted == "chat"
+}
+
+test "switching folders resets the slow delay and discards the earlier reply" {
+    let s = tree_session()
+    let other = Tab { id: "tree:9", title: "Tests", kind: "folder" }
+    s.files_panel.rows.push(FileRow { tab: move other, depth: 0 })
+    let app = disclosure_scene(move s)
+    let port = tree_port("tree:1", false)
+    let sources = port.child("tree:2")
+    let tests = port.child("tree:9")
+    let first = sources.child("disclosure").child("busy")
+    let second = tests.child("disclosure").child("busy")
+    app.open_folder(sources, 0)
+    app.inspector_frame(750)
+    app.open_folder(tests, 750)
+    app.list_folder("tree:2", 820)
+    assert app.state.files_panel.read.wanted == "tree:9" && app.scene.rect_of(port.child("preview:6")) is .None
+    assert app.scene.rect_of(first) is .None && app.scene.rect_of(second) is .None
+    app.inspector_frame(1549)
+    assert app.scene.rect_of(second) is .None
+    app.inspector_frame(1550)
+    assert app.scene.rect_of(first) is .None && app.scene.rect_of(second) is .Some
+    app.list_folder("tree:9", 1550)
+    app.inspector_frame(1600)
+    assert app.rect(port.child("preview:6")).y == app.rect(tests).bottom() + 1.0
+    assert app.scene.focused() == tests && app.scene.rect_of(second) is .None
+}
+
+test "the root stays blank before the slow threshold and shows the empty state only after delivery" {
+    let app = disclosure_scene(inspecting())
+    let port = tree_port("tree:1", false)
+    let loading = port.child("loading")
+    let empty = port.child("empty")
+    app.inspector_frame(0)
+    app.inspector_frame(799)
+    assert app.scene.rect_of(loading) is .None && app.scene.rect_of(empty) is .None
+    app.inspector_frame(800)
+    assert declared_text(app.scene, loading) == "Loading files…"
+    app.state.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true })
+    finish_files(mut app.state.files_panel)
+    app.inspector_frame(801)
+    assert app.scene.rect_of(loading) is .None && declared_text(app.scene, empty) == "No files"
+}
+
+test "Reduce Motion and instant rendering preserve the slow delay and make delivered rows immediately usable" {
+    for pref in [ui.MotionPref.Reduced, ui.MotionPref.Instant] {
+        let app = disclosure_scene(tree_session())
+        app.scene.prefer(pref)
+        let port = tree_port("tree:1", false)
+        let folder = port.child("tree:2")
+        let glyph = folder.child("disclosure")
+        let first = port.child("preview:6")
+        app.open_folder(folder, 0)
+        expect_mark(app.scene, glyph.child("arrow"), "chevron.down", 9.5, 2, .Some(0xffffff))
+        app.inspector_frame(799)
+        assert app.scene.rect_of(glyph.child("busy")) is .None
+        app.inspector_frame(800)
+        assert app.scene.rect_of(glyph.child("busy")) is .Some
+        app.list_folder("tree:2", 800)
+        assert app.rect(first).h == 22.0 && activity_opacity(app.scene, first) == 1.0
+        assert app.scene.control(first) is .Some && app.scene.control(port.child("preview:8")) is .Some
+        app.input(.Key { key: .Right })
+        assert app.scene.focused() == first && app.state.files_panel.focus == "preview:6"
+    }
+}
+
+test "Reduce Motion interrupts a folder reveal and releases its controls without waiting for cleanup" {
+    let app = disclosure_scene(tree_session())
+    let port = tree_port("tree:1", false)
+    let folder = port.child("tree:2")
+    let row = port.child("preview:8")
+    app.open_folder(folder, 0)
+    app.list_folder("tree:2", 0)
+    app.inspector_frame(40)
+    assert app.rect(row).h < 22.0 && app.scene.control(row) is .None
+    app.state.pulse.reduced = true
+    app.inspector_frame(41)
+    assert app.rect(row).h == 22.0 && activity_opacity(app.scene, row) == 1.0
+    assert app.scene.control(row) is .Some && app.scene.focused() == folder
+    app.state.pulse.reduced = false
+    app.scene.invalidate()
+    app.inspector_frame(42)
+    assert app.rect(row).h == 22.0 && app.scene.control(row) is .Some
+}
+
+test "turning on Reduce Motion ends a Details fold without replaying it on the next hover" {
+    let app = details_scene()
+    let header = info_key().child("Details")
+    let card = info_key().child("details").child("card")
+    app.input(.Activate { id: header })
+    app.disclosure_frame(40)
+    assert app.rect(card).h > 0.0 && app.rect(card).h < 110.0
+    app.state.pulse.reduced = true
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(card) is .None
+    app.move_to(header)
+    expect_disclosure_ink(app, header.child("toggle"), 0.0, 16.0, 11.0 / 19.0, app.state.colors.secondary_label)
+    app.input(.Activate { id: header })
+    expect_details_fold(app, 1.0, 1.0)
+    app.state.pulse.reduced = false
+    app.scene.invalidate()
+    app.disclosure_frame(80)
+    expect_details_fold(app, 1.0, 1.0)
+}

@@ -5,6 +5,18 @@ priv fn picker_glyph_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
     rect
 }
 
+priv fn command_image(scene: ui.Scene<Msg>, id: ui.Id) -> ui.ImageId {
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(id) else { assert false; return ui.ImageId.none() }
+    let image = ui.ImageId.none()
+    for record in decl.images {
+        if record.node != node { continue }
+        assert image.is_none()
+        image = record.image
+    }
+    image
+}
+
 priv fn expect_command_search(scene: ui.Scene<Msg>, panel: ui.Id) {
     let filter = panel.child("filter")
     let field = picker_glyph_rect(scene, filter.child("search"))
@@ -48,22 +60,33 @@ test "new tab choices and New Bot have vector artwork and share the command sear
     expect_command_slot(scene, command_id().child("results").child("row-0"), "icon")
 }
 
-test "workspace and inspector commands use the matching harness image only once and fall back when it disappears" {
+priv fn command_harness_session(move artwork: Vec<u8>) -> State {
     let home = Tab { id: "chat", title: "Chat", folder: "tree:1", harness: "local" }
     let workspace = Workspace { id: "code", name: "Code", project: "Garden", home: .Some(move home) }
-    let nav = Navigation { workspaces: [move workspace], harnesses: ["local"] }
-    let s = State { navigation: move nav, icons: [ui.ImageId { raw: 7u32 }] }
+    let nav = Navigation {
+        workspaces: [move workspace], harnesses: ["other", "local"]
+        artwork: [icon_bytes(1024), move artwork]
+    }
+    let s = State { navigation: move nav, icons: [ui.ImageId { raw: 3u32 }, ui.ImageId { raw: 7u32 }] }
     assert place_page(mut s, Reply { route: "chat", ok: true })
     let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    move s
+}
+
+test "workspace and inspector commands keep full-color harness images and tint the fallback when artwork disappears" {
+    let s = command_harness_session(icon_bytes(4096))
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let row = command_id().child("results").child("row-0")
+    scene.prefer(.Instant)
     for query in ["Go to Workspace", "Show Harness"] {
         s.commands.filter(query.clone())
         scene.invalidate()
         assert s.commands.visible.len() == 1
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-        let art = picker_glyph_rect(scene, row.child("art").child("icon"))
+        let icon = row.child("art").child("icon")
+        let art = picker_glyph_rect(scene, icon)
+        assert command_image(scene, icon).raw == 7u32
         assert art.w == 15.0 && art.h == 15.0 && scene.rect_of(row.child("icon")) is .None
         assert picker_glyph_rect(scene, row.child("title")).x == picker_glyph_rect(scene, row).x + 35.0
     }
@@ -73,6 +96,14 @@ test "workspace and inspector commands use the matching harness image only once 
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     assert scene.rect_of(row.child("art")) is .None
     expect_command_slot(scene, row, "icon")
+    expect_mark(scene, row.child("icon"), "sparkle", 13.0, 0, .Some(0xffffff))
+
+    s.commands.filter("Go to Workspace")
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(row.child("art")) is .None
+    expect_command_slot(scene, row, "chat")
+    expect_mark(scene, row.child("chat"), "bubble.and.pencil", 13.0, 0, .Some(0xffffff))
 }
 
 test "bot commands with the same symbol keep portraits and generated avatars separate and reject stale images" {
@@ -83,6 +114,7 @@ test "bot commands with the same symbol keep portraits and generated avatars sep
     s.command_roster.images.figures = [ui.ImageId { raw: 2u32 }]
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     let results = command_id().child("results")
     let portrait = results.child("row-0")
@@ -91,9 +123,20 @@ test "bot commands with the same symbol keep portraits and generated avatars sep
         expect_command_slot(scene, row, "avatar")
         assert scene.rect_of(row.child("icon")) is .None
     }
+    assert command_image(scene, portrait.child("avatar")).raw == 2u32
     assert scene.rect_of(portrait.child("avatar").child("symbol")) is .None
     assert scene.rect_of(generated.child("avatar").child("symbol")) is .Some
+    let gradient = appearance_node(scene, generated.child("avatar")).gradient
+    assert gradient is .Some
 
+    let _ = on(mut s, .Commands { action: .Move { next: true } }, ui.Cmds.new<Msg>())
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.commands.cursor == 1
+    assert appearance_node(scene, generated.child("avatar")).gradient == gradient
+    assert command_image(scene, portrait.child("avatar")).raw == 2u32
+
+    let _ = on(mut s, .Commands { action: .Move { next: false } }, ui.Cmds.new<Msg>())
     s.command_roster.rows[0].id = "replacement"
     scene.invalidate()
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)

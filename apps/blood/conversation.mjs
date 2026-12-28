@@ -1,5 +1,5 @@
 import { detailKey } from "./activity.mjs"
-import { hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
+import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
 const messageLimit = 32
@@ -161,11 +161,13 @@ function bindQuotes(rows) {
   const visible = new Map()
   for (const { line } of rows) indexSource(visible, line.message, line)
 
+  const bind = createQuoteBinder()
   const earlier = { user: new Map(), assistant: new Map() }
   for (const { item, line, quotes } of rows) {
-    for (const { mark, role, message } of quotes) {
-      const target = earlier[role].get(sourceKey(message))
-      if (target?.message && visible.get(target.message) === target) mark.source = target.message
+    for (const quote of quotes) {
+      const target = earlier[quote.role].get(sourceKey(quote.message))
+      if (!target?.message) continue
+      if (visible.get(target.message) === target) bind(quote, target)
     }
     indexSource(earlier[item.role], item.id, line)
     if (line.user) indexSource(earlier.user, item.messageId, line)

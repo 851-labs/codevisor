@@ -13,6 +13,15 @@ priv fn quoted_state() -> State {
     move s
 }
 
+test "a source-only badge never highlights the literal abbreviated label in the source" {
+    let s = quoted_state()
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+    page.lines[11].quotes[0].truncated = true
+    s.reader.reply = .Some(move page)
+    assert reveal_quote(mut s, "chat", 11, "first")
+    assert s.highlight is .Some(h) && h.hits.is_empty() && h.source == "first"
+}
+
 test "quote ranges require matching UTF-8 boundaries and exact visible labels" {
     let mark = QuoteMark { start: 5, end: 14, label: "sun" }
     let line = Line { user: true, text: "🌿 “sun”", quotes: [mark.clone()] }
@@ -56,6 +65,35 @@ test "a linked quote opens the source in this conversation once and expires safe
     assert s.highlight is .Some
     let _ = on(mut s, .ClearHighlight { generation: s.reveal_generation }, ui.Cmds.new<Msg>())
     assert s.highlight is .None
+}
+
+test "revealing an offscreen quote places it 35 percent down the area above the expanded composer" {
+    for prompt in ["", "first\nsecond\nthird\nfourth"] {
+        let s = quoted_state()
+        let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+        page.lines[0].message = ""
+        page.lines[4].message = "first"
+        page.lines[4].text = "View checked"
+        s.reader.reply = .Some(move page)
+        switch_draft(mut s)
+        s.drafts[0].field = Prompt.new(prompt.clone())
+        let reading = Reading {}
+        let id = history_id("chat")
+        let host = ui.FakeShell {}
+        let scene = ui.Scene.new<Msg>(720.0, 390.0)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert follow_history(mut reading, mut s, mut scene)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert reveal_quote(mut s, "chat", 11, "first")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert follow_history(mut reading, mut s, mut scene)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let port = chat_viewport(s, scene, work_rect(scene, id))
+        let .Some(page) = s.reader.reply else { assert false; return }
+        let top = work_rect(scene, id.index(4)).y + turn_gap(page.lines, 4)
+        assert (top - port.y - port.h * 0.35).abs() < 1.0
+        assert !follow_history(mut reading, mut s, mut scene)
+    }
 }
 
 test "late quotes cannot switch chat or target another message" {

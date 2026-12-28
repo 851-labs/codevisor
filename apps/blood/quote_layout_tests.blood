@@ -1,0 +1,85 @@
+namespace codevisor
+
+priv fn wrapped_quote_state() -> State {
+    let s = quoted_state()
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return move s }
+    let word = std.text.repeat("b", 55)
+    let excerpt = "${word} ${word} ${word}"
+    page.lines[0].message = ""
+    page.lines[7].message = "first"
+    page.lines[7].text = "Before **${excerpt}** ${word} needle ~~gone~~"
+    page.lines[11].quotes[0].excerpt = move excerpt
+    s.reader.reply = .Some(move page)
+    find_query(mut s, "needle")
+    move s
+}
+
+priv fn expect_selected_rows(s: State, scene: ui.Scene<Msg>, top: f32) {
+    let .Some(h) = s.highlight else { assert false; return }
+    let .Some(page) = s.reader.reply else { assert false; return }
+    let row = history_id("chat").index(7)
+    let .Some(span) = quote_vertical_span(scene, row, h, page.lines[7]) else { assert false; return }
+    assert (span.start - (top + 2.0)).abs() < 0.01
+    assert (span.end - (top + 58.0)).abs() < 0.01
+}
+
+test "revealing three bold rows with only the first visible places the selection at 35 percent and excludes Find below it" {
+    let app = QuoteFadeScene { state: wrapped_quote_state(), scene: ui.Scene.new<Msg>(720.0, 460.0) }
+    app.scene.prefer(.Instant)
+    app.at(0)
+    let id = history_id("chat")
+    let marked = id.index(7).child("answer").child("body").index(0).child("marked")
+    let port = chat_viewport(app.state, app.scene, work_rect(app.scene, id))
+    let delta = work_rect(app.scene, marked).y + 20.0 - port.bottom()
+    assert app.scene.eph.scroll_by(id, delta, app.reading.pages[0].bottom, 0u64)
+    app.scene.invalidate()
+    app.at(1)
+    let before = work_rect(app.scene, marked)
+    assert (before.y + 20.0 - port.bottom()).abs() < 0.01
+    assert work_rect(app.scene, marked.child("current")).y == before.y + 60.0
+
+    assert reveal_quote(mut app.state, "chat", 11, "first")
+    app.scene.invalidate()
+    app.at(2)
+    let after = work_rect(app.scene, marked)
+    expect_selected_rows(app.state, app.scene, after.y)
+    assert (after.y + 2.0 - port.y - port.h * 0.35).abs() < 0.01
+    assert after.y + 58.0 <= port.bottom()
+    assert work_rect(app.scene, marked.child("current")).y == after.y + 60.0
+
+    let offset = app.scene.scroll_of(id)
+    assert reveal_quote(mut app.state, "chat", 11, "first")
+    app.scene.invalidate()
+    app.at(3)
+    assert app.scene.scroll_of(id) == offset
+}
+
+priv fn draw_spaced_quote(range: Passage, mut v: ui.View<Msg>) {
+    let width = v.width()
+    v.col("sample", ui.Box {}) { mut v =>
+        rich_line(palette(false), mut v, "aaaa  bbb", width, .Paragraph, 0, "chat", [], .Some(range))
+    }
+}
+
+test "a four advance wrap consumes one break space and highlights bbb after the remaining space on the SDK second row" {
+    let window = ui.Window.headless(.Light)
+    let host = window.host_text()
+    let advance = host.fallback_adv
+    let scene = ui.Scene.new<Msg>(4.0 * advance, 100.0)
+    let range = Passage { span: FindRange { start: 6, end: 9 }, opacity: 1.0 }
+    let _ = scene.step_with(range, mut window, ui.OutlineText { advance }, draw_spaced_quote)
+    let frame = window.core.fb
+    let runs = Vec.new<ui.engine.TextRun>()
+    let expanded = provide { ui.WindowHost } {
+        ui.engine.expand_single_line_runs(host, frame.runs.view_of(), scene.slab.v.decl.bytes.view_of(),
+            frame.clips.view_of(), 1024.0, 8, mut runs)
+    }
+    assert expanded && runs.len() == 2
+    assert runs[1].byte_off == runs[0].byte_off + 5 && runs[1].byte_len == 4
+    let row = std.simd.f32x4.to_array(runs[1].rect)
+    assert frame.quads.len() == 1
+    let mark = std.simd.f32x4.to_array(frame.quads[0].rect)
+    assert (mark[0] - (row[0] + advance - 1.0)).abs() < 0.01
+    assert (mark[2] - (3.0 * advance + 2.0)).abs() < 0.01
+    assert mark[1] == row[1] && mark[3] == row[3]
+}

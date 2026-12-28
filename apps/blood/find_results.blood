@@ -59,7 +59,7 @@ priv fn choose_hit(mut panel: FindPanel, i: u64, reveal: bool) {
     if reveal { panel.visit += 1 }
 }
 
-priv fn message_key(line: Line) -> ui.Id {
+fn message_key(line: Line) -> ui.Id {
     if line.message.is_empty() { return ui.NO_KEY }
     ui.key("find-message").child(line.message)
 }

@@ -42,7 +42,10 @@ fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
         }
         return
     }
-    if valid_marks(line) {
+    if quoted_line(s, line, route) {
+        if valid_marks(line) { quoted_bubble(colors, mut v, line, width, route, row, s.highlight) }
+        else { user_bubble(colors, mut v, line.text, width, s.highlight) }
+    } else if valid_marks(line) {
         quoted_bubble(colors, mut v, line, width, route, row)
     } else {
         v.memo2("prompt", line.text, (width, colors.dark), cached_user_bubble)
@@ -74,6 +77,10 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
             if active != 0 { stamp = ui.stamp_mix(stamp, ui.stamp_mix(s.generation, s.find.visit)) }
         }
     }
+    if s.highlight is .Some(h) && quoted_line(s, line, route) {
+        stamp = ui.stamp_mix(stamp, ui.stamp_mix(s.reveal_generation, ui.Stamp.stamp(quote_opacity(h))))
+        search = .Some(row)
+    }
     if v.begin_memo("formatted", stamp) is .Some(group) {
         answer(s, mut v, line.text, width, route, owner, search)
         v.end_memo(move group)
@@ -84,7 +91,7 @@ fn bubble_style(colors: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
     v.style(ui.Style { bg: .Some(ink(colors.bubble)), radius: 16.0, squircle: true })
 }
 
-fn user_bubble(colors: Palette, mut v: ui.View<Msg>, prompt: str, width: f32) {
+fn user_bubble(colors: Palette, mut v: ui.View<Msg>, prompt: str, width: f32, quoted: Option<Highlight> = .None) {
     let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
     let text = v.style(ui.Style { font, color: .Some(ink(colors.body)) })
     let max_width = std.num.max(1.0, width - 64.0)
@@ -96,9 +103,14 @@ fn user_bubble(colors: Palette, mut v: ui.View<Msg>, prompt: str, width: f32) {
     let bubble = bubble_style(colors, mut v)
     let content = std.num.min(max_width, std.num.max(1.0, measured))
     v.col("bubble", ui.Box { w: .Fixed(content + 24.0), pad: ui.Insets.xy(12.0, 8.0), style: bubble }) { mut v =>
+        let top = 8.0f32
         for i in 0..parts.len() {
             let rows = prompt_rows(mut v, parts[i], font, content)
             for j in 0..rows.len() {
+                if quoted is .Some(h) && passage(h, 0, i) is .Some(range) {
+                    paint_passage(colors, mut v, parts[i], rows[j], range, font, 12.0, top, 16.0, colors.bubble)
+                }
+                top += 16.0
                 let body = parts[i][rows[j].start..rows[j].end]
                 if body.is_empty() {
                     v.spacer("blank-${i}", .Fill, .Fixed(16.0))
@@ -140,9 +152,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: u
             let stamped = s.bots && !reply.lines[i].stamp.is_empty()
             if stamped { bot_stamp(s.colors, mut v, reply.lines[i].stamp, width, gap, i) }
             let pad = ui.Insets { top: if stamped { 0.0 } else { gap } }
-            let style = if s.highlight is .Some(h) && h.route == reply.route && h.source == reply.lines[i].message {
-                v.style(ui.Style { bg: .Some(ink(s.colors.highlight)), radius: 8.0 })
-            } else if reply.lines[i].user { send_message_style(s, reply.lines[i].outgoing, mut v) }
+            let style = if reply.lines[i].user { send_message_style(s, reply.lines[i].outgoing, mut v) }
             else { ui.StyleId.none() }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
                 let line = reply.lines[i]
@@ -161,8 +171,8 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: u
             outgoing_row(s, mut v, out, i, restorable(s.drafts[i].field, out.request.text, out.request.files) && !preparing_files(s, .Some(i)), width)
         } else if reply.following {
             v.spacer("before-working", .Fill, .Fixed(if s.bots { 12.0 } else { 19.0 }))
-            if s.bots { typing_bubble(s.colors, mut v) }
-            else { label(mut v, "working", "Working…", 12.0, ui.FACE_REGULAR, s.colors.detail) }
+            if s.bots { typing_bubble(s.colors, mut v, s.pulse.reduced) }
+            else { working_label(s, mut v) }
         }
     }
 }

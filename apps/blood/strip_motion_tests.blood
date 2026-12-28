@@ -1,0 +1,245 @@
+namespace codevisor
+
+priv fn strip_scene(dark: bool = false, density: f32 = 1.0f32) -> SidebarTest {
+    let s = strip_session()
+    s.colors = palette(dark)
+    s.density = density
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.strip_tick(0)
+    move app
+}
+
+priv fn SidebarTest.strip_tick(mut app: SidebarTest, ms: u64) {
+    app.input(.Tick { now_ns: 1_000_000_000 + ms * 1_000_000 })
+}
+
+priv fn strip_root() -> ui.Id {
+    content_id().child("inspector").child("sections")
+}
+
+priv fn strip_position() -> ui.Id {
+    strip_root().child("track").child("body").child("position")
+}
+
+priv fn strip_face() -> ui.Id {
+    strip_position().child("indicator").child("edge").child("surface")
+}
+
+priv fn strip_highlight() -> ui.Id {
+    strip_position().child("inset").child("highlight")
+}
+
+priv fn expect_glints(app: SidebarTest, edge: ui.Id) {
+    let face = edge.child("surface")
+    let bounds = app.rect(face)
+    let dark = app.state.colors.dark
+    let light_edge: f32 = if app.state.density == 2.0 { 0.17 } else { 0.34 }
+    assert app.style(edge).bg == .Some(ui.Color.from_rgb(0, if dark { 0.94 } else { light_edge }))
+    let glint = if dark { ui.Color.from_rgb(0xc3ccff, 0.146) } else { ui.Color.from_rgb(0xffffff, 0.92) }
+    for key in ["rim-top", "rim-bottom"] {
+        let id = face.child(key)
+        let line = app.rect(id)
+        assert line.h * app.state.density == 1.0
+        assert line.x == bounds.x && line.w == bounds.w
+        if key == "rim-top" { assert line.y == bounds.y }
+        else { assert line.bottom() == bounds.bottom() }
+        assert app.style(id).bg == .Some(glint)
+        let .Some(i) = app.scene.slab.shown.find(id) else { assert false; return }
+        assert app.scene.slab.shown.clip[i] == bounds
+        assert app.scene.slab.shown.clip_radii_at(i)[0] == bounds.h * 0.5
+    }
+}
+
+test "panel and indicator glints stay one physical pixel when display density changes in either appearance" {
+    for dark in [false, true] {
+        let app = strip_scene(dark)
+        let files = strip_key().child("Files")
+        let button = app.rect(files)
+        let toggle = content_id().child("inspector").child("header").child("toggle")
+        for density in [1.0f32, 2.0f32] {
+            app.state.density = density
+            app.scene.invalidate()
+            app.redraw()
+            assert app.rect(files) == button && app.rect(strip_face()) == button
+            expect_glints(app, strip_position().child("indicator").child("edge"))
+            expect_glints(app, toggle.child("chrome").child("glass").child("edge"))
+        }
+    }
+}
+
+priv fn strip_frame(app: SidebarTest) -> ui.engine.FrameBuffers {
+    let slab = app.scene.slab
+    let frame = ui.engine.FrameBuffers.empty()
+    frame.ensure_for(slab.v.decl, slab.shown)
+    ui.engine.encode_gpu(slab.v.decl, slab.shown, if app.state.colors.dark { .Dark } else { .Light }, mut frame)
+    move frame
+}
+
+@derive(Copy) struct StripPaintOrder {
+    surface: u32
+    tint: u32
+}
+
+priv fn strip_paint_order(frame: ui.engine.FrameBuffers, face: ui.Rect) -> StripPaintOrder {
+    let surface: Option<u32> = .None
+    for quad in frame.quads {
+        let box = std.simd.f32x4.to_array(quad.rect)
+        if ui.Rect.new(box[0], box[1], box[2], box[3]) != face { continue }
+        let band = (quad.flags & ui.engine.QUAD_DRAW_BAND_MASK) >> ui.engine.QUAD_DRAW_BAND_SHIFT
+        let fill = std.simd.f16x4.to_array(quad.fill)
+        if quad.kind == ui.engine.QUAD_GRADIENT {
+            assert fill[3].to_f32() == 1.0 && std.simd.f16x4.to_array(quad.second_ink)[3].to_f32() == 1.0
+            surface = .Some(band)
+            continue
+        }
+        let .Some(base) = surface else { continue }
+        assert quad.kind == ui.engine.QUAD_RECT && band >= base
+        let opacity = 0.12f32
+        for channel in fill { assert channel == opacity.to_f16() }
+        return StripPaintOrder { surface: base, tint: band }
+    }
+    assert false
+    StripPaintOrder { surface: 0, tint: 0 }
+}
+
+priv fn strip_run(app: SidebarTest, frame: ui.engine.FrameBuffers, id: ui.Id) -> Option<ui.engine.TextRun> {
+    let decl = app.scene.slab.v.decl
+    let node = decl.find(id)?
+    for run in frame.runs {
+        if run.byte_off == decl.text_at[node.to_u64()] { return .Some(run) }
+    }
+    .None
+}
+
+priv fn text_band(run: ui.engine.TextRun) -> u32 {
+    if run.align & ui.engine.RUN_BANDED == 0 { return 0 }
+    std.simd.f32x4.to_array(run.clip)[1].to_bits() & ui.engine.MAX_DRAW_BAND
+}
+
+priv fn expect_capsule_clip(frame: ui.engine.FrameBuffers, run: ui.engine.TextRun, capsule: ui.Rect) {
+    assert run.align & ui.engine.RUN_CLIP_INDEX != 0
+    let index = std.simd.f32x4.to_array(run.clip)[0].to_bits().to_u64()
+    assert index < frame.clips.len()
+    let clip = frame.clips[index]
+    let box = std.simd.f32x4.to_array(clip.rect)
+    assert (box[0] - capsule.x).abs() < 0.001 && box[1] == capsule.y
+    assert (box[2] - capsule.w).abs() < 0.001 && box[3] == capsule.h
+    assert std.simd.f32x4.to_array(clip.radii) == [13.5, 13.5, 13.5, 13.5]
+}
+
+priv fn expect_clipped_title(app: SidebarTest, frame: ui.engine.FrameBuffers, order: StripPaintOrder, title: str) {
+    let button = strip_key().child(title)
+    let copy = strip_highlight().child("labels").child(title)
+    let label = copy.child("label")
+    let original = app.rect(button)
+    let visible = app.rect(copy)
+    assert (visible.x - original.x).abs() < 0.001 && visible.y == original.y
+    assert visible.w == original.w && visible.h == original.h
+    assert declared_text(app.scene, label) == title
+    assert app.scene.control(copy) is .None && app.scene.a11y.node(label) is .None
+
+    let capsule = app.rect(strip_face())
+    let x = (std.num.max(capsule.x, original.x) + std.num.min(capsule.right(), original.right())) * 0.5
+    let hit = app.scene.pick(.Control, x, app.middle(button))
+    assert hit is .Some(pick) && pick.target.owner.key == button.bits
+
+    let .Some(base) = strip_run(app, frame, button.child("label")) else { assert false; return }
+    let .Some(lit) = strip_run(app, frame, label) else { assert false; return }
+    assert base.face == ui.FACE_REGULAR && text_band(base) < order.surface
+    assert lit.face == ui.FACE_SEMIBOLD && text_band(lit) >= order.tint
+    let secondary = ui.rgb_bytes(sidebar_detail(app.state.colors, false))
+    let primary = ui.rgb_bytes(app.state.colors.label)
+    assert base.rgba == [secondary[0], secondary[1], secondary[2], 255u8]
+    assert lit.rgba == [primary[0], primary[1], primary[2], 255u8]
+    expect_capsule_clip(frame, lit, capsule)
+}
+
+test "the moving capsule clips both semibold titles while selection and hit targets stay on the real tabs" {
+    for dark in [false, true] {
+        let app = strip_scene(dark, 2.0)
+        let files = strip_key().child("Files")
+        let links = strip_key().child("Links")
+        let start = app.rect(files)
+        let end = app.rect(links)
+        app.input(.Focus { id: files })
+        app.input(.Key { key: .Left })
+        assert app.scene.focused() == links && app.state.files_panel.section == .Links
+        assert app.scene.a11y.node(links) is .Some(tab) && tab.flags & ui.SELECTED != 0
+        assert app.rect(strip_face()) == start
+
+        app.strip_tick(60)
+        let spring = motion.Spring { duration: 0.28, bounce: 0.0 }
+        let x = motion.sample(spring, start.x, 0.0, end.x, 0.06)
+        let width = motion.sample(spring, start.w, 0.0, end.w, 0.06)
+        let face = app.rect(strip_face())
+        assert (face.x - x.x).abs() < 0.001 && (face.w - width.x).abs() < 0.001
+        assert face.x < start.x && face.right() > start.x
+        assert app.rect(strip_highlight()) == face
+        let frame = strip_frame(app)
+        let order = strip_paint_order(frame, face)
+        expect_clipped_title(app, frame, order, "Links")
+        expect_clipped_title(app, frame, order, "Files")
+        let folder = strip_highlight().child("labels").child("Files").child("slot").child("icon")
+        assert app.rect(folder).x < face.right()
+        expect_mark(app.scene, folder, "folder", 10.0, 2, .Some(app.state.colors.label))
+
+        app.input(.Key { key: .Right })
+        assert app.scene.focused() == files && app.rect(strip_face()) == face
+        app.strip_tick(100)
+        let back = motion.sample(spring, x.x, x.v, start.x, 0.04)
+        assert (app.rect(strip_face()).x - back.x).abs() < 0.001
+        app.strip_tick(1000)
+        assert app.rect(strip_face()) == start
+        assert app.style(files.child("label")).font.face == ui.FACE_SEMIBOLD
+        app.strip_tick(1050)
+        let .Some(fading) = app.style(strip_highlight()).bg else { assert false; return }
+        assert fading.a > 0.0 && fading.a < 0.12
+        app.strip_tick(1600)
+        assert app.scene.rect_of(strip_highlight()) is .None
+    }
+}
+
+test "a stationary press lights the capsule until cancellation even with Reduce Motion" {
+    let app = strip_scene(true)
+    app.state.pulse.reduced = true
+    app.scene.invalidate()
+    app.redraw()
+    let files = app.rect(strip_key().child("Files"))
+    app.input(.Down { x: files.x + files.w * 0.5, y: files.y + files.h * 0.5 })
+    assert app.rect(strip_highlight()) == files
+    assert app.style(strip_highlight()).bg == .Some(ui.Color.from_rgb(0xffffff, 0.12))
+    app.input(.Cancel)
+    assert app.scene.rect_of(strip_highlight()) is .None
+    assert app.state.files_panel.read.wanted.is_empty()
+}
+
+test "reducing motion mid-reveal settles the selection, viewport and scroll controls together" {
+    let info = strip_key().child("Info")
+    let next = strip_root().child("next").child("edge").child("inset").child("scroll").child("button")
+    for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
+        let app = strip_scene()
+        let start = app.rect(info)
+        let leading = app.rect(strip_root()).x + 10.0
+        select_section(mut app.state.files_panel, .Info)
+        app.scene.invalidate()
+        app.redraw()
+        app.strip_tick(60)
+        assert app.rect(info).x > start.x && app.rect(info).x < leading
+        assert app.rect(strip_face()) != app.rect(info)
+
+        if pref == .Full { app.state.pulse.reduced = true }
+        else { app.scene.prefer(pref) }
+        app.scene.invalidate()
+        app.redraw()
+        assert app.rect(info).x == leading && app.rect(strip_face()) == app.rect(info)
+        assert app.scene.rect_of(strip_highlight()) is .None
+        assert app.scene.rect_of(strip_root().child("previous")) is .None
+        assert app.scene.control(next) is .Some
+
+        app.input(.Activate { id: next })
+        let .Some(page) = app.state.files_panel.strip else { assert false; return }
+        assert page.target.offset > 0.0 && app.rect(info).x == leading - page.target.offset
+        assert app.rect(strip_face()) == app.rect(info)
+        assert app.state.files_panel.section == .Info
+    }
+}

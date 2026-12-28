@@ -5,17 +5,19 @@ fn source_port(route: str, line: u64) -> ui.Id {
     center_id().child("document").child(key)
 }
 
-fn current_find_row(port: ui.Id, source: bool, hit: FindHit) -> ui.Id {
-    let row = port.index(hit.row)
-    if !source {
-        row = row.child("answer").child("body").index(hit.block)
-        row = match hit.role {
-            .List => row.child("item")
-            .Quote => row.child("quote")
-            .Fence => row.child("code").child("source").index(hit.part)
-            _ => row
-        }
+fn answer_location(row: ui.Id, hit: FindHit) -> ui.Id {
+    let block = row.child("answer").child("body").index(hit.block)
+    match hit.role {
+        .List => block.child("item")
+        .Quote => block.child("quote")
+        .Fence => block.child("code").child("source").index(hit.part)
+        _ => block
     }
+}
+
+fn current_find_row(port: ui.Id, source: bool, hit: FindHit) -> ui.Id {
+    let line = port.index(hit.row)
+    let row = if source { line } else { answer_location(line, hit) }
     row.child("marked").child("current")
 }
 

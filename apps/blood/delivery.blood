@@ -137,6 +137,7 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
     if s.active_draft == .Some(i) && result != .Blocked {
         s.reader.refresh = true
         s.reader.rechecks = 0
+        s.reader.stale_reads = 0
     }
 }
 
@@ -192,9 +193,22 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, can_re
     }
 }
 
+fn initial_chat_poll(s: State) -> bool {
+    if !can_schedule_chat(s.reader) || !can_follow_chat(s) { return false }
+    s.reader.reply is .Some(page) && page.following
+}
+
+priv fn can_schedule_chat(reader: Reader) -> bool {
+    !reader.scheduled && !reader.refresh && reader.stale_reads < 160
+}
+
+priv fn can_follow_chat(s: State) -> bool {
+    !s.reader.pending && s.flight is .None && s.active_draft is .Some && editable(s, s.active_draft, .None)
+}
+
 fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !can_follow_chat(s) { return }
     let .Some(i) = s.active_draft else { return }
-    if s.reader.pending || s.flight is .Some || !editable(s, .Some(i), .None) { return }
     let .Some(page) = s.reader.reply else { return }
     let watching = page.following
     if s.drafts[i].delivery is .Some(out) {
@@ -209,7 +223,7 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
             watching = watching || s.reader.rechecks < 12
         }
     }
-    if !watching || s.reader.scheduled || s.reader.rechecks >= 160 { return }
+    if !watching || !can_schedule_chat(s.reader) { return }
     s.reader.scheduled = true
     let ms: i64 = if s.reader.rechecks < 4 { 450 } else if s.reader.rechecks < 12 { 1100 } else { 3000 }
     cmds.after(std.time.millis(ms), .CheckChat { generation: s.generation })

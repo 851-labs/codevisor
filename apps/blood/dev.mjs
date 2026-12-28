@@ -1,12 +1,11 @@
 import { spawnSync } from "node:child_process"
-import { createHash } from "node:crypto"
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { frameEnvironment } from "../desktop/dev-settings.mjs"
 import { filePalette, harnessArt, pageArt } from "./artwork.mjs"
-import { parseBuildArgs, testClient } from "./dev-build.mjs"
+import { developmentBundleId, parseBuildArgs, testClient } from "./dev-build.mjs"
 import { generalPreferences } from "./general-preferences.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
@@ -17,7 +16,6 @@ import { windowsCompile } from "./windows-build.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const tool = process.env.BLOOD_BIN || "blood"
-const bundleId = createHash("sha256").update(cwd).digest("hex").slice(0, 12)
 const [command = "run", ...options] = process.argv.slice(2)
 const launch = command === "run" || command === "frame"
 let frames = {}
@@ -87,7 +85,7 @@ function executable() {
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>Codevisor Blood</string>
-  <key>CFBundleIdentifier</key><string>com.851labs.Codevisor.Blood.Development.${bundleId}</string>
+  <key>CFBundleIdentifier</key><string>${developmentBundleId(cwd, build)}</string>
   <key>CFBundleName</key><string>Codevisor Blood</string>
   <key>CFBundleIconFile</key><string>Preview.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>

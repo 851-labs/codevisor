@@ -8,16 +8,50 @@ fn section_ink(s: State) -> u32 {
     if s.bots { s.colors.secondary_label } else { inspector_ink(s.colors) }
 }
 
+@derive(Copy) struct InspectorRowInk {
+    active: bool
+    strong: bool
+    joined: bool
+    fill: u32
+    style: ui.StyleId
+}
+
+fn inspector_row_ink(s: State, i: u64, opacity: f32, mut v: ui.View<Msg>) -> InspectorRowInk {
+    let p = s.files_panel
+    let active = file_selected(p.selection, p.rows[i].tab.id)
+    let strong = active && !p.focus.is_empty()
+    let fill = if strong { s.colors.focused_file } else { s.colors.list_selection }
+    let bg = if active { ink(fill) } else { ui.Color.clear() }
+    let hover = if active { bg } else { ink(s.colors.hover) }
+
+    let before = active && i > 0 && file_selected(p.selection, p.rows[i - 1].tab.id)
+    let joined = active && i + 1 < p.rows.len() && file_selected(p.selection, p.rows[i + 1].tab.id)
+    let radius: f32 = if active { 6.0 } else { 8.5 }
+    let top = if before { 0.0 } else { radius }
+    let bottom = if joined { 0.0 } else { radius }
+    let corners = ui.CornerRadii.new(top, top, bottom, bottom)
+    let style = v.style(ui.Style {
+        radii: .Some(corners), bg: .Some(bg), hover_bg: .Some(hover), clip_children: true, opacity
+    })
+    InspectorRowInk { active, strong, joined, fill, style }
+}
+
 fn inspector_disclosure(s: State, row: FileRow, strong: bool, secondary: u32, mut v: ui.View<Msg>) {
     let tint = if strong { 0xffffffu32 } else { secondary }
     let side = 10.0f32
     v.row("disclosure", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center }) { mut v =>
         if row.tab.kind != "folder" { return }
-        if s.files_panel.read.wanted == row.tab.id {
+        let expanded = folder_expanded(s.files_panel, row)
+        let angle = disclosure_angle(s, mut v, "arrow", expanded, SWIFT_REFLOW)
+        if inspector_slow(s.files_panel, row.tab.id) {
             ui.kit.spinner(mut v, "busy", side, ink(tint))
             return
         }
-        let name = if row.expanded { "chevron.down" } else { "chevron.right" }
+        if angle != disclosure_target(expanded) {
+            disclosure_mark(mut v, "arrow", angle, 9.5, side, tint)
+            return
+        }
+        let name = if expanded { "chevron.down" } else { "chevron.right" }
         weighted_symbol(mut v, "arrow", name, 9.5, side, 2, tint)
     }
 }

@@ -94,11 +94,8 @@ function tag(attributes, body = "private") {
 
 test("Swift quotes with a sent time and literal comparisons keep their UTF-8 ranges", () => {
   const original = { ...message, id: answerId, text: "a < b\n\t&& c > d <T>" }
-  const reply = userMessage(
-    '🌿 <codevisor-quote role="assistant" message="79E4D51C-FFC4-499E-AA84-7C76A899D81E" ' +
-      sent +
-      ">a < b\n\t&& c > d <T></codevisor-quote> please"
-  )
+  const header = 'role="assistant" message="' + answerId.toUpperCase() + '" ' + sent
+  const reply = userMessage("🌿 " + tag(header, original.text) + " please")
   const page = conversation(session, { session, items: [original, reply] })
   assert.deepEqual(page.lines[1], {
     user: true,
@@ -129,11 +126,8 @@ test("legacy blocks join with a space before a quote and one newline before pros
 test("quote targets bind only to a unique earlier visible message with the same role", () => {
   const id = answerId
   const original = { ...message, id, text: "A & B" }
-  const quote =
-    '<codevisor-quote role="assistant" message="' +
-    id.toUpperCase() +
-    '">A &amp; B</codevisor-quote>'
-  const reply = { ...message, role: "user", text: "🌿 " + quote + " then " + quote }
+  const quote = tag('role="assistant" message="' + id.toUpperCase() + '"', "A &amp; B")
+  const reply = userMessage("🌿 " + quote + " then " + quote)
   const badges = quotesFor([original, reply])
   assert.equal(badges.length, 2)
   const bytes = Buffer.from("🌿 “A & B” then “A & B”")
@@ -162,11 +156,11 @@ test("equal truncated titles resolve by role even beside identical plain text", 
   const prefix = "e\u0301".repeat(79) + "👩🏽‍💻"
   const label = prefix + "…"
   const literal = "“" + label + "” "
-  const user = { ...userMessage("question"), id: promptId, messageId: answerId }
-  const assistant = { ...message, id: answerId }
   const shared = 'message="' + answerId.toUpperCase() + '"'
   const one = tag(sent + " " + shared + ' role="user"', prefix + " private one")
-  const two = tag(shared + ' role="assistant"', prefix + " private two")
+  const two = tag(shared + ' role="assistant"', prefix + "\t&amp;  two")
+  const user = { ...userMessage(one), id: promptId, messageId: answerId }
+  const assistant = { ...message, id: answerId, text: "before " + prefix + "\n& two after" }
   const reply = userMessage(literal + one + " 再 " + two)
 
   const { lines } = conversation(session, { session, items: [user, assistant, reply] })
@@ -178,17 +172,35 @@ test("equal truncated titles resolve by role even beside identical plain text", 
     seconds: -1,
     text: literal + "“" + label + "” 再 “" + label + "”",
     quotes: [
-      { start, end: start + width, label, source: promptId },
-      { start: next, end: next + width, label, source: answerId }
+      { start, end: start + width, label, source: promptId, truncated: true },
+      { start: next, end: next + width, label, source: answerId, excerpt: prefix + " & two" }
     ]
   })
+  assert.equal(JSON.stringify(lines).includes("private one"), false)
+  assert.equal(quotesFor([assistant, reply, assistant])[1].excerpt, undefined)
+})
+
+test("excerpts share 4096 UTF-8 bytes across replies without clipping or losing sources", () => {
+  const half = "🌿".repeat(512)
+  const source = { ...message, id: answerId, text: half + half + "!" }
+  const reply = (body) => userMessage(tag('role="assistant" message="' + answerId + '"', body))
+  const items = [source, reply(source.text), reply(half), reply(half), reply(half)]
+  const { lines } = conversation(session, { session, items })
+  const marks = lines.slice(1).map((line) => line.quotes[0])
+  assert.deepEqual(
+    marks.map((mark) => mark.excerpt),
+    [undefined, half, half, undefined]
+  )
+  assert.deepEqual(
+    marks.map((mark) => mark.truncated),
+    [true, undefined, undefined, true]
+  )
+  assert.ok(marks.every((mark) => mark.source === answerId))
 })
 
 test("an escaped user message alias binds only to a unique earlier revealable row", () => {
   const user = { ...userMessage("mine"), id: promptId, messageId: 'out&">7' }
-  const reply = userMessage(
-    '<codevisor-quote role="user" message="OUT&amp;&quot;>7">mine</codevisor-quote>'
-  )
+  const reply = userMessage(tag('role="user" message="OUT&amp;&quot;>7"', "mine"))
   const mark = { start: 0, end: 10, label: "mine" }
   const { lines } = conversation(session, { session, items: [user, reply] })
   assert.deepEqual(lines[1].quotes, [{ ...mark, source: promptId }])

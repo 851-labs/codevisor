@@ -1,0 +1,107 @@
+namespace codevisor
+
+priv fn expect_quote_fragment(hit: FindHit, role: Role, block: u64, part: u64, start: u64, end: u64) {
+    assert hit.row == 0 && hit.role == role
+    assert hit.block == block && hit.part == part
+    assert hit.span == FindRange { start, end }
+}
+
+test "an assistant quote uses visible UTF-8 offsets across styles and keeps identifiers literal" {
+    let line = Line {
+        user: false, message: "m-7", detail: "background work"
+        text: "π **read_me** [Café](hidden.md) `emit(id:)` now"
+    }
+    let hits = quote_fragments(line, "read_me Café emit(id:)")
+    assert hits.len() == 1
+    expect_quote_fragment(hits[0], .Paragraph, 0, 0, 3, 26)
+    assert hits[0].message == ui.key("find-message").child("m-7")
+
+    for missing in ["hidden.md", "**read_me**", "background work", "read_Me", "Cafe", "emit(id)"] {
+        assert quote_fragments(line, missing).is_empty()
+    }
+}
+
+test "a quote crosses rendered blocks and skips rules and blank fence lines without renumbering" {
+    let prose = "# Lead π\n\n---\n\n- [API](private.md)\n> says **hello**"
+    let code = "~~~swift\n  let user_id = 4\n\n\tprint(user_id)\n~~~"
+    let line = Line { user: false, text: "${prose}\n\n${code}\n\nDone here" }
+    let hits = quote_fragments(line, "π API says hello let user_id = 4 print(user_id) Done")
+    assert hits.len() == 6
+    expect_quote_fragment(hits[0], .Heading, 0, 0, 5, 7)
+    expect_quote_fragment(hits[1], .List, 2, 0, 0, 3)
+    expect_quote_fragment(hits[2], .Quote, 3, 0, 0, 10)
+    expect_quote_fragment(hits[3], .Fence, 4, 0, 0, 17)
+    expect_quote_fragment(hits[4], .Fence, 4, 2, 0, 15)
+    expect_quote_fragment(hits[5], .Paragraph, 5, 0, 0, 4)
+
+    for missing in ["πAPI", "API says hello swift", "4print", "user_id)Done", "---"] {
+        assert quote_fragments(line, missing).is_empty()
+    }
+}
+
+test "a partial fence quote keeps Markdown literal and clips each endpoint to its code line" {
+    let line = Line { user: false, text: "```md\n\n🙂 **raw**\n\tfoo.bar()\n```" }
+    let hits = quote_fragments(line, "**raw** foo.bar")
+    assert hits.len() == 2
+    expect_quote_fragment(hits[0], .Fence, 0, 1, 5, 12)
+    expect_quote_fragment(hits[1], .Fence, 0, 2, 0, 8)
+    assert quote_fragments(line, "raw foo.bar").is_empty()
+}
+
+test "user quotes preserve literal Markdown and count blank lines and CRLF without painting separators" {
+    let line = Line { user: true, text: "unused\nπ **id**\r\n\n\tCafé\u{a0}\u{a0}值 tail" }
+    let hits = quote_fragments(line, "**id** Café 值")
+    assert hits.len() == 2
+    expect_quote_fragment(hits[0], .Paragraph, 0, 1, 3, 9)
+    expect_quote_fragment(hits[1], .Paragraph, 0, 3, 0, 13)
+    assert quote_fragments(line, "id Café").is_empty()
+}
+
+test "the first exact quote wins over an earlier folded occurrence" {
+    let line = Line { user: false, text: "one\n\ntwo\n\n**one** two one two" }
+    let hits = quote_fragments(line, "one two")
+    assert hits.len() == 1
+    expect_quote_fragment(hits[0], .Paragraph, 2, 0, 0, 7)
+}
+
+test "folded quotes map mixed whitespace back to the first original byte range" {
+    let line = Line { user: true, text: "🌿 a\t \u{a0}b a   b" }
+    let hits = quote_fragments(line, "\u{2003}a\r\nb\u{a0} ")
+    assert hits.len() == 1
+    expect_quote_fragment(hits[0], .Paragraph, 0, 0, 5, 11)
+}
+
+test "partial graphemes do not hide a later complete quote" {
+    let line = Line { user: true, text: "👩🏽‍💻 e\u{301} 👩 e" }
+    let emoji = quote_fragments(line, "👩")
+    let letter = quote_fragments(line, "e")
+    assert emoji.len() == 1 && letter.len() == 1
+    expect_quote_fragment(emoji[0], .Paragraph, 0, 0, 20, 24)
+    expect_quote_fragment(letter[0], .Paragraph, 0, 0, 25, 26)
+    assert quote_fragments(line, "\u{301}").is_empty()
+}
+
+test "blank excerpts and missing or changed message text never reuse a quote hit" {
+    let line = Line { user: false, message: "same", text: "before   after" }
+    assert quote_fragments(line, "before").len() == 1
+    for blank in ["", "   ", "\t\r\n\u{a0}"] {
+        assert quote_fragments(line, blank).is_empty()
+    }
+    line.text = "after"
+    assert quote_fragments(line, "before").is_empty()
+    line.notice = true
+    assert quote_fragments(line, "after").is_empty()
+}
+
+test "a long quote with overlapping prefixes reaches the final distinguishing character" {
+    let count = 8192u64
+    let width = 1024u64
+    let line = Line { user: true, text: std.text.repeat("a\u{a0}", count) }
+    line.text.push("z")
+    let excerpt = std.text.repeat("a ", width)
+    excerpt.push("z")
+
+    let hits = quote_fragments(line, excerpt)
+    assert hits.len() == 1
+    expect_quote_fragment(hits[0], .Paragraph, 0, 0, (count - width) * 3, count * 3 + 1)
+}

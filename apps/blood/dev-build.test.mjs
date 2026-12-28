@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 
 import { parseFrameArgs } from "../desktop/dev-settings.mjs"
-import { buildPlan, parseBuildArgs, testClient } from "./dev-build.mjs"
+import { buildPlan, developmentBundleId, parseBuildArgs, testClient } from "./dev-build.mjs"
 import { frameOptions, frameWorktree } from "./frame.mjs"
 
 function harness(failure) {
@@ -66,6 +66,24 @@ test("development and optimized binaries have separate locations and build flags
     directory: "build-dev",
     args: ["--frozen", "build", "--dev"]
   })
+})
+
+test("Mac development bundles keep the preview, normal client and checkout identities separate", () => {
+  const ids = new Set()
+  for (const cwd of ["/Users/test/project/", "/Users/test/project two/"]) {
+    for (const dev of [true, false]) {
+      const options = { dev: { type: "boolean" } }
+      const args = dev ? ["--dev"] : []
+      const id = (command) => developmentBundleId(cwd, parseBuildArgs(command, args, options).build)
+      assert.equal(id("frame"), id("run"))
+      assert.equal(id("build"), id("run"))
+      for (const command of ["run", "preview"]) {
+        assert.match(id(command), /^com\.851labs\.Codevisor\.Blood\.Development\.[a-f0-9]{12}$/)
+        ids.add(id(command))
+      }
+    }
+  }
+  assert.equal(ids.size, 8)
 })
 
 test("build flags stay outside mode-specific frame options", (t) => {
