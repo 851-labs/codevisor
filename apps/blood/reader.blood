@@ -1,6 +1,8 @@
 namespace codevisor
 
 struct Reader {
+    raster: bool = false
+    photo: FileImage = FileImage {}
     blank: Option<TabPage> = .None
     line: u64 = 0
     wanted: str = ""
@@ -29,6 +31,8 @@ fn Reader.set_target(mut r: Reader, move value: str) {
 fn request(mut s: State) {
     leave_split(mut s)
     s.reader.blank = .None
+    s.reader.raster = false
+    s.reader.photo = FileImage {}
     defer reopen_split(mut s)
     s.sources.interaction = SourceInteraction {}
     record_destination(mut s)
@@ -70,6 +74,7 @@ fn request(mut s: State) {
         let tab = s.navigation.workspaces[i].tabs[j]
         if tab.kind == "file" || tab.kind == "chat" || tab.kind == "new-tab" || tab.kind == "side" {
             s.reader.wanted = tab.id.clone()
+            s.reader.raster = tab.kind == "file" && tab.raster
             if tab.kind == "new-tab" { install_tab_page(mut s) }
         }
     } else if s.navigation.workspaces[i].home is .Some(home) {
@@ -88,7 +93,8 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
                 return
             }
             if !r.superseded {
-                let keep = r.reply is .Some(old) && old.ok && old.route == r.target() &&
+                if r.raster { r.photo = FileImage {} }
+                let keep = !r.raster && r.reply is .Some(old) && old.ok && old.route == r.target() &&
                     (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor)
                 if !r.earlier.is_empty() {
                     r.earlier_error = keep || !reply.ok || reply.route != r.target() || reply.before == r.earlier
@@ -96,7 +102,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
                     r.earlier = ""
                     if r.earlier_error { return }
                 }
-                if !keep && reply.route == r.target() {
+                if !keep && reply.route == r.target() && (!r.raster || (reply.ok && valid_picture(reply.picture))) {
                     r.reply = .Some(move reply)
                 } else if !keep {
                     r.reply = .Some(Reply { route: r.target().to_owned(), ok: false })
@@ -106,7 +112,8 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
     }
     if !r.pending && !r.target().is_empty() && (r.reply is .None || r.refresh) {
         r.refresh = false
-        let query = if r.earlier.is_empty() { r.target().to_owned() } else { "${r.target()}:${r.earlier}" }
+        let query = if r.raster { "@workspace-picture:${r.target()}" }
+            else if r.earlier.is_empty() { r.target().to_owned() } else { "${r.target()}:${r.earlier}" }
         r.pending = requests.try_send(move query) is .Ok
         if !r.pending && !r.earlier.is_empty() {
             r.earlier_error = true
@@ -114,7 +121,10 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
             return
         }
         r.superseded = false
-        if !r.pending { r.reply = .Some(Reply { route: r.target().to_owned(), ok: false }) }
+        if !r.pending {
+            r.photo = FileImage {}
+            r.reply = .Some(Reply { route: r.target().to_owned(), ok: false })
+        }
     }
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
 }

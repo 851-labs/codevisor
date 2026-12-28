@@ -96,7 +96,7 @@ impl Viewer {
             }))
             .child(content)
             .when_else(
-                zoom.lightbox,
+                zoom.lightbox || self.request.kind == Kind::Image,
                 |view| self.accessible_image(view, size, cx),
                 |view| view.child(self.controls(size, cx)),
             )
@@ -196,7 +196,7 @@ impl Viewer {
             cx.notify();
             return;
         }
-        let Phase::Picture(image) = &self.phase else {
+        let Phase::Picture { image, .. } = &self.phase else {
             return;
         };
         if !event.keystroke.modifiers.secondary(cx) {

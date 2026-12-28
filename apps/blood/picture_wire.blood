@@ -71,20 +71,26 @@ fn accept_picture(mut s: State, revision: u64, move data: PictureData) {
 
 fn update_picture(mut s: State, mut window: ui.Window) needs { ui.WindowHost } {
     if !showing_picture(s) || s.lightbox.data.pixels.is_empty() { return }
-    let image = window.upload_image(s.lightbox.data.pixels, s.lightbox.data.width, s.lightbox.data.height)
+    let image = upload_picture(s.lightbox.data, mut s.lightbox.levels, mut window)
     s.lightbox.data.pixels = []
+    s.lightbox.data.levels = []
+    s.lightbox.image = image
+    s.lightbox.failed = image.is_none()
+}
+
+fn upload_picture(data: PictureData, mut levels: Vec<PhotoLayer>, mut window: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
+    if !valid_picture(data) { return ui.ImageId.none() }
+    let image = window.upload_image(data.pixels, data.width, data.height)
     if !image.is_none() {
-        for layer in s.lightbox.data.levels {
+        for layer in data.levels {
             if layer.pixels.len() != layer.width * layer.height * 4 { break }
             let texture = window.upload_image(layer.pixels, layer.width, layer.height)
             if texture.is_none() { break }
             let edge = std.num.max(layer.width, layer.height).to_f32()
-            s.lightbox.levels.push(PhotoLayer { edge, texture })
+            levels.push(PhotoLayer { edge, texture })
         }
     }
-    s.lightbox.data.levels = []
-    s.lightbox.image = image
-    s.lightbox.failed = image.is_none()
+    image
 }
 
 fn picture_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {

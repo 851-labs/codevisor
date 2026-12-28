@@ -105,6 +105,8 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
                 v.col("side", ui.Box { h: .Fill, align: .Center }) { mut v =>
                     side_launcher(s, k, width, true, mut v)
                 }
+            } else if tab.raster {
+                file_image_view(s, pair.peer, tab, width, true, mut v)
             } else if pair.peer.reply is .Some(page) && page.ok && page.route == tab.id {
                 if tab.kind == "file" {
                     if peer_source(s, pair, page) is .Some(i) {

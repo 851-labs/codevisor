@@ -42,7 +42,9 @@ impl Desk {
         if let Some(id) = spec.archive {
             return self.open_archive_frame(id, window, cx);
         }
-        if let Some(right) = spec.file_layout() {
+        if let Some(image) = &spec.open_image {
+            self.open_image_frame(spec, image, window, cx)?;
+        } else if let Some(right) = spec.file_layout() {
             self.open_split_frame(spec, right, window, cx)?;
         } else if let Some(tab) = spec.tab_layout() {
             self.open_new_tab_frame(spec, tab, window, cx)?;

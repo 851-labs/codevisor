@@ -12,13 +12,28 @@ extern service GestureHost {
 }
 
 @derive(Copy) struct GestureViewport {
+    file: bool = false
+    covered: Option<ui.Rect> = .None
     rect: ui.Rect
     scale: f32
 }
 
+priv fn gesture_revision(s: State) -> Option<u64> {
+    if showing_picture(s) {
+        if !s.lightbox.more && !s.lightbox.failed && !s.lightbox.image.is_none() &&
+           s.lightbox.data.width > 0 && s.lightbox.data.height > 0 { return .Some(s.lightbox.revision) }
+        return .None
+    }
+    if s.reader.raster && !s.reader.photo.image.is_none() && viewing_file(s) && s.menu == .Closed &&
+       s.drawer == .Closed && s.settings.prompt == .None && s.closing is .None {
+        return .Some(std.u64.MAX - s.generation)
+    }
+    .None
+}
+
 fn begin_gestures(window: ui.Window, s: State) -> Option<u64> needs { GestureHost } {
-    if !window.is_open() || !accepts_gestures(s) { return .None }
-    let revision = s.lightbox.revision
+    if !window.is_open() { return .None }
+    let .Some(revision) = gesture_revision(s) else { return .None }
     if GestureHost.begin(window.host_handle(), revision) == 0 { return .None }
     .Some(revision)
 }
@@ -47,38 +62,44 @@ fn stop_gestures(window: ui.Window) needs { GestureHost } {
 }
 
 fn gesture_viewport(s: State, scene: ui.Scene<Msg>, revision: u64, scale: f32) -> Option<GestureViewport> {
-    if !accepts_gestures(s) || s.lightbox.revision != revision { return .None }
+    if gesture_revision(s) != .Some(revision) { return .None }
     if !std.f32.is_finite(scale) || scale <= 0.0 { return .None }
-    let .Some(rect) = scene.rect_of(lightbox_id().child("viewport")) else { return .None }
-    .Some(GestureViewport { rect, scale })
+    let file = !showing_picture(s)
+    let id = if file { center_id().child("document").child("image") } else { lightbox_id().child("viewport") }
+    let .Some(rect) = scene.rect_of(id) else { return .None }
+    let covered: Option<ui.Rect> = if file && s.split is .Some(pair) && pair.floating is .Some(card) && !card.active(pair) {
+        scene.rect_of(pane_group_id().child("peer").child("leaf"))
+    } else { .None }
+    .Some(GestureViewport { rect, scale, file, covered })
 }
 
 fn apply_picture_gesture(mut s: State, mut scene: ui.Scene<Msg>, viewport: GestureViewport, x: f32, y: f32, action: PictureGesture) {
     let port = viewport.rect
     let px = x / viewport.scale
     let py = y / viewport.scale
-    if !port.contains(px, py) { return }
+    if !port.contains(px, py) || (viewport.covered is .Some(card) && card.contains(px, py)) { return }
 
     let view = ui.Size { w: port.w, h: port.h }
-    let photo = picture_size(s.lightbox)
-    let local_x = px - port.x
-    let local_y = py - port.y
-    match action {
-        .Pinch { magnification } => {
-            if !std.f32.is_finite(magnification) || magnification == 0.0 { return }
-            pinch_zoom(mut s.lightbox.zoom, view, photo, local_x, local_y, magnification)
-        }
-        .SmartZoom => {
-            let next = ImageZoom { position: s.lightbox.zoom.position }
-            adjust_zoom(mut next, view, photo, .Toggle { x: local_x, y: local_y })
-            if next.drag is .Some { return }
-            s.lightbox.zoom = move next
-        }
+    let photo = if viewport.file { s.reader.photo.size } else { picture_size(s.lightbox) }
+    if viewport.file {
+        apply_gesture(mut s.reader.photo.zoom, view, photo, px - port.x, py - port.y, action)
+    } else {
+        apply_gesture(mut s.lightbox.zoom, view, photo, px - port.x, py - port.y, action)
     }
     scene.invalidate()
 }
 
-priv fn accepts_gestures(s: State) -> bool {
-    showing_picture(s) && !s.lightbox.more && !s.lightbox.failed && !s.lightbox.image.is_none() &&
-        s.lightbox.data.width > 0 && s.lightbox.data.height > 0
+priv fn apply_gesture(mut zoom: ImageZoom, view: ui.Size, photo: ui.Size, local_x: f32, local_y: f32, action: PictureGesture) {
+    match action {
+        .Pinch { magnification } => {
+            if !std.f32.is_finite(magnification) || magnification == 0.0 { return }
+            pinch_zoom(mut zoom, view, photo, local_x, local_y, magnification)
+        }
+        .SmartZoom => {
+            let next = ImageZoom { position: zoom.position }
+            adjust_zoom(mut next, view, photo, .Toggle { x: local_x, y: local_y })
+            if next.drag is .Some { return }
+            zoom = move next
+        }
+    }
 }

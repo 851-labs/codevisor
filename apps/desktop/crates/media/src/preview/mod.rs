@@ -1,6 +1,7 @@
 mod canvas;
 mod device;
 mod fitted;
+mod frame;
 mod frames;
 mod kind;
 mod load;
@@ -24,6 +25,7 @@ mod platform;
 mod platform;
 
 pub use device::DeviceFile;
+pub use frame::check_frame_image;
 pub use frames::VideoFrame;
 pub use kind::{Kind, typed_name};
 pub use load::{Request, bytes, fetch, inline, png_poster, poster_url, thumbnail};
@@ -75,7 +77,10 @@ enum Phase {
     Loading {
         _task: Task<()>,
     },
-    Picture(Arc<RenderImage>),
+    Picture {
+        image: Arc<RenderImage>,
+        frame_bytes: Option<u64>,
+    },
     Model(Box<dyn ModelSurface>, Option<model::Asset>),
     Mesh(model::Software),
     Native(platform::View),
@@ -123,7 +128,11 @@ impl Viewer {
         image: Arc<RenderImage>,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with_phase(Source::Server(client), request, Phase::Picture(image), cx)
+        let phase = Phase::Picture {
+            image,
+            frame_bytes: None,
+        };
+        Self::with_phase(Source::Server(client), request, phase, cx)
     }
 
     fn with_phase(source: Source, request: Request, phase: Phase, cx: &mut Context<Self>) -> Self {
@@ -132,7 +141,7 @@ impl Viewer {
             if let Phase::Mesh(scene) = &viewer.phase {
                 cx.drop_image(scene.image.clone(), None);
             }
-            if let Phase::Picture(image) = &viewer.phase {
+            if let Phase::Picture { image, .. } = &viewer.phase {
                 cx.drop_image(image.clone(), None);
             }
             #[cfg(not(target_os = "macos"))]
@@ -166,7 +175,14 @@ impl Viewer {
             request.load(source),
             move |this, result, window, cx| {
                 let phase = result.and_then(|loaded| match loaded {
-                    Loaded::Picture(image) => Ok(Phase::Picture(image)),
+                    Loaded::Picture(image) => Ok(Phase::Picture {
+                        image,
+                        frame_bytes: None,
+                    }),
+                    Loaded::FrameImage { image, bytes } => Ok(Phase::Picture {
+                        image,
+                        frame_bytes: Some(bytes),
+                    }),
                     Loaded::Model(asset) => asset.present(window, cx),
                     #[cfg(not(target_os = "macos"))]
                     Loaded::Local(file) if kind == Kind::Pdf => {
@@ -201,7 +217,7 @@ impl Viewer {
         if let Phase::Pdf(doc) = &self.phase {
             return doc.loaded();
         }
-        matches!(self.phase, Phase::Picture(_))
+        matches!(self.phase, Phase::Picture { .. })
             || matches!(self.phase, Phase::Native(_))
             || matches!(self.phase, Phase::Mesh(_))
             || matches!(&self.phase, Phase::Model(view, _) if view.ready())
@@ -220,14 +236,14 @@ impl Viewer {
 
     pub fn image(&self) -> Option<Arc<RenderImage>> {
         match &self.phase {
-            Phase::Picture(image) => Some(image.clone()),
+            Phase::Picture { image, .. } => Some(image.clone()),
             _ => None,
         }
     }
 
     pub fn markup_kind(&self) -> Option<Kind> {
         match &self.phase {
-            Phase::Picture(_) if self.request.kind.is_picture() => Some(self.request.kind),
+            Phase::Picture { .. } if self.request.kind.is_picture() => Some(self.request.kind),
             Phase::Model(view, _) if view.ready() => Some(Kind::Model),
             Phase::Mesh(_) => Some(Kind::Model),
             Phase::Native(view) if view.can_capture() => Some(self.request.kind),
@@ -311,7 +327,7 @@ impl Render for Viewer {
             Phase::Native(view) => view.element(cx),
             #[cfg(not(target_os = "macos"))]
             Phase::Pdf(doc) => doc.element(self, cx),
-            Phase::Picture(image) => self.picture(image.clone(), window.scale_factor(), cx),
+            Phase::Picture { image, .. } => self.picture(image.clone(), window.scale_factor(), cx),
         };
         column()
             .id("file-preview")

@@ -163,7 +163,11 @@ if (["check", "test", "lint"].includes(command)) {
         await renderFrame(binary, cwd, values, navigation, { open, metal, verify: client?.verify })
       } else {
         let page
-        if (values.tab !== undefined) page = await openTab(selectedTab(values, navigation), open)
+        if (values.tab !== undefined) {
+          const tab = selectedTab(values, navigation)
+          if (tab.raster) page = { ok: true, route: tab.id }
+          else page = await openTab(tab, open)
+        }
         const settings = generalPreferences(repo)
         const launchOptions = { navigation, page, ...settings.load() }
         if (values.attachment) {

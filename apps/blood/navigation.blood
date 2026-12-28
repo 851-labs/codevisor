@@ -21,6 +21,7 @@ namespace codevisor
     folder: str = ""
     preview: bool = false
     temporary: bool = false
+    raster: bool = false
     unsupported: bool = false
     previous: str = ""
     return_to: str = ""

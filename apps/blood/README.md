@@ -69,6 +69,8 @@ Media and Links show the first 60 items at most. They display file metadata and 
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
 
+Select a PNG, JPEG or WebP file in Files to open a read-only image preview. Double-click to zoom, then drag or scroll to pan. Pinch and smart zoom work on macOS. The reader checks the file and its checkout before and after loading the image. It accepts up to 32 MiB and 48 million pixels and fits the first frame to a maximum edge of 2,048 pixels. Zoom uses that decoded image.
+
 Use ⌘T to open New Tab in the current workspace. In an eligible chat or kept file, ⌘D opens the picker on the right and ⇧⌘D opens it below. Filter by typing, move with the arrows and press Return to choose. Escape clears the search or goes back one level. ⌘W closes the picker.
 
 Choose **Side Chat** to start a separate draft in the workspace’s verified checkout. Switching panes keeps its text, files, model and reasoning level. ⌘W asks before discarding unsent work. Drafts live in this window. **Open Chat** lists existing chats, and **File** browses the checkout. The standalone picker can also show existing browser and terminal summaries.
@@ -179,6 +181,12 @@ node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-s
 ```
 
 Add `--new-tab tab`, `--new-tab right` or `--new-tab below` to a worktree chat or file frame to capture the focused picker. Use `--side-chat tab`, `--side-chat right` or `--side-chat below` instead to show an empty draft in a verified workspace. These frames use a local layout and never start a session.
+
+For a registered workspace image, use `--worktree --tab "file:$PANE_ID"`. To preview another image in that file’s directory, use a visible filename without a path. The renderer creates a temporary tab in memory and checks the anchor and image again before publishing.
+
+```sh
+node apps/blood/dev.mjs frame --worktree --tab "file:$PANE_ID" --open-image chart.png --inspector --output tmp/evidence/image-blood.png
+```
 
 To capture a chat beside a file, use `node apps/blood/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-blood.png`. For two files, replace the session ID with `file:$LEFT_PANE_ID`. Choose distinct tabs in the same checkout. The left pane starts focused. Replace `--split-with` with `--float-with` to place the file over the focused pane. You can combine this with `--inspector`, `--hide-sidebar` and `--variant`.
 

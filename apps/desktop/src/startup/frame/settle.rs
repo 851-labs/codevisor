@@ -17,6 +17,18 @@ use tokio::runtime::Runtime;
 
 const READY_FRAMES: u8 = 4;
 
+impl Frame {
+    pub(super) fn frame_draft(&self) -> Option<FrameDraft<'_>> {
+        let text = self.draft.as_deref();
+        if self.bots
+            && let Some(path) = &self.attachment
+        {
+            return Some(FrameDraft::with_image(text, path));
+        }
+        text.map(FrameDraft::new)
+    }
+}
+
 #[derive(Default)]
 struct FrameWork {
     passes: u32,

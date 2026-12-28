@@ -36,7 +36,12 @@ fn toggle_preview(mut s: State, route: str) {
 }
 
 fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
-    if s.reader.reply is .Some(reply) && reply.ok && reply.route == tab.id && reply.document is .Some(raw) {
+    if tab.raster {
+        v.stack("document", ui.Box { h: .Fill }) { mut v =>
+            file_image_view(s, s.reader, tab, available, false, mut v)
+            if s.menu is .File { file_menu(s, tab, "", mut v) }
+        }
+    } else if s.reader.reply is .Some(reply) && reply.ok && reply.route == tab.id && reply.document is .Some(raw) {
         if source_index(s) is .Some(i) {
             let source = s.sources.docs[i].buffer.doc.to_str()
             document_body(s, tab, source, available, mut v)

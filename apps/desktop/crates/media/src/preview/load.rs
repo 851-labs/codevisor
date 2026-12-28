@@ -17,7 +17,7 @@ use tempfile::{Builder, TempPath};
 use tokio::io::AsyncWriteExt;
 
 pub(super) const DOCUMENT_LIMIT: u64 = 100 * 1024 * 1024;
-const IMAGE_LIMIT: u64 = 24 * 1024 * 1024;
+pub(super) const IMAGE_LIMIT: u64 = 24 * 1024 * 1024;
 pub(super) const POSTER_LIMIT: u64 = 4 * 1024 * 1024;
 const PNG_POSTER_LIMIT: u64 = 1024 * 1024;
 pub(super) static POSTER_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
@@ -33,6 +33,7 @@ pub struct Request {
 
 pub(super) enum Loaded {
     Picture(Arc<RenderImage>),
+    FrameImage { image: Arc<RenderImage>, bytes: u64 },
     Model(super::model::Asset),
     Local(platform::File),
 }
@@ -64,6 +65,11 @@ impl DeviceFile {
 
 impl Request {
     pub(super) async fn load(self, source: Source) -> Result<Loaded> {
+        if let Source::Server(client) = &source
+            && client.is_worktree_preview()
+        {
+            return self.load_frame_image(client).await;
+        }
         if self.kind == Kind::Model {
             return super::model::Asset::load(self, source)
                 .await

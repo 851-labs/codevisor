@@ -1,0 +1,111 @@
+namespace codevisor
+
+struct FileImage {
+    image: ui.ImageId = ui.ImageId.none()
+    levels: Vec<PhotoLayer> = []
+    size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    zoom: ImageZoom = ImageZoom {}
+    pixels: Vec<u8> = []
+    fitted: FittedPhoto = FittedPhoto {}
+}
+
+@derive(Copy) enum FileImageAction {
+    Zoom { action: ZoomAction, view: ui.Size }
+    Retry
+}
+
+fn file_image_action(mut s: State, generation: u64, command: FileImageAction) {
+    if s.generation != generation || !s.reader.raster || !viewing_file(s) || s.reader.pending ||
+       s.menu != .Closed || s.drawer != .Closed { return }
+    let .Some(reply) = s.reader.reply else { return }
+    if s.reader.wanted != reply.route { return }
+    match command {
+        .Retry => if !reply.ok {
+            s.reader.reply = .None
+            s.reader.refresh = true
+        }
+        .Zoom { action, view } => if reply.ok && !s.reader.photo.image.is_none() {
+            let size = s.reader.photo.size
+            adjust_zoom(mut s.reader.photo.zoom, view, size, action)
+        }
+    }
+}
+
+fn owns_file_texture(r: Reader, id: ui.ImageId) -> bool {
+    if !r.raster || id.is_none() { return false }
+    if id.raw == r.photo.image.raw || id.raw == r.photo.fitted.texture.raw { return true }
+    for layer in r.photo.levels {
+        if id.raw == layer.texture.raw { return true }
+    }
+    false
+}
+
+fn retire_file_images(mut s: State) {
+    let i = s.file_images.len()
+    while i > 0 {
+        i -= 1
+        let id = s.file_images[i]
+        if owns_file_texture(s.reader, id) || (s.split is .Some(pair) && owns_file_texture(pair.peer, id)) { continue }
+        let _ = s.file_images.remove(i) catch { NotFound {} => return }
+        s.attachments.textures.push(id)
+    }
+}
+
+priv fn image_waiting(r: Reader) -> bool {
+    r.raster && r.reply is .Some(page) && page.ok && page.route == r.wanted && !page.picture.pixels.is_empty()
+}
+
+priv fn upload_file_image(mut r: Reader, mut textures: Vec<ui.ImageId>, mut window: ui.Window) needs { ui.WindowHost, SystemAppearance } {
+    let .Some(page) = std.mem.replace(mut r.reply, .None) else { return }
+    let size = ui.Size { w: page.picture.width.to_f32(), h: page.picture.height.to_f32() }
+    let levels = Vec.new<PhotoLayer>()
+    let image = upload_picture(page.picture, mut levels, mut window)
+    let pixels = if !image.is_none() && SystemAppearance.supports_fit() != 0 {
+        std.mem.replace(mut page.picture.pixels, [])
+    } else { Vec.new<u8>() }
+    page.picture = PictureData {}
+    page.ok = !image.is_none()
+    if page.ok {
+        textures.push(image)
+        for layer in levels { textures.push(layer.texture) }
+    }
+    r.photo = FileImage { image, size, levels: move levels, pixels: move pixels }
+    r.reply = .Some(move page)
+}
+
+fn sync_file_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    let ready = image_waiting(s.reader)
+    if ready { upload_file_image(mut s.reader, mut s.file_images, mut window) }
+    if s.split is .Some(current) && image_waiting(current.peer) {
+        let .Some(pair) = std.mem.replace(mut s.split, .None) else { return ready }
+        upload_file_image(mut pair.peer, mut s.file_images, mut window)
+        s.split = .Some(move pair)
+        return true
+    }
+    ready
+}
+
+fn file_image_view(s: State, r: Reader, tab: Tab, width: f32, passive: bool, mut v: ui.View<Msg>) {
+    let photo = r.photo
+    let view = ui.Size { w: width, h: pane_room(s, v.height(), passive) }
+    let style = v.style(ui.Style { clip_children: true })
+    let generation = s.generation
+    let loaded = r.raster && r.wanted == tab.id && !photo.image.is_none()
+    v.col("image", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, style }) { mut v =>
+        if loaded {
+            let frame = zoom_frame(photo.zoom, view, photo.size)
+            let zoom = v.style(ui.Style { scale: frame.scale, anchor_x: frame.anchor_x, anchor_y: frame.anchor_y })
+            let texture = file_texture(photo, frame, s.density, s.colors.surface)
+            v.image_styled("picture", frame.fit, texture, zoom)
+            v.describe_image(tab.title)
+        } else if r.reply is .Some(reply) && !reply.ok {
+            label(mut v, "message", "Couldn’t open this image", 13.0, ui.FACE_REGULAR, s.colors.secondary)
+            if !passive {
+                sheet_button(s.colors, "retry", "Try Again", 94.0, true, .ImageFile { generation, action: .Retry }, mut v)
+            }
+        } else {
+            label(mut v, "message", "Loading image…", 13.0, ui.FACE_REGULAR, s.colors.secondary)
+        }
+    }
+    if loaded && !passive { v.on_input(|move e| zoom_input(move e, view, generation, true)) }
+}

@@ -78,7 +78,13 @@ Add `--new-tab tab`, `--new-tab right` or `--new-tab below` to a worktree chat o
 
 Replace `--new-tab` with `--side-chat` to capture the empty Side Chat composer in the same three positions. The source must belong to the active local checkout. The frame keeps the draft in memory and never creates a session.
 
-For a side-by-side view, choose an open local chat or file and another open file in the same workspace. The frame uses the real split layout and starts with the left pane focused. At widths below 960 points, `--inspector` opens the Files drawer over the right side.
+Capture an open workspace image with `--worktree --tab "file:$PANE_ID"`. For another image beside a registered file, pass a visible filename to `--open-image`. The temporary preview is local to the frame. The renderer verifies both files, waits for the actual image and rechecks the selection before publishing. Use a static PNG, JPEG or WebP up to 24 MiB within the desktop viewer’s decode limits.
+
+```sh
+node apps/desktop/dev.mjs frame --worktree --tab "file:$PANE_ID" --open-image chart.png --inspector --output tmp/evidence/image-rust.png
+```
+
+For a side-by-side view, choose an open local chat or text file and another open text file in the same workspace. The frame uses the real split layout and starts with the left pane focused. At widths below 960 points, `--inspector` opens the Files drawer over the right side.
 
 ```sh
 node apps/desktop/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-rust.png

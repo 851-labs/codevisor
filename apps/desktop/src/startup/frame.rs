@@ -1,5 +1,6 @@
 mod controls;
 mod find;
+mod open_image;
 mod settings;
 mod settle;
 mod tab;
@@ -21,6 +22,7 @@ use desktop_projects::ProjectPicker;
 pub(crate) use find::FrameFind;
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_component::Root;
+pub(crate) use open_image::{ImageTab, OpenImage, RegisteredFile};
 use serde::Deserialize;
 use settle::FrameDesk;
 pub(crate) use settle::{FrameOverlay, FramePalette, FrameRename};
@@ -71,6 +73,10 @@ pub(crate) struct Frame {
     pub thread_reader: OnceCell<gpui::EntityId>,
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
+    #[serde(default, deserialize_with = "open_image::request")]
+    pub open_image: Option<OpenImage>,
+    #[serde(skip)]
+    pub registered_file: RegisteredFile,
     #[serde(default, deserialize_with = "target_uuid")]
     split_with: Option<uuid::Uuid>,
     #[serde(default, deserialize_with = "target_uuid")]
@@ -172,6 +178,7 @@ pub fn render() -> Result<()> {
     let runtime = spec.runtime()?;
     let connection = runtime.block_on(spec.connection())?;
     let client = connection.client.clone();
+    let machine = connection.machine.clone();
     let navigation = if spec.uses_snapshot() {
         Some(runtime.block_on(verified_navigation(client.clone(), &connection.machine))?)
     } else {
@@ -229,7 +236,8 @@ pub fn render() -> Result<()> {
                     .verify_connection()
                     .await
                     .context("The worktree machine changed before capture finished.")
-            })
+            })?;
+            runtime.block_on(spec.verify_images(&client, &machine))
         });
         if index == 0 {
             publish?;
@@ -272,16 +280,6 @@ impl Frame {
         self.inspector_tab().is_some() && self.width < Desk::INSPECTOR_DOCK_WIDTH
     }
 
-    fn frame_draft(&self) -> Option<FrameDraft<'_>> {
-        let text = self.draft.as_deref();
-        if self.bots
-            && let Some(path) = &self.attachment
-        {
-            return Some(FrameDraft::with_image(text, path));
-        }
-        text.map(FrameDraft::new)
-    }
-
     fn timing(&self, step: &str, since: Instant) {
         if self.timings {
             eprintln!("frame {step} {}ms", since.elapsed().as_millis());
@@ -300,6 +298,9 @@ impl Frame {
             frame.draft.is_some() || bytes.len() <= MAX_FRAME_BYTES,
             "Frame request too large."
         );
+        if let Some(image) = &frame.open_image {
+            image.validate_request(&frame, &bytes)?;
+        }
         frame.validate()?;
         Ok(frame)
     }

@@ -1,5 +1,8 @@
+#[cfg(test)]
+use super::file::file_destination;
 use super::{
-    Content, Desk, Destination, Frame, Side, destination, file_destination, one, worktree_pane,
+    Content, Desk, Destination, Frame, Side, destination, file::text_file_destination, one,
+    worktree_pane,
 };
 use crate::{
     desk::{chats, inspect::FileContext},
@@ -300,7 +303,7 @@ pub(super) fn layout_target(
 }
 
 fn file_target(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
-    let target = file_destination(nav, machine, id)?;
+    let target = text_file_destination(nav, machine, id)?;
     ensure!(
         target.pane.eq_ignore_ascii_case(&id.to_string()),
         "Invalid local file pane identity."

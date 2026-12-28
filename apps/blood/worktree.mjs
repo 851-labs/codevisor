@@ -8,6 +8,7 @@ import { documentRequest } from "./documents.mjs"
 import { frameFolder } from "./frame-locations.mjs"
 import { harnessPanel } from "./harness-panel.mjs"
 import { readDetails } from "./info-panel.mjs"
+import { inspectorImages, installImageTab } from "./inspector-images.mjs"
 import { Inspector } from "./inspector.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
@@ -123,6 +124,17 @@ export async function worktree(
   })
   view.workspaces = groupedWorkspaces(view.workspaces, sections)
   const inspector = new Inspector(view.workspaces, routes)
+  if (frame?.["open-image"]) installImageTab(frame, inspector, view.workspaces, routes)
+  const images = inspectorImages({
+    inspector,
+    routes,
+    info: after,
+    get: checkedRead,
+    port: record.port,
+    signal: stop.signal,
+    frame,
+    verifyTab
+  })
   const sides = sideTargets(after.id, checkedRead)
   if (!frame || frame["new-tab"] || frame["side-chat"]) {
     for (const row of view.workspaces) sides.register(row, navigation)
@@ -312,6 +324,7 @@ export async function worktree(
     return latest
   }
   async function open(id) {
+    if (id.startsWith("@workspace-picture:")) return images.open(id)
     if (id === "@server-preferences" && !frame) {
       const server = serverPreferences(await checkedRead("sync/settings"))
       return { ok: true, route: id, server }
@@ -422,7 +435,11 @@ export async function worktree(
     snapshot: { ...view, workspaces: archiveRows },
     initialUpdates: initialUpdates && verifiedUpdates(initialUpdates).catch(() => undefined),
     files,
-    verify: selected?.verify ?? checkMachine,
+    verify: async () => {
+      if (selected) await selected.verify()
+      else await checkMachine()
+      await images.verify()
+    },
     picture: pictures.load,
     original: pictures.original,
     open,

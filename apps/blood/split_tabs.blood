@@ -72,11 +72,14 @@ fn reopen_split(mut s: State) {
     let plan = s.layouts[index]
     let active = s.reader.wanted
     let other = if plan.anchor == active { plan.companion.clone() } else { plan.anchor.clone() }
+    let raster = for tab in w.tabs {
+        if tab.id == other { break tab.raster }
+    } else { false }
     let second = if plan.selected == active { plan.second } else { !plan.second }
     let blank: Option<TabPage> = if other.starts_with("new-tab:") { .Some(new_tab_page(w, plan.folder, active)) } else { .None }
     s.split = .Some(PanePair {
         workspace: w.id.clone(), folder: plan.folder.clone(), selected: active.clone()
-        anchor: plan.anchor.clone(), peer: Reader { wanted: move other, blank }, activity: Activity {}
+        anchor: plan.anchor.clone(), peer: Reader { wanted: move other, blank, raster }, activity: Activity {}
         second, axis: plan.axis, fraction: plan.fraction, floating: plan.floating
     })
     if split_peer(s) is .None { s.split = .None; return }
@@ -134,7 +137,7 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
     if !s.peer_load.pending {
         let .Some(pair) = s.split else { return false }
         if pair.peer.wanted.starts_with("side-draft:") || pair.peer.blank is .Some || pair.peer.reply is .Some || split_peer(s) is .None || !resting_pair(s) { return false }
-        s.peer_load = Reader { wanted: pair.peer.wanted.clone() }
+        s.peer_load = Reader { wanted: pair.peer.wanted.clone(), raster: pair.peer.raster }
     }
     pump(mut s.peer_load, requests, replies, tick, mut cmds)
     if s.peer_load.pending { return true }
@@ -146,8 +149,8 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
     if completed.wanted == pair.peer.wanted && completed.reply is .Some(page) {
         let w = s.navigation.workspaces[i]
         let .Some(tab) = split_tab(w, other) else { return false }
-        if !page.ok || page.route != tab.id || page.archived || !page.bot_scope.is_empty() ||
-           (tab.kind == "file" && !accept_peer_document(mut s.sources, w, tab, page)) {
+        if (!page.ok && !tab.raster) || page.route != tab.id || page.archived || !page.bot_scope.is_empty() ||
+           tab.raster != completed.raster || (tab.kind == "file" && !tab.raster && !accept_peer_document(mut s.sources, w, tab, page)) {
             forget_split(mut s.layouts, pair.workspace, pair.selected)
             return false
         }
@@ -162,5 +165,5 @@ priv fn resting_pair(s: State) -> bool {
 }
 
 fn ready_pane(r: Reader) -> bool {
-    r.wanted.starts_with("side-draft:") || r.blank is .Some || (r.reply is .Some(page) && page.ok && page.route == r.wanted && !page.archived && page.bot_scope.is_empty())
+    r.wanted.starts_with("side-draft:") || r.blank is .Some || (r.reply is .Some(page) && (page.ok || r.raster) && page.route == r.wanted && !page.archived && page.bot_scope.is_empty())
 }

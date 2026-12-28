@@ -5,11 +5,13 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/preview/macos.m");
     println!("cargo:rerun-if-changed=src/preview/frames.h");
+    println!("cargo:rerun-if-changed=src/preview/fitted.m");
     println!("cargo:rerun-if-changed=src/drag/macos.m");
     println!("cargo:rerun-if-changed=src/sharing/macos.m");
     println!("cargo:rerun-if-changed=src/photos/macos.m");
     cc::Build::new()
         .file("src/preview/macos.m")
+        .file("src/preview/fitted.m")
         .file("src/drag/macos.m")
         .file("src/sharing/macos.m")
         .file("src/photos/macos.m")
@@ -19,6 +21,7 @@ fn main() {
         "AppKit",
         "AVFoundation",
         "AVKit",
+        "CoreGraphics",
         "CoreMedia",
         "ImageIO",
         "PDFKit",

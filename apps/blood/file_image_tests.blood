@@ -1,0 +1,202 @@
+namespace codevisor
+
+priv fn image_files() -> State {
+    let a = Tab { id: "file:a", kind: "file", title: "Alpha.png", raster: true, folder: "tree:0" }
+    let b = Tab { id: "file:b", kind: "file", title: "Beta.jpg", raster: true, folder: "tree:0" }
+    let w = Workspace { id: "w", name: "Photos", project: "Work", tabs: [move a, move b] }
+    let s = State { navigation: Navigation { workspaces: [move w] } }
+    assert place_page(mut s, Reply { route: "file:a", ok: true })
+    move s
+}
+
+priv fn display_file(mut s: State, raw: u32) {
+    s.reader.reply = .Some(Reply { route: s.reader.wanted.clone(), ok: true })
+    s.reader.photo = FileImage { image: ui.ImageId { raw }, size: ui.Size { w: 2020.0, h: 1010.0 } }
+    s.file_images.push(s.reader.photo.image)
+}
+
+priv fn file_scene(s: State) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    move scene
+}
+
+test "a workspace raster uses the full clipped document pane without text controls or a modal" {
+    let s = image_files()
+    assert s.reader.raster && s.reader.reply is .None
+    display_file(mut s, 7u32)
+    let scene = file_scene(s)
+    let id = center_id().child("document").child("image")
+    let .Some(view) = scene.rect_of(id) else { assert false; return }
+    let .Some(pixel) = scene.rect_of(id.child("picture")) else { assert false; return }
+    assert view.x == 270.0 && view.y == 52.0 && view.w == 1010.0 && view.h == 768.0
+    assert pixel.w == 1010.0 && pixel.h == 505.0 && pixel.x == view.x
+    assert std.f32.abs(pixel.y - 183.5) < 1.0
+    assert scene.a11y.speak(id.child("picture")).contains("Alpha.png")
+    assert !showing_picture(s) && !can_preview(s) && !can_prompt_line(s) && !can_find(s)
+    assert s.active_draft is .None && s.sources.docs.is_empty()
+}
+
+test "file actions are visible over workspace images without source commands" {
+    let s = image_files()
+    display_file(mut s, 4u32)
+    s.menu = .File
+    let scene = file_scene(s)
+    let menu = center_id().child("document").child("popover").child("file-menu")
+    assert scene.rect_of(menu.child("Copy File Name")) is .Some
+    assert scene.rect_of(menu.child("Copy Contents")) is .None
+    assert scene.rect_of(menu.child("Go to Line…")) is .None
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.menu == .Closed
+}
+
+test "workspace photo gestures use pane coordinates and reject replaced or covered views" {
+    let s = image_files()
+    display_file(mut s, 3u32)
+    let scene = file_scene(s)
+    let revision = std.u64.MAX - s.generation
+    let .Some(view) = gesture_viewport(s, scene, revision, 2.0) else { assert false; return }
+    assert view.file
+    let blocked = GestureViewport { covered: .Some(view.rect), ..view }
+    apply_picture_gesture(mut s, mut scene, blocked, 1100.0, 740.0, .SmartZoom)
+    assert s.reader.photo.zoom.position is .None
+    apply_picture_gesture(mut s, mut scene, view, 1100.0, 740.0, .Pinch { magnification: 1.0 })
+    assert s.reader.photo.zoom.position is .Some && s.lightbox.zoom.position is .None
+    let generation = s.generation
+    show_workspace(mut s, 0, .Some(1))
+    display_file(mut s, 4u32)
+    assert gesture_viewport(s, scene, revision, 2.0) is .None
+    let action = FileImageAction.Zoom { view: ui.Size { w: 1010.0, h: 768.0 }, action: .Toggle { x: 400.0, y: 300.0 } }
+    file_image_action(mut s, generation, action)
+    assert s.reader.photo.zoom.position is .None
+    file_image_action(mut s, s.generation, action)
+    assert s.reader.photo.zoom.position is .Some
+    retire_file_images(mut s)
+    assert s.file_images.len() == 1 && s.attachments.textures.len() == 1 && s.attachments.textures[0].raw == 3u32
+}
+
+test "launching directly into a verified image schedules the binary read without input" {
+    let s = image_files()
+    assert initial_reader_poll(s)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "@workspace-picture:file:a"
+    assert s.reader.pending && !initial_reader_poll(s)
+    display_file(mut s, 5u32)
+    s.reader.pending = false
+    assert !initial_reader_poll(s)
+}
+
+test "a failed split image can regain focus for an explicit retry" {
+    let s = image_files()
+    display_file(mut s, 5u32)
+    assert start_split(mut s, "w", "file:b", .Across)
+    s.reader.reply = .Some(Reply { route: "file:b", ok: false })
+    assert focus_other(mut s, false)
+    assert s.reader.wanted == "file:a" && s.reader.photo.image.raw == 5u32
+    assert focus_other(mut s, false)
+    assert s.reader.wanted == "file:b" && s.reader.reply is .Some(page) && !page.ok
+    let generation = s.generation
+    file_image_action(mut s, generation, .Retry)
+    assert s.reader.refresh && s.reader.reply is .None
+    assert !ready_pane(Reader { raster: true, wanted: "file:b", reply: .Some(Reply { route: "file:a", ok: false }) })
+}
+
+test "workspace image reads use binary routing and cannot land on a different file" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = image_files()
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "@workspace-picture:file:a"
+    show_workspace(mut s, 0, .Some(1))
+    let picture = PictureData { width: 1, height: 1, pixels: [1u8, 2u8, 3u8, 4u8] }
+    assert replies.try_send(Reply { route: "file:a", ok: true, picture: move picture }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .None && s.reader.photo.image.is_none()
+    assert requests.try_recv() is .Ok(next) && next == "@workspace-picture:file:b"
+    assert replies.try_send(Reply { route: "file:b", ok: true }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(failure) && !failure.ok
+    let scene = file_scene(s)
+    let retry = center_id().child("document").child("image").child("retry")
+    let .Some(rect) = scene.rect_of(retry) else { assert false; return }
+    let x = rect.x + 10.0
+    let y = rect.y + 10.0
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(again) && again == "@workspace-picture:file:b"
+    let valid = PictureData { width: 1, height: 1, pixels: [5u8, 6u8, 7u8, 8u8] }
+    assert replies.try_send(Reply { route: "file:b", ok: true, picture: move valid }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(page) && page.ok && page.picture.pixels[0] == 5u8
+}
+
+test "both split image textures survive focus changes and retire together on navigation" {
+    let s = image_files()
+    display_file(mut s, 5u32)
+    let small = ui.ImageId { raw: 6u32 }
+    s.reader.photo.levels.push(PhotoLayer { edge: 512.0, texture: small })
+    s.file_images.push(small)
+    assert start_split(mut s, "w", "file:b", .Across)
+    display_file(mut s, 8u32)
+    retire_file_images(mut s)
+    assert s.file_images.len() == 3 && s.attachments.textures.is_empty()
+    let scene = file_scene(s)
+    assert scene.rect_of(peer_id().child("image").child("picture")) is .Some
+    assert focus_other(mut s, false)
+    assert s.reader.photo.image.raw == 5u32 && s.reader.wanted == "file:a"
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = s.generation
+    tile(mut s, generation, .Separate, mut cmds)
+    retire_file_images(mut s)
+    assert s.file_images.len() == 2 && s.attachments.textures[0].raw == 8u32
+    request(mut s)
+    retire_file_images(mut s)
+    assert s.file_images.is_empty() && s.attachments.textures.len() == 3
+    retire_file_images(mut s)
+    assert s.attachments.textures.len() == 3
+}
+
+test "a fitted workspace texture is specific to the viewport, density, appearance and zoom" {
+    let s = image_files()
+    display_file(mut s, 1u32)
+    let frame = ZoomFrame { fit: ui.Size { w: 750.0, h: 375.0 } }
+    let target = fit_target(frame, 2.0, 0x21222d)
+    assert target is .Some(fit) && fit.width == 1500 && fit.height == 750
+    let texture = ui.ImageId { raw: 2u32 }
+    s.file_images.push(texture)
+    s.reader.photo.fitted = FittedPhoto { target, texture, ready: true }
+    assert file_texture(s.reader.photo, frame, 2.0, 0x21222d).raw == 2u32
+    assert file_texture(s.reader.photo, frame, 1.0, 0x21222d).raw == 1u32
+    assert file_texture(s.reader.photo, frame, 2.0, 0xffffff).raw == 1u32
+    assert file_texture(s.reader.photo, ZoomFrame { scale: 2.0, ..frame }, 2.0, 0x21222d).raw == 1u32
+    let smaller = ZoomFrame { fit: ui.Size { w: 350.0, h: 175.0 } }
+    assert file_texture(s.reader.photo, smaller, 2.0, 0x21222d).raw == 1u32
+    retire_file_images(mut s)
+    assert s.file_images.len() == 2
+    request(mut s)
+    retire_file_images(mut s)
+    assert s.file_images.is_empty() && s.attachments.textures.len() == 2
+}
+
+test "fitted image requests stay within the display pixel budget" {
+    let square = ZoomFrame { fit: ui.Size { w: 1024.0, h: 1024.0 } }
+    assert fit_target(square, 2.0, 0) is .Some
+    for density in [0.0f32, -1.0f32, 2.01f32, std.f32.NAN, std.f32.INFINITY] {
+        assert fit_target(square, density, 0) is .None
+    }
+    assert fit_target(ZoomFrame {}, 1.0, 0) is .None
+    assert fit_target(ZoomFrame { fit: ui.Size { w: 8193.0, h: 1.0 } }, 1.0, 0) is .None
+    let thin = ZoomFrame { fit: ui.Size { w: 1000.4, h: 0.02 } }
+    assert fit_target(thin, 2.0, 0) is .Some(fit) && fit.width == 2001 && fit.height == 1
+}

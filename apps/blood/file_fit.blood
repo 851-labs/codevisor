@@ -1,0 +1,79 @@
+namespace codevisor
+
+@derive(Copy, Eq) struct FitTarget {
+    width: u64
+    height: u64
+    surface: u32
+}
+
+@derive(Copy) struct FittedPhoto {
+    target: Option<FitTarget> = .None
+    texture: ui.ImageId = ui.ImageId.none()
+    ready: bool = false
+}
+
+fn fit_target(frame: ZoomFrame, density: f32, surface: u32) -> Option<FitTarget> {
+    if frame.scale != 1.0 || !(density > 0.0) || !std.f32.is_finite(density) { return .None }
+    let w = frame.fit.w * density
+    let h = frame.fit.h * density
+    if !(w > 0.0 && h > 0.0 && w <= 8192.0 && h <= 8192.0) { return .None }
+    let width = std.num.max(1u64, (w + 0.5).to_u64())
+    let height = std.num.max(1u64, (h + 0.5).to_u64())
+    if width * height > 4194304 { return .None }
+    .Some(FitTarget { width, height, surface })
+}
+
+fn file_texture(photo: FileImage, frame: ZoomFrame, density: f32, surface: u32) -> ui.ImageId {
+    let fitted = photo.fitted
+    if fitted.ready && fitted.target is .Some(target) && fit_target(frame, density, surface) == .Some(target) {
+        return fitted.texture
+    }
+    image_texture(photo.image, photo.levels, photo.size, frame, density)
+}
+
+priv fn pending_fit(photo: FileImage, viewport: Option<ui.Rect>, density: f32, surface: u32) -> Option<FitTarget> {
+    if photo.pixels.is_empty() { return .None }
+    let .Some(rect) = viewport else { return .None }
+    let frame = zoom_frame(photo.zoom, ui.Size { w: rect.w, h: rect.h }, photo.size)
+    let target = fit_target(frame, density, surface)
+    if target == photo.fitted.target { return .None }
+    target
+}
+
+priv fn fit_photo(mut photo: FileImage, mut textures: Vec<ui.ImageId>, target: FitTarget, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    photo.fitted.target = .Some(target)
+    photo.fitted.ready = false
+    let length = target.width * target.height * 4
+    let buffer = std.buf.filled<u8>(length, 0u8)
+    let out = std.buf.slice_mut<u8>(mut buffer, 0, length)
+    let original = photo.size
+    if SystemAppearance.fit(photo.pixels.view_of(), original.w.to_u64(), original.h.to_u64(),
+       target.width, target.height, target.surface.to_u64(), mut out) == 0 { return false }
+    let old = photo.fitted.texture
+    let slot = window.replace_image(old, out, target.width, target.height)
+    if slot.is_none() { return false }
+    if old.raw != slot.raw { textures.push(slot) }
+    photo.fitted.texture = slot
+    photo.fitted.ready = true
+    true
+}
+
+fn fit_file_images(mut s: State, scene: ui.Scene<Msg>, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    let changed = false
+    let surface = s.colors.surface
+    if s.reader.raster {
+        let rect = scene.rect_of(center_id().child("document").child("image"))
+        if pending_fit(s.reader.photo, rect, s.density, surface) is .Some(target) {
+            changed = fit_photo(mut s.reader.photo, mut s.file_images, target, mut window)
+        }
+    }
+    if s.split is .Some(current) && current.peer.raster {
+        let rect = scene.rect_of(peer_id().child("image"))
+        if pending_fit(current.peer.photo, rect, s.density, surface) is .Some(target) {
+            let .Some(pair) = std.mem.replace(mut s.split, .None) else { return changed }
+            changed = fit_photo(mut pair.peer.photo, mut s.file_images, target, mut window) || changed
+            s.split = .Some(move pair)
+        }
+    }
+    changed
+}
