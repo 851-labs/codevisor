@@ -155,6 +155,8 @@ struct State {
     project_star: Option<ProjectWrite> = .None
     picker_icons: PickerIcons = PickerIcons {}
     commands: CommandMenu = CommandMenu {}
+    command_bots: Reader = Reader {}
+    command_roster: BotList = BotList {}
     menu: Menu = .Closed
     picker: Picker = Picker {}
     favorite: Option<FavoriteWrite> = .None

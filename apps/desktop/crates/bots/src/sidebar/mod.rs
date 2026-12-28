@@ -28,7 +28,7 @@ use crate::{
 pub use actions::BotAttentionChange;
 use desktop_core::Client;
 use desktop_ui::run_in;
-pub use destinations::BotDestination;
+pub use destinations::{BotDestination, BotIdentity};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, ListAlignment, ListOffset, ListState, Task, Window, px,
 };

@@ -1,11 +1,12 @@
 use super::{BotSidebar, roster::Roster};
-use crate::search::{Choice, Kind, Picked, SearchMenu};
 use crate::{
-    avatar::symbol,
+    art::Artwork,
+    avatar::{avatar, symbol},
     conversation::{Bot, qualified, valid_id},
+    search::{Choice, Kind, Picked, SearchMenu},
 };
 use desktop_core::ConnectionId;
-use gpui::{Context, KeyDownEvent, Window, prelude::*};
+use gpui::{App, Context, Div, KeyDownEvent, Window, div, prelude::*, px};
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
@@ -21,6 +22,25 @@ pub struct BotDestination<'a> {
     pub id: &'a str,
     pub name: &'a str,
     pub session_id: &'a str,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct BotIdentity {
+    pub machine_id: String,
+    pub connection: ConnectionId,
+    pub id: String,
+    pub session_id: String,
+}
+
+impl BotDestination<'_> {
+    pub fn identity(&self) -> BotIdentity {
+        BotIdentity {
+            machine_id: self.machine_id.to_owned(),
+            connection: self.connection,
+            id: self.id.to_owned(),
+            session_id: self.session_id.to_owned(),
+        }
+    }
 }
 
 pub(super) struct PendingOpen {
@@ -75,6 +95,38 @@ impl BotSidebar {
 
     pub fn destinations(&self) -> impl Iterator<Item = BotDestination<'_>> {
         self.roster.active().filter_map(|bot| self.destination(bot))
+    }
+
+    pub fn is_current_destination(&self, key: &BotIdentity) -> bool {
+        self.current_destination(key).is_some()
+    }
+
+    pub fn destination_avatar(&self, key: &BotIdentity, size: f32, cx: &App) -> Div {
+        let Some((bot, art)) = self.current_destination(key) else {
+            return div().size(px(size)).flex_shrink_0();
+        };
+        let portrait = bot
+            .mascot
+            .as_ref()
+            .and_then(|look| art.cached_portrait(look, cx));
+        avatar(bot.avatar_symbol(), portrait, size)
+    }
+
+    pub fn load_destination_avatar(&self, key: &BotIdentity, cx: &mut App) -> bool {
+        let Some((bot, art)) = self.current_destination(key) else {
+            return true;
+        };
+        bot.mascot
+            .as_ref()
+            .is_none_or(|look| art.load_local_portrait(look, cx))
+    }
+
+    fn current_destination(&self, key: &BotIdentity) -> Option<(&Bot, &Artwork)> {
+        let server = self.server(&key.machine_id).filter(|s| s.available())?;
+        let bot = self
+            .roster
+            .current_bot(key, server.client.connection_id())?;
+        Some((bot, &server.art))
     }
 
     pub fn bot_sessions(&self) -> impl Iterator<Item = (ConnectionId, &str)> {
@@ -276,14 +328,42 @@ impl BotSidebar {
     }
 }
 
+impl Bot {
+    fn avatar_symbol(&self) -> IconName {
+        symbol(self.symbol_name.as_deref())
+    }
+}
+
 impl Roster {
+    fn current_bot(&self, key: &BotIdentity, connection: ConnectionId) -> Option<&Bot> {
+        if key.connection != connection {
+            return None;
+        }
+
+        let mut matches = self.conversations.iter().map(|c| &c.bot).filter(|bot| {
+            bot.server_id == key.machine_id
+                && (bot.id.eq_ignore_ascii_case(&key.id)
+                    || bot.session_id.eq_ignore_ascii_case(&key.session_id))
+        });
+        let bot = matches.next()?;
+        if matches.next().is_some()
+            || bot.is_archived
+            || bot.id != key.id
+            || bot.session_id != key.session_id
+        {
+            return None;
+        }
+        bot.require_machine(&key.machine_id).ok()?;
+        Some(bot)
+    }
+
     pub(super) fn choices(&self) -> Vec<Choice> {
         self.active()
             .map(|bot| Choice {
                 id: bot.key(),
                 machine: None,
                 name: bot.name.clone(),
-                icon: symbol(bot.symbol_name.as_deref()),
+                icon: bot.avatar_symbol(),
                 mascot: bot.mascot.clone(),
                 checked: false,
                 enabled: true,
@@ -291,3 +371,6 @@ impl Roster {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

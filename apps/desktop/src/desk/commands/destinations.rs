@@ -19,28 +19,15 @@ use gpui_kit_assets::IconName;
 use std::collections::{HashMap, HashSet};
 
 impl Desk {
-    pub(super) fn palette_destinations(&self, catalog: &mut Catalog, cx: &App) {
+    pub(super) fn workspace_destinations(&self, catalog: &mut Catalog, cx: &App) {
         let include_machine = self.client.is_remote() || !self.peers.is_empty();
         let bots = self.bot_sidebar.read(cx).destinations().map(|bot| {
-            let choice = Choice::new(bot.name, Glyph::Bot)
+            let key = bot.identity();
+            let choice = Choice::new(bot.name, Glyph::Bot(key.clone()))
                 .details(include_machine.then_some(bot.machine_name));
-            (
-                choice,
-                Target::Bot {
-                    machine: bot.machine_id.into(),
-                    connection: bot.connection,
-                    session: bot.session_id.into(),
-                },
-            )
+            (choice, Target::Bot(key))
         });
         catalog.section("Go to Bot", bots);
-    }
-
-    pub(in crate::desk::commands) fn workspace_destinations(
-        &self,
-        catalog: &mut Catalog,
-        cx: &App,
-    ) {
         catalog.section("Go to Workspace", self.workspace_entries(cx));
         catalog.section(
             "Disconnected Workspaces",

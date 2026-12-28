@@ -2,6 +2,8 @@ mod clip;
 mod figure;
 mod pacing;
 mod request;
+#[cfg(test)]
+mod tests;
 use crate::{conversation::Motion, mascot::Mascot};
 use clip::Clip;
 use desktop_core::Client;
@@ -13,6 +15,7 @@ use request::Download;
 use std::{num::NonZeroUsize, sync::Arc};
 use tokio::sync::Semaphore;
 
+const DOWNLOAD_SLOTS: usize = 3;
 static DECODE: Semaphore = Semaphore::const_new(3);
 
 #[derive(Clone)]
@@ -31,6 +34,12 @@ enum Pose {
 struct Picture {
     mascot: Mascot,
     pose: Pose,
+}
+
+enum PortraitLoad {
+    Settled,
+    Pending,
+    Start(Picture),
 }
 
 enum Entry {
@@ -68,11 +77,7 @@ impl Artwork {
                 }
             })
             .detach();
-            Cache {
-                client,
-                images: LruCache::new(NonZeroUsize::new(48).unwrap()),
-                permits: Arc::new(Semaphore::new(3)),
-            }
+            Cache::new(client)
         });
         Self(cache).watch(cx)
     }
@@ -84,6 +89,22 @@ impl Artwork {
 
     pub fn portrait(&self, mascot: &Mascot, cx: &mut App) -> Option<Arc<RenderImage>> {
         self.still(mascot, Pose::Portrait, cx)
+    }
+
+    pub fn cached_portrait(&self, mascot: &Mascot, cx: &App) -> Option<Arc<RenderImage>> {
+        self.0.read(cx).cached_portrait(mascot)
+    }
+
+    pub fn load_local_portrait(&self, mascot: &Mascot, cx: &mut App) -> bool {
+        self.0
+            .update(cx, |cache, cx| match cache.local_portrait_load(mascot) {
+                PortraitLoad::Settled => true,
+                PortraitLoad::Pending => false,
+                PortraitLoad::Start(picture) => {
+                    cache.request(picture, cx);
+                    false
+                }
+            })
     }
 
     fn still(&self, mascot: &Mascot, pose: Pose, cx: &mut App) -> Option<Arc<RenderImage>> {
@@ -142,18 +163,72 @@ impl From<Motion> for Pose {
     }
 }
 
-impl Cache {
-    fn lookup(&mut self, mascot: &Mascot, pose: Pose, cx: &mut Context<Self>) -> Option<Asset> {
-        let picture = Picture {
+impl Picture {
+    fn new(mascot: &Mascot, pose: Pose) -> Self {
+        Self {
             mascot: mascot.clone(),
             pose,
-        };
+        }
+    }
+}
+
+impl Cache {
+    fn new(client: Client) -> Self {
+        Self {
+            client,
+            images: LruCache::new(NonZeroUsize::new(48).unwrap()),
+            permits: Arc::new(Semaphore::new(DOWNLOAD_SLOTS)),
+        }
+    }
+
+    fn cached_portrait(&self, mascot: &Mascot) -> Option<Arc<RenderImage>> {
+        match self.images.peek(&Picture::new(mascot, Pose::Portrait)) {
+            Some(Entry::Ready(Asset::Still(image))) => Some(image.clone()),
+            _ => None,
+        }
+    }
+
+    fn local_portrait_load(&mut self, mascot: &Mascot) -> PortraitLoad {
+        let picture = Picture::new(mascot, Pose::Portrait);
+        match self.images.get(&picture) {
+            Some(Entry::Loading { .. }) => return PortraitLoad::Pending,
+            Some(_) => return PortraitLoad::Settled,
+            None => {}
+        }
+
+        if self.client.is_remote() {
+            return PortraitLoad::Settled;
+        }
+        if self.at_capacity() {
+            return PortraitLoad::Pending;
+        }
+        PortraitLoad::Start(picture)
+    }
+
+    fn at_capacity(&self) -> bool {
+        let would_cancel_request = self.images.len() == self.images.cap().get()
+            && matches!(self.images.peek_lru(), Some((_, Entry::Loading { .. })));
+        let loading = self
+            .images
+            .iter()
+            .filter(|(_, entry)| matches!(entry, Entry::Loading { .. }))
+            .count();
+        would_cancel_request || loading >= DOWNLOAD_SLOTS
+    }
+
+    fn lookup(&mut self, mascot: &Mascot, pose: Pose, cx: &mut Context<Self>) -> Option<Asset> {
+        let picture = Picture::new(mascot, pose);
         match self.images.get(&picture) {
             Some(Entry::Ready(data)) => return Some(data.clone()),
             Some(_) => return None,
             None => {}
         }
 
+        self.request(picture, cx);
+        None
+    }
+
+    fn request(&mut self, picture: Picture, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let permits = self.permits.clone();
         let key = picture.clone();
@@ -180,7 +255,6 @@ impl Cache {
         {
             old.release(cx);
         }
-        None
     }
 }
 

@@ -145,7 +145,7 @@ impl FramePalette {
             self.content.is_rendered(window),
             "The content behind the Command Palette is no longer visible."
         );
-        Ok(self.input.is_rendered(window))
+        Ok(self.input.is_rendered(window) && palette.portraits_ready())
     }
 }
 

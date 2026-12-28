@@ -20,6 +20,7 @@ struct CommandMenu {
     cursor: u64 = 0
     reveal: bool = false
     speech: PickerSpeech = .Quiet
+    note: str = ""
 }
 
 fn command_allows(m: Msg) -> bool {
@@ -48,6 +49,7 @@ fn dismiss_commands(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Commands { return }
     let origin = s.commands.origin
     let same = s.generation == s.commands.generation
+    clear_command_bots(mut s)
     s.commands = CommandMenu { version: s.commands.version + 1 }
     s.menu = .Closed
     restore_command_focus(s, origin, same, mut cmds)
@@ -63,6 +65,7 @@ fn command_action(mut s: State, move action: CommandAction, mut cmds: ui.Cmds<Ms
     if action is .Toggle {
         if s.menu == .Commands { dismiss_commands(mut s, mut cmds); return }
         if s.menu != .Closed || showing_picture(s) || s.opening is .Some { return }
+        request_command_bots(mut s)
         let choices = command_catalog(s)
         s.commands = CommandMenu {
             origin: s.commands.origin, generation: s.generation
@@ -75,9 +78,13 @@ fn command_action(mut s: State, move action: CommandAction, mut cmds: ui.Cmds<Ms
     }
     if s.menu != .Commands { return }
     match move action {
-        .Filter { query } => s.commands.filter(move query)
+        .Filter { query } => {
+            if query != s.commands.query { cancel_bot_jump(mut s) }
+            s.commands.filter(move query)
+        }
         .Clear { version } => {
             if version != s.commands.version { return }
+            cancel_bot_jump(mut s)
             s.commands.filter("")
             cmds.focus(command_search())
         }
@@ -103,6 +110,10 @@ fn command_action(mut s: State, move action: CommandAction, mut cmds: ui.Cmds<Ms
             if version != s.commands.version || index >= s.commands.visible.len() { return }
             let choice = s.commands.choices[s.commands.visible[index]]
             let candidate = current_command(s, choice)
+            if !s.bots && candidate is .Some(bot) && bot.target == .Bot {
+                begin_bot_jump(mut s, bot.route)
+                return
+            }
             let origin = s.commands.origin
             dismiss_commands(mut s, mut cmds)
             if candidate is .Some(item) { run_command(mut s, item, origin, mut cmds) }
@@ -176,7 +187,11 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
         .Mode { bots } => switch_mode(mut s, bots, mut cmds)
         .Adjacent { next } => navigate(mut s, .Relative { next }, mut cmds)
         .History { next } => navigate(mut s, .History { next }, mut cmds)
-        .Bot => bot_action(mut s, .Select { id: item.route.clone() })
+        .Bot => {
+            if s.bots && bot_index(s.directory, item.route) is .Some(i) && !s.directory.rows[i].archived {
+                choose_bot_home(mut s, i)
+            }
+        }
         .Workspace | .Tab => command_workspace(mut s, item)
     }
 }

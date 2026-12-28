@@ -63,7 +63,6 @@ impl Desk {
                 }),
             );
         }
-        self.palette_destinations(&mut catalog, cx);
         catalog
     }
 

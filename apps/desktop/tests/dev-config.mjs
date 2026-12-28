@@ -18,6 +18,7 @@ const libraries = [
   "desktop-ui",
   "desktop-icons",
   "desktop-chat",
+  "desktop-bots",
   "desktop-browser",
   "desktop-transcript",
   "desktop-inspector",

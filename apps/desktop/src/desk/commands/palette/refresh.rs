@@ -19,8 +19,11 @@ impl Desk {
         let prefix = catalog.sections.len();
         let start = catalog.targets.len();
         self.workspace_results(&mut catalog, &state, cx);
-        let picker =
-            cx.new(|cx| Palette::new(catalog.sections, PaletteScope::Workspace, window, cx));
+        let picker = cx.new(|cx| {
+            let mut palette = Palette::new(catalog.sections, PaletteScope::Workspace, window, cx);
+            palette.observe_bots(&self.bot_sidebar, cx);
+            palette
+        });
         let targets = Targets::new(Cell::new(catalog.targets));
         let active = targets.clone();
         cx.subscribe_in(
@@ -146,6 +149,7 @@ fn preserved(
     let current = old.get(index)?;
     let mut matches=next.iter().enumerate().filter(|(_,row)|match (current,*row) {
         (Target::Command(old), Target::Command(new)) => old == new,
+        (Target::Bot(old),Target::Bot(new))=>old==new,
         (Target::Workspace(old),Target::Workspace(new))=>old==new,
         (Target::Peer(old),Target::Peer(new))=>old.connection==new.connection &&
             matches!((&old.action,&new.action),(PeerAction::Workspace(a),PeerAction::Workspace(b)) if a==b),
@@ -218,6 +222,43 @@ mod tests {
         assert_eq!(refresh_pin(&mut catalog, |_| None), None);
         assert_eq!(after_update(Some(1), None), Some(1));
         assert_eq!(refresh_pin(&mut catalog, |_| Some(false)), Some((1, false)));
+    }
+
+    #[test]
+    fn bot_selection_follows_a_unique_active_registration_and_never_a_replacement() {
+        let client = Client::new("http://localhost:1177", None).unwrap();
+        let replacement = Client::new("http://localhost:1177", None).unwrap();
+        let key = desktop_bots::BotIdentity {
+            machine_id: "machine".into(),
+            connection: client.connection_id(),
+            id: "garden".into(),
+            session_id: "home".into(),
+        };
+        let original = || Target::Bot(key.clone());
+        let old = [original()];
+        let moved = [Target::Workspace("garden".into()), original()];
+        assert_eq!(preserved(0, Some(0), &old, &moved), Some(1));
+        assert_eq!(preserved(0, Some(0), &old, &[original(), original()]), None);
+        for other in [
+            desktop_bots::BotIdentity {
+                connection: replacement.connection_id(),
+                ..key.clone()
+            },
+            desktop_bots::BotIdentity {
+                machine_id: "second".into(),
+                ..key.clone()
+            },
+            desktop_bots::BotIdentity {
+                id: "second".into(),
+                ..key.clone()
+            },
+            desktop_bots::BotIdentity {
+                session_id: "second".into(),
+                ..key.clone()
+            },
+        ] {
+            assert_eq!(preserved(0, Some(0), &old, &[Target::Bot(other)]), None);
+        }
     }
 
     #[test]

@@ -1,0 +1,119 @@
+namespace codevisor
+
+fn clear_command_bots(mut s: State) {
+    let pending = s.command_bots.pending
+    s.command_bots = Reader { pending, superseded: pending }
+    if s.command_roster.phase != .Unavailable { load_bots(mut s.command_roster, false) }
+}
+
+fn command_bot_list(s: State) -> view BotList from { s } {
+    if s.bots { s.directory } else { s.command_roster }
+}
+
+fn request_command_bots(mut s: State) {
+    clear_command_bots(mut s)
+    if !s.navigation.bot_access { return }
+    if !s.bots { s.command_bots.wanted = "@bot-choices"; return }
+    if s.directory.phase != .Ready { return }
+    for row in s.directory.rows {
+        if row.side > 0 && !row.archived { s.command_bots.wanted = "@bot-portraits"; return }
+    }
+}
+
+priv fn current_bot_request(s: State) -> bool {
+    s.navigation.bot_access && s.menu == .Commands && s.commands.generation == s.generation &&
+        s.bots == (s.command_bots.wanted == "@bot-portraits") &&
+        (!s.bots || s.directory.phase == .Ready)
+}
+
+fn install_bot_choices(mut s: State, rows: Vec<BotRow>) -> bool {
+    if !current_bot_request(s) || !valid_bot_rows(rows) { return false }
+    for row in rows {
+        if row.archived { return false }
+        if s.bots {
+            let .Some(i) = bot_index(s.directory, row.id) else { return false }
+            let original = s.directory.rows[i]
+            if original.archived || original.side == 0 || original.name != row.name ||
+                original.symbol != row.symbol || row.side == 0 || row.side > 36 { return false }
+        }
+    }
+    s.command_bots.wanted = ""
+    s.command_roster.rows = rows.clone()
+    s.command_roster.phase = .Ready
+    s.command_roster.images.dirty = true
+    if s.bots { return true }
+    s.commands.note = ""
+    refresh_commands(mut s)
+    s.commands.speech = .Changed { count: true }
+    true
+}
+
+fn begin_bot_jump(mut s: State, token: str) {
+    if s.command_bots.pending || !s.command_bots.wanted.is_empty() || bot_index(s.command_roster, token) is .None { return }
+    s.command_bots.wanted = "@bot-jump:${token}"
+    s.commands.note = "Opening bot…"
+}
+
+fn cancel_bot_jump(mut s: State) {
+    if !s.command_bots.wanted.starts_with("@bot-jump:") { return }
+    clear_command_bots(mut s)
+    s.commands.note = ""
+    s.command_bots.wanted = "@bot-choices"
+    refresh_commands(mut s)
+}
+
+priv fn open_chosen_bot(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !valid_bot_rows(reply.bots) || reply.selected_bot.is_empty() { return false }
+    for row in reply.bots {
+        if row.id != reply.selected_bot || row.archived { continue }
+        dismiss_commands(mut s, mut cmds)
+        dismiss_drawer(mut s)
+        s.bots = true
+        s.directory.selected = row.id.clone()
+        s.directory.thread = ""
+        s.directory.crew = ""
+        adopt_bots(mut s.directory, reply.bots)
+        s.directory.images.dirty = true
+        cmds.focus(ui.Id.none())
+        request(mut s)
+        return true
+    }
+    false
+}
+
+fn finish_command_bots(mut s: State, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let wanted = s.command_bots.wanted.clone()
+    if wanted.is_empty() { return }
+    if !current_bot_request(s) {
+        clear_command_bots(mut s)
+        return
+    }
+    let list = wanted == "@bot-choices"
+    if reply.ok && reply.route == wanted {
+        if (list || s.bots) && install_bot_choices(mut s, reply.bots) { return }
+        if wanted.starts_with("@bot-jump:") && open_chosen_bot(mut s, reply, mut cmds) { return }
+    }
+    clear_command_bots(mut s)
+    if s.bots { return }
+    if !list { refresh_commands(mut s) }
+    s.commands.note = if list { "Bots unavailable" } else { "Bot unavailable. Reopen search to refresh." }
+}
+
+fn command_bot_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !s.command_bots.wanted.is_empty() && !current_bot_request(s) {
+        clear_command_bots(mut s)
+    }
+    if !s.command_bots.pending {
+        if s.command_bots.wanted.is_empty() { return false }
+        if s.pulse.pending || !idle_reader(s) {
+            cmds.after(std.time.millis(32), .Poll)
+            return false
+        }
+    }
+    pump(mut s.command_bots, requests, replies, tick, mut cmds)
+    if s.command_bots.pending { return true }
+    if std.mem.replace(mut s.command_bots.reply, .None) is .Some(reply) {
+        finish_command_bots(mut s, move reply, mut cmds)
+    }
+    false
+}

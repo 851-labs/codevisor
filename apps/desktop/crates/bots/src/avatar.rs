@@ -1,5 +1,8 @@
 use desktop_ui::{icon, row};
-use gpui::{Div, RenderImage, img, linear_color_stop, linear_gradient, prelude::*, px, rgb};
+use gpui::{
+    Bounds, Corners, Div, Pixels, RenderImage, canvas, linear_color_stop, linear_gradient,
+    prelude::*, px, rgb,
+};
 use gpui_kit_assets::IconName;
 use std::sync::Arc;
 
@@ -13,16 +16,32 @@ pub(crate) fn avatar(symbol: IconName, portrait: Option<Arc<RenderImage>>, size:
         .overflow_hidden();
     if let Some(picture) = portrait {
         slot.bg(gradient(0xf7f7f7, 0xe0e0e0)).child(
-            img(picture)
-                .absolute()
-                .top(px(-size * 0.04))
-                .left(px(-size * 0.16))
-                .size(px(size * 1.32)),
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let radius = Corners::all(bounds.size.width / 2.);
+                    let _ = window.paint_image(
+                        bounds,
+                        portrait_frame(bounds, window.scale_factor()),
+                        radius,
+                        picture,
+                        0,
+                        false,
+                    );
+                },
+            )
+            .size_full(),
         )
     } else {
         slot.bg(gradient(0xa6abb8, 0x858a94))
             .child(icon(symbol, size * 0.45).text_color(gpui::white()))
     }
+}
+
+fn portrait_frame(slot: Bounds<Pixels>, density: f32) -> Bounds<Pixels> {
+    let mut frame = slot.dilate(slot.size.width * 0.16);
+    frame.origin.y += slot.size.height * 0.12;
+    frame.map(|pt| (pt * density).round() / density)
 }
 
 fn gradient(top: u32, bottom: u32) -> gpui::Background {
@@ -54,5 +73,22 @@ pub(crate) fn symbol(name: Option<&str>) -> IconName {
         "star" => IconName::Star,
         "cpu" => IconName::Cpu,
         _ => IconName::Sparkles,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn portrait_samples_whole_pixels_while_the_circle_stays_at_the_slot_size() {
+        let slot = Bounds::new(point(px(435.), px(183.)), size(px(18.), px(18.)));
+        for (scale, top) in [(1., 182.), (2., 182.5)] {
+            let frame = portrait_frame(slot, scale);
+            assert_eq!(frame.origin, point(px(432.), px(top)));
+            assert_eq!(frame.size, size(px(24.), px(24.)));
+            assert_eq!(slot.intersect(&frame), slot);
+        }
     }
 }
