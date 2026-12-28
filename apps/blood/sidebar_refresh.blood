@@ -107,7 +107,7 @@ priv fn redraw_activity(s: State, before: i64, animate: bool) -> bool {
     false
 }
 
-priv fn ready_for_sidebar(s: State) -> bool {
+fn idle_reader(s: State) -> bool {
     !s.peer_load.pending && !s.reader.pending && !s.activity.read.pending && !s.files_panel.read.pending &&
         !s.attachments.pending && s.lightbox.pending is .None && !exporting(s) && !writing_source(s) && s.transfers.job is .None && !changing_harness(s) &&
         !profile_queued(s) && s.flight is .None && !busy_start(s)
@@ -152,7 +152,7 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             }
         }
     } else if now >= s.pulse.due && !s.navigation.workspaces.is_empty() &&
-            (sidebar_in_use(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && ready_for_sidebar(s) {
+            (sidebar_in_use(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() {
         s.pulse.pending = requests.try_send("@sidebar") is .Ok
         if !s.pulse.pending { s.pulse.due = now + 1000 }
     }

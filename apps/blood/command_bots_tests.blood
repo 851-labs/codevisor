@@ -1,0 +1,227 @@
+namespace codevisor
+
+priv fn bot_offer() -> Reply {
+    Reply {
+        route: "@bot-choices", ok: true
+        bots: [BotRow { id: "first-key", name: "Garden" }, BotRow { id: "second-key", name: "Garden" }]
+    }
+}
+
+priv fn jump_reply() -> Reply {
+    Reply {
+        route: "@bot-jump:second-key", ok: true, selected_bot: "b"
+        bots: [BotRow { id: "a", name: "Garden" }, BotRow { id: "b", name: "Garden" }]
+    }
+}
+
+priv fn code_commands() -> State {
+    let tab = Tab { id: "main", title: "Main" }
+    let ws = Workspace { id: "work", name: "Work", project: "Notes", home: .Some(move tab) }
+    let s = State { navigation: Navigation { bot_access: true, workspaces: [move ws] } }
+    assert place_page(mut s, Reply { route: "main", ok: true })
+    s.drafts[0].field = Prompt.new("an unsent draft")
+    filtered_menu(mut s, "Garden")
+    move s
+}
+
+priv fn command_event(mut s: State, move action: CommandAction) {
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+}
+
+test "Code can select the second matching bot and return to the same unsent draft" {
+    let s = code_commands()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let version = s.commands.version
+    assert s.commands.visible.is_empty()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@bot-choices"
+    assert replies.try_send(bot_offer()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !s.bots && s.reader.wanted == "main" && s.reader.reply is .Some(page) && page.ok
+    assert s.commands.visible.len() == 2 && s.commands.version != version && s.commands.cursor == 0
+    command_event(mut s, .Run { version, index: 1 })
+    assert s.command_bots.wanted.is_empty()
+    let current = s.commands.version
+    command_event(mut s, .Run { version: current, index: 1 })
+    assert s.menu == .Commands && !s.bots
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(check) && check == "@bot-jump:second-key"
+    assert replies.try_send(jump_reply()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.bots && s.directory.selected == "b" && s.directory.thread.is_empty()
+    assert s.menu == .Closed && s.workspace == .Some(0)
+    assert requests.try_recv() is .Ok(chat) && chat == "bot:b"
+    let _ = on(mut s, .Mode { bots: false }, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "main" && s.active_draft == .Some(0)
+    assert s.drafts[0].field.value() == "an unsent draft"
+}
+
+test "failed or ambiguous jumps keep the query and current document without a default bot" {
+    for i in 0..5 {
+        let s = code_commands()
+        let cmds = ui.Cmds.new<Msg>()
+        assert install_bot_choices(mut s, bot_offer().bots)
+        let current = s.commands.version
+        command_event(mut s, .Run { version: current, index: 1 })
+        let reply = jump_reply()
+        if i == 0 { reply.selected_bot = "" }
+        if i == 1 { reply.bots[1].archived = true }
+        if i == 2 { reply.bots[0].id = "b" }
+        if i == 3 { reply.route = "@bot-jump:first-key" }
+        if i == 4 { reply.ok = false }
+        finish_command_bots(mut s, move reply, mut cmds)
+        assert !s.bots && s.reader.wanted == "main" && s.menu == .Commands
+        assert s.commands.query == "Garden" && !s.commands.note.is_empty()
+        assert s.directory.selected.is_empty() && s.command_bots.wanted.is_empty()
+    }
+}
+
+test "closing and reopening the palette drains its stale roster before issuing a new lookup" {
+    let s = code_commands()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "@bot-choices"
+    command_event(mut s, .Toggle)
+    filtered_menu(mut s, "Garden")
+    assert replies.try_send(bot_offer()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.commands.visible.is_empty()
+    assert requests.try_recv() is .Ok(second) && second == "@bot-choices"
+    let replacement = bot_offer()
+    replacement.bots[1].name = "Lemon"
+    assert replies.try_send(move replacement) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.commands.visible.len() == 1 && s.commands.query == "Garden"
+    assert s.reader.wanted == "main" && !s.bots
+}
+
+test "filtering again, navigating and cancelling all abandon a pending switch to Bots" {
+    for action in 0..3 {
+        let s = code_commands()
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        assert install_bot_choices(mut s, bot_offer().bots)
+        let current = s.commands.version
+        command_event(mut s, .Run { version: current, index: 1 })
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(jump) && jump == "@bot-jump:second-key"
+        if action == 0 { command_event(mut s, .Filter { query: "set" }) }
+        if action == 1 { request(mut s) }
+        if action == 2 { command_event(mut s, .Toggle) }
+        assert replies.try_send(jump_reply()) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        if action == 0 {
+            assert s.commands.query == "set"
+            assert requests.try_recv() is .Ok(again) && again == "@bot-choices"
+            assert replies.try_send(bot_offer()) is .Ok
+            read_views(mut s, requests, replies, true, mut cmds)
+        }
+        assert !s.bots && s.reader.wanted == "main" && !s.command_bots.pending
+        assert s.drafts[0].field.value() == "an unsent draft"
+    }
+}
+
+test "a palette opened while loading Bots picks up the directory without losing the query" {
+    let s = State { navigation: Navigation { bot_access: true } }
+    let _ = on(mut s, .Mode { bots: true }, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "@bots" && s.directory.phase == .Loading
+    filtered_menu(mut s, "Garden")
+    let old = s.commands.version
+    assert s.commands.visible.is_empty()
+    let reply = jump_reply()
+    reply.route = "@bots"
+    reply.bots[0].side = 96
+    s.reader.reply = .Some(move reply)
+    assert finish_bots(mut s)
+    assert s.commands.visible.len() == 2 && s.commands.query == "Garden"
+    assert s.command_bots.wanted == "@bot-portraits" && s.commands.generation == s.generation
+    command_event(mut s, .Run { version: old, index: 1 })
+    assert s.menu == .Commands && s.directory.selected == "a"
+    let current = s.commands.version
+    command_event(mut s, .Run { version: current, index: 1 })
+    assert s.menu == .Closed && s.directory.selected == "b"
+}
+
+test "opening the palette in Bots only loads matching portraits and preserves selection" {
+    let s = State { navigation: Navigation { bot_access: true } }
+    let directory = jump_reply()
+    directory.route = "@bots"
+    directory.bots[1].side = 96
+    assert bot_frame(mut s, directory, .Some(Reply { route: "bot:a", ok: true }))
+    s.directory.thread = "latest"
+    request(mut s)
+    s.reader.reply = .Some(Reply { route: "bot:a:latest", ok: true })
+    filtered_menu(mut s, "Go to Bot")
+    command_event(mut s, .Move { next: true })
+    let version = s.commands.version
+    assert s.commands.cursor == 1 && s.command_bots.wanted == "@bot-portraits"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@bot-portraits"
+    let portrait = BotRow { id: "b", name: "Garden", side: 36, figure: "rgba" }
+    assert replies.try_send(Reply { route: "@bot-portraits", ok: true, bots: [move portrait] }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.commands.version == version && s.commands.cursor == 1
+    assert s.directory.rows[1].side == 96 && s.directory.thread == "latest"
+    assert s.reader.wanted == "bot:a:latest" && s.command_roster.rows.len() == 1
+    assert s.command_roster.rows[0].id == "b" && s.command_roster.rows[0].figure == "rgba"
+    assert s.command_roster.images.dirty && s.command_bots.wanted.is_empty()
+    command_event(mut s, .Toggle)
+    assert s.command_roster.rows.is_empty() && s.directory.thread == "latest"
+}
+
+test "the Bots palette ignores artwork from other or expired directories" {
+    for i in 0..6 {
+        let s = State { navigation: Navigation { bot_access: true } }
+        let directory = jump_reply()
+        directory.route = "@bots"
+        directory.bots[1].side = 96
+        assert bot_frame(mut s, directory, .Some(Reply { route: "bot:a", ok: true }))
+        filtered_menu(mut s, "Go to Bot")
+        let picture = BotRow { id: "b", name: "Garden", side: 36, figure: "rgba" }
+        if i == 0 { picture.id = "other" }
+        if i == 1 { picture.name = "Other" }
+        if i == 2 { picture.symbol = "bell" }
+        if i == 3 { s.directory.rows[1].archived = true }
+        if i == 4 { s.generation += 1 }
+        let route = if i == 5 { "@bot-choices" } else { "@bot-portraits" }
+        let reply = Reply { route, ok: true, bots: [move picture] }
+        let cmds = ui.Cmds.new<Msg>()
+        finish_command_bots(mut s, move reply, mut cmds)
+        assert s.command_roster.rows.is_empty() && s.commands.note.is_empty()
+        assert s.commands.visible.len() == 2 && s.directory.selected == "a"
+    }
+}
+
+test "the Bots palette can navigate to a collapsed active row without modifying the open thread on search" {
+    let s = State { navigation: Navigation { bot_access: true } }
+    let directory = jump_reply()
+    directory.route = "@bots"
+    directory.bots[1].section = "closed"
+    assert bot_frame(mut s, directory, .Some(Reply { route: "bot:a", ok: true }))
+    s.directory.collapsed.push("closed")
+    s.directory.thread = "latest"
+    request(mut s)
+    filtered_menu(mut s, "Go to Bot")
+    assert s.commands.visible.len() == 2 && s.directory.thread == "latest"
+    assert s.command_bots.wanted.is_empty() && !bot_visible(s.directory, 1)
+    let current = s.commands.version
+    command_event(mut s, .Run { version: current, index: 1 })
+    assert s.bots && s.directory.selected == "b" && s.directory.thread.is_empty()
+    assert s.reader.wanted == "bot:b" && bot_visible(s.directory, 1)
+}

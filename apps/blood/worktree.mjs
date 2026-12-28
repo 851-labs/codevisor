@@ -354,6 +354,9 @@ export async function worktree(
       if (!expected) throw new Error("Archived tab unavailable")
       return readArchive(expected, after, checkedRead)
     }
+    if (id === "@bot-choices") return bots.choices()
+    if (id === "@bot-portraits") return bots.portraits()
+    if (id.startsWith("@bot-jump:")) return bots.jump(id.slice("@bot-jump:".length))
     if (id === "@bots") return bots.load()
     if (id.startsWith("bot:")) return bots.open(id)
     if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)

@@ -60,6 +60,7 @@ namespace codevisor
     pin_error: bool = false
     harnesses: Vec<HarnessStatus> = []
     bots: Vec<BotRow> = []
+    selected_bot: str = ""
     crew: str = ""
     portrait: str = ""
     peer_portrait: str = ""
@@ -145,6 +146,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if command_bot_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.peer_load.pending && read_companion(mut s, requests, replies, tick, mut cmds) { return }
     if s.pulse.pending {
         cmds.after(std.time.millis(32), .Poll)

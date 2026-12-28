@@ -50,12 +50,13 @@ On macOS and Linux, use `node apps/desktop/dev.mjs run-ui` when alternating betw
 
 The `transcript` group adjusts line height, paragraph and heading spacing, the gap before a list, list indentation and code panels. Spacing supports fractional logical pixels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
 
-Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, browser, inspector, Settings and project suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
+Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, media, browser, inspector, Bots, Settings and project suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
 
 ```sh
 node apps/desktop/dev.mjs test-ui --only desktop-transcript copy_confirms
 node apps/desktop/dev.mjs test-ui --only codevisor-desktop
 node apps/desktop/dev.mjs test-ui --only desktop-media
+node apps/desktop/dev.mjs test-ui --only desktop-bots
 ```
 
 The focused command accepts the default packages, `desktop-media` and `desktop-core`. On macOS, run media separately when iterating on the app. Its PDF tests enable embedded fonts and character maps that otherwise cause Cargo to build additional variants of the chat and desktop test executables.
@@ -112,7 +113,7 @@ Pass `--timings` to `frame` to print elapsed milliseconds for connection, initia
 
 Use `--rename` with a single local chat or file tab in either client’s worktree frame to inspect the focused Rename Workspace dialog. The renderer verifies the selected name without submitting it. Omit palette, drafts, inspector, drawer, custom layout and other overlaid content.
 
-Use `--palette` in either client's worktree frame to open the real command palette over New Chat, a local chat, a file or the Bots view. Add `--palette-query "side"` to filter the visible results by up to 256 UTF-8 bytes on one line. The capture waits for the underlying content and never activates a result. Omit draft, thread, drawer, inspector and other overlay options.
+Use `--palette` in either client's worktree frame to open the real command palette over New Chat, a local chat, a file or the Bots view. Add `--palette-query "side"` to filter the visible results by up to 256 UTF-8 bytes on one line. The palette includes active local bots and their available portraits, even when you start from Code. The capture waits for the underlying content and never activates a result. Omit draft, thread, drawer, inspector and other overlay options.
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 

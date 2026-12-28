@@ -18,8 +18,8 @@ pub use editor::{
 use gpui::{App, Window};
 pub use home::BotsHome;
 pub use sidebar::{
-    BotAttentionChange, BotDestination, BotListUpdate, BotMachine, BotNavigation, BotSidebar,
-    ConnectBot, MachineFavorites, SandboxLink, SavedBots,
+    BotAttentionChange, BotDestination, BotIdentity, BotListUpdate, BotMachine, BotNavigation,
+    BotSidebar, ConnectBot, MachineFavorites, SandboxLink, SavedBots,
 };
 use std::collections::HashMap;
 

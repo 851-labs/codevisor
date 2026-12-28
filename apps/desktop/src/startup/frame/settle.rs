@@ -109,9 +109,9 @@ impl Capture {
 impl<'a> FrameDesk<'a> {
     pub(super) fn observe(view: Entity<Desk>, spec: &'a Frame, cx: &mut App) -> Self {
         let draft = spec.frame_draft();
-        let status = Rc::new(Cell::new(if spec.bots {
+        let status = Rc::new(Cell::new(if spec.bots || spec.palette {
             Capture::AwaitingRoster {
-                needs_composer: draft.is_some(),
+                needs_composer: spec.bots && draft.is_some(),
             }
         } else {
             Capture::Ready
@@ -122,7 +122,7 @@ impl<'a> FrameDesk<'a> {
                 identity.set(Capture::Failed("The worktree machine changed."));
             }
         })];
-        if spec.bots {
+        if spec.bots || spec.palette {
             let sidebar = view.read(cx).bot_list();
             let client = view.read(cx).connected_client();
             let roster = status.clone();
@@ -206,7 +206,7 @@ impl<'a> FrameDesk<'a> {
             work.tasks += parked - pass;
             self.check()?;
             let ready = app.update_window(handle.into(), |_, window, cx| {
-                let ready = self.ready(spec, window, cx)?;
+                let ready = self.ready(spec, window, cx)? && self.status.get() == Capture::Ready;
                 let checked = Instant::now();
                 work.check += checked - parked;
                 window.simulate_next_frame(cx);

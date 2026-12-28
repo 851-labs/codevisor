@@ -10,7 +10,14 @@ import {
   settingsTargets
 } from "../desktop/dev-settings.mjs"
 import { frameVariants } from "../desktop/dev-variants.mjs"
-import { frameActions, openFolder, sharedFlags, showsUpdates } from "./frame-actions.mjs"
+import {
+  commandBots,
+  frameActions,
+  openFolder,
+  panelDetails,
+  sharedFlags,
+  showsUpdates
+} from "./frame-actions.mjs"
 import { frameActivity, validateToolResult } from "./frame-activity.mjs"
 import { editorFrame, validateEditorCommand } from "./frame-find.mjs"
 import { imageFrame, imageSelected, validateImage } from "./frame-image.mjs"
@@ -209,17 +216,17 @@ async function botFrame(values, frame, open) {
   }
 }
 
-async function panelDetails(frame, open, root) {
-  if (!root) throw new Error("This tab has no local checkout")
-  const route = "info:" + root
-  const reply = await open(route)
-  if (!reply?.ok || reply.route !== route || !reply.details?.project)
-    throw new Error("The workspace details are unavailable.")
-  frame.info = reply
-}
-
 export async function frameData(values, navigation, open, input) {
   validateFrameOptions(values)
+  const frame = await prepareFrame(values, navigation, open, input)
+  if (frame.palette && navigation.bot_access) {
+    const rows = await commandBots(open, frame.bots?.bots)
+    if (rows.length) frame.bot_choices = rows
+  }
+  return frame
+}
+
+async function prepareFrame(values, navigation, open, input) {
   if (values.settings) {
     const display = settingsDisplay(values)
     const blank = { checkout: navigation?.checkout, workspaces: [], files: [], pages: [] }

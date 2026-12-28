@@ -17,7 +17,7 @@ const EMPTY_HEIGHT: f32 = 64.;
 pub(crate) enum Glyph {
     Symbol(IconName),
     Harness(String),
-    Bot,
+    Bot(desktop_bots::BotIdentity),
     Working,
     Waiting,
     Error,

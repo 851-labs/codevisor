@@ -1,4 +1,5 @@
 mod palette;
+mod portraits;
 mod results;
 mod shortcuts;
 mod symbols;

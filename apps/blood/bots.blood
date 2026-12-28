@@ -7,6 +7,7 @@ namespace codevisor
     harness: str = ""
     side: u64 = 0
     figure: str = ""
+    badge: str = ""
     status: str = ""
     preview: str = ""
     unread: bool = false
@@ -68,19 +69,31 @@ fn finish_bots(mut s: State) -> bool {
         if reply.bots.is_empty() { s.directory.crew = reply.crew.clone() }
         s.directory.images.dirty = true
     } else { s.directory.phase = .Failed }
+    let searching = s.menu == .Commands && s.commands.generation == s.generation
     request(mut s)
+    if searching {
+        s.commands.generation = s.generation
+        request_command_bots(mut s)
+        refresh_commands(mut s)
+        s.commands.speech = .Changed { count: true }
+    }
     !s.reader.wanted.is_empty()
 }
 
-priv fn adopt_bots(mut list: BotList, rows: Vec<BotRow>) {
-    list.phase = .Failed
-    if rows.len() > 128 { return }
+fn valid_bot_rows(rows: Vec<BotRow>) -> bool {
+    if rows.len() > 128 { return false }
     for i in 0..rows.len() {
-        if rows[i].id.is_empty() || rows[i].name.is_empty() { return }
+        if rows[i].id.is_empty() || rows[i].name.is_empty() { return false }
         for j in 0..i {
-            if rows[i].id == rows[j].id { return }
+            if rows[i].id == rows[j].id { return false }
         }
     }
+    true
+}
+
+fn adopt_bots(mut list: BotList, rows: Vec<BotRow>) {
+    list.phase = .Failed
+    if !valid_bot_rows(rows) { return }
     list.rows = rows.clone()
     list.phase = .Ready
     if bot_index(list, list.selected) is .Some { return }
@@ -176,6 +189,10 @@ fn bot_action(mut s: State, move action: BotAction) {
     }
     let .Some(i) = target else { return }
     if !bot_visible(s.directory, i) { return }
+    choose_bot_home(mut s, i)
+}
+
+fn choose_bot_home(mut s: State, i: u64) {
     dismiss_drawer(mut s)
     if s.directory.thread.is_empty() && s.directory.rows[i].id == s.directory.selected && s.reader.reply is .Some(reply) && reply.ok { return }
     s.directory.thread = ""

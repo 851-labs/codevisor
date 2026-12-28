@@ -14,6 +14,7 @@ namespace codevisor
     locations: bool = false
     palette: bool = false
     palette_query: Option<str> = .None
+    bot_choices: Vec<BotRow> = []
     updates: bool = false
     rename: bool = false
     archive: Option<Reply> = .None
@@ -326,6 +327,7 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
         }
         return false
     }
+    if !frame.bot_choices.is_empty() && !install_bot_choices(mut s, frame.bot_choices) { return false }
     if frame.palette_query is .Some(query) {
         let _ = on(mut s, .Commands { action: .Filter { query: query.clone() } }, ui.Cmds.new<Msg>())
         if s.commands.query != query { return false }

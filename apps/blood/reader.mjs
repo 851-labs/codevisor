@@ -166,6 +166,9 @@ export async function runReader(
       if (
         route !== "@sidebar" &&
         route !== "@bots" &&
+        route !== "@bot-choices" &&
+        route !== "@bot-portraits" &&
+        !botJumpRoute(route) &&
         !/^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) &&
         route !== "@models" &&
         !(route.startsWith("@parameters:") && Buffer.byteLength(route) <= 4096) &&
@@ -190,6 +193,13 @@ export async function runReader(
   }
   const [[code]] = await Promise.all([done, read()])
   process.exitCode = code ?? 1
+}
+
+export function botJumpRoute(route) {
+  return (
+    typeof route === "string" &&
+    /^@bot-jump:[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/.test(route)
+  )
 }
 
 export function activityRoute(route) {

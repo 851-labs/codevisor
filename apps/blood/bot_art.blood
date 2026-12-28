@@ -4,6 +4,7 @@ struct BotImages {
     dirty: bool = false
     crew: ui.ImageId = ui.ImageId.none()
     figures: Vec<ui.ImageId> = []
+    compact: bool = false
     portrait: ui.ImageId = ui.ImageId.none()
     peer: ui.ImageId = ui.ImageId.none()
     owner: str = ""
@@ -27,28 +28,45 @@ priv fn texture(mut window: ui.Window, base64: str, w: u64, h: u64) -> ui.ImageI
     window.upload_image(data, w, h)
 }
 
-priv fn replace_list(mut list: BotList, mut window: ui.Window) needs { ui.WindowHost } {
+priv fn release_list(mut list: BotList, mut window: ui.Window) needs { ui.WindowHost } {
     for image in list.images.figures {
         if !image.is_none() { window.release_image(image) }
     }
     list.images.figures.clear()
     if !list.images.crew.is_none() { window.release_image(list.images.crew) }
+    list.images.crew = ui.ImageId.none()
+}
+
+@derive(Copy, Eq) enum BotArtwork { Directory, Badge, Retina }
+
+priv fn replace_list(mut list: BotList, mut window: ui.Window, style: BotArtwork) needs { ui.WindowHost } {
+    release_list(mut list, mut window)
+    list.images.compact = style == .Badge
     list.images.crew = texture(mut window, list.crew, 608, 304)
     list.crew = ""
     for i in 0..list.rows.len() {
         let side = list.rows[i].side
-        let image = if side <= 96 && side > 0 {
+        let image = if style == .Badge && !list.rows[i].badge.is_empty() {
+            texture(mut window, list.rows[i].badge, 18, 18)
+        } else if side <= 96 && side > 0 {
             texture(mut window, list.rows[i].figure, side, side)
         } else { ui.ImageId.none() }
         list.images.figures.push(image)
-        list.rows[i].figure = ""
+        if style == .Directory { list.rows[i].figure = "" }
     }
     list.images.dirty = false
 }
 
 fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    if !s.bots && (!s.directory.images.figures.is_empty() || !s.directory.images.crew.is_none()) {
+        release_list(mut s.directory, mut window)
+    }
+    let compact = s.density <= 1.0
+    let menu = s.command_roster.images.dirty ||
+        (s.command_roster.phase == .Ready && s.command_roster.images.compact != compact)
+    if menu { replace_list(mut s.command_roster, mut window, if compact { .Badge } else { .Retina }) }
     let changed = s.directory.images.dirty
-    if changed { replace_list(mut s.directory, mut window) }
+    if changed { replace_list(mut s.directory, mut window, .Directory) }
     let update = s.bots && s.reader.reply is .Some(page) && page.ok && page.route == s.reader.wanted &&
         (!page.portrait.is_empty() || !page.peer_portrait.is_empty())
     if changed || !s.bots || update || s.directory.images.owner != s.reader.wanted {
@@ -75,7 +93,7 @@ fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
         }
         changed = true
     }
-    changed
+    changed || menu
 }
 
 fn empty_bots(colors: Palette, crew: ui.ImageId, width: f32, mut v: ui.View<Msg>) {

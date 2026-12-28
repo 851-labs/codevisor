@@ -40,6 +40,7 @@ fn command_bounds(menu: CommandMenu, size: ui.Size) -> ui.Rect {
         if h >= maximum { break }
         if menu.heading(i) { h += if i == 0 { 27.0 } else { 38.0 } }
     }
+    if !menu.note.is_empty() { h += 24.0 }
     ui.Rect { x: (size.w - w) * 0.5, y: top, w, h: std.num.min(maximum, h) }
 }
 
@@ -83,6 +84,11 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
             v.col("panel", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, style }) { mut v =>
                 chooser_search(s, s.commands.query, .Commands, mut v)
                 if !s.commands.visible.is_empty() { v.spacer("gap", .Fill, .Fixed(4.0)) }
+                if !s.commands.note.is_empty() {
+                    v.row("notice", ui.Box { h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+                        compact(mut v, "note", s.commands.note, 12.0, ui.FACE_REGULAR, frame.w - 32.0, s.colors.command_detail)
+                    }
+                }
                 command_list(s, frame.w - 10.0, mut v)
             }
         }
@@ -166,9 +172,19 @@ priv fn command_glyph(s: State, item: CommandChoice, active: bool, tint: u32, mu
             workspace_icon(s, i, mut v)
             return
         }
-        if item.target == .Bot && i < s.directory.rows.len() && s.directory.rows[i].id == item.route {
-            bot_avatar(s.directory.rows[i], 18.0, mut v)
-            return
+        if item.target == .Bot {
+            let roster = command_bot_list(s)
+            if i < roster.rows.len() && roster.rows[i].id == item.route {
+                let picture = if !s.bots { roster.images.figure(i) }
+                    else if bot_index(s.command_roster, item.route) is .Some(index) { s.command_roster.images.figure(index) }
+                    else { ui.ImageId.none() }
+                if picture.is_none() { bot_avatar(roster.rows[i], 18.0, mut v) }
+                else {
+                    v.image("avatar", ui.Size { w: 18.0, h: 18.0 }, picture)
+                    v.decorative()
+                }
+                return
+            }
         }
     }
     if item.target is .Panel { section } && section == .Harness && inspector_chat(s) is .Some(harness) {

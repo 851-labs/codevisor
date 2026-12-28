@@ -22,15 +22,8 @@ pub(super) enum Target {
     Pane(FocusHandle, Box<dyn Action>),
     Workspace(String),
     Reconnect(crate::profile::sidebar::workspaces::Request),
-    Pending {
-        owner: ConnectionId,
-        id: Uuid,
-    },
-    Bot {
-        machine: String,
-        connection: ConnectionId,
-        session: String,
-    },
+    Pending { owner: ConnectionId, id: Uuid },
+    Bot(desktop_bots::BotIdentity),
     Peer(crate::desk::fleet::PeerTarget),
 }
 
@@ -46,7 +39,7 @@ impl Target {
             | Self::Workspace(_)
             | Self::Reconnect(_)
             | Self::Pending { .. }
-            | Self::Bot { .. }
+            | Self::Bot(_)
             | Self::Peer(_) => true,
         }
     }
@@ -69,7 +62,7 @@ impl Target {
             ) | Self::Workspace(_)
                 | Self::Reconnect(_)
                 | Self::Pending { .. }
-                | Self::Bot { .. }
+                | Self::Bot(_)
                 | Self::Peer(_)
         )
     }
@@ -276,17 +269,15 @@ impl Desk {
             Target::Reconnect(request) => {
                 cx.emit(crate::desk::DeskEvent::ReconnectWorkspace(request.clone()))
             }
-            Target::Bot {
-                machine,
-                connection,
-                session,
-            } => {
+            Target::Bot(key) => {
                 if self
-                    .machine_for(*connection)
-                    .is_some_and(|m| m.id == *machine)
+                    .machine_for(key.connection)
+                    .is_some_and(|m| m.id == key.machine_id)
                 {
                     self.bot_sidebar.update(cx, |sidebar, cx| {
-                        sidebar.open_destination(*connection, session, cx)
+                        if sidebar.is_current_destination(key) {
+                            sidebar.open_destination(key.connection, &key.session_id, cx);
+                        }
                     });
                 }
             }
@@ -343,11 +334,12 @@ mod tests {
         );
         catalog.section(
             "Go to Bot",
-            [item(Target::Bot {
-                machine: "server".into(),
+            [item(Target::Bot(desktop_bots::BotIdentity {
+                machine_id: "server".into(),
                 connection,
-                session: "bot".into(),
-            })],
+                session_id: "bot".into(),
+                id: "garden".into(),
+            }))],
         );
 
         assert_eq!(catalog.sections[0].title, "Chat");
@@ -366,7 +358,7 @@ mod tests {
             Some(Target::Pending { owner, id }) if *owner == connection && *id == launch
         ));
         assert!(matches!(pick(6), Some(Target::Peer(peer)) if peer.connection == connection));
-        assert!(matches!(pick(7), Some(Target::Bot { session, .. }) if session == "bot"));
+        assert!(matches!(pick(7), Some(Target::Bot(key)) if key.session_id == "bot"));
         assert!(pick(8).is_none());
     }
 

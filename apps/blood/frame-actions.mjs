@@ -81,6 +81,32 @@ function validateParameters(values) {
   if (conflict) throw new Error(`--parameters cannot be used with --${conflict}.`)
 }
 
+export async function panelDetails(frame, open, root) {
+  if (!root) throw new Error("This tab has no local checkout")
+  const route = "info:" + root
+  const reply = await open(route)
+  if (!reply?.ok || reply.route !== route || !reply.details?.project)
+    throw new Error("The workspace details are unavailable.")
+  frame.info = reply
+}
+
+export async function commandBots(open, directory) {
+  if (directory && !directory.some((row) => !row.archived && row.side > 0)) return []
+  const route = directory ? "@bot-portraits" : "@bot-choices"
+  const reply = await open(route)
+  const rows = reply?.bots
+  if (
+    !reply?.ok ||
+    reply.route !== route ||
+    !Array.isArray(rows) ||
+    rows.length > 128 ||
+    rows.some((row) => !row?.id || !row.name || row.archived) ||
+    new Set(rows.map((row) => row.id)).size !== rows.length
+  )
+    throw new Error("Unavailable bot choices for this command palette.")
+  return rows
+}
+
 export async function frameActions(values, frame, open) {
   const { navigation } = frame
   if (values.parameters) {

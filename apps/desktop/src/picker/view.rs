@@ -6,7 +6,7 @@ use super::{
     },
     shortcuts,
 };
-use desktop_ui::{Spinner, choices, column, icon, material, muted, row, system_icon};
+use desktop_ui::{Spinner, choices, column, material, muted, row, system_icon};
 use gpui::{App, Context, Div, IntoElement, Render, Role, Window, div, list, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Sizable, Size,
@@ -23,6 +23,9 @@ const GAP: f32 = 8.;
 
 impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(art) = &self.portraits {
+            art.begin();
+        }
         column()
             .size_full()
             .text_size(px(13.))
@@ -154,7 +157,7 @@ impl Palette {
                             .text_color(gpui::white())
                             .aria_active_descendant()
                     })
-                    .child(glyph(choice, active, cx))
+                    .child(glyph(choice, active, self.portraits.as_ref(), cx))
                     .child(label(choice, active, cx))
                     .when_some(choice.status, |item, status| {
                         item.child(
@@ -270,7 +273,12 @@ fn secondary(active: bool, cx: &App) -> gpui::Hsla {
     }
 }
 
-fn glyph(choice: &Choice, active: bool, cx: &App) -> Div {
+fn glyph(
+    choice: &Choice,
+    active: bool,
+    art: Option<&super::portraits::Portraits>,
+    cx: &App,
+) -> Div {
     let slot = row()
         .size(px(ICON_SIZE))
         .flex_none()
@@ -304,18 +312,9 @@ fn glyph(choice: &Choice, active: bool, cx: &App) -> Div {
         Glyph::Unread => slot.child(div().rounded_full().size(px(10.)).bg(blue)),
         Glyph::Symbol(name) => slot.child(super::symbols::render(*name, &choice.title, ICON_SIZE)),
         Glyph::Harness(id) => slot.child(desktop_icons::harness(id, 13.)),
-        Glyph::Bot => slot.child(
-            row()
-                .size(px(18.))
-                .flex_none()
-                .rounded_full()
-                .justify_center()
-                .bg(gpui::linear_gradient(
-                    180.,
-                    gpui::linear_color_stop(gpui::rgb(0xa6abb8), 0.),
-                    gpui::linear_color_stop(gpui::rgb(0x858a94), 1.),
-                ))
-                .child(icon(IconName::Sparkles, 9.).text_color(gpui::white())),
-        ),
+        Glyph::Bot(key) => match art {
+            Some(art) => art.avatar(key, slot, cx),
+            None => slot,
+        },
     }
 }

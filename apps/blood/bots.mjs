@@ -7,15 +7,18 @@ import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { readThread } from "./bot-thread.mjs"
 import { galleryPage } from "./gallery.mjs"
 import { verifiedDetails } from "./info-panel.mjs"
-import { botArtwork, portrait } from "./mascots.mjs"
+import { botArtwork, choicePortraits, portrait } from "./mascots.mjs"
 import { validId } from "./records.mjs"
 import { threadReply } from "./thread-reply.mjs"
 
 export function botDirectory(info, get, delivery) {
-  const editors = new Map()
+  let editors = new Map()
   let routes = new Map()
   let generation = 0
+  let rosterDesigns = []
   let currentHome
+  let choiceGeneration = 0
+  let offer
 
   async function list(grouped) {
     const [navigation, bots, sections] = await Promise.all([
@@ -37,17 +40,73 @@ export function botDirectory(info, get, delivery) {
   async function load() {
     const current = ++generation
     routes = new Map()
+    rosterDesigns = []
     currentHome = undefined
+    const next = await prepareDirectory()
+    install(current, next)
+    return { route: "@bots", ...next.reply }
+  }
+
+  async function choices() {
+    const current = ++choiceGeneration
+    const directory = await list(false)
+    const bots = directory.rows
+      .filter((row) => directory.routes.get(row.id).state === "active")
+      .map(({ id, name, symbol }) => ({ id, name, symbol }))
+    await choicePortraits(bots, directory.bots).catch(() => undefined)
+    if (current !== choiceGeneration) throw new Error("Superseded bot choices")
+
+    const targets = new Map()
+    for (const bot of bots) {
+      const target = directory.routes.get(bot.id)
+      bot.id = randomUUID()
+      targets.set(bot.id, target)
+    }
+    offer = { targets }
+    return { route: "@bot-choices", ok: true, bots }
+  }
+
+  async function portraits() {
+    const current = rosterDesigns
+    const bots = current.map(({ id, name, symbol }) => ({ id, name, symbol }))
+    await choicePortraits(bots, current)
+    if (current !== rosterDesigns) throw new Error("Superseded bot portraits")
+    return { route: "@bot-portraits", ok: true, bots }
+  }
+
+  async function jump(token) {
+    const expected = offer?.targets.get(token)
+    if (!expected) throw new Error("Unknown bot choice")
+    offer.targets.delete(token)
+    offer.selected = expected
+
+    const current = generation
+    const next = await prepareDirectory(expected)
+    if (offer?.selected !== expected) throw new Error("Superseded bot choice")
+    install(current, next)
+    generation++
+    choiceGeneration++
+    offer = undefined
+    return { route: "@bot-jump:" + token, selected_bot: expected.id, ...next.reply }
+  }
+
+  async function prepareDirectory(expected) {
     const directory = await list(true)
-    const art = await botArtwork(directory.rows, directory.bots).catch(() => ({}))
+    if (expected) verifyBot(expected, directory.routes.get(expected.id))
+    const icons = new Map()
+    const art = await botArtwork(directory.rows, directory.bots, icons).catch(() => ({}))
+    const designs = directory.rows
+      .filter(({ id }) => icons.has(id) && directory.routes.get(id).state === "active")
+      .map(({ id, name, symbol }) => ({ id, name, symbol, mascot: icons.get(id) }))
+    return { routes: directory.routes, designs, reply: { ok: true, bots: directory.rows, ...art } }
+  }
+
+  function install(current, next) {
     if (current !== generation) throw new Error("Superseded bot list")
-    routes = directory.routes
-    for (const [id, editor] of editors)
-      if (!isDeepStrictEqual(editor.route, routes.get(id))) editors.delete(id)
-    for (const [id, route] of routes)
-      if (route.state === "active" && !editors.has(id))
-        editors.set(id, { route, token: randomUUID() })
-    return { route: "@bots", ok: true, bots: directory.rows, ...art }
+    editors = directoryEditors(next.routes, editors)
+    routes = next.routes
+    rosterDesigns = next.designs
+    currentHome = undefined
   }
 
   async function verify(expected) {
@@ -158,5 +217,16 @@ export function botDirectory(info, get, delivery) {
     return thread(parts[1], parts[2], parts[3])
   }
 
-  return { load, conversation, open, panel }
+  return { load, choices, portraits, jump, conversation, open, panel }
+}
+
+function directoryEditors(routes, previous) {
+  const editors = new Map()
+  for (const [id, route] of routes) {
+    if (route.state !== "active") continue
+    const editor = previous.get(id)
+    if (isDeepStrictEqual(editor?.route, route)) editors.set(id, editor)
+    else editors.set(id, { route, token: randomUUID() })
+  }
+  return editors
 }

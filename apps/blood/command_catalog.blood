@@ -77,10 +77,11 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
     new_tab_commands(s, mut items)
     tab_commands(s, mut items)
     split_commands(s, mut items)
-    if s.bots && s.directory.phase == .Ready && s.navigation.bot_access {
-        for i in 0..s.directory.rows.len() {
-            let bot = s.directory.rows[i]
-            if bot.archived || bot.id.is_empty() || !bot_visible(s.directory, i) { continue }
+    let roster = command_bot_list(s)
+    if roster.phase == .Ready && s.navigation.bot_access {
+        for i in 0..roster.rows.len() {
+            let bot = roster.rows[i]
+            if bot.archived || bot.id.is_empty() { continue }
             items.push(CommandChoice {
                 group: "Go to Bot", title: bot.name.clone(), glyph: bot.symbol.clone()
                 target: .Bot, route: bot.id.clone(), icon: .Some(i)
