@@ -215,7 +215,8 @@ impl Editor {
         let (Some(mascot), Some(options)) = (&self.mascot, &self.options) else {
             return;
         };
-        let picker = Picker::open(mascot.clone(), options.clone(), &self.art, window, cx);
+        let picker = cx.new(|cx| Picker::new(mascot.clone(), options.clone(), &self.art, cx));
+        self.present_child(&picker, window, cx);
         cx.subscribe(&picker, |editor, _, look: &Mascot, cx| {
             editor.mascot = Some(look.clone());
             cx.notify();

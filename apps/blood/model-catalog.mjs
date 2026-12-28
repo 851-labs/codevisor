@@ -19,6 +19,23 @@ export function availableParameters(configOptions) {
   return extraParameters(groupFields(configOptions))
 }
 
+export function selectFields(configOptions) {
+  if (!Array.isArray(configOptions)) return []
+  const { byId, byRole } = groupFields(configOptions)
+  const result = []
+  for (const entries of byId.values()) {
+    const [field] = entries
+    if (!uniqueId(field, byId) || !selectable(field)) continue
+    const role = fieldRole(field)
+    const mode = field.id === "mode" || field.category === "mode"
+    if (!role && !mode) continue
+    const single = role === "model" || role === "effort"
+    if (single && byRole.get(role).length !== 1) continue
+    result.push({ id: field.id, role: role ?? "mode", ...selection(field, "parameter") })
+  }
+  return result
+}
+
 function projectProvider(row) {
   if (!ready(row)) return undefined
 

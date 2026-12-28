@@ -360,3 +360,34 @@ test "a working bot accepts files during a refresh and the late echo clears only
     read_views(mut s, requests, replies, true, mut cmds)
     assert !s.attachments.pending && !(requests.try_recv() is .Ok)
 }
+
+test "the Bots toolbar keeps the native button centers and opens setup from a conversation" {
+    let s = garden_state()
+    s.files_panel.root = "tree:a"
+    s.files_panel.visible = false
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let bar = center_id().child("bot").child("tools")
+    let new = bar.child("new-bot")
+    assert scene.rect_of(new) is .Some(button) && button == ui.Rect.new(277.0, 7.0, 38.0, 38.0)
+    assert scene.rect_of(bar.child("toggle")) is .Some(toggle) && toggle == ui.Rect.new(1235.0, 7.0, 38.0, 38.0)
+    assert scene.rect_of(bar.child("refresh")) is .None
+    assert scene.a11y.speak(new.child("button")).contains("New Bot")
+    scene.input_with(mut s, .Down { x: 296.0, y: 26.0 }, draw, on)
+    scene.input_with(mut s, .Up { x: 296.0, y: 26.0 }, draw, on)
+    assert s.menu == .BotEditor && s.bot_link.jobs.len() == 1
+    assert s.directory.selected == "a"
+}
+
+test "the command palette can refresh a loaded bot list exactly like Command R" {
+    let s = garden_state()
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Commands { action: .Filter { query: "refresh bots" } }, ui.Cmds.new<Msg>())
+    assert s.commands.visible.len() == 1
+    let version = s.commands.version
+    let _ = on(mut s, .Commands { action: .Run { version, index: 0 } }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.bots && s.reader.wanted == "@bots"
+    assert s.directory.phase == .Loading
+}

@@ -105,7 +105,7 @@ impl Editor {
         }
         for (index, (id, name)) in selected.enumerate() {
             if index > 0 {
-                rows = rows.child(sheet::divider(cx));
+                rows = rows.child(sheet::field_divider(cx));
             }
             rows = rows.child(self.project_row(id, name, cx));
         }

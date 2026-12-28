@@ -122,7 +122,13 @@ impl Desk {
             && (self.workspace().is_some() || sidebar.has_conversations())
         {
             toolbar_button("bot-page-navigation", "New Bot", cx.theme().background, cx)
-                .child(desktop_icons::new_bot(19.).text_color(desktop_ui::material::label(cx)))
+                .when(self.docked_sidebar(), |button| button.ml(px(-5.)))
+                .child(
+                    row()
+                        .pl(px(6.))
+                        .pb(px(1.))
+                        .child(desktop_icons::new_bot(19.).text_color(cx.theme().foreground)),
+                )
         } else {
             return None;
         };

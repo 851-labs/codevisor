@@ -77,10 +77,10 @@ impl Desk {
             );
             return Ok(ready);
         }
-        if (!spec.sidebar_visible() || spec.sidebar_drawer)
+        if spec.needs_bot_portrait()
             && !self.bot_sidebar.update(cx, |sidebar, cx| {
                 sidebar.frame_portrait_ready(&self.machine.id, session, cx)
-            })
+            })?
         {
             return Ok(false);
         }

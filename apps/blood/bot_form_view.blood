@@ -1,0 +1,251 @@
+namespace codevisor
+
+fn bot_button_color() -> ui.Color {
+    ink(0x007aff)
+}
+
+priv fn bot_card_color(c: Palette) -> ui.Color {
+    ink(c.surface).over_srgb(ink(c.label), if c.dark { 0.031 } else { 0.035 })
+}
+
+fn bot_form_rows(b: BotForm) -> u64 {
+    if b.failed || b.models != .Ready { return 1 }
+    let .Some(p) = b.selected else { return 1 }
+    1 + p.parameters.len() + if p.efforts.is_empty() { 0 } else { 1 }
+}
+
+fn bot_form_note(b: BotForm) -> str {
+    if !b.note.is_empty() { return b.note.clone() }
+    let name = std.text.trim(b.name.value)
+    if !name.is_empty() && !valid_name(name) { return "Use a name of up to 256 characters." }
+    ""
+}
+
+fn bot_form_view(s: State, mut v: ui.View<Msg>) {
+    let b = s.bot_form
+    let width = std.num.min(460.0, v.width() - 16.0)
+    let small = v.height() < 450.0
+    let margin: f32 = if small { 12.0 } else { 24.0 }
+    let gap: f32 = if small { 10.0 } else { 20.0 }
+    let side: f32 = if small { 48.0 } else { 72.0 }
+    let note = bot_form_note(b)
+    let rows = bot_form_rows(b)
+    let fields = 132.0 + rows.to_f32() * 38.0
+    let message: f32 = if note.is_empty() { 0.0 } else { 40.0 }
+    let height = std.num.min(v.height() - 16.0, 2.0 * (margin + gap) + side + 29.0 + fields + message + 28.0)
+    let style = v.style(ui.Style {
+        overlay: true, blocks_input: true, clip_children: true, radius: 16.0
+        shadow_alpha: 0.23, shadow_blur: 25.0, shadow_dy: 12.0
+        bg: .Some(ink(s.colors.surface))
+    })
+    let backdrop = sheet_backdrop(s.colors, mut v)
+    let space = v.height() - height
+    let offset = space - std.f32.floor(space / 2.0) * 2.0
+    let sheet = ui.Box { w: .Fixed(width), h: .Fixed(height), style, pad: ui.Insets.xy(24.0, margin), gap }
+    let body = width - 48.0
+    v.col("bot-form", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: offset }, style: backdrop }) { mut v =>
+        if b.picker == .None && b.panel is .None {
+            v.key(.Escape, ui.Mods {}, b.message(.Cancel))
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.message(.Cancel))
+        }
+        v.col("sheet", sheet) { mut v =>
+            v.describe_dialog()
+            v.describe_pane_title("New Bot")
+            bot_form_header(b, s.colors, side, mut v)
+            v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+                v.col("fields", ui.Box { h: .Fixed(fields) }) { mut v =>
+                    bot_identity(s, body, mut v)
+                    v.spacer("section-gap", .Fill, .Fixed(30.0))
+                    v.row("heading", ui.Box { h: .Fixed(16.0), align: .Center, pad: ui.Insets { left: 10.0 } }) { mut v =>
+                        label(mut v, "title", "Model", 13.0, ui.FACE_BOLD, s.colors.primary)
+                        v.describe_heading()
+                    }
+                    v.spacer("card-gap", .Fill, .Fixed(10.0))
+                    bot_model_card(b, s.colors, body, rows, mut v)
+                }
+            }
+            if !note.is_empty() {
+                let notice = v.style(ui.Style {
+                    color: .Some(ink(s.colors.failure)), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+                })
+                v.text_box("notice", note, .Fill, .Fixed(40.0 - gap), notice)
+                v.describe_live_polite()
+            }
+            bot_form_buttons(b, s.colors, mut v)
+        }
+    }
+    if b.panel is .Some(panel) { mascot_panel(s.colors, panel, mut v) }
+    else if b.picker != .None { bot_menu_view(s, mut v) }
+}
+
+priv fn bot_target_button(mut v: ui.View<Msg>, title: str, move msg: Msg) {
+    let style = v.style(ui.Style {
+        color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero()
+        clip_children: true
+    })
+    v.button_box("button", title, .Fill, .Fill, style, move msg)
+}
+
+priv fn bot_form_header(b: BotForm, c: Palette, side: f32, mut v: ui.View<Msg>) {
+    v.col("header", ui.Box { h: .Fixed(side + 29.0), gap: 10.0, align: .Center }) { mut v =>
+        let shape = v.style(ui.Style {
+            radius: side / 2.0, clip_children: true, focus_for: v.scope_id().child("photo").child("button")
+        })
+        let hovered = v.hover_within(v.scope_id().child("photo"))
+        let enabled = !b.saving && !b.uncertain && !b.failed && !b.portrait.is_none()
+        v.stack("photo", ui.Box { w: .Fixed(side), h: .Fixed(side), style: shape }) { mut v =>
+            if b.portrait.is_none() {
+                symbol(mut v, "loading", "person.crop.circle", side * 0.7, side, c.muted)
+            } else {
+                v.image("portrait", ui.Size { w: side, h: side }, b.portrait)
+                v.decorative()
+            }
+            if enabled {
+                if hovered {
+                    let edit = v.style(ui.Style {
+                        bg: .Some(ui.Color.from_rgb(0, 0.35)), color: .Some(ink(0xffffff))
+                        font: ui.Font.aligned(side * 0.2, ui.FACE_SEMIBOLD, .Center)
+                    })
+                    v.col("hover", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                        v.text_box("caption", "edit", .Fill, .Fixed(side * 0.30), edit)
+                        v.decorative()
+                    }
+                }
+                bot_target_button(mut v, "Edit Mascot", b.message(.EditLook))
+            }
+        }
+        let title = v.style(ui.Style {
+            font: ui.Font.aligned(15.0, ui.FACE_BOLD, .Center), color: .Some(ink(c.primary))
+        })
+        v.text_box("title", "New Bot", .Fill, .Fixed(19.0), title)
+        v.describe_heading()
+    }
+}
+
+priv fn bot_card(c: Palette, rows: u64, mut v: ui.View<Msg>) -> ui.Box {
+    let style = v.style(ui.Style {
+        radius: 12.0, clip_children: true
+        bg: .Some(bot_card_color(c))
+    })
+    ui.Box { h: .Fixed(rows.to_f32() * 38.0), style, pad: ui.Insets.xy(10.0, 0.0) }
+}
+
+priv fn bot_divider(c: Palette, width: f32, y: f32, mut v: ui.View<Msg>) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(10.0, y, width - 20.0, 1.0), fill: bot_card_color(c).over_srgb(ink(c.label), 0.05)
+    })
+}
+
+priv fn bot_identity(s: State, width: f32, mut v: ui.View<Msg>) {
+    let b = s.bot_form
+    let c = s.colors
+    let generation = b.generation
+    let card = bot_card(c, 2, mut v)
+    let row = ui.Box { h: .Fixed(38.0), align: .Center, gap: 6.0, pad: ui.Insets { bottom: 1.0 } }
+    v.col("identity", card) { mut v =>
+        bot_divider(c, width, 36.0, mut v)
+        v.row("name", row) { mut v =>
+            label(mut v, "title", "Name", 13.0, ui.FACE_REGULAR, c.primary)
+            let placeholder = b.name.value.is_empty() && b.name.marked_line.is_empty()
+            let style = v.style(ui.Style {
+                font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Right), pad: ui.Insets.xy(0.0, 5.0)
+                color: .Some(ink(if placeholder { c.secondary_label } else { c.primary }))
+                caret_ink: .Some(ink(c.action)), bg: .Some(ui.Color.clear())
+            })
+            let field = ui.FieldSpec { h: .Fixed(26.0), style }
+            v.text_field("input", "Bot name", b.name, field, |move change| .BotSetup { generation, action: .Name { change: move change } })
+            if can_create_bot(b) { v.on_key(.Enter, ui.Mods {}, b.message(.Create)) }
+        }
+        v.row("machine", row) { mut v =>
+            label(mut v, "title", "Machine", 13.0, ui.FACE_REGULAR, c.primary)
+            v.space()
+            symbol(mut v, "icon", s.navigation.symbol, 13.0, 17.0, c.primary)
+            compact(mut v, "name", s.navigation.machine, 13.0, ui.FACE_REGULAR, width - 128.0, c.primary)
+        }
+    }
+}
+
+priv fn bot_model_card(b: BotForm, c: Palette, width: f32, rows: u64, mut v: ui.View<Msg>) {
+    let card = bot_card(c, rows, mut v)
+    v.col("models", card) { mut v =>
+        if !b.failed && b.models == .Ready && b.selected is .Some(p) {
+            for i in 1..rows { bot_divider(c, width, i.to_f32() * 38.0, mut v) }
+            bot_option_row(b, c, .Models, "Model", bot_option_title(p.models, b.model), width, mut v)
+            if !p.efforts.is_empty() {
+                bot_option_row(b, c, .Effort, p.effort_title, bot_option_title(p.efforts, p.effort), width, mut v)
+            }
+            for index in 0..p.parameters.len() {
+                let f = p.parameters[index]
+                let name = bot_option_title(f.options, bot_parameter(b, f))
+                bot_option_row(b, c, .Parameter { index }, f.name, name, width, mut v)
+            }
+        } else {
+            let text = if b.failed { "Couldn’t open the bot editor." } else if b.models == .Empty { "No signed-in harnesses on this machine." }
+                else if b.models == .Failed { "Couldn’t load models." } else { "Loading models…" }
+            v.row("status", ui.Box { align: .Center, h: .Fixed(38.0) }) { mut v =>
+                compact(mut v, "description", text, 13.0, ui.FACE_REGULAR, width - 100.0, c.secondary_label)
+                v.describe_live_polite()
+                v.space()
+                if b.failed || b.models == .Failed || b.models == .Empty {
+                    sheet_button(c, "retry", "Retry", 60.0, false, b.message(.Retry), mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn bot_option_row(b: BotForm, c: Palette, picker: BotPicker, title: str, value: str, width: f32, mut v: ui.View<Msg>) {
+    let key = bot_menu_key(picker)
+    let enabled = !b.saving && !b.uncertain
+    v.row(key, ui.Box { h: .Fixed(38.0), align: .Center, gap: 8.0 }) { mut v =>
+        compact(mut v, "title", title, 13.0, ui.FACE_REGULAR, width * 0.36, c.primary)
+        v.space()
+        let room = width * 0.64 - 68.0
+        let w = std.num.min(room, v.measure_text(value, ui.Font.sized(13.0, ui.FACE_REGULAR))) + 38.0
+        let style = v.style(ui.Style {
+            radius: 8.0, hover_bg: .Some(ink(c.hover)), focus_for: v.scope_id().child("choice").child("button")
+        })
+        v.stack("choice", ui.Box { w: .Fixed(w), h: .Fixed(28.0), style }) { mut v =>
+            v.row("face", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(3.0, 0.0), align: .Center, justify: .End }) { mut v =>
+                compact(mut v, "value", value, 13.0, ui.FACE_REGULAR, room, c.primary)
+                let arrows = v.style(ui.Style { radius: 10.0, bg: .Some(bot_card_color(c).over_srgb(ink(c.label), 0.08)) })
+                v.row("disc", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: arrows }) { mut v =>
+                    weighted_symbol(mut v, "mark", "chevron.up.chevron.down", 11.0, 15.0, 2, c.primary)
+                }
+            }
+            bot_target_button(mut v, "${title}, ${value}", b.message(.Choose { picker }))
+            if !enabled { v.describe(ui.DISABLED, "") }
+        }
+    }
+}
+
+priv fn bot_form_buttons(b: BotForm, c: Palette, mut v: ui.View<Msg>) {
+    let title = if b.uncertain { "Check Again" } else { "Create" }
+    let ready = can_create_bot(b)
+    v.row("buttons", ui.Box { h: .Fixed(28.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+        bot_pill(c, "cancel", "Cancel", 70.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
+        if b.saving {
+            label(mut v, "progress", if b.uncertain { "Checking…" } else { "Creating…" }, 12.0, ui.FACE_REGULAR, c.secondary_label)
+            v.describe_live_polite()
+        } else if !b.key.is_empty() && !b.live {
+            label(mut v, "draft", "Draft only", 12.0, ui.FACE_REGULAR, c.secondary_label)
+        }
+        bot_pill(c, "create", title, if b.uncertain { 108.0 } else { 69.0 }, .Primary, ready, b.message(.Create), mut v)
+    }
+}
+
+@derive(Copy, Eq) enum BotPill { Cancel, Primary }
+
+fn bot_pill(c: Palette, key: str, title: str, width: f32, role: BotPill, enabled: bool, move msg: Msg, mut v: ui.View<Msg>, height: f32 = 28.0, opacity: f32 = 0.07) {
+    let id = if enabled { v.scope_id().child(key) } else { ui.Id.none() }
+    let primary = role == .Primary
+    let bg = if primary && enabled { bot_button_color() } else { ink(c.surface).over_srgb(ink(c.label), if enabled { opacity } else { 0.04 }) }
+    let fg = if enabled { ink(if primary { 0xffffff } else { c.primary }) } else { bg.over_srgb(ink(c.label), 0.25) }
+    let style = v.style(ui.Style {
+        corners: .Capsule, pad: ui.Insets.zero(), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
+        color: .Some(fg), bg: .Some(bg), focus_for: id
+        hover_bg: .Some(if enabled { ink(if primary { c.accent } else { c.hover }) } else { bg })
+    })
+    v.button_box(key, title, .Fixed(width), .Fixed(height), style, move msg)
+    if !enabled { v.describe(ui.DISABLED, "") }
+}

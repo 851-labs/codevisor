@@ -68,16 +68,17 @@ impl BotSidebar {
         Ok(count)
     }
 
-    pub fn frame_portrait_ready(&self, machine: &str, session: &str, cx: &mut App) -> bool {
+    pub fn frame_portrait_ready(&self, machine: &str, session: &str, cx: &mut App) -> Result<bool> {
         let Some(bot) = self.roster.resolve_session(Some(machine), session) else {
-            return false;
+            bail!("The selected bot left the roster.");
         };
         let Some(look) = &bot.mascot else {
-            return true;
+            return Ok(true);
         };
-        self.server(machine)
-            .filter(|server| server.available())
-            .is_some_and(|server| server.art.portrait(look, cx).is_some())
+        let Some(server) = self.server(machine).filter(|server| server.available()) else {
+            bail!("The selected bot’s server became unavailable.");
+        };
+        server.art.frame_portrait_ready(look, cx)
     }
 
     pub fn frame_list_ready(&self, visible: bool, window: &Window, cx: &mut App) -> bool {

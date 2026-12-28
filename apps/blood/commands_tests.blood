@@ -269,10 +269,10 @@ test "the command announcement follows keyboard selection and stays silent on po
     filtered_menu(mut s, "General")
     let field = command_search()
     assert picker_announcement(mut s, field, false, 0) is .None
-    assert picker_announcement(mut s, field, false, 150000000) == .Some("2 results, New Chat, 1 of 2")
+    assert picker_announcement(mut s, field, false, 150000000) == .Some("3 results, New Chat, 1 of 3")
     let _ = on(mut s, .Commands { action: .Move { next: true } }, ui.Cmds.new<Msg>())
     assert picker_announcement(mut s, field, false, 200000000) is .None
-    assert picker_announcement(mut s, field, false, 350000000) == .Some("Settings…, 2 of 2")
+    assert picker_announcement(mut s, field, false, 350000000) == .Some("New Bot…, 2 of 3")
     let hover = CommandAction.Hover { version: s.commands.version, index: 0 }
     let _ = on(mut s, .Commands { action: move hover }, ui.Cmds.new<Msg>())
     assert s.commands.cursor == 0 && s.commands.speech is .Quiet

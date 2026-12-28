@@ -59,6 +59,7 @@ export async function runReader(
   open,
   {
     submit,
+    botForm,
     start,
     favorite,
     pin,
@@ -132,6 +133,17 @@ export async function runReader(
         const reply = await selection(route, files)
         if (child.stdin.destroyed) break
         child.stdin.write(JSON.stringify(reply) + "\n")
+        continue
+      }
+      if (route.startsWith("@bot-form:")) {
+        const reply = await botForm?.(route)
+        if (child.stdin.destroyed) break
+        const packet = reply && JSON.stringify(reply) + "\n"
+        child.stdin.write(
+          packet && Buffer.byteLength(packet) < 2 ** 20
+            ? packet
+            : '{"route":"@bot-form","ok":false,"reason":"unconfirmed"}\n'
+        )
         continue
       }
       if (/^@(toggle|pin|project-star|rename|archive):/.test(route)) {

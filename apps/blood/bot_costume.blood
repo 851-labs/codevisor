@@ -1,0 +1,185 @@
+namespace codevisor
+
+@derive(std.Json) struct BotLook {
+    color: str = ""
+    hat: str = "none"
+    hat_color: str = "auto"
+    eyewear: str = "none"
+    eyewear_color: str = "auto"
+}
+
+@derive(std.Json) struct BotSample {
+    id: str
+    title: str
+    image: str
+    tint: str = "auto"
+    rgb: Option<u32> = .None
+}
+
+@derive(std.Json) struct BotArtworkPage {
+    look: BotLook
+    portrait: str = ""
+    figure: str = ""
+    items: Vec<BotSample> = []
+    swatches: Vec<BotSample> = []
+}
+
+@derive(std.Json) struct BotLookRequest {
+    op: str
+    key: str
+    part: str
+    look: BotLook
+}
+
+fn begin_costume(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.bot_form.key.is_empty() || s.bot_form.look.color.is_empty() || s.bot_form.panel is .Some { return }
+    s.bot_form.costume = s.bot_form.look.clone()
+    s.bot_form.visit += 1
+    s.bot_form.panel = .Some(MascotPanel { generation: s.bot_form.visit })
+    queue_costume(mut s, "color")
+    cmds.focus(mascot_focus())
+}
+
+fn cancel_costume(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.bot_form.visit += 1
+    s.bot_form.panel = .None
+    s.bot_form.artwork = .None
+    s.bot_form.costume = BotLook {}
+    cmds.focus(bot_name_field())
+}
+
+fn fail_costume(mut b: BotForm) {
+    if std.mem.replace(mut b.panel, .None) is .Some(current) {
+        let panel = move current
+        panel.busy = false
+        panel.failed = true
+        b.panel = .Some(move panel)
+    }
+}
+
+priv fn queue_costume(mut s: State, part: str) {
+    let .Some(current) = std.mem.replace(mut s.bot_form.panel, .None) else { return }
+    let panel = move current
+    panel.busy = true
+    panel.failed = false
+    if part != "portrait" && part != panel.part {
+        panel.part = part.clone()
+        panel.items.clear()
+        panel.swatches.clear()
+    }
+    s.bot_form.panel = .Some(move panel)
+    let request = BotLookRequest {
+        op: "look", key: s.bot_form.key.clone(), part: part.clone(), look: s.bot_form.costume.clone()
+    }
+    queue_bot_work(mut s, .Artwork, std.json.encode<BotLookRequest>(request))
+}
+
+priv fn available_tile(tiles: Vec<MascotTile>, key: str) -> bool {
+    for tile in tiles { if tile.id == key { return !tile.selected } }
+    false
+}
+
+fn costume_action(mut s: State, generation: u64, move action: MascotAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .BotEditor || generation != s.bot_form.visit || s.bot_form.saving { return }
+    let .Some(panel) = s.bot_form.panel else { return }
+    if action is .Cancel { cancel_costume(mut s, mut cmds); return }
+    if panel.busy || generation != panel.generation { return }
+    let part = panel.part.clone()
+    if action is .Part { key } {
+        if key != part && (key == "color" || key == "hat" || key == "eyewear") { queue_costume(mut s, key) }
+        return
+    }
+    if panel.failed {
+        if action is .Retry { queue_costume(mut s, part) }
+        return
+    }
+    if action is .Done { queue_costume(mut s, "portrait"); return }
+    if action is .Item { key } {
+        let tint = for item in panel.items {
+            if item.id == key && !item.selected { break item.tint.clone() }
+        } else { return }
+        if part == "hat" {
+            s.bot_form.costume.hat = key.clone()
+            s.bot_form.costume.hat_color = tint.clone()
+        } else if part == "eyewear" {
+            s.bot_form.costume.eyewear = key.clone()
+            s.bot_form.costume.eyewear_color = tint.clone()
+        } else { return }
+    } else if action is .Swatch { key } {
+        if !available_tile(panel.swatches, key) { return }
+        if part == "color" { s.bot_form.costume.color = key.clone() }
+        else if part == "hat" { s.bot_form.costume.hat_color = key.clone() }
+        else if part == "eyewear" { s.bot_form.costume.eyewear_color = key.clone() }
+        else { return }
+    } else { return }
+    queue_costume(mut s, part)
+}
+
+priv fn release_preview(mut link: BotLink, mut window: ui.Window) needs { ui.WindowHost } {
+    for image in link.preview { window.release_image(image) }
+    link.preview.clear()
+}
+
+priv fn bot_tile(mut window: ui.Window, mut link: BotLink, sample: BotSample, swatch: bool, picked: str) -> MascotTile needs { ui.WindowHost } {
+    let side = if swatch { 48u64 } else if sample.image.len() == 27648 { 72u64 } else { 88u64 }
+    let image = bot_texture(mut window, sample.image, side, side)
+    if !image.is_none() { link.preview.push(image) }
+    MascotTile { id: sample.id.clone(), title: sample.title.clone(), tint: sample.tint.clone(), image, selected: sample.id == picked }
+}
+
+priv fn update_costume(mut panel: MascotPanel, mut window: ui.Window, mut link: BotLink, art: BotArtworkPage) needs { ui.WindowHost } {
+    release_preview(mut link, mut window)
+    panel.busy = false
+    panel.figure = bot_texture(mut window, art.figure, 256, 256)
+    panel.failed = panel.figure.is_none() || art.items.is_empty() || art.items.len() > 64 || art.swatches.len() > 64
+    panel.items.clear()
+    panel.swatches.clear()
+    if !panel.figure.is_none() { link.preview.push(panel.figure) }
+    if panel.failed { return }
+    let color = panel.part == "color"
+    let picked = if color { art.look.color.clone() }
+        else if panel.part == "hat" { art.look.hat.clone() } else { art.look.eyewear.clone() }
+    let tint = if panel.part == "hat" { art.look.hat_color.clone() } else { art.look.eyewear_color.clone() }
+    for sample in art.items {
+        let tile = bot_tile(mut window, mut link, sample, color, picked)
+        if tile.image.is_none() { panel.failed = true }
+        if color { panel.swatches.push(move tile) } else { panel.items.push(move tile) }
+    }
+    for sample in art.swatches {
+        let .Some(rgb) = sample.rgb else { panel.failed = true; continue }
+        if rgb > 0xffffff { panel.failed = true; continue }
+        panel.swatches.push(MascotTile {
+            id: sample.id.clone(), title: sample.title.clone(), rgb: .Some(rgb), selected: sample.id == tint
+        })
+    }
+}
+
+fn prepare_bot_form_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    if s.bot_form.panel is .None && !s.bot_link.preview.is_empty() { release_preview(mut s.bot_link, mut window) }
+    if s.bot_form.portrait.is_none() && !s.bot_link.portrait.is_none() {
+        window.release_image(s.bot_link.portrait)
+        s.bot_link.portrait = ui.ImageId.none()
+    }
+    let .Some(art) = std.mem.replace(mut s.bot_form.artwork, .None) else { return false }
+    if s.menu != .BotEditor { return false }
+    if !art.portrait.is_empty() {
+        let image = bot_texture(mut window, art.portrait, 144, 144)
+        if image.is_none() {
+            if s.bot_form.panel is .Some { fail_costume(mut s.bot_form) } else { s.bot_form.failed = true }
+            return true
+        }
+        if !s.bot_link.portrait.is_none() { window.release_image(s.bot_link.portrait) }
+        s.bot_link.portrait = image
+        s.bot_form.portrait = image
+        s.bot_form.look = art.look.clone()
+        s.bot_form.panel = .None
+        release_preview(mut s.bot_link, mut window)
+    } else if std.mem.replace(mut s.bot_form.panel, .None) is .Some(current) {
+        let panel = move current
+        update_costume(mut panel, mut window, mut s.bot_link, art)
+        s.bot_form.panel = .Some(move panel)
+    } else {
+        s.bot_form.failed = true
+    }
+    true
+}

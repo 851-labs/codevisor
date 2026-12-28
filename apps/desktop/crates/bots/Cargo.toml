@@ -6,12 +6,13 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-ui-frames = []
+ui-frames = ["gpui/test-support"]
 
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
 desktop-core.workspace = true
+desktop-icons.workspace = true
 desktop-projects = { path = "../projects" }
 desktop-ui.workspace = true
 gpui.workspace = true

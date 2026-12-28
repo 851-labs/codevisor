@@ -1,0 +1,165 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum BotWork { Open, Reload, Poll, Select, Artwork, Create, Close }
+
+struct BotJob {
+    kind: BotWork
+    generation: u64
+    visit: u64
+    payload: str
+}
+
+struct BotLink {
+    jobs: Vec<BotJob> = []
+    pending: Option<BotJob> = .None
+    preview: Vec<ui.ImageId> = []
+    portrait: ui.ImageId = ui.ImageId.none()
+}
+
+@derive(std.Json) struct BotStep {
+    op: str
+    key: str
+}
+
+@derive(std.Json) struct SelectBotModel {
+    op: str
+    key: str
+    harness: str
+    model: str
+}
+
+@derive(std.Json) struct BotRequest {
+    name: str
+    harness: str
+    model: str
+    effort: str
+    parameters: Vec<ParameterPick>
+    look: BotLook
+}
+
+@derive(std.Json) struct CreateBot {
+    op: str
+    key: str
+    request: BotRequest
+}
+
+fn queue_bot_work(mut s: State, kind: BotWork, move payload: str) {
+    s.bot_link.jobs.push(BotJob {
+        kind, generation: s.bot_form.generation, visit: s.bot_form.visit, payload: move payload
+    })
+}
+
+fn queue_bot_step(mut s: State, kind: BotWork, op: str) {
+    let step = BotStep { op: op.clone(), key: s.bot_form.key.clone() }
+    queue_bot_work(mut s, kind, std.json.encode<BotStep>(step))
+}
+
+fn submit_bot(mut s: State) {
+    if !can_create_bot(s.bot_form) { return }
+    let .Some(provider) = s.bot_form.selected else { return }
+    let request = BotRequest {
+        name: std.text.trim(s.bot_form.name.value).clone()
+        harness: provider.id.clone()
+        model: provider.configured.clone()
+        effort: provider.effort.clone()
+        parameters: s.bot_form.parameters.clone()
+        look: s.bot_form.look.clone()
+    }
+    let submission = CreateBot { op: "create", key: s.bot_form.key.clone(), request: move request }
+    let payload = std.json.encode<CreateBot>(submission)
+    if payload.len() > 65500 {
+        s.bot_form.note = "Choose a model with fewer options."
+        return
+    }
+    s.bot_form.saving = true
+    s.bot_form.name.read_only = true
+    s.bot_form.note = ""
+    queue_bot_work(mut s, .Create, move payload)
+}
+
+priv fn current_bot_job(s: State, job: BotJob) -> bool {
+    s.menu == .BotEditor && s.bot_form.generation == job.generation &&
+        (job.kind != .Artwork || (s.bot_form.panel is .Some && s.bot_form.visit == job.visit))
+}
+
+fn finish_bot_work(mut s: State, job: BotJob, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    if !current_bot_job(s, job) || job.kind == .Close { return }
+    let ok = reply.ok && reply.route == "@bot-form" && !reply.key.is_empty() &&
+        (job.kind == .Open || s.bot_form.key == reply.key)
+    match job.kind {
+        .Open => {
+            if !ok || reply.artwork is .None {
+                s.bot_form.failed = true
+                return
+            }
+            s.bot_form.key = reply.key.clone()
+            s.bot_form.live = reply.enabled ?? false
+            s.bot_form.artwork = move reply.artwork
+            queue_bot_step(mut s, .Poll, "poll")
+        }
+        .Artwork => {
+            if !ok || reply.artwork is .None {
+                fail_costume(mut s.bot_form)
+                return
+            }
+            if reply.artwork is .Some(art) && !art.portrait.is_empty() { cmds.focus(bot_name_field()) }
+            s.bot_form.artwork = move reply.artwork
+        }
+        .Create => {
+            s.bot_form.saving = false
+            if ok && reply.selected_bot == s.bot_form.key && open_chosen_bot(mut s, reply, mut cmds) {
+                forget_bot_form(mut s)
+                s.focus_launch = .Some(s.generation)
+                return
+            }
+            if reply.reason == "unconfirmed" || reply.ok || reply.route != "@bot-form" {
+                s.bot_form.uncertain = true
+                s.bot_form.note = "Couldn’t confirm creation. Check again before creating another bot."
+            } else {
+                s.bot_form.note = "Couldn’t create this bot. Check the name and model, then try again."
+                s.bot_form.name.read_only = false
+                cmds.focus(bot_name_field())
+            }
+        }
+        .Close => ()
+        _ => {
+            if !ok {
+                s.bot_form.models = .Failed
+            } else if reply.waiting {
+                cmds.after(std.time.millis(160), s.bot_form.message(.Poll))
+            } else {
+                bot_catalog(mut s, move reply.catalog)
+            }
+        }
+    }
+}
+
+fn bot_form_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.bot_link.pending is .Some {
+        if !tick { return true }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return true
+        }
+        if std.mem.replace(mut s.bot_link.pending, .None) is .Some(job) {
+            finish_bot_work(mut s, job, move reply, mut cmds)
+        }
+    }
+    if s.bot_link.jobs.is_empty() { return false }
+    if s.command_bots.pending || s.pulse.pending || !idle_reader(s) {
+        cmds.after(std.time.millis(32), .Poll)
+        return false
+    }
+    let .Ok(job) = try s.bot_link.jobs.remove(0) else { return false }
+    if job.kind == .Close || current_bot_job(s, job) {
+        if requests.try_send("@bot-form:${job.payload}") is .Ok {
+            job.payload = ""
+            s.bot_link.pending = .Some(move job)
+            cmds.after(std.time.millis(32), .Poll)
+            return true
+        }
+        finish_bot_work(mut s, job, Reply { route: "@bot-form", ok: false }, mut cmds)
+    }
+    if !s.bot_link.jobs.is_empty() { cmds.after(std.time.millis(0), .Poll) }
+    false
+}

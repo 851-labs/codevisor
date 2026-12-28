@@ -1,0 +1,231 @@
+namespace codevisor
+
+struct MascotPanel {
+    generation: u64 = 0
+    part: str = "color"
+    busy: bool = false
+    failed: bool = false
+    figure: ui.ImageId = ui.ImageId.none()
+    items: Vec<MascotTile> = []
+    swatches: Vec<MascotTile> = []
+}
+
+struct MascotTile {
+    id: str
+    title: str
+    image: ui.ImageId = ui.ImageId.none()
+    selected: bool = false
+    tint: str = "auto"
+    rgb: Option<u32> = .None
+}
+
+enum MascotAction {
+    Part { key: str }
+    Item { key: str }
+    Swatch { key: str }
+    Retry
+    Cancel
+    Done
+}
+
+fn mascot_focus() -> ui.Id {
+    ui.key("root").child("mascot").child("sheet").child("sections").child("color").child("button")
+}
+
+fn mascot_panel(colors: Palette, panel: MascotPanel, mut v: ui.View<Msg>) {
+    let shade = sheet_backdrop(colors, mut v)
+    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: shade }
+    let width = std.num.min(680.0, ui.nonneg_f32(v.width() - 16.0))
+    let height = std.num.min(560.0, ui.nonneg_f32(v.height() - 16.0))
+    let style = v.style(ui.Style {
+        overlay: true, blocks_input: true, clip_children: true, radius: 16.0
+        shadow_alpha: 0.18, shadow_blur: 25.0, shadow_dy: 12.0
+        bg: .Some(ink(colors.surface))
+    })
+    let sheet = ui.Box { w: .Fixed(width), h: .Fixed(height), style }
+    v.col("mascot", center) { mut v =>
+        v.key(.Escape, ui.Mods {}, panel.message(.Cancel))
+        if panel.ready() { v.key(.Enter, ui.Mods {}, panel.message(.Done)) }
+        if width < 560.0 {
+            v.col("sheet", sheet) { mut v => mascot_contents(colors, panel, width, height, true, mut v) }
+        } else {
+            v.row("sheet", sheet) { mut v => mascot_contents(colors, panel, width, height, false, mut v) }
+        }
+    }
+}
+
+priv fn MascotPanel.ready(panel: MascotPanel) -> bool {
+    !panel.busy && !panel.failed
+}
+
+priv fn MascotPanel.message(panel: MascotPanel, move action: MascotAction) -> Msg {
+    .Customize { generation: panel.generation, action: move action }
+}
+
+priv const MASCOT_SIDEBAR: f32 = 190.0
+priv const MASCOT_STRIP: f32 = 48.0
+priv const MASCOT_FOOTER: f32 = 60.0
+
+priv fn mascot_contents(colors: Palette, panel: MascotPanel, width: f32, height: f32, strip: bool, mut v: ui.View<Msg>) {
+    v.describe_dialog()
+    v.describe_pane_title("Customize Mascot")
+    let style = v.style(ui.Style { bg: .Some(ink(if colors.dark { 0x44454c } else { colors.panel })) })
+    let rule = v.style(ui.Style { bg: .Some(ink(colors.surface).over_srgb(ink(colors.label), 0.10)) })
+    if strip {
+        let bar = ui.Box { h: .Fixed(MASCOT_STRIP), pad: ui.Insets.all(8.0), style }
+        v.row("sections", bar) { mut v => mascot_sections(colors, panel, true, mut v) }
+        v.rect("edge", ui.Box { h: .Fixed(1.0), style: rule })
+    } else {
+        let bar = ui.Box { w: .Fixed(MASCOT_SIDEBAR), h: .Fill, pad: ui.Insets.all(10.0), style }
+        v.col("sections", bar) { mut v => mascot_sections(colors, panel, false, mut v) }
+        v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
+    }
+    v.decorative()
+
+    let content = if strip { width } else { width - MASCOT_SIDEBAR - 1.0 }
+    let available = if strip { height - MASCOT_STRIP - 1.0 } else { height }
+    let preview = std.num.clamp(std.f32.floor((available - MASCOT_FOOTER - 1.0) / 2.0), 0.0, 220.0)
+    v.col("detail", ui.Box.fill()) { mut v =>
+        mascot_preview(colors, panel, preview, mut v)
+        v.rect("divider", ui.Box { h: .Fixed(1.0), style: rule })
+        v.decorative()
+        mascot_choices(colors, panel, content, available < 360.0, mut v)
+        mascot_footer(colors, panel, mut v)
+    }
+}
+
+priv fn mascot_sections(colors: Palette, panel: MascotPanel, strip: bool, mut v: ui.View<Msg>) {
+    let keys = ["color", "hat", "eyewear"]
+    let titles = ["Color", "Headwear", "Eyewear"]
+    let icons = ["paintpalette", "crown", "eyeglasses"]
+    let active = v.style(ui.Style { radius: 9.0, bg: .Some(bot_button_color()) })
+    let hover = v.style(ui.Style { radius: 9.0, bg: .Some(ink(colors.hover)) })
+    let target = mascot_target(9.0)
+    for i in 0..keys.len() {
+        let selected = panel.part == keys[i]
+        let color = if selected { 0xffffffu32 } else { colors.primary }
+        let hovered = !panel.busy && v.hover_within(v.scope_id().child(keys[i]))
+        let style = if selected { active } else if hovered { hover } else { ui.StyleId.none() }
+        v.stack(keys[i], ui.Box { w: .Fill, h: .Fixed(32.0), style }) { mut v =>
+            let pad = ui.Insets.xy(if strip { 0.0 } else { 8.0 }, 0.0)
+            let face = ui.Box { h: .Fill, gap: 6.0, pad, align: .Center, justify: if strip { .Center } else { .Start } }
+            v.row("face", face) { mut v =>
+                symbol(mut v, "icon", icons[i], 17.0, 22.0, if selected { color } else { colors.action })
+                label(mut v, "title", titles[i], 13.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, color)
+            }
+            v.decorative()
+            mascot_choice(panel, titles[i], selected, target, .Part { key: keys[i].clone() }, mut v)
+        }
+    }
+}
+
+priv fn mascot_target(radius: f32) -> ui.Style {
+    let clear = ui.Color.clear()
+    ui.Style { bg: .Some(clear), color: .Some(clear), radius, clip_children: true, pad: ui.Insets.zero() }
+}
+
+priv fn mascot_choice(panel: MascotPanel, title: str, selected: bool, target: ui.Style, move action: MascotAction, mut v: ui.View<Msg>) {
+    let id = if panel.busy { ui.Id.none() } else { v.scope_id().child("button") }
+    let style = v.style(target.with_focus_for(id))
+    v.button_box("button", title, .Fill, .Fill, style, panel.message(move action))
+    let flags = selection_flags(selected)
+    v.describe(if panel.busy { flags | ui.DISABLED } else { flags }, "")
+}
+
+priv fn mascot_preview(colors: Palette, panel: MascotPanel, height: f32, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 2.0, bottom: std.num.min(12.0, height * 0.06) }
+    v.row("preview", ui.Box { h: .Fixed(height), align: .Center, justify: .Center, gap: 10.0, pad }) { mut v =>
+        if panel.failed && !panel.busy {
+            label(mut v, "error", "Couldn’t load mascot", 13.0, ui.FACE_REGULAR, colors.failure)
+            v.describe_live_polite()
+            mascot_button(colors, panel, "retry", "Retry", 62.0, .Retry, mut v)
+        } else if !panel.figure.is_none() {
+            let side = std.f32.floor(height * 180.0 / 220.0)
+            v.image("figure", ui.Size { w: side, h: side }, panel.figure)
+            v.describe_image("Mascot preview")
+        }
+    }
+}
+
+priv fn mascot_choices(colors: Palette, panel: MascotPanel, width: f32, short: bool, mut v: ui.View<Msg>) {
+    let inset: f32 = if short { 10.0 } else { 20.0 }
+    let inner = ui.nonneg_f32(width - 2.0 * inset)
+    let port = ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(inset) }
+    v.scroll("choices-${panel.part}", port) { mut v =>
+        mascot_grid(colors, panel, panel.swatches, inner, true, mut v)
+        if panel.part != "color" { mascot_grid(colors, panel, panel.items, inner, false, mut v) }
+    }
+}
+
+priv fn mascot_grid(colors: Palette, panel: MascotPanel, tiles: Vec<MascotTile>, width: f32, swatch: bool, mut v: ui.View<Msg>) {
+    if tiles.is_empty() { return }
+    let gap: f32 = if swatch { 6.0 } else { 12.0 }
+    let minimum: f32 = if swatch { 33.6 } else { 76.0 }
+    let fitting = std.num.max(1u64, ((width + gap) / (minimum + gap)).to_u64())
+    let rows = (tiles.len() + fitting - 1) / fitting
+    let columns = if swatch { (tiles.len() + rows - 1) / rows } else { fitting }
+    let side = if swatch { minimum } else { std.f32.floor((width + gap) / columns.to_f32() - gap) }
+    let target = if swatch { ui.Style { corners: .Circle, ..mascot_target(side / 2.0) } } else { mascot_target(14.0) }
+    let hover = ui.Color.from_rgb(colors.label, 0.06)
+    let normal = ui.Style { hover_bg: .Some(hover), ..target }
+    let selected = ui.Style { border_w: 2.5, border: .Some(ink(colors.secondary)), ..normal }
+    let row = ui.Box { h: .Fixed(side), gap, justify: if swatch { .Center } else { .Start } }
+    v.col(if swatch { "swatches" } else { "items" }, ui.Box { gap }) { mut v =>
+        for i in 0..rows {
+            let first = i * columns
+            let end = std.num.min(first + columns, tiles.len())
+            v.row("row-${i}", row) { mut v =>
+                for index in first..end {
+                    let tile = tiles[index]
+                    let style = if tile.selected { selected } else { normal }
+                    mascot_cell(panel, tile, swatch, side, style, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn mascot_cell(panel: MascotPanel, tile: MascotTile, swatch: bool, side: f32, style: ui.Style, mut v: ui.View<Msg>) {
+    v.stack(tile.id, ui.Box.fixed(side, side)) { mut v =>
+        if swatch && tile.rgb is .Some(rgb) {
+            let fill = v.style(ui.Style { bg: .Some(ink(rgb)), corners: .Circle })
+            v.row("art", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.rect("disc", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), style: fill })
+            }
+            v.decorative()
+        } else if !tile.image.is_none() {
+            let art = if swatch { 24.0 } else { side - 12.0 }
+            v.row("art", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.image("image", ui.Size { w: art, h: art }, tile.image)
+                v.decorative()
+            }
+        }
+        if swatch && tile.id == "auto" {
+            v.row("badge", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                symbol(mut v, "wand", "wand.and.sparkles", 12.0, 16.0, 0xffffff)
+            }
+            v.decorative()
+        }
+        let action: MascotAction = if swatch { .Swatch { key: tile.id.clone() } } else { .Item { key: tile.id.clone() } }
+        mascot_choice(panel, tile.title, tile.selected, style, move action, mut v)
+    }
+}
+
+priv fn mascot_footer(colors: Palette, panel: MascotPanel, mut v: ui.View<Msg>) {
+    let bar = ui.Box { h: .Fixed(MASCOT_FOOTER), align: .Center, gap: 8.0, pad: ui.Insets.all(16.0) }
+    v.row("actions", bar) { mut v =>
+        if panel.busy {
+            label(mut v, "status", "Loading…", 13.0, ui.FACE_REGULAR, colors.secondary)
+            v.describe_live_polite()
+        }
+        v.space()
+        mascot_button(colors, panel, "cancel", "Cancel", 70.0, .Cancel, mut v)
+        mascot_button(colors, panel, "done", "Done", 60.0, .Done, mut v)
+    }
+}
+
+priv fn mascot_button(colors: Palette, panel: MascotPanel, key: str, title: str, width: f32, move action: MascotAction, mut v: ui.View<Msg>) {
+    let role: BotPill = if action is .Done { .Primary } else { .Cancel }
+    let enabled = role == .Cancel || panel.ready()
+    bot_pill(colors, key, title, width, role, enabled, panel.message(move action), mut v, 28.0, 0.11)
+}

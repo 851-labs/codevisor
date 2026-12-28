@@ -73,6 +73,12 @@ fn prepare_command_images(mut s: State, mut window: ui.Window) -> bool needs { u
     let active = template_coverage(ink(command_accent(colors)), ink(0xffffff))
     let style = SymbolStyle { scale, side: 18, points: 13.0, weight: 0u8 }
     for name in names {
+        if name == "mascot.badge.plus" && s.navigation.new_bot_art.len() == 1296 {
+            let primary = new_bot_image(mut window, s.navigation.new_bot_art, colors.command_detail, plain, ui.ImageId.none())
+            let highlighted = new_bot_image(mut window, s.navigation.new_bot_art, 0xffffff, active, ui.ImageId.none())
+            s.command_icons.glyphs.push(ChoiceImages { name: name.clone(), primary, highlighted })
+            continue
+        }
         let primary = template_image(mut window, name, style, colors.command_detail, plain, ui.ImageId.none())
         let highlighted = template_image(mut window, name, style, 0xffffff, active, ui.ImageId.none())
         s.command_icons.glyphs.push(ChoiceImages { name: name.clone(), primary, highlighted })

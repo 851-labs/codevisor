@@ -16,6 +16,35 @@ function iconKey(aliases, title) {
   return ""
 }
 
+export async function newBotMask(sharp, repo) {
+  const name = "mascot.badge.plus"
+  const folder = join(
+    repo,
+    "packages/swift/CodevisorUI/Sources/CodevisorUI/Resources/MascotSymbols.xcassets"
+  )
+  const symbol = readFileSync(join(folder, name + ".symbolset", name + ".svg"), "utf8")
+  const regular = symbol.split('<g id="Regular-S"')[1]?.split("</g>")[0] ?? ""
+  const paths = new Map()
+  for (const [, layer, d] of regular.matchAll(
+    /<path class="monochrome-([0-3]) [^>]*? d="([^"]+)"/g
+  )) {
+    paths.set(Number(layer), d)
+  }
+  if (paths.size !== 4) throw new Error("Missing New Bot artwork.")
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="5.36 -85.57 90 90">
+    <defs><clipPath id="outside"><path clip-rule="evenodd" d="M0 -100H100V10H0Z${paths.get(1)}"/></clipPath></defs>
+    <path clip-path="url(#outside)" d="${paths.get(0)}"/>
+    <path fill-rule="evenodd" d="${paths.get(2)}${paths.get(3)}"/>
+  </svg>`
+  const mask = await sharp(Buffer.from(svg), { density: 192 })
+    .resize(36, 36)
+    .ensureAlpha()
+    .extractChannel("alpha")
+    .raw()
+    .toBuffer()
+  return Array.from(mask)
+}
+
 async function renderIcon(sharp, folder, name, template) {
   if (!name || !/^[a-z0-9_-]+\.svg$/i.test(name)) return []
   try {

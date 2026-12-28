@@ -42,7 +42,7 @@ export function botDirectory(info, get, delivery) {
     routes = new Map()
     rosterDesigns = []
     currentHome = undefined
-    const next = await prepareDirectory()
+    const next = await prepareDirectory(await list(true))
     install(current, next)
     return { route: "@bots", ...next.reply }
   }
@@ -81,24 +81,25 @@ export function botDirectory(info, get, delivery) {
     offer.selected = expected
 
     const current = generation
-    const next = await prepareDirectory(expected)
+    const next = await prepareDirectory(await list(true), expected)
     if (offer?.selected !== expected) throw new Error("Superseded bot choice")
+    return { route: "@bot-jump:" + token, ...select(current, next, expected) }
+  }
+
+  async function created(expected, confirm) {
+    const current = generation
+    const directory = await list(true)
+    verifyBot(expected, confirm(directory))
+    const next = await prepareDirectory(directory, expected)
+    return select(current, next, expected)
+  }
+
+  function select(current, next, expected) {
     install(current, next)
     generation++
     choiceGeneration++
     offer = undefined
-    return { route: "@bot-jump:" + token, selected_bot: expected.id, ...next.reply }
-  }
-
-  async function prepareDirectory(expected) {
-    const directory = await list(true)
-    if (expected) verifyBot(expected, directory.routes.get(expected.id))
-    const icons = new Map()
-    const art = await botArtwork(directory.rows, directory.bots, icons).catch(() => ({}))
-    const designs = directory.rows
-      .filter(({ id }) => icons.has(id) && directory.routes.get(id).state === "active")
-      .map(({ id, name, symbol }) => ({ id, name, symbol, mascot: icons.get(id) }))
-    return { routes: directory.routes, designs, reply: { ok: true, bots: directory.rows, ...art } }
+    return { selected_bot: expected.id, ...next.reply }
   }
 
   function install(current, next) {
@@ -217,7 +218,17 @@ export function botDirectory(info, get, delivery) {
     return thread(parts[1], parts[2], parts[3])
   }
 
-  return { load, choices, portraits, jump, conversation, open, panel }
+  return { load, choices, portraits, jump, created, conversation, open, panel }
+}
+
+async function prepareDirectory(directory, expected) {
+  if (expected) verifyBot(expected, directory.routes.get(expected.id))
+  const icons = new Map()
+  const art = await botArtwork(directory.rows, directory.bots, icons).catch(() => ({}))
+  const designs = directory.rows
+    .filter(({ id }) => icons.has(id) && directory.routes.get(id).state === "active")
+    .map(({ id, name, symbol }) => ({ id, name, symbol, mascot: icons.get(id) }))
+  return { routes: directory.routes, designs, reply: { ok: true, bots: directory.rows, ...art } }
 }
 
 function directoryEditors(routes, previous) {

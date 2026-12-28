@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { parseFrameArgs } from "../desktop/dev-settings.mjs"
-import { filePalette, pageArt } from "./artwork.mjs"
+import { filePalette, newBotMask, pageArt } from "./artwork.mjs"
 import { generalPreferences } from "./general-preferences.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
@@ -72,11 +72,12 @@ async function harnessArt() {
       return []
     }
   }
-  const [artwork, branch_art] = await Promise.all([
+  const [artwork, branch_art, new_bot_art] = await Promise.all([
     Promise.all(harnesses.map((id) => mask("harness-" + id))),
-    mask("git-branch")
+    mask("git-branch"),
+    newBotMask(sharp, repo)
   ])
-  return { harnesses, artwork, branch_art }
+  return { harnesses, artwork, branch_art, new_bot_art }
 }
 
 function run(program, args, input) {
@@ -187,6 +188,7 @@ if (["check", "test", "lint"].includes(command)) {
             original: client.original,
             workspaceOriginal: client.workspaceOriginal,
             close: () => client.close(),
+            botForm: client.botForm,
             submit: client.submit,
             start: client.start,
             preferences: settings.change,

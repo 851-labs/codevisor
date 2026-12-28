@@ -61,7 +61,7 @@ const maxParameterLength = 256
 const legacyEffortIds = new Set(["thought_level", "reasoning", "reasoning_effort", "effort"])
 const reservedIds = new Set(["mode", "model", ...legacyEffortIds])
 
-function requestedParameters(parameters = []) {
+export function requestedParameters(parameters = []) {
   if (!Array.isArray(parameters) || parameters.length > maxParameters)
     throw new Error("Invalid parameter list.")
 
@@ -132,7 +132,7 @@ async function inspect(get, query) {
   return checkedScope(await get(`capabilities?${query}`), query.get("harnessId"))
 }
 
-function checkedScope(catalog, id) {
+export function checkedScope(catalog, id) {
   if (!Array.isArray(catalog?.harnesses)) throw new Error("Could not read harness capabilities.")
   const matches = catalog.harnesses.filter((row) => row?.harness?.id === id)
   if (matches.length !== 1) throw new Error("Could not identify the selected harness.")

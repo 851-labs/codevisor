@@ -1,0 +1,193 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum FormModels { Loading, Selecting, Ready, Empty, Failed }
+@derive(Copy, Eq) enum BotPicker { None, Models, Effort, Parameter { index: u64 } }
+
+enum BotFormAction {
+    Name { change: ui.FieldChange }
+    Choose { picker: BotPicker }
+    Query { query: str }
+    Move { next: bool }
+    Hover { row: u64, version: u64 }
+    Pick { row: u64, version: u64 }
+    Accept
+    EditLook
+    Retry
+    Poll
+    Create
+    Cancel
+}
+
+struct BotForm {
+    generation: u64 = 0
+    key: str = ""
+    name: ui.TextField = ui.TextField {}
+    live: bool = false
+    failed: bool = false
+    saving: bool = false
+    uncertain: bool = false
+    note: str = ""
+    models: FormModels = .Loading
+    catalog: Vec<Provider> = []
+    selected: Option<Provider> = .None
+    harness: str = ""
+    model: str = ""
+    parameters: Vec<ParameterPick> = []
+    picker: BotPicker = .None
+    anchor: Option<ui.Rect> = .None
+    query: str = ""
+    options: Vec<BotOption> = []
+    cursor: u64 = 0
+    version: u64 = 0
+    reveal: bool = false
+    look: BotLook = BotLook {}
+    portrait: ui.ImageId = ui.ImageId.none()
+    artwork: Option<BotArtworkPage> = .None
+    costume: BotLook = BotLook {}
+    panel: Option<MascotPanel> = .None
+    visit: u64 = 0
+}
+
+fn bot_name_field() -> ui.Id {
+    ui.key("root").child("bot-form").child("sheet").child("scroll").child("fields").child("identity").child("name").child("input")
+}
+
+fn BotForm.message(b: BotForm, move action: BotFormAction) -> Msg {
+    .BotSetup { generation: b.generation, action: move action }
+}
+
+fn bot_form_allows(m: Msg) -> bool {
+    m is .BotSetup || m is .Customize || (!(m is .Commands) && command_allows(m))
+}
+
+fn begin_bot_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || !s.navigation.bot_access || s.opening is .Some || showing_picture(s) { return }
+    dismiss_drawer(mut s)
+    let b = BotForm { generation: s.bot_form.generation + 1, visit: s.bot_form.visit + 1 }
+    if s.model is .Some(choice) && choice.provider < s.navigation.catalog.len() {
+        let p = s.navigation.catalog[choice.provider]
+        if choice.model < p.models.len() {
+            b.harness = p.id.clone()
+            b.model = p.models[choice.model].id.clone()
+        }
+    }
+    switch_mode(mut s, true, mut cmds)
+    s.bot_form = move b
+    s.menu = .BotEditor
+    queue_bot_work(mut s, .Open, "{\"op\":\"open\"}")
+    cmds.focus(bot_name_field())
+}
+
+fn dismiss_bot_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .BotEditor || s.bot_form.saving { return }
+    if s.bot_form.panel is .Some {
+        cancel_costume(mut s, mut cmds)
+        return
+    }
+    if s.bot_form.picker != .None {
+        close_bot_picker(mut s.bot_form, mut cmds)
+        return
+    }
+    forget_bot_form(mut s)
+    focus_survivor(mut s, mut cmds)
+}
+
+fn forget_bot_form(mut s: State) {
+    if !s.bot_form.key.is_empty() {
+        queue_bot_step(mut s, .Close, "close")
+    }
+    s.bot_form = BotForm { generation: s.bot_form.generation + 1, visit: s.bot_form.visit + 1 }
+    s.menu = .Closed
+}
+
+fn bot_selection(mut s: State, harness: str, model: str) {
+    s.bot_form.models = .Selecting
+    s.bot_form.harness = harness.clone()
+    s.bot_form.model = model.clone()
+    s.bot_form.parameters.clear()
+    s.bot_form.selected = .None
+    s.bot_form.note = ""
+    let request = SelectBotModel { op: "select", key: s.bot_form.key.clone(), harness: harness.clone(), model: model.clone() }
+    queue_bot_work(mut s, .Select, std.json.encode<SelectBotModel>(request))
+}
+
+fn bot_catalog(mut s: State, move catalog: Vec<Provider>) {
+    if s.bot_form.models == .Selecting {
+        s.bot_form.models = .Failed
+        if catalog.len() != 1 { return }
+        let selected = catalog[0]
+        if selected.id != s.bot_form.harness || selected.configured != s.bot_form.model { return }
+        for model in selected.models {
+            if model.id != selected.configured { continue }
+            s.bot_form.selected = .Some(selected.clone())
+            s.bot_form.models = .Ready
+            return
+        }
+        return
+    }
+    let choice = preferred_bot_model(catalog, s.bot_form.harness, s.bot_form.model)
+    s.bot_form.catalog = move catalog
+    let .Some(pick) = choice else { s.bot_form.models = .Empty; return }
+    let harness = s.bot_form.catalog[pick.provider].id.clone()
+    let model = s.bot_form.catalog[pick.provider].models[pick.model].id.clone()
+    bot_selection(mut s, harness, model)
+}
+
+fn preferred_bot_model(catalog: Vec<Provider>, harness: str, model: str) -> Option<Choice> {
+    let first: Option<Choice> = .None
+    for i in 0..catalog.len() {
+        let p = catalog[i]
+        if p.models.is_empty() { continue }
+        let index = 0u64
+        for j in 0..p.models.len() {
+            if p.id == harness && p.models[j].id == model { return .Some(Choice { provider: i, model: j }) }
+            if p.models[j].id == p.configured { index = j }
+        }
+        if p.id == harness || first is .None { first = .Some(Choice { provider: i, model: index }) }
+    }
+    first
+}
+
+fn can_create_bot(b: BotForm) -> bool {
+    if !b.live || b.key.is_empty() || b.saving || b.failed || b.panel is .Some || b.picker != .None { return false }
+    b.models == .Ready && b.selected is .Some && !b.look.color.is_empty() && !b.model.is_empty() &&
+        valid_name(std.text.trim(b.name.value)) && b.name.marked_line.is_empty()
+}
+
+fn bot_form_action(mut s: State, generation: u64, move action: BotFormAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .BotEditor || generation != s.bot_form.generation || s.bot_form.saving { return }
+    if action is .Cancel { dismiss_bot_form(mut s, mut cmds); return }
+    if action is .Poll {
+        if s.bot_form.models == .Loading || s.bot_form.models == .Selecting {
+            queue_bot_step(mut s, .Poll, "poll")
+        }
+        return
+    }
+    if s.bot_form.panel is .Some { return }
+    if action is .Create { submit_bot(mut s); return }
+    if s.bot_form.uncertain { return }
+    if s.bot_form.picker != .None {
+        bot_picker_action(mut s, move action, mut cmds)
+        return
+    }
+    match move action {
+        .Name { change } => {
+            let _ = s.bot_form.name.apply_change(change)
+            s.bot_form.note = ""
+        }
+        .EditLook => begin_costume(mut s, mut cmds)
+        .Choose { picker } => open_bot_picker(mut s.bot_form, picker, mut cmds)
+        .Retry => {
+            if s.bot_form.failed {
+                s.bot_form.failed = false
+                s.bot_form.models = .Loading
+                queue_bot_work(mut s, .Open, "{\"op\":\"open\"}")
+            } else if s.bot_form.models == .Failed || s.bot_form.models == .Empty {
+                s.bot_form.models = .Loading
+                s.bot_form.selected = .None
+                queue_bot_step(mut s, .Reload, "reload")
+            }
+        }
+        _ => ()
+    }
+}

@@ -16,7 +16,8 @@ impl Render for Editor {
         let mut content = column()
             .w_full()
             .flex_shrink_0()
-            .gap(px(20.))
+            .gap(px(30.))
+            .line_height(px(16.))
             .child(self.identity(cx));
         if let Some(bot) = self.target.edited() {
             content = content.child(self.project_section(bot, cx));

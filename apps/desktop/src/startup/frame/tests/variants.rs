@@ -36,6 +36,24 @@ fn view(dir: &tempfile::TempDir, width: usize, height: usize, scale: usize, dark
 }
 
 #[test]
+fn bots_prepare_the_portrait_before_rendering_wide_variants_only_if_a_header_needs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    input["bots"] = json!(true);
+    assert!(read(&input).unwrap().needs_bot_portrait());
+    input["sidebar"] = json!(true);
+    input["variants"] = json!([view(&dir, 1280, 820, 2, true)]);
+    assert!(!read(&input).unwrap().needs_bot_portrait());
+    input["variants"] = json!([
+        view(&dir, 1280, 820, 2, true),
+        view(&dir, 480, 600, 1, true),
+    ]);
+    let spec = read(&input).unwrap();
+    assert!(spec.sidebar_visible());
+    assert!(spec.needs_bot_portrait());
+}
+
+#[test]
 fn variants_describe_only_the_display_and_share_the_initial_request() {
     let dir = tempfile::tempdir().unwrap();
     let mut input = request(&dir);

@@ -55,6 +55,7 @@ impl BotEditorOptions {
 pub(super) struct Destination {
     pub id: String,
     pub name: String,
+    pub icon: Option<String>,
     online: bool,
     is_current: bool,
     ephemeral: Option<serde_json::Value>,

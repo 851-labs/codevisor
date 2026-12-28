@@ -71,6 +71,15 @@ impl Variant {
 }
 
 impl Frame {
+    pub(crate) fn needs_bot_portrait(&self) -> bool {
+        !self.sidebar_visible()
+            || self.sidebar_drawer
+            || self
+                .variants
+                .iter()
+                .any(|view| view.width < Desk::SIDEBAR_DOCK_WIDTH)
+    }
+
     pub(super) fn validate_displays(&self) -> Result<()> {
         ensure!(fresh_png(&self.output), "Expected a new PNG file.");
         ensure!(
