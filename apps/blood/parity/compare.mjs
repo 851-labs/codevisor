@@ -3,7 +3,7 @@ import { hash } from "node:crypto"
 import { open, readFile, realpath, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 
-import { measureIcon } from "./icon-metrics.mjs"
+import { measureLayers } from "./icon-metrics.mjs"
 
 const sharp = createRequire(new URL("../../server/package.json", import.meta.url))("sharp")
 const maxWidth = 2560
@@ -81,7 +81,11 @@ export function validateFixture(fixture) {
     throw new Error("Expected 1 to 64 regions.")
   const names = new Set()
   for (const slot of slots) {
-    fields(slot, rectangleKeys, "slot")
+    const reviewedArt = slot != null && Object.hasOwn(slot, "artworkSha256")
+    fields(slot, reviewedArt ? [...rectangleKeys, "artworkSha256"] : rectangleKeys, "slot")
+    if (reviewedArt && !digest(slot.artworkSha256)) {
+      throw new Error("Expected slot.artworkSha256 as lowercase hex.")
+    }
     validateRectangle(slot, reference, scale, names)
   }
   validateSlots(slots, reference, scale)
@@ -106,11 +110,14 @@ function fields(value, keys, label) {
   }
 }
 
+function digest(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value)
+}
+
 function validateReference(reference, scale) {
   fields(reference, ["sha256", "width", "height"], "reference")
   const { sha256, width, height } = reference
-  if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256))
-    throw new Error("Expected the Swift PNG SHA256 as lowercase hex.")
+  if (!digest(sha256)) throw new Error("Expected the Swift PNG SHA256 as lowercase hex.")
   const validWidth = integer(width / scale, 1, maxWidth)
   const validHeight = integer(height / scale, 1, maxHeight)
   if (!Number.isInteger(width) || !Number.isInteger(height) || !validWidth || !validHeight)
@@ -256,7 +263,11 @@ function physical({ x, y, width, height }, scale, inset = 0) {
 
 function inspectIcons(reference, candidate, fixture, diff, excluded, issues) {
   return fixture.slots.map((slot) => {
-    const result = measureIcon(reference, candidate, slot, fixture.scale)
+    const { result, source, target } = measureLayers(reference, candidate, slot, fixture.scale)
+    const artworkSha256 = hash("sha256", target)
+    const reviewed = slot.artworkSha256 === artworkSha256
+    if (slot.artworkSha256 && !reviewed)
+      result.issues.push(`${slot.name} artwork differs from the reviewed Blood silhouette`)
     const measured = result.reference != null && result.candidate != null
     const ok = result.ok && measured && result.issues.length === 0
     const raw = summarize(diff, physical(slot, fixture.scale))
@@ -264,11 +275,19 @@ function inspectIcons(reference, candidate, fixture, diff, excluded, issues) {
     let excludedPixels = 0
     if (ok) {
       excludedBounds = glyphBounds(result.reference, slot, fixture.scale)
-      excludedPixels = excludeInterior(excluded, diff.width, excludedBounds)
+      excludedPixels = excludeInk(
+        excluded,
+        diff.width,
+        excludedBounds,
+        physical(slot, fixture.scale),
+        source,
+        target,
+        reviewed
+      )
     } else {
       issues.push(`Icon ${slot.name} failed measurement.`)
     }
-    return { name: slot.name, ...result, ok, raw, excludedBounds, excludedPixels }
+    return { name: slot.name, ...result, ok, artworkSha256, raw, excludedBounds, excludedPixels }
   })
 }
 
@@ -283,12 +302,18 @@ function glyphBounds({ center, width, height }, slot, scale) {
   return bounds
 }
 
-function excludeInterior(excluded, stride, { x, y, width, height }) {
-  for (let row = y; row < y + height; row++) {
-    const start = row * stride + x
-    excluded.fill(1, start, start + width)
+function excludeInk(excluded, stride, bounds, slot, source, target, reviewed) {
+  let count = 0
+  for (let y = bounds.y; y < bounds.y + bounds.height; y++) {
+    for (let x = bounds.x; x < bounds.x + bounds.width; x++) {
+      const i = (y - slot.y) * slot.width + x - slot.x
+      const ink = reviewed ? source[i] || target[i] : source[i] && target[i]
+      if (!ink) continue
+      excluded[y * stride + x] = 1
+      count++
+    }
   }
-  return width * height
+  return count
 }
 
 function measureArea(diff, excluded, area, budgets, label, issues) {

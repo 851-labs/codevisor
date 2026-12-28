@@ -14,6 +14,10 @@ import { comparePngs, validateFixture } from "./compare.mjs"
 const sharp = createRequire(new URL("../../server/package.json", import.meta.url))("sharp")
 const script = fileURLToPath(new URL("./compare.mjs", import.meta.url))
 const slot = { name: "compose", x: 12, y: 17, width: 10, height: 10 }
+const variant = {
+  1: "309632ff99bcc3bfcacf0075ebc8966e7cd0e276c07e52a75899eb13065bae72",
+  2: "b1a7f9624ff35de4232d5ba00ff49415bc60d0aaf0077d4b7582109de4c4c806"
+}
 const exact = { mae: 0, changed: 0, changedPercent: 0, max: 0, p99: 0 }
 const frameLimits = { mae: 33 / 300, changed: 3, changedPercent: 3, max: 25, p99: 4 }
 const controlLimits = { mae: 32 / 12, changed: 2, changedPercent: 50, max: 25, p99: 25 }
@@ -130,16 +134,16 @@ test("moving a control one pixel leaves both edges in the diff and fails its own
 for (const scale of [1, 2]) {
   const pixelsPerPoint = scale ** 2
 
-  test(`independent 6pt shapes retain raw evidence and exclude only the Swift bounds at ${scale}x`, async () => {
+  test(`reviewed 6pt shapes exclude only ink inside Swift bounds at ${scale}x`, async () => {
     const { swift, fixture } = await iconFixture(scale)
+    fixture.slots = [{ ...slot, artworkSha256: variant[scale] }]
     const blood = await png(replacementGlyph(scale))
     const { report, diff } = await comparePngs(swift, blood, fixture)
     assert.equal(report.ok, true, report.issues.join("\n"))
     const icon = report.icons[0]
     assert.equal(icon.ok, true)
     for (const shape of [icon.reference, icon.candidate]) {
-      assert.equal(shape.width, 6)
-      assert.equal(shape.height, 6)
+      assert.deepEqual([shape.width, shape.height], [6, 6])
       assert.equal(shape.inkArea, 28)
       assert.deepEqual(shape.center, { x: 17, y: 22 })
     }
@@ -149,12 +153,12 @@ for (const scale of [1, 2]) {
       width: 6 * scale,
       height: 6 * scale
     })
-    assert.equal(report.excludedPixels, 36 * pixelsPerPoint)
+    assert.equal(report.excludedPixels, 32 * pixelsPerPoint)
     assert.equal(report.raw.changed, 8 * pixelsPerPoint)
     assert.equal(report.raw.mae, 0.204)
     assert.equal(report.raw.p99, 0)
-    assert.deepEqual(report.nonIcon, { pixels: 9964 * pixelsPerPoint, ...exact })
-    assert.deepEqual(report.regions[0].nonIcon, { pixels: 64 * pixelsPerPoint, ...exact })
+    assert.deepEqual(report.nonIcon, { pixels: 9968 * pixelsPerPoint, ...exact })
+    assert.deepEqual(report.regions[0].nonIcon, { pixels: 68 * pixelsPerPoint, ...exact })
     assert.deepEqual(icon.raw, report.regions[0].raw)
     assert.equal(report.regions[0].raw.changedPercent, 8)
     assert.equal(report.regions[0].raw.p99, 255)
@@ -200,7 +204,7 @@ for (const scale of [1, 2]) {
       assert.equal(icon.ok, ok)
       assert.equal(report.ok, ok)
       assert.equal(report.raw.changed, 7 * pixelsPerPoint)
-      assert.equal(report.excludedPixels, ok ? 9 * pixelsPerPoint : 0)
+      assert.equal(report.excludedPixels, ok ? 7 * pixelsPerPoint : 0)
       if (!ok) assert.match(icon.issues.join("\n"), /tint/)
     }
   })
@@ -208,6 +212,7 @@ for (const scale of [1, 2]) {
 
 test("slot padding and the clear border count against the actual remaining pixel denominator", async () => {
   const { swift, fixture } = await iconFixture()
+  fixture.slots = [{ ...slot, artworkSha256: variant[2] }]
   const image = replacementGlyph(2)
   paint(image, 24, 34, 1, 1, 253)
   paint(image, 26, 36, 1, 1, 251)
@@ -218,12 +223,12 @@ test("slot padding and the clear border count against the actual remaining pixel
   assert.equal(report.ok, false)
   assert.equal(report.icons[0].ok, true)
   assert.equal(report.raw.changed, 34)
-  assert.equal(report.nonIcon.mae, 6 / 39856)
+  assert.equal(report.nonIcon.mae, 6 / 39872)
   assert.deepEqual(report.regions[0].nonIcon, {
-    pixels: 256,
-    mae: 6 / 256,
+    pixels: 272,
+    mae: 6 / 272,
     changed: 2,
-    changedPercent: 200 / 256,
+    changedPercent: 200 / 272,
     max: 4,
     p99: 0
   })
@@ -238,8 +243,8 @@ test("a tolerated half-point offset cannot move the Swift exclusion to cover new
 
   assert.equal(report.icons[0].ok, true)
   assert.equal(report.ok, false)
-  assert.equal(report.nonIcon.changed, 12)
-  assert.equal(report.regions[0].nonIcon.changed, 12)
+  assert.equal(report.nonIcon.changed, 40)
+  assert.equal(report.regions[0].nonIcon.changed, 40)
   assert.equal(report.regions[0].nonIcon.max, 255)
 })
 
@@ -401,8 +406,7 @@ async function cliFixture(t) {
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const path = (name) => join(cwd, name)
   const swift = await png(canvas())
-  await writeFile(path("swift.png"), swift)
-  await writeFile(path("blood.png"), swift)
+  for (const file of ["swift.png", "blood.png"]) await writeFile(path(file), swift)
   await writeFile(path("fixture.json"), JSON.stringify(reviewed(swift)))
 
   function run({ entry = script, blood = "blood.png", diff }) {
