@@ -161,7 +161,7 @@ const body = async (client: Client, id: string, key: string, field: string) => {
   let position: number | undefined = 0
   while (position !== undefined) {
     const query = new URLSearchParams({ key, field, position: String(position) })
-    const page = decodeBody(await client.call(`transcript/${id}/body?${query}`))
+    const page = decodeBody(await client.call(`transcript/${id}/body?${query.toString()}`))
     chunks.push(page.text)
     position = page.nextPosition
   }

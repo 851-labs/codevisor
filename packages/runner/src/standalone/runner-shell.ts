@@ -42,7 +42,7 @@ export const runnerShell = ({ dataDir, env = () => process.env, onTask }: Runner
   }
 
   const backgroundReporter = (request: ExecRequest, owner: Owner) => {
-    if (!request.run_in_background) return
+    if (!request.run_in_background) return undefined
 
     const { machineId, sessionId } = owner
     let delivery = Promise.resolve()
@@ -237,7 +237,7 @@ const spawnCommand = (task: ExecTask, env: NodeJS.ProcessEnv, log: WriteStream) 
 type ShellChild = ReturnType<typeof spawnCommand>
 
 const trackChild = async (child: ShellChild, stop: () => void) => {
-  if (!detached || child.pid === undefined) return
+  if (!detached || child.pid === undefined) return undefined
   return trackProcessTree(child.pid, { detached }).catch(stop)
 }
 

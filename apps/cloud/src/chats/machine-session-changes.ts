@@ -89,14 +89,9 @@ const withValue = (
 }
 
 const changeAttention = (loaded: LoadedSession, change: AttentionChange): LoadedSession => {
-  switch (change.kind) {
-    case "unread":
-      return withValue(loaded, "manuallyUnread", "1")
-    case "read":
-      return markRead(loaded, change.throughSequence)
-    case "clear-plan-approval":
-      return clearPlanApproval(loaded)
-  }
+  if (change.kind === "unread") return withValue(loaded, "manuallyUnread", "1")
+  if (change.kind === "read") return markRead(loaded, change.throughSequence)
+  return clearPlanApproval(loaded)
 }
 
 const clearPlanApproval = (loaded: LoadedSession): LoadedSession => {
