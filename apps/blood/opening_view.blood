@@ -17,7 +17,9 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
                 v.memo2("message", o.request.text, (width, s.colors.dark), cached_user_bubble)
             }
         }
-        v.row("status", ui.Box { h: .Fixed(if busy_start(s) { 18.0 } else { 36.0 }), align: .Center, gap: 6.0 }) { mut v =>
+        let opacity = if busy_start(s) { send_follower(s, o.request.ticket) } else { 1.0 }
+        let status = v.style(ui.Style { opacity })
+        v.row("status", ui.Box { h: .Fixed(if busy_start(s) { 18.0 } else { 36.0 }), align: .Center, gap: 6.0, style: status }) { mut v =>
             if busy_start(s) { ui.kit.spinner(mut v, "progress", 12.0, ink(s.colors.start_status)) }
             let note = match o.stage {
                 .Interrupted => if o.reason == "worktree" { "Checking the new worktree failed" } else { "Couldn’t confirm chat creation" }

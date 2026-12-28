@@ -309,7 +309,7 @@ test "inactive bots, draft only homes and stale Return actions never send" {
     let rev = s.drafts[0].field.doc.rev()
     assert attach_card(mut s, .Some(0), SelectedFile { id: "one", name: "work.txt" })
     assert ready_prompt(s, 0)
-    let _ = on(mut s, .Send { index: 0, revision: rev, ticket: "stale" }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .Some(0), revision: rev, ticket: "stale", files: [] }, ui.Cmds.new<Msg>())
     assert s.flight is .None
     s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "scope" })
     assert editable(s, .Some(0), .None) && !ready_prompt(s, 0)

@@ -53,8 +53,7 @@ fn keep_side(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) -
 fn discard_side(mut s: State, workspace: str, route: str, i: u64, revision: u64, files: Vec<str>) -> bool {
     if i >= s.drafts.len() || !route.starts_with("side-draft:") || side_busy(s, i) { return false }
     let d = s.drafts[i]
-    if d.route != route || d.workspace != workspace || d.field.doc.rev() != revision || d.field.files.len() != files.len() { return false }
-    for k in 0..files.len() { if d.field.files[k] != files[k] { return false } }
+    if d.route != route || d.workspace != workspace || !unchanged_prompt(d.field, revision, files) { return false }
     for id in files { free_attachment(mut s.attachments, id) }
     s.drafts[i].field = Prompt {}
     true

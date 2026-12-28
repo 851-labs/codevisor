@@ -1,0 +1,60 @@
+namespace codevisor
+
+test "offline selections travel through the draft as ordered IDs and return as matching chips" {
+    let s = State {}
+    let notes = preview_file(false, 0)
+    let photo = preview_file(true, 0)
+    assert notes.name.ends_with(".txt") && notes.rgba.is_empty()
+    assert notes.width == 0 && notes.height == 0
+    assert photo.name.ends_with(".png") && photo.id != notes.id
+    assert attach_card(mut s, .None, notes.clone())
+    assert attach_card(mut s, .None, photo.clone())
+
+    let .Some(files) = preview_files(s.draft.files) else { assert false; return }
+    assert files.len() == 2
+    assert files[0].id == notes.id && files[0].name == notes.name && !files[0].image
+    assert files[1].id == photo.id && files[1].name == photo.name && files[1].image
+    assert files[0].preview.is_empty() && files[1].preview.is_empty()
+}
+
+test "the demo sunset decodes as an opaque picture with distinct sky and foreground" {
+    let photo = preview_file(true, std.u64.MAX)
+    assert demo_file(photo.id)
+    let pixels = selection_pixels(photo)
+    assert photo.width > photo.height && photo.height > 0
+    assert pixels.len() == photo.width * photo.height * 4
+    for i in 0..(photo.width * photo.height) {
+        assert pixels[i * 4 + 3] == 255u8
+    }
+    let bottom = (photo.height - 1) * photo.width * 4
+    assert pixels[0] > pixels[2]
+    assert pixels[bottom] < pixels[bottom + 2]
+}
+
+test "offline sends accept an empty draft file list or ten distinct selections but never eleven" {
+    assert preview_files([]) is .Some(empty) && empty.is_empty()
+    let ids = Vec.new<str>()
+    for i in 0..10u64 {
+        let file = preview_file(false, i)
+        ids.push(file.id.clone())
+    }
+    assert preview_files(ids) is .Some(full) && full.len() == 10
+    let extra = preview_file(false, 10)
+    assert demo_file(extra.id) && !ids.contains(extra.id)
+    ids.push(extra.id.clone())
+    assert preview_files(ids) is .None
+}
+
+test "an invalid or repeated demo ID rejects the entire attachment list" {
+    let first = preview_file(false, 1)
+    let second = preview_file(false, 2)
+    assert preview_files([first.id.clone(), second.id.clone(), first.id.clone()]) is .None
+    for id in [
+        "", "other", "/tmp/photo.png", "demo-photo-../file", "demo-photo-", "demo-photo-01",
+        "demo-notes--1", "demo-notes-+2", "demo-notes-2.txt", "demo-photo-1\n",
+        "demo-photo-18446744073709551616", "demo-notes-100000000000000000000"
+    ] {
+        assert !demo_file(id)
+        assert preview_files([first.id.clone(), id.clone()]) is .None
+    }
+}

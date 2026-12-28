@@ -175,5 +175,5 @@ priv fn send_button(s: State, field: Prompt, send: str, mut v: ui.View<Msg>) {
         surface: v.style(ui.Style { radius: 13.0, bg: .Some(fill) })
         enabled: !send.is_empty()
     }
-    icon_button(mut v, "send", button, send_action(s.active_draft, field.doc.rev(), send))
+    icon_button(mut v, "send", button, send_action(s.active_draft, field, send))
 }

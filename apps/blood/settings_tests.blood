@@ -163,7 +163,7 @@ test "Pending quit routes only the confirmation and background reads over other 
         s.settings.prompt = .Quit
         assert main_allows(s, .Poll)
         assert !main_allows(s, .Settings { action: .Open })
-        assert !main_allows(s, .Send { index: 0, revision: 1, ticket: "queued" })
+        assert !main_allows(s, .Submit { target: .Some(0), revision: 1, ticket: "queued", files: [] })
         assert !main_allows(s, .Dismiss)
         let cancel = Msg.Settings { action: .ConfirmExit { confirmed: false } }
         assert main_allows(s, cancel)

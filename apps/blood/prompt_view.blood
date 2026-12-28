@@ -82,8 +82,8 @@ fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send:
         if active {
             bind_editor_keys(mut v, p, line)
             if !send.is_empty() {
-                v.on_key(.Enter, ui.Mods {}, send_action(target, line.revision, send))
-                v.on_key(.Enter, ui.Mods { cmd: true }, send_action(target, line.revision, send))
+                v.on_key(.Enter, ui.Mods {}, send_action(target, p, send))
+                v.on_key(.Enter, ui.Mods { cmd: true }, send_action(target, p, send))
             }
             if i > 0 { vertical(mut v, line, p, layout.rows[i - 1], .Up) }
             if i + 1 < layout.rows.len() { vertical(mut v, line, p, layout.rows[i + 1], .Down) }

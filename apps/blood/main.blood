@@ -54,10 +54,9 @@ enum Msg {
     MoreArchives
     Poll
     CheckChat { generation: u64 }
-    Start { revision: u64, ticket: str }
+    Submit { target: Option<u64>, revision: u64, ticket: str, files: Vec<str> }
     RetryStart { ticket: str }
     RestoreStart { ticket: str }
-    Send { index: u64, revision: u64, ticket: str }
     Recover { index: u64, ticket: str }
     KeepEdit { index: u64, ticket: str }
     CheckModels
@@ -352,7 +351,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if s.menu != .Attach || s.active_draft != target { return move cmds }
             dismiss_menu(mut s, mut cmds)
             choose_files(mut s, target, images)
-            cmds.after(std.time.millis(16), .Poll)
+            if s.demonstration { cmds.focus(draft_id(target)) }
+            else { cmds.after(std.time.millis(16), .Poll) }
         }
         .RemoveAttachment { target, id } => remove_attachment(mut s, target, id, mut cmds)
         .PageFiles { target, next } => if editable(s, target, .None) {
@@ -361,10 +361,9 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .HideSidebarWarning => dismiss_sidebar_warning(mut s)
         .HideFileWarning => s.attachments.warning = ""
-        .Start { revision, ticket } => start_chat(mut s, revision, ticket, mut cmds)
+        .Submit { target, revision, ticket, files } => submit_prompt(mut s, target, revision, ticket, files, mut cmds)
         .RetryStart { ticket } => resume_start(mut s, ticket)
         .RestoreStart { ticket } => restore_start(mut s, ticket, mut cmds)
-        .Send { index, revision, ticket } => send_draft(mut s, index, revision, ticket, mut cmds)
         .Recover { index, ticket } => recover_draft(mut s, index, ticket, mut cmds)
         .KeepEdit { index, ticket } => keep_edit(mut s, index, ticket, mut cmds)
         .RetryParameters => if s.inspection.status == .Failed && s.menu == .Closed { inspect_parameters(mut s) }

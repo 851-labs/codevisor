@@ -154,6 +154,14 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
             forget_split(mut s.layouts, pair.workspace, pair.selected)
             return false
         }
+        if tab.kind == "chat" && page.ok && !page.confirmed.is_empty() {
+            for j in 0..s.drafts.len() {
+                let draft = s.drafts[j]
+                if draft.workspace != pair.workspace || draft.route != tab.id || !draft.bot_scope.is_empty() { continue }
+                let _ = confirm_prompt(mut s.drafts[j], mut s.attachments, page)
+                break
+            }
+        }
         pair.peer = move completed
     }
     s.split = .Some(move pair)

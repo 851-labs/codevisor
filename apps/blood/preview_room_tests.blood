@@ -88,7 +88,7 @@ test "the real delivery refresh confirms one exact bubble before the timed local
     s.drafts[i].field.insert(text)
     let ticket = composer_ticket(s)
     let revision = s.drafts[i].field.doc.rev()
-    let _ = on(mut s, .Send { index: i, revision, ticket: ticket.clone() }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .Some(i), revision, ticket: ticket.clone(), files: [] }, ui.Cmds.new<Msg>())
     read_preview(mut room, mut s, 100)
     assert s.drafts[i].delivery is .None && s.drafts[i].field.value().is_empty()
     let .Some(echo) = s.reader.reply.clone() else { assert false; return }
@@ -113,7 +113,7 @@ test "New Chat with no project survives a trip home while its reply is pending" 
     s.draft.insert("Explore Blood")
     let ticket = composer_ticket(s)
     let revision = s.draft.doc.rev()
-    let _ = on(mut s, .Start { revision, ticket: ticket.clone() }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .None, revision, ticket: ticket.clone(), files: [] }, ui.Cmds.new<Msg>())
     read_preview(mut room, mut s, 0)
     let .Some(index) = s.workspace else { assert false; return }
     let route = s.reader.wanted.clone()
@@ -142,7 +142,7 @@ test "a split Side Chat resolves its local model and keeps the main transcript i
     s.drafts[i].field.insert("Check the tests")
     let ticket = composer_ticket(s)
     let revision = s.drafts[i].field.doc.rev()
-    let _ = on(mut s, .Send { index: i, revision, ticket: ticket.clone() }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .Some(i), revision, ticket: ticket.clone(), files: [] }, ui.Cmds.new<Msg>())
     read_preview(mut room, mut s, 10)
     assert s.opening is .None && s.navigation.workspaces.len() == 1 && s.active_draft == .Some(i)
     assert s.reader.reply is .Some(page) && page.confirmed == ticket && page.lines[0].text == "Check the tests"

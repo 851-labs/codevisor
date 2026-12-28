@@ -72,8 +72,9 @@ fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if key is .Cut { return }
             if active_line(lab.app, line) { lab_draft_key(mut lab, key, mut cmds) }
         }
-        .Start { ticket, revision } => {
-            if ticket != "playground" || !ready_start(lab.app) || lab.app.draft.doc.rev() != revision { return }
+        .Submit { target, ticket, revision, files } => {
+            if target is .Some || ticket != "playground" || !ready_start(lab.app) { return }
+            if !unchanged_prompt(lab.app.draft, revision, files) { return }
             lab.flight.sent = lab.app.draft.submission()
             lab.app.draft = Prompt {}
             start_lab_flight(mut lab.flight, lab.reduced)

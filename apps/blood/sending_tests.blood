@@ -1,13 +1,13 @@
 namespace codevisor
 
-priv struct SendingTest {
+struct SendingTest {
     s: State
     scene: ui.Scene<Msg> = ui.Scene.new<Msg>(1080.0, 760.0)
     reading: Reading = Reading {}
     shell: ui.FakeShell = ui.FakeShell {}
 }
 
-priv fn SendingTest.update(mut app: SendingTest, now: u64) {
+fn SendingTest.update(mut app: SendingTest, now: u64) {
     begin_send_frame(mut app.s, mut app.scene, now)
     let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
     if follow_history(mut app.reading, mut app.s, mut app.scene) {
@@ -19,7 +19,7 @@ priv fn SendingTest.update(mut app: SendingTest, now: u64) {
     }
 }
 
-priv fn SendingTest.submit(mut app: SendingTest) {
+fn SendingTest.submit(mut app: SendingTest) {
     app.scene.prefer(.Instant)
     app.update(99)
     let id = draft_id(app.s.active_draft)
@@ -93,7 +93,7 @@ test "Send animation on New Chat uses the whole form and ends when the selected 
 test "Send animation skips rejected sends and Reduce Motion presents the real row immediately" {
     let app = SendingTest { s: live_chat() }
     let revision = app.s.drafts[0].field.doc.rev()
-    let _ = on(mut app.s, .Send { index: 0, ticket: "stale", revision }, ui.Cmds.new<Msg>())
+    let _ = on(mut app.s, .Submit { target: .Some(0), ticket: "stale", revision, files: [] }, ui.Cmds.new<Msg>())
     assert app.s.sending is .None
     app.s.pulse.reduced = true
     app.submit()
@@ -120,7 +120,7 @@ priv fn scrolled_send(find: bool) -> SendingTest {
     move app
 }
 
-priv fn SendingTest.at_end(app: SendingTest) -> bool {
+fn SendingTest.at_end(app: SendingTest) -> bool {
     let id = history_id("home")
     let .Some(view) = app.scene.rect_of(id) else { return false }
     let .Some(bottom) = scroll_end(app.scene, id, view) else { return false }

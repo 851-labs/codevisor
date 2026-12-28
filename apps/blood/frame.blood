@@ -400,7 +400,7 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData, move th
     if !frame.section.is_empty() { return 2u8 }
     if !prepare_frame(mut state, frame) { return 3u8 }
     let _ = prepare_panel_icons(mut state, mut window)
-    update_textures(mut state.attachments, mut window)
+    let _ = update_textures(mut state.attachments, mut window)
     if !install_thumbnails(mut state, move thumbnails) { return 3u8 }
     let _ = upload_thumbnails(mut state.attachments, mut window)
     for item in state.attachments.thumbnails {

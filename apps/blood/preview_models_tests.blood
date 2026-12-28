@@ -43,7 +43,7 @@ test "New Chat keeps the local default and uses the selected preview model for f
     choose_preview_reasoning(mut s, "High")
     let revision = s.draft.doc.rev()
     let ticket = composer_ticket(s)
-    let _ = on(mut s, .Start { revision, ticket: move ticket }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .None, revision, ticket: move ticket, files: [] }, ui.Cmds.new<Msg>())
     let .Some(job) = s.opening else { assert false; return }
     assert job.request.model == "demo-xl" && job.request.effort == "high"
     let payload = std.json.encode<StartRequest>(job.request)
@@ -76,7 +76,7 @@ test "an unstarted side resolves its own local reasoning without changing the or
     s.drafts[i].field.insert("Explore the cycle")
     let revision = s.drafts[i].field.doc.rev()
     let ticket = composer_ticket(s)
-    let _ = on(mut s, .Send { index: i, revision, ticket: move ticket }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Submit { target: .Some(i), revision, ticket: move ticket, files: [] }, ui.Cmds.new<Msg>())
     let .Some(job) = s.opening else { assert false; return }
     assert job.target == .Some(i) && job.request.model == "demo-xl" && job.request.effort == "low"
     let payload = std.json.encode<StartRequest>(job.request)

@@ -16,23 +16,35 @@ priv struct SendPiece {
     motion: SendAttachment
 }
 
-fn capture_pieces(s: State, files: Vec<str>, strip: ui.Id, scene: ui.Scene<Msg>) -> SendPieces {
+fn stage_pieces(s: State, files: Vec<str>, ticket: str) -> SendPieces {
     if files.is_empty() { return SendPieces {} }
-    let pieces = SendPieces { count: files.len(), route: s.reader.wanted.clone(), ticket: attachment_ticket(s) }
+    let pieces = SendPieces { count: files.len(), route: s.reader.wanted.clone(), ticket: ticket.clone() }
     for slot in 0..files.len() {
         let id = files[slot]
         let .Some(i) = card_index(s.attachments, id) else { continue }
         let item = s.attachments.cards[i]
-        let start = scene.rect_of(strip.child(id)) ?? ui.Rect.zero()
         let size = ui.Size { w: item.file.width.to_f32(), h: item.file.height.to_f32() }
         let photo = has_picture(item)
         let motion = SendAttachment {
-            start, aspect: if photo { size.w / size.h } else { 0.0 }
+            start: ui.Rect.zero(), aspect: if photo { size.w / size.h } else { 0.0 }
             start_radius: if photo { 12.0 } else { 8.0 }, end_radius: 16.0
         }
         pieces.cards.push(SendPiece { slot, id: id.clone(), name: item.file.name.clone(), size, motion: move motion })
     }
     move pieces
+}
+
+fn capture_pieces(s: State, files: Vec<str>, strip: ui.Id, scene: ui.Scene<Msg>) -> SendPieces {
+    let pieces = stage_pieces(s, files, attachment_ticket(s))
+    pieces.measure_strip(strip, scene)
+    move pieces
+}
+
+fn SendPieces.measure_strip(mut pieces: SendPieces, strip: ui.Id, scene: ui.Scene<Msg>) {
+    for i in 0..pieces.cards.len() {
+        let id = strip.child(pieces.cards[i].id)
+        pieces.cards[i].motion.start = scene.rect_of(id) ?? ui.Rect.zero()
+    }
 }
 
 fn SendPieces.predict(mut pieces: SendPieces, mut landing: SendLanding, mut measure: ui.View<Msg>) {
@@ -44,18 +56,21 @@ fn SendPieces.predict(mut pieces: SendPieces, mut landing: SendLanding, mut meas
 }
 
 fn SendPieces.aim(mut pieces: SendPieces, message: ui.Id, confirmed: Option<u64>, s: State, scene: ui.Scene<Msg>) {
-    pieces.confirmed = confirmed
-    let row = pieces.echo(s.reader)
+    let verified = pieces.track(confirmed, s.reader)
     for i in 0..pieces.cards.len() {
-        let piece = pieces.cards[i]
         let target = Option<ui.Rect>.None
-        if confirmed is .None {
-            target = scene.rect_of(message.child(piece.id))
-        } else if row is .Some(j) && s.reader.reply is .Some(page) {
-            target = scene.rect_of(message.child(page.lines[j].files[piece.slot].id))
-        }
+        if verified { target = pieces.cards[i].landing(message, confirmed, s.reader, scene) }
         pieces.cards[i].motion.target = target
     }
+}
+
+fn SendPieces.anchor(mut pieces: SendPieces, message: ui.Id, confirmed: Option<u64>, s: State, scene: ui.Scene<Msg>) -> Option<ui.Rect> {
+    if !pieces.track(confirmed, s.reader) { return .None }
+    for piece in pieces.cards {
+        if !piece.visible() || piece.motion.target is .None { continue }
+        return piece.landing(message, confirmed, s.reader, scene)
+    }
+    .None
 }
 
 fn SendPieces.paint(pieces: SendPieces, s: State, frame: SendFrame, origin: ui.Rect, mut v: ui.View<Msg>) {
@@ -63,8 +78,7 @@ fn SendPieces.paint(pieces: SendPieces, s: State, frame: SendFrame, origin: ui.R
     let row = pieces.echo(s.reader)
     v.stack("pieces", ui.Box.fill()) { mut v =>
         for piece in pieces.cards {
-            let start = piece.motion.start
-            if start.w <= 0.0 || start.h <= 0.0 { continue }
+            if !piece.visible() { continue }
             let .Some(sample) = frame.attachment(piece.motion) else { continue }
             if sample.card.w <= 0.0 || sample.card.h <= 0.0 { continue }
             let pad = ui.Insets { left: sample.card.x - origin.x, top: sample.card.y - origin.y }
@@ -74,6 +88,26 @@ fn SendPieces.paint(pieces: SendPieces, s: State, frame: SendFrame, origin: ui.R
         }
     }
     v.decorative()
+}
+
+priv fn SendPiece.visible(piece: SendPiece) -> bool {
+    piece.motion.start.w > 0.0 && piece.motion.start.h > 0.0
+}
+
+priv fn SendPieces.track(mut pieces: SendPieces, confirmed: Option<u64>, reader: Reader) -> bool {
+    pieces.confirmed = confirmed
+    confirmed is .None || pieces.echo(reader) == confirmed
+}
+
+priv fn SendPiece.landing(piece: SendPiece, message: ui.Id, confirmed: Option<u64>, reader: Reader, scene: ui.Scene<Msg>) -> Option<ui.Rect> {
+    let id = message.child(piece.id)
+    if confirmed is .Some(index) {
+        let .Some(page) = reader.reply else { return .None }
+        id = message.child(page.lines[index].files[piece.slot].id)
+    }
+    let .Some(rect) = scene.rect_of(id) else { return .None }
+    if rect.w <= 0.0 || rect.h <= 0.0 { return .None }
+    .Some(rect)
 }
 
 priv fn attachment_ticket(s: State) -> str {

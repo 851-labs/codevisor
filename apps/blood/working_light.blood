@@ -23,15 +23,15 @@ fn begin_working_frame(s: State, mut scene: ui.Scene<Msg>, now: u64, mut last_bo
     scene.invalidate()
 }
 
-fn working_label(s: State, mut v: ui.View<Msg>) {
+fn working_label(s: State, mut v: ui.View<Msg>, opacity: f32 = 1.0) {
     let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
     let width = v.measure_text(WORKING_TEXT, font)
-    let style = v.style(ui.Style { font, color: .Some(ink(s.colors.detail)) })
+    let style = v.style(ui.Style { font, color: .Some(ink(s.colors.detail)), opacity })
     v.text_box("working", WORKING_TEXT, .Fixed(width), .Fixed(WORKING_HEIGHT), style)
 
     let .Some(elapsed) = working_cycle_ns(v, s.pulse.reduced) else { return }
     let sweep = WorkingSweep.at(width, elapsed)
-    sweep.paint(mut v, font, s.colors.label)
+    sweep.paint(mut v, font, s.colors.label, opacity)
 }
 
 fn working_cycle_ns(v: ui.View<Msg>, reduced: bool) -> Option<u64> {
@@ -91,7 +91,7 @@ priv fn WorkingSweep.opacity(sweep: WorkingSweep, x: f32) -> f32 {
     near_peak + (1.0 - near_peak) * (position - shoulder) / (0.5 - shoulder)
 }
 
-priv fn WorkingSweep.paint(sweep: WorkingSweep, mut v: ui.View<Msg>, font: ui.Font, tint: u32) {
+priv fn WorkingSweep.paint(sweep: WorkingSweep, mut v: ui.View<Msg>, font: ui.Font, tint: u32, alpha: f32) {
     let clip = v.style(ui.Style { clip_children: true })
     let direction = v.style(ui.Style { direction: .LeftToRight })
     let overlay = ui.Box { w: .Fixed(sweep.width), h: .Fixed(0.0), align: .End, style: direction }
@@ -100,7 +100,7 @@ priv fn WorkingSweep.paint(sweep: WorkingSweep, mut v: ui.View<Msg>, font: ui.Fo
         for i in 0..std.f32.ceil(sweep.width).to_u64() {
             let x = i.to_f32()
             let width = std.num.min(1.0, sweep.width - x)
-            let opacity = sweep.opacity(x + width * 0.5)
+            let opacity = sweep.opacity(x + width * 0.5) * alpha
             v.col_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(WORKING_HEIGHT), style: clip }) { mut v =>
                 if opacity > 0.0 {
                     let at = ui.Rect.new(-x, 0.0, sweep.width, WORKING_HEIGHT)

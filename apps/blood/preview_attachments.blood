@@ -1,0 +1,124 @@
+namespace codevisor
+
+priv const DEMO_PHOTO: str = "demo-photo-"
+priv const DEMO_NOTES: str = "demo-notes-"
+priv const DEMO_FILE_LIMIT: u64 = 10
+priv const SUNSET_SCALE: u64 = 3
+
+fn preview_file(images: bool, serial: u64) -> SelectedFile {
+    let prefix = if images { DEMO_PHOTO } else { DEMO_NOTES }
+    let file = SelectedFile { id: "${prefix}${serial}", name: demo_filename(images) }
+    if images { draw_sunset(mut file) }
+    move file
+}
+
+fn preview_files(ids: Vec<str>) -> Option<Vec<ChatFile>> {
+    if ids.len() > DEMO_FILE_LIMIT { return .None }
+    let files = Vec.new<ChatFile>()
+    for id in ids {
+        if !demo_file(id) { return .None }
+        for file in files {
+            if file.id == id { return .None }
+        }
+        let image = id.starts_with(DEMO_PHOTO)
+        files.push(ChatFile { id: id.clone(), name: demo_filename(image), image })
+    }
+    .Some(move files)
+}
+
+fn demo_file(id: str) -> bool {
+    if id.starts_with(DEMO_PHOTO) { return demo_serial(id, DEMO_PHOTO.len()) }
+    if id.starts_with(DEMO_NOTES) { return demo_serial(id, DEMO_NOTES.len()) }
+    false
+}
+
+priv fn demo_filename(image: bool) -> str {
+    if image { "Alpine Sunset.png" } else { "Trail Notes.txt" }
+}
+
+priv fn demo_serial(id: str, start: u64) -> bool {
+    if id.len() <= start || id.len() > start + 20 { return false }
+    if id.byte(start) == '0' && id.len() > start + 1 { return false }
+
+    let serial = 0u64
+    for i in start..id.len() {
+        if !std.text.is_ascii_digit(id.byte(i)) { return false }
+        let digit = (id.byte(i) - '0').to_u64()
+        if serial > (std.u64.MAX - digit) / 10 { return false }
+        serial = serial * 10 + digit
+    }
+    true
+}
+
+priv fn draw_sunset(mut file: SelectedFile) {
+    let rows = sunset_rows()
+    file.width = rows[0].len() * SUNSET_SCALE
+    file.height = rows.len() * SUNSET_SCALE
+    for row in rows {
+        let stripe = ""
+        for i in 0..row.len() { stripe.push(sunset_base64_triplet(row.byte(i))) }
+        for _ in 0..SUNSET_SCALE { file.rgba.push(stripe) }
+    }
+}
+
+priv fn sunset_base64_triplet(pixel: u8) -> str {
+    match pixel {
+        '.' => "7XGC/+1xgv/tcYL/"
+        ':' => "/5l1//+Zdf//mXX/"
+        '-' => "/799//+/ff//v33/"
+        'O' => "//K6///yuv//8rr/"
+        'v' => "rWCB/61ggf+tYIH/"
+        'M' => "WUd1/1lHdf9ZR3X/"
+        'A' => "6YeI/+mHiP/ph4j/"
+        's' => "/+HF///hxf//4cX/"
+        'W' => "VlSK/1ZUiv9WVIr/"
+        '~' => "kYCu/5GArv+RgK7/"
+        '=' => "/8OK///Div//w4r/"
+        _ => "JShO/yUoTv8lKE7/"
+    }
+}
+
+priv fn sunset_rows() -> Vec<str> {
+    [
+        "................................................................",
+        "................................................................",
+        "................................................................",
+        "................................................................",
+        "..........-------...............................................",
+        "................................................................",
+        "....---------.............................OOOOO.................",
+        "........................................OOOOOOOOO...............",
+        ":::::::::::::::::::::::::::::::::::::::OOOOOOOOOOO::::::::::::::",
+        ":::::::::::::::::::s::::::------::::::OOOOOOOOOOOOO:::::::::::::",
+        "::::::::::::::::::sss:::::::::::::::::OOOOOOOOOOOOO:::::::::::::",
+        ":::::::::::::::::sssss:::::::::::::::OOOOOOOOOOOOOOO:::---------",
+        "::::::::::::::::sssssss::::::::::::::OOOOOOOOOOOOOOO::::::::::::",
+        ":::::::::::::::MssMMsssA:::::::::::::OOOOOOOOOOOOOOO::::::::::::",
+        ":::::::::::::MMsMMMMMAAsAA:::::::::::OOOOOOOOOOOOOOO::::::::::::",
+        "----v-------MMMMMMMMMMAAAAA----------OOOOOOOOOOOOOOO---------M--",
+        "---vvv-----MMMMMMMMMMAAAAAAA----v-----OOOOOOOOOOOOO---------MMA-",
+        "--vvvvv---MMMMMMMMMMMAAAAAAAA--vvv----OOOOOOOOOOOOO--------MMMAA",
+        "-vvvvvvv-MMMMMMMMMMMMAAAAAAAAAvvvvvv---OOOOOOOOOOO-------MMMMMAA",
+        "vvvvvvvMMMMMMMMMMMMMMMMAAAAAAAAAvvvvv---OOOOOOOOO-------MMMMMMAA",
+        "#vvvvvMMMMMMMMMMMMMMMMMMAAAAAAAAAvvvvvv---OOOOO-----v--MMMMMMMAA",
+        "####vMMMMMMMMMMMMMMMMMMMAAAAAAAAAAvvvvvv-----------vvMMMMMMMMMAA",
+        "#######MMMMMMMMMMMMMMMMMAAAAAAAAAAAvvvvvvv-------vvvMMMMMMMMMMAA",
+        "##########MMMMMMMMMMMMMAAAAAAAAAAAAAvvvvvvv----vvvvMMMMMMMMMMMA#",
+        "#############MMMMMMMMMMAAAAAAAAAAAAAAAvvvvvvvvvvvMMMMMMMMMMMM###",
+        "################MMMMMMMMAAAAAAAAAAAAAAAvvvvvvvvvMMMMMMMMMM######",
+        "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~===============~~~~~~~~~~~~~",
+        "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+        "#WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW=============WWWWWWWWWWWWW",
+        "###~~~~~~~~~~~~~~~~~~~~~~~~~WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+        "#####WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW===========WWWWWWWWWWWWW",
+        "#######WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW###",
+        "#########WWWWWWWWWWWWWWW~~~~~~~~~~WWWWWWWWWWWWWWWWWWWWWWWW######",
+        "###########WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW=========WWWWW#########",
+        "#############WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW############",
+        "###############~~~~~~~~~~~~~~~WWWWWWWWWWWWWWWWWWW###############",
+        "#################WWWWWWWWWWWWWWWWWWWWWWWWWW===##################",
+        "###################WWWWWWWWWWWWWWWWWWWWWWWW#####################",
+        "#####################WWWWWWWWWWW~~~~~~~~########################",
+        "#######################WWWWWWWWWWWWWW###########################"
+    ]
+}

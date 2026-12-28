@@ -13,13 +13,13 @@ namespace codevisor
 struct Outgoing {
     request: Submission
     progress: Progress = .Sending
+    started: Option<u64> = .None
+    elapsed: u64 = 0
 }
 
 @derive(Copy) struct Flight {
     index: u64
     pending: bool = false
-    started: Option<u64> = .None
-    elapsed: u64 = 0
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
@@ -124,15 +124,9 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
         }
     }
     s.flight = .None
-    if s.drafts[i].delivery is .Some(delivery) {
-        let request = Submission {
-            session: delivery.request.session.clone()
-            ticket: move ticket
-            text: delivery.request.text.clone()
-            files: delivery.request.files.clone()
-            retry: delivery.request.retry
-        }
-        s.drafts[i].delivery = .Some(Outgoing { request: move request, progress: result })
+    if std.mem.replace(mut s.drafts[i].delivery, .None) is .Some(delivery) {
+        delivery.progress = result
+        s.drafts[i].delivery = .Some(move delivery)
     }
     if s.active_draft == .Some(i) && result != .Blocked {
         s.reader.refresh = true
@@ -146,10 +140,16 @@ fn echoed_in(page: Reply, request: Submission) -> bool {
     page.confirmed == request.ticket
 }
 
+fn pending_progress(s: State, index: u64, progress: Progress) -> bool {
+    if s.bots { return false }
+    if progress == .Sending { return true }
+    progress == .Accepted && s.active_draft == .Some(index) && s.reader.rechecks == 0 && (s.reader.refresh || s.reader.pending)
+}
+
 fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, can_restore: bool, width: f32) {
     let colors = s.colors
     let face = send_message_style(s, out.request.ticket, mut v)
-    let sending = out.progress == .Sending && !s.bots
+    let sending = pending_progress(s, index, out.progress)
     let share = sending && out.request.files.len() + (if out.request.text.is_empty() { 0u64 } else { 1u64 }) < 2
     let style = ui.Box { style: face, align: .End, pad: ui.Insets { top: if s.bots { 12.0 } else { 33.0 } }, gap: if share { 3.0 } else { 8.0 } }
     v.col("outgoing", style) { mut v =>
@@ -158,7 +158,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, can_re
             if s.bots { v.memo2("message", out.request.text, (width, colors.dark), outgoing_bot_text) }
             else { v.memo2("message", out.request.text, (width, colors.dark), cached_user_bubble) }
         }
-        if sending { send_bar(s, index, mut v); return }
+        if sending { send_bar(s, out.elapsed, mut v); return }
         let note = match out.progress {
             .Sending => "Sending…"
             .Accepted => "Sent"
@@ -206,18 +206,21 @@ priv fn can_follow_chat(s: State) -> bool {
     !s.reader.pending && s.flight is .None && s.active_draft is .Some && editable(s, s.active_draft, .None)
 }
 
+fn confirm_prompt(mut draft: ChatDraft, mut tray: Attachments, page: Reply) -> bool {
+    let .Some(out) = draft.delivery else { return false }
+    if !page.ok || page.route != draft.route || !echoed_in(page, out.request) { return false }
+    finish_attachments(mut tray, page, out.request.ticket, out.request.files)
+    draft.delivery = .None
+    true
+}
+
 fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !can_follow_chat(s) { return }
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
     let watching = page.following
-    if s.drafts[i].delivery is .Some(out) {
-        if echoed_in(page, out.request) {
-            let ids = out.request.files.clone()
-            let ticket = out.request.ticket.clone()
-            finish_attachments(mut s.attachments, page, ticket, ids)
-            s.drafts[i].delivery = .None
-        } else if page.edited == out.request.ticket && out.progress != .Edited {
+    if !confirm_prompt(mut s.drafts[i], mut s.attachments, page) && s.drafts[i].delivery is .Some(out) {
+        if page.edited == out.request.ticket && out.progress != .Edited {
             s.drafts[i].delivery = .Some(Outgoing { request: out.request.clone(), progress: .Edited })
         } else if out.progress == .Accepted || out.progress == .Unknown {
             watching = watching || s.reader.rechecks < 12
