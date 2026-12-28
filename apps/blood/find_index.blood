@@ -4,15 +4,36 @@ namespace codevisor
 
 fn find_matches(text: str, query: str) -> Vec<FindRange> {
     if query.is_empty() || !find_query_can_fit(text, query) { return [] }
+    let window = FindWindow.new(query, .Source, text.len())
+    window.ranges(text)
+}
 
-    let pattern = find_pattern(query)
-    let window = FindWindow { starts: Vec.filled<Option<u64>>(pattern.len(), .None) }
+fn FindWindow.chat(query: str, max_bytes: u64) -> FindWindow {
+    FindWindow.new(query, .Chat, max_bytes)
+}
+
+@derive(Copy) priv enum FindMode { Source, Chat }
+
+priv const MAX_FOLD_SCALARS: u64 = 3
+
+priv fn FindWindow.new(query: str, mode: FindMode, bytes: u64) -> FindWindow {
+    let pattern = find_pattern(query, mode, bytes * MAX_FOLD_SCALARS)
+    let starts = Vec.filled<Option<u64>>(pattern.len(), .None)
+    FindWindow { mode, pattern: move pattern, starts: move starts }
+}
+
+fn FindWindow.ranges(mut window: FindWindow, text: str) -> Vec<FindRange> {
+    if window.pattern.is_empty() || window.pattern.len() > text.len() * MAX_FOLD_SCALARS { return [] }
+    window.matched = 0
+    window.next = 0
     let ranges = Vec.new<FindRange>()
     let at = 0u64
     while at < text.len() {
-        let start = at
-        let fold = next_find_fold(text, mut at)
-        if window.consume(pattern, fold, start) is .Some(first) {
+        let hit = match window.mode {
+            .Source => window.consume_source(text, mut at)
+            .Chat => window.consume_chat(text, mut at)
+        }
+        if hit is .Some(first) {
             ranges.push(FindRange { start: first, end: at })
         }
     }
@@ -20,9 +41,8 @@ fn find_matches(text: str, query: str) -> Vec<FindRange> {
 }
 
 priv fn find_query_can_fit(text: str, query: str) -> bool {
-    let max_fold_scalars = 3u64
     let max_utf8_bytes = 4u64
-    let most_scalars = text.len() * max_fold_scalars
+    let most_scalars = text.len() * MAX_FOLD_SCALARS
     query.len() <= most_scalars * max_utf8_bytes
 }
 
@@ -31,13 +51,14 @@ priv fn find_query_can_fit(text: str, query: str) -> bool {
     prefix: u64
 }
 
-priv fn find_pattern(query: str) -> Vec<FindStep> {
-    let pattern = Vec.with_capacity<FindStep>(query.len())
+priv fn find_pattern(query: str, mode: FindMode, limit: u64) -> Vec<FindStep> {
+    let pattern = Vec.with_capacity<FindStep>(std.num.min(query.len(), limit))
     let prefix = 0u64
     let at = 0u64
     while at < query.len() {
-        let fold = next_find_fold(query, mut at)
+        let fold = next_find_fold(query, mut at, mode)
         for i in 0..fold.count {
+            if pattern.len() == limit { return [] }
             let scalar = fold.values[i]
             if !pattern.is_empty() { prefix = extend_find_prefix(pattern, prefix, scalar) }
             pattern.push(FindStep { scalar, prefix })
@@ -55,32 +76,68 @@ priv fn extend_find_prefix(pattern: Vec<FindStep>, matched: u64, scalar: u32) ->
     length + 1
 }
 
-priv struct FindWindow {
-    starts: Vec<Option<u64>>
-    next: u64 = 0
-    matched: u64 = 0
+struct FindWindow {
+    priv mode: FindMode
+    priv pattern: Vec<FindStep>
+    priv starts: Vec<Option<u64>>
+    priv next: u64 = 0
+    priv matched: u64 = 0
 }
 
-priv fn FindWindow.consume(mut window: FindWindow, pattern: Vec<FindStep>, fold: CaseFold, start: u64) -> Option<u64> {
+priv fn FindWindow.consume_source(mut window: FindWindow, text: str, mut at: u64) -> Option<u64> {
+    let start = at
+    let fold = next_find_fold(text, mut at, .Source)
     for i in 0..fold.count {
-        window.starts[window.next] = if i == 0 { .Some(start) } else { .None }
-        window.next += 1
-        if window.next == pattern.len() { window.next = 0 }
-
-        window.matched = extend_find_prefix(pattern, window.matched, fold.values[i])
-        if window.matched < pattern.len() { continue }
-
-        if window.starts[window.next] is .Some(first) && i + 1 == fold.count {
-            window.matched = 0
-            return .Some(first)
-        }
-        window.matched = pattern[window.matched - 1].prefix
+        let boundary: Option<u64> = if i == 0 { .Some(start) } else { .None }
+        let hit = window.advance(fold.values[i], boundary, i + 1 == fold.count)
+        if hit is .Some { return hit }
     }
     .None
 }
 
-priv fn next_find_fold(text: str, mut at: u64) -> CaseFold {
+priv fn FindWindow.consume_chat(mut window: FindWindow, text: str, mut at: u64) -> Option<u64> {
+    let start = at
+    let byte = text.byte(start)
+    if byte < 128u8 && (start + 1 == text.len() || text.byte(start + 1) < 128u8) {
+        at += 1
+        return window.advance(std.text.ascii_lower(byte).to_u32(), .Some(start), true)
+    }
+
+    at = std.text.cluster_in(text, start, text.len()).end
+    let cursor = start
+    while cursor < at {
+        let fold = next_find_fold(text, mut cursor, .Chat)
+        for i in 0..fold.count {
+            let hit = window.advance(fold.values[i], .Some(start), true)
+            if hit is .Some { return hit }
+        }
+    }
+    .None
+}
+
+priv fn FindWindow.advance(mut window: FindWindow, scalar: u32, start: Option<u64>, can_end: bool) -> Option<u64> {
+    if window.matched == 0 && window.pattern[0].scalar != scalar { return .None }
+
+    window.starts[window.next] = start
+    window.next += 1
+    if window.next == window.pattern.len() { window.next = 0 }
+
+    window.matched = extend_find_prefix(window.pattern, window.matched, scalar)
+    if window.matched < window.pattern.len() { return .None }
+
+    if can_end && window.starts[window.next] is .Some(first) {
+        window.matched = 0
+        return .Some(first)
+    }
+    window.matched = window.pattern[window.matched - 1].prefix
+    .None
+}
+
+priv fn next_find_fold(text: str, mut at: u64, mode: FindMode) -> CaseFold {
     let decoded = std.text.decode_char(text, at)
     at += decoded.len
-    case_fold(decoded.c)
+    match mode {
+        .Source => case_fold(decoded.c)
+        .Chat => transcript_fold(decoded.c)
+    }
 }

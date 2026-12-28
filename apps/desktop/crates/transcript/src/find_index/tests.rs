@@ -104,6 +104,73 @@ fn refresh_tracks_the_same_occurrence_then_falls_back_to_the_previous_index() {
 }
 
 #[test]
+fn a_ligature_has_one_hit_even_when_the_query_repeats_inside_it() {
+    let text = "ﬃ";
+    let rows = replies(&[("a", text)]);
+    let id = rows.last().unwrap().id();
+    let mut index = Index::default();
+    for query in ["f", "ff", "fi", "i", "ffi"] {
+        let (next, found) = index.search(&rows, query, 0);
+        assert_eq!(found.count, 1, "{query}");
+        assert_eq!(
+            found.highlights(id, text),
+            [(0..text.len(), true)],
+            "{query}"
+        );
+        index = next;
+    }
+}
+
+#[test]
+fn adjacent_hits_keep_their_ordinals_and_trailing_combining_marks() {
+    let text = "éﬃﬃ\u{301}Ｆf\u{300}";
+    let rows = replies(&[("a", text)]);
+    let (_, mut found) = Index::default().search(&rows, "F", 0);
+    assert_eq!(found.count, 4);
+    found.advance(2);
+    assert_eq!(
+        found.highlights(rows.last().unwrap().id(), text),
+        [
+            (2..5, false),
+            (5..10, false),
+            (10..13, true),
+            (13..16, false)
+        ]
+    );
+}
+
+#[test]
+fn matching_resumes_after_the_last_source_character_of_a_partial_hit() {
+    let text = "fﬀff";
+    let rows = replies(&[("a", text)]);
+    let (_, found) = Index::default().search(&rows, "ff", 0);
+    assert_eq!(found.count, 2);
+    assert_eq!(
+        found.highlights(rows.last().unwrap().id(), text),
+        [(0..4, true), (4..6, false)]
+    );
+}
+
+#[test]
+fn replacing_a_row_with_the_same_folded_text_refreshes_its_visible_ordinals() {
+    let original = replies(&[("answer", "ffif")]);
+    let (index, mut found) = Index::default().search(&original, "f", 0);
+    assert_eq!(found.count, 3);
+    found.advance(1);
+    let mark = Bookmark::capture("F", &found).unwrap();
+
+    let edited = replies(&[("earlier", "ﬀ"), ("answer", "ﬃf")]);
+    let (_, mut refreshed) = index.search(&edited, "F", 0);
+    let mut navigation = Navigation::Restoring(mark, 0);
+    assert!(!navigation.publish(&mut refreshed, &Results::default()));
+    assert_eq!((refreshed.count, refreshed.active), (3, 2));
+    assert_eq!(
+        refreshed.highlights(original.last().unwrap().id(), "ﬃf"),
+        [(0..3, false), (3..4, true)]
+    );
+}
+
+#[test]
 fn searching_part_of_a_ligature_highlights_the_whole_character() {
     let text = "ﬁle and cafe\u{301}";
     let rows = replies(&[("a", text)]);
@@ -257,4 +324,21 @@ fn rapid_refinements_do_not_reuse_a_hit_after_no_matches_or_explicit_cancellatio
     assert!(!pending.publish(&mut empty, &Results::default()));
     assert_eq!(pending.refine(&empty, &rows, 0).1, 0);
     assert_eq!(Navigation::Idle.refine(&empty, &rows, 0).1, 0);
+}
+
+#[test]
+fn case_insensitive_queries_preserve_original_sharp_s_and_sigma_ranges() {
+    for (text, query) in [
+        ("Straße", "strasse"),
+        ("STRAẞE", "straße"),
+        ("τέλος", "ΤΕΛΟΣ"),
+    ] {
+        let rows = replies(&[("a", text)]);
+        let (_, found) = Index::default().search(&rows, query, 0);
+        assert_eq!(found.count, 1, "{text}");
+        assert_eq!(
+            found.highlights(rows.last().unwrap().id(), text),
+            [(0..text.len(), true)]
+        );
+    }
 }

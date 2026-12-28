@@ -46,7 +46,7 @@ fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
             let x = 0.0
             for run in runs {
                 let face = run_font(kind, level, run.style)
-                paint_marks(colors, mut v, text, run, raw, face, x, pitch, false)
+                paint_marks(colors, mut v, text, run, raw, face, x, pitch, .Answer)
                 x += v.measure_text(text[run.start..run.end], face)
             }
             render_runs(colors, mut v, text, runs, kind, level, route)

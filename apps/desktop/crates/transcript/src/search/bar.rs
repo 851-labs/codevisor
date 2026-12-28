@@ -1,5 +1,5 @@
 use super::{FIND_CLEARANCE, TranscriptPane};
-use desktop_ui::{material, row, system_icon};
+use desktop_ui::{material, row, source::TABULAR_DIGITS, system_icon};
 use gpui::{Bounds, Context, Div, FontWeight, Pixels, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, IconName, Sizable,
@@ -48,13 +48,19 @@ impl TranscriptPane {
 
     pub(crate) fn find_bar(&self, cx: &mut Context<Self>) -> Div {
         let count = self.search.results.count;
+        let pending = self.search.task.is_some() && self.search.results.query.is_empty();
         let label = if count == 0 {
             "No results".to_owned()
         } else {
             format!("{} of {count}", self.search.results.active + 1)
         };
-        let secondary = material::label(cx).opacity(if cx.theme().is_dark() { 0.55 } else { 0.47 });
-        let disabled = material::label(cx).opacity(0.22);
+        let primary = material::label(cx);
+        let secondary = primary.opacity(0.49);
+        let backdrop = if cx.theme().is_dark() {
+            cx.theme().background.blend(primary.opacity(0.025))
+        } else {
+            cx.theme().background
+        };
         let button =
             |id: &'static str, symbol, icon: IconName, label: &'static str, help: &'static str| {
                 material::picker_button(id, cx)
@@ -67,11 +73,11 @@ impl TranscriptPane {
                             .natural_size()
                             .weight(FontWeight::SEMIBOLD)
                             .color(if id == "close-find" {
-                                secondary
+                                primary.opacity(0.4)
                             } else if count == 0 {
-                                disabled
+                                secondary
                             } else {
-                                cx.theme().foreground
+                                primary
                             }),
                     )
                     .accessibility_label(label)
@@ -102,15 +108,19 @@ impl TranscriptPane {
             .p_0()
             .gap(px(6.))
             .text_size(px(13.))
+            .text_color(primary)
             .prefix(
-                system_icon("magnifyingglass", IconName::Search, 15)
-                    .points(13)
-                    .natural_size()
-                    .weight(FontWeight::MEDIUM)
-                    .color(secondary),
+                div().relative().top(px(1.)).child(
+                    system_icon("magnifyingglass", IconName::Search, 15)
+                        .points(13)
+                        .natural_size()
+                        .weight(FontWeight::MEDIUM)
+                        .color(secondary),
+                ),
             );
         let pane = cx.weak_entity();
-        let controls = material::toolbar_surface(row(), Some(cx.theme().background), cx)
+        let controls = row()
+            .relative()
             .occlude()
             .w(px(WIDTH))
             .max_w_full()
@@ -119,22 +129,35 @@ impl TranscriptPane {
             .gap(px(6.))
             .pl(px(12.))
             .pr(px(4.))
-            .border(px(0.5))
-            .border_color(material::label(cx).opacity(0.12))
+            .child(material::toolbar_plate(backdrop, cx).m(px(0.)))
             .capture_action(cx.listener(|pane, _: &Escape, window, cx| {
                 pane.close_search(window, cx);
                 cx.stop_propagation();
             }))
             .child(div().flex_1().min_w_0().child(input))
-            .when(!self.search.input.read(cx).value().is_empty(), |bar| {
-                bar.child(
-                    div()
-                        .text_color(secondary)
-                        .text_size(px(12.))
-                        .whitespace_nowrap()
-                        .child(label),
-                )
-            })
+            .when(
+                !pending && !self.search.input.read(cx).value().is_empty(),
+                |bar| {
+                    let spoken = if count == 0 {
+                        label.clone()
+                    } else {
+                        format!("Match {label}")
+                    };
+                    bar.child(
+                        div()
+                            .id("chat-find-match")
+                            .relative()
+                            .top(px(1.))
+                            .role(gpui::Role::Status)
+                            .aria_label(spoken)
+                            .font_features(TABULAR_DIGITS.clone())
+                            .text_color(secondary)
+                            .text_size(px(12.))
+                            .whitespace_nowrap()
+                            .child(label),
+                    )
+                },
+            )
             .child(row().flex_none().child(previous).child(next))
             .child(
                 button(

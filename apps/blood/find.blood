@@ -17,6 +17,7 @@ enum FindAction {
     block: u64 = 0
     part: u64 = 0
     role: Role = .Paragraph
+    message: ui.Id = ui.NO_KEY
     span: FindRange
     offset: u64 = 0
 }
@@ -33,6 +34,8 @@ struct FindPanel {
     hits: Vec<FindHit> = []
     current: Option<u64> = .None
     anchor: Option<FindHit> = .None
+    ordinal: u64 = 0
+    visit: u64 = 0
     reveal: bool = false
     first: u64 = 0
     dirty: bool = false

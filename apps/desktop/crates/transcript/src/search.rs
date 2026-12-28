@@ -46,10 +46,10 @@ fn anchor_match(list: &ListState, item_ix: usize, offset: Pixels) {
 
 pub(crate) fn match_color(active: bool, cx: &App) -> Hsla {
     let (color, opacity) = match (active, cx.theme().is_dark()) {
-        (true, false) => (0xff9500, 0.85),
-        (true, true) => (0xff9f0a, 0.75),
+        (true, false) => (0xff8d28, 0.85),
+        (true, true) => (0xff9230, 0.75),
         (false, false) => (0xffcc00, 0.5),
-        (false, true) => (0xffd60a, 0.35),
+        (false, true) => (0xffd600, 0.35),
     };
     rgb(color).opacity(opacity).into()
 }

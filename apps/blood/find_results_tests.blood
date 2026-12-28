@@ -152,3 +152,41 @@ test "loaded page and isolated single line input are required for a Find compari
     s.reader.wanted = "different"
     assert !find_capture(s, frame, "A")
 }
+
+test "prepending history keeps the selected occurrence in its original reply" {
+    let item = Line { user: false, text: "red red", message: "same" }
+    let s = find_fixture(Reply { route: "chat", ok: true, lines: [item.clone()] })
+    find_query(mut s, "red")
+    step_find(mut s.find, true)
+    let older = Line { user: false, text: "red red", message: "older" }
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, lines: [move older, move item] })
+    refresh_find(mut s, false)
+    assert find_status(s.find) == "4 of 4" && !s.find.reveal
+    assert s.find.anchor is .Some(hit) && hit.row == 1 && hit.span.start == 4
+    let revised = Line { user: false, text: "new red\n\n~~~js\nred\n~~~", message: "same" }
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, lines: [move revised] })
+    refresh_find(mut s, false)
+    assert find_status(s.find) == "2 of 2"
+    assert s.find.anchor is .Some(hit) && hit.row == 0 && hit.block == 1 && hit.span.start == 0
+}
+
+test "chat search folds accents and fullwidth characters across styles and code while file Find stays literal" {
+    let s = find_chat_fixture("**Ｃa**fé\n\n~~~js\nCAFÉ\n~~~")
+    find_query(mut s, "cafe")
+    assert find_status(s.find) == "1 of 2"
+    assert s.find.hits[0].span == FindRange { start: 0, end: 7 }
+    assert s.find.hits[1].span == FindRange { start: 0, end: 6 }
+    assert source_matches("Ｃafé", "cafe").is_empty()
+}
+
+test "each code line and visible block starts a fresh search using the same pattern" {
+    let lines: Vec<Line> = [
+        Line { user: false, text: "cab\n\naba\n\n~~~js\ncab\naba\ncababa\n~~~" },
+        Line { user: false, text: "cab" },
+        Line { user: false, text: "aba\n\n**Ｃ**ABÁＢＡ" }
+    ]
+    let hits = transcript_matches(lines, "cababa")
+    assert hits.len() == 2
+    assert hits[0].row == 0 && hits[0].part == 2 && hits[0].span == FindRange { start: 0, end: 6 }
+    assert hits[1].row == 2 && hits[1].block == 1 && hits[1].span == FindRange { start: 0, end: 13 }
+}

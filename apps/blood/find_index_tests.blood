@@ -95,3 +95,77 @@ test "find reaches the end of a 128 KiB source with long repeated prefixes" {
     query.push("b")
     assert find_matches(text, query) == [FindRange { start: size - width, end: size }]
 }
+
+priv fn chat_matches(text: str, query: str) -> Vec<FindRange> {
+    let finder = FindWindow.chat(query, text.len())
+    finder.ranges(text)
+}
+
+test "chat Find returns original UTF-8 ranges through accents and fullwidth letters on either side" {
+    let text = "🌿Café CAFE\u{301}\u{323} ＣＡＦＥ"
+    for query in ["cafe", "ＣａＦÉ", "Cafe\u{301}"] {
+        assert chat_matches(text, query) == [
+            FindRange { start: 4, end: 9 },
+            FindRange { start: 10, end: 18 },
+            FindRange { start: 19, end: 31 }
+        ]
+    }
+}
+
+test "chat Find folds width for spaces, punctuation and digits without changing picker search" {
+    assert chat_matches("x!\u{3000}Ａ９～y", "！ a9~") == [FindRange { start: 1, end: 14 }]
+    assert !PickerSearch.new("a9").matches("Ａ９")
+    assert !PickerSearch.new("Ａ９").matches("a9")
+}
+
+test "chat Find drops combining marks before checking whether a query fits" {
+    assert chat_matches("", "a").is_empty()
+    assert chat_matches("a", "").is_empty()
+    assert chat_matches("a\u{301}", "\u{301}\u{323}").is_empty()
+    let query = "A"
+    query.push(std.text.repeat("\u{301}", 8))
+    assert chat_matches("a", query) == [FindRange { start: 0, end: 1 }]
+}
+
+test "chat Find folds Vietnamese accents and dotted I while keeping distinct letters" {
+    assert chat_matches("Việt İ", "VIE\u{302}\u{323}T i") == [FindRange { start: 0, end: 9 }]
+    assert chat_matches("øo", "ō") == [FindRange { start: 2, end: 3 }]
+}
+
+test "chat Find expands sharp s and resumes after the last matched glyph" {
+    assert chat_matches("StraßeSTRASSE", "straẞe") == [
+        FindRange { start: 0, end: 7 },
+        FindRange { start: 7, end: 14 }
+    ]
+    assert chat_matches("ßẞs", "s") == [
+        FindRange { start: 0, end: 2 },
+        FindRange { start: 2, end: 5 },
+        FindRange { start: 5, end: 6 }
+    ]
+    assert chat_matches("sßs", "ss") == [FindRange { start: 0, end: 3 }]
+}
+
+test "chat Find highlights a whole ligature even when the match starts or ends inside it" {
+    assert chat_matches("ﬁﬃ", "f") == [
+        FindRange { start: 0, end: 3 },
+        FindRange { start: 3, end: 6 }
+    ]
+    assert chat_matches("ﬃle", "file") == [FindRange { start: 0, end: 5 }]
+}
+
+test "chat Find visits a joined emoji just once even when it repeats the query" {
+    assert chat_matches("👩‍👩‍👧‍👦👩", "👩") == [
+        FindRange { start: 0, end: 25 },
+        FindRange { start: 25, end: 29 }
+    ]
+}
+
+test "chat Find recovers a long shared prefix across ASCII and accented text" {
+    let size = 2048u64
+    let width = 128u64
+    let text = std.text.repeat("a", size)
+    text.push("áＢ")
+    let query = std.text.repeat("A", width)
+    query.push("b")
+    assert chat_matches(text, query) == [FindRange { start: size + 1 - width, end: size + 5 }]
+}

@@ -57,6 +57,7 @@ fn fence_viewport(s: State, mut v: ui.View<Msg>, lines: Vec<str>, font: ui.Font,
     let text = lines[hit.part]
     if hit.span.end > text.len() || hit.span.start >= hit.span.end { return viewport }
     viewport.match_id = target.block.index(hit.part).index(hit.span.start).index(hit.span.end)
+    viewport.match_id = viewport.match_id.index(s.generation).index(s.find.visit)
     if viewport.match_id == manual { return viewport }
     let start = source_width(mut v, text[0..hit.span.start], font)
     let end = start + source_width(mut v, text[hit.span.start..hit.span.end], font)
@@ -94,7 +95,7 @@ fn fence_body(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, tar
                         if text.is_empty() { return }
                         v.describe(0u8, text)
                         let run = Run { start: 0, end: text.len() }
-                        paint_marks(s.colors, mut v, text, run, marks, font, x, font.line_height, false)
+                        paint_marks(s.colors, mut v, text, run, marks, font, x, font.line_height, .Fence)
                         if tokens.is_empty() {
                             let at = x
                             for span in code_runs(text, block.label) {

@@ -62,15 +62,18 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
     for entry in s.copies.active {
         if entry.target.owner == owner { stamp = ui.stamp_mix(stamp, entry.target.block.bits) }
     }
+    let search: Option<u64> = .None
     if s.find.open && s.find.route == route && !s.find.source {
         let first = hit_for_row(s.find.hits, row)
         if first < s.find.hits.len() && s.find.hits[first].row == row {
+            search = .Some(row)
             let active = if s.find.current is .Some(i) && i < s.find.hits.len() && s.find.hits[i].row == row { i - first + 1 } else { 0u64 }
             stamp = ui.stamp_mix(stamp, ui.stamp_mix(ui.Stamp.stamp(s.find.query.value), active))
+            if active != 0 { stamp = ui.stamp_mix(stamp, ui.stamp_mix(s.generation, s.find.visit)) }
         }
     }
     if v.begin_memo("formatted", stamp) is .Some(group) {
-        answer(s, mut v, line.text, width, route, owner, .Some(row))
+        answer(s, mut v, line.text, width, route, owner, search)
         v.end_memo(move group)
     }
 }
