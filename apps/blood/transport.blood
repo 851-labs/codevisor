@@ -380,6 +380,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             scene.invalidate()
             kind = draw_page(mut reading, mut state, mut scene, mut window)
         }
+        sync_column_cursor(mut state, mut scene, mut window)
         let active = scene.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, kind, active)

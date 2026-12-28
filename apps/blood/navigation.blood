@@ -175,27 +175,55 @@ fn selection(colors: Palette, mut v: ui.View<Msg>, active: bool, opacity: f32 = 
     v.style(ui.Style { radius: 8.5, opacity, bg: .Some(bg), hover_bg: .Some(ink(colors.hover)), clip_children: true })
 }
 
-priv fn sidebar_row_style(s: State, mut v: ui.View<Msg>, selected: bool, hover: bool, opacity: f32 = 1.0) -> ui.StyleId {
-    let bg = if selected { ink(s.colors.selected) } else if hover { ink(s.colors.hover) } else { ui.Color.clear() }
-    v.style(ui.Style { radius: 8.5, opacity, bg: .Some(bg), clip_children: true })
+fn sidebar_hover_at(s: State, mut v: ui.View<Msg>, id: ui.Id) -> bool {
+    if !s.pulse.active || s.menu != .Closed { return false }
+    let enabled = if s.bots {
+        s.lift is .None && s.settings.prompt == .None && !showing_picture(s) && s.closing is .None
+    } else { sidebar_interactive(s) }
+    enabled && v.hover_within(id)
 }
 
-fn checkout_badge(s: State, mut v: ui.View<Msg>) {
+@derive(Copy) struct SidebarRowPaint {
+    hover: bool
+    style: ui.StyleId
+}
+
+fn sidebar_row_paint(s: State, mut v: ui.View<Msg>, key: str, selected: bool, opacity: f32 = 1.0) -> SidebarRowPaint {
+    let hover = if s.bots {
+        let id = v.scope_id().child(key)
+        sidebar_hover_at(s, mut v, id)
+    } else { sidebar_hover(s, mut v, key) }
+    let bg = if selected { ink(s.colors.selected) } else if hover { ink(s.colors.hover) } else { ui.Color.clear() }
+    let style = v.style(ui.Style { radius: 8.5, opacity, bg: .Some(bg), clip_children: true })
+    SidebarRowPaint { hover, style }
+}
+
+const SIDEBAR_ROW_GAP: f32 = 7.0
+priv const SIDEBAR_SLOT: f32 = 16.0 + SIDEBAR_ROW_GAP
+priv const SIDEBAR_INDENT: f32 = 8.0
+
+fn sidebar_row_room(width: f32) -> f32 {
+    let padding: f32 = 40.0
+    let icon: f32 = 18.0
+    width - padding - icon - SIDEBAR_ROW_GAP
+}
+
+fn checkout_badge(s: State, width: f32, mut v: ui.View<Msg>) {
     if !s.navigation.checkout.is_empty() {
         let badge = v.style(ui.Style { radius: 8.5, bg: .Some(ink(0xd6b429)) })
         v.row("checkout", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: badge }) { mut v =>
             s.sidebar_icons.badge.draw(mut v, "bug", 18.0, "ladybug.fill", 0x000000)
-            label(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, 0x000000)
+            compact(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, width - 66.0, 0x000000)
         }
     }
 }
 
 fn workspace_list(s: State, mut v: ui.View<Msg>) {
+    let width = sidebar_width(s, v.width())
     v.scroll("workspaces", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 8.0), gap: 1.0 }) { mut v =>
-        checkout_badge(s, mut v)
-        let hover = sidebar_hover(s, mut v, "new")
-        let active = sidebar_row_style(s, mut v, s.workspace is .None, hover)
-        v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
+        checkout_badge(s, width, mut v)
+        let paint = sidebar_row_paint(s, mut v, "new", s.workspace is .None)
+        v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }) { mut v =>
             v.on_click(.Compose)
             describe_choice(mut v, "New chat", s.workspace is .None)
             s.sidebar_icons.compose.draw(mut v, "compose", 18.0, "square.and.pencil", sidebar_detail(s.colors, s.workspace is .None))
@@ -203,64 +231,63 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
         }
         let sections = sidebar_sections(s)
         for i in 0..sections.len() {
-            draw_section(s, sections[i], if i == 0 { .First } else { .Following }, mut v)
+            draw_section(s, sections[i], if i == 0 { .First } else { .Following }, width, mut v)
         }
         if more_archives(s) { show_more_archives(s.colors, mut v) }
     }
 }
 
-priv fn draw_section(s: State, section: SidebarBucket, position: HeaderPosition, mut v: ui.View<Msg>) {
+priv fn draw_section(s: State, section: SidebarBucket, position: HeaderPosition, width: f32, mut v: ui.View<Msg>) {
     if !section.title.is_empty() {
         let key = section.key
         let expanded = if key == "archived" { s.archive_limit > 0 } else { section_open(s, key) }
         let index = if section.rows.is_empty() { section.slot } else { section.rows[0] }
-        sidebar_heading(s, index, section.title, key, expanded, position, mut v)
+        sidebar_heading(s, index, section.title, key, expanded, position, width, mut v)
     }
     let group = ""
     for i in section.rows {
         let rows = workspace_rows(s, i)
         let next = if section_open(s, "list") { sidebar_group(s, i) } else { "" }
         if group != next {
-            if !next.is_empty() { sidebar_group_heading(s, i, next, mut v) }
+            if !next.is_empty() { sidebar_group_heading(s, i, next, width, mut v) }
             group = move next
         }
         if !rows.visible { continue }
         let seats = tab_seats(s, i, true)
         let current = s.workspace == .Some(i) && (rows.archived || s.tab == seats[0].tab)
         let home: Option<str> = if seats[0].tab is .Some(j) { .Some(s.navigation.workspaces[i].tabs[j].id.clone()) } else { .None }
-        let nested = !group.is_empty()
-        workspace_row(s, i, group, current, home, mut v)
+        let indent: f32 = if group.is_empty() { 0.0 } else { SIDEBAR_INDENT }
+        let room = sidebar_row_room(width) - indent
+        workspace_row(s, i, group, current, home, room, mut v)
         for seat in seats {
-            if !seat.home && seat.tab is .Some(j) && rows.shows(j) { sidebar_tab(s, i, j, seat.split, nested, mut v) }
+            if !seat.home && seat.tab is .Some(j) && rows.shows(j) { sidebar_tab(s, i, j, seat.split, indent, room, mut v) }
         }
     }
 }
 
-priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<str>, mut v: ui.View<Msg>) {
+priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<str>, available: f32, mut v: ui.View<Msg>) {
     let w = s.navigation.workspaces[i]
     let nested = !group.is_empty()
-    let hover = sidebar_hover(s, mut v, w.id)
-    let actions = if hover { workspace_buttons(s, i) } else { WorkspaceButtons {} }
+    let paint = sidebar_row_paint(s, mut v, w.id, current, drag_opacity(s, .Workspace, w.id))
+    let actions = if paint.hover { workspace_buttons(s, i) } else { WorkspaceButtons {} }
     let details = sidebar_details(s)
     let badge = actions.slots() == 0.0 && details.machine && group != "machine:local" && !s.navigation.machine.is_empty()
     let pr = actions.slots() == 0.0 && details.pr && w.pull_request is .Some
-    let indent: f32 = if nested { 8.0 } else { 0.0 }
     let slots: f32 = actions.slots() + (if badge { 1.0 } else { 0.0 }) + (if pr { 1.0 } else { 0.0 })
-    let room: f32 = 205.0 - indent - std.num.max(7.0, 23.0 * slots)
+    let room = available - std.num.max(SIDEBAR_ROW_GAP, SIDEBAR_SLOT * slots)
     let caption = workspace_caption(s, i, details)
     let status = caption.status
     let text = caption.text
     let height: f32 = if text.is_empty() && status.is_empty() { 28.0 } else { 41.0 }
-    let style = sidebar_row_style(s, mut v, current, hover, drag_opacity(s, .Workspace, w.id))
-    let row = ui.Box { h: .Fixed(height), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }
-    let box = if nested { ui.Box { h: .Fixed(height), pad: ui.Insets { left: indent } } } else { row }
+    let row = ui.Box { h: .Fixed(height), gap: SIDEBAR_ROW_GAP, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }
+    let box = if nested { ui.Box { h: .Fixed(height), pad: ui.Insets { left: SIDEBAR_INDENT } } } else { row }
     v.row(w.id, box) { mut v =>
         v.on_click(.Workspace { id: w.id.clone(), tab: home.clone() })
         if w.archived {
             v.describe(selection_flags(current), "Archived")
             v.describe_click_label(w.name)
             let faded = v.style(ui.Style { opacity: 0.6 })
-            v.row("archive", ui.Box { h: .Fill, gap: 7.0, align: .Center, style: faded }) { mut v =>
+            v.row("archive", ui.Box { h: .Fill, gap: SIDEBAR_ROW_GAP, align: .Center, style: faded }) { mut v =>
                 workspace_label(s, i, room, badge, pr, current, status, text, mut v)
             }
             actions.draw(s, i, current, mut v)
@@ -296,9 +323,10 @@ priv fn workspace_caption(s: State, i: u64, details: SidebarDetails) -> Workspac
     WorkspaceCaption { status: move status, text: subtitle(w, grouped, details) }
 }
 
-fn lifted_workspace_label(s: State, i: u64, mut v: ui.View<Msg>) {
+fn lifted_workspace_label(s: State, i: u64, width: f32, mut v: ui.View<Msg>) {
     let caption = workspace_caption(s, i, sidebar_details(s))
-    workspace_label(s, i, 198.0, false, false, false, caption.status, caption.text, mut v)
+    let room = sidebar_row_room(width) - SIDEBAR_ROW_GAP
+    workspace_label(s, i, room, false, false, false, caption.status, caption.text, mut v)
 }
 
 priv fn workspace_label(s: State, i: u64, room: f32, badge: bool, pr: bool, current: bool, status: str, text: str, mut v: ui.View<Msg>) {
@@ -329,27 +357,27 @@ fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>, selected: Option<bool> 
     symbol(mut v, "workspace", "square.grid.2x2.fill", 13.0, 18.0, s.colors.subtitle)
 }
 
-priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, nested: bool, mut v: ui.View<Msg>) {
+priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, indent: f32, available: f32, mut v: ui.View<Msg>) {
     let tab = s.navigation.workspaces[i].tabs[j]
     let current = s.workspace == .Some(i) && s.tab == .Some(j)
-    let hover = sidebar_hover(s, mut v, tab.id)
-    let active = sidebar_row_style(s, mut v, current, hover, drag_opacity(s, .Tab, tab.id))
-    let close = hover && can_close_tab(s, i, j)
-    let indent: f32 = if nested { 8.0 } else { 0.0 }
-    v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 + indent } }) { mut v =>
+    let paint = sidebar_row_paint(s, mut v, tab.id, current, drag_opacity(s, .Tab, tab.id))
+    let close = paint.hover && can_close_tab(s, i, j)
+    let room = available - SIDEBAR_INDENT
+    v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: SIDEBAR_INDENT + indent } }) { mut v =>
         v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(tab.id.clone()) })
         describe_workspace_row(mut v, tab.title, "", tab_mark(tab), current)
-        v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
+        v.row("tab", ui.Box { h: .Fill, gap: SIDEBAR_ROW_GAP, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }) { mut v =>
             tab_icon(tab, s, mut v, .Some(current))
             let face = if tab.temporary { s.typefaces.italic } else { ui.FACE_REGULAR }
+            if close || split {
+                truncated(mut v, "title", tab.title, 13.0, face, room - SIDEBAR_SLOT, s.colors.label)
+            } else {
+                compact(mut v, "title", tab.title, 13.0, face, room, s.colors.label)
+            }
             if close {
-                truncated(mut v, "title", tab.title, 13.0, face, 174.0 - indent, s.colors.label)
                 row_button(s, mut v, "close", .CloseTab, sidebar_target(s, i, .Some(j)), current)
             } else if split {
-                truncated(mut v, "title", tab.title, 13.0, face, 174.0 - indent, s.colors.label)
                 symbol(mut v, "split", "rectangle.split.2x1", 12.0, 16.0, sidebar_detail(s.colors, current))
-            } else {
-                compact(mut v, "title", tab.title, 13.0, face, 197.0 - indent, s.colors.label)
             }
         }
     }

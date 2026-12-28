@@ -24,6 +24,7 @@ fn toggle_files(mut s: State) {
 
 fn resize_panels(mut s: State, width: f32) {
     if width <= 0.0 { return }
+    if s.column_preview is .Some(preview) && preview.viewport != width { s.column_preview = .None }
     s.compact_sidebar = sidebar_collapsed(s, width)
     s.compact_inspector = inspector_collapsed(s, width)
     if (s.drawer == .Sidebar && !s.compact_sidebar) || (s.drawer == .Inspector && !s.compact_inspector) {
@@ -63,7 +64,7 @@ fn panel_drawer(s: State, width: f32, trailing: bool, mut v: ui.View<Msg>) {
         v.decorative()
         let pad = ui.Insets { left: if trailing { width - 308.0 } else { 8.0 }, top: 8.0, bottom: 8.0, right: 8.0 }
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            if trailing { files_panel(s, 300.0, mut v) } else { sidebar(s, true, mut v) }
+            if trailing { files_panel(s, 300.0, true, mut v) } else { sidebar(s, true, mut v) }
         }
     }
 }

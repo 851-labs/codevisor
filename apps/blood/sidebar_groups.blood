@@ -113,29 +113,29 @@ fn group_chat_target(s: State, i: u64, key: str) -> Option<str> {
     .Some(id.clone())
 }
 
-fn sidebar_group_heading(s: State, i: u64, key: str, mut v: ui.View<Msg>) {
+fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<Msg>) {
     let machine = key == "machine:local"
     let nav = s.navigation
     let title = if machine {
         if std.os.macos() { "This Mac" } else { nav.machine }
     } else { nav.workspaces[i].project_title }
     let expanded = section_open(s, key)
-    let hover = v.hover_within(v.scope_id().child(key))
+    let paint = sidebar_row_paint(s, mut v, key, false)
     let color = sidebar_detail(s.colors, false)
-    let chat: Option<str> = if hover { group_chat_target(s, i, key) } else { .None }
-    let style = v.style(ui.Style { radius: 8.5, hover_bg: .Some(ink(s.colors.hover)) })
-    let box = ui.Box { h: .Fixed(26.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }
+    let chat: Option<str> = if paint.hover { group_chat_target(s, i, key) } else { .None }
+    let box = ui.Box { h: .Fixed(26.0), gap: SIDEBAR_ROW_GAP, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }
     v.row(key, box) { mut v =>
         v.on_click(.ToggleSection { key: key.clone() })
         v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
-        if hover {
+        if paint.hover {
             weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 10.0, 18.0, 2, color)
         } else if machine {
             s.sidebar_icons.heading.draw(mut v, "machine", 18.0, nav.symbol, color)
         } else {
             symbol(mut v, "project", "folder", 13.0, 18.0, color)
         }
-        let limit: f32 = if chat is .Some { 169.0 } else { 199.0 }
+        let reserve: f32 = if chat is .Some { 36.0 } else { 6.0 }
+        let limit = sidebar_row_room(width) - reserve
         compact(mut v, "title", title, 13.0, ui.FACE_REGULAR, limit, s.colors.label)
         if chat is .Some(project) {
             v.spacer("space", .Fill, .Fill)

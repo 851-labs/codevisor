@@ -59,8 +59,8 @@ fn toggle_section(mut s: State, key: str) {
 
 @derive(Copy, Eq) enum HeaderPosition { First, Following, Bot }
 
-fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, position: HeaderPosition, mut v: ui.View<Msg>) {
-    let hover = !section.is_empty() && v.hover_within(workspace_list_id(s).index(i))
+fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, position: HeaderPosition, width: f32, mut v: ui.View<Msg>) {
+    let hover = !section.is_empty() && sidebar_hover_at(s, mut v, workspace_list_id(s).index(i))
     let top: f32 = if position == .Following { 12.0 } else { 11.0 }
     let pad = ui.Insets { left: 12.0, right: 12.0, top, bottom: if position == .Bot { 5.0 } else { 4.0 } }
     let style = v.style(ui.Style { opacity: drag_opacity(s, .Section, section) })
@@ -70,7 +70,7 @@ fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, p
             else { v.on_click(.ToggleSection { key: section.clone() }) }
             v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
         }
-        compact(mut v, "name", title, 11.0, ui.FACE_SEMIBOLD, 204.0, sidebar_heading_color(s.colors))
+        sidebar_section_label(s.colors, title, width, mut v)
         if hover {
             v.spacer("gap", .Fill, .Fill)
             weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 11.0, 16.0, 2, s.colors.subtitle)
@@ -81,6 +81,10 @@ fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, p
         v.on_input(|move event| section_context(move event, heading, ""))
         drag_sidebar_row(s, SidebarItem { kind: .Section, id: section.clone() }, mut v)
     }
+}
+
+fn sidebar_section_label(colors: Palette, title: str, width: f32, mut v: ui.View<Msg>) {
+    compact(mut v, "name", title, 11.0, ui.FACE_SEMIBOLD, width - 66.0, sidebar_heading_color(colors))
 }
 
 fn workspace_keys(mut v: ui.View<Msg>, field: bool) {

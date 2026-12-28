@@ -421,12 +421,12 @@ impl Render for Desk {
             .when_some(
                 self.inspector.as_ref().filter(|_| self.docked_inspector()),
                 |d, i| {
-                    d.child(self.inspector_panel(i, Side::Inspector.width(&self.state), cx))
-                        .child(self.resize_handle(Side::Inspector, cx))
+                    d.child(self.inspector_panel(i, self.column_width(Side::Inspector, window), cx))
+                        .child(self.resize_handle(Side::Inspector, window, cx))
                 },
             )
             .when(self.docked_sidebar(), |d| {
-                d.child(self.resize_handle(Side::Sidebar, cx))
+                d.child(self.resize_handle(Side::Sidebar, window, cx))
             })
             .children(
                 self.panels

@@ -1,7 +1,6 @@
 namespace codevisor
 
-fn files_panel(s: State, width: f32, mut v: ui.View<Msg>) {
-    let drawer = width > 260.0
+fn files_panel(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
     let side = panel_surface(s.colors, drawer, mut v)
     v.col("inspector", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         if !drawer {
@@ -11,7 +10,7 @@ fn files_panel(s: State, width: f32, mut v: ui.View<Msg>) {
         }
         sections(s, width, mut v)
         match shown_section(s) {
-            .Files => file_list(s, width, mut v)
+            .Files => file_list(s, width, drawer, mut v)
             .Info => workspace_details(s, width, mut v)
             .Media | .Links => gallery(s.colors, s.files_panel, width, mut v)
             _ => workspace_summary(s, width, mut v)
@@ -19,10 +18,10 @@ fn files_panel(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn file_list(s: State, width: f32, mut v: ui.View<Msg>) {
+priv fn file_list(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
     v.scroll(s.files_panel.root, ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
         for i in 0..s.files_panel.rows.len() {
-            file_row(s.files_panel.rows[i], i, s, width, mut v)
+            file_row(s.files_panel.rows[i], i, s, width, drawer, mut v)
         }
         if s.files_panel.failed {
             label(mut v, "error", "Folder unavailable", 12.0, ui.FACE_REGULAR, s.colors.secondary)
@@ -34,7 +33,7 @@ priv fn file_list(s: State, width: f32, mut v: ui.View<Msg>) {
             label(mut v, "empty", "No files", 12.0, ui.FACE_REGULAR, s.colors.secondary)
         }
         let port = v.scope_id()
-        let blank = TreeRow { port, key: port.child("blank"), index: .None, compact: width > 260.0 }
+        let blank = TreeRow { port, key: port.child("blank"), index: .None, compact: drawer }
         v.rect("blank", ui.Box { h: .Fill, w: .Fill })
         v.on_click(.Tree { row: blank, action: .Clear })
         v.describe_click_label("Clear file selection")
@@ -55,7 +54,7 @@ priv fn file_gap(i: u64, joined: bool, fill: u32, strong: bool, colors: Palette,
     }
 }
 
-priv fn file_row(row: FileRow, i: u64, s: State, width: f32, mut v: ui.View<Msg>) {
+priv fn file_row(row: FileRow, i: u64, s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
     let active = file_selected(s.files_panel.selection, row.tab.id)
     let strong = active && !s.files_panel.focus.is_empty()
     let fill = if strong { s.colors.focused_file } else { s.colors.list_selection }
@@ -74,7 +73,7 @@ priv fn file_row(row: FileRow, i: u64, s: State, width: f32, mut v: ui.View<Msg>
     let pad = ui.Insets { left, right: 6.0 }
     let directory = row.tab.kind == "folder"
     let port = v.scope_id()
-    let target = TreeRow { port, key: port.child(row.tab.id), index: .Some(i), compact: width > 260.0 }
+    let target = TreeRow { port, key: port.child(row.tab.id), index: .Some(i), compact: drawer }
     v.row(row.tab.id, ui.Box { h: .Fixed(22.0), pad, align: .Center, style }) { mut v =>
         v.on_click(.Tree { row: target, action: .Preview })
         let flags = selection_flags(active)

@@ -1,25 +1,29 @@
 namespace codevisor
 
 fn bot_list(s: State, mut v: ui.View<Msg>) {
+    let width = sidebar_width(s, v.width())
+    let room = width - 88.0
     let pad = ui.Insets { left: 8.0, right: 8.0, top: 8.0, bottom: 8.0 }
     v.scroll("bots", ui.Box { h: .Fill, pad }) { mut v =>
         if !s.navigation.checkout.is_empty() {
             v.col("development", ui.Box { pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                checkout_badge(s, mut v)
+                checkout_badge(s, width, mut v)
             }
         }
         for i in 0..s.directory.rows.len() {
             let row = s.directory.rows[i]
             if !row.heading.is_empty() {
-                sidebar_heading(s, i, row.heading, row.section, bot_expanded(s.directory, row.section), .Bot, mut v)
+                sidebar_heading(s, i, row.heading, row.section, bot_expanded(s.directory, row.section), .Bot, width, mut v)
             }
             if !bot_visible(s.directory, i) { continue }
+            let key = "bot:${row.id}"
             let current = s.directory.selected == row.id
-            let style = selection(s.colors, mut v, current)
+            let opacity: f32 = if row.archived { 0.6 } else { 1.0 }
+            let paint = sidebar_row_paint(s, mut v, key, current, opacity)
             let picture = s.directory.images.figure(i)
             let gap: f32 = if picture.is_none() { 6.0 } else { 2.0 }
             let inset = ui.Insets { right: 10.0 }
-            v.row("bot:${row.id}", ui.Box { h: .Fixed(80.0), pad: inset, gap, align: .Center, style }) { mut v =>
+            v.row(key, ui.Box { h: .Fixed(80.0), pad: inset, gap, align: .Center, style: paint.style }) { mut v =>
                 v.on_click(.Bot { action: .Select { id: row.id.clone() } })
                 let unread = row.unread && !current
                 let text = bot_summary(row)
@@ -37,10 +41,10 @@ fn bot_list(s: State, mut v: ui.View<Msg>) {
                     }
                 }
                 v.col("labels", ui.Box { h: .Fixed(50.0) }) { mut v =>
-                    truncated(mut v, "name", row.name, 13.0, ui.FACE_SEMIBOLD, 182.0, s.colors.primary)
+                    truncated(mut v, "name", row.name, 13.0, ui.FACE_SEMIBOLD, room, s.colors.primary)
                     v.spacer("gap", .Fill, .Fixed(2.0))
                     if row.status == "working" { typing_bubble(s.colors, mut v) }
-                    else { bot_preview(s.colors, row.status, text, mut v) }
+                    else { bot_preview(s.colors, row.status, text, room, mut v) }
                 }
             }
             v.spacer("gap-${i}", .Fill, .Fixed(2.0))
@@ -56,14 +60,14 @@ fn bot_summary(row: BotRow) -> str {
     row.preview.clone()
 }
 
-priv fn bot_preview(colors: Palette, status: str, text: str, mut v: ui.View<Msg>) {
+priv fn bot_preview(colors: Palette, status: str, text: str, room: f32, mut v: ui.View<Msg>) {
     let tint = if status == "waiting" { if colors.dark { 0xff9f0a } else { 0xff9500 } }
         else if status == "failed" { colors.destructive }
         else { colors.secondary_label }
-    let rows = prompt_rows(mut v, text, ui.Font.sized(13.0, ui.FACE_REGULAR), 182.0)
+    let rows = prompt_rows(mut v, text, ui.Font.sized(13.0, ui.FACE_REGULAR), room)
     if rows.is_empty() { return }
-    single_line(mut v, "preview", text[rows[0].start..rows[0].end], 13.0, 182.0, tint)
-    if rows.len() > 1 { single_line(mut v, "more", text[rows[1].start..], 13.0, 182.0, tint) }
+    single_line(mut v, "preview", text[rows[0].start..rows[0].end], 13.0, room, tint)
+    if rows.len() > 1 { single_line(mut v, "more", text[rows[1].start..], 13.0, room, tint) }
 }
 
 fn bot_avatar(row: BotRow, size: f32, mut v: ui.View<Msg>) {
