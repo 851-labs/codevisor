@@ -18,7 +18,7 @@ To connect to an existing server on any platform, run `node apps/desktop/dev.mjs
 
 On Linux, a virtual GPU can produce a black window even after the server connects. Use `node apps/desktop/dev.mjs run --connect --software-rendering` with Mesa OpenGL for an Xvfb session or to diagnose rendering problems.
 
-Build from the full checkout. Terminal fonts and harness marks are compiled from existing assets in apps/ios and packages/swift. Install Node, rustup and the native build tools for the platform. The client pins its own Rust toolchain.
+Build from the full checkout. Terminal fonts and harness marks are compiled from existing assets in apps/ios and packages/swift. Install Node, rustup and the native build tools for the platform. The client pins its own Rust toolchain. The source highlighter uses C++17 and the existing Tree-sitter grammars, queries and themes in `packages/swift`. Cargo builds the grammars separately so UI and theme changes can reuse the compiled parsers.
 
 - macOS requires Xcode and its command line tools.
 - Windows requires MSVC C++ build tools, the Windows SDK and WebView2.
@@ -50,12 +50,13 @@ On macOS and Linux, use `node apps/desktop/dev.mjs run-ui` when alternating betw
 
 The `transcript` group adjusts line height, paragraph and heading spacing, the gap before a list, list indentation and code panels. Spacing supports fractional logical pixels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
 
-Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, media, browser, inspector, Bots, Settings and project suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
+Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, media, browser, inspector, syntax, Bots, Settings and project suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
 
 ```sh
 node apps/desktop/dev.mjs test-ui --only desktop-transcript copy_confirms
 node apps/desktop/dev.mjs test-ui --only codevisor-desktop
 node apps/desktop/dev.mjs test-ui --only desktop-media
+node apps/desktop/dev.mjs test-ui --only desktop-syntax
 node apps/desktop/dev.mjs test-ui --only desktop-bots
 ```
 
@@ -225,6 +226,7 @@ The default build includes the workspace sidebar, split panes, chat, transcript,
 - Editor backups and browser storage follow the verified server installation and connection. After upgrading, browser tabs start with fresh site data. If an editor backup from an older build lacks an installation identity, use Save a Copy to recover its text to a new local file. Review the copy before replacing the workspace file.
 - Delete App Data clears browser stores owned by this profile. Moving or copying a profile does not grant it permission to erase stores from the original location. Unmatched records stay under a separate `store-recovery-*` directory.
 - Workspace sections and workspace ordering sync through the server. Pins, row details and grouping are stored in the profile and can sync with a verified local development or bundled server. Project order uses the same keys as Swift, with machine-specific ordering kept locally for duplicate project IDs. Native menus, keyboard shortcuts, accessibility, browser downloads, plug-in behavior, media previews and system integrations need further comparison with Swift.
+- The file editor highlights drafts up to 512 KiB using the same 22 languages and GitHub light and dark themes as Swift. Larger files and unsupported formats keep the editor’s built-in highlighting where available. Wrap Lines keeps the visible caret or the first visible line in place when space permits.
 - Select a linked workspace document in chat to preview it. Choose Edit to change a writable text file. The preview and file tabs share edits and save conflicts. Copying a message with quotes preserves links to the original passages when you paste into the same chat.
 - HTML previews in the editor and chat viewer render the current text with inline CSS and embedded PNG, JPEG and WebP images. They use a private webview on macOS, supported Linux X11 systems and Windows with a compatible WebView2 runtime. Follow in-page links to jump to a heading. Clicking a relative file link in a workspace document can open another file, including a specific line such as `notes.txt#L12`. Saved attachments cannot open workspace paths. Scripts and automatic loads of other files or websites stay disabled. Wayland and systems without a compatible isolated view show a simplified text layout. If the native preview fails to open, choose Retry or edit the source to try again. On macOS, File Actions and the command palette keep the loaded page visible and block interaction with it until you dismiss them. Use Show Source or Show Editor for large or complex files.
 - Open a self-contained GLB, glTF, OBJ, STL, PLY, FBX, USD, USDA, USDC, USDZ or 3MF file up to 32 MiB in Files or chat. Drag to rotate, scroll to zoom and double-click to reset the view. External materials, neighboring files and network resources stay unavailable.

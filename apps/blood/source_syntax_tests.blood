@@ -1,0 +1,143 @@
+namespace codevisor
+
+test "syntax spans are ordered, bounded UTF8 ranges and fall back as one unit" {
+    let words: [u32; 8] = [0, 2, 0x01005cc5, 0x0179b8ff, 2, 3, 0, 0x01000000]
+    let spans = syntax_spans("é!", words, 8)
+    assert spans.len() == 2 && spans[0].end == 2 && spans[1].end == 3
+    assert spans[0].light == 0x01005cc5 && spans[0].dark == 0x0179b8ff
+    assert syntax_spans("é!", words, 12).is_empty()
+    assert syntax_spans("é!", words, 5).is_empty()
+    words[4] = 1
+    assert syntax_spans("é!", words, 8).is_empty()
+    words[4] = 2
+    words[5] = 4
+    assert syntax_spans("é!", words, 8).is_empty()
+    words[5] = 3
+    words[7] = 0xffffffff
+    assert syntax_spans("é!", words, 8).is_empty()
+    words[1] = 1
+    assert syntax_spans("é!", words, 4).is_empty()
+}
+
+test "syntax queue coalesces edits and rejects a result for the previous revision" {
+    let s = source_fixture("Hello")
+    let queue = SyntaxQueue {}
+    let jobs = std.sync.Channel.new<SyntaxRequest>(1)
+    let results = std.sync.Channel.new<SourceSyntax>(1)
+    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.release(move results)
+    assert !queue.tick(mut s, jobs, results)
+    let .Ok(first) = jobs.try_recv() else { assert false; return }
+    assert first.text == "Hello"
+    edit_source(mut s, "#")
+    assert !queue.tick(mut s, jobs, results) && jobs.try_recv() is .Err
+    edit_source(mut s, " ")
+    assert results.try_send(SourceSyntax { key: .Some(first.key) }) is .Ok
+    assert !queue.tick(mut s, jobs, results)
+    let .Ok(latest) = jobs.try_recv() else { assert false; return }
+    assert latest.text == "# Hello" && latest.key != first.key
+    assert results.try_send(SourceSyntax { key: .Some(latest.key) }) is .Ok
+    assert queue.tick(mut s, jobs, results) && !queue.pending && jobs.try_recv() is .Err
+    assert s.sources.docs[0].syntax.current(s.sources.docs[0])
+    s.colors = palette(!s.colors.dark)
+    assert !queue.tick(mut s, jobs, results) && !queue.pending
+}
+
+test "a reloaded document with a reused editor revision cannot consume a stale parse" {
+    let s = source_fixture("old")
+    let .Some(stale) = next_syntax_request(s, false) else { assert false; return }
+    s.reader.reply = .Some(versioned_reply("new", true, "two"))
+    accept_source(mut s)
+    let .Some(current) = next_syntax_request(s, false) else { assert false; return }
+    assert current.key.revision == stale.key.revision && current.key.serial != stale.key.serial
+    assert !accept_syntax(mut s.sources, SourceSyntax { key: .Some(stale.key) })
+    assert next_syntax_request(s, false) is .Some(job) && job.text == "new"
+}
+
+test "syntax prepares each visible file once and preserves peer identity across focus" {
+    let s = twin_state(false)
+    let .Some(a) = next_syntax_request(s, false) else { assert false; return }
+    let .Some(b) = next_syntax_request(s, true) else { assert false; return }
+    assert a.name == "Alpha.md" && b.name == "Beta.txt" && a.key != b.key
+    assert accept_syntax(mut s.sources, SourceSyntax { key: .Some(b.key) })
+    assert focus_other(mut s, false)
+    assert next_syntax_request(s, false) is .Some(job) && job.key == a.key
+    assert accept_syntax(mut s.sources, SourceSyntax { key: .Some(a.key) })
+    assert next_syntax_request(s, true) is .None
+}
+
+test "native syntax frames use the visible draft and the Swift style for both appearances" {
+    let s = source_fixture("42")
+    s.sources.docs[0].name = "Demo.swift"
+    edit_source(mut s, "let café = ")
+    provide { SyntaxHost } { prepare_source_syntax(mut s) }
+    let doc = s.sources.docs[0]
+    assert doc.syntax.current(doc) && doc.buffer.value() == "let café = 42"
+    if std.os.windows() {
+        assert doc.syntax.spans.is_empty() && next_syntax_request(s, false) is .None
+        return
+    }
+    let mut_match = false
+    for span in doc.syntax.spans {
+        if span.start == 12 && span.end == 14 {
+            assert span.light == 0x01005cc5 && span.dark == 0x0179b8ff
+            mut_match = true
+        }
+    }
+    assert mut_match
+}
+
+test "unsupported and empty documents settle once with no native spans" {
+    for text in ["", "hello"] {
+        let s = source_fixture(text)
+        s.sources.docs[0].name = if text.is_empty() { "empty.py" } else { "a.txt" }
+        provide { SyntaxHost } { prepare_source_syntax(mut s) }
+        assert s.sources.docs[0].syntax.spans.is_empty()
+        assert next_syntax_request(s, false) is .None
+    }
+}
+
+test "native Markdown weights split adjacent equal colors without moving the text origin" {
+    let spans: Vec<SourceSpan> = [
+        SourceSpan { start: 0, end: 1, light: 0x03005cc5, dark: 0 },
+        SourceSpan { start: 1, end: 2, light: 0x05005cc5, dark: 0 }
+    ]
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let faces = Typefaces { mono_bold: ui.FACE_USER, mono_italic: ui.FACE_USER + 2u8 }
+    let cursor = SourceInkCursor { offset: 0, x: 0.0, width: 200.0, faces }
+    let .Some(first) = cursor.next_paint(mut v, "ab", spans, palette(false)) else { assert false; return }
+    let .Some(second) = cursor.next_paint(mut v, "ab", spans, palette(false)) else { assert false; return }
+    assert first.paint.font.face == faces.mono_bold && second.paint.font.face == faces.mono_italic
+    assert first.paint.color == second.paint.color && first.paint.at.x == 0.0
+    assert second.paint.at.x == v.measure_text("a", source_font())
+}
+
+test "settled highlighting survives a verified return without renewing stale input events" {
+    let s = source_fixture("let x = 1")
+    let doc = s.sources.docs[0]
+    let key = syntax_key(doc)
+    let token = SourceSpan { start: 0, end: 3, light: 0x01d73a49, dark: 0x01f97583 }
+    assert accept_syntax(mut s.sources, SourceSyntax { key: .Some(key), spans: [token] })
+    accept_source(mut s)
+    let current = s.sources.docs[0]
+    assert current.serial != key.serial
+    assert current.syntax.current(current) && current.syntax.spans == [token]
+    assert next_syntax_request(s, false) is .None
+    assert !accept_syntax(mut s.sources, SourceSyntax { key: .Some(key) })
+}
+
+test "a newer remote version retains the highlighted local draft until it is replaced" {
+    let s = source_fixture("x")
+    edit_source(mut s, "let ")
+    let .Some(job) = next_syntax_request(s, false) else { assert false; return }
+    let token = SourceSpan { start: 0, end: 3, light: 0x01d73a49, dark: 0x01f97583 }
+    assert accept_syntax(mut s.sources, SourceSyntax { key: .Some(job.key), spans: [token] })
+    s.reader.reply = .Some(versioned_reply("new", true, "two"))
+    accept_source(mut s)
+    assert s.sources.docs[0].conflict
+    assert next_syntax_request(s, false) is .None
+    assert s.sources.docs[0].syntax.spans == [token]
+    edit_source(mut s, " ")
+    accept_source(mut s)
+    assert next_syntax_request(s, false) is .Some(latest) && latest.key != job.key
+}

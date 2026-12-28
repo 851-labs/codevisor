@@ -317,3 +317,20 @@ test("distinguishes native architectures, operating systems, DLLs, libraries and
   }
   assert.deepEqual(readdirSync(out), [])
 })
+
+test("every platform includes the bundled grammar and ICU notices", () => {
+  const root = new URL("../../../packages/swift/CodeHighlighter/", import.meta.url)
+  const expected = Buffer.concat([
+    readFileSync(new URL("Resources/ThirdPartyNotices.txt", root)),
+    Buffer.from("\n\n"),
+    readFileSync(new URL("Vendor/runtime/lib/src/unicode/LICENSE", root))
+  ])
+  for (const os of ["macos", "windows", "linux"]) {
+    const prefix = os === "macos" ? "Contents/Resources/" : ""
+    const notices = desktopResources(os).filter(
+      ([name]) => name === prefix + "ThirdPartyNotices.txt"
+    )
+    assert.equal(notices.length, 1, os)
+    assert.deepEqual(notices[0][1], expected)
+  }
+})

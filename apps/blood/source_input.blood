@@ -7,6 +7,7 @@ struct SourceInteraction {
     width: f32 = 0.0
     restore: bool = true
     anchor: Option<u64> = .None
+    viewport: Option<SourceViewport> = .None
     marked: str = ""
     marked_caret: u64 = 0
 }
@@ -133,8 +134,9 @@ fn source_action(mut s: State, stamp: SourceStamp, move action: SourceAction, mu
             s.sources.docs[i].scroll_x = 0.0
         } else { s.sources.docs[i].numbers = !s.sources.docs[i].numbers }
         s.sources.interaction.width = 0.0
-        s.sources.interaction.reveal = true
-        cmds.focus(source_editor_id(s).child("input"))
+        let editor = source_editor_id(s)
+        s.sources.interaction.reveal = s.sources.interaction.viewport is .Some(view) && view.marker == editor.child("cursor").child("point")
+        cmds.focus(editor.child("input"))
         return
     }
     if s.menu != .Closed { return }

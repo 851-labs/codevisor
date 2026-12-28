@@ -1,0 +1,132 @@
+namespace codevisor
+
+shareable extern service SyntaxHost {
+    fn supports(name: [u8]) -> u64 = "codevisor_syntax_supported"
+    fn highlight(name: [u8], source: [u8], mut output: [u32]) -> u64 = "codevisor_source_ink"
+}
+
+@derive(Copy, Eq) struct SourceSpan {
+    start: u64
+    end: u64
+    light: u32
+    dark: u32
+}
+
+@derive(Copy, Eq) struct SyntaxKey {
+    serial: u64
+    revision: u64
+}
+
+struct SourceSyntax {
+    key: Option<SyntaxKey> = .None
+    spans: Vec<SourceSpan> = []
+}
+
+struct SyntaxRequest {
+    key: SyntaxKey
+    name: str
+    text: str
+}
+
+fn syntax_key(doc: SourceFile) -> SyntaxKey {
+    SyntaxKey { serial: doc.serial, revision: doc.buffer.doc.rev() }
+}
+
+fn SourceSyntax.current(syntax: SourceSyntax, doc: SourceFile) -> bool {
+    syntax.key is .Some(key) && key == syntax_key(doc)
+}
+
+priv fn syntax_boundary(text: str, pos: u64) -> bool {
+    pos == text.len() || (pos < text.len() && (text.byte(pos) & 192u8) != 128u8)
+}
+
+fn syntax_spans(text: str, words: [u32], count: u64) -> Vec<SourceSpan> {
+    if count > words.len() || count % 4 != 0 { return [] }
+    let spans = Vec.with_capacity<SourceSpan>(count / 4)
+    let previous: u64 = 0
+    for i in 0..(count / 4) {
+        let offset = i * 4
+        let start = words[offset].to_u64()
+        let end = words[offset + 1].to_u64()
+        let light = words[offset + 2]
+        let dark = words[offset + 3]
+        if start < previous || end <= start || !syntax_boundary(text, start) || !syntax_boundary(text, end) ||
+           light >= 0x08000000u32 || dark >= 0x08000000u32 { return [] }
+        spans.push(SourceSpan { start, end, light, dark })
+        previous = end
+    }
+    move spans
+}
+
+fn parse_syntax(job: SyntaxRequest) -> SourceSyntax needs { SyntaxHost } {
+    let result = SourceSyntax { key: .Some(job.key) }
+    if job.text.is_empty() || job.text.len() > 131072 || SyntaxHost.supports(std.bytes.of_str(job.name)) != 1 { return move result }
+    let capacity = job.text.len() * 4
+    let buffer = std.buf.filled<u32>(capacity, 0u32)
+    let output = std.buf.slice_mut<u32>(mut buffer, 0, capacity)
+    let count = SyntaxHost.highlight(std.bytes.of_str(job.name), std.bytes.of_str(job.text), mut output)
+    result.spans = syntax_spans(job.text, output, count)
+    move result
+}
+
+fn receive_syntax(requests: std.sync.Channel<SyntaxRequest>, replies: std.sync.Channel<SourceSyntax>) needs { SyntaxHost } {
+    loop {
+        let job = requests.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let _ = replies.send(parse_syntax(job))
+    }
+}
+
+priv fn syntax_request(doc: SourceFile) -> Option<SyntaxRequest> {
+    if doc.syntax.current(doc) { return .None }
+    .Some(SyntaxRequest { key: syntax_key(doc), name: doc.name.clone(), text: doc.buffer.value().to_owned() })
+}
+
+priv fn peer_syntax_request(s: State) -> Option<SyntaxRequest> {
+    if s.split is .Some(pair) && pair.peer.reply is .Some(page) && page.ok && split_peer(s) is .Some &&
+       peer_source(s, pair, page) is .Some(i) { return syntax_request(s.sources.docs[i]) }
+    .None
+}
+
+fn next_syntax_request(s: State, peer_first: bool) -> Option<SyntaxRequest> {
+    if peer_first && peer_syntax_request(s) is .Some(job) { return .Some(move job) }
+    if source_index(s) is .Some(i) && syntax_request(s.sources.docs[i]) is .Some(job) { return .Some(move job) }
+    if !peer_first { return peer_syntax_request(s) }
+    .None
+}
+
+fn accept_syntax(mut shelf: SourceShelf, move syntax: SourceSyntax) -> bool {
+    let .Some(key) = syntax.key else { return false }
+    for i in 0..shelf.docs.len() {
+        if syntax_key(shelf.docs[i]) == key {
+            shelf.docs[i].syntax = move syntax
+            return true
+        }
+    }
+    false
+}
+
+@derive(Copy) struct SyntaxQueue {
+    pending: bool = false
+    peer_first: bool = false
+}
+
+fn SyntaxQueue.tick(mut queue: SyntaxQueue, mut s: State, requests: std.sync.Channel<SyntaxRequest>, replies: std.sync.Channel<SourceSyntax>) -> bool {
+    let changed = false
+    if queue.pending {
+        let .Ok(result) = replies.try_recv() else { return false }
+        changed = accept_syntax(mut s.sources, move result)
+        queue.pending = false
+    }
+    if next_syntax_request(s, queue.peer_first) is .Some(job) {
+        queue.pending = requests.try_send(move job) is .Ok
+        queue.peer_first = !queue.peer_first
+    }
+    changed
+}
+
+fn prepare_source_syntax(mut s: State) needs { SyntaxHost } {
+    for _ in 0..2 {
+        let .Some(job) = next_syntax_request(s, false) else { break }
+        let _ = accept_syntax(mut s.sources, parse_syntax(job))
+    }
+}

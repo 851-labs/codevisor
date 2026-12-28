@@ -9,6 +9,7 @@ namespace codevisor
 }
 
 @derive(Copy) struct SourceStyles {
+    faces: Typefaces
     font: ui.Font
     plain: ui.StyleId
     title: ui.StyleId
@@ -21,11 +22,11 @@ fn source_font() -> ui.Font {
 
 fn source_styles(colors: Palette, faces: Typefaces, mut v: ui.View<Msg>) -> SourceStyles {
     let font = source_font()
-    let plain = v.style(ui.Style { font, color: .Some(ink(colors.primary)) })
+    let plain = v.style(ui.Style { font, color: .Some(ink(source_label(colors))) })
     let heading = ui.Font { face: faces.mono_bold, ..font }
     let title = v.style(ui.Style { font: heading, color: .Some(ink(colors.number)) })
     let link = v.style(ui.Style { font, color: .Some(ink(colors.link)) })
-    SourceStyles { font, plain, title, link }
+    SourceStyles { faces, font, plain, title, link }
 }
 
 fn source_line(mut v: ui.View<Msg>, text: str, markdown: bool, available: f32, styles: SourceStyles) {

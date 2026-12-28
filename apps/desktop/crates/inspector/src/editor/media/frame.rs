@@ -29,7 +29,10 @@ impl FilePane {
             "The Go to Line dialog changed."
         );
         let bounds = input.input_bounds();
-        Ok(field.is_rendered(window)
+        let background_ready =
+            source.viewer.is_some() || source.syntax.ready(window.viewport_size());
+        Ok(background_ready
+            && field.is_rendered(window)
             && has_area(bounds.size)
             && window.fully_visible_bounds().contains(&bounds.center()))
     }
@@ -46,7 +49,7 @@ impl FilePane {
 
         let editor = source.editor.read(cx);
         Ok(source.pending_viewport.is_none()
-            && !source.syntax.pending()
+            && source.syntax.ready(window.viewport_size())
             && editor.focus_handle(cx).is_rendered(window)
             && editor
                 .text_bounds()

@@ -6,14 +6,17 @@ Package {
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["codevisor_file_actions", "codevisor_file_panel_ended", "codevisor_clipboard_revision", "codevisor_share_image", "codevisor_download_image", "codevisor_image_fitting", "codevisor_fit_image", "codevisor_dark_appearance", "codevisor_reduce_motion", "codevisor_backing_scale", "codevisor_folder_icon", "codevisor_symbol_icon", "codevisor_gestures_begin", "codevisor_gestures_next", "codevisor_gestures_stop", "codevisor_configure_menu", "codevisor_menu_bar", "codevisor_settings_intent", "codevisor_release_menu", "codevisor_open_permission", "codevisor_confirm_exit", "codevisor_focus_after_settings", "codevisor_prepare_html", "codevisor_html_available", "codevisor_html_begin", "codevisor_html_place", "codevisor_html_stop"]
+        symbols: ["codevisor_source_ink", "codevisor_syntax_supported", "codevisor_file_actions", "codevisor_file_panel_ended", "codevisor_clipboard_revision", "codevisor_share_image", "codevisor_download_image", "codevisor_image_fitting", "codevisor_fit_image", "codevisor_dark_appearance", "codevisor_reduce_motion", "codevisor_backing_scale", "codevisor_folder_icon", "codevisor_symbol_icon", "codevisor_gestures_begin", "codevisor_gestures_next", "codevisor_gestures_stop", "codevisor_configure_menu", "codevisor_menu_bar", "codevisor_settings_intent", "codevisor_release_menu", "codevisor_open_permission", "codevisor_confirm_exit", "codevisor_focus_after_settings", "codevisor_prepare_html", "codevisor_html_available", "codevisor_html_begin", "codevisor_html_place", "codevisor_html_stop"]
         macos: Link {
             c_sources: ["appearance.m", "file_fit.m", "file_actions.m", "gestures.m", "settings_host.m", "html_document.m", "html_preview.m"]
             c_flags: ["-fobjc-arc", "-I/usr/include/libxml2"]
-            libs: ["xml2"]
+            libs: ["codevisor_syntax", "codevisor_grammars", "xml2", "c++"]
             frameworks: ["AppKit", "CoreGraphics", "UniformTypeIdentifiers", "WebKit", "QuartzCore"]
         }
-        linux: Link { c_sources: ["appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c"] }
-        windows: Link { c_sources: ["appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c"], libs: ["advapi32"] }
+        linux: Link {
+            c_sources: ["appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c"]
+            libs: ["codevisor_syntax", "codevisor_grammars", "stdc++"]
+        }
+        windows: Link { c_sources: ["appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c", "syntax_windows.c"], libs: ["advapi32"] }
     } }
 }

@@ -1,0 +1,89 @@
+namespace codevisor
+
+priv fn reflow_editor() -> EditorApp {
+    let line = std.text.repeat("code ", 40)
+    editing_app(std.text.repeat("short\n${line}\n", 60), true, 640.0)
+}
+
+priv fn change_layout(mut app: EditorApp, move action: SourceAction) {
+    let stamp = app.s.sources.docs[0].stamp(app.s.generation)
+    let _ = on(mut app.s, .Source { stamp, action: move action }, ui.Cmds.new<Msg>())
+    app.scene.invalidate()
+    app.step()
+    app.step()
+}
+
+test "source reflow keeps a visible caret on the same screen row" {
+    let app = reflow_editor()
+    assert reveal_source_line(mut app.s, 75)
+    app.scene.invalidate()
+    app.step()
+    let .Some(before) = source_ime(app.s, app.scene) else { assert false; return }
+    let scroll = app.scene.scroll_of(source_port("file:notes", 0))
+    assert scroll > 0.0
+    change_layout(mut app, .ToggleWrap)
+    assert app.s.sources.docs[0].wrap
+    let .Some(wrapped) = source_ime(app.s, app.scene) else { assert false; return }
+    assert wrapped.y == before.y
+    change_layout(mut app, .ToggleNumbers)
+    let .Some(hidden) = source_ime(app.s, app.scene) else { assert false; return }
+    assert hidden.y == before.y && hidden.x < wrapped.x
+    change_layout(mut app, .ToggleWrap)
+    assert app.scene.scroll_of(source_port("file:notes", 0)) == scroll
+}
+
+test "source reflow keeps the reading position when the caret has scrolled away" {
+    let app = reflow_editor()
+    let port = source_port("file:notes", 0)
+    let .Some(area) = app.scene.rect_of(port) else { assert false; return }
+    app.input(.Wheel { x: area.x + 58.0, y: area.y + 44.0, dy: 661.0 })
+    let row = source_editor_id(app.s).child("lines").index(40)
+    let .Some(before) = app.scene.rect_of(row) else { assert false; return }
+    assert before.y < area.y && before.bottom() > area.y
+    let scroll = app.scene.scroll_of(port)
+    change_layout(mut app, .ToggleNumbers)
+    assert app.scene.scroll_of(port) == scroll
+    change_layout(mut app, .ToggleWrap)
+    let .Some(wrapped) = app.scene.rect_of(row) else { assert false; return }
+    assert wrapped.y == before.y
+    change_layout(mut app, .ToggleWrap)
+    assert app.scene.scroll_of(port) == scroll
+    assert app.s.sources.docs[0].buffer.selection.caret == 0
+}
+
+test "source reflow works after a menu takes focus and a wrapped window resizes" {
+    let app = reflow_editor()
+    assert reveal_source_line(mut app.s, 48)
+    app.scene.invalidate()
+    app.step()
+    let .Some(before) = source_ime(app.s, app.scene) else { assert false; return }
+    let selection = app.s.sources.docs[0].buffer.selection
+    let button = center_id().child("document").child("popover").child("file-menu").child("Wrap Lines").child("button")
+    app.input(.Activate { id: file_actions_button() })
+    assert app.s.menu == .File
+    app.input(.Focus { id: button })
+    app.input(.Activate { id: button })
+    assert app.s.menu == .Closed && app.s.sources.docs[0].wrap
+    let .Some(wrapped) = source_ime(app.s, app.scene) else { assert false; return }
+    assert wrapped.y == before.y
+    app.input(.Resize { width: 450.0, height: 360.0 })
+    let .Some(resized) = source_ime(app.s, app.scene) else { assert false; return }
+    assert resized.y == before.y && app.s.sources.docs[0].buffer.selection.caret == selection.caret
+}
+
+test "source reflow retains a partially visible tall line when unwrapping it" {
+    let app = reflow_editor()
+    app.wrap()
+    let id = source_port("file:notes", 0)
+    let .Some(port) = app.scene.rect_of(id) else { assert false; return }
+    let row = source_editor_id(app.s).child("lines").index(25)
+    let .Some(before) = app.scene.rect_of(row) else { assert false; return }
+    assert before.h > SOURCE_PITCH * 2.0
+    let dy = before.y - port.y + SOURCE_PITCH * 2.0 + 6.0
+    app.input(.Wheel { x: port.x + 80.0, y: port.y + 51.0, dy })
+    let .Some(top) = app.scene.rect_of(row) else { assert false; return }
+    assert top.y == port.y - SOURCE_PITCH * 2.0 - 6.0
+    change_layout(mut app, .ToggleWrap)
+    let .Some(after) = app.scene.rect_of(row) else { assert false; return }
+    assert after.y == port.y - 6.0
+}

@@ -2171,6 +2171,7 @@ dependencies = [
  "desktop-core",
  "desktop-icons",
  "desktop-media",
+ "desktop-syntax",
  "desktop-ui",
  "gpui",
  "gpui-component",
@@ -2403,6 +2404,21 @@ dependencies = [
  "windows-sys 0.61.2",
  "x11rb",
  "zbus 6.8.0",
+]
+
+[[package]]
+name = "desktop-syntax"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "desktop-syntax-grammars",
+]
+
+[[package]]
+name = "desktop-syntax-grammars"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

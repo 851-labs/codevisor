@@ -61,7 +61,7 @@ fn follow_source_column(mut s: State, index: u64, editor: ui.Id, mut scene: ui.S
     true
 }
 
-priv fn source_chunk_end(text: str, first: u64) -> u64 {
+fn source_chunk_end(text: str, first: u64) -> u64 {
     if text.len() - first <= 4096 { return text.len() }
     let end = first
     while end < first + 2048 {
@@ -82,6 +82,11 @@ fn source_width(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32 {
     x
 }
 
+fn source_text_paint(font: ui.Font, color: u32, x: f32, advance: f32) -> ui.PaintText {
+    let at = ui.Rect { x, y: 0.0, w: advance + 2.0, h: SOURCE_PITCH }
+    ui.PaintText { at, color: ink(color), font }
+}
+
 fn paint_source_run(mut v: ui.View<Msg>, text: str, font: ui.Font, color: u32, x: f32, width: f32) -> f32 {
     let at = x
     let first = 0u64
@@ -90,8 +95,7 @@ fn paint_source_run(mut v: ui.View<Msg>, text: str, font: ui.Font, color: u32, x
         let span = text[first..end]
         let w = v.measure_text(span, font)
         if at + w > 0.0 {
-            let rect = ui.Rect { x: at, y: 0.0, w: w + 2.0, h: SOURCE_PITCH }
-            let _ = v.paint_text(span, ui.PaintText { at: rect, color: ink(color), font })
+            let _ = v.paint_text(span, source_text_paint(font, color, at, w))
         }
         at += w
         first = end
@@ -106,7 +110,7 @@ fn paint_source_line(s: State, mut v: ui.View<Msg>, text: str, markdown: bool, l
     if markdown {
         let title = ui.Font { face: s.typefaces.mono_bold, ..font }
         for span in accents(text) {
-            x = paint_source_run(mut v, text[pos..span.start], font, s.colors.primary, x, layout.width)
+            x = paint_source_run(mut v, text[pos..span.start], font, source_label(s.colors), x, layout.width)
             let heading = span.tone is .Heading
             let face = if heading { title } else { font }
             let color = if heading { s.colors.number } else { s.colors.link }
@@ -114,5 +118,5 @@ fn paint_source_line(s: State, mut v: ui.View<Msg>, text: str, markdown: bool, l
             pos = span.end
         }
     }
-    let _ = paint_source_run(mut v, text[pos..text.len()], font, s.colors.primary, x, layout.width)
+    let _ = paint_source_run(mut v, text[pos..text.len()], font, source_label(s.colors), x, layout.width)
 }

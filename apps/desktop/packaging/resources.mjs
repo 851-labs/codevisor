@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 
 import { alpha } from "../dev-bundle.mjs"
 import { macInfoPlist } from "../dev-config.mjs"
+import { syntaxNotices } from "../syntax/grammars.mjs"
 import { macIcon, pngIcon, windowsIcon } from "./icons.mjs"
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url))
@@ -108,7 +109,11 @@ function notices(prefix = "") {
     ["FileIcons/NOTICE.md", icons],
     ["FileIcons/vscode-icons-MIT.txt", icons]
   ]
-  return sources.map(([name, directory]) => [prefix + name, projectFile(directory + name)])
+  const syntax = syntaxNotices((name) => projectFile("packages/swift/CodeHighlighter/" + name))
+  return [
+    ...sources.map(([name, directory]) => [prefix + name, projectFile(directory + name)]),
+    [prefix + "ThirdPartyNotices.txt", syntax]
+  ]
 }
 
 function projectFile(relative) {

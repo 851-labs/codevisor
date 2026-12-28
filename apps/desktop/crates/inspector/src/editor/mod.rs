@@ -9,6 +9,7 @@ mod links;
 mod markup;
 mod media;
 mod menu;
+mod reflow;
 mod rename;
 mod session;
 mod shared;
@@ -150,7 +151,7 @@ impl Source {
         })
         .detach();
         cx.observe(&self.editor, |_, _, cx| cx.notify()).detach();
-        cx.observe_global::<gpui_component::Theme>(|this, cx| this.syntax.recolor(cx))
+        cx.observe_global::<gpui_component::Theme>(Self::paint_syntax)
             .detach();
         cx.subscribe_in(
             &self.line,
@@ -193,7 +194,7 @@ impl Source {
             .document
             .update(cx, |doc, cx| doc.edit(text, event, cx));
         self.applied = Some(revision);
-        self.refresh_syntax(cx);
+        self.refresh_syntax(Some(event), cx);
         self.refresh_find(cx);
         if matches!(self.viewer, Some(Rendered::Html { .. })) {
             self.update_media(window, cx);
@@ -249,6 +250,8 @@ impl Source {
                 self.recovered(window, cx);
             }
             self.install(window, cx);
+        } else if renamed {
+            self.refresh_syntax(None, cx);
         }
         let refresh_preview = if direct {
             self.viewer.is_none() || reload
@@ -280,7 +283,6 @@ impl Source {
         if changed {
             self.editor
                 .update(cx, |editor, cx| editor.set_highlighter(syntax, cx));
-            self.refresh_syntax(cx);
         }
         self.message = None;
         self.kind = Kind::media(self.location.name());
