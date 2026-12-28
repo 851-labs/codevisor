@@ -6,40 +6,50 @@ fn tab_art(art: u64, icons: Vec<ui.ImageId>, size: f32, mut v: ui.View<Msg>) -> 
 
 fn image_slot(art: u64, icons: Vec<ui.ImageId>, size: f32, slot: f32, mut v: ui.View<Msg>) -> bool {
     if art == 0 || art > icons.len() || icons[art - 1].is_none() { return false }
+    colored_art(icons[art - 1], size, slot, mut v)
+}
+
+priv fn colored_art(image: ui.ImageId, size: f32, slot: f32, mut v: ui.View<Msg>) -> bool {
+    if image.is_none() { return false }
     v.row("art", ui.Box { w: .Fixed(slot), align: .Center, justify: .Center }) { mut v =>
-        v.image("icon", ui.Size { w: size, h: size }, icons[art - 1])
+        v.image("icon", ui.Size { w: size, h: size }, image)
     }
     true
 }
 
-fn file_symbol(tab: Tab, s: State, size: f32, slot: f32, mut v: ui.View<Msg>) {
+fn file_symbol(tab: Tab, s: State, size: f32, slot: f32, mut v: ui.View<Msg>, selected: Option<bool> = .None) {
+    if !tab.model_file && tab.art > 0 && colored_art(sidebar_mask(s, true, tab.art - 1, selected), size, slot, mut v) { return }
     if !tab.model_file && image_slot(tab.art, s.files, size, slot, mut v) { return }
     let name = if tab.model_file { "cube" } else { "text.document" }
     v.row("symbol", ui.Box { w: .Fixed(slot), h: .Fixed(size), align: .Center, justify: .Center }) { mut v =>
-        symbol(mut v, "file", name, size - 1.0, size + 4.0, s.colors.secondary_label)
+        symbol(mut v, "file", name, size - 1.0, size + 4.0, if selected is .Some(sel) { sidebar_detail(s.colors, sel) } else { s.colors.secondary_label })
     }
 }
 
-fn tab_icon(tab: Tab, s: State, mut v: ui.View<Msg>) {
+fn tab_icon(tab: Tab, s: State, mut v: ui.View<Msg>, selected: Option<bool> = .None) {
+    let tint = if selected is .Some(sel) { sidebar_detail(s.colors, sel) } else { s.colors.subtitle }
     if indicator(s, tab_mark(tab), mut v) { return }
     if tab.kind == "new-tab" {
-        symbol(mut v, "blank", "square.dashed", 13.0, 18.0, s.colors.subtitle)
+        symbol(mut v, "blank", "square.dashed", 13.0, 18.0, tint)
     } else if tab.kind == "browser" {
         if !tab_art(tab.art, s.pages, 14.0, mut v) {
-            symbol(mut v, "page", "globe", 13.0, 18.0, s.colors.subtitle)
+            symbol(mut v, "page", "globe", 13.0, 18.0, tint)
         }
     } else if tab.kind == "file" {
-        file_symbol(tab, s, 14.0, 18.0, mut v)
+        file_symbol(tab, s, 14.0, 18.0, mut v, selected)
     } else if tab.kind == "terminal" {
-        symbol(mut v, "terminal", "terminal", 13.0, 18.0, s.colors.subtitle)
+        symbol(mut v, "terminal", "terminal", 13.0, 18.0, tint)
     } else {
-        chat_icon(tab, s, mut v)
+        chat_icon(tab, s, mut v, selected)
     }
 }
 
-fn chat_icon(tab: Tab, s: State, mut v: ui.View<Msg>) {
-    if harness_index(s, tab.harness) is .Some(i) && tab_art(i + 1, s.icons, 15.0, mut v) { return }
-    symbol(mut v, "chat", "bubble.and.pencil", 13.0, 18.0, s.colors.subtitle)
+fn chat_icon(tab: Tab, s: State, mut v: ui.View<Msg>, selected: Option<bool>) {
+    if harness_index(s, tab.harness) is .Some(i) {
+        if colored_art(sidebar_mask(s, false, i, selected), 15.0, 18.0, mut v) || tab_art(i + 1, s.icons, 15.0, mut v) { return }
+    }
+    let tint = if selected is .Some(sel) { sidebar_detail(s.colors, sel) } else { s.colors.subtitle }
+    symbol(mut v, "chat", "bubble.and.pencil", 13.0, 18.0, tint)
 }
 
 fn pane_details(tab: Tab, s: State, available: f32, mut v: ui.View<Msg>) {

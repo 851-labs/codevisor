@@ -1,0 +1,150 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum SidebarGrouping { Automatic, Flat, Machine, Project }
+
+fn SidebarGrouping.value(by: SidebarGrouping) -> str {
+    match by {
+        .Automatic => "automatic"
+        .Flat => "flat"
+        .Machine => "machine"
+        .Project => "project"
+    }
+}
+
+fn sidebar_choice(value: str) -> SidebarGrouping {
+    match value {
+        "machine" => .Machine
+        "project" => .Project
+        "flat" => .Flat
+        _ => .Automatic
+    }
+}
+
+fn sidebar_grouping(s: State) -> SidebarGrouping {
+    let saved = sidebar_choice(s.settings.prefs.sidebar_grouping)
+    if saved != .Automatic { return saved }
+    let choice = sidebar_choice(s.navigation.grouping)
+    if choice == .Automatic { .Flat } else { choice }
+}
+
+fn sidebar_section_title(s: State, key: str) -> str {
+    if key == "list" {
+        return match sidebar_grouping(s) {
+            .Machine => "Machines"
+            .Project => "Projects"
+            _ => "Workspaces"
+        }
+    }
+    section_title(s.navigation, key)
+}
+
+fn sidebar_group(s: State, i: u64) -> str {
+    if s.navigation.workspaces[i].section != "list" || workspace_section(s.navigation, i) != "list" { return "" }
+    let w = s.navigation.workspaces[i]
+    let by = sidebar_grouping(s)
+    if by == .Machine && !s.navigation.machine.is_empty() { return "machine:local" }
+    if by == .Project && !w.project_group.is_empty() && !w.project_title.is_empty() {
+        return "project:${w.project_group}"
+    }
+    ""
+}
+
+fn section_open(s: State, key: str) -> bool {
+    for item in s.collapsed {
+        if item == key { return false }
+    }
+    true
+}
+
+priv struct SidebarProject {
+    key: str
+    rank: u64
+    rows: Vec<u64>
+}
+
+priv fn add_project_row(mut groups: Vec<SidebarProject>, w: Workspace, i: u64) {
+    let key = if w.project_title.is_empty() { "" } else { w.project_group }
+    for j in 0..groups.len() {
+        if key == groups[j].key {
+            groups[j].rows.push(i)
+            return
+        }
+    }
+    let rank = w.project_rank
+    let at = groups.len()
+    groups.push(SidebarProject { key: key.clone(), rank, rows: [i] })
+    if rank == 0 { return }
+    while at > 0 && (groups[at - 1].rank == 0 || groups[at - 1].rank > rank) {
+        groups.swap(at, at - 1)
+        at -= 1
+    }
+}
+
+fn sidebar_order(s: State) -> Vec<u64> {
+    let order = workspace_order(s.navigation)
+    if sidebar_grouping(s) != .Project { return move order }
+    let result = Vec.new<u64>()
+    let groups = Vec.new<SidebarProject>()
+    for i in order {
+        let w = s.navigation.workspaces[i]
+        if w.archived { continue }
+        if workspace_section(s.navigation, i) == "list" {
+            add_project_row(mut groups, w, i)
+        } else {
+            result.push(i)
+        }
+    }
+    for group in groups {
+        for i in group.rows { result.push(i) }
+    }
+    for i in order {
+        if s.navigation.workspaces[i].archived { result.push(i) }
+    }
+    move result
+}
+
+fn group_chat_target(s: State, i: u64, key: str) -> Option<str> {
+    if s.menu != .Closed || s.bots || s.opening is .Some || showing_picture(s) ||
+       !s.sources.interaction.marked.is_empty() || !section_open(s, "list") ||
+       i >= s.navigation.workspaces.len() || key.is_empty() || sidebar_group(s, i) != key { return .None }
+    if key == "machine:local" { return .Some("") }
+    let id = s.navigation.workspaces[i].group_project
+    if id.is_empty() || project_option(s.navigation, id) is .None { return .None }
+    .Some(id.clone())
+}
+
+fn sidebar_group_heading(s: State, i: u64, key: str, mut v: ui.View<Msg>) {
+    let machine = key == "machine:local"
+    let nav = s.navigation
+    let title = if machine {
+        if std.os.macos() { "This Mac" } else { nav.machine }
+    } else { nav.workspaces[i].project_title }
+    let expanded = section_open(s, key)
+    let hover = v.hover_within(v.scope_id().child(key))
+    let color = sidebar_detail(s.colors, false)
+    let chat: Option<str> = if hover { group_chat_target(s, i, key) } else { .None }
+    let style = v.style(ui.Style { radius: 8.5, hover_bg: .Some(ink(s.colors.hover)) })
+    let box = ui.Box { h: .Fixed(26.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }
+    v.row(key, box) { mut v =>
+        v.on_click(.ToggleSection { key: key.clone() })
+        v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
+        if hover {
+            weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 10.0, 18.0, 2, color)
+        } else if machine {
+            s.sidebar_icons.heading.draw(mut v, "machine", 18.0, nav.symbol, color)
+        } else {
+            symbol(mut v, "project", "folder", 13.0, 18.0, color)
+        }
+        let limit: f32 = if chat is .Some { 169.0 } else { 199.0 }
+        compact(mut v, "title", title, 13.0, ui.FACE_REGULAR, limit, s.colors.label)
+        if chat is .Some(project) {
+            v.spacer("space", .Fill, .Fill)
+            let action = SidebarAction.NewChat { index: i, key: key.clone(), project: project.clone(), generation: s.generation }
+            let button = IconButton {
+                title: "New chat in ${title}", glyph: "square.and.pencil"
+                size: 18.0, side: 16.0, face: 12.0, weight: 2u8, color
+            }
+            icon_button(mut v, "new", button, .SidebarMenu { action: move action })
+        }
+    }
+}

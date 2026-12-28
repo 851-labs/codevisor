@@ -17,6 +17,7 @@ pub(super) mod order;
 mod pins;
 pub(super) use pins::WorkspacePin;
 mod reveal;
+mod roster;
 mod rows;
 mod sources;
 pub(crate) use navigation::Request;
@@ -185,7 +186,7 @@ impl Desk {
             .child(
                 desktop_ui::system_icon("square.and.pencil", IconName::SquarePen, 14)
                     .points(13)
-                    .color(cx.theme().muted_foreground),
+                    .color(appearance::sidebar_detail(cx, selected)),
             )
             .child(div().font_weight(FontWeight::MEDIUM).child("New chat"))
     }
@@ -205,6 +206,7 @@ impl Desk {
     fn section_header(
         &self,
         group: &groups::Group<'_>,
+        first: bool,
         keys: &mut keyboard::Controls,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
@@ -219,11 +221,7 @@ impl Desk {
         } else {
             ("chevron.down", IconName::ChevronDown)
         };
-        let heading = if cx.theme().is_dark() {
-            desktop_ui::material::secondary(cx)
-        } else {
-            desktop_ui::material::label(cx).opacity(0.32)
-        };
+        let heading = appearance::sidebar_heading(cx);
         let header = row()
             .id(format!("group-{key}"))
             .role(Role::Button)
@@ -234,7 +232,8 @@ impl Desk {
             .rounded(px(6.))
             .cursor_pointer()
             .w_full()
-            .h(px(33.))
+            .h(px(32.))
+            .when(!first, |d| d.mt(px(1.)))
             .pt(px(12.))
             .pb(px(4.))
             .px(px(12.))
@@ -269,7 +268,7 @@ impl Desk {
                         desktop_ui::system_icon(symbol, fallback, 16)
                             .points(11)
                             .weight(FontWeight::SEMIBOLD)
-                            .color(desktop_ui::material::secondary(cx)),
+                            .color(appearance::sidebar_detail(cx, false)),
                     ),
             );
         let header = if group.id == Id::Archive {
@@ -306,11 +305,7 @@ impl Desk {
                 .h(px(32.))
                 .w_full()
                 .text_size(px(12.))
-                .text_color(if cx.theme().is_dark() {
-                    desktop_ui::material::secondary(cx)
-                } else {
-                    gpui::black().opacity(0.43)
-                })
+                .text_color(appearance::sidebar_detail(cx, false))
                 .hover(move |d| d.text_color(active))
                 .focus(move |d| d.text_color(active))
                 .px(px(12.))

@@ -12,6 +12,7 @@ namespace codevisor
     Rename
     Archive { archived: bool }
     Sidebar
+    Grouping { by: SidebarGrouping }
     Inspector
     Panel { section: Section }
     Preview
@@ -109,7 +110,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
             })
         }
     }
-    for i in workspace_order(s.navigation) {
+    for i in sidebar_order(s) {
         let w = s.navigation.workspaces[i]
         if w.archived || w.id.is_empty() { continue }
         items.push(CommandChoice {
@@ -119,6 +120,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         })
     }
     navigation_commands(s, mut items)
+    sidebar_commands(s, mut items)
     move items
 }
 

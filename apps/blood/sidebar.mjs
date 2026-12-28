@@ -1,4 +1,19 @@
 import { projectNavigation, unique, workspaceSessions } from "./workspaces.mjs"
+import { read as readLocal } from "./worktree-http.mjs"
+
+export async function readSidebar(port, frame) {
+  const visible =
+    !frame || (!frame.settings && !frame.bots && (!frame["hide-sidebar"] || frame.palette))
+  const [navigation, sections, preferences, roster] = await Promise.all([
+    readLocal(port, "navigation"),
+    readLocal(port, "sync/workspace-sections").catch(() => null),
+    readLocal(port, "sync/client-preferences", 2 * 1024 * 1024).catch(() => null),
+    visible
+      ? readLocal(port, "machines", 256 * 1024, AbortSignal.timeout(500)).catch(() => null)
+      : null
+  ])
+  return { navigation, sections, preferences, roster }
+}
 
 const route = "@sidebar"
 

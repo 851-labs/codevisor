@@ -1,0 +1,135 @@
+namespace codevisor
+
+fn sidebar_detail(colors: Palette, selected: bool) -> u32 {
+    if colors.dark {
+        if selected { 0x8b8da1 } else { 0x707388 }
+    } else if selected { 0x6a6b6c } else { 0x868788 }
+}
+
+fn sidebar_heading_color(colors: Palette) -> u32 {
+    if colors.dark { sidebar_detail(colors, false) } else { 0x9fa0a1 }
+}
+
+@derive(Copy, Eq) struct SidebarArt { file: bool, index: u64 }
+
+@derive(Copy) struct SidebarMask {
+    art: SidebarArt
+    normal: ui.ImageId
+    selected: ui.ImageId
+}
+
+struct SidebarIcons {
+    dark: Option<bool> = .None
+    generation: u64 = 0
+    masks: Vec<SidebarMask> = []
+    compose: TemplateImage = TemplateImage {}
+    heading: TemplateImage = TemplateImage {}
+    badge: TemplateImage = TemplateImage {}
+}
+
+fn sidebar_mask(s: State, file: bool, index: u64, selected: Option<bool>) -> ui.ImageId {
+    let .Some(active) = selected else { return ui.ImageId.none() }
+    for mask in s.sidebar_icons.masks {
+        if mask.art.file == file && mask.art.index == index {
+            return if active { mask.selected } else { mask.normal }
+        }
+    }
+    ui.ImageId.none()
+}
+
+priv fn sidebar_mask_art(nav: Navigation, file: bool, index: u64, dark: bool) -> view Vec<u8> from { nav } {
+    if !file { return nav.artwork[index] }
+    if dark && index < nav.dark_files.len() {
+        let size = nav.dark_files[index].len()
+        if size == 1024 || size == 4096 { return nav.dark_files[index] }
+    }
+    nav.files[index]
+}
+
+const SIDEBAR_MASK_LIMIT: u64 = 8
+
+priv fn collect_mask(mut art: Vec<SidebarArt>, nav: Navigation, tab: Tab, dark: bool) {
+    if art.len() >= SIDEBAR_MASK_LIMIT { return }
+    let key = if tab.kind == "file" {
+        if tab.model_file || tab.art == 0 || tab.art > nav.files.len() { return }
+        SidebarArt { file: true, index: tab.art - 1 }
+    } else {
+        if tab.harness.is_empty() { return }
+        let id: Option<u64> = for i in 0..nav.harnesses.len() {
+            if nav.harnesses[i] == tab.harness { break .Some(i) }
+        } else { .None }
+        let .Some(index) = id else { return }
+        if index >= nav.artwork.len() { return }
+        SidebarArt { file: false, index }
+    }
+    if !art.contains(key) && sidebar_mask_art(nav, key.file, key.index, dark).len() == 1024 {
+        art.push(key)
+    }
+}
+
+fn sidebar_art(nav: Navigation, current: Stop, dark: bool) -> Vec<SidebarArt> {
+    let art = Vec.new<SidebarArt>()
+    if current.workspace is .Some(i) && i < nav.workspaces.len() {
+        let w = nav.workspaces[i]
+        if current.tab is .Some(j) && j < w.tabs.len() { collect_mask(mut art, nav, w.tabs[j], dark) }
+        if w.home is .Some(home) { collect_mask(mut art, nav, home, dark) }
+    }
+    for w in nav.workspaces {
+        if art.len() == SIDEBAR_MASK_LIMIT { break }
+        if w.home is .Some(home) { collect_mask(mut art, nav, home, dark) }
+        for tab in w.tabs { collect_mask(mut art, nav, tab, dark) }
+    }
+    move art
+}
+
+priv fn sidebar_masks(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let colors = s.colors
+    let same_theme = s.sidebar_icons.dark == .Some(colors.dark)
+    if same_theme && s.sidebar_icons.generation == s.generation { return false }
+    s.sidebar_icons.generation = s.generation
+    let current = Stop { workspace: s.workspace, tab: s.tab }
+    let keys = sidebar_art(s.navigation, current, colors.dark)
+    let i = s.sidebar_icons.masks.len()
+    let changed = false
+    while i > 0 {
+        i -= 1
+        let mask = s.sidebar_icons.masks[i]
+        if same_theme && keys.contains(mask.art) { continue }
+        if !mask.normal.is_none() { window.release_image(mask.normal) }
+        if !mask.selected.is_none() { window.release_image(mask.selected) }
+        let _ = s.sidebar_icons.masks.remove(i) catch { NotFound {} => break }
+        changed = true
+    }
+    s.sidebar_icons.dark = .Some(colors.dark)
+    if s.sidebar_icons.masks.len() == keys.len() { return changed }
+    let normal = sidebar_detail(colors, false)
+    let selected = sidebar_detail(colors, true)
+    let off = template_coverage(ink(colors.panel), ink(normal))
+    let on = template_coverage(ink(colors.selected), ink(selected))
+    for key in keys {
+        let cached = for mask in s.sidebar_icons.masks {
+            if mask.art == key { break true }
+        } else { false }
+        if cached { continue }
+        let art = sidebar_mask_art(s.navigation, key.file, key.index, colors.dark)
+        let idle = tinted_mask_image(mut window, art, 32, normal, off, ui.ImageId.none())
+        let active = tinted_mask_image(mut window, art, 32, selected, on, ui.ImageId.none())
+        s.sidebar_icons.masks.push(SidebarMask { art: key, normal: idle, selected: active })
+    }
+    true
+}
+
+fn prepare_list_icons(mut s: State, mut window: ui.Window, scale: u64) -> bool needs { ui.WindowHost, SystemAppearance } {
+    let changed = sidebar_masks(mut s, mut window)
+    let style = SymbolStyle { scale, points: 13.0, side: 18, weight: 0u8 }
+    let current = s.workspace is .None
+    let backdrop = if current { s.colors.selected } else { s.colors.panel }
+    changed = s.sidebar_icons.compose.prepare(mut window, "square.and.pencil", style, backdrop, sidebar_detail(s.colors, current)) || changed
+    if !s.navigation.checkout.is_empty() {
+        changed = s.sidebar_icons.badge.prepare(mut window, "ladybug.fill", style, 0xd6b429, 0x000000) || changed
+    }
+    if sidebar_grouping(s) == .Machine && !s.navigation.machine.is_empty() {
+        changed = s.sidebar_icons.heading.prepare(mut window, s.navigation.symbol, style, s.colors.panel, sidebar_detail(s.colors, false)) || changed
+    }
+    changed
+}

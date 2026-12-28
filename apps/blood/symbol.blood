@@ -14,7 +14,11 @@ fn SymbolStyle.edge(spec: SymbolStyle) -> u64 {
 }
 
 fn new_bot_image(mut window: ui.Window, art: Vec<u8>, tint: u32, table: Vec<u8>, slot: ui.ImageId) -> ui.ImageId needs { ui.WindowHost } {
-    if art.len() != 36 * 36 || table.len() != 256 { return ui.ImageId.none() }
+    tinted_mask_image(mut window, art, 36, tint, table, slot)
+}
+
+fn tinted_mask_image(mut window: ui.Window, art: Vec<u8>, side: u64, tint: u32, table: Vec<u8>, slot: ui.ImageId) -> ui.ImageId needs { ui.WindowHost } {
+    if side == 0 || side > 64 || art.len() != side * side || table.len() != 256 { return ui.ImageId.none() }
     let rgba = Vec.with_capacity<u8>(art.len() * 4)
     let channels = ui.rgb_bytes(tint)
     for alpha in art {
@@ -23,7 +27,7 @@ fn new_bot_image(mut window: ui.Window, art: Vec<u8>, tint: u32, table: Vec<u8>,
         rgba.push(channels[2])
         rgba.push(table[alpha.to_u64()])
     }
-    window.replace_image(slot, rgba, 36, 36)
+    window.replace_image(slot, rgba, side, side)
 }
 
 fn template_coverage(backdrop: ui.Color, tint: ui.Color) -> Vec<u8> {
@@ -100,12 +104,13 @@ fn prepare_sidebar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui
     if s.drawer != .Sidebar && (!s.sidebar || s.compact_sidebar) { return false }
     let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
     let style = SymbolStyle { scale, points: 12.0, side: 16, weight: 0u8 }
-    let changed = false
+    let changed = if s.bots { false } else { prepare_list_icons(mut s, mut window, scale) }
+    let tint = sidebar_detail(s.colors, false)
     if !s.navigation.machine.is_empty() && !s.navigation.workspaces.is_empty() {
-        changed = s.machine_icon.prepare(mut window, s.navigation.symbol, style, s.colors.panel, s.colors.secondary_label)
+        changed = s.machine_icon.prepare(mut window, s.navigation.symbol, style, s.colors.panel, tint) || changed
     }
     if updates_visible(s.navigation) {
-        changed = s.update_icon.prepare(mut window, "arrow.down.circle", SymbolStyle { side: 14, ..style }, s.colors.panel, s.colors.secondary_label) || changed
+        changed = s.update_icon.prepare(mut window, "arrow.down.circle", SymbolStyle { side: 14, ..style }, s.colors.panel, tint) || changed
     }
     changed
 }

@@ -137,6 +137,7 @@ pub(super) struct VisibleRow<'a, 'p> {
 
 pub(super) struct Source<'a> {
     pub machine: &'a Machine,
+    pub local: Option<super::roster::Local>,
     pub sandbox: Option<&'a SandboxGroup>,
     pub state: &'a ServerState,
     pub nav: &'a Navigation,
@@ -229,6 +230,7 @@ impl<'a> Listing<'a> {
                 state,
                 sections,
                 machine,
+                local: None,
                 sandbox: None,
             }],
             state,
@@ -298,7 +300,14 @@ impl<'a> Listing<'a> {
             .collect();
         let memberships = Memberships::new(sections, sources, &saved);
         let mut pinned = Group::new(Id::Pinned, "Pinned", state);
-        let mut main = MainGroups::new(sources, state, archive_limit.is_none(), saved.len());
+        let grouping = state.effective_grouping(sources, offers);
+        let mut main = MainGroups::new(
+            sources,
+            state,
+            grouping,
+            archive_limit.is_none(),
+            saved.len(),
+        );
         let mut groups = Vec::new();
         let mut custom: Vec<_> = sections
             .items
@@ -335,18 +344,20 @@ impl<'a> Listing<'a> {
             }
         }
         if archive_limit.is_some() {
-            for offer in saved {
+            for &offer in &saved {
                 main.place_saved(offer, preferences, &memberships, &mut pinned, &mut custom);
             }
         }
         if !pinned.roots.is_empty() || !pinned.saved.is_empty() {
             groups.push(pinned);
         }
-        groups.extend(custom);
-        main.append(
-            &mut groups,
-            !sections.items.is_empty() || by_group.contains_key(&Id::List),
-        );
+        if !tree.roots.is_empty()
+            || !by_group.is_empty()
+            || (archive_limit.is_some() && !saved.is_empty())
+        {
+            groups.extend(custom);
+            main.append(&mut groups);
+        }
         let mut listing = Self {
             archived: Vec::new(),
             tree,

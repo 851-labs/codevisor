@@ -46,6 +46,7 @@ enum Msg {
     Workspace { id: str, tab: Option<str> }
     Navigate { step: Step }
     ToggleSection { key: str }
+    SidebarMenu { action: SidebarAction }
     MoreArchives
     Poll
     CheckChat { generation: u64 }
@@ -139,6 +140,7 @@ struct State {
     files: Vec<ui.ImageId> = []
     folder: ui.ImageId = ui.ImageId.none()
     section_icons: SectionIcons = SectionIcons {}
+    sidebar_icons: SidebarIcons = SidebarIcons {}
     machine_icon: TemplateImage = TemplateImage {}
     update_icon: TemplateImage = TemplateImage {}
     toolbar_icons: ToolbarIcons = ToolbarIcons {}
@@ -325,6 +327,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             dismiss_menu(mut s, mut cmds)
         }
         .Navigate { step } => navigate(mut s, step, mut cmds)
+        .SidebarMenu { action } => sidebar_action(mut s, move action, mut cmds)
         .ToggleSection { key } => toggle_section(mut s, key)
         .MoreArchives => if more_archives(s) { s.archive_limit += ARCHIVE_PAGE }
         .Workspace { id, tab } => {
@@ -379,16 +382,13 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     move cmds
 }
 
-fn content_id() -> ui.Id {
-    ui.key("root").child("content")
-}
-
 fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
         content(s, mut v)
         file_transfer_controls(s, mut v)
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
+        if s.menu == .Grouping { grouping_menu(s, mut v) }
         if s.menu == .BotEditor { bot_form_view(s, mut v) }
         if s.menu == .AddProject { project_sheet(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
@@ -492,6 +492,6 @@ fn composition_blocks(m: Msg) -> bool {
     if m is .NewTab { action, .. } { return !(action is .Edit) }
     if m is .Find { action, .. } { return !(action is .Edit) }
     if m is .GoToLine { action, .. } { return !(action is .Edit) }
-    m is .Send || m is .Start || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
+    m is .Send || m is .Start || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .SidebarMenu || m is .Mode || m is .Bot ||
     m is .ManageProjects || m is .Settings { action: .Open } || m is .ProjectSetup || m is .NewBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

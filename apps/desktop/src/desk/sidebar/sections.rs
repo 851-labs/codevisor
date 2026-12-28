@@ -2,6 +2,7 @@ use super::{
     Desk,
     drag::Target,
     groups::{Id, PAGE},
+    roster,
 };
 use crate::profile::ServerState;
 use desktop_core::{
@@ -29,6 +30,7 @@ impl Placement {
 
 pub(in crate::desk) struct SectionState {
     pub(super) data: Sections,
+    pub(super) roster: Option<roster::Scope>,
     device: Uuid,
     read: Option<Task<()>>,
     refresh_pending: bool,
@@ -52,6 +54,7 @@ impl Default for SectionState {
     fn default() -> Self {
         Self {
             data: Sections::default(),
+            roster: None,
             device: Uuid::new_v4(),
             read: None,
             refresh_pending: false,
@@ -79,33 +82,29 @@ impl Desk {
 
     pub(super) fn load_sections(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
+        let scope = self.roster_scope();
         self.sections.refresh_pending = false;
         self.sections.read = Some(run(
             cx,
-            async move { Sections::load(&client, Namespace::Workspaces).await },
+            async move {
+                let data = Sections::load(&client, Namespace::Workspaces);
+                Ok(tokio::join!(data, roster::load(&client, scope)))
+            },
             |this, result, cx| {
                 this.sections.read = None;
-                match result {
-                    Ok(data) => {
-                        this.sections.data = data;
-                        this.sections.ready = true;
-                        cx.emit(crate::desk::fleet::PeerUpdate::Sidebar);
-                    }
-                    Err(error) => {
-                        this.sections.ready = false;
-                        eprintln!("Could not load workspace sections: {error}");
-                    }
+                let (data, roster) = result.unwrap_or_else(|error| (Err(error), None));
+                this.sections.ready = data.is_ok();
+                match data {
+                    Ok(data) => this.sections.data = data,
+                    Err(error) => eprintln!("Could not load workspace sections: {error}"),
+                }
+                let changed = this.update_roster(roster, cx);
+                if changed || this.sections.ready {
+                    cx.emit(crate::desk::fleet::PeerUpdate::Sidebar);
                 }
                 this.resume_sections(cx);
             },
         ));
-    }
-
-    pub(super) fn unambiguous_member(&self, id: &str, cx: &gpui::App) -> bool {
-        !self.sidebar_desks(cx).any(|desk| {
-            desk.client.connection_id() != self.client.connection_id()
-                && desk.nav.workspace(id).is_some()
-        })
     }
 
     pub(super) fn editable(&self) -> bool {

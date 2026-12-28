@@ -38,9 +38,14 @@ pub(super) fn indicator(status: AgentPaneStatus, subject: &'static str, cx: &App
             .aria_label("Working")
             .tooltip(|window, cx| Tooltip::new("Working").build(window, cx))
             .child(working(cx)),
-        AgentPaneStatus::Unread => slot
-            .aria_label("Unread")
-            .child(dot.size(px(10.)).bg(cx.theme().primary)),
+        AgentPaneStatus::Unread => {
+            slot.aria_label("Unread")
+                .child(dot.size(px(10.)).bg(if cx.theme().is_dark() {
+                    gpui::rgb(0x28b8ff).into()
+                } else {
+                    cx.theme().primary
+                }))
+        }
         AgentPaneStatus::ActionRequired => slot
             .aria_label("Action required")
             .tooltip(move |window, cx| {

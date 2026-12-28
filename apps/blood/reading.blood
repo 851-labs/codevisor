@@ -12,6 +12,7 @@ struct Reading {
     visible: bool = false
     revealed: u64 = 0
     sidebar: str = ""
+    grouping: SidebarGrouping = .Flat
     pinned: bool = false
     opening_bottom: Option<f32> = .None
 }
@@ -152,9 +153,11 @@ fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> b
         if !w.archived && s.tab is .Some(j) && s.tab != tab_seats(s, i, true)[0].tab { w.tabs[j].id } else { w.id }
     } else { "new" }
     let pinned = !s.bots && s.workspace is .Some(i) && has_pin(s.navigation.pinned, s.navigation.workspaces[i].id)
-    if reading.sidebar == key && reading.pinned == pinned { return false }
+    let grouping = sidebar_grouping(s)
+    if reading.sidebar == key && reading.pinned == pinned && reading.grouping == grouping { return false }
     let .Some(changed) = reveal_row(port, key, 8.0, false, mut scene) else { return false }
     reading.pinned = pinned
+    reading.grouping = grouping
     reading.sidebar = key.clone()
     changed
 }

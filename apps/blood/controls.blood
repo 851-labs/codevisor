@@ -180,6 +180,10 @@ priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool
     }
 }
 
+fn content_id() -> ui.Id {
+    ui.key("root").child("content")
+}
+
 fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
     let side = panel_surface(s.colors, drawer, mut v)
     v.col("sidebar", ui.Box { w: .Fixed(270.0), h: .Fill, style: side }) { mut v =>
@@ -202,6 +206,7 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
         if s.bots { bot_list(s, mut v) } else { workspace_list(s, mut v) }
         updates_footer(s, mut v)
     }
+    if !s.bots { v.on_input(|move event| sidebar_context(move event)) }
 }
 
 fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {

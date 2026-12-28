@@ -181,15 +181,12 @@ impl Desk {
             let show_machine = machine_details && !listing.names_machine(group);
             let enter = elements.is_empty() && listing.new_chat_selected;
             let keys = frame.row(Key::Header(group.id.clone()), enter, cx);
-            elements.push(self.section_header(group, keys, cx));
-            for (row_index, item) in listing.visible_rows(group).enumerate() {
+            elements.push(self.section_header(group, elements.is_empty(), keys, cx));
+            for item in listing.visible_rows(group) {
                 let focused = item.selected;
                 let depth = item.depth;
                 let indent = (depth.min(6) + usize::from(group.id.nested())) as f32 * INDENT;
-                let position = |line: Stateful<Div>| {
-                    line.when(row_index > 0, |row| row.mt(px(1.)))
-                        .ml(px(indent))
-                };
+                let position = |line: Stateful<Div>| line.mt(px(1.)).ml(px(indent));
                 let workspace = match item.entry {
                     groups::Entry::Saved(saved) => {
                         let show_project = !matches!(group.id, Id::Project(_))

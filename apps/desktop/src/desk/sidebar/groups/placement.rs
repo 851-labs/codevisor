@@ -19,11 +19,10 @@ impl<'a> MainGroups<'a> {
     pub fn new(
         sources: &[Source<'a>],
         state: &'a ServerState,
+        grouping: Grouping,
         expand_all: bool,
         saved: usize,
     ) -> Self {
-        let machines = sources.len() + saved;
-        let grouping = state.effective_grouping(machines);
         let title = match grouping {
             Grouping::Flat => "Workspaces",
             Grouping::Project => "Projects",
@@ -37,7 +36,7 @@ impl<'a> MainGroups<'a> {
             } else {
                 grouping
             },
-            single_machine: machines == 1,
+            single_machine: sources.len() + saved == 1,
             profiles: HashMap::new(),
             projects: HashMap::new(),
             primary: HashMap::new(),
@@ -124,7 +123,7 @@ impl<'a> MainGroups<'a> {
                     Id::SandboxProfile(profile.profile_id.clone()),
                     profile.name.as_str(),
                 ),
-                None => (Id::Machine(machine.id.clone()), machine.name.as_str()),
+                None => (Id::Machine(machine.id.clone()), source.machine_title()),
             },
             (Grouping::Project, Some(id)) => {
                 let project = self.projects.get(&(machine.id.as_str(), id)).copied();
@@ -198,15 +197,8 @@ impl<'a> MainGroups<'a> {
         &mut self.nested[i]
     }
 
-    pub fn append(mut self, groups: &mut Vec<Group<'a>>, show_list: bool) {
-        if show_list
-            || !self.list.roots.is_empty()
-            || !self.list.saved.is_empty()
-            || !self.nested.is_empty()
-            || self.list.closed
-        {
-            groups.push(self.list);
-        }
+    pub fn append(mut self, groups: &mut Vec<Group<'a>>) {
+        groups.push(self.list);
         if !self.state.group_order.is_empty() {
             let rank: HashMap<_, _> = self
                 .state
@@ -223,6 +215,16 @@ impl<'a> MainGroups<'a> {
             });
         }
         groups.extend(self.nested);
+    }
+}
+
+impl Source<'_> {
+    fn machine_title(&self) -> &str {
+        if self.local.is_some() && self.machine.platform == "darwin" {
+            "This Mac"
+        } else {
+            &self.machine.name
+        }
     }
 }
 

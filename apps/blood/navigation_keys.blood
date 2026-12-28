@@ -26,9 +26,7 @@ fn workspace_rows(s: State, i: u64) -> WorkspaceRows {
         return WorkspaceRows { expanded, archived: true, visible, selected: .None }
     }
     let key = workspace_section(s.navigation, i)
-    let expanded = for item in s.collapsed {
-        if item == key { break false }
-    } else { true }
+    let expanded = section_open(s, key) && section_open(s, sidebar_group(s, i))
     let current = s.workspace == .Some(i)
     WorkspaceRows { expanded, visible: expanded || current, selected: if current { s.tab } else { .None } }
 }
@@ -45,25 +43,33 @@ fn toggle_section(mut s: State, key: str) {
             return
         }
     }
-    if section_title(s.navigation, key).is_empty() { return }
+    for section in sidebar_sections(s) {
+        if section.key == key {
+            s.collapsed.push(key.clone())
+            return
+        }
+    }
     for i in 0..s.navigation.workspaces.len() {
-        if workspace_section(s.navigation, i) == key {
+        if sidebar_group(s, i) == key {
             s.collapsed.push(key.clone())
             return
         }
     }
 }
 
-fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, mut v: ui.View<Msg>) {
+@derive(Copy, Eq) enum HeaderPosition { First, Following, Bot }
+
+fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, position: HeaderPosition, mut v: ui.View<Msg>) {
     let hover = !section.is_empty() && v.hover_within(workspace_list_id(s).index(i))
-    let pad = ui.Insets { left: 12.0, right: 12.0, top: 11.0, bottom: 5.0 }
-    v.row_ix(i, ui.Box { h: .Fixed(31.0), align: .Center, pad }) { mut v =>
+    let top: f32 = if position == .Following { 12.0 } else { 11.0 }
+    let pad = ui.Insets { left: 12.0, right: 12.0, top, bottom: if position == .Bot { 5.0 } else { 4.0 } }
+    v.row_ix(i, ui.Box { h: .Fixed(top + 20.0), align: .Center, pad }) { mut v =>
         if !section.is_empty() {
             if s.bots { v.on_click(.Bot { action: .Toggle { section: section.clone() } }) }
             else { v.on_click(.ToggleSection { key: section.clone() }) }
             v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
         }
-        compact(mut v, "name", title, 11.0, ui.FACE_SEMIBOLD, 204.0, s.colors.panel_heading)
+        compact(mut v, "name", title, 11.0, ui.FACE_SEMIBOLD, 204.0, sidebar_heading_color(s.colors))
         if hover {
             v.spacer("gap", .Fill, .Fill)
             weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 11.0, 16.0, 2, s.colors.subtitle)
@@ -124,7 +130,7 @@ priv fn sidebar_step(s: State, next: bool) -> Stop {
     let current = Stop { workspace: s.workspace, tab: if is_archive(s) { .None } else { s.tab } }
     let last = Stop {}
     let found = s.workspace is .None
-    for i in workspace_order(s.navigation) {
+    for i in sidebar_order(s) {
         let rows = workspace_rows(s, i)
         if !rows.visible { continue }
         for seat in tab_seats(s, i, true) {

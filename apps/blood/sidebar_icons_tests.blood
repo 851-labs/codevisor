@@ -1,0 +1,63 @@
+namespace codevisor
+
+priv fn icon_bytes(n: u64) -> Vec<u8> {
+    let bytes = Vec.with_capacity<u8>(n)
+    for _ in 0..n { bytes.push(255u8) }
+    move bytes
+}
+
+test "Only referenced sidebar masks count toward the texture budget" {
+    let nav = Navigation {}
+    for i in 0..12 {
+        nav.harnesses.push("model-${i}")
+        nav.artwork.push(icon_bytes(1024))
+    }
+    let home = Tab { id: "main", title: "Working", harness: "model-11" }
+    nav.workspaces.push(Workspace {
+        id: "one", name: "One", project: "One", home: .Some(home.clone())
+        tabs: [home.clone(), Tab { id: "file:a", title: "File", kind: "file", art: 1 }]
+    })
+    nav.files = [icon_bytes(1024)]
+    nav.dark_files = [icon_bytes(4096)]
+    let light = sidebar_art(nav, Stop {}, false)
+    assert light.len() == 2
+    assert !light[0].file && light[0].index == 11
+    assert light[1].file && light[1].index == 0
+    let dark = sidebar_art(nav, Stop {}, true)
+    assert dark.len() == 1 && dark[0] == light[0]
+    nav.dark_files = [[]]
+    assert sidebar_art(nav, Stop {}, true).len() == 2
+}
+
+test "Selected file and workspace get tint slots in an overflowing sidebar" {
+    let nav = Navigation { files: [icon_bytes(1024)] }
+    for i in 0..10 {
+        nav.harnesses.push("agent-${i}")
+        nav.artwork.push(icon_bytes(1024))
+        nav.workspaces.push(Workspace {
+            id: "w-${i}", name: "Workspace", project: "Project"
+            home: .Some(Tab { id: "main-${i}", title: "Chat", harness: "agent-${i}" })
+        })
+    }
+    nav.workspaces[9].tabs.push(Tab { id: "file:m", title: "Readme", kind: "file", art: 1 })
+    let keys = sidebar_art(nav, Stop { workspace: .Some(9), tab: .Some(0) }, true)
+    assert keys.len() == SIDEBAR_MASK_LIMIT
+    assert keys[0].file && keys[0].index == 0
+    assert !keys[1].file && keys[1].index == 9
+    assert !keys[2].file && keys[2].index == 0
+}
+
+test "Unknown and full color sidebar icons never become tinted templates" {
+    let nav = Navigation { harnesses: ["known"], files: [icon_bytes(4096)] }
+    let single = Workspace {
+        id: "a", name: "One", project: "P"
+        home: .Some(Tab { id: "a", title: "Main", harness: "known" })
+        tabs: [
+            Tab { id: "file:a", title: "Logo", kind: "file", art: 1 },
+            Tab { id: "file:b", title: "File", kind: "file", art: 22 },
+            Tab { id: "other", title: "Side", harness: "unknown" }
+        ]
+    }
+    nav.workspaces.push(move single)
+    assert sidebar_art(nav, Stop { workspace: .Some(50) }, true).is_empty()
+}

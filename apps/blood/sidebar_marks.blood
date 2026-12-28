@@ -51,15 +51,15 @@ priv fn status_color(colors: Palette, status: str) -> u32 {
     colors.secondary_label
 }
 
-fn subtitle(w: Workspace) -> str {
-    if w.handle.is_empty() || w.handle == w.project || w.handle == w.name { return w.project.clone() }
-    if w.project.is_empty() { return w.handle.clone() }
-    "${w.project} · ${w.handle}"
+fn subtitle(w: Workspace, grouped: bool = false) -> str {
+    let project = if grouped { "" } else if !w.project_title.is_empty() { w.project_title } else { w.project }
+    if w.handle.is_empty() || w.handle == project || w.handle == w.name { return project.clone() }
+    if project.is_empty() { return w.handle.clone() }
+    "${project} · ${w.handle}"
 }
 
-fn workspace_subtitle(colors: Palette, w: Workspace, status: str, room: f32, mut v: ui.View<Msg>) {
-    let text = subtitle(w)
-    let secondary = colors.secondary_label
+fn workspace_subtitle(colors: Palette, w: Workspace, status: str, text: str, room: f32, selected: bool, mut v: ui.View<Msg>) {
+    let secondary = sidebar_detail(colors, selected)
     if status.is_empty() {
         truncated(mut v, "project", text, 10.0, ui.FACE_MEDIUM, room, secondary)
         return
@@ -101,7 +101,7 @@ fn indicator(s: State, mark: str, mut v: ui.View<Msg>) -> bool {
     }
     if mark == "error" || mark == "unread" || mark == "actionRequired" {
         let side: f32 = if mark == "error" { 8.0 } else { 10.0 }
-        let color = if mark == "unread" { colors.action } else { colors.destructive }
+        let color = if mark == "unread" { if colors.dark { 0x28b8ff } else { colors.action } } else { colors.destructive }
         let ring = mark == "actionRequired"
         let style = v.style(ui.Style {
             radius: side * 0.5
