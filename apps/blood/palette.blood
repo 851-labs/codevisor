@@ -72,6 +72,8 @@ struct Palette {
     tool: u32 = 0xefefef
     tool_detail: u32 = 0x494949
     code: u32 = 0xf0f0f0
+    fence: u32 = 0xf0f0f0
+    fence_rule: u32 = 0xd8d8d8
     code_button: u32 = 0x797979
     number: u32 = 0x005cc5
     string: u32 = 0x032f62
@@ -157,6 +159,8 @@ fn palette(dark: bool) -> Palette {
         tool: 0x2f303b
         tool_detail: 0xd4d4de
         code: 0x30313c
+        fence: 0x2f313c
+        fence_rule: 0x43454f
         code_button: 0xb6b6bc
         number: 0x79b8ff
         string: 0x9ecbff

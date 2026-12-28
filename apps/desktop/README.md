@@ -20,6 +20,8 @@ On Linux, a virtual GPU can produce a black window even after the server connect
 
 Build from the full checkout. Terminal fonts and harness marks are compiled from existing assets in apps/ios and packages/swift. Install Node, rustup and the native build tools for the platform. The client pins its own Rust toolchain. The source highlighter uses C++17 and the existing Tree-sitter grammars, queries and themes in `packages/swift`. Cargo builds the grammars separately so UI and theme changes can reuse the compiled parsers.
 
+Fenced code in assistant replies uses the same highlighter as the editor. Each rendered document can highlight up to 16 labeled blocks, 64 KiB of source and 4,096 color spans. In ordinary chats, scroll horizontally to read long lines or use Find in chat to reveal a match. The Copy button stays visible and copies the entire block.
+
 - macOS requires Xcode and its command line tools.
 - Windows requires MSVC C++ build tools, the Windows SDK and WebView2.
 - Linux requires a C/C++ toolchain, pkg-config, clang, GTK 3, WebKitGTK 4.1, libsoup 3, Vulkan, X11/XCB, Wayland, fontconfig, libxkbcommon, ALSA and D-Bus development libraries.

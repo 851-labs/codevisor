@@ -82,6 +82,7 @@ enum Msg {
     PasteDraft { line: DraftLine }
     DraftKey { line: DraftLine, key: DraftKey }
     CopyCode { text: str }
+    PanFence { pan: FencePosition }
     CopyFence { target: FenceTarget, text: str }
     ClearFenceCopy { generation: u64 }
     Follow { route: str, href: str }
@@ -155,6 +156,7 @@ struct State {
     sources: SourceShelf = SourceShelf {}
     activity: Activity = Activity {}
     copies: FenceCopies = FenceCopies {}
+    fence_offsets: Vec<FencePosition> = []
     highlight: Option<Highlight> = .None
     reveal_generation: u64 = 0
     jump_visible: bool = false
@@ -231,6 +233,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.jump_requested = true
             }
         }
+        .PanFence { pan } => remember_fence_pan(mut s.fence_offsets, pan)
         .ClearFenceCopy { generation } => expire_copy(mut s.copies, generation)
         .CopyCode { .. } | .CopyFence { .. } => {
             if s.menu is .File { dismiss_menu(mut s, mut cmds) }

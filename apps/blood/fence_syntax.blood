@@ -1,0 +1,190 @@
+namespace codevisor
+
+priv const FENCE_LIMIT: u64 = 32
+priv const FENCE_BYTES: u64 = 65_536
+
+struct FenceEntry {
+    request: Option<SyntaxKey>
+    peer: bool
+    label: str
+    code: str
+    spans: Vec<SourceSpan> = []
+}
+
+@derive(Copy, Eq) struct FencePage {
+    route: u64
+    rows: u64
+    cursor: u64
+    pending: bool
+}
+
+@derive(Eq) struct FenceScope {
+    generation: u64
+    active: Option<FencePage>
+    peer: Option<FencePage>
+}
+
+@derive(Copy, Eq) struct FenceContent {
+    active: Option<u64> = .None
+    peer: Option<u64> = .None
+}
+
+struct FenceCache {
+    revision: u64 = 0
+    serial: u64 = 0
+    scope: Option<FenceScope> = .None
+    content: FenceContent = FenceContent {}
+    entries: Vec<FenceEntry> = []
+    empty: Vec<SourceSpan> = []
+}
+
+fn fence_tokens(s: State, label: str, code: str) -> view Vec<SourceSpan> from { s } {
+    if !s.sources.fences.entries.is_empty() && fence_index(s.sources.fences.entries, fence_label(label), code) is .Some(i) {
+        return s.sources.fences.entries[i].spans
+    }
+    s.sources.fences.empty
+}
+
+fn invalidate_fence_syntax(mut shelf: SourceShelf) {
+    shelf.fences.scope = .None
+}
+
+fn refresh_fence_syntax(mut s: State) -> bool {
+    let scope = fence_scope(s)
+    if s.sources.fences.scope is .Some(current) && current == scope { return false }
+    let content = fence_content(s, scope)
+    s.sources.fences.scope = .Some(move scope)
+    let previous = s.sources.fences.content
+    if content == previous { return false }
+    s.sources.fences.content = content
+    if content.active == previous.peer && content.peer == previous.active {
+        for i in 0..s.sources.fences.entries.len() {
+            s.sources.fences.entries[i].peer = !s.sources.fences.entries[i].peer
+        }
+        return false
+    }
+    rebuild_fences(mut s, content)
+}
+
+fn next_fence_request(cache: FenceCache, peer: bool) -> Option<SyntaxRequest> {
+    for entry in cache.entries {
+        if entry.peer == peer && entry.request is .Some(key) {
+            return .Some(SyntaxRequest { key, name: entry.label.clone(), text: entry.code.clone() })
+        }
+    }
+    .None
+}
+
+fn accept_fence_syntax(mut cache: FenceCache, key: SyntaxKey, move spans: Vec<SourceSpan>) -> bool {
+    for i in 0..cache.entries.len() {
+        if cache.entries[i].request != .Some(key) { continue }
+        let changed = !spans.is_empty()
+        cache.entries[i].request = .None
+        cache.entries[i].spans = move spans
+        if changed { cache.revision += 1 }
+        return changed
+    }
+    false
+}
+
+priv fn fence_scope(s: State) -> FenceScope {
+    let scope = FenceScope { generation: s.generation, active: fence_page(s.reader), peer: .None }
+    if s.split is .Some(pair) && fence_page(pair.peer) is .Some(page) && split_peer(s) is .Some {
+        scope.peer = .Some(page)
+    }
+    move scope
+}
+
+priv fn fence_page(reader: Reader) -> Option<FencePage> {
+    if reader.superseded || reader.blank is .Some || reader.raster || reader.wanted.is_empty() { return .None }
+    let .Some(page) = reader.reply else { return .None }
+    if !page.ok || page.route != reader.wanted || page.document is .Some || page.lines.is_empty() { return .None }
+    .Some(FencePage { route: ui.Stamp.stamp(page.route), rows: page.lines.len(), cursor: page.cursor, pending: reader.pending })
+}
+
+priv fn fence_content(s: State, scope: FenceScope) -> FenceContent {
+    let content = FenceContent {}
+    if scope.active is .Some && s.reader.reply is .Some(page) { content.active = fence_stamp(page) }
+    if scope.peer is .Some && s.split is .Some(pair) && pair.peer.reply is .Some(page) {
+        content.peer = fence_stamp(page)
+    }
+    content
+}
+
+priv fn fence_stamp(page: Reply) -> Option<u64> {
+    let stamp: Option<u64> = .None
+    for line in page.lines {
+        if fence_candidate(line) { stamp = .Some(ui.stamp_mix(stamp ?? 0u64, ui.Stamp.stamp(line.text))) }
+    }
+    stamp
+}
+
+priv fn fence_candidate(line: Line) -> bool {
+    if line.user || line.notice || !line.marker.is_empty() || line.text.len() > FENCE_BYTES { return false }
+    line.text.contains("```") || line.text.contains("~~~")
+}
+
+priv struct FenceScan {
+    previous: Vec<FenceEntry>
+    entries: Vec<FenceEntry> = []
+    serial: u64
+}
+
+priv fn rebuild_fences(mut s: State, content: FenceContent) -> bool {
+    let previous = std.mem.replace(mut s.sources.fences.entries, [])
+    let scan = FenceScan { previous: move previous, serial: s.sources.fences.serial }
+    let shared = content.active is .Some && content.peer is .Some
+    if content.active is .Some && s.reader.reply is .Some(page) { scan.collect(page, false, shared) }
+    if content.peer is .Some && s.split is .Some(pair) && pair.peer.reply is .Some(page) {
+        scan.collect(page, true, shared)
+    }
+    s.sources.fences.serial = scan.serial
+    s.sources.fences.entries = move scan.entries
+    for entry in scan.previous {
+        if !entry.spans.is_empty() {
+            s.sources.fences.revision += 1
+            return true
+        }
+    }
+    false
+}
+
+priv fn FenceScan.collect(mut scan: FenceScan, page: Reply, peer: bool, shared: bool) {
+    let slots = if shared { FENCE_LIMIT / 2 } else { FENCE_LIMIT }
+    let bytes = if shared { FENCE_BYTES / 2 } else { FENCE_BYTES }
+    let row = page.lines.len()
+    while row > 0 {
+        row -= 1
+        let line = page.lines[row]
+        if !fence_candidate(line) { continue }
+        let blocks = answer_blocks(line.text)
+        for block in blocks {
+            if block.kind != .Fence || block.text.is_empty() || block.label == "CODE" { continue }
+            let size = block.text.len() + block.label.len()
+            if size > bytes || fence_index(scan.entries, block.label, block.text) is .Some { continue }
+            scan.retain(block, peer)
+            slots -= 1
+            bytes -= size
+            if slots == 0 || bytes == 0 { return }
+        }
+    }
+}
+
+priv fn FenceScan.retain(mut scan: FenceScan, block: AnswerBlock, peer: bool) {
+    if fence_index(scan.previous, block.label, block.text) is .Some(i) {
+        let entry = scan.previous.remove(i) catch { NotFound {} => return }
+        entry.peer = peer
+        scan.entries.push(move entry)
+        return
+    }
+    scan.serial += 1
+    let key = SyntaxKey { target: .Fence, serial: scan.serial, revision: 0 }
+    scan.entries.push(FenceEntry { request: .Some(key), peer, label: block.label.clone(), code: block.text.clone() })
+}
+
+priv fn fence_index(entries: Vec<FenceEntry>, label: str, code: str) -> Option<u64> {
+    for i in 0..entries.len() {
+        if entries[i].label == label && entries[i].code == code { return .Some(i) }
+    }
+    .None
+}

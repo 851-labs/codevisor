@@ -1,0 +1,181 @@
+namespace codevisor
+
+priv fn fence_state(move lines: Vec<Line>) -> State {
+    let home = Tab { id: "main", title: "Chat", folder: "tree:0" }
+    let workspace = Workspace { id: "w", name: "Notes", project: "Test", home: .Some(move home) }
+    let s = State { navigation: Navigation { workspaces: [move workspace] } }
+    assert place_page(mut s, Reply { ok: true, route: "main", lines: move lines })
+    move s
+}
+
+priv fn fence_row(text: str) -> Line {
+    Line { user: false, message: "answer", text: text.clone() }
+}
+
+priv fn fence_result(job: SyntaxRequest) -> SourceSyntax {
+    let token = SourceSpan { start: 0, end: job.text.len(), light: 0x01005cc5, dark: 0x0179b8ff }
+    SourceSyntax { key: .Some(job.key), spans: [token] }
+}
+
+test "reply syntax uses rendered fence bodies and distinguishes languages with identical text" {
+    let body = "  café\n  return  "
+    let first = "Before\r\n~~~~sWiFt title=demo\r\n  café\r\n  return  \r\n~~~~"
+    let second = "```js\n${body}\n```\n~~~SWIFT\n${body}\n~~~"
+    let ignored = "~~~py\nskip\n~~~"
+    let s = fence_state([
+        Line { user: true, text: ignored.clone() },
+        Line { user: false, notice: true, text: ignored.clone() },
+        Line { user: false, marker: "thread", text: ignored.clone() },
+        fence_row("~~~swift\n~~~\n~~~\nno label\n~~~"),
+        fence_row("${first}\n${second}")
+    ])
+    assert !refresh_fence_syntax(mut s)
+    assert fence_tokens(s, "Swift", body).is_empty()
+    let .Some(swift) = next_syntax_request(s, false) else { assert false; return }
+    assert swift.name == "SWIFT" && swift.text == body
+    let token = SourceSpan { start: 2, end: 7, light: 0x01d73a49, dark: 0x01f97583 }
+    assert accept_syntax(mut s.sources, SourceSyntax { key: .Some(swift.key), spans: [token] })
+    assert fence_tokens(s, " swift title=demo", body) == [token]
+    assert fence_tokens(s, "SWIFT", "  café\n  return").is_empty()
+    assert fence_tokens(s, "js", body).is_empty()
+
+    let .Some(js) = next_syntax_request(s, false) else { assert false; return }
+    assert js.name == "JS" && js.text == body
+    assert accept_syntax(mut s.sources, fence_result(js))
+    assert fence_tokens(s, "Js", body)[0].end == body.len()
+    assert fence_tokens(s, "SWIFT", body) == [token]
+    assert next_syntax_request(s, false) is .None
+}
+
+test "same-id and same-length replacements retire pending syntax before a late reply can publish" {
+    let s = fence_state([fence_row("~~~js\nlet a = 1\n~~~")])
+    let queue = SyntaxQueue {}
+    let jobs = std.sync.Channel.new<SyntaxRequest>(1)
+    let results = std.sync.Channel.new<SourceSyntax>(1)
+    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.release(move results)
+    assert !queue.tick(mut s, jobs, results)
+    let .Ok(old) = jobs.try_recv() else { assert false; return }
+    assert old.text == "let a = 1"
+
+    s.reader.reply = .Some(Reply { route: "main", ok: true, lines: [fence_row("~~~js\nlet b = 1\n~~~")] })
+    invalidate_fence_syntax(mut s.sources)
+    assert !queue.tick(mut s, jobs, results) && jobs.try_recv() is .Err
+    assert results.try_send(fence_result(old)) is .Ok
+    assert !queue.tick(mut s, jobs, results)
+    assert s.sources.fences.revision == 0 && fence_tokens(s, "js", old.text).is_empty()
+
+    let .Ok(current) = jobs.try_recv() else { assert false; return }
+    assert current.text == "let b = 1"
+    assert results.try_send(fence_result(current)) is .Ok
+    assert queue.tick(mut s, jobs, results)
+    let revision = s.sources.fences.revision
+    assert revision > 0 && !fence_tokens(s, "js", current.text).is_empty()
+    s.colors = palette(!s.colors.dark)
+    invalidate_fence_syntax(mut s.sources)
+    assert !queue.tick(mut s, jobs, results) && jobs.try_recv() is .Err
+    assert s.sources.fences.revision == revision
+
+    s.workspace = .None
+    request(mut s)
+    assert queue.tick(mut s, jobs, results) && jobs.try_recv() is .Err
+    assert s.sources.fences.revision > revision && fence_tokens(s, "JS", current.text).is_empty()
+}
+
+test "editing a split file alternates with reply fences and focus changes keep in-flight code" {
+    let s = twin_state(true)
+    let answer = fence_row("~~~swift\nlet a = 1\n~~~\n~~~swift\nlet b = 2\n~~~")
+    s.reader.reply = .Some(Reply { ok: true, route: "main", lines: [move answer] })
+    assert focus_other(mut s, false)
+    let queue = SyntaxQueue {}
+    let jobs = std.sync.Channel.new<SyntaxRequest>(1)
+    let results = std.sync.Channel.new<SourceSyntax>(1)
+    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.release(move results)
+    assert !queue.tick(mut s, jobs, results)
+    let .Ok(file) = jobs.try_recv() else { assert false; return }
+    assert file.name == "Beta.txt"
+    edit_source(mut s, "draft ")
+    assert !queue.tick(mut s, jobs, results) && jobs.try_recv() is .Err
+    assert results.try_send(fence_result(file)) is .Ok
+    assert !queue.tick(mut s, jobs, results)
+    let .Ok(first) = jobs.try_recv() else { assert false; return }
+    assert first.name == "SWIFT" && first.text == "let a = 1"
+    assert results.try_send(fence_result(first)) is .Ok
+    assert queue.tick(mut s, jobs, results)
+
+    let .Ok(edited) = jobs.try_recv() else { assert false; return }
+    assert edited.name == "Beta.txt" && edited.text.starts_with("draft ")
+    s.sources.docs[0].name = "Beta.swift"
+    assert results.try_send(fence_result(edited)) is .Ok
+    assert !queue.tick(mut s, jobs, results)
+    let .Ok(second) = jobs.try_recv() else { assert false; return }
+    assert second.text == "let b = 2"
+    assert focus_other(mut s, false)
+    assert results.try_send(fence_result(second)) is .Ok
+    assert queue.tick(mut s, jobs, results)
+    assert !fence_tokens(s, "swift", first.text).is_empty()
+    assert !fence_tokens(s, "swift", second.text).is_empty()
+
+    let .Ok(renamed) = jobs.try_recv() else { assert false; return }
+    assert renamed.name == "Beta.swift" && renamed.text == edited.text
+    assert results.try_send(fence_result(renamed)) is .Ok
+    assert queue.tick(mut s, jobs, results) && jobs.try_recv() is .Err
+    assert s.sources.docs[0].syntax.current(s.sources.docs[0])
+}
+
+test "headless syntax fills the split editor and every fence including settled native misses" {
+    let s = twin_state(true)
+    let answer = fence_row("~~~Swift\nlet café = 42\n~~~\n~~~swift\nlet y = 3\n~~~\n~~~unknown-language\nplain\n~~~")
+    s.reader.reply = .Some(Reply { ok: true, route: "main", following: true, lines: [move answer] })
+    provide { SyntaxHost } { prepare_source_syntax(mut s) }
+    assert s.sources.docs[0].syntax.current(s.sources.docs[0])
+    assert next_syntax_request(s, false) is .None
+    assert fence_tokens(s, "unknown-language", "plain").is_empty()
+    if std.os.windows() {
+        assert fence_tokens(s, "swift", "let café = 42").is_empty()
+        return
+    }
+    let number = SourceSpan { start: 12, end: 14, light: 0x01005cc5, dark: 0x0179b8ff }
+    let matched = false
+    for span in fence_tokens(s, "swift", "let café = 42") {
+        if span == number { matched = true }
+    }
+    assert matched && !fence_tokens(s, "SWIFT", "let y = 3").is_empty()
+    let revision = s.sources.fences.revision
+    provide { SyntaxHost } { prepare_source_syntax(mut s) }
+    assert s.sources.fences.revision == revision
+}
+
+test "fence capacity favors recent replies and settled misses do not requeue" {
+    let lines = Vec.new<Line>()
+    for i in 0..33 { lines.push(fence_row("~~~js\nvalue ${i}\n~~~")) }
+    let s = fence_state(move lines)
+    assert !refresh_fence_syntax(mut s)
+    for i in 0..32 {
+        let .Some(job) = next_syntax_request(s, false) else { assert false; return }
+        let index = 32u64 - i
+        assert job.text == "value ${index}"
+        assert !accept_syntax(mut s.sources, SourceSyntax { key: .Some(job.key) })
+    }
+    invalidate_fence_syntax(mut s.sources)
+    assert !refresh_fence_syntax(mut s) && next_syntax_request(s, false) is .None
+    assert s.sources.fences.revision == 0
+}
+
+test "the fence byte budget includes UTF8 source and labels without truncating a job" {
+    let code = std.text.repeat("é", 16_383)
+    let s = fence_state([
+        fence_row("~~~js\nold\n~~~"),
+        fence_row("~~~py\n${code}\n~~~"),
+        fence_row("~~~js\n${code}\n~~~")
+    ])
+    assert !refresh_fence_syntax(mut s)
+    for name in ["JS", "PY"] {
+        let .Some(job) = next_syntax_request(s, false) else { assert false; return }
+        assert job.name == name && job.text == code
+        assert accept_syntax(mut s.sources, fence_result(job))
+    }
+    assert next_syntax_request(s, false) is .None
+    assert fence_tokens(s, "js", "old").is_empty()
+}

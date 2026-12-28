@@ -2,6 +2,7 @@ namespace codevisor
 
 struct SourceShelf {
     docs: Vec<SourceFile> = []
+    fences: FenceCache = FenceCache {}
     serial: u64 = 0
     interaction: SourceInteraction = SourceInteraction {}
     save: Option<SourceSave> = .None

@@ -16,6 +16,7 @@ desktop-browser = { path = "../browser" }
 desktop-core.workspace = true
 desktop-icons.workspace = true
 desktop-media.workspace = true
+desktop-syntax = { path = "../syntax" }
 anyhow.workspace = true
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 desktop-ui.workspace = true
