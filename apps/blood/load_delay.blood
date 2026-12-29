@@ -18,7 +18,9 @@ fn LoadDelay.frame(delay: LoadDelay, s: State, mut scene: ui.Scene<Msg>, now: u6
 
 fn LoadDelay.chat_status(delay: LoadDelay, s: State, mut v: ui.View<Msg>) {
     if s.reader.reply is .Some(reply) && reply.route == s.reader.wanted {
-        let status = if reply.ok { "No text to preview" } else { "Chat unavailable" }
+        let status = if reply.ok { "No text to preview" }
+            else if s.reader.waiting_for_history() && s.reader.stale_reads < CHAT_RETRY_LIMIT { "Refreshing chat…" }
+            else { "Chat unavailable" }
         reader_status(s.colors, status, mut v)
         return
     }

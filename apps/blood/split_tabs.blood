@@ -152,15 +152,17 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
     let .Some(other) = split_peer(s) else { return false }
     let .Some(i) = other.workspace else { return false }
     let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
+    if completed.wanted == pair.peer.wanted { s.histories.restore(mut completed) }
     if completed.wanted == pair.peer.wanted && completed.reply is .Some(page) {
         let w = s.navigation.workspaces[i]
         let .Some(tab) = split_tab(w, other) else { return false }
-        if (!page.ok && !tab.raster) || page.route != tab.id || page.archived || !page.bot_scope.is_empty() ||
+        let delayed = tab.kind == "chat" && completed.waiting_for_history()
+        if (!page.ok && !tab.raster && !delayed) || page.route != tab.id || page.archived || !page.bot_scope.is_empty() ||
            tab.raster != completed.raster || (tab.kind == "file" && !tab.raster && !accept_peer_document(mut s.sources, w, tab, page)) {
             forget_split(mut s.layouts, pair.workspace, pair.selected)
             return false
         }
-        if tab.kind == "chat" && page.ok {
+        if tab.kind == "chat" && page.ok && completed.history_cursor == 0 {
             for j in 0..s.drafts.len() {
                 let draft = s.drafts[j]
                 if draft.workspace != pair.workspace || draft.route != tab.id || !draft.bot_scope.is_empty() { continue }
@@ -168,7 +170,6 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
                 break
             }
         }
-        s.histories.restore(mut completed)
         pair.peer = move completed
     }
     s.split = .Some(move pair)

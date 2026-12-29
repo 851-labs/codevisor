@@ -73,15 +73,23 @@ export async function readChatPage(route, listing, page, options) {
     await checkMachine()
     return result
   }
-  if (earlier) {
-    const { source, reply } = await history.earlier(route, page, earlier.before)
-    pictures.offer(route, source, reply)
-    return { ...reply, links: inspector.links(route, reply.lines) }
-  }
   const floor = frame ? 0 : history.aheadOf(route, page)
   if (floor) {
     await checkMachine()
     return { route: route.id, ok: false, history_floor: floor }
+  }
+  if (earlier) {
+    let result
+    try {
+      result = await history.earlier(route, page, earlier.before)
+    } catch (error) {
+      const newer = history.aheadOf(route, page)
+      if (!newer) throw error
+      await checkMachine()
+      return { route: route.id, ok: false, history_floor: newer }
+    }
+    pictures.offer(route, result.source, result.reply)
+    return { ...result.reply, links: inspector.links(route, result.reply.lines) }
   }
   const positions = !frame && history.eligible(route, page)
   const reply = await chatPage(route, listing, page, { ...options, positions })

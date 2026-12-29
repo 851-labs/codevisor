@@ -259,3 +259,15 @@ test "a delayed history refresh retains the current messages but retires actions
     assert r.history_cursor == 0 && r.stale_reads == 0
     assert r.reply is .Some(ready) && ready.send_ticket() == "queue-next"
 }
+
+test "an earlier history read that advances midflight retires actions without replacing the tail" {
+    let r = read_first_history_batch(Reply { route: "chat", ok: false, history_floor: 59 })
+    assert r.earlier_error && !r.prepended && r.history_cursor == 59
+    let .Some(page) = r.reply else { assert false; return }
+    assert page.history_first == 17 && page.lines.len() == 2 && page.ticket.is_empty()
+    let current = refreshed_chat_tail()
+    current.cursor = 59
+    exchange_history_page(mut r, "chat", move current)
+    assert r.history_cursor == 0 && r.stale_reads == 0
+    assert r.reply is .Some(fresh) && fresh.cursor == 59
+}

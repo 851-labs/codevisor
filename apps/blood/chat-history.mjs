@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { activityTarget } from "./activity.mjs"
-import { answerBodies, visibleBodies } from "./answer-bodies.mjs"
+import { answerBodies, transcriptFingerprint, visibleBodies } from "./answer-bodies.mjs"
 import { publicSource } from "./conversation-visibility.mjs"
 import { conversation, publicSnapshot, verifiedSession } from "./conversation.mjs"
 import { validHistory } from "./delivery-echo.mjs"
@@ -66,19 +66,34 @@ function owner(expected, page) {
   }
 }
 
-function stamp(item) {
-  return [item.id, item.role, item.createdAt]
+function sameItem(known, item) {
+  return known.id === item.id && known.role === item.role && known.createdAt === item.createdAt
 }
 
 function matches(state, identity, page, retained = 0) {
   if (!state || !isDeepStrictEqual(state.owner, identity)) return false
+  if (retained && !page.hasMore && state.first < page.items[0].sequence) return false
   let overlap = false
-  for (const item of page.items) {
+  for (const [i, item] of page.items.entries()) {
     const known = state.items.get(item.sequence)
-    if (known) {
-      if (!isDeepStrictEqual(known, stamp(item))) return false
-      if (item.sequence >= state.tail && item.sequence >= retained) overlap = true
+    if (!known) {
+      if (state.first <= item.sequence && item.sequence < retained) return false
+      continue
     }
+    if (!sameItem(known, item)) return false
+    if (
+      item.sequence <= retained &&
+      i &&
+      known.previous !== undefined &&
+      known.previous !== page.items[i - 1].sequence
+    )
+      return false
+    if (
+      item.sequence < retained &&
+      (known.public !== publicSnapshot(page, i) || known.content !== transcriptFingerprint(item))
+    )
+      return false
+    if (item.sequence >= state.tail && item.sequence >= retained) overlap = true
   }
   return overlap
 }
@@ -89,21 +104,33 @@ function record(state, source, reply) {
     const id = canonicalItem(item.id)
     if (state.ids.has(id) && state.ids.get(id) !== item.sequence) throw changed()
     const known = state.items.get(item.sequence)
-    if (known && !isDeepStrictEqual(known, stamp(item))) throw changed()
+    if (known && !sameItem(known, item)) throw changed()
   }
-  for (const item of source.items) {
+  let previous = state.items.get(reply.history_first)?.previous
+  state.first = Math.min(state.first, reply.history_first)
+  for (const [index, item] of source.items.entries()) {
     if (item.sequence < reply.history_first) continue
     state.ids.set(canonicalItem(item.id), item.sequence)
-    state.items.set(item.sequence, stamp(item))
+    state.items.set(item.sequence, {
+      id: item.id,
+      role: item.role,
+      createdAt: item.createdAt,
+      previous,
+      public: publicSnapshot(source, index),
+      content: transcriptFingerprint(item)
+    })
+    previous = item.sequence
     state.activity.delete(item.id)
   }
+  const boundary = state.items.get(Number(reply.history_request))
+  if (boundary) boundary.previous = previous
   for (const line of reply.lines) {
     if (!line.detail) continue
     const { id, revision } = activityTarget(line.detail)
     state.activity.set(id, { sequence: line.position, revision })
   }
   if (reply.before) state.cursors.add(reply.before)
-  state.cursor = source.eventCursor
+  state.cursor = Math.max(state.cursor, source.eventCursor)
   reply.history_key = state.key
   reply.history_last = source.items.at(-1).sequence
 }
@@ -142,6 +169,7 @@ export class ChatHistory {
         owner: identity,
         ids: new Map(),
         items: new Map(),
+        first: reply.history_first,
         activity: new Map(),
         cursors: new Set(),
         cursor: page.eventCursor
@@ -166,7 +194,7 @@ export class ChatHistory {
       throw changed()
   }
 
-  async #older(route, state, detail, limit, before) {
+  async #older(route, state, detail, limit, before, retry = true) {
     this.#check(route, detail, state, 0)
     const page = await this.#read(
       "sessions/" + route.id + "/transcript?limit=" + limit + "&before=" + before
@@ -178,8 +206,14 @@ export class ChatHistory {
       page.conversation !== undefined
     )
       throw changed()
+    state.cursor = Math.max(state.cursor, page.eventCursor)
     const current = await this.#inspect(route)
     this.#check(route, current, state, page.eventCursor)
+    state.cursor = current.eventCursor
+    if (current.eventCursor > page.eventCursor) {
+      if (!retry) throw changed()
+      return this.#older(route, state, current, limit, before, false)
+    }
     const items = page.items.map((item) =>
       agreesWithTail(item, detail) && agreesWithTail(item, current)
         ? item
@@ -194,11 +228,11 @@ export class ChatHistory {
       throw changed()
     this.#check(route, detail, state, 0)
     const known = state.items.get(sequence)
-    if (known?.[0] !== id) throw changed()
+    if (known?.id !== id) throw changed()
     if (sequence >= detail.items[0].sequence) {
       const index = detail.items.findIndex((item) => item.sequence === sequence)
       const current = detail.items[index]
-      if (!current || !isDeepStrictEqual(stamp(current), known)) throw changed()
+      if (!current || !sameItem(known, current)) throw changed()
       if (detail.conversation !== undefined) {
         if (
           !Array.isArray(detail.conversation) ||
@@ -212,7 +246,7 @@ export class ChatHistory {
     }
     const page = await this.#older(route, state, detail, 1, sequence + 1)
     const item = page.items[0]
-    if (item.sequence !== sequence || !isDeepStrictEqual(stamp(item), known)) throw changed()
+    if (item.sequence !== sequence || !sameItem(known, item)) throw changed()
     return page
   }
 
@@ -254,9 +288,14 @@ export class ChatHistory {
   async earlier(route, detail, before) {
     const state = this.#sessions.get(route)
     if (!state?.cursors.has(before)) throw changed()
-    const reload = () => this.#older(route, state, detail, pageSize, Number(before))
-    const source = await reload()
+    const load = (page) => this.#older(route, state, page, pageSize, Number(before))
+    const source = await load(detail)
+    const reload = async () => {
+      if (state.cursor > detail.eventCursor) return load(await this.#inspect(route))
+      return load(detail)
+    }
     const bodies = await this.answers(route, source, reload, { earlier: true })
+    if (source.eventCursor < state.cursor) throw changed()
     const view = conversation(route, source, { positions: true, bodies })
     const reply = {
       route: route.id,

@@ -204,6 +204,11 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
                         peer_chat(s, page, width, mut v)
                     }
                 }
+            } else if pair.peer.waiting_for_history() {
+                v.col("chat", ui.Box { h: .Fill }) { mut v =>
+                    let stopped = s.peer_refresh is .Some(watch) && watch.stalled >= CHAT_RETRY_LIMIT
+                    reader_status(s.colors, if stopped { "Chat unavailable" } else { "Refreshing chat…" }, mut v)
+                }
             } else { reader_status(s.colors, if pair.peer.reply is .None { "Loading…" } else { "Pane unavailable" }, mut v) }
         }
         let tint = if pair.floating is .Some { ui.Color.clear() } else { ui.Color.from_rgb(s.colors.surface, 0.30) }

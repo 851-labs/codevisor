@@ -128,7 +128,7 @@ async function readBody(item, info, read, budget) {
   return undefined
 }
 
-function fingerprint(item) {
+export function transcriptFingerprint(item) {
   return createHash("sha256").update(JSON.stringify(item)).digest("hex")
 }
 
@@ -139,7 +139,7 @@ export function visibleBodies(bodies, lines) {
     if (typeof text !== "string" || !text) continue
     if (!revision(item.textGeneration) || !revision(item.revision)) continue
     if (!lines.some((line) => line.position === item.sequence && line.text === text)) continue
-    answers.set(item.id, { stamp: fingerprint(item), text })
+    answers.set(item.id, { stamp: transcriptFingerprint(item), text })
   }
   return answers
 }
@@ -158,7 +158,7 @@ export async function answerBodies(page, read, confirm, { earlier = false, recen
       continue
     }
     const known = recent?.get(item.id)
-    if (known && known.stamp === fingerprint(item)) {
+    if (known && known.stamp === transcriptFingerprint(item)) {
       result.set(item, known.text)
       continue
     }
