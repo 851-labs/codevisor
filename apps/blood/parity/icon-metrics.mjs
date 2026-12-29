@@ -38,12 +38,22 @@ export function measureLayers(reference, candidate, slot, scale) {
     reference: expected.metrics,
     candidate: actual.metrics
   }
-  return { result, source: silhouette(rect, expected.ink), target: silhouette(rect, actual.ink) }
+  return { result, source: artwork(rect, expected.ink), target: artwork(rect, actual.ink) }
 }
 
-function silhouette({ width, height }, ink) {
-  const layer = Buffer.alloc(width * height)
-  for (const pixel of ink) layer[pixel.y * width + pixel.x] = 1
+const strokeBytes = 4
+
+export function hasInk(layer, pixel) {
+  return layer[pixel * strokeBytes] !== 0
+}
+
+function artwork({ width, height }, ink) {
+  const layer = Buffer.alloc(width * height * strokeBytes)
+  for (const { x, y, strength, rgb } of ink) {
+    const offset = (y * width + x) * strokeBytes
+    layer[offset] = strength
+    layer.set(rgb, offset + 1)
+  }
   return layer
 }
 

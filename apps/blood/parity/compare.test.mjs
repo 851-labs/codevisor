@@ -14,8 +14,8 @@ const sharp = createRequire(new URL("../../server/package.json", import.meta.url
 const script = join(import.meta.dirname, "compare.mjs")
 const slot = { name: "compose", x: 12, y: 17, width: 10, height: 10 }
 const variant = {
-  1: "309632ff99bcc3bfcacf0075ebc8966e7cd0e276c07e52a75899eb13065bae72",
-  2: "b1a7f9624ff35de4232d5ba00ff49415bc60d0aaf0077d4b7582109de4c4c806"
+  1: "4b317235925abb2d69576a6efbf714efaa424c98449e1057effa37a1d102c36c",
+  2: "fcc542665e26712f3c93311bec043e106ecbdf0870351534b5aa028849d6d5fd"
 }
 const exact = { mae: 0, changed: 0, changedPercent: 0, max: 0, p99: 0 }
 const frameLimits = { mae: 33 / 300, changed: 3, changedPercent: 3, max: 25, p99: 4 }

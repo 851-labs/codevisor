@@ -5,7 +5,7 @@ import { createRequire } from "node:module"
 
 import { readJson } from "./evidence-input.mjs"
 import { inspectFramePair } from "./frame-validation.mjs"
-import { measureLayers } from "./icon-metrics.mjs"
+import { hasInk, measureLayers } from "./icon-metrics.mjs"
 
 const sharp = createRequire(new URL("../../server/package.json", import.meta.url))("sharp")
 const maxWidth = 2560
@@ -245,7 +245,7 @@ function inspectIcons(reference, candidate, fixture, diff, excluded, issues) {
     const artworkSha256 = hash("sha256", target)
     const reviewed = slot.artworkSha256 === artworkSha256
     if (slot.artworkSha256 && !reviewed)
-      result.issues.push(`${slot.name} artwork differs from the reviewed Blood silhouette`)
+      result.issues.push(`${slot.name} artwork differs from the reviewed Blood strokes`)
     const measured = result.reference != null && result.candidate != null
     const ok = result.ok && measured && result.issues.length === 0
     const raw = summarize(diff, physical(slot, fixture.scale))
@@ -285,7 +285,9 @@ function excludeInk(excluded, stride, bounds, slot, source, target, reviewed) {
   for (let y = bounds.y; y < bounds.y + bounds.height; y++) {
     for (let x = bounds.x; x < bounds.x + bounds.width; x++) {
       const i = (y - slot.y) * slot.width + x - slot.x
-      const ink = reviewed ? source[i] || target[i] : source[i] && target[i]
+      const swift = hasInk(source, i)
+      const blood = hasInk(target, i)
+      const ink = reviewed ? swift || blood : swift && blood
       if (!ink) continue
       excluded[y * stride + x] = 1
       count++

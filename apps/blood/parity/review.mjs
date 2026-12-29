@@ -27,10 +27,9 @@ export async function reviewTransition(path) {
     throw new Error("Review scale differs from transition scale.")
 
   const issues = [...transition.issues]
-  const movers = transition.regions.filter((region) => region.motion.expected)
-  const quiet = checkTiming(review, transition.pairs, movers, issues)
+  const quiet = checkTiming(review, transition.pairs, transition.regions, issues)
   const fixtures = await loadFixtures(directory, review, transition)
-  const inputs = { directory: dirname(manifestPath), manifest, transition, movers, fixtures }
+  const inputs = { directory: dirname(manifestPath), manifest, transition, fixtures }
   const checkpoints = await inspectFrames(inputs, quiet, issues)
 
   const manifestSha256 = review.manifest.sha256
@@ -110,7 +109,7 @@ function validateCheckpoints(checkpoints) {
   }
 }
 
-function checkTiming({ quiet, minDurationMs, checkpoints }, pairs, movers, issues) {
+function checkTiming({ quiet, minDurationMs, checkpoints }, pairs, regions, issues) {
   const { fromIndex } = quiet
   const last = pairs.length - 1
   if (checkpoints[0].index !== 0 || checkpoints.at(-1).index !== last)
@@ -118,6 +117,7 @@ function checkTiming({ quiet, minDurationMs, checkpoints }, pairs, movers, issue
   if (!Number.isSafeInteger(fromIndex) || fromIndex < 2 || last - fromIndex < minQuietIntervals)
     throw new Error("quiet.fromIndex must leave at least two motion and two quiet intervals.")
 
+  const movers = regions.filter((region) => region.motion.expected)
   checkMoving(checkpoints.slice(1, -1), movers, fromIndex, issues)
   const result = { ...quiet, minDurationMs }
   for (const side of sides) {
@@ -126,8 +126,8 @@ function checkTiming({ quiet, minDurationMs, checkpoints }, pairs, movers, issue
     const elapsedMs = endMs - startMs
     if (startMs < minDurationMs) issues.push(`${side} tail starts before minDurationMs.`)
     if (elapsedMs < quiet.minMs) issues.push(`${side} quiet tail spans only ${elapsedMs} ms.`)
-    const regions = movers.map((region) => quietRates(region, side, quiet, issues))
-    result[side] = { startMs, endMs, elapsedMs, regions }
+    const rates = regions.map((region) => quietRates(region, side, quiet, issues))
+    result[side] = { startMs, endMs, elapsedMs, regions: rates }
   }
   return result
 }
@@ -203,7 +203,9 @@ function contains(region, slot) {
 }
 
 async function inspectFrames(inputs, quiet, issues) {
-  const { transition, fixtures, movers } = inputs
+  const { transition, fixtures } = inputs
+  const stationary = transition.regions.some((region) => !region.motion.expected)
+  let baseline
   const checkpoints = []
   let anchor
   let identical = true
@@ -218,12 +220,12 @@ async function inspectFrames(inputs, quiet, issues) {
 
     const inTail = pair.index >= quiet.fromIndex
     const checkCopy = identical && !point && pair.referenceSha256 !== pair.candidateSha256
-    if (!inTail && !checkCopy) continue
+    if (!stationary && !inTail && !checkCopy) continue
     const pixels = await decodePair(bytes, transition)
     if (!pixels.reference.equals(pixels.candidate)) identical = false
-    if (!inTail) continue
-    if (!anchor) anchor = pixels
-    else measureDrift(transition, movers, anchor, pixels, quiet)
+    if (stationary) baseline ??= pixels
+    if (inTail) anchor ??= pixels
+    measureDrift(transition, baseline, anchor, pixels, quiet)
   }
   if (identical) issues.push("The entire decoded sequence is identical across sources.")
   checkDrift(quiet, issues)
@@ -259,12 +261,14 @@ async function decodePair(bytes, { width, height }) {
   return pixels
 }
 
-function measureDrift(transition, movers, anchor, pixels, quiet) {
+function measureDrift(transition, baseline, anchor, pixels, quiet) {
   for (const side of sides) {
-    for (const [index, region] of movers.entries()) {
+    for (const [index, region] of transition.regions.entries()) {
       const result = quiet[side].regions[index]
-      const delta = measurePeakDelta(transition, region, anchor[side], pixels[side])
-      result.peakDelta = Math.max(result.peakDelta, delta)
+      const measure = (sample) => measurePeakDelta(transition, region, sample[side], pixels[side])
+      if (!region.motion.expected)
+        result.stationaryDelta = Math.max(result.stationaryDelta ?? 0, measure(baseline))
+      if (anchor) result.peakDelta = Math.max(result.peakDelta, measure(anchor))
     }
   }
 }
@@ -282,9 +286,11 @@ function measurePeakDelta({ width, scale }, region, anchor, pixels) {
 
 function checkDrift(quiet, issues) {
   for (const side of sides) {
-    for (const { name, peakDelta } of quiet[side].regions) {
+    for (const { name, peakDelta, stationaryDelta } of quiet[side].regions) {
       if (peakDelta > quiet.maxDelta)
         issues.push(`${name} ${side} quiet tail drift ${peakDelta} > ${quiet.maxDelta}.`)
+      else if (stationaryDelta > quiet.maxDelta)
+        issues.push(`${name} ${side} stationary drift ${stationaryDelta} > ${quiet.maxDelta}.`)
     }
   }
 }
