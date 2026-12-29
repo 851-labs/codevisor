@@ -76,7 +76,8 @@ function localNotes(commit) {
   return [
     "Try this experimental client with local Codevisor workspaces on Apple silicon running macOS 15 or newer. The app is Developer ID signed, notarized and stapled.",
     "Unzip the archive and open Codevisor Blood. Start the usual Codevisor app first so its local server is running. You can also open an offline sample.",
-    "Choose **Connect Read-Only** to browse. Choose **Connect and Allow Changes** to send real prompts and change local workspaces. Try a test workspace first. Drafts last until quit.",
+    "**Connect Read-Only** is the default for browsing. Choose **Connect and Allow Changes** for interactive mode. You can send real prompts and change local workspaces, so try a test workspace first.",
+    "For supported text files in interactive mode, choose **Save** to update the original. **Save a Copy…** exports a separate file in either mode. Blood never autosaves file edits. Drafts last until quit.",
     "Only local workspaces are available. Blood is distributed separately from Alpha and Stable. Check the ZIP against SHA256SUMS.",
     `[Source at ${commit.slice(0, 10)}](https://github.com/${repo}/tree/${commit}/apps/blood)`
   ].join("\n\n")

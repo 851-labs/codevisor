@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { unlink, writeFile } from "node:fs/promises"
+import { readFile, unlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { crc32, deflateSync } from "node:zlib"
 
 import { mirrorTranscript, sessionId } from "../delivery-fixture.mjs"
-import { managedServer } from "./managed-fixture.mjs"
+import { documentServer } from "../save-document-fixture.mjs"
 
 const text = "Check the color palette."
 const name = "Color palette.png"
@@ -25,7 +25,10 @@ export async function exerciseHelper(path) {
     const routes = {}
     const uploadKind = (filename, mime) =>
       filename === name && mime === mimeType ? "image" : "file"
-    const server = await managedServer({ after: (fn) => after.push(fn) }, { routes, uploadKind })
+    const server = await documentServer(
+      { after: (fn) => after.push(fn) },
+      { routes, uploadKind, content: "\uFEFFNotes\r\n" }
+    )
     const { home, root, requests } = server
     const env = { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: home }
     const helper = resolve(path)
@@ -165,8 +168,41 @@ async function exerciseSession(stdin, reader, mode, fixture) {
   }
   checkNoWrites(fixture)
   const selection = { path: fixture.photo.path, release: "" }
-  if (mode === "read-only") return checkReadOnly(request, chat, selection)
-  return checkInteractive(request, picture, chat, selection, fixture)
+  if (mode === "read-only") await checkReadOnly(request, chat, selection)
+  else await checkInteractive(request, picture, chat, selection, fixture)
+  await exerciseDocument(request, mode, fixture)
+}
+
+async function exerciseDocument(request, mode, { path, tab, puts }) {
+  const page = await request(tab)
+  assert.equal(page.ok, true)
+  assert.equal(page.document, "Notes\n")
+  assert.equal(page.document_save === true, mode === "interactive")
+  const save = {
+    key: page.document_id,
+    version: page.document_version,
+    route: tab,
+    ticket: "save-1",
+    text: "Review changes\n"
+  }
+  const reply = await request("@save-document", save)
+  if (mode === "read-only") {
+    assert.equal(reply.ok, false)
+    assert.equal(puts.length, 0)
+    assert.equal(await readFile(path, "utf8"), "\uFEFFNotes\r\n")
+    return
+  }
+  assert.equal(reply.ok, true)
+  assert.equal(reply.ticket, save.ticket)
+  assert.equal(reply.key, save.key)
+  assert.equal(await readFile(path, "utf8"), "\uFEFFReview changes\r\n")
+  assert.equal(puts.length, 1)
+  const stale = await request("@save-document", save)
+  assert.equal(stale.ok, false)
+  assert.equal(puts.length, 1)
+  const latest = await request(tab)
+  assert.equal(latest.document_version, reply.document_version)
+  assert.equal(latest.document, save.text)
 }
 
 function prompt(ticket, files) {
@@ -327,14 +363,15 @@ async function checkLongAnswer(request, detail, firstTicket) {
   assert.notEqual(completed.ticket, firstTicket)
 }
 
-function checkRequests({ files, prompts, requests }) {
+function checkRequests({ files, prompts, requests, path }) {
   assert.equal(files.length, 1)
   assert.equal(prompts.length, 1)
   assert.deepEqual(
     requests.filter((q) => !q.startsWith("GET /v1/")),
     [
       "POST /v1/files?name=" + encodeURIComponent(name),
-      "POST /v1/sessions/" + sessionId + "/prompt"
+      "POST /v1/sessions/" + sessionId + "/prompt",
+      "PUT /v1/fs/document?" + new URLSearchParams({ path })
     ]
   )
   assert.deepEqual(

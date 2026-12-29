@@ -81,6 +81,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         finish_files(mut s.files_panel)
         if s.files_panel.read.pending { return }
     }
+    if saving_workspace(s) && !s.reader.pending && source_tick(mut s, requests, replies, false, mut cmds) { return }
     let inspecting = s.reader.target().starts_with("@parameters:")
     let reading = s.reader.pending
     if s.reader.waiting_for_history() && focused != ui.Id.none() { s.focus_launch = .None }
@@ -233,7 +234,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             SystemAppearance.file_panel_ended(host)
             scene.invalidate()
         }
-        if state.sources.save is .Some(save) && !save.pending && save.path.is_empty() {
+        if state.sources.save is .Some(save) && !save.workspace && !save.pending && save.path.is_empty() {
             choose_source_path(mut state)
             SystemAppearance.file_panel_ended(host)
             scene.invalidate()

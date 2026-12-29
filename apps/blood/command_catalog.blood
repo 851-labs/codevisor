@@ -19,6 +19,7 @@ namespace codevisor
     Panel { section: Section }
     Preview
     Source { stamp: SourceStamp, setting: SourceSetting }
+    File { stamp: SourceStamp, operation: FileOperation }
     Split { axis: SplitAxis }
     Arrange { action: TileAction }
     Find
@@ -171,7 +172,15 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
                 target: .Preview, owner: w.id.clone(), route: tab.id.clone()
             })
         }
-        for toggle in source_toggles(s, source_index(s)) {
+        let index = source_index(s)
+        for action in file_options(s, index) {
+            items.push(CommandChoice {
+                group: "File", title: action.title.clone(), glyph: action.glyph.clone(), keys: action.keys.clone()
+                target: .File { stamp: action.stamp, operation: action.operation }
+                owner: w.id.clone(), route: tab.id.clone()
+            })
+        }
+        for toggle in source_toggles(s, index) {
             items.push(CommandChoice {
                 group: "File", title: toggle.title.clone(), glyph: toggle.glyph.clone()
                 detail: if toggle.checked { "On" } else { "Off" }, alias: toggle.alias.clone()

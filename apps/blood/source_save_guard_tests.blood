@@ -1,0 +1,304 @@
+namespace codevisor
+
+test "Undo to clean blocks archive of the saving workspace without queuing a later archive" {
+    for pending in [false, true] {
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        let app = driver.undo_during_save(pending)
+        driver.archive_notes(mut app)
+        assert app.s.archive.phase == .Draft && !archive_current(app.s) && !archive_queued(app.s)
+        driver.guard_dispatch(mut app, .ConfirmArchive)
+        assert !archive_queued(app.s) && driver.requests.try_recv() is .Err
+        app.input(.Key { key: .Escape })
+
+        app.s.navigation.workspaces.push(Workspace { id: "other", name: "Other", project: "Paper", archive_control: true })
+        let cmds = ui.Cmds.new<Msg>()
+        begin_row_archive(mut app.s, "other", false, ui.Id.none(), mut cmds)
+        assert app.s.archive.id == "other" && app.s.archive.phase == .Checking && archive_current(app.s)
+        dismiss_archive(mut app.s, mut cmds)
+
+        driver.finish_guard_save(mut app, false)
+        assert driver.requests.try_recv() is .Err
+        driver.archive_notes(mut app)
+        assert app.s.archive.phase == .Checking && app.s.archive.pending
+        assert driver.requests.try_recv() is .Ok(line) && line.starts_with("@archive:")
+    }
+}
+
+test "Undo to clean keeps the saving tab open and blocks window close and quit with confirmations off" {
+    for pending in [false, true] {
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        let app = driver.undo_during_save(pending)
+        driver.guard_command(mut app, 'w')
+        assert app.s.closing is .None && !app.s.settings.close_main && app.s.settings.prompt == .None
+        assert app.s.navigation.workspaces[0].tabs.len() == 1 && app.s.navigation.workspaces[0].closed.is_empty()
+        assert source_index(app.s) == .Some(0) && app.value() == "notes"
+        driver.guard_dispatch(mut app, .CloseWindow)
+        assert app.s.settings.close_main
+        assert take_exit_choice(mut app.s, app.scene, .Window) is .None
+        assert !app.s.settings.close_main && app.s.settings.prompt == .None
+        assert take_exit_choice(mut app.s, app.scene, .Application) is .None
+        assert take_exit_choice(mut app.s, app.scene, .Hide) == .Some(ExitChoice.None)
+
+        driver.finish_guard_save(mut app, false)
+        assert take_exit_choice(mut app.s, app.scene, .Window) == .Some(.Confirmed)
+        assert take_exit_choice(mut app.s, app.scene, .Application) == .Some(.Confirmed)
+        driver.guard_command(mut app, 'w')
+        assert app.s.navigation.workspaces[0].tabs.is_empty() && app.s.sources.docs.is_empty()
+        assert driver.requests.try_recv() is .Ok(route) && route == "chat"
+    }
+}
+
+test "returning to the file after Undo waits for its queued or pending Save before requesting it again" {
+    for pending in [false, true] {
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        let app = driver.undo_during_save(pending)
+        driver.return_to_notes(mut app)
+        driver.release_guard_queue(mut app)
+        driver.guard_dispatch(mut app, .Poll)
+        assert !app.s.reader.pending && app.s.reader.reply is .None && driver.requests.try_recv() is .Err
+
+        driver.finish_guard_save(mut app, true)
+        assert app.s.reader.pending && driver.requests.try_recv() is .Ok(route) && route == "file:notes"
+        let page = versioned_reply("draft notes", true, "two")
+        page.document_save = true
+        assert driver.replies.try_send(move page) is .Ok
+        driver.guard_dispatch(mut app, .Poll)
+        assert source_index(app.s) == .Some(0) && app.value() == "notes"
+        assert app.s.sources.docs[0].base == "draft notes" && app.s.sources.docs[0].changed
+        assert take_exit_choice(mut app.s, app.scene, .Application) == .Some(.Unsaved)
+        assert driver.requests.try_recv() is .Err
+    }
+}
+
+test "a queued Save a Copy lets the file reopen first and still exports the selected draft" {
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    let app = driver.undo_during_save(false, true)
+    driver.return_to_notes(mut app)
+    driver.finish_sidebar_read(mut app)
+    assert app.s.reader.pending && driver.requests.try_recv() is .Ok(route) && route == "file:notes"
+    assert app.s.sources.save is .Some(save) && !save.pending && !save.workspace
+
+    let page = versioned_reply("newer original", true, "three")
+    page.document_save = true
+    assert driver.replies.try_send(move page) is .Ok
+    driver.guard_dispatch(mut app, .Poll)
+    assert source_text(app.s, "") == "newer original" && !unsaved_sources(app.s, "w")
+    driver.expect_guard_write(app)
+}
+
+test "a newer read through a file alias preserves Undo during Save but refreshes clean text during Save a Copy" {
+    for copy in [false, true] {
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        let app = driver.undo_during_save(true, copy)
+        let page = versioned_reply("newer original", true, "three")
+        page.route = "preview:9"
+        page.document_save = true
+        open_guard_page(mut app.s, page)
+
+        assert app.s.sources.docs.len() == 1 && source_index(app.s) == .Some(0)
+        let doc = app.s.sources.docs[0]
+        assert doc.base == "newer original" && doc.version == "three"
+        if copy {
+            assert app.value() == "newer original" && !doc.conflict && !doc.changed
+        } else {
+            assert app.value() == "notes" && doc.conflict && doc.changed
+        }
+    }
+}
+
+test "a full shelf evicts another clean file and delivers the save receipt to the background file after Undo" {
+    for pending in [false, true] {
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        let app = driver.undo_during_save(pending)
+        for i in 2..26 {
+            let page = versioned_reply("other")
+            page.route = "file:${i}"
+            page.document_id = "document:${i}"
+            open_guard_page(mut app.s, page)
+        }
+        assert app.s.sources.docs.len() == 24 && source_text(app.s, "") == "other"
+        driver.guard_dispatch(mut app, .CloseDocument { workspace: "w", route: "file:24" })
+        assert closed_index(app.s.navigation.workspaces[0], "file:24") is .Some
+        driver.guard_dispatch(mut app, .CloseDocument { workspace: "w", route: "file:notes" })
+        assert app.s.navigation.workspaces[0].tabs[0].id == "file:notes" && app.s.closing is .None
+
+        let original = for i in 0..app.s.sources.docs.len() {
+            if app.s.sources.docs[i].key == "document:1" { break i }
+        } else { assert false; return }
+        assert app.s.sources.docs[original].buffer.value() == "notes" && !app.s.sources.docs[original].changed
+        driver.finish_guard_save(mut app, true)
+        let doc = app.s.sources.docs[original]
+        assert doc.key == "document:1" && doc.base == "draft notes" && doc.changed && doc.buffer.value() == "notes"
+        assert app.s.reader.wanted == "file:25" && source_text(app.s, "") == "other"
+    }
+}
+
+test "Undo during Save a Copy keeps its original bytes without blocking archive, window close or quit" {
+    for pending in [false, true] {
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        let app = driver.undo_during_save(pending, true)
+        assert !unsaved_sources(app.s, "w")
+        driver.guard_command(mut app, 'w')
+        assert source_index(app.s) == .Some(0) && app.s.closing is .None
+        assert take_exit_choice(mut app.s, app.scene, .Window) == .Some(.Confirmed)
+        assert take_exit_choice(mut app.s, app.scene, .Application) == .Some(.Confirmed)
+        driver.archive_notes(mut app)
+        assert app.s.archive.phase == .Checking && archive_current(app.s)
+        app.input(.Key { key: .Escape })
+
+        driver.release_guard_queue(mut app)
+        assert driver.replies.try_send(Reply { route: "@save-source", key: "document:1", ok: true }) is .Ok
+        driver.guard_dispatch(mut app, .Poll)
+        assert app.s.sources.save is .None && driver.requests.try_recv() is .Err
+        let doc = app.s.sources.docs[0]
+        assert doc.saved == .Some("draft notes") && doc.base == "notes" && doc.version == "one"
+        assert app.value() == "notes" && !doc.changed && !doc.saved_copy()
+    }
+}
+
+test "a second export cannot replace Save but Copy Contents still copies the undone text" {
+    for pending in [false, true] {
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        let app = driver.undo_during_save(pending)
+        driver.guard_command(mut app, 's', true)
+        expect_save_request(app, true, "draft notes")
+        app.input(.Activate { id: file_menu_trigger() })
+        let id = file_menu_id().child("Copy Contents")
+        assert app.s.menu == .File && app.scene.rect_of(id) is .Some
+        app.scene.input_with(mut app.s, .Activate { id }, draw, |mut s, move msg, move cmds| {
+            if !(msg is .CopyCode) { return move cmds }
+            assert copy_text(msg) == "notes"
+            on(mut s, move msg, move cmds)
+        })
+        expect_save_request(app, true, "draft notes")
+        assert driver.requests.try_recv() is .Err
+    }
+}
+
+priv fn open_guard_page(mut s: State, page: Reply) {
+    s.navigation.workspaces[0].tabs.push(Tab {
+        id: page.route.clone(), title: "Notes.txt", folder: "tree:0", kind: "file", format: "txt"
+    })
+    assert place_page(mut s, page)
+}
+
+priv fn SourceSaveDriver.undo_during_save(driver: SourceSaveDriver, pending: bool, copy: bool = false) -> EditorApp {
+    let app = save_input_app()
+    app.s.settings.prefs.ask_quit = false
+    app.s.settings.prefs.ask_working = false
+    app.s.navigation.machine = "Local"
+    app.s.navigation.workspaces[0].archive_control = true
+    app.s.sidebar = true
+    app.scene.invalidate()
+    app.step()
+    app.input(.Commit { text: "draft " })
+    assert app.value() == "draft notes" && app.s.sources.docs[0].changed
+
+    if !pending {
+        let _ = sidebar_tick(mut app.s, driver.requests, driver.replies, 1)
+        let due = app.s.pulse.due
+        let _ = sidebar_tick(mut app.s, driver.requests, driver.replies, due)
+        assert app.s.pulse.pending && driver.requests.try_recv() is .Ok(route) && route == "@sidebar"
+    }
+    driver.guard_command(mut app, 's', copy)
+    if copy {
+        provide { ui.desktop.Host.Memory } {
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/tmp/Notes copy.md"))
+            choose_source_path(mut app.s)
+        }
+        driver.guard_dispatch(mut app, .Poll)
+    }
+    if pending { driver.expect_guard_write(app) }
+    driver.guard_command(mut app, 'z')
+    assert app.value() == "notes" && app.s.sources.docs[0].base == "notes" && !app.s.sources.docs[0].changed
+    expect_save_request(app, !copy, "draft notes")
+    assert app.s.sources.save is .Some(save) && save.pending == pending
+    assert driver.requests.try_recv() is .Err
+    move app
+}
+
+priv fn SourceSaveDriver.guard_command(driver: SourceSaveDriver, mut app: EditorApp, ch: u32, shift: bool = false) {
+    let key = ui.Input.Key { key: .Char { ch }, mods: ui.Mods { cmd: true, shift } }
+    walkthrough_input(mut app.s, mut app.scene, key, driver.requests, driver.replies)
+    app.step()
+}
+
+priv fn SourceSaveDriver.guard_dispatch(driver: SourceSaveDriver, mut app: EditorApp, move msg: Msg) {
+    let focused = app.scene.focused()
+    ui.dispatch_with(mut app.scene, mut app.s, move msg, draw, |mut s, move event, move cmds| {
+        let tick = event is .Poll
+        let next = on(mut s, move event, move cmds)
+        read_views(mut s, driver.requests, driver.replies, tick, mut next, focused)
+        move next
+    })
+    app.step()
+}
+
+priv fn SourceSaveDriver.archive_notes(driver: SourceSaveDriver, mut app: EditorApp) {
+    app.input(.Focus { id: file_menu_trigger() })
+    driver.guard_command(mut app, 'a', true)
+    assert app.s.menu == .Archive && app.s.archive.id == "w"
+}
+
+priv fn SourceSaveDriver.return_to_notes(driver: SourceSaveDriver, mut app: EditorApp) {
+    driver.guard_dispatch(mut app, .Workspace { id: "w", tab: .None })
+    assert app.s.reader.wanted == "chat"
+    driver.guard_dispatch(mut app, .Workspace { id: "w", tab: .Some("file:notes") })
+    assert app.s.reader.wanted == "file:notes" && app.s.reader.reply is .None
+    assert driver.requests.try_recv() is .Err
+}
+
+priv fn SourceSaveDriver.release_guard_queue(driver: SourceSaveDriver, mut app: EditorApp) {
+    if !app.s.pulse.pending { return }
+    driver.finish_sidebar_read(mut app)
+    driver.expect_guard_write(app)
+}
+
+priv fn SourceSaveDriver.finish_sidebar_read(driver: SourceSaveDriver, mut app: EditorApp) {
+    assert app.s.pulse.pending
+    assert driver.requests.try_recv() is .Err
+    assert driver.replies.try_send(Reply { route: "@sidebar", ok: true, unchanged: true }) is .Ok
+    let now = app.s.pulse.due + 1
+    let _ = sidebar_tick(mut app.s, driver.requests, driver.replies, now)
+    assert !app.s.pulse.pending && driver.replies.try_recv() is .Err
+    driver.guard_dispatch(mut app, .Poll)
+}
+
+priv fn SourceSaveDriver.expect_guard_write(driver: SourceSaveDriver, app: EditorApp) {
+    let .Some(save) = app.s.sources.save else { assert false; return }
+    let .Ok(line) = driver.requests.try_recv() else { assert false; return }
+    if save.workspace {
+        let prefix = "@save-document:"
+        assert line.starts_with(prefix)
+        let .Ok(sent) = try std.json.decode<DocumentSave>(line[prefix.len()..line.len()]) else { assert false; return }
+        assert !sent.ticket.is_empty() && sent.ticket == save.ticket && sent.key == "document:1"
+        assert sent.route == "file:notes" && sent.version == "one" && sent.text == "draft notes"
+    } else {
+        let prefix = "@save-source:"
+        assert line.starts_with(prefix)
+        let .Ok(sent) = try std.json.decode<SourceCopy>(line[prefix.len()..line.len()]) else { assert false; return }
+        assert sent.key == "document:1" && sent.path == "/tmp/Notes copy.md" && sent.text == "draft notes"
+    }
+    assert save.pending
+}
+
+priv fn SourceSaveDriver.finish_guard_save(driver: SourceSaveDriver, mut app: EditorApp, ok: bool) {
+    driver.release_guard_queue(mut app)
+    assert driver.requests.try_recv() is .Err
+    let .Some(save) = app.s.sources.save else { assert false; return }
+    assert save.pending && save.workspace
+    let reply = if ok { save_ack(save.ticket) } else {
+        Reply { route: "@save-document", ok: false, reason: "rejected", key: "document:1", ticket: save.ticket.clone() }
+    }
+    assert driver.replies.try_send(move reply) is .Ok
+    driver.guard_dispatch(mut app, .Poll)
+    assert app.s.sources.save is .None && driver.replies.try_recv() is .Err
+}

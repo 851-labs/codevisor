@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 
-import { documentRoute, documentTab } from "./documents.mjs"
+import { containingCheckout, documentRoute, documentTab } from "./documents.mjs"
 import { chatCheckout } from "./inspector.mjs"
 import { validId } from "./records.mjs"
 import { sidebarGit } from "./sidebar-git.mjs"
@@ -29,6 +29,21 @@ export const workspaceTabLimit = 64
 
 export function workspaceGit(info, navigation) {
   return sidebarGit(info, navigation, { unique, display })
+}
+
+export function workspaceFileOwner({ info, verifyTab }, listing, source, path) {
+  const fresh = projectNavigation(info, listing)
+  verifyTab(source, fresh.routes.get(source.id))
+  const workspace = listing.workspaces.find((item) => item.id === source.workspaceId)
+  const checkout = containingCheckout(path, workspace, listing.checkouts ?? [])
+  if (
+    !checkout ||
+    checkout.id !== source.checkout ||
+    checkout.path !== source.root ||
+    checkout.createdAt !== source.checkoutCreated
+  )
+    throw new Error("The selected checkout changed.")
+  return { workspace, checkout }
 }
 
 export function projectNavigation(info, navigation) {
@@ -102,6 +117,7 @@ export function projectNavigation(info, navigation) {
           projectId: w.projectId,
           workspaceCreated: w.createdAt,
           pane: pane.id,
+          paneCreated: pane.createdAt,
           ...chatCheckout(pane, session, w, checkouts)
         })
         const chat = {

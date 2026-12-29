@@ -16,13 +16,13 @@ fn sheet_button_color() -> ui.Color {
     ink(0x007aff)
 }
 
-@derive(Copy, Eq) enum SheetPill { Cancel, Primary }
+@derive(Copy, Eq) enum SheetPill { Cancel, Primary, Destructive }
 
 fn sheet_pill(c: Palette, key: str, title: str, width: f32, role: SheetPill, enabled: bool, move msg: Msg, mut v: ui.View<Msg>, height: f32 = 28.0, opacity: f32 = 0.07) {
     let id = if enabled { v.scope_id().child(key) } else { ui.Id.none() }
     let primary = role == .Primary
     let bg = if primary && enabled { sheet_button_color() } else { ink(c.surface).over_srgb(ink(c.label), if enabled { opacity } else { 0.04 }) }
-    let fg = if enabled { ink(if primary { 0xffffff } else { c.primary }) } else { bg.over_srgb(ink(c.label), 0.25) }
+    let fg = if enabled { ink(if primary { 0xffffff } else if role == .Destructive { c.failure } else { c.primary }) } else { bg.over_srgb(ink(c.label), 0.25) }
     let style = v.style(ui.Style {
         corners: .Capsule, pad: ui.Insets { top: (height - 16.0) * 0.5 }, font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
         color: .Some(fg), bg: .Some(bg), focus_for: id

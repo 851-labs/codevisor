@@ -38,7 +38,10 @@ test("workspace Git keeps routes intact and exposes only the head and badge", ()
 
   const { workspaces, routes } = projectNavigation(info, navigation)
   assert.deepEqual(workspaces, [{ ...workspace, branch: "feature/search", pull_request: badge }])
-  assert.deepEqual([...routes.values()], [expected])
+  assert.deepEqual(
+    [...routes.values()],
+    [{ ...expected, paneCreated: navigation.panes[0].createdAt }]
+  )
   assert.deepEqual(navigation, before)
 })
 

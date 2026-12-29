@@ -24,7 +24,7 @@ function withDraft() {
     agentSessionId: "",
     title: "Next chat"
   })
-  return { navigation, expected }
+  return { navigation, expected: { ...expected, paneCreated: pane.createdAt } }
 }
 
 function terminal(id, position) {

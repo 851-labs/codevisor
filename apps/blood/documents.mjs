@@ -216,5 +216,9 @@ export function documentReply(route, value) {
     value.content.split("\n", 2001).length > 2000
   )
     throw new Error("This file cannot be previewed as text")
-  return { route: route.id, ok: true, document: value.content.replaceAll("\r\n", "\n") }
+  return {
+    route: route.id,
+    ok: true,
+    document: value.content.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n")
+  }
 }

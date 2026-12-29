@@ -36,7 +36,9 @@ enum SourceAction {
     Pan { offset: f32 }
     ToggleWrap
     ToggleNumbers
+    Save
     SaveCopy
+    Review
     Revert
 }
 
@@ -48,7 +50,7 @@ fn input_document(s: State, stamp: SourceStamp) -> Option<u64> {
 }
 
 fn source_key(key: ui.KeyIn, mods: ui.Mods, layout: SourceLayout, caret: u64) -> Option<SourceAction> {
-    if key is .Char { ch: 's' } && mods.cmd && !mods.ctrl && !mods.opt { return .Some(.SaveCopy) }
+    if key is .Char { ch: 's' } && mods.cmd && !mods.ctrl && !mods.opt { return if mods.shift { .Some(.SaveCopy) } else { .Some(.Save) } }
     if !mods.ctrl && !mods.opt && (key is .Up || key is .Down) {
         let direction = if key is .Down { SourceDirection.Down } else { SourceDirection.Up }
         let visual = layout.jump(caret, direction)
@@ -83,6 +85,7 @@ fn source_input(move event: ui.InputEvent, stamp: SourceStamp, layout: SourceLay
             let .Some(chord) = source_key(key, event.mods, layout, doc.buffer.selection.caret) else { return .Pass }
             if !input.marked.is_empty() { return .Take }
 
+            if chord is .Save { return .Send(.Source { stamp, action: save_action(doc) }) }
             let tab_moves_focus = !doc.editable && chord is .Tab
             if tab_moves_focus { return .Pass }
             move chord
@@ -121,10 +124,12 @@ fn source_dispatch(s: State, host: u64, move msg: Msg) -> Msg needs { ui.WindowH
 
 fn source_action(mut s: State, stamp: SourceStamp, move action: SourceAction, mut cmds: ui.Cmds<Msg>) {
     let .Some(i) = input_document(s, stamp) else { return }
-    if action is .SaveCopy || action is .Revert {
-        if s.menu != .Closed && s.menu != .File { return }
+    if action is .Save || action is .SaveCopy || action is .Review || action is .Revert {
+        if s.menu != .Closed && s.menu != .File || s.preediting || !s.sources.interaction.marked.is_empty() { return }
+        if action is .Review { review_workspace_document(mut s, i, mut cmds); return }
         s.menu = .Closed
-        if action is .SaveCopy { save_source_copy(mut s, i, mut cmds) }
+        if action is .Save { save_workspace_document(mut s, i, mut cmds) }
+        else if action is .SaveCopy { save_source_copy(mut s, i, mut cmds) }
         else { confirm_revert(mut s, i, mut cmds) }
         return
     }
@@ -226,7 +231,7 @@ priv fn place_pointer(mut b: SourceBuffer, point: SourcePoint) {
 }
 
 fn source_composition_blocks(msg: Msg) -> bool {
-    if msg is .Source { action, .. } { return action is .SaveCopy || action is .Revert || action is .ToggleWrap || action is .ToggleNumbers }
+    if msg is .Source { action, .. } { return action is .Save || action is .SaveCopy || action is .Review || action is .Revert || action is .ToggleWrap || action is .ToggleNumbers }
     composition_blocks(msg) || msg is .PreviewFile || msg is .Workspace ||
         msg is .Open || msg is .Tree || msg is .Follow || msg is .CloseWindow
 }

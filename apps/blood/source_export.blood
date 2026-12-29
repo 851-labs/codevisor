@@ -12,6 +12,10 @@ struct SourceSave {
     text: str
     path: str = ""
     pending: bool = false
+    workspace: bool = false
+    ticket: str = ""
+    route: str = ""
+    version: str = ""
 }
 
 fn writing_source(s: State) -> bool {
@@ -39,7 +43,7 @@ fn source_copy_name(name: str) -> str {
 
 fn choose_source_path(mut s: State) needs { ui.desktop.Host } {
     let .Some(save) = s.sources.save else { return }
-    if save.pending || !save.path.is_empty() { return }
+    if save.workspace || save.pending || !save.path.is_empty() { return }
     let .Some(i) = input_document(s, save.stamp) else { s.sources.save = .None; return }
     if s.sources.docs[i].key != save.key || !s.sources.docs[i].can_export() { s.sources.save = .None; return }
     let name = source_copy_name(s.sources.docs[i].name)
@@ -60,6 +64,10 @@ fn choose_source_path(mut s: State) needs { ui.desktop.Host } {
 fn source_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>,
                tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
     let .Some(save) = s.sources.save else { return false }
+    if save.workspace {
+        let .Some(job) = std.mem.replace(mut s.sources.save, .None) else { return false }
+        return document_save_tick(mut s, move job, requests, replies, tick, mut cmds)
+    }
     if save.pending {
         if tick && replies.try_recv() is .Ok(reply) {
             let ok = reply.ok && reply.route == "@save-source" && reply.key == save.key
@@ -100,7 +108,7 @@ fn source_shortcuts(s: State, mut v: ui.View<Msg>) {
     if !s.sources.docs[i].can_export() { return }
     let stamp = s.sources.docs[i].stamp(s.generation)
     let key = ui.KeyIn.Char { ch: 's' }
-    v.key(key, ui.Mods { cmd: true }, .Source { stamp, action: .SaveCopy })
+    v.key(key, ui.Mods { cmd: true }, .Source { stamp, action: save_action(s.sources.docs[i]) })
     v.key(key, ui.Mods { cmd: true, shift: true }, .Source { stamp, action: .SaveCopy })
 }
 
@@ -109,10 +117,11 @@ fn source_status(s: State) -> str {
     let doc = s.sources.docs[i]
     if doc.failure { return "Couldn’t save copy. Choose a new filename." }
     if doc.limited { return "Edit exceeds the file limit" }
-    if s.sources.save is .Some(save) && save.key == doc.key && save.pending { return "Saving copy…" }
+    if s.sources.save is .Some(save) && save.key == doc.key { return if save.workspace { "Saving…" } else { "Saving copy…" } }
+    if !doc.save_status.is_empty() { return doc.save_status.clone() }
     if doc.conflict { return if doc.saved_copy() { "Original changed · Copy saved" } else { "Original changed · Local copy" } }
     if doc.saved_copy() { return "Copy saved" }
-    if doc.changed { return "Edited local copy" }
+    if doc.changed { return if doc.can_save { "Edited" } else { "Edited local copy" } }
     ""
 }
 

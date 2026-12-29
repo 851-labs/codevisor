@@ -15,6 +15,7 @@ import {
 } from "./picture-wire.mjs"
 import { queueCards } from "./queue-files.mjs"
 import { validId } from "./records.mjs"
+import { documentResponse } from "./save-document.mjs"
 import { savePicture } from "./save-picture.mjs"
 import { saveSource } from "./save-source.mjs"
 import { selection } from "./staging.mjs"
@@ -312,6 +313,8 @@ async function responseParts(route, open, callbacks) {
 
   const { files, picture, thumbnail, original, workspaceOriginal } = callbacks
   const failure = { route: key, ok: false }
+  if (key === "@save-document")
+    return jsonReply(await documentResponse(route, callbacks.saveDocument), failure)
   if (key === "@save-source") return jsonReply(await saveSource(route), failure)
   if (key === "@save-picture" || key === "@save-workspace-picture")
     return jsonReply(await savePicture(route, files, original, workspaceOriginal), failure)

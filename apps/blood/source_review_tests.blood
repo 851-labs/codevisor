@@ -1,0 +1,185 @@
+namespace codevisor
+
+priv fn review_fixture(text: str = "disk", enabled: bool = true, narrow: bool = false) -> EditorApp {
+    let s = source_fixture("notes")
+    s.navigation.connection = "interactive"
+    s.windows_caption = narrow
+    let app = file_menu_app(move s, if narrow { 420.0 } else { 930.0 }, if narrow { 320.0 } else { 742.0 })
+    let field = app.field
+    app.input(.Focus { id: field })
+    app.input(.Commit { text: "edit " })
+    let latest = versioned_reply(text, true, "two")
+    latest.document_save = enabled
+    app.s.reader.reply = .Some(move latest)
+    accept_source(mut app.s)
+    app.scene.invalidate()
+    app.step()
+    assert app.s.sources.docs[0].conflict && app.value() == "edit notes"
+    move app
+}
+
+test "review file starts with Cancel, shows both verified versions and protects edits from window shortcuts" {
+    for key in [ui.KeyIn.Escape, .Enter, .Char { ch: 'w' }] {
+        let app = review_fixture()
+        app.command('s')
+        assert app.scene.focused() == review_actions().child("cancel")
+        assert app.s.menu == .Conflict && app.s.sources.save is .None
+        let versions = review_root().child("versions").child("content")
+        assert declared_text(app.scene, versions.child("edits").child("text")) == "edit notes"
+        assert declared_text(app.scene, versions.child("machine").child("text")) == "disk"
+        assert take_exit_choice(mut app.s, app.scene, .Application) is .None
+        app.command('k')
+        app.command('s')
+        app.input(.Commit { text: "outside" })
+        assert app.s.menu == .Conflict && app.value() == "edit notes"
+        app.input(.Key { key, mods: ui.Mods { cmd: key is .Char } })
+        assert app.s.menu == .Closed && app.scene.focused() == app.field
+        assert app.s.sources.docs[0].conflict && app.value() == "edit notes"
+        assert app.s.sources.save is .None && !app.s.settings.close_main
+    }
+}
+
+test "review file keeps edits without a write and the next Save uses the version just reviewed" {
+    let app = review_fixture()
+    app.command('s')
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == review_actions().child("keep")
+    app.input(.Key { key: .Space })
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+    assert !app.s.sources.docs[0].conflict && app.s.sources.docs[0].changed
+    assert app.s.sources.docs[0].edit_version == "two" && app.value() == "edit notes"
+    assert app.s.sources.save is .None && unsaved_sources(app.s, "w")
+    app.command('s')
+    expect_save_request(app, true, "edit notes")
+    assert app.s.sources.save is .Some(save) && save.version == "two"
+}
+
+test "review file adoption supports Undo and keeps the next edit bound to the machine version" {
+    let app = review_fixture("swift\n雪")
+    app.command('s')
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == review_actions().child("machine")
+    app.input(.Key { key: .Space })
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+    assert app.value() == "swift\n雪" && !app.s.sources.docs[0].changed
+    assert !app.s.sources.docs[0].conflict && !unsaved_sources(app.s, "")
+    app.command('z')
+    assert app.value() == "edit notes" && unsaved_sources(app.s, "w")
+    app.command('s')
+    expect_save_request(app, true, "edit notes")
+    assert app.s.sources.save is .Some(save) && save.version == "two"
+}
+
+test "review file only offers eligible actions and restores the File Actions button without saving" {
+    let app = review_fixture("", false)
+    app.input(.Activate { id: file_menu_trigger() })
+    app.input(.Activate { id: file_menu_id().child("Review Changes…") })
+    assert app.s.menu == .Conflict && app.scene.focused() == review_actions().child("cancel")
+    assert app.scene.rect_of(review_actions().child("keep")) is .None
+    let empty = review_root().child("versions").child("content").child("machine").child("empty")
+    assert declared_text(app.scene, empty) == "Empty file"
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == review_actions().child("machine")
+    app.input(.Key { key: .Escape })
+    assert app.s.menu == .Closed && app.scene.focused() == file_menu_trigger()
+    assert app.s.sources.docs[0].conflict && app.s.sources.save is .None
+}
+
+test "review file wraps long content within the small window keeping the actions anchored" {
+    let text = ""
+    for i in 0..60 { text = "${text}Review notes and keyboard shortcuts on row ${i}\n" }
+    let app = review_fixture(text, true, true)
+    app.command('s')
+    let .Some(panel) = app.scene.rect_of(review_root()) else { assert false; return }
+    assert panel.y >= WINDOWS_CAPTION_SIZE.h && panel.bottom() <= 320.0
+    let id = review_root().child("versions")
+    let .Some(port) = app.scene.rect_of(id) else { assert false; return }
+    let .Some(limit) = scroll_end(app.scene, id, port) else { assert false; return }
+    assert port.h > 64.0 && limit > 360.0 && app.scene.scroll_of(id) == 0.0
+    app.input(.Key { key: .PageDown })
+    assert app.scene.scroll_of(id) > 0.0 && app.scene.scroll_of(id) < limit
+    app.input(.Key { key: .End })
+    assert app.scene.scroll_of(id) == limit
+    let right = panel.x
+    for key in ["cancel", "machine", "keep"] {
+        let .Some(b) = app.scene.rect_of(review_actions().child(key)) else { assert false; return }
+        assert b.x > right && b.x + b.w <= panel.x + panel.w
+        assert b.y > port.bottom() && b.bottom() < panel.bottom()
+        right = b.x + b.w
+    }
+    app.input(.Key { key: .Home })
+    assert app.scene.scroll_of(id) == 0.0
+}
+
+test "review file rejects resolution for a prior version, caret revision or file" {
+    let app = review_fixture()
+    app.command('s')
+    let stamp = app.s.sources.docs[0].stamp(app.s.generation)
+    for swap in [false, true] {
+        let old = stamp
+        if swap { old.revision += 1 }
+        let action = ReviewFileAction.Resolve { stamp: old, version: if swap { "two" } else { "one" }, keep: swap }
+        ui.dispatch_with(mut app.scene, mut app.s, .ReviewFile { action: move action }, draw, on)
+        app.step()
+        assert app.s.menu == .Conflict && app.s.sources.docs[0].conflict && app.s.sources.save is .None
+    }
+    app.s.generation += 1
+    app.input(.Activate { id: review_actions().child("machine") })
+    assert app.s.menu == .Conflict && app.value() == "edit notes" && app.s.sources.save is .None
+    app.input(.Key { key: .Escape })
+    assert app.s.menu == .Closed && unsaved_sources(app.s, "")
+}
+
+
+test "review file sizes a short comparison to its contents and shows a clear reason" {
+    let app = review_fixture()
+    app.command('s')
+    let .Some(panel) = app.scene.rect_of(review_root()) else { assert false; return }
+    assert panel.h >= 400.0 && panel.h < 460.0
+    assert declared_text(app.scene, review_root().child("header").child("reason")).contains("file changed")
+    let .Some(versions) = app.scene.rect_of(review_root().child("versions")) else { assert false; return }
+    assert scroll_end(app.scene, review_root().child("versions"), versions) == .Some(0.0)
+}
+
+test "Save and Save a Copy in the command palette use distinct actions and shortcuts" {
+    for copy in [true, false] {
+        let app = save_input_app()
+        app.input(.Commit { text: "new " })
+        app.command('k')
+        app.input(.Commit { text: "Save" })
+        assert app.s.menu == .Commands && app.s.commands.visible.len() == 2
+        let first = app.s.commands.choices[app.s.commands.visible[0]]
+        assert first.title == "Save" && first.keys == "⌘S"
+        let second = app.s.commands.choices[app.s.commands.visible[1]]
+        assert second.title == "Save a Copy…" && second.keys == "⇧⌘S"
+        app.input(.Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true, shift: copy } })
+        expect_save_request(app, !copy, "new notes")
+    }
+}
+
+test "Save in the command palette is not transferable to a changed document" {
+    let app = save_input_app()
+    app.input(.Commit { text: "new " })
+    app.command('k')
+    app.input(.Commit { text: "Save" })
+    assert app.s.commands.visible.len() == 2
+    let other = versioned_reply("different", true, "changed")
+    other.document_id = "document:2"
+    other.document_save = true
+    app.s.reader.reply = .Some(move other)
+    accept_source(mut app.s)
+    app.input(.Key { key: .Enter })
+    assert app.s.sources.save is .None && app.s.sources.docs[0].buffer.value() == "new notes"
+    assert app.s.sources.docs[1].buffer.value() == "different"
+}
+
+test "review file is searchable in place of Save while a verified conflict remains" {
+    let app = review_fixture()
+    app.command('k')
+    app.input(.Commit { text: "Review Changes" })
+    assert app.s.commands.visible.len() == 1
+    app.input(.Key { key: .Enter })
+    assert app.s.menu == .Conflict && app.scene.focused() == review_actions().child("cancel")
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == app.field && unsaved_sources(app.s, "w")
+}

@@ -1,0 +1,209 @@
+namespace codevisor
+
+priv fn focused_save_editor(move s: State) -> EditorApp {
+    let app = file_menu_app(move s, 800.0, 360.0)
+    let field = app.field
+    app.input(.Focus { id: field })
+    assert app.scene.focused() == field && app.s.sources.interaction.focused
+    move app
+}
+
+fn save_input_app(connection: str = "interactive") -> EditorApp {
+    let s = source_fixture("notes")
+    s.navigation.connection = connection.clone()
+    let page = versioned_reply("notes")
+    page.document_save = connection == "interactive"
+    s.reader.reply = .Some(move page)
+    accept_source(mut s)
+    assert s.sources.docs[0].can_save == (connection == "interactive")
+    focused_save_editor(move s)
+}
+
+priv fn refresh_save_editor(mut app: EditorApp, move page: Reply) {
+    app.s.reader.reply = .Some(move page)
+    accept_source(mut app.s)
+    app.scene.invalidate()
+    app.step()
+    assert app.scene.focused() == app.field && app.s.sources.interaction.focused
+}
+
+priv fn shift_command_s(mut app: EditorApp) {
+    app.input(.Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true, shift: true } })
+}
+
+fn expect_save_request(app: EditorApp, workspace: bool, text: str, key: str = "document:1") {
+    let .Some(save) = app.s.sources.save else { assert false; return }
+    assert save.workspace == workspace && save.key == key
+    assert save.text == text && app.s.menu == .Closed
+}
+
+priv fn show_save_actions(mut app: EditorApp, enabled: bool) {
+    app.input(.Activate { id: file_menu_trigger() })
+    assert app.s.menu == .File && app.s.sources.save is .None
+    let menu = file_menu_id()
+    assert app.scene.rect_of(menu.child("Save a Copy…")) is .Some
+    let available = app.scene.a11y.node(menu.child("Save")) is .Some(row) && row.flags & ui.DISABLED == 0
+    assert available == enabled
+}
+
+test "Command S saves the whole dirty file and preserves focus, selection and unsaved state until confirmation" {
+    let app = save_input_app()
+    app.input(.Commit { text: "雪\ncafé " })
+    app.input(.Key { key: .Home, mods: ui.Mods { shift: true } })
+    assert app.s.sources.docs[0].buffer.selected() == "café "
+    assert unsaved_sources(app.s, "w") && app.s.sources.save is .None
+
+    app.command('s')
+    expect_save_request(app, true, "雪\ncafé notes")
+    assert app.scene.focused() == app.field && app.s.sources.interaction.focused
+    assert app.s.sources.docs[0].buffer.selected() == "café "
+    assert app.s.sources.docs[0].base == "notes" && unsaved_sources(app.s, "w")
+}
+
+test "leaving a temporary preview editor does not save and the window shortcut targets its pinned draft" {
+    let s = source_fixture("notes")
+    s.navigation.connection = "interactive"
+    s.navigation.workspaces[0].tabs.push(Tab {
+        id: "preview:9", title: "Plan.txt", folder: "tree:0", kind: "file", format: "txt", temporary: true
+    })
+    let page = versioned_reply("plan")
+    page.route = "preview:9"
+    page.document_id = "document:2"
+    page.document_save = true
+    assert place_page(mut s, page)
+    let app = focused_save_editor(move s)
+    app.input(.Commit { text: "new " })
+    assert !app.s.navigation.workspaces[0].tabs[1].temporary
+
+    app.input(.Focus { id: file_menu_trigger() })
+    assert app.scene.focused() == file_menu_trigger() && !app.s.sources.interaction.focused
+    assert app.s.sources.save is .None && unsaved_sources(app.s, "w")
+    app.command('s')
+    expect_save_request(app, true, "new plan", "document:2")
+    assert app.s.sources.docs[0].buffer.value() == "notes"
+    assert app.s.sources.docs[1].buffer.value() == "new plan"
+}
+
+test "undoing to the clean original leaves Command S idle while Shift Command S can still export" {
+    let app = save_input_app()
+    app.input(.Commit { text: "draft " })
+    app.command('z')
+    assert app.value() == "notes" && !unsaved_sources(app.s, "w")
+    app.command('s')
+    assert app.s.sources.save is .None && app.scene.focused() == app.field
+
+    show_save_actions(mut app, false)
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == file_menu_trigger()
+    app.command('s')
+    assert app.s.sources.save is .None
+    shift_command_s(mut app)
+    expect_save_request(app, false, "notes")
+}
+
+test "Shift Command S in a writable editor explicitly saves a copy of the draft" {
+    let app = save_input_app()
+    app.input(.Commit { text: "draft " })
+    shift_command_s(mut app)
+    expect_save_request(app, false, "draft notes")
+    assert app.scene.focused() == app.field && unsaved_sources(app.s, "w")
+}
+
+test "read-only connections keep local edits and route Command S to Save a Copy" {
+    let app = save_input_app("read-only")
+    app.input(.Commit { text: "local " })
+    show_save_actions(mut app, false)
+    app.input(.Key { key: .Escape })
+    let field = app.field
+    app.input(.Focus { id: field })
+    assert app.scene.focused() == field && app.value() == "local notes"
+    app.command('s')
+    expect_save_request(app, false, "local notes")
+}
+
+test "an interactive refresh can revoke Save while the draft remains editable" {
+    let app = save_input_app()
+    app.input(.Commit { text: "keep " })
+    refresh_save_editor(mut app, versioned_reply("notes"))
+    assert !app.s.sources.docs[0].can_save && !app.s.sources.docs[0].conflict
+    app.input(.Commit { text: "these " })
+    assert app.value() == "keep these notes"
+
+    show_save_actions(mut app, false)
+    app.input(.Key { key: .Escape })
+    app.command('s')
+    assert !(app.s.sources.save is .Some(save) && save.workspace)
+    assert unsaved_sources(app.s, "w")
+}
+
+test "a verified conflict blocks Command S without silently exporting or discarding the local edit" {
+    let app = save_input_app()
+    app.input(.Commit { text: "local " })
+    let newer = versioned_reply("disk changes", true, "two")
+    newer.document_save = true
+    refresh_save_editor(mut app, move newer)
+    assert app.s.sources.docs[0].conflict && app.s.sources.docs[0].can_save
+    app.command('s')
+    assert app.s.sources.save is .None && app.s.sources.docs[0].conflict
+    assert app.s.menu == .Conflict
+    app.input(.Key { key: .Escape })
+    assert app.value() == "local notes" && unsaved_sources(app.s, "w")
+
+    show_save_actions(mut app, false)
+    app.input(.Activate { id: file_menu_id().child("Save a Copy…") })
+    expect_save_request(app, false, "local notes")
+    assert app.s.sources.docs[0].conflict
+}
+
+test "File Actions distinguishes keyboard Save from clicking Save a Copy on a writable draft" {
+    for workspace in [true, false] {
+        let app = save_input_app()
+        app.input(.Commit { text: "menu " })
+        show_save_actions(mut app, true)
+        if workspace {
+            let id = file_menu_id().child("Save")
+            app.input(.Focus { id })
+            assert app.scene.focused() == id
+            app.input(.Key { key: .Enter })
+        } else {
+            let .Some(copy) = app.scene.rect_of(file_menu_id().child("Save a Copy…")) else { assert false; return }
+            let x = copy.x + copy.w * 0.5
+            let y = copy.y + copy.h * 0.5
+            app.input(.Down { x, y })
+            app.input(.Up { x, y })
+        }
+        expect_save_request(app, workspace, "menu notes")
+    }
+}
+
+test "a File Actions Save press loses authority if the connection becomes read-only before release" {
+    let app = save_input_app()
+    app.input(.Commit { text: "keep " })
+    show_save_actions(mut app, true)
+    let id = file_menu_id().child("Save")
+    let .Some(row) = app.scene.rect_of(id) else { assert false; return }
+    let x = row.x + row.w * 0.5
+    let y = row.y + row.h * 0.5
+    app.input(.Down { x, y })
+    assert app.scene.pressed() == id
+    app.s.navigation.connection = "read-only"
+    app.input(.Up { x, y })
+    assert app.s.sources.save is .None && app.value() == "keep notes"
+    assert unsaved_sources(app.s, "w")
+}
+
+test "both save shortcuts wait for composition and only a later explicit Save includes the committed text" {
+    let app = save_input_app()
+    app.input(.Commit { text: "draft " })
+    app.input(.Preedit { text: "に", cursor_end: 3 })
+    assert app.s.sources.interaction.marked == "に" && unsaved_sources(app.s, "w")
+    app.command('s')
+    shift_command_s(mut app)
+    assert app.s.sources.save is .None && app.scene.focused() == app.field
+    assert app.s.sources.interaction.marked == "に" && app.value() == "draft notes"
+
+    app.input(.Commit { text: "日本" })
+    assert app.s.sources.interaction.marked.is_empty() && app.s.sources.save is .None
+    app.command('s')
+    expect_save_request(app, true, "draft 日本notes")
+}

@@ -140,7 +140,7 @@ priv fn file_rows(s: State, mut entries: Vec<FileItem>, transfers: u64, editable
     for i in 0..entries.len() {
         if i == transfers {
             if transfers > 0 { hairline(colors, mut v) }
-            file_status(colors, editable, mut v)
+            file_status(colors, editable, source_index(s) is .Some(index) && s.sources.docs[index].can_save, mut v)
             hairline(colors, mut v)
         }
         let before = ids[if i > 0 { i - 1 } else { ids.len() - 1 }]
@@ -197,10 +197,10 @@ priv fn file_keys(mut v: ui.View<Msg>, generation: u64, before: ui.Id, after: ui
     }
 }
 
-priv fn file_status(colors: Palette, editable: bool, mut v: ui.View<Msg>) {
+priv fn file_status(colors: Palette, editable: bool, original: bool, mut v: ui.View<Msg>) {
     v.row("status", ui.Box { h: .Fixed(FILE_MENU_STATUS), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
         symbol(mut v, "lock", if editable { "pencil" } else { "lock" }, 11.0, 16.0, colors.choice_hint)
-        label(mut v, "label", if editable { "Editing a local copy" } else { "Read-only preview" }, 12.0, ui.FACE_REGULAR, colors.muted)
+        label(mut v, "label", if original { "Editing workspace file" } else if editable { "Editing a local copy" } else { "Read-only preview" }, 12.0, ui.FACE_REGULAR, colors.muted)
     }
 }
 
@@ -232,6 +232,11 @@ priv fn source_items(s: State, index: Option<u64>, mut items: Vec<FileItem>) {
     if s.sources.save is .Some { return }
     let doc = s.sources.docs[i]
     let stamp = doc.stamp(s.generation)
-    if doc.can_export() { items.push(FileItem { title: "Save a Copy…", glyph: "square.and.arrow.down", action: .Source { stamp, action: .SaveCopy } }) }
+    for option in file_options(s, index) {
+        items.push(FileItem {
+            title: option.title.clone(), glyph: option.glyph.clone()
+            action: .Source { stamp, action: option.operation.action() }
+        })
+    }
     if doc.changed { items.push(FileItem { title: "Discard Changes…", glyph: "arrow.uturn.backward", action: .Source { stamp, action: .Revert } }) }
 }

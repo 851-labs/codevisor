@@ -60,7 +60,10 @@ export class Inspector {
   #ids = new Map()
   #documentKey = randomUUID()
 
-  constructor(workspaces, routes) {
+  #observe
+
+  constructor(workspaces, routes, observe) {
+    this.#observe = observe
     this.register(workspaces, routes)
   }
 
@@ -121,6 +124,7 @@ export class Inspector {
   }
 
   document(node, value) {
+    if (value.path !== node.path) throw new Error("The document moved")
     const reply = documentReply(node, value)
     const route = node.source ?? node
     if (versionedText(value)) {
@@ -129,9 +133,16 @@ export class Inspector {
       reply.document_writable = value.writable
     }
 
-    if (/\.(md|markdown|mdx)$/i.test(node.path))
-      reply.links = this.links(route, [{ text: reply.document }], dirname(node.path))
+    this.#observe?.(node, value, reply)
+    const links = this.documentLinks(node, reply.document)
+    if (links) reply.links = links
     return reply
+  }
+
+  documentLinks(node, text) {
+    if (/\.(md|markdown|mdx)$/i.test(node.path))
+      return this.links(node.source ?? node, [{ text }], dirname(node.path))
+    return undefined
   }
 
   #documentId(route, path) {

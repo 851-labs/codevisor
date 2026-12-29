@@ -61,7 +61,7 @@ fn bot_form_allows(m: Msg) -> bool {
 }
 
 fn can_open_bot_form(s: State) -> bool {
-    s.navigation.bot_access && !browsing(s)
+    s.navigation.bot_access && !browsing(s) && !saving_workspace(s)
 }
 
 fn begin_bot_form(mut s: State, mut cmds: ui.Cmds<Msg>) {

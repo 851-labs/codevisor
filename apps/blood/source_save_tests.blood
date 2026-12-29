@@ -1,0 +1,197 @@
+namespace codevisor
+
+struct SourceSaveDriver {
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+fn close_source_save_driver(move driver: SourceSaveDriver) {
+    std.sync.Channel.release(move driver.requests)
+    std.sync.Channel.release(move driver.replies)
+}
+
+priv fn SourceSaveDriver.send(driver: SourceSaveDriver, mut app: EditorApp, text: str, version: str = "one") -> str {
+    app.command('s')
+    let cmds = ui.Cmds.new<Msg>()
+    assert source_tick(mut app.s, driver.requests, driver.replies, false, mut cmds)
+    assert writing_source(app.s) && source_status(app.s) == "Saving…"
+    assert app.s.sources.docs[0].changed && unsaved_sources(app.s, "w")
+
+    let .Ok(line) = driver.requests.try_recv() else { assert false; return "" }
+    let prefix = "@save-document:"
+    assert line.starts_with(prefix)
+    let .Ok(sent) = try std.json.decode<DocumentSave>(line[prefix.len()..line.len()]) else { assert false; return "" }
+    assert sent.route == "file:notes" && sent.key == "document:1" && !sent.ticket.is_empty()
+    assert sent.version == version && sent.text == text
+    sent.ticket.clone()
+}
+
+priv fn SourceSaveDriver.receive(driver: SourceSaveDriver, mut app: EditorApp, move reply: Reply) {
+    let before = app.s.sources.docs[0].buffer.selection
+    assert driver.replies.try_send(move reply) is .Ok
+    ui.dispatch_with(mut app.scene, mut app.s, .Poll, draw, |mut s, move msg, move sink| {
+        let cmds = on(mut s, move msg, move sink)
+        assert !source_tick(mut s, driver.requests, driver.replies, true, mut cmds)
+        move cmds
+    })
+    assert app.s.sources.save is .None && driver.requests.try_recv() is .Err
+    app.scene.invalidate()
+    app.step()
+    let after = app.s.sources.docs[0].buffer.selection
+    assert after.anchor == before.anchor && after.caret == before.caret
+    if app.s.menu == .Conflict {
+        assert app.scene.focused() == review_actions().child("cancel")
+    } else {
+        assert app.scene.focused() == app.field && app.s.sources.interaction.focused
+    }
+}
+
+fn save_ack(ticket: str, version: str = "two") -> Reply {
+    Reply {
+        route: "@save-document", key: "document:1", ticket: ticket.clone(), ok: true
+        document_version: version.clone(), document_writable: true, document_save: true
+    }
+}
+
+priv fn expect_save_state(app: EditorApp, text: str, base: str, version: str, dirty: bool) {
+    let doc = app.s.sources.docs[0]
+    assert app.value() == text && doc.base == base && doc.version == version
+    assert doc.changed == dirty && unsaved_sources(app.s, "w") == (dirty || saving_workspace(app.s))
+    if !doc.conflict { assert doc.edit_version == version }
+    let .Some(page) = app.s.reader.reply else { assert false; return }
+    assert page.document_version == version && page.document is .Some(value) && value == base
+}
+
+test "Save confirms only the submitted text and the next Save sends the newer edit against the confirmed version" {
+    let app = save_input_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    app.input(.Commit { text: "雪\n" })
+    let first = driver.send(mut app, "雪\nnotes")
+    app.input(.Commit { text: "new " })
+    app.input(.Key { key: .Home, mods: ui.Mods { shift: true } })
+    assert app.s.sources.docs[0].buffer.selected() == "new "
+
+    driver.receive(mut app, save_ack(first))
+    expect_save_state(app, "雪\nnew notes", "雪\nnotes", "two", true)
+    assert source_status(app.s) == "Edited" && !app.s.sources.docs[0].conflict
+    let second = driver.send(mut app, "雪\nnew notes", "two")
+    assert second != first
+    driver.receive(mut app, save_ack(second, "three"))
+    expect_save_state(app, "雪\nnew notes", "雪\nnew notes", "three", false)
+    assert source_status(app.s) == "Saved" && app.s.sources.docs[0].buffer.selected() == "new "
+}
+
+test "Undo during Save becomes dirty on confirmation and Redo returns to the saved text" {
+    let app = save_input_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    app.input(.Commit { text: "draft " })
+    let ticket = driver.send(mut app, "draft notes")
+    app.command('z')
+    expect_save_state(app, "notes", "notes", "one", false)
+    app.command('a')
+    driver.receive(mut app, save_ack(ticket))
+    expect_save_state(app, "notes", "draft notes", "two", true)
+    assert source_status(app.s) == "Edited" && app.s.sources.docs[0].buffer.selected() == "notes"
+
+    app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } })
+    expect_save_state(app, "draft notes", "draft notes", "two", false)
+}
+
+test "wrong save identities, missing or unchanged versions and incomplete conflicts cannot confirm a draft" {
+    for fault in ["route", "key", "ticket", "missing", "unchanged", "conflict"] {
+        let app = save_input_app()
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        app.input(.Commit { text: "local " })
+        let ticket = driver.send(mut app, "local notes")
+        let reply = save_ack(ticket)
+        if fault == "route" { reply.route = "@save-source" }
+        if fault == "key" { reply.key = "document:2" }
+        if fault == "ticket" { reply.ticket = "other" }
+        if fault == "missing" { reply.document_version = "" }
+        if fault == "unchanged" { reply.document_version = "one" }
+        if fault == "conflict" { reply.ok = false; reply.reason = "conflict" }
+        driver.receive(mut app, move reply)
+        expect_save_state(app, "local notes", "notes", "one", true)
+        assert !app.s.sources.docs[0].conflict && source_status(app.s) == "Save unconfirmed · Check the file"
+    }
+}
+
+test "waiting sends no second write and a lost save reply leaves the draft unconfirmed" {
+    let app = save_input_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    app.input(.Commit { text: "local " })
+    let _ = driver.send(mut app, "local notes")
+    let cmds = ui.Cmds.new<Msg>()
+    assert source_tick(mut app.s, driver.requests, driver.replies, true, mut cmds)
+    assert writing_source(app.s) && driver.requests.try_recv() is .Err
+    expect_save_state(app, "local notes", "notes", "one", true)
+    driver.receive(mut app, Reply { route: "@save-document", ok: false })
+    expect_save_state(app, "local notes", "notes", "one", true)
+    assert source_status(app.s) == "Save unconfirmed · Check the file"
+}
+
+test "a duplicate receipt cannot confirm another save even when the original base version returns" {
+    let app = save_input_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    app.input(.Commit { text: "first " })
+    let ticket = driver.send(mut app, "first notes")
+    let receipt = save_ack(ticket)
+    driver.receive(mut app, receipt.clone())
+    expect_save_state(app, "first notes", "first notes", "two", false)
+
+    app.command('z')
+    let undo = driver.send(mut app, "notes", "two")
+    driver.receive(mut app, save_ack(undo, "one"))
+    expect_save_state(app, "notes", "notes", "one", false)
+
+    app.input(.Commit { text: "later " })
+    let next = driver.send(mut app, "later notes")
+    assert next != ticket
+    driver.receive(mut app, move receipt)
+    expect_save_state(app, "later notes", "notes", "one", true)
+    assert source_status(app.s) == "Save unconfirmed · Check the file"
+}
+
+test "a matching but stale save receipt cannot supersede a newer verified read" {
+    let app = save_input_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    app.input(.Commit { text: "local " })
+    let ticket = driver.send(mut app, "local notes")
+    let newer = versioned_reply("external", true, "three")
+    newer.document_save = true
+    app.s.reader.reply = .Some(move newer)
+    accept_source(mut app.s)
+    expect_save_state(app, "local notes", "external", "three", true)
+    driver.receive(mut app, save_ack(ticket))
+    expect_save_state(app, "local notes", "external", "three", true)
+    assert app.s.sources.docs[0].conflict && source_status(app.s) == "Original changed · Local copy"
+}
+
+test "a save conflict updates the verified original without replacing the draft or allowing another overwrite" {
+    let app = save_input_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    app.input(.Commit { text: "local " })
+    let ticket = driver.send(mut app, "local notes")
+    app.command('a')
+    let reply = save_ack(ticket)
+    reply.ok = false
+    reply.reason = "conflict"
+    reply.document = .Some("external")
+    driver.receive(mut app, move reply)
+    expect_save_state(app, "local notes", "external", "two", true)
+    assert app.s.sources.docs[0].conflict && source_status(app.s) == "Original changed · Local copy"
+    assert app.s.menu == .Conflict
+    app.command('s')
+    assert app.s.sources.save is .None
+    app.input(.Key { key: .Escape })
+    app.input(.Commit { text: "external" })
+    expect_save_state(app, "external", "external", "two", false)
+    assert !app.s.sources.docs[0].conflict
+}
