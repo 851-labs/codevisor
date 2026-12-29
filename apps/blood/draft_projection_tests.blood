@@ -12,6 +12,7 @@ fn draft_scene(move state: State) -> DraftScene {
     app.step()
     let id = draft_id(app.state.active_draft)
     app.input(.Focus { id })
+    let _ = retain_prompt_selection(mut app.state, mut app.scene)
     move app
 }
 

@@ -1,0 +1,114 @@
+namespace codevisor
+
+fn test_density(mut scene: ui.Scene<Msg>, scale: f32) {
+    scene.set_pixel_scale(scale)
+}
+
+fn selectable_role(role: ui.engine.Role, flags: u8) -> bool {
+    flags & ui.SELECTABLE != 0
+}
+
+fn image_opacity(scene: ui.Scene<Msg>, id: ui.Id) -> f32 {
+    let shown = scene.slab.shown
+    let .Some(node) = shown.find(id) else { assert false; return 0.0 }
+    shown.alpha[node] * shown.group_alpha
+}
+
+fn expect_action_name(scene: ui.Scene<Msg>, heading: ui.Id, expected: str) {
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(heading) else { assert false; return }
+    for mark in decl.marks {
+        if mark.node != node || mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let at = mark.value_at.to_u64()
+        let label = std.bytes.to_str(decl.bytes[at..(at + mark.value_len.to_u64())]) ?? ""
+        assert label == expected
+        return
+    }
+    assert false
+}
+
+const MODE_SELECTED: u8 = ui.SELECTED
+
+fn switch_target(id: ui.Id) -> ui.Id { id.child("control") }
+
+fn expect_drag_target(scene: ui.Scene<Msg>, mode: ui.Id, hit: ui.Rect) {
+    let lens = mode.child("optics").child("lens").child("surface")
+    assert scene.rect_of(lens) is .Some(at) && at.right() <= hit.x
+}
+
+fn title_edge() -> ui.Id { content_id().child("main").child("separator").child("line") }
+
+fn expect_chat_bar(scene: ui.Scene<Msg>, bar: ui.Id, scrolled: bool) {
+    if scrolled { assert scene.rect_of(bar) is .Some(at) && at.y == 52.0 && at.h == 1.0 }
+    else { assert scene.rect_of(bar) is .None }
+}
+
+fn mark_rename(mut input: ui.TextField, value: str) {
+    input.preedit(value, 0, 1)
+}
+
+fn clip_radius(scene: ui.Scene<Msg>, index: u64, corner: u64) -> f32 {
+    scene.slab.shown.clip_radii_at(index)[corner]
+}
+
+const MODE_SPOKEN: str = "Bots, button"
+const COMMITS_ON_SHORTCUT: bool = false
+
+fn expect_settings_material(s: State, scene: ui.Scene<Msg>, sidebar: ui.Id) {
+    assert appearance_node(scene, sidebar).bg == .Some(ink(s.colors.panel))
+}
+
+fn expect_mode_press(bots: f32, code: f32) {
+    assert bots == 0.0 && code == 0.0
+}
+
+const SEPARATE_EMOJI_STEP: bool = false
+const UPDATE_ACTION_LABEL: str = "Updating…"
+
+fn expect_solid_lens(lens: ui.Style) {
+    assert lens.frost == 0.0 && lens.glass is .Pill
+}
+
+fn expect_toolbar_surface(scene: ui.Scene<Msg>, rim: ui.Id, density: f32, dark: bool) {
+    let .Some(color) = appearance_node(scene, rim).bg else { assert false; return }
+    assert color.a * density == if dark { 0.36f32 } else { 0.50f32 }
+    let surface = appearance_node(scene, rim.child("surface"))
+    assert surface.corners == .Capsule && surface.glass == .Surface && surface.gradient is .None
+    assert surface.glass_rim is .Some(light) && light.width * density == 1.0
+    assert surface.bg is .Some(tint) && tint.a > 0.0 && tint.a < 1.0
+}
+
+fn requested_caret(mut cmds: ui.Cmds<Msg>, field: ui.Id) -> bool {
+    cmds.pop() is .Some(.Focus { key }) && key == field
+}
+
+fn rendered_offset(y: f32) -> f32 { y }
+
+fn expect_panel_face(surface: ui.Style, edge: ui.Style) {
+    assert surface.corners == .Capsule && surface.glass == .Surface
+    assert surface.gradient is .None && surface.border is .Some(rim) && rim.a > 0.0
+    assert edge.corners == .Capsule
+}
+
+fn expect_grip_face(face: ui.Style, density: f32) {
+    assert face.corners == .Capsule
+    assert face.glass_rim is .Some(rim) && rim.width * density == 1.0
+}
+
+fn expect_strip_face(style: ui.Style, radius: f32, density: f32) {
+    assert style.corners == .Capsule && style.glass == .Surface && style.gradient is .None
+    assert style.glass_rim is .Some(rim) && (rim.width * density - 1.0).abs() < 0.001
+    assert style.border is .Some(tint) && tint.a > 0.0
+}
+
+fn indicator_quad(quad: ui.engine.QuadInst) -> bool { quad.kind == ui.engine.QUAD_GLASS }
+
+fn expect_indicator_rim(quad: ui.engine.QuadInst, density: f32) {
+    let width = std.simd.f16x4.to_array(quad.border)[0]
+    assert (width.to_f32() * density - 1.0).abs() < 0.001
+}
+
+fn expect_indicator_fill(quad: ui.engine.QuadInst, dark: bool) {
+    assert std.simd.f16x4.to_array(quad.fill)[3].to_f32() > 0.85
+    assert std.simd.f16x4.to_array(quad.second_ink)[3].to_f32() > 0.0
+}

@@ -93,8 +93,7 @@ test "floating file toolbar uses equal glass faces across Preview and both menus
             let button = app.rect(hit)
             assert button.h == 28.0 && button.w == 32.0
             assert app.rect(face) == button
-            assert app.style(face).corners == .Capsule
-            assert app.style(face).glass_rim is .Some(rim) && rim.width * density == 1.0
+            expect_grip_face(app.style(face), density)
         }
     }
 }

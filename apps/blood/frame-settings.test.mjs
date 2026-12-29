@@ -61,7 +61,7 @@ test("only Settings can open offline shortcut frames", async (t) => {
   )
 })
 
-test("settings render each staged view with typography and no worktree data", async (t) => {
+test("settings render each staged view without worktree data", async (t) => {
   const { directory, values } = fixture(t)
   const flags = values(
     "--no-build",
@@ -74,7 +74,7 @@ test("settings render each staged view with typography and no worktree data", as
     "--timings"
   )
   const navigation = { checkout: "sample", workspaces: [{ name: "private" }], favorites: ["id"] }
-  const client = { open: assert.fail, verify: assert.fail, metal: "local" }
+  const client = { open: assert.fail, verify: assert.fail }
   const binary = join(directory, "blood")
   const sizes = [
     [1800, 1224],
@@ -108,8 +108,7 @@ test("settings render each staged view with typography and no worktree data", as
   const shared = {
     navigation: { checkout: "sample", workspaces: [], files: [], pages: [] },
     settings: true,
-    sidebar: false,
-    metal: "local"
+    sidebar: false
   }
   assert.deepEqual(packets, [
     { ...shared, width: 900, height: 612, scale: 2, dark: true },

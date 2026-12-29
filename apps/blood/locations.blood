@@ -111,7 +111,7 @@ priv fn location_item(s: State, project: str, worktree: bool, active: bool, mut 
     let key = if worktree { "worktree" } else { "directory" }
     v.row(key, ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
         v.on_click(.ChooseLocation { project: project.clone(), worktree })
-        v.describe_click_label(name)
+        action_name(mut v, name)
         choice_check(s, wants_worktree(s) == worktree, mut v)
         symbol(mut v, "icon", location_symbol(worktree), 12.0, 16.0, s.colors.group_title)
         v.spacer("after", .Fixed(8.0), .Fill)
@@ -125,7 +125,7 @@ fn location_button(s: State, width: f32, mut v: ui.View<Msg>) {
     let chip = run_box(width, chip_feedback(s.colors, "location", mut v))
     v.row("location", chip) { mut v =>
         v.on_click(.Open { menu: .Locations })
-        v.describe_click_label("Run location, ${title}")
+        action_name(mut v, "Run location, ${title}")
         symbol(mut v, "place", location_symbol(worktree), 12.0, RUN_ICON, s.colors.composer_icon)
         truncated(mut v, "name", title, 12.0, ui.FACE_REGULAR, width, s.colors.label)
     }

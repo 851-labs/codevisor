@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv const COMMAND_RADIUS: f32 = 18.0
+const COMMAND_RADIUS: f32 = 18.0
 priv const COMMAND_INSET: f32 = 5.0
 priv const COMMAND_SEARCH_HEIGHT: f32 = 28.0
 priv const COMMAND_LIST_INSET: f32 = 4.0
@@ -148,14 +148,7 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
         })
         let offset = ui.Insets { left: frame.x, top: frame.y }
         v.stack("place", ui.Box { w: .Fill, h: .Fill, pad: offset }) { mut v =>
-            let shadow = v.style(ui.Style {
-                radius: COMMAND_RADIUS, shadow_alpha: soft_shadow(ink(s.colors.surface), 0.1)
-                shadow_blur: 46.0, shadow_dy: 8.0, blocks_input: false
-            })
-            v.rect("shadow", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), style: shadow })
-            v.decorative()
-
-            let style = v.style(command_surface(s, frame.h))
+            let style = command_plate(s, frame, mut v)
             let pad = ui.Insets { top: COMMAND_INSET, left: COMMAND_INSET, right: COMMAND_INSET }
             v.col("panel", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, style }) { mut v =>
                 chooser_search(s, s.commands.query, .Commands { width: frame.w - 2.0 * COMMAND_INSET }, mut v)
@@ -180,7 +173,7 @@ fn command_query(s: State, width: f32, field: ui.StyleId, text: ui.Style, mut v:
     v.stack("filter", ui.Box { h: .Fixed(COMMAND_SEARCH_HEIGHT), style: field }) { mut v =>
         let spec = ui.FieldSpec { h: .Fill, style }
         v.field("search", "Search commands and workspaces…", menu.query, spec, |move text| .Commands { action: .Filter { query: move text } })
-        v.describe_pane_title("Command palette")
+        pane_name(mut v, "Command palette")
         command_keys(menu, mut v)
         v.on_key(.Tab, ui.Mods { shift: true }, wrap_commands(menu, true))
         if menu.visible.is_empty() { v.on_key(.Tab, ui.Mods {}, wrap_commands(menu, true)) }
@@ -203,17 +196,7 @@ fn command_query(s: State, width: f32, field: ui.StyleId, text: ui.Style, mut v:
     }
 }
 
-priv fn command_surface(s: State, height: f32) -> ui.Style {
-    let colors = s.colors
-    let tint = if colors.dark {
-        let lift = std.num.max(0.0, 1.0 - height / 160.0) * 0.06
-        ui.Color.from_rgb(colors.choice_surface, 0.65).over_srgb(ink(colors.label), lift)
-    } else { ui.Color.from_rgb(colors.card, 0.90) }
-    let material = panel_glass(s, COMMAND_RADIUS, tint, command_covers_overlay(s))
-    ui.Style { border_w: if colors.dark { 0.0 } else { 1.0 }, ..material }
-}
-
-priv fn command_covers_overlay(s: State) -> bool {
+fn command_covers_overlay(s: State) -> bool {
     if s.drawer != .Closed { return true }
     if s.split is .Some(pair) && pair.floating is .Some { return true }
     html_source(s, false) is .Some || html_source(s, true) is .Some
@@ -250,7 +233,7 @@ priv fn command_heading(colors: Palette, title: str, i: u64, width: f32, mut v: 
     let pad = ui.Insets { left: 35.0, top: 8.0, bottom: 4.0 }
     v.row("group-${i}", ui.Box { h: .Fixed(COMMAND_HEADING_HEIGHT), align: .Center, pad }) { mut v =>
         compact(mut v, "name", title, 12.0, ui.FACE_REGULAR, width - 47.0, colors.command_detail)
-        v.describe_heading()
+        section_heading(mut v)
     }
 }
 
@@ -277,7 +260,7 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
         let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }
         let keys = display_keys(item.keys)
         v.describe(selection_flags(active), if keys == item.keys { "" } else { spoken_keys(keys) })
-        v.describe_click_label(name)
+        action_name(mut v, name)
         command_glyph(s, item, hint, mut v)
         v.spacer("gap", .Fixed(7.0 - offset), .Fill)
         let font = ui.Font.sized(13.0, ui.FACE_REGULAR)

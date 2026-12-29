@@ -28,6 +28,7 @@ static void TestLocalChoices(uint64_t issue) {
     assert([alert.informativeText containsString:@"Save a Copy… to export a separate file"]);
     assert([alert.informativeText containsString:@"Interactive mode can send prompts"]);
     assert([alert.informativeText containsString:@"change local workspaces"]);
+    assert([alert.informativeText containsString:@"Settings sync to other machines"]);
     assert([alert.informativeText containsString:@"supported text files, choose Save to update the original"]);
     assert([alert.informativeText containsString:@"never autosaves file edits"]);
 

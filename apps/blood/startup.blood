@@ -5,7 +5,7 @@ fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discov
     let files = load_icons(mut window, navigation.files, navigation.dark_files, dark, [])
     let pages = load_icons(mut window, navigation.pages, [], dark, [])
     State {
-        colors: palette(dark)
+        colors: client_palette(dark)
         native_titlebar: !std.os.macos()
         typefaces: typefaces(mut window)
         navigation: move navigation
@@ -31,5 +31,4 @@ fn launch_input() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Ma
     harness: str = ""
     model: str = ""
     effort: str = ""
-    metal: str = ""
 }

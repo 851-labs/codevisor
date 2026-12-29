@@ -144,7 +144,7 @@ test "chat thumbnails keep a detached reader on the same visible reply and follo
         assert follow_history(mut r, mut s, mut scene)
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         if detached {
-            scene.input_with(mut s, .Wheel { x: 340.0, y: 136.0, dy: -80.0 }, draw, on)
+            scene.input_with(mut s, .Wheel { x: 340.0, y: 136.0, dy: -80.0, precise: true }, draw, on)
             let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
             assert follow_history(mut r, mut s, mut scene)
             let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)

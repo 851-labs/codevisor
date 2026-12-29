@@ -48,7 +48,7 @@ priv fn expect_inspector_clip(app: SidebarTest, id: ui.Id, capsule: ui.Rect) {
     let clip = shown.clip[i]
     assert (clip.x - capsule.x).abs() < 0.001 && clip.y == capsule.y
     assert (clip.w - capsule.w).abs() < 0.001 && clip.h == capsule.h
-    assert shown.clip_radii_at(i)[0] == capsule.h * 0.5
+    assert clip_radius(app.scene, i, 0) == capsule.h * 0.5
 }
 
 test "inspector symbols and harness artwork stay centered with their titles as the capsule crosses tabs" {

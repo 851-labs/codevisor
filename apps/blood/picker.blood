@@ -80,8 +80,8 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu == .Commands { dismiss_commands(mut s, mut cmds); return }
     if s.menu == .Harnesses {
         if !leave_harnesses(mut s, mut cmds) { return }
-        cmds.focus(draft_id(s.active_draft))
-    } else if has_picker(s.menu) { cmds.focus(draft_id(s.active_draft)) }
+        focus_edit(mut cmds, draft_id(s.active_draft))
+    } else if has_picker(s.menu) { focus_edit(mut cmds, draft_id(s.active_draft)) }
     s.menu = .Closed
     s.picker = Picker {}
 }

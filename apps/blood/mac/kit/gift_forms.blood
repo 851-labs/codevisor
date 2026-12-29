@@ -1,0 +1,44 @@
+namespace codevisor
+
+fn form_toggle(s: State, key: str, title: str, checked: bool, setting: Option<PreferenceKey>, mut v: ui.View<Msg>) {
+    let p = gift_palette(s.colors)
+    let editable = setting is .Some && !s.settings.locked
+    let saving = editable && (s.settings.write is .Some || s.settings.pending)
+    let enabled = editable && !saving
+    let look = kit.Switch { size: .Mini, use: kit.Use { enabled } }
+    v.row(key, ui.Box { h: .Fixed(p.height(look.size)), align: .Center }) { mut v =>
+        v.text("label", title, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+        v.decorative()
+        v.space()
+
+        let pref = v.springs.pref
+        if v.now_ns == 0 || s.pulse.reduced { v.springs.pref = .Instant }
+        kit.switch(mut v, "switch", title, checked, look, p) { next =>
+            if enabled && next != checked && setting is .Some(k) { Msg.Settings { action: .Set { key: k } } }
+            else { Msg.Poll }
+        }
+        v.springs.pref = pref
+        if saving { saving_switch(kit.touch_id(v.scope_id().child("switch")), mut v) }
+    }
+}
+
+fn form_button(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, mut v: ui.View<Msg>, enabled: bool = true, name: str = "") {
+    let button = kit.Button { size: .Small, w: width, name: name.clone(), use: kit.Use { enabled } }
+    kit.button(mut v, key, title, button, gift_palette(colors), .Settings { action })
+}
+
+priv fn saving_switch(id: ui.Id, mut v: ui.View<Msg>) {
+    let .Some(node) = v.decl.find(id) else { return }
+    let start = ui.engine.first_mark(v.decl, node)
+    for i in start..v.decl.marks.len() {
+        let mark = v.decl.marks[i]
+        if mark.node != node { break }
+        if mark.flags & ui.DISABLED == 0 { continue }
+        let value = "Saving…"
+        let at = v.decl.bytes.len().to_u32()
+        v.decl.bytes.push_str(value)
+        v.decl.marks[i] = ui.engine.Mark { flags: ui.READ_ONLY | (mark.flags & ui.CHECKED), value_at: at, value_len: value.len().to_u32(), ..mark }
+        v.memo_edit(node.to_u64())
+        return
+    }
+}

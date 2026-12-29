@@ -6,6 +6,7 @@ fn prompt_drag_scene(move state: State, width: f32 = 820.0) -> ComposerSample {
     app.prompt_frame()
     let id = draft_id(app.state.active_draft)
     app.scene.input_with(mut app.state, .Focus { id }, draw, on)
+    if retain_prompt_selection(mut app.state, mut app.scene) { app.prompt_frame() }
     move app
 }
 

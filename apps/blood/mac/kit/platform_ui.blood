@@ -1,0 +1,88 @@
+namespace codevisor
+
+fn client_palette(dark: bool) -> Palette { gift_colors(dark) }
+
+fn titlebar_space(mut v: ui.View<Msg>) { v.moves_window() }
+
+fn loading_indicator(mut v: ui.View<Msg>, key: str, side: f32, tint: ui.Color) {
+    let p = giftapfel.theme().palette(v.look())
+    p.full = tint
+    kit.spinner(mut v, key, "Loading", side, p)
+}
+
+fn layer_style(mut v: ui.View<Msg>, style: ui.Style) -> ui.StyleId {
+    v.style(style)
+}
+
+fn displayed_prompt_width(line: ui.engine.DisplayedField) -> f32 { line.text_rect.w }
+
+fn selection_flags(active: bool) -> u8 {
+    if active { ui.SELECTED } else { 0u8 }
+}
+
+fn radio_role(role: ui.engine.Role) -> bool { role == .Radio }
+
+fn section_heading(mut v: ui.View<Msg>) { v.describe_heading(2) }
+
+fn action_name(mut v: ui.View<Msg>, text: str) { v.describe_name(text) }
+
+fn pane_name(mut v: ui.View<Msg>, text: str) { v.describe_name(text) }
+
+fn image_name(mut v: ui.View<Msg>, text: str) {
+    v.describe_role(.Image)
+    v.describe_name(text)
+}
+
+fn radio_state(mut v: ui.View<Msg>, checked: bool) {
+    v.describe_role(.Radio)
+    v.describe(if checked { ui.CHECKED } else { 0u8 }, "")
+}
+
+fn announce_change(mut v: ui.View<Msg>) { v.describe_role(.Label) }
+
+fn range_value(mut v: ui.View<Msg>, value: f32, low: f32, high: f32) {
+    v.describe_role(.Slider)
+}
+
+fn sync_client_look(mut scene: ui.Scene<Msg>, window: ui.Window) needs { ui.WindowHost } {
+    scene.set_look(window.look())
+}
+
+fn client_events(mut scene: ui.Scene<Msg>, window: ui.Window, events: [ui.engine.HostEvent]) needs { ui.WindowHost } {
+    for event in events {
+        if event.kind == ui.engine.EV_LOOK { sync_client_look(mut scene, window) }
+        if event.kind == ui.engine.EV_GLASS { scene.glass_seen(event.a.to_u32(), event.b != 0) }
+    }
+}
+
+fn selection_empty(s: ui.doc.Selection) -> bool { s.anchor == s.caret }
+
+fn tab_info(scene: ui.Scene<Msg>, index: u64) -> (ui.Id, bool) {
+    let target = scene.routing.displayed.tabs[index].target
+    (ui.Id { bits: target.owner.key }, target.action == ui.engine.Action.Field.to_u32())
+}
+
+fn tab_neighbor(scene: ui.Scene<Msg>, index: u64) -> Option<ui.Id> {
+    let target = scene.routing.displayed.tabs[index].target
+    let id = ui.Id { bits: target.owner.key }
+    if scene.control(id) is .Some(pick) && pick.target == target { .Some(id) } else { .None }
+}
+
+fn retain_tab_keys(mut scene: ui.Scene<Msg>, keep: |u64| -> bool) {
+    scene.routing.displayed.tabs.retain { tab => keep(tab.target.owner.key) }
+}
+
+fn focus_edit(mut cmds: ui.Cmds<Msg>, id: ui.Id) { cmds.focus_caret(id) }
+
+fn restore_draft_selection(mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
+    if scene.eph.pointer_focus || scene.eph.preedit is .Some || scene.eph.deferred_selection is .Some { return false }
+    let .Some(model) = scene.eph.declared_selection else { return false }
+    if model.owner.key != id.bits { return false }
+    let .Some(range) = scene.eph.selection else { return false }
+    if range.field != id || range.anchor != 0 { return false }
+    for field in scene.slab.v.fields {
+        if field.id == id && field.value_len != range.head { return false }
+    }
+    if model.anchor == model.caret { return scene.eph.caret_to(id, model.caret.to_u32()) }
+    scene.eph.select(id, model.anchor.to_u32(), model.caret.to_u32())
+}

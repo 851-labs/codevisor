@@ -105,7 +105,7 @@ fn act_on_question(mut s: State, move action: QuestionAction, mut cmds: ui.Cmds<
         }
         .Escape { editor } => {
             if editor { cmds.focus(choices.child("other")) }
-            else { cmds.focus(draft_id(.Some(i))) }
+            else { focus_edit(mut cmds, draft_id(.Some(i))) }
         }
         .Edit { text } => s.drafts[i].question.set_typed_answer(ticket, page, text)
         .Advance { forward } => if !forward || !last {
@@ -200,7 +200,7 @@ fn drain_answer(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
     let draft = s.drafts[i].question
     let card = question_card_id(history_id(job.route), draft)
     if focused == ui.Id.none() || (draft.question() is .Some(item) && question_contains(card, item, focused)) {
-        cmds.focus(draft_id(s.active_draft))
+        focus_edit(mut cmds, draft_id(s.active_draft))
     }
     false
 }

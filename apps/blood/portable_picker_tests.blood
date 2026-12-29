@@ -1,0 +1,93 @@
+namespace codevisor
+
+test "Sidebar Mode splits the full Swift plate at the seam and preserves both inset labels" {
+    for drawer in [false, true] {
+        let mode = mode_frame(drawer)
+        let group = mode.child("segments")
+        let x = if drawer { 87.0f32 } else { 106.0f32 }
+        let y = if drawer { 19.0f32 } else { 8.0f32 }
+        let bots = ui.Rect.new(x, y, 56.0, 36.0)
+        let code = ui.Rect.new(x + 56.0, y, 56.0, 36.0)
+        for dark in [false, true] {
+            let state = State { colors: palette(dark), density: if dark { 2.0 } else { 1.0 } }
+            let app = panel_scene(move state, drawer)
+            let plate = ui.Rect.new(x, y, 112.0, 36.0)
+            assert app.rect(group) == plate
+            let glass = mode.child("chrome").child("glass")
+            assert app.rect(glass) == ui.Rect.new(x - 0.5, y - 0.5, 113.0, 37.0)
+            assert app.rect(glass.child("edge").child("surface")) == plate
+            assert app.scene.a11y.node(group) is .Some(node) && node.role == .Group
+            assert app.scene.a11y.speak(group).contains("Sidebar Mode")
+            expect_mode(app, group, "Bots", false, bots)
+            expect_mode(app, group, "Code", true, code)
+
+            let left = group.child("Bots").child("button")
+            let right = group.child("Code").child("button")
+            press_panel_target(mut app, left, code.x - 0.25, y + 18.0)
+            assert app.state.bots
+            expect_mode(app, group, "Bots", true, bots)
+            expect_mode(app, group, "Code", false, code)
+            press_panel_target(mut app, right, code.x, y + 18.0)
+            assert !app.state.bots
+            press_panel_target(mut app, left, x, y)
+            assert app.state.bots
+            press_panel_target(mut app, right, plate.right() - 0.25, plate.bottom() - 0.25)
+            assert !app.state.bots
+        }
+    }
+}
+
+test "the selected mode still responds to the pointer while the adjacent New Bot button keeps its own chrome" {
+    let bot = BotRow { id: "a", name: "Garden" }
+    let list = BotList { phase: .Ready, selected: "a", rows: [move bot] }
+    let state = State { bots: true, directory: move list, navigation: Navigation { bot_access: true } }
+    let app = panel_scene(move state)
+    let current = sidebar_mode_button(.Closed, true)
+    let frame = app.rect(current)
+    let generation = app.state.generation
+    press_panel_target(mut app, current, frame.x + 28.0, frame.y + 18.0)
+    assert app.state.bots && app.state.generation == generation
+
+    let new = center_id().child("bot").child("tools").child("new-bot").child("button")
+    let rect = app.rect(new)
+    app.move_to(new)
+    assert app.scene.hovered() == new && panel_alpha(app, rect) == 0.0
+    assert panel_alpha(app, frame) == 0.0
+    app.input(.Down { x: rect.x + 19.0, y: rect.y + 19.0 })
+    assert app.scene.pressed() == new && panel_alpha(app, rect) == 0.0
+    app.input(.Cancel)
+}
+
+priv fn expect_mode(app: SidebarTest, group: ui.Id, title: str, selected: bool, hit: ui.Rect) {
+    let segment = group.child(title)
+    let button = segment.child("button")
+    let .Some(node) = app.scene.a11y.node(button) else { assert false; return }
+    assert node.role == .Button && selectable_role(node.role, node.flags)
+    assert (node.flags & ui.SELECTED != 0) == selected
+    let speech = if selected { "${title}, button, selected" } else { "${title}, button" }
+    assert app.scene.a11y.speak(button) == speech
+    assert app.rect(segment) == hit && app.rect(button) == hit
+    assert node.bounds == ui.Rect.new(0.0, 0.0, 56.0, 36.0)
+
+    let bots = title == "Bots"
+    let face = segment.child("inset").child("face")
+    let offset = if bots { 4.0f32 } else { 3.0f32 }
+    assert app.rect(face) == ui.Rect.new(hit.x + offset, hit.y + 4.0, 49.0, 28.0)
+    let lens = mode_lens_surface(app.state.drawer == .Sidebar)
+    assert (app.rect(lens) == app.rect(face)) == selected
+    assert app.style(face).bg is .None && app.style(lens).corners == .Capsule
+    assert app.style(lens).bg == .Some(lens_fill(app.state.colors))
+    let label = face.child("name")
+    assert app.scene.a11y.node(label) is .None && declared_text(app.scene, label) == title
+    let text = app.rect(label)
+    let center: f32 = if !bots { 27.625 } else if app.state.density > 1.0 { 29.75 } else { 28.75 }
+    assert std.f32.abs(text.x + text.w * 0.5 - hit.x - center) < 0.001
+    assert std.f32.abs(text.y + text.h * 0.5 - hit.y - 18.0) < 0.001
+    assert app.style(label).font.face == if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+}
+
+fn expect_held_segment(app: SidebarTest, rect: ui.Rect) {
+    let lens = mode_lens_surface(app.state.drawer == .Sidebar)
+    assert app.style(lens).bg != .Some(lens_fill(app.state.colors))
+    assert panel_alpha(app, rect) == 0.0
+}

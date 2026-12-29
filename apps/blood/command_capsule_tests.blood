@@ -31,6 +31,7 @@ priv fn click_command_point(mut app: EditorApp, target: ui.Id, x: f32, y: f32) {
 }
 
 priv fn expect_capsule_edit(mut app: EditorApp, query: ui.Id, x: f32, y: f32) {
+    app.input(.Tick { now_ns: app.scene.now_ns + 1_000_000_000u64 })
     focus_settings_result(mut app)
     click_command_point(mut app, query, x, y)
     assert app.s.menu == .Commands && app.scene.focused() == query

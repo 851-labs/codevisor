@@ -91,7 +91,7 @@ fn question_text(mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32
             for j in 0..rows.len() {
                 let part = lines[i][rows[j].start..rows[j].end]
                 v.text_box("line-${i}-${j}", part, .Fill, .Hug, style)
-                if heading { v.describe_heading() }
+                if heading { section_heading(mut v) }
             }
         }
     }

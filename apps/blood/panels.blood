@@ -59,15 +59,15 @@ fn panel_glass(s: State, radius: f32, tint: ui.Color, covered: bool = false) -> 
     }, covered)
 }
 
-fn panel_surface(s: State, drawer: bool, mut v: ui.View<Msg>, backdrop: WindowBackdrop = .Off) -> ui.StyleId {
+fn panel_surface(s: State, drawer: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     let colors = s.colors
     if !drawer {
-        return v.style(ui.Style { bg: .Some(backdrop.tint(colors)), clip_children: true })
+        return v.style(ui.Style { bg: .Some(ink(colors.panel)), clip_children: true })
     }
 
     let tint = ui.Color.from_rgb(colors.glass, if colors.dark { 0.90 } else { 0.80 })
     let material = panel_glass(s, DRAWER_RADIUS, tint)
-    v.style(ui.Style { corners: .Squircle, group_opacity: true, ..material })
+    layer_style(mut v, ui.Style { corners: .Squircle, ..material })
 }
 
 fn panel_drawers(s: State, width: f32, mut v: ui.View<Msg>) {

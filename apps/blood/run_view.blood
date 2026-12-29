@@ -79,7 +79,7 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
     v.stack("paragraph", ui.Box { align: .Start }) { mut v =>
         let style = if fading { v.style(ui.Style { color: .Some(ui.Color.from_rgb(0, 0.0)), ..base }) } else { v.style(base) }
         v.text_box("wrapped", visible, .Fill, .Hug, style)
-        if kind is .Heading { v.describe_heading() }
+        if kind is .Heading { section_heading(mut v) }
         if fading { stream_paragraph(mut v, text, spans[0], width, base, shades) }
     }
 }
@@ -122,15 +122,15 @@ fn render_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
                 show_run(colors, mut v, key, text, span, kind, level, quoted, i, shades)
                 v.on_click(move action)
                 if continuing { v.decorative() }
-                else { v.describe_click_label(label) }
+                else { action_name(mut v, label) }
             } else {
                 link_row(colors, mut v, key, text, spans, i, end, kind, level, quoted, shades, label, move action)
             }
-            if kind is .Heading && !continuing { v.describe_heading() }
+            if kind is .Heading && !continuing { section_heading(mut v) }
             i = end
         } else {
             show_run(colors, mut v, "run-${i}", text, span, kind, level, quoted, i, shades)
-            if kind is .Heading { v.describe_heading() }
+            if kind is .Heading { section_heading(mut v) }
             i += 1
         }
     }

@@ -48,8 +48,8 @@ priv fn question_choice_target(draft: QuestionDraft, item: PromptQuestionItem, i
     v.on_click(draft.message(.Pick { index }))
     let flags = selection_flags(selected)
     v.describe(if busy { flags | ui.DISABLED } else { flags }, "")
-    if hint.is_empty() { v.describe_click_label(label) }
-    else { v.describe_click_label("${label}. ${hint}") }
+    if hint.is_empty() { action_name(mut v, label) }
+    else { action_name(mut v, "${label}. ${hint}") }
     if busy { return }
     let count = item.options.len() + if item.allows_other { 1u64 } else { 0u64 }
     let plain = ui.Mods {}

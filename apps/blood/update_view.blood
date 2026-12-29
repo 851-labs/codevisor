@@ -22,7 +22,7 @@ priv fn updates_sheet(s: State, busy: bool, width: f32, height: f32, mut v: ui.V
     let panel = sheet_panel(s.colors, mut v)
     v.col("sheet", ui.Box { w: .Fixed(width), h: .Fixed(height), pad, gap: 14.0, style: panel }) { mut v =>
         v.describe_dialog()
-        v.describe_pane_title("Updates")
+        pane_name(mut v, "Updates")
         updates_toolbar(s.colors, busy, mut v)
         updates_content(s, width - pad.left - pad.right - 2.0, mut v)
         updates_text(mut v, "note", "Refresh reads only the latest local harness report.", 11.0, s.colors.muted)
@@ -32,7 +32,7 @@ priv fn updates_sheet(s: State, busy: bool, width: f32, height: f32, mut v: ui.V
 priv fn updates_toolbar(colors: Palette, busy: bool, mut v: ui.View<Msg>) {
     v.row("top", ui.Box { h: .Fixed(28.0), align: .Center, gap: 10.0 }) { mut v =>
         label(mut v, "heading", "Updates", 17.0, ui.FACE_SEMIBOLD, colors.primary)
-        v.describe_heading()
+        section_heading(mut v)
         v.space()
         let title = if busy { "Refreshing…" } else { "Refresh" }
         sheet_button(colors, "refresh", title, 96.0, false, .RefreshUpdates, mut v)
@@ -59,7 +59,7 @@ priv fn updates_content(s: State, width: f32, mut v: ui.View<Msg>) {
     updates_machine(s, width, caption, mut v)
     if s.updates.phase == .Failed {
         updates_text(mut v, "warning", "Refresh failed. Showing the previous report.", 12.0, s.colors.failure)
-        v.describe_live_polite()
+        announce_change(mut v)
     }
     if rows.is_empty() {
         updates_empty(s.colors, summary, false, mut v)
@@ -91,7 +91,7 @@ priv fn updates_machine(s: State, width: f32, summary: str, mut v: ui.View<Msg>)
         v.describe(0u8, name)
         if !summary.is_empty() {
             label(mut v, "summary", summary, 13.0, ui.FACE_MEDIUM, s.colors.body)
-            v.describe_live_polite()
+            announce_change(mut v)
         }
     }
 }
@@ -100,7 +100,7 @@ priv fn updates_empty(colors: Palette, message: str, failed: bool, mut v: ui.Vie
     v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
         let color = if failed { colors.failure } else { colors.muted }
         label(mut v, "message", message, 13.0, ui.FACE_REGULAR, color)
-        v.describe_live_polite()
+        announce_change(mut v)
     }
 }
 

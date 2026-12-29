@@ -9,24 +9,31 @@ import { buildPlan } from "../dev-build.mjs"
 import { syntaxNotices } from "../syntax/grammars.mjs"
 import { appSources } from "./app-source.mjs"
 import { buildReader } from "./build-reader.mjs"
+import { workspace, fetchKit, kitNotices } from "./giftapfel.mjs"
 import { testHost } from "./host-tests.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const repo = resolve(root, "../..")
 const product = "Codevisor Blood"
 
-async function compile(tool, scratch, binary, dev) {
-  const cwd = join(scratch, "src")
+async function compile(tool, binary, dev) {
+  const cwd = workspace(tool, "installed")
   appSources(root, cwd)
+  fetchKit(tool, cwd)
   const libraries = await buildSyntax(join(repo, "tmp/blood/app"), tool)
-  const env = nativeBuildEnv(libraries, { ...process.env, MACOSX_DEPLOYMENT_TARGET: "15.0" })
+  const env = nativeBuildEnv(libraries, {
+    ...process.env,
+    BLOOD_TOOLCHAIN: "local",
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+  })
   const options = { cwd, env, stdio: "inherit" }
-  execFileSync(tool, ["--frozen", "check"], options)
-  execFileSync(tool, ["--frozen", "lint"], options)
-  execFileSync(tool, [...buildPlan(dev).args, "-o", binary], options)
+  execFileSync(tool, ["--frozen", "check", "."], options)
+  execFileSync(tool, ["--frozen", "lint", "."], options)
+  execFileSync(tool, [...buildPlan(dev).args, "codevisor.installed.main", "-o", binary], options)
+  return kitNotices(cwd)
 }
 
-function resources(contents, sdk, reader) {
+function resources(contents, sdk, reader, kit) {
   const folder = join(contents, "Resources")
   mkdirSync(folder, { mode: 0o755 })
   const files = {
@@ -35,7 +42,8 @@ function resources(contents, sdk, reader) {
     "ThirdPartyNotices.txt": Buffer.concat([
       syntaxNotices(),
       readFileSync(join(root, "syntax-credits.txt")),
-      Buffer.from("\n" + reader)
+      Buffer.from("\n" + reader),
+      kit
     ])
   }
   for (const [file, bytes] of Object.entries(files))
@@ -59,9 +67,9 @@ export async function buildApp(output, { dev = false, env = process.env } = {}) 
     mkdirSync(contents, { mode: 0o755 })
     mkdirSync(dirname(main), { mode: 0o755 })
     writeFileSync(join(contents, "Info.plist"), plist, { flag: "wx", mode: 0o644 })
-    await compile(tool, scratch, main, dev)
+    const kit = await compile(tool, main, dev)
     const notices = await buildReader(contents, scratch)
-    resources(contents, dirname(tool), notices)
+    resources(contents, dirname(tool), notices, kit)
     for (const path of [
       main,
       join(contents, "Helpers/CodevisorReader"),

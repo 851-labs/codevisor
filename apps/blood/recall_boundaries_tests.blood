@@ -19,7 +19,7 @@ priv fn ComposerSample.recall_arrow(mut app: ComposerSample, key: ui.KeyIn, text
     assert app.scene.focused() == id
     let field = app.state.drafts[i].field
     assert field.value() == text
-    assert field.selection.empty() && field.selection.caret == caret
+    assert selection_empty(field.selection) && field.selection.caret == caret
 }
 
 test "recall changes prompts from inside the first and last lines and moves by grapheme on interior lines" {

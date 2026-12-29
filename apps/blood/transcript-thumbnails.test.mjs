@@ -289,7 +289,7 @@ test("variants share one sequential newest-first selection and only successful p
     return pixel(Number(key.slice(-2)))
   }
 
-  const preparing = frameInputs(data, { thumbnail, metal: "shader" })
+  const preparing = frameInputs(data, { thumbnail })
   try {
     assert.equal(await Promise.race([first.promise, preparing]), "started")
     assert.deepEqual(calls, [token(10)])
@@ -304,7 +304,7 @@ test("variants share one sequential newest-first selection and only successful p
   ])
   for (const display of [{}, { width: 420, scale: 2, dark: true }]) {
     const { mode, input } = await inputFor(display)
-    const startup = JSON.stringify({ ...before, ...display, metal: "shader" }) + "\n"
+    const startup = JSON.stringify({ ...before, ...display }) + "\n"
     assert.equal(mode, "--frame-thumbnails")
     assert.deepEqual(input, Buffer.concat([Buffer.from([6]), ...entries, Buffer.from(startup)]))
   }

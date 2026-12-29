@@ -7,6 +7,7 @@ import { crc32, deflateSync } from "node:zlib"
 
 import { mirrorTranscript, sessionId } from "../delivery-fixture.mjs"
 import { documentServer } from "../save-document-fixture.mjs"
+import { exerciseSettings } from "./exercise-settings.mjs"
 
 const text = "Check the color palette."
 const name = "Color palette.png"
@@ -171,6 +172,8 @@ async function exerciseSession(stdin, reader, mode, fixture) {
   if (mode === "read-only") await checkReadOnly(request, chat, selection)
   else await checkInteractive(request, picture, chat, selection, fixture)
   await exerciseDocument(request, mode, fixture)
+  assert.equal(navigation.settings_write === true, mode === "interactive")
+  await exerciseSettings(request, mode, fixture)
 }
 
 async function exerciseDocument(request, mode, { path, tab, puts }) {
@@ -371,7 +374,8 @@ function checkRequests({ files, prompts, requests, path }) {
     [
       "POST /v1/files?name=" + encodeURIComponent(name),
       "POST /v1/sessions/" + sessionId + "/prompt",
-      "PUT /v1/fs/document?" + new URLSearchParams({ path })
+      "PUT /v1/fs/document?" + new URLSearchParams({ path }),
+      "PUT /v1/skills/review"
     ]
   )
   assert.deepEqual(

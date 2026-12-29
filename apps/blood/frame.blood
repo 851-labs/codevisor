@@ -31,7 +31,6 @@ namespace codevisor
     draft: str = ""
     find: Option<str> = .None
     go_to_line: bool = false
-    metal: str = ""
     page: Option<Reply> = .None
     split: Option<Reply> = .None
     floating: bool = false
@@ -370,7 +369,7 @@ fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     move scene
 }
 
-fn render_frame(move frame: Frame, path: str, move picture: PictureData, move thumbnails: Vec<ChatThumbnail>) -> u8 needs { SyntaxHost, ui.WindowHost, SystemAppearance, std.sys.Clock } {
+fn render_frame(move frame: Frame, path: str, move picture: PictureData, move thumbnails: Vec<ChatThumbnail>) -> u8 needs { SyntaxHost, ui.WindowHost, SystemAppearance } {
     if !valid_frame_hover(frame) { return 2u8 }
     if frame.settings && frame.palette_query is .Some { return 2u8 }
     if frame.width < 420 || frame.width > 2560 || frame.height < 320 || frame.height > 1600 ||
@@ -381,7 +380,6 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData, move th
     let window = ui.Window.open(width, height, "Codevisor Blood", if frame.dark { .Dark } else { .Light }, .Headless { scale })
     if !window.is_open() { return 2u8 }
     defer window.close()
-    if !ready_type(mut window, frame.metal) { return 5u8 }
     let state = initial(mut window, frame.navigation.clone(), .Offline, frame.dark, frame.scale.to_f32())
     if frame.settings { return settings_frame(frame, path, mut state, mut window) }
     if !frame.section.is_empty() { return 2u8 }

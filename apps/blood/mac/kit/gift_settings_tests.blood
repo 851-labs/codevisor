@@ -1,0 +1,417 @@
+namespace codevisor
+
+priv fn mac_settings_form() -> ui.Id {
+    settings_detail().child("scroll").child("form")
+}
+
+priv fn mac_general_switch(key: str) -> ui.Id {
+    mac_settings_form().child("general").child("choices").child(key).child("switch")
+}
+
+priv fn mac_permission(index: u64) -> ui.Id {
+    let rows = mac_settings_form().child("permissions").child("rows")
+    kit.touch_id(rows.child("permission-${index}").child("open"))
+}
+
+priv fn mac_settings_tabs() -> ui.Id {
+    ui.key("settings").child("layout").child("sidebar").child("body").child("tabs")
+}
+
+priv fn mac_settings_scene(s: State, w: f32 = 900.0, h: f32 = 1100.0) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(w, h)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    move scene
+}
+
+priv fn mac_settings_tab(mut s: State, mut scene: ui.Scene<Msg>, back: bool) {
+    settings_nav_input(mut s, mut scene, .Key { key: .Tab, mods: ui.Mods { shift: back } })
+    if scroll_settings(mut s, mut scene) { settings_nav_render(s, mut scene) }
+}
+
+priv fn mac_settings_click(mut s: State, mut scene: ui.Scene<Msg>, id: ui.Id) {
+    let .Some(hit) = scene.rect_of(id) else { assert false; return }
+    let x = hit.x + hit.w * 0.5
+    let y = hit.y + hit.h * 0.5
+    assert scene.rect_of(settings_detail()) is .Some(port) && port.contains(x, y)
+    settings_nav_input(mut s, mut scene, .Down { x, y })
+    settings_nav_input(mut s, mut scene, .Up { x, y })
+}
+
+priv fn expect_mac_switch(scene: ui.Scene<Msg>, id: ui.Id, title: str, checked: bool, status: u8 = 0u8) {
+    let .Some(node) = scene.a11y.node(id) else { assert false; return }
+    assert node.role == .Switch && scene.a11y.speak(id).starts_with("${title}, switch")
+    assert (node.flags & ui.CHECKED != 0) == checked
+    assert node.flags & (ui.DISABLED | ui.READ_ONLY) == status
+    let value = if status == ui.READ_ONLY { "Saving…" } else { "" }
+    assert scene.spoken(.Switch, title) == .Some(value)
+}
+
+test "Mac General keeps the form inset and each click changes just the named preference" {
+    let s = State {}
+    let scene = mac_settings_scene(s, 900.0, 612.0)
+    let keys = ["menu", "quit", "working"]
+    let titles = ["Menu bar mode", "Ask before quitting", "Ask before closing a working chat"]
+    for i in 0..keys.len() {
+        let id = kit.touch_id(mac_general_switch(keys[i]))
+        assert scene.rect_of(id) == .Some(ui.Rect.new(834.0, 108.0 + 37.0 * i.to_f32(), 36.0, 16.0))
+        expect_mac_switch(scene, id, titles[i], i != 0)
+        mac_settings_click(mut s, mut scene, id)
+        expect_mac_switch(scene, id, titles[i], i == 0)
+        assert s.settings.prefs.menu_bar && s.settings.prefs.ask_quit == (i == 0)
+        assert s.settings.prefs.ask_working == (i < 2) && s.settings.revision == i + 1
+        assert s.settings.prefs.appearance == "system" && s.settings.write is .None
+    }
+    let rows = mac_settings_form().child("permissions").child("rows")
+    let title = rows.child("permission-1").child("detail").child("title")
+    assert scene.rect_of(title) is .Some(rect) && rect.x == 253.0 && rect.y == 430.0
+}
+
+test "Mac General tabs through the switches to Appearance and reveals the quit switch on the way back" {
+    let menu = kit.touch_id(mac_general_switch("menu"))
+    let quit = kit.touch_id(mac_general_switch("quit"))
+    let working = kit.touch_id(mac_general_switch("working"))
+    let themes = theme_buttons()
+    for size in [ui.Size { w: 780.0, h: 560.0 }, ui.Size { w: 900.0, h: 612.0 }, ui.Size { w: 900.0, h: 1050.0 }] {
+        let s = State {}
+        let scene = mac_settings_scene(s, size.w, size.h)
+        for _ in 0..28 {
+            mac_settings_tab(mut s, mut scene, false)
+            if scene.focused() == menu { break }
+        }
+        assert scene.focused() == menu
+        for id in [quit, working, mac_permission(1), mac_permission(2), mac_permission(3), mac_permission(4), themes[0]] {
+            mac_settings_tab(mut s, mut scene, false)
+            assert scene.focused() == id
+            assert scene.rect_of(id) is .Some(r) && r.y >= 52.0 && r.bottom() <= size.h
+        }
+        assert s.settings.revision == 0 && s.settings.permission == 0
+        settings_nav_input(mut s, mut scene, .Key { key: .Right })
+        settings_nav_input(mut s, mut scene, .Key { key: .Right })
+        assert scene.focused() == themes[2]
+        assert scene.rect_of(themes[2]) is .Some(rect) && rect.bottom() <= size.h
+        settings_nav_input(mut s, mut scene, .Key { key: .Space })
+        assert s.settings.prefs.appearance == "dark"
+        for _ in 0..18 {
+            mac_settings_tab(mut s, mut scene, true)
+            if scene.focused() == quit { break }
+        }
+        assert scene.focused() == quit
+        assert scene.rect_of(quit) is .Some(rect) && rect.y >= 52.0
+        settings_nav_input(mut s, mut scene, .Key { key: .Space })
+        assert !s.settings.prefs.ask_quit && s.settings.prefs.ask_working && !s.settings.prefs.menu_bar
+        expect_mac_switch(scene, quit, "Ask before quitting", false)
+        mac_settings_tab(mut s, mut scene, false)
+        assert scene.focused() == working
+        settings_nav_input(mut s, mut scene, .Key { key: .Enter })
+        assert !s.settings.prefs.ask_working && !s.settings.prefs.ask_quit && s.settings.prefs.appearance == "dark"
+    }
+}
+
+test "Locked Mac preferences skip Tab and reject pointer and accessibility input without disabling permissions" {
+    let s = State { settings: initial_settings(.Some(GeneralPreferences {}), true, .None) }
+    let scene = mac_settings_scene(s)
+    let keys = ["menu", "quit", "working"]
+    let titles = ["Menu bar mode", "Ask before quitting", "Ask before closing a working chat"]
+    for i in 0..keys.len() {
+        let id = kit.touch_id(mac_general_switch(keys[i]))
+        expect_mac_switch(scene, id, titles[i], i != 0, ui.DISABLED)
+        mac_settings_click(mut s, mut scene, id)
+        settings_nav_input(mut s, mut scene, .Activate { id })
+        assert scene.focused() != id && s.settings.write is .None && s.settings.revision == 0
+    }
+    assert s.settings.locked && !s.settings.prefs.menu_bar && s.settings.prefs.ask_quit && s.settings.prefs.ask_working
+    let first = mac_permission(1)
+    settings_nav_input(mut s, mut scene, .Focus { id: first })
+    assert scene.focused() == first
+    mac_settings_tab(mut s, mut scene, true)
+    assert scene.focused() == mac_settings_tabs().child("Developer")
+    mac_settings_tab(mut s, mut scene, false)
+    assert scene.focused() == first
+    settings_nav_input(mut s, mut scene, .Key { key: .Space })
+    assert take_settings_permission(mut s) == .Some(1) && s.settings.write is .None
+}
+
+test "Mac Privacy reports disabled on and off switches and replaces both with Not set for unset values" {
+    let s = State {}
+    s.settings.server.connected = true
+    s.settings.server.value = .Some(ServerPreferences { retention: "90-days", analytics: "on", crash_reports: "off" })
+    let scene = mac_settings_scene(s)
+    let card = mac_settings_form().child("privacy").child("choices")
+    let keys = ["usage", "reports"]
+    let titles = ["Share usage analytics", "Send crash and error reports"]
+    for i in 0..keys.len() {
+        let id = kit.touch_id(card.child(keys[i]).child("switch"))
+        expect_mac_switch(scene, id, titles[i], i == 0, ui.DISABLED)
+        mac_settings_click(mut s, mut scene, id)
+        settings_nav_input(mut s, mut scene, .Activate { id })
+        assert scene.focused() != id && s.settings.write is .None
+        expect_mac_switch(scene, id, titles[i], i == 0, ui.DISABLED)
+    }
+    assert s.settings.server.value is .Some(p) && p.analytics == "on" && p.crash_reports == "off"
+    settings_nav_input(mut s, mut scene, .Focus { id: mac_permission(4) })
+    mac_settings_tab(mut s, mut scene, false)
+    let themes = theme_buttons()
+    assert scene.focused() == themes[0] && s.settings.revision == 0
+
+    s.settings.server.value = .Some(ServerPreferences { retention: "never", analytics: "unset", crash_reports: "unset" })
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    assert server_retention(s.settings.server) == "Never"
+    for key in keys {
+        let row = card.child(key)
+        assert scene.a11y.node(kit.touch_id(row.child("switch"))) is .None
+        assert scene.a11y.speak(row.child("value")).contains("Not set")
+    }
+    assert !profile_queued(s)
+}
+
+priv fn mac_open_notifications(mut s: State, mut scene: ui.Scene<Msg>) {
+    let id = mac_settings_tabs().child("general").child("Notifications")
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    assert s.settings.history.current == .Notifications
+}
+
+test "Mac preview allows local switches but hides system permissions in General and Notifications" {
+    let s = State { demonstration: true }
+    let scene = mac_settings_scene(s, 900.0, 1050.0)
+    let form = mac_settings_form()
+    assert scene.rect_of(form.child("permissions")) is .None
+    for index in 1..5u64 { assert scene.a11y.node(mac_permission(index)) is .None }
+    let quit = kit.touch_id(mac_general_switch("quit"))
+    expect_mac_switch(scene, quit, "Ask before quitting", true)
+    settings_nav_input(mut s, mut scene, .Activate { id: quit })
+    assert !s.settings.prefs.ask_quit && s.settings.write is .None
+    expect_mac_switch(scene, quit, "Ask before quitting", false)
+
+    mac_open_notifications(mut s, mut scene)
+    assert scene.rect_of(form.child("permissions")) is .None
+    assert scene.a11y.node(mac_permission(4)) is .None
+    assert declared_text(scene, form.child("note").child("line-0")).contains("preview")
+    settings_nav_input(mut s, mut scene, .Activate { id: quit })
+    assert !s.settings.prefs.ask_quit && s.settings.permission == 0
+}
+
+test "Mac preview distinguishes simulated replies from settings that last until quit" {
+    let launch = preview_launch()
+    let prefs = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+    let s = State { demonstration: true, navigation: move launch.navigation, settings: move prefs }
+    let scene = mac_settings_scene(s, 780.0, 560.0)
+    let tabs = mac_settings_tabs()
+    let form = mac_settings_form()
+    mac_settings_click(mut s, mut scene, kit.touch_id(mac_general_switch("quit")))
+    assert exit_choice(s, .Application) == .Confirmed && s.settings.write is .None
+
+    settings_nav_input(mut s, mut scene, .Activate { id: tabs.child("account").child("Machines") })
+    let machine = form.child("machine").child("note").child("line-0")
+    assert scene.a11y.speak(machine).contains("simulates replies")
+    assert !declared_text(scene, machine).contains("--worktree")
+
+    settings_nav_input(mut s, mut scene, .Activate { id: tabs.child("Developer") })
+    let developer = form.child("developer")
+    let context = developer.child("context")
+    assert declared_text(scene, context.child("session")) == "Offline preview"
+    assert scene.rect_of(context.child("worktree")) is .None
+    let scope = scene.a11y.speak(developer.child("note").child("line-0"))
+    assert scope.contains("this window") && scope.contains("quit")
+    assert exit_choice(s, .Application) == .Confirmed && s.settings.write is .None
+}
+
+test "Mac permission buttons identify their panes and queue each request only once" {
+    let s = State {}
+    let scene = mac_settings_scene(s, 900.0, 1050.0)
+    let names = ["Full Disk Access", "Screen Recording", "Accessibility", "Notifications"]
+    for i in 0..names.len() {
+        let id = mac_permission(i + 1)
+        let .Some(node) = scene.a11y.node(id) else { assert false; return }
+        assert node.role == .Button && node.flags & (ui.DISABLED | ui.READ_ONLY) == 0
+        assert scene.a11y.speak(id).contains(names[i])
+        settings_nav_input(mut s, mut scene, .Activate { id })
+        assert take_settings_permission(mut s) == .Some(i + 1)
+        assert take_settings_permission(mut s) is .None
+    }
+    mac_open_notifications(mut s, mut scene)
+    mac_settings_click(mut s, mut scene, mac_permission(4))
+    assert take_settings_permission(mut s) == .Some(4)
+    assert take_settings_permission(mut s) is .None && s.settings.write is .None
+}
+
+test "Mac Settings tracks a project by ID after reordering and offers Back to Projects after removal" {
+    let nav = Navigation { project_access: true, projects: [
+        Project { id: "first", name: "Garden", git: true },
+        Project { id: "second", name: "Garden", git: true, worktree: true }
+    ] }
+    let s = State { navigation: move nav, menu: .Locations, project: .Some(1) }
+    let _ = on(mut s, .ManageProjects, ui.Cmds.new<Msg>())
+    assert s.settings.requested && s.menu == .Closed && s.settings.history.project == "second"
+    let _ = s.navigation.projects.remove(0)?
+    let scene = mac_settings_scene(s, 780.0, 560.0)
+    let form = mac_settings_form()
+    assert declared_text(scene, form.child("repository").child("run").child("value")) == "New worktree"
+    s.navigation.projects[0].unavailable = true
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    let gone = form.child("unavailable")
+    assert declared_text(scene, gone.child("title")) == "Project Unavailable"
+    let back = kit.touch_id(gone.child("back"))
+    assert scene.a11y.speak(back) == "Back to Projects, button"
+    settings_nav_input(mut s, mut scene, .Activate { id: back })
+    assert listing_projects(s) && scene.rect_of(form.child("projects").child("list").child("project-second")) is .None
+}
+
+priv fn mac_switch_lens(at: ui.Id) -> ui.Id {
+    at.child("lens").child("field").child("drop").child("at")
+}
+
+priv fn mac_switch_knob(scene: ui.Scene<Msg>, at: ui.Id) -> ui.Rect {
+    let .Some(knob) = scene.rect_of(at.child("knob").child("at")) else { assert false; return ui.Rect.zero() }
+    knob
+}
+
+test "Mac switch presses show one lens and cancelling or dragging back to the saved side makes no change" {
+    let quit = mac_general_switch("quit")
+    let working = mac_general_switch("working")
+    let id = kit.touch_id(quit)
+    for checked in [false, true] {
+        let s = State {}
+        s.settings.prefs.ask_quit = checked
+        let scene = mac_settings_scene(s)
+        let .Some(hit) = scene.rect_of(id) else { assert false; return }
+        let x = hit.x + hit.w * 0.5
+        let y = hit.y + hit.h * 0.5
+        let left = hit.x + hit.w * 0.2
+        let right = hit.x + hit.w * 0.8
+        let rest = mac_switch_knob(scene, quit)
+        settings_nav_input(mut s, mut scene, .Focus { id })
+        settings_nav_input(mut s, mut scene, .Move { x, y })
+        assert scene.rect_of(mac_switch_lens(quit)) is .None
+        for cancel in [true, false] {
+            settings_nav_input(mut s, mut scene, .Down { x, y })
+            assert scene.pressed() == id && scene.focused() == id && scene.rect_of(id) == .Some(hit)
+            assert scene.rect_of(mac_switch_lens(quit)) is .Some(lens) && lens.w > rest.w
+            assert scene.a11y.node(mac_switch_lens(quit)) is .None
+            assert scene.rect_of(mac_switch_lens(working)) is .None
+            settings_nav_input(mut s, mut scene, .Move { x: if checked { left } else { right }, y })
+            assert s.settings.prefs.ask_quit == checked && scene.is_dragging()
+            if cancel {
+                settings_nav_input(mut s, mut scene, .Cancel)
+            } else {
+                let back = if checked { right } else { left }
+                settings_nav_input(mut s, mut scene, .Move { x: back, y })
+                settings_nav_input(mut s, mut scene, .Up { x: back, y })
+            }
+            assert scene.rect_of(mac_switch_lens(quit)) is .None && mac_switch_knob(scene, quit) == rest
+            assert s.settings.prefs.ask_quit == checked && s.settings.revision == 0 && s.settings.write is .None
+        }
+        mac_settings_click(mut s, mut scene, id)
+        assert scene.focused() == id && s.settings.prefs.ask_quit != checked && s.settings.revision == 1
+        let flipped = mac_switch_knob(scene, quit)
+        assert if checked { flipped.x < rest.x } else { flipped.x > rest.x }
+        expect_mac_switch(scene, id, "Ask before quitting", !checked)
+    }
+}
+
+priv fn mac_switch_frame(mut s: State, mut scene: ui.Scene<Msg>, ms: u64) {
+    settings_nav_input(mut s, mut scene, .Tick { now_ns: ms * 1_000_000 })
+}
+
+test "Mac keyboard changes keep the unchecked thumb read-only until confirmation in both appearances" {
+    let quit = mac_general_switch("quit")
+    let id = kit.touch_id(quit)
+    for dark in [false, true] {
+        let prefs = GeneralPreferences { ask_quit: false }
+        let s = State { colors: palette(dark), settings: initial_settings(.Some(move prefs), false, .None) }
+        let scene = ui.Scene.new<Msg>(900.0, 612.0)
+        mac_switch_frame(mut s, mut scene, 1000)
+        let off = mac_switch_knob(scene, quit)
+        let working = mac_switch_knob(scene, mac_general_switch("working"))
+        assert off.x < working.x
+        settings_nav_input(mut s, mut scene, .Focus { id })
+        settings_nav_input(mut s, mut scene, .Key { key: .Space })
+        assert s.settings.write is .Some(w) && w.key == "ask_quit" && w.value == "true"
+        expect_mac_switch(scene, id, "Ask before quitting", false, ui.READ_ONLY)
+        let .Some(hit) = scene.rect_of(id) else { assert false; return }
+        let x = hit.x + hit.w * 0.5
+        let y = hit.y + hit.h * 0.5
+        settings_nav_input(mut s, mut scene, .Down { x, y })
+        assert scene.pressed() == id && scene.rect_of(mac_switch_lens(quit)) is .None
+        settings_nav_input(mut s, mut scene, .Up { x, y })
+        settings_nav_input(mut s, mut scene, .Key { key: .Space })
+        mac_switch_frame(mut s, mut scene, 2000)
+        assert scene.focused() == id && mac_switch_knob(scene, quit) == off
+        assert !s.settings.prefs.ask_quit && s.settings.revision == 1
+        assert s.settings.write is .Some(w) && w.key == "ask_quit" && w.value == "true"
+
+        s.settings.prefs.ask_quit = true
+        s.settings.write = .None
+        scene.invalidate()
+        mac_switch_frame(mut s, mut scene, 2000)
+        assert scene.focused() == id && scene.wants_frame() && mac_switch_knob(scene, quit) == off
+        expect_mac_switch(scene, id, "Ask before quitting", true)
+        mac_switch_frame(mut s, mut scene, 2080)
+        let moving = mac_switch_knob(scene, quit)
+        assert moving.x > off.x && moving.x < working.x
+        assert mac_switch_knob(scene, mac_general_switch("working")) == working
+        mac_switch_frame(mut s, mut scene, 3000)
+        assert mac_switch_knob(scene, quit).x == working.x
+        mac_switch_frame(mut s, mut scene, 4000)
+        assert !scene.wants_frame()
+    }
+}
+
+test "Mac untimed changes settle immediately and a clocked reversal carries the moving thumb forward" {
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    let quit = mac_general_switch("quit")
+    let id = kit.touch_id(quit)
+    mac_switch_frame(mut s, mut scene, 0)
+    let on = mac_switch_knob(scene, quit)
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    let off = mac_switch_knob(scene, quit)
+    assert off.x < on.x && !scene.wants_frame()
+    expect_mac_switch(scene, id, "Ask before quitting", false)
+
+    mac_switch_frame(mut s, mut scene, 1000)
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    assert mac_switch_knob(scene, quit) == off && scene.wants_frame()
+    expect_mac_switch(scene, id, "Ask before quitting", true)
+    mac_switch_frame(mut s, mut scene, 1050)
+    let moving = mac_switch_knob(scene, quit)
+    assert moving.x > off.x && moving.x < on.x
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    assert mac_switch_knob(scene, quit) == moving
+    expect_mac_switch(scene, id, "Ask before quitting", false)
+    mac_switch_frame(mut s, mut scene, 1051)
+    assert mac_switch_knob(scene, quit).x > moving.x
+    mac_switch_frame(mut s, mut scene, 2000)
+    assert mac_switch_knob(scene, quit) == off
+    mac_switch_frame(mut s, mut scene, 3000)
+    assert !scene.wants_frame()
+}
+
+test "Mac reduced and instant motion settle an in-flight preference without replay" {
+    let quit = mac_general_switch("quit")
+    let id = kit.touch_id(quit)
+    for pref in [ui.MotionPref.Full, .Reduced, .Instant] {
+        let s = State {}
+        let scene = ui.Scene.new<Msg>(900.0, 612.0)
+        mac_switch_frame(mut s, mut scene, 1000)
+        let on = mac_switch_knob(scene, quit)
+        let off = mac_switch_knob(scene, mac_general_switch("menu"))
+        settings_nav_input(mut s, mut scene, .Activate { id })
+        mac_switch_frame(mut s, mut scene, 1050)
+        assert scene.wants_frame() && mac_switch_knob(scene, quit).x > off.x
+        s.pulse.reduced = pref == .Full
+        scene.prefer(pref)
+        scene.invalidate()
+        mac_switch_frame(mut s, mut scene, 1051)
+        assert mac_switch_knob(scene, quit).x == off.x && !scene.wants_frame()
+        settings_nav_input(mut s, mut scene, .Activate { id })
+        assert mac_switch_knob(scene, quit) == on && !scene.wants_frame()
+        s.pulse.reduced = false
+        scene.prefer(.Full)
+        scene.invalidate()
+        mac_switch_frame(mut s, mut scene, 1060)
+        assert mac_switch_knob(scene, quit) == on && !scene.wants_frame()
+    }
+}

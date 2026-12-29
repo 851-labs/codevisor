@@ -30,7 +30,7 @@ function fixture(t) {
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const output = join(directory, "a new.png")
   const binary = join(directory, "blood")
-  const run = (plan, metal = "") => runPlayground(binary, directory, plan, metal)
+  const run = (plan) => runPlayground(binary, directory, plan)
   return { directory, output, binary, run }
 }
 
@@ -41,12 +41,11 @@ function png(width, height) {
   return header
 }
 
-test("interactive launch sends only display settings and a single line of typography", async (t) => {
+test("interactive launch sends only display settings on a single line", async (t) => {
   const { binary, directory, run } = fixture(t)
   const { plan, build, reuse } = parse("--dev", "--no-build")
   assert.equal(build.directory, "build-dev")
   assert.equal(reuse, true)
-  const metal = 'shader\n{"dark":true}'
   const spawn = t.mock.method(childProcess, "spawnSync", (program, args, options) => {
     assert.equal(program, binary)
     assert.deepEqual(args, ["--playground"])
@@ -59,12 +58,11 @@ test("interactive launch sends only display settings and a single line of typogr
       section: "marks",
       width: 1120,
       height: 760,
-      scale: 1,
-      metal
+      scale: 1
     })
     return { status: 0 }
   })
-  await run(plan, metal)
+  await run(plan)
   assert.equal(spawn.mock.callCount(), 1)
   assert.deepEqual(readdirSync(directory), [])
 })
@@ -125,8 +123,7 @@ test("offscreen launches use private absolute paths and publish only scaled PNGs
       width: 600,
       height: 450,
       scale: 2,
-      dark: false,
-      metal: ""
+      dark: false
     })
     writeFileSync(args[1], image, { flag: "wx" })
     assert.equal(existsSync(output), false)

@@ -63,7 +63,7 @@ fn pane_menu(s: State, items: Vec<PaneMenuItem>, rect: ui.Rect, mut v: ui.View<M
     let style = picker_panel(s, mut v, 12.0)
     let pad = ui.Insets.all(PANE_MENU_PAD)
     v.col("pane", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style }) { mut v =>
-        v.describe_pane_title("Pane actions")
+        pane_name(mut v, "Pane actions")
         pane_menu_keys(mut v)
         for i in 0..items.len() {
             let item = items[i]
@@ -73,7 +73,7 @@ fn pane_menu(s: State, items: Vec<PaneMenuItem>, rect: ui.Rect, mut v: ui.View<M
             let row = selection(s.colors, mut v, active)
             v.row(item.title, ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v =>
                 v.on_click(.Tile { generation: s.generation, action })
-                v.describe_click_label(item.title)
+                action_name(mut v, item.title)
                 file_item_label(s.colors, mut v, item.title, item.glyph)
             }
         }

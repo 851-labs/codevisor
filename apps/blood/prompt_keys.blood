@@ -44,7 +44,7 @@ fn draft_key(mut s: State, line: DraftLine, key: DraftKey, mut cmds: ui.Cmds<Msg
     } else {
         prompt_key(mut s.draft, key)
     }
-    cmds.focus(draft_id(line.target))
+    focus_edit(mut cmds, draft_id(line.target))
 }
 
 fn prompt_key(mut p: Prompt, key: DraftKey) {
@@ -101,7 +101,7 @@ fn bind_editor_keys(mut v: ui.View<Msg>, p: Prompt, line: DraftLine) {
     v.on_key(.Char { ch: 'a' }, cmd, .DraftKey { line, key: .All })
     v.on_key(.Char { ch: 'z' }, cmd, .DraftKey { line, key: .Undo })
     v.on_key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .DraftKey { line, key: .Redo })
-    if !p.selection.empty() {
+    if !selection_empty(p.selection) {
         v.on_key(.Char { ch: 'c' }, cmd, .CopyCode { text: "${p.selected()}" })
         v.on_key(.Char { ch: 'x' }, cmd, .DraftKey { line, key: .Cut })
     }

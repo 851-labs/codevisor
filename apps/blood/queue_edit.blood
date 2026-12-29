@@ -67,7 +67,7 @@ fn begin_queue_edit(mut s: State, i: u64, id: str, mut cmds: ui.Cmds<Msg>) -> bo
         item: id.clone(), version: move version, original: move original, source: move text, files, loading: !complete
     })
     s.drafts[i].queue_notice = ""
-    cmds.focus(draft_id(.Some(i)))
+    focus_edit(mut cmds, draft_id(.Some(i)))
     !complete
 }
 
@@ -119,7 +119,7 @@ fn finish_queue_edit(mut s: State, i: u64, keep: bool, mut cmds: ui.Cmds<Msg>) {
     restored.epoch = previous + 1
     s.drafts[i].field = move restored
     s.drafts[i].queue_notice = ""
-    if queue_focus(s, i) { cmds.focus(draft_id(.Some(i))) }
+    if queue_focus(s, i) { focus_edit(mut cmds, draft_id(.Some(i))) }
 }
 
 fn saved_queue_edit(mut s: State, i: u64, job: QueueTransfer, result: Reply, mut cmds: ui.Cmds<Msg>) {

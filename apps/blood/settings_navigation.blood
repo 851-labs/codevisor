@@ -37,10 +37,13 @@ const SETTINGS_TOOLBAR_GAP: f32 = 13.0
 priv const SETTINGS_MIN_DETAIL_WIDTH: f32 = 368.0
 
 fn settings_available(s: State, tab: SettingsTab) -> bool {
+    if s.settings.server.connected && !settings_panel_name(tab).is_empty() { return true }
+    if s.demonstration && demo_settings_tab(tab) { return true }
     match tab {
+        .Account | .Sandboxes | .Plugins | .Skills => false
         .Updates => s.navigation.has_updates
         .Harnesses => s.navigation.has_harnesses
-        _ => settings_supported(tab)
+        _ => true
     }
 }
 
@@ -49,7 +52,7 @@ fn settings_navigate(mut history: SettingsHistory, tab: SettingsTab) {
 }
 
 fn settings_visit(mut history: SettingsHistory, tab: SettingsTab, project: str) {
-    if !settings_supported(tab) || (history.current == tab && history.project == project) { return }
+    if history.current == tab && history.project == project { return }
     if !project.is_empty() && tab != .Projects { return }
     remember_settings_tab(mut history.back, history.current, history.project)
     history.current = tab
@@ -81,15 +84,7 @@ fn settings_layout(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn settings_supported(tab: SettingsTab) -> bool {
-    match tab {
-        .Account | .Sandboxes | .Plugins | .Skills => false
-        .Machines | .Projects | .General | .Updates | .Notifications | .Shortcuts | .Harnesses | .Developer => true
-    }
-}
-
 priv fn remember_settings_tab(mut entries: Vec<SettingsPage>, tab: SettingsTab, project: str) {
-    if !settings_supported(tab) { return }
     if entries.len() == SETTINGS_HISTORY_LIMIT {
         let _ = entries.remove(0) ?? SettingsPage { tab: .General }
     }
@@ -104,6 +99,7 @@ priv fn settings_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
     let style = panel_surface(s, false, mut v)
     let rule = v.style(ui.Style { bg: .Some(ink(s.colors.rule)) })
     v.stack("sidebar", ui.Box { w: .Fixed(width), h: .Fill, style }) { mut v =>
+        settings_material(s, mut v)
         v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v =>
             v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
             v.decorative()
@@ -139,10 +135,11 @@ priv fn settings_sidebar_row(s: State, tab: SettingsTab, mut v: ui.View<Msg>) {
     let pad = ui.Insets.xy(SETTINGS_INSET, 6.0)
     let flags = selection_flags(selected)
     let compact = compact_settings_sidebar(s, v.width())
-    v.row(section.title, ui.Box { h: .Fixed(32.0), pad, gap: 8.0, align: .Center, style }) { mut v =>
+    let title = section.title.clone()
+    v.row(title, ui.Box { h: .Fixed(32.0), pad, gap: 8.0, align: .Center, style }) { mut v =>
         v.on_click(.Settings { action: .Tab { tab } })
         v.describe(if enabled { flags } else { flags | ui.DISABLED }, if compact { section.title } else { "" })
-        v.describe_click_label(section.title)
+        action_name(mut v, section.title)
         settings_icon_tile(section, mut v)
         if compact { return }
         label(mut v, "name", section.title, 13.0, ui.FACE_REGULAR, s.colors.label)
@@ -170,14 +167,14 @@ priv fn settings_updates_badge(colors: Palette, count: u64, mut v: ui.View<Msg>)
     }
 }
 
-priv struct SettingsSection {
+struct SettingsSection {
     title: str
     glyph: str
     tint: u32
     scale: f32 = 1.0
 }
 
-priv fn settings_section(tab: SettingsTab, colors: Palette) -> SettingsSection {
+fn settings_section(tab: SettingsTab, colors: Palette) -> SettingsSection {
     let dark = colors.dark
     match tab {
         .Account => SettingsSection { title: "Account", glyph: "person.crop.circle.fill", tint: colors.action, scale: 1.15 }
@@ -226,9 +223,21 @@ priv fn settings_toolbar(s: State, width: f32, mut v: ui.View<Msg>) {
     }
     v.row("toolbar", bar) { mut v =>
         settings_history_group(s, mut v)
-        if s.settings.history.current != .Projects {
+        if s.settings.history.current != .Projects || showing_settings_panel(s) {
             let section = settings_section(s.settings.history.current, s.colors)
-            settings_title(s.colors, section.title, mut v, available)
+            if showing_settings_panel(s) && s.settings.server.flow.page is .Some(page) {
+                let title = if page.back || s.settings.server.flow.subpage { page.title.clone() } else { section.title.clone() }
+                settings_title(s.colors, title, mut v, available)
+                if !s.demonstration && !s.settings.windows_caption && !page.back && !has_panel_refresh(page) {
+                    v.space()
+                    let reload = IconButton {
+                        title: "Refresh", glyph: "arrow.clockwise", size: 32.0, face: 14.0, side: 17.0
+                        color: s.colors.primary, enabled: !panel_locked(s.settings.server)
+                        surface: v.style(toolbar_surface(s.colors, 16.0))
+                    }
+                    icon_button(mut v, "refresh", reload, .Settings { action: .RefreshServer })
+                }
+            } else { settings_title(s.colors, section.title, mut v, available) }
         } else if available is .Some(room) {
             windows_project_toolbar(s, room, mut v)
         } else {
@@ -244,7 +253,7 @@ fn settings_title(c: Palette, text: str, mut v: ui.View<Msg>, available: Option<
     if available is .Some { box.w = .Fill }
     v.row("heading", box) { mut v =>
         middle_label(mut v, "title", text, 15.0, ui.FACE_SEMIBOLD, limit, c.primary)
-        v.describe_heading()
+        section_heading(mut v)
     }
 }
 
@@ -271,6 +280,13 @@ priv fn settings_history_button(s: State, entries: Vec<SettingsPage>, next: bool
     let enabled = !entries.is_empty() && settings_available(s, entries[entries.len() - 1].tab)
     let key = if next { "forward" } else { "back" }
     let action = SettingsAction.Step { next }
+    if showing_settings_panel(s) && s.settings.server.flow.page is .Some(page) && (page.back || s.settings.server.flow.subpage) {
+        enabled = !next && !s.settings.server.flow.writing
+        if page.back && !s.settings.server.flow.failed {
+            action = .PanelAction { generation: s.settings.server.flow.generation, id: 0 }
+        } else if s.settings.server.flow.subpage { action = .ToggleSubpage { tab: s.settings.history.current } }
+        else { action = .RefreshServer }
+    }
     if enabled {
         let ch: u32 = if next { ']' } else { '[' }
         v.key(.Char { ch }, ui.Mods { cmd: true }, .Settings { action })

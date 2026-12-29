@@ -1,6 +1,6 @@
+import { launchPacket } from "./launch-packet.mjs"
 import { imagePacket, pictureKey, thumbnailPacket } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
-import { launchPacket } from "./typography.mjs"
 
 const thumbnailLimit = 8
 
@@ -19,13 +19,13 @@ export function thumbnailTokens(page) {
   return tokens
 }
 
-export async function frameInputs({ image, ...content }, { metal, thumbnail }) {
+export async function frameInputs({ image, ...content }, { thumbnail }) {
   let thumbnails
   if (!image) thumbnails = await frameThumbnails(content, thumbnail)
 
   return async (display) => {
     const frame = { ...content, ...display }
-    const startup = launchPacket(frame, metal) + "\n"
+    const startup = launchPacket(frame) + "\n"
     if (image) {
       const layers = await imagePacket(image, frame.lightbox ? frame : undefined)
       const input = Buffer.concat([...layers, Buffer.from(startup)])

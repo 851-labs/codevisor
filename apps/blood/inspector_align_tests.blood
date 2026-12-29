@@ -30,7 +30,7 @@ priv fn expect_centered_strip(app: SidebarTest) {
 priv fn expect_strip_target(app: SidebarTest, id: ui.Id, selected: bool) {
     let rect = app.rect(id)
     let .Some(node) = app.scene.a11y.node(id) else { assert false; return }
-    assert node.flags & ui.SELECTABLE != 0
+    assert selectable_role(node.role, node.flags)
     let frame = node.bounds
     let parent = node.parent
     while !parent.is_none() {

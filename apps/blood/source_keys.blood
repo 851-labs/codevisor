@@ -14,7 +14,7 @@ fn SourceBuffer.key(mut b: SourceBuffer, input: ui.EditKey) -> bool {
         }
         .Undo => b.apply(.Undo)
         .Redo => b.apply(.Redo)
-        .Pass | .Copy | .Cut | .Paste => false
+        _ => false
     }
 }
 
@@ -61,14 +61,14 @@ fn SourceBuffer.select_line(mut b: SourceBuffer, at: u64) {
 fn SourceBuffer.selected_lines(b: SourceBuffer) -> ui.FieldSelection {
     let s = b.selection
     let start = buffer_line_start(b.value(), s.start())
-    let ends_at_line_start = !s.empty() && b.value().byte(s.end() - 1) == 10u8
+    let ends_at_line_start = !selection_empty(s) && b.value().byte(s.end() - 1) == 10u8
     let end = if ends_at_line_start { s.end() } else { buffer_line(b.value(), s.end()).next }
     ui.FieldSelection { anchor: start, caret: end }
 }
 
 priv fn SourceBuffer.horizontal(mut b: SourceBuffer, unit: ui.CaretUnit, right: bool, extend: bool) {
     let s = b.selection
-    let collapse = !extend && unit is .Grapheme && !s.empty()
+    let collapse = !extend && unit is .Grapheme && !selection_empty(s)
     let caret = if collapse {
         if right { s.end() } else { s.start() }
     } else { b.step(unit, right) }
@@ -77,9 +77,9 @@ priv fn SourceBuffer.horizontal(mut b: SourceBuffer, unit: ui.CaretUnit, right: 
 
 priv fn SourceBuffer.erase(mut b: SourceBuffer, unit: ui.CaretUnit, right: bool) -> bool {
     let range = b.selection
-    if range.empty() {
+    if selection_empty(range) {
         range.caret = b.step(unit, right)
-        if range.empty() { return false }
+        if selection_empty(range) { return false }
     }
     b.splice(range, "")
 }

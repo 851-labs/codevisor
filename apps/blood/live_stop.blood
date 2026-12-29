@@ -43,7 +43,7 @@ fn request_live_stop(mut s: State, move job: StopJob, mut cmds: ui.Cmds<Msg>) {
     let .Some(i) = s.active_draft else { return }
     s.drafts[i].stop_uncertain = false
     s.stop_job = .Some(move job)
-    cmds.focus(draft_id(s.active_draft))
+    focus_edit(mut cmds, draft_id(s.active_draft))
 }
 
 fn start_live_stop(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {

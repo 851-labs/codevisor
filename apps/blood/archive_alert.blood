@@ -112,7 +112,7 @@ priv fn archive_sheet(s: State, notice: ArchiveNotice, width: f32, top: f32, mut
 
     v.col("sheet", panel) { mut v =>
         v.describe_dialog()
-        v.describe_pane_title(notice.title)
+        pane_name(mut v, notice.title)
         alert_title(s.colors, notice.title, mut v)
         if show_archive_identity(s.archive) { archive_identity(s, inner, room, mut v) }
         if !notice.body.is_empty() { archive_explanation(s.colors, notice.body, rows, font, mut v) }

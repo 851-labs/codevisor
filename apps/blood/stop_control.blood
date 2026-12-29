@@ -58,8 +58,8 @@ priv fn stop_button(s: State, move action: Option<Msg>, mut v: ui.View<Msg>) {
     }
     v.col("stopping", ui.Box { w: .Fixed(TOOL_BUTTON), h: .Fixed(TOOL_BUTTON), align: .Center, justify: .Center }) { mut v =>
         load_spinner(s, 14.0, s.colors.secondary, mut v)
-        v.describe_image("Stopping…")
-        v.describe_live_polite()
+        image_name(mut v, "Stopping…")
+        announce_change(mut v)
     }
 }
 

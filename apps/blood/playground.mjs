@@ -11,7 +11,7 @@ import {
 import { basename, dirname, extname, join, resolve } from "node:path"
 
 import { frameEnvironment } from "./dev-settings.mjs"
-import { launchPacket } from "./typography.mjs"
+import { launchPacket } from "./launch-packet.mjs"
 
 export const playgroundOptions = {
   dev: { type: "boolean" },
@@ -44,8 +44,8 @@ export function playgroundPlan(values, args) {
   return { display, ...destination(values.output) }
 }
 
-export async function runPlayground(binary, cwd, { display, output, verify }, metal) {
-  const input = launchPacket(display, metal) + "\n"
+export async function runPlayground(binary, cwd, { display, output, verify }) {
+  const input = launchPacket(display) + "\n"
   const options = { cwd, input, env: frameEnvironment(), stdio: ["pipe", "inherit", "inherit"] }
   if (!output) return launch(binary, ["--playground"], options)
 

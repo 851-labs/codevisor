@@ -133,7 +133,7 @@ priv fn quote_badge(colors: Palette, mut v: ui.View<Msg>, line: Line, index: u64
     v.row("badge-${index}", ui.Box { w: .Fixed(size), h: .Fixed(16.0), pad, gap: 4.0, align: .Center, style: badge }) { mut v =>
         if !mark.source.is_empty() {
             v.on_click(.RevealQuote { click: QuoteClick.new(route, key, line, row, index) })
-            v.describe_click_label("Show quoted message: ${mark.label}")
+            action_name(mut v, "Show quoted message: ${mark.label}")
         }
         weighted_symbol(mut v, "icon", "text.quote", std.num.min(10.2, side), side, 2, colors.quote_icon)
         if size > BADGE_INSETS {

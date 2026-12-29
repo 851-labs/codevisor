@@ -38,7 +38,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
         }
         v.col("sheet", sheet) { mut v =>
             v.describe_dialog()
-            v.describe_pane_title("New Bot")
+            pane_name(mut v, "New Bot")
             bot_form_header(b, s.colors, side, mut v)
             v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
                 v.col("fields", ui.Box { h: .Fixed(fields) }) { mut v =>
@@ -46,7 +46,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
                     v.spacer("section-gap", .Fill, .Fixed(30.0))
                     v.row("heading", ui.Box { h: .Fixed(16.0), align: .Center, pad: ui.Insets { left: 10.0 } }) { mut v =>
                         label(mut v, "title", "Model", 13.0, ui.FACE_BOLD, s.colors.primary)
-                        v.describe_heading()
+                        section_heading(mut v)
                     }
                     v.spacer("card-gap", .Fill, .Fixed(10.0))
                     bot_model_card(b, s.colors, body, rows, mut v)
@@ -57,7 +57,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
                     color: .Some(ink(s.colors.failure)), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
                 })
                 v.text_box("notice", note, .Fill, .Fixed(40.0 - gap), notice)
-                v.describe_live_polite()
+                announce_change(mut v)
             }
             bot_form_buttons(b, s.colors, mut v)
         }
@@ -77,11 +77,11 @@ priv fn bot_form_unavailable(s: State, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, s.bot_form.message(.Cancel))
         v.col("sheet", sheet) { mut v =>
             v.describe_dialog()
-            v.describe_pane_title("New Bot")
+            pane_name(mut v, "New Bot")
             label(mut v, "title", "New Bot", 15.0, ui.FACE_BOLD, c.primary)
-            v.describe_heading()
+            section_heading(mut v)
             label(mut v, "notice", "You can’t create bots in read-only mode.", 13.0, ui.FACE_REGULAR, c.secondary_label)
-            v.describe_live_polite()
+            announce_change(mut v)
             sheet_pill(c, "cancel", "Close", 70.0, .Primary, !s.bot_form.saving, s.bot_form.message(.Cancel), mut v)
         }
     }
@@ -127,7 +127,7 @@ priv fn bot_form_header(b: BotForm, c: Palette, side: f32, mut v: ui.View<Msg>) 
             font: ui.Font.aligned(15.0, ui.FACE_BOLD, .Center), color: .Some(ink(c.primary))
         })
         v.text_box("title", "New Bot", .Fill, .Fixed(19.0), title)
-        v.describe_heading()
+        section_heading(mut v)
     }
 }
 
@@ -193,7 +193,7 @@ priv fn bot_model_card(b: BotForm, c: Palette, width: f32, rows: u64, mut v: ui.
                 else if b.models == .Failed { "Couldn’t load models." } else { "Loading models…" }
             v.row("status", ui.Box { align: .Center, h: .Fixed(38.0) }) { mut v =>
                 compact(mut v, "description", text, 13.0, ui.FACE_REGULAR, width - 100.0, c.secondary_label)
-                v.describe_live_polite()
+                announce_change(mut v)
                 v.space()
                 if b.failed || b.models == .Failed || b.models == .Empty {
                     sheet_button(c, "retry", "Retry", 60.0, false, b.message(.Retry), mut v)
@@ -235,7 +235,7 @@ priv fn bot_form_buttons(b: BotForm, c: Palette, mut v: ui.View<Msg>) {
         sheet_pill(c, "cancel", "Cancel", 70.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
         if b.saving {
             label(mut v, "progress", if b.uncertain { "Checking…" } else { "Creating…" }, 12.0, ui.FACE_REGULAR, c.secondary_label)
-            v.describe_live_polite()
+            announce_change(mut v)
         } else if !b.key.is_empty() && !b.live {
             label(mut v, "draft", "Draft only", 12.0, ui.FACE_REGULAR, c.secondary_label)
         }

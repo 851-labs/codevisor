@@ -27,7 +27,7 @@ fn visible_draft(scene: ui.Scene<Msg>, content: ui.Id, revision: u64) -> Option<
 
         if field.id == input { active = .Some(fields.len()) }
         editor.h = rect.bottom() - editor.y
-        width = std.num.max(width, line.line_w)
+        width = std.num.max(width, displayed_prompt_width(line))
         fields.push(field)
     }
 

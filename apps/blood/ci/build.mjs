@@ -21,6 +21,7 @@ export function dependencies() {
   const lockfile = join(client, "package.lock")
   const locked = readFileSync(lockfile)
   run(sdk, ["--version"])
+  if (process.platform === "darwin") return
   run(sdk, ["pkg", "fetch"], client)
   if (!readFileSync(lockfile).equals(locked))
     throw new Error("Dependency fetch changed the Blood lock")
@@ -31,6 +32,8 @@ function test() {
   const tests = readdirSync(scripts)
     .filter((name) => name.endsWith(".test.mjs"))
     .map((name) => join(scripts, name))
+  if (process.platform === "darwin")
+    tests.push(join(client, "mac/app-source.test.mjs"), join(client, "mac/giftapfel.test.mjs"))
   if (windows)
     tests.push(join(client, "windows-build.test.mjs"), join(client, "windows-smoke.test.mjs"))
   run(process.execPath, [

@@ -69,7 +69,7 @@ priv const MASCOT_FOOTER: f32 = 60.0
 
 priv fn mascot_contents(colors: Palette, panel: MascotPanel, width: f32, height: f32, strip: bool, mut v: ui.View<Msg>) {
     v.describe_dialog()
-    v.describe_pane_title("Customize Mascot")
+    pane_name(mut v, "Customize Mascot")
     let style = v.style(ui.Style { bg: .Some(ink(if colors.dark { 0x44454c } else { colors.panel })) })
     let rule = v.style(ui.Style { bg: .Some(ink(colors.surface).over_srgb(ink(colors.label), 0.10)) })
     if strip {
@@ -138,12 +138,12 @@ priv fn mascot_preview(colors: Palette, panel: MascotPanel, height: f32, mut v: 
     v.row("preview", ui.Box { h: .Fixed(height), align: .Center, justify: .Center, gap: 10.0, pad }) { mut v =>
         if panel.failed && !panel.busy {
             label(mut v, "error", "Couldn’t load mascot", 13.0, ui.FACE_REGULAR, colors.failure)
-            v.describe_live_polite()
+            announce_change(mut v)
             mascot_button(colors, panel, "retry", "Retry", 62.0, .Retry, mut v)
         } else if !panel.figure.is_none() {
             let side = std.f32.floor(height * 180.0 / 220.0)
             v.image("figure", ui.Size { w: side, h: side }, panel.figure)
-            v.describe_image("Mascot preview")
+            image_name(mut v, "Mascot preview")
         }
     }
 }
@@ -217,7 +217,7 @@ priv fn mascot_footer(colors: Palette, panel: MascotPanel, mut v: ui.View<Msg>) 
     v.row("actions", bar) { mut v =>
         if panel.busy {
             label(mut v, "status", "Loading…", 13.0, ui.FACE_REGULAR, colors.secondary)
-            v.describe_live_polite()
+            announce_change(mut v)
         }
         v.space()
         mascot_button(colors, panel, "cancel", "Cancel", 70.0, .Cancel, mut v)

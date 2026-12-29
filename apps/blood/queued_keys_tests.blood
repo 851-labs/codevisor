@@ -112,21 +112,27 @@ priv fn expect_queued_receipt(mods: ui.Mods, expected: str) {
 }
 
 test "marked text blocks both Return shortcuts until the composed text is committed" {
-    let app = queued_key_scene(queued_key_page())
-    app.input(.Preedit { text: "き", cursor_end: 3 })
-    mark_prompt(mut app.state, !app.scene.eph.preedit_text().is_empty())
     for command in [false, true] {
+        let app = queued_key_scene(queued_key_page())
+        app.input(.Preedit { text: "き", cursor_end: 3 })
+        mark_prompt(mut app.state, !app.scene.eph.preedit_text().is_empty())
         app.input(.Key { key: .Enter, mods: ui.Mods { cmd: command } })
-        app.expect_unsent_follow_up()
-        assert app.scene.eph.preedit_text().len() == 3
+        if COMMITS_ON_SHORTCUT {
+            assert app.state.flight is .None && app.state.drafts[0].delivery is .None
+            assert app.state.drafts[0].field.value() == "Check the testsき"
+            assert app.scene.focused() == draft_id(.Some(0))
+        } else {
+            app.expect_unsent_follow_up()
+            assert app.scene.eph.preedit_text().len() == 3
+            app.input(.Commit { text: "木", composed: true })
+        }
+        mark_prompt(mut app.state, false)
+        assert app.scene.eph.preedit_text().is_empty()
+        app.caret_input(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
+        let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
+        let text = if COMMITS_ON_SHORTCUT { "Check the testsき" } else { "Check the tests木" }
+        assert out.request.ticket == "later" && out.request.text == text
     }
-
-    app.input(.Commit { text: "木", composed: true })
-    mark_prompt(mut app.state, false)
-    assert app.scene.eph.preedit_text().is_empty()
-    app.caret_input(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
-    let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
-    assert out.request.ticket == "later" && out.request.text == "Check the tests木"
 }
 
 test "a pending question blocks both composer shortcuts but Return still accepts a focused choice" {

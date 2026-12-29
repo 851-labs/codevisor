@@ -223,7 +223,7 @@ fn attachment_strip(s: State, target: Option<u64>, field: Prompt, content_width:
         if next { page_button(s.colors, true, target, mut v) }
         if loading {
             v.row("loading", ui.Box { w: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
-                ui.kit.spinner(mut v, "progress", 14.0, ink(s.colors.subtitle))
+                loading_indicator(mut v, "progress", 14.0, ink(s.colors.subtitle))
             }
         }
     }

@@ -321,7 +321,7 @@ test "the full workspace and machine names scroll independently without moving t
         let content = archive_rect(scene, value)
         assert content.h > port.h && content.w <= port.w
         assert scene.scroll_of(id) == 0.0
-        archive_input(mut app, mut scene, .Wheel { x: port.x + 2.0, y: port.y + 2.0, dy: content.h })
+        archive_input(mut app, mut scene, .Wheel { x: port.x + 2.0, y: port.y + 2.0, dy: content.h, precise: true })
         archive_alert_step(app, mut scene)
         assert scene.scroll_of(id) == content.h - port.h
         assert archive_rect(scene, value).bottom() == port.bottom()

@@ -1,0 +1,193 @@
+namespace codevisor
+
+priv fn gift_chrome_sample(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        v.rect("under", ui.Box.fill())
+        v.on_click(.ToggleFiles)
+        let style = chat_titlebar(s, mut v)
+        v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, style }) { mut v =>
+            v.stack("toggle", ui.Box.fixed(38.0, 38.0)) { mut v =>
+                let plate = toolbar_plate(s.colors, mut v, true, 36.0, s.density)
+                plate.button(mut v, 38.0, 38.0)
+                v.rect("target", ui.Box.fill())
+                v.on_click(.ToggleSidebar)
+            }
+        }
+        v.col("dock", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            let card = v.style(gift_overlay(CARD_RADIUS))
+            v.stack("card", ui.Box { h: .Fixed(90.0), style: card }) { mut v =>
+                gift_composer(s, mut v)
+            }
+        }
+    }
+}
+
+priv fn gift_quad_bounds(q: ui.engine.QuadInst) -> ui.Rect {
+    let r = std.simd.f32x4.to_array(q.rect)
+    ui.Rect.new(r[0], r[1], r[2], r[3])
+}
+
+priv fn expect_gift_chrome(sh: ui.Window, dark: bool, solid: bool) {
+    let glass = 0u64
+    let blur = false
+    for q in sh.core.fb.quads {
+        let bounds = gift_quad_bounds(q)
+        if (q.flags & ui.engine.QUAD_FROST) != 0u32 {
+            assert bounds == ui.Rect.new(0.0, 0.0, 400.0, 52.0)
+            blur = true
+        }
+        if q.kind != ui.engine.QUAD_LIQUID { continue }
+        assert (q.flags & ui.engine.QUAD_OVERLAY) != 0u32
+        let radius = std.simd.f16x4.to_array(q.radii)[0].to_f32()
+        let tone = std.simd.f16x4.to_array(q.shadow)[1].to_f32().to_u32()
+        assert ((tone & ui.engine.LIQUID_SOLID) != 0u32) == solid
+        if solid {
+            assert std.simd.f16x4.to_array(q.second_ink)[3].to_f32() == 1.0
+        } else {
+            let night = std.simd.f16x4.to_array(q.second_ink)[3].to_f32()
+            assert night == if dark { 1.0 } else { 0.0 }
+        }
+        if glass == 0 {
+            assert bounds == ui.Rect.new(1.0, 8.0, 36.0, 36.0) && radius == 18.0
+        } else {
+            assert bounds == ui.Rect.new(0.0, 210.0, 400.0, 90.0) && radius == 25.0
+        }
+        glass += 1
+    }
+    assert glass == 2
+    assert blur == !solid
+}
+
+test "Giftapfel keeps the toolbar and composer at point size and leaves decorative glass out of hit testing" {
+    let scene = ui.Scene.new<Msg>(400.0, 300.0)
+    let sh = ui.Window.headless(.Light)
+    let toggle = ui.key("root").child("header").child("toggle").child("target")
+    let under = ui.key("root").child("under")
+    for dark in [false, true] {
+        for solid in [false, true] {
+            let s = State { colors: palette(dark), titlebar: ChatGlass { scrolled: true } }
+            scene.set_look(ui.Look { reduce_transparency: solid, ..ui.Look.standard(dark) })
+            scene.prefer(.Instant)
+            for density in [1.0f32, 2.0f32] {
+                s.density = density
+                scene.invalidate()
+                let _ = scene.step_with(s, mut sh, ui.OutlineText {}, gift_chrome_sample)
+                expect_gift_chrome(sh, dark, solid)
+                assert scene.rect_of(toggle) == .Some(ui.Rect.new(0.0, 7.0, 38.0, 38.0))
+                assert scene.control(toggle) is .Some && scene.pick(.Control, 37.75, 26.0) == scene.control(toggle)
+                assert scene.control(under) is .Some && scene.pick(.Control, 200.0, 250.0) == scene.control(under)
+                assert scene.pick(.Control, 200.0, 120.0) == scene.control(under)
+                assert !scene.wants_frame_now()
+            }
+        }
+    }
+}
+
+priv fn gift_pane_sample(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        gift_panes(s, 220.0, 260.0, mut v)
+    }
+}
+
+test "Giftapfel docked materials leave the middle open and follow Reduce Transparency without changing bounds" {
+    let scene = ui.Scene.new<Msg>(900.0, 400.0)
+    let sh = ui.FakeShell {}
+    let panes = ui.key("root").child("materials")
+    for dark in [true, false] {
+        let look = ui.Look.standard(dark)
+        scene.set_look(look)
+        for solid in [false, true] {
+            let s = State { colors: palette(dark), reduce_transparency: solid }
+            scene.invalidate()
+            let _ = scene.step_with(s, mut sh, ui.OutlineText {}, gift_pane_sample)
+            for side in ["sidebar", "inspector"] {
+                let id = panes.child(side).child("material")
+                let x: f32 = if side == "sidebar" { 0.0 } else { 640.0 }
+                let w: f32 = if side == "sidebar" { 220.0 } else { 260.0 }
+                assert scene.rect_of(id) == .Some(ui.Rect.new(x, 0.0, w, 400.0))
+                let .Some(node) = scene.slab.v.decl.find(id) else { assert false; return }
+                let style = scene.slab.v.decl.style_of(node.to_u64())
+                let kind = if side == "sidebar" { ui.Material.Sidebar } else { ui.Material.Inspector }
+                let expected = if solid { look.colors.under_page_background } else { look.material(kind) }
+                assert style.bg == .Some(expected) && style.frost == 0.0
+                assert scene.a11y.node(id) is .None
+            }
+        }
+    }
+}
+
+priv fn gift_drawer_sample(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        panel_drawers(s, 620.0, mut v)
+    }
+}
+
+test "An instant drawer carries a single full-size glass face and releases the dismiss target on close" {
+    let scene = ui.Scene.new<Msg>(620.0, 590.0)
+    let sh = ui.Window.headless(.Dark)
+    let s = State { colors: palette(true), compact_sidebar: true, compact_inspector: true }
+    s.files_panel.root = "tree"
+    s.files_panel.section = .Files
+    scene.set_look(ui.Look.standard(true))
+    scene.prefer(.Instant)
+    let drawer = ui.key("root").child("drawer")
+    for side in [Drawer.Sidebar, Drawer.Inspector, Drawer.Closed] {
+        s.drawer = side
+        s.files_panel.visible = side == .Inspector
+        scene.invalidate()
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, gift_drawer_sample)
+        if side == .Closed {
+            assert scene.rect_of(drawer) is .None && scene.pick(.Control, 300.0, 260.0) is .None
+            continue
+        }
+        let name = if side == .Sidebar { "sidebar" } else { "inspector" }
+        let bounds = if side == .Sidebar { ui.Rect.new(8.0, 8.0, 270.0, 574.0) } else { ui.Rect.new(312.0, 8.0, 300.0, 574.0) }
+        assert scene.rect_of(drawer.child("place").child(name)) == .Some(bounds)
+        let count = 0u64
+        for q in sh.core.fb.quads {
+            if q.kind != ui.engine.QUAD_LIQUID || gift_quad_bounds(q) != bounds { continue }
+            assert std.simd.f16x4.to_array(q.radii)[0].to_f32() == 12.0
+            assert std.simd.f16x4.to_array(q.border)[3].to_f32() == 1.0
+            count += 1
+        }
+        assert count == 1
+        let dismiss = scene.control(drawer.child("dismiss"))
+        assert dismiss is .Some && scene.pick(.Control, 300.0, 260.0) == dismiss
+    }
+}
+
+priv fn gift_panel_sample(s: State, mut v: ui.View<Msg>) {
+    v.stack("place", ui.Box.fill()) { mut v =>
+        let frame = ui.Rect.new(0.0, 0.0, 240.0, 120.0)
+        let style = panel_glass(s, mut v, frame, 18.0, s.drawer != .Closed)
+        v.col("panel", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), style }) { mut v =>
+            v.rect("action", ui.Box.fill())
+            v.on_click(.Dismiss)
+        }
+    }
+}
+
+test "Covered panels and a local request for opacity stop sampling the backdrop without hiding the action" {
+    let scene = ui.Scene.new<Msg>(400.0, 300.0)
+    let sh = ui.Window.headless(.Dark)
+    let look = ui.Look.standard(true)
+    scene.set_look(look)
+    let panel = ui.key("place").child("panel")
+    let face = ui.key("place").child("backdrop").child("glass")
+    for i in 0..3 {
+        let s = State { colors: palette(true), reduce_transparency: i == 2 }
+        if i == 1 { s.drawer = .Sidebar }
+        scene.invalidate()
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, gift_panel_sample)
+        assert scene.rect_of(face) == .Some(ui.Rect.new(0.0, 0.0, 240.0, 120.0))
+        let .Some(node) = scene.slab.v.decl.find(face) else { assert false; return }
+        let style = scene.slab.v.decl.style_of(node.to_u64())
+        if i == 0 { assert style.glass is .Liquid(_) }
+        else {
+            assert style.glass is .Flat && style.frost == 0.0
+            assert style.bg == .Some(look.colors.window_background)
+        }
+        let action = scene.control(panel.child("action"))
+        assert action is .Some && scene.pick(.Control, 120.0, 60.0) == action
+    }
+}

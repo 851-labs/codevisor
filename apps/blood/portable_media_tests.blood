@@ -1,0 +1,186 @@
+namespace codevisor
+
+test "Chat glass changes with the actual image crossing the toolbar in both directions" {
+    let page = thumbnail_page()
+    for i in 0..25 { page.lines.push(Line { user: false, text: "New item ${i}" }) }
+    let app = ChromeTest { s: find_fixture(page) }
+    let item = ChatThumbnail { key: thumbnail_key(0), data: thumbnail_pixels(), image: ui.ImageId { raw: 6u32 } }
+    assert install_thumbnails(mut app.s, [move item])
+    app.draw_page()
+    let id = history_id("chat")
+    let range = app.r.pages[0].bottom
+    let full = app.scene.scroll_of(id)
+    assert full == range && app.s.titlebar.coverage == 0.0
+    let picture = id.index(0).child("user").child("file0").child("picture")
+    let y = app.bounds(picture).y
+    assert app.scene.eph.scroll_by(id, y - 26.0, range, 0u64)
+    app.draw_page()
+    assert (app.bounds(picture).y - 26.0).abs() < 0.01
+    if std.os.macos() { assert app.s.titlebar.coverage == 0.5 }
+    else { assert app.s.titlebar == ChatGlass { scrolled: true } }
+    assert app.scene.eph.scroll_by(id, 60.0, range, 0u64)
+    app.draw_page()
+    assert (app.bounds(picture).y + 34.0).abs() < 0.01
+    if std.os.macos() { assert app.s.titlebar.coverage == 1.0 }
+    else { assert app.s.titlebar == ChatGlass { scrolled: true } }
+    app.s.reduce_transparency = true
+    app.draw_page()
+    assert app.s.titlebar == ChatGlass { scrolled: true }
+    assert appearance_node(app.scene, content_id().child("main").child("header")).frost == 0.0
+    assert app.scene.eph.scroll_by(id, -range, range, 0u64)
+    app.draw_page()
+    assert app.s.titlebar == ChatGlass {}
+}
+
+test "Chat glass eases into media coverage and stays stable beyond half the title bar" {
+    let glass = ChatGlass { scrolled: true }
+    let text = glass.media()
+    assert !glass.same_material(ChatGlass {})
+    glass.coverage = 0.125
+    let first = glass.media()
+    glass.coverage = 0.25
+    let middle = glass.media()
+    glass.coverage = 0.5
+    let image = glass.media()
+    assert glass.same_material(ChatGlass { scrolled: true, coverage: 1.0 })
+    assert text == 0.0 && image == 1.0
+    assert text < first && first < middle && middle < image
+    assert first - text < middle - first
+}
+
+test "Chat glass never blends the sharp image back into a blurred header" {
+    for dark in [false, true] {
+        let s = State { colors: palette(dark) }
+        for coverage in [0.0f32, 0.125f32, 0.25f32, 0.5f32, 1.0f32] {
+            s.titlebar = ChatGlass { scrolled: true, coverage }
+            let style = chat_titlebar(s)
+            assert style.overlay && style.blocks_input
+            if std.os.macos() { assert style.frost == 1.0 }
+            else { assert style.frost == 0.0 && style.bg is .Some(fill) && fill.a == 1.0 }
+        }
+    }
+}
+
+test "Chat glass changes the dark backdrop as soon as the history scrolls" {
+    let s = State { colors: palette(true) }
+    let resting = chat_titlebar(s)
+    s.titlebar.scrolled = true
+    let raised = chat_titlebar(s)
+    if std.os.macos() {
+        assert resting.bg == .Some(ui.Color.from_rgb(s.colors.surface, 0.9))
+        assert raised.bg == .Some(ui.Color.from_rgb(s.colors.glass, 0.9))
+    } else {
+        assert raised.bg == resting.bg
+    }
+}
+
+test "Chat glass clips image coverage to the title bar and its horizontal edges" {
+    let band = ui.Rect.new(270.0, 20.0, 530.0, CHAT_TITLEBAR)
+    let glass = ChatGlass { scrolled: true }
+    glass.include(band, ui.Rect.new(70.0, 20.0, 200.0, 52.0))
+    glass.include(band, ui.Rect.new(800.0, 40.0, 50.0, 80.0))
+    glass.include(band, ui.Rect.new(290.0, 72.0, 90.0, 90.0))
+    assert glass == ChatGlass { scrolled: true }
+    glass.include(band, ui.Rect.new(230.0, 59.0, 180.0, 70.0))
+    assert glass.left == 0.0 && glass.right == 140.0
+    assert glass.coverage == 0.25
+    let before = glass
+    glass.include(band, ui.Rect.new(720.0, 59.0, 120.0, 30.0))
+    assert glass.left == 0.0 && glass.right == 530.0
+    assert glass.coverage == 0.25
+    assert glass.same_material(before) == !std.os.macos()
+    glass.include(band, ui.Rect.new(460.0, 10.0, 80.0, 80.0))
+    assert glass.coverage == 1.0
+}
+
+test "Chat glass restores text contrast on both sides without painting across a photo" {
+    for dark in [false, true] {
+        let s = find_chat_fixture("An image crosses the title bar")
+        s.colors = palette(dark)
+        s.titlebar = ChatGlass { scrolled: true, coverage: 1.0, left: 300.0, right: 500.0 }
+        let scene = ui.Scene.new<Msg>(820.0, 620.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let decl = scene.slab.v.decl
+        let id = content_id().child("main").child("header")
+        let .Some(header) = decl.find(id) else { assert false; return }
+        let .Some(base) = appearance_node(scene, id).bg else { assert false; return }
+        let first = false
+        let last = false
+        let edge = 0.0f32
+        for paint in decl.paints {
+            if paint.node != header { continue }
+            let at = paint.mark.at
+            assert at.right() <= 300.0 || at.x >= 500.0
+            assert at.y == 0.0 && at.h == CHAT_TITLEBAR
+            let alpha = paint.mark.fill.a
+            if at.x == 0.0 || at.right() == 820.0 {
+                assert (base.a + (1.0 - base.a) * alpha - titlebar_tint(dark, 0.0)).abs() < 0.0001
+                if at.x == 0.0 { first = true } else { last = true }
+                edge = alpha
+            }
+            if at.right() == 300.0 || at.x == 500.0 {
+                assert alpha > 0.0 && alpha < edge
+            }
+        }
+        assert first == std.os.macos() && last == std.os.macos()
+    }
+}
+
+test "reduced transparency stops chat ink showing through the title and composer" {
+    for dark in [false, true] {
+        let app = ChromeTest { s: long_chat() }
+        app.s.colors = palette(dark)
+        app.s.reduce_transparency = true
+        app.draw_page()
+        for id in [content_id().child("main").child("header"), chrome_card()] {
+            let style = appearance_node(app.scene, id)
+            assert style.overlay && style.frost == 0.0
+            assert style.bg is .Some(fill) && fill.a == 1.0 && style.gradient is .None
+        }
+        let header = tile_bar(app.s, true)
+        assert header.frost == 0.0 && header.blocks_input
+        assert header.bg is .Some(fill) && fill.a == 1.0
+    }
+}
+
+test "launch glass keeps the composer and run picker in two distinct frosted surfaces" {
+    for size in launch_viewports() {
+        for dark in [false, true] {
+            let s = launch_sample()
+            s.colors = palette(dark)
+            let app = launch_scene(size, move s)
+            let card = app.rect(launch_root().child("card"))
+            let options = app.rect(launch_root().child("options"))
+            let slab = app.scene.slab
+            let frame = ui.engine.FrameBuffers.empty()
+            frame.ensure_for(slab.v.decl, slab.shown)
+            ui.engine.encode_gpu(slab.v.decl, slab.shown, if dark { .Dark } else { .Light }, mut frame)
+            let panels = 0u64
+            let shadow = false
+            for quad in frame.quads {
+                let r = std.simd.f32x4.to_array(quad.rect)
+                let at = ui.Rect.new(r[0], r[1], r[2], r[3])
+                if at != card && at != options { continue }
+                if quad.kind == ui.engine.QUAD_RECT {
+                    if at == card && std.simd.f16x4.to_array(quad.shadow)[3].to_f32() > 0.0 { shadow = true }
+                    continue
+                }
+                assert (quad.flags & ui.engine.QUAD_OVERLAY) != 0u32
+                assert ((quad.flags & ui.engine.QUAD_FROST) != 0u32) == std.os.macos()
+                let rim = std.simd.f16x4.to_array(quad.border)
+                assert rim[0].to_f32() * size.density == 1.0
+                let opacity = std.simd.f16x4.to_array(quad.fill)[3].to_f32()
+                if std.os.macos() { assert opacity > 0.0 && opacity < 0.996 }
+                else { assert opacity == 1.0 }
+                if at == card {
+                    assert shadow && quad.kind == ui.engine.QUAD_GLASS && panels == 0
+                } else {
+                    assert quad.kind == ui.engine.QUAD_GLASS_PILL && panels == 1
+                }
+                panels += 1
+            }
+            assert panels == 2
+        }
+    }
+}

@@ -92,5 +92,5 @@ fn start_side(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
         open_menu(mut s, .Models, mut cmds)
         return
     }
-    if begin_opening(mut s, choice, ticket, .Some(i)) { cmds.focus(draft_id(.Some(i))) }
+    if begin_opening(mut s, choice, ticket, .Some(i)) { focus_edit(mut cmds, draft_id(.Some(i))) }
 }

@@ -4,7 +4,7 @@ priv const SOURCE_INDENT: str = "  "
 
 fn SourceBuffer.try_tab(mut b: SourceBuffer, outdent: bool) -> bool {
     let selection = b.selection
-    if selection.empty() && !outdent { return b.splice(selection, SOURCE_INDENT.clone()) }
+    if selection_empty(selection) && !outdent { return b.splice(selection, SOURCE_INDENT.clone()) }
 
     let range = b.selected_lines()
     let start = range.start()

@@ -4,7 +4,7 @@ fn image_action(s: State, key: str, name: str, delivered: bool, mut v: ui.View<M
     if !inline_picture_key(s, key) { return }
     v.on_click(.Picture { action: .Open { key: key.clone(), delivered } })
     v.describe(0u8, "Preview ${name}")
-    v.describe_click_label("Preview ${name}")
+    action_name(mut v, "Preview ${name}")
 }
 
 fn lightbox_overlay_id() -> ui.Id {
@@ -18,9 +18,9 @@ fn lightbox_id() -> ui.Id {
 fn lightbox(s: State, mut v: ui.View<Msg>) {
     let width = std.num.min(1500.0, std.num.max(1.0, v.width() - 128.0))
     let height = std.num.max(48.0, v.height() - 72.0)
-    let shade = v.style(ui.Style {
+    let shade = layer_style(mut v, ui.Style {
         bg: .Some(ui.Color.from_rgb(0, black_opacity(ink(s.colors.surface), 0.5)))
-        overlay: true, blocks_input: true, group_opacity: true
+        overlay: true, blocks_input: true
     })
     let pages = s.lightbox.items.len() > 1
     v.stack("lightbox", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
@@ -98,7 +98,7 @@ priv fn picture_view(s: State, view: ui.Size, mut v: ui.View<Msg>) {
             let frame = zoom_frame(g.zoom, view, picture_size(g))
             let zoom = v.style(ui.Style { scale: frame.scale, anchor_x: frame.anchor_x, anchor_y: frame.anchor_y })
             v.image_styled("picture", frame.fit, picture_texture(s, frame), zoom)
-            v.describe_image(g.items[g.index].name)
+            image_name(mut v, g.items[g.index].name)
         } else if g.failed {
             label(mut v, "message", "Couldn’t open this image", 13.0, ui.FACE_REGULAR, s.colors.secondary)
             sheet_button(s.colors, "retry", "Try Again", 94.0, true, .Picture { action: .Retry }, mut v)
@@ -186,7 +186,7 @@ fn loading_photo(s: State, view: ui.Size, mut v: ui.View<Msg>) {
         let bottom: f32 = if cached is .Some { 16.0 } else { 0.0 }
         let justify: ui.Justify = if cached is .Some { .End } else { .Center }
         v.col("indicator", ui.Box { w: .Fill, h: .Fill, align: .Center, justify, pad: ui.Insets { bottom } }) { mut v =>
-            ui.kit.spinner(mut v, "progress", 16.0, spinner)
+            loading_indicator(mut v, "progress", 16.0, spinner)
         }
         v.describe(0u8, "Loading image")
     }

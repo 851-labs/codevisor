@@ -88,7 +88,7 @@ priv fn picker_step_index(active: Option<u64>, count: u64, next: bool, edge: boo
 @derive(Copy) struct ModelKeys { active: Option<Choice>, count: u64 }
 
 fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelKeys) {
-    v.describe_pane_title("Search models")
+    pane_name(mut v, "Search models")
     chooser_keys(mut v, false)
     if rows.active is .Some(choice) {
         v.on_key(.Enter, ui.Mods {}, .SelectModel { choice })

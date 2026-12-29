@@ -42,7 +42,7 @@ fn refresh_models(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.discovery = .Loading
     s.reader.set_target("@models-refresh")
     s.reader.reply = .None
-    cmds.focus(model_search())
+    focus_edit(mut cmds, model_search())
 }
 
 fn check_models(mut s: State) {
@@ -185,7 +185,7 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
     if heading {
         v.row(provider.id, ui.Box { h: .Fixed(27.0), align: .Center, pad: ui.Insets { left: 31.0, top: 4.0 } }) { mut v =>
             compact(mut v, "provider", provider.name, 12.0, ui.FACE_REGULAR, 292.0, colors.group_title)
-            v.describe_heading()
+            section_heading(mut v)
         }
     }
     let style = selection(colors, mut v, active)

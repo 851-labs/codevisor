@@ -69,7 +69,7 @@ fn save_favorite(mut s: State, choice: Choice, harness: str, model: str, favorit
         s.picker.active = .Some(i)
         let change = FavoriteChange { harness: harness.clone(), model: model.clone(), favorite }
         s.favorite = .Some(FavoriteWrite { change: move change })
-        cmds.focus(model_search())
+        focus_edit(mut cmds, model_search())
         return
     }
 }

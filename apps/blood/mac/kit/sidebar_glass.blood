@@ -1,0 +1,45 @@
+namespace codevisor
+
+fn gift_panes(s: State, inset: f32, detail: f32, mut v: ui.View<Msg>) {
+    if inset <= 0.0 && detail <= 0.0 { return }
+    v.row("materials", ui.Box.fill()) { mut v =>
+        if inset > 0.0 { gift_pane(s, mut v, "sidebar", inset, .Sidebar) }
+        v.space()
+        if detail > 0.0 { gift_pane(s, mut v, "inspector", detail, .Inspector) }
+    }
+    v.decorative()
+}
+
+priv fn gift_pane(s: State, mut v: ui.View<Msg>, key: str, width: f32, kind: ui.Material) {
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+        gift_material(s, mut v, "material", kind)
+    }
+}
+
+fn pane_materials(s: State, inset: f32, detail: f32, mut v: ui.View<Msg>) { gift_panes(s, inset, detail, mut v) }
+
+fn settings_material(s: State, mut v: ui.View<Msg>) { gift_material(s, mut v, "material", .Sidebar) }
+
+fn prepare_appearance(s: State, mut scene: ui.Scene<Msg>, window: ui.Window) needs { ui.WindowHost } {
+    scene.set_look(gift_look(s, window.look()))
+}
+
+fn chat_bar(s: State, mut v: ui.View<Msg>) -> ui.StyleId { chat_titlebar(s, mut v) }
+
+fn composer_surface(s: State) -> ui.Style { gift_overlay(CARD_RADIUS) }
+
+fn composer_lighting(s: State, face: ui.Rect, mut v: ui.View<Msg>) { gift_composer(s, mut v) }
+
+fn launch_shadow(c: Palette) -> ui.Style { gift_overlay(CARD_RADIUS) }
+
+fn launch_surface(s: State, face: ui.Rect, mut v: ui.View<Msg>) { gift_composer(s, mut v) }
+
+fn launch_options_style(s: State, v: ui.View<Msg>) -> ui.Style { gift_popover(s, v, LAUNCH_OPTIONS_HEIGHT * 0.5) }
+
+fn queued_surface(s: State, height: f32, v: ui.View<Msg>) -> ui.Style {
+    gift_popover(s, v, std.num.min(CARD_RADIUS, height * 0.5))
+}
+
+fn command_plate(s: State, frame: ui.Rect, mut v: ui.View<Msg>) -> ui.StyleId {
+    panel_glass(s, mut v, frame, COMMAND_RADIUS, command_covers_overlay(s))
+}

@@ -37,7 +37,7 @@ fn dismiss_review(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Conflict { return }
     s.menu = .Closed
     if std.mem.replace(mut s.sources.review, .None) is .Some(dialog) {
-        if dialog.stamp.generation == s.generation { cmds.focus(dialog.origin) }
+        if dialog.stamp.generation == s.generation { focus_edit(mut cmds, dialog.origin) }
     }
 }
 

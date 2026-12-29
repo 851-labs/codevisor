@@ -1,0 +1,167 @@
+namespace codevisor
+
+priv fn expect_gift_mode(app: SidebarTest, bots: bool) {
+    let left = sidebar_mode_button(app.state.drawer, true)
+    let right = sidebar_mode_button(app.state.drawer, false)
+    assert app.state.bots == bots
+    assert app.scene.spoken(.RadioGroup, "Sidebar Mode") == .Some(if bots { "Bots" } else { "Code" })
+    assert app.scene.a11y.speak(left) == if bots { "Bots, radio button, checked" } else { "Bots, radio button" }
+    assert app.scene.a11y.speak(right) == if bots { "Code, radio button" } else { "Code, radio button, checked" }
+}
+
+test "Mac mode segments own both shortcut hints and block window movement through the seam" {
+    for drawer in [false, true] {
+        let app = panel_scene(picker_workspace(), drawer)
+        let x = if drawer { 87.0f32 } else { 106.0f32 }
+        let y = if drawer { 19.0f32 } else { 8.0f32 }
+        expect_gift_mode(app, false)
+        for bots in [true, false] {
+            let hint = if bots { PanelHint.Bots } else { PanelHint.Code }
+            let r = ui.Rect.new(if bots { x } else { x + 56.0 }, y, 56.0, 36.0)
+            assert hint.bounds(app.state, app.scene) == .Some(r)
+            for px in [r.x, r.right() - 0.25] {
+                let hit = app.scene.pick(.Control, px, y + 18.0)
+                assert hit is .Some(pick) && pick.target.owner.key == hint.target(app.state).bits
+                let event = ui.engine.HostEvent {
+                    kind: ui.engine.EV_DOWN, mods: 0, a: (px * 16.0).to_i32(), b: ((y + 18.0) * 16.0).to_i32(), t_ns: 0
+                }
+                assert !ui.engine.press_is_free(app.scene, event)
+            }
+            app.input(.Activate { id: hint.target(app.state) })
+            expect_gift_mode(app, bots)
+        }
+    }
+}
+
+priv fn begin_gift_drag(mut app: SidebarTest, from: ui.Rect, to: ui.Rect) {
+    let y = from.y + from.h * 0.5
+    app.input(.Down { x: from.x + from.w * 0.5, y })
+    app.input(.Move { x: to.x + to.w * 0.5, y })
+    assert app.scene.is_dragging()
+}
+
+test "Mac mode drags change readers only on release and Escape leaves the drawer open" {
+    for drawer in [false, true] {
+        let state = picker_workspace()
+        state.navigation.bot_access = true
+        let app = panel_scene(move state, drawer)
+        let side = app.state.drawer
+        let bots = app.rect(sidebar_mode_button(side, true))
+        let code = app.rect(sidebar_mode_button(side, false))
+        let generation = app.state.generation
+        let y = bots.y + 18.0
+        begin_gift_drag(mut app, code, bots)
+        app.input(.Key { key: .Escape })
+        app.input(.Up { x: bots.x + 20.0, y })
+        assert app.state.drawer == side && app.state.generation == generation
+        begin_gift_drag(mut app, code, bots)
+        app.input(.Up { x: bots.x + 20.0, y: bots.bottom() + 1.0 })
+        assert !app.state.bots && app.state.generation == generation
+        begin_gift_drag(mut app, code, bots)
+        expect_gift_mode(app, false)
+        app.input(.Up { x: code.x - 0.25, y })
+        expect_gift_mode(app, true)
+        assert app.state.reader.wanted == "@bots" && app.state.generation == generation + 1
+        begin_gift_drag(mut app, bots, code)
+        app.input(.Up { x: code.x, y })
+        expect_gift_mode(app, false)
+        assert app.state.reader.wanted == "home" && app.state.generation == generation + 2
+        assert app.state.drawer == side && app.state.drafts[0].field.value() == "Unsent draft"
+    }
+}
+
+test "Mac mode Tab stops and arrows keep keyboard focus on the chosen radio" {
+    for drawer in [false, true] {
+        let app = panel_scene(picker_workspace(), drawer)
+        let bots = sidebar_mode_button(app.state.drawer, true)
+        let code = sidebar_mode_button(app.state.drawer, false)
+        app.input(.Focus { id: code })
+        app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+        assert app.scene.focused() == bots && !app.state.bots
+        app.input(.Key { key: .Enter })
+        assert app.scene.focused() == bots && app.state.bots
+        app.input(.Key { key: .Tab })
+        assert app.scene.focused() == code && app.state.bots
+        app.input(.Key { key: .Space })
+        assert app.scene.focused() == code && !app.state.bots
+        app.input(.Key { key: .Left, mods: ui.Mods { shift: true } })
+        assert app.scene.focused() == code && !app.state.bots
+        app.input(.Key { key: .Left })
+        assert app.scene.focused() == bots && app.state.bots && app.scene.focus_visible()
+        app.input(.Key { key: .Left })
+        assert app.scene.focused() == bots && app.state.bots
+        app.input(.Key { key: .Right })
+        assert app.scene.focused() == code && !app.state.bots && app.scene.focus_visible()
+    }
+}
+
+test "a stale Mac mode release cannot undo keyboard navigation or change a replacement page" {
+    let app = panel_scene(picker_workspace())
+    let bots = sidebar_mode_button(.Closed, true)
+    let code = sidebar_mode_button(.Closed, false)
+    let a = app.rect(bots)
+    let b = app.rect(code)
+    begin_gift_drag(mut app, b, a)
+    app.state.generation += 1
+    app.input(.Up { x: a.x + 20.0, y: a.y + 18.0 })
+    assert !app.state.bots
+    begin_gift_drag(mut app, b, a)
+    app.input(.Key { key: .Left })
+    assert app.state.bots && app.scene.focused() == bots
+    app.input(.Up { x: b.x + 20.0, y: b.y + 18.0 })
+    assert app.state.bots && app.scene.focused() == bots
+}
+
+test "hidden Mac modes leave the application shortcuts available" {
+    let app = panel_scene(State { sidebar: false })
+    let arrows = ui.Mods { cmd: true, opt: true }
+    assert app.scene.control(sidebar_mode_button(.Closed, true)) is .None
+    app.input(.Key { key: .Left, mods: arrows })
+    assert app.state.bots && !app.state.sidebar
+    app.input(.Key { key: .Right, mods: arrows })
+    assert !app.state.bots && !app.state.sidebar && app.scene.focused() == draft_id(.None)
+}
+
+test "an outgoing Mac drawer loses mode focus, VoiceOver actions and pointer capture immediately" {
+    let app = drawer_scene(.Sidebar)
+    let bots = sidebar_mode_button(.Sidebar, true)
+    let r = app.rect(bots)
+    app.input(.Focus { id: bots })
+    assert app.scene.focused() == bots
+    app.input(.Key { key: .Escape })
+    assert app.state.drawer == .Closed && app.scene.rect_of(bots) == .Some(r)
+    assert app.scene.focused() != bots && app.scene.control(bots) is .None
+    assert app.scene.a11y.node(bots) is .None
+    app.input(.Activate { id: bots })
+    let x = r.x + 28.0
+    let y = r.y + 18.0
+    app.input(.Down { x, y })
+    assert !app.scene.is_dragging()
+    app.input(.Up { x, y })
+    assert !app.state.bots
+}
+
+priv fn free_press(scene: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let event = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0
+    }
+    ui.engine.press_is_free(scene, event)
+}
+
+test "Mac title dragging starts only on space outside the sidebar and inspector buttons" {
+    let app = panel_scene(picker_workspace())
+    let header = app.rect(content_id().child("main").child("header"))
+    assert free_press(app.scene, header.x + header.w * 0.5, header.y + 22.0)
+    for action in [PanelControl.HideSidebar, PanelControl.ShowInspector] {
+        let hint = PanelHint.Toggle { control: action }
+        let .Some(r) = hint.bounds(app.state, app.scene) else { assert false; return }
+        for x in [r.x + 1.0, r.x + r.w * 0.5, r.right() - 1.0] {
+            assert !free_press(app.scene, x, r.y + r.h * 0.5)
+        }
+    }
+}
+
+fn expect_held_segment(app: SidebarTest, rect: ui.Rect) {
+    assert app.scene.is_dragging()
+    assert !free_press(app.scene, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
+}

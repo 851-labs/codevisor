@@ -8,7 +8,7 @@ priv fn draft_at(text: str, caret: u64) -> DraftScene {
 }
 
 test "Option Backspace and Option Delete remove one entire soft-wrapped word in one undo step" {
-    let word = std.text.repeat("e\u{301}界", 100)
+    let word = std.text.repeat("e\u{301}é", 100)
     let text = "keep ${word} tail"
     let start = "keep ".len()
     for forward in [false, true] {
@@ -17,14 +17,14 @@ test "Option Backspace and Option Delete remove one entire soft-wrapped word in 
         let key = if forward { ui.KeyIn.Delete } else { ui.KeyIn.Backspace }
         app.input(.Key { key, mods: ui.Mods { opt: true } })
         assert app.state.draft.value() == "keep  tail"
-        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == start
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == start
         assert app.scene.focused() == draft_id(.None)
 
         app.step()
         app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
         assert app.state.draft.value() == text
         let original = if forward { start } else { start + word.len() }
-        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == original
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == original
     }
 }
 
@@ -32,6 +32,11 @@ test "Option Backspace at a row start skips blank lines and a whole emoji before
     let prefix = "keep can’t👩🏽‍💻\n\n"
     let app = draft_at("${prefix}next", prefix.len())
     app.input(.Key { key: .Backspace, mods: ui.Mods { opt: true } })
+    if SEPARATE_EMOJI_STEP {
+        assert app.state.draft.value() == "keep can’tnext"
+        app.step()
+        app.input(.Key { key: .Backspace, mods: ui.Mods { opt: true } })
+    }
     assert app.state.draft.value() == "keep next"
     app.input(.Commit { text: "新" })
     assert app.state.draft.value() == "keep 新next"
@@ -55,7 +60,7 @@ test "plain forward Delete removes only the newline and then one complete graphe
     app.step()
     app.input(.Key { key: .Delete })
     assert app.state.draft.value() == "ae\u{301}"
-    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 1
+    assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 1
 }
 
 test "Command Shift Up and Down keep a single anchor across hidden rows and a trailing newline" {
@@ -73,16 +78,16 @@ test "Command Shift Up and Down keep a single anchor across hidden rows and a tr
 
     app.input(.Key { key: .Backspace, mods: ui.Mods { opt: true } })
     assert app.state.draft.value() == prefix
-    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == prefix.len()
+    assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == prefix.len()
 }
 
 test "Command arrows collapse to draft edges and Option Delete respects a reversed selection" {
     let app = new_chat_draft("one\ntwo\nthree")
     let command = ui.Mods { cmd: true }
     app.input(.Key { key: .Up, mods: command })
-    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 0
+    assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 0
     app.input(.Key { key: .Down, mods: command })
-    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == app.state.draft.doc.len()
+    assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == app.state.draft.doc.len()
     app.input(.Key { key: .Up, mods: ui.Mods { cmd: true, shift: true } })
     app.input(.Key { key: .Delete, mods: ui.Mods { opt: true } })
     assert app.state.draft.value().is_empty()
@@ -93,7 +98,7 @@ test "Command arrows on a single row select from the original grapheme boundary"
     app.input(.Key { key: .Down, mods: ui.Mods { cmd: true, shift: true } })
     assert app.state.draft.selected() == "e\u{301}"
     app.input(.Key { key: .Up, mods: ui.Mods { cmd: true } })
-    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 0
+    assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 0
 }
 
 test "marked input keeps its insertion point through word deletion and Command navigation" {
@@ -103,16 +108,21 @@ test "marked input keeps its insertion point through word deletion and Command n
     app.input(.Key { key: .Backspace, mods: ui.Mods { opt: true } })
     app.input(.Key { key: .Delete, mods: ui.Mods { opt: true } })
     app.input(.Key { key: .Up, mods: ui.Mods { cmd: true, shift: true } })
-    assert app.scene.eph.preedit is .Some
-    assert app.state.draft.value() == "one\ntwo"
-    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 4
-    app.input(.Commit { text: "木", composed: true })
-    assert app.state.draft.value() == "one\n木two"
+    if COMMITS_ON_SHORTCUT {
+        assert app.state.draft.value() == "one\nきtwo"
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == "one\nき".len()
+    } else {
+        assert app.scene.eph.preedit is .Some
+        assert app.state.draft.value() == "one\ntwo"
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 4
+        app.input(.Commit { text: "木", composed: true })
+        assert app.state.draft.value() == "one\n木two"
+    }
     assert app.scene.eph.preedit is .None
 }
 
 test "Option arrows cross hard and soft lines and keep the original selection anchor" {
-    let word = std.text.repeat("e\u{301}界", 100)
+    let word = std.text.repeat("e\u{301}é", 100)
     let text = "first\n\n${word} next"
     let app = draft_at(text, 5)
     let extend = ui.Mods { shift: true, opt: true }
@@ -125,7 +135,7 @@ test "Option arrows cross hard and soft lines and keep the original selection an
     assert app.state.draft.selection.anchor == 5
     app.step()
     app.input(.Key { key: .Left, mods: ui.Mods { opt: true } })
-    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 0
+    assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 0
 }
 
 test "draft shortcuts leave preedit untouched and accept the composed replacement" {

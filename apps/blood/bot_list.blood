@@ -108,7 +108,7 @@ fn typing_bubble(colors: Palette, mut v: ui.View<Msg>, reduced: bool = false) {
             v.decorative()
         }
     }
-    v.describe_image("Working")
+    image_name(mut v, "Working")
 }
 
 priv fn typing_angle(v: ui.View<Msg>, reduced: bool) -> Option<f32> {

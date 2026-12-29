@@ -75,7 +75,7 @@ fn sidebar_heading(s: State, title: str, section: str, expanded: bool, position:
     if !section.is_empty() {
         if s.bots { v.on_click(.Bot { action: .Toggle { section: section.clone() } }) }
         else { v.on_click(.ToggleSection { key: section.clone() }) }
-        v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
+        action_name(mut v, if expanded { "Collapse ${title}" } else { "Expand ${title}" })
     }
     sidebar_section_label(s.colors, title, width, mut v)
     if hover {
@@ -206,7 +206,7 @@ fn switch_mode(mut s: State, bots: bool, mut cmds: ui.Cmds<Msg>, focus: ModeFocu
         s.focus_launch = .None
         cmds.focus(sidebar_mode_button(s.drawer, bots))
     } else if changed && !bots && s.drawer == .Closed {
-        if s.workspace is .None { cmds.focus(draft_id(.None)) }
+        if s.workspace is .None { focus_edit(mut cmds, draft_id(.None)) }
         else { s.focus_launch = .Some(s.generation) }
     }
 }
@@ -218,5 +218,5 @@ fn show_composer(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.tab = .None
     request(mut s)
     s.menu = .Closed
-    cmds.focus(draft_id(.None))
+    focus_edit(mut cmds, draft_id(.None))
 }

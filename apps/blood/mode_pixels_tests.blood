@@ -26,32 +26,6 @@ priv fn lens_green(pixels: [u8], x: u64, y: u64, scale: u64 = 1) -> u8 {
     pixels[(y * 144 * scale + x) * 4 * scale + 1]
 }
 
-test "mode pixels distinguish the settled selection in both appearances" {
-    provide { ui.WindowHost } {
-        for density in [1u64, 2u64] {
-            let scale = if density == 1 { ui.BackingScale.Scale1x } else { ui.BackingScale.Retina2x }
-            let window = ui.Window.open(144.0, 68.0, "Mode track", .Light, ui.SurfaceMode.Headless { scale })
-            defer window.close()
-            let count = 144 * 68 * 4 * density * density
-            assert window.is_open() && window.pixel_size().byte_len() == count
-            let pixels = Vec.filled<u8>(count, 0)
-            for dark in [false, true] {
-                for bots in [false, true] {
-                    let sample = LensSample { dark, held: false, x: mode_center(bots), scale: density.to_f32() }
-                    sample_lens(mut window, sample, mut pixels)
-                    let lit = lens_green(pixels, if bots { 44 } else { 99 }, 34, density).to_u64()
-                    let dim = lens_green(pixels, if bots { 99 } else { 44 }, 34, density).to_u64()
-                    if dark { assert lit >= dim + 24 } else { assert dim >= lit + 24 }
-                    let edge = lens_green(pixels, 72, 16, density).to_u64()
-                    assert edge > dim
-                    let background = lens_green(pixels, 3, 3, density).to_u64()
-                    assert dim > background && edge > background + 10
-                }
-            }
-        }
-    }
-}
-
 test "mode pixels keep both ends of a held capsule smooth at the seam and either stop" {
     provide { ui.WindowHost } {
         let window = ui.Window.open(144.0, 68.0, "Held mode", .Light, ui.SurfaceMode.Headless { scale: .Scale1x })

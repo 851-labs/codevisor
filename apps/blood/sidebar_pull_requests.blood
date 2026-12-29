@@ -28,5 +28,5 @@ fn git_tint(name: str, dark: bool) -> u32 {
 fn pull_request_badge(s: State, mut v: ui.View<Msg>, pr: SidebarPullRequest) {
     let name = pr.symbol()
     symbol(mut v, "pull-request", "git-${name}", 12.0, 16.0, git_tint(name, s.colors.dark))
-    v.describe_image(pr.description())
+    image_name(mut v, pr.description())
 }

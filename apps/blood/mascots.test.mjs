@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
+import { launchPacket } from "./launch-packet.mjs"
 import { botArtwork, drawing, figureSize, portrait } from "./mascots.mjs"
-import { launchPacket } from "./typography.mjs"
 
 const library = {
   defaultBotMascotConfig: { color: "sunny" },
@@ -65,11 +65,11 @@ test("symbol-only bots need neither the mascot library nor a portrait request", 
 test("the empty roster adds only the fixed shared crew to the frame image allowance", async () => {
   const art = await botArtwork([], [])
   assert.equal(Buffer.from(art.crew, "base64").length, 608 * 304 * 4)
-  const settings = { bots: { ...art, bots: [] }, navigation: { bot_access: true } }
-  const metal = "a".repeat(130000)
-  assert.equal(JSON.parse(launchPacket(settings, metal)).metal, metal)
+  const navigation = { bot_access: true, checkout: "a".repeat(130000) }
+  const settings = { bots: { ...art, bots: [] }, navigation }
+  assert.equal(JSON.parse(launchPacket(settings)).bots.crew, art.crew)
   assert.throws(
-    () => launchPacket({ bots: { crew: art.crew + "a".repeat(100000) } }, ""),
+    () => launchPacket({ bots: { crew: art.crew + "a".repeat(100000) } }),
     /snapshot too large/
   )
 })

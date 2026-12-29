@@ -122,7 +122,7 @@ priv fn ChipSlot.model_chip(slot: ChipSlot, s: State, icon: Option<u64>, name: s
         if selectable {
             if live is .Some(target) { v.on_click(.OpenConfig { target: target.duplicate() }) }
             else { v.on_click(.Open { menu: .Models }) }
-            v.describe_click_label("Model")
+            action_name(mut v, "Model")
         }
         v.describe(0u8, description)
         if icon is .Some(i) && slot.icon {
@@ -141,21 +141,21 @@ priv fn ChipSlot.settings_chip(slot: ChipSlot, s: State, summary: str, mode: Mod
         let box = slot.box(s.colors, "retry", true, mut v)
         v.row("retry", box) { mut v =>
             v.on_click(.RetryParameters)
-            v.describe_click_label("Retry loading model parameters")
+            action_name(mut v, "Retry loading model parameters")
             slot.label(mut v, "label", "Retry", s.colors.accent)
         }
     } else if mode == .Loading {
-        ui.kit.spinner(mut v, "loading-parameters", slot.width, ink(s.colors.subtitle))
+        loading_indicator(mut v, "loading-parameters", slot.width, ink(s.colors.subtitle))
     } else {
         let live: Option<ConfigTarget> = if mode == .Live { config_target(s, false) } else { .None }
         let box = slot.box(s.colors, "reasoning", mode == .Parameters || live is .Some, mut v)
         v.row("reasoning", box) { mut v =>
             if live is .Some(target) {
                 v.on_click(.OpenConfig { target: target.duplicate() })
-                v.describe_click_label("Model parameters")
+                action_name(mut v, "Model parameters")
             } else if mode == .Parameters {
                 v.on_click(.Open { menu: .Parameters })
-                v.describe_click_label("Model parameters")
+                action_name(mut v, "Model parameters")
             }
             v.describe(0u8, "Model parameters, ${summary}")
             slot.label(mut v, "effort", summary, s.colors.composer_icon)

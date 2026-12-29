@@ -79,7 +79,7 @@ fn input_alert(colors: Palette, dialog: InputAlert, input: ui.TextField, mut v: 
             let panel = alert_panel(colors, height, mut v)
             v.col("sheet", panel) { mut v =>
                 v.describe_dialog()
-                v.describe_pane_title(dialog.title)
+                pane_name(mut v, dialog.title)
                 alert_title(colors, dialog.title, mut v)
                 let border = if dialog.busy { colors.border } else { colors.action }
                 let style = v.style(ui.Style {

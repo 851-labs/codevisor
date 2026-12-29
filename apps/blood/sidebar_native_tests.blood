@@ -55,7 +55,7 @@ test "Native sidebar orders roots before both settings pages regardless of ancho
     assert s.menu == .SidebarOptions && s.picker.sidebar == .Root && cmds.is_empty()
     original.reply(mut s, 6, mut cmds)
     assert s.menu == .Closed && s.settings.prefs.sidebar_grouping == "project"
-    assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+    assert requested_caret(mut cmds, draft_id(.Some(0)))
 }
 
 test "Native sidebar without a section store toggles a checked property at its shifted index" {
@@ -127,7 +127,7 @@ test "Native preview offers Close Tab first and does not promote the temporary t
     let cmds = ui.Cmds.new<Msg>()
     preview.reply(mut s, 2, mut cmds)
     assert s.menu == .Closed && s.navigation.workspaces[1].tabs.is_empty()
-    assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+    assert requested_caret(mut cmds, draft_id(.Some(0)))
 }
 
 test "Native child tab keeps and closes the clicked preview while the active draft retains focus" {
@@ -141,7 +141,7 @@ test "Native child tab keeps and closes the clicked preview while the active dra
     let cmds = ui.Cmds.new<Msg>()
     preview.reply(mut s, 2, mut cmds)
     assert s.menu == .Closed && !s.navigation.workspaces[1].tabs[0].temporary
-    assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+    assert requested_caret(mut cmds, draft_id(.Some(0)))
 
     let kept = sidebar_presentation(mut s, move open)
     let only = std.json.decode<Vec<SidebarWireRow>>(kept.menu)?
@@ -150,7 +150,7 @@ test "Native child tab keeps and closes the clicked preview while the active dra
     assert !only[0].path.is_empty() && only[0].path == mark_path("xmark")
     kept.reply(mut s, 2, mut cmds)
     assert s.menu == .Closed && s.navigation.workspaces[1].tabs.is_empty()
-    assert cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+    assert requested_caret(mut cmds, draft_id(.Some(0)))
     assert s.workspace == .Some(0) && s.tab == .Some(0) && s.drafts[0].field.value() == "Remember me"
 }
 
@@ -163,7 +163,7 @@ test "Unavailable presentation preserves the portable menu and cancellation only
     original.reply(mut s, 0, mut cmds)
     assert s.menu == .SidebarOptions && s.section.workspace == "b" && cmds.is_empty()
     original.reply(mut s, 1, mut cmds)
-    assert s.menu == .Closed && s.pin is .None && cmds.pop() is .Some(.Focus { key }) && key == draft_id(.Some(0))
+    assert s.menu == .Closed && s.pin is .None && requested_caret(mut cmds, draft_id(.Some(0)))
     let current = sidebar_presentation(mut s, move open)
     assert current.menu == original.menu && current.serial != original.serial
     original.reply(mut s, 1, mut cmds)

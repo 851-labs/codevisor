@@ -115,14 +115,18 @@ fn draft_focus(mut state: State, mut scene: ui.Scene<Msg>, content: ui.Id) -> bo
     let focused = state.menu == .Closed && !showing_picture(state) && scene.focused() == content.child("input")
     if state.draft_focused == focused { return false }
     state.draft_focused = focused
-    if launch_field(state, state.active_draft).selection.empty() { return false }
+    if focused && restore_draft_selection(mut scene, content.child("input")) {
+        scene.invalidate()
+        return true
+    }
+    if selection_empty(launch_field(state, state.active_draft).selection) { return false }
     scene.invalidate()
     true
 }
 
 fn paint_draft_selection(mut v: ui.View<Msg>, draft: Prompt, layout: DraftLayout, first: ui.Rect) {
     let range = draft.selection
-    if range.empty() || layout.rows.len() < 2 || first.w <= 0.0 { return }
+    if selection_empty(range) || layout.rows.len() < 2 || first.w <= 0.0 { return }
     let text = draft.value()
     let font = prompt_font()
     let fill = ui.Color.srgb(88u8, 132u8, 255u8, 0.32)

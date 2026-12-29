@@ -32,17 +32,13 @@ priv fn strip_highlight() -> ui.Id {
 priv fn expect_glints(app: SidebarTest, edge: ui.Id) {
     let face = edge.child("surface")
     let bounds = app.rect(face)
-    let style = app.style(face)
-    assert style.corners == .Capsule && style.glass == .Surface && style.gradient is .None
-    assert style.glass_rim is .Some(rim) && (rim.width * app.state.density - 1.0).abs() < 0.001
-    assert style.border is .Some(tint) && tint.a > 0.0
+    expect_strip_face(app.style(face), bounds.h * 0.5, app.state.density)
     let frame = strip_frame(app)
     let matched = 0u64
     for quad in frame.quads {
         let box = std.simd.f32x4.to_array(quad.rect)
-        if ui.Rect.new(box[0], box[1], box[2], box[3]) != bounds || quad.kind != ui.engine.QUAD_GLASS { continue }
-        let width = std.simd.f16x4.to_array(quad.border)[0]
-        assert (width.to_f32() * app.state.density - 1.0).abs() < 0.001
+        if ui.Rect.new(box[0], box[1], box[2], box[3]) != bounds || !indicator_quad(quad) { continue }
+        expect_indicator_rim(quad, app.state.density)
         for radius in std.simd.f16x4.to_array(quad.radii) {
             assert radius.to_f32() == bounds.h * 0.5
         }
@@ -81,15 +77,15 @@ priv fn strip_frame(app: SidebarTest) -> ui.engine.FrameBuffers {
     tint: u32
 }
 
-priv fn strip_paint_order(frame: ui.engine.FrameBuffers, face: ui.Rect) -> StripPaintOrder {
+priv fn strip_paint_order(frame: ui.engine.FrameBuffers, face: ui.Rect, dark: bool) -> StripPaintOrder {
     let surface: Option<u32> = .None
     for quad in frame.quads {
         let box = std.simd.f32x4.to_array(quad.rect)
         if ui.Rect.new(box[0], box[1], box[2], box[3]) != face { continue }
         let band = (quad.flags & ui.engine.QUAD_DRAW_BAND_MASK) >> ui.engine.QUAD_DRAW_BAND_SHIFT
         let fill = std.simd.f16x4.to_array(quad.fill)
-        if quad.kind == ui.engine.QUAD_GLASS {
-            assert fill[3].to_f32() > 0.85 && std.simd.f16x4.to_array(quad.second_ink)[3].to_f32() > 0.0
+        if indicator_quad(quad) {
+            expect_indicator_fill(quad, dark)
             surface = .Some(band)
             continue
         }
@@ -177,7 +173,7 @@ test "the moving capsule clips both semibold titles while selection and hit targ
         assert face.x < start.x && face.right() > start.x
         assert app.rect(strip_highlight()) == face
         let frame = strip_frame(app)
-        let order = strip_paint_order(frame, face)
+        let order = strip_paint_order(frame, face, dark)
         expect_clipped_title(app, frame, order, "Links")
         expect_clipped_title(app, frame, order, "Files")
         let folder = strip_highlight().child("labels").child("Files").child("slot").child("icon")

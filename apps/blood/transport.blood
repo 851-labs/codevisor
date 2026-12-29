@@ -1,6 +1,6 @@
 namespace codevisor
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, session: ClientSession, metal: str) -> u8 needs { std.sys.Stdio, std.sys.Threads, SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, session: ClientSession) -> u8 needs { std.sys.Stdio, std.sys.Threads, SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
@@ -18,11 +18,12 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, sess
     if connected && worker is .None { return 6u8 }
     let parser = if session != .Offline { start_parser(jobs, results) } else { Option<std.sys.Thread<()>>.None }
     defer stop_worker(move parser, jobs, results)
-    run_window(mut window, mut scene, mut state, requests, replies, images, jobs, results, session, parser is .Some, metal)
+    run_window(mut window, mut scene, mut state, requests, replies, images, jobs, results, session, parser is .Some)
     0u8
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
+    if tick { panel_poll(mut s.settings) }
     defer retire_thumbnails(mut s)
     defer sync_questions(mut s)
     if drain_config(mut s, replies, tick, mut cmds) { return }
@@ -153,12 +154,10 @@ fn initial_reader_poll(s: State) -> bool {
         (s.reader.raster && !s.reader.pending && !s.reader.wanted.is_empty() && s.reader.reply is .None)
 }
 
-priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, images: std.sync.Channel<Vec<u8>>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, session: ClientSession, parsing: bool, metal: str) needs { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, images: std.sync.Channel<Vec<u8>>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, session: ClientSession, parsing: bool) needs { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
     let live = session == .Connected
     let local = if session == .Preview { Option<PreviewPipe>.Some(PreviewPipe {}) } else { Option<PreviewPipe>.None }
     let reading_enabled = session != .Offline
-    let lab = LabHost {}
-    defer lab.close()
     let host = window.host_handle()
     defer stop_gestures(window)
     state.html.enabled = live && HtmlHost.available() == 1
@@ -168,7 +167,6 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     defer SettingsHost.release(host)
     state.settings.server.connected = live
     state.transfers.native = live && SystemAppearance.file_actions() == 1
-    let pipeline = TextPipeline { loading: !metal.is_empty() && window.reload_shaders(metal) }
     let panel = settings_window()
     let caption = CaptionBoundary {}
     let syntax = SyntaxQueue {}
@@ -190,11 +188,6 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         })
     }
     while window.is_open() {
-        if state.show_playground {
-            state.show_playground = false
-            lab.open(state.colors.dark, metal)
-        }
-        lab.tick(host)
         if std.mem.replace(mut local, .None) is .Some(pipe) {
             let stamp = ui.WindowHost.now_ns() / 1000000
             if finish_preview_stop(mut pipe.room, mut state, stamp) { scene.invalidate() }
@@ -279,7 +272,6 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         }
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
-        pipeline.check(mut window, mut scene)
         if parsing && syntax.tick(mut state, jobs, results) { scene.invalidate() }
         let hover_fade = bot_hover_frame(mut state, mut scene, host, window.ui_scale(), now)
         lightbox_motion.begin_frame(state, mut scene, now)
@@ -305,7 +297,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             panel_hints(state, scene, host, window.ui_scale())
             publish_source_cursor(mut window, state, scene, mut source_ime_active)
         }
-        settings_present(mut panel, mut state, window, metal, mut scene)
+        settings_present(mut panel, mut state, window, mut scene)
         let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
         clear_events(mut events)
         let marked = scene.eph.preedit_text().len() > 0
@@ -375,6 +367,11 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         }
         let queued = state.settings.write is .Some
         settings_poll(mut panel, mut state, host, mut events)
+        if state.settings.server.flow.choosing {
+            choose_clone_folder(mut state)
+            SystemAppearance.file_panel_ended(host)
+            panel.scene.invalidate()
+        }
         if state.settings.add_project {
             state.settings.add_project = false
             if settings_can_add_project(state) {

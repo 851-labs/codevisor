@@ -91,7 +91,7 @@ test("one chat, inspector and stdin draft feed every native frame in request ord
     verified++
   }
 
-  await render(flags, { open, verify, metal: "local" }, view)
+  await render(flags, { open, verify }, view)
 
   assert.deepEqual(routes, [tab.id, tab.folder])
   assert.equal(read.mock.callCount(), 1)
@@ -108,8 +108,7 @@ test("one chat, inspector and stdin draft feed every native frame in request ord
     above_bottom: 125,
     hover: { x: 419, y: 319 },
     page,
-    folder,
-    metal: "local"
+    folder
   }
   assert.deepEqual(frames, [
     { ...shared, width: 640, height: 520, scale: 2, dark: true },

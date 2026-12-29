@@ -18,7 +18,7 @@ fn show_more_archives(colors: Palette, mut v: ui.View<Msg>) {
     let style = selection(colors, mut v, false)
     v.row("more-archives", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
         v.on_click(.MoreArchives)
-        v.describe_click_label("Show More")
+        action_name(mut v, "Show More")
         symbol(mut v, "more", "ellipsis", 13.0, 18.0, colors.secondary_label)
         label(mut v, "label", "Show More", 13.0, ui.FACE_REGULAR, colors.secondary_label)
     }

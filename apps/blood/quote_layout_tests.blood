@@ -43,7 +43,7 @@ test "revealing three bold rows with only the first visible places the selection
     app.at(2)
     let after = work_rect(app.scene, marked)
     expect_selected_rows(app.state, app.scene, after.y)
-    assert (after.y + 2.0 - port.y - port.h * 0.35).abs() < 0.01
+    assert (after.y + 2.0 - port.y - rendered_offset(port.h * 0.35)).abs() < 0.01
     assert after.y + 58.0 <= port.bottom()
     assert work_rect(app.scene, marked.child("current")).y == after.y + 60.0
 

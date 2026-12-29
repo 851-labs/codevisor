@@ -76,7 +76,7 @@ function localNotes(commit) {
   return [
     "Try this experimental client with local Codevisor workspaces on Apple silicon running macOS 15 or newer. The app is Developer ID signed, notarized and stapled.",
     "Unzip the archive and open Codevisor Blood. Start the usual Codevisor app first so its local server is running. You can also open an offline sample.",
-    "**Connect Read-Only** is the default for browsing. Choose **Connect and Allow Changes** for interactive mode. You can send real prompts and change local workspaces, so try a test workspace first.",
+    "**Connect Read-Only** is the default for browsing. Choose **Connect and Allow Changes** for interactive mode. You can send real prompts and change local workspaces, so try a test workspace first. Some changes in Settings sync to other machines.",
     "For supported text files in interactive mode, choose **Save** to update the original. **Save a Copy…** exports a separate file in either mode. Blood never autosaves file edits. Drafts last until quit.",
     "Only local workspaces are available. Blood is distributed separately from Alpha and Stable. Check the ZIP against SHA256SUMS.",
     `[Source at ${commit.slice(0, 10)}](https://github.com/${repo}/tree/${commit}/apps/blood)`
@@ -85,7 +85,7 @@ function localNotes(commit) {
 
 function notes(commit) {
   return [
-    "Try the Blood client with an offline workspace. Send a sample message, open a file or explore UI Playground. Replies are simulated and the session resets when you quit. No account or server required.",
+    "Try the Blood client with an offline workspace. Send a sample message, open a file or explore a conversation between two bots. Replies are simulated and the session resets when you quit. No account or server required.",
     "**Mac** — Unzip on Apple silicon running macOS 15 or newer. Open Codevisor Blood. The bundle is Developer ID signed, notarized and stapled.",
     "**Windows** — Extract the ZIP on x64 Windows and run Codevisor Blood.exe. This preview is unsigned. You may need Microsoft's [Visual C++ x64 runtime](https://aka.ms/vc14/vc_redist.x64.exe).",
     "This preview is separate from Codevisor's Alpha and Stable update channels. Check the ZIP downloads against SHA256SUMS.",

@@ -8,7 +8,7 @@ import { test } from "node:test"
 import { format, parseArgs } from "node:util"
 
 import { frameData, frameOptions, frameWorktree, renderFrame } from "./frame.mjs"
-import { launchPacket } from "./typography.mjs"
+import { launchPacket } from "./launch-packet.mjs"
 
 const options = { ...frameOptions, "no-build": { type: "boolean" } }
 const flags = (...args) => parseArgs({ args, options }).values
@@ -36,7 +36,7 @@ test("Find preserves split UTF-8 and whitespace only in the requested chat frame
   const data = await frameData(values, navigation, open, input)
 
   assert.deepEqual(reads, [[chat.id]])
-  assert.deepEqual(JSON.parse(launchPacket(data, "")), {
+  assert.deepEqual(JSON.parse(launchPacket(data)), {
     navigation,
     width: 1280,
     height: 820,
@@ -44,8 +44,7 @@ test("Find preserves split UTF-8 and whitespace only in the requested chat frame
     dark: false,
     sidebar: true,
     page: chatPage,
-    find: query,
-    metal: ""
+    find: query
   })
   assert.deepEqual(values, find(chat.id))
 

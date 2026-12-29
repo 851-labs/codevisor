@@ -63,7 +63,7 @@ priv fn bot_menu_option(s: State, row: u64, width: f32, mut v: ui.View<Msg>) {
         let pad = ui.Insets { left: 31.0, top: 4.0 }
         v.row("group-${row}", ui.Box { h: .Fixed(27.0), align: .Center, pad }) { mut v =>
             compact(mut v, "heading", item.heading, 12.0, ui.FACE_REGULAR, width - 49.0, s.colors.group_title)
-            v.describe_heading()
+            section_heading(mut v)
         }
     }
     let style = selection(s.colors, mut v, active)

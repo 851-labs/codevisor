@@ -54,6 +54,7 @@ namespace codevisor
     question_status: str = ""
     side: Option<Tab> = .None
     updates: Option<UpdateReport> = .None
+    panel: Option<SettingsPanel> = .None
     server: Option<ServerPreferences> = .None
     project_rows: Option<Vec<ProjectInfo>> = .None
     clone_folder: str = ""

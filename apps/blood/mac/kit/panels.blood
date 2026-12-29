@@ -1,0 +1,115 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum Drawer { Closed, Sidebar, Inspector }
+
+fn dismiss_drawer(mut s: State) {
+    s.drawer = .Closed
+    sync_inspector(mut s)
+}
+
+fn toggle_sidebar(mut s: State) {
+    if s.compact_sidebar {
+        s.drawer = if s.drawer == .Sidebar { .Closed } else { .Sidebar }
+        sync_inspector(mut s)
+    } else { s.sidebar = !s.sidebar }
+}
+
+fn toggle_files(mut s: State) {
+    if s.files_panel.root.is_empty() { return }
+    if s.compact_inspector {
+        s.drawer = if s.drawer == .Inspector { .Closed } else { .Inspector }
+    } else { s.inspector_open = !s.inspector_open }
+    sync_inspector(mut s)
+}
+
+fn resize_panels(mut s: State, width: f32) {
+    if width <= 0.0 { return }
+    if s.column_preview is .Some(preview) && preview.viewport != width { s.column_preview = .None }
+    s.compact_sidebar = sidebar_collapsed(s, width)
+    s.compact_inspector = inspector_collapsed(s, width)
+    if (s.drawer == .Sidebar && !s.compact_sidebar) || (s.drawer == .Inspector && !s.compact_inspector) {
+        s.drawer = .Closed
+    }
+    sync_inspector(mut s)
+    resize_inspector_strip(mut s, width)
+}
+
+fn sidebar_collapsed(s: State, width: f32) -> bool {
+    width < 720.0 || (s.compact_sidebar && width <= 760.0)
+}
+
+fn inspector_collapsed(s: State, width: f32) -> bool {
+    width < 960.0 || (s.compact_inspector && width <= 1000.0)
+}
+
+priv const DRAWER_DIM: f32 = 0.12
+priv const DRAWER_RADIUS: f32 = 12.0
+
+fn panel_surface(_s: State, drawer: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    if !drawer { return v.style(ui.Style { clip_children: true }) }
+    v.style(ui.Style {
+        radius: DRAWER_RADIUS, corners: .Squircle, overlay: true, blocks_input: true, clip_children: true
+    })
+}
+
+fn panel_glass(s: State, mut v: ui.View<Msg>, frame: ui.Rect, radius: f32, covered: bool = false) -> ui.StyleId {
+    let style = v.style(gift_overlay(radius))
+    v.stack("backdrop", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), style }) { mut v =>
+        gift_glass(s, mut v, "glass", radius, 1.0, covered)
+    }
+    v.decorative()
+    v.style(ui.Style { radius, overlay: true, blocks_input: true, clip_children: true })
+}
+
+fn panel_drawers(s: State, width: f32, mut v: ui.View<Msg>) {
+    let trailing = s.drawer == .Inspector && s.files_panel.visible
+    panel_drawer(s, width, trailing, mut v)
+}
+
+fn panel_drawer(s: State, width: f32, trailing: bool, mut v: ui.View<Msg>) {
+    let panels = panel_motion(s, width, trailing, mut v)
+    let active = panels.active != .Closed
+    let opacity = panels.opacity()
+    if !active && opacity == 0.0 { return }
+
+    let cover = v.style(ui.Style { overlay: true, blocks_input: active, clip_children: true })
+    v.stack("drawer", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        if active { drawer_keys(s, trailing, mut v) } else { v.decorative() }
+        let dim = black_opacity(ink(s.colors.surface), DRAWER_DIM) * opacity
+        let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, dim)) })
+        v.rect("dismiss", ui.Box { w: .Fill, h: .Fill, style: shade })
+        if active { v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar }) }
+        v.decorative()
+
+        drawer_glass(s, width, false, panels.leading, mut v)
+        drawer_glass(s, width, true, panels.trailing, mut v)
+        panels.place(s, width, mut v)
+    }
+}
+
+priv fn drawer_glass(s: State, width: f32, trailing: bool, progress: f32, mut v: ui.View<Msg>) {
+    if progress <= 0.0 { return }
+    let inset = 8.0f32
+    let w = if trailing { inspector_width(s, width) } else { sidebar_width(s, width) }
+    let travel = w + 2.0 * inset
+    let extent = if trailing { std.num.max(width, w + inset) + travel * (1.0 - progress) } else { travel * progress }
+
+    let style = v.style(ui.Style { opacity: progress, blocks_input: false })
+    let key = if trailing { "inspector-glass" } else { "sidebar-glass" }
+    let pad = ui.Insets.xy(0.0, inset)
+    v.row(key, ui.Box { w: .Fixed(extent), h: .Fill, justify: .End, pad, style }) { mut v =>
+        v.stack("face", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+            gift_glass(s, mut v, "glass", DRAWER_RADIUS, 1.0)
+        }
+        v.spacer("inset", .Fixed(inset), .Fill)
+    }
+    v.decorative()
+}
+
+priv fn drawer_keys(s: State, trailing: bool, mut v: ui.View<Msg>) {
+    if showing_picture(s) { return }
+    if s.mode_grab is .None { v.key(.Escape, ui.Mods {}, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar }) }
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
+    if !s.files_panel.root.is_empty() { v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles) }
+    if !trailing { navigation_keys(s, true, mut v) }
+}

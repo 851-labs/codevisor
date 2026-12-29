@@ -182,6 +182,9 @@ priv fn close_stop_input(move driver: LiveStopDriver) {
 priv fn LiveStopDriver.input(driver: LiveStopDriver, mut app: ComposerSample, event: ui.Input) {
     walkthrough_input(mut app.state, mut app.scene, event, driver.requests, driver.replies)
     picker_step(mut app.state, mut app.scene, mut app.shell)
+    if retain_prompt_selection(mut app.state, mut app.scene) {
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+    }
 }
 
 priv fn LiveStopDriver.poll(driver: LiveStopDriver, mut app: ComposerSample) {

@@ -36,7 +36,7 @@ test "source reflow keeps the reading position when the caret has scrolled away"
     let app = reflow_editor()
     let port = source_port("file:notes", 0)
     let .Some(area) = app.scene.rect_of(port) else { assert false; return }
-    app.input(.Wheel { x: area.x + 58.0, y: area.y + 44.0, dy: 661.0 })
+    app.input(.Wheel { x: area.x + 58.0, y: area.y + 44.0, dy: 661.0, precise: true })
     let row = source_editor_id(app.s).child("lines").index(40)
     let .Some(before) = app.scene.rect_of(row) else { assert false; return }
     assert before.y < area.y && before.bottom() > area.y
@@ -80,7 +80,7 @@ test "source reflow retains a partially visible tall line when unwrapping it" {
     let .Some(before) = app.scene.rect_of(row) else { assert false; return }
     assert before.h > SOURCE_PITCH * 2.0
     let dy = before.y - port.y + SOURCE_PITCH * 2.0 + 6.0
-    app.input(.Wheel { x: port.x + 80.0, y: port.y + 51.0, dy })
+    app.input(.Wheel { x: port.x + 80.0, y: port.y + 51.0, dy, precise: true })
     let .Some(top) = app.scene.rect_of(row) else { assert false; return }
     assert top.y == port.y - SOURCE_PITCH * 2.0 - 6.0
     change_layout(mut app, .ToggleWrap)

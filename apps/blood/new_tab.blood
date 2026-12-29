@@ -238,11 +238,11 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                 page.version = version
                 s.reader.superseded = s.reader.pending
             }
-            cmds.focus(tab_search())
+            focus_edit(mut cmds, tab_search())
         }
         .Retry => {
             if page.failed { page.request() }
-            cmds.focus(tab_search())
+            focus_edit(mut cmds, tab_search())
         }
         .Pick { version, index } => {
             if version == page.version && index < page.visible.len() {
@@ -266,7 +266,7 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                     page.choices = tab_targets(w, page.stage, page.folder, peer)
                     page.filter("")
                 }
-                cmds.focus(tab_search())
+                focus_edit(mut cmds, tab_search())
             }
         }
     }

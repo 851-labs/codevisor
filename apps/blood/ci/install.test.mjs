@@ -55,13 +55,14 @@ test("each runner requests its pinned asset and rejects corrupt bytes before ext
     urls.push(args)
     return new Response("not an archive")
   }
-  const base = "https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24"
   for (const [platform, arch, suffix] of [
     ["darwin", "arm64", "macos-arm64.tar.gz"],
     ["win32", "x64", "windows-x86_64.zip"],
     ["linux", "x64", "linux-x86_64.tar.gz"],
     ["linux", "arm64", "linux-arm64.tar.gz"]
   ]) {
+    const version = platform === "darwin" ? "0.0.26" : "0.0.24"
+    const base = `https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}`
     const release = bloodRelease(platform, arch)
     await assert.rejects(installBlood({ env, release, fetch }), /SHA-256 mismatch/)
     assert.deepEqual(urls.shift(), [`${base}-${suffix}`])

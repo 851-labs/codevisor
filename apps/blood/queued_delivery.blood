@@ -101,7 +101,7 @@ fn recover_queued(mut s: State, index: u64, slot: u64, dismiss: bool, mut cmds: 
         restore_attachments(mut s.drafts[index].field, restored.request.text, restored.request.files)
     }
     s.reader.refresh = true
-    cmds.focus(draft_id(.Some(index)))
+    focus_edit(mut cmds, draft_id(.Some(index)))
 }
 
 fn queue_recovery(s: State, index: u64, page: Reply, width: f32, mut v: ui.View<Msg>) {

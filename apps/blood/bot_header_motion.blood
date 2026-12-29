@@ -46,7 +46,7 @@ fn BotHeaderMotion.style(frame: BotHeaderMotion, layout: BotHeading, width: f32,
     if frame.opacity == 1.0 { return ui.StyleId.none() }
     let anchor_x = 0.5 + layout.shift * 0.5 / std.num.max(width, 1.0)
     let scale = BOT_HIDDEN_SCALE + (1.0 - BOT_HIDDEN_SCALE) * frame.opacity
-    v.style(ui.Style { opacity: frame.opacity, scale, anchor_x, blocks_input: false, group_opacity: true })
+    layer_style(mut v, ui.Style { opacity: frame.opacity, scale, anchor_x, blocks_input: false })
 }
 
 fn BotHeaderMotion.backdrop(frame: BotHeaderMotion, colors: Palette, hover: BotHeaderHover, mut v: ui.View<Msg>) {

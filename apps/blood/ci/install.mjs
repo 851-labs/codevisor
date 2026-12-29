@@ -13,12 +13,10 @@ import {
 import { writeFile } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 
-const version = "0.0.24"
-const downloads = `https://github.com/anomalyco/blood/releases/download/v${version}`
 const assets = {
   "darwin-arm64": {
     suffix: "macos-arm64.tar.gz",
-    sha256: "092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7"
+    sha256: "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028"
   },
   "win32-x64": {
     suffix: "windows-x86_64.zip",
@@ -39,6 +37,8 @@ export function bloodRelease(platform = process.platform, arch = process.arch) {
   const asset = assets[target]
   if (!asset) throw new Error(`Unsupported Blood platform: ${target}`)
 
+  const version = platform === "darwin" ? "0.0.26" : "0.0.24"
+  const downloads = `https://github.com/anomalyco/blood/releases/download/v${version}`
   return {
     url: `${downloads}/blood-${version}-${asset.suffix}`,
     sha256: asset.sha256,

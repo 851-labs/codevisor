@@ -22,7 +22,7 @@ priv fn PreviewStop.current(stop: PreviewStop, s: State) -> bool {
 fn request_stop(mut s: State, move stop: PreviewStop, mut cmds: ui.Cmds<Msg>) {
     if s.preview_stop is .Some || s.drawer != .Closed || s.menu != .Closed || !stop.current(s) { return }
     s.preview_stop = .Some(move stop)
-    cmds.focus(draft_id(s.active_draft))
+    focus_edit(mut cmds, draft_id(s.active_draft))
 }
 
 fn finish_preview_stop(mut room: PreviewRoom, mut s: State, now: u64) -> bool {

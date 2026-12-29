@@ -35,7 +35,7 @@ priv fn settings_focus_step(scene: ui.Scene<Msg>, next: bool) -> ui.Id {
         let id = scene.slab.v.decl.id[slot]
         let .Some(node) = scene.a11y.node(id) else { continue }
         if node.flags & ui.DISABLED != 0 { continue }
-        if node.role != .Button && node.role != .Switch && node.role != .RadioButton { continue }
+        if node.role != .Button && node.role != .Switch && !radio_role(node.role) { continue }
         if is_theme_button(themes, id) && (leaving_theme || node.flags & (ui.CHECKED | ui.SELECTED) == 0) {
             if current == id { select = true }
             continue

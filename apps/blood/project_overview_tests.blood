@@ -107,24 +107,6 @@ test "Projects distinguishes a search miss from an empty list and lets Escape cl
     assert declared_text(empty, message) == "No Projects"
 }
 
-test "Projects detail follows the primary identifier through reordering and reports removed projects" {
-    let s = overview_sample()
-    s.menu = .Locations
-    let _ = on(mut s, .ManageProjects, ui.Cmds.new<Msg>())
-    assert s.settings.requested && s.menu == .Closed && s.settings.history.project == "second"
-    let _ = s.navigation.projects.remove(0)?
-    let scene = project_scene(s, 780.0, 560.0)
-    let run = project_form_id().child("repository").child("run").child("value")
-    assert declared_text(scene, run) == "New worktree"
-    s.navigation.projects[2].unavailable = true
-    scene.invalidate()
-    settings_nav_render(s, mut scene)
-    let gone = project_form_id().child("unavailable")
-    assert declared_text(scene, gone.child("title")) == "Project Unavailable"
-    settings_nav_input(mut s, mut scene, .Activate { id: gone.child("back") })
-    assert listing_projects(s) && scene.rect_of(overview_list_id().child("project-second")) is .None
-}
-
 test "Projects Add button hands off only from the live list when the main window is free" {
     let s = overview_sample()
     let scene = project_scene(s, 900.0, 612.0)

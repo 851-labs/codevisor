@@ -129,7 +129,7 @@ priv fn fence_button(mut v: ui.View<Msg>, text: str, target: FenceTarget, copied
     let width = copy_button_width(mut v)
     v.row("copy", ui.Box { w: .Hug, min_w: width, h: .Fill, gap: COPY_ICON_GAP, align: .Center, justify: .End }) { mut v =>
         v.on_click(.CopyFence { target, text: text.clone() })
-        v.describe_click_label("Copy code")
+        action_name(mut v, if copied { "Copied" } else { "Copy code" })
         let glyph = if copied { "checkmark" } else { "doc.on.doc" }
         v.row("symbol", ui.Box.fixed(COPY_ICON_SIDE, COPY_ICON_SIDE)) { mut v =>
             mark_in(mut v, "icon", glyph, 12.0, ui.Size { w: COPY_ICON_SIDE, h: COPY_ICON_SIDE }, 1, color)
@@ -137,7 +137,7 @@ priv fn fence_button(mut v: ui.View<Msg>, text: str, target: FenceTarget, copied
         v.col("caption", ui.Box.hug()) { mut v =>
             let style = v.style(ui.Style { font: copy_caption_font(), color: .Some(color) })
             v.text("action", if copied { COPIED_TITLE } else { "Copy" }, style)
-            if copied { v.describe_live_polite() }
+            if copied { announce_change(mut v) }
         }
     }
 }

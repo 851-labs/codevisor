@@ -108,6 +108,7 @@ test("local Mac releases have a dedicated tag, verified archive, checksums and c
   const text = releaseNotes(job)
   assert.match(text, /Connect Read-Only.*is the default/)
   assert.match(text, /Connect and Allow Changes.*interactive mode/)
+  assert.match(text, /Settings sync to other machines/)
   assert.match(text, /supported text files in interactive mode.*Save.*update the original/)
   assert.match(text, /Save a Copy….*exports a separate file in either mode/)
   assert.match(text, /never autosaves file edits/)

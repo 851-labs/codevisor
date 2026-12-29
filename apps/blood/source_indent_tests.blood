@@ -6,7 +6,7 @@ test "source Tab inserts two spaces at the caret and committed tabs stay literal
     app.input(.Key { key: .Tab })
     assert app.value() == "雪  山"
     let selection = app.s.sources.docs[0].buffer.selection
-    assert selection.empty() && selection.caret == 5
+    assert selection_empty(selection) && selection.caret == 5
 
     app.command('a')
     app.input(.Commit { text: "\t" })

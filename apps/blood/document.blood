@@ -116,7 +116,7 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
         if first > 0 {
             v.row("previous", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
                 v.on_click(.EntireFile { route: route.clone() })
-                v.describe_click_label("Show previous lines")
+                action_name(mut v, "Show previous lines")
                 symbol(mut v, "arrow", "chevron.up", 10.0, 14.0, colors.action)
                 label(mut v, "show", "Show previous lines", 12.0, ui.FACE_REGULAR, colors.action)
             }

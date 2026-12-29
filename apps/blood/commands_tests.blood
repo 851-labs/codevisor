@@ -319,7 +319,7 @@ test "compact palettes reveal keyboard targets and let the user scroll away inde
     let key = port.child("row-${count - 1}")
     let .Some(last) = scene.rect_of(key) else { assert false; return }
     assert last.y >= bounds.y && last.y + last.h <= bounds.y + bounds.h + 0.5
-    scene.input_with(mut s, .Wheel { x: bounds.x + 32.0, y: bounds.y + 30.0, dy: -75.0 }, draw, on)
+    scene.input_with(mut s, .Wheel { x: bounds.x + 32.0, y: bounds.y + 30.0, dy: -75.0, precise: true }, draw, on)
     command_step(mut s, mut scene, mut shell)
     let .Some(moved) = scene.rect_of(key) else { assert false; return }
     assert moved.y > last.y && s.commands.cursor == count - 1

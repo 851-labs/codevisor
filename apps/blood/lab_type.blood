@@ -12,7 +12,7 @@ fn lab_type(lab: Lab, w: f32, mut v: ui.View<Msg>) {
     }
     v.col("palette", card) { mut v =>
         label(mut v, "title", "Semantic colors", 15.0, ui.FACE_SEMIBOLD, c.primary)
-        v.describe_heading()
+        section_heading(mut v)
         specimen_palette(c, width, if stacked { 2 } else { 4 }, mut v)
     }
 }
@@ -26,7 +26,7 @@ fn lab_type_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 priv fn sample_editor(c: Palette, sample: str, mut v: ui.View<Msg>) {
     v.col("editor", ui.Box { gap: 10.0 }) { mut v =>
         label(mut v, "title", "Sample text", 15.0, ui.FACE_SEMIBOLD, c.primary)
-        v.describe_heading()
+        section_heading(mut v)
         let id = v.scope_id().child("entry").child("sample")
         let entry = v.style(ui.Style {
             bg: .Some(ink(c.surface)), radius: 9.0

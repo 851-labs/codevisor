@@ -93,7 +93,13 @@ test("Windows uses x64 dumpbin and accepts system, release CRT and delayed impor
 function checkLaunches(run, target, launches) {
   assert.deepEqual(
     launches.map(({ args }) => args),
-    [["--playground", "icons.png"], ["--frame", "workspace.png"], ["--reader"], ["--snapshot"]]
+    [
+      ["--icons", "icons.png"],
+      ["--frame", "workspace.png"],
+      ["--reader"],
+      ["--snapshot"],
+      ["--playground"]
+    ]
   )
   for (const { file } of launches) assert.equal(file, target.binary)
   for (const { args, options } of run.calls) {
@@ -105,7 +111,7 @@ function checkLaunches(run, target, launches) {
     assert.equal(options.env.BLOOD_BIN, undefined)
     assert.equal(options.env.DYLD_LIBRARY_PATH, undefined)
     assert.equal(options.env.NODE_OPTIONS, undefined)
-    const limit = ["--reader", "--snapshot"].includes(args[0]) ? 10_000 : 90_000
+    const limit = ["--reader", "--snapshot", "--playground"].includes(args[0]) ? 10_000 : 90_000
     assert.ok(options.timeout > 0 && options.timeout <= limit)
     assert.equal(options.killSignal, "SIGKILL")
   }
@@ -203,7 +209,7 @@ function rejectInspection(target, stdout, reason) {
 
 test("a written image cannot override a failed render, signal or spawn failure", () => {
   for (const [flag, result, reason] of [
-    ["--playground", { status: 4 }, /--playground returned 4/],
+    ["--icons", { status: 4 }, /--icons returned 4/],
     ["--frame", { status: null, signal: "SIGABRT" }, /--frame returned SIGABRT/],
     ["--frame", { error: new Error("ENOENT") }, /ENOENT/]
   ]) {
@@ -211,7 +217,8 @@ test("a written image cannot override a failed render, signal or spawn failure",
   }
 })
 
-test("both disallowed modes must explicitly exit 2 even when a timeout terminates the child", () => {
+test("disallowed modes must explicitly exit 2 even when a timeout terminates the child", () => {
+  rejectLaunch("--playground", { status: 0 }, /--playground returned 0, expected 2/)
   rejectLaunch("--reader", { status: 0 }, /--reader returned 0, expected 2/)
   rejectLaunch("--snapshot", { status: 1 }, /--snapshot returned 1, expected 2/)
   rejectLaunch("--snapshot", { status: 2, error: new Error("ETIMEDOUT") }, /ETIMEDOUT/)
@@ -233,7 +240,7 @@ test("missing, stale, linked and oversized captures fail without reading the fil
     regular(64 * 1024 * 1024)
   ]) {
     const run = fixture(mac)
-    run.images.delete("--playground")
+    run.images.delete("--icons")
     if (stat) run.captureStat = stat
     assert.throws(() => smokeBlood(run.options), /Missing|regular Blood capture/)
     assert.deepEqual(run.reads, [])
@@ -248,8 +255,8 @@ test("missing, stale, linked and oversized captures fail without reading the fil
 
 test("each capture needs the matching dimensions, visible sidebar and body", () => {
   rejectImage("--frame", icons, /1280x820/)
-  rejectImage("--playground", workspace, /1120x760/)
-  rejectImage("--playground", png(1120, 760, 3, { sidebar: false }), /layout/)
+  rejectImage("--icons", workspace, /1120x760/)
+  rejectImage("--icons", png(1120, 760, 3, { sidebar: false }), /layout/)
   rejectImage("--frame", png(1280, 820, 4, { body: false }), /layout/)
   rejectImage("--frame", png(1280, 820, 4, { transparent: true }), /layout/)
 })
@@ -257,12 +264,12 @@ test("each capture needs the matching dimensions, visible sidebar and body", () 
 test("PNG signatures and dimensions alone cannot pass corrupt or incomplete image data", () => {
   const corrupt = Buffer.from(icons)
   corrupt[corrupt.length - 13] ^= 1
-  rejectImage("--playground", corrupt, /checksum/)
-  rejectImage("--playground", icons.subarray(0, 33), /Incomplete PNG/)
-  rejectImage("--playground", icons.subarray(1), /signature/)
-  rejectImage("--playground", Buffer.concat([icons, icons]), /ending/)
-  rejectImage("--playground", png(1120, 760, 3, { rows: 1 }), /data length/)
-  rejectImage("--playground", png(1120, 760, 3, { filter: 5 }), /row filter/)
+  rejectImage("--icons", corrupt, /checksum/)
+  rejectImage("--icons", icons.subarray(0, 33), /Incomplete PNG/)
+  rejectImage("--icons", icons.subarray(1), /signature/)
+  rejectImage("--icons", Buffer.concat([icons, icons]), /ending/)
+  rejectImage("--icons", png(1120, 760, 3, { rows: 1 }), /data length/)
+  rejectImage("--icons", png(1120, 760, 3, { filter: 5 }), /row filter/)
 })
 
 function rejectImage(flag, image, reason) {
@@ -290,14 +297,15 @@ function fixture(target) {
     stats.set(dir, { isDirectory: () => true })
   const contents = new Map()
   const images = new Map([
-    ["--playground", icons],
+    ["--icons", icons],
     ["--frame", workspace]
   ])
   const results = new Map([
-    ["--playground", { status: 0 }],
+    ["--icons", { status: 0 }],
     ["--frame", { status: 0 }],
     ["--reader", { status: 2 }],
-    ["--snapshot", { status: 2 }]
+    ["--snapshot", { status: 2 }],
+    ["--playground", { status: 2 }]
   ])
   const inspection = { status: 0, stdout: target.imports(), stderr: "" }
   const run = { cwd, calls: [], reads: [], removed: [], stats, images, results, inspection }

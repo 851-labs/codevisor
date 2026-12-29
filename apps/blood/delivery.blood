@@ -72,7 +72,7 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
     s.flight = .Some(Flight { index: i })
     s.drafts[i].field.clear_after_send()
     s.jump_requested = true
-    cmds.focus(draft_id(.Some(i)))
+    focus_edit(mut cmds, draft_id(.Some(i)))
 }
 
 fn keep_edit(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
@@ -84,7 +84,7 @@ fn keep_edit(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
     for id in files { free_attachment(mut s.attachments, id) }
     s.drafts[i].delivery = .None
     s.reader.refresh = true
-    cmds.focus(draft_id(.Some(i)))
+    focus_edit(mut cmds, draft_id(.Some(i)))
 }
 
 fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
@@ -113,7 +113,7 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
         s.drafts[i].delivery = .Some(Outgoing { request: move request })
         s.flight = .Some(Flight { index: i })
     } else { return }
-    cmds.focus(draft_id(.Some(i)))
+    focus_edit(mut cmds, draft_id(.Some(i)))
 }
 
 fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
@@ -219,7 +219,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
                 let title = if out.progress == .Edited { "Keep edit" } else { "Dismiss" }
                 label(mut v, "keep", title, 12.0, ui.FACE_MEDIUM, colors.accent)
                 v.on_click(.KeepEdit { index, ticket: out.request.ticket.clone() })
-                v.describe_click_label(title)
+                action_name(mut v, title)
             }
             if !browsing(s) && !action.is_empty() {
                 label(mut v, "action", action, 12.0, ui.FACE_MEDIUM, colors.accent)
@@ -228,7 +228,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
                 } else {
                     v.on_click(.Recover { index, ticket: out.request.ticket.clone() })
                 }
-                v.describe_click_label(action)
+                action_name(mut v, action)
             }
         }
     }

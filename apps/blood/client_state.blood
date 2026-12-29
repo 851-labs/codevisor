@@ -4,7 +4,6 @@ struct State {
     native_titlebar: bool = false
     windows_caption: bool = false
     reduce_transparency: bool = false
-    backdrop: WindowBackdrop = .Off
     demonstration: bool = false
     config_job: Option<ConfigJob> = .None
     stop_job: Option<StopJob> = .None
@@ -12,7 +11,6 @@ struct State {
     queue_drag: Option<QueueDrag> = .None
     queue_job: Option<QueueTransfer> = .None
     answer: Option<AnswerTransfer> = .None
-    show_playground: bool = false
     settings: SettingsState = SettingsState {}
     html: HtmlPreview = HtmlPreview {}
     find: FindPanel = FindPanel {}

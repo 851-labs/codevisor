@@ -1,0 +1,147 @@
+namespace codevisor
+
+fn settings_panel(s: State, width: f32, mut v: ui.View<Msg>) {
+    let flow = s.settings.server.flow
+    let section = settings_section(s.settings.history.current, s.colors)
+    if flow.ask is .Some(button) {
+        v.col("confirm", ui.Box { gap: 14.0 }) { mut v =>
+            v.describe_dialog()
+            form_title(s.colors, button.title, mut v)
+            form_note(s.colors, button.confirm, width, mut v)
+            v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                v.space()
+                form_button(s.colors, "cancel", "Cancel", 80.0, .CancelPanel, mut v)
+                let action = SettingsAction.PanelAction { generation: flow.generation, id: button.id, confirmed: true }
+                let w = page_button_width(button.title, mut v)
+                form_button(s.colors, "continue", button.title, w, action, mut v)
+            }
+        }
+        return
+    }
+    if !flow.error.is_empty() {
+        v.col("problem", ui.Box { gap: 10.0 }) { mut v =>
+            form_note(s.colors, flow.error, width, mut v)
+            announce_change(mut v)
+            if flow.failed { form_button(s.colors, "retry", "Refresh", 82.0, .RefreshServer, mut v) }
+        }
+    }
+    if panel_locked(s.settings.server) && !flow.failed {
+        let status = if flow.writing { "Saving changes…" } else { "Loading ${section.title}…" }
+        label(mut v, "loading", status, 13.0, ui.FACE_REGULAR, s.colors.secondary)
+        announce_change(mut v)
+        return
+    }
+    let .Some(page) = flow.page else { return }
+    v.col("panel-${flow.generation}", ui.Box { gap: 22.0 }) { mut v =>
+        if !page.note.is_empty() { form_note(s.colors, page.note, width, mut v) }
+        for i in 0..page.groups.len() {
+            let group = page.groups[i]
+            v.col("section-${i}", ui.Box { gap: 9.0 }) { mut v =>
+                if !group.title.is_empty() { form_title(s.colors, group.title, mut v) }
+                if !group.rows.is_empty() {
+                    let card = form_box(s.colors, mut v)
+                    v.col("rows", card) { mut v =>
+                        for j in 0..group.rows.len() {
+                            if j > 0 { form_divider(s.colors, "rule-${j}", mut v) }
+                            page_row(s, group.rows[j], j, width - 20.0, mut v)
+                        }
+                    }
+                }
+                if !group.note.is_empty() { form_note(s.colors, group.note, width, mut v) }
+            }
+        }
+        if !page.fields.is_empty() {
+            let card = form_box(s.colors, mut v)
+            v.col("fields", card) { mut v =>
+                for i in 0..page.fields.len() {
+                    let field = page.fields[i]
+                    v.col("field-${i}", ui.Box { gap: 6.0 }) { mut v =>
+                        truncated(mut v, "name", field.title, 13.0, ui.FACE_MEDIUM, width - 20.0, s.colors.primary)
+                        page_field(s, field, flow.generation, i, width - 20.0, mut v)
+                    }
+                }
+            }
+        }
+        if page.tab == "clone" && can_choose_clone_folder(s) {
+            form_button(s.colors, "choose", "Choose Folder…", 138.0, .ChooseCloneFolder { generation: flow.generation }, mut v)
+        }
+        page_actions(s, page.actions, width, mut v)
+    }
+}
+
+priv fn page_button_width(title: str, mut v: ui.View<Msg>) -> f32 {
+    let w = v.measure_text(title, ui.Font.sized(13.0, ui.FACE_MEDIUM))
+    std.num.clamp(w + 26.0, 62.0, 240.0)
+}
+
+priv fn page_buttons_width(items: Vec<PageButton>, mut v: ui.View<Msg>) -> f32 {
+    let total = 0.0
+    for item in items { total += page_button_width(item.title, mut v) + 8.0 }
+    total
+}
+
+priv fn page_buttons(s: State, items: Vec<PageButton>, mut v: ui.View<Msg>) {
+    for item in items {
+        let width = page_button_width(item.title, mut v)
+        let action = SettingsAction.PanelAction { generation: s.settings.server.flow.generation, id: item.id }
+        form_button(s.colors, "item-${item.id}", item.title, width, action, mut v, !item.disabled && !panel_locked(s.settings.server))
+    }
+}
+
+priv fn page_actions(s: State, items: Vec<PageButton>, width: f32, mut v: ui.View<Msg>) {
+    if items.is_empty() { return }
+    if page_buttons_width(items, mut v) > width {
+        v.col("actions", ui.Box { gap: 8.0, align: .End }) { mut v => page_buttons(s, items, mut v) }
+    } else {
+        v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.space()
+            page_buttons(s, items, mut v)
+        }
+    }
+}
+
+priv fn page_row(s: State, row: PageRow, index: u64, width: f32, mut v: ui.View<Msg>) {
+    let toggle = row.checked is .Some && row.actions.len() == 1
+    let controls = if toggle { 40.0 } else { page_buttons_width(row.actions, mut v) }
+    let apart = controls > width * 0.52
+    let icon = if row.symbol.is_empty() { 0.0 } else { 34.0 }
+    let room = width - icon - (if apart { 0.0 } else { controls })
+    let amount = if row.value.is_empty() { 0.0 } else {
+        std.num.min(room * 0.45, v.measure_text(row.value, ui.Font.sized(13.0, ui.FACE_REGULAR)) + 2.0)
+    }
+    v.col("row-${index}", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("main", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if !row.symbol.is_empty() {
+                symbol(mut v, "icon", row.symbol, 16.0, 24.0, s.colors.secondary)
+                v.decorative()
+            }
+            v.col("text", ui.Box { w: .Fixed(room - amount - 10.0), gap: 4.0 }) { mut v =>
+                let limit = room - amount - 10.0
+                truncated(mut v, "label", row.title, 13.0, ui.FACE_MEDIUM, limit, s.colors.primary)
+                if !row.detail.is_empty() {
+                    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+                    let lines = prompt_rows(mut v, row.detail, font, limit)
+                    let style = v.style(ui.Style { font, color: .Some(ink(s.colors.muted)) })
+                    for i in 0..lines.len() {
+                        let text = row.detail[lines[i].start..lines[i].end]
+                        v.text_box("line-${i}", text, .Fill, .Fixed(14.0), style)
+                    }
+                }
+            }
+            if amount > 0.0 {
+                truncated(mut v, "value", row.value, 13.0, ui.FACE_REGULAR, amount, s.colors.secondary)
+            }
+            if row.checked is .Some(value) && toggle {
+                page_switch(s, row, value, row.actions[0], mut v)
+            } else if !apart { page_buttons(s, row.actions, mut v) }
+        }
+        if apart { page_actions(s, row.actions, width, mut v) }
+    }
+}
+
+fn has_panel_refresh(page: SettingsPanel) -> bool {
+    for item in page.actions {
+        if item.title == "Refresh" || item.title == "Refresh Status" || item.title == "Retry" { return true }
+    }
+    false
+}

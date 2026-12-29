@@ -75,7 +75,7 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
             } else {
                 let generation = s.generation
                 v.field("search", "Search", query, spec, |move text| .NewTab { generation, action: .Edit { text: move text } })
-                v.describe_pane_title("Search new tab options")
+                pane_name(mut v, "Search new tab options")
                 tab_picker_keys(s, mut v)
             }
         } else if source is .BotOptions {

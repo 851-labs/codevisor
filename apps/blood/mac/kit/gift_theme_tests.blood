@@ -1,0 +1,62 @@
+namespace codevisor
+
+test "Mac General Theme paints all three titles centered on their selectable segments" {
+    for dark in [true, false] {
+        for density in [1.0f32, 2.0f32] {
+            let s = State { density }
+            s.colors = client_palette(dark)
+            let scene = theme_drag_scene(mut s)
+            let frame = ui.engine.FrameBuffers.empty()
+            let titles = ["System", "Light", "Dark"]
+            let p = gift_palette(s.colors)
+            let widths: Vec<f32> = []
+            for t in titles {
+                let width = scene.slab.v.measure_text(t, p.font(.Body))
+                widths.push(std.f32.ceil(width * 2.0) / 2.0)
+            }
+            let slab = scene.slab
+            frame.ensure_for(slab.v.decl, slab.shown)
+            ui.engine.encode_gpu(slab.v.decl, slab.shown, if dark { .Dark } else { .Light }, mut frame)
+            let runs = 0u64
+            for run in frame.runs {
+                if run.rgba[3] == 0 { continue }
+                let start = run.byte_off.to_u64()
+                let text = std.bytes.to_str(slab.v.decl.bytes[start..(start + run.byte_len.to_u64())]) ?? ""
+                let rect = std.simd.f32x4.to_array(run.rect)
+                for i in 0..titles.len() {
+                    if text != titles[i] { continue }
+                    let button = settings_test_rect(scene, theme_test_id(i))
+                    assert button.w == 66.0 && button.h == 28.0
+                    assert (rect[0] + widths[i] * 0.5 - button.x - button.w * 0.5).abs() < 0.01
+                    assert (rect[1] + rect[3] * 0.5 - button.y - button.h * 0.5).abs() < 0.01
+                    assert rect[3] <= button.h && widths[i] <= button.w
+                    runs += 1
+                }
+            }
+            assert runs == 3
+        }
+    }
+}
+
+test "Mac General Theme follows the held segment and only picks a theme on release" {
+    let s = State {}
+    let scene = theme_drag_scene(mut s)
+    let light = theme_test_id(1)
+    let dark = theme_test_id(2)
+    click_theme_option(mut s, mut scene, light)
+    assert scene.spoken(.RadioGroup, "Theme") == .Some("Light")
+    let hit = settings_test_rect(scene, light)
+    let x = hit.x + 2.0
+    let y = hit.y + hit.h * 0.5
+    settings_nav_input(mut s, mut scene, .Down { x, y })
+    assert scene.drag_id() == light && s.settings.theme_grab is .Some
+    for offset in [8.0f32, 72.0f32, -36.0f32, 65.0f32] {
+        settings_nav_input(mut s, mut scene, .Move { x: x + offset, y })
+        assert scene.drag_id() == light
+        assert s.settings.prefs.appearance == "light"
+        assert scene.spoken(.RadioGroup, "Theme") == .Some("Light")
+    }
+    settings_nav_input(mut s, mut scene, .Up { x: x + 65.0, y })
+    assert s.settings.prefs.appearance == "dark" && s.settings.theme_grab is .None
+    assert scene.focused() == dark && scene.spoken(.RadioGroup, "Theme") == .Some("Dark")
+}

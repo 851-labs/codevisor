@@ -7,6 +7,7 @@ namespace codevisor
 }
 
 struct ServerRead {
+    flow: PanelFlow = PanelFlow {}
     connected: bool = false
     target: SettingsTab = .General
     projects: Option<Vec<ProjectInfo>> = .None
@@ -19,6 +20,7 @@ struct ServerRead {
 }
 
 fn retire_server_read(mut server: ServerRead) {
+    reset_settings_panel(mut server)
     server.queued = false
     server.dispatch = false
     server.value = .None
@@ -28,7 +30,8 @@ fn retire_server_read(mut server: ServerRead) {
 }
 
 fn settings_can_refresh(settings: SettingsState) -> bool {
-    settings.server.connected && (settings.history.current == .General || settings.history.current == .Projects)
+    settings.server.connected && (settings.history.current == .General || settings.history.current == .Projects ||
+        !panel_route(settings).is_empty())
 }
 
 fn refresh_server(mut settings: SettingsState) {
@@ -41,6 +44,14 @@ fn refresh_server(mut settings: SettingsState) {
         settings.server.target = settings.history.current
     }
     if settings.server.queued || (settings.server.pending && !settings.server.discard) { return }
+    let page = panel_route(settings)
+    if !page.is_empty() {
+        if !settings.server.flow.task.is_empty() { return }
+        let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone() })
+        reset_settings_panel(mut settings.server)
+        settings.server.flow.subpage = page == "privacy" || page == "clone"
+        settings.server.flow.request = "@settings-panel:${data}"
+    }
     settings.server.value = .None
     settings.server.projects = .None
     settings.server.clone_folder = ""
@@ -78,6 +89,11 @@ fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, rep
         settings.server.pending = false
         if settings.server.discard {
             settings.server.discard = false
+            if settings.server.queued { cmds.after(std.time.millis(1), .Poll) }
+            return
+        }
+        if settings.server.target == settings.history.current && !settings.server.flow.request.is_empty() {
+            panel_result(mut settings, move reply, mut cmds)
             return
         }
         if settings_can_refresh(settings) && settings.server.target == settings.history.current && reply.ok {
@@ -97,12 +113,14 @@ fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, rep
         return
     }
     settings.server.queued = false
-    let route = if settings.server.target == .Projects { "@settings-projects" } else { "@server-preferences" }
+    let route = if !settings.server.flow.request.is_empty() { settings.server.flow.request.clone() }
+        else if settings.server.target == .Projects { "@settings-projects" } else { "@server-preferences" }
     if settings_can_refresh(settings) && settings.server.target == settings.history.current &&
         requests.try_send(route) is .Ok {
         settings.server.pending = true
         cmds.after(std.time.millis(32), .Poll)
-    } else { settings.revision += 1 }
+    } else if !settings.server.flow.request.is_empty() { panel_failure(mut settings) }
+    else { settings.revision += 1 }
 }
 
 priv fn status_label(server: ServerRead) -> str {

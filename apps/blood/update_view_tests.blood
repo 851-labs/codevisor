@@ -293,7 +293,7 @@ test "long report fields scroll inside the sheet while the warning and controls 
         let rows = updates_rect(scene, sheet.child("list").child("rows"))
         let last = updates_info_id("cli-8")
         assert updates_rect(scene, last).bottom() > port.bottom()
-        updates_input(mut app, mut scene, .Wheel { x: port.x + 16.0, y: port.y + 16.0, dy: rows.h })
+        updates_input(mut app, mut scene, .Wheel { x: port.x + 16.0, y: port.y + 16.0, dy: rows.h, precise: true })
         updates_step(app, mut scene)
         assert updates_rect(scene, last).bottom() <= port.bottom()
         assert updates_rect(scene, sheet.child("warning")) == warning

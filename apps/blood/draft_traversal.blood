@@ -17,10 +17,10 @@ priv fn draft_tab_stops(mut scene: ui.Scene<Msg>, content: ui.Id, clicked: bool,
     let kept = 0u64
     for i in 0..scene.routing.displayed.tabs.len() {
         let target = scene.routing.displayed.tabs[i]
-        let id = ui.Id { bits: target.owner.key }
+        let (id, field) = tab_info(scene, i)
         if glass && (id == card || id == pane || id == header || id == overlay || id == link) { continue }
         if id == input { active = .Some(kept) }
-        else if multi && target.action == ui.engine.Action.Field.to_u32() && prompt_row(scene, content, id) {
+        else if multi && field && prompt_row(scene, content, id) {
             if id == focused { reverse = .Some(active is .None) }
             continue
         }
@@ -40,9 +40,7 @@ priv fn draft_neighbor(scene: ui.Scene<Msg>, index: u64, reverse: bool) -> Optio
     let tabs = scene.routing.displayed.tabs
     for step in 1..tabs.len() {
         let distance = if reverse { tabs.len() - step } else { step }
-        let target = tabs[(index + distance) % tabs.len()]
-        let id = ui.Id { bits: target.owner.key }
-        if scene.control(id) is .Some(pick) && pick.target == target { return .Some(id) }
+        if tab_neighbor(scene, (index + distance) % tabs.len()) is .Some(id) { return .Some(id) }
     }
     .None
 }

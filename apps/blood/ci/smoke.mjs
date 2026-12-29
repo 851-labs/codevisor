@@ -11,7 +11,7 @@ const renderTimeout = 90_000
 const rejectTimeout = 10_000
 const maxImageBytes = 8 * 1024 * 1024
 const captures = [
-  { flag: "--playground", name: "icons.png", width: 1120, height: 760, sidebar: 200 },
+  { flag: "--icons", name: "icons.png", width: 1120, height: 760, sidebar: 200 },
   { flag: "--frame", name: "workspace.png", width: 1280, height: 820, sidebar: 270 }
 ]
 
@@ -203,7 +203,7 @@ function checkDlls(imports) {
 
 function exercisePreview(system, launch, cwd, path) {
   for (const capture of captures) render(system, launch, path.join(cwd, capture.name), capture)
-  for (const flag of ["--reader", "--snapshot"]) launch([flag], rejectTimeout, 2)
+  for (const flag of ["--reader", "--snapshot", "--playground"]) launch([flag], rejectTimeout, 2)
 }
 
 export function smokeLinux(binary, cwd, environment) {

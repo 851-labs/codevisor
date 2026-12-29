@@ -17,7 +17,7 @@ fn review_file_sheet(s: State, mut v: ui.View<Msg>) {
         let width = frame.w - pad.left - pad.right
         v.col("sheet", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, gap: 12.0, style: panel }) { mut v =>
             v.describe_dialog()
-            v.describe_pane_title("Review Changes")
+            pane_name(mut v, "Review Changes")
             let .Some(i) = review_index(s) else {
                 label(mut v, "stale", "This file changed again. Reopen the review.", 13.0, ui.FACE_REGULAR, s.colors.primary)
                 v.space()
@@ -31,7 +31,7 @@ fn review_file_sheet(s: State, mut v: ui.View<Msg>) {
             v.col("header", ui.Box { gap: 4.0 }) { mut v =>
                 v.row("title", ui.Box { h: .Fixed(23.0), align: .Center, gap: 12.0 }) { mut v =>
                     label(mut v, "heading", "Review Changes", 17.0, ui.FACE_BOLD, s.colors.primary)
-                    v.describe_heading()
+                    section_heading(mut v)
                     v.space()
                     compact(mut v, "file", doc.name, 13.0, ui.FACE_REGULAR, width - 172.0, s.colors.muted)
                 }
@@ -55,7 +55,7 @@ priv fn review_text(c: Palette, key: str, title: str, content: str, mut v: ui.Vi
     let box = v.style(ui.Style { bg: .Some(ink(c.surface)), radius: 10.0, clip_children: true })
     v.col(key, ui.Box { style: box, pad: ui.Insets.all(12.0), gap: 8.0 }) { mut v =>
         label(mut v, "heading", title, 13.0, ui.FACE_SEMIBOLD, c.primary)
-        v.describe_heading()
+        section_heading(mut v)
         if content.is_empty() {
             label(mut v, "empty", "Empty file", 12.0, ui.FACE_REGULAR, c.muted)
         } else {

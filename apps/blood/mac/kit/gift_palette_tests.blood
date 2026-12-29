@@ -1,0 +1,42 @@
+namespace codevisor
+
+test "Giftapfel controls keep the Mac glass behavior and translucent inks in both appearances" {
+    for dark in [false, true] {
+        let p = gift_palette(palette(dark))
+        let look = ui.Look.standard(dark)
+        assert p.dark == dark && !p.m.glass_turns
+        assert p.label == look.colors.label
+        assert p.secondary == look.colors.secondary_label
+        assert p.separator == look.colors.separator
+    }
+}
+
+test "Codevisor composites text and separators on their own surfaces and keeps full strength ink" {
+    for dark in [false, true] {
+        let c = gift_colors(dark)
+        let p = giftapfel.theme().palette(ui.Look.standard(dark))
+        let surface = ink(palette(dark).surface)
+        assert ink(c.label) == p.ink(1.0)
+        assert ink(c.primary) == surface.over_srgb(p.label, p.label.alpha())
+        assert ink(c.secondary) == surface.over_srgb(p.secondary, p.secondary.alpha())
+        assert c.secondary_label == c.secondary
+        assert ink(c.divider) == surface.over_srgb(p.separator, p.separator.alpha())
+        assert c.separator == c.divider
+        assert ink(c.choice_separator) == ink(c.choice_surface).over_srgb(p.separator, p.separator.alpha())
+    }
+}
+
+test "status colors and focused and quiet file selections use the Mac colors without replacing sidebar or chat colors" {
+    for dark in [false, true] {
+        let c = gift_colors(dark)
+        let base = palette(dark)
+        let system = ui.Look.standard(dark).colors
+        assert ink(c.accent) == system.blue
+        assert ink(c.destructive) == system.red
+        assert ink(c.text_link) == system.link
+        assert ink(c.focused_file) == system.selected_content_background
+        assert ink(c.list_selection) == system.unemphasized_selected_content_background
+        assert c.panel == base.panel && c.selected == base.selected
+        assert c.action == base.action && c.surface == base.surface && c.bubble == base.bubble
+    }
+}

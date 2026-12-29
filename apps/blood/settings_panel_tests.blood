@@ -1,0 +1,182 @@
+namespace codevisor
+
+priv fn review_page() -> SettingsPanel {
+    SettingsPanel {
+        tab: "skills", title: "Review", token: "skill-edit", back: true
+        actions: [PageButton { id: 1, title: "Save", confirm: "Replace the instructions?", writing: true }]
+        fields: [PageField { key: "name", title: "Name", required: true, value: "Review" }]
+    }
+}
+
+priv fn reviewing_skill() -> State {
+    let s = State {}
+    s.settings.history.current = .Skills
+    s.settings.server.connected = true
+    s.settings.server.target = .Skills
+    s.navigation.settings_write = true
+    install_settings_panel(mut s.settings, review_page())
+    move s
+}
+
+test "Settings opens all machine panels for either local mode and never sends a change from a read-only panel" {
+    let s = reviewing_skill()
+    for mode in ["read-only", "interactive"] {
+        s.navigation.connection = mode.clone()
+        for tab in [SettingsTab.Account, .Skills, .Sandboxes, .Plugins, .Harnesses, .Machines, .Updates] {
+            assert settings_available(s, tab)
+            assert !settings_panel_name(tab).is_empty()
+        }
+    }
+    s.navigation.connection = "read-only"
+    let id = s.settings.server.flow.generation
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.ask is .None && !profile_queued(s)
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = false
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.ask is .None && !profile_queued(s)
+}
+
+test "Settings confirmation keeps edits on Escape and ignores duplicate actions and stale input" {
+    let s = reviewing_skill()
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    settings_nav_render(s, mut scene)
+    let id = s.settings.server.flow.generation
+    let _ = settings_on(mut s, .EditSetting { generation: id, index: 0, input: .Line("Updated") }, ui.Cmds.new<Msg>())
+    run_panel_button(mut s, id, 1, true)
+    assert !profile_queued(s)
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.ask is .Some && !profile_queued(s)
+    let _ = settings_on(mut s, .Settings { action: .Tab { tab: .Plugins } }, ui.Cmds.new<Msg>())
+    assert s.settings.history.current == .Skills
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    settings_nav_input(mut s, mut scene, .Key { key: .Escape })
+    assert s.settings.server.flow.ask is .None && !s.settings.dismiss
+    assert page_value(s.settings.server.flow.editors[0]) == "Updated"
+    install_settings_panel(mut s.settings, review_page())
+    run_panel_button(mut s, id, 1, false)
+    let _ = settings_on(mut s, .EditSetting { generation: id, index: 0, input: .Line("Stale") }, ui.Cmds.new<Msg>())
+    assert s.settings.server.flow.ask is .None
+    let current = s.settings.server.flow.generation
+    run_panel_button(mut s, current, 1, false)
+    run_panel_button(mut s, current, 1, true)
+    assert profile_queued(s) && s.settings.server.flow.writing
+    let line = s.settings.server.flow.request.clone()
+    run_panel_button(mut s, current, 1, true)
+    assert s.settings.server.flow.request == line
+    let prefix = "@settings-panel:"
+    assert line.starts_with(prefix)
+    let .Ok(sent) = try std.json.decode<PageRequest>(line[prefix.len()..line.len()]) else { assert false; return }
+    assert sent.confirmed && sent.tab == "skills" && sent.token == "skill-edit"
+    assert sent.action == 1 && sent.fields.len() == 1
+    assert sent.fields[0].key == "name" && sent.fields[0].value == "Review"
+}
+
+test "Settings polls a page without holding the shared reader and rejects mismatched results" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = reviewing_skill()
+    let cmds = ui.Cmds.new<Msg>()
+    let route = "@settings-panel"
+    for n in 0..3 {
+        refresh_server(mut s.settings)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(id) && id.starts_with("@settings-panel:")
+        assert replies.try_send(Reply { route: route.clone(), key: "job", ok: true, waiting: true }) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert !profile_queued(s) && s.settings.server.flow.task == "job"
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert requests.try_recv() is .Ok(poll) && poll.contains("job")
+        let key = if n == 0 { "wrong" } else { "job" }
+        let page = review_page()
+        if n == 1 { page.tab = "account" }
+        assert replies.try_send(Reply { route: route.clone(), key, ok: true, panel: .Some(move page) }) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert s.settings.server.flow.failed == (n != 2)
+        assert (s.settings.server.flow.page is .Some) == (n == 2)
+        assert !profile_queued(s)
+    }
+}
+
+test "Settings skips a retired reply after a panel change and requests the new tab" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = reviewing_skill()
+    let cmds = ui.Cmds.new<Msg>()
+    refresh_server(mut s.settings)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(old) && old.contains("skills")
+    let _ = settings_on(mut s, .Settings { action: .Tab { tab: .Sandboxes } }, ui.Cmds.new<Msg>())
+    refresh_server(mut s.settings)
+    assert replies.try_send(Reply { route: "@settings-panel", key: "old", ok: true, waiting: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.server.flow.task.is_empty() && s.settings.server.queued
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(next) && next.contains("sandboxes")
+}
+
+test "Settings preview edits a sample profile and returns through Back without reader traffic" {
+    let s = State { demonstration: true }
+    let scene = ui.Scene.new<Msg>(780.0, 560.0)
+    settings_nav_render(s, mut scene)
+    for tab in [SettingsTab.Account, .Skills, .Plugins, .Updates, .Harnesses, .Sandboxes] {
+        assert settings_available(s, tab)
+        let _ = settings_on(mut s, .Settings { action: .Tab { tab } }, ui.Cmds.new<Msg>())
+        scene.invalidate()
+        settings_nav_render(s, mut scene)
+        assert s.settings.server.flow.page is .Some(page) && page.tab == settings_panel_name(tab)
+    }
+    let start = s.settings.server.flow.generation
+    run_panel_button(mut s, start, 4, false)
+    let edit = s.settings.server.flow.generation
+    let _ = settings_on(mut s, .EditSetting { generation: edit, index: 0, input: .Line("My studio") }, ui.Cmds.new<Msg>())
+    run_panel_button(mut s, edit, 6, false)
+    assert s.settings.sample.profile == "My studio"
+    assert !profile_queued(s)
+}
+
+test "Settings keeps a pending change and its receipt across closing and reopening the window" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    for n in 0..4 {
+        let s = reviewing_skill()
+        enter_settings_page(mut s)
+        let id = s.settings.server.flow.generation
+        run_panel_button(mut s, id, 1, false)
+        run_panel_button(mut s, id, 1, true)
+        assert s.settings.server.flow.writing
+        leave_settings_window(mut s.settings)
+        assert !s.settings.visible
+        present_projects(mut s, "")
+        assert s.settings.history.current == .Skills
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(line) && line.contains("skill-edit")
+        assert replies.try_send(Reply { route: "@settings-panel", key: "job", ok: true, waiting: true }) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        if n < 2 { enter_settings_page(mut s) }
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert requests.try_recv() is .Ok(poll) && poll.contains("job") && !poll.contains("skill-edit")
+        let ok = n == 0 || n == 2
+        let result = SettingsPanel { tab: "skills", title: "Saved", token: "receipt" }
+        assert replies.try_send(Reply { route: "@settings-panel", key: "job", ok, panel: .Some(move result) }) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        if n >= 2 { enter_settings_page(mut s) }
+        assert s.settings.visible && !profile_queued(s) && !s.settings.server.flow.writing
+        assert s.settings.server.flow.failed == !ok
+        if ok {
+            assert s.settings.server.flow.page is .Some(page) && page.title == "Saved"
+        } else {
+            assert s.settings.server.flow.error.contains("confirm")
+        }
+        leave_settings_window(mut s.settings)
+        assert s.settings.server.flow.page is .None
+    }
+}

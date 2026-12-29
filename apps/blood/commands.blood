@@ -69,8 +69,8 @@ fn dismiss_commands(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn restore_command_focus(s: State, origin: ui.Id, same: bool, mut cmds: ui.Cmds<Msg>) {
-    if same && !origin.is_none() { cmds.focus(origin) }
-    else if s.drawer == .Closed && editable(s, s.active_draft, .None) { cmds.focus(draft_id(s.active_draft)) }
+    if same && !origin.is_none() { focus_edit(mut cmds, origin) }
+    else if s.drawer == .Closed && editable(s, s.active_draft, .None) { focus_edit(mut cmds, draft_id(s.active_draft)) }
     else { cmds.focus(ui.Id.none()) }
 }
 
@@ -207,7 +207,6 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
         .RefreshBots => bot_action(mut s, .Reload)
         .NewTab { placement } => open_tab_action(mut s, s.generation, .Open { placement }, mut cmds)
         .Settings => settings_main(mut s, .Open)
-        .Playground => if s.demonstration { s.show_playground = true }
         .Updates => show_updates(mut s, origin, mut cmds)
         .Sidebar => toggle_sidebar(mut s)
         .Grouping { by } => change_grouping(mut s, by)

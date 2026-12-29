@@ -9,7 +9,7 @@ priv fn bot_header_scene(dark: bool = false, density: f32 = 1.0f32, sidebar: boo
     s.density = density
     s.sidebar = sidebar
     let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
-    app.scene.set_pixel_scale(density)
+    test_density(mut app.scene, density)
     app.header_tick(0)
     move app
 }

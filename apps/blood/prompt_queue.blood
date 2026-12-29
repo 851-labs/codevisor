@@ -42,11 +42,7 @@ fn queued_echo(reply: Reply, out: Outgoing) -> bool {
 fn prompt_queue(s: State, route: str, dock: ChatDock, mut v: ui.View<Msg>) {
     if dock.queue <= 0.0 { return }
     let .Some(page) = prompt_reader(s, route).reply else { return }
-    let glass = glass_composer(s.colors)
-    glass.radius = std.num.min(CARD_RADIUS, dock.queue * 0.5)
-    glass.squircle = true
-    glass.clip_children = true
-    let style = v.style(s.glass_surface(glass))
+    let style = v.style(queued_surface(s, dock.queue, v))
     let pad = ui.Insets.xy(QUEUE_INSET, QUEUE_INSET)
     let width = dock.layout.width - QUEUE_INSET * 2.0
     v.col("queue", ui.Box { h: .Fixed(dock.queue), pad, style }) { mut v =>
@@ -67,7 +63,7 @@ fn prompt_queue(s: State, route: str, dock: ChatDock, mut v: ui.View<Msg>) {
 fn inline_queue(s: State, page: Reply, width: f32, mut v: ui.View<Msg>) {
     if page.pending_count() == 0 { return }
     v.col("queued", ui.Box { w: .Fixed(width), pad: ui.Insets { top: 14.0 } }) { mut v =>
-        label(mut v, "caption", "Queued", 11.0, ui.FACE_SEMIBOLD, s.colors.muted)
+        truncated(mut v, "caption", "Queued", 11.0, ui.FACE_SEMIBOLD, width, s.colors.muted)
         queue_rows(s, page, width, true, mut v)
     }
 }

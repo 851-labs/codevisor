@@ -1,6 +1,6 @@
 # Codevisor Blood development client
 
-This experimental native desktop client uses Blood and its UI package. It runs independently of the shipping clients. Development has been verified on Apple silicon and Windows x64 with Blood 0.0.24.
+This experimental native desktop client uses Blood. On macOS it uses [Giftapfel](https://github.com/851-labs/giftapfel) for the window, renderer, controls and appearance. It runs independently of the shipping clients. The Mac build targets Apple silicon with Blood 0.0.26. Windows and Linux keep the portable UI on 0.0.24.
 
 ## Standalone preview
 
@@ -17,13 +17,13 @@ Send **question** to try a three-page design question with single choices, check
 
 Open **Media** in the inspector to see the latest 60 photos sent across the workspace’s chats. Click a tile or press Return to open it. Use Left and Right to page through photos and Escape to return to the original tile.
 
-Try both local models in New Chat, open a thread under Bots, or choose **UI Playground** from the sidebar or command palette. The model and reasoning choices demonstrate the controls. Replies are scripted. To try the same entry point from source, run `node apps/blood/dev.mjs preview --dev`. See [building and publishing a preview](ci/README.md) for the release checks, limitations and SHA-256 verification.
+Try both local models in New Chat or open Sunbeam and Nightjar’s thread under Bots. The offline mascots are bundled with the client. Run `node apps/blood/generate-preview-mascots.mjs` after building the bot-mascot package to regenerate them. The model and reasoning choices demonstrate the controls. Replies are scripted. To try the same entry point from source, run `node apps/blood/dev.mjs preview --dev`. See [building and publishing a preview](ci/README.md) for the release checks, limitations and SHA-256 verification.
 
 See the [motion reference](motion/README.md) for the Swift timings and interaction states used for comparison.
 
-## UI playground
+## Developer UI gallery
 
-Run the interactive gallery or export a local frame. Both use the same Blood drawing code as the app.
+The gallery is only available through the development launcher. Packaged apps reject the interactive Playground. Run the gallery or export a local frame. Both use the same Blood drawing code as the app.
 
 ```sh
 node apps/blood/dev.mjs playground --dev
@@ -37,12 +37,14 @@ See [drawing icons and comparing against Swift](parity/README.md) for optical si
 
 ## Start the client
 
-Install [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) on your PATH or set `BLOOD_BIN` to the absolute path of the compiler. Fetch the locked toolchain packages once from the client directory. Use a cache outside the checkout. The first fetch creates provenance receipts. All subsequent checks, tests and builds use the frozen lockfile.
+Use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) on Apple silicon Macs. Windows and Linux use [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24). Put the compiler on your PATH or set `BLOOD_BIN` to its absolute path. Use a cache outside the checkout.
 
-Build from the full checkout. The macOS and Linux builds also use `cc`, a C++17 compiler (`c++`) and `ar` to link the syntax highlighter shared with the Rust desktop client. The first build or test compiles the bundled Tree-sitter grammars into `tmp/blood/syntax`. Later runs reuse them until the inputs change.
+The Mac launcher downloads the pinned Giftapfel source on first use and verifies its SHA-256 digest. It assembles a workspace under `tmp/blood` with Giftapfel’s UI, controls, theme, lockfile and the matching Blood desktop dialogs. The installed app and the preview use the same Mac sources. Portable builds use the package and lockfile in this directory. All builds compile with frozen dependencies.
+
+Build from the full checkout. The macOS and Linux builds also use `cc`, a C++17 compiler (`c++`) and `ar` to link Blood’s syntax highlighter. The first build or test compiles the bundled Tree-sitter grammars into `tmp/blood/syntax`. Later runs reuse them until the inputs change.
 
 ```sh
-(cd apps/blood && "${BLOOD_BIN:-blood}" pkg fetch)
+if [ "$(uname)" != Darwin ]; then (cd apps/blood && "${BLOOD_BIN:-blood}" pkg fetch); fi
 node apps/blood/dev.mjs run
 ```
 
@@ -117,7 +119,7 @@ Click a relative Markdown link in a chat to preview a text file in the same veri
 
 The docked Mac sidebar draws over a native glass view. Metal premultiplies in linear light and encodes to sRGB. The window compositor expects premultiplied sRGB, so `WindowBackdrop.tint` accounts for the order of those steps. Check both appearances in a real window when changing this tint. Headless captures, compact drawers, and windows with Reduce Transparency use a different background.
 
-On macOS, Blood checks both Metal sources against hashes from the pinned UI package, adjusts glyph coverage and combines a tight blur with a wider halo. The build embeds this shader in the client for the standalone preview and large snapshots. The development launcher can reload verified updates without rebuilding. Local builds use the SDK renderer when the sources are unavailable. Preview CI requires the verified shader and renders both the workspace and Playground before signing.
+On macOS, development builds, packaged apps, and offscreen captures use the Metal renderer supplied by Giftapfel’s `ui` package. Preview CI renders both the workspace and Playground before signing.
 
 Press Command-K to search commands, workspaces and active local bots. Type a command, section, workspace, project or bot name. Search ignores case and common accents, so `viet` finds `Việt` and `strasse` finds `Straße`. Use the arrow keys or Control-N/J and Control-P/K to move. Home and End jump to the first and last results. Shift-Tab from the search field wraps to the last result. Tab from there returns to search. Press Return to choose or use a visible command’s shortcut. Escape or a second Command-K dismisses the palette. Opening a workspace returns to its last visited tab in this window.
 
@@ -228,14 +230,14 @@ When the server reports changes, Blood refreshes names and activity for verified
 
 Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
+Image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization, notification delivery and full Cloud account management are still missing.
 
 ## Mac app with local workspaces
 
 The separate Apple silicon app runs on macOS 15 or later. Open Codevisor first so its local server is running. Blood checks its own signature and both bundled helpers before connecting. Choose a mode each time you open the app.
 
 - **Connect Read-Only** is the default. You can browse local workspaces and conversations, type drafts and export copies. Sending, attachments and saving to originals stay disabled.
-- **Connect and Allow Changes** starts interactive mode. You can send real prompts, change local workspaces and use **Save** to update supported text files. Blood never autosaves file edits. Use a test workspace for your first session.
+- **Connect and Allow Changes** starts interactive mode. You can send real prompts, change local workspaces and use **Save** to update supported text files. Some changes in Settings sync to other machines. Blood never autosaves file edits. Use a test workspace for your first session.
 - **Open Offline Sample** uses the same local example as the standalone preview. It requires no server.
 
 Cancel during connection to return to the choices. If the server is unavailable, start Codevisor and select Retry. A damaged or unsigned app can only open the sample. The two apps share your local Codevisor workspaces. Blood keeps its own preferences, and unsent drafts last until quit.
@@ -260,9 +262,17 @@ Use Command-comma or select Settings in the command palette. The separate window
 
 The theme and confirmation switches are local to Blood. On macOS you can also run in menu bar mode and open the relevant System Settings panes. Saved preferences live in `tmp/blood/profile/general-preferences.json` under this checkout. The client applies a change after the local writer confirms it.
 
-The available machine, project, harness and update information depends on the current connection. Under `--worktree`, opening General reads retention and privacy settings from the verified machine. Command-R refreshes the read-only values. “Not set” means the machine has no saved choice. These preferences can differ from whether a machine sends analytics or crash data.
+The Mac app and the worktree reader load Settings from the connected machine. Command-R refreshes the current page. Read-only connections can inspect stored settings. To make changes, use **Connect and Allow Changes** or run a development worktree with `--live`. The offline sample keeps simulated changes in memory until you quit.
 
-In Projects, press Command-F to search names, repository keys or registered folders. Open a result for its locations and Git defaults. Back and Forward keep the search. Command-R rereads registered local locations and the machine’s clone folder. This view is read-only. The plus button opens Add Project in the main window, where registration and cloning require `--live`.
+- **Account** shows the machine’s Cloud connection and relay status. Use the main Codevisor app for sign-in and linked accounts.
+- **Machines** lists the local and remote machines. In interactive mode you can disconnect a remote machine or change local network access.
+- **Sandboxes** shows providers, accounts and profiles. Create, edit or delete supported profiles for existing accounts. Use Codevisor to set up accounts and credentials.
+- **General** shows saved retention and privacy choices. “Not set” means the machine has no saved choice. Choose **Manage Privacy and Retention…** to change these synced settings. Review the confirmation before shortening retention or enabling reporting.
+- **Plugins** shows built-in tools, installed plugins, their capabilities and automations. Interactive mode supports availability changes, disconnecting accounts and removing eligible plugins. Catalog installation requires Codevisor.
+- **Skills** lets you read installed instructions. Interactive mode adds creation, editing, removal and selective import from supported GitHub and GitLab repositories.
+- **Harnesses** and **Updates** show local readiness and update progress. In interactive mode you can confirm checks, installation and updates for supported harnesses. Some preferences sync across machines. Development worktrees require both `--live` and `--manage-harnesses` for these actions in Settings. Blood itself updates separately.
+
+In Projects, press Command-F to search names, repository keys or registered folders. Open a result for its locations and Git defaults. Back and Forward keep the search. Command-R rereads registered local locations and the machine’s clone folder. In interactive mode, choose **Change Location…**, pick a folder or type its absolute path, then confirm **Save**. **Reset to Default** restores the machine’s default for new clones. Existing checkouts stay in place. The plus button opens Add Project in the main window.
 
 Shortcuts lists supported bindings by category, including context-specific actions that may be unavailable in the current tab. Disabled sections are unavailable in this client.
 
@@ -270,7 +280,7 @@ Shortcuts lists supported bindings by category, including context-specific actio
 
 The worktree sidebar shows how many local harness updates are available. Click the count or choose **Show Updates…** in Command-K to see installed and available versions. Command-R rereads the local report. If the refresh fails, the sheet keeps the last report visible. Escape or Command-W closes the sheet.
 
-The report can be stale. Reading the local catalog can trigger the server’s usual background account status probes. Blood requests no installation, account changes or forced update checks. It reads the report on startup and explicit refresh only.
+The report can be stale. Reading the local catalog can trigger the server’s usual background account status probes. Opening this sidebar report never requests installation, account changes or forced update checks. Blood reads the report on startup and explicit refresh.
 
 ## Inspect harnesses
 

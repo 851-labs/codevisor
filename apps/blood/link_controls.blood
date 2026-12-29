@@ -54,6 +54,6 @@ fn link_tab_stops(mut scene: ui.Scene<Msg>) {
         }
     }
     if !skip.is_empty() {
-        scene.routing.displayed.tabs.retain { target => !skip.contains(target.owner.key) }
+        retain_tab_keys(mut scene) { key => !skip.contains(key) }
     }
 }

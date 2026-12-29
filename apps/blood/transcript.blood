@@ -54,7 +54,7 @@ fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
 
 fn cached_user_bubble(mut v: ui.View<Msg>, prompt: str, layout: (f32, bool)) {
     let (width, dark) = layout
-    user_bubble(palette(dark), mut v, prompt, width)
+    user_bubble(client_palette(dark), mut v, prompt, width)
 }
 
 fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {

@@ -1,0 +1,161 @@
+namespace codevisor
+
+test "General switches use the macOS form inset and route as native checkboxes" {
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    settings_render(mut s, mut scene)
+    let scroll = settings_detail().child("scroll").child("form")
+    let choices = scroll.child("general").child("choices")
+    let keys = ["menu", "quit", "working"]
+    for i in 0..keys.len() {
+        let id = choices.child(keys[i]).child("switch").child("control")
+        if !std.os.macos() && i == 0 { assert scene.rect_of(id) is .None; continue }
+        let y = if std.os.macos() { 108.0 } else { 71.0 }
+        assert scene.rect_of(id) == .Some(ui.Rect.new(834.0, y + 37.0 * i.to_f32(), 36.0, 16.0))
+        let .Some(node) = scene.a11y.node(id) else { assert false; return }
+        assert node.role == .Switch && (node.flags & ui.CHECKED != 0) == (i != 0)
+    }
+    if std.os.macos() {
+        let permissions = scroll.child("permissions").child("rows").child("permission-1")
+        assert scene.rect_of(permissions.child("detail").child("title")) is .Some(rect)
+            && rect.x == 253.0 && rect.y == 430.0
+    }
+}
+
+test "General keyboard traversal reaches controls below the fold and reverse travel returns to the switch" {
+    for size in [ui.Size { w: 780.0, h: 560.0 }, ui.Size { w: 900.0, h: 612.0 }, ui.Size { w: 900.0, h: 1050.0 }] {
+        let s = State {}
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        settings_render(mut s, mut scene)
+        let scroll = settings_detail().child("scroll")
+        let group = scroll.child("form").child("display").child("picker")
+        let system = group.child("theme-0")
+        let dark = group.child("theme-2")
+        let quit = scroll.child("form").child("general").child("choices").child("quit").child("switch").child("control")
+        for _ in 0..28 {
+            setting_key(mut s, mut scene, .Tab, false)
+            if scene.focused() == system { break }
+        }
+        assert scene.focused() == system
+        setting_key(mut s, mut scene, .Right, false)
+        setting_key(mut s, mut scene, .Right, false)
+        assert scene.focused() == dark
+        assert scene.rect_of(dark) is .Some(rect) && rect.bottom() <= size.h
+        setting_key(mut s, mut scene, .Space, false)
+        assert s.settings.prefs.appearance == "dark"
+        for _ in 0..18 {
+            setting_key(mut s, mut scene, .Tab, true)
+            if scene.focused() == quit { break }
+        }
+        assert scene.focused() == quit
+        assert scene.rect_of(quit) is .Some(rect) && rect.y >= 52.0
+        setting_key(mut s, mut scene, .Space, false)
+        assert !s.settings.prefs.ask_quit && s.settings.prefs.ask_working
+    }
+}
+
+test "Confirmed server switches are read-only and unset privacy never looks like an opt-out" {
+    let s = State {}
+    s.settings.server.connected = true
+    s.settings.server.value = .Some(current_policy())
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(900.0, 1100.0)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+    let card = settings_detail().child("scroll").child("form").child("privacy").child("choices")
+    for id in ["usage", "reports"] {
+        let control = card.child(id).child("switch").child("control")
+        let .Some(node) = scene.a11y.node(control) else { assert false; return }
+        assert node.role == .Switch && node.flags & ui.DISABLED != 0
+        assert (node.flags & ui.CHECKED != 0) == (id == "usage")
+    }
+    let report = ServerPreferences { retention: "never", analytics: "unset", crash_reports: "unset" }
+    s.settings.server.value = .Some(move report)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+    assert server_retention(s.settings.server) == "Never"
+    let row = card.child("usage")
+    assert scene.a11y.node(row.child("switch").child("control")) is .None
+    assert scene.a11y.speak(row.child("value")).contains("Not set")
+    assert !profile_queued(s)
+}
+
+test "Preview keeps local switches usable and hides system permissions on General and Notifications" {
+    let s = State { demonstration: true }
+    let scene = ui.Scene.new<Msg>(900.0, 1050.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    let form = settings_detail().child("scroll").child("form")
+    assert scene.rect_of(form.child("permissions")) is .None
+    for index in 1..5u64 {
+        assert scene.a11y.node(settings_permission_button(index)) is .None
+    }
+
+    let quit = form.child("general").child("choices").child("quit").child("switch").child("control")
+    settings_nav_input(mut s, mut scene, .Activate { id: quit })
+    assert !s.settings.prefs.ask_quit
+
+    select_notification_settings(mut s, mut scene)
+    assert scene.rect_of(form.child("permissions")) is .None
+    assert scene.a11y.node(settings_permission_button(4)) is .None
+    assert declared_text(scene, form.child("note").child("line-0")).contains("preview")
+}
+
+test "Outside preview macOS settings route each permission button to its pane once" {
+    if !std.os.macos() { return }
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 1050.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    for index in 1..5u64 {
+        settings_nav_input(mut s, mut scene, .Activate { id: settings_permission_button(index) })
+        assert take_settings_permission(mut s) == .Some(index)
+        assert take_settings_permission(mut s) is .None
+    }
+
+    select_notification_settings(mut s, mut scene)
+    settings_nav_input(mut s, mut scene, .Activate { id: settings_permission_button(4) })
+    assert take_settings_permission(mut s) == .Some(4)
+}
+
+test "Preview Settings distinguishes simulated replies from preferences that last until quit" {
+    let launch = preview_launch()
+    let prefs = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+    let s = State { demonstration: true, navigation: move launch.navigation, settings: move prefs }
+    let scene = preview_settings_scene(s)
+    let form = settings_detail().child("scroll").child("form")
+    let tabs = ui.key("settings").child("layout").child("sidebar").child("body").child("tabs")
+    let quit = form.child("general").child("choices").child("quit").child("switch").child("control")
+    settings_nav_input(mut s, mut scene, .Activate { id: quit })
+    assert exit_choice(s, .Application) == .Confirmed && s.settings.write is .None
+
+    settings_nav_input(mut s, mut scene, .Activate { id: tabs.child("account").child("Machines") })
+    let machine = form.child("machine").child("note").child("line-0")
+    assert scene.a11y.speak(machine).contains("simulates replies")
+    assert !declared_text(scene, machine).contains("--worktree")
+
+    settings_nav_input(mut s, mut scene, .Activate { id: tabs.child("Developer") })
+    let developer = form.child("developer")
+    let context = developer.child("context")
+    assert declared_text(scene, context.child("session")) == "Offline preview"
+    assert scene.rect_of(context.child("worktree")) is .None
+    let scope = scene.a11y.speak(developer.child("note").child("line-0"))
+    assert scope.contains("this window") && scope.contains("quit")
+}
+
+test "Projects detail follows the primary identifier through reordering and reports removed projects" {
+    let s = overview_sample()
+    s.menu = .Locations
+    let _ = on(mut s, .ManageProjects, ui.Cmds.new<Msg>())
+    assert s.settings.requested && s.menu == .Closed && s.settings.history.project == "second"
+    let _ = s.navigation.projects.remove(0)?
+    let scene = project_scene(s, 780.0, 560.0)
+    let run = project_form_id().child("repository").child("run").child("value")
+    assert declared_text(scene, run) == "New worktree"
+    s.navigation.projects[2].unavailable = true
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    let gone = project_form_id().child("unavailable")
+    assert declared_text(scene, gone.child("title")) == "Project Unavailable"
+    settings_nav_input(mut s, mut scene, .Activate { id: gone.child("back") })
+    assert listing_projects(s) && scene.rect_of(overview_list_id().child("project-second")) is .None
+}

@@ -111,11 +111,10 @@ test "a composited lightbox fades once and keeps the zoom anchor and viewport fi
     let zoomed = ui.Rect.new(-224.0, -92.0, 2304.0, 1400.0)
     assert app.scene.rect_of(image) == .Some(zoomed)
     app.at(70)
-    assert (app.scene.slab.shown.group_alpha - 0.5).abs() < 0.0001
-    assert app.alpha(image) == 1.0
+    assert (image_opacity(app.scene, image) - 0.5).abs() < 0.0001
     assert app.scene.rect_of(viewport) == .Some(bounds) && app.scene.rect_of(image) == .Some(zoomed)
     app.at(140)
-    assert app.scene.slab.shown.group_alpha == 1.0 && app.scene.rect_of(image) == .Some(zoomed)
+    assert image_opacity(app.scene, image) == 1.0 && app.scene.rect_of(image) == .Some(zoomed)
 }
 
 test "the menu, picture and backdrop keep their hit order from the first frame through dismissal" {

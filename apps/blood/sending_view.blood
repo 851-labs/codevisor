@@ -28,7 +28,7 @@ fn send_bar(s: State, elapsed: u64, mut v: ui.View<Msg>) {
             v.stack("progress", ui.Box { w: .Fixed(48.0), h: .Fixed(4.0), style: track }) { mut v =>
                 v.rect("fill", ui.Box { w: .Fixed(width), h: .Fill, style: fill })
             }
-            v.describe_image("Sending")
+            image_name(mut v, "Sending")
         }
     }
 }

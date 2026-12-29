@@ -1,0 +1,134 @@
+namespace codevisor
+
+test "the command palette samples the backdrop inside its shadow at full and filtered heights" {
+    for dark in [false, true] {
+        let app = panel_material_scene(picker_workspace(), dark, 1280.0)
+        app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+        let panel = command_id()
+        let height = app.rect(panel).h
+        expect_liquid_panel(app, panel, 18.0, 1.0)
+
+        app.input(.Commit { text: "toggle sidebar" })
+        assert app.rect(panel).h < height && app.scene.focused() == command_search()
+        expect_liquid_panel(app, panel, 18.0, 1.0)
+    }
+}
+
+test "reduced transparency keeps both drawers and the palette opaque on Mac" {
+    for dark in [false, true] {
+        for inspector in [false, true] {
+            let s = picker_workspace()
+            s.reduce_transparency = true
+            let app = panel_material_scene(move s, dark, 620.0)
+            app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: inspector } })
+            let panel = ui.key("root").child("drawer").child("place").child(if inspector { "inspector" } else { "sidebar" })
+            let side = if inspector { "inspector-glass" } else { "sidebar-glass" }
+            let face = ui.key("root").child("drawer").child(side).child("face").child("glass")
+            expect_opaque_panel(app, panel, face)
+            app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: inspector } })
+            app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+            expect_opaque_panel(app, command_id(), palette_face())
+        }
+    }
+}
+
+test "the palette keeps contrasting text over a native preview that cannot be blurred" {
+    for dark in [false, true] {
+        let s = source_fixture("<p>Preview</p>", false)
+        s.navigation.workspaces[0].tabs[0].format = "html"
+        s.html.enabled = true
+        s.html.first.status = .Ready
+        toggle_preview(mut s, "file:notes")
+        let app = panel_material_scene(move s, dark, 900.0)
+        app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+        assert app.scene.surface(HTML_SLOT) is .Some(slot) && slot.visible
+
+        expect_opaque_panel(app, command_id(), palette_face())
+    }
+}
+
+test "both drawer glass faces track the clipped content and fade with it during travel" {
+    let place = ui.key("root").child("drawer").child("place")
+    for dark in [false, true] {
+        for trailing in [false, true] {
+            let app = panel_material_scene(picker_workspace(), dark, 620.0, .Full)
+            let mods = ui.Mods { cmd: true, opt: trailing }
+            app.input(.Key { key: .Char { ch: 'b' }, mods })
+            app.input(.Tick { now_ns: 1_070_000_000 })
+            let panel = place.child(if trailing { "inspector" } else { "sidebar" })
+            let .Some(index) = app.scene.slab.shown.find(panel) else { assert false; return }
+            let progress = app.scene.slab.shown.alpha[index]
+            assert progress > 0.0 && progress < 1.0
+            expect_liquid_panel(app, panel, 12.0, progress)
+            app.input(.Tick { now_ns: 1_600_000_000 })
+            expect_liquid_panel(app, panel, 12.0, 1.0)
+        }
+    }
+}
+
+test "docked sidebar and inspector retain their opaque panel background" {
+    for dark in [false, true] {
+        let s = picker_workspace()
+        s.inspector_open = true
+        let app = panel_material_scene(move s, dark, 1280.0)
+        for name in ["sidebar", "inspector"] {
+            let style = app.style(content_id().child(name))
+            assert style.bg is .None && style.clip_children
+            let id = ui.key("root").child("materials").child(name).child("material")
+            let kind = if name == "sidebar" { ui.Material.Sidebar } else { ui.Material.Inspector }
+            assert app.style(id).bg == .Some(ui.Look.standard(dark).material(kind))
+            assert app.rect(id) == app.rect(content_id().child(name))
+            assert !style.overlay && style.glass is .Flat && style.frost == 0.0
+        }
+    }
+}
+
+priv fn panel_material_scene(move s: State, dark: bool, width: f32, pref: ui.MotionPref = .Instant) -> SidebarTest {
+    s.colors = palette(dark)
+    resize_panels(mut s, width)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(width, 620.0) }
+    app.scene.prefer(pref)
+    app.input(.Tick { now_ns: 1_000_000_000 })
+    move app
+}
+
+priv fn palette_face() -> ui.Id {
+    ui.key("root").child("commands").child("place").child("backdrop").child("glass")
+}
+
+priv fn expect_opaque_panel(app: SidebarTest, panel: ui.Id, face: ui.Id) {
+    let frame = app.style(panel)
+    assert frame.overlay && frame.blocks_input && frame.clip_children
+    assert app.rect(face) == app.rect(panel)
+    let style = app.style(face)
+    assert style.frost == 0.0 && style.glass is .Flat
+    let .Some(fill) = style.bg else { assert false; return }
+    assert fill.a == 1.0
+    if app.state.colors.dark { assert luminance(fill) < 0.13 }
+    else { assert luminance(fill) > 0.85 }
+}
+
+priv fn expect_liquid_panel(app: SidebarTest, panel: ui.Id, radius: f32, progress: f32) {
+    let bounds = app.rect(panel)
+    let style = app.style(panel)
+    assert style.overlay && style.blocks_input && style.clip_children
+    let slab = app.scene.slab
+    let frame = ui.engine.FrameBuffers.empty()
+    frame.ensure_for(slab.v.decl, slab.shown)
+    ui.engine.encode_gpu(slab.v.decl, slab.shown, if app.state.colors.dark { .Dark } else { .Light }, mut frame)
+    let count = 0u64
+    for q in frame.quads {
+        if q.kind != ui.engine.QUAD_LIQUID { continue }
+        let r = std.simd.f32x4.to_array(q.rect)
+        let at = ui.Rect.new(r[0], r[1], r[2], r[3])
+        assert at != app.rect(ui.key("root"))
+        if at != bounds { continue }
+        assert (q.flags & ui.engine.QUAD_OVERLAY) != 0u32
+        assert std.simd.f16x4.to_array(q.radii)[0].to_f32() == radius
+        assert (std.simd.f16x4.to_array(q.border)[3].to_f32() - progress).abs() < 0.001
+        let night = std.simd.f16x4.to_array(q.second_ink)[3].to_f32()
+        assert night == if app.state.colors.dark { 1.0 } else { 0.0 }
+        count += 1
+    }
+    assert count == 1
+}

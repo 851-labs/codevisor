@@ -112,5 +112,5 @@ test "Installing replaces the update arrow without shifting the footer label" {
     let .Some(node) = app.scene.a11y.node(footer) else { assert false; return }
     let start = node.label_at.to_u64()
     let bytes = app.scene.a11y.curr.name_bytes()
-    assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == "Updating…"
+    assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == UPDATE_ACTION_LABEL
 }

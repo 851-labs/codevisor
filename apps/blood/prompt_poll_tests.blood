@@ -41,6 +41,7 @@ priv fn prompt_poll() -> PromptPoll needs { ui.WindowHost } {
 priv fn PromptPoll.focus_draft(mut app: PromptPoll) {
     let _ = app.scene.step_with(app.state, mut app.window, ui.OutlineText {}, draw)
     app.scene.input_with(mut app.state, .Focus { id: draft_id(.Some(0)) }, draw, on)
+    let _ = retain_prompt_selection(mut app.state, mut app.scene)
 }
 
 priv fn PromptPoll.poll(mut app: PromptPoll) needs { ui.WindowHost } {
@@ -80,14 +81,16 @@ test "Return waits for IME preedit to clear and submits the draft in the same ed
         app.post_return(ui.Mods {})
         app.poll()
         assert app.state.drafts[0].delivery is .None
-        assert app.state.drafts[0].field.value() == "a\nhello 🌿"
-        assert app.scene.eph.preedit is .Some
+        let expected = if COMMITS_ON_SHORTCUT { "a\nhello 🌿き" } else { "a\nhello 🌿" }
+        assert app.state.drafts[0].field.value() == expected
+        assert (app.scene.eph.preedit is .Some) == !COMMITS_ON_SHORTCUT
+        let _ = app.scene.step_with(app.state, mut app.window, ui.OutlineText {}, draw)
 
         assert app.window.post_event(ui.engine.EV_PREEDIT, 0u32, 0, 0)
         app.post_return(ui.Mods {})
         app.poll()
         assert app.scene.eph.preedit is .None
-        assert app.state.drafts[0].delivery is .Some(out) && out.request.text == "a\nhello 🌿" && out.request.ticket == "ticket"
+        assert app.state.drafts[0].delivery is .Some(out) && out.request.text == expected && out.request.ticket == "ticket"
         assert app.state.drafts[0].field.value().is_empty()
     }
 }

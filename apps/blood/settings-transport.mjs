@@ -1,0 +1,261 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { isDeepStrictEqual } from "node:util"
+
+import { harnessPanel } from "./harness-panel.mjs"
+import { identifier } from "./question-fields.mjs"
+import { validId } from "./records.mjs"
+import { accountPanel } from "./settings-account.mjs"
+import { clonePanel } from "./settings-clone.mjs"
+import { harnessesPanel } from "./settings-harnesses.mjs"
+import { machinesPanel } from "./settings-machines.mjs"
+import { pluginsPanel } from "./settings-plugins.mjs"
+import { privacyPanel } from "./settings-privacy.mjs"
+import { sandboxesPanel } from "./settings-sandboxes.mjs"
+import { settingsService } from "./settings-service.mjs"
+import { skillsPanel } from "./settings-skills.mjs"
+import { updatesPanel } from "./settings-updates.mjs"
+import { read, readJson } from "./worktree-http.mjs"
+
+export function worktreeHarnesses({
+  record,
+  info,
+  signal,
+  checkMachine,
+  refresh,
+  manageHarnesses
+}) {
+  async function saveHarness(path, body) {
+    if (!manageHarnesses || path !== "sync/harnesses") throw new Error("Read-only worktree")
+    const response = await fetch("http://127.0.0.1:" + record.port + "/v1/sync/harnesses", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(7000)]),
+      redirect: "error"
+    })
+    if (response.status !== 200) throw new Error("Could not confirm the change")
+    return readJson(response, 2 * 1024 * 1024)
+  }
+  return harnessPanel({
+    serverId: info.id,
+    verify: checkMachine,
+    get: (path) =>
+      read(
+        record.port,
+        path,
+        2 * 1024 * 1024,
+        AbortSignal.any([signal, AbortSignal.timeout(7000)])
+      ),
+    put: manageHarnesses ? saveHarness : undefined,
+    refresh
+  })
+}
+
+const reads = [
+  "info",
+  "cloud",
+  "machines",
+  "skills",
+  "skills/:skill",
+  "mcps",
+  "browser-use",
+  "mcps/:id/machine-state",
+  "plugins/:id/accounts",
+  "plugins/events/subscriptions",
+  "sandbox-accounts",
+  "sandbox-profiles",
+  "sandboxes",
+  "sync/settings",
+  "sync/mcp-overlays",
+  "sync/harnesses",
+  "sync/harness-readiness",
+  "updates/run"
+]
+const interactiveReads = [
+  "projects/clone-settings",
+  "cloud/local-network",
+  "mcps/codevisor/tools",
+  "mcps/browser/tools",
+  "mcps/computer/tools",
+  "sandbox-providers",
+  "sandbox-profiles/availability",
+  "sandbox-accounts/:id/maximums"
+]
+const managementReads = ["harnesses?include=lifecycle", "harnesses/codex/bundled-app"]
+
+const puts = [
+  "projects/clone-settings",
+  "skills/:skill",
+  "mcps/:id/machine-state",
+  "sandbox-profiles/:id",
+  "cloud/direct-paths",
+  "sync/settings"
+]
+const changes = [
+  ["POST", "skills", 201],
+  ["POST", "skills/discover-remote", 200],
+  ["POST", "skills/import-remote", 201],
+  ["DELETE", "skills/:skill", 200],
+  ["POST", "sandbox-profiles", 201],
+  ["DELETE", "sandbox-profiles/:id", 204],
+  ["DELETE", "machines/:machine", 200],
+  ["PATCH", "mcps/:id", 200],
+  ["DELETE", "mcps/:id", 204],
+  ["POST", "mcps/:id/oauth-disconnect", 200],
+  ["DELETE", "plugins/:id/accounts/:id", 200],
+  ["DELETE", "plugins/events/subscriptions/:id", 200]
+]
+const managementChanges = [
+  ["PATCH", "harnesses/:harness", 200],
+  ["POST", "harnesses/rescan", 200],
+  ["POST", "harnesses/check-updates", 200],
+  ["POST", "harnesses/:harness/install", 202],
+  ["POST", "harnesses/:harness/update", 202],
+  ["POST", "harnesses/codex/bundled-app/update", 202],
+  ["POST", "updates/run", 202]
+]
+
+const requestLimit = 1024 * 1024
+const responseLimit = 2 * 1024 * 1024
+const confirmationScope = new AsyncLocalStorage()
+
+export function settingsTransport(options) {
+  const { mode, live, manageHarnesses, checkedRead, info, refresh, signal } = options
+  const installed = mode === "interactive"
+  const editable = installed || (mode === undefined && live === true)
+  const management = installed || (editable && manageHarnesses === true)
+  const allowed = [...reads]
+  if (editable) allowed.push(...interactiveReads)
+  if (management) allowed.push(...managementReads)
+
+  function get(path) {
+    if (!allowed.some((pattern) => matches(pattern, path))) throw new Error("Invalid settings read")
+    return checkedRead(path, undefined, readSettings)
+  }
+
+  const readOnly = { get, info, refresh: () => {} }
+  let context = readOnly
+  if (editable) context = { get, info, refresh, write: settingsWriter(options, management) }
+  const manage = management ? context : readOnly
+  const panels = settingsService(
+    {
+      skills: skillsPanel,
+      clone: clonePanel,
+      plugins: pluginsPanel,
+      sandboxes: sandboxesPanel,
+      machines: machinesPanel,
+      harnesses: () => harnessesPanel(manage),
+      updates: () => updatesPanel(manage),
+      privacy: privacyPanel,
+      account: accountPanel
+    },
+    context
+  )
+  return (line) => {
+    signal.throwIfAborted()
+    if (installed) return confirmationScope.run(confirmed(line), panels, line)
+    return panels(line)
+  }
+}
+
+export function settingsPutPath(path) {
+  return puts.some((pattern) => matches(pattern, path))
+}
+
+function confirmed(line) {
+  if (Buffer.byteLength(line) > requestLimit) return false
+  try {
+    return JSON.parse(line.slice("@settings-panel:".length))?.confirmed === true
+  } catch {
+    return false
+  }
+}
+
+function matches(pattern, path) {
+  if (typeof path !== "string" || path.length > 8192) return false
+  if (!pattern.includes(":")) return path === pattern
+  const parts = path.split("/")
+  const expected = pattern.split("/")
+  if (parts.length !== expected.length) return false
+  return expected.every((key, index) => matchesPart(key, parts[index]))
+}
+
+function matchesPart(key, part) {
+  if (!key.startsWith(":")) return key === part
+  if (key === ":harness") return validId(part)
+  let id
+  try {
+    id = decodeURIComponent(part)
+  } catch {
+    return false
+  }
+  if (!id.isWellFormed() || encodeURIComponent(id) !== part || !id.trim()) return false
+  if (/[\\\p{Cc}]/u.test(id) || id.split("/").some((s) => s === "." || s === "..")) return false
+  if (key === ":skill")
+    return !id.startsWith(".") && !id.includes("/") && Buffer.byteLength(id) <= 1024
+  if (key === ":machine") return validId(id) || (id.startsWith("cloud:") && validId(id.slice(6)))
+  return key === ":id" && identifier(id)
+}
+
+async function readSettings(port, path, stop) {
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(7000)])
+  const limit = path === "sync/settings" ? requestLimit : 16 * 1024 * 1024
+  const response = await fetch("http://127.0.0.1:" + port + "/v1/" + path, {
+    signal,
+    redirect: "error"
+  })
+  return confirmation(response, 200, limit)
+}
+
+function settingsWriter({ record, checkMachine, signal: stop, mode }, management) {
+  function permitted(method, path, status) {
+    if (method === "PUT") return status === 200 && settingsPutPath(path)
+    const accepts = ([verb, pattern, code]) =>
+      method === verb && status === code && matches(pattern, path)
+    if (changes.some(accepts)) return true
+    if (!management || !managementChanges.some(accepts)) return false
+    return mode !== "interactive" || confirmationScope.getStore() === true
+  }
+
+  return async function write(method, path, body, status) {
+    if (!permitted(method, path, status)) throw new Error("Invalid settings change")
+    const url = "http://127.0.0.1:" + record.port + "/v1/" + path
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(30000)])
+    const payload = jsonPayload(method, path, body)
+    signal.throwIfAborted()
+    await checkMachine()
+    signal.throwIfAborted()
+    const response = await fetch(url, { method, ...payload, signal, redirect: "error" })
+    const result = await confirmation(response, status, responseLimit)
+    await checkMachine()
+    signal.throwIfAborted()
+    return result
+  }
+}
+
+function jsonPayload(method, path, body) {
+  const empty = method === "DELETE" || (method === "POST" && path.endsWith("/oauth-disconnect"))
+  if (empty && body === undefined) return {}
+  if (body === undefined && /^harnesses\/[^/]+\/update$/.test(path)) return {}
+  if (empty || !body || typeof body !== "object" || Array.isArray(body))
+    throw new Error("Invalid settings body")
+  const json = JSON.stringify(body)
+  if (Buffer.byteLength(json) > requestLimit) throw new Error("Settings request too large")
+  if (!isDeepStrictEqual(JSON.parse(json), body)) throw new Error("Invalid settings JSON")
+  return { headers: { "Content-Type": "application/json" }, body: json }
+}
+
+async function confirmation(response, status, limit) {
+  const type = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase()
+  if (response.status !== status || (status !== 204 && type !== "application/json")) {
+    await response.body?.cancel()
+    throw new Error("Unexpected settings response")
+  }
+  if (status === 204) {
+    const length = response.headers.get("content-length")
+    if (response.body || response.headers.has("transfer-encoding") || (length && length !== "0"))
+      throw new Error("Unexpected settings body")
+    return undefined
+  }
+  return readJson(response, limit, true)
+}
