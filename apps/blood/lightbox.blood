@@ -2,6 +2,7 @@ namespace codevisor
 
 enum PictureAction {
     Open { key: str, delivered: bool }
+    Inspect { tile: PreviewTile }
     Close
     Copy { revision: u64 }
     More { revision: u64 }
@@ -28,6 +29,7 @@ struct GalleryItem {
 struct Lightbox {
     items: Vec<GalleryItem> = []
     preview_send: Option<PreviewPhotoSend> = .None
+    tile: Option<PreviewTile> = .None
     index: u64 = 0
     generation: u64 = 0
     revision: u64 = 0
@@ -140,6 +142,7 @@ fn close_picture(mut s: State) {
     if s.lightbox.items.is_empty() { return }
     clear_picture(mut s)
     s.lightbox.preview_send = .None
+    s.lightbox.tile = .None
     s.lightbox.items = []
     s.lightbox.index = 0
 }
@@ -148,7 +151,10 @@ fn check_picture(mut s: State) {
     if s.lightbox.items.is_empty() { return }
     if showing_picture(s) {
         let current = s.lightbox.items[s.lightbox.index]
-        let group = if s.lightbox.preview_send is .Some(send) {
+        let group = if s.lightbox.tile is .Some(tile) {
+            if tile.unchanged(s) { return }
+            inspector_pictures(s, tile)
+        } else if s.lightbox.preview_send is .Some(send) {
             send.pictures(s, current)
         } else { picture_group(s, current.key, current.delivered) }
         if !group.is_empty() {
@@ -166,6 +172,7 @@ fn check_picture(mut s: State) {
 
 fn picture_action(mut s: State, move event: PictureAction, mut cmds: ui.Cmds<Msg>) {
     match move event {
+        .Inspect { tile } => open_inspector_picture(mut s, move tile, mut cmds)
         .Open { key, delivered } => {
             if showing_picture(s) || s.menu != .Closed || s.drawer != .Closed { return }
             if s.bots && (delivered || !editable(s, s.active_draft, .None)) { return }
@@ -181,8 +188,9 @@ fn picture_action(mut s: State, move event: PictureAction, mut cmds: ui.Cmds<Msg
         }
         .Close => {
             if !showing_picture(s) { return }
+            let origin = if s.lightbox.tile is .Some(tile) { preview_tile_id(s, tile.key) } else { draft_id(s.active_draft) }
             close_picture(mut s)
-            cmds.focus(draft_id(s.active_draft))
+            cmds.focus(origin)
         }
         .Page { next } => {
             let n = s.lightbox.items.len()

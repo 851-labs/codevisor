@@ -1,0 +1,98 @@
+namespace codevisor
+
+struct PreviewTile {
+    key: str
+    root: str
+    workspace: str
+    tab: Option<u64>
+    route: str
+    generation: u64
+}
+
+fn preview_tile_open(s: State, key: str) -> Msg {
+    let workspace = if s.workspace is .Some(i) { s.navigation.workspaces[i].id.clone() } else { "" }
+    let tile = PreviewTile {
+        key: key.clone(), root: s.files_panel.root.clone(), workspace: move workspace, tab: s.tab
+        route: s.reader.wanted.clone(), generation: s.generation
+    }
+    .Picture { action: .Inspect { tile: move tile } }
+}
+
+priv fn PreviewTile.current(tile: PreviewTile, s: State) -> bool {
+    if !s.demonstration || s.bots || s.menu != .Closed || !s.files_panel.visible || shown_section(s) != .Media { return false }
+    if s.drawer != .Closed && s.drawer != .Inspector { return false }
+    let .Some(i) = s.workspace else { return false }
+    if i >= s.navigation.workspaces.len() || tile.workspace.is_empty() || tile.workspace != s.navigation.workspaces[i].id { return false }
+    if tile.tab != s.tab || tile.generation != s.generation || s.reader.wanted != tile.route { return false }
+    !tile.root.is_empty() && tile.root == s.files_panel.root && tile.root == selected_root(s)
+}
+
+fn PreviewTile.unchanged(tile: PreviewTile, s: State) -> bool {
+    if !tile.current(s) || s.files_panel.gallery.len() != s.lightbox.items.len() { return false }
+    for i in 0..s.files_panel.gallery.len() {
+        let entry = s.files_panel.gallery[i]
+        let photo = s.lightbox.items[i]
+        if entry.id != photo.key || entry.title != photo.name || entry.kind != "image" || entry.detail != "image/png" { return false }
+    }
+    true
+}
+
+fn inspector_pictures(s: State, tile: PreviewTile) -> Vec<GalleryItem> {
+    if !tile.current(s) || s.files_panel.gallery.len() > PREVIEW_MEDIA_LIMIT { return [] }
+    let photos = Vec.new<GalleryItem>()
+    let found = false
+    for entry in s.files_panel.gallery {
+        if entry.kind != "image" || entry.detail != "image/png" || !sample_photo_id(entry.id) ||
+            entry.title != demo_filename(entry.id) { return [] }
+        for other in photos { if entry.id == other.key { return [] } }
+        if entry.id == tile.key { found = true }
+        photos.push(GalleryItem { key: entry.id.clone(), name: entry.title.clone(), delivered: true })
+    }
+    if !found { return [] }
+    move photos
+}
+
+fn open_inspector_picture(mut s: State, move tile: PreviewTile, mut cmds: ui.Cmds<Msg>) {
+    if showing_picture(s) || s.lightbox.pending is .Some || exporting(s) { return }
+    let group = inspector_pictures(s, tile)
+    let index = for i in 0..group.len() {
+        if group[i].key == tile.key { break i }
+    } else { return }
+    clear_picture(mut s)
+    s.lightbox.generation = s.generation
+    s.lightbox.preview_send = .None
+    s.lightbox.tile = .Some(move tile)
+    s.lightbox.items = move group
+    s.lightbox.index = index
+    cmds.focus(lightbox_id().child("bar").child("close").child("button"))
+}
+
+@derive(Copy) struct PreviewTextures {
+    ready: bool = false
+    sunset: ui.ImageId = ui.ImageId.none()
+    moonlight: ui.ImageId = ui.ImageId.none()
+}
+
+fn preview_tile_texture(s: State, key: str) -> ui.ImageId {
+    if !s.demonstration || !sample_photo_id(key) { return ui.ImageId.none() }
+    if moonlit(key) { s.section_icons.photos.moonlight } else { s.section_icons.photos.sunset }
+}
+
+fn prepare_preview_textures(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    if !s.demonstration || s.section_icons.photos.ready || !s.files_panel.visible || shown_section(s) != .Media ||
+        s.files_panel.gallery.is_empty() { return false }
+    let day = alpine_photo(false)
+    let night = alpine_photo(true)
+    s.section_icons.photos = PreviewTextures {
+        ready: true
+        sunset: window.upload_image(day.pixels, day.width, day.height)
+        moonlight: window.upload_image(night.pixels, night.width, night.height)
+    }
+    true
+}
+
+fn release_preview_textures(mut images: PreviewTextures, mut window: ui.Window) needs { ui.WindowHost } {
+    if !images.sunset.is_none() { window.release_image(images.sunset) }
+    if !images.moonlight.is_none() { window.release_image(images.moonlight) }
+    images = PreviewTextures {}
+}

@@ -12,7 +12,11 @@ fn files_panel(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
         match shown_section(s) {
             .Files => file_list(s, width, drawer, mut v)
             .Info => workspace_details(s, width, mut v)
-            .Media | .Links => gallery(s.colors, s.files_panel, width, mut v)
+            .Media | .Links => {
+                if s.demonstration && !s.bots && s.files_panel.section == .Media && !s.files_panel.gallery.is_empty() {
+                    preview_tiles(s, width, mut v)
+                } else { gallery(s.colors, s.files_panel, width, mut v) }
+            }
             _ => workspace_summary(s, width, mut v)
         }
     }

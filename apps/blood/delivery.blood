@@ -123,6 +123,9 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
             if reply.delivery == "blocked" && !out.request.retry { result = .Blocked }
         }
     }
+    if result == .Accepted && preview_gallery_changed(s, s.drafts[i].workspace, out.request.files) {
+        reload_files(mut s.files_panel)
+    }
     s.flight = .None
     if std.mem.replace(mut s.drafts[i].delivery, .None) is .Some(delivery) {
         delivery.progress = result

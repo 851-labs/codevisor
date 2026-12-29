@@ -1,0 +1,67 @@
+namespace codevisor
+
+struct PreviewMedia {
+    home: u64
+    keys: Vec<str> = []
+    truncated: bool = false
+}
+
+priv const PREVIEW_MEDIA_LIMIT: u64 = 60
+
+fn record_preview_media(mut media: Vec<PreviewMedia>, chat: PreviewChat) {
+    if chat.lines.is_empty() || chat.confirmed.is_empty() { return }
+    let prompt = chat.lines[chat.lines.len() - 1]
+    if !prompt.user || prompt.outgoing != chat.confirmed { return }
+
+    let keys = preview_media_keys(prompt.files)
+    if keys.is_empty() { return }
+    let index = for i in 0..media.len() {
+        if media[i].home == chat.home.index { break i }
+    } else {
+        media.push(PreviewMedia { home: chat.home.index })
+        media.len() - 1
+    }
+    media[index].prepend(move keys)
+}
+
+fn preview_media_page(media: Vec<PreviewMedia>, home: PreviewHome, route: str) -> Reply {
+    let page = Reply { route: route.clone(), ok: true }
+    for history in media {
+        if history.home != home.index { continue }
+        page.truncated = history.truncated
+        for key in history.keys {
+            page.entries.push(Tab { id: key.clone(), kind: "image", title: demo_filename(key), detail: "image/png" })
+        }
+        break
+    }
+    move page
+}
+
+priv fn preview_media_keys(files: Vec<ChatFile>) -> Vec<str> {
+    let keys = Vec.new<str>()
+    for file in files {
+        if !file.image || file.preview != file.id || !sample_photo_id(file.id) { continue }
+        if file.name != demo_filename(file.id) || keys.contains(file.id) { continue }
+        keys.push(file.id.clone())
+    }
+    move keys
+}
+
+priv fn PreviewMedia.prepend(mut history: PreviewMedia, move keys: Vec<str>) {
+    for key in history.keys {
+        if !keys.contains(key) { keys.push(key.clone()) }
+    }
+    if keys.len() > PREVIEW_MEDIA_LIMIT {
+        keys.truncate(PREVIEW_MEDIA_LIMIT)
+        history.truncated = true
+    }
+    history.keys = move keys
+}
+
+fn preview_gallery_changed(s: State, workspace: str, files: Vec<str>) -> bool {
+    if !s.demonstration || s.bots || !s.files_panel.visible || shown_section(s) != .Media { return false }
+    let .Some(i) = s.workspace else { return false }
+    if s.navigation.workspaces[i].id != workspace { return false }
+    for key in files { if sample_photo_id(key) { return true } }
+    false
+}

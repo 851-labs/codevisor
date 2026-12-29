@@ -116,6 +116,7 @@ priv fn drawer_shadow(s: State, width: f32, trailing: bool, progress: f32, mut v
 }
 
 priv fn drawer_keys(s: State, trailing: bool, mut v: ui.View<Msg>) {
+    if showing_picture(s) { return }
     v.key(.Escape, ui.Mods {}, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
     if !s.files_panel.root.is_empty() { v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles) }

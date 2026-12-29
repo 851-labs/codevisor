@@ -1,0 +1,141 @@
+namespace codevisor
+
+test "main and side photos share one newest-first page without reordering an earlier send on retry" {
+    let room = PreviewRoom {}
+    let main = sample_submission(room.chats[0].page(), "")
+    main.files = ["demo-photo-5", "demo-notes-3", "demo-photo-2"]
+    assert submit_preview(mut room, main, 0).delivery == "accepted"
+
+    let side = sample_submission(room.chats[1].page(), "Compare")
+    side.files = ["demo-photo-9", "demo-photo-5", "demo-photo-4"]
+    assert submit_preview(mut room, side, 1).delivery == "accepted"
+    main.retry = true
+    assert submit_preview(mut room, main, 2).delivery == "accepted"
+    main.files = ["demo-photo-7"]
+    assert submit_preview(mut room, main, 3).delivery == "blocked"
+
+    let page = preview_reply(mut room, "media:tree:0", 4)
+    assert page.ok && page.route == "media:tree:0" && !page.truncated
+    assert page.entries.len() == 4
+    assert page.entries[0].id == "demo-photo-9" && page.entries[1].id == "demo-photo-5"
+    assert page.entries[2].id == "demo-photo-4" && page.entries[3].id == "demo-photo-2"
+    assert page.entries[0].title == "Alpine Sunset.png" && page.entries[2].title == "Alpine Moonlight.png"
+    for entry in page.entries { assert entry.kind == "image" && entry.detail == "image/png" }
+}
+
+test "opening photos belong to the new home and its side chat even after a launch replay" {
+    let room = PreviewRoom {}
+    let start = sample_opening(preview_launch())
+    start.files = ["demo-photo-8"]
+    let opened = open_preview(mut room, start, 0)
+    let .Some(workspace) = opened.workspace else { assert false; return }
+    let .Some(home) = workspace.home else { assert false; return }
+
+    start.ticket = opened.next.clone()
+    start.workspace = workspace.id.clone()
+    start.run_location = "sideChat"
+    start.files = ["demo-photo-6", "demo-notes-1", "demo-photo-3"]
+    let side = open_preview(mut room, start, 1)
+    assert side.delivery == "accepted" && side.side is .Some(tab) && tab.folder == home.folder
+
+    let page = preview_reply(mut room, home.id, PREVIEW_REPLY_MS)
+    let send = sample_submission(page, "")
+    send.files = ["demo-photo-1"]
+    assert submit_preview(mut room, send, PREVIEW_REPLY_MS).delivery == "accepted"
+    start.retry = true
+    assert open_preview(mut room, start, PREVIEW_REPLY_MS).delivery == "accepted"
+
+    let photos = preview_reply(mut room, "media:${home.folder}", PREVIEW_REPLY_MS)
+    assert photos.ok && photos.entries.len() == 4 && !photos.truncated
+    assert photos.entries[0].id == "demo-photo-1" && photos.entries[1].id == "demo-photo-6"
+    assert photos.entries[2].id == "demo-photo-3" && photos.entries[3].id == "demo-photo-8"
+    let original = preview_reply(mut room, "media:tree:0", PREVIEW_REPLY_MS)
+    assert original.ok && original.entries.is_empty() && !original.truncated
+}
+
+test "only an exact home media route exposes photos and rejected openings add none" {
+    let room = PreviewRoom {}
+    let launch = preview_launch()
+    let start = sample_opening(launch)
+    start.workspace = launch.navigation.workspaces[0].id.clone()
+    start.run_location = "sideChat"
+    start.model = "unavailable"
+    start.files = ["demo-photo-7"]
+    assert open_preview(mut room, start, 0).delivery == "blocked"
+    send_media_batch(mut room, 0, ["demo-photo-2"])
+    let page = preview_reply(mut room, "media:tree:0", 0)
+    assert page.ok && page.entries.len() == 1 && page.entries[0].id == "demo-photo-2"
+
+    for route in ["media:tree:1", "media:tree:0:a", "media:tree:00", "media:tree:99"] {
+        let rejected = preview_reply(mut room, route, 0)
+        assert !rejected.ok && rejected.entries.is_empty()
+    }
+    for route in ["links:tree:0", "media:bot:demo-sunbeam"] {
+        let empty = preview_reply(mut room, route, 0)
+        assert empty.ok && empty.entries.is_empty() && !empty.truncated
+    }
+}
+
+test "media admits only confirmed images with matching sample keys and canonical names" {
+    let room = PreviewRoom {}
+    let send = sample_submission(room.chats[0].page(), "")
+    send.files = ["demo-photo-1", "demo-photo-2", "demo-photo-3", "demo-photo-4", "demo-photo-5"]
+    assert submit_preview(mut room, send, 0).delivery == "accepted"
+
+    let accepted = room.chats[0].clone()
+    let last = accepted.lines.len() - 1
+    accepted.lines[last].files[0].name = "Alpine Moonlight.png"
+    accepted.lines[last].files[1].preview = "demo-photo-4"
+    accepted.lines[last].files[2].image = false
+    accepted.lines[last].files[4].id = "demo-photo-05"
+    accepted.lines[last].files[4].preview = "demo-photo-05"
+
+    let media = Vec.new<PreviewMedia>()
+    record_preview_media(mut media, accepted)
+    let page = preview_media_page(media, accepted.home, "media:tree:0")
+    assert page.entries.len() == 1 && page.entries[0].id == "demo-photo-4"
+}
+
+test "a full home truncates only on distinct overflow and leaves another home independent" {
+    let room = PreviewRoom {}
+    for batch in 0..6u64 {
+        let files = Vec.new<str>()
+        for i in 0..10u64 { files.push("demo-photo-${batch * 10 + i}") }
+        send_media_batch(mut room, batch, move files)
+    }
+    send_media_batch(mut room, 6, ["demo-photo-50"])
+    let full = preview_reply(mut room, "media:tree:0", 6 * PREVIEW_REPLY_MS)
+    assert full.entries.len() == 60 && !full.truncated && full.entries[59].id == "demo-photo-9"
+
+    send_media_batch(mut room, 7, ["demo-photo-60"])
+    send_media_batch(mut room, 8, ["demo-photo-60"])
+    let page = preview_reply(mut room, "media:tree:0", 8 * PREVIEW_REPLY_MS)
+    assert page.truncated && page.entries.len() == 60
+    assert page.entries[0].id == "demo-photo-60" && page.entries[1].id == "demo-photo-50"
+    assert page.entries[59].id == "demo-photo-8"
+
+    let start = sample_opening(preview_launch())
+    start.project = ""
+    start.files = ["demo-photo-60"]
+    let scratch = preview_new_home(mut room, start)
+    let other = preview_reply(mut room, "media:${scratch.folder}", 8 * PREVIEW_REPLY_MS)
+    assert other.ok && !other.truncated && other.entries.len() == 1 && other.entries[0].id == "demo-photo-60"
+}
+
+test "media keeps a photo after its prompt leaves the transcript" {
+    let room = PreviewRoom {}
+    send_media_batch(mut room, 0, ["demo-photo-0"])
+    for turn in 1..17u64 { send_media_batch(mut room, turn, []) }
+    let chat = preview_reply(mut room, "chat-0", 17 * PREVIEW_REPLY_MS)
+    for line in chat.lines { assert line.files.is_empty() }
+    let page = preview_reply(mut room, "media:tree:0", 17 * PREVIEW_REPLY_MS)
+    assert page.entries.len() == 1 && page.entries[0].id == "demo-photo-0" && !page.truncated
+}
+
+priv fn send_media_batch(mut room: PreviewRoom, turn: u64, move files: Vec<str>) {
+    let now = turn * PREVIEW_REPLY_MS
+    let page = preview_reply(mut room, "chat-0", now)
+    let send = sample_submission(page, "Example")
+    send.files = move files
+    assert submit_preview(mut room, send, now).delivery == "accepted"
+}

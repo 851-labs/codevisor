@@ -2,6 +2,7 @@ namespace codevisor
 
 struct PreviewRoom {
     chats: Vec<PreviewChat> = preview_chats()
+    media: Vec<PreviewMedia> = []
     serial: u64 = 1
     last: Option<PreviewReceipt> = .None
 }
@@ -57,7 +58,7 @@ fn preview_reply(mut room: PreviewRoom, route: str, now: u64) -> Reply {
     }
     for chat in room.chats {
         if chat.index != chat.home.index { continue }
-        if chat.home.read(route) is .Some(page) { return move page }
+        if chat.home.read(route, room.media) is .Some(page) { return move page }
     }
     Reply { route: route.clone(), ok: false }
 }
@@ -133,6 +134,7 @@ priv fn preview_create(mut room: PreviewRoom, start: StartRequest, now: u64, mut
         reply.workspace = .Some(chat.workspace())
     }
     reply.delivery = "accepted"
+    record_preview_media(mut room.media, chat)
     room.chats.push(move chat)
 }
 
@@ -149,7 +151,10 @@ priv fn preview_send(mut room: PreviewRoom, route: str, now: u64) -> Reply fails
     let .Some(files) = preview_prompt(send.text, send.files) else { return move reply }
     for i in 0..room.chats.len() {
         if room.chats[i].route() != send.session { continue }
-        if room.chats[i].accept(send, now, move files) { reply.delivery = "accepted" }
+        let replay = room.chats[i].pending is .Some
+        if !room.chats[i].accept(send, now, move files) { break }
+        reply.delivery = "accepted"
+        if !replay { record_preview_media(mut room.media, room.chats[i]) }
         break
     }
     move reply
@@ -195,13 +200,14 @@ priv fn PreviewChat.workspace(chat: PreviewChat) -> Workspace {
     }
 }
 
-priv fn PreviewHome.read(home: PreviewHome, route: str) -> Option<Reply> {
+priv fn PreviewHome.read(home: PreviewHome, route: str, media: Vec<PreviewMedia>) -> Option<Reply> {
     let root = home.folder()
     if route == root { return .Some(Reply { route: move root, ok: true, entries: home.root_entries() }) }
     if route == "info:${root}" {
         return .Some(Reply { route: route.clone(), ok: true, details: .Some(home.details()) })
     }
-    if route == "media:${root}" || route == "links:${root}" {
+    if route == "media:${root}" { return .Some(preview_media_page(media, home, route)) }
+    if route == "links:${root}" {
         return .Some(Reply { route: route.clone(), ok: true })
     }
     home.read_example(route)
