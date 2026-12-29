@@ -1,0 +1,190 @@
+namespace codevisor
+
+@derive(Copy) priv struct ModeHoldTrack {
+    drawer: Drawer
+    code: ui.Rect
+    bots: ui.Rect
+}
+
+priv fn mode_hold_track(app: SidebarTest) -> ModeHoldTrack {
+    let drawer = app.state.drawer
+    let code = app.rect(sidebar_mode_button(drawer, false))
+    let bots = app.rect(sidebar_mode_button(drawer, true))
+    assert bots.w == 56.0 && bots.h == 36.0
+    assert code == ui.Rect.new(bots.right(), bots.y, 56.0, 36.0)
+    ModeHoldTrack { drawer, code, bots }
+}
+
+priv fn ModeHoldTrack.surface(track: ModeHoldTrack, app: SidebarTest) -> ui.Rect {
+    assert app.rect(sidebar_mode_button(track.drawer, false)) == track.code
+    assert app.rect(sidebar_mode_button(track.drawer, true)) == track.bots
+    app.rect(mode_lens_surface(track.drawer == .Sidebar))
+}
+
+priv fn ModeHoldTrack.rest(track: ModeHoldTrack, bots: bool) -> ui.Rect {
+    let x = if bots { track.bots.x + 4.0 } else { track.code.x + 3.0 }
+    ui.Rect.new(x, track.code.y + 4.0, 49.0, 28.0)
+}
+
+priv fn ModeHoldTrack.expect_hold(track: ModeHoldTrack, app: SidebarTest, bots: bool) {
+    let face = track.rest(bots)
+    let lens = track.surface(app)
+    assert lens.w == 67.0 && lens.h == 44.0
+    assert lens.x + lens.w * 0.5 == face.x + face.w * 0.5
+    assert lens.y == track.code.y - 4.0 && lens.bottom() == track.code.bottom() + 4.0
+}
+
+test "mode hold grows around the pressed face even when pressing off center on the unselected segment" {
+    for drawer in [false, true] {
+        let app = mode_drag_scene(picker_workspace(), drawer)
+        let track = mode_hold_track(app)
+        assert track.surface(app) == track.rest(false)
+        for bots in [false, true] {
+            let start = if bots { 1750u64 } else { 0u64 }
+            let hit = if bots { track.bots } else { track.code }
+            let x = hit.x + 9.0
+            let y = hit.y + 12.0
+            app.input(.Move { x, y })
+            app.input(.Down { x, y })
+            app.strip_tick(start + 80)
+            let rising = track.surface(app)
+            assert rising.w > 49.0 && rising.h > 28.0
+            app.strip_tick(start + 600)
+            let middle = track.surface(app)
+            let resting = track.rest(bots)
+            assert (middle.x + middle.w * 0.5 - resting.x - resting.w * 0.5).abs() < 0.025
+            app.strip_tick(start + 950)
+            assert !app.state.bots
+            track.expect_hold(app, bots)
+
+            app.release_mode(x, y)
+            app.strip_tick(start + 1200)
+            let falling = track.surface(app)
+            assert falling.h < 28.3 && falling.w < 49.3
+            app.strip_tick(start + 1750)
+            assert app.state.bots == bots
+            assert track.surface(app) == track.rest(bots)
+        }
+    }
+}
+
+test "mode hold tracks across the seam at full size and shrinks onto the released mode" {
+    let app = mode_drag_scene(picker_workspace())
+    let track = mode_hold_track(app)
+    let y = track.code.y + 18.0
+    app.press_mode(sidebar_mode_button(.Closed, false))
+    app.input(.Move { x: track.code.x, y })
+    app.strip_tick(600)
+    assert track.surface(app) == ui.Rect.new(track.code.x - 33.5, track.code.y - 4.0, 67.0, 44.0)
+    app.move_to(sidebar_mode_button(.Closed, true))
+    app.strip_tick(1200)
+    track.expect_hold(app, true)
+    assert !app.state.bots
+
+    app.release_mode(track.bots.x + 28.0, y)
+    app.strip_tick(2000)
+    assert app.state.bots && track.surface(app) == track.rest(true)
+}
+
+test "mode hold overspill above and below Bots stays outside the release target" {
+    for above in [false, true] {
+        let app = mode_drag_scene(picker_workspace())
+        let track = mode_hold_track(app)
+        app.drag_across_modes()
+        app.strip_tick(600)
+        let x = track.bots.x + 28.0
+        let y = if above { track.bots.y - 2.0 } else { track.bots.bottom() + 2.0 }
+        assert track.surface(app).contains(x, y)
+        app.release_mode(x, y)
+        app.strip_tick(1400)
+        assert !app.state.bots && track.surface(app) == track.rest(false)
+    }
+}
+
+test "mode hold returns to Code on pointer cancellation or Escape before mouse up" {
+    for escape in [false, true] {
+        let app = mode_drag_scene(picker_workspace())
+        let track = mode_hold_track(app)
+        app.drag_across_modes()
+        app.strip_tick(600)
+        assert track.surface(app).h > 28.0
+        if escape { app.input(.Key { key: .Escape }) }
+        else { app.input(.Cancel) }
+        app.strip_tick(1400)
+        assert track.surface(app) == track.rest(false)
+        app.release_mode(track.bots.x + 28.0, track.bots.y + 18.0)
+        app.strip_tick(2200)
+        assert !app.state.bots && track.surface(app) == track.rest(false)
+    }
+}
+
+test "mode hold ends when a key switches modes and the old pointer cannot reclaim Code" {
+    let app = mode_drag_scene(picker_workspace())
+    let track = mode_hold_track(app)
+    let code = sidebar_mode_button(.Closed, false)
+    app.input(.Focus { id: code })
+    app.press_mode(code)
+    app.strip_tick(600)
+    assert track.surface(app).h > 28.0
+    app.input(.Key { key: .Left })
+    app.strip_tick(1400)
+    assert app.state.bots && track.surface(app) == track.rest(true)
+    app.move_to(code)
+    app.release_mode(track.code.x + 28.0, track.code.y + 18.0)
+    app.strip_tick(2200)
+    assert app.state.bots && track.surface(app) == track.rest(true)
+}
+
+test "mode hold drops only the glass when transparency is reduced during a drag" {
+    let app = mode_drag_scene(picker_workspace())
+    let track = mode_hold_track(app)
+    app.press_mode(sidebar_mode_button(.Closed, false))
+    app.strip_tick(950)
+    track.expect_hold(app, false)
+    app.state.reduce_transparency = true
+    app.scene.invalidate()
+    app.move_to(sidebar_mode_button(.Closed, true))
+    assert track.surface(app) == track.rest(true)
+    let style = app.style(mode_lens_surface())
+    assert style.glass is .Flat && style.bg is .Some(fill) && fill.a == 1.0
+    assert !app.state.bots
+    app.release_mode(track.bots.x + 28.0, track.bots.y + 18.0)
+    app.strip_tick(1900)
+    assert app.state.bots && track.surface(app) == track.rest(true)
+}
+
+test "mode hold never swells during keyboard travel in either direction" {
+    let app = mode_drag_scene(picker_workspace())
+    let track = mode_hold_track(app)
+    app.input(.Focus { id: sidebar_mode_button(.Closed, false) })
+    for bots in [true, false] {
+        let start = if bots { 0u64 } else { 800u64 }
+        app.input(.Key { key: if bots { ui.KeyIn.Left } else { ui.KeyIn.Right } })
+        assert app.state.bots == bots
+        for ms in [40u64, 80u64, 160u64] {
+            app.strip_tick(start + ms)
+            let lens = track.surface(app)
+            assert lens.x > track.rest(true).x && lens.x < track.rest(false).x
+            assert lens.w == 49.0 && lens.h == 28.0 && lens.y == track.code.y + 4.0
+        }
+        app.strip_tick(start + 800)
+        assert track.surface(app) == track.rest(bots)
+    }
+}
+
+test "mode hold with Reduced Motion follows the pointer immediately at resting size" {
+    let app = mode_drag_scene(picker_workspace())
+    app.scene.prefer(.Reduced)
+    let track = mode_hold_track(app)
+    app.press_mode(sidebar_mode_button(.Closed, false))
+    app.strip_tick(80)
+    assert track.surface(app) == track.rest(false)
+    app.strip_tick(600)
+    assert track.surface(app) == track.rest(false)
+    app.move_to(sidebar_mode_button(.Closed, true))
+    assert !app.state.bots && track.surface(app) == track.rest(true)
+    app.strip_tick(1200)
+    assert track.surface(app) == track.rest(true)
+    app.release_mode(track.bots.x + 28.0, track.bots.y + 18.0)
+    assert app.state.bots && track.surface(app) == track.rest(true)
+}

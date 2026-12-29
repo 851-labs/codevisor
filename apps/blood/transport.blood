@@ -297,6 +297,11 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         }
         if now >= next_appearance {
             next_appearance = now + 500000000u64
+            let opaque = SystemAppearance.reduce_transparency() == 1
+            if opaque != state.reduce_transparency {
+                state.reduce_transparency = opaque
+                scene.invalidate()
+            }
             let reduce = SystemAppearance.reduce_motion() == 1
             if reduce != state.pulse.reduced {
                 state.pulse.reduced = reduce

@@ -1,10 +1,12 @@
 namespace codevisor
 
-priv const GRAB_RISE: motion.Spring = motion.Spring { duration: 0.165, bounce: 0.12 }
-priv const GRAB_RELEASE: motion.Spring = motion.Spring { duration: 0.245, bounce: 0.05 }
-priv const GRAB_TRACK: motion.Spring = motion.Spring { duration: 0.095, bounce: 0.0 }
-priv const GRAB_TRAIL: motion.Spring = motion.Spring { duration: 0.155, bounce: 0.0 }
+priv const LENS_RAISE: motion.Spring = motion.Spring { duration: 0.25, bounce: 0.0 }
+priv const LENS_SEEK: motion.Spring = motion.Spring { duration: 0.35, bounce: 0.0 }
+priv const LENS_SETTLE: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
+priv const LENS_OVERSCAN: f32 = 16.0
 
+@derive(Copy) struct LensPreferences { reduced: bool, opaque: bool }
+@derive(Copy) struct SelectionGrab { origin: f32, center: f32 }
 @derive(Copy) struct SelectionLens {
     center: f32
     lift: f32
@@ -12,42 +14,95 @@ priv const GRAB_TRAIL: motion.Spring = motion.Spring { duration: 0.155, bounce: 
     pressed: bool
 }
 
-fn selection_lens(mut v: ui.View<Msg>, selected: f32, pointer: Option<f32>, reduced: bool) -> SelectionLens {
+priv fn follow_selection(mut v: ui.View<Msg>, name: str, value: f32, spring: motion.Spring) -> f32 {
+    v.spring(name, value, motion.Token { enter: spring, exit: spring })
+}
+
+fn selection_lens(mut v: ui.View<Msg>, selected: f32, pointer: Option<SelectionGrab>, prefs: LensPreferences) -> SelectionLens {
+    let opaque = prefs.opaque
     let pref = v.springs.pref
-    let quiet = reduced || pref != .Full || v.now_ns == 0
+    let quiet = prefs.reduced || pref != .Full || v.now_ns == 0
     if quiet { v.springs.pref = .Instant }
-    let target = if pointer is .Some(x) { x } else { selected }
+    let origin = if pointer is .Some(p) { p.origin } else { selected }
+    let distance = if pointer is .Some(p) { p.center - p.origin } else { 0.0f32 }
     let pressed = pointer is .Some
-    let lead = if pressed { GRAB_TRACK } else { GRAB_RELEASE }
-    let lag = if pressed { GRAB_TRAIL } else { motion.Spring { duration: 0.295, bounce: 0.0 } }
-    let travel = v.spring("selection-center", target, motion.Token { enter: lead, exit: lead })
-    let trail = v.spring("selection-trail", target, motion.Token { enter: lag, exit: lag })
-    let lift = v.spring("selection-lift", if pressed && !quiet { 1.0 } else { 0.0 },
-        motion.Token { enter: GRAB_RISE, exit: GRAB_RELEASE })
+    let rise = if origin == selected { LENS_RAISE } else { LENS_SEEK }
+    if opaque { v.springs.pref = .Instant }
+    let lift = v.spring("selection-lift", if pressed && !quiet && !opaque { 1.0 } else { 0.0 },
+        motion.Token { enter: rise, exit: LENS_RAISE })
+    if !quiet { v.springs.pref = pref }
+    let from = follow_selection(mut v, "selection-origin", origin, if pressed { LENS_SEEK } else { LENS_SETTLE })
+    let elastic = motion.Spring { duration: 0.35, bounce: 0.15 }
+    let lag = follow_selection(mut v, "selection-lag", distance, elastic)
+    let lead = follow_selection(mut v, "selection-lead", distance, LENS_SETTLE)
+    let stretch = if pressed && !quiet && !opaque {
+        let along = if distance < 0.0 { lag - lead } else { lead - lag }
+        std.num.clamp(along * 0.061, -0.05, 0.05)
+    } else { 0.0f32 }
+    let target = if pressed { from + distance } else { selected }
+    if pressed { v.springs.pref = .Instant }
+    let center = follow_selection(mut v, "selection-center", target, LENS_SETTLE)
     v.springs.pref = pref
-    SelectionLens {
-        center: travel, lift: std.num.clamp(lift, 0.0, 1.04)
-        stretch: std.num.min((travel - trail).abs() * 0.44, 6.0), pressed
-    }
+    SelectionLens { center, lift: std.num.clamp(lift, 0.0, 1.0), stretch, pressed }
 }
 
 fn SelectionLens.frame(lens: SelectionLens, track: ui.Size, face: ui.Size) -> ui.Rect {
-    let w = std.num.min(track.w, face.w + lens.lift * 7.0 + lens.stretch)
-    let h = std.num.min(track.h, face.h + lens.lift * 7.0)
-    let x = std.num.clamp(lens.center - w * 0.5, 0.0, track.w - w)
-    ui.Rect.new(x, (track.h - h) * 0.5, w, h)
+    let w = (face.w + lens.lift * (face.h * 0.5 + 4.0)) * (1.0 + lens.stretch)
+    let h = (face.h + lens.lift * (face.h * 0.5 + 2.0)) * (1.0 - lens.stretch * 1.28)
+    let edge = (track.h - face.h + face.w) * 0.5
+    let middle = std.num.clamp(lens.center, edge, track.w - edge)
+    ui.Rect.new(middle - w * 0.5, (track.h - h) * 0.5, w, h)
 }
 
+priv fn track_ink(c: Palette) -> ui.Color {
+    ink(c.panel).over_srgb(ink(c.label), if c.dark { 0.089 } else { 0.037 })
+}
+
+fn lens_fill(c: Palette) -> ui.Color {
+    track_ink(c).over_srgb(ink(c.label), if c.dark { 0.15 } else { 0.123 })
+}
+
+fn selection_track(mut v: ui.View<Msg>, c: Palette, density: f32) -> ToolbarPlate {
+    let edge = v.style(ui.Style {
+        corners: .Capsule, bg: .Some(ui.Color.from_rgb(0, (if c.dark { 0.51 } else { 0.245 }) / std.num.max(1.0, density)))
+        shadow_alpha: if c.dark { 0.035 } else { 0.046 }, shadow_blur: 6.0, shadow_dy: 2.0
+    })
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(track_ink(c)) })
+    ToolbarPlate { rim: edge, surface: track, panel: true }
+}
+
+priv fn SelectionLens.refract(lens: SelectionLens, mut v: ui.View<Msg>, c: Palette, track: ui.Size, frame: ui.Rect) {
+    if lens.lift <= 0.001 { return }
+    let magnify = lens.magnification()
+    let inside = v.style(ui.Style { corners: .Capsule, clip_children: true, bg: .Some(ink(c.panel).scale_alpha(lens.lift)) })
+    let w = track.w * magnify
+    let h = track.h * magnify
+    let center = frame.x + frame.w * 0.5
+    let pad = ui.Insets { left: w - center * magnify }
+    let base = track_ink(c).over_srgb(ink(c.label), if c.dark { 0.032 } else { 0.016 })
+    let plate = v.style(ui.Style { bg: .Some(base.scale_alpha(lens.lift)), corners: .Capsule })
+    let zone = ui.Box {
+        w: .Fixed(frame.w), h: .Fixed(frame.h), align: .Center, justify: .Center, style: inside
+    }
+    v.col("refraction", zone) { mut v =>
+        v.col("project", ui.Box { w: .Fixed(w * 2.0), h: .Fixed(h), pad }) { mut v =>
+            v.rect("track", ui.Box { w: .Fixed(w), h: .Fixed(h), style: plate })
+        }
+    }
+}
+
+fn SelectionLens.magnification(lens: SelectionLens) -> f32 { 1.0 + lens.lift * 0.10 }
+
 priv fn SelectionLens.surface(lens: SelectionLens, c: Palette, density: f32) -> ui.Style {
-    let light = std.num.min(1.0, lens.lift + lens.stretch * 0.06)
+    let light = lens.lift
     let tint = if lens.pressed && lens.lift == 0.0 { 0.06f32 } else { 0.0f32 }
-    let base = ink(c.segment).over_srgb(ink(c.label), tint)
+    let base = lens_fill(c).over_srgb(ink(c.label), tint)
     if light < 0.001 { return ui.Style { corners: .Capsule, bg: .Some(base) } }
-    let fill = base.over_srgb(ink(c.surface), light * 0.28).scale_alpha(1.0 - 0.36 * light)
+    let fill = base.over_srgb(ink(c.surface), light * 0.28).scale_alpha(1.0 - 0.93 * light)
     let rim = ui.GlassRim {
-        width: 1.0 / std.num.max(1.0, density), glow_spread: 7.0
-        glow: if c.dark { 0.032 * light } else { 0.085 * light }
-        sheen: 0.86, corner: 0.94, prism: 0.085 * light, wash: 0.016 * light
+        width: 1.0 / std.num.max(1.0, density), glow_spread: 8.0
+        glow: if c.dark { 0.046 * light } else { 0.072 * light }
+        sheen: 0.81, corner: 0.94, prism: 0.012 * light, wash: 0.014 * light
     }
     ui.Style {
         corners: .Capsule, glass: .Surface, glass_rim: .Some(rim), bg: .Some(fill)
@@ -55,19 +110,22 @@ priv fn SelectionLens.surface(lens: SelectionLens, c: Palette, density: f32) -> 
     }
 }
 
-fn SelectionLens.draw(lens: SelectionLens, mut v: ui.View<Msg>, c: Palette, density: f32, frame: ui.Rect) {
-    let pad = ui.Insets { top: frame.y, left: frame.x }
-    v.stack("lens", ui.Box { h: .Fill, pad }) { mut v =>
-        let box = ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h) }
-        if lens.lift > 0.001 {
+fn SelectionLens.draw(lens: SelectionLens, mut v: ui.View<Msg>, c: Palette, density: f32, track: ui.Size, frame: ui.Rect) {
+    let pad = ui.Insets { top: LENS_OVERSCAN + frame.y, left: LENS_OVERSCAN + frame.x }
+    let field = ui.Box { w: .Fixed(track.w + LENS_OVERSCAN * 2.0), h: .Fixed(track.h + LENS_OVERSCAN * 2.0), pad }
+    v.col("optics", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.stack("lens", field) { mut v =>
+            let box = ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h) }
             let shadow = v.style(ui.Style {
-                corners: .Capsule, bg: .Some(ui.Color.from_rgb(c.segment, 0.01))
-                shadow_alpha: 0.22 * lens.lift, shadow_blur: 5.0, shadow_dy: 2.0 * lens.lift
+                corners: .Capsule, bg: .Some(ui.Color.from_rgb(c.segment, 0.001))
+                shadow_alpha: 0.09 + 0.19 * lens.lift, shadow_blur: 2.0 + 4.0 * lens.lift
+                shadow_dy: 0.5 + 2.0 * lens.lift
             })
             v.rect("shadow", ui.Box { style: shadow, ..box })
+            lens.refract(mut v, c, track, frame)
+            let style = v.style(lens.surface(c, density))
+            v.rect("surface", ui.Box { style, ..box })
         }
-        let style = v.style(lens.surface(c, density))
-        v.rect("surface", ui.Box { style, ..box })
     }
     v.decorative()
 }
@@ -80,19 +138,19 @@ fn SelectionLens.draw(lens: SelectionLens, mut v: ui.View<Msg>, c: Palette, dens
     color: ui.Color
 }
 
-fn SelectionTitle.paint(title: SelectionTitle, mut v: ui.View<Msg>, value: str, start: f32, end: f32, lift: f32) {
-    if start > 0.0 { title.band(mut v, value, 0.0, start, false, lift) }
-    title.band(mut v, value, start, end, true, lift)
-    if end < title.width { title.band(mut v, value, end, title.width, false, lift) }
+fn SelectionTitle.paint(title: SelectionTitle, mut v: ui.View<Msg>, value: str, start: f32, end: f32, scale: f32) {
+    if start > 0.0 { title.band(mut v, value, 0.0, start, false, scale) }
+    title.band(mut v, value, start, end, true, scale)
+    if end < title.width { title.band(mut v, value, end, title.width, false, scale) }
 }
 
-priv fn SelectionTitle.band(title: SelectionTitle, mut v: ui.View<Msg>, value: str, left: f32, right: f32, inside: bool, lift: f32) {
+priv fn SelectionTitle.band(title: SelectionTitle, mut v: ui.View<Msg>, value: str, left: f32, right: f32, inside: bool, scale: f32) {
     let clip = v.style(ui.Style { clip_children: true })
     let band = ui.Box { w: .Fixed(right - left), h: .Fill, style: clip }
     let key = if inside { "inside" } else if left == 0.0 { "leading" } else { "trailing" }
     v.col(key, band) { mut v =>
         let face = if inside { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
-        let size = if inside { title.size + lift * 0.65 } else { title.size }
+        let size = if inside { title.size * scale } else { title.size }
         let font = ui.Font.sized(size, face)
         let w = v.measure_text(value, font)
         let x = (title.width - w) * 0.5 + title.bias - left

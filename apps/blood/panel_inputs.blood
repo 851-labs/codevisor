@@ -18,12 +18,13 @@ fn sidebar_mode(s: State, mut v: ui.View<Msg>) {
     let height = MODE_TRACK.h + 2.0
     let box = ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(1.0) }
     v.stack("mode", box) { mut v =>
-        let plate = toolbar_plate(s.colors, mut v, true, MODE_TRACK.h, s.density)
+        let plate = selection_track(mut v, s.colors, s.density)
         plate.button(mut v, width, height)
         v.decorative()
-        let lens = selection_lens(mut v, mode_center(s.bots), mode_pointer(s), s.pulse.reduced)
+        let prefs = LensPreferences { reduced: s.pulse.reduced, opaque: s.reduce_transparency }
+        let lens = selection_lens(mut v, mode_center(s.bots), mode_pointer(s), prefs)
         let frame = lens.frame(MODE_TRACK, MODE_FACE)
-        lens.draw(mut v, s.colors, s.density, frame)
+        lens.draw(mut v, s.colors, s.density, MODE_TRACK, frame)
         v.row("segments", ui.Box.fill()) { mut v =>
             mode_option(s, true, lens, frame, mut v)
             mode_option(s, false, lens, frame, mut v)
@@ -69,14 +70,14 @@ priv fn mode_face(s: State, title: str, bots: bool, lens: SelectionLens, frame: 
     if end > start && end - start < MODE_FACE.w {
         let style = SelectionTitle { width: MODE_FACE.w, height: MODE_FACE.h, bias, size: 13.0, color: ink(s.colors.label) }
         v.row("face", ui.Box { h: .Fill }) { mut v =>
-            style.paint(mut v, title, start, end, lens.lift)
+            style.paint(mut v, title, start, end, lens.magnification())
         }
         return
     }
     let pad = ui.Insets { left: bias * 2.0 }
     v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad }) { mut v =>
         let weight = if end > start { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
-        let size = if end > start { 13.0 + lens.lift * 0.65 } else { 13.0 }
+        let size = if end > start { 13.0 * lens.magnification() } else { 13.0 }
         label(mut v, "name", title, size, weight, s.colors.label)
     }
 }

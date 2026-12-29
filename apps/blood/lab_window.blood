@@ -54,6 +54,7 @@ priv fn open_lab_window(spec: LabSpec, dark: bool, output: bool) -> Option<LabWi
 
     let lab = Lab { page, reduced: !output && SystemAppearance.reduce_motion() == 1 }
     lab.app.colors = palette(dark)
+    lab.app.reduce_transparency = !output && SystemAppearance.reduce_transparency() == 1
     lab.app.density = spec.scale.to_f32()
     let scene = ui.Scene.new<Msg>(width, height)
     if output || lab.reduced { scene.prefer(.Instant) }

@@ -1,0 +1,71 @@
+namespace codevisor
+
+@derive(Copy) priv struct LensSample { dark: bool, held: bool, x: f32 }
+
+priv fn draw_lens_sample(sample: LensSample, mut v: ui.View<Msg>) {
+    let c = palette(sample.dark)
+    let back = v.style(ui.Style { bg: .Some(ink(if sample.held { 0xff00ff } else { c.panel })) })
+    v.stack("sample", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: back }) { mut v =>
+        if !sample.held {
+            let track = selection_track(mut v, c, 1.0)
+            track.button(mut v, 114.0, 38.0)
+        }
+        let lift: f32 = if sample.held { 1.0 } else { 0.0 }
+        let lens = SelectionLens { center: sample.x, lift, stretch: 0.0, pressed: sample.held }
+        lens.draw(mut v, c, 1.0, MODE_TRACK, lens.frame(MODE_TRACK, MODE_FACE))
+    }
+}
+
+priv fn sample_lens(mut window: ui.Window, sample: LensSample, mut pixels: [u8]) needs { ui.WindowHost } {
+    let scene = ui.Scene.new<Msg>(144.0, 68.0)
+    let kind = scene.step_host_with(sample, mut window, draw_lens_sample)
+    let _ = window.present_offscreen(mut scene, kind, false)
+    assert window.read_pixels(mut pixels) == pixels.len
+}
+
+priv fn lens_green(pixels: [u8], x: u64, y: u64) -> u8 {
+    pixels[(y * 144 + x) * 4 + 1]
+}
+
+test "mode pixels distinguish the settled selection in both appearances" {
+    provide { ui.WindowHost } {
+        let window = ui.Window.open(144.0, 68.0, "Mode track", .Light, ui.SurfaceMode.Headless { scale: .Scale1x })
+        defer window.close()
+        assert window.is_open() && window.pixel_size().byte_len() == 144 * 68 * 4
+        let pixels = Vec.filled<u8>(144 * 68 * 4, 0)
+        for dark in [false, true] {
+            for bots in [false, true] {
+                let sample = LensSample { dark, held: false, x: mode_center(bots) }
+                sample_lens(mut window, sample, mut pixels)
+                let lit = lens_green(pixels, if bots { 44 } else { 99 }, 34).to_u64()
+                let dim = lens_green(pixels, if bots { 99 } else { 44 }, 34).to_u64()
+                if dark { assert lit >= dim + 24 } else { assert dim >= lit + 24 }
+            }
+        }
+    }
+}
+
+test "mode pixels keep both ends of a held capsule smooth at the seam and either stop" {
+    provide { ui.WindowHost } {
+        let window = ui.Window.open(144.0, 68.0, "Held mode", .Light, ui.SurfaceMode.Headless { scale: .Scale1x })
+        defer window.close()
+        assert window.is_open() && window.pixel_size().byte_len() == 144 * 68 * 4
+        let pixels = Vec.filled<u8>(144 * 68 * 4, 0)
+        for dark in [false, true] {
+            for center in [28.5f32, 56.0f32, 83.5f32] {
+                let sample = LensSample { dark, held: true, x: center }
+                sample_lens(mut window, sample, mut pixels)
+                for y in 0..68u64 {
+                    let dy = y.to_f32() + 0.5 - 34.0
+                    for x in 0..144u64 {
+                        let dx = std.num.max(0.0f32, (x.to_f32() + 0.5 - center - 16.0).abs() - 11.5)
+                        let d = dx * dx + dy * dy
+                        let green = lens_green(pixels, x, y)
+                        if d <= 21.0 * 21.0 { assert green >= 24 }
+                        if d >= 23.0 * 23.0 { assert green <= 4 }
+                    }
+                }
+            }
+        }
+    }
+}
