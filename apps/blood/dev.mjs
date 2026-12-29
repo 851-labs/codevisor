@@ -4,10 +4,10 @@ import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { frameEnvironment } from "../desktop/dev-settings.mjs"
 import { filePalette, harnessArt, pageArt } from "./artwork.mjs"
 import { buildSyntax, nativeBuildEnv } from "./build-syntax.mjs"
 import { developmentBundleId, parseBuildArgs, testClient } from "./dev-build.mjs"
+import { frameEnvironment } from "./dev-settings.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { connectionChoice } from "./mac/choice.mjs"
 import { playgroundOptions, playgroundPlan, runPlayground } from "./playground.mjs"
@@ -114,7 +114,7 @@ if (command === "test") {
       const { buildWindowsPreview } = await import("./ci/icon.mjs")
       buildWindowsPreview(binary, compileTo)
     } else compileTo(binary)
-    const { syntaxNotices } = await import("../desktop/syntax/grammars.mjs")
+    const { syntaxNotices } = await import("./syntax/grammars.mjs")
     const resources =
       process.platform === "darwin"
         ? join(output, "Codevisor Blood.app/Contents/Resources")

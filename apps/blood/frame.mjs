@@ -2,16 +2,16 @@ import { spawnSync } from "node:child_process"
 import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
-import { newProjectOption, validateNewProject } from "../desktop/dev-frame-add-project.mjs"
-import { checkHoverBounds, frameHover } from "../desktop/dev-frame-hover.mjs"
-import { paletteOptions, validatePaletteQuery } from "../desktop/dev-frame-palette.mjs"
+import { newProjectOption, validateNewProject } from "./dev-frame-add-project.mjs"
+import { checkHoverBounds, frameHover } from "./dev-frame-hover.mjs"
+import { paletteOptions, validatePaletteQuery } from "./dev-frame-palette.mjs"
 import {
   frameEnvironment,
   settingsDisplay,
   settingsOptions,
   settingsTargets
-} from "../desktop/dev-settings.mjs"
-import { frameVariants } from "../desktop/dev-variants.mjs"
+} from "./dev-settings.mjs"
+import { frameVariants } from "./dev-variants.mjs"
 import {
   commandBots,
   frameActions,

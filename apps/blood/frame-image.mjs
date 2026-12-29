@@ -1,4 +1,4 @@
-import { validateFlags } from "../desktop/dev-settings.mjs"
+import { validateFlags } from "./dev-settings.mjs"
 import { openFolder, sharedFlags, singleFlag } from "./frame-actions.mjs"
 import { selectedTab } from "./launch-tab.mjs"
 import { pixels } from "./picture-wire.mjs"

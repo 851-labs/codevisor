@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { parseFrameArgs } from "../desktop/dev-settings.mjs"
 import { sessionId } from "./delivery-fixture.mjs"
+import { parseFrameArgs } from "./dev-settings.mjs"
 import { frameData, frameOptions, frameWorktree } from "./frame.mjs"
 
 const fileId = "file:1B987EAC-4B57-4EE4-ADA9-FBF76A85DC12"

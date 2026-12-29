@@ -3,10 +3,10 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 
-import { syntaxNotices } from "../../desktop/syntax/grammars.mjs"
 import { buildSyntax, nativeBuildEnv } from "../build-syntax.mjs"
 import { connectedPlist, licenseFiles } from "../ci/stage.mjs"
 import { buildPlan } from "../dev-build.mjs"
+import { syntaxNotices } from "../syntax/grammars.mjs"
 import { appSources } from "./app-source.mjs"
 import { buildReader } from "./build-reader.mjs"
 import { testHost } from "./host-tests.mjs"

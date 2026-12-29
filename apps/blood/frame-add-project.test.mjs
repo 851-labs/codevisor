@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { parseFrameArgs } from "../desktop/dev-settings.mjs"
+import { parseFrameArgs } from "./dev-settings.mjs"
 import { frameData, frameOptions, frameWorktree } from "./frame.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { worktree } from "./worktree.mjs"

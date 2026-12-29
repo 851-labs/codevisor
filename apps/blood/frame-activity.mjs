@@ -1,5 +1,5 @@
-import { validateFlags } from "../desktop/dev-settings.mjs"
 import { activityTarget } from "./activity.mjs"
+import { validateFlags } from "./dev-settings.mjs"
 import { sharedFlags } from "./frame-actions.mjs"
 
 const allowed = new Set([

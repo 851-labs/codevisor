@@ -10,7 +10,7 @@ import {
 } from "node:fs"
 import { basename, dirname, extname, join, resolve } from "node:path"
 
-import { frameEnvironment } from "../desktop/dev-settings.mjs"
+import { frameEnvironment } from "./dev-settings.mjs"
 import { launchPacket } from "./typography.mjs"
 
 export const playgroundOptions = {

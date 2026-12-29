@@ -1,4 +1,4 @@
-#include "../desktop/syntax/syntax.cpp"
+#include "./syntax/syntax.cpp"
 
 extern "C" uint64_t codevisor_prepare_syntax(uint64_t fence, const uint8_t *name, uint64_t length) {
   if (fence > 1) return 0;
