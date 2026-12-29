@@ -1,4 +1,4 @@
-export function discoverModels(load) {
+export function discoverModels(load, { eager = true } = {}) {
   const route = "@models"
   let result
   let generation = 0
@@ -14,7 +14,7 @@ export function discoverModels(load) {
       }
     )
   }
-  begin()
+  if (eager) begin()
   function lookup() {
     if (!result) begin()
     const reply = result

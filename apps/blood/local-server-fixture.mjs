@@ -40,7 +40,9 @@ export async function localServer(t, { rename, routes = {} } = {}) {
   const files = []
   const prompts = []
   const unexpected = []
+  const requests = []
   const server = createServer((req, res) => {
+    requests.push(req.method + " " + req.url)
     const url = new URL(req.url, "http://localhost")
     const respond = (code, value) => {
       res.writeHead(code, { "Content-Type": "application/json" })
@@ -119,5 +121,5 @@ export async function localServer(t, { rename, routes = {} } = {}) {
   const record = JSON.stringify({ port: server.address().port, pid: process.pid, bootId })
   for (const name of ["server-port.json", "server-startup.json"])
     await writeFile(join(folder, name), record)
-  return { root, files, prompts, detail, pages }
+  return { root, files, prompts, detail, pages, requests }
 }

@@ -5,9 +5,9 @@ export function validId(value) {
   return typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value)
 }
 
-function validAddress(record) {
+export function validAddress(record) {
   return (
-    Number.isInteger(record.port) && record.port >= 1 && record.port <= 65535 && validBoot(record)
+    Number.isInteger(record?.port) && record.port >= 1 && record.port <= 65535 && validBoot(record)
   )
 }
 
@@ -21,14 +21,17 @@ function validBoot(record) {
 }
 
 export function acceptsBoot(record, health, info) {
+  return health?.serviceManaged !== true && matchesReadyBoot(record, health, info)
+}
+
+export function matchesReadyBoot(record, health, info) {
   return (
     validAddress(record) &&
-    health.ok === true &&
-    health.serviceManaged !== true &&
+    health?.ok === true &&
     health.database === "ready" &&
     health.bootId === record.bootId &&
     health.processId === record.pid &&
-    info.kind === "local" &&
+    info?.kind === "local" &&
     validId(info.id) &&
     validId(info.machineId) &&
     Boolean(info.version) &&
@@ -58,7 +61,7 @@ export function worktreeRecord(repo) {
   return port
 }
 
-function sameBoot(port, other) {
+export function sameBoot(port, other) {
   return other.pid === port.pid && other.bootId === port.bootId
 }
 

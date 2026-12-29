@@ -14,6 +14,7 @@ fn bot_form_note(b: BotForm) -> str {
 }
 
 fn bot_form_view(s: State, mut v: ui.View<Msg>) {
+    if browsing(s) { bot_form_unavailable(s, mut v); return }
     let b = s.bot_form
     let width = std.num.min(460.0, v.width() - 16.0)
     let small = v.height() < 450.0
@@ -64,6 +65,27 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     }
     if b.panel is .Some(panel) { mascot_panel(s.colors, panel, mut v) }
     else if b.picker != .None { bot_menu_view(s, mut v) }
+}
+
+priv fn bot_form_unavailable(s: State, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let backdrop = sheet_backdrop(c, mut v)
+    let style = setup_sheet_style(c, mut v)
+    let width = std.num.min(340.0, v.width() - 16.0)
+    let sheet = ui.Box { w: .Fixed(width), align: .Center, pad: ui.Insets.all(20.0), gap: 12.0, style }
+    v.col("bot-form", ui.Box { h: .Fill, align: .Center, justify: .Center, style: backdrop }) { mut v =>
+        v.key(.Escape, ui.Mods {}, s.bot_form.message(.Cancel))
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, s.bot_form.message(.Cancel))
+        v.col("sheet", sheet) { mut v =>
+            v.describe_dialog()
+            v.describe_pane_title("New Bot")
+            label(mut v, "title", "New Bot", 15.0, ui.FACE_BOLD, c.primary)
+            v.describe_heading()
+            label(mut v, "notice", "You can’t create bots in read-only mode.", 13.0, ui.FACE_REGULAR, c.secondary_label)
+            v.describe_live_polite()
+            sheet_pill(c, "cancel", "Close", 70.0, .Primary, !s.bot_form.saving, s.bot_form.message(.Cancel), mut v)
+        }
+    }
 }
 
 priv fn bot_target_button(mut v: ui.View<Msg>, title: str, move msg: Msg) {

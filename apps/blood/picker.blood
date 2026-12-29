@@ -36,7 +36,12 @@ fn config_picker(menu: Menu) -> bool {
     menu == .Models || menu == .Parameters
 }
 
+priv fn picker_blocked(s: State, menu: Menu) -> bool {
+    browsing(s) && (config_picker(menu) || menu == .Attach)
+}
+
 fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
+    if picker_blocked(s, menu) { return }
     if menu == .SidebarOptions || menu == .Pane || menu == .BotEditor || menu == .AddProject { return }
     if s.opening is .Some && menu != .File && menu != .Attach { return }
     if menu == .Attach && !can_pick(s, s.active_draft) { return }
@@ -104,6 +109,13 @@ priv fn attachment_trigger(s: State) -> ui.Id {
 fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if s.menu == .File { return place_file_menu(mut s, mut scene) }
     if !has_picker(s.menu) { return false }
+    if picker_blocked(s, s.menu) {
+        s.menu = .Closed
+        s.picker = Picker {}
+        if editable(s, s.active_draft, .None) { let _ = scene.eph.focus_to(draft_id(s.active_draft)) }
+        scene.invalidate()
+        return true
+    }
     let anchor = if s.menu == .Pane {
         scene.rect_of(pane_menu_anchor(s))
     } else if s.menu == .Attach {
@@ -153,6 +165,7 @@ fn preferred_picker(s: State) -> ui.Size {
 }
 
 fn show_picker(s: State, mut v: ui.View<Msg>) {
+    if picker_blocked(s, s.menu) { return }
     let actions: Vec<PaneMenuItem> = if s.menu == .Pane { pane_menu_items(s) } else { [] }
     let preferred = if s.menu == .Pane { pane_menu_size(actions) }
     else if s.menu == .Projects { project_size(s.navigation, mut v) } else { preferred_picker(s) }

@@ -18,6 +18,7 @@ namespace codevisor
 @derive(Copy, Eq) enum Discovery { Offline, Idle, Loading, Ready, Failed }
 
 fn check_models(mut s: State) {
+    if browsing(s) { return }
     if (s.menu != .Models && s.model_hint is .None) || s.bots || (s.workspace is .Some && side_index(s) is .None) { return }
     if s.discovery == .Offline || s.discovery == .Ready || !s.reader.target().is_empty() { return }
     s.discovery = .Loading
@@ -28,7 +29,9 @@ fn check_models(mut s: State) {
 fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.reader.target() != "@models" { return }
     let .Some(reply) = s.reader.reply else { return }
-    if !reply.ok || reply.route != "@models" {
+    if browsing(s) {
+        s.discovery = .Offline
+    } else if !reply.ok || reply.route != "@models" {
         s.discovery = .Failed
     } else if reply.waiting {
         cmds.after(std.time.millis(160), .CheckModels)
@@ -50,6 +53,7 @@ fn harness_index(s: State, id: str) -> Option<u64> {
 }
 
 fn select_model(mut s: State, choice: Choice) {
+    if browsing(s) { return }
     if choice.provider >= s.navigation.catalog.len() { return }
     if choice.model >= s.navigation.catalog[choice.provider].models.len() { return }
     if s.model is .Some(old) && old.provider == choice.provider {
@@ -69,6 +73,10 @@ fn select_model(mut s: State, choice: Choice) {
 }
 
 fn model_controls(s: State, tools: ComposerTools, mut v: ui.View<Msg>) {
+    if browsing(s) {
+        tools.chips(s, "", "", "", .Session, mut v)
+        return
+    }
     let mode = catalog_controls(s)
     let summary = if mode == .Parameters { parameter_summary(s) } else { "" }
     if s.model is .Some(current) {

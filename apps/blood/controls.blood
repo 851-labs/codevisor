@@ -218,6 +218,21 @@ fn window_leading(s: State) -> f32 {
 
 priv const PANEL_BUTTON_SIZE: f32 = 38.0
 priv const FILE_TITLE_GAP: f32 = 19.0
+priv const CONNECTION_SIZE: f32 = 11.0
+
+fn connection_caption(s: State) -> str {
+    if browsing(s) { return "Read-only" }
+    if s.navigation.connection == "interactive" { return "Local" }
+    ""
+}
+
+fn connection_width(caption: str, mut v: ui.View<Msg>) -> f32 {
+    v.measure_text(caption, ui.Font.sized(CONNECTION_SIZE, ui.FACE_REGULAR))
+}
+
+fn connection_label(colors: Palette, caption: str, mut v: ui.View<Msg>) {
+    label(mut v, "connection", caption, CONNECTION_SIZE, ui.FACE_REGULAR, colors.secondary_label)
+}
 
 fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placement: TitlebarPlacement = .Inline) {
     let floating = s.split is .Some(pair) && pair.floating is .Some(card) && card.active(pair) && split_peer(s) is .Some
@@ -227,6 +242,16 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placemen
     let inspector = !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector)
     let style = if placement == .Overlay { v.style(chat_titlebar(s)) } else { ui.StyleId.none() }
     let pad = ui.Insets { left, right: 7.0 }
+    let connection = connection_caption(s)
+    let archived = is_archive(s)
+    let tools = inspector || file
+    let spacer = tools || (!archived && !connection.is_empty())
+    let room = available
+    if !connection.is_empty() {
+        let spacing = if tools { gap } else { 2.0 * gap }
+        room -= connection_width(connection, mut v) + spacing
+    }
+
     v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), style, pad, gap, align: .Center }) { mut v =>
         if placement == .Overlay { titlebar_sides(s, available, mut v) }
         if !visible {
@@ -240,19 +265,20 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placemen
         if file {
             let before = if visible { pad.left } else { window_leading(s) + PANEL_BUTTON_SIZE + FILE_TITLE_GAP }
             let after = file_bar_width(s) + 2.0 * gap + pad.right + if inspector { PANEL_BUTTON_SIZE + gap } else { 0.0 }
-            source_heading(s, title, available - before - after, mut v)
-        } else if is_archive(s) {
+            source_heading(s, title, room - before - after, mut v)
+        } else if archived {
             v.col("heading", ui.Box { align: .Start, pad: ui.Insets { bottom: 1.0 } }) { mut v =>
-                compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, s.colors.title)
+                compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, room - inset, s.colors.title)
                 label(mut v, "subtitle", "Archived", 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
             }
         } else {
             let color: u32 = if s.workspace is .Some { s.colors.title } else { s.colors.primary }
             v.col("heading", ui.Box { w: .Hug, pad: ui.Insets { bottom: 1.0 } }) { mut v =>
-                compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, color)
+                compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, room - inset, color)
             }
         }
-        if inspector || file { v.space() }
+        if spacer { v.space() }
+        if !connection.is_empty() { connection_label(s.colors, connection, mut v) }
         if file { file_controls(s, mut v) }
         if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(s, mut v, .ShowInspector) } }
     }

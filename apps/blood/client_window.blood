@@ -17,22 +17,24 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 n
     let dark = !headless && settings_appearance(settings, SystemAppearance.dark() == 1)
     let live = session == .Connected
     let sample = session == .Preview
-    let title = if sample { "Codevisor Blood Preview" } else { "Codevisor Blood" }
+    let browse = live && launch.navigation.connection == "read-only"
+    let title = if sample { "Codevisor Blood Preview" } else if browse { "Codevisor Blood — Read-only" } else { "Codevisor Blood" }
     let window = ui.Window.open(1280.0, 820.0, title, if dark { .Dark } else { .Light }, mode)
     if !window.is_open() { return 2u8 }
     defer window.close()
     let discovery = match session {
         .Offline => Discovery.Offline
-        .Connected => Discovery.Idle
+        .Connected => if browse { Discovery.Offline } else { Discovery.Idle }
         .Preview => Discovery.Ready
     }
     let scale = window_density(window)
     let state = initial(mut window, move launch.navigation, discovery, dark, scale)
     state.demonstration = sample
-    state.attachments.enabled = live
-    state.inspection.enabled = live || sample
+    state.attachments.enabled = live && !browse
+    state.inspection.enabled = (live && !browse) || sample
     state.automatic_appearance = follows_system(settings)
     state.settings = move settings
+    if browse && (!launch.assets.is_empty() || !launch.harness.is_empty() || !launch.model.is_empty() || !launch.effort.is_empty()) { return 3u8 }
     if !preset(mut state, launch.harness, launch.model, launch.effort) { return 3u8 }
     if launch.page is .Some(page) && ((!live && !sample) || !place_page(mut state, page)) { return 3u8 }
     for file in launch.assets {

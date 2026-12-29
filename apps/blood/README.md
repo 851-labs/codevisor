@@ -205,6 +205,14 @@ Browser and terminal titles come from the launch snapshot. Terminal activity als
 
 Saving edits back to the workspace, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
+## Connect to the local Mac app
+
+Run `node apps/blood/dev.mjs run --local=read-only` to browse workspaces on the server managed by Codevisor on this Mac. Start Codevisor first. Blood checks the local startup records, database owner and server identity. If that server restarts, reopen Blood.
+
+Choose `--local=interactive` to send prompts and make changes to real workspaces. Both modes store Blood preferences in `~/Library/Application Support/Codevisor Blood`. Drafts last until quit. Read-only mode allows local preferences and user-initiated exports but disables server changes, file staging and provider discovery.
+
+These choices are exclusive to the Mac development launcher. They cannot be combined with `--worktree`, `--live`, harness management, tab or model selection, or attachment arguments. The standalone preview stays offline.
+
 ## Open Settings
 
 Use Command-comma or select Settings in the command palette. The separate window remembers its page and history for the session. Use Command-[ and Command-] to go back and forward. Command-W closes Settings. In General, Tab and Shift-Tab follow controls below the fold. Page Up, Page Down, Home and End scroll the form.

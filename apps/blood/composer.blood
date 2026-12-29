@@ -91,6 +91,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
             prompt_view(s, field, layout, "Do something", send, mut v, passive)
             v.spacer("bottom-inset", .Fill, .Fixed(line_pad))
             v.spacer("to-controls", .Fill, .Fixed(gap))
+            if form && passive && browsing(s) { return }
             composer_tools(s, field, layout.width, inset, send, mut v, passive)
         }
     }
@@ -98,6 +99,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
 }
 
 fn composer_ticket(s: State) -> str {
+    if browsing(s) { return "" }
     if side_index(s) is .Some(i) && ready_side(s, i) { return s.navigation.launch.clone() }
     if s.active_draft is .Some(i) && ready_prompt(s, i) && s.reader.reply is .Some(reply) {
         return reply.ticket.clone()
@@ -107,6 +109,7 @@ fn composer_ticket(s: State) -> str {
 }
 
 fn picker_covers_send(s: State) -> bool {
+    if browsing(s) { return false }
     if !has_picker(s.menu) || s.menu == .Pane || s.navigation.launch.is_empty() { return false }
     if s.active_draft is .Some(i) { return valid_side_draft(s, i) }
     valid_opening_draft(s)

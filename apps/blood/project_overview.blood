@@ -21,7 +21,7 @@ fn projects_toolbar(s: State, mut v: ui.View<Msg>) {
     if s.navigation.projects.len() > 6 || s.settings.project_search || !s.settings.project_query.is_empty() {
         overview_filter(colors, s.settings.project_query, mut v)
     }
-    if s.navigation.project_access {
+    if s.navigation.project_access && !browsing(s) {
         let enabled = settings_can_add_project(s)
         let b = IconButton {
             title: "Add Project", glyph: "plus", size: 36.0, side: 20.0, face: 16.0

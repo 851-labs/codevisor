@@ -1,0 +1,238 @@
+namespace codevisor
+
+priv fn browse_launcher(connection: str = "read-only") -> State {
+    let s = mixed_parameters()
+    s.navigation.connection = connection.clone()
+    s.navigation.launch = "launch"
+    s.attachments.enabled = true
+    move s
+}
+
+priv fn ComposerSample.expect_local_tools(app: ComposerSample, tools: ui.Id) {
+    for key in ["attach", "send"] {
+        let button = tools.child(key).child("button")
+        assert app.scene.a11y.node(button) is .Some(node) && node.flags & ui.DISABLED != 0
+    }
+    assert app.scene.a11y.speak(tools.child("notice")).contains("Draft only")
+}
+
+test "read-only New Chat keeps a local draft with a cached model, parameters and launch ticket" {
+    let app = render_composer(browse_launcher(), 960.0)
+    let tools = center_id().child("form").child("card").child("content").child("tools")
+    app.expect_local_tools(tools)
+    assert app.scene.rect_of(picker_anchor(.Models)) is .None
+    assert app.scene.rect_of(picker_anchor(.Parameters)) is .None
+    app.click(tools.child("attach"))
+    app.click(tools.child("send"))
+    app.input(.Focus { id: draft_id(.None) })
+    app.input(.Commit { text: "!" })
+    app.input(.Key { key: .Enter })
+    app.input(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    let submit = send_action(.None, app.state.draft, "launch")
+    let _ = on(mut app.state, move submit, ui.Cmds.new<Msg>())
+    assert app.state.menu == .Closed && app.state.opening is .None && app.state.sending is .None
+    assert app.state.draft.value() == "Keep this!" && !ready_start(app.state)
+}
+
+test "read-only rejects stale picker actions without changing the cached configuration" {
+    let s = browse_launcher()
+    s.inspection.enabled = true
+    let effort = s.effort
+    let cmds = ui.Cmds.new<Msg>()
+    for menu in [Menu.Models, .Parameters, .Attach] {
+        open_menu(mut s, menu, mut cmds)
+        assert s.menu == .Closed && cmds.is_empty()
+    }
+    let other = Choice { provider: 1, model: 0 }
+    select_model(mut s, other)
+    open_menu(mut s, .Projects, mut cmds)
+    let _ = on(mut s, .SelectModel { choice: other }, ui.Cmds.new<Msg>())
+    assert s.menu == .Projects && s.model == .Some(Choice { provider: 0, model: 0 })
+    assert !picker_covers_send(s)
+
+    for pick in [ParameterPick { field: "", value: "high" }, ParameterPick { field: "service_tier", value: "priority" }] {
+        s.menu = .Parameters
+        let action = Msg.SetParameter { harness: "a", model: "one", pick: pick.clone() }
+        let _ = on(mut s, move action, ui.Cmds.new<Msg>())
+        assert s.effort == effort && s.parameter_picks.is_empty() && s.preferences.is_empty()
+    }
+    s.menu = .Closed
+    s.inspection.status = .Failed
+    let _ = on(mut s, .RetryParameters, ui.Cmds.new<Msg>())
+    assert s.inspection.status == .Failed && s.inspection.route.is_empty()
+    let app = render_composer(move s, 960.0)
+    let tools = center_id().child("form").child("card").child("content").child("tools")
+    assert app.scene.rect_of(tools.child("retry")) is .None
+}
+
+test "read-only ignores discovery and drains a late model reply without replacing cached choices" {
+    let s = browse_launcher()
+    s.discovery = .Loading
+    s.menu = .Models
+    let _ = on(mut s, .CheckModels, ui.Cmds.new<Msg>())
+    assert s.reader.target().is_empty()
+    s.reader.set_target("@models")
+    s.reader.reply = .Some(Reply { route: "@models", ok: true })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_catalog(mut s, mut cmds)
+    assert s.reader.target().is_empty() && s.reader.reply is .None && cmds.is_empty()
+    assert s.model == .Some(Choice { provider: 0, model: 0 }) && parameter_summary(s) == "Medium · Balanced"
+    let app = render_composer(move s, 960.0)
+    assert app.state.menu == .Closed && app.scene.rect_of(picker_id()) is .None
+    assert app.scene.focused() == draft_id(.None)
+}
+
+test "read-only keeps the inspected transcript and session settings while blocking a ticketed reply" {
+    let s = find_fixture(Reply {
+        route: "chat", ok: true, ticket: "reply", model: "Atlas", effort: "High"
+        lines: [Line { user: false, text: "Still readable" }]
+    })
+    s.navigation.connection = "read-only"
+    s.attachments.enabled = true
+    let app = render_composer(move s, 960.0)
+    app.input(.Focus { id: draft_id(.Some(0)) })
+    app.input(.Commit { text: "Local reply" })
+    app.expect_local_tools(chat_tools())
+    assert app.scene.rect_of(history_id("chat").index(0)) is .Some
+    for key in ["model", "reasoning"] {
+        assert app.scene.a11y.node(chat_tools().child(key)) is .Some(node) && node.role == .Group
+    }
+    assert app.scene.a11y.speak(chat_tools().child("model")).contains("Atlas")
+    assert app.scene.a11y.speak(chat_tools().child("reasoning")).contains("High")
+    app.input(.Key { key: .Enter })
+    let rev = app.state.drafts[0].field.doc.rev()
+    let cmds = ui.Cmds.new<Msg>()
+    submit_prompt(mut app.state, .Some(0), rev, "reply", [], mut cmds)
+    assert app.state.flight is .None && app.state.drafts[0].delivery is .None && cmds.is_empty()
+    assert app.state.drafts[0].field.value() == "Local reply"
+    assert app.state.reader.reply is .Some(page) && page.lines[0].text == "Still readable"
+}
+
+test "read-only Side Chat keeps split drafts independent and cannot start a side session" {
+    let s = side_sample(.Right)
+    s.navigation.connection = "read-only"
+    s.attachments.enabled = true
+    assert focus_other(mut s, false)
+    let app = launch_scene(LaunchViewport { width: 1280.0, height: 820.0, density: 1.0 }, move s)
+    let peer = peer_id().child("side").child("draft-1").child("card")
+    assert app.scene.rect_of(peer.child("content").child("tools").child("model")) is .None
+    app.click(peer)
+    app.input(.Commit { text: "Side only" })
+    let tools = center_id().child("draft-1").child("card").child("content").child("tools")
+    app.expect_local_tools(tools)
+    assert app.scene.rect_of(picker_anchor(.Models, .Some(1))) is .None
+    assert !begin_opening(mut app.state, Choice { provider: 0, model: 0 }, "ticket", .Some(1))
+    assert app.state.opening is .None && app.state.drafts[1].field.value() == "Side only"
+    assert app.state.drafts[0].field.value() == "Unsent draft" && app.state.draft.value() == "Keep this"
+}
+
+test "read-only bot drafts ignore the bot ticket and the separate attachment button" {
+    let s = slim_test_state()
+    s.navigation.connection = "read-only"
+    let app = render_composer(move s, 960.0)
+    app.input(.Focus { id: draft_id(.Some(0)) })
+    app.input(.Commit { text: "Local note" })
+    let attach = center_id().child("draft-0").child("attach").child("button")
+    assert app.scene.a11y.node(attach) is .Some(node) && node.flags & ui.DISABLED != 0
+    assert composer_ticket(app.state).is_empty()
+    app.input(.Key { key: .Enter })
+    app.click(attach)
+    assert app.state.menu == .Closed && app.state.flight is .None
+    assert app.state.drafts[0].field.value() == "Local note"
+}
+
+test "read-only rejects a file selection and releases a late staged asset" {
+    let s = browse_launcher()
+    s.menu = .Attach
+    let _ = on(mut s, .ChooseFiles { target: .None, images: .Some(false) }, ui.Cmds.new<Msg>())
+    assert s.attachments.batch is .None
+    s.attachments.batch = .Some(FileBatch { target: .None, choose: false, paths: ["notes.txt"] })
+    s.attachments.pending = true
+    let file = SelectedFile { id: "late", name: "notes.txt" }
+    staged_result(mut s, Reply { route: "@stage", ok: true, asset: .Some(move file) })
+    assert s.attachments.cards.is_empty() && s.draft.files.is_empty()
+    assert s.attachments.batch is .None && stage_command(s.attachments) is .Some(cmd) && cmd.release == "late"
+}
+
+test "read-only cannot reattach files from a declined launch over the next local draft" {
+    let s = browse_launcher("interactive")
+    assert attach_card(mut s, .None, SelectedFile { id: "notes", name: "notes.txt" })
+    let submit = send_action(.None, s.draft, "launch")
+    let _ = on(mut s, move submit, ui.Cmds.new<Msg>())
+    let .Some(job) = std.mem.replace(mut s.opening, .None) else { assert false; return }
+    job.stage = .Declined
+    s.opening = .Some(move job)
+    s.draft.insert("Local follow-up")
+    s.navigation.connection = "read-only"
+    let cmds = ui.Cmds.new<Msg>()
+    restore_start(mut s, "launch", mut cmds)
+    assert s.draft.files.is_empty() && s.draft.value() == "Local follow-up"
+    assert s.opening is .Some(o) && o.request.files[0] == "notes"
+}
+
+test "read-only blocks retry of an interrupted launch and an unconfirmed chat message" {
+    let s = starting()
+    finish_start(mut s, Reply { route: "@launch", ok: false })
+    s.navigation.connection = "read-only"
+    resume_start(mut s, "first")
+    assert s.opening is .Some(o) && o.stage == .Interrupted && !o.request.retry
+
+    let chat = live_chat()
+    chat.navigation.connection = "read-only"
+    let request = Submission { session: "home", ticket: "ticket", text: "Previous message", retry: false }
+    chat.drafts[0].delivery = .Some(Outgoing { request: move request, progress: .Unknown })
+    let _ = on(mut chat, .Recover { index: 0, ticket: "ticket" }, ui.Cmds.new<Msg>())
+    assert chat.flight is .None && chat.drafts[0].delivery is .Some(out) && out.progress == .Unknown
+}
+
+test "read-only stops queued launches and only treats a first attempt as unsent" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    for retry in [false, true] {
+        let s = if retry { starting() } else { new_composer() }
+        if retry {
+            finish_start(mut s, Reply { route: "@launch", ok: false })
+            resume_start(mut s, "first")
+        } else {
+            let submit = send_action(.None, s.draft, "first")
+            let _ = on(mut s, move submit, ui.Cmds.new<Msg>())
+        }
+        assert s.opening is .Some(o) && o.stage == .Queued && o.request.retry == retry
+        s.navigation.connection = "read-only"
+        let cmds = ui.Cmds.new<Msg>()
+        opening_tick(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Err && !busy_start(s)
+        restore_start(mut s, "first", mut cmds)
+        if retry {
+            assert s.opening is .Some(job) && job.stage == .Interrupted && s.draft.value().is_empty()
+        } else {
+            assert s.opening is .None && s.draft.value() == "First 🌱\nline two"
+        }
+    }
+}
+
+test "interactive and unspecified connections retain model, parameter, attachment and launch actions" {
+    for connection in ["", "interactive"] {
+        let s = browse_launcher(connection)
+        let cmds = ui.Cmds.new<Msg>()
+        open_menu(mut s, .Models, mut cmds)
+        assert s.menu == .Models
+        let _ = on(mut s, .SelectModel { choice: Choice { provider: 0, model: 1 } }, ui.Cmds.new<Msg>())
+        assert s.model == .Some(Choice { provider: 0, model: 1 })
+        open_menu(mut s, .Parameters, mut cmds)
+        assert s.menu == .Parameters
+        let pick = ParameterPick { field: "", value: "high" }
+        let _ = on(mut s, .SetParameter { harness: "a", model: "two", pick: move pick }, ui.Cmds.new<Msg>())
+        assert s.menu == .Closed
+        open_menu(mut s, .Attach, mut cmds)
+        assert s.menu == .Attach
+        dismiss_menu(mut s, mut cmds)
+        assert attach_card(mut s, .None, SelectedFile { id: "notes", name: "notes.txt" })
+        let submit = send_action(.None, s.draft, "launch")
+        let _ = on(mut s, move submit, ui.Cmds.new<Msg>())
+        let .Some(o) = s.opening else { assert false; return }
+        assert o.request.model == "two" && o.request.effort == "high" && o.request.files[0] == "notes"
+    }
+}

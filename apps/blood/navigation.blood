@@ -73,6 +73,7 @@ namespace codevisor
     bot_access: bool = false
     project_access: bool = false
     can_add_project: bool = false
+    connection: str = ""
     checkout: str = ""
     launch: str = ""
     machine: str = ""
@@ -204,6 +205,8 @@ fn sidebar_row_room(width: f32) -> f32 {
     let icon: f32 = 18.0
     width - padding - icon - SIDEBAR_ROW_GAP
 }
+
+fn browsing(s: State) -> bool { s.navigation.connection == "read-only" }
 
 fn checkout_badge(s: State, width: f32, mut v: ui.View<Msg>) {
     if s.demonstration { playground_link(s.colors, mut v); return }

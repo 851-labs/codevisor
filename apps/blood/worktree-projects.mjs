@@ -9,6 +9,7 @@ import { settingsProjects } from "./settings-projects.mjs"
 
 export function worktreeProjects({
   repo,
+  profiles = repo,
   info,
   navigation,
   view,
@@ -23,7 +24,7 @@ export function worktreeProjects({
     const folders = post ? launchProjects(projects, info.id, listing) : undefined
     const page = { projects }
     const stars = projectStars({
-      repo,
+      repo: profiles,
       info,
       navigation: listing,
       view: page,

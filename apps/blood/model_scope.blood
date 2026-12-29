@@ -20,7 +20,7 @@ fn parameters_ready(s: State) -> bool {
 }
 
 fn inspect_parameters(mut s: State) {
-    if !s.inspection.enabled || (s.opening is .Some(o) && o.target == s.side_scope) { return }
+    if browsing(s) || !s.inspection.enabled || (s.opening is .Some(o) && o.target == s.side_scope) { return }
     let .Some(choice) = s.model else { return }
     if choice.provider >= s.navigation.catalog.len() { return }
     let provider = s.navigation.catalog[choice.provider]
@@ -46,7 +46,7 @@ fn inspect_parameters(mut s: State) {
 }
 
 fn request_parameters(mut s: State, tick: bool) {
-    if !s.inspection.enabled || (s.workspace is .Some && side_index(s) is .None) || s.bots || s.opening is .Some { return }
+    if browsing(s) || !s.inspection.enabled || (s.workspace is .Some && side_index(s) is .None) || s.bots || s.opening is .Some { return }
     if s.reader.pending || !s.reader.target().is_empty() || s.reader.reply is .Some { return }
     if s.menu == .Harnesses || s.model is .None { return }
     if s.inspection.status == .Queued || (tick && s.inspection.status == .Checking) {
@@ -59,7 +59,7 @@ fn finish_parameters(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(reply) = std.mem.replace(mut s.reader.reply, .None) else { return }
     let active = s.reader.target() == s.inspection.route
     s.reader.set_target("")
-    if !active || s.bots || (s.workspace is .Some && side_index(s) is .None) || s.opening is .Some { return }
+    if browsing(s) || !active || s.bots || (s.workspace is .Some && side_index(s) is .None) || s.opening is .Some { return }
     s.inspection.status = .Failed
     if !reply.ok || reply.route != s.inspection.route { return }
     if reply.waiting {

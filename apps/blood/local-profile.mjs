@@ -20,6 +20,8 @@ export function localProfile(repo, name) {
   const validName = typeof name === "string" && /^[a-z]+(?:-[a-z]+)*$/.test(name)
   if (!validName) throw new Error("Invalid Blood profile name")
 
+  if (typeof repo === "function") return repo(name)
+
   const label = "Blood " + name.replaceAll("-", " ")
   const root = lstatSync(repo, { bigint: true })
 
@@ -105,7 +107,7 @@ function readFile(path, previous, label) {
   }
 }
 
-function parseProfile(text, label) {
+export function parseProfile(text, label) {
   let savedFields = 0
   const profile = JSON.parse(text, (key, value, context) => {
     if (typeof value === "number") return JSON.rawJSON(context.source)

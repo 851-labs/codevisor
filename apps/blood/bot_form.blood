@@ -60,8 +60,12 @@ fn bot_form_allows(m: Msg) -> bool {
     m is .BotSetup || m is .Customize || (!(m is .Commands) && command_allows(m))
 }
 
+fn can_open_bot_form(s: State) -> bool {
+    s.navigation.bot_access && !browsing(s)
+}
+
 fn begin_bot_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || !s.navigation.bot_access || s.opening is .Some || showing_picture(s) { return }
+    if s.menu != .Closed || !can_open_bot_form(s) || s.opening is .Some || showing_picture(s) { return }
     dismiss_drawer(mut s)
     let b = BotForm { generation: s.bot_form.generation + 1, visit: s.bot_form.visit + 1 }
     if s.model is .Some(choice) && choice.provider < s.navigation.catalog.len() {
@@ -80,11 +84,11 @@ fn begin_bot_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 fn dismiss_bot_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .BotEditor || s.bot_form.saving { return }
-    if s.bot_form.panel is .Some {
+    if !browsing(s) && s.bot_form.panel is .Some {
         cancel_costume(mut s, mut cmds)
         return
     }
-    if s.bot_form.picker != .None {
+    if !browsing(s) && s.bot_form.picker != .None {
         close_bot_picker(mut s.bot_form, mut cmds)
         return
     }
@@ -157,6 +161,7 @@ fn can_create_bot(b: BotForm) -> bool {
 fn bot_form_action(mut s: State, generation: u64, move action: BotFormAction, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .BotEditor || generation != s.bot_form.generation || s.bot_form.saving { return }
     if action is .Cancel { dismiss_bot_form(mut s, mut cmds); return }
+    if browsing(s) { return }
     if action is .Poll {
         if s.bot_form.models == .Loading || s.bot_form.models == .Selecting {
             queue_bot_step(mut s, .Poll, "poll")

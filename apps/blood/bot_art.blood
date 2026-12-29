@@ -114,7 +114,7 @@ fn empty_bots(s: State, width: f32, mut v: ui.View<Msg>) {
         for i in 0..rows.len() {
             v.text_box("line-${i}", text[rows[i].start..rows[i].end], .Fixed(w), .Fixed(17.0), style)
         }
-        if s.navigation.bot_access {
+        if can_open_bot_form(s) {
             v.spacer("gap", .Fill, .Fixed(24.0))
             sheet_pill(colors, "new-bot", "New Bot", 100.0, .Primary, true, .NewBot { generation: s.generation }, mut v, 32.0)
         }
