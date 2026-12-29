@@ -23,7 +23,7 @@ function stub(path, contents) {
   writeFileSync(path, "#!/bin/bash\nset -eu\n" + contents + "\n", { mode: 0o700 })
 }
 
-function run(t, failure = "") {
+function run(t, failure = "", local = false) {
   const cwd = mkdtempSync(join(tmpdir(), "blood preview test-"))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const host = join(cwd, "runner")
@@ -33,6 +33,16 @@ function run(t, failure = "") {
   mkdirSync(join(cwd, "scripts/release"), { recursive: true })
   copyFileSync(new URL("../../../" + wrapper, import.meta.url), join(cwd, wrapper))
   writeFileSync(join(binary, "Codevisor Blood"), "fixture")
+  if (local) {
+    for (const [folder, name] of [
+      ["Helpers", "CodevisorReader"],
+      ["Frameworks", "BloodImaging.node"]
+    ]) {
+      const path = join(binary, "..", folder)
+      mkdirSync(path)
+      writeFileSync(join(path, name), "fixture", { mode: 0o755 })
+    }
+  }
   writeFileSync(join(cwd, "log"), "")
 
   stub(
@@ -86,20 +96,40 @@ esac`
 case "$1" in
   --verify)
     [[ "$*" == *"anchor apple generic"* && "$*" == *"${team}"* ]]
+    if [[ "$LOCAL" == yes ]]; then
+      case "$*" in
+        *BloodImaging.node*) [[ "$*" == *"com.851labs.Codevisor.Blood.Imaging"* ]] || exit 10 ;;
+        *CodevisorReader*) [[ "$*" == *"com.851labs.Codevisor.Blood.Reader"* ]] || exit 10 ;;
+        *) [[ "$*" != *".Preview"* ]] || exit 10 ;;
+      esac
+    fi
     echo verified >>log ;;
+  --display)
+    [[ "$*" == *"--entitlements"* ]] || exit 11
+    if [[ "$FAILURE" == entitled ]]; then echo entitlements; fi ;;
   -dvvv)
     echo 'CodeDirectory v=20500 size=64068 flags=0x10000(runtime) hashes=1995' >&2
     echo 'Authority=Developer ID Application: Preview (${team})' >&2
     echo 'TeamIdentifier=${team}' >&2
     if [[ "$FAILURE" != timestamp ]]; then echo 'Timestamp=2026' >&2; fi ;;
   --force)
-    echo signing >>log
-    [[ -f visible && "$*" == *"--sign ${signer} --options runtime --timestamp dist/sign/Codevisor Blood.app" ]] || exit 1
+    [[ "$*" != *"--deep"* && "$*" != *"--entitlements"* ]] || exit 10
+    [[ -f visible && "$*" == *"--sign ${signer} --options runtime --timestamp "* ]] || exit 1
+    case "$*" in
+      *" --identifier com.851labs.Codevisor.Blood.Imaging dist/sign/Codevisor Blood.app/Contents/Frameworks/BloodImaging.node")
+        echo imaging >>log ;;
+      *" --identifier com.851labs.Codevisor.Blood.Reader dist/sign/Codevisor Blood.app/Contents/Helpers/CodevisorReader")
+        echo reader >>log
+        [[ "$FAILURE" != reader ]] || exit 10 ;;
+      *"--timestamp dist/sign/Codevisor Blood.app")
+        echo signing >>log ;;
+      *) exit 2 ;;
+    esac
     [[ "$FAILURE" != codesign ]] ;;
   *) exit 2 ;;
 esac`
   )
-  const result = spawnSync("/bin/bash", [script, "sign"], {
+  const result = spawnSync("/bin/bash", [script, local ? "sign-local" : "sign"], {
     cwd,
     encoding: "utf8",
     env: {
@@ -116,6 +146,7 @@ esac`
       APPLE_TEAM_ID: team,
       APPLE_CERTIFICATE_BASE64: "ZmFrZQ==",
       APPLE_CERTIFICATE_PASSWORD: "example",
+      LOCAL: local ? "yes" : "no",
       FAILURE: failure
     }
   })
@@ -125,6 +156,27 @@ esac`
 }
 
 const shell = { skip: process.platform === "win32" }
+
+test("the local client signs each nested binary before sealing the app", shell, (t) => {
+  const job = run(t, "", true)
+  assert.equal(job.status, 0, job.stderr)
+  assert.deepEqual(
+    job.calls.filter((line) => ["imaging", "reader", "signing"].includes(line)),
+    ["imaging", "reader", "signing"]
+  )
+  assert.ok(job.calls.filter((line) => line === "verified").length >= 3)
+  assert.deepEqual(job.calls.slice(-2), ["restored", "delete-keychain"])
+})
+
+test("the local signer refuses a failed nested signature or privileged entitlement", shell, (t) => {
+  for (const failure of ["reader", "entitled"]) {
+    const job = run(t, failure, true)
+    assert.notEqual(job.status, 0)
+    assert.ok(job.calls.includes("imaging"))
+    assert.ok(!job.calls.includes("signing"))
+    assert.deepEqual(job.calls.slice(-2), ["restored", "delete-keychain"])
+  }
+})
 
 test(
   "preview signing exposes only the selected identity to codesign and restores the runner search list",

@@ -42,6 +42,36 @@ test("macOS inspects and runs the staged bundle headlessly with an isolated home
   }
 })
 
+test("Mac local bundle inspects both nested binaries and enforces the correct signature gate", () => {
+  for (const local of ["unsigned", "signed"]) {
+    const run = fixture(mac)
+    run.results.set("--interactive", { status: 2 })
+    run.results.set("--sanity", { status: local === "signed" ? 0 : 3 })
+    const { system } = run.options
+    const spawn = system.spawnSync
+    system.spawnSync = (file, args, opts) => {
+      const result = spawn(file, args, opts)
+      if (file !== mac.tool) return result
+      return { ...result, stdout: result.stdout.replace(mac.binary, args[1]) }
+    }
+    assert.equal(smokeBlood({ ...run.options, local }), mac.binary)
+    const tools = run.calls.filter(({ file }) => file === mac.tool)
+    assert.deepEqual(
+      tools.map(({ args }) => args[1]),
+      [
+        mac.binary,
+        mac.binary.replace("MacOS/Codevisor Blood", "Helpers/CodevisorReader"),
+        mac.binary.replace("MacOS/Codevisor Blood", "Frameworks/BloodImaging.node")
+      ]
+    )
+    assert.deepEqual(run.calls.at(-1).args, ["--sanity"])
+    assert.equal(run.calls.at(-1).options.env.HOME, run.cwd)
+    for (const file of run.reads) run.stats.delete(file)
+    run.results.set("--sanity", { status: local === "signed" ? 3 : 0 })
+    assert.throws(() => smokeBlood({ ...run.options, local }), /sanity/)
+  }
+})
+
 test("Windows uses x64 dumpbin and accepts system, release CRT and delayed imports", () => {
   const run = fixture(windows)
   run.inspection.stdout = dumpbin("DWRITE.dll")

@@ -20,7 +20,8 @@ export function smokeBlood({
   platform = process.platform,
   arch = process.arch,
   env = process.env,
-  system = host
+  system = host,
+  local = false
 } = {}) {
   const target = previewTarget(`${platform}-${arch}`, env)
   const checkout = system.realpathSync(root)
@@ -36,6 +37,14 @@ export function smokeBlood({
       render(system, launch, target.path.join(cwd, capture.name), capture)
 
     for (const flag of ["--reader", "--snapshot"]) launch([flag], rejectTimeout, 2)
+    if (local) {
+      if (platform !== "darwin") throw new Error("Expected macOS")
+      const contents = target.path.dirname(target.path.dirname(binary))
+      for (const side of ["Helpers/CodevisorReader", "Frameworks/BloodImaging.node"])
+        inspectImports(run, target, target.path.join(contents, side))
+      launch(["--interactive"], rejectTimeout, 2)
+      launch(["--sanity"], renderTimeout, local === "signed" ? 0 : 3)
+    }
     return binary
   } finally {
     system.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 })
