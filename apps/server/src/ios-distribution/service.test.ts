@@ -16,8 +16,6 @@ const phone = { name: "Test Phone", deviceId: "known", udid: "private-udid", ava
 const target = { project: "App.xcodeproj", scheme: "App", teamId: "A123456789" }
 const setup = { action: "request_setup" as const, ...target, deviceId: phone.deviceId }
 const metadata = { title: "Test", version: "42", bundleId: "org.example.test" }
-const chat: IOSChat = { sessionId: "chat", approve: async () => true }
-const decline = { ...chat, approve: async () => false }
 const workspace = async () => {
   const root = await mkdtemp(join(tmpdir(), "ios-service-"))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
@@ -62,7 +60,7 @@ it("rejects project symlinks outside the checkout and option-like schemes", asyn
   await expect(checkedProject(root, target.project, "-exportArchive")).rejects.toThrow("scheme")
 })
 
-it("keeps build artifacts and approval scoped to one chat, with a private link available only to the client", async () => {
+it("posts one nonblocking card and uploads only for a download from the originating chat", async () => {
   const root = (await checkedProject(await workspace(), target.project, target.scheme)).root
   const directory = join(root, "export")
   await mkdir(directory)
@@ -73,6 +71,8 @@ it("keeps build artifacts and approval scoped to one chat, with a private link a
     url: "https://private.example/ios-install/secret/install",
     expiresAt: Date.now() + 5000
   }
+  const showBuild = vi.fn<IOSChat["showBuild"]>().mockResolvedValue(undefined)
+  const chat = { sessionId: "chat", showBuild }
   const upload = vi.fn(async () => download)
   let enabled = true
   const service = makeIOSService({
@@ -80,10 +80,15 @@ it("keeps build artifacts and approval scoped to one chat, with a private link a
     workspace: async () => root,
     phones: async () => [phone],
     signing: async () => ({ xcode: true, teamIds: [target.teamId] }),
-    archive: async () => ({ file: await open(path, "r"), size: 2, ...metadata }),
+    archive: async () => ({
+      file: await open(path, "r"),
+      size: 2,
+      ...metadata,
+      marketingVersion: "1.3",
+      iconPNGBase64: "iVBORw=="
+    }),
     cloud: () => ({ check: async () => undefined, upload })
   })
-  expect(await service.invoke(decline, setup)).toMatchObject({ outcome: "cancelled" })
   await expect(service.invoke(chat, { action: "build" })).rejects.toThrow("setup")
   expect(JSON.stringify(await service.invoke(chat, setup))).not.toContain(phone.udid)
   const result = await service.invoke(chat, { action: "build" })
@@ -92,12 +97,35 @@ it("keeps build artifacts and approval scoped to one chat, with a private link a
   await expect(service.invoke({ ...chat, sessionId: "elsewhere" }, distribute)).rejects.toThrow(
     "unavailable"
   )
-  await service.invoke(decline, distribute)
-  expect(upload).not.toHaveBeenCalled()
+  await expect(service.download("chat", buildId)).rejects.toThrow("unavailable")
+  expect(showBuild).not.toHaveBeenCalled()
   const sent = await service.invoke(chat, distribute)
+  await service.invoke(chat, distribute)
+  expect(showBuild).toHaveBeenCalledExactlyOnceWith({
+    buildId,
+    title: "Test",
+    version: "42",
+    marketingVersion: "1.3",
+    iconPNGBase64: "iVBORw==",
+    expiresAt: Date.now() + 30 * 60_000
+  })
   expect(sent).toMatchObject({ outcome: "ready" })
   expect(JSON.stringify(sent)).not.toContain("secret")
   await expect(service.installation("elsewhere", buildId)).rejects.toThrow("unavailable")
+  await expect(service.download("elsewhere", buildId)).rejects.toThrow("unavailable")
+  expect(await service.installation("chat", buildId)).toEqual({})
+  enabled = false
+  await expect(service.download("chat", buildId)).rejects.toThrow("off")
+  expect(upload).not.toHaveBeenCalled()
+  enabled = true
+  upload.mockRejectedValueOnce(new Error("offline"))
+  await expect(service.download("chat", buildId)).rejects.toThrow("offline")
+  const tap = () => service.download("chat", buildId)
+  const [first, second] = await Promise.all([tap(), tap()])
+  expect(first).toEqual({ url: download.url })
+  expect(second).toEqual(first)
+  expect(await tap()).toEqual(first)
+  expect(upload).toHaveBeenCalledTimes(2)
   expect(await service.installation("chat", buildId)).toEqual({ url: download.url })
   enabled = false
   await expect(service.installation("chat", buildId)).rejects.toThrow("off")
@@ -119,6 +147,11 @@ it("checks the exported device list, entitlements, team, app and profile validit
   }
   const approved = { ...target, root: "/app", phone }
   expect(validateExport(signed, approved)).toEqual(metadata)
+  const versioned = { ...signed.info, CFBundleShortVersionString: "1.3" }
+  expect(validateExport({ ...signed, info: versioned }, approved)).toEqual({
+    ...metadata,
+    marketingVersion: "1.3"
+  })
   expect(() => validateExport({ ...signed, devices: ["other"] }, approved)).toThrow("Register")
   expect(() => validateExport({ ...signed, expiration: 0 }, approved)).toThrow("expired")
   expect(() => validateExport(signed, { ...approved, teamId: "OTHER" })).toThrow("team")

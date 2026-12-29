@@ -14,6 +14,7 @@ import {
   PluginSetupState,
   QuestionAnswerEntry,
   QuestionSpec,
+  TranscriptIOSBuild,
   TranscriptPluginApp
 } from "@codevisor/api"
 import { Effect, Schema } from "effect"
@@ -45,6 +46,8 @@ const isQuestionOutcome = (value: unknown): value is QuestionOutcome => question
 const isQuestionSpecs = Schema.is(Schema.Array(QuestionSpec))
 
 const isQuestionAnswers = Schema.is(Schema.Record(Schema.String, QuestionAnswerEntry))
+
+const isIOSBuild = Schema.is(TranscriptIOSBuild)
 
 const isPluginApp = Schema.is(TranscriptPluginApp)
 
@@ -243,6 +246,9 @@ export const renderChatItem = (
       payloadsOf(yield* rows.entriesInCategory(itemId, "question")),
       pendingQuestionId
     )
+    const iosBuilds = payloadsOf(yield* rows.entriesInCategory(itemId, "ios_build"))
+      .map((payload) => payload?.build)
+      .filter(isIOSBuild)
     const pluginSetups = payloadsOf(yield* rows.entriesInCategory(itemId, "plugin_setup")).flatMap(
       (payload) => pluginSetupOf(payload) ?? []
     )
@@ -251,6 +257,7 @@ export const renderChatItem = (
     const rendered: TranscriptItem = {
       ...(setupRequests.length === 0 ? {} : { setupRequests }),
       ...(interactions.length === 0 ? {} : { interactions }),
+      ...(iosBuilds.length === 0 ? {} : { iosBuilds }),
       ...(pluginSetups.length === 0 ? {} : { pluginSetups }),
       ...(apps.length === 0 ? {} : { apps }),
       ...(compaction === undefined ? {} : { compaction }),

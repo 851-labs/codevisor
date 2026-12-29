@@ -21,6 +21,7 @@ import {
   QuestionPayload,
   QuestionSpec,
   SessionPlan,
+  TranscriptIOSBuild,
   TranscriptPluginSetup,
   TranscriptSetupRequest,
   TurnStopKind
@@ -281,6 +282,7 @@ export const TranscriptItem = Schema.Struct({
   textPosition: Schema.optional(Schema.Number),
   setupRequests: Schema.optional(Schema.Array(TranscriptSetupRequest)),
   interactions: Schema.optional(Schema.Array(TranscriptInteraction)),
+  iosBuilds: Schema.optional(Schema.Array(TranscriptIOSBuild)),
   pluginSetups: Schema.optional(Schema.Array(TranscriptPluginSetup)),
   apps: Schema.optional(Schema.Array(TranscriptPluginApp)),
   compaction: Schema.optional(ContextCompactionStatus),

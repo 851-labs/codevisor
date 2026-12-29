@@ -27,7 +27,7 @@ public enum FeatureFlag: String, CaseIterable, Identifiable, Sendable {
       "Adds Connected Agents to Account settings, with the MCP URL to add Codevisor to Claude, ChatGPT or any MCP client and the agents you've connected."
     case .developerMode: "Adds a Developer section to the command palette with tools such as the debug overlay."
     case .iosDistribution:
-      "Build and install signed iPhone apps from chat using Xcode on your Mac. Requires an Apple Developer Program team and Codevisor Cloud."
+      "Let project chats run build scripts and sign iPhone apps using Xcode on this Mac. Download uploads a private copy to Codevisor Cloud for 15 minutes. Requires an Apple Developer Program team."
     case .sentryIntegrationPlugin:
       "Shows the unreleased Sentry plugin that gets instant events from Sentry organizations that installed the Codevisor integration, in place of the Sentry plugin that checks Sentry every 30 seconds."
     case .voice:

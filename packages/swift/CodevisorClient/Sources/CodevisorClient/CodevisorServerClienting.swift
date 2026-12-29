@@ -133,6 +133,7 @@ public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconC
   func botConversation(sessionId: UUID, before: Int?, limit: Int) async throws -> ServerBotConversationPage
   func botThreads(botId: String) async throws -> [ServerThread]
   func threadMessages(threadId: String, before: Int?, limit: Int) async throws -> ServerThreadMessagePage
+  func downloadIOSBuild(sessionId: UUID, buildId: UUID) async throws -> URL
   func iosInstallation(sessionId: UUID, buildId: UUID) async throws -> URL?
   func voiceSettings() async throws -> ServerVoiceSettings
   func updateVoiceSettings(_ request: ServerUpdateVoiceSettingsRequest) async throws -> ServerVoiceSettings

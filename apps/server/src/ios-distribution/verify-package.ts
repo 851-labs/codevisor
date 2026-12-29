@@ -4,12 +4,15 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 
 import { asRecord, stringField } from "../unknown-values.js"
+import { appIconPNG } from "./app-icon.js"
 import type { Target } from "./xcode.js"
 
 export interface SignedPackage {
   readonly title: string
   readonly bundleId: string
   readonly version: string
+  readonly marketingVersion?: string
+  readonly iconPNGBase64?: string
   readonly size: number
   readonly file: FileHandle
 }
@@ -52,7 +55,9 @@ export const verifyPackage = async (directory: string, path: string, target: Tar
   const devices: unknown = JSON.parse(await extract(profile, "ProvisionedDevices", "json"))
   const expiration = Date.parse(await extract(profile, "ExpirationDate", "raw"))
   const entitlements = asRecord(JSON.parse(await extract(profile, "Entitlements", "json")))
-  return validateExport({ info, devices, entitlements, expiration }, target)
+  const metadata = validateExport({ info, devices, entitlements, expiration }, target)
+  const iconPNGBase64 = await appIconPNG(app, info, join(directory, "icon.png"))
+  return iconPNGBase64 ? { ...metadata, iconPNGBase64 } : metadata
 }
 
 const extract = (file: string, key: string, format: string) =>
@@ -78,7 +83,7 @@ export const validateExport = (
     rights["get-task-allow"] !== false ||
     rights["com.apple.developer.team-identifier"] !== target.teamId
   )
-    throw new Error("Expected a distribution profile for the approved Apple Developer team.")
+    throw new Error("Expected a distribution profile for the selected Apple Developer team.")
   if (!(expiration > Date.now())) throw new Error("The iOS provisioning profile has expired.")
   const bundleId = stringField(info, "CFBundleIdentifier")
   const version = stringField(info, "CFBundleVersion")
@@ -90,5 +95,6 @@ export const validateExport = (
     ? bundleId.startsWith(appId.slice(0, -1))
     : bundleId === appId
   if (!matches) throw new Error("The iOS app doesn't match its provisioning profile.")
-  return { title, bundleId, version }
+  const marketingVersion = stringField(info, "CFBundleShortVersionString")?.trim()
+  return { title, bundleId, version, ...(marketingVersion ? { marketingVersion } : {}) }
 }

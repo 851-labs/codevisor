@@ -25,12 +25,16 @@ interface Dependencies {
 interface Build {
   readonly sessionId: string
   readonly app: SignedPackage
-  readonly device: string
-  readonly teamId: string
-  state: { kind: "built" | "uploading" | "failed" } | { kind: "ready"; download: Download }
+  readonly expiresAt: number
+  state:
+    | { kind: "built" }
+    | { kind: "offered" }
+    | { kind: "uploading"; task: Promise<Download> }
+    | { kind: "ready"; download: Download }
 }
 
 export interface IOSService extends IOSDistribution {
+  readonly download: (sessionId: string, buildId: string) => Promise<{ url: string }>
   readonly installation: (sessionId: string, buildId: string) => Promise<{ url?: string }>
 }
 
@@ -58,18 +62,6 @@ export const makeIOSService = (deps: Dependencies): IOSService => {
       throw new Error("Set up this Apple Developer team in Xcode on the Mac.")
     const phone = (await deps.phones()).find((device) => device.deviceId === request.deviceId)
     if (!phone) throw new Error("Pair the iPhone with Xcode on this Mac, then check devices again.")
-    const registration = phone.available
-      ? "Xcode may register this iPhone on the team and use a device slot."
-      : "The phone is offline and must already be registered on this team."
-    const approved = await chat.approve({
-      id: "ios_setup",
-      header: "Set up iOS builds",
-      question: `Allow this chat to run build scripts and sign ${scheme} in ${project.project} for ${phone.name} with team ${teamId}? ${registration}`,
-      options: [{ label: "Allow builds" }, { label: "Cancel" }],
-      allowsOther: false,
-      isApproval: true
-    })
-    if (!approved) return { outcome: "cancelled" }
     await requireEnabled()
     const target = { ...project, scheme, teamId, phone }
     targets.set(chat.sessionId, target)
@@ -96,8 +88,7 @@ export const makeIOSService = (deps: Dependencies): IOSService => {
     builds.set(buildId, {
       app,
       sessionId,
-      teamId: target.teamId,
-      device: phone.name,
+      expiresAt: Date.now() + keepBuildFor,
       state: { kind: "built" }
     })
     setTimeout(() => {
@@ -117,32 +108,47 @@ export const makeIOSService = (deps: Dependencies): IOSService => {
 
   const distribute = async (chat: IOSChat, buildId: string) => {
     const item = ownedBuild(chat.sessionId, buildId)
-    if (item.state.kind === "ready") return ready(item.state.download)
-    const cloud = deps.cloud()
-    await cloud.check()
-    const { title, bundleId, version } = item.app
-    const approved = await chat.approve({
-      id: buildId,
-      presentation: "iosInstall",
-      header: title + " · Build " + version,
-      question: `Upload ${bundleId} signed by ${item.teamId} to Codevisor Cloud for ${item.device}? Anyone with the private link can download the package for 15 minutes. Only provisioned devices can install it.`,
-      options: [{ label: "Prepare download" }, { label: "Cancel" }],
-      allowsOther: false,
-      isApproval: true
-    })
-    if (!approved) return { outcome: "cancelled" }
-    await requireEnabled()
-    ownedBuild(chat.sessionId, buildId)
-    item.state = { kind: "uploading" }
+    if (item.state.kind === "built") {
+      const { title, version, marketingVersion, iconPNGBase64 } = item.app
+      await chat.showBuild({
+        buildId,
+        title,
+        version,
+        marketingVersion,
+        iconPNGBase64,
+        expiresAt: item.expiresAt
+      })
+      item.state = { kind: "offered" }
+    }
+    return {
+      outcome: "ready",
+      expiresAt: item.expiresAt,
+      next: "Tap Download on the iPhone build card in this chat."
+    }
+  }
+
+  const upload = async (item: Build): Promise<Download> => {
     try {
-      const download = await cloud.upload(item.app, deps.enabled, chat.signal)
+      await requireEnabled()
+      const cloud = deps.cloud()
+      await cloud.check()
+      const download = await cloud.upload(item.app, deps.enabled)
       item.state = { kind: "ready", download }
       await discard(item.app)
-      return ready(download)
+      return download
     } catch (error) {
-      item.state = { kind: "failed" }
+      item.state = { kind: "offered" }
       throw error
     }
+  }
+
+  const download = async (sessionId: string, buildId: string) => {
+    await requireEnabled()
+    const item = ownedBuild(sessionId, buildId)
+    if (item.state.kind === "built") throw new HttpFailure(404, "Download unavailable.")
+    if (item.state.kind === "ready") return link(item.state.download)
+    if (item.state.kind === "offered") item.state = { kind: "uploading", task: upload(item) }
+    return link(await item.state.task)
   }
 
   const invoke = async (chat: IOSChat, request: IOSRequest) => {
@@ -185,14 +191,12 @@ export const makeIOSService = (deps: Dependencies): IOSService => {
         busy.delete(chat.sessionId)
       }
     },
+    download,
     installation: async (sessionId, buildId) => {
       await requireEnabled()
       const { state } = ownedBuild(sessionId, buildId)
-      if (state.kind === "failed")
-        throw new HttpFailure(409, "Upload failed. Ask to retry distribution.")
       if (state.kind !== "ready") return {}
-      ready(state.download)
-      return { url: state.download.url }
+      return link(state.download)
     }
   }
 }
@@ -209,14 +213,10 @@ const cloudStatus = async (deps: Dependencies) => {
   }
 }
 
-const ready = ({ expiresAt }: Download) => {
+const link = ({ expiresAt, url }: Download) => {
   if (expiresAt <= Date.now())
     throw new HttpFailure(410, "The download expired. Ask for a new build.")
-  return {
-    outcome: "ready",
-    expiresAt,
-    next: "Open this chat on your iPhone and tap Install on iPhone."
-  }
+  return { url }
 }
 
 const publicTarget = (target?: Target) => {

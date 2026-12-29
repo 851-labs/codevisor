@@ -40,6 +40,11 @@ public struct TranscriptInteractions: Sendable, Equatable {
     items[index].content = .question(question)
   }
 
+  public mutating func show(_ build: IOSBuild) {
+    guard !contains(id: build.interactionId) else { return }
+    items.append(TranscriptInteraction(id: build.interactionId, content: .iosBuild(build)))
+  }
+
   mutating func show(_ setup: TranscriptPluginSetup) {
     let shown = TranscriptInteraction(id: setup.id, content: .pluginSetup(setup))
     guard let index = items.firstIndex(where: { $0.id == setup.id }) else {

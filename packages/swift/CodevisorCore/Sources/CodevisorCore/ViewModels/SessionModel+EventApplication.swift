@@ -218,6 +218,9 @@ extension SessionModel {
       applyQuestion(request, at: stamp)
     case let .questionResolved(resolution):
       applyQuestionResolution(resolution, at: stamp)
+    case let .iosBuild(build):
+      if questionOwnerIndex(questionId: build.interactionId) == nil { ensureAssistantTurn() }
+      applyTurnQuestionUpdate(update, questionId: build.interactionId)
     case let .pluginSetup(setup):
       applyPluginSetup(setup)
     default:

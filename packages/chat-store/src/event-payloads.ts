@@ -107,6 +107,7 @@ export const hasRenderableWorkedDetail = (payload: JsonRecord): boolean => {
   switch (update) {
     case "tool_call":
     case "tool_call_update":
+    case "ios_build":
     case "question":
     case "question_resolved":
     case "context_compaction":

@@ -10,7 +10,8 @@ import type {
   AutomationProviderContext,
   AutomationToolProvider,
   BrowserSetupBroker,
-  ComputerUseApp
+  ComputerUseApp,
+  IOSChat
 } from "@codevisor/automation"
 import {
   browserResultPageUrl,
@@ -56,6 +57,7 @@ export interface GatewayInvokeOptions {
   readonly onBrowser?: () => void
   readonly onBrowserPage?: (url: string) => void
   readonly onComputerApp?: (app: ComputerUseApp) => void
+  readonly onIOSBuild?: IOSChat["showBuild"]
   readonly onAppView?: (app: CodevisorExecutionApp) => void
 }
 
@@ -78,6 +80,7 @@ export interface GatewayDispatchDeps {
 }
 
 interface AutomationCallContext {
+  readonly onIOSBuild?: IOSChat["showBuild"] | undefined
   readonly sessionId: string
   readonly projectId?: string | undefined
   readonly signal?: AbortSignal | undefined
@@ -228,6 +231,7 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
       if (
         remote ||
         isExternalClientKey(context.sessionId) ||
+        !context.onIOSBuild ||
         !config.ios ||
         !(await config.ios.enabled())
       )
@@ -236,8 +240,7 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
         ...callContext,
         ios: {
           service: config.ios,
-          approve: (question) =>
-            browserSetupBroker.requestApproval(context.sessionId, question, context)
+          showBuild: context.onIOSBuild
         }
       }
     } else if (provider.id === "codevisor" && remote !== undefined) {
@@ -337,6 +340,7 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
         provider,
         {
           sessionId: scopeKey,
+          onIOSBuild: options.onIOSBuild,
           ...(projectId === undefined ? {} : { projectId }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           ...(options.deadline === undefined ? {} : { deadline: options.deadline }),

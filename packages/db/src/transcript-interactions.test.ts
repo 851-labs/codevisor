@@ -196,3 +196,31 @@ it("asks in the transcript unless the prompt is a setup request or a plan approv
   ).toBe("computerUsePermissions")
   expect(setupQuestionPresentation({ questions: "computerUsePermissions" })).toBeUndefined()
 })
+
+it("keeps signed builds in history without asking a question or ending the turn", async () => {
+  const context = await memoryDatabase()
+  const { db, session } = context
+  await run(db.appendEvent("session.updated", session.id, { turnState: "started" }))
+  const build = { buildId: "first", title: "Beacon", version: "1", expiresAt: 12345 }
+  const next = {
+    ...build,
+    buildId: "second",
+    version: "2",
+    marketingVersion: "1.0",
+    iconPNGBase64: "iVBORw=="
+  }
+  for (const card of [build, build, next]) {
+    await run(
+      db.appendEvent("session.output", session.id, { sessionUpdate: "ios_build", build: card })
+    )
+  }
+  const live = await page(context)
+  expect(live.pendingQuestion).toBeUndefined()
+  expect(live.items).toMatchObject([{ isGenerating: true, iosBuilds: [build, next] }])
+  await run(
+    db.appendEvent("session.updated", session.id, { turnState: "ended", stopReason: "end_turn" })
+  )
+  const saved = await page(context)
+  expect(saved.items).toMatchObject([{ isGenerating: false, iosBuilds: [build, next] }])
+  expect(saved.items[0]?.interactions).toBeUndefined()
+})

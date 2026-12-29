@@ -220,6 +220,16 @@ export const TranscriptSetupRequest = Schema.Struct({
 })
 export type TranscriptSetupRequest = typeof TranscriptSetupRequest.Type
 
+export const TranscriptIOSBuild = Schema.Struct({
+  buildId: Schema.String,
+  title: Schema.String,
+  version: Schema.String,
+  marketingVersion: Schema.optional(Schema.String),
+  iconPNGBase64: Schema.optional(Schema.String),
+  expiresAt: Schema.Number
+})
+export type TranscriptIOSBuild = typeof TranscriptIOSBuild.Type
+
 export const TranscriptPluginSetup = Schema.Struct({
   id: Schema.String,
   state: PluginSetupState,

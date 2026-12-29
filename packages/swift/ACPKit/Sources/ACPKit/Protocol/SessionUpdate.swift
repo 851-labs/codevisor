@@ -78,9 +78,10 @@ public enum SessionUpdate: Sendable, Codable, Equatable {
   case question(QuestionRequest)
   case questionResolved(QuestionResolution)
   case pluginSetup(PluginSetupUpdate)
+  case iosBuild(IOSBuild)
 
   private enum Keys: String, CodingKey {
-    case sessionUpdate, messageId, parentToolCallId, phase, content, entries, availableCommands
+    case sessionUpdate, build, messageId, parentToolCallId, phase, content, entries, availableCommands
     case currentModeId, configOptions
     case used, size, inputTokens, cachedInputTokens, outputTokens, reasoningOutputTokens, totalTokens
     case cost, compactionId, status, goal, markdown, detailResource, stateRevision
@@ -183,6 +184,9 @@ public enum SessionUpdate: Sendable, Codable, Equatable {
   private static func decodeCard(
     _ kind: String, from decoder: any Decoder, in container: KeyedDecodingContainer<Keys>
   ) throws -> SessionUpdate {
+    if kind == "ios_build" {
+      return .iosBuild(try container.decode(IOSBuild.self, forKey: .build))
+    }
     guard kind == "plugin_setup" else {
       throw DecodingError.dataCorruptedError(
         forKey: .sessionUpdate,
@@ -277,7 +281,7 @@ public enum SessionUpdate: Sendable, Codable, Equatable {
       try container.encode(markdown, forKey: .markdown)
       try container.encodeIfPresent(resource, forKey: .detailResource)
       try container.encodeIfPresent(revision, forKey: .stateRevision)
-    case .question, .questionResolved, .pluginSetup:
+    case .question, .questionResolved, .pluginSetup, .iosBuild:
       try encodeInteraction(to: encoder)
     }
   }
@@ -302,6 +306,9 @@ public enum SessionUpdate: Sendable, Codable, Equatable {
     case let .pluginSetup(setup):
       try container.encode("plugin_setup", forKey: .sessionUpdate)
       try setup.encode(to: encoder)
+    case let .iosBuild(build):
+      try container.encode("ios_build", forKey: .sessionUpdate)
+      try container.encode(build, forKey: .build)
     default:
       break
     }

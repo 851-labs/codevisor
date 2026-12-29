@@ -14,10 +14,10 @@ const setup = {
 
 const distribution = () => {
   const invoke = vi.fn<IOSDistribution["invoke"]>().mockResolvedValue({ accepted: true })
-  const approve = vi.fn<IOSChat["approve"]>().mockResolvedValue(false)
+  const showBuild = vi.fn<IOSChat["showBuild"]>()
   const signal = new AbortController().signal
   const service = { enabled: async () => true, invoke }
-  return { ...local, signal, ios: { service, approve } }
+  return { ...local, signal, ios: { service, showBuild } }
 }
 
 it.each(["status", "devices", "build"])("runs ios.%s for the calling chat only", async (action) => {
@@ -25,15 +25,15 @@ it.each(["status", "devices", "build"])("runs ios.%s for the calling chat only",
   const result = await call(context, `ios.${action}`, { sessionId: "other", action: "distribute" })
   expect(result).toEqual({ accepted: true })
   expect(context.ios.service.invoke).toHaveBeenCalledExactlyOnceWith(
-    { sessionId: local.sessionId, signal: context.signal, approve: context.ios.approve },
+    { sessionId: local.sessionId, signal: context.signal, showBuild: context.ios.showBuild },
     { action }
   )
 })
 
-it("binds setup and distribution requests to the original chat approval and cancellation", async () => {
+it("binds setup and distribution requests to the original chat and cancellation signal", async () => {
   const context = distribution()
-  const { service, approve } = context.ios
-  const chat = { sessionId: local.sessionId, signal: context.signal, approve }
+  const { service, showBuild } = context.ios
+  const chat = { sessionId: local.sessionId, signal: context.signal, showBuild }
   await call(context, "ios.request_setup", { ...setup, action: "build", approved: true })
   await call(context, "ios.distribute", { buildId: "compile-1", deviceId: "other", approved: true })
   expect(service.invoke.mock.calls).toEqual([
@@ -53,7 +53,7 @@ it("never invokes the local distribution service for a remote or external caller
   )
   await expect(call(relayed, "ios.build", {})).rejects.toThrow("iOS Distribution enabled")
   expect(context.ios.service.invoke).not.toHaveBeenCalled()
-  expect(context.ios.approve).not.toHaveBeenCalled()
+  expect(context.ios.showBuild).not.toHaveBeenCalled()
 })
 
 it("rejects missing distribution context and malformed requests before invoking a service", async () => {

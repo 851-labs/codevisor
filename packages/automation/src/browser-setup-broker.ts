@@ -48,11 +48,6 @@ export interface BrowserSetupBroker {
     sessionId: string,
     request: ExtensionInstallRequest
   ) => Promise<boolean>
-  readonly requestApproval: (
-    sessionId: string,
-    question: QuestionSpec,
-    request: ExtensionInstallRequest
-  ) => Promise<boolean>
   readonly answerQuestion: (
     sessionId: string,
     questionId: string,
@@ -309,20 +304,6 @@ export const makeBrowserSetupBroker = (provider: BrowserUseProvider): BrowserSet
   return {
     beginTurn: (sessionId, options) => provider.beginTurn(sessionId, options),
     setSink: (sessionId, sink) => sinks.set(sessionId, sink),
-    requestApproval: async (sessionId, question, request) => {
-      request.signal?.throwIfAborted()
-      const limit = promptLimit(request.deadline)
-      if (limit <= 0) throw new Error("No time left for approval. Retry in a new call.")
-      const asked = await ask(sessionId, question)
-      const result = await answerWithin(asked.answer, limit, request.signal)
-      if (typeof result === "string") {
-        await resolveQuestion(asked.questionId, "cancelled")
-        return false
-      }
-      if (result.outcome !== "answered") return false
-      const choices = result.answers?.[question.id]?.answers
-      return choices?.length === 1 && choices[0] === question.options[0]?.label
-    },
     requestExtensionInstall,
     requestComputerUsePermissions,
     answerQuestion: async (sessionId, questionId, answer) => {

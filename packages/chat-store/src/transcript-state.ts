@@ -333,6 +333,10 @@ export const projectTranscriptState = (
     } else if (update === "question" || update === "question_resolved") {
       const key = `${update}:${String(payload.questionId)}`
       yield* save(rows, event, itemId, key, "question", parent, payload)
+    } else if (update === "ios_build") {
+      const build = jsonRecord(payload.build)
+      if (typeof build?.buildId === "string")
+        yield* save(rows, event, itemId, `${update}:${build.buildId}`, update, parent, payload)
     } else if (update === "plugin_setup") {
       yield* save(
         rows,

@@ -4,19 +4,7 @@ import ACPKit
 public enum TranscriptReducer {
   public static func apply(_ update: SessionUpdate, to turn: inout AssistantTurn) {
     defer { orderEntries(&turn) }
-    let parent: String?
-    switch update {
-    case let .agentMessagePatch(patch): parent = patch.parentToolCallId
-    case let .toolCall(call): parent = call.parentToolCallId
-    default: parent = nil
-    }
-    if let parent, !turn.allToolCalls.contains(where: { $0.toolCallId == parent }) {
-      turn.entries.append(
-        .tool(
-          ToolCall(
-            toolCallId: parent, title: "Subagent", kind: .agent,
-            status: turn.isGenerating ? .inProgress : .completed)))
-    }
+    ensureParentTool(for: update, in: &turn)
     switch update {
     case let .agentMessagePatch(patch):
       TranscriptTextReduction.applyTextPatch(patch, to: &turn)
@@ -58,6 +46,9 @@ public enum TranscriptReducer {
     case let .questionResolved(resolution):
       applyResolution(resolution, to: &turn)
 
+    case let .iosBuild(build):
+      turn.interactions.show(build)
+
     case let .pluginSetup(setup):
       turn.interactions.show(TranscriptPluginSetup(setup))
 
@@ -87,6 +78,21 @@ public enum TranscriptReducer {
 
   public static func settleToolCalls(_ turn: inout AssistantTurn, outcome: TurnOutcome) {
     TranscriptToolReduction.settleToolCalls(&turn, outcome: outcome)
+  }
+
+  private static func ensureParentTool(for update: SessionUpdate, in turn: inout AssistantTurn) {
+    let parent: String?
+    switch update {
+    case let .agentMessagePatch(patch): parent = patch.parentToolCallId
+    case let .toolCall(call): parent = call.parentToolCallId
+    default: return
+    }
+    guard let parent, !turn.allToolCalls.contains(where: { $0.toolCallId == parent }) else { return }
+    turn.entries.append(
+      .tool(
+        ToolCall(
+          toolCallId: parent, title: "Subagent", kind: .agent,
+          status: turn.isGenerating ? .inProgress : .completed)))
   }
 
   private static func applyQuestion(_ request: QuestionRequest, to turn: inout AssistantTurn) {

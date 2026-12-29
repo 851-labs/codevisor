@@ -1,4 +1,4 @@
-import type { QuestionSpec } from "@codevisor/api"
+import type { TranscriptIOSBuild } from "@codevisor/api"
 import { Schema } from "effect"
 
 import { localCallerId } from "./codevisor-agent-caller.js"
@@ -21,7 +21,7 @@ export type IOSRequest =
 export interface IOSChat {
   readonly sessionId: string
   readonly signal?: AbortSignal | undefined
-  readonly approve: (question: QuestionSpec) => Promise<boolean>
+  readonly showBuild: (build: TranscriptIOSBuild) => Promise<void>
 }
 
 export interface IOSDistribution {
@@ -40,7 +40,7 @@ const iosTool = (
     if (!context.ios || context.remoteCaller)
       throw new Error("Use a Codevisor chat on the Mac with iOS Distribution enabled.")
     return context.ios.service.invoke(
-      { sessionId, signal: context.signal, approve: context.ios.approve },
+      { sessionId, signal: context.signal, showBuild: context.ios.showBuild },
       parse(args)
     )
   })
@@ -60,19 +60,19 @@ export const codevisorIOSTools = [
   ),
   iosTool(
     "request_setup",
-    "Ask the user to confirm the Xcode project or workspace (relative to this chat), scheme, signing team and iPhone. Waits for approval.",
+    "Select and validate the Xcode project or workspace (relative to this chat), scheme, signing team and iPhone.",
     setup,
     (args) => ({ action: "request_setup", ...Schema.decodeUnknownSync(setup)(args) })
   ),
   iosTool(
     "build",
-    "Archive and sign the approved iOS app on this Mac. Returns a temporary buildId after verifying the selected iPhone is provisioned.",
+    "Archive and sign the selected iOS app on this Mac. Pass the returned buildId to ios.distribute to show the Download button.",
     empty,
     () => ({ action: "build" })
   ),
   iosTool(
     "distribute",
-    "Ask before uploading this chat's signed build to Codevisor Cloud. The private installation link appears only in the iPhone chat.",
+    "Show one Download card in this chat. The app stays on the Mac until Download is tapped.",
     build,
     (args) => ({ action: "distribute", ...Schema.decodeUnknownSync(build)(args) })
   )
