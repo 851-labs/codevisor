@@ -1,3 +1,4 @@
+import { fieldId, parameterText } from "./capability-fields.mjs"
 import { validId } from "./records.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
 
@@ -70,9 +71,9 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (requiresSnapshot(path)) {
       if (live !== true) throw new Error("Read-only worktree")
       if (typeof validate !== "function") throw new Error("Queue check required")
-      mutation = path.endsWith("/cancel")
-        ? cancelMutation(method, path, body)
-        : queueMutation(method, path, body)
+      if (path.endsWith("/config")) mutation = configMutation(method, path, body)
+      else if (path.endsWith("/cancel")) mutation = cancelMutation(method, path, body)
+      else mutation = queueMutation(method, path, body)
     }
 
     const prompt = method === "POST" && /^sessions\/[a-z0-9_-]+\/prompt$/i.test(path)
@@ -145,19 +146,47 @@ function jsonPayload(body) {
 }
 
 function requiresSnapshot(path) {
-  const prefix = /^\/v1\/sessions\/[^/]*\/(?:queue|cancel)(?:[/\\?#]|$)/i
+  const prefix = /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config)(?:[/\\?#]|$)/i
   const route = "/v1/" + path
   if (prefix.test(route)) return true
   const { pathname } = new URL(route, "http://127.0.0.1")
   return prefix.test(pathname.replace(/\/+/g, "/"))
 }
 
+function configMutation(method, path, body) {
+  const session = /^(sessions\/[a-z0-9_-]{1,128})\/config$/.exec(path)?.[1]
+  const id = body?.clientActionId
+  if (
+    !session ||
+    method !== "POST" ||
+    !actionId(id) ||
+    !fieldId(body.configId) ||
+    !parameterText(body.value)
+  )
+    throw new Error("Invalid config action")
+  if (
+    !Object.hasOwn(body, "configId") ||
+    !Object.hasOwn(body, "value") ||
+    !Object.hasOwn(body, "clientActionId") ||
+    Object.keys(body).length !== 3
+  )
+    throw new Error("Invalid config fields")
+  return {
+    session,
+    status: 202,
+    payload: jsonPayload({ configId: body.configId, value: body.value, clientActionId: id })
+  }
+}
+
+function actionId(id) {
+  const action = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
+  return typeof id === "string" && action.test(id)
+}
+
 function cancelMutation(method, path, body) {
   const session = /^(sessions\/[a-z0-9_-]{1,128})\/cancel$/i.exec(path)?.[1]
   const id = body?.clientActionId
-  const action = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
-  if (!session || method !== "POST" || typeof id !== "string" || !action.test(id))
-    throw new Error("Invalid stop action")
+  if (!session || method !== "POST" || !actionId(id)) throw new Error("Invalid stop action")
   if (Object.keys(body).length !== 1 || !Object.hasOwn(body, "clientActionId"))
     throw new Error("Invalid stop action")
   return { session, status: 202, payload: jsonPayload({ clientActionId: id }) }

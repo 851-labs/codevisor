@@ -17,3 +17,22 @@ fn solid_glass(style: ui.Style) -> ui.Style {
     if style.pressed_bg is .Some(pressed) { result.pressed_bg = .Some(pressed.with_alpha(1.0)) }
     result
 }
+
+fn glass_backing(mut v: ui.View<Msg>, panel: ui.Rect, behind: ui.Rect, radius: f32, surface: u32) {
+    let x = std.num.max(panel.x, behind.x)
+    let y = std.num.max(panel.y, behind.y)
+    let w = std.num.min(panel.right(), behind.right()) - x
+    let h = std.num.min(panel.bottom(), behind.bottom()) - y
+    if w <= 0.0 || h <= 0.0 { return }
+    let dx = x - panel.x
+    let dy = y - panel.y
+    let pad = ui.Insets { left: dx, top: dy }
+    let clip = v.style(ui.Style { clip_children: true, blocks_input: false })
+    v.stack("backing", ui.Box { w: .Fixed(panel.w), h: .Fixed(panel.h), pad }) { mut v =>
+        v.decorative()
+        v.stack("overlap", ui.Box { w: .Fixed(w), h: .Fixed(h), style: clip }) { mut v =>
+            let at = ui.Rect.new(-dx, -dy, panel.w, panel.h)
+            let _ = v.paint_rect(ui.PaintRect { at, radius, fill: ink(surface) })
+        }
+    }
+}

@@ -6,6 +6,7 @@ struct State {
     reduce_transparency: bool = false
     backdrop: WindowBackdrop = .Off
     demonstration: bool = false
+    config_job: Option<ConfigJob> = .None
     stop_job: Option<StopJob> = .None
     preview_stop: Option<PreviewStop> = .None
     queue_drag: Option<QueueDrag> = .None

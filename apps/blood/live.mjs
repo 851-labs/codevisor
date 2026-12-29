@@ -1,5 +1,6 @@
 import { workspaceArchive } from "./archive-change.mjs"
 import { archiveViews } from "./archives.mjs"
+import { configActions } from "./config-actions.mjs"
 import { verifiedSession } from "./conversation.mjs"
 import { Delivery } from "./delivery.mjs"
 import { checkSavedConfiguration } from "./launch-config.mjs"
@@ -189,6 +190,7 @@ export function liveActions({
     questions,
     queue,
     archive: archive?.change,
+    config: configActions({ routes, delivery, check, verify, write }),
     stops: stopActions({ routes, delivery, check, verify, write }),
     start: launcher.start.bind(launcher)
   }

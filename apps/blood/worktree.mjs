@@ -475,6 +475,7 @@ async function openClient(
     answer: actions?.questions.answer,
     queue: actions?.queue.apply,
     stop: actions?.stops.apply,
+    config: actions?.config.apply,
     start: actions?.start,
     archive: actions?.archive,
     attention: browsing ? undefined : sidebar?.attention,

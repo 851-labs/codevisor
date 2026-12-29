@@ -1,5 +1,6 @@
 import { fieldChoices, fieldRole, parameterText, record, selectable } from "./capability-fields.mjs"
 import { publicSource } from "./conversation-visibility.mjs"
+import { availableParameters, selectFields } from "./model-catalog.mjs"
 import { plainText } from "./question-fields.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
@@ -20,6 +21,63 @@ export function sessionOptions(page) {
   if (!fields.length) return { ...result, ...savedOptions(session) }
   const selected = (role) => selectedLabel(fields, role, session.unavailableConfigSelections)
   return { harness, model: selected("model"), effort: selected("effort") }
+}
+
+export function chatOptions(page) {
+  const { session, stateUpdates } = page
+  if (!Array.isArray(stateUpdates) || !sessionOptions(page).model) return undefined
+  const update = stateUpdates.findLast((row) => row?.sessionUpdate === "config_option_update")
+  if (!update || !validConfigUpdate(update, session)) return undefined
+  const fields = update.configOptions
+  const result = { parameters: [] }
+  for (const field of selectFields(fields)) {
+    if (field.role !== "model" && field.role !== "effort") continue
+    const raw = fields.find((row) => row?.id === field.id)
+    const selected = publicField(session, raw, field)
+    if (!selected) continue
+    if (field.role === "model") result.model = selected
+    else result.parameters.push(selected)
+  }
+  for (const field of availableParameters(fields)) {
+    const raw = fields.find((row) => row?.id === field.field)
+    if (raw.category !== "model_config" && raw.category !== "speed" && raw.id !== "speed") continue
+    const selected = publicField(session, raw, field)
+    if (selected) result.parameters.push(selected)
+  }
+  if (!result.model && !result.parameters.length) return undefined
+  if (Buffer.byteLength(JSON.stringify(result)) > 64 * 1024) return undefined
+  return result
+}
+
+function publicField(session, field, { current, options, speed = false }) {
+  if (!publicSource(field) || !configLabel(field.id) || !configLabel(field.name)) return undefined
+  if (session.unavailableConfigSelections?.[field.id]) return undefined
+  const raw = fieldChoices(field, fieldRole(field))
+  const offered = options.filter((option) => publicChoice(field, raw?.get(option.id)))
+  if (!offered.some((option) => option.id === current)) return undefined
+  return {
+    field: field.id,
+    name: field.name,
+    current,
+    options: offered,
+    ...(speed ? { speed: true } : {})
+  }
+}
+
+function publicChoice(field, choice) {
+  if (!publicSource(choice) || !configLabel(choice.value) || !configLabel(choice.name)) return false
+  const group = field.options.find(
+    (entry) => Array.isArray(entry?.options) && entry.options.includes(choice)
+  )
+  return !group || publicSource(group)
+}
+
+export function confirmsSelection(update, session, id, value) {
+  if (!validConfigUpdate(update, session) || session.unavailableConfigSelections?.[id]) return false
+  const [field, duplicate] = update.configOptions.filter((option) => option?.id === id)
+  if (duplicate || !publicSource(field) || !selectable(field) || field.currentValue !== value)
+    return false
+  return publicChoice(field, fieldChoices(field, fieldRole(field))?.get(value))
 }
 
 function validConfigUpdate(row, session) {

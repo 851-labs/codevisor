@@ -3,7 +3,9 @@ import { realpathSync, statSync } from "node:fs"
 import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
+import { record } from "./capability-fields.mjs"
 import { settledTranscript } from "./delivery-turn.mjs"
+import { off } from "./initial-chat.mjs"
 import { availableParameters, selectFields } from "./model-catalog.mjs"
 import { validId } from "./records.mjs"
 
@@ -76,10 +78,6 @@ export function accepted(receipt, sessionId, messageId) {
   return ["sent", "queued", "steered"].includes(receipt.delivered)
 }
 
-function record(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
-
 function token(value) {
   return typeof value === "string" && value.length <= 256 && /^[^\s\p{Cc}]+$/u.test(value)
 }
@@ -120,10 +118,6 @@ function only(rows, matches) {
 function byId(rows, id) {
   const row = only(rows, (candidate) => sameId(candidate?.id, id))
   return row?.id === id ? row : undefined
-}
-
-function off(flag) {
-  return flag === undefined || flag === false
 }
 
 export function available(row) {
@@ -281,6 +275,15 @@ export function currentConfiguration(summary, session, updates) {
   if (mode && !validId(mode.currentModeId)) return undefined
 
   const fields = selectedFields(latest?.configOptions)
+  const savedSpeed = session.configSelections?.speed
+  if (
+    fields &&
+    session.harnessId === "codex" &&
+    ["standard", "fast"].includes(savedSpeed) &&
+    !fields.some((field) => field.role === "speed")
+  ) {
+    fields.push({ id: "speed", current: savedSpeed, role: "inactive_speed" })
+  }
   if (!fields || !savedChoicesMatch(fields, summary.configSelections, session.configSelections))
     return undefined
 

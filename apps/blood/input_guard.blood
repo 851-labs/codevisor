@@ -2,12 +2,12 @@ namespace codevisor
 
 fn main_allows(s: State, msg: Msg) -> bool {
     if msg is .CheckChat { return true }
-    if browsing(s) && (msg is .SelectModel || msg is .SetParameter || msg is .RetryParameters ||
+    if browsing(s) && (msg is .OpenConfig || msg is .PickConfig || msg is .SelectModel || msg is .SetParameter || msg is .RetryParameters ||
         msg is .Favorite || msg is .StopTurn || msg is .Recover || msg is .Queue || msg is .MoveQueue || msg is .Question || msg is .Submit || msg is .ChooseFiles) { return false }
     if s.preediting && composition_blocks(msg) { return false }
     if config_picker(s.menu) && (s.preediting || s.picker.composing) {
         if msg is .MovePicker || msg is .Dismiss || msg is .FocusFavorite || msg is .Favorite ||
-            msg is .SelectModel || msg is .SetParameter || msg is .ManageHarnesses || msg is .RefreshModels { return false }
+            msg is .OpenConfig || msg is .PickConfig || msg is .SelectModel || msg is .SetParameter || msg is .ManageHarnesses || msg is .RefreshModels { return false }
     }
     if !s.sources.interaction.marked.is_empty() && source_composition_blocks(msg) { return false }
     if s.settings.prompt != .None {
@@ -34,6 +34,6 @@ fn composition_blocks(m: Msg) -> bool {
     if m is .Find { action, .. } { return !(action is .Edit) }
     if m is .SidebarMenu { action } { return !(action is .EditName) }
     if m is .GoToLine { action, .. } { return !(action is .Edit) }
-    m is .StopTurn || m is .StopPreview || m is .ReopenPane || m is .CloseDocument || m is .Submit || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .Mode || m is .ModeDrag || m is .Bot ||
+    m is .OpenConfig || m is .PickConfig || m is .StopTurn || m is .StopPreview || m is .ReopenPane || m is .CloseDocument || m is .Submit || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .Mode || m is .ModeDrag || m is .Bot ||
     m is .ManageProjects || m is .Settings { action: .Open } || m is .ProjectSetup || m is .NewBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

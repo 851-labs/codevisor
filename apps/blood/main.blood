@@ -72,6 +72,8 @@ enum Msg {
     RetryParameters
     Open { menu: Menu }
     SelectModel { choice: Choice }
+    OpenConfig { target: ConfigTarget }
+    PickConfig { target: ConfigTarget, pick: ParameterPick }
     SetParameter { harness: str, model: str, pick: ParameterPick }
     Filter { query: str }
     FocusFileItem { generation: u64, id: ui.Id }
@@ -243,6 +245,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             select_model(mut s, choice)
             dismiss_menu(mut s, mut cmds)
         }
+        .OpenConfig { target } => open_config(mut s, move target, mut cmds)
+        .PickConfig { target, pick } => pick_config(mut s, move target, move pick, mut cmds)
         .SetParameter { harness, model, pick } => choose_parameter(mut s, harness, model, pick, mut cmds)
         .Dismiss => dismiss_menu(mut s, mut cmds)
         .ProjectStar { id, favorite } => change_project_star(mut s, id, favorite, mut cmds)

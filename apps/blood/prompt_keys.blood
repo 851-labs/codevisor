@@ -24,9 +24,13 @@ fn draft_id(target: Option<u64>) -> ui.Id {
     draft_content(target).child("input")
 }
 
-priv fn draft_content(target: Option<u64>) -> ui.Id {
+fn draft_card(target: Option<u64>) -> ui.Id {
     let key = if target is .Some(i) { "draft-${i}" } else { "form" }
-    center_id().child(key).child("card").child("content")
+    center_id().child(key).child("card")
+}
+
+priv fn draft_content(target: Option<u64>) -> ui.Id {
+    draft_card(target).child("content")
 }
 
 fn active_line(s: State, line: DraftLine) -> bool {

@@ -3,8 +3,10 @@ namespace codevisor
 @derive(Copy, Eq) enum PickerSource { Opening, Keyboard, Pointer }
 
 struct Picker {
+    config: Option<ConfigTarget> = .None
     sidebar: SidebarPage = .Root
     anchor: Option<ui.Rect> = .None
+    card: Option<ui.Rect> = .None
     active: Option<u64> = .None
     reveal: bool = false
     speech: PickerSpeech = .Quiet
@@ -105,7 +107,8 @@ priv fn attachment_trigger(s: State) -> ui.Id {
 fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if s.menu == .File { return place_file_menu(mut s, mut scene) }
     if !has_picker(s.menu) { return false }
-    if picker_blocked(s, s.menu) {
+    let stale = s.picker.config is .Some(target) && !target.current(s)
+    if picker_blocked(s, s.menu) || stale {
         s.menu = .Closed
         s.picker = Picker {}
         if editable(s, s.active_draft, .None) { let _ = scene.eph.focus_to(draft_id(s.active_draft)) }
@@ -116,9 +119,15 @@ fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
         scene.rect_of(pane_menu_anchor(s))
     } else if s.menu == .Attach {
         scene.rect_of(attachment_trigger(s))
+    } else if s.picker.config is .Some(target) {
+        scene.rect_of(picker_anchor(if target.model { .Models } else { .Parameters }, s.active_draft))
     } else { scene.rect_of(picker_anchor(s.menu, side_index(s))) }
     let composing = config_picker(s.menu) && scene.eph.preedit is .Some(mark) && mark.field == scene.focused()
-    if s.picker.anchor == anchor && s.picker.composing == composing { return false }
+    let card: Option<ui.Rect> = if s.samples_backdrop() && s.menu != .Pane {
+        scene.rect_of(draft_card(s.active_draft))
+    } else { .None }
+    if s.picker.anchor == anchor && s.picker.composing == composing && s.picker.card == card { return false }
+    s.picker.card = card
     s.picker.anchor = anchor
     s.picker.composing = composing
     if !config_picker(s.menu) || s.picker.port.is_none() { s.picker.reveal = true }
@@ -181,8 +190,13 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
         v.on_click(.Dismiss)
         v.decorative()
         v.stack("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: rect.x, top: rect.y } }) { mut v =>
-            let shadow = v.style(ui.Style { radius: if searchable { 18.0 } else { 14.0 }, shadow_blur: 13.0, shadow_dy: 5.0, shadow_alpha: 0.08 })
+            let radius = if searchable { 18.0f32 } else { 12.0f32 }
+            let shadow = v.style(ui.Style { radius, shadow_blur: 13.0, shadow_dy: 5.0, shadow_alpha: if s.colors.dark { 0.22 } else { 0.115 } })
             v.rect("shadow", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), style: shadow })
+            if s.picker.card is .Some(card) {
+                let surface = if searchable { s.colors.choice_surface } else { s.colors.popover }
+                glass_backing(mut v, rect, card, radius, surface)
+            }
             match s.menu {
                 .Models => model_menu(s, rect.h, rect.w, mut v)
                 .Parameters => parameter_menu(s, rect, mut v)

@@ -4,22 +4,28 @@ fn parameter_search() -> ui.Id {
     picker_id().child("parameters").child("filter").child("search")
 }
 
+priv fn choosing_session_model(s: State) -> bool {
+    s.picker.config is .Some(target) && target.model
+}
+
 fn parameter_keys(s: State, mut v: ui.View<Msg>) {
+    v.describe_pane_title(if choosing_session_model(s) { "Search models" } else { "Search parameters" })
     chooser_keys(mut v, false)
     if active_parameter(s) is .Some(action) { v.on_key(.Enter, ui.Mods {}, move action) }
 }
 
 fn parameter_size(s: State) -> ui.Size {
     let rows = parameter_rows(s, "")
+    let width: f32 = if choosing_session_model(s) { 320.0 } else { 220.0 }
+    if rows.is_empty() { return ui.Size { w: width, h: 106.0 } }
     let height = 41.0 + rows.len().to_f32() * 24.0
     for i in 0..rows.len() {
         if rows[i].heading { height += if i == 0 { 27.0 } else { 38.0 } }
     }
-    ui.Size { w: 220.0, h: std.num.min(430.0, height) }
+    ui.Size { w: width, h: std.num.min(430.0, height) }
 }
 
 fn parameter_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
-    let .Some(choice) = s.model else { return }
     let panel = choice_panel(s, mut v)
     let rows = parameter_rows(s, s.query)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
@@ -28,37 +34,28 @@ fn parameter_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
         v.spacer("before", .Fill, .Fixed(4.0))
         if rows.is_empty() {
             v.row("empty", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
-                label(mut v, "hint", "No matching parameters", 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+                let hint = if choosing_session_model(s) { "No matching models" } else { "No matching parameters" }
+                label(mut v, "hint", hint, 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
             }
         } else {
             v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
                 for i in 0..rows.len() {
                     let row = rows[i]
                     if i != 0 && row.heading { choice_divider(i, s.colors, mut v) }
-                    parameter_item(s, choice, row, s.picker.active == .Some(i), rect.w, mut v)
+                    parameter_item(s, row, s.picker.active == .Some(i), rect.w, mut v)
                 }
             }
         }
     }
 }
 
-priv fn parameter_key(row: ParameterRow) -> str {
-    "option-${row.group}-${row.index}"
-}
-
-fn parameter_title(provider: Provider, row: ParameterRow) -> str {
-    if row.group == 0 { provider.efforts[row.index].name.clone() } else {
-        provider.parameters[row.group - 1].options[row.index].name.clone()
-    }
-}
-
-priv fn parameter_item(s: State, choice: Choice, row: ParameterRow, active: bool, width: f32, mut v: ui.View<Msg>) {
-    let provider = s.navigation.catalog[choice.provider]
+priv fn parameter_item(s: State, row: ParameterRow, active: bool, width: f32, mut v: ui.View<Msg>) {
+    let .Some(entry) = parameter_entry(s, row) else { return }
+    let ParameterEntry { heading, title, action } = move entry
     let group = row.group
     if row.heading {
         let pad = ui.Insets { left: 31.0, top: 4.0 }
         v.row("field-${group}", ui.Box { h: .Fixed(27.0), align: .Center, pad }) { mut v =>
-            let heading = if group == 0 { provider.effort_title.clone() } else { provider.parameters[group - 1].name.clone() }
             compact(mut v, "title", heading, 12.0, ui.FACE_REGULAR, width - 49.0, s.colors.group_title)
             v.describe_heading()
         }
@@ -66,8 +63,7 @@ priv fn parameter_item(s: State, choice: Choice, row: ParameterRow, active: bool
     let style = selection(s.colors, mut v, active)
     let pad = ui.Insets { left: 11.0 }
     v.row(parameter_key(row), ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
-        let title = parameter_title(provider, row)
-        v.on_click(parameter_action(provider, choice.model, row))
+        v.on_click(move action)
         describe_choice(mut v, title, row.checked)
         choice_check(s, row.checked, mut v)
         single_line(mut v, "title", title, 13.0, width - 49.0, s.colors.choice_text)
