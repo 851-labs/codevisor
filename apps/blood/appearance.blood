@@ -1,6 +1,7 @@
 namespace codevisor
 
 extern service SystemAppearance {
+    fn interrupt_reader() = "codevisor_interrupt_reader"
     fn metal(mut out: [u8]) -> u64 = "codevisor_metal_source"
     fn file_actions() -> u64 = "codevisor_file_actions"
     fn file_panel_ended(host: u64) = "codevisor_file_panel_ended"

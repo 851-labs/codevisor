@@ -2,6 +2,13 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <math.h>
 
+void codevisor_interrupt_reader(void) {
+#ifdef CODEVISOR_INSTALLED
+    extern void BloodInterruptReader(void);
+    BloodInterruptReader();
+#endif
+}
+
 extern void *blood_mac_nswindow(uint64_t host);
 
 uint64_t codevisor_pointer_in_band(uint64_t host, float height) {

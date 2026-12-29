@@ -64,6 +64,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, sess
     let connected = session.uses_reader(state.settings.persist)
     let worker = if connected { start_reader(requests, replies) } else { Option<std.sys.Thread<()>>.None }
     defer stop_worker(move worker, requests, replies)
+    defer SystemAppearance.interrupt_reader()
     if connected && worker is .None { return 6u8 }
     let parser = if session != .Offline { start_parser(jobs, results) } else { Option<std.sys.Thread<()>>.None }
     defer stop_worker(move parser, jobs, results)

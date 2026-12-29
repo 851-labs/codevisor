@@ -1,7 +1,7 @@
 namespace codevisor
 
-fn workspace_mode() -> ui.SurfaceMode {
-    .Standard { unified_toolbar: std.os.macos(), tabbed: true, min_w_pt: 420.0, min_h_pt: 320.0 }
+fn workspace_mode(hidden: bool = false) -> ui.SurfaceMode {
+    .Standard { start_hidden: hidden, unified_toolbar: std.os.macos(), tabbed: true, min_w_pt: 420.0, min_h_pt: 320.0 }
 }
 
 fn settings_mode() -> ui.SurfaceMode {

@@ -205,6 +205,18 @@ Browser and terminal titles come from the launch snapshot. Terminal activity als
 
 Saving edits back to the workspace, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
+## Mac app with local workspaces
+
+The separate Apple silicon app runs on macOS 15 or later. Open Codevisor first so its local server is running. Blood checks its own signature and both bundled helpers before connecting. Choose a mode each time you open the app.
+
+- **Connect Read-Only** opens local workspaces and conversations. You can type drafts. Sending and attachments stay disabled.
+- **Connect and Allow Changes** enables real prompts and workspace changes. Use a test workspace for your first session.
+- **Open Offline Sample** uses the same local example as the standalone preview. It requires no server.
+
+Cancel during connection to return to the choices. If the server is unavailable, start Codevisor and select Retry. A damaged or unsigned app can only open the sample. The two apps share your local Codevisor workspaces. Blood keeps its own preferences, and unsent drafts last until quit.
+
+To build a local copy, set `BLOOD_BIN` to the full path of the pinned compiler and run `node apps/blood/mac/dev.mjs --build-only`. Omit `--build-only` to launch it. Use `--dev` for unoptimized builds. These copies use ad hoc signing. The build tests the reader separately against temporary workspaces. Use the development commands below to try the local connection from source.
+
 ## Test the standalone Mac reader
 
 On Apple silicon, run `node apps/blood/mac/build-reader.mjs` with Xcode command line tools and the workspace dependencies installed. It verifies the pinned Node distribution, compiles the native image handlers, bundles the artwork and exercises both access modes in temporary directories. The smoke test uses a synthetic service and covers photo staging, submission and thumbnail reads. Its ad hoc signatures are for local checks only.

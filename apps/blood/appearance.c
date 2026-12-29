@@ -1,4 +1,7 @@
 #include <stdint.h>
+
+void codevisor_interrupt_reader(void) {}
+
 #if defined(_WIN32)
 #include <windows.h>
 

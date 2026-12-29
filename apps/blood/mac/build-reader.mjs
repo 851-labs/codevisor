@@ -17,7 +17,7 @@ const frameworks = [
   "UniformTypeIdentifiers"
 ]
 
-function compile(files, output, options = []) {
+export function compile(files, output, options = []) {
   const args = [
     "clang",
     "-arch",

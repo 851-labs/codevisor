@@ -1,0 +1,4 @@
+Package {
+    name: "codevisor.installed"
+    entry: "codevisor.installed.main"
+}

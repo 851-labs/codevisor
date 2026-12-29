@@ -1,0 +1,74 @@
+import { execFileSync } from "node:child_process"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, isAbsolute, join, resolve } from "node:path"
+
+import { syntaxNotices } from "../../desktop/syntax/grammars.mjs"
+import { buildSyntax, nativeBuildEnv } from "../build-syntax.mjs"
+import { connectedPlist, licenseFiles } from "../ci/stage.mjs"
+import { buildPlan } from "../dev-build.mjs"
+import { appSources } from "./app-source.mjs"
+import { buildReader } from "./build-reader.mjs"
+import { testHost } from "./host-tests.mjs"
+
+const root = resolve(import.meta.dirname, "..")
+const repo = resolve(root, "../..")
+const product = "Codevisor Blood"
+
+async function compile(tool, scratch, binary, dev) {
+  const cwd = join(scratch, "src")
+  appSources(root, cwd)
+  const libraries = await buildSyntax(join(repo, "tmp/blood/app"), tool)
+  const options = { cwd, env: nativeBuildEnv(libraries), stdio: "inherit" }
+  execFileSync(tool, ["--frozen", "check"], options)
+  execFileSync(tool, ["--frozen", "lint"], options)
+  execFileSync(tool, [...buildPlan(dev).args, "-o", binary], options)
+}
+
+function resources(contents, sdk, reader) {
+  const folder = join(contents, "Resources")
+  mkdirSync(folder, { mode: 0o755 })
+  const files = {
+    ...licenseFiles(repo, sdk),
+    "Preview.icns": readFileSync(join(root, "brand/Preview.icns")),
+    "ThirdPartyNotices.txt": Buffer.concat([
+      syntaxNotices(),
+      readFileSync(join(root, "syntax-credits.txt")),
+      Buffer.from("\n" + reader)
+    ])
+  }
+  for (const [file, bytes] of Object.entries(files))
+    writeFileSync(join(folder, file), bytes, { flag: "wx", mode: 0o644 })
+}
+
+export async function buildApp(output, { dev = false, env = process.env } = {}) {
+  if (process.platform !== "darwin" || process.arch !== "arm64")
+    throw new Error("Codevisor Blood for Mac requires an Apple silicon Mac")
+  const tool = env.BLOOD_BIN
+  if (!tool || !isAbsolute(tool) || !tool.endsWith("/blood"))
+    throw new Error("Set BLOOD_BIN to the absolute path of the pinned Blood compiler")
+  const plist = connectedPlist(env)
+  const scratch = mkdtempSync(join(tmpdir(), "blood-mac-"))
+  const app = resolve(output, product + ".app")
+  const contents = join(app, "Contents")
+  const main = join(contents, "MacOS", product)
+  try {
+    testHost(scratch)
+    mkdirSync(app, { mode: 0o755 })
+    mkdirSync(contents, { mode: 0o755 })
+    mkdirSync(dirname(main), { mode: 0o755 })
+    writeFileSync(join(contents, "Info.plist"), plist, { flag: "wx", mode: 0o644 })
+    await compile(tool, scratch, main, dev)
+    const notices = await buildReader(contents, scratch)
+    resources(contents, dirname(tool), notices)
+    for (const path of [
+      main,
+      join(contents, "Helpers/CodevisorReader"),
+      join(contents, "Frameworks/BloodImaging.node")
+    ])
+      chmodSync(path, 0o755)
+    return contents
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
