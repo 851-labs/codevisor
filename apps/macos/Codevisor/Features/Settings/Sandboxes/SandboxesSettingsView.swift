@@ -22,7 +22,6 @@ struct SandboxesSettingsView: View {
         SandboxEmptyState { sheet = .newProvider }
       } else {
         Form {
-          SandboxSignInSection(sheet: $sheet)
           SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting)
         }
         .formStyle(.grouped)

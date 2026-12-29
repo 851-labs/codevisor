@@ -83,12 +83,17 @@ export const runnerHost = (sandbox: StoredSandbox, platform: unknown) =>
   sandbox.createdOn === "codevisor-cloud" &&
   isCloudHostedSandboxProvider(sandbox.provider)
 
-export const runnerPlan = (sandbox: StoredSandbox, platform: unknown) => {
+export const runnerPlan = (
+  sandbox: StoredSandbox,
+  platform: unknown,
+  provider: SandboxProvider
+) => {
   if (sandbox.runner) {
     if (!runnerHost(sandbox, platform)) throw new Error("The sandbox runner is unavailable")
     return "pinned"
   }
   const eligible =
+    provider.ephemeralInstallDir === undefined &&
     runnerHost(sandbox, platform) &&
     runnerHarness.safeParse(sandbox.harnessId).success &&
     sandbox.defersWorkspace &&
@@ -112,6 +117,7 @@ export const selectRunner = async (
   const current = await deps.records.existing(record.current().id)
   const harness = runnerHarness.safeParse(current.harnessId)
   if (!harness.success || (harness.data !== "codex" && !managedServer)) return false
+  if ((await deps.environment.entries("harnesses")).length > 0) return false
   const account = await runnerAccount(deps.environment, harness.data)
   if (!account) return false
   await record.update({
@@ -234,7 +240,5 @@ export const installRunner = async (
     joinRunnerRequest(invite, sandbox.id, sandbox.name, deps.bootstrap.serverEnvironment, branches)
   )
   if (result.exitCode !== 0)
-    throw new Error(
-      `The runner couldn't join or prepare the project. Check the repository and ${runnerNames[pinnedRunnerHarness(sandbox)]} sign-in.`
-    )
+    throw new Error(`The Codevisor runner exited during setup (exit code ${result.exitCode}).`)
 }

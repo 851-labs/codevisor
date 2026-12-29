@@ -161,7 +161,6 @@ import SwiftUI
             try await savePlugin(revoking: revoking)
           }
           clearFields()
-          await environment.machines.sandboxSignIns.refresh(using: cloud)
           dismiss()
         } catch {
           failure = "Couldn’t update Codevisor Cloud. Check the details and try again."

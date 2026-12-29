@@ -6,6 +6,10 @@ public struct SandboxEnablement: ViewModifier {
 
   public init() {}
 
+  private var isEnabled: Bool {
+    environment.sandboxSettings.consent?.agreed == true && environment.cloud.sandboxClient != nil
+  }
+
   public func body(content: Content) -> some View {
     content
       .task(id: environment.cloud.sandboxClient != nil) {
@@ -13,12 +17,8 @@ public struct SandboxEnablement: ViewModifier {
         await environment.sandboxSettings.loadConsent(from: client)
         await environment.cloudArchives.refresh()
       }
-      .task(id: environment.sandboxSettings.consent?.agreed == true && environment.cloud.sandboxClient != nil) {
-        guard let client = environment.cloud.sandboxClient, environment.sandboxSettings.consent?.agreed == true else {
-          environment.machines.sandboxSignIns.reset()
-          return
-        }
-        await environment.machines.sandboxSignIns.refresh(using: client)
+      .task(id: isEnabled) {
+        guard isEnabled else { return }
         await environment.refreshSandboxProjects()
       }
   }

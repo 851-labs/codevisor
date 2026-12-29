@@ -7,8 +7,17 @@ import Testing
 @testable import CodevisorCore
 
 private actor CloudRequests {
-  var paths: [String] = []
-  func record(_ method: String, _ path: String) { paths.append("\(method) \(path)") }
+  struct Creation: Decodable {
+    let harnessId: String?
+  }
+
+  private(set) var creation: Creation?
+
+  func record(_ method: String, _ path: String, _ data: Data?) throws {
+    if method == "POST", path == "/api/sandboxes", let data {
+      creation = try JSONDecoder().decode(Creation.self, from: data)
+    }
+  }
 }
 
 @MainActor
@@ -21,13 +30,12 @@ struct CloudSandboxSendTests {
   func cloudCreatesWithoutTheMac() async throws {
     let requests = CloudRequests()
     let cloud = FakeCloudProvider()
-    cloud.sandboxClient = CloudSandboxClient { method, path, _ in
-      await requests.record(method, path)
+    cloud.sandboxClient = CloudSandboxClient { method, path, data in
+      try await requests.record(method, path, data)
       return (Data(Self.answer(method, path).utf8), 200)
     }
     let machines = MachineController(store: InMemoryStore(), projectList: ProjectListModel.fixture())
     machines.cloudProvider = cloud
-    await machines.sandboxSignIns.refresh(using: try #require(cloud.sandboxClient))
     let controller = SessionController(
       project: Project.fromFolder(URL(fileURLWithPath: "/tmp/hello-world"), serverId: "local"),
       configCache: ConfigOptionCache(store: InMemoryStore()),
@@ -39,6 +47,7 @@ struct CloudSandboxSendTests {
     await machines.sandboxProfiles.load(
       composerId: "local", from: RoutedSandboxClient(cloud: cloud.sandboxClient, machine: nil)
     ) { _ in .unreachable }
+    controller.selectedHarnessId = "opencode"
     controller.sandboxTarget = Self.daytona
     let prewarm = try #require(controller.sandboxPrewarm)
     try await prewarm.created()
@@ -46,14 +55,12 @@ struct CloudSandboxSendTests {
     #expect(!controller.isServerReady)
     #expect(controller.sandboxRunsInCloud)
     #expect(controller.sendReadiness == .ready)
-    #expect(await requests.paths.contains("POST /api/sandboxes"))
+    #expect(await requests.creation?.harnessId == "opencode")
     #expect(machines.sandboxProfiles.choices(for: "local").map(\.id) == ["profile-daytona"])
   }
 
   nonisolated static func answer(_ method: String, _ path: String) -> String {
     switch (method, path) {
-    case ("GET", "/api/sandbox-environment"):
-      #"{"signIns":[{"id":"one","harnessId":"codex","label":"Work","selected":true}],"plugins":[],"gitHosts":[]}"#
     case ("GET", "/api/sandbox-providers"): #"{"providers":[],"capabilities":[]}"#
     case ("GET", "/api/sandbox-accounts"): #"{"accounts":[]}"#
     case ("GET", "/api/sandbox-profiles"):

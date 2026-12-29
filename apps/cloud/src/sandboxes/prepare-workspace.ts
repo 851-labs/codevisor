@@ -1,7 +1,7 @@
 import type { SandboxProvider } from "@codevisor/sandboxes/core"
 
 import { cloneProject } from "./clone.js"
-import { pushEnvironment, pushGitSignIns, selectsHarness } from "./environment-push.js"
+import { pushEnvironment, pushGitSignIns } from "./environment-push.js"
 import { isoNow, type ManagerDeps, type RecordWriter } from "./manager-deps.js"
 import type { SandboxReach } from "./sandbox-reach.js"
 import type { Stepper } from "./setup-steps.js"
@@ -67,12 +67,8 @@ const cloneDuringSync = async (setup: Setup, gitSignIns: number) => {
 const sync = async (setup: Setup, gitSignIns: number): Promise<void> => {
   const { record, deps, reach, steps, say } = setup
   const sandbox = record.current()
-  let selected: string | undefined
-  if (selectsHarness(sandbox)) {
-    selected = sandbox.agent?.harness ?? (await deps.records.existing(sandbox.id)).harnessId
-  }
   const pushed = await timed(setup, "Environment sync", () =>
-    pushEnvironment(reach, deps.environment, sandbox.platform, selected)
+    pushEnvironment(reach, deps.environment, sandbox.platform)
   )
   await say(
     `Copied ${pushed.entries} settings and sign-ins, ${pushed.skillBlobs} skills and ${pushed.gitSignIns + gitSignIns} git sign-ins`

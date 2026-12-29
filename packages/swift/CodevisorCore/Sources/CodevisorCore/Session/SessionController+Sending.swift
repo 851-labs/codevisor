@@ -132,7 +132,6 @@ extension SessionController {
   private func acceptFirstSend(_ prompt: String) {
     guard !hasSentFirst else { return }
 
-    if usesSandboxSignIns { selectedHarnessId = sandboxHarnessId }
     adoptProvisionalRunTarget()
     firstSendSelections = rememberedConfigValues
     hasSentFirst = true

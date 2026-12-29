@@ -221,7 +221,7 @@ extension SessionController {
   }
 
   public var isLoadingModelMenu: Bool {
-    if usesSandboxSignIns { return false }
+    if acceptsNewChatDefaults, !isServerReady, sandboxRunsInCloud { return false }
     if !acceptsNewChatDefaults {
       return isAwaitingExistingChatModel
     }

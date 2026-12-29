@@ -84,7 +84,7 @@ const runSteps = async (
     ? "development"
     : (sandbox.releaseChannel ?? "stable")
   if (windows) await say(`Checking the Windows server release (${channel})`)
-  const plan = runnerPlan(sandbox, platform)
+  const plan = runnerPlan(sandbox, platform, provider)
   const linuxImage = provider.supportsLinuxImage?.(options) === true
   const release = await resolveSandboxRelease(
     {

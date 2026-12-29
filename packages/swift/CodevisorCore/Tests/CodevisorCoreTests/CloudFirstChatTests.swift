@@ -10,7 +10,7 @@ import Testing
 @Suite("First chat from a signed-in account with no computers", .timeLimit(.minutes(1)))
 struct CloudFirstChatTests {
   @Test(
-    "Consent and a selected Cloud key let a fresh chat claim its workspace and send once", arguments: [false, true])
+    "A first chat uses the machine’s harness and sends once without separate sandbox sign-in", arguments: [false, true])
   func firstChat(withRepository: Bool) async throws {
     let fixture = FirstChatFixture()
     let controller = fixture.controller
@@ -21,10 +21,8 @@ struct CloudFirstChatTests {
     try await fixture.configureCloud()
     let target = try #require(controller.initialSandboxTarget)
     controller.sandboxTarget = target
-    #expect(!controller.canSend)
-
-    let client = try #require(fixture.cloud.sandboxClient)
-    try await fixture.machines.sandboxSignIns.save(" sample-key ", for: .codex, using: client)
+    #expect(controller.sandboxUnavailableMessage == nil)
+    #expect(!controller.isLoadingModelMenu)
     if withRepository {
       fixture.navigation.store.useCloudProjects([fixture.repository])
       let group = try #require(fixture.navigation.projectList.fleetActiveProjectGroups.first)
@@ -42,7 +40,8 @@ struct CloudFirstChatTests {
     #expect(created.projectId != Project.runTargetPlaceholder(serverId: "local").id)
     #expect(created.projectName == (withRepository ? fixture.repository.name : nil))
     #expect(created.repoUrl == (withRepository ? fixture.repository.repoUrl : nil))
-    #expect(created.harnessId == "codex")
+    #expect(created.harnessId == nil)
+    #expect(controller.serverSession?.harnessId == "opencode")
     #expect(created.defersWorkspace)
     let workspace = try #require(fixture.claimedWorkspace)
     #expect(fixture.navigation.workspaces.workspace(id: workspace)?.serverId == "cloud:vm")
@@ -64,7 +63,7 @@ private final class FirstChatFixture {
     let projectName: String?
     let repoUrl: String?
     let defersWorkspace: Bool
-    let harnessId: String
+    let harnessId: String?
   }
 
   let navigation = NavigationFixture()
@@ -79,7 +78,6 @@ private final class FirstChatFixture {
   var claimedWorkspace: UUID?
   private let remoteId = UUID().uuidString
   private var agreed = false
-  private var configured = false
 
   init() {
     machines = MachineController(store: InMemoryStore(), projectList: navigation.projectList)
@@ -107,8 +105,6 @@ private final class FirstChatFixture {
     try #require(settings.needsEnabling)
     await settings.enable(using: client)
     try #require(settings.consent?.agreed == true)
-    await machines.sandboxSignIns.refresh(using: client)
-    #expect(machines.sandboxSignIns.selected.isEmpty)
     await machines.sandboxProfiles.load(
       composerId: "local", from: RoutedSandboxClient(cloud: client, machine: nil)
     ) { _ in .unreachable }
@@ -134,13 +130,7 @@ private final class FirstChatFixture {
     case ("PUT", "/api/sandbox-consent"):
       agreed = try JSONDecoder().decode([String: Int].self, from: body) == ["statementVersion": 4]
       return #"{"statementVersion":4,"agreed":\#(agreed)}"#
-    case ("GET", "/api/sandbox-environment") where agreed:
-      return
-        #"{"signIns":[{"id":"old","harnessId":"claude-code","label":"Old","selected":false}],"plugins":[],"gitHosts":[]}"#
-    case ("PUT", "/api/sandbox-environment/sign-ins/codex") where agreed:
-      configured = try JSONDecoder().decode([String: String].self, from: body) == ["apiKey": "sample-key"]
-      return #"{"id":"key","harnessId":"codex","label":"Codex"}"#
-    case ("POST", "/api/sandboxes") where configured:
+    case ("POST", "/api/sandboxes") where agreed:
       creations.append(try JSONDecoder().decode(Creation.self, from: body))
       return try sandbox()
     case ("GET", "/api/sandboxes"):
@@ -172,13 +162,13 @@ private final class FirstChatFixture {
       "locations":[{"id":"loc","projectId":"\(remoteId)","serverId":"vm","folderPath":"/workspace","createdAt":"\(date)"}]}]
       """,
       "/v1/capabilities": """
-      {"harnesses":[{"harness":{"id":"codex","name":"Codex","symbolName":"cpu","source":"registry",
+      {"harnesses":[{"harness":{"id":"opencode","name":"OpenCode","symbolName":"cpu","source":"registry",
        "launchKind":"executable","enabled":true,"readiness":{"state":"ready"},
        "auth":{"state":"authenticated","accounts":[],"loginMethods":[],"supportsMultipleAccounts":false}},
        "configOptions":[]}]}
       """,
       "/v1/sessions/\(id)/open": """
-      {"session":{"id":"\(id)","projectId":"\(remoteId)","serverId":"vm","harnessId":"codex",
+      {"session":{"id":"\(id)","projectId":"\(remoteId)","serverId":"vm","harnessId":"opencode",
         "title":"First chat","origin":"codevisor","createdAt":"\(date)"},
        "transcript":{"items":[],"setupActivities":[],"stateUpdates":[],"hasNewer":false,"hasMore":false,"eventCursor":0}}
       """,

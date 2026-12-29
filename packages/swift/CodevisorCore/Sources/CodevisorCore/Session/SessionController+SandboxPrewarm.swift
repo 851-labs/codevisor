@@ -16,36 +16,17 @@ extension SessionController {
   }
 
   public var sandboxUnavailableMessage: String? {
-    if needsSandboxSelection {
+    if needsSandboxSetup {
       return machines?.sandboxProfiles.choices(for: project.serverId).isEmpty == true
         ? "Set up a sandbox to start a chat." : "Choose a sandbox to start a chat."
     }
-    if let message = sandboxTarget?.unavailableMessage(sandboxTargetAvailability) { return message }
-    guard needsSandboxSignIn else { return nil }
-    if case .failed = machines?.sandboxSignIns.state { return "Couldn’t load sandbox sign-ins." }
-    return "Add an agent sign-in in Sandbox Settings to start a chat."
+    return sandboxTarget?.unavailableMessage(sandboxTargetAvailability)
   }
 
-  private var needsSandboxSelection: Bool {
+  var needsSandboxSetup: Bool {
     guard !hasSentFirst, serverSession == nil, let machines, machines.requiresCloudSandbox else { return false }
     return !sandboxRunsInCloud
   }
-
-  public var usesSandboxSignIns: Bool {
-    guard !hasSentFirst, serverSession == nil, let machines else { return false }
-    return machines.requiresCloudSandbox || (sandboxRunsInCloud && harnesses.isEmpty)
-  }
-
-  public var sandboxHarnessId: String? {
-    guard usesSandboxSignIns, let signIns = machines?.sandboxSignIns.selected else { return selectedHarnessId }
-    return signIns.first { $0.harnessId == selectedHarnessId }?.harnessId ?? signIns.first?.harnessId
-  }
-
-  private var needsSandboxSignIn: Bool {
-    usesSandboxSignIns && sandboxHarnessId == nil
-  }
-
-  var needsSandboxSetup: Bool { needsSandboxSelection || needsSandboxSignIn }
 
   public var initialSandboxTarget: SandboxTarget? {
     guard !hasSentFirst, !isSubmitting, sandboxTarget == nil, let machines else { return nil }
@@ -75,7 +56,7 @@ extension SessionController {
     guard let wanted, !wanted.target.waitsForSend, !needsSandboxSetup, sandboxTargetAvailability == .available,
       let client = sandboxClient(for: wanted.target)
     else { return }
-    sandboxPrewarm = SandboxPrewarm(key: wanted, project: project, harnessId: sandboxHarnessId, client: client)
+    sandboxPrewarm = SandboxPrewarm(key: wanted, project: project, harnessId: selectedHarnessId, client: client)
   }
 
   func sandboxClient(for target: SandboxTarget) -> (any SandboxClienting)? {

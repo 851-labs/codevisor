@@ -6,7 +6,6 @@ public struct CloudSandboxEnvironment: Decodable, Sendable, Equatable {
     public let enabled: Bool
   }
 
-  public var signIns: [CloudSandboxSignIn]
   public let plugins: [Plugin]
   public let gitHosts: [String]
 

@@ -29,8 +29,6 @@ public struct SandboxSettingsSheets: ViewModifier {
       SandboxProviderSheet(model: model, client: client, editing: provider)
     case let .newProfile(provider):
       SandboxNewProfileSheet(model: model, client: client, provider: provider)
-    case let .signIn(harness):
-      SandboxSignInSheet(harness: harness)
     #if os(iOS)
       case let .integration(setup):
         if let cloud = environment.cloud.sandboxClient {

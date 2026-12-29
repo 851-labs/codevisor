@@ -31,11 +31,6 @@ const preferences = new Set<MachineEnvironmentNamespace>([
 ])
 const startupNamespaces = MACHINE_ENVIRONMENT_NAMESPACES.filter((name) => !preferences.has(name))
 
-export const selectsHarness = (sandbox: Sandbox): boolean =>
-  (sandbox.platform === "win32" || sandbox.platform === "linux") &&
-  !sandbox.restoreFrom &&
-  !sandbox.restoresWorkspace
-
 export const pushGitSignIns = async (
   reach: SandboxReach,
   environment: MachineEnvironment
@@ -57,13 +52,12 @@ export const pushPreferences = async (
 export const pushEnvironment = async (
   reach: SandboxReach,
   environment: MachineEnvironment,
-  platform: Sandbox["platform"],
-  harnessId: string | undefined
+  platform: Sandbox["platform"]
 ): Promise<PushedEnvironment> => {
   const linuxStartup = platform === "linux"
   const names = linuxStartup ? startupNamespaces : MACHINE_ENVIRONMENT_NAMESPACES
   const [namespaces, signIns] = await Promise.all([
-    environmentRequests(environment, names, harnessId),
+    environmentRequests(environment, names),
     linuxStartup ? [] : environment.gitSignIns()
   ])
   const requests: SandboxBatchRequest[] = [
@@ -88,36 +82,15 @@ export const pushEnvironment = async (
 
 const environmentRequests = (
   environment: MachineEnvironment,
-  names: ReadonlyArray<MachineEnvironmentNamespace>,
-  harnessId?: string
+  names: ReadonlyArray<MachineEnvironmentNamespace>
 ) =>
   Promise.all(
     names.map(async (namespace) => {
-      const all = await environment.entries(namespace)
-      const entries =
-        namespace === "harnesses" && harnessId
-          ? all.filter((entry) => entry.key === harnessId)
-          : all
+      const entries = await environment.entries(namespace)
       const pushed = namespace === SKILLS_NAMESPACE ? entries : withoutSealingKeys(entries)
       return { method: "PUT" as const, path: `/v1/sync/${namespace}`, body: { entries: pushed } }
     })
   )
-
-export const pushHarness = async (
-  reach: SandboxReach,
-  environment: MachineEnvironment,
-  harnessId: string
-): Promise<void> => {
-  const entries = (await environment.entries("harnesses")).filter(
-    (entry) => entry.key === harnessId
-  )
-  if (entries.length === 0) return
-  await send(reach, [
-    { method: "PUT", path: "/v1/sync/harnesses", body: { entries: withoutSealingKeys(entries) } },
-    { method: "POST", path: "/v1/sync/harnesses/reconcile" },
-    { method: "POST", path: "/v1/sync/credentials/reconcile" }
-  ])
-}
 
 const send = async (
   reach: SandboxReach,

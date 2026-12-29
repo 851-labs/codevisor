@@ -336,7 +336,7 @@ it("uses the server for older runner archives that cannot connect to the native 
 
 it.each([
   { id: "daytona", images: true },
-  { id: "runpod", images: false }
+  { id: "vercel", images: false }
 ] as const)(
   "keeps $id on the server until promotion and skips unsupported projects and accounts",
   async (provider) => {

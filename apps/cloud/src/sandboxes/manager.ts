@@ -12,7 +12,6 @@ import {
   queueArchiveCheck,
   type ArchiveCandidate
 } from "./archive-migration.js"
-import { pushHarness, selectsHarness } from "./environment-push.js"
 import { messageOf, SandboxFailure } from "./errors.js"
 import {
   connectFor,
@@ -27,7 +26,6 @@ import { isStanding, type StoredSandbox } from "./records.js"
 import { canRecover, ensureRunner, repairRunner } from "./runner-recovery.js"
 import { pinnedRunnerHarness, runnerNames } from "./runner-setup.js"
 import { applyRunnerUpdate } from "./runner-update.js"
-import { sandboxReach } from "./sandbox-reach.js"
 import {
   checkRunnerArchive,
   checkpointActiveSandbox,
@@ -76,13 +74,6 @@ export interface SandboxManager {
 export const MAX_CLOUD_WAIT_MS = 50_000
 const WAIT_POLL_MS = 1000
 const SETTLED: ReadonlySet<Sandbox["state"]> = new Set(["ready", "failed", "archived"])
-
-const canPrepareHarness = (sandbox: StoredSandbox, harnessId: string) =>
-  selectsHarness(sandbox) &&
-  sandbox.harnessId === harnessId &&
-  sandbox.agent === undefined &&
-  sandbox.power !== "paused" &&
-  (sandbox.state === "syncing" || sandbox.state === "cloning" || sandbox.state === "ready")
 
 const busy = new Map<string, "exclusive" | "setup" | "checking" | "destroyAfter">()
 
@@ -143,7 +134,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     const replacing = failed?.replacingDevice
     let request = asked
     let previousDeviceIds = failed?.previousDeviceIds
-    let runner = failed?.runner
+    let runner = replacing ? failed?.runner : undefined
     let cloudRecovery = failed?.cloudRecovery
     if (!replacing && asked.restoreFrom) {
       const saved = await deps.records.existing(asked.restoreFrom)
@@ -374,12 +365,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         return current
       }
       await deps.services.store.setups.chooseHarness(deps.userId, id, harnessId)
-      const sandbox = await standing(id)
-      if (canPrepareHarness(sandbox, harnessId)) {
-        const { provider } = await connectFor(deps, sandbox)
-        await pushHarness(sandboxReach(provider, sandbox), deps.environment, harnessId)
-      }
-      return sandbox
+      return standing(id)
     },
     recordAgent: async (id, machineId, started) => {
       const sandbox = await standing(id)
