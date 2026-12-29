@@ -14,12 +14,13 @@ struct ToolbarPlate {
     Panel { light: PanelGloss }
 }
 
-fn toolbar_plate(colors: Palette, mut v: ui.View<Msg>, panel: bool, height: f32, density: f32 = 1.0f32) -> ToolbarPlate {
+fn toolbar_plate(colors: Palette, mut v: ui.View<Msg>, panel: bool, height: f32, density: f32) -> ToolbarPlate {
     let radius = height / 2.0
     let dark = colors.dark
     if panel { return panel_plate(colors, mut v, radius, density) }
     let base = ink(colors.surface)
-    let edge = ui.Color.from_rgb(0, if dark { 0.08 } else { 0.17 })
+    let scale = std.num.clamp(density, 1.0, 2.0)
+    let edge = ui.Color.from_rgb(0, if dark { 0.36 / scale } else { 0.50 / scale })
     let rim = v.style(ui.Style {
         radius: radius + SLIDING_EDGE
         bg: .Some(edge)
@@ -46,7 +47,7 @@ priv fn plate_light(base: ui.Color, dark: bool, lifted: bool) -> ui.Gradient {
         from: base.over_srgb(ink(if dark { tint } else { 0xf3f3f3 }), if dark { upper } else { 0.60 })
         to: base.over_srgb(ink(if dark { tint } else { 0xfcfcfc }), if dark { lower } else { 0.60 })
         vertical: true
-        rim_alpha: if !dark { 0.90 } else if lifted { 0.20 } else { 0.078 }
+        rim_alpha: if !dark { 0.90 } else if lifted { 0.20 } else { 0.01 }
     }
 }
 

@@ -91,3 +91,23 @@ test "docked panel gloss stays clipped to the face in both appearances" {
         assert top.y == bounds.y && bottom.bottom() == bounds.bottom()
     }
 }
+
+test "Visible toolbar rims follow display density without moving the control" {
+    for dark in [false, true] {
+        for density in [1.0f32, 2.0f32] {
+            let s = find_chat_fixture("Title bar")
+            s.colors = palette(dark)
+            s.density = density
+            let scene = toolbar_scene(s)
+            let toggle = content_id().child("main").child("header").child("toggle")
+            let rim = toggle.child("chrome").child("glass")
+            let .Some(hit) = scene.rect_of(toggle.child("button")) else { assert false; return }
+            assert hit.w == 38.0 && hit.h == 38.0
+            assert scene.rect_of(rim) == .Some(ui.Rect.new(hit.x + 0.5, hit.y + 0.5, 37.0, 37.0))
+            let .Some(color) = appearance_node(scene, rim).bg else { assert false; return }
+            assert color.a * density == if dark { 0.36f32 } else { 0.50f32 }
+            let .Some(fill) = appearance_node(scene, rim.child("surface")).gradient else { assert false; return }
+            assert fill.rim_alpha == if dark { 0.01f32 } else { 0.90f32 }
+        }
+    }
+}

@@ -153,7 +153,7 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     reading.pages[last_page].sending = moving
     let visible = bottom - target > 1.0 && !moving
     let glass = titlebar_overlap(s, scene, id, bounds, y, target)
-    let changed = visible != s.jump_visible || glass != s.titlebar || panned
+    let changed = visible != s.jump_visible || !glass.same_material(s.titlebar) || panned
     s.titlebar = glass
     s.jump_visible = visible
     if (target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64)) && !changed { return false }
