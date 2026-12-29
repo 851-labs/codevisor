@@ -1,6 +1,16 @@
 import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
+import { record } from "./capability-fields.mjs"
+import {
+  completedSetup,
+  emptyList,
+  emptyMap,
+  emptyTranscript,
+  nonempty,
+  off,
+  unstarted
+} from "./initial-chat.mjs"
 import { promptInput } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 
@@ -38,13 +48,12 @@ export function inspectWorkspace(plan, navigation, cursor = 0) {
 
 export function sideBody(plan) {
   const { session } = workspaceBody(plan)
-  return { ...session, createdBy: "user", ...(plan.account && { harnessAccountId: plan.account }) }
+  return { ...session, createdBy: "user" }
 }
 
 export function verifySideReceipt(plan, session) {
   const expected = expectedChat(plan, launchTarget(plan))
   verifySession(session, expected.session, plan, plan.side.checkout)
-  if (plan.account !== session.harnessAccountId) throw new Error("Unexpected side chat account")
 }
 
 function inspectSide(plan, target, navigation, matches, observed) {
@@ -75,7 +84,8 @@ export function verifyOpening(plan, navigation, page, queue, cursor = 0) {
   const { chat } = inspectWorkspace(plan, navigation, cursor)
   if (!chat || !snapshot(page)) throw new Error("Invalid opening snapshot")
   if (!isDeepStrictEqual(page.session, chat.session)) throw new Error("Opening session changed")
-  verifyEmptyPage(plan, page)
+  if (!available(page) || !emptyTranscript(page)) throw new Error("Chat is blocked or has activity")
+  if (!completedSetup(plan, page.setupActivities)) throw new Error("Unexpected setup activity")
   if (!emptyList(queue)) throw new Error("Opening prompt queue is not empty")
 }
 
@@ -111,7 +121,7 @@ function launchTarget(plan) {
 
 function expectedChat(plan, target) {
   verifyPlan(plan)
-  const { project, workspace, path, session, harness, config } = plan
+  const { project, workspace, path, session, harness, account, config } = plan
   const title = chatTitle(plan.text)
   return {
     workspace: {
@@ -127,6 +137,7 @@ function expectedChat(plan, target) {
       workspaceId: workspace,
       ...target.session,
       harnessId: harness,
+      ...(account !== undefined && { harnessAccountId: account }),
       title,
       origin: "codevisor",
       configSelections: { ...config }
@@ -139,6 +150,8 @@ function verifyPlan(plan) {
   const { server, project, workspace, session, harness, name, path, scratch, config } = plan
   if (![server, project, harness, workspace, session].every(validId))
     throw new Error("Invalid launch identity")
+  verifyAccount(plan.account)
+
   const owner = plan.side
     ? workspace === plan.side.workspace && workspace === workspace.toLowerCase()
     : uuid.test(workspace)
@@ -151,8 +164,9 @@ function verifyPlan(plan) {
   if (!promptInput(plan)) throw new Error("Expected an ordinary prompt")
 }
 
-function nonempty(value) {
-  return typeof value === "string" && value.trim() !== "" && !/[\p{Cc}\p{Cs}]/u.test(value)
+function verifyAccount(account) {
+  if (account === undefined) return
+  if (!validId(account)) throw new Error("Invalid launch account")
 }
 
 function projectPath(path) {
@@ -212,33 +226,10 @@ function verifySession(session, expected, plan, checkoutId) {
     pendingPlanApproval: false
   })
 
-  if (plan.account && session.harnessAccountId && session.harnessAccountId !== plan.account)
-    throw new Error("Launch account changed")
-  if (session.harnessAccountId !== undefined && !validId(session.harnessAccountId))
-    throw new Error("Invalid launch account")
+  verifyAccount(session.harnessAccountId)
   if ((plan.side || session.createdBy !== undefined) && session.createdBy !== "user")
     throw new Error("Unexpected session creator")
   if (!unstarted(session)) throw new Error("Session is not a new ordinary chat")
-}
-
-function unstarted(session) {
-  const { latestAttentionSequence, lastSeenAttentionSequence, unreadCount } = session
-  const attention = [latestAttentionSequence, lastSeenAttentionSequence, unreadCount]
-  return (
-    attention.every((value) => value === undefined || value === 0) &&
-    session.updatedAt === undefined &&
-    session.createdByAgentId === undefined &&
-    session.createdByAgentMachineId === undefined &&
-    session.forkedFromAgentId === undefined &&
-    session.forkedFromAgentMachineId === undefined &&
-    session.latestBotMessage === undefined &&
-    session.workingStartedAt === undefined &&
-    session.lastTurnFailure === undefined &&
-    off(session.talkingToAgent) &&
-    off(session.isDetached) &&
-    emptyMap(session.unavailableConfigSelections) &&
-    unblocked(session)
-  )
 }
 
 function verifyPane(pane, expected, plan, checkoutId, createdAt) {
@@ -374,107 +365,4 @@ function available(row, expected = {}) {
     row.worktreeName === expected.worktreeName &&
     emptyMap(row.labels)
   )
-}
-
-function verifyEmptyPage(plan, page) {
-  const { items, conversation, promptQueue, stateUpdates, backgroundTasks } = page
-  const lists = [items, conversation, promptQueue, stateUpdates, backgroundTasks]
-  if (!lists.every(emptyList) || !initialPage(page)) throw new Error("Chat already has activity")
-  if (!available(page) || !unblocked(page)) throw new Error("Chat is blocked")
-  if (!completedSetup(plan, page.setupActivities)) throw new Error("Unexpected setup activity")
-}
-
-function initialPage(page) {
-  return (
-    page.hasMore === false &&
-    page.hasNewer === false &&
-    page.pendingPlanApproval === false &&
-    page.nextBefore === undefined &&
-    page.nextAfter === undefined &&
-    page.skills === undefined &&
-    page.sessionPlan === undefined &&
-    page.goal === undefined
-  )
-}
-
-function completedSetup(plan, activities) {
-  if (!Array.isArray(activities)) return false
-  const seen = new Set()
-  for (const setup of activities) {
-    if (!record(setup) || seen.has(setup.kind)) return false
-    if (setup.state !== "completed" || setup.projectId !== plan.project) return false
-    if (!matchesSetup(plan, setup)) return false
-    seen.add(setup.kind)
-  }
-  return true
-}
-
-function matchesSetup({ project, server, source, path, worktree, side }, setup) {
-  if (worktree === undefined) return matchesProjectSetup(setup, project, path)
-  if (!matchesSetupReferences(setup, server)) return false
-  if (setup.kind === "worktree.setup") return matchesWorktreeSetup(setup, worktree, side)
-  return (
-    matchesProjectSetup(setup, project, source) &&
-    setup.worktreeId === undefined &&
-    setup.worktreeName === undefined
-  )
-}
-
-function matchesWorktreeSetup(setup, worktree, side) {
-  if (side && setup.subjectId === worktree.id && setup.worktreeId === worktree.id) {
-    return (
-      nonempty(setup.name) &&
-      nonempty(setup.branch) &&
-      (setup.worktreeName === undefined || setup.worktreeName === setup.name)
-    )
-  }
-  return (
-    setup.subjectId === worktree.id &&
-    setup.worktreeId === worktree.id &&
-    setup.name === worktree.name &&
-    setup.branch === worktree.branch &&
-    (setup.worktreeName === undefined || setup.worktreeName === worktree.name) &&
-    (setup.path === undefined || setup.path === worktree.path) &&
-    (setup.folderPath === undefined || setup.folderPath === worktree.path)
-  )
-}
-
-function matchesProjectSetup(setup, project, folder) {
-  return (
-    setup.kind === "project.setup" && setup.subjectId === project && setup.folderPath === folder
-  )
-}
-
-function matchesSetupReferences({ id, kind, subjectId, resource, serverId }, server) {
-  if (serverId !== undefined && serverId !== server) return false
-  if (id !== undefined && id !== `${kind}:${subjectId}`) return false
-  if (resource === undefined) return true
-  return resource?.itemId === `setup:${subjectId}` && resource.entryKey === kind
-}
-
-function unblocked(state) {
-  return (
-    off(state.actionRequired) &&
-    state.actionRequiredKind === undefined &&
-    state.pendingQuestion === undefined &&
-    state.updateGate === undefined &&
-    state.autoResume === undefined &&
-    emptyMap(state.usage)
-  )
-}
-
-function off(value) {
-  return value === undefined || value === false
-}
-
-function record(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
-
-function emptyMap(value) {
-  return value === undefined || (record(value) && Object.keys(value).length === 0)
-}
-
-function emptyList(value) {
-  return Array.isArray(value) && value.length === 0
 }

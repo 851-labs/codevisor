@@ -1,4 +1,6 @@
 import { detailKey } from "./activity.mjs"
+import { sessionOptions } from "./conversation-model.mjs"
+import { publicSource } from "./conversation-visibility.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
@@ -27,8 +29,7 @@ export function conversation(expected, page, { streaming = false } = {}) {
   bindQuotes(rows)
   const lines = rows.map(({ line }) => line)
   if (answer) lines.push(answer.line)
-  const options = sessionOptions(session, page.stateUpdates)
-  const reply = { route: session.id, ok: true, lines, ...options }
+  const reply = { route: session.id, ok: true, lines, ...sessionOptions(page) }
   if (truncated) reply.truncated = true
   return reply
 }
@@ -310,59 +311,6 @@ function sameSnapshot(item, copy) {
   return copy.text === item.text
 }
 
-function completeSnapshot(value) {
-  if (value.isSnapshot !== undefined && value.isSnapshot !== true) return false
-  return !value.partial && !value.truncated
-}
-
-function publicSource(value, role) {
-  if (!publicFields(value, role)) return false
-  for (const meta of [value.meta, value._meta, value.metadata]) {
-    if (meta != null && !publicFields(meta, role)) return false
-  }
-  return true
-}
-
-function publicFields(value, role) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false
-  if (!completeSnapshot(value) || value.isBot) return false
-  if (value.visible !== undefined && value.visible !== true) return false
-  if (value.isVisible !== undefined && value.isVisible !== true) return false
-  if (value.hidden || value.isHidden || value.private || value.isPrivate) return false
-  if (value.visibility != null && value.visibility !== "public") return false
-  if (value.channel != null && value.channel !== "final") return false
-  if (value.phase != null && !["commentary", "final"].includes(value.phase)) return false
-  if (value.role != null && value.role !== role) return false
-  if (value.speaker != null && value.speaker !== role) return false
-  if (value.sender != null && value.sender !== role) return false
-  if (value.audience !== undefined && !userAudience(value.audience)) return false
-  if (value.annotations !== undefined && !publicAnnotations(value.annotations)) return false
-  return (
-    value.origin == null &&
-    value.sentByAgentId == null &&
-    value.sentByAgentMachineId == null &&
-    value.attribution == null &&
-    value.compaction == null &&
-    value.parentToolCallId == null &&
-    value.codevisorSubagent == null &&
-    value.detailResource == null &&
-    value.botId == null
-  )
-}
-
-function publicAnnotations(value) {
-  if (!userAudience(value?.audience)) return false
-  return Object.keys(value).every((key) => ["audience", "priority", "lastModified"].includes(key))
-}
-
-function userAudience(audience) {
-  return (
-    Array.isArray(audience) &&
-    audience.includes("user") &&
-    audience.every((role) => role === "user" || role === "assistant")
-  )
-}
-
 function completeResource(item) {
   const resource = item.textResource
   if (resource == null) return true
@@ -442,26 +390,4 @@ function pluginLabels(item) {
     result.push({ view, title, tool: label(app.toolName) })
   }
   return result
-}
-
-function sessionOptions(session, updates) {
-  const latest = Array.isArray(updates)
-    ? updates.findLast((update) => update?.sessionUpdate === "config_option_update")
-    : null
-  function current(category) {
-    const field = Array.isArray(latest?.configOptions)
-      ? latest.configOptions.find((option) => option?.category === category)
-      : null
-    const id = label(field?.currentValue) || label(session.configSelections?.[category])
-    if (!id) return ""
-    const selected = Array.isArray(field?.options)
-      ? field.options.find((option) => option?.value === id)
-      : null
-    return label(selected?.name) || id
-  }
-  return {
-    harness: label(session.harnessId),
-    model: current("model"),
-    effort: current("thought_level")
-  }
 }
