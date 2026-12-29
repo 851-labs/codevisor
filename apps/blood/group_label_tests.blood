@@ -1,0 +1,103 @@
+namespace codevisor
+
+priv fn group_label_scene(title: str) -> SidebarTest {
+    let nav = Navigation {
+        grouping: "project"
+        projects: [Project { id: "repo", name: title.clone() }]
+        workspaces: [
+            Workspace {
+                id: "one", name: "First", project: "Repo", section: "list", project_group: "repo"
+                project_title: title.clone(), group_project: "repo"
+            }
+        ]
+    }
+    let s = State { navigation: move nav }
+    persist_column(mut s.settings, .Sidebar, 260.0)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.group_input(mut app: SidebarTest, move event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    follow_group_focus(mut app.state, mut app.scene)
+    app.redraw()
+}
+
+priv fn group_spoken_label(app: SidebarTest, id: ui.Id, action: bool = false) -> str {
+    let .Some(node) = app.scene.a11y.node(id) else { assert false; return "" }
+    let start = (if action { node.label_at } else { node.value_at }).to_u64()
+    let count = (if action { node.label_len } else { node.value_len }).to_u64()
+    let bytes = app.scene.a11y.curr.name_bytes()
+    std.bytes.to_str(bytes[start..(start + count)]) ?? ""
+}
+
+priv fn check_group_ends(text: str) {
+    let parts = text.split("…")
+    assert parts.len() == 2
+    assert parts[0].starts_with("A") && parts[0].ends_with("e\u{301}")
+    assert parts[1].starts_with("👩🏽‍💻") && parts[1].ends_with("Z")
+}
+
+test "Group compose makes room by removing whole graphemes from the middle and keeps both spoken names" {
+    let prefix = std.text.repeat("e\u{301}", 24)
+    let suffix = std.text.repeat("👩🏽‍💻", 24)
+    let title = "A${prefix}${suffix}Z"
+    let app = group_label_scene(title)
+    let list = workspace_list_id(app.state)
+    let group = list.child("project:repo")
+    let label = group.child("title")
+    let button = group.child("new").child("button")
+    let resting = declared_text(app.scene, label)
+    check_group_ends(resting)
+    assert group_spoken_label(app, group) == title
+    assert app.scene.a11y.node(label) is .None
+
+    app.move_to(group)
+    let hovered = declared_text(app.scene, label)
+    check_group_ends(hovered)
+    assert hovered.len() < resting.len()
+    assert app.rect(label).right() < app.rect(button).x
+    assert group_spoken_label(app, group) == title
+    assert group_spoken_label(app, button, true) == "New chat in ${title}"
+    app.move_to(list.child("one"))
+    assert declared_text(app.scene, label) == resting
+}
+
+test "Tab reveals group compose from the heading and keeps it reachable until focus leaves" {
+    let app = group_label_scene("Garden")
+    let list = workspace_list_id(app.state)
+    let group = list.child("project:repo")
+    let button = group.child("new").child("button")
+    assert app.scene.control(button) is .None && app.scene.a11y.node(button) is .None
+    app.group_input(.Focus { id: list.index(0) })
+    app.group_input(.Key { key: .Tab })
+    assert app.scene.focused() == group && app.scene.control(button) is .Some
+    assert declared_text(app.scene, group.child("title")) == "Garden"
+    app.group_input(.Key { key: .Tab })
+    assert app.scene.focused() == button && app.scene.control(button) is .Some
+    app.group_input(.Key { key: .Tab })
+    assert app.scene.focused() == list.child("one")
+    assert app.scene.control(button) is .None && app.scene.a11y.node(button) is .None
+    app.group_input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == group
+    app.group_input(.Key { key: .Tab })
+    app.group_input(.Key { key: .Enter })
+    assert app.state.project == .Some(0) && app.scene.focused() == draft_id(.None)
+    assert section_open(app.state, "project:repo")
+    assert app.scene.control(button) is .None
+}
+
+test "An unavailable project has no compose stop even with group focus and hover" {
+    let app = group_label_scene("Offline")
+    app.state.navigation.projects[0].unavailable = true
+    app.scene.invalidate()
+    let list = workspace_list_id(app.state)
+    let group = list.child("project:repo")
+    app.group_input(.Focus { id: group })
+    app.move_to(group)
+    assert app.scene.control(group.child("new").child("button")) is .None
+    app.group_input(.Key { key: .Tab })
+    assert app.scene.focused() == list.child("one")
+}

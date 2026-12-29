@@ -1,0 +1,104 @@
+namespace codevisor
+
+priv fn file_toolbar_group() -> ui.Id {
+    content_id().child("main").child("header").child("actions")
+}
+
+priv fn toolbar_preview_button() -> ui.Id {
+    file_toolbar_group().child("items").child("preview").child("button")
+}
+
+test "file toolbar buttons paint independent hover and press feedback on their shared plate" {
+    let preview = toolbar_preview_button()
+    let more = file_menu_trigger()
+    for dark in [false, true] {
+        let s = source_fixture("# Title", dark)
+        s.colors = palette(dark)
+        let app = panel_scene(move s)
+        assert app.scene.a11y.speak(preview) == "Show Preview, button"
+        assert app.scene.a11y.speak(more) == "File Actions, button"
+        let actions = app.rect(more)
+        press_panel_target(mut app, preview, actions.x - 0.5, app.middle(preview))
+        assert previewing(app.state) && app.state.menu == .Closed
+        assert app.scene.a11y.speak(preview) == if dark { "Show Editor, button" } else { "Show Source, button" }
+        assert app.rect(more) == actions
+        press_panel_target(mut app, more, actions.x + 0.5, app.middle(more))
+        assert app.state.menu == .File && previewing(app.state)
+    }
+}
+
+test "Tab and Shift-Tab show focus on just the active file toolbar button" {
+    let app = panel_scene(find_file_fixture("# Title"))
+    app.input(.Focus { id: file_menu_trigger() })
+    for shift in [true, false] {
+        app.input(.Key { key: .Tab, mods: ui.Mods { shift } })
+        let id = if shift { toolbar_preview_button() } else { file_menu_trigger() }
+        assert app.scene.focused() == id && app.scene.focus_visible()
+        let .Some(node) = app.scene.slab.v.decl.find(id) else { assert false; return }
+        assert app.scene.slab.shown.focus_anchor == node
+        assert app.style(id).focus_for == id
+    }
+}
+
+priv fn expect_no_preview_button(app: SidebarTest, width: f32) {
+    let id = toolbar_preview_button()
+    assert app.rect(file_toolbar_group()).w == width
+    assert app.scene.control(id) is .None && app.scene.a11y.node(id) is .None
+    assert app.scene.control(file_menu_trigger()) is .Some
+    for item in command_catalog(app.state) { assert item.target != .Preview }
+}
+
+test "Markdown reserves its toolbar before the first reply without exposing a preview action" {
+    for format in ["md", "markdown", "mdx"] {
+        let s = find_file_fixture("# Title")
+        s.navigation.workspaces[0].tabs[0].format = format.clone()
+        request(mut s)
+        let app = panel_scene(move s)
+        expect_no_preview_button(app, 82.0)
+        let plate = app.rect(file_toolbar_group())
+        let more = app.rect(file_menu_trigger())
+        app.state.reader.pending = true
+        app.scene.invalidate()
+        app.redraw()
+        expect_no_preview_button(app, 82.0)
+        let _ = on(mut app.state, .PreviewFile { route: "file:notes" }, ui.Cmds.new<Msg>())
+        app.state.reader.pending = false
+        app.state.reader.reply = .Some(Reply { route: "file:notes", ok: true, document: .Some("# Title") })
+        app.scene.invalidate()
+        app.redraw()
+        assert app.rect(file_toolbar_group()) == plate && app.rect(file_menu_trigger()) == more
+        assert app.scene.a11y.speak(toolbar_preview_button()) == "Show Preview, button"
+    }
+}
+
+test "reloading rendered Markdown preserves the known editor or source width" {
+    for writable in [true, false] {
+        let s = source_fixture("# Title", writable)
+        toggle_preview(mut s, "file:notes")
+        let app = panel_scene(move s)
+        let plate = app.rect(file_toolbar_group())
+        assert plate.w == if writable { 75.0 } else { 82.0 }
+        app.state.reader.pending = true
+        app.scene.invalidate()
+        app.redraw()
+        expect_no_preview_button(app, plate.w)
+        assert app.rect(file_toolbar_group()) == plate
+    }
+}
+
+test "unavailable or unrelated documents leave only File Actions in the toolbar" {
+    for reason in ["failed", "missing", "stale", "other", "superseded", "html", "text"] {
+        let s = find_file_fixture("# Title")
+        if reason == "failed" { s.reader.reply = .Some(Reply { route: "file:notes", ok: false }) }
+        if reason == "missing" { s.reader.reply = .Some(Reply { route: "file:notes", ok: true }) }
+        if reason == "stale" { s.reader.wanted = "file:other" }
+        if reason == "other" { s.reader.reply = .Some(Reply { route: "file:other", ok: true, document: .Some("Other") }) }
+        if reason == "superseded" { s.reader.superseded = true }
+        if reason == "html" || reason == "text" {
+            s.navigation.workspaces[0].tabs[0].format = reason.clone()
+            s.reader.reply = .None
+        }
+        let app = panel_scene(move s)
+        expect_no_preview_button(app, 42.0)
+    }
+}

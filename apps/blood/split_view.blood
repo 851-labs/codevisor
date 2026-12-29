@@ -56,18 +56,30 @@ priv fn split_pane(s: State, tab: Tab, pair: PanePair, active: bool, width: f32,
     let native = covered && html_file(tab) && html_source(s, false) is .Some
     let leaf = ui.Box { h: .Fill, align: .Center }
     if native && frame.edge is .Some { leaf.style = v.style(ui.Style { opacity: 0.0 }) }
-    v.col("leaf", leaf) { mut v =>
-        pane_header(s, tab, width, active, mut v)
-        pane_body(s, tab, pair, active, width, mut v)
+    let glass = tab.kind == "chat" && (if active { chat_top(s) == PANE_HEADER } else { tile_has_chat(s, pair.peer) })
+    if glass {
+        v.stack("leaf", leaf) { mut v =>
+            if active && s.reader.reply is .Some(page) {
+                selected_chat_tile(s, tab, page, width, mut v)
+            } else {
+                companion_pane(s, tab, pair, width, mut v, true)
+                pane_header(s, tab, width, false, mut v, true)
+            }
+        }
+    } else {
+        v.col("leaf", leaf) { mut v =>
+            pane_header(s, tab, width, active, mut v)
+            pane_body(s, tab, pair, active, width, mut v)
+        }
     }
-    if covered { split_cover(s, tab, frame, native, mut v) }
+    if covered { split_cover(s, tab, frame, native, mut v, glass) }
     v.end(move group)
 }
 
-priv fn split_cover(s: State, tab: Tab, frame: SplitFrame, native: bool, mut v: ui.View<Msg>) {
+priv fn split_cover(s: State, tab: Tab, frame: SplitFrame, native: bool, mut v: ui.View<Msg>, glass: bool) {
     let style = v.style(ui.Style {
         bg: .Some(ink(s.colors.surface)), opacity: 1.0 - frame.opacity
-        overlay: native && frame.edge is .None, blocks_input: false
+        overlay: glass || (native && frame.edge is .None), blocks_input: false
     })
     v.rect("cover", ui.Box { h: .Fill, style })
     if frame.edge is .None { v.decorative(); return }
@@ -87,22 +99,36 @@ fn pane_body(s: State, tab: Tab, pair: PanePair, active: bool, width: f32, mut v
     else { companion_pane(s, tab, pair, width, mut v) }
 }
 
-priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View<Msg>) {
+priv fn selected_chat_tile(s: State, tab: Tab, page: Reply, width: f32, mut v: ui.View<Msg>) {
+    let inset = glass_dock(s, page, width, PANE_HEADER, mut v)
+    let tight = pane_room(s, v.height(), false) - inset.bottom < 120.0
+    if tight {
+        pane_header(s, tab, width, true, mut v, true, true)
+        if tile_header_link(s, v.height()) && !find_open(s) {
+            let pad = ui.Insets { left: 8.0 }
+            v.col("links", ui.Box { h: .Fixed(PANE_HEADER), pad }) { mut v =>
+                link_actions(s.colors, mut v, s.link_target, width - 80.0, .Some(s.generation), PANE_HEADER - 1.0)
+            }
+        }
+    }
+    messages(s, page, width, mut v, inset, tight)
+    if !tight { pane_header(s, tab, width, true, mut v, true) }
+}
+
+priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View<Msg>, glass: bool = false, tight: bool = false) {
     let color = if active { s.colors.primary } else { s.colors.secondary_label }
     let pad = ui.Insets.xy(8.0, 0.0)
     let generation = s.generation
-    v.col("bar", ui.Box { h: .Fixed(PANE_HEADER) }) { mut v =>
+    let bar = ui.Box { h: .Fixed(PANE_HEADER) }
+    if glass { bar.style = v.style(tile_bar(s, active && !tight)) }
+    v.col("bar", bar) { mut v =>
         v.row("title", ui.Box { h: .Fill, align: .Center, pad, gap: 4.0 }) { mut v =>
-            v.row("select", ui.Box { h: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                if !active {
-                    v.on_click(.Tile { generation, action: .Switch })
-                    v.describe_click_label("Focus ${tab.title}")
-                }
-                if tab.kind == "file" {
-                    weighted_symbol(mut v, "document", "doc.richtext", 11.0, 18.0, 2, s.colors.secondary_label)
-                } else { tab_icon(tab, s, mut v) }
-                truncated(mut v, "label", tab.title, 11.5, ui.FACE_MEDIUM, ui.nonneg_f32(width - 75.0), color)
+            if tight && (find_open(s) || tile_header_link(s, v.height())) {
+                v.space()
+            } else {
+                pane_title(s, tab, if tight { width - 32.0 } else { width }, active, color, mut v)
             }
+            if tight { v.spacer("room", .Fixed(28.0), .Fill) }
             let button = IconButton {
                 title: "Pane actions", glyph: "ellipsis", width: 24.0, size: 22.0
                 face: 13.0, side: 16.0, weight: 3, color: s.colors.secondary_label
@@ -112,6 +138,23 @@ priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View
         }
         let rule = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
         v.rect("divider", ui.Box { h: .Fixed(1.0), style: rule })
+    }
+    if glass {
+        if active { shield_chat(mut v, generation) }
+        else { peer_wheels(mut v, generation, tab) }
+    }
+}
+
+priv fn pane_title(s: State, tab: Tab, width: f32, active: bool, color: u32, mut v: ui.View<Msg>) {
+    v.row("select", ui.Box { h: .Fill, gap: 7.0, align: .Center }) { mut v =>
+        if !active {
+            v.on_click(.Tile { generation: s.generation, action: .Switch })
+            v.describe_click_label("Focus ${tab.title}")
+        }
+        if tab.kind == "file" {
+            weighted_symbol(mut v, "document", "doc.richtext", 11.0, 18.0, 2, s.colors.secondary_label)
+        } else { tab_icon(tab, s, mut v) }
+        truncated(mut v, "label", tab.title, 11.5, ui.FACE_MEDIUM, ui.nonneg_f32(width - 75.0), color)
     }
 }
 
@@ -130,7 +173,7 @@ fn peer_source(s: State, pair: PanePair, reply: Reply) -> Option<u64> {
     .None
 }
 
-priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui.View<Msg>) {
+priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui.View<Msg>, glass: bool = false) {
     let generation = s.generation
     v.stack("body", ui.Box { h: .Fill }) { mut v =>
         v.scope("display", |move _: Msg| -> Msg { .Tile { generation, action: .Switch } }) { mut v =>
@@ -148,6 +191,11 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
                         let source = s.sources.docs[i].buffer.doc.to_str()
                         document_body(s, tab, source, width, mut v, .Some(i))
                     } else { reader_status(s.colors, "Text preview unavailable", mut v) }
+                } else if glass {
+                    v.stack("chat", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                        let inset = glass_dock(s, page, width, PANE_HEADER, mut v)
+                        history(mut v, page, width, s, inset)
+                    }
                 } else {
                     v.col("chat", ui.Box { h: .Fill, align: .Center }) { mut v =>
                         peer_chat(s, page, width, mut v)
@@ -158,11 +206,12 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
         let tint = if pair.floating is .Some { ui.Color.clear() } else { ui.Color.from_rgb(s.colors.surface, 0.30) }
         let docked = pair.floating is .Some(card) && card.active(pair)
         let native = !docked && html_file(tab) && html_source(s, true) is .Some
-        let style = v.style(ui.Style { bg: .Some(tint), blocks_input: true, overlay: native })
+        let style = v.style(ui.Style { bg: .Some(tint), blocks_input: !glass, overlay: native || glass })
         v.row("activate", ui.Box { h: .Fill, style }) { mut v =>
             v.on_click(.Tile { generation, action: .Switch })
             v.describe_click_label("Focus ${tab.title}")
         }
+        if glass { peer_wheels(mut v, generation, tab) }
     }
 }
 

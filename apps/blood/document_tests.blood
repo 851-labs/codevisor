@@ -45,11 +45,13 @@ test "a file-only workspace never automatically requests a document" {
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
     assert scene.rect_of(line.child("number")) is .Some
     scene.input_with(mut state, .Activate { id: content_id().child("main").child("header").child("actions").child("items").child("more").child("button") }, draw, on)
-    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    let menu = main.child("document").child("popover").child("file-menu")
+    picker_step(mut state, mut scene, mut shell)
+    let menu = file_menu_id()
     assert scene.rect_of(menu.child("Copy Contents")) is .Some
     scene.input_with(mut state, .Activate { id: menu.child("Copy Contents") }, draw, on)
     assert state.menu == .Closed
+    picker_step(mut state, mut scene, mut shell)
+    assert scene.rect_of(file_menu_id()) is .None
     scene.input_with(mut state, .Activate { id: list.child("new") }, draw, on)
     assert !viewing_file(state)
     assert state.reader.reply is .None

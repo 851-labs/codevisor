@@ -101,6 +101,7 @@ enum Msg {
     ClearHighlight { generation: u64 }
     Latest { route: str }
     ScrollChat { generation: u64, dy: f32 }
+    ScrollPeer { wheel: PeerWheel }
 }
 
 struct State {
@@ -170,6 +171,7 @@ struct State {
     reveal_generation: u64 = 0
     titlebar: ChatGlass = ChatGlass {}
     chrome_wheel: f32 = 0.0
+    peer_wheel: Option<PeerWheel> = .None
     jump_visible: bool = false
     jump_requested: bool = false
     link_target: str = ""
@@ -232,8 +234,9 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ClearHighlight { generation } => {
             if s.reveal_generation == generation { s.highlight = .None }
         }
+        .ScrollPeer { wheel } => scroll_peer(mut s, wheel)
         .ScrollChat { generation, dy } => {
-            if generation == s.generation && overlays_chat(s) && std.f32.is_finite(dy) {
+            if generation == s.generation && chat_top(s) > 0.0 && std.f32.is_finite(dy) {
                 s.chrome_wheel += dy
             }
         }
@@ -400,6 +403,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         file_transfer_controls(s, mut v)
         if s.lift is .Some(lift) && lift.moving { sidebar_ghost(s, lift, mut v) }
         if has_picker(s.menu) { show_picker(s, mut v) }
+        if s.menu == .File { file_menu(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .SidebarOptions { sidebar_menu(s, mut v) }
         if s.menu == .BotEditor { bot_form_view(s, mut v) }
@@ -458,7 +462,6 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     source_shortcuts(s, mut v)
     archive_shortcut(s, mut v)
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
-    if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
     if s.lift is .Some { v.key(.Escape, ui.Mods {}, .SidebarMenu { action: .CancelDrag }) }
 }
 

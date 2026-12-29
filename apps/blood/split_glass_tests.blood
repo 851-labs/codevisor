@@ -1,0 +1,178 @@
+namespace codevisor
+
+priv fn tiled_chat(axis: SplitAxis, passive: bool = false) -> ComposerSample {
+    let s = split_composer()
+    let chat = long_chat()
+    s.reader.reply = std.mem.replace(mut chat.reader.reply, .None)
+    s.sidebar = false
+    if axis == .Down {
+        let generation = s.generation
+        let cmds = ui.Cmds.new<Msg>()
+        tile(mut s, generation, .Rotate, mut cmds)
+        tile(mut s, generation, .Swap, mut cmds)
+    }
+    if passive {
+        assert focus_other(mut s, false)
+        assert s.active_draft is .None && pane_draft(s, "chat") == .Some(0)
+    }
+    let app = ComposerSample { state: move s, scene: ui.Scene.new<Msg>(1281.0, 821.0) }
+    app.scene.prefer(.Instant)
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    move app
+}
+
+priv fn expect_tiled_chat(axis: SplitAxis, passive: bool = false) {
+    let app = tiled_chat(axis, passive)
+    let toolbar = app.rect(content_id().child("main").child("header"))
+    let panes = app.rect(pane_group_id())
+    assert toolbar.y == 0.0 && toolbar.h == 52.0 && panes.y == toolbar.bottom()
+
+    let pane = pane_group_id().child(if passive { "peer" } else { "selected" })
+    let tile = app.rect(pane)
+    if axis == .Across {
+        assert tile.y == panes.y && tile.h == panes.h && tile.w < panes.w
+    } else {
+        assert tile.y > panes.y && tile.bottom() == panes.bottom() && tile.w == panes.w
+    }
+
+    let bar = pane.child("leaf").child("bar")
+    let header = app.rect(bar)
+    assert header == ui.Rect.new(tile.x, tile.y, tile.w, 28.0)
+
+    let chat = if passive { peer_id().child("chat") } else { center_id() }
+    let history = if passive { chat.child("history-chat") } else { history_id("chat") }
+    let dock = chat.child("draft-0").child("card")
+    let card = app.rect(dock)
+    assert card.x >= tile.x && card.right() <= tile.right() && card.bottom() == tile.bottom() - 15.0
+    assert app.rect(history) == tile && app.scene.scroll_of(history) == 0.0
+    assert app.rect(history.index(0)).y == tile.y + 56.0
+
+    let .Some(end) = scroll_end(app.scene, history, tile) else { assert false; return }
+    assert end > 0.0
+    let reading = Reading {}
+    if passive { assert follow_companion(mut reading, mut app.state, mut app.scene) }
+    else { assert follow_history(mut reading, mut app.state, mut app.scene) }
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    assert app.scene.scroll_of(history) == end && app.rect(history) == tile
+    assert app.rect(bar) == header && app.rect(dock) == card
+    let last = app.rect(history.index(23))
+    assert last.y >= header.bottom() && last.bottom() == card.y - 80.0
+}
+
+test "the shortest stacked chat keeps the last answer visible above the composer" {
+    for photo in [false, true] {
+        let app = tiled_chat(.Down)
+        app.state.demonstration = true
+        if photo { assert attach_card(mut app.state, .Some(0), preview_file(true, 1)) }
+        for link in ["", "https://example.invalid"] {
+            app.state.link_target = link.clone()
+            app.scene.invalidate()
+            app.input(.Resize { width: 420.0, height: 320.0 })
+            let reading = Reading {}
+            app.follow_split(mut reading)
+            let history = history_id("chat")
+            let port = chat_viewport(app.state, app.scene, app.rect(history))
+            let last = app.rect(history.index(23).child("answer").child("body"))
+            assert last.h >= PROMPT_LINE_HEIGHT
+            assert port.h >= 24.0
+            assert last.y >= port.y
+            assert last.bottom() <= port.bottom()
+            if !link.is_empty() {
+                let dismiss = center_id().child("links").child("link").child("dismiss")
+                assert app.rect(dismiss).bottom() <= port.y
+                app.click(dismiss)
+                assert app.state.link_target.is_empty()
+            }
+        }
+    }
+}
+
+test "short stacked photos keep preview and removal independently reachable" {
+    let app = tiled_chat(.Down)
+    app.state.demonstration = true
+    assert attach_card(mut app.state, .Some(0), preview_file(true, 1))
+    app.state.attachments.cards[0].image = ui.ImageId { raw: 23u32 }
+    app.state.attachments.cards[0].file.rgba = ""
+    app.input(.Resize { width: 420.0, height: 445.0 })
+    let tile = center_id().child("draft-0").child("card").child("content").child("attachments").child(app.state.drafts[0].field.files[0])
+    let crop = tile.child("crop")
+    let box = app.rect(crop)
+    app.input(.Move { x: box.x + box.w * 0.5, y: box.y + box.h * 0.5 })
+    let remove = tile.child("actions").child("remove").child("button")
+    assert app.rect(remove).x > box.x + box.w * 0.5
+    assert app.rect(remove).bottom() <= box.bottom()
+    app.click(crop)
+    assert showing_picture(app.state) && app.state.drafts[0].field.files.len() == 1
+    app.input(.Key { key: .Escape })
+    assert !showing_picture(app.state)
+    app.click(remove)
+    assert app.state.drafts[0].field.files.is_empty()
+}
+
+test "short stacked Find leaves the selected answer and Latest clear of the search bar" {
+    let app = tiled_chat(.Down)
+    app.input(.Resize { width: 420.0, height: 421.0 })
+    let reading = Reading {}
+    app.follow_split(mut reading)
+    assert open_frame_find(mut app.state, mut app.scene, "Answer 5")
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    app.follow_split(mut reading)
+    assert find_presented(app.state, app.scene, "Answer 5")
+    assert app.scene.a11y.node(find_field(false)) is .Some
+    let .Some(current) = app.state.find.current else { assert false; return }
+    let hit = app.rect(current_find_row(history_id("chat"), false, app.state.find.hits[current]))
+    let bar = app.rect(chat_find_bar_id())
+    let latest = center_id().child("messages").child("jump").child("latest").child("button")
+    let button = app.rect(latest)
+    assert bar.bottom() <= hit.y
+    assert button.bottom() <= hit.y || button.y >= hit.bottom()
+    assert bar.bottom() <= button.y || bar.right() <= button.x
+    let x = button.x + button.w * 0.5
+    let y = button.y + button.h * 0.5
+    assert app.scene.pick(.Control, x, y) is .Some(target) && target.target.owner.key == latest.bits
+    app.click(latest)
+    assert app.state.jump_requested
+    app.follow_split(mut reading)
+    assert !app.state.jump_visible
+    assert find_open(app.state)
+}
+
+test "short stacked link focus survives resizing while Find owns the editor" {
+    let app = tiled_chat(.Down)
+    app.state.link_target = "https://example.invalid"
+    app.input(.Resize { width: 420.0, height: 361.0 })
+    let dismiss = center_id().child("links").child("link").child("dismiss")
+    app.input(.Focus { id: dismiss })
+    assert app.scene.focused() == dismiss
+    app.state.commands.origin = app.scene.focused()
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+    assert app.scene.focused() == find_field(false)
+    app.input(.Resize { width: 420.0, height: 341.0 })
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == dismiss && app.scene.control(dismiss) is .Some
+    app.input(.Key { key: .Enter })
+    assert app.state.link_target.is_empty()
+}
+
+test "horizontal tiled chat glass extends behind the pane header and composer" {
+    expect_tiled_chat(.Across)
+}
+
+test "vertical tiled chat glass uses the lower pane for both history edges" {
+    expect_tiled_chat(.Down)
+}
+
+test "inactive tiled chat glass keeps the matching draft clear of the last answer" {
+    for axis in [SplitAxis.Across, .Down] { expect_tiled_chat(axis, true) }
+}
+
+test "tiled chat glass places Find forty points from the active pane top" {
+    let app = tiled_chat(.Down)
+    let tile = app.rect(pane_group_id().child("selected"))
+    let history = history_id("chat")
+    let first = app.rect(history.index(0))
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+    assert app.scene.focused() == find_field(false)
+    assert app.rect(chat_find_bar_id()).y == tile.y + 40.0
+    assert app.rect(history) == tile && app.rect(history.index(0)) == first
+}

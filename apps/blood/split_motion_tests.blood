@@ -33,7 +33,8 @@ priv fn SplitMotionScene.at(mut app: SplitMotionScene, ms: u64) {
 priv fn SplitMotionScene.open(mut app: SplitMotionScene, below: bool = false) {
     let mods = ui.Mods { cmd: true, shift: below }
     app.input(.Key { key: .Char { ch: 'd' }, mods })
-    assert choosing_tab(app.state) && app.scene.focused() == tab_search()
+    assert choosing_tab(app.state)
+    assert app.scene.focused() == tab_search()
 }
 
 priv fn SplitMotionScene.rect(app: SplitMotionScene, id: ui.Id) -> ui.Rect {
@@ -140,6 +141,18 @@ test "a press over a still hidden choice reveals it without picking it or eating
     assert app.state.reader.blank is .Some(filtered) && filtered.query == "File"
     app.click(first)
     assert app.state.reader.blank is .Some(browser) && browser.stage == .Files
+}
+
+test "the stacked picker stays focused as a glass chat contracts beneath it" {
+    let app = split_motion_scene(picker_workspace())
+    app.input(.Focus { id: draft_id(.Some(0)) })
+    app.open(true)
+    for ms in [1u64, 2, 4, 8, 16, 24, 32, 64, 120, 220, 340, 430] {
+        app.at(ms)
+        assert app.scene.focused() == tab_search()
+    }
+    app.input(.Commit { text: "File" })
+    assert app.state.reader.blank is .Some(filtered) && filtered.visible.len() == 1 && filtered.query == "File"
 }
 
 test "typing while the split is opening reaches the real search and never restarts the reveal" {

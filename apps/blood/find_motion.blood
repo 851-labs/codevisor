@@ -7,10 +7,10 @@ priv const CHAT_OVERLAY_HIT_OPACITY: f32 = 0.0001
     progress: f32
 }
 
-fn chat_jump_button(s: State, mut v: ui.View<Msg>, route: str, bottom: f32 = 0.0) {
+fn chat_jump_button(s: State, mut v: ui.View<Msg>, route: str, bottom: f32 = 0.0, tight: bool = false) {
     let .Some(frame) = chat_overlay(s, "jump", s.jump_visible, mut v) else { return }
     let root = v.node_count()
-    latest_button(s.colors, mut v, route, bottom)
+    latest_button(s.colors, mut v, route, bottom, tight)
     frame.finish(root, mut v)
 }
 

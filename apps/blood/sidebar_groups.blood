@@ -113,6 +113,20 @@ fn group_chat_target(s: State, i: u64, key: str) -> Option<str> {
     .Some(id.clone())
 }
 
+fn follow_group_focus(mut s: State, mut scene: ui.Scene<Msg>) {
+    if s.menu != .Closed || s.bots || !sidebar_present(s) || sidebar_grouping(s) == .Flat { return }
+    let focus = scene.focused()
+    if s.commands.origin == focus { return }
+    s.commands.origin = focus
+    scene.invalidate()
+}
+
+priv fn group_action_focused(s: State, group: ui.Id) -> bool {
+    let focus = s.commands.origin
+    if focus != group && focus != group.child("new").child("button") { return false }
+    s.pulse.active && sidebar_interactive(s)
+}
+
 fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<Msg>) {
     let machine = key == "machine:local"
     let nav = s.navigation
@@ -122,10 +136,12 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
     let expanded = section_open(s, key)
     let paint = sidebar_row_paint(s, mut v, key, false)
     let color = sidebar_detail(s.colors, false)
-    let chat: Option<str> = if paint.hover { group_chat_target(s, i, key) } else { .None }
+    let reveal = paint.hover || group_action_focused(s, v.scope_id().child(key))
+    let chat: Option<str> = if reveal { group_chat_target(s, i, key) } else { .None }
     let box = ui.Box { h: .Fixed(26.0), gap: SIDEBAR_ROW_GAP, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }
     v.row(key, box) { mut v =>
         v.on_click(.ToggleSection { key: key.clone() })
+        v.describe(if expanded { ui.EXPANDED } else { 0u8 }, title)
         v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
         if paint.hover {
             disclosure_mark(mut v, "chevron", disclosure_target(expanded), 10.0, 18.0, color)
@@ -137,7 +153,7 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
         }
         let reserve: f32 = if chat is .Some { 36.0 } else { 6.0 }
         let limit = sidebar_row_room(width) - reserve
-        compact(mut v, "title", title, 13.0, ui.FACE_REGULAR, limit, s.colors.label)
+        group_label(mut v, title, limit, s.colors.label)
         if chat is .Some(project) {
             v.spacer("space", .Fill, .Fill)
             let action = SidebarAction.NewChat { index: i, key: key.clone(), project: project.clone(), generation: s.generation }
@@ -148,4 +164,15 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
             icon_button(mut v, "new", button, .SidebarMenu { action: move action })
         }
     }
+}
+
+priv fn group_label(mut v: ui.View<Msg>, title: str, limit: f32, color: u32) {
+    let size: f32 = 13.0
+    let node = v.node_count()
+    middle_label(mut v, "title", title, size, ui.FACE_REGULAR, limit, color)
+    if node == v.node_count() { return }
+    v.decorative()
+    if v.measure_text(title, ui.Font.sized(size, ui.FACE_REGULAR)) <= limit { return }
+    v.decl.w[node] = .Fixed(limit)
+    v.decl.h[node] = .Fixed(size + 3.0)
 }

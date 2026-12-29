@@ -24,7 +24,7 @@ fn highlight_picker(mut s: State, direction: Option<bool>, edge: bool = false) {
     } else { highlight_model(mut s, direction, edge) }
 }
 
-fn move_picker(mut s: State, next: bool, edge: bool, mut cmds: ui.Cmds<Msg>) {
+priv fn move_picker(mut s: State, next: bool, edge: bool, mut cmds: ui.Cmds<Msg>) {
     highlight_picker(mut s, .Some(next), edge)
     if !config_picker(s.menu) || s.picker.row_focus.is_none() || !s.picker.reveal { return }
     let row = picker_targets(s, s.picker.port).id(s.picker.active)

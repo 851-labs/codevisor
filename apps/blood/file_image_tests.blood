@@ -15,11 +15,11 @@ priv fn display_file(mut s: State, raw: u32) {
     s.file_images.push(s.reader.photo.image)
 }
 
-priv fn file_scene(s: State, width: f32 = 1280.0) -> ui.Scene<Msg> {
+priv fn file_scene(mut s: State, width: f32 = 1280.0) -> ui.Scene<Msg> {
     let scene = ui.Scene.new<Msg>(width, 820.0)
     let shell = ui.FakeShell {}
     scene.prefer(.Instant)
-    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    picker_step(mut s, mut scene, mut shell)
     move scene
 }
 
@@ -38,7 +38,7 @@ test "a workspace raster uses the full clipped document pane without text contro
     let s = image_files()
     assert s.reader.raster && s.reader.reply is .None
     display_file(mut s, 7u32)
-    let scene = file_scene(s)
+    let scene = file_scene(mut s)
     let id = center_id().child("document").child("image")
     let .Some(view) = scene.rect_of(id) else { assert false; return }
     let .Some(pixel) = scene.rect_of(id.child("picture")) else { assert false; return }
@@ -54,8 +54,8 @@ test "file actions are visible over workspace images without source commands" {
     let s = image_files()
     display_file(mut s, 4u32)
     s.menu = .File
-    let scene = file_scene(s)
-    let menu = center_id().child("document").child("popover").child("file-menu")
+    let scene = file_scene(mut s)
+    let menu = file_menu_id()
     assert scene.rect_of(menu.child("Copy File Name")) is .Some
     assert scene.rect_of(menu.child("Copy Contents")) is .None
     assert scene.rect_of(menu.child("Go to Line…")) is .None
@@ -68,7 +68,7 @@ test "file actions are visible over workspace images without source commands" {
 test "workspace image zoom uses exact Command chords and reciprocal steps around the pane center" {
     let s = image_files()
     display_file(mut s, 7u32)
-    let scene = file_scene(s)
+    let scene = file_scene(mut s)
     let picture = center_id().child("document").child("image").child("picture")
     for mods in [ui.Mods {}, ui.Mods { shift: true }, ui.Mods { cmd: true, opt: true }, ui.Mods { cmd: true, ctrl: true }] {
         scene.input_with(mut s, .Key { key: .Char { ch: '=' }, mods }, draw, on)
@@ -91,7 +91,7 @@ test "workspace image zoom uses exact Command chords and reciprocal steps around
 test "workspace image zoom activation toggles the named image and reports the displayed scale" {
     let s = image_files()
     display_file(mut s, 7u32)
-    let scene = file_scene(s)
+    let scene = file_scene(mut s)
     let id = center_id().child("document").child("image")
     let picture = id.child("picture")
     assert scene.a11y.node(id) is .Some(button) && button.role == .Button
@@ -108,7 +108,7 @@ test "workspace image zoom activation toggles the named image and reports the di
 test "workspace image zoom keeps pointer gestures separate from activation and resets a captured drag" {
     let s = image_files()
     display_file(mut s, 7u32)
-    let scene = file_scene(s)
+    let scene = file_scene(mut s)
     let id = center_id().child("document").child("image")
     let .Some(view) = scene.rect_of(id) else { assert false; return }
     let x = view.x + 250.0
@@ -135,7 +135,7 @@ test "workspace image zoom follows split focus and uses the selected pane dimens
     display_file(mut s, 5u32)
     assert start_split(mut s, "w", "file:b", .Down)
     display_file(mut s, 8u32)
-    let scene = file_scene(s)
+    let scene = file_scene(mut s)
     let id = center_id().child("document").child("image")
     let .Some(view) = scene.rect_of(id) else { assert false; return }
     file_input(mut s, mut scene, .Activate { id: peer_id().child("image") })
@@ -157,7 +157,7 @@ test "workspace image zoom follows split focus and uses the selected pane dimens
 test "workspace photo gestures use pane coordinates and reject replaced or covered views" {
     let s = image_files()
     display_file(mut s, 3u32)
-    let scene = file_scene(s)
+    let scene = file_scene(mut s)
     let revision = std.u64.MAX - s.generation
     let .Some(view) = gesture_viewport(s, scene, revision, 2.0) else { assert false; return }
     assert view.file
@@ -228,7 +228,7 @@ test "workspace image reads use binary routing and cannot land on a different fi
     assert replies.try_send(Reply { route: "file:b", ok: true }) is .Ok
     pump(mut s.reader, requests, replies, true, mut cmds)
     assert s.reader.reply is .Some(failure) && !failure.ok
-    let scene = file_scene(s)
+    let scene = file_scene(mut s)
     let retry = center_id().child("document").child("image").child("retry")
     let .Some(rect) = scene.rect_of(retry) else { assert false; return }
     let x = rect.x + 10.0
@@ -253,7 +253,7 @@ test "both split image textures survive focus changes and retire together on nav
     display_file(mut s, 8u32)
     retire_file_images(mut s)
     assert s.file_images.len() == 3 && s.attachments.textures.is_empty()
-    let scene = file_scene(s)
+    let scene = file_scene(mut s)
     assert scene.rect_of(peer_id().child("image").child("picture")) is .Some
     assert focus_other(mut s, false)
     assert s.reader.photo.image.raw == 5u32 && s.reader.wanted == "file:a"

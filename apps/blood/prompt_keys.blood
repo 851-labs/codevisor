@@ -129,7 +129,7 @@ fn retain_prompt_selection(mut s: State, mut scene: ui.Scene<Msg>, clicked: bool
     let leaving = s.draft_focused
     let changed = draft_focus(mut s, mut scene, content)
     if s.menu != .Closed || showing_picture(s) { return changed }
-    if draft_tab_stops(mut scene, content, clicked, leaving, overlays_chat(s), s.active_draft) is .Some(next) {
+    if draft_tab_stops(mut scene, content, clicked, leaving, chat_top(s) > 0.0, s.active_draft) is .Some(next) {
         scene.input_with(mut s, .Focus { id: next }, draw, on)
         return true
     }

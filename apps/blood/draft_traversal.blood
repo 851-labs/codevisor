@@ -1,11 +1,12 @@
 namespace codevisor
 
-fn draft_tab_stops(mut scene: ui.Scene<Msg>, content: ui.Id, clicked: bool, leaving: bool, glass: bool = false, draft: Option<u64> = .None) -> Option<ui.Id> {
+priv fn draft_tab_stops(mut scene: ui.Scene<Msg>, content: ui.Id, clicked: bool, leaving: bool, glass: bool = false, draft: Option<u64> = .None) -> Option<ui.Id> {
     let input = content.child("input")
     let multi = scene.slab.v.fields.len() > 1 && prompt_row(scene, content, input)
     if !multi && !glass { return .None }
     let leaf = center_id()
     let header = content_id().child("main").child("header")
+    let pane = leaf.child("bar")
     let overlay = leaf.child("fade").child("bottom")
     let link = leaf.child("links").child("link")
     let card = if glass && draft is .Some(i) { leaf.child("draft-${i}").child("card") } else { ui.Id.none() }
@@ -17,7 +18,7 @@ fn draft_tab_stops(mut scene: ui.Scene<Msg>, content: ui.Id, clicked: bool, leav
     for i in 0..scene.routing.displayed.tabs.len() {
         let target = scene.routing.displayed.tabs[i]
         let id = ui.Id { bits: target.owner.key }
-        if glass && (id == card || id == header || id == overlay || id == link) { continue }
+        if glass && (id == card || id == pane || id == header || id == overlay || id == link) { continue }
         if id == input { active = .Some(kept) }
         else if multi && target.action == ui.engine.Action.Field.to_u32() && prompt_row(scene, content, id) {
             if id == focused { reverse = .Some(active is .None) }

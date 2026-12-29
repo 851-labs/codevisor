@@ -51,13 +51,13 @@ test "Command actions show the same Go to Line mark in the palette and File Acti
     expect_action_mark(command_catalog(app.s), .GoToLine, glyph, "⌃G", "", "file:notes")
 
     open_source_menu(mut app)
-    expect_mark(app.scene, source_menu_id().child("Go to Line…").child("symbol"), glyph, 13.0)
+    expect_mark(app.scene, file_menu_id().child("Go to Line…").child("symbol"), glyph, 13.0)
 }
 
 test "Command actions distinguish Download from Save As in the image menu" {
     let s = transfer_fixture()
-    let scene = transfer_scene(s)
-    let menu = source_menu_id()
+    let scene = transfer_scene(mut s)
+    let menu = file_menu_id()
     expect_mark(scene, menu.child("Download").child("symbol"), "arrow.down.to.line", 13.0)
     expect_mark(scene, menu.child("Save As…").child("symbol"), "square.and.arrow.down", 13.0)
 }

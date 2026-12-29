@@ -10,12 +10,25 @@ fn markdown_file(tab: Tab) -> bool {
     tab.kind == "file" && (tab.format == "md" || tab.format == "markdown" || tab.format == "mdx")
 }
 
+@derive(Copy, Eq) enum FilePreview { Unavailable, LoadingMarkdown, Ready }
+
+fn file_preview(s: State) -> FilePreview {
+    let .Some(i) = s.workspace else { return .Unavailable }
+    let .Some(j) = s.tab else { return .Unavailable }
+    if s.bots || s.reader.superseded || s.reader.wanted.is_empty() || i >= s.navigation.workspaces.len() { return .Unavailable }
+    let workspace = s.navigation.workspaces[i]
+    if workspace.archived || j >= workspace.tabs.len() { return .Unavailable }
+    let tab = workspace.tabs[j]
+    if tab.id != s.reader.wanted || tab.raster || tab.unsupported { return .Unavailable }
+    if s.reader.reply is .Some(reply) {
+        if !reply.ok || reply.route != tab.id || reply.document is .None { return .Unavailable }
+        if !s.reader.pending && (markdown_file(tab) || html_preview_available(s, tab)) { return .Ready }
+    }
+    if markdown_file(tab) { .LoadingMarkdown } else { .Unavailable }
+}
+
 fn can_preview(s: State) -> bool {
-    let .Some(i) = s.workspace else { return false }
-    let .Some(j) = s.tab else { return false }
-    let .Some(reply) = s.reader.reply else { return false }
-    let tab = s.navigation.workspaces[i].tabs[j]
-    !s.bots && !s.reader.pending && !s.reader.superseded && reply.ok && reply.document is .Some(_) && reply.route == s.reader.wanted && tab.id == reply.route && (markdown_file(tab) || html_preview_available(s, tab))
+    file_preview(s) == .Ready
 }
 
 fn previewing(s: State) -> bool {
@@ -46,7 +59,6 @@ fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
     if tab.raster {
         v.stack("document", ui.Box { h: .Fill }) { mut v =>
             file_image_view(s, s.reader, tab, available, false, mut v)
-            if s.menu is .File { file_menu(s, tab, "", mut v) }
         }
     } else if s.reader.reply is .Some(reply) && reply.ok && reply.route == tab.id && reply.document is .Some(raw) {
         if source_index(s) is .Some(i) {
@@ -56,7 +68,6 @@ fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
     } else {
         let status = if s.reader.reply is .None { "Loading file…" } else { "Text preview unavailable" }
         reader_status(s.colors, status, mut v)
-        if s.menu is .File { file_menu(s, tab, "", mut v) }
     }
 }
 
@@ -73,12 +84,6 @@ fn document_body(s: State, tab: Tab, source: str, available: f32, mut v: ui.View
             }
         } else {
             source_view(s, tab.id, source, markdown_file(tab), s.reader.line, available, mut v, passive)
-        }
-        if passive is .None && s.menu is .File {
-            if html_file(tab) && previewing(s) {
-                let cover = v.style(ui.Style { overlay: true, blocks_input: true })
-                v.stack("tools", ui.Box { h: .Fill, style: cover }) { mut v => file_menu(s, tab, source, mut v) }
-            } else { file_menu(s, tab, source, mut v) }
         }
     }
     if passive is .None && !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, available - 48.0) }

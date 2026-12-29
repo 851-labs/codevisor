@@ -161,7 +161,7 @@ fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl, key: str =
     let button = IconButton {
         title: control.title()
         glyph: if trailing { "sidebar.trailing" } else { "sidebar.leading" }
-        size: 38.0
+        size: PANEL_BUTTON_SIZE
         inset: ui.Insets { bottom: if s.density > 1.0 { 1.0 } else { 0.0 } }
         face: 16.75
         side: 24.0
@@ -208,6 +208,8 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
 }
 
 const WINDOW_BUTTONS_WIDTH: f32 = 95.0
+priv const PANEL_BUTTON_SIZE: f32 = 38.0
+priv const FILE_TITLE_GAP: f32 = 19.0
 
 fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placement: TitlebarPlacement = .Inline) {
     let floating = s.split is .Some(pair) && pair.floating is .Some(card) && card.active(pair) && split_peer(s) is .Some
@@ -216,18 +218,20 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placemen
     let gap: f32 = if file { 6.0 } else { 11.0 }
     let inspector = !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector)
     let style = if placement == .Overlay { v.style(chat_titlebar(s)) } else { ui.StyleId.none() }
-    v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), style, pad: ui.Insets { left, right: 7.0 }, gap, align: .Center }) { mut v =>
+    let pad = ui.Insets { left, right: 7.0 }
+    v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), style, pad, gap, align: .Center }) { mut v =>
         if !visible {
             v.spacer("traffic", .Fixed(WINDOW_BUTTONS_WIDTH - left - gap), .Fill)
             panel_button(s, mut v, .ShowSidebar)
-            if file { v.spacer("indent", .Fixed(19.0 - 2.0 * gap), .Fill) }
+            if file { v.spacer("indent", .Fixed(FILE_TITLE_GAP - 2.0 * gap), .Fill) }
         }
         let title = if floating && s.workspace is .Some(i) { s.navigation.workspaces[i].name.clone() } else { destination_title(s) }
         let buttons: f32 = if inspector { 60.0 } else { 0.0 }
         let inset: f32 = buttons + if visible { 28.0 } else { 156.0 }
         if file {
-            let reserved = file_bar_width(s) + 11.0
-            source_heading(s, title, available - inset - reserved, mut v)
+            let before = if visible { pad.left } else { WINDOW_BUTTONS_WIDTH + PANEL_BUTTON_SIZE + FILE_TITLE_GAP }
+            let after = file_bar_width(s) + 2.0 * gap + pad.right + if inspector { PANEL_BUTTON_SIZE + gap } else { 0.0 }
+            source_heading(s, title, available - before - after, mut v)
         } else if is_archive(s) {
             v.col("heading", ui.Box { align: .Start, pad: ui.Insets { bottom: 1.0 } }) { mut v =>
                 compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, s.colors.title)

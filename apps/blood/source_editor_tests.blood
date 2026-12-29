@@ -37,7 +37,8 @@ fn EditorApp.step(mut app: EditorApp) {
     let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
     let editor = follow_editor(mut app.s, mut app.scene)
     let source = follow_source(mut app.s, mut app.scene)
-    if follow_find_ring(mut app.s, mut app.scene) || editor || source {
+    let anchored = place_picker(mut app.s, mut app.scene)
+    if follow_find_ring(mut app.s, mut app.scene) || editor || source || anchored {
         let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
     }
     if app.s.menu == .Closed { app.s.commands.origin = app.scene.focused() }

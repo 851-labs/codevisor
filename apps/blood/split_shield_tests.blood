@@ -1,0 +1,114 @@
+namespace codevisor
+
+priv const GUIDE_TURN: u64 = 8
+
+priv fn shield_scene(passive: bool) -> ComposerSample {
+    let s = split_composer()
+    s.sidebar = false
+    let lines = Vec.new<Line>()
+    for i in 0..16 {
+        lines.push(Line { user: true, text: "Question ${i}" })
+        let answer = if i == GUIDE_TURN { "[Project notes](Guide.md)" } else { "Answer ${i}" }
+        lines.push(Line { user: false, text: move answer })
+    }
+    let guide = Tab { id: "file:guide", kind: "file", title: "Guide.md", folder: "tree:0" }
+    let link = FileLink { href: "Guide.md", tab: move guide }
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, ticket: "ready", lines: move lines, links: [move link] })
+    assert ready_prompt(s, 0)
+    if passive {
+        s.sources.docs[0].buffer = SourceBuffer.new(std.text.repeat("source line\n", 60))
+        s.sources.docs[0].scroll = 144.0
+        assert focus_other(mut s, false)
+    }
+
+    let app = ComposerSample { state: move s, scene: ui.Scene.new<Msg>(1100.0, 640.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    if passive {
+        let editor = source_editor_id(app.state).child("input")
+        app.input(.Focus { id: editor })
+        assert app.scene.focused() == editor
+    }
+    move app
+}
+
+fn ComposerSample.follow_split(mut app: ComposerSample, mut reading: Reading) {
+    let editor = follow_editor(mut app.state, mut app.scene)
+    let peer = follow_companion(mut reading, mut app.state, mut app.scene)
+    if follow_history(mut reading, mut app.state, mut app.scene) || editor || peer {
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+    }
+}
+
+priv fn peer_card() -> ui.Id {
+    peer_id().child("chat").child("draft-0").child("card")
+}
+
+test "vertical wheels over the passive composer and 28pt tile header scroll only its chat" {
+    let input = peer_card().child("content").child("input")
+    let bar = pane_group_id().child("peer").child("leaf").child("bar")
+    let history = peer_id().child("chat").child("history-chat")
+    let file = source_port("file:notes", 0)
+    for id in [input, bar] {
+        let app = shield_scene(true)
+        let reading = Reading {}
+        app.follow_split(mut reading)
+        let editor = source_editor_id(app.state).child("input")
+        let generation = app.state.generation
+        let before = app.scene.scroll_of(history)
+        assert before > 96.0 && app.rect(bar).h == 28.0
+        assert app.scene.scroll_of(file) == 144.0 && app.scene.focused() == editor
+
+        let target = app.rect(id)
+        let x = target.x + target.w * 0.5
+        let y = target.y + target.h * 0.5
+        app.input(.Wheel { x, y, dy: -96.0, precise: true })
+        assert app.state.peer_wheel is .Some(wheel) && wheel.dy == -96.0
+        app.follow_split(mut reading)
+        assert app.scene.scroll_of(history) == before - 96.0
+        assert app.scene.scroll_of(file) == 144.0
+        assert app.state.generation == generation && app.state.reader.wanted == "file:notes"
+        assert app.scene.focused() == editor && app.state.active_draft is .None
+    }
+}
+
+test "clicking the passive draft or Send activates the chat exactly once without sending" {
+    let content = peer_card().child("content")
+    for id in [content.child("input"), content.child("tools").child("send").child("button")] {
+        let app = shield_scene(true)
+        let generation = app.state.generation
+        app.click(id)
+        assert app.state.generation == generation + 1 && app.state.reader.wanted == "chat"
+        assert app.state.active_draft == .Some(0) && app.scene.focused() == draft_id(.Some(0))
+        assert app.state.flight is .None && app.state.drafts[0].delivery is .None
+        assert app.state.drafts[0].field.value() == "Keep this"
+    }
+}
+
+test "the active split composer shields a document link until it scrolls into view" {
+    let app = shield_scene(false)
+    let reading = Reading {}
+    app.follow_split(mut reading)
+    let history = history_id("chat")
+    let body = history.index(GUIDE_TURN * 2 + 1).child("answer").child("body")
+    let link = body.index(0).child("row").child("run-0")
+    let card = app.rect(center_id().child("draft-0").child("card"))
+    let gap = (app.rect(draft_id(.Some(0))).bottom() + app.rect(chat_tools()).y) * 0.5
+    let exposed = (app.rect(center_id().child("bar")).bottom() + card.y) * 0.5
+    for y in [gap, exposed] {
+        let run = app.rect(link)
+        let dy = run.y + run.h * 0.5 - y
+        assert app.scene.eph.scroll_by(history, dy, reading.pages[0].bottom, 0u64)
+        app.scene.invalidate()
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+        app.follow_split(mut reading)
+        let target = app.rect(link)
+        let x = target.x + target.w * 0.5
+        assert target.contains(x, y) && app.rect(history).contains(x, y)
+        assert card.contains(x, y) == (y == gap)
+        app.input(.Down { x, y })
+        app.input(.Up { x, y })
+        if y == gap { assert app.state.reader.wanted == "chat" && app.state.link_target.is_empty() }
+    }
+    assert app.state.reader.wanted == "file:guide"
+}

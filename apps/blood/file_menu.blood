@@ -1,5 +1,17 @@
 namespace codevisor
 
+priv const FILE_MENU_PAD: f32 = 6.0
+priv const FILE_MENU_ROW: f32 = 26.0
+priv const FILE_MENU_MIN_ROW: f32 = 16.0
+priv const FILE_MENU_STATUS: f32 = 22.0
+priv const FILE_MENU_GAP: f32 = 12.0
+priv const FILE_MENU_MARGIN: f32 = 8.0
+
+@derive(Copy) priv struct FileMenuLayout {
+    rect: ui.Rect
+    pad: ui.Insets
+}
+
 @derive(Copy) priv struct FileFocus {
     generation: u64
     id: ui.Id
@@ -18,30 +30,103 @@ fn file_menu_trigger() -> ui.Id {
     content_id().child("main").child("header").child("actions").child("items").child("more").child("button")
 }
 
-fn file_menu(s: State, tab: Tab, source: str, mut v: ui.View<Msg>) {
-    let colors = s.colors
-    let compact = find_open(s) && v.height() < 368.0
-    let pad = ui.Insets.xy(6.0, if compact { 4.0 } else { 6.0 })
-    let style = v.style(glass(colors, 12.0))
-    v.rect("dismiss", ui.Box { h: .Fill })
-    v.on_click(.Dismiss)
-    v.col("popover", ui.Box { h: .Fill, align: .End, pad: ui.Insets.xy(7.0, 1.0) }) { mut v =>
-        v.col("file-menu", ui.Box { w: .Fixed(208.0), pad, style }) { mut v =>
-            file_rows(s, tab, source, compact, mut v)
-        }
+fn file_menu_anchor(s: State) -> ui.Id {
+    if s.split is .Some(pair) && pair.floating is .Some(card) && card.active(pair) && split_peer(s) is .Some {
+        return center_id().child("floating").child("title").child("more").child("button")
+    }
+    file_menu_trigger()
+}
+
+fn floating_file_actions(s: State, mut v: ui.View<Msg>) {
+    let plate = toolbar_plate(s.colors, mut v, false, 28.0)
+    let button = IconButton {
+        title: "File Actions", glyph: "ellipsis.circle", size: 28.0, width: 32.0
+        face: 13.0, side: 18.0, weight: 2, color: s.colors.primary
+        plate: .Some(plate), feedback: .Some(s.colors.primary)
+    }
+    icon_button(mut v, "more", button, .Open { menu: .File })
+}
+
+fn place_file_menu(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu != .File { return false }
+    let anchor = scene.rect_of(file_menu_anchor(s))
+    if anchor is .Some(button) && button.w > 0.0 && button.h > 0.0 {
+        if s.picker.anchor == anchor { return false }
+        s.picker.anchor = anchor
+    } else {
+        s.menu = .Closed
+        s.picker = Picker {}
+    }
+    scene.invalidate()
+    true
+}
+
+fn file_menu(s: State, mut v: ui.View<Msg>) {
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("file-actions", ui.Box { h: .Fill, style: cover }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.rect("dismiss", ui.Box { h: .Fill })
+        v.on_click(.Dismiss)
+        v.decorative()
+        if s.picker.anchor is .Some(anchor) { file_popover(s, anchor, mut v) }
     }
 }
 
-priv fn file_rows(s: State, tab: Tab, source: str, compact: bool, mut v: ui.View<Msg>) {
-    let colors = s.colors
+priv fn file_popover(s: State, anchor: ui.Rect, mut v: ui.View<Msg>) {
+    let .Some(w) = s.workspace else { return }
+    let .Some(t) = s.tab else { return }
+    if s.bots || w >= s.navigation.workspaces.len() { return }
+    let workspace = s.navigation.workspaces[w]
+    if t >= workspace.tabs.len() { return }
+    let tab = workspace.tabs[t]
+    if tab.kind != "file" { return }
+
+    let index = source_index(s)
     let entries = image_items(s)
     let transfers = entries.len()
-    let index = source_index(s)
     source_items(s, index, mut entries)
     entries.push(FileItem { title: "Copy File Name", glyph: "doc", action: .CopyCode { text: tab.title.clone() } })
+    let source = file_menu_source(s, tab)
     if !source.is_empty() {
-        entries.push(FileItem { title: "Copy Contents", glyph: "doc.on.doc", action: .CopyCode { text: source.clone() } })
+        entries.push(FileItem { title: "Copy Contents", glyph: "doc.on.doc", action: .CopyCode { text: source.to_owned() } })
     }
+
+    let layout = file_menu_layout(anchor, v.vp(), entries.len(), transfers > 0)
+    let rect = layout.rect
+    let inset = ui.Insets { left: rect.x, top: rect.y }
+    v.stack("popover", ui.Box { h: .Fill, pad: inset }) { mut v =>
+        let style = picker_panel(s.colors, mut v, 12.0)
+        v.col("file-menu", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad: layout.pad, style }) { mut v =>
+            v.describe_pane_title("File Actions")
+            let editable = index is .Some(i) && s.sources.docs[i].editable
+            file_rows(s, mut entries, transfers, editable, mut v)
+        }
+    }
+    popover_arrow(s.colors, anchor, rect, mut v, false)
+}
+
+priv fn file_menu_layout(anchor: ui.Rect, size: ui.Size, rows: u64, transfers: bool) -> FileMenuLayout {
+    let dividers: f32 = if transfers { 2.0 } else { 1.0 }
+    let fixed = FILE_MENU_STATUS + dividers
+    let height = FILE_MENU_PAD * 2.0 + fixed + FILE_MENU_ROW * rows.to_f32()
+    let below = ui.nonneg_f32(size.h - anchor.y - anchor.h - FILE_MENU_GAP - FILE_MENU_MARGIN)
+    let desired = ui.Size { w: 208.0, h: std.num.min(height, below) }
+    let rect = picker_bounds(.Some(anchor), size, desired, FILE_MENU_GAP)
+    let spare = rect.h - fixed - FILE_MENU_MIN_ROW * rows.to_f32()
+    let vertical = std.num.clamp(spare * 0.5, 0.0, FILE_MENU_PAD)
+    FileMenuLayout { rect, pad: ui.Insets.xy(FILE_MENU_PAD, vertical) }
+}
+
+priv fn file_menu_source(s: State, tab: Tab) -> view str from { s } {
+    if tab.raster || tab.id != s.reader.wanted || s.reader.pending || s.reader.superseded { return "" }
+    let .Some(reply) = s.reader.reply else { return "" }
+    if !reply.ok || reply.route != tab.id { return "" }
+    let .Some(raw) = reply.document else { return "" }
+    source_text(s, raw)
+}
+
+priv fn file_rows(s: State, mut entries: Vec<FileItem>, transfers: u64, editable: bool, mut v: ui.View<Msg>) {
+    let colors = s.colors
     let root = v.scope_id()
     let ids = Vec.new<ui.Id>()
     for entry in entries {
@@ -52,24 +137,23 @@ priv fn file_rows(s: State, tab: Tab, source: str, compact: bool, mut v: ui.View
     file_keys(mut v, generation, ids[ids.len() - 1], ids[0], false)
     v.key(.Home, ui.Mods {}, .FocusFileItem { generation, id: ids[0] })
     v.key(.End, ui.Mods {}, .FocusFileItem { generation, id: ids[ids.len() - 1] })
-    let height: f32 = if !compact { 26.0 } else if s.navigation.pin_error { 20.0 } else { 22.0 }
     for i in 0..entries.len() {
         if i == transfers {
             if transfers > 0 { hairline(colors, mut v) }
-            file_status(colors, index is .Some(n) && s.sources.docs[n].editable, mut v)
+            file_status(colors, editable, mut v)
             hairline(colors, mut v)
         }
         let before = ids[if i > 0 { i - 1 } else { ids.len() - 1 }]
         let after = ids[(i + 1) % ids.len()]
         let focus = FileFocus { generation, id: ids[i], before, after }
-        file_menu_row(colors, mut entries[i], height, focus, mut v)
+        file_menu_row(colors, mut entries[i], focus, mut v)
     }
 }
 
-priv fn file_menu_row(colors: Palette, mut entry: FileItem, height: f32, focus: FileFocus, mut v: ui.View<Msg>) {
+priv fn file_menu_row(colors: Palette, mut entry: FileItem, focus: FileFocus, mut v: ui.View<Msg>) {
     let action = std.mem.replace(mut entry.action, .Dismiss)
     let item = entry
-    let row = ui.Box { h: .Fixed(height), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }
+    let row = ui.Box { h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }
     let bg = if v.hover_within(v.scope_id().child(item.title)) { ink(colors.hover) } else { ui.Color.clear() }
     let face = v.style(ui.Style { bg: .Some(bg), radius: 5.0, focus_for: focus.id })
     if item.checked is .Some(checked) {
@@ -114,7 +198,7 @@ priv fn file_keys(mut v: ui.View<Msg>, generation: u64, before: ui.Id, after: ui
 }
 
 priv fn file_status(colors: Palette, editable: bool, mut v: ui.View<Msg>) {
-    v.row("status", ui.Box { h: .Fixed(22.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+    v.row("status", ui.Box { h: .Fixed(FILE_MENU_STATUS), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
         symbol(mut v, "lock", if editable { "pencil" } else { "lock" }, 11.0, 16.0, colors.choice_hint)
         label(mut v, "label", if editable { "Editing a local copy" } else { "Read-only preview" }, 12.0, ui.FACE_REGULAR, colors.muted)
     }

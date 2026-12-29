@@ -30,6 +30,14 @@ fn FloatCard.active(card: FloatCard, pair: PanePair) -> bool {
     card.anchor == (pair.anchor == pair.selected)
 }
 
+fn float_header(s: State, tab: Tab, active: bool) -> FloatHeader {
+    FloatHeader {
+        closable: tab.kind != "chat"
+        actions: active && tab.kind == "file"
+        preview: markdown_file(tab) || (html_file(tab) && html_source(s, !active, .Toggle) is .Some)
+    }
+}
+
 fn FloatCard.bounds(card: FloatCard, pair: PanePair, area: ui.Size) -> ui.Rect {
     if pair.drag is .Some(drag) && drag.area == area { return drag.current }
     if card.frame is .Some(frame) { return float_clamp(frame, area) }
