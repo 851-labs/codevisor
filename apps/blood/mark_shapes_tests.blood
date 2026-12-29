@@ -99,13 +99,19 @@ test "mark shapes single sheets keep an open upper right fold and matching round
     }
 }
 
-test "mark shapes the filled folder keeps a clear slit below its tab and a solid pocket in bold" {
-    let folder = mark_probe("folder.fill", 3)
-    for x in [5.5f32, 9.0f32] {
-        assert folder.covers(x, 6.0) && folder.covers(x, 14.0)
-        assert !folder.covers(x, 9.0) && !folder.covers(x, 10.0)
+test "mark shapes the filled folder has a raised tab and a continuous seam in every weight" {
+    for weight in [0u8, 1u8, 2u8, 3u8] {
+        let folder = mark_probe("folder.fill", weight)
+        assert folder.covers(6.0, 4.8) && !folder.covers(16.0, 4.8)
+        for x in [5.5f32, 9.0f32, 12.0f32, 15.0f32, 19.0f32] {
+            assert folder.covers(x, 7.0) && !folder.covers(x, 8.8)
+            assert folder.covers(x, 10.5) && folder.covers(x, 14.0) && folder.covers(x, 19.2)
+        }
+        for x in 4..21u64 {
+            for y in 11..20u64 { assert folder.covers(x.to_f32(), y.to_f32()) }
+        }
+        assert !folder.covers(2.0, 20.0) && !folder.covers(22.0, 20.0)
     }
-    assert folder.covers(15.0, 9.5) && folder.covers(15.0, 14.0)
 }
 
 test "mark shapes bold copy and media stacks leave both edges of the back sheet separate" {

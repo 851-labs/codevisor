@@ -69,8 +69,8 @@ priv fn WorkDrawing.reaches(drawing: WorkDrawing, x: f32, y: f32) -> bool {
 }
 
 priv fn WorkDrawing.is_terminal(d: WorkDrawing) -> bool {
-    let prompt = d.reaches(-2.5, -1.5) && d.reaches(-1.0, 0.0) && d.reaches(-2.5, 1.5)
-    prompt && d.reaches(1.0, 1.5) && d.reaches(2.5, 1.5)
+    let prompt = d.reaches(-2.92, -2.1) && d.reaches(-0.82, 0.0) && d.reaches(-2.92, 2.1)
+    prompt && d.reaches(1.17, 2.1) && d.reaches(2.92, 2.1)
 }
 
 priv fn WorkDrawing.is_book(d: WorkDrawing) -> bool {

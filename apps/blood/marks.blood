@@ -28,13 +28,28 @@ fn mark_in(mut v: ui.View<Msg>, key: str, name: str, pt: f32, size: ui.Size, wei
 
 fn codevisor_mark(mut v: ui.View<Msg>, key: str, name: str, size: ui.Size, style: MarkStyle) {
     v.canvas_static(key, size) { mut c =>
-        let path = mark_path(name)
+        let side = std.num.min(size.w, size.h)
+        let compact = small_mark_art(name, style.points, side)
+        let path = if compact.is_empty() { mark_path(name) } else { move compact }
         if path.is_empty() {
             let _ = draw_mark(mut c, mark_path("questionmark.circle"), style)
         } else {
             let _ = draw_mark(mut c, path, style)
         }
     }
+}
+
+fn folder_mark(mut v: ui.View<Msg>, points: f32, side: f32, colors: Palette, focused: bool = false) {
+    let (pocket, tab) = if focused {
+        (ink(0xb5edff), ink(0x64d2ff))
+    } else if colors.dark {
+        (ink(0x5bc8fa), ink(0x349bed))
+    } else {
+        (ink(0x0d82c7), ink(0x114fa5))
+    }
+    let style = MarkStyle { points, primary: pocket, accent: .Some(tab) }
+    codevisor_mark(mut v, "folder", "folder.fill", ui.Size { w: side, h: side }, style)
+    v.decorative()
 }
 
 priv struct MarkGrid {

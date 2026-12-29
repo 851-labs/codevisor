@@ -4,7 +4,6 @@ fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discov
     let icons = load_icons(mut window, navigation.artwork, [], dark, [])
     let files = load_icons(mut window, navigation.files, navigation.dark_files, dark, [])
     let pages = load_icons(mut window, navigation.pages, [], dark, [])
-    let folder = folder_icon(mut window, scale, ui.ImageId.none())
     State {
         colors: palette(dark)
         native_titlebar: !std.os.macos()
@@ -13,7 +12,6 @@ fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discov
         icons: move icons
         files: move files
         pages: move pages
-        folder
         density: if scale > 0.0 { scale } else { 1.0 }
         discovery
     }

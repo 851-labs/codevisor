@@ -1,0 +1,138 @@
+namespace codevisor
+
+priv const SMALL_MARK_WEIGHTS: [f32; 5] = [0.72, 1.0, 1.12, 1.26, 1.4]
+
+priv fn small_mark_probe(name: str, strength: f32, points: f32 = 13.0, size: ui.Size = ui.Size { w: 14.0, h: 14.0 }, dark: bool = false) -> MarkProbe {
+    let path = small_mark_art(name, points, std.num.min(size.w, size.h))
+    let style = MarkStyle { points, strength, primary: ink(0x123456), light_on_dark: dark }
+    let v = ui.View.new<Msg>(4, size.w, size.h)
+    v.canvas_static("small", size) { mut c =>
+        assert draw_mark(mut c, path, style)
+    }
+    MarkProbe { view: move v }
+}
+
+priv fn MarkProbe.vertical_gap(probe: MarkProbe, x: f32, y: f32) -> bool {
+    !probe.covers(x, y - 0.5) && !probe.covers(x, y) && !probe.covers(x, y + 0.5)
+}
+
+priv fn MarkProbe.horizontal_gap(probe: MarkProbe, x: f32, y: f32) -> bool {
+    !probe.covers(x - 0.5, y) && !probe.covers(x, y) && !probe.covers(x + 0.5, y)
+}
+
+test "small marks in the toolbar use the compact contour before path emission" {
+    let size = ui.Size { w: 13.0, h: 13.0 }
+    let view = ui.View.new<Msg>(4, size.w, size.h)
+    mark_in(mut view, "symbol", "doc.on.doc", 12.0, size, 0, ink(0x123456))
+    let copy = MarkProbe { view:move view }
+    assert copy.covers(6.5, 8.8) && copy.covers(6.5, 11.5) && copy.vertical_gap(6.5, 10.1)
+    assert copy.covers(7.8, 1.5) && copy.vertical_gap(7.8, 4.1)
+}
+
+test "small marks follow the tighter of point size and slot while leaving other artwork to the catalog" {
+    assert !small_mark_art("doc.text", 12.0, 42.0).is_empty()
+    assert small_mark_art("doc.text", 12.1, 42.0).is_empty()
+    assert !small_mark_art("doc.text", 19.0, 15.0).is_empty()
+    assert small_mark_art("doc.text", 19.0, 16.0).is_empty()
+    assert small_mark_art("doc.text", 13.0, 18.0).is_empty()
+    assert small_mark_art("magnifyingglass", 13.0, 14.0).is_empty()
+    assert small_mark_art("unrecognized-name", 13.0, 14.0).is_empty()
+    for invalid in [0.0f32, -1.0f32, std.f32.NAN, std.f32.INFINITY] {
+        assert small_mark_art("doc.text", invalid, 14.0).is_empty()
+        assert small_mark_art("doc.text", 12.0, invalid).is_empty()
+    }
+}
+
+test "read and file marks keep a clipped corner and distinct lines clear of the page edges" {
+    for strength in SMALL_MARK_WEIGHTS {
+        let read = small_mark_probe("doc.text", strength)
+        assert read.covers(9.9, 3.5) && !read.covers(10.5, 2.0)
+        assert read.covers(6.5, 6.4) && read.covers(6.5, 9.3) && read.covers(6.5, 12.25)
+        assert read.covers(9.0, 6.4) && !read.covers(9.0, 9.3)
+        assert read.horizontal_gap(3.65, 6.4)
+        assert read.vertical_gap(6.5, 7.9) && read.vertical_gap(6.5, 10.8)
+
+        let file = small_mark_probe("text.document", strength, 14.0, ui.Size { w: 15.0, h: 15.0 })
+        assert file.covers(10.6, 3.75) && !file.covers(11.2, 2.0)
+        assert file.covers(7.5, 6.9) && file.covers(7.5, 10.0) && file.covers(7.5, 13.1)
+        assert file.vertical_gap(7.5, 8.45) && file.vertical_gap(7.5, 11.55)
+    }
+}
+
+test "the 13 point copy slot separates both sheets and leaves the front sheet open" {
+    for strength in SMALL_MARK_WEIGHTS {
+        let copy = small_mark_probe("doc.on.doc", strength, 12.0, ui.Size { w: 13.0, h: 13.0 })
+        assert copy.covers(1.75, 6.5) && copy.covers(4.45, 6.5) && copy.horizontal_gap(3.1, 6.5)
+        assert copy.covers(6.5, 8.8) && copy.covers(6.5, 11.5) && copy.vertical_gap(6.5, 10.1)
+        assert copy.covers(7.8, 1.5) && copy.vertical_gap(7.8, 4.1)
+    }
+}
+
+test "the command prompt opens into a chevron and the cursor clears the bottom rail in an expanded call" {
+    for strength in SMALL_MARK_WEIGHTS {
+        let shell = small_mark_probe("terminal", strength, 13.0, ui.Size { w: 14.0, h: 16.0 })
+        assert shell.covers(4.1, 5.9) && shell.covers(6.2, 8.0) && shell.covers(4.1, 10.1)
+        assert shell.vertical_gap(4.5, 8.0) && shell.horizontal_gap(6.8, 10.1)
+        assert shell.covers(9.0, 10.1) && shell.covers(9.0, 12.8) && shell.vertical_gap(9.0, 11.45)
+    }
+}
+
+test "delete keeps the lid handle open and leaves space on both sides of the central rib" {
+    for strength in SMALL_MARK_WEIGHTS {
+        let bin = small_mark_probe("trash", strength)
+        assert bin.covers(7.0, 1.75) && bin.covers(7.0, 4.4) && bin.vertical_gap(7.0, 3.05)
+        assert bin.covers(7.0, 8.5) && bin.horizontal_gap(5.25, 8.5) && bin.horizontal_gap(8.75, 8.5)
+        assert bin.vertical_gap(7.0, 5.7) && bin.vertical_gap(7.0, 10.95)
+    }
+}
+
+test "move leaves space above and below the entering shaft and both wings of the arrow" {
+    for strength in SMALL_MARK_WEIGHTS {
+        let board = small_mark_probe("arrow.right.doc.on.clipboard", strength)
+        assert board.covers(2.0, 7.6) && board.covers(9.0, 7.6)
+        assert board.vertical_gap(4.2, 6.2) && board.vertical_gap(4.2, 8.95)
+        assert board.covers(7.0, 5.5) && board.covers(7.0, 9.65)
+        assert board.covers(7.0, 2.2) && board.covers(7.0, 12.35)
+        assert board.vertical_gap(7.0, 4.1) && board.vertical_gap(7.0, 11.05)
+    }
+}
+
+test "question hook and dot stay separate from each other and the bubble in both appearances" {
+    for dark in [false, true] {
+        for strength in SMALL_MARK_WEIGHTS {
+            let ask = small_mark_probe("questionmark.bubble", strength, 13.0, ui.Size { w: 14.0, h: 14.0 }, dark)
+            assert ask.covers(3.5, 12.6) && ask.covers(8.75, 5.0)
+            for y in [1.45f32, 3.95f32, 6.4f32, 8.85f32, 11.3f32] { assert ask.covers(7.0, y) }
+            for y in [2.7f32, 7.65f32, 10.1f32] { assert ask.vertical_gap(7.0, y) }
+        }
+    }
+}
+
+test "network nodes stay hollow and the bottom dot clears both rings" {
+    for strength in SMALL_MARK_WEIGHTS {
+        let network = small_mark_probe("point.3.connected.trianglepath.dotted", strength)
+        assert network.vertical_gap(7.0, 3.0) && network.covers(7.0, 4.5)
+        assert network.horizontal_gap(2.9, 11.0) && network.horizontal_gap(11.1, 11.0)
+        assert network.covers(5.0, 7.0) && network.covers(9.0, 7.0)
+        for x in [4.4f32, 7.0f32, 9.6f32] { assert network.covers(x, 11.0) }
+        assert network.horizontal_gap(5.62, 11.0) && network.horizontal_gap(8.38, 11.0)
+    }
+}
+
+test "agent sparkles stand clear of a wand with a distinct tip" {
+    for strength in SMALL_MARK_WEIGHTS {
+        let wand = small_mark_probe("wand.and.sparkles", strength)
+        assert wand.covers(4.0, 10.0) && wand.covers(10.8, 3.2) && wand.horizontal_gap(8.75, 5.25)
+        assert wand.covers(3.6, 3.6) && wand.vertical_gap(3.6, 7.5)
+        assert wand.covers(10.4, 10.4) && wand.horizontal_gap(6.8, 10.4)
+    }
+}
+
+test "the generic tool mark keeps an open jaw and separates the screwdriver from the wrench" {
+    for strength in SMALL_MARK_WEIGHTS {
+        let tools = small_mark_probe("wrench.and.screwdriver", strength)
+        assert tools.covers(9.0, 2.0) && tools.covers(12.0, 5.0) && tools.horizontal_gap(9.5, 4.5)
+        assert tools.covers(4.0, 10.0) && tools.covers(3.0, 3.0) && tools.covers(11.0, 11.0)
+        assert tools.horizontal_gap(5.3, 5.3) && tools.vertical_gap(8.7, 8.7)
+    }
+}

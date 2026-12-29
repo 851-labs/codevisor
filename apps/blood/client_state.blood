@@ -51,7 +51,6 @@ struct State {
     visits: SidebarHistory = SidebarHistory {}
     icons: Vec<ui.ImageId> = []
     files: Vec<ui.ImageId> = []
-    folder: ui.ImageId = ui.ImageId.none()
     section_icons: SectionIcons = SectionIcons {}
     sidebar_icons: SidebarIcons = SidebarIcons {}
     updates: UpdatesPanel = UpdatesPanel {}
