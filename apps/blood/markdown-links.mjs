@@ -1,4 +1,7 @@
 const reference = /\]\s*:/u
+const linkBytes = 1536
+const destinationBytes = 1024
+const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 
 export function fenceStart(source) {
   const line = source.trimStart()
@@ -15,14 +18,44 @@ export function closesFence(line, { mark }) {
 }
 
 export function namedLinkAt(text, index) {
-  if (text[index - 1] === "!") return undefined
-  const pattern = /\[([^[\]\\\r\n]+)\]\(([^\p{Cc} ()<>\\]+)\)/uy
-  pattern.lastIndex = index
-  const match = pattern.exec(text)
-  if (!match) return undefined
-  const [raw, body, destination] = match
-  if (Buffer.byteLength(raw) > 1536 || Buffer.byteLength(destination) > 1024) return undefined
-  return { body, end: pattern.lastIndex }
+  if (text[index] !== "[" || text[index - 1] === "!") return undefined
+  const candidate = text.slice(index, index + linkBytes)
+  const close = labelEnd(candidate)
+  if (close <= 1) return undefined
+
+  const target = /\]\(([^\p{Cc} ()<>\\]+)\)/uy
+  target.lastIndex = close
+  const match = target.exec(candidate)
+  if (!match || Buffer.byteLength(match[1]) > destinationBytes) return undefined
+  if (Buffer.byteLength(candidate.slice(0, target.lastIndex)) > linkBytes) return undefined
+  return { body: candidate.slice(1, close), destination: match[1], end: index + target.lastIndex }
+}
+
+function labelEnd(label) {
+  const flat = /^\[[^[\]\\\r\n]*\]\(/u.exec(label)
+  const fallback = flat ? flat[0].length - 2 : -1
+  if (flat ? !flat[0].includes("`") : !label.includes("`")) return fallback
+
+  const tokens = /`+|[[\]\\\r\n]/gu
+  tokens.lastIndex = 1
+  let width = 0
+  let clusters
+  for (const match of label.matchAll(tokens)) {
+    const [token] = match
+    if (token.startsWith("`")) {
+      const end = match.index + token.length
+      clusters ??= graphemes.segment(label)
+      const after = clusters.containing(end)
+      if (after && after.index !== end) continue
+      if (!width) width = token.length
+      else if (width === token.length) width = 0
+      continue
+    }
+    if (!width && token === "]" && label[match.index + 1] === "(") return match.index
+    if (token === "[" && fallback >= 0) break
+    if (!width || (token !== "[" && token !== "]")) break
+  }
+  return fallback
 }
 
 function inlineParts(line, prose, literal) {
@@ -72,18 +105,53 @@ function project(text, prose, literal) {
   return result.join("\n")
 }
 
-export function fileLinkSource(text) {
-  if (!text.includes("](")) return ""
-  return project(
+export function fileLinkTargets(text) {
+  if (!text.includes("](")) return []
+  const targets = []
+  project(
     text,
-    (prose) => prose,
-    () => "\n"
+    (source) => {
+      if (!source.includes("](")) return ""
+      const tokens = /\\\\|\\\[|\[/gu
+      for (let token = tokens.exec(source); token; token = tokens.exec(source)) {
+        if (token[0] !== "[") continue
+        const link = namedLinkAt(source, token.index)
+        if (!link) continue
+        if (!/\s/u.test(link.destination)) targets.push(link.destination)
+        tokens.lastIndex = link.end
+      }
+      return ""
+    },
+    () => ""
   )
+  return targets
 }
 
 export function linkLabels(text) {
-  const link = /!?\[([^[\]\\\n]*)\]\((?:[^()\\\n]|\([^()\\\n]*\))*\)/gu
-  return text.replace(link, (_, title) => title || "Link")
+  if (!text.includes("](")) return text
+  const open = /!?\[/gu
+  const parts = []
+  let cursor = 0
+  for (let match = open.exec(text); match; match = open.exec(text)) {
+    const link = inertLinkAt(text, open.lastIndex - 1)
+    if (!link) continue
+    parts.push(text.slice(cursor, match.index), link.body || "Link")
+    cursor = link.end
+    open.lastIndex = cursor
+  }
+  parts.push(text.slice(cursor))
+  return parts.join("")
+}
+
+function inertLinkAt(text, index) {
+  const flat = /\[([^[\]\\\n]*)\]\((?:[^()\\\n]|\([^()\\\n]*\))*\)/uy
+  flat.lastIndex = index
+  const match = flat.exec(text)
+  if (!match || match[1].includes("`")) {
+    const link = namedLinkAt(text, index)
+    if (link || !match) return link
+  }
+  return { body: match[1], end: flat.lastIndex }
 }
 
 export function ambiguousLinks(text, rejectEscapes) {

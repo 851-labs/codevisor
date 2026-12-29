@@ -18,6 +18,7 @@ fn SidebarTest.redraw(mut app: SidebarTest) {
     if follow_sidebar_drag(mut app.state, mut app.scene) {
         let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
     }
+    link_tab_stops(mut app.scene)
 }
 
 fn SidebarTest.input(mut app: SidebarTest, move event: ui.Input) {

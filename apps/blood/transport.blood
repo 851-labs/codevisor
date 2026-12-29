@@ -301,6 +301,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             publish_caption(mut caption, scene, window, state.windows_caption)
             let _ = window.present(mut scene, kind, active)
             section_tab_stop(state, mut scene)
+            link_tab_stops(mut scene)
             panel_hints(state, scene, host, window.ui_scale())
             publish_source_cursor(mut window, state, scene, mut source_ime_active)
         }

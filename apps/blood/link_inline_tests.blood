@@ -1,0 +1,111 @@
+namespace codevisor
+
+priv fn expect_inline_link(text: str, span: Run, shown: str, target: str, decoration: LinkText) {
+    let .Link { lo, hi, label } = span.style else { assert false; return }
+    assert text[span.start..span.end] == shown
+    assert text[lo..hi] == target && label == decoration
+}
+
+test "an inline code subscript stays in the label and the line fragment stays in the target" {
+    let text = "See [`items[0]`](Array.swift#L3) now"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "See items[0] now"
+    assert spans.len() == 3
+    expect_inline_link(text, spans[1], "items[0]", "Array.swift#L3", .Code)
+}
+
+test "only matched code delimiters protect brackets in a label" {
+    for text in [
+        "[items[0]](a.md)", "[`items[0]](a.md)", "[``items[0]`](a.md)",
+        "[`\u{0301}items[0]`](a.md)", "[`items[0]`\u{0301}](a.md)"
+    ] {
+        expect_literal_inline(text)
+    }
+    for code in ["[x](inner.md)", "x](i)"] {
+        let text = "[`${code}`](outer.md)"
+        let spans = inline_runs(text)
+        assert spans.len() == 1
+        expect_inline_link(text, spans[0], code, "outer.md", .Code)
+    }
+}
+
+test "a code label at the byte limit never slices through a multibyte subscript" {
+    let prefix = std.text.repeat("x", 1523)
+    let label = "${prefix}[🌿]"
+    let text = "[`${label}`](a)"
+    let spans = inline_runs(text)
+    assert text.len() == 1536 && spans.len() == 1
+    expect_inline_link(text, spans[0], label, "a", .Code)
+
+    let longer = "12345678${label}"
+    let over = "[`${longer}`](a)"
+    let literal = inline_runs(over)
+    assert visible_text(over, literal) == "[${longer}](a)"
+    for run in literal { assert !(run.style is .Link) }
+}
+
+test "a malformed code opener leaves the fragment visible and recovers a later styled link" {
+    let text = "[`broken] then [**Guide**](Guide.md)"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "[`broken] then Guide"
+    assert spans.len() == 2 && spans[0].style is .Plain
+    expect_inline_link(text, spans[1], "Guide", "Guide.md", .Strong)
+}
+
+test "a literal backtick in one label cannot capture the next code link" {
+    let text = "[`open](first.md) [`items[0]`](Array.swift#L3)"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "`open items[0]"
+    assert spans.len() == 3
+    expect_inline_link(text, spans[0], "`open", "first.md", .Plain)
+    expect_inline_link(text, spans[2], "items[0]", "Array.swift#L3", .Code)
+}
+
+test "recovery skips inert links and keeps emphasis literal until a valid target" {
+    let prefix = "``open `[code](c)` \\[escape](e) ![image](i) [bad](a b) [split](\u{0301}a) [mark](m)\u{0301} *raw* "
+    expect_literal_inline(prefix)
+
+    let text = "${prefix}[好](章.md) ~~old~~"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "${prefix}好 old"
+    assert spans.len() == 4 && spans[0].style is .Plain && spans[3].style is .Strikethrough
+    expect_inline_link(text, spans[1], "好", "章.md", .Plain)
+}
+
+test "plain link labels inherit the surrounding emphasis only inside its delimiters" {
+    let text = "~~[Old](a.md)~~ **[Guide](b.md)** *[my_file](c.md)* [Next](d.md)"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "Old Guide my_file Next"
+    assert spans.len() == 7
+    expect_inline_link(text, spans[0], "Old", "a.md", .Struck)
+    expect_inline_link(text, spans[2], "Guide", "b.md", .Strong)
+    expect_inline_link(text, spans[4], "my_file", "c.md", .Italic)
+    expect_inline_link(text, spans[6], "Next", "d.md", .Plain)
+}
+
+test "explicit label markup overrides inherited emphasis without changing the target" {
+    let text = "**See [Open *guide* ~~old~~ ``e\u{0301}[`👩🏽‍💻`]``](例.md#L8) now**"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "See Open guide old e\u{0301}[`👩🏽‍💻`] now"
+    assert spans.len() == 8 && spans[0].style is .Strong && spans[7].style is .Strong
+    let parts = ["Open ", "guide", " ", "old", " ", "e\u{0301}[`👩🏽‍💻`]"]
+    let styles: Vec<LinkText> = [.Strong, .Italic, .Strong, .Struck, .Strong, .Code]
+    for i in 0..parts.len() {
+        expect_inline_link(text, spans[i + 1], parts[i], "例.md#L8", styles[i])
+    }
+}
+
+test "distinct unmatched backtick widths still reserve a complete literal suffix" {
+    let text = ""
+    let expected = ""
+    for width in 1..64 {
+        let ticks = std.text.repeat("`", width)
+        text.push("${ticks} [x](a) ")
+        expected.push("${ticks} x ")
+    }
+    text.push("[🌿](b)")
+    expected.push("[🌿](b)")
+    let spans = inline_runs(text)
+    assert spans.len() == 127 && spans[126].style is .Plain
+    assert visible_text(text, spans) == expected
+}

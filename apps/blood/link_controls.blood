@@ -1,0 +1,59 @@
+namespace codevisor
+
+fn link_group_end(spans: Vec<Run>, start: u64, offset: u64) -> u64 {
+    let end = start + 1
+    while end < spans.len() {
+        if !(spans[end].style is .Link { lo, .. } && lo == offset) { break }
+        end += 1
+    }
+    end
+}
+
+fn link_group_text(text: str, source: Vec<Run>, offset: u64) -> str {
+    let name = ""
+    for run in source {
+        if run.style is .Link { lo, .. } && lo == offset {
+            name.push(text[run.start..run.end])
+        }
+    }
+    move name
+}
+
+fn link_row(colors: Palette, mut v: ui.View<Msg>, key: str, text: str, spans: Vec<Run>, start: u64, end: u64, kind: Role, level: u64, quoted: Option<Passage>, shades: Vec<StreamShade>, label: str, move action: Msg) {
+    let width = 0.0
+    for i in start..end {
+        let span = spans[i]
+        let font = run_font(kind, level, span.style)
+        width += v.measure_text(text[span.start..span.end], font)
+    }
+    let box = ui.Box { w: .Fixed(width), h: .Fixed(run_font(kind, level, spans[start].style).line_height) }
+    let group = v.open_stack(key, box)
+    let content = v.open_row("ink", ui.Box { h: .Fill, align: .Center })
+    for i in start..end {
+        show_run(colors, mut v, "piece-${i}", text, spans[i], kind, level, quoted, i, shades)
+    }
+    v.end(move content)
+    v.decorative()
+    if label.is_empty() {
+        v.end(move group)
+        v.on_click(move action)
+        v.decorative()
+    } else {
+        button_target(mut v, label, move action)
+        v.end(move group)
+    }
+}
+
+fn link_tab_stops(mut scene: ui.Scene<Msg>) {
+    let .Some(block) = scene.routing.displayed.block else { return }
+    let active = scene.bindings[block]
+    let skip = std.Set.new<u64>()
+    for action in active.actions {
+        if active.msgs[action.msg.to_u64()] is .Follow { continuation, .. } && continuation {
+            let _ = skip.insert(action.key)
+        }
+    }
+    if !skip.is_empty() {
+        scene.routing.displayed.tabs.retain { target => !skip.contains(target.owner.key) }
+    }
+}

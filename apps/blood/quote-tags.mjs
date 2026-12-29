@@ -9,6 +9,7 @@ const quoteLimit = 16
 const titleLimit = 80
 const excerptBudget = 4096
 const inlineLimit = 127
+const inlineBytes = 16 * 1024
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 
 export function hasHiddenTag(text) {
@@ -184,7 +185,8 @@ function destinationEnd(text, start) {
 }
 
 function renderedInline(text) {
-  if (!/[[_*`~]/u.test(text)) return withoutDestinations(text)
+  if (!/[[_*`~]/u.test(text) || Buffer.byteLength(text) > inlineBytes)
+    return withoutDestinations(text)
   const scan = { parts: [], cursor: 0, remaining: inlineLimit }
   const code = new Set()
   const tokens = /\\(?:\*+|_+|~+|`+|.)|\[|`+|\*+|_+|~+|\r/gsu
@@ -200,6 +202,7 @@ function renderedInline(text) {
     if (token === "[" || token.startsWith("`")) {
       const span = inlineContent(text, match, clusters)
       if (!span && token === "[") continue
+      if (!span && unambiguousLinkAhead(text, tokens.lastIndex)) continue
       if (!span || scan.remaining < 2) break
       scan.parts.push(text.slice(scan.cursor, match.index), span.body)
       if (token !== "[" && span.body.includes("](") && literalCalls(span.body))
@@ -223,6 +226,10 @@ function renderedInline(text) {
     offset += part.length
   }
   return withoutDestinations(visible, literal)
+}
+
+function unambiguousLinkAhead(text, start) {
+  return !text.includes("`", start) && text.includes("](", start)
 }
 
 function atBoundary(clusters, index) {

@@ -102,7 +102,7 @@ enum Msg {
     PanFence { pan: FencePosition }
     CopyFence { target: FenceTarget, text: str }
     ClearFenceCopy { generation: u64 }
-    Follow { route: str, href: str, origin: LinkOrigin = LinkOrigin {} }
+    Follow { route: str, href: str, origin: LinkOrigin = LinkOrigin {}, continuation: bool = false }
     DismissLink
     EntireFile { route: str }
     PreviewFile { route: str }
@@ -172,7 +172,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if s.menu is .File { dismiss_menu(mut s, mut cmds) }
         }
         .PreviewFile { route } => preview_action(mut s, route, mut cmds)
-        .Follow { route, href, origin } => follow(mut s, route, href, origin)
+        .Follow { route, href, origin, .. } => follow(mut s, route, href, origin)
         .DismissLink => s.link_target = ""
         .EntireFile { route } => {
             if viewing_file(s) && s.reader.wanted == route { s.reader.line = 0 }
