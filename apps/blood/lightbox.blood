@@ -108,6 +108,10 @@ fn picture_group(s: State, key: str, delivered: bool) -> Vec<GalleryItem> {
         }
         let items = local_pictures(s, s.drafts[i].field.files, key)
         if !items.is_empty() { return move items }
+        for out in s.drafts[i].queued {
+            let files = local_pictures(s, out.request.files, key)
+            if !files.is_empty() { return move files }
+        }
         if s.drafts[i].delivery is .Some(out) { return local_pictures(s, out.request.files, key) }
         return []
     }

@@ -17,7 +17,7 @@ struct SentPicture {
 }
 
 fn finish_attachments(mut tray: Attachments, page: Reply, ticket: str, ids: Vec<str>) {
-    if ids.is_empty() || page.confirmed != ticket { return }
+    if ids.is_empty() || !page.confirms(ticket) { return }
     let matches = 0u64
     let index = 0u64
     for i in 0..page.lines.len() {

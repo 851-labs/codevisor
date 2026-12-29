@@ -1,0 +1,153 @@
+namespace codevisor
+
+priv fn outstanding_page(count: u64) -> Reply {
+    let page = Reply { route: "chat", ok: true, following: true, cursor: count + 1, queue_ticket: "send-${count}" }
+    page.lines = [Line { user: true, text: "Start" }]
+    for i in 0..count {
+        page.prompts.push(QueuedPrompt { id: "send-${i}", text: "Verify the contrast" })
+        page.receipts.push(QueueReceipt { ticket: "send-${i}", result: "queued" })
+    }
+    move page
+}
+
+test "three Return follow-ups use distinct tickets and retain the next draft across a lost receipt" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let app = SendingTest { s: find_fixture(outstanding_page(0)) }
+    app.s.pulse.reduced = true
+    app.scene.prefer(.Instant)
+    app.update(0)
+    let id = draft_id(.Some(0))
+    app.scene.input_with(mut app.s, .Focus { id }, draw, on)
+    for i in 0..3 {
+        let now = i * 100
+        let ticket = "send-${i}"
+        app.scene.input_with(mut app.s, .Commit { text: "Verify the contrast" }, draw, on)
+        app.update(now + 1)
+        assert ready_prompt(app.s, 0)
+        walkthrough_input(mut app.s, mut app.scene, .Key { key: .Enter }, requests, replies)
+        let .Ok(line) = requests.try_recv() else { assert false; return }
+        assert line.starts_with("@send:")
+        let .Ok(sent) = try std.json.decode<Submission>(line[6..line.len()]) else { assert false; return }
+        assert sent.ticket == ticket && sent.text == "Verify the contrast" && sent.delivery == "queue"
+        app.update(now + 2)
+        app.scene.input_with(mut app.s, .Commit { text: "Keep ${i}" }, draw, on)
+        app.update(now + 3)
+        let result = if i == 1 { "unknown" } else { "accepted" }
+        let receipt = Reply { route: "@send", ok: true, ticket: ticket.clone(), delivery: result.clone(), delivered: "queued" }
+        app.receive_launch(requests, replies, move receipt, now + 4)
+        assert requests.try_recv() is .Ok(route) && route == "chat"
+        assert !ready_prompt(app.s, 0)
+        app.receive_launch(requests, replies, outstanding_page(i + 1), now + 5)
+        assert app.s.drafts[0].delivery is .None && app.s.drafts[0].queued.len() == i + 1
+        assert app.scene.rect_of(history_id("chat").child("outgoing")) is .None
+        assert app.scene.focused() == id && declared_text(app.scene, id) == "Keep ${i}"
+        assert ready_prompt(app.s, 0)
+        assert requests.try_recv() is .Err
+        app.scene.input_with(mut app.s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, draw, on)
+        app.update(now + 6)
+    }
+}
+
+priv fn tracked_photo(ticket: str, session: str = "chat") -> Outgoing {
+    let request = Submission {
+        session: session.clone(), ticket: ticket.clone(), text: "Check", files: ["file-${ticket}"]
+        delivery: "queue", retry: false
+    }
+    Outgoing { request: move request, progress: .Accepted, delivered: "queued" }
+}
+
+priv fn picture_pair() -> State {
+    let s = find_fixture(outstanding_page(0))
+    s.drafts[0].field.insert("Do this too")
+    for i in 0..2 {
+        let file = SelectedFile { id: "file-send-${i}", name: "check.png", width: 32, height: 32 }
+        let image = ui.ImageId { raw: i.to_u32() + 22u32 }
+        s.attachments.cards.push(Attachment { file: move file, image })
+        s.drafts[0].queued.push(tracked_photo("send-${i}"))
+    }
+    move s
+}
+
+test "queued photos settle independently and restoring an unsent message retains the next draft" {
+    let s = picture_pair()
+    let file = ChatFile { id: "second", name: "check.png", image: true }
+    let page = Reply {
+        route: "chat", ok: true, ticket: "third"
+        lines: [Line { user: true, outgoing: "send-1", text: "Check", files: [move file] }]
+        receipts: [
+            QueueReceipt { ticket: "send-0", result: "withdrawn" },
+            QueueReceipt { ticket: "send-1", result: "confirmed" }
+        ]
+    }
+    s.reader.reply = .Some(move page)
+    let cmds = ui.Cmds.new<Msg>()
+    follow_chat(mut s, mut cmds)
+    follow_chat(mut s, mut cmds)
+    assert s.drafts[0].queued.len() == 1 && s.drafts[0].queued[0].progress == .Withdrawn
+    assert s.attachments.sent.len() == 1 && s.attachments.sent[0].image.raw == 23u32
+    assert s.attachments.release == ["file-send-1"]
+    assert s.attachments.cards.len() == 1 && s.attachments.cards[0].image.raw == 22u32
+    assert ready_prompt(s, 0)
+    recover_draft(mut s, 0, "send-0", mut cmds)
+    recover_draft(mut s, 0, "send-0", mut cmds)
+    assert s.drafts[0].field.files == ["file-send-0"]
+    assert s.drafts[0].field.value() == "Check\nDo this too"
+    assert s.drafts[0].queued.is_empty() && s.attachments.release == ["file-send-1"]
+}
+
+test "malformed or foreign receipts cannot release either queued attachment" {
+    let s = picture_pair()
+    for route in ["elsewhere", "chat"] {
+        let page = Reply { route: route.clone(), ok: true, receipts: [
+            QueueReceipt { ticket: "send-0", result: "confirmed" },
+            QueueReceipt { ticket: "unrelated", result: "confirmed" }
+        ] }
+        if route == "chat" { page.receipts.push(QueueReceipt { ticket: "send-0", result: "edited" }) }
+        let _ = confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+        assert s.drafts[0].queued.len() == 2 && s.drafts[0].queued[0].progress == .Accepted
+        assert s.attachments.cards.len() == 2 && s.attachments.release.is_empty()
+    }
+}
+
+test "a dismissed queued edit releases its original local photo once" {
+    let s = picture_pair()
+    let page = Reply { route: "chat", ok: true, receipts: [QueueReceipt { ticket: "send-0", result: "edited" }] }
+    let _ = confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+    s.drafts[0].field = Prompt.new("")
+    assert unsaved_drafts(s)
+    let cmds = ui.Cmds.new<Msg>()
+    keep_edit(mut s, 0, "send-0", mut cmds)
+    keep_edit(mut s, 0, "send-0", mut cmds)
+    assert !unsaved_drafts(s)
+    assert s.attachments.release == ["file-send-0"]
+    assert s.drafts[0].queued.len() == 1 && s.drafts[0].queued[0].request.ticket == "send-1"
+}
+
+test "restore draft keeps typing at the end of a follow-up" {
+    let s = picture_pair()
+    s.drafts[0].queued[0].progress = .Withdrawn
+    let cmds = ui.Cmds.new<Msg>()
+    recover_draft(mut s, 0, "send-0", mut cmds)
+    s.drafts[0].field.insert(" please")
+    assert s.drafts[0].field.value() == "Check\nDo this too please"
+}
+
+test "restore draft keeps a backwards Unicode selection through undo and redo" {
+    let field = Prompt.new("go 🌿 now")
+    field.select(7, 3)
+    assert field.selected() == "🌿"
+    restore_attachments(mut field, "one\ntwo", [])
+    assert field.value() == "one\ntwo\ngo 🌿 now"
+    assert field.selection.anchor == 15 && field.selection.caret == 11
+    field.apply(.Undo)
+    assert field.value() == "go 🌿 now"
+    assert field.selection.anchor == 7 && field.selection.caret == 3
+    field.apply(.Redo)
+    assert field.value() == "one\ntwo\ngo 🌿 now"
+    assert field.selection.anchor == 15 && field.selection.caret == 11
+    field.insert("✅")
+    assert field.value() == "one\ntwo\ngo ✅ now"
+}

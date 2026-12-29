@@ -10,6 +10,7 @@ fn unsaved_drafts(s: State) -> bool {
         if draft.route.is_empty() { continue }
         if draft.question.unsaved() || unsent_prompt(draft.field) { return true }
         if draft.delivery is .Some(out) && out.progress != .Accepted { return true }
+        for item in draft.queued { if item.progress != .Accepted { return true } }
     }
     false
 }

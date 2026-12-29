@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { checkBotPrompt, issueBotPrompt, readBotEcho } from "./bot-delivery.mjs"
 import { deferredChat } from "./deferred-chat.mjs"
-import { priorEcho, promptEcho, recordedPrompt, validReceipt } from "./delivery-echo.mjs"
+import { promptEcho, validReceipt } from "./delivery-echo.mjs"
 import {
   chatMembership,
   checkoutIdentity,
@@ -11,7 +11,8 @@ import {
   waitingForAgent
 } from "./delivery-rules.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
-import { following } from "./prompt-queue.mjs"
+import { following, promptSnapshot, queueView } from "./prompt-queue.mjs"
+import { QueuedDeliveries, receiptOwner, receiptReader, sameOwner } from "./queued-deliveries.mjs"
 import { validId } from "./records.mjs"
 import { runningTurn } from "./running-turn.mjs"
 import { MissingAttachment } from "./upload-rules.mjs"
@@ -27,32 +28,17 @@ function tail(page) {
   return item && { id: item.id, sequence: item.sequence, revision: item.revision }
 }
 
-function sameOwner(entry, route, page) {
-  if (!isDeepStrictEqual(entry.owner, route)) return false
-  const session = page?.session
-  if (!session || session.checkoutId !== route.checkout || session.cwd !== route.root) return false
-  const fields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
-  if (fields.some((key) => session[key] !== route[key])) return false
-  try {
-    return isDeepStrictEqual(entry.checkout, checkoutIdentity(route.root))
-  } catch {
-    return false
-  }
-}
-
 function unchangedOffer(entry, route, navigation, page) {
   if (!entry?.target || entry.body || !sameOwner(entry, route, page)) return false
   if (!isDeepStrictEqual(entry.target, destination(route, navigation, page))) return false
   return isDeepStrictEqual(entry.tail, tail(page))
 }
 
-function newOffer(route, navigation, page, follow) {
+function newOffer(route, navigation, page, follow, queue) {
   const target = destination(route, navigation, page)
   const verify = target ? undefined : deferredChat(route, navigation, page)
-  const turn =
-    follow && !target && !verify && !page.promptQueue?.length
-      ? runningTurn(route, navigation, page)
-      : undefined
+  const turn = follow && !target && !verify ? runningTurn(route, navigation, page) : undefined
+  if (queue?.length && !turn) return undefined
   if (!target && !verify && !turn) return undefined
   try {
     const checkout = checkoutIdentity(route.root)
@@ -61,6 +47,7 @@ function newOffer(route, navigation, page, follow) {
       owner: { ...route },
       target,
       turn,
+      queue: turn ? structuredClone(queue) : undefined,
       verify,
       deferred: !!verify,
       checkout,
@@ -86,6 +73,7 @@ function promptBody({ input, ticket, bot }, attachments) {
 export class Delivery {
   #latest = new Map()
   #seen = new Map()
+  #queued = new QueuedDeliveries()
   #cursors = new Map()
   #read
   #inspect
@@ -128,85 +116,44 @@ export class Delivery {
     }
   }
 
-  async reconcile(route, page, older) {
+  async reconcile(route, page, older, queue, visible) {
     if (this.#observe(route, page) !== "current") return undefined
-    const entry = this.#latest.get(route.id)
-    const prior = this.#record(route)
-    let cursor = page.eventCursor
-    if (!entry?.body || entry.working) return cursor < prior?.cursor ? undefined : prior?.confirmed
-    if (!sameOwner(entry, route, page)) return undefined
-    let echo = promptEcho(entry, page)
-    if (echo === "missing" && older) {
-      const history = await priorEcho(entry, page, older)
-      if (this.#observe(route, page) !== "current" || !sameOwner(entry, route, page))
-        return undefined
-      echo = history.status
-      cursor = history.cursor ?? cursor
-    } else if (
-      echo === "conflict" &&
-      page.session?.id === route.id &&
-      Array.isArray(page.items) &&
-      Array.isArray(page.promptQueue) &&
-      !page.promptQueue.some((row) => row?.id === entry.ticket) &&
-      recordedPrompt(entry, page) === "edited"
-    )
-      echo = "edited"
-    if (cursor < prior?.cursor) return undefined
-    if (
-      entry.turn &&
-      echo === "missing" &&
-      !following(page) &&
-      (await this.#withdrawn(entry, page))
-    ) {
-      if (
-        !entry.working &&
-        this.#latest.get(route.id) === entry &&
-        this.currentSnapshot(route, page)
-      ) {
-        this.#seen.set(route.id, { withdrawn: entry.ticket, owner: entry.owner, cursor })
-        this.#latest.delete(route.id)
+    const latest = this.#latest.get(route.id)
+    const entries = this.#queued.pending(route)
+    if (latest?.body && !latest.working) entries.push(latest)
+    if (!entries.length)
+      return this.currentSnapshot(route, page) ? this.#record(route)?.confirmed : undefined
+    const owned = entries.filter(receiptOwner(route, page))
+    const read = receiptReader(route, page, queue, older, this.#read)
+    const results = await Promise.all(owned.map(read))
+    if (page.eventCursor !== this.#cursors.get(route.id)) return undefined
+
+    const current = receiptOwner(route, page)
+    const minimum = this.#record(route)?.cursor ?? 0
+    let confirmed = page.eventCursor >= minimum ? this.#record(route)?.confirmed : undefined
+    for (const [i, entry] of owned.entries()) {
+      const { status, pending, cursor = page.eventCursor } = results[i]
+      if (entry.working || cursor < minimum || !current(entry)) continue
+      if (entry === latest ? this.#latest.get(route.id) !== entry : !this.#queued.tracks(entry))
+        continue
+      if (pending && visible?.some((item) => item.id === entry.ticket)) {
+        this.#queued.admit(entry, pending)
+        if (entry === latest) this.#latest.delete(route.id)
+        continue
       }
-      return undefined
-    }
-    if (!entry.working && this.#latest.get(route.id) === entry) {
-      if (echo === "confirmed") {
-        this.#seen.set(route.id, { confirmed: entry.ticket, owner: entry.owner, cursor })
-        this.#latest.delete(route.id)
-      } else if (echo === "edited") {
-        this.#seen.set(route.id, { edited: entry.ticket, owner: entry.owner, cursor })
+      if (!["confirmed", "edited", "withdrawn"].includes(status)) continue
+      if (cursor >= (this.#record(route)?.cursor ?? 0)) {
+        this.#seen.set(route.id, { [status]: entry.ticket, owner: entry.owner, cursor })
+        confirmed = this.#record(route)?.confirmed
       }
+      this.#queued.settle(entry, status)
+      if (entry === latest && status !== "edited") this.#latest.delete(route.id)
     }
-    return this.#record(route)?.confirmed
+    return confirmed
   }
 
-  async #withdrawn(entry, page) {
-    const { route, atSend } = entry
-    if (!atSend || entry.accepted !== "queued" || page.eventCursor <= atSend.cursor) return false
-    const item = page.items.at(-1)
-    if (
-      item?.id !== entry.tail?.id ||
-      item.sequence !== entry.tail.sequence ||
-      item.turnId !== atSend.turn
-    )
-      return false
-    if (
-      atSend.agent !== page.session.agentSessionId ||
-      atSend.account !== page.session.harnessAccountId ||
-      atSend.harness !== page.session.harnessId
-    )
-      return false
-    try {
-      const { navigation, page: fresh, queue } = await this.#read(route)
-      return (
-        Array.isArray(queue) &&
-        !queue.length &&
-        isDeepStrictEqual(page, fresh) &&
-        sameOwner(entry, route, fresh) &&
-        !!destination(route, navigation, fresh)
-      )
-    } catch {
-      return false
-    }
+  receipts(route, page) {
+    return this.#queued.receipts(route, page)
   }
 
   withdrawn(route) {
@@ -244,8 +191,9 @@ export class Delivery {
     return this.#record(route)?.edited
   }
 
-  offers(route, navigation, page) {
-    const ticket = this.#offer(route, navigation, page, true)
+  offers(route, navigation, page, queue) {
+    if (!this.#queued.canAdd(route)) return undefined
+    const ticket = this.#offer(route, navigation, page, true, queue)
     if (!ticket || page.pendingQuestion) return undefined
     const entry = this.#latest.get(route.id)
     if (!entry.turn) return { ticket }
@@ -256,7 +204,7 @@ export class Delivery {
     return this.#offer(route, navigation, page, false)
   }
 
-  #offer(route, navigation, page, follow) {
+  #offer(route, navigation, page, follow, queue) {
     const current = this.#latest.get(route.id)
     const revision = this.#observe(route, page)
     if (current?.working || page?.eventCursor < this.#record(route)?.cursor) return undefined
@@ -283,13 +231,14 @@ export class Delivery {
       }
     }
     this.#latest.delete(route.id)
-    const next = newOffer(route, navigation, page, follow)
+    const next = newOffer(route, navigation, page, follow, queue)
     if (next?.turn) {
       next.steering = this.#supportsSteering(page.session)
       if (
         !current?.body &&
         current?.turn === next.turn &&
         current.steering === next.steering &&
+        isDeepStrictEqual(current.queue, next.queue) &&
         sameOwner(current, route, page)
       )
         next.ticket = current.ticket
@@ -442,12 +391,16 @@ export class Delivery {
     this.#requireCurrent(entry, page)
     const echo = promptEcho(entry, page, queue)
     if (echo === "conflict") throw new Error("Message conflict")
+    if (entry.turn && echo === "queued") {
+      const visible = queueView(promptSnapshot(page, queue))
+      if (!visible.prompts?.some((item) => item.id === entry.ticket))
+        throw new Error("No visible queued message")
+    }
     if (echo !== "missing") return echo
 
     if (entry.turn) {
       if (
-        queue.length ||
-        page.promptQueue?.length ||
+        !isDeepStrictEqual(entry.queue, promptSnapshot(page, queue)) ||
         entry.turn !== runningTurn(entry.route, navigation, page) ||
         (entry.input.delivery === "steer" && !this.#supportsSteering(page.session))
       )

@@ -160,7 +160,7 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
             forget_split(mut s.layouts, pair.workspace, pair.selected)
             return false
         }
-        if tab.kind == "chat" && page.ok && !page.confirmed.is_empty() {
+        if tab.kind == "chat" && page.ok {
             for j in 0..s.drafts.len() {
                 let draft = s.drafts[j]
                 if draft.workspace != pair.workspace || draft.route != tab.id || !draft.bot_scope.is_empty() { continue }

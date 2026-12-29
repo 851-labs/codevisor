@@ -396,3 +396,45 @@ test "a peer queue arriving on the same cursor survives a missed queue read and 
     assert app.state.split is .Some(pair) && pair.peer.reply is .Some(page) && page.prompts.is_empty()
     assert app.scene.focused() == source_editor_id(app.state).child("input")
 }
+
+test "queue receipts transfer to the passive pane and settle independently without stealing focus" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    let editor = source_editor_id(app.state).child("input")
+    app.state.drafts[0].queued.push(tracked_photo("first", "main"))
+    app.state.drafts[0].delivery = .Some(tracked_photo("second", "main"))
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    let page = peer_snapshot(8, true, "Partial")
+    for ticket in ["first", "second"] {
+        page.prompts.push(QueuedPrompt { id: ticket.clone(), text: "Check", files: 1 })
+        page.receipts.push(QueueReceipt { ticket: ticket.clone(), result: "queued" })
+    }
+    app.complete(move page)
+    assert app.state.drafts[0].delivery is .None && app.state.drafts[0].queued.len() == 2
+    assert app.scene.focused() == editor
+    app.frame(2200)
+    app.frame(3300)
+    app.expect_read()
+    let older = peer_snapshot(7, true, "Late")
+    older.confirmed = "first"
+    older.receipts = [QueueReceipt { ticket: "first", result: "confirmed" }]
+    app.complete(move older)
+    app.expect_text("Partial")
+    assert app.state.drafts[0].queued.len() == 2
+    app.frame(4400)
+    app.frame(5500)
+    app.expect_read()
+    let done = peer_snapshot(9, false, "Finished")
+    done.confirmed = "second"
+    done.receipts = [
+        QueueReceipt { ticket: "first", result: "withdrawn" },
+        QueueReceipt { ticket: "second", result: "confirmed" }
+    ]
+    app.complete(move done)
+    app.expect_text("Finished")
+    assert app.state.drafts[0].queued.len() == 1 && app.state.drafts[0].queued[0].progress == .Withdrawn
+    assert app.state.drafts[0].field.value() == "Keep my draft" && app.scene.focused() == editor
+    assert app.state.peer_refresh is .None
+}

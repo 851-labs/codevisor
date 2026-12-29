@@ -19,6 +19,11 @@ namespace codevisor
     apps: Vec<PluginLabel> = []
 }
 
+@derive(std.Json, Eq) struct QueueReceipt {
+    ticket: str
+    result: str
+}
+
 @derive(std.Json, Eq) struct QueuedPrompt {
     id: str
     text: str
@@ -28,6 +33,7 @@ namespace codevisor
 
 @derive(std.Json) struct Reply {
     prompts: Vec<QueuedPrompt> = []
+    receipts: Vec<QueueReceipt> = []
     queue_more: u64 = 0
     waiting_more: u64 = 0
     question: Option<PromptQuestion> = .None

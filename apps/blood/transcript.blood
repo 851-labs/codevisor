@@ -191,6 +191,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
             }
         }
         waiting_prompts(reply, s.colors, width, mut v)
+        if draft is .Some(i) { queue_recovery(s, i, reply, width, mut v) }
         if pending && draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
             outgoing_row(s, mut v, out, i, width, reply.lines.is_empty())
         }
@@ -221,7 +222,7 @@ fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str, bottom: f32 =
 }
 
 fn has_messages(s: State, reply: Reply) -> bool {
-    !reply.lines.is_empty() || reply.updating() || (s.active_draft is .Some(i) && s.drafts[i].delivery is .Some)
+    !reply.lines.is_empty() || reply.updating() || (s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()))
 }
 
 fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: HistoryInsets = HistoryInsets {}, tight: bool = false) {
