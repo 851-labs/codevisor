@@ -21,7 +21,12 @@ priv fn expect_command_search(scene: ui.Scene<Msg>, panel: ui.Id) {
     let filter = panel.child("filter")
     let field = picker_glyph_rect(scene, filter.child("search"))
     let icon = picker_glyph_rect(scene, filter.child("prefix").child("icon"))
-    assert icon == ui.Rect.new(field.x - 24.0, field.y - 1.0, 18.0, 18.0)
+    if panel == command_id() {
+        assert field == picker_glyph_rect(scene, filter)
+        assert icon == ui.Rect.new(field.x + 10.0, field.y + 3.0, 18.0, 18.0)
+    } else {
+        assert icon == ui.Rect.new(field.x - 24.0, field.y - 1.0, 18.0, 18.0)
+    }
     assert icon.x == picker_glyph_rect(scene, filter).x + 10.0
 }
 

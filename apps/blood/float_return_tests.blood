@@ -1,0 +1,128 @@
+namespace codevisor
+
+priv fn return_from_palette(mut app: ComposerSample) {
+    app.state.commands.origin = app.scene.focused()
+    app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    assert app.scene.focused() == command_search()
+    app.input(.Commit { text: "Return to Workspace" })
+    assert app.state.commands.visible.len() == 1
+    app.input(.Key { key: .Enter })
+}
+
+priv fn return_from_card(mut app: ComposerSample) {
+    let header = pane_group_id().child("peer").child("leaf").child("floating")
+    let button = header.child("title").child("menu").child("actions").child("button")
+    app.input(.Activate { id: button })
+    assert app.state.menu == .Pane
+    app.click(picker_id().child("pane").child("Return to Workspace"))
+}
+
+test "Return to Workspace from the palette or card moves typing from the draft to the returning file" {
+    for palette in [true, false] {
+        let app = ComposerSample { state: split_composer(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+        app.scene.prefer(.Instant)
+        assert focus_other(mut app.state, false)
+        assert float_selected(mut app.state)
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+        let mods = ui.Mods { cmd: true, opt: true }
+        app.input(.Key { key: .Char { ch: ']' }, mods })
+        assert app.state.reader.wanted == "chat" && app.scene.focused() == draft_id(.Some(0))
+
+        if palette { return_from_palette(mut app) } else { return_from_card(mut app) }
+        assert app.state.menu == .Closed && app.state.reader.wanted == "file:notes"
+        assert app.state.split is .Some(pair) && pair.second && pair.floating is .None && pair.peer.wanted == "chat"
+        assert app.state.layouts.len() == 1 && app.state.layouts[0].selected == "file:notes"
+        assert app.state.layouts[0].floating is .None
+        assert app.scene.focused() == source_editor_id(app.state).child("input")
+        app.input(.Commit { text: "edited " })
+        assert app.state.sources.docs[0].buffer.value() == "edited Notes"
+
+        app.input(.Key { key: .Char { ch: '[' }, mods })
+        assert app.state.active_draft == .Some(0) && app.scene.focused() == draft_id(.Some(0))
+        assert app.state.drafts[0].field.value() == "Keep this"
+    }
+}
+
+test "a blocked focus switch keeps the floating file available for another Return to Workspace" {
+    let s = twin_state(false)
+    assert float_selected(mut s)
+    assert focus_other(mut s, false)
+    let generation = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    s.activity.read.pending = true
+    tile(mut s, generation, .Dock, mut cmds)
+    assert s.reader.wanted == "file:beta" && s.split is .Some(pair) && pair.floating is .Some
+    assert s.layouts[0].floating is .Some
+
+    s.activity.read.pending = false
+    tile(mut s, generation, .Dock, mut cmds)
+    assert s.reader.wanted == "file:alpha" && s.split is .Some(docked) && docked.floating is .None
+}
+
+priv fn image_split(pref: ui.MotionPref) -> ComposerSample {
+    let app = ComposerSample { state: source_fixture("Notes"), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(pref)
+    app.state.navigation.workspaces[0].tabs.push(Tab {
+        id: "file:photo", title: "Photo.png", kind: "file", raster: true, folder: "tree:0"
+    })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    assert start_split(mut app.state, "w", "file:photo", .Across)
+    app.state.reader.reply = .Some(Reply { route: "file:photo", ok: true })
+    app.state.reader.photo = FileImage { image: ui.ImageId { raw: 1u32 }, size: ui.Size { w: 1600.0, h: 1200.0 } }
+    app.image_frame(0)
+    move app
+}
+
+priv fn ComposerSample.image_frame(mut app: ComposerSample, ms: u64) {
+    begin_split_frame(mut app.state, mut app.scene, 1_000_000_000 + ms * 1_000_000)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn ComposerSample.gesture_at(mut app: ComposerSample, id: ui.Id, action: PictureGesture) {
+    let rect = app.rect(id)
+    let revision = std.u64.MAX - app.state.generation
+    let .Some(view) = gesture_viewport(app.state, app.scene, revision, 1.0) else { assert false; return }
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    apply_picture_gesture(mut app.state, mut app.scene, view, x, y, action)
+}
+
+test "smart zoom and pinch reach the selected image at the start of the fade and stay inside its pane" {
+    let image = center_id().child("document").child("image")
+    for action in [PictureGesture.SmartZoom, .Pinch { magnification: 0.5 }] {
+        let app = image_split(.Full)
+        app.image_frame(219)
+        app.gesture_at(image, action)
+        assert app.state.reader.photo.zoom.position is .None
+
+        app.image_frame(220)
+        app.gesture_at(pane_group_id().child("peer"), action)
+        assert app.state.reader.photo.zoom.position is .None
+        app.gesture_at(image, action)
+        assert app.state.reader.photo.zoom.position is .Some(p) && p.zoom > p.fit
+    }
+}
+
+test "completed and reduced motion splits accept image gestures without a reveal delay" {
+    for pref in [ui.MotionPref.Full, .Reduced, .Instant] {
+        let app = image_split(pref)
+        if pref == .Full { app.image_frame(420) }
+        app.gesture_at(center_id().child("document").child("image"), .SmartZoom)
+        assert app.state.reader.photo.zoom.position is .Some(p) && p.zoom > p.fit
+    }
+}
+
+test "a passive floating file blocks pinches only over the card and keeps focus on the image" {
+    let app = image_split(.Instant)
+    assert focus_other(mut app.state, false)
+    assert float_selected(mut app.state)
+    assert focus_other(mut app.state, false)
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+
+    let pinch = PictureGesture.Pinch { magnification: 0.5 }
+    app.gesture_at(pane_group_id().child("peer").child("leaf"), pinch)
+    assert app.state.reader.photo.zoom.position is .None
+    app.gesture_at(center_id().child("document").child("image"), pinch)
+    assert app.state.reader.wanted == "file:photo" && app.state.reader.photo.zoom.position is .Some
+}

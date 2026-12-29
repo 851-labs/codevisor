@@ -172,6 +172,7 @@ struct State {
     titlebar: ChatGlass = ChatGlass {}
     chrome_wheel: f32 = 0.0
     peer_wheel: Option<PeerWheel> = .None
+    pane_press: Option<PanePress> = .None
     jump_visible: bool = false
     jump_requested: bool = false
     link_target: str = ""

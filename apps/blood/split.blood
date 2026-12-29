@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum TileAction { Switch, Separate, Rotate, Swap, Actions, OtherActions, Float, Dock, CloseFloat, FloatPreview, FocusFloat, Reveal }
+@derive(Copy, Eq) enum TileAction { Switch, Press { x: f32, y: f32 }, Separate, Rotate, Swap, Actions, OtherActions, Float, Dock, CloseFloat, FloatPreview, FocusFloat, Reveal }
 
 struct PanePair {
     workspace: str
@@ -173,8 +173,9 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
         }
         return
     }
-    if action == .Switch {
+    if action == .Switch || action is .Press {
         if !focus_other(mut s, true) { return }
+        if action is .Press { x, y } { remember_pane_press(mut s, x, y) }
         focus_opened(mut s, mut cmds)
         cmds.after(std.time.millis(0), .Poll)
         return

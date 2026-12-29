@@ -1,0 +1,95 @@
+namespace codevisor
+
+priv fn command_capsule_app() -> EditorApp {
+    let app = editing_app("notes", true, 1280.0)
+    app.scene.prefer(.Instant)
+    app.command('a')
+    assert app.s.sources.docs[0].buffer.selected() == "notes"
+
+    app.command('k')
+    assert app.s.menu == .Commands && app.scene.focused() == command_search()
+    app.input(.Commit { text: "Settings" })
+    assert app.s.commands.query == "Settings" && app.scene.focused() == command_search()
+    assert app.s.commands.visible.len() == 1
+    assert app.s.commands.choices[app.s.commands.visible[0]].target == .Settings
+    move app
+}
+
+priv fn focus_settings_result(mut app: EditorApp) {
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    if follow_commands(mut app.s, mut app.scene) { app.step() }
+    assert app.scene.focused() == command_id().child("results").child("row-0")
+}
+
+priv fn click_command_point(mut app: EditorApp, target: ui.Id, x: f32, y: f32) {
+    assert app.scene.rect_of(app.field) is .Some(editor) && editor.contains(x, y)
+    assert app.scene.pick(.Control, x, y) is .Some(hit) && hit.target.owner.key == target.bits
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    if follow_commands(mut app.s, mut app.scene) { app.step() }
+    assert !app.s.settings.requested && app.value() == "notes"
+}
+
+priv fn expect_capsule_edit(mut app: EditorApp, query: ui.Id, x: f32, y: f32) {
+    focus_settings_result(mut app)
+    click_command_point(mut app, query, x, y)
+    assert app.s.menu == .Commands && app.scene.focused() == query
+    assert app.s.commands.query == "Settings"
+
+    app.input(.Commit { text: "!" })
+    assert app.s.commands.query.len() == "Settings!".len()
+    assert std.text.replace(app.s.commands.query, "!", "") == "Settings"
+    assert app.scene.focused() == query && app.value() == "notes"
+    app.input(.Key { key: .Backspace })
+    assert app.s.commands.query == "Settings"
+}
+
+test "the command palette capsule routes its glyph, padding and insets to the keyboard query field" {
+    let app = command_capsule_app()
+    let query = app.scene.focused()
+    let filter = command_id().child("filter")
+    let capsule = picker_glyph_rect(app.scene, filter)
+    let glyph = picker_glyph_rect(app.scene, filter.child("prefix").child("icon"))
+    let field = picker_glyph_rect(app.scene, query)
+    let clear = picker_glyph_rect(app.scene, filter.child("clear").child("button"))
+    assert capsule == ui.Rect.new(425.0, 121.0, 430.0, 28.0)
+    assert field == capsule
+    let x = capsule.x + capsule.w * 0.5
+    let y = capsule.y + capsule.h * 0.5
+
+    expect_capsule_edit(mut app, query, field.x + 2.0, y)
+    expect_capsule_edit(mut app, query, capsule.x + 0.5, y)
+    expect_capsule_edit(mut app, query, glyph.x + glyph.w * 0.5, glyph.y + glyph.h * 0.5)
+    expect_capsule_edit(mut app, query, glyph.right() + 1.0, y)
+    expect_capsule_edit(mut app, query, x, y)
+    expect_capsule_edit(mut app, query, x, capsule.y + 0.5)
+    expect_capsule_edit(mut app, query, x, capsule.bottom() - 0.5)
+    expect_capsule_edit(mut app, query, clear.x - 1.0, y)
+}
+
+test "the command palette capsule keeps Clear search clickable and returns typing to the query" {
+    let app = command_capsule_app()
+    let query = app.scene.focused()
+    let clear = command_id().child("filter").child("clear").child("button")
+    let button = picker_glyph_rect(app.scene, clear)
+    focus_settings_result(mut app)
+    click_command_point(mut app, clear, button.x + button.w * 0.5, button.y + button.h * 0.5)
+    assert app.s.menu == .Commands && app.s.commands.query.is_empty()
+    assert app.scene.rect_of(clear) is .None && app.scene.focused() == query
+
+    app.input(.Commit { text: "New Chat" })
+    assert app.s.commands.query == "New Chat" && app.value() == "notes"
+}
+
+test "clicking one point beyond the panel at command palette capsule height restores the file selection" {
+    let app = command_capsule_app()
+    let panel = picker_glyph_rect(app.scene, command_id())
+    let capsule = picker_glyph_rect(app.scene, command_id().child("filter"))
+    let outside = ui.key("root").child("commands").child("outside")
+    click_command_point(mut app, outside, panel.x - 1.0, capsule.y + capsule.h * 0.5)
+    assert app.s.menu == .Closed && app.scene.rect_of(command_id()) is .None
+    assert app.scene.focused() == app.field
+
+    app.input(.Commit { text: "replaced" })
+    assert app.value() == "replaced"
+}

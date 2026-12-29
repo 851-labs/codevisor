@@ -1,0 +1,144 @@
+namespace codevisor
+
+priv fn tiled_chats(placement: TabPlacement) -> ComposerSample {
+    let s = picker_workspace()
+    s.sidebar = false
+    s.drafts[0].field = Prompt.new("")
+    assert add_new_tab(mut s, placement)
+    pick_visible(mut s, "Open Chat")
+    pick_visible(mut s, "Side discussion")
+    s.reader.reply = .Some(Reply { ok: true, route: "side", lines: [Line { user: true, text: "Second" }] })
+    assert focus_other(mut s, false)
+
+    let app = ComposerSample { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    app.caret_input(.Focus { id: draft_id(.Some(0)) })
+    move app
+}
+
+priv fn ComposerSample.caret_input(mut app: ComposerSample, event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    if event is .Up || event is .Key {
+        let clicked = event is .Up && over_focused_field(app.scene)
+        let _ = retain_prompt_selection(mut app.state, mut app.scene, clicked)
+    }
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    if retain_prompt_selection(mut app.state, mut app.scene) {
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+    }
+}
+
+priv fn edit_passive_draft(placement: TabPlacement, multiline: bool, expected: str) {
+    let app = tiled_chats(placement)
+    app.caret_input(.Commit { text: "alpha beta" })
+    if multiline {
+        app.caret_input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+        app.caret_input(.Commit { text: "gamma" })
+    }
+    app.caret_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.click(pane_group_id().child("peer").child("leaf").child("bar").child("title").child("select"))
+
+    let content = peer_id().child("chat").child("draft-0").child("card").child("content")
+    let id = content.child(if multiline { "draft-line-0" } else { "input" })
+    let row = app.rect(id)
+    let font = appearance_node(app.scene, id).font
+    let x = row.x + app.scene.slab.v.measure_text("alpha ", font)
+    let y = row.y + row.h * 0.5
+    app.caret_input(.Down { x, y })
+    assert app.state.active_draft == .Some(0)
+    assert app.scene.focused() == draft_id(.Some(0))
+    app.caret_input(.Up { x, y })
+    assert app.state.drafts[0].field.selection.caret == 6
+    assert app.state.drafts[0].field.selection.anchor == 6
+    app.caret_input(.Commit { text: "x" })
+    assert app.state.drafts[0].field.value() == expected
+}
+
+test "typing after a click between words preserves the selected draft in side-by-side chats" {
+    edit_passive_draft(.Right, false, "alpha xbeta")
+}
+
+test "typing after a click between words preserves the selected draft in stacked chats" {
+    edit_passive_draft(.Below, false, "alpha xbeta")
+}
+
+test "typing after a first-row click preserves both draft lines in side-by-side chats" {
+    edit_passive_draft(.Right, true, "alpha xbeta\ngamma")
+}
+
+test "typing after a first-row click preserves both draft lines in stacked chats" {
+    edit_passive_draft(.Below, true, "alpha xbeta\ngamma")
+}
+
+test "one poll activates the other chat and edits only the clicked caret before the next frame" {
+    provide { ui.WindowHost } {
+        for placement in [TabPlacement.Right, TabPlacement.Below] {
+            let app = tiled_chats(placement)
+            app.caret_input(.Commit { text: "alpha beta" })
+            app.caret_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+            app.click(pane_group_id().child("peer").child("leaf").child("bar").child("title").child("select"))
+            assert app.state.drafts[0].field.selected() == "alpha beta"
+
+            let window = ui.Window.open(1280.0, 820.0, "Pane input", .Light, ui.SurfaceMode.Headless { scale: .Scale1x })
+            assert window.is_open()
+            defer window.close()
+            let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+            scene.prefer(.Instant)
+            let _ = scene.step_with(app.state, mut window, ui.OutlineText {}, draw)
+            let current = draft_id(app.state.active_draft)
+            scene.input_with(mut app.state, .Focus { id: current }, draw, on)
+            let input = peer_id().child("chat").child("draft-0").child("card").child("content").child("input")
+            let row = work_rect(scene, input)
+            let font = appearance_node(scene, input).font
+            let x = ((row.x + scene.slab.v.measure_text("alpha ", font)) * 16.0).to_i32()
+            let y = ((row.y + row.h * 0.5) * 16.0).to_i32()
+            assert window.post_event(ui.engine.EV_DOWN, 0u32, x, y)
+            assert window.post_event(ui.engine.EV_UP, 0u32, x, y)
+            let ch: u32 = 'x'
+            assert window.post_event(ui.engine.EV_TEXT, 0u32, 0, ch.to_i32())
+            let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+            let events: [ui.engine.HostEvent; 8] = [empty; 8]
+            assert poll_editor_inputs(mut window, 0u64, mut events, mut scene, mut app.state, on)
+            assert app.state.active_draft == .Some(0)
+            assert app.state.drafts[0].field.value() == "alpha xbeta"
+            assert scene.focused() == draft_id(.Some(0))
+        }
+    }
+}
+
+test "an inactive composer resolves a click after a full emoji cluster and preserves the other selection" {
+    let app = tiled_chats(.Right)
+    let prefix = "A👩🏽‍💻é"
+    app.caret_input(.Commit { text: "${prefix} tail" })
+    app.caret_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.click(pane_group_id().child("peer").child("leaf").child("bar").child("title").child("select"))
+    app.caret_input(.Commit { text: "side draft" })
+    app.caret_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    let .Some(other) = app.state.active_draft else { assert false; return }
+
+    let input = peer_id().child("chat").child("draft-0").child("card").child("content").child("input")
+    let row = app.rect(input)
+    let font = appearance_node(app.scene, input).font
+    let x = row.x + app.scene.slab.v.measure_text(prefix, font)
+    let y = row.y + row.h * 0.5
+    app.caret_input(.Down { x, y })
+    app.caret_input(.Up { x, y })
+    app.caret_input(.Commit { text: "!" })
+    assert app.state.drafts[0].field.value() == "${prefix}! tail"
+    assert app.state.drafts[other].field.selected() == "side draft"
+}
+
+test "a pane press cannot move the caret in a replacement draft" {
+    let app = tiled_chats(.Below)
+    app.caret_input(.Commit { text: "alpha" })
+    let row = app.rect(draft_id(.Some(0)))
+    remember_pane_press(mut app.state, row.x + 1.0, row.y + 1.0)
+    assert app.state.pane_press is .Some
+    app.state.drafts[0].field.insert(" beta")
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    let content = draft_content(.Some(0))
+    assert !restore_pane_caret(mut app.state, mut app.scene, content)
+    assert app.state.pane_press is .None
+    assert app.state.drafts[0].field.selection.caret == 10
+}

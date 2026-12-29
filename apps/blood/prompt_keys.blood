@@ -126,6 +126,7 @@ fn draft_arrow(p: Prompt, line: DraftLine, event: ui.InputEvent) -> ui.Reply<Msg
 
 fn retain_prompt_selection(mut s: State, mut scene: ui.Scene<Msg>, clicked: bool = false) -> bool {
     let content = draft_content(s.active_draft)
+    if restore_pane_caret(mut s, mut scene, content) { return true }
     let leaving = s.draft_focused
     let changed = draft_focus(mut s, mut scene, content)
     if s.menu != .Closed || showing_picture(s) { return changed }

@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy) enum SearchSource { BotOptions, NewTab { passive: bool }, Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Parameters, Harnesses, Commands }
+@derive(Copy) enum SearchSource { BotOptions, NewTab { passive: bool }, Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Parameters, Harnesses, Commands { width: f32 } }
 
 priv fn arrow_message(commands: bool, next: bool) -> Msg {
     if commands { .Commands { action: .Move { next } } } else { .MovePicker { next } }
@@ -38,10 +38,21 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
     let inset: f32 = if projects { 29.0 } else if catalog { 6.0 } else if commands { 10.0 } else { 8.0 }
     let gap: f32 = if projects { 9.0 } else if catalog { 8.0 } else if commands { 6.0 } else { 8.0 }
     let side: f32 = if projects { 16.0 } else if commands || catalog { 18.0 } else { 15.0 }
+    let hint = if palette && dark_picker { s.colors.search_icon } else if dark_picker { s.colors.choice_symbol } else { s.colors.search_hint }
+    let text = ui.Style {
+        bg: .Some(ui.Color.clear())
+        color: .Some(ink(if query.is_empty() { hint } else if palette { s.colors.label } else { s.colors.search_text }))
+        caret_ink: .Some(ink(s.colors.accent))
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+    }
+    if source is .Commands { width } {
+        command_query(s, width, field, text, mut v)
+        return
+    }
     let pad = ui.Insets {
         left: inset
-        bottom: if catalog || palette { 2.0 } else { 0.0 }
-        right: if projects || parameter || palette { 0.0 } else { inset }
+        bottom: if catalog { 2.0 } else { 0.0 }
+        right: if projects || parameter { 0.0 } else { inset }
     }
     v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap, pad, style: field }) { mut v =>
         if commands {
@@ -53,13 +64,9 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
         } else {
             symbol(mut v, "icon", "magnifyingglass", 17.0, side, s.colors.search_icon)
         }
-        let hint = if palette && dark_picker { s.colors.search_icon } else if dark_picker { s.colors.choice_symbol } else { s.colors.search_hint }
         let search = v.style(ui.Style {
-            bg: .Some(ui.Color.clear())
-            color: .Some(ink(if query.is_empty() { hint } else if palette { s.colors.label } else { s.colors.search_text }))
-            caret_ink: .Some(ink(s.colors.accent))
-            pad: ui.Insets { left: if catalog { 0.0 } else if palette { 0.5 } else { 1.0 }, bottom: if projects { 4.0 } else if catalog || palette { 0.0 } else { 2.0 } }
-            font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+            pad: ui.Insets { left: if catalog { 0.0 } else { 1.0 }, bottom: if projects { 4.0 } else if catalog { 0.0 } else { 2.0 } }
+            ..text
         })
         let spec = ui.FieldSpec { h: .Fixed(18.0), style: search }
         if source is .NewTab { passive } {
@@ -75,21 +82,6 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
             let generation = s.bot_form.generation
             v.field("search", "Search", query, spec, |move text| .BotSetup { generation, action: .Query { query: move text } })
             bot_menu_keys(s.bot_form, mut v)
-        } else if source is .Commands {
-            v.field("search", "Search commands and workspaces…", query, spec, |move text| .Commands { action: .Filter { query: move text } })
-            v.describe_pane_title("Command palette")
-            command_keys(s.commands, mut v)
-            v.on_key(.Tab, ui.Mods { shift: true }, wrap_commands(s.commands, true))
-            if s.commands.visible.is_empty() {
-                v.on_key(.Tab, ui.Mods {}, wrap_commands(s.commands, true))
-            }
-            if !query.is_empty() {
-                let clear = IconButton {
-                    title: "Clear search", glyph: "xmark.circle.fill", size: 25.0
-                    face: 13.0, side: 17.0, color: s.colors.label
-                }
-                icon_button(mut v, "clear", clear, .Commands { action: .Clear { version: s.commands.version } })
-            }
         } else if source is .Parameters {
             v.field("search", "Search", query, spec, |move text| .Filter { query: move text })
             parameter_keys(s, mut v)
