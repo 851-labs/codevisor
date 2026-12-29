@@ -17,7 +17,7 @@ fn keep_side(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) -
         s.closing = .Some(PendingClose {
             workspace: workspace.clone(), route: route.clone(), name: "New Chat"
             origin: s.commands.origin, generation: s.generation
-            target: .Side { draft: i, revision: d.field.doc.rev(), files: d.field.files.clone() }
+            target: .Side { draft: i, revision: d.field.revision(), files: d.field.files.clone() }
         })
         cmds.focus(discard_cancel())
         return true

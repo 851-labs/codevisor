@@ -1,0 +1,110 @@
+namespace codevisor
+
+fn queue_scene_page(ticket: str = "offer") -> Reply {
+    let page = Reply {
+        route: "chat", ok: true, following: true, cursor: 10
+        queue_action: ticket.clone(), queue_ticket: "send", queue_steering: true
+        queue_edits: [QueueRevision { id: "first", version: "first-v1" }, QueueRevision { id: "second", version: "second-v1" }]
+        lines: [Line { user: true, text: "Review the palette" }]
+    }
+    page.prompts = [
+        QueuedPrompt { id: "wait", text: "Proceed", steered: true },
+        QueuedPrompt { id: "first", text: "Contrast", files: 1 },
+        QueuedPrompt { id: "second", text: "Contrast" }
+    ]
+    move page
+}
+
+fn queue_test_target(s: State, id: str) -> QueueTarget {
+    QueueTarget { session: "chat", ticket: "offer", generation: s.generation, item: id.clone() }
+}
+
+fn take_queue_request(requests: std.sync.Channel<str>) -> QueueRequest {
+    let empty = QueueRequest { session: "", ticket: "", action: "" }
+    let .Ok(line) = requests.try_recv() else { assert false; return move empty }
+    assert line.starts_with("@queue:")
+    let .Ok(sent) = try std.json.decode<QueueRequest>(line[7..line.len()]) else { assert false; return move empty }
+    sent
+}
+
+test "queue actions reject stale stamps, incompatible modes and missing owners" {
+    for variant in 0..10 {
+        let s = find_fixture(queue_scene_page())
+        let target = queue_test_target(s, "first")
+        if variant == 0 { target.session = "peer" }
+        if variant == 1 { target.ticket = "old" }
+        if variant == 2 { target.item = "gone" }
+        if variant == 3 { s.generation += 1 }
+        if variant == 4 { s.navigation.connection = "read-only" }
+        if variant == 5 { s.reader.superseded = true }
+        if variant == 6 { s.bots = true }
+        if variant == 7 { s.demonstration = true }
+        if variant == 8 { s.menu = .Commands }
+        if variant == 9 { s.active_draft = .None }
+        let cmds = ui.Cmds.new<Msg>()
+        queue_command(mut s, move target, .Remove, mut cmds)
+        assert s.queue_job is .None
+    }
+}
+
+test "queue action waits behind an outstanding read then rejects its superseded ticket" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = find_fixture(queue_scene_page())
+    let cmds = ui.Cmds.new<Msg>()
+    let target = queue_test_target(s, "first")
+    s.reader.pending = true
+    queue_command(mut s, move target, .Remove, mut cmds)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err
+    assert replies.try_send(queue_scene_page("new")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.queue_job is .None && requests.try_recv() is .Err
+    assert !s.drafts[0].queue_notice.is_empty()
+}
+
+test "queue actions keep new typing and hold send until the fresh queue arrives" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = find_fixture(queue_scene_page())
+    let cmds = ui.Cmds.new<Msg>()
+    for i in 0..2 {
+        let target = queue_test_target(s, if i == 0 { "second" } else { "first" })
+        queue_command(mut s, move target, .SendNow, mut cmds)
+    }
+    read_views(mut s, requests, replies, false, mut cmds)
+    let sent = take_queue_request(requests)
+    assert sent.item == "second" && sent.ticket == "offer" && sent.action == "now"
+    s.drafts[0].field.insert("Keep me")
+    assert !ready_prompt(s, 0)
+    assert replies.try_send(Reply { route: "@queue", ok: true, ticket: "offer", delivered: "steered" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.queue_job is .None && requests.try_recv() is .Ok(route) && route == "chat"
+    assert !ready_prompt(s, 0)
+    assert replies.try_send(queue_scene_page("fresh")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].field.value() == "Keep me" && ready_prompt(s, 0)
+    assert requests.try_recv() is .Err
+}
+
+test "queue actions never release a withdrawn attachment twice" {
+    let s = find_fixture(queue_scene_page())
+    let cmds = ui.Cmds.new<Msg>()
+    let file = SelectedFile { id: "original", name: "one.png" }
+    s.attachments.cards.push(Attachment { file: move file })
+    let request = Submission { session: "chat", ticket: "first", text: "Contrast", files: ["original"], retry: false, delivery: "queue" }
+    s.drafts[0].queued.push(Outgoing { request: move request, progress: .Accepted, delivered: "queued" })
+    let page = queue_scene_page("new")
+    page.receipts = [QueueReceipt { ticket: "first", result: "removed" }]
+    let _ = confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+    assert s.drafts[0].queued.len() == 1 && s.attachments.release.is_empty()
+    let _ = page.prompts.remove(1) catch { NotFound {} => { assert false; return } }
+    s.reader.reply = .Some(move page)
+    follow_chat(mut s, mut cmds)
+    follow_chat(mut s, mut cmds)
+    assert s.drafts[0].queued.is_empty() && s.attachments.release == ["original"]
+}

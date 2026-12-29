@@ -1,0 +1,17 @@
+namespace codevisor
+
+test "the 11pt semibold queue arrow leaves both sides of the head open in a 14pt square" {
+    let arrow = MarkProbe {}
+    weighted_symbol(mut arrow.view, "glyph", "arrow.turn.right.up", 11.0, 14.0, 2, 0x123456)
+    assert arrow.covers(8.75, 2.25) && arrow.covers(8.75, 5.5)
+    assert arrow.covers(5.25, 5.5) && arrow.covers(12.25, 5.5)
+    assert !arrow.covers(7.25, 5.0) && !arrow.covers(10.25, 5.0)
+}
+
+test "the 17pt regular queue arrow runs right and rounds the corner into an upward stem" {
+    let arrow = MarkProbe {}
+    symbol(mut arrow.view, "glyph", "arrow.turn.right.up", 17.0, 22.0, 0x123456)
+    assert arrow.covers(3.5, 18.3) && arrow.covers(9.0, 18.3)
+    assert arrow.covers(12.4, 17.1) && !arrow.covers(13.7, 18.3)
+    assert arrow.covers(13.7, 12.0) && arrow.covers(13.7, 4.0)
+}

@@ -44,6 +44,11 @@ fn settle_queue(mut draft: ChatDraft, mut tray: Attachments, page: Reply) {
             continue
         }
         let result = page.outcome(request.ticket)
+        if result == "removed" && !page.prompts.any({ row => row.id == request.ticket }) {
+            let removed = draft.queued.remove(i) catch { NotFound {} => return }
+            for id in removed.request.files { free_attachment(mut tray, id) }
+            continue
+        }
         if result == "withdrawn" { draft.queued[i].progress = .Withdrawn }
         if result == "edited" { draft.queued[i].progress = .Edited }
         if result == "steered" { draft.queued[i].delivered = "steered" }
@@ -79,7 +84,7 @@ fn recover_queued(mut s: State, index: u64, slot: u64, dismiss: bool, mut cmds: 
     }
     if pending.progress != .Edited && pending.progress != .Withdrawn { return }
     let request = pending.request
-    if !dismiss && (!restorable(s.drafts[index].field, request.text, request.files) || preparing_files(s, .Some(index))) { return }
+    if !dismiss && (s.drafts[index].editing is .Some || !restorable(s.drafts[index].field, request.text, request.files) || preparing_files(s, .Some(index))) { return }
     let restored = s.drafts[index].queued.remove(slot) catch { NotFound {} => return }
     if dismiss {
         for id in restored.request.files { free_attachment(mut s.attachments, id) }

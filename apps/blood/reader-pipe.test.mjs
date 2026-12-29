@@ -435,3 +435,53 @@ test("a callback failure reaches the caller and leaves its stream listeners inta
   assert.deepEqual(outgoing.listeners("error"), [assert.fail])
   assert.equal(incoming.listenerCount("data"), 0)
 })
+
+test("queue requests forward only the chosen action and its verified fields", async (t) => {
+  const base = { session: "session-id", ticket: "queue-action", item: "chosen" }
+  const open = { ...base, action: "open" }
+  const send = { ...base, action: "now" }
+  const edit = { ...base, action: "edit", text: "New text" }
+  const calls = []
+  const input = (value) => "@queue:" + JSON.stringify({ ...base, ...value }) + "\n"
+  const failure = { route: "@queue", ok: false }
+  const receipt = { ...failure, ok: true, ticket: base.ticket }
+  const callbacks = {
+    queue(request) {
+      calls.push(request)
+      return {
+        ...receipt,
+        private: "omitted",
+        queue_version: "edited-id",
+        queue_text: "Check.",
+        delivered: "steered"
+      }
+    }
+  }
+  const encoded = input(open)
+  const bytes = await exchange(
+    t,
+    [
+      "@queue:{\n",
+      input({ ...open, item: "é".repeat(32768) }),
+      encoded.slice(0, 5),
+      encoded.slice(5),
+      input(send),
+      input(edit)
+    ],
+    callbacks
+  )
+  assert.deepEqual(jsonReplies(bytes), [
+    failure,
+    failure,
+    { ...receipt, queue_text: "Check." },
+    { ...receipt, delivered: "steered" },
+    { ...receipt, queue_version: "edited-id" }
+  ])
+  assert.deepEqual(calls, [open, send, edit])
+  assert.deepEqual(jsonReplies(await exchange(t, [input(edit)], { queue: () => receipt })), [
+    failure
+  ])
+  assert.deepEqual(jsonReplies(await exchange(t, [encoded])), [failure])
+  const wrong = { queue: () => ({ ...receipt, ticket: "other", queue_text: "Not my text." }) }
+  assert.deepEqual(jsonReplies(await exchange(t, [encoded], wrong)), [failure])
+})

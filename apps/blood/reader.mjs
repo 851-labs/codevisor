@@ -318,6 +318,7 @@ async function responseParts(route, open, callbacks) {
   if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
   if (key === "@stage") return jsonReply(await selection(route, files), failure)
 
+  if (key === "@queue") return jsonReply(await queueReply(route, callbacks.queue), failure)
   if (key === "@answer") return jsonReply(await answerQuestion(route, callbacks.answer), failure)
   if (key === "@send") return jsonReply(await submission(route, callbacks.submit), failure)
   if (key === "@launch") return jsonReply(await opening(route, callbacks.start), failure)
@@ -329,6 +330,40 @@ async function responseParts(route, open, callbacks) {
   if (!openRoute(route)) return undefined
   const reply = await Promise.resolve(open(route)).catch(() => ({ route, ok: false, lines: [] }))
   return jsonReply(reply, { route, ok: false })
+}
+
+async function queueReply(line, apply) {
+  const failure = { route: "@queue", ok: false }
+  if (!apply || Buffer.byteLength(line) > 64 * 1024) return failure
+  try {
+    const request = JSON.parse(line.slice(7))
+    if (!validId(request?.ticket) || !validId(request.session)) return failure
+    const result = await apply(request)
+    if (result?.route !== "@queue") return failure
+    if (
+      result.ok === false &&
+      ["changed", "rejected", "busy", "unconfirmed"].includes(result.reason)
+    )
+      return { ...failure, reason: result.reason }
+    if (result.ok !== true || result.ticket !== request.ticket) return failure
+    const reply = { route: "@queue", ok: true, ticket: result.ticket }
+    if (request.action === "open") {
+      if (typeof result.queue_text !== "string" || Buffer.byteLength(result.queue_text) > 8192)
+        return failure
+      reply.queue_text = result.queue_text
+    }
+    if (request.action === "edit") {
+      if (!validId(result.queue_version)) return failure
+      reply.queue_version = result.queue_version
+    }
+    if (request.action === "now") {
+      if (!["queued", "steered", "sent"].includes(result.delivered)) return failure
+      reply.delivered = result.delivered
+    }
+    return reply
+  } catch {
+    return failure
+  }
 }
 
 async function answerQuestion(line, answer) {

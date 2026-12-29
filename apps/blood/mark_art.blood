@@ -13,7 +13,7 @@ fn mark_catalog() -> Vec<MarkGroup> {
             "arrow.turn.down.left", "arrow.uturn.backward", "arrow.left.arrow.right", "arrow.triangle.swap",
             "chevron.up", "chevron.down", "chevron.left", "chevron.right",
             "chevron.backward", "chevron.up.chevron.down", "chevron.left.square", "chevron.right.square",
-            "text.line.first.and.arrowtriangle.forward"
+            "text.line.first.and.arrowtriangle.forward", "arrow.turn.right.up"
         ] }
         MarkGroup { title: "Controls", names: [
             "plus", "minus", "xmark", "xmark.circle.fill",
@@ -103,6 +103,7 @@ fn mark_path(name: str) -> str {
         "arrow.triangle.swap" => "M 7 8 L 7 16 Q 7 19.5 10.5 19.5 L 12 19.5 T 2.6 9 7 3 11.4 9 A M 17 16 L 17 8 Q 17 4.5 13.5 4.5 L 12 4.5 T 21.4 15 17 21 12.6 15"
         "arrow.trianglehead.branch" => "D 12 19.6 2 M 12 19.6 L 12 15 Q 12 12.4 10.1 10.5 L 6.5 6.9 T 3.8 4.2 10.6 4.2 3.8 11 A M 12 15 Q 12 12.4 13.9 10.5 L 17.5 6.9 T 20.2 4.2 20.2 11 13.4 4.2"
         "arrow.turn.down.left" => "M 20 3.8 L 20 10.3 Q 20 14.5 15.8 14.5 L 4 14.5 M 9 8.7 L 4 13.5 Q 3 14.5 4 15.5 L 9 20.3"
+        "arrow.turn.right.up" => "M 3 20.2 L 9.4 20.2 Q 15 20.2 15 14.6 L 15 4.2 M 9 9.4 L 14.2 4.2 Q 15 3.4 15.8 4.2 L 21 9.4"
         "arrow.up" => "W 1.9 M 12 20.5 L 12 4.2 M 5.3 10.5 L 11.3 4.2 Q 12 3.5 12.7 4.2 L 18.7 10.5"
         "arrow.uturn.backward" => "M 6.5 20 L 14.4 20 Q 20.5 20 20.5 14.1 Q 20.5 8.3 14.4 8.3 L 4 8.3 M 8 3.5 L 4 7.3 Q 3 8.3 4 9.3 L 8 13.1"
         "at" => "M 15.5 8.1 L 15.5 13.3 Q 15.5 16 17.9 16 Q 20.7 16 20.7 11.7 Q 20.7 8.1 18.3 5.8 Q 15.9 3.3 12 3.3 Q 8.3 3.3 5.8 5.8 Q 3.3 8.3 3.3 12 Q 3.3 15.8 5.9 18.3 Q 9.5 22 15.7 19.9 A O 11.7 12 3.8"

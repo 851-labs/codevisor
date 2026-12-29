@@ -1,0 +1,182 @@
+namespace codevisor
+
+@derive(Copy) enum QueueMove {
+    Key { down: bool, list: ui.Id }
+    Track { list: ui.Id, event: ui.DragEvent }
+    Cancel
+}
+
+struct QueueDrag {
+    target: QueueTarget
+    list: ui.Id
+    event: ui.DragEvent
+    moving: bool = false
+    over: str = ""
+    previous_ns: u64 = 0
+}
+
+fn queue_tracking(s: State, page: Reply, id: str) -> bool {
+    s.queue_drag is .Some(drag) && drag.moving && drag.target.session == page.route && drag.target.item == id
+}
+
+fn queue_row_input(s: State, page: Reply, item: QueuedPrompt, list: ui.Id, mut v: ui.View<Msg>) {
+    let movable = page.pending_count() > 1 && page.queue_more == 0
+    let editable = !page.queue_version_for(item.id).is_empty()
+    if !editable && !movable { return }
+    let target = queue_target(s, page, item.id)
+    v.on_click(.Queue { target: target.clone(), operation: .Open })
+    let name = if editable { "Edit queued message" } else { "Queued message" }
+    let files = if item.files == 1 { ", 1 attachment" } else if item.files > 1 { ", ${item.files} attachments" } else { "" }
+    v.describe(selection_flags(editing_item(s, item.id)), "${name}, ${item.text}${files}")
+    if editable { v.describe_click_label("Edit queued message") }
+    if !movable { return }
+    v.on_key(.Up, ui.Mods { cmd: true }, .MoveQueue { target: target.clone(), input: .Key { down: false, list } })
+    v.on_key(.Down, ui.Mods { cmd: true }, .MoveQueue { target: target.clone(), input: .Key { down: true, list } })
+    v.on_drag(|event| .Some(.MoveQueue { target: target.clone(), input: .Track { list, event } }))
+}
+
+priv fn valid_queue_move(s: State, page: Reply, target: QueueTarget) -> bool {
+    target.session == page.route && target.ticket == page.queue_action && target.generation == s.generation &&
+        page.queue_more == 0 && page.pending_count() > 1 && s.queue_job is .None && s.flight is .None &&
+        s.menu == .Closed && s.drawer == .Closed && !s.preediting && !showing_picture(s) &&
+        s.settings.prompt == .None && s.closing is .None && !busy_start(s) && queue_interactive(s, page) &&
+        page.prompts.any({ row => !row.steered && row.id == target.item })
+}
+
+fn move_queue(mut s: State, move target: QueueTarget, input: QueueMove, mut cmds: ui.Cmds<Msg>) {
+    let previous = std.mem.replace(mut s.queue_drag, .None)
+    let .Some(page) = s.reader.reply else { return }
+    if !valid_queue_move(s, page, target) { return }
+    if input is .Key { down, list } {
+        if previous is .Some { return }
+        let ids = pending_ids(page)
+        for i in 0..ids.len() {
+            if ids[i] != target.item { continue }
+            if down && i + 1 < ids.len() { ids.swap(i, i + 1) }
+            else if !down && i > 0 { ids.swap(i, i - 1) }
+            else { return }
+            s.focus_launch = .None
+            cmds.focus(list.child("queued-${target.item}"))
+            queue_command(mut s, move target, .Order { ids: move ids }, mut cmds)
+            return
+        }
+        return
+    }
+    let .Track { list, event } = input else { return }
+    if event.kind == .Cancel { return }
+    if event.kind == .Start {
+        if !event.rect.contains(event.start_x, event.start_y) { return }
+        s.queue_drag = .Some(QueueDrag { target: move target, list, event })
+        return
+    }
+    let .Some(drag) = previous else { return }
+    if drag.target != target || drag.list != list || drag.event.start_x != event.start_x || drag.event.start_y != event.start_y { return }
+    if event.dx * event.dx + event.dy * event.dy >= 16.0 { drag.moving = true }
+    if !drag.moving && event.kind == .End {
+        if drag.event.rect.contains(event.x, event.y) {
+            queue_command(mut s, move target, .Open, mut cmds)
+        }
+        return
+    }
+    drag.event = ui.DragEvent { rect: drag.event.rect, ..event }
+    s.queue_drag = .Some(move drag)
+}
+
+priv fn pending_ids(page: Reply) -> Vec<str> {
+    let ids = Vec.new<str>()
+    for row in page.prompts { if !row.steered { ids.push(row.id.clone()) } }
+    move ids
+}
+
+priv fn QueueDrag.order(drag: QueueDrag, page: Reply) -> Vec<str> {
+    if !drag.moving || drag.over.is_empty() || drag.over == drag.target.item { return [] }
+    let ids = pending_ids(page)
+    let at = ids.len()
+    let dest = ids.len()
+    for i in 0..ids.len() {
+        if ids[i] == drag.target.item { at = i }
+        if ids[i] == drag.over { dest = i }
+    }
+    if at == ids.len() || dest == ids.len() { return [] }
+    while at < dest { ids.swap(at, at + 1); at += 1 }
+    while at > dest { ids.swap(at, at - 1); at -= 1 }
+    move ids
+}
+
+fn display_order(s: State, page: Reply) -> Vec<str> {
+    if s.queue_drag is .Some(drag) && drag.moving && valid_queue_move(s, page, drag.target) {
+        return drag.order(page)
+    }
+    if s.queue_job is .Some(job) && job.request.session == page.route && job.request.action == "order"
+        && job.request.ticket == page.queue_action { return job.request.order.clone() }
+    []
+}
+
+fn apply_queue_order(mut page: Reply, ids: Vec<str>) {
+    let next = 0u64
+    for i in 0..page.prompts.len() {
+        if page.prompts[i].steered || next >= ids.len() { continue }
+        for j in i..page.prompts.len() {
+            if page.prompts[j].id != ids[next] || page.prompts[j].steered { continue }
+            if j != i { page.prompts.swap(i, j) }
+            break
+        }
+        next += 1
+    }
+}
+
+priv fn queue_destination(page: Reply, mut drag: QueueDrag, s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(list) = scene.rect_of(drag.list) else { return false }
+    let .Some(i) = s.active_draft else { return false }
+    let dock = center_id().child("draft-${i}").child("queue").child("items")
+    let inline = drag.list != dock
+    let port = if inline { history_id(page.route) } else { dock }
+    let .Some(bounds) = scene.rect_of(port) else { return false }
+    let frame = if inline { chat_viewport(s, scene, bounds) } else { bounds }
+    let prev = drag.previous_ns
+    drag.previous_ns = scene.now_ns
+    drag.over = ""
+    let e = drag.event
+    if !frame.contains(e.x, e.y) || !list.contains(e.x, e.y) { return true }
+    let ids = pending_ids(page)
+    let top = list.bottom()
+    for id in ids {
+        let .Some(rect) = scene.rect_of(drag.list.child("queued-${id}")) else { return false }
+        if rect.h <= 0.0 { return false }
+        top = std.num.min(top, rect.y)
+    }
+    if e.y < top { return true }
+    let at = ((e.y - top) / QUEUE_ROW).to_u64()
+    if at < ids.len() { drag.over = ids[at].clone() }
+    if e.kind == .End || prev == 0 || prev >= scene.now_ns { return true }
+    let edge = std.num.min(18.0, frame.h * 0.25)
+    let velocity = if e.y < frame.y + edge { -1.0f32 } else if e.y > frame.bottom() - edge { 1.0f32 } else { 0.0f32 }
+    if velocity == 0.0 { return true }
+    let .Some(end) = scroll_end(scene, port, bounds) else { return true }
+    let delta = std.num.min(scene.now_ns - prev, 32_000_000u64).to_f32() / 1_000_000.0
+    if scene.eph.scroll_by(port, delta * 0.3 * velocity, end, 0u64) { scene.invalidate() }
+    true
+}
+
+fn follow_queue_drag(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(drag) = std.mem.replace(mut s.queue_drag, .None) else { return false }
+    let done = drag.event.kind == .End
+    if !done && !scene.is_dragging() { scene.invalidate(); return true }
+    let .Some(page) = s.reader.reply else { scene.invalidate(); return true }
+    if !valid_queue_move(s, page, drag.target) { scene.invalidate(); return true }
+    if !drag.moving { s.queue_drag = .Some(move drag); return false }
+    let previous = drag.over.clone()
+    if !queue_destination(page, mut drag, s, mut scene) { scene.invalidate(); return true }
+    if !done {
+        let changed = previous != drag.over
+        s.queue_drag = .Some(move drag)
+        if changed { scene.invalidate() }
+        return changed
+    }
+    let ids = drag.order(page)
+    if !ids.is_empty() {
+        ui.dispatch_with(mut scene, mut s, .Queue { target: drag.target, operation: .Order { ids: move ids } }, draw, on)
+    }
+    scene.invalidate()
+    true
+}

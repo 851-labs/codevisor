@@ -63,6 +63,16 @@ export class QueuedDeliveries {
     book.pending.set(entry.ticket, entry)
   }
 
+  changed(route, plan, result) {
+    const entry = this.#sessions.get(route.id)?.pending.get(plan.row.id)
+    if (entry?.route !== route) return
+    if (plan.action === "delete") this.settle(entry, "removed")
+    if (plan.action === "now" && result.delivered === "steered") entry.accepted = "steered"
+    if (plan.action === "edit" && entry.body.text === plan.row.text) {
+      entry.body = Object.freeze({ ...entry.body, text: plan.body.text })
+    }
+  }
+
   settle(entry, result) {
     const book = this.#sessions.get(entry.route.id)
     if (book?.pending.get(entry.ticket) !== entry) return

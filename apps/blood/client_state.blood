@@ -7,6 +7,8 @@ struct State {
     backdrop: WindowBackdrop = .Off
     demonstration: bool = false
     preview_stop: Option<PreviewStop> = .None
+    queue_drag: Option<QueueDrag> = .None
+    queue_job: Option<QueueTransfer> = .None
     answer: Option<AnswerTransfer> = .None
     show_playground: bool = false
     settings: SettingsState = SettingsState {}

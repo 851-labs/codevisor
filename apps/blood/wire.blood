@@ -31,7 +31,18 @@ namespace codevisor
     steered: bool = false
 }
 
+@derive(std.Json, Eq) struct QueueRevision {
+    complete: bool = false
+    id: str
+    version: str
+}
+
 @derive(std.Json) struct Reply {
+    queue_action: str = ""
+    queue_steering: bool = false
+    queue_edits: Vec<QueueRevision> = []
+    queue_version: str = ""
+    queue_text: str = ""
     prompts: Vec<QueuedPrompt> = []
     receipts: Vec<QueueReceipt> = []
     queue_more: u64 = 0

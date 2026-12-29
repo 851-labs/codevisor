@@ -24,7 +24,7 @@ fn ComposerActions.extra_width(actions: ComposerActions) -> f32 {
 
 fn ComposerActions.notice(actions: ComposerActions, s: State, field: Prompt, send: str, covered: bool) -> ComposerNotice {
     let notice = composer_notice(s, field, send)
-    if (covered || actions is .Stop) && !(notice is .FileWarning) { return .Hidden }
+    if (covered || actions is .Stop) && !(notice is .Warning) { return .Hidden }
     notice
 }
 
@@ -44,7 +44,11 @@ fn draw_composer_actions(s: State, field: Prompt, send: str, covered: bool, move
 }
 
 priv fn stop_button(colors: Palette, move action: Msg, mut v: ui.View<Msg>) {
-    let target = v.scope_id().child("stop").child("button")
+    composer_back(colors, "stop", "Stop", "stop.fill", true, move action, mut v)
+}
+
+fn composer_back(colors: Palette, key: str, title: str, glyph: str, enabled: bool, move action: Msg, mut v: ui.View<Msg>) {
+    let target = v.scope_id().child(key).child("button")
     let hovered = v.is_hovered(target)
     let surface = v.style(ui.Style {
         corners: .Circle
@@ -54,8 +58,7 @@ priv fn stop_button(colors: Palette, move action: Msg, mut v: ui.View<Msg>) {
         border: .Some(ui.Color.from_rgb(colors.secondary, if hovered { 0.55 } else { 0.35 }))
     })
     let button = IconButton {
-        title: "Stop"
-        glyph: "stop.fill"
+        title: title.clone(), glyph: glyph.clone(), enabled
         size: TOOL_BUTTON
         light_on_dark: colors.dark
         face: 10.0
@@ -64,7 +67,7 @@ priv fn stop_button(colors: Palette, move action: Msg, mut v: ui.View<Msg>) {
         color: if hovered { colors.primary } else { colors.secondary }
         surface
     }
-    icon_button(mut v, "stop", button, move action)
+    icon_button(mut v, key, button, move action)
 }
 
 priv fn send_label(s: State, send: str) -> str {
@@ -75,15 +78,22 @@ priv fn send_label(s: State, send: str) -> str {
 }
 
 priv fn send_button(s: State, field: Prompt, send: str, covered: bool, mut v: ui.View<Msg>) {
-    let dim = send.is_empty() && !covered
-    let hover = v.is_hovered(v.scope_id().child("send").child("button"))
+    let state = if !send.is_empty() { SubmitStyle.Enabled } else if covered { SubmitStyle.Covered } else { SubmitStyle.Disabled }
+    composer_submit(s, "send", send_label(s, send), "arrow.up", state, send_action(s.active_draft, field, send), mut v)
+}
+
+@derive(Copy, Eq) enum SubmitStyle { Enabled, Covered, Disabled }
+
+fn composer_submit(s: State, key: str, title: str, glyph: str, state: SubmitStyle, move msg: Msg, mut v: ui.View<Msg>) {
+    let enabled = state == .Enabled
+    let dim = state == .Disabled
+    let hover = v.is_hovered(v.scope_id().child(key).child("button"))
     let accent = ink(s.colors.action)
     let fill = if dim { ink(s.colors.disabled) }
         else if hover { accent }
         else { ink(s.colors.card).over_srgb(accent, 0.9) }
     let button = IconButton {
-        title: send_label(s, send)
-        glyph: "arrow.up"
+        title: title.clone(), glyph: glyph.clone()
         size: TOOL_BUTTON
         light_on_dark: s.colors.dark
         face: 12.0
@@ -91,9 +101,9 @@ priv fn send_button(s: State, field: Prompt, send: str, covered: bool, mut v: ui
         weight: 3
         color: if dim { s.colors.disabled_label } else { 0xffffff }
         surface: v.style(ui.Style { radius: TOOL_BUTTON * 0.5, bg: .Some(fill) })
-        feedback: if send.is_empty() { .None } else { .Some(s.colors.label) }
+        feedback: if !enabled { .None } else { .Some(s.colors.label) }
         hover_alpha: 0.0
-        enabled: !send.is_empty()
+        enabled
     }
-    icon_button(mut v, "send", button, send_action(s.active_draft, field, send))
+    icon_button(mut v, key, button, move msg)
 }

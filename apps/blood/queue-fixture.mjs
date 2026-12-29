@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { setImmediate } from "node:timers/promises"
 
 import { createdAt, later, mirrorTranscript, sessionId, setSession } from "./delivery-fixture.mjs"
 import { fetch as loopbackFetch } from "./mac/loopback.mjs"
@@ -50,6 +51,32 @@ export async function queuedServer(t, options = {}) {
   }
 
   return { ...fixture, respond, writes, write }
+}
+
+export async function discoverSteering(server, client, account = "private-account") {
+  server.pages.set("/v1/capabilities", {
+    harnesses: [
+      {
+        harness: {
+          id: "codex",
+          enabled: true,
+          readiness: { state: "ready" },
+          auth: { activeAccountId: account }
+        },
+        configOptions: server.detail.stateUpdates[0].configOptions,
+        supportsSteering: true
+      }
+    ]
+  })
+  await client.open("@models-refresh")
+  let result
+  for (let i = 0; i < 500; i++) {
+    result = await client.open("@models")
+    if (!result.waiting) break
+    await setImmediate()
+  }
+  assert.ok(result.ok && !result.waiting)
+  return client.open(sessionId)
 }
 
 export function startTurn({ navigation, detail }) {

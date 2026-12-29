@@ -2,6 +2,8 @@ namespace codevisor
 
 enum Msg {
     ShowPlayground
+    MoveQueue { target: QueueTarget, input: QueueMove }
+    Queue { target: QueueTarget, operation: QueueOperation }
     Question { action: QuestionAction }
     TurnQuestion { ticket: str, page: u64, generation: u64, revision: u64 }
     StopPreview { route: str, ticket: str, generation: u64 }
@@ -26,7 +28,7 @@ enum Msg {
     PageFiles { target: Option<u64>, next: bool }
     ChooseFiles { target: Option<u64>, images: Option<bool> = .None }
     RemoveAttachment { target: Option<u64>, id: str }
-    HideFileWarning
+    HideComposerWarning
     HideSidebarWarning
     Commands { action: CommandAction }
     Find { generation: u64, action: FindAction }
@@ -113,6 +115,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Lab { .. } => {}
         .ShowPlayground => if s.menu == .Closed { s.show_playground = true }
+        .MoveQueue { target, input } => move_queue(mut s, move target, input, mut cmds)
+        .Queue { target, operation } => queue_command(mut s, move target, move operation, mut cmds)
         .Question { action } => act_on_question(mut s, move action, mut cmds)
         .TurnQuestion { ticket, page, generation, revision } => if generation == s.generation {
             turn_question(mut s, ticket, page, revision, mut cmds)
@@ -281,7 +285,10 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             else { page_files(mut s.draft, next) }
         }
         .HideSidebarWarning => dismiss_sidebar_warning(mut s)
-        .HideFileWarning => s.attachments.warning = ""
+        .HideComposerWarning => {
+            if !s.attachments.warning.is_empty() && s.attachments.owner == s.active_draft { s.attachments.warning = "" }
+            else if s.active_draft is .Some(i) { s.drafts[i].queue_notice = "" }
+        }
         .Submit { target, revision, ticket, files, queue } => submit_prompt(mut s, target, revision, ticket, files, mut cmds, queue)
         .RetryStart { ticket } => resume_start(mut s, ticket)
         .RestoreStart { ticket } => restore_start(mut s, ticket, mut cmds)
@@ -373,6 +380,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     source_shortcuts(s, mut v)
     archive_shortcut(s, mut v)
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
+    if s.queue_drag is .Some(drag) { v.key(.Escape, ui.Mods {}, .MoveQueue { target: drag.target.clone(), input: .Cancel }) }
     if s.lift is .Some { v.key(.Escape, ui.Mods {}, .SidebarMenu { action: .CancelDrag }) }
 }
 

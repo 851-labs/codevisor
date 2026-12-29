@@ -1,0 +1,198 @@
+namespace codevisor
+
+priv struct QueueReorderDriver {
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(2)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+test "dragging the first title onto the second sends only the pending order on release" {
+    let app = queue_reorder_scene()
+    let driver = QueueReorderDriver {}
+    defer close_queue_reorder(move driver)
+
+    let target = driver.drag_to_second(mut app)
+    driver.input(mut app, .Up { x: target.x + target.w * 0.5, y: target.y + target.h * 0.75 })
+    driver.poll(mut app)
+    driver.expect_order(app)
+}
+
+test "releasing outside the queue cancels a drag even after hovering the second title" {
+    let app = queue_reorder_scene()
+    let driver = QueueReorderDriver {}
+    defer close_queue_reorder(move driver)
+
+    let _ = driver.drag_to_second(mut app)
+    let card = app.rect(center_id().child("draft-0").child("card"))
+    driver.input(mut app, .Up { x: card.x + card.w * 0.5, y: card.y + card.h * 0.5 })
+    driver.poll(mut app)
+    driver.expect_idle(app)
+    assert !app.scene.is_dragging()
+    assert app.rect(queue_reorder_row("first")).y < app.rect(queue_reorder_row("second")).y
+}
+
+test "Cmd+Down on the focused first queue row moves it below the second" {
+    let app = queue_reorder_scene()
+    let driver = QueueReorderDriver {}
+    defer close_queue_reorder(move driver)
+
+    let first = queue_reorder_row("first")
+    driver.input(mut app, .Focus { id: first })
+    assert app.scene.focused() == first
+    driver.expect_idle(app)
+
+    driver.input(mut app, .Key { key: .Down, mods: ui.Mods { cmd: true } })
+    driver.poll(mut app)
+    driver.expect_order(app)
+}
+
+priv fn queue_reorder_scene() -> ComposerSample {
+    let s = split_composer()
+    s.sidebar = false
+    s.navigation.connection = "interactive"
+    s.reader.reply = .Some(queue_scene_page())
+    queue_dock_scene(move s)
+}
+
+priv fn queue_reorder_row(id: str) -> ui.Id {
+    center_id().child("draft-0").child("queue").child("items").child("queued-${id}")
+}
+
+priv fn close_queue_reorder(move driver: QueueReorderDriver) {
+    std.sync.Channel.release(move driver.requests)
+    std.sync.Channel.release(move driver.replies)
+}
+
+priv fn queue_reorder_frame(mut app: ComposerSample) {
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    if follow_queue_drag(mut app.state, mut app.scene) {
+        app.scene.invalidate()
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+    }
+}
+
+priv fn QueueReorderDriver.input(driver: QueueReorderDriver, mut app: ComposerSample, event: ui.Input) {
+    walkthrough_input(mut app.state, mut app.scene, event, driver.requests, driver.replies)
+    queue_reorder_frame(mut app)
+}
+
+priv fn QueueReorderDriver.poll(driver: QueueReorderDriver, mut app: ComposerSample) {
+    let focused = app.scene.focused()
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move msg, move cmds| {
+        let next = on(mut s, move msg, move cmds)
+        read_views(mut s, driver.requests, driver.replies, true, mut next, focused)
+        move next
+    })
+    queue_reorder_frame(mut app)
+}
+
+priv fn QueueReorderDriver.drag_to_second(driver: QueueReorderDriver, mut app: ComposerSample) -> ui.Rect {
+    let first = app.rect(queue_reorder_row("first").child("title"))
+    let second = app.rect(queue_reorder_row("second").child("title"))
+    driver.input(mut app, .Down { x: first.x + first.w * 0.5, y: first.y + first.h * 0.5 })
+    driver.expect_idle(app)
+    driver.input(mut app, .Move { x: second.x + second.w * 0.5, y: second.y + second.h * 0.75 })
+    driver.expect_idle(app)
+    second
+}
+
+priv fn QueueReorderDriver.expect_idle(driver: QueueReorderDriver, app: ComposerSample) {
+    assert app.state.queue_job is .None
+    assert driver.requests.try_recv() is .Err
+    expect_queue_reorder_draft(app)
+}
+
+priv fn QueueReorderDriver.expect_order(driver: QueueReorderDriver, app: ComposerSample) {
+    let sent = take_queue_request(driver.requests)
+    assert sent.session == "chat" && sent.ticket == "offer"
+    assert sent.action == "order" && sent.order == ["second", "first"]
+    assert sent.item.is_empty() && sent.text is .None
+    assert driver.requests.try_recv() is .Err
+    expect_queue_reorder_draft(app)
+}
+
+priv fn expect_queue_reorder_draft(app: ComposerSample) {
+    let draft = app.state.drafts[0]
+    assert draft.field.value() == "Keep this" && draft.editing is .None
+    assert draft.delivery is .None && app.state.flight is .None
+}
+
+test "queue drag previews the correct slot and rolls back on Escape or after a refresh" {
+    for variant in 0..4 {
+        let app = queue_reorder_scene()
+        let driver = QueueReorderDriver {}
+        defer close_queue_reorder(move driver)
+        let frame = driver.drag_to_second(mut app)
+        assert app.rect(queue_reorder_row("first")).y > app.rect(queue_reorder_row("second")).y
+        if variant == 0 { driver.input(mut app, .Key { key: .Escape }) }
+        if variant == 1 { app.state.reader.reply = .Some(queue_scene_page("replacement")) }
+        if variant == 2 { app.state.generation += 1 }
+        if variant == 3 { app.state.preediting = true }
+        driver.input(mut app, .Up { x: frame.x + 10.0, y: frame.y + 2.0 })
+        driver.poll(mut app)
+        driver.expect_idle(app)
+        assert app.state.queue_drag is .None
+        assert app.rect(queue_reorder_row("first")).y < app.rect(queue_reorder_row("second")).y
+    }
+}
+
+test "queue row attachments and actions fit inside a compact chat pane" {
+    for width in [320.0f32, 420.0f32, 640.0f32] {
+        let s = split_composer()
+        s.sidebar = false
+        s.navigation.connection = "interactive"
+        s.reader.reply = .Some(queue_scene_page())
+        let app = queue_dock_scene(move s, width, 680.0)
+        let id = queue_reorder_row("first")
+        let row = app.rect(id)
+        let remove = app.rect(id.child("actions").child("remove").child("button"))
+        let title = app.rect(id.child("title"))
+        let send = app.rect(id.child("actions").child("now").child("button"))
+        assert remove.right() <= row.right() && title.right() <= send.x
+        assert title.w >= 12.0 && send.right() <= remove.x
+        assert send.w == 26.0 && remove.w == 26.0
+    }
+}
+
+test "queue drag previews a new order and restores the old order on a rejected write" {
+    let app = queue_reorder_scene()
+    let driver = QueueReorderDriver {}
+    defer close_queue_reorder(move driver)
+    let hit = driver.drag_to_second(mut app)
+    driver.input(mut app, .Up { x: hit.x + 10.0, y: hit.y + 7.0 })
+    driver.poll(mut app)
+    driver.expect_order(app)
+    assert app.rect(queue_reorder_row("first")).y > app.rect(queue_reorder_row("second")).y
+    assert driver.replies.try_send(Reply { route: "@queue", ok: false, reason: "busy" }) is .Ok
+    driver.poll(mut app)
+    assert app.state.queue_job is .None && !app.state.drafts[0].queue_notice.is_empty()
+    assert app.rect(queue_reorder_row("first")).y < app.rect(queue_reorder_row("second")).y
+    assert driver.requests.try_recv() is .Ok(route) && route == "chat"
+    assert driver.requests.try_recv() is .Err
+    expect_queue_reorder_draft(app)
+}
+
+test "queue keyboard reorder keeps the original row focused through refresh for a second move" {
+    let app = queue_reorder_scene()
+    let driver = QueueReorderDriver {}
+    defer close_queue_reorder(move driver)
+    let first = queue_reorder_row("first")
+    driver.input(mut app, .Focus { id: first })
+    driver.input(mut app, .Key { key: .Down, mods: ui.Mods { cmd: true } })
+    assert !app.scene.focused().is_none()
+    assert app.scene.focused() == first
+    driver.poll(mut app)
+    driver.expect_order(app)
+    assert app.scene.focused() == first
+    assert driver.replies.try_send(Reply { route: "@queue", ok: true, ticket: "offer" }) is .Ok
+    driver.poll(mut app)
+    assert driver.requests.try_recv() is .Ok(route) && route == "chat"
+    let fresh = queue_scene_page("reordered")
+    fresh.prompts.swap(1, 2)
+    assert driver.replies.try_send(move fresh) is .Ok
+    driver.poll(mut app)
+    assert app.scene.focused() == first
+    driver.input(mut app, .Key { key: .Up, mods: ui.Mods { cmd: true } })
+    driver.poll(mut app)
+    let next = take_queue_request(driver.requests)
+    assert next.order == ["first", "second"] && next.ticket == "reordered"
+}

@@ -1,0 +1,200 @@
+namespace codevisor
+
+@derive(Eq) struct QueueTarget {
+    session: str
+    generation: u64
+    ticket: str
+    item: str
+}
+
+enum QueueOperation {
+    Remove
+    SendNow
+    Open
+    Cancel { revision: u64 }
+    Save { revision: u64 }
+    Keep { revision: u64 }
+    Order { ids: Vec<str> }
+}
+
+@derive(std.Json) struct QueueRequest {
+    session: str
+    ticket: str
+    action: str
+    @std.Json(omit_empty) item: str = ""
+    @std.Json(omit_empty) text: Option<str> = .None
+    @std.Json(omit_empty) order: Vec<str> = []
+}
+
+struct QueueTransfer {
+    generation: u64
+    request: QueueRequest
+    revision: u64 = 0
+    pending: bool = false
+}
+
+fn queue_target(s: State, page: Reply, id: str) -> QueueTarget {
+    QueueTarget { session: page.route.clone(), generation: s.generation, ticket: page.queue_action.clone(), item: id.clone() }
+}
+
+fn queue_interactive(s: State, page: Reply) -> bool {
+    !page.queue_action.is_empty() && page.ok && page.following && page.route == s.reader.wanted &&
+        page.question is .None && page.question_status.is_empty() && !s.reader.superseded &&
+        !s.bots && !browsing(s) && !s.demonstration && s.active_draft is .Some(i) && editable(s, .Some(i), .None)
+}
+
+priv fn queue_permitted(page: Reply, request: QueueRequest) -> bool {
+    if page.route != request.session || page.queue_action != request.ticket { return false }
+    if request.action == "order" { return page.permutation(request.order) }
+    if request.item.is_empty() { return false }
+    if request.action == "open" || request.action == "edit" { return !page.queue_version_for(request.item).is_empty() }
+    for row in page.prompts {
+        if row.id != request.item { continue }
+        return request.action == "delete" || (request.action == "now" && (row.steered || page.queue_steering))
+    }
+    false
+}
+
+priv fn Reply.permutation(page: Reply, order: Vec<str>) -> bool {
+    if page.queue_more != 0 || page.pending_count() != order.len() || order.len() < 2 { return false }
+    let i = 0u64
+    let changed = false
+    for row in page.prompts {
+        if row.steered { continue }
+        if !order.contains(row.id) { return false }
+        if row.id != order[i] { changed = true }
+        i += 1
+    }
+    changed
+}
+
+fn queue_command(mut s: State, move target: QueueTarget, move operation: QueueOperation, mut cmds: ui.Cmds<Msg>) {
+    if target.generation != s.generation || s.queue_job is .Some || s.flight is .Some || s.answer is .Some { return }
+    if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || s.preediting || busy_start(s) { return }
+    let .Some(i) = s.active_draft else { return }
+    if i >= s.drafts.len() || target.session != s.drafts[i].route || s.reader.wanted != target.session { return }
+    if operation is .Cancel || operation is .Keep {
+        let keep = operation is .Keep
+        let rev = match operation { .Cancel { revision } => revision, .Keep { revision } => revision, _ => return }
+        if s.drafts[i].editing is .Some(edit) && edit.item == target.item && s.drafts[i].field.revision() == rev {
+            finish_queue_edit(mut s, i, keep, mut cmds)
+        }
+        return
+    }
+    let .Some(page) = s.reader.reply else { return }
+    if !queue_interactive(s, page) { return }
+    let request = QueueRequest { session: target.session.clone(), ticket: target.ticket.clone(), item: target.item.clone(), action: "" }
+    match move operation {
+        .Remove => {
+            if unsaved_queue_edit(s, target.item) { return }
+            request.action = "delete"
+        }
+        .SendNow => {
+            if editing_item(s, target.item) { return }
+            request.action = "now"
+        }
+        .Open => {
+            if !can_open_queue(s, i, target.item) { return }
+            request.action = "open"
+        }
+        .Save { revision } => {
+            if !can_save_queue(s, i, page, target.item, revision) { return }
+            let text = s.drafts[i].field.doc.to_str()
+            if s.drafts[i].editing is .Some(edit) && edit.source == text {
+                finish_queue_edit(mut s, i, false, mut cmds)
+                return
+            }
+            request.action = "edit"
+            request.text = .Some(move text)
+        }
+        .Order { ids } => {
+            request.action = "order"
+            request.item = ""
+            request.order = move ids
+        }
+        _ => return
+    }
+    if !queue_permitted(page, request) { return }
+    if request.action == "open" && !begin_queue_edit(mut s, i, request.item, mut cmds) { return }
+    s.drafts[i].queue_notice = ""
+    s.queue_job = .Some(QueueTransfer { generation: s.generation, revision: s.drafts[i].field.revision(), request: move request })
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+priv fn QueueTransfer.origin(job: QueueTransfer, s: State) -> Option<u64> {
+    for i in 0..s.drafts.len() {
+        if s.drafts[i].route == job.request.session && s.drafts[i].bot_scope.is_empty() { return .Some(i) }
+    }
+    .None
+}
+
+fn start_queue(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(job) = std.mem.replace(mut s.queue_job, .None) else { return false }
+    let .Some(i) = job.origin(s) else { return false }
+    if job.generation != s.generation || s.active_draft != .Some(i) ||
+        !(s.reader.reply is .Some(page) && queue_interactive(s, page) && queue_permitted(page, job.request)) {
+        if job.request.action == "open" { cancel_queue_load(mut s, i, mut cmds) }
+        s.drafts[i].queue_notice = "Queue changed. Review and try again."
+        return false
+    }
+    let json = std.json.encode<QueueRequest>(job.request)
+    if requests.try_send("@queue:${json}") is .Ok {
+        job.pending = true
+        s.queue_job = .Some(move job)
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    if job.request.action == "open" { cancel_queue_load(mut s, i, mut cmds) }
+    s.drafts[i].queue_notice = "Couldn’t update the queue."
+    false
+}
+
+priv fn QueueTransfer.accepts(job: QueueTransfer, reply: Reply) -> bool {
+    if reply.route != "@queue" || !reply.ok || reply.ticket != job.request.ticket { return false }
+    if job.request.action == "edit" { return !reply.queue_version.is_empty() }
+    if job.request.action != "now" { return true }
+    reply.delivered == "steered" || reply.delivered == "queued" || reply.delivered == "sent"
+}
+
+priv fn queue_failure(reason: str) -> str {
+    if reason == "busy" { return "Message busy. Try again." }
+    if reason == "changed" { return "Queue changed. Review and try again." }
+    if reason == "rejected" { return "Couldn’t update the queue." }
+    "Check the queue before retrying."
+}
+
+fn drain_queue(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !(s.queue_job is .Some(job) && job.pending) { return false }
+    if !tick { return true }
+    let .Ok(result) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let .Some(job) = std.mem.replace(mut s.queue_job, .None) else { return false }
+    let .Some(i) = job.origin(s) else { return false }
+    if !job.accepts(result) {
+        if job.request.action == "open" { cancel_queue_load(mut s, i, mut cmds) }
+        s.drafts[i].queue_notice = queue_failure(result.reason)
+    } else if job.request.action == "open" {
+        receive_queue_edit(mut s, i, job, result, mut cmds)
+        return false
+    } else if job.request.action == "edit" {
+        saved_queue_edit(mut s, i, job, result, mut cmds)
+    } else if job.request.action == "delete" && s.drafts[i].editing is .Some(edit) && edit.item == job.request.item &&
+        s.drafts[i].field.revision() == job.revision && !s.preediting && s.prompt_drag is .None {
+        finish_queue_edit(mut s, i, false, mut cmds)
+    }
+    if s.reader.wanted == job.request.session {
+        if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
+            if job.request.action == "order" && job.accepts(result) && job.request.ticket == page.queue_action {
+                apply_queue_order(mut page, job.request.order)
+            }
+            page.queue_ticket = ""
+            page.queue_action = ""
+            s.reader.reply = .Some(move page)
+        }
+        s.reader.refresh = true
+        s.reader.rechecks = 0
+    }
+    false
+}

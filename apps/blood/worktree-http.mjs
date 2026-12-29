@@ -1,4 +1,5 @@
-import { MissingAttachment } from "./upload-rules.mjs"
+import { validId } from "./records.mjs"
+import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
 
 export async function read(
   port,
@@ -31,12 +32,30 @@ export async function readJson(response, limit) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"))
 }
 
+export async function readChat(session, current) {
+  const [navigation, queue, page] = await Promise.all([
+    current("navigation"),
+    current(session + "/queue"),
+    current(session)
+  ])
+  return { navigation, queue, page }
+}
+
 export class UnsentPrompt extends Error {}
 
 export function worktreeWriter(record, live, stop, checkMachine) {
   return async function write(method, path, body, validate) {
     if (!live) throw new Error("Read-only worktree")
     stop.signal.throwIfAborted()
+    if (typeof path !== "string") throw new Error("Invalid chat action")
+
+    let mutation
+    if (targetsQueue(path)) {
+      if (live !== true) throw new Error("Read-only worktree")
+      if (typeof validate !== "function") throw new Error("Queue check required")
+      mutation = queueMutation(method, path, body)
+    }
+
     const prompt = method === "POST" && /^sessions\/[a-z0-9_-]+\/prompt$/i.test(path)
     const answer =
       method === "POST" && /^(sessions\/[a-z0-9_-]+)\/questions\/[^/?#]+\/answer$/i.exec(path)
@@ -44,18 +63,16 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (answer && !validate) throw new Error("Question check required")
       await checkMachine()
       if (validate) {
-        if (!prompt && !answer) throw new Error("Invalid chat action")
+        if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        const current = (target) => read(record.port, target, undefined, signal)
-        if (answer) validate(await current(answer[1]))
+        if (answer) validate(await read(record.port, answer[1], undefined, signal))
         else {
-          const session = path.slice(0, -"/prompt".length)
-          const [navigation, queue, page] = await Promise.all([
-            current("navigation"),
-            current(session + "/queue"),
-            current(session)
-          ])
-          validate(page, { navigation, queue })
+          const session = mutation?.session ?? path.slice(0, -"/prompt".length)
+          const { navigation, queue, page } = await readChat(session, (target) =>
+            read(record.port, target, undefined, signal)
+          )
+          const result = validate(page, { navigation, queue })
+          if (mutation) requireSyncCheck(result)
         }
         signal.throwIfAborted()
       }
@@ -65,14 +82,14 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     }
     const request = {
       method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      ...(mutation?.payload ?? jsonPayload(body)),
       signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]),
       redirect: "error"
     }
     const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
     let allowed = method === "POST" && path === "projects" ? [201] : [200, 201]
-    if (
+    if (mutation) allowed = [mutation.status]
+    else if (
       method === "PATCH" ||
       path === "sessions/wait" ||
       path.endsWith("/archive") ||
@@ -95,9 +112,67 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       await response.body?.cancel()
       throw Object.assign(new Error("No worktree confirmation"), { status: response.status })
     }
-    const data = await readJson(response, prompt || answer ? 64 * 1024 : 1024 * 1024)
+    let data
+    if (mutation?.status !== 204)
+      data = await readJson(response, prompt || answer ? 64 * 1024 : 1024 * 1024)
     await checkMachine()
     stop.signal.throwIfAborted()
     return data
   }
+}
+
+function jsonPayload(body) {
+  return { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+}
+
+function targetsQueue(path) {
+  const prefix = /^\/v1\/sessions\/[^/]*\/queue(?:[/\\?#]|$)/i
+  const route = "/v1/" + path
+  if (prefix.test(route)) return true
+  const { pathname } = new URL(route, "http://127.0.0.1")
+  return prefix.test(pathname.replace(/\/+/g, "/"))
+}
+
+function queueMutation(method, path, body) {
+  const route = /^sessions\/([^/]+)\/queue(?:\/([^/]+)(\/send-now)?)?$/
+  const [, id, item, sendNow] = route.exec(path) ?? []
+  if (!validId(id)) throw new Error("Invalid queue action")
+  if (item !== undefined && !validId(item)) throw new Error("Invalid queue action")
+  if (!validQueueAction(method, item, sendNow, body)) throw new Error("Invalid queue action")
+
+  const status = method === "DELETE" ? 204 : 200
+  const mutation = { session: "sessions/" + id, status, payload: {} }
+  if (body !== undefined) mutation.payload = jsonPayload(body)
+  return mutation
+}
+
+function validQueueAction(method, item, sendNow, body) {
+  if (sendNow) return method === "POST" && emptyAction(body)
+  if (!item) return method === "PATCH" && validOrder(body)
+  if (method === "DELETE") return body === undefined
+  return method === "PATCH" && validEdit(body)
+}
+
+function emptyAction(body) {
+  if (body === undefined) return true
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false
+  return Object.keys(body).length === 0
+}
+
+function validEdit(body) {
+  return (
+    typeof body?.text === "string" &&
+    (body.attachments === undefined || validAttachments(body.attachments))
+  )
+}
+
+function validOrder(body) {
+  return Array.isArray(body?.queueItemIds) && body.queueItemIds.every(validId)
+}
+
+function requireSyncCheck(result) {
+  if (result === false) throw new Error("Queue check failed")
+  if (typeof result?.then !== "function") return
+  void Promise.resolve(result).catch(() => undefined)
+  throw new Error("Queue check must be synchronous")
 }

@@ -8,6 +8,7 @@ import { liveActions } from "./live.mjs"
 import { localProjects } from "./project-choices.mjs"
 import { opening } from "./reader.mjs"
 import { sideTargets } from "./side-targets.mjs"
+import { readChat } from "./worktree-http.mjs"
 import { projectCatalog, projectNavigation, verifyTab } from "./worktree.mjs"
 
 export const serverId = "local"
@@ -135,6 +136,7 @@ function connect(data, files) {
     verifyTab,
     catalog: () => catalog,
     files,
+    checkedChat: (id) => readChat("sessions/" + id, (route) => get(data, route)),
     get: (route) => get(data, route),
     post: (route, body) => post(data, route, body)
   })
