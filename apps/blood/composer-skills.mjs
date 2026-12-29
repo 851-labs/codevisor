@@ -70,7 +70,17 @@ export function sessionSkills(page, extra = []) {
       hint: plainText(description, 192) ? description : ""
     })
   }
-  return [...choices.values()].toSorted((a, b) => a.name.localeCompare(b.name, "en")).slice(0, 128)
+  const entries = [...choices.values()].toSorted((a, b) => a.name.localeCompare(b.name, "en"))
+  if (catalog.commands?.includes("compact")) {
+    entries.unshift({
+      name: "compact",
+      invocation: "/compact",
+      source: "Command",
+      command: true,
+      hint: "Summarize this chat to free up context."
+    })
+  }
+  return entries.slice(0, 128)
 }
 
 export function leadingSkill(text, skills) {

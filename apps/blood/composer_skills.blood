@@ -5,6 +5,7 @@ namespace codevisor
     invocation: str
     source: str = ""
     hint: str = ""
+    command: bool = false
 }
 
 @derive(Copy, Eq) struct SkillKey {
@@ -30,8 +31,13 @@ struct SkillMenu {
 
 enum SkillAction { Previous, Next, Dismiss, Insert { invocation: str } }
 
-fn leading_skill(skills: Vec<ComposerSkill>, text: str) -> bool {
+fn leading_skill(skills: Vec<ComposerSkill>, p: Prompt) -> bool {
+    let text = std.text.trim_view(p.value())
     for skill in skills {
+        if skill.command {
+            if skill.invocation == "/compact" && p.value() == "/compact" && p.files.is_empty() { return true }
+            continue
+        }
         let n = skill.invocation.len()
         if n > 1 && text.starts_with(skill.invocation) &&
             (text.len() == n || std.text.is_whitespace(std.text.decode_char(text, n).c)) { return true }
@@ -54,13 +60,16 @@ fn skill_start(text: str, caret: u64) -> Option<u64> {
     .None
 }
 
-fn skill_matches(skills: Vec<ComposerSkill>, query: str) -> Vec<u64> {
+fn skill_matches(skills: Vec<ComposerSkill>, p: Prompt, start: u64) -> Vec<u64> {
+    let query = p.value()[start + 1..p.selection.caret]
+    let command = start == 0 && p.value().starts_with("/") && p.selection.caret == p.doc.len() && p.files.is_empty()
     let exact = Vec.new<u64>()
     let prefix = Vec.new<u64>()
     let contained = Vec.new<u64>()
     let search = PickerSearch.new(query)
     for i in 0..skills.len() {
         let name = skills[i].name
+        if skills[i].command && (!command || (!query.is_empty() && !name.starts_with(search.key))) { continue }
         if !search.matches(name) { continue }
         if query.is_empty() || search.key.len() == name.len() { exact.push(i) }
         else if search.key.len() < name.len() && search.matches(name[0..search.key.len()]) { prefix.push(i) }
@@ -92,7 +101,7 @@ fn skill_menu(s: State, index: u64, room: f32) -> Option<SkillMenu> {
         if saved.hidden { return .None }
         cursor = saved
     }
-    let matches = skill_matches(page.skills, p.value()[start + 1..caret])
+    let matches = skill_matches(page.skills, p, start)
     if matches.is_empty() { return .None }
     let limit = ((room - 12.0 - QUEUE_GAP) / SKILL_ROW).to_u64()
     let rows = std.num.min(std.num.min(5u64, limit), matches.len())
@@ -115,6 +124,19 @@ fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds
         .Insert { invocation } => {
             for j in menu.matches {
                 if page.skills[j].invocation == invocation {
+                    if page.skills[j].command {
+                        if invocation != "/compact" { return }
+                        let selection = ui.doc.Selection { anchor: 0, caret: key.caret }
+                        if s.drafts[i].field.value() != invocation {
+                            s.drafts[i].field.apply(.Replace { selection, text: invocation.clone() })
+                        }
+                        cursor.key.revision = s.drafts[i].field.revision()
+                        cursor.key.caret = invocation.len()
+                        cursor.hidden = true
+                        s.drafts[i].skills = .Some(cursor)
+                        focus_edit(mut cmds, draft_id(.Some(i)))
+                        return
+                    }
                     let text = s.drafts[i].field.value()
                     let end = key.caret
                     if end < text.len() && text.byte(end) == ' ' { end += 1 }

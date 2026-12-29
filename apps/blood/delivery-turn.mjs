@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
+import { completedCompaction } from "./conversation-visibility.mjs"
 import { timestamp as isoTimestamp, validId } from "./records.mjs"
 
 export function settledTranscript(detail) {
@@ -82,7 +83,7 @@ function resumedAfterQuestion(item, prior) {
 }
 
 function terminalAssistant(item, prior) {
-  if (item.role !== "assistant" || item.origin != null || item.compaction != null) return false
+  if (item.role !== "assistant" || item.origin != null) return false
   if (item.initiatedBy !== undefined && item.initiatedBy !== "user") return false
   if (item.attribution != null || item.sentByAgentId != null || item.sentByAgentMachineId != null)
     return false
@@ -92,6 +93,7 @@ function terminalAssistant(item, prior) {
     (item.retryable !== undefined && item.retryable !== false)
   )
     return false
+  if (item.compaction != null) return completedCompaction(item)
   if (item.phase === "commentary") return settledCommentary(item)
   if (item.phase !== undefined && item.phase !== "final") return false
   if (item.stopReason === "cancelled") return item.text !== "" || item.textResource == null

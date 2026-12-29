@@ -22,6 +22,7 @@ function acceptedText(text, skill) {
 export function promptInput({ text, files = [], attachments }, skill) {
   if (attachments !== undefined || !Array.isArray(files) || files.length > maxFiles)
     return undefined
+  if (skill?.command && (text !== "/compact" || files.length !== 0)) return undefined
   const fileOnly = text === "" && files.length > 0
   if (!fileOnly && !acceptedText(text, skill)) return undefined
 

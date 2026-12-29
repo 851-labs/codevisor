@@ -47,7 +47,7 @@ fn ready_prompt(s: State, i: u64) -> bool {
     let draft = s.drafts[i]
     if draft.editing is .Some || draft.delivery is .Some || draft.field.doc.len() > 8192 || preparing_files(s, .Some(i)) { return false }
     let text = std.text.trim(draft.field.value())
-    if text.starts_with("/") { return !s.bots && !page.follow_up() && leading_skill(page.skills, text) }
+    if text.starts_with("/") { return !s.bots && !page.follow_up() && leading_skill(page.skills, draft.field) }
     !text.is_empty() || !draft.field.files.is_empty()
 }
 

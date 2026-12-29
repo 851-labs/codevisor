@@ -1,0 +1,39 @@
+namespace codevisor
+
+priv fn compact_app() -> DraftScene {
+    let cmd = ComposerSkill { name: "compact", invocation: "/compact", source: "Command", command: true }
+    let marker = Line { user: false, text: "Context compacted", notice: true, compacted: true }
+    let state = find_fixture(Reply { route: "chat", ok: true, ticket: "send", skills: [move cmd], lines: [move marker] })
+    let app = draft_scene(move state)
+    app.step()
+    move app
+}
+
+test "compact command selection stages the exact command and the next Return sends it" {
+    let app = compact_app()
+    app.input(.Commit { text: "/comp" })
+    app.step()
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.drafts[0].field.value() == "/compact"
+    assert app.state.flight is .None
+    assert ready_prompt(app.state, 0)
+    assert skill_menu(app.state, 0, 360.0) is .None
+    app.input(.Key { key: .Enter })
+    assert app.state.drafts[0].delivery is .Some(out) && out.request.text == "/compact" && out.request.files.is_empty()
+}
+
+test "compact command never replaces surrounding text and rejects arguments or files" {
+    let app = compact_app()
+    for value in ["$$comp", "ask /comp", "/omp", "/compact now", "/compact "] {
+        app.state.drafts[0].field = Prompt.new("")
+        app.state.drafts[0].field.insert(value)
+        assert skill_menu(app.state, 0, 360.0) is .None
+        if value.starts_with("/") { assert !ready_prompt(app.state, 0) }
+    }
+    app.state.drafts[0].field = Prompt.new("")
+    app.state.drafts[0].field.insert("/compact")
+    app.state.drafts[0].field.files.push("pending")
+    assert skill_menu(app.state, 0, 360.0) is .None
+    assert !ready_prompt(app.state, 0)
+}

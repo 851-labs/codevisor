@@ -313,6 +313,8 @@ In a connected chat with changes allowed, click the model or the settings beside
 
 Blood checks the chat, active turn, queue and available choices again before applying a setting. Another client can still make a change between the last check and the server processing the request. Blood checks the result against a fresh copy of the chat and never repeats a change automatically. If a change is unconfirmed, check the current selection before trying again.
 
+When the agent advertises compaction, type `/compact` in an empty draft without attachments. Select the command and choose Send. A **Context compacted** marker appears when the server confirms completion.
+
 In an interactive local chat, type a follow-up while the agent is working. Return and the send button steer the current turn when the selected harness has advertised support for the current account. Otherwise they queue the message. Press ⌘Return to queue explicitly. Blood uses the capabilities from model discovery without starting a probe when you open a conversation.
 
 **Queued** means the server has saved your message for later, including when it declined a steering request. **Steered** means the agent accepted the follow-up for the active turn. Both keep the composer editable. You can send another follow-up after the previous one is accepted. Each queued message keeps its own delivery status. Blood checks the agent and turn again before submitting. The server accepts prompts by session, so a question arriving between the final check and a steer can still receive that text. Choose ⌘Return when a follow-up must wait. If another client removes your queued message, Blood offers Restore draft and Dismiss after checking the conversation and the end of the turn.

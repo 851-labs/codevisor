@@ -22,6 +22,15 @@ fn work_duration(seconds: i64) -> str {
 
 fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64, history_key: str = "") {
     let colors = s.colors
+    if line.compacted && line.notice && !line.user {
+        let style = v.style(ui.Style { bg: .Some(ink(colors.separator)) })
+        v.row("compacted", ui.Box { w: .Fixed(width), h: .Fixed(22.0), gap: 12.0, align: .Center }) { mut v =>
+            v.rect("leading", ui.Box { w: .Fill, h: .Fixed(1.0), style })
+            label(mut v, "title", "Context compacted", 12.0, ui.FACE_MEDIUM, colors.secondary)
+            v.rect("trailing", ui.Box { w: .Fill, h: .Fixed(1.0), style })
+        }
+        return
+    }
     if !line.user {
         let has_work = line.seconds >= 0 || !line.detail.is_empty()
         v.col("answer", ui.Box {}) { mut v =>
