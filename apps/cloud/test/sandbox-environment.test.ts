@@ -72,6 +72,16 @@ const runner = async (owner: Awaited<ReturnType<typeof client>>, accountId: stri
   return { assign, deviceId, snapshot, token, apiKey }
 }
 
+it("keeps the machine's harness preference when saving a Cloud sign-in", async () => {
+  const { put, agree, environment } = await client()
+  await agree()
+  const preference = { key: "codex", value: { installed: true, enabled: false }, timestamp }
+  await environment.merge("harnesses", [preference])
+
+  expect((await put("sign-ins/codex", { apiKey: "test-key" })).status).toBe(200)
+  expect(await environment.entries("harnesses")).toEqual([preference])
+})
+
 it("configures both harnesses, Git and a project before pairing any machine", async () => {
   const { put, agree, headers, environment } = await client()
   const codex = { apiKey: "codex-secret", label: "Work" }
