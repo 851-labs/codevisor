@@ -48,7 +48,7 @@ priv fn loading_toggle_width(s: State) -> f32 {
 fn file_controls(s: State, mut v: ui.View<Msg>) {
     let preview = can_preview(s)
     let width = file_bar_width(s)
-    let plate = toolbar_plate(s.colors, mut v, false, 36.0)
+    let plate = toolbar_plate(s.colors, mut v, false, 36.0, s.density)
     v.stack("actions", ui.Box { w: .Fixed(width), h: .Fixed(38.0) }) { mut v =>
         plate.button(mut v, width, 38.0)
         v.row("items", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 2.5 } }) { mut v =>

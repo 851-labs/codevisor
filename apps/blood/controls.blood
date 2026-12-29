@@ -220,6 +220,7 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placemen
     let style = if placement == .Overlay { v.style(chat_titlebar(s)) } else { ui.StyleId.none() }
     let pad = ui.Insets { left, right: 7.0 }
     v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), style, pad, gap, align: .Center }) { mut v =>
+        if placement == .Overlay { titlebar_sides(s, available, mut v) }
         if !visible {
             v.spacer("traffic", .Fixed(WINDOW_BUTTONS_WIDTH - left - gap), .Fill)
             panel_button(s, mut v, .ShowSidebar)

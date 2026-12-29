@@ -46,6 +46,18 @@ fn chat_separator(s: State, mut v: ui.View<Msg>) {
 @derive(Copy, Eq) struct ChatGlass {
     scrolled: bool = false
     coverage: f32 = 0.0
+    left: f32 = 0.0
+    right: f32 = 0.0
+}
+
+fn ChatGlass.include(mut glass: ChatGlass, band: ui.Rect, image: ui.Rect) {
+    let overlap = std.num.min(image.bottom(), band.bottom()) - std.num.max(image.y, band.y)
+    let left = std.num.max(0.0, image.x - band.x)
+    let right = std.num.min(band.w, image.right() - band.x)
+    if right <= left || overlap <= 0.0 { return }
+    glass.left = if glass.coverage == 0.0 { left } else { std.num.min(glass.left, left) }
+    glass.right = std.num.max(glass.right, right)
+    glass.coverage = std.num.max(glass.coverage, overlap / CHAT_TITLEBAR)
 }
 
 fn titlebar_overlap(s: State, scene: ui.Scene<Msg>, id: ui.Id, bounds: ui.Rect, y: f32, target: f32) -> ChatGlass {
@@ -56,28 +68,80 @@ fn titlebar_overlap(s: State, scene: ui.Scene<Msg>, id: ui.Id, bounds: ui.Rect, 
     if nodes.images.is_empty() { return result }
     let .Some(start) = nodes.find(id) else { return result }
     let end = nodes.end[start.to_u64()]
-    let top = bounds.y + target - y
+    let band = ui.Rect.new(bounds.x, bounds.y + target - y, bounds.w, CHAT_TITLEBAR)
     for item in nodes.images {
         if item.node < start { continue }
         if item.node >= end { break }
         let i = item.node.to_u64()
         if i >= shown.presented.len() || i >= shown.id.len() || shown.id[i] != nodes.id[i] { continue }
-        let frame = shown.presented[i]
-        let overlap = std.num.min(frame.bottom(), top + CHAT_TITLEBAR) - std.num.max(frame.y, top)
-        result.coverage = std.num.max(result.coverage, overlap / CHAT_TITLEBAR)
-        if result.coverage >= 1.0 { break }
+        result.include(band, shown.presented[i])
+        if result.coverage == 1.0 && result.left <= 0.0 && result.right >= bounds.w { break }
     }
     result
 }
 
+fn ChatGlass.media(glass: ChatGlass) -> f32 {
+    let fraction = std.num.clamp(glass.coverage * 2.0, 0.0, 1.0)
+    fraction * fraction * (3.0 - 2.0 * fraction)
+}
+
+fn ChatGlass.same_material(glass: ChatGlass, other: ChatGlass) -> bool {
+    if glass.scrolled != other.scrolled { return false }
+    !std.os.macos() || (glass.media() == other.media() && glass.left == other.left && glass.right == other.right)
+}
+
+fn titlebar_tint(dark: bool, media: f32) -> f32 {
+    if !std.os.macos() { return 0.95 }
+    if dark { 0.90 - 0.12 * media } else { 0.78 - 0.44 * media }
+}
+
+fn ChatGlass.backdrop(glass: ChatGlass, c: Palette) -> u32 {
+    if std.os.macos() && c.dark && glass.scrolled { c.glass } else { c.surface }
+}
+
 fn chat_titlebar(s: State) -> ui.Style {
-    let fraction = std.num.min(1.0, s.titlebar.coverage * 2.0)
-    let media = fraction * fraction * (3.0 - 2.0 * fraction)
-    let tint = if !std.os.macos() { 0.95 } else if s.colors.dark { 0.90 - 0.12 * media }
-        else { 0.69 - 0.335 * media }
-    ui.Style {
-        overlay: true, blocks_input: true, frost: 1.0 - media * 0.12
-        bg: .Some(ui.Color.from_rgb(s.colors.surface, tint))
+    let media = s.titlebar.media()
+    let tint = titlebar_tint(s.colors.dark, media)
+    let surface = s.titlebar.backdrop(s.colors)
+    let style = ui.Style {
+        overlay: true, blocks_input: true, frost: 1.0
+        bg: .Some(ui.Color.from_rgb(surface, tint))
+    }
+    if std.os.macos() && !s.colors.dark {
+        let edge = 0.17 * (1.0 - media)
+        style.gradient = .Some(ui.Gradient {
+            from: ui.Color.from_rgb(surface, tint - edge)
+            to: ui.Color.from_rgb(surface, tint + edge)
+            vertical: true
+        })
+    }
+    style
+}
+
+fn titlebar_sides(s: State, width: f32, mut v: ui.View<Msg>) {
+    let glass = s.titlebar
+    if !std.os.macos() || glass.coverage <= 0.0 || glass.right <= glass.left { return }
+    let base = titlebar_tint(s.colors.dark, glass.media())
+    let alpha = (titlebar_tint(s.colors.dark, 0.0) - base) / (1.0 - base)
+    let color = ui.Color.from_rgb(glass.backdrop(s.colors), alpha)
+    titlebar_side(mut v, 0.0, std.num.min(width, glass.left), false, color)
+    titlebar_side(mut v, glass.right, width - glass.right, true, color)
+}
+
+priv fn titlebar_side(mut v: ui.View<Msg>, origin: f32, width: f32, trailing: bool, color: ui.Color) {
+    if width <= 0.0 { return }
+    let feather = std.num.min(32.0, width)
+    let start = if trailing { origin } else { origin + width - feather }
+    if width > feather {
+        let x = if trailing { origin + feather } else { origin }
+        let at = ui.Rect.new(x, 0.0, width - feather, CHAT_TITLEBAR)
+        let _ = v.paint_rect(ui.PaintRect { at, fill: color })
+    }
+    for i in 0..8 {
+        let offset = i.to_f32() / 8.0
+        let fraction = if trailing { offset + 0.0625 } else { 0.9375 - offset }
+        let at = ui.Rect.new(start + feather * offset, 0.0, feather / 8.0, CHAT_TITLEBAR)
+        let _ = v.paint_rect(ui.PaintRect { at, fill: color.scale_alpha(fraction) })
     }
 }
 

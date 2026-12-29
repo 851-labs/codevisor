@@ -225,16 +225,95 @@ test "Chat glass changes with the actual image crossing the toolbar in both dire
 }
 
 test "Chat glass eases into media coverage and stays stable beyond half the title bar" {
-    let s = State {}
-    let text = chat_titlebar(s).frost
-    s.titlebar.coverage = 0.125
-    let first = chat_titlebar(s).frost
-    s.titlebar.coverage = 0.25
-    let middle = chat_titlebar(s).frost
-    s.titlebar.coverage = 0.5
-    let image = chat_titlebar(s).frost
-    s.titlebar.coverage = 1.0
-    assert image == chat_titlebar(s).frost
-    assert image < middle && middle < first && first < text
-    assert text - first < first - middle
+    let glass = ChatGlass { scrolled: true }
+    let text = glass.media()
+    assert !glass.same_material(ChatGlass {})
+    glass.coverage = 0.125
+    let first = glass.media()
+    glass.coverage = 0.25
+    let middle = glass.media()
+    glass.coverage = 0.5
+    let image = glass.media()
+    assert glass.same_material(ChatGlass { scrolled: true, coverage: 1.0 })
+    assert text == 0.0 && image == 1.0
+    assert text < first && first < middle && middle < image
+    assert first - text < middle - first
+}
+
+test "Chat glass never blends the sharp image back into a blurred header" {
+    for dark in [false, true] {
+        let s = State { colors: palette(dark) }
+        for coverage in [0.0f32, 0.125f32, 0.25f32, 0.5f32, 1.0f32] {
+            s.titlebar = ChatGlass { scrolled: true, coverage }
+            let style = chat_titlebar(s)
+            assert style.overlay && style.blocks_input
+            assert style.frost == 1.0
+        }
+    }
+}
+
+test "Chat glass changes the dark backdrop as soon as the history scrolls" {
+    let s = State { colors: palette(true) }
+    let resting = chat_titlebar(s)
+    s.titlebar.scrolled = true
+    let raised = chat_titlebar(s)
+    if std.os.macos() {
+        assert resting.bg == .Some(ui.Color.from_rgb(s.colors.surface, 0.9))
+        assert raised.bg == .Some(ui.Color.from_rgb(s.colors.glass, 0.9))
+    } else {
+        assert raised.bg == resting.bg
+    }
+}
+
+test "Chat glass clips image coverage to the title bar and its horizontal edges" {
+    let band = ui.Rect.new(270.0, 20.0, 530.0, CHAT_TITLEBAR)
+    let glass = ChatGlass { scrolled: true }
+    glass.include(band, ui.Rect.new(70.0, 20.0, 200.0, 52.0))
+    glass.include(band, ui.Rect.new(800.0, 40.0, 50.0, 80.0))
+    glass.include(band, ui.Rect.new(290.0, 72.0, 90.0, 90.0))
+    assert glass == ChatGlass { scrolled: true }
+    glass.include(band, ui.Rect.new(230.0, 59.0, 180.0, 70.0))
+    assert glass.left == 0.0 && glass.right == 140.0
+    assert glass.coverage == 0.25
+    let before = glass
+    glass.include(band, ui.Rect.new(720.0, 59.0, 120.0, 30.0))
+    assert glass.left == 0.0 && glass.right == 530.0
+    assert glass.coverage == 0.25
+    assert glass.same_material(before) == !std.os.macos()
+    glass.include(band, ui.Rect.new(460.0, 10.0, 80.0, 80.0))
+    assert glass.coverage == 1.0
+}
+
+test "Chat glass restores text contrast on both sides without painting across a photo" {
+    for dark in [false, true] {
+        let s = find_chat_fixture("An image crosses the title bar")
+        s.colors = palette(dark)
+        s.titlebar = ChatGlass { scrolled: true, coverage: 1.0, left: 300.0, right: 500.0 }
+        let scene = ui.Scene.new<Msg>(820.0, 620.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let decl = scene.slab.v.decl
+        let id = content_id().child("main").child("header")
+        let .Some(header) = decl.find(id) else { assert false; return }
+        let .Some(base) = appearance_node(scene, id).bg else { assert false; return }
+        let first = false
+        let last = false
+        let edge = 0.0f32
+        for paint in decl.paints {
+            if paint.node != header { continue }
+            let at = paint.mark.at
+            assert at.right() <= 300.0 || at.x >= 500.0
+            assert at.y == 0.0 && at.h == CHAT_TITLEBAR
+            let alpha = paint.mark.fill.a
+            if at.x == 0.0 || at.right() == 820.0 {
+                assert (base.a + (1.0 - base.a) * alpha - titlebar_tint(dark, 0.0)).abs() < 0.0001
+                if at.x == 0.0 { first = true } else { last = true }
+                edge = alpha
+            }
+            if at.right() == 300.0 || at.x == 500.0 {
+                assert alpha > 0.0 && alpha < edge
+            }
+        }
+        assert first == std.os.macos() && last == std.os.macos()
+    }
 }
