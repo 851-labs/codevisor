@@ -40,6 +40,10 @@ fn capture_pieces(s: State, files: Vec<str>, strip: ui.Id, scene: ui.Scene<Msg>)
     move pieces
 }
 
+fn SendPieces.promote(mut pieces: SendPieces, route: str, ticket: str) {
+    if pieces.ticket == ticket { pieces.route = route.clone() }
+}
+
 fn SendPieces.measure_strip(mut pieces: SendPieces, strip: ui.Id, scene: ui.Scene<Msg>) {
     for i in 0..pieces.cards.len() {
         let id = strip.child(pieces.cards[i].id)

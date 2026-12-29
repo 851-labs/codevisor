@@ -1,0 +1,193 @@
+namespace codevisor
+
+const LAUNCH_ACCEPTED_MS: u64 = 140
+const LAUNCH_IN_FLIGHT_MS: u64 = 180
+const LAUNCH_SETTLED_MS: u64 = 900
+
+struct LaunchChat {
+    route: str
+    index: u64
+    first_line: str
+}
+
+test "launch handoff keeps the New Chat flight and focused follow-up through the first page" {
+    let chat = LaunchChat { route: "session", index: 0, first_line: "First 🌱" }
+    for arrival in [LAUNCH_IN_FLIGHT_MS, LAUNCH_SETTLED_MS] {
+        let app = SendingTest { s: new_composer() }
+        app.expect_launch_handoff(chat, start_result(), arrival)
+    }
+}
+
+test "launch handoff keeps the split Side Chat flight and follow-up without touching the main draft" {
+    let chat = LaunchChat { route: "created", index: 1, first_line: "Hello" }
+    for arrival in [LAUNCH_IN_FLIGHT_MS, LAUNCH_SETTLED_MS] {
+        let app = SendingTest { s: side_sample(.Right) }
+        select_model(mut app.s, Choice { provider: 0, model: 0 })
+        app.s.drafts[1].field.insert("Hello\nline two")
+        app.expect_launch_handoff(chat, side_result(), arrival)
+        assert app.s.drafts[0].field.value() == "Unsent draft"
+    }
+}
+
+priv fn SendingTest.expect_launch_handoff(mut app: SendingTest, chat: LaunchChat, move result: Reply, arrival: u64) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+
+    let page = chat.first_page(result.ticket)
+    app.submit_launch(requests, replies)
+    let before = app.launch_bubble(chat)
+    app.receive_launch(requests, replies, move result, LAUNCH_ACCEPTED_MS)
+    assert requests.try_recv() is .Ok(route) && route == chat.route
+    app.expect_accepted_launch(chat, page.confirmed, before)
+
+    let flight = app.before_launch_page(chat, arrival, before)
+    app.receive_launch(requests, replies, move page, arrival)
+    app.expect_launch_page(chat, flight)
+}
+
+fn LaunchChat.first_page(chat: LaunchChat, ticket: str) -> Reply {
+    let line = Line { user: true, text: "${chat.first_line}\nline two", message: "sent", outgoing: ticket.clone() }
+    Reply { route: chat.route.clone(), ok: true, confirmed: ticket.clone(), following: true, lines: [move line] }
+}
+
+fn SendingTest.submit_launch(mut app: SendingTest, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) {
+    app.submit()
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(request) && request.starts_with("@launch:")
+    assert app.s.opening is .Some(o) && o.stage == .Sending
+
+    app.scene.input_with(mut app.s, .Commit { text: "Follow up" }, draw, on)
+    app.update(LAUNCH_ACCEPTED_MS)
+    assert launch_field(app.s, app.s.active_draft).value() == "Follow up"
+    assert appearance_node(app.scene, center_id().child("opening").child("prompt")).opacity == 0.0
+}
+
+fn SendingTest.receive_launch(mut app: SendingTest, requests: std.sync.Channel<str>,
+                                   replies: std.sync.Channel<Reply>, move reply: Reply, now: u64) {
+    assert replies.try_send(move reply) is .Ok
+    let focused = app.scene.focused()
+    ui.dispatch_with(mut app.scene, mut app.s, .Poll, draw, |mut s, move msg, move cmds| {
+        let next = on(mut s, move msg, move cmds)
+        read_views(mut s, requests, replies, true, mut next, focused)
+        move next
+    })
+    app.update(now)
+}
+
+priv fn SendingTest.launch_bubble(app: SendingTest, chat: LaunchChat) -> ui.Rect {
+    let id = sending_id()
+    assert app.s.sending is .Some(send) && send.motion.phase is .Flying { at, .. } && at == 100
+    let .Some(bubble) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert declared_text(app.scene, id.child("body-0")) == chat.first_line
+    assert declared_text(app.scene, id.child("body-1")) == "line two"
+    bubble
+}
+
+priv fn SendingTest.expect_accepted_launch(app: SendingTest, chat: LaunchChat, ticket: str, before: ui.Rect) {
+    assert app.s.opening is .None && app.s.reader.pending && app.s.reader.wanted == chat.route
+    assert app.s.active_draft == .Some(chat.index)
+    assert app.s.drafts[chat.index].delivery is .Some(out) && out.progress == .Accepted && out.request.ticket == ticket
+    expect_flight_rect(app.launch_bubble(chat), before)
+    app.expect_launch_composer(chat)
+}
+
+fn SendingTest.expect_launch_composer(app: SendingTest, chat: LaunchChat) {
+    let id = draft_id(.Some(chat.index))
+    assert app.s.drafts[chat.index].field.value() == "Follow up"
+    assert app.scene.rect_of(id) is .Some
+    assert declared_text(app.scene, id) == "Follow up"
+    assert app.scene.focused() == id
+}
+
+priv fn SendingTest.before_launch_page(mut app: SendingTest, chat: LaunchChat, arrival: u64, before: ui.Rect) -> Option<ui.Rect> {
+    app.update(LAUNCH_IN_FLIGHT_MS)
+    let moving = app.launch_bubble(chat)
+    assert moving.y < before.y
+    if arrival == LAUNCH_IN_FLIGHT_MS { return .Some(moving) }
+
+    app.update(arrival)
+    assert app.scene.rect_of(sending_id()) is .None
+    .None
+}
+
+priv fn SendingTest.expect_launch_page(mut app: SendingTest, chat: LaunchChat, flight: Option<ui.Rect>) {
+    let history = history_id(chat.route)
+    let row = history.index(0)
+    assert app.s.drafts[chat.index].delivery is .None
+    assert app.scene.rect_of(center_id().child("opening")) is .None
+    assert app.scene.rect_of(history.child("outgoing")) is .None && app.scene.rect_of(history.index(1)) is .None
+    app.expect_launch_composer(chat)
+
+    if flight is .Some(moving) {
+        expect_flight_rect(app.launch_bubble(chat), moving)
+        assert appearance_node(app.scene, row).opacity == 0.0
+        app.update(LAUNCH_SETTLED_MS)
+    }
+    assert app.s.sending is .None && app.scene.rect_of(sending_id()) is .None
+    assert appearance_node(app.scene, row).opacity == 1.0
+    assert declared_text(app.scene, row.child("bubble").child("body-0-0")) == chat.first_line
+    assert declared_text(app.scene, row.child("bubble").child("body-1-0")) == "line two"
+}
+
+test "an accepted launch keeps its model and accepts edits without enabling another Send during the first read" {
+    for reduced in [false, true] {
+        let app = SendingTest { s: new_composer() }
+        app.s.pulse.reduced = reduced
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        app.submit()
+        let cmds = ui.Cmds.new<Msg>()
+        read_views(mut app.s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(route) && route.starts_with("@launch:")
+        app.receive_launch(requests, replies, start_result(), 140)
+        assert requests.try_recv() is .Ok(route) && route == "session"
+        assert app.s.reader.pending && app.s.reader.reply is .None
+        let id = draft_id(.Some(0))
+        assert app.scene.focused() == id
+        let history = history_id("session")
+        let local = history.child("outgoing")
+        let bubble = piece_rect(app.scene, local.child("bubble"))
+        assert (app.scene.rect_of(sending_id()) is .None) == reduced
+        assert appearance_node(app.scene, local).opacity == if reduced { 1.0 } else { 0.0 }
+
+        app.scene.input_with(mut app.s, .Commit { text: "Already typing" }, draw, on)
+        app.scene.input_with(mut app.s, .Key { key: .Enter }, draw, on)
+        app.update(150)
+        assert app.s.drafts[0].field.value() == "Already typing" && app.s.flight is .None
+        assert composer_ticket(app.s).is_empty() && requests.try_recv() is .Err
+        let model = center_id().child("draft-0").child("card").child("content").child("tools").child("model")
+        assert declared_text(app.scene, model.child("label")) == "Rain"
+        assert app.scene.control(model) is .None
+
+        let chat = LaunchChat { route: "session", index: 0, first_line: "First 🌱" }
+        app.receive_launch(requests, replies, chat.first_page("first"), 175)
+        assert app.scene.focused() == id && declared_text(app.scene, id) == "Already typing"
+        assert app.scene.rect_of(local) is .None
+        expect_flight_rect(piece_rect(app.scene, history.index(0).child("bubble")), bubble)
+        assert (app.scene.rect_of(sending_id()) is .None) == reduced
+    }
+}
+
+test "leaving an accepted launch drops the flight and a delayed page cannot claim focus" {
+    let app = SendingTest { s: new_composer() }
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    app.submit_launch(requests, replies)
+    app.receive_launch(requests, replies, start_result(), 140)
+    assert requests.try_recv() is .Ok(route) && route == "session"
+    let _ = on(mut app.s, .Workspace { id: "previous", tab: .None }, ui.Cmds.new<Msg>())
+    app.update(145)
+    assert app.s.sending is .None && app.scene.rect_of(sending_id()) is .None
+    let chat = LaunchChat { route: "session", index: 0, first_line: "First 🌱" }
+    app.receive_launch(requests, replies, chat.first_page("first"), 170)
+    assert app.s.workspace == .Some(0) && app.s.active_draft is .None
+    assert app.scene.focused() != draft_id(.Some(0)) && app.scene.rect_of(history_id("session")) is .None
+    assert app.s.drafts[0].field.value() == "Follow up" && app.s.drafts[0].delivery is .Some
+}

@@ -1,0 +1,264 @@
+namespace codevisor
+
+priv struct PhotoLaunch {
+    app: SendingTest
+    chat: LaunchChat
+    acceptance: Reply
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+@derive(Copy) priv struct LaunchPhotoFrame {
+    bubble: ui.Rect
+    first: ui.Rect
+    second: ui.Rect
+}
+
+test "New Chat and Side Chat keep both photos and the caption moving through acceptance and early confirmation" {
+    for side in [false, true] {
+        let launch = photo_launch(side)
+        defer close_photo_launch(move launch)
+        let moving = launch.accept_photos()
+        let page = launch.photo_page(launch.acceptance.ticket)
+        launch.receive_page(move page, LAUNCH_IN_FLIGHT_MS)
+
+        let row = history_id(launch.chat.route).index(0)
+        assert appearance_node(launch.app.scene, row).opacity == 0.0
+        launch.photo_flight().expect_same_frame(moving)
+        launch.app.update(BEFORE_ATTACHMENT_HANDOFF)
+        let _ = launch.photo_flight()
+        launch.app.update(LAUNCH_SETTLED_MS)
+        launch.expect_delivered_photos()
+    }
+}
+
+test "New Chat and Side Chat show the first caption and both photos after landing while history is delayed" {
+    for side in [false, true] {
+        let launch = photo_launch(side)
+        defer close_photo_launch(move launch)
+        let _ = launch.accept_photos()
+        launch.app.update(LAUNCH_SETTLED_MS)
+        launch.expect_local_photos()
+
+        let page = launch.photo_page(launch.acceptance.ticket)
+        launch.receive_page(move page, LAUNCH_SETTLED_MS)
+        launch.expect_delivered_photos()
+    }
+}
+
+test "stale history and another session's confirmation cannot claim a new main or side chat's photos" {
+    for side in [false, true] {
+        let launch = photo_launch(side)
+        defer close_photo_launch(move launch)
+        let _ = launch.accept_photos()
+        let waiting = Reply { route: launch.chat.route.clone(), ok: true, cursor: 2 }
+        launch.receive_page(move waiting, LAUNCH_SETTLED_MS)
+        launch.expect_local_photos()
+
+        let stale = launch.photo_page(launch.acceptance.ticket)
+        stale.cursor = 1
+        launch.refresh_photos(move stale)
+        launch.expect_local_photos()
+
+        let foreign = launch.photo_page(launch.acceptance.ticket)
+        foreign.route = "another-session"
+        launch.refresh_photos(move foreign)
+        launch.expect_local_photos()
+
+        let page = launch.photo_page(launch.acceptance.ticket)
+        launch.refresh_photos(move page)
+        launch.expect_delivered_photos()
+    }
+}
+
+test "a different ticket with the same caption and filenames gets neither launch photo" {
+    for side in [false, true] {
+        let launch = photo_launch(side)
+        defer close_photo_launch(move launch)
+        let moving = launch.accept_photos()
+        let other = launch.photo_page("another-send")
+        other.cursor = 2
+        launch.receive_page(move other, LAUNCH_IN_FLIGHT_MS)
+        launch.photo_flight().expect_same_frame(moving)
+
+        let history = history_id(launch.chat.route)
+        let user = history.index(0).child("user")
+        assert appearance_node(launch.app.scene, history.index(0)).opacity == 1.0
+        for id in ["uploaded-a", "uploaded-b"] {
+            assert launch.app.scene.rect_of(user.child(id)) is .Some
+            assert launch.app.scene.rect_of(user.child(id).child("picture")) is .None
+        }
+        launch.app.update(LAUNCH_SETTLED_MS)
+        launch.expect_photo_row(history.child("outgoing"), "local-a", "local-b")
+
+        let page = launch.photo_page(launch.acceptance.ticket)
+        launch.refresh_photos(move page)
+        launch.expect_delivered_photos()
+    }
+}
+
+priv fn photo_launch(side: bool) -> PhotoLaunch {
+    if side {
+        let s = side_sample(.Right)
+        select_model(mut s, Choice { provider: 0, model: 0 })
+        s.drafts[1].field.insert("Hello\nline two")
+        let chat = LaunchChat { route: "created", index: 1, first_line: "Hello" }
+        return PhotoLaunch { app: SendingTest { s: move s }, chat: move chat, acceptance: side_result() }
+    }
+    let chat = LaunchChat { route: "session", index: 0, first_line: "First 🌱" }
+    PhotoLaunch { app: SendingTest { s: new_composer() }, chat: move chat, acceptance: start_result() }
+}
+
+priv fn close_photo_launch(move launch: PhotoLaunch) {
+    std.sync.Channel.release(move launch.requests)
+    std.sync.Channel.release(move launch.replies)
+}
+
+priv fn PhotoLaunch.accept_photos(mut launch: PhotoLaunch) -> LaunchPhotoFrame {
+    let target = launch.app.s.active_draft
+    let first = SelectedFile { id: "local-a", name: "view.png", width: 320, height: 80 }
+    let second = SelectedFile { id: "local-b", name: "view.png", width: 320, height: 96 }
+    assert attach_card(mut launch.app.s, target, move first)
+    assert attach_card(mut launch.app.s, target, move second)
+    launch.app.s.attachments.cards[0].image = ui.ImageId { raw: 7u32 }
+    launch.app.s.attachments.cards[1].image = ui.ImageId { raw: 9u32 }
+    launch.app.submit_launch(launch.requests, launch.replies)
+
+    let before = launch.photo_flight()
+    launch.app.receive_launch(launch.requests, launch.replies, launch.acceptance.clone(), LAUNCH_ACCEPTED_MS)
+    launch.photo_flight().expect_same_frame(before)
+    launch.app.expect_launch_composer(launch.chat)
+
+    launch.app.update(LAUNCH_IN_FLIGHT_MS)
+    let moving = launch.photo_flight()
+    assert moving.bubble.y < before.bubble.y
+    assert moving.first.y < before.first.y && moving.second.y < before.second.y
+    moving
+}
+
+priv fn PhotoLaunch.photo_page(launch: PhotoLaunch, ticket: str) -> Reply {
+    let page = launch.chat.first_page(ticket)
+    page.cursor = 3
+    page.lines[0].files = [
+        ChatFile { id: "uploaded-a", name: "view.png", image: true },
+        ChatFile { id: "uploaded-b", name: "view.png", image: true }
+    ]
+    move page
+}
+
+priv fn PhotoLaunch.receive_page(mut launch: PhotoLaunch, move page: Reply, now: u64) {
+    assert launch.requests.try_recv() is .Ok(route) && route == launch.chat.route
+    launch.app.receive_launch(launch.requests, launch.replies, move page, now)
+}
+
+priv fn PhotoLaunch.refresh_photos(mut launch: PhotoLaunch, move page: Reply) {
+    let generation = launch.app.s.generation
+    let cmds = on(mut launch.app.s, .CheckChat { generation }, ui.Cmds.new<Msg>())
+    read_views(mut launch.app.s, launch.requests, launch.replies, false, mut cmds)
+    launch.receive_page(move page, LAUNCH_SETTLED_MS)
+}
+
+priv fn PhotoLaunch.photo_flight(launch: PhotoLaunch) -> LaunchPhotoFrame {
+    let scene = launch.app.scene
+    let bubble = sending_id()
+    assert declared_text(scene, bubble.child("body-0")) == launch.chat.first_line
+    assert declared_text(scene, bubble.child("body-1")) == "line two"
+    assert activity_opacity(scene, bubble) == 1.0
+    LaunchPhotoFrame {
+        bubble: piece_rect(scene, bubble)
+        first: flying_launch_photo(scene, "local-a", 7u32)
+        second: flying_launch_photo(scene, "local-b", 9u32)
+    }
+}
+
+priv fn flying_launch_photo(scene: ui.Scene<Msg>, key: str, texture: u32) -> ui.Rect {
+    let card = flight_card(key)
+    let _ = expect_launch_picture(scene, card.child("crop").child("picture"), texture)
+    piece_rect(scene, card)
+}
+
+priv fn LaunchPhotoFrame.expect_same_frame(frame: LaunchPhotoFrame, before: LaunchPhotoFrame) {
+    expect_flight_rect(frame.bubble, before.bubble)
+    expect_flight_rect(frame.first, before.first)
+    expect_flight_rect(frame.second, before.second)
+}
+
+priv fn PhotoLaunch.expect_local_photos(launch: PhotoLaunch) {
+    let scene = launch.app.scene
+    let picture = visible_launch_picture(scene, 7u32)
+    let row = for id in scene.slab.v.decl.id {
+        if id.child("local-a").child("picture") == picture { break id }
+    } else { assert false; return }
+    launch.expect_photo_row(row, "local-a", "local-b")
+}
+
+priv fn PhotoLaunch.expect_delivered_photos(launch: PhotoLaunch) {
+    let scene = launch.app.scene
+    let history = history_id(launch.chat.route)
+    assert scene.rect_of(center_id().child("opening")) is .None
+    assert scene.rect_of(history.child("outgoing")) is .None && scene.rect_of(history.index(1)) is .None
+    launch.expect_photo_row(history.index(0).child("user"), "uploaded-a", "uploaded-b")
+    launch.app.expect_launch_composer(launch.chat)
+}
+
+priv fn PhotoLaunch.expect_photo_row(launch: PhotoLaunch, row: ui.Id, first: str, second: str) {
+    let scene = launch.app.scene
+    assert scene.rect_of(sending_id()) is .None
+    assert scene.rect_of(flight_card("local-a")) is .None && scene.rect_of(flight_card("local-b")) is .None
+    let bubble = row.child("bubble")
+    assert activity_opacity(scene, bubble) == 1.0
+    assert declared_text(scene, bubble.child("body-0-0")) == launch.chat.first_line
+    assert declared_text(scene, bubble.child("body-1-0")) == "line two"
+    let a = expect_launch_picture(scene, row.child(first).child("picture"), 7u32)
+    let b = expect_launch_picture(scene, row.child(second).child("picture"), 9u32)
+    assert a.bottom() <= b.y && b.bottom() <= piece_rect(scene, bubble).y
+}
+
+priv fn expect_launch_picture(scene: ui.Scene<Msg>, id: ui.Id, texture: u32) -> ui.Rect {
+    assert visible_launch_picture(scene, texture) == id
+    let rect = piece_rect(scene, id)
+    assert rect.w > 0.0 && rect.h > 0.0
+    rect
+}
+
+priv fn visible_launch_picture(scene: ui.Scene<Msg>, texture: u32) -> ui.Id {
+    let decl = scene.slab.v.decl
+    let visible = Option<ui.Id>.None
+    for item in decl.images {
+        if item.image.raw != texture { continue }
+        let id = decl.id[item.node.to_u64()]
+        let opacity = activity_opacity(scene, id)
+        if opacity == 0.0 { continue }
+        assert visible is .None && opacity == 1.0
+        visible = .Some(id)
+    }
+    let .Some(id) = visible else { assert false; return ui.Id.none() }
+    id
+}
+
+test "a photo-only launch anchors on the first visible image without inventing a text bubble" {
+    let launch = photo_launch(false)
+    defer close_photo_launch(move launch)
+    launch.app.s.draft = Prompt {}
+    let file = SelectedFile { id: "local-a", name: "view.png", width: 320, height: 80 }
+    assert attach_card(mut launch.app.s, .None, move file)
+    launch.app.s.attachments.cards[0].image = ui.ImageId { raw: 7u32 }
+    launch.app.submit_launch(launch.requests, launch.replies)
+    let before = flying_launch_photo(launch.app.scene, "local-a", 7u32)
+    launch.app.receive_launch(launch.requests, launch.replies, launch.acceptance.clone(), LAUNCH_ACCEPTED_MS)
+    expect_flight_rect(flying_launch_photo(launch.app.scene, "local-a", 7u32), before)
+    assert launch.app.scene.rect_of(sending_id()) is .None
+    let line = Line {
+        user: true, text: "", message: "sent", outgoing: launch.acceptance.ticket.clone()
+        files: [ChatFile { id: "uploaded-a", name: "view.png", image: true }]
+    }
+    let page = Reply { route: launch.chat.route.clone(), ok: true, confirmed: launch.acceptance.ticket.clone(), lines: [move line] }
+    launch.receive_page(move page, LAUNCH_IN_FLIGHT_MS)
+    let moving = flying_launch_photo(launch.app.scene, "local-a", 7u32)
+    assert moving.y < before.y && launch.app.scene.rect_of(sending_id()) is .None
+    launch.app.update(LAUNCH_SETTLED_MS)
+    let row = history_id(launch.chat.route).index(0).child("user")
+    let _ = expect_launch_picture(launch.app.scene, row.child("uploaded-a").child("picture"), 7u32)
+    assert launch.app.scene.rect_of(row.child("bubble")) is .None
+    launch.app.expect_launch_composer(launch.chat)
+}

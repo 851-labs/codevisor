@@ -1,0 +1,117 @@
+namespace codevisor
+
+fn launch_shadow(c: Palette) -> ui.Style {
+    ui.Style {
+        overlay: true, blocks_input: false, radius: CARD_RADIUS
+        bg: .Some(ui.Color.from_rgb(c.surface, 0.01))
+        shadow_blur: 12.0, shadow_dy: 6.0, shadow_alpha: if c.dark { 0.11 } else { 0.093 }
+    }
+}
+
+priv fn launch_glass(c: Palette, density: f32, capsule: bool) -> ui.Style {
+    let style = glass_composer(c)
+    style.radius = if capsule { LAUNCH_OPTIONS_HEIGHT * 0.5 } else { CARD_RADIUS }
+    if capsule { style.glass = .Pill }
+    let pixel = 1.0 / std.num.max(1.0, density)
+    if c.dark {
+        style.bg = .Some(ui.Color.from_rgb(c.card, 0.99))
+        style.border = .Some(ui.Color.from_rgb(c.composer_icon, 0.31))
+        style.glass_rim = .Some(ui.GlassRim { width: pixel, glow_spread: 6.0, glow: 0.022, sheen: 0.14, corner: 0.14 })
+    } else {
+        style.glass_rim = .Some(ui.GlassRim { width: pixel, sheen: 0.28, corner: 0.14 })
+    }
+    style
+}
+
+fn launch_surface(s: State, face: ui.Rect, mut v: ui.View<Msg>) {
+    let glass = v.style(launch_glass(s.colors, s.density, false))
+    v.rect("glass", ui.Box { h: .Fill, style: glass })
+    if !s.colors.dark { glass_lighting(s.colors, face, s.density, mut v) }
+}
+
+fn chip_feedback(c: Palette, key: str, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        corners: .Capsule, focus_for: v.scope_id().child(key)
+        hover_bg: .Some(ui.Color.from_rgb(c.label, 0.06)), pressed_opacity: .Some(0.8)
+    })
+}
+
+priv fn launch_rule(c: Palette, key: str, hidden: bool, mut v: ui.View<Msg>) {
+    let color = if hidden { ui.Color.clear() } else { ink(c.divider) }
+    let style = v.style(ui.Style { bg: .Some(color) })
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style })
+}
+
+priv const RUN_INSET: f32 = 2.0
+priv const RUN_PAD: f32 = 5.0
+priv const RUN_ICON: f32 = 16.0
+priv const MACHINE_ICON: f32 = 17.0
+priv const RUN_GAP: f32 = 5.0
+priv const RUN_FIXED: f32 = 2.0 * RUN_PAD + RUN_ICON + RUN_GAP
+
+@derive(Copy) priv struct RunWidths {
+    machine: f32 = 0.0
+    project: f32
+    location: f32 = 0.0
+}
+
+priv fn run_widths(s: State, width: f32, name: str, machine: bool, location: bool, mut v: ui.View<Msg>) -> RunWidths {
+    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let space = ui.nonneg_f32(width - 2.0 * RUN_INSET - RUN_FIXED)
+    let location_width = 0.0f32
+    if machine { space = ui.nonneg_f32(space - RUN_FIXED - (MACHINE_ICON - RUN_ICON) - 1.0) }
+    if location {
+        space = ui.nonneg_f32(space - RUN_FIXED - 1.0)
+        let preferred = std.f32.ceil(v.measure_text(location_title(wants_worktree(s)), font))
+        let reserve = if machine { 2.0 } else { 1.0 }
+        location_width = std.num.min(preferred, ui.nonneg_f32(space - reserve * v.measure_text("…", font)))
+        space -= location_width
+    }
+    let project = std.f32.ceil(v.measure_text(name, font))
+    let host = 0.0f32
+    if machine {
+        let natural = std.f32.ceil(v.measure_text(s.navigation.machine, font))
+        host = std.num.min(natural, std.num.max(std.f32.floor(space * 0.5), space - project))
+    }
+    RunWidths { machine: host, project: std.num.min(project, space - host), location: location_width }
+}
+
+fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
+    let location = git_project(s) is .Some
+    let machine = s.navigation.has_sandbox_choices && !s.navigation.machine.is_empty()
+    let name = if s.project is .Some(i) { s.navigation.projects[i].name } else { "No project" }
+    let widths = run_widths(s, width, name, machine, location, mut v)
+    let c = s.colors
+    let style = v.style(launch_glass(c, s.density, true))
+    let pad = ui.Insets.xy(RUN_INSET, 0.0)
+    v.row("options", ui.Box { w: .Hug, h: .Fixed(LAUNCH_OPTIONS_HEIGHT), align: .Center, pad, style }) { mut v =>
+        let project = v.is_hovered(v.scope_id().child("project"))
+        if machine {
+            let chip = run_box(widths.machine + MACHINE_ICON - RUN_ICON, ui.StyleId.none())
+            v.row("machine-choice", chip) { mut v =>
+                symbol(mut v, "machine", s.navigation.symbol, 12.0, MACHINE_ICON, c.composer_icon)
+                truncated(mut v, "host", s.navigation.machine, 12.0, ui.FACE_REGULAR, widths.machine, c.label)
+            }
+            launch_rule(c, "rule", project, mut v)
+        }
+        let chip = run_box(widths.project, chip_feedback(c, "project", mut v))
+        v.row("project", chip) { mut v =>
+            v.on_click(.Open { menu: .Projects })
+            v.describe_click_label("Project")
+            symbol(mut v, "folder", project_symbol(s.project), 12.0, RUN_ICON, c.composer_icon)
+            truncated(mut v, "name", name, 12.0, ui.FACE_REGULAR, widths.project, c.label)
+        }
+        if location {
+            let hovered = project || v.is_hovered(v.scope_id().child("location"))
+            launch_rule(c, "location-rule", hovered, mut v)
+            location_button(s, widths.location, mut v)
+        }
+    }
+}
+
+priv fn run_box(width: f32, style: ui.StyleId) -> ui.Box {
+    ui.Box {
+        w: .Fixed(RUN_FIXED + width), h: .Fixed(26.0), gap: RUN_GAP
+        align: .Center, pad: ui.Insets.xy(RUN_PAD, 0.0), style
+    }
+}

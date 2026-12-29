@@ -1,0 +1,71 @@
+namespace codevisor
+
+test "launch glass keeps the composer and run picker in two distinct frosted surfaces" {
+    for size in launch_viewports() {
+        for dark in [false, true] {
+            let s = launch_sample()
+            s.colors = palette(dark)
+            let app = launch_scene(size, move s)
+            let card = app.rect(launch_root().child("card"))
+            let options = app.rect(launch_root().child("options"))
+            let slab = app.scene.slab
+            let frame = ui.engine.FrameBuffers.empty()
+            frame.ensure_for(slab.v.decl, slab.shown)
+            ui.engine.encode_gpu(slab.v.decl, slab.shown, if dark { .Dark } else { .Light }, mut frame)
+            let panels = 0u64
+            let shadow = false
+            for quad in frame.quads {
+                let r = std.simd.f32x4.to_array(quad.rect)
+                let at = ui.Rect.new(r[0], r[1], r[2], r[3])
+                if at != card && at != options { continue }
+                if quad.kind == ui.engine.QUAD_RECT {
+                    if at == card && std.simd.f16x4.to_array(quad.shadow)[3].to_f32() > 0.0 { shadow = true }
+                    continue
+                }
+                assert (quad.flags & ui.engine.QUAD_OVERLAY) != 0u32
+                assert (quad.flags & ui.engine.QUAD_FROST) != 0u32
+                let rim = std.simd.f16x4.to_array(quad.border)
+                assert rim[0].to_f32() * size.density == 1.0
+                let opacity = std.simd.f16x4.to_array(quad.fill)[3].to_f32()
+                assert opacity > 0.0 && opacity < 0.996
+                if at == card {
+                    assert shadow && quad.kind == ui.engine.QUAD_GLASS && panels == 0
+                } else {
+                    assert quad.kind == ui.engine.QUAD_GLASS_PILL && panels == 1
+                }
+                panels += 1
+            }
+            assert panels == 2
+        }
+    }
+}
+
+test "launch chip hover hides only touching dividers without shifting the project or location" {
+    let options = launch_root().child("options")
+    let first = options.child("rule")
+    let second = options.child("location-rule")
+    let app = launch_scene(launch_viewports()[0], crowded_launch(true))
+    let project = app.rect(picker_anchor(.Projects))
+    let place = app.rect(picker_anchor(.Locations))
+    let divider = ink(app.state.colors.divider)
+    for menu in [Menu.Projects, Menu.Locations] {
+        let chip = picker_anchor(menu)
+        let bounds = app.rect(chip)
+        let x = bounds.x + 10.0
+        let y = bounds.y + 12.0
+        app.input(.Move { x, y })
+        let style = appearance_node(app.scene, chip)
+        assert style.pressed_opacity == .Some(0.8) && style.focus_for == chip
+        assert style.hover_bg == .Some(ui.Color.from_rgb(app.state.colors.label, 0.06))
+        let color = if menu == .Projects { ui.Color.clear() } else { divider }
+        assert appearance_node(app.scene, first).bg == .Some(color)
+        assert appearance_node(app.scene, second).bg == .Some(ui.Color.clear())
+        app.input(.Down { x, y })
+        assert app.scene.pressed() == chip && app.state.menu == .Closed
+        app.input(.Move { x: 0.0, y: 0.0 })
+        app.input(.Up { x: 0.0, y: 0.0 })
+        assert app.state.menu == .Closed && app.state.project == .Some(0)
+        assert app.rect(picker_anchor(.Projects)) == project && app.rect(picker_anchor(.Locations)) == place
+        for rule in [first, second] { assert appearance_node(app.scene, rule).bg == .Some(divider) }
+    }
+}

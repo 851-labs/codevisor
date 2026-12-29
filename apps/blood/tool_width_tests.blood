@@ -1,0 +1,146 @@
+namespace codevisor
+
+priv const TOOL_MODEL_TITLE: str = "Muse extended reasoning preview"
+priv const TOOL_EFFORT_TITLE: str = "Extra high · Fast · Balanced"
+
+priv fn tool_picker() -> State {
+    let s = picker_sample()
+    s.sidebar = false
+    s.draft = Prompt.new("")
+    s.navigation.catalog[0].models[0].name = TOOL_MODEL_TITLE
+    s.navigation.catalog[0].efforts = [OptionItem { id: "extended", name: TOOL_EFFORT_TITLE }]
+    s.navigation.catalog[0].effort = "extended"
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    move s
+}
+
+priv fn tool_session() -> State {
+    let s = split_composer(TOOL_EFFORT_TITLE)
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return move s }
+    page.model = TOOL_MODEL_TITLE
+    s.reader.reply = .Some(move page)
+    s.sidebar = false
+    move s
+}
+
+priv fn ComposerSample.expect_tool_text(mut app: ComposerSample, chip: ui.Id, key: str, title: str) {
+    let id = chip.child(key)
+    let label = app.rect(id)
+    let bounds = app.rect(chip)
+    let font = appearance_node(app.scene, id).font
+    let measured = app.scene.slab.v.measure_text(title, font)
+    assert declared_text(app.scene, id) == title
+    assert (label.w - measured).abs() < 0.01
+    assert label.x >= bounds.x && label.right() <= bounds.right() + 0.01
+    assert label.y >= bounds.y && label.bottom() <= bounds.bottom() + 0.01
+}
+
+test "launcher and session chips hug their full measured titles including a multi-option effort" {
+    let launch = center_id().child("form").child("card").child("content").child("tools")
+    for session in [false, true] {
+        let state = if session { tool_session() } else { tool_picker() }
+        let tools = if session { chat_tools() } else { launch }
+        let app = ComposerSample { state: move state, scene: ui.Scene.new<Msg>(1600.0, 600.0) }
+        let window = ui.Window.headless(.Light)
+        provide { ui.WindowHost } {
+            let _ = app.scene.step_host_with(app.state, mut window, draw)
+        }
+
+        let model = tools.child("model")
+        let settings = tools.child("reasoning")
+        app.expect_row(tools, ["model", "reasoning"])
+        app.expect_tool_text(model, "label", TOOL_MODEL_TITLE)
+        app.expect_tool_text(settings, "effort", TOOL_EFFORT_TITLE)
+        let first = app.rect(model)
+        let second = app.rect(settings)
+        let text = app.rect(model.child("label"))
+        let effort = app.rect(settings.child("effort"))
+        assert first.h == 26.0 && first.h == second.h
+        assert (first.right() - second.x).abs() < 0.01
+        assert (effort.x - text.right() - 12.0).abs() < 0.01
+        assert (second.w - effort.w - 12.0).abs() < 0.01
+        if session {
+            let harness = app.rect(model.child("harness"))
+            assert (text.x - harness.right() - 5.0).abs() < 0.01
+            assert app.scene.a11y.node(settings) is .Some(node) && node.role == .Group
+        }
+    }
+}
+
+priv fn ComposerSample.expect_tool_tail(mut app: ComposerSample, chip: ui.Id, key: str, full: str) {
+    let id = chip.child(key)
+    let title = declared_text(app.scene, id)
+    assert title.ends_with("…") && full.starts_with(title[0..(title.len() - "…".len())])
+    let .Some(node) = app.scene.a11y.node(chip) else { assert false; return }
+    let start = node.value_at.to_u64()
+    let end = start + node.value_len.to_u64()
+    let bytes = app.scene.a11y.curr.name_bytes()
+    assert (std.bytes.to_str(bytes[start..end]) ?? "").contains(full)
+    let font = appearance_node(app.scene, id).font
+    let displayed = app.scene.slab.v.measure_text(title, font)
+    assert displayed <= app.rect(id).w + 0.01
+}
+
+priv fn ComposerSample.hit_tool_edge(mut app: ComposerSample, menu: Menu) {
+    let chip = picker_anchor(menu)
+    let target = app.rect(chip)
+    let x = if menu == .Models { target.right() - 1.0 } else { target.x + 1.0 }
+    let y = target.y + target.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.state.menu == menu && app.state.picker.anchor == .Some(target)
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .Closed
+}
+
+test "narrowing the launcher spends model width first and keeps both sides of the shared edge clickable" {
+    let app = render_composer(tool_picker(), 720.0)
+    let model = picker_anchor(.Models)
+    let settings = picker_anchor(.Parameters)
+    let tools = center_id().child("form").child("card").child("content").child("tools")
+    let pane = app.rect(content_id())
+    let slack = app.rect(tools.child("send")).x - app.rect(settings).right()
+    let name = app.rect(model.child("label"))
+    let full = app.rect(settings)
+    let width = pane.w - slack - name.w * 0.5
+    app.input(.Resize { width, height: pane.h })
+    app.expect_row(tools, ["model", "reasoning"])
+    app.expect_tool_tail(model, "label", TOOL_MODEL_TITLE)
+    app.expect_tool_text(settings, "effort", TOOL_EFFORT_TITLE)
+    assert app.rect(settings).w == full.w
+    assert app.rect(model.child("label")).w < name.w
+
+    let remaining = app.rect(model.child("label")).w
+    app.input(.Resize { width: width - remaining - full.w * 0.25, height: pane.h })
+    app.expect_row(tools, ["model", "reasoning"])
+    app.expect_tool_tail(model, "label", TOOL_MODEL_TITLE)
+    app.expect_tool_tail(settings, "effort", TOOL_EFFORT_TITLE)
+    assert app.rect(model).w >= 26.0 && app.rect(settings).w >= 26.0
+    app.hit_tool_edge(.Models)
+    app.hit_tool_edge(.Parameters)
+    assert app.state.draft.value().is_empty() && app.state.opening is .None
+}
+
+test "a split preserves the full effort before it shortens both read-only titles" {
+    let app = render_composer(tool_session(), 1600.0)
+    let tools = chat_tools()
+    let model = tools.child("model")
+    let settings = tools.child("reasoning")
+    let pane = app.rect(content_id())
+    let slack = app.rect(tools.child("send")).x - app.rect(settings).right()
+    let name = app.rect(model.child("label"))
+    let width = pane.w - 2.0 * (slack + name.w * 0.5)
+    app.input(.Resize { width, height: pane.h })
+    app.expect_row(tools, ["model", "reasoning"])
+    app.expect_tool_tail(model, "label", TOOL_MODEL_TITLE)
+    app.expect_tool_text(settings, "effort", TOOL_EFFORT_TITLE)
+    let remaining = app.rect(model.child("label")).w
+    let effort = app.rect(settings.child("effort")).w
+    app.input(.Resize { width: width - 2.0 * (remaining + effort * 0.25), height: pane.h })
+    app.expect_row(tools, ["model", "reasoning"])
+    app.expect_tool_tail(model, "label", TOOL_MODEL_TITLE)
+    app.expect_tool_tail(settings, "effort", TOOL_EFFORT_TITLE)
+    app.click(settings)
+    app.click(model)
+    assert app.state.menu == .Closed && app.state.drafts[0].field.value() == "Keep this"
+}

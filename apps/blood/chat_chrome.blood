@@ -6,8 +6,7 @@ fn overlays_chat(s: State) -> bool {
     if s.bots || s.workspace is .None || s.split is .Some || s.reader.blank is .Some ||
        s.attention.failed || s.navigation.section_error || s.navigation.pin_error ||
        s.reader.wanted.is_empty() || side_index(s) is .Some || is_archive(s) || viewing_file(s) { return false }
-    let .Some(reply) = s.reader.reply else { return false }
-    reply.ok && reply.route == s.reader.wanted && has_messages(s, reply)
+    selected_history(s)
 }
 
 fn chat_top(s: State) -> f32 {
@@ -19,7 +18,7 @@ fn chat_top(s: State) -> f32 {
 }
 
 fn tile_has_chat(s: State, reader: Reader) -> bool {
-    let .Some(page) = reader.reply else { return false }
+    let .Some(page) = reader.reply else { return reader.wanted == s.reader.wanted && accepted_launch(s) is .Some }
     if !page.ok || reader.blank is .Some || reader.wanted != page.route { return false }
     let .Some(i) = pane_draft(s, page.route) else { return false }
     !page.lines.is_empty() || page.following || s.drafts[i].delivery is .Some
@@ -219,17 +218,16 @@ fn glass_lighting(c: Palette, face: ui.Rect, density: f32, mut v: ui.View<Msg>) 
 }
 
 fn layered_chat(s: State, available: f32, mut v: ui.View<Msg>) {
-    let .Some(reply) = s.reader.reply else { return }
-    let inset = glass_dock(s, reply, available, CHAT_TITLEBAR, mut v)
-    messages(s, reply, available, mut v, inset)
+    let inset = glass_dock(s, s.reader.wanted, available, CHAT_TITLEBAR, mut v)
+    selected_messages(s, available, mut v, inset)
 }
 
-fn glass_dock(s: State, reply: Reply, available: f32, top: f32, mut v: ui.View<Msg>) -> ui.Insets {
+fn glass_dock(s: State, route: str, available: f32, top: f32, mut v: ui.View<Msg>) -> ui.Insets {
     let width = transcript_width(available)
     let tiled = top == PANE_HEADER
-    let show = reply.route == s.reader.wanted && !s.link_target.is_empty()
+    let show = route == s.reader.wanted && !s.link_target.is_empty()
     let link = if show && (!tiled || !tile_header_link(s, v.height())) { LINK_HEIGHT } else { 0.0 }
-    let dock = chat_dock_layout(s, reply, width, mut v, tiled)
+    let dock = chat_dock_layout(s, route, width, mut v, tiled)
     let height = if dock is .Some(d) { composer_height(d.layout) + d.bottom } else { 0.0 }
     if link > 0.0 {
         v.col("links", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: height } }) { mut v =>

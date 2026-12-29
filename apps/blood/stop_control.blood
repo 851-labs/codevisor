@@ -22,13 +22,13 @@ fn ComposerActions.extra_width(actions: ComposerActions) -> f32 {
     if actions is .StopAndSend { TOOL_BUTTON + STOP_SEND_GAP } else { 0.0 }
 }
 
-fn ComposerActions.notice(actions: ComposerActions, s: State, field: Prompt, send: str) -> ComposerNotice {
+fn ComposerActions.notice(actions: ComposerActions, s: State, field: Prompt, send: str, covered: bool) -> ComposerNotice {
     let notice = composer_notice(s, field, send)
-    if actions is .Stop && !(notice is .FileWarning) { return .Hidden }
+    if (covered || actions is .Stop) && !(notice is .FileWarning) { return .Hidden }
     notice
 }
 
-fn draw_composer_actions(s: State, field: Prompt, send: str, move actions: ComposerActions, mut v: ui.View<Msg>) {
+fn draw_composer_actions(s: State, field: Prompt, send: str, covered: bool, move actions: ComposerActions, mut v: ui.View<Msg>) {
     match move actions {
         .Send => {}
         .Stop { action } => {
@@ -40,7 +40,7 @@ fn draw_composer_actions(s: State, field: Prompt, send: str, move actions: Compo
             v.spacer("stop-send-gap", .Fixed(STOP_SEND_GAP), .Fill)
         }
     }
-    send_button(s, field, send, mut v)
+    send_button(s, field, send, covered, mut v)
 }
 
 priv fn stop_button(colors: Palette, move action: Msg, mut v: ui.View<Msg>) {
@@ -67,8 +67,13 @@ priv fn stop_button(colors: Palette, move action: Msg, mut v: ui.View<Msg>) {
     icon_button(mut v, "stop", button, move action)
 }
 
-priv fn send_button(s: State, field: Prompt, send: str, mut v: ui.View<Msg>) {
-    let fill = if send.is_empty() { ink(s.colors.disabled) } else { ink(s.colors.send) }
+priv fn send_button(s: State, field: Prompt, send: str, covered: bool, mut v: ui.View<Msg>) {
+    let dim = send.is_empty() && !covered
+    let hover = v.is_hovered(v.scope_id().child("send").child("button"))
+    let accent = ink(s.colors.action)
+    let fill = if dim { ink(s.colors.disabled) }
+        else if hover { accent }
+        else { ink(s.colors.card).over_srgb(accent, 0.9) }
     let button = IconButton {
         title: "Send message"
         glyph: "arrow.up"
@@ -77,8 +82,10 @@ priv fn send_button(s: State, field: Prompt, send: str, mut v: ui.View<Msg>) {
         face: 12.0
         side: 16.0
         weight: 3
-        color: if send.is_empty() { s.colors.disabled_label } else { 0xffffff }
+        color: if dim { s.colors.disabled_label } else { 0xffffff }
         surface: v.style(ui.Style { radius: TOOL_BUTTON * 0.5, bg: .Some(fill) })
+        feedback: if send.is_empty() { .None } else { .Some(s.colors.label) }
+        hover_alpha: 0.0
         enabled: !send.is_empty()
     }
     icon_button(mut v, "send", button, send_action(s.active_draft, field, send))

@@ -37,7 +37,7 @@ fn switch_draft(mut s: State) {
 fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {
     if is_archive(s) || s.active_draft != target || (s.bots && target is .None) { return false }
     if target is .Some(i) {
-        if side_index(s) == target {
+        if side_index(s) == target || accepted_launch(s) == target {
             return revision is .None || revision == .Some(s.drafts[i].field.doc.rev())
         }
         let .Some(reply) = s.reader.reply else { return false }
@@ -82,8 +82,8 @@ fn tile_header_link(s: State, height: f32) -> bool {
     pane_room(s, height, false) < DOCK_HEIGHT - DOCK_TRIM + CHAT_MIN_READING + strip + LINK_HEIGHT
 }
 
-fn chat_dock_layout(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>, tiled: bool = false) -> Option<ChatDock> {
-    let draft = pane_draft(s, reply.route)
+fn chat_dock_layout(s: State, route: str, width: f32, mut v: ui.View<Msg>, tiled: bool = false) -> Option<ChatDock> {
+    let draft = pane_draft(s, route)
     let .Some(index) = draft else { return .None }
     let passive = s.active_draft != draft
     let link = if passive || s.link_target.is_empty() || (tiled && tile_header_link(s, v.height())) { 0.0 } else { LINK_HEIGHT }
@@ -95,8 +95,8 @@ fn chat_dock_layout(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>, til
     .Some(ChatDock { index, layout: move layout, bottom, passive })
 }
 
-fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
-    let .Some(d) = chat_dock_layout(s, reply, width, mut v) else { return }
+fn chat_dock(s: State, route: str, width: f32, mut v: ui.View<Msg>) {
+    let .Some(d) = chat_dock_layout(s, route, width, mut v) else { return }
     let pad = ui.Insets { bottom: d.bottom }
     v.col("draft-${d.index}", ui.Box { w: .Fixed(d.layout.width), h: .Hug, pad }) { mut v =>
         composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive)

@@ -81,7 +81,7 @@ priv fn harness_mask_highlighted(s: State) -> bool {
     s.bots
 }
 
-priv fn harness_template(s: State, index: u64) -> bool {
+fn harness_template(s: State, index: u64) -> bool {
     index < s.navigation.artwork.len() && s.navigation.artwork[index].len() == 1024
 }
 

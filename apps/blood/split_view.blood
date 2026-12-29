@@ -59,8 +59,8 @@ priv fn split_pane(s: State, tab: Tab, pair: PanePair, active: bool, width: f32,
     let glass = tab.kind == "chat" && (if active { chat_top(s) == PANE_HEADER } else { tile_has_chat(s, pair.peer) })
     if glass {
         v.stack("leaf", leaf) { mut v =>
-            if active && s.reader.reply is .Some(page) {
-                selected_chat_tile(s, tab, page, width, mut v)
+            if active {
+                selected_chat_tile(s, tab, width, mut v)
             } else {
                 companion_pane(s, tab, pair, width, mut v, true)
                 pane_header(s, tab, width, false, mut v, true)
@@ -99,8 +99,8 @@ fn pane_body(s: State, tab: Tab, pair: PanePair, active: bool, width: f32, mut v
     else { companion_pane(s, tab, pair, width, mut v) }
 }
 
-priv fn selected_chat_tile(s: State, tab: Tab, page: Reply, width: f32, mut v: ui.View<Msg>) {
-    let inset = glass_dock(s, page, width, PANE_HEADER, mut v)
+priv fn selected_chat_tile(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) {
+    let inset = glass_dock(s, s.reader.wanted, width, PANE_HEADER, mut v)
     let tight = pane_room(s, v.height(), false) - inset.bottom < 120.0
     if tight {
         pane_header(s, tab, width, true, mut v, true, true)
@@ -111,7 +111,7 @@ priv fn selected_chat_tile(s: State, tab: Tab, page: Reply, width: f32, mut v: u
             }
         }
     }
-    messages(s, page, width, mut v, inset, tight)
+    selected_messages(s, width, mut v, inset, tight)
     if !tight { pane_header(s, tab, width, true, mut v, true) }
 }
 
@@ -196,7 +196,7 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
                     } else { reader_status(s.colors, "Text preview unavailable", mut v) }
                 } else if glass {
                     v.stack("chat", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                        let inset = glass_dock(s, page, width, PANE_HEADER, mut v)
+                        let inset = glass_dock(s, page.route, width, PANE_HEADER, mut v)
                         history(mut v, page, width, s, inset)
                     }
                 } else {
@@ -246,5 +246,5 @@ priv fn peer_chat(s: State, page: Reply, width: f32, mut v: ui.View<Msg>) {
     } else {
         reader_status(s.colors, "No text to preview", mut v)
     }
-    chat_dock(s, page, transcript_width(width), mut v)
+    chat_dock(s, page.route, transcript_width(width), mut v)
 }

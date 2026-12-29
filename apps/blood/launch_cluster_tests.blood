@@ -1,0 +1,326 @@
+namespace codevisor
+
+@derive(Copy) priv struct LaunchViewport {
+    width: f32
+    height: f32
+    density: f32
+}
+
+priv fn launch_viewports() -> Vec<LaunchViewport> {
+    let sizes = Vec.new<LaunchViewport>()
+    for density in [1.0f32, 2.0f32] {
+        sizes.push(LaunchViewport { width: 420.0, height: 320.0, density })
+        sizes.push(LaunchViewport { width: 752.0, height: 640.0, density })
+        sizes.push(LaunchViewport { width: 1280.0, height: 820.0, density })
+    }
+    move sizes
+}
+
+priv fn launch_root() -> ui.Id {
+    center_id().child("form")
+}
+
+priv fn launch_sample() -> State {
+    let s = picker_sample()
+    s.navigation.projects = [
+        Project { id: "project", name: "Garden", git: true },
+        Project { id: "docs", name: "Handbook" }
+    ]
+    s.project = .Some(0)
+    move s
+}
+
+priv fn launch_scene(size: LaunchViewport, move s: State) -> ComposerSample {
+    s.density = size.density
+    s.sidebar = size.width > 752.0
+    let app = ComposerSample { state: move s, scene: ui.Scene.new<Msg>(size.width, size.height) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    move app
+}
+
+priv fn expect_launch_heading(app: ComposerSample, root: ui.Id) {
+    let id = root.child("heading")
+    let title = app.rect(id)
+    let card = app.rect(root.child("card"))
+    let style = appearance_node(app.scene, id)
+    assert declared_text(app.scene, id) == "What should we build?"
+    assert style.font.size_pt == 26.0 && style.font.face == ui.FACE_SEMIBOLD
+    assert style.color == .Some(ink(app.state.colors.primary))
+    assert title.x + title.w * 0.5 == card.x + card.w * 0.5
+    assert std.f32.abs(card.y - title.bottom() - 22.0) < 0.01
+}
+
+test "the active New Chat heading keeps its primary ink and 22 point separation in both appearances" {
+    for size in launch_viewports() {
+        for dark in [false, true] {
+            let s = launch_sample()
+            s.colors = palette(dark)
+            let app = launch_scene(size, move s)
+            app.input(.Focus { id: draft_id(.None) })
+            assert app.scene.focused() == draft_id(.None)
+            expect_launch_heading(app, launch_root())
+        }
+    }
+}
+
+test "New Chat centers the capped card in its pane and distributes extra height across two upper and three lower spacers" {
+    let root = launch_root()
+    for size in launch_viewports() {
+        let app = launch_scene(size, launch_sample())
+        let pane = app.rect(center_id())
+        let card = app.rect(root.child("card"))
+        let heading = app.rect(root.child("heading"))
+        let options = app.rect(root.child("options"))
+        assert card.w == if size.width == 420.0 { 388.0 } else { 720.0 }
+        assert card.x - pane.x == pane.right() - card.right()
+        assert card.h == 88.0 && options.x == card.x && options.h == 28.0
+        let above = heading.y - pane.y
+        let below = pane.bottom() - options.bottom()
+        assert above > 0.0 && below > above
+        assert std.f32.abs(above - (above + below) * 0.4) <= 4.0
+
+        app.input(.Resize { width: size.width, height: size.height + 100.0 })
+        let taller = app.rect(center_id())
+        let top = app.rect(root.child("heading")).y - taller.y
+        let bottom = taller.bottom() - app.rect(root.child("options")).bottom()
+        assert std.f32.abs(top - above - 40.0) < 0.01
+        assert std.f32.abs(bottom - below - 60.0) < 0.01
+    }
+}
+
+test "the configuration row stays eight points below the card as the active draft grows" {
+    let root = launch_root()
+    for size in launch_viewports() {
+        let app = launch_scene(size, launch_sample())
+        let initial = app.rect(root.child("card"))
+        let row = app.rect(root.child("options"))
+        assert std.f32.abs(row.y - initial.bottom() - 8.0) < 0.01
+        app.input(.Focus { id: draft_id(.None) })
+        for line in ["two", "three", "four", "five", "six", "seven"] {
+            app.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+            app.input(.Commit { text: line.clone() })
+        }
+        assert app.state.draft.value() == "Keep this\ntwo\nthree\nfour\nfive\nsix\nseven"
+        let grown = app.rect(root.child("card"))
+        let moved = app.rect(root.child("options"))
+        assert grown.h > initial.h && grown.w == initial.w
+        assert std.f32.abs(moved.y - grown.bottom() - 8.0) < 0.01
+        assert moved.x == grown.x && moved.bottom() <= app.rect(center_id()).bottom()
+    }
+}
+
+priv fn crowded_launch(machine: bool) -> State {
+    let s = launch_sample()
+    s.navigation.has_sandbox_choices = machine
+    s.navigation.machine = "Development workstation for the entire distributed engineering group"
+    s.navigation.projects[0].name = "Garden design and landscape planning with a very long repository name"
+    move s
+}
+
+priv fn expect_launch_label(mut app: ComposerSample, control: ui.Id, key: str) {
+    let bounds = app.rect(control)
+    let id = control.child(key)
+    let label = app.rect(id)
+    let text = declared_text(app.scene, id)
+    let font = appearance_node(app.scene, id).font
+    assert !text.is_empty()
+    assert label.x >= bounds.x && label.right() <= bounds.right() + 0.01
+    let width = app.scene.slab.v.measure_text(text, font)
+    assert width <= label.w + 0.01
+}
+
+test "long project and machine names leave every picker and its text inside the card width" {
+    let root = launch_root()
+    let options = root.child("options")
+    let project = options.child("project")
+    let location = options.child("location")
+    for size in launch_viewports() {
+        for machine in [false, true] {
+            let app = launch_scene(size, crowded_launch(machine))
+            let card = app.rect(root.child("card"))
+            let row = app.rect(options)
+            let first = app.rect(project)
+            let last = app.rect(location)
+            assert card.x >= 0.0 && card.right() <= size.width
+            assert row.x == card.x && row.right() <= card.right() + 0.01
+            assert first.x >= row.x && first.right() <= last.x
+            assert last.right() <= row.right() + 0.01
+            assert first.h >= 26.0 && last.h >= 26.0 && first.y == last.y
+            expect_launch_label(mut app, project, "name")
+            expect_launch_label(mut app, location, "name")
+            if machine {
+                let host = options.child("machine-choice")
+                assert app.rect(host).x >= row.x && app.rect(host).right() <= first.x
+                expect_launch_label(mut app, host, "host")
+            }
+        }
+    }
+}
+
+test "the machine and project fit without a location picker for a plain folder or no project" {
+    let root = launch_root()
+    let options = root.child("options")
+    let project = options.child("project")
+    for size in launch_viewports() {
+        for selected in [false, true] {
+            let s = crowded_launch(true)
+            s.navigation.projects[0].git = false
+            if !selected { s.project = .None }
+            let app = launch_scene(size, move s)
+            let card = app.rect(root.child("card"))
+            let row = app.rect(options)
+            let host = options.child("machine-choice")
+            assert row.x == card.x && row.right() <= card.right() + 0.01
+            assert app.rect(host).x >= row.x && app.rect(host).right() <= app.rect(project).x
+            assert app.rect(project).right() <= row.right() + 0.01
+            assert app.scene.rect_of(options.child("location")) is .None
+            expect_launch_label(mut app, host, "host")
+            expect_launch_label(mut app, project, "name")
+            if !selected { assert declared_text(app.scene, project.child("name")) == "No project" }
+        }
+    }
+}
+
+priv fn expect_launch_picker(app: ComposerSample, menu: Menu, anchor: ui.Rect, width: f32) {
+    let projects = menu == .Projects
+    let panel = picker_id().child(if projects { "projects" } else { "locations" })
+    assert app.state.menu == menu && app.state.picker.anchor == .Some(anchor)
+    assert app.scene.focused() == panel.child("filter").child("search")
+    let bounds = app.rect(panel)
+    assert bounds.x >= 0.0 && bounds.right() <= width
+    assert app.state.draft.value() == "Keep this" && app.state.opening is .None
+}
+
+priv fn tab_to_launch_project(mut app: ComposerSample) {
+    let options = launch_root().child("options")
+    app.input(.Focus { id: draft_id(.None) })
+    let stops = app.scene.routing.displayed.tabs.len()
+    for _ in 0..stops {
+        app.input(.Key { key: .Tab })
+        if app.scene.focused() == options.child("project") { return }
+        assert app.scene.focused() != options.child("location")
+    }
+    assert false
+}
+
+test "Tab and Return target Project and selecting a non-Git project retires Run location" {
+    let options = launch_root().child("options")
+    for size in launch_viewports() {
+        let app = launch_scene(size, launch_sample())
+        assert app.scene.rect_of(options.child("location")) is .Some
+        tab_to_launch_project(mut app)
+        let anchor = app.rect(options.child("project"))
+        app.input(.Key { key: .Enter })
+        expect_launch_picker(app, .Projects, anchor, size.width)
+        app.input(.Commit { text: "Handbook" })
+        app.input(.Key { key: .Enter })
+        assert app.state.menu == .Closed && app.scene.focused() == draft_id(.None)
+        assert declared_text(app.scene, options.child("project").child("name")) == "Handbook"
+        assert app.scene.rect_of(options.child("location")) is .None
+        assert app.state.draft.value() == "Keep this"
+    }
+}
+
+test "the next Tab and Return target Run location and return focus to the same draft" {
+    let options = launch_root().child("options")
+    let location = options.child("location")
+    for size in launch_viewports() {
+        let app = launch_scene(size, launch_sample())
+        tab_to_launch_project(mut app)
+        app.input(.Key { key: .Tab })
+        assert app.scene.focused() == location
+        let anchor = app.rect(location)
+        app.input(.Key { key: .Enter })
+        expect_launch_picker(app, .Locations, anchor, size.width)
+        app.input(.Commit { text: "worktree" })
+        app.input(.Key { key: .Enter })
+        assert app.state.menu == .Closed && app.scene.focused() == draft_id(.None)
+        assert declared_text(app.scene, location.child("name")) == "New worktree"
+        assert declared_text(app.scene, options.child("project").child("name")) == "Garden"
+        assert app.state.draft.value() == "Keep this"
+    }
+}
+
+test "pointer hits on crowded Project and Run location labels open only their own anchored pickers" {
+    let root = launch_root()
+    for size in launch_viewports() {
+        for menu in [Menu.Projects, Menu.Locations] {
+            let app = launch_scene(size, crowded_launch(true))
+            let chip = root.child("options").child(if menu == .Projects { "project" } else { "location" })
+            let anchor = app.rect(chip)
+            let card = app.rect(root.child("card"))
+            app.click(chip.child("name"))
+            expect_launch_picker(app, menu, anchor, size.width)
+            assert app.rect(root.child("card")) == card && app.rect(chip) == anchor
+            app.input(.Key { key: .Escape })
+            assert app.state.menu == .Closed && app.scene.focused() == draft_id(.None)
+        }
+    }
+}
+
+test "Side Chat owns its heading and draft while Command N restores the main launch controls" {
+    for size in launch_viewports() {
+        let s = side_sample(.Tab, false)
+        s.navigation.projects = [Project { id: "project", name: "Garden", git: true }]
+        s.project = .Some(0)
+        let app = launch_scene(size, move s)
+        let side = center_id().child("draft-1")
+        expect_launch_heading(app, side)
+        assert app.scene.rect_of(side.child("options")) is .None
+        assert app.scene.rect_of(launch_root()) is .None
+        app.input(.Focus { id: draft_id(.Some(1)) })
+        app.input(.Commit { text: "Side only" })
+        app.input(.Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
+        assert app.scene.focused() == draft_id(.None) && app.scene.rect_of(side) is .None
+        assert app.scene.rect_of(launch_root().child("options").child("location")) is .Some
+        app.input(.Commit { text: "!" })
+        assert app.state.draft.value() == "Keep this!"
+        assert app.state.drafts[1].field.value() == "Side only"
+        assert app.state.drafts[0].field.value() == "Unsent draft"
+    }
+}
+
+test "activating a passive Side Chat moves its launch card without giving either pane project controls" {
+    let chat = center_id().child("draft-0")
+    let peer = peer_id().child("side").child("draft-1")
+    let selected = center_id().child("draft-1")
+    for size in launch_viewports() {
+        let s = side_sample(.Right, false)
+        assert focus_other(mut s, false)
+        let app = launch_scene(size, move s)
+        assert app.scene.rect_of(chat.child("card")) is .Some
+        assert app.scene.rect_of(chat.child("heading")) is .None
+        assert app.scene.rect_of(chat.child("options")) is .None
+        assert app.scene.rect_of(peer.child("heading")) is .Some
+        assert app.scene.rect_of(peer.child("options")) is .None
+        let card = app.rect(peer.child("card"))
+        app.click(peer.child("card"))
+        assert app.scene.focused() == draft_id(.Some(1))
+        assert app.scene.rect_of(peer.child("card")) is .None
+        assert app.rect(selected.child("card")) == card
+        assert app.scene.rect_of(selected.child("heading")) is .Some
+        assert app.scene.rect_of(selected.child("options")) is .None
+        assert app.scene.rect_of(launch_root()) is .None
+    }
+}
+
+test "starting a main chat replaces its launch heading and configuration with the follow-up composer" {
+    let root = launch_root()
+    for size in launch_viewports() {
+        let s = launch_sample()
+        s.navigation.launch = "first"
+        select_model(mut s, Choice { provider: 0, model: 0 })
+        let app = launch_scene(size, move s)
+        assert app.scene.rect_of(root.child("heading")) is .Some
+        assert app.scene.rect_of(root.child("options")) is .Some
+        app.input(.Focus { id: draft_id(.None) })
+        app.input(.Key { key: .Enter })
+        assert app.state.opening is .Some(job) && job.request.project == "project" && job.request.text == "Keep this"
+        assert app.scene.rect_of(center_id().child("opening").child("status")) is .Some
+        assert app.scene.rect_of(root.child("heading")) is .None
+        assert app.scene.rect_of(root.child("options")) is .None
+        app.input(.Commit { text: "Follow up" })
+        assert app.state.draft.value() == "Follow up"
+    }
+}

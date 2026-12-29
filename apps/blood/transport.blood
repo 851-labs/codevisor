@@ -103,6 +103,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if busy_start(s) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
         opening_tick(mut s, requests, replies, tick, mut cmds)
         if busy_start(s) { return }
+        if accepted_launch(s) is .Some { focus_opened(mut s, mut cmds) }
     }
     if s.flight is .Some && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
         delivery_tick(mut s, requests, replies, tick, mut cmds)

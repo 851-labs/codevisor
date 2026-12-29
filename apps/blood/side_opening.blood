@@ -29,6 +29,7 @@ fn finish_side(mut s: State, reply: Reply) -> bool {
         retry: false
     }
     if progress == .Accepted && preview_gallery_changed(s, reply.key, send.files) { reload_files(mut s.files_panel) }
+    let display = launch_display(s, o.request)
     s.drafts[index].delivery = .Some(Outgoing { request: move send, progress })
     s.drafts[index].route = side.id.clone()
     s.drafts[index].side_model = .None
@@ -38,11 +39,10 @@ fn finish_side(mut s: State, reply: Reply) -> bool {
     promote_side(mut s, i, reply.key, old, side.id)
     if active {
         let split = std.mem.replace(mut s.split, .None)
-        request(mut s)
+        enter_launched_chat(mut s, .Some(index), index, move display)
         if split is .Some(pair) && pair.selected == side.id {
             s.split = .Some(move pair)
         }
-        s.focus_launch = .Some(s.generation)
     }
     true
 }

@@ -24,6 +24,7 @@ struct IconButton {
     surface: ui.StyleId = ui.StyleId.none()
     plate: Option<ToolbarPlate> = .None
     feedback: Option<u32> = .None
+    hover_alpha: f32 = 0.06
     enabled: bool = true
 }
 
@@ -39,16 +40,16 @@ fn IconButton.contents(b: IconButton, mut v: ui.View<Msg>, w: f32, move msg: Msg
     v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: b.inset }) { mut v =>
         mark_in(mut v, "icon", b.glyph, b.face, ui.Size { w: b.side, h: b.side }, b.weight, ink(b.color), b.light_on_dark)
     }
-    button_target(mut v, b.title, move msg, b.feedback)
+    button_target(mut v, b.title, move msg, b.feedback, b.hover_alpha)
     if !b.enabled { v.describe(ui.DISABLED, "") }
 }
 
-fn button_target(mut v: ui.View<Msg>, title: str, move msg: Msg, feedback: Option<u32> = .None) {
+fn button_target(mut v: ui.View<Msg>, title: str, move msg: Msg, feedback: Option<u32> = .None, hover_alpha: f32 = 0.06) {
     let clear = ui.Color.clear()
     let style = ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true }
     if feedback is .Some(tint) {
         style.corners = .Capsule
-        style.hover_bg = .Some(ui.Color.from_rgb(tint, 0.06))
+        style.hover_bg = .Some(ui.Color.from_rgb(tint, hover_alpha))
         style.pressed_bg = .Some(ui.Color.from_rgb(tint, 0.14))
         style.focus_for = v.scope_id().child("button")
     }

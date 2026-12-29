@@ -1,0 +1,141 @@
+namespace codevisor
+
+priv fn launch_send() -> ui.Id {
+    center_id().child("form").child("card").child("content").child("tools").child("send")
+}
+
+priv fn send_scene(dark: bool, enabled: bool) -> ComposerSample {
+    let s = picker_sample()
+    s.colors = palette(dark)
+    if enabled { s.navigation.launch = "first" }
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    let app = ComposerSample { state: move s, scene: ui.Scene.new<Msg>(420.0, 320.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    move app
+}
+
+priv fn ComposerSample.send_bounds(app: ComposerSample, enabled: bool) -> ui.Rect {
+    let send = launch_send()
+    let target = send.child("button")
+    let bounds = app.rect(target)
+    assert bounds == app.rect(send) && bounds.w == 26.0 && bounds.h == 26.0
+    let .Some(node) = app.scene.a11y.node(target) else { assert false; return bounds }
+    assert node.role == .Button && (node.flags & ui.DISABLED == 0) == enabled
+    assert app.scene.a11y.speak(target).contains("Send message")
+    let icon = send.child("face").child("icon")
+    assert app.rect(icon) == ui.Rect.new(bounds.x + 5.0, bounds.y + 5.0, 16.0, 16.0)
+    let tint = if enabled { 0xffffffu32 } else { app.state.colors.disabled_label }
+    if app.state.colors.dark {
+        expect_decorative_mark(app.scene, icon, ui.Size { w: 16.0, h: 16.0 }, tint)
+    } else {
+        expect_mark(app.scene, icon, "arrow.up", 12.0, 3, .Some(tint))
+    }
+    bounds
+}
+
+priv fn ComposerSample.expect_send_paint(app: ComposerSample, bounds: ui.Rect, rgb: u32, pressed: bool = false) {
+    assert app.rect(launch_send().child("button")) == bounds
+    let slab = app.scene.slab
+    let frame = ui.engine.FrameBuffers.empty()
+    frame.ensure_for(slab.v.decl, slab.shown)
+    ui.engine.encode_gpu(slab.v.decl, slab.shown, if app.state.colors.dark { .Dark } else { .Light }, mut frame)
+
+    let circle = false
+    let shade = false
+    for quad in frame.quads {
+        let r = std.simd.f32x4.to_array(quad.rect)
+        if ui.Rect.new(r[0], r[1], r[2], r[3]) != bounds { continue }
+        let fill = std.simd.f16x4.to_array(quad.fill)
+        if fill[3].to_f32() == 0.0 { continue }
+        assert std.simd.f16x4.to_array(quad.radii)[0].to_f32() == 13.0
+        if circle {
+            let opacity = 0.14f32
+            let channel = if app.state.colors.dark { opacity } else { 0.0f32 }
+            assert !shade && fill[3] == opacity.to_f16()
+            for i in 0..3 { assert fill[i] == channel.to_f16() }
+            shade = true
+            continue
+        }
+        let channels = ui.rgb_bytes(rgb)
+        assert fill[3].to_f32() == 1.0
+        for i in 0..3 { assert ui.linear_to_srgb_u8(fill[i].to_f32()) == channels[i] }
+        circle = true
+    }
+    assert circle && shade == pressed
+}
+
+test "Send reaches full accent on hover and clears its press without submitting on release outside" {
+    for dark in [false, true] {
+        let app = send_scene(dark, true)
+        let bounds = app.send_bounds(true)
+        let x = bounds.x + 13.0
+        let y = bounds.y + 13.0
+        let resting = if dark { 0x0f7dedu32 } else { 0x1987ffu32 }
+        let accent = if dark { 0x0a84ffu32 } else { 0x007affu32 }
+        app.expect_send_paint(bounds, resting)
+
+        app.input(.Move { x, y })
+        app.expect_send_paint(bounds, accent)
+        assert app.send_bounds(true) == bounds
+        app.input(.Down { x, y })
+        app.expect_send_paint(bounds, accent, true)
+        assert app.state.opening is .None
+
+        app.input(.Move { x: bounds.x - 4.0, y })
+        app.input(.Up { x: bounds.x - 4.0, y })
+        app.expect_send_paint(bounds, resting)
+        assert app.state.opening is .None && app.state.draft.value() == "Keep this"
+
+        app.input(.Move { x, y })
+        app.expect_send_paint(bounds, accent)
+        app.click(launch_send().child("button"))
+        assert app.state.opening is .Some(job) && job.request.ticket == "first" && job.request.text == "Keep this"
+    }
+}
+
+test "disabled Send retains its circle and arrow through hover and press" {
+    for dark in [false, true] {
+        let app = send_scene(dark, false)
+        let bounds = app.send_bounds(false)
+        let x = bounds.x + 13.0
+        let y = bounds.y + 13.0
+        let disabled = app.state.colors.disabled
+        app.expect_send_paint(bounds, disabled)
+        app.input(.Move { x, y })
+        app.expect_send_paint(bounds, disabled)
+        app.input(.Down { x, y })
+        app.expect_send_paint(bounds, disabled)
+        assert app.send_bounds(false) == bounds
+        app.input(.Up { x, y })
+        assert app.state.opening is .None && app.state.draft.value() == "Keep this"
+    }
+}
+
+test "launch feedback treats whitespace like an empty draft unless it carries a file" {
+    let s = State {}
+    for value in [" ", "  \n", "\t "] {
+        let field = Prompt {}
+        field.insert(value)
+        assert composer_notice(s, field, "") is .Hidden
+        field.files.push("file")
+        assert composer_notice(s, field, "") is .DraftOnly
+    }
+}
+
+test "launch feedback keeps Send painted while the picker owns activation" {
+    for menu in [Menu.Projects, Menu.Models] {
+        let app = send_scene(true, true)
+        let bounds = app.send_bounds(true)
+        let notice = center_id().child("form").child("card").child("content").child("tools").child("notice")
+        app.input(.Activate { id: picker_anchor(menu) })
+        assert app.state.menu == menu && composer_ticket(app.state).is_empty()
+        assert app.scene.rect_of(notice) is .None
+        app.expect_send_paint(bounds, 0x0f7ded)
+        let cmds = ui.Cmds.new<Msg>()
+        submit_prompt(mut app.state, .None, app.state.draft.doc.rev(), "first", [], mut cmds)
+        assert app.state.opening is .None && app.state.draft.value() == "Keep this"
+        app.input(.Key { key: .Escape })
+        assert app.state.menu == .Closed && app.send_bounds(true) == bounds
+    }
+}
