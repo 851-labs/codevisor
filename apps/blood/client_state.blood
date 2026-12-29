@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct State {
+    native_titlebar: bool = false
     demonstration: bool = false
     preview_stop: Option<PreviewStop> = .None
     show_playground: bool = false

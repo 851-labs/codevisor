@@ -201,12 +201,12 @@ public sealed class BloodSmokeWindow
 
     public void CheckTitlebar()
     {
-        var point = new Point { X = Pixels(114), Y = Pixels(26) };
+        var point = new Point { X = Pixels(26), Y = Pixels(26) };
         if (!ClientToScreen(window, ref point) || point.X != (short)point.X || point.Y != (short)point.Y)
             throw new InvalidOperationException("Cannot map the sidebar button to screen coordinates.");
         int packed = (point.Y << 16) | (point.X & 0xffff);
         var hit = Send(0x84, 0, packed);
-        if (hit.ToInt64() != 1) throw new InvalidOperationException("Expected HTCLIENT at (114,26), got " + hit);
+        if (hit.ToInt64() != 1) throw new InvalidOperationException("Expected HTCLIENT at (26,26), got " + hit);
     }
 
     int Count(IntPtr dc, int x, int y, int width, int height, Func<int, bool> matches)

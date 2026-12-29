@@ -39,7 +39,7 @@ fn thread_heading(s: State, sidebar: bool, width: f32, mut v: ui.View<Msg>) {
     let .Some(page) = s.reader.reply else { return }
     if !page.ok || page.route != bot_target(s) || page.thread_title.is_empty() { return }
     let voice = page.thread_title == "Voice chat"
-    let leading = if sidebar { 58.0 } else if voice { 190.0 } else { 169.0 }
+    let leading = if sidebar { 58.0 } else { window_leading(s) + if voice { 95.0 } else { 74.0 } }
     let layout = bot_heading_layout(width, leading)
     if !voice {
         v.col("faces", ui.Box { h: .Fixed(74.0), pad: layout.padding(4.0), align: .Center }) { mut v =>

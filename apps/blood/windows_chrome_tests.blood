@@ -3,7 +3,7 @@ namespace codevisor
 test "Workspace and Settings reserve the titlebar outside client content on Windows" {
     let workspace = workspace_mode()
     let settings = settings_mode()
-    if std.os.windows() {
+    if !std.os.macos() {
         assert workspace.open_bits() == ui.WINDOW_TABBED
         assert settings.open_bits() == 0u64
     } else {
@@ -13,4 +13,28 @@ test "Workspace and Settings reserve the titlebar outside client content on Wind
 
     assert workspace.min_size_pt() == (420.0, 320.0)
     assert settings.min_size_pt() == (780.0, 560.0)
+}
+
+test "native titlebar keeps the sidebar controls at the client edges without a Mac button gap" {
+    let s = picker_workspace()
+    s.native_titlebar = true
+    let app = panel_scene(move s)
+    let hide = content_id().child("sidebar").child("header")
+    assert app.rect(sidebar_mode_button(.Closed, true)).x == 8.0
+    let toggle = app.rect(hide.child("toggle").child("button"))
+    assert toggle.right() == app.rect(hide).right() - 7.0
+    click_panel(mut app, hide, "Hide Sidebar")
+    let header = content_id().child("main").child("header")
+    assert app.rect(header.child("toggle").child("button")) == ui.Rect.new(7.0, 7.0, 38.0, 38.0)
+    click_panel(mut app, header, "Show Sidebar")
+    assert app.state.sidebar
+}
+
+test "native titlebar keeps the standalone Bots toolbar on the same leading edge" {
+    let s = garden_state()
+    s.native_titlebar = true
+    s.sidebar = false
+    let app = panel_scene(move s)
+    let tools = center_id().child("bot").child("tools")
+    assert app.rect(tools.child("sidebar").child("button")) == ui.Rect.new(7.0, 7.0, 38.0, 38.0)
 }
