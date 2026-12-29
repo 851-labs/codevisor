@@ -1,0 +1,83 @@
+import { isDeepStrictEqual } from "node:util"
+
+import { validId } from "./records.mjs"
+
+export function settledTranscript(detail) {
+  const { items, conversation } = detail
+  if (!Array.isArray(items) || !Array.isArray(conversation)) return false
+  if (!items.length || items.length !== conversation.length) return false
+  const ids = new Set()
+  let previous = -1
+  for (const [index, item] of items.entries()) {
+    if (!settledItem(item, conversation[index], detail.session.id)) return false
+    if (!Number.isSafeInteger(item.sequence) || item.sequence <= previous) return false
+    if (ids.has(item.id.toLowerCase())) return false
+    ids.add(item.id.toLowerCase())
+    previous = item.sequence
+  }
+  return terminalAssistant(items.at(-1))
+}
+
+function all(rows, predicate) {
+  return rows === undefined || (Array.isArray(rows) && rows.every(predicate))
+}
+
+function resolved(answer) {
+  return ["answered", "cancelled", "autoResolved", "replied"].includes(answer?.outcome)
+}
+
+function sameMessage(item, message) {
+  if (!message || typeof message !== "object" || !validId(item.id) || !timestamp(item.createdAt))
+    return false
+  if (!["user", "assistant"].includes(item.role) || typeof item.text !== "string") return false
+  const required = ["id", "role", "text", "createdAt"]
+  if (!required.every((key) => Object.hasOwn(message, key))) return false
+  if (message.isGenerating !== false || item.isGenerating !== false) return false
+  if (item.role === "assistant" && item.messageId !== message.messageId) return false
+  if (!isDeepStrictEqual(item.attachments ?? [], message.attachments ?? [])) return false
+  return Object.keys(message).every((key) => isDeepStrictEqual(message[key], item[key]))
+}
+
+function settledItem(item, message, sessionId) {
+  if (item?.sessionId !== sessionId || !sameMessage(item, message)) return false
+  if (item.status !== undefined || item.turnState !== undefined || item.state !== undefined)
+    return false
+  if (item.compaction !== undefined && !["completed", "failed"].includes(item.compaction))
+    return false
+  if (!all(item.setupRequests, resolved)) return false
+  const answered = (row) => row?.kind === "question" && resolved(row.answer)
+  if (!all(item.interactions, answered)) return false
+  return all(item.pluginSetups, (setup) => setup?.state === "connected")
+}
+
+function terminalAssistant(item) {
+  if (item.role !== "assistant" || item.origin != null || item.compaction != null) return false
+  if (item.initiatedBy !== undefined && item.initiatedBy !== "user") return false
+  if (item.attribution != null || item.sentByAgentId != null || item.sentByAgentMachineId != null)
+    return false
+  if (
+    item.stopKind != null ||
+    item.stopDetail != null ||
+    (item.retryable !== undefined && item.retryable !== false)
+  )
+    return false
+  if (item.phase !== undefined && item.phase !== "final" && item.phase !== "commentary")
+    return false
+  if (item.stopReason === "cancelled")
+    return item.phase !== "commentary" && (item.text !== "" || item.textResource == null)
+  if (item.phase === "commentary" || !item.text.trim()) {
+    if (item.stopReason !== "end_turn" || !timestamp(item.endedAt)) return false
+    if (item.phase === "commentary") return Boolean(item.messageId && item.text.trim())
+    return item.hasDetails === true && item.textResource == null
+  }
+  return item.stopReason === undefined || item.stopReason === "end_turn"
+}
+
+function timestamp(value) {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 256 &&
+    !/\s|\p{Cc}/u.test(value)
+  )
+}

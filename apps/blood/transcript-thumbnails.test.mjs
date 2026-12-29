@@ -5,7 +5,7 @@ import { crc32 } from "node:zlib"
 
 import { ChatPictures } from "./chat-pictures.mjs"
 import { conversation } from "./conversation.mjs"
-import { chat, messageId, sessionId } from "./delivery-fixture.mjs"
+import { mirrorTranscript, chat, messageId, sessionId } from "./delivery-fixture.mjs"
 import { frameData } from "./frame.mjs"
 import { copyResponse, pictureResponse } from "./picture-wire.mjs"
 import { attachments } from "./prompt-fixture.mjs"
@@ -35,6 +35,7 @@ function fixture(bytes, overrides = {}) {
   const ref = { ...attachments[0], sizeBytes: bytes.length }
   const item = { ...detail.items[0], id: messageId, text: "", attachments: [ref] }
   detail.items = [item]
+  mirrorTranscript(detail)
   const inspections = []
   const downloads = []
   const pictures = new ChatPictures({

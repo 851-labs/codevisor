@@ -3,7 +3,12 @@ import { isDeepStrictEqual } from "node:util"
 
 import { checkBotPrompt, issueBotPrompt, readBotEcho } from "./bot-delivery.mjs"
 import { priorEcho, promptEcho, recordedPrompt, validReceipt } from "./delivery-echo.mjs"
-import { chatMembership, checkoutIdentity, destination } from "./delivery-rules.mjs"
+import {
+  chatMembership,
+  checkoutIdentity,
+  destination,
+  waitingForAgent
+} from "./delivery-rules.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 import { MissingAttachment } from "./upload-rules.mjs"
@@ -156,8 +161,13 @@ export class Delivery {
   following(route, navigation, page) {
     if (following(page) || page.eventCursor < this.#cursors.get(route.id)) return true
     if (page.eventCursor < this.#record(route)?.cursor) return true
-    const summary = chatMembership(route, navigation)?.summary
-    return summary?.sidebarState === "inProgress" || summary?.workingStartedAt != null
+
+    const membership = chatMembership(route, navigation)
+    const summary = membership?.summary
+    const working = summary?.sidebarState === "inProgress" || summary?.workingStartedAt != null
+    if (working) return true
+    if (this.#latest.get(route.id)?.body) return false
+    return waitingForAgent(route, membership, navigation, page)
   }
 
   edited(route) {

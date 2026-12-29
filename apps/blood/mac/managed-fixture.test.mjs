@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { conversation } from "../conversation.mjs"
-import { sessionId } from "../delivery-fixture.mjs"
+import { mirrorTranscript, sessionId } from "../delivery-fixture.mjs"
 import { acceptsManagedBoot, managedRecord } from "../managed-record.mjs"
 import { acceptsBoot } from "../records.mjs"
 import { projectNavigation } from "../workspaces.mjs"
@@ -16,6 +16,7 @@ test("a managed boot serves a local workspace and chat over loopback", posixOnly
   const rows = pages.get("/v1/navigation").workspaces
   rows.push({ ...rows[0], id: "other", serverId: "remote" })
   detail.items.at(-1).text = "Ready for review"
+  mirrorTranscript(detail)
 
   const { get, health, info } = await readBoot(t, record)
   assert.equal(acceptsManagedBoot(record, health, info), true)

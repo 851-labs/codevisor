@@ -4,7 +4,17 @@ import { validAttachments } from "./upload-rules.mjs"
 
 const messageLimit = 32
 const messageBytes = 8192
+const answerUnits = 24_000
+const inlineBytes = 16 * 1024
 const textBudget = 65536
+const readerLimit = 1024 * 1024
+const envelopeReserve = 96 * 1024
+const fileLinkReserve = 288 * 1024
+const clippingNotice = "\n\n… (response truncated)"
+const noticeBytes = Buffer.byteLength(clippingNotice)
+const settledPrefix = 5
+const utf8 = new TextEncoder()
+const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 const sessionFields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
 const archiveFields = ["archivedAt", "agentSessionId", "harnessId", "harnessAccountId", "origin"]
 
@@ -13,17 +23,20 @@ export function conversation(expected, page, { streaming = false } = {}) {
   if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
 
   const answer = streamingAnswer(page, streaming)
-  const rows = settledRows(page.items, liveRow, answer?.bytes ?? 0)
+  const { rows, truncated } = settledRows(page, "live", answer)
   bindQuotes(rows)
   const lines = rows.map(({ line }) => line)
   if (answer) lines.push(answer.line)
-  return { route: session.id, ok: true, lines, ...sessionOptions(session, page.stateUpdates) }
+  const options = sessionOptions(session, page.stateUpdates)
+  const reply = { route: session.id, ok: true, lines, ...options }
+  if (truncated) reply.truncated = true
+  return reply
 }
 
 export function archivedConversation(expected, page) {
   const session = verifiedSession(expected, page)
   if (!sameArchive(expected, session)) throw new Error("Archived chat identity changed")
-  return settledRows(page.items, archivedLine)
+  return settledRows(page, "archive").rows.map(({ line }) => line)
 }
 
 export function verifiedSession(expected, page) {
@@ -50,7 +63,7 @@ function sameArchive(expected, session) {
 function streamingAnswer(page, enabled) {
   if (enabled !== true || (page.hasNewer != null && page.hasNewer !== false)) return undefined
   const item = page.items.at(-1)
-  if (!isFinalStream(item) || !readable(item)) return undefined
+  if (!isFinalStream(item)) return undefined
   const message = item.id.toLowerCase()
   if (
     page.items.some(
@@ -60,13 +73,11 @@ function streamingAnswer(page, enabled) {
   )
     return undefined
 
-  if (/\]\s*:/.test(item.text) || (item.text.includes("](") && item.text.includes("\\")))
-    return undefined
-  const text = displayedMessage(item, linkLabels)?.text
-  if (!streamableText(text)) return undefined
+  const text = displayedMessage(page, page.items.length - 1, "stream", textBudget)?.text
+  if (!text?.trim()) return undefined
 
   const line = { user: false, text, seconds: -1, message, streaming: true }
-  return { line, bytes: Buffer.byteLength(item.text) }
+  return { line, bytes: Math.max(Buffer.byteLength(item.text), Buffer.byteLength(text)) }
 }
 
 function isFinalStream(item) {
@@ -76,13 +87,6 @@ function isFinalStream(item) {
     item.phase === "final" &&
     isMessageUuid(item.id)
   )
-}
-
-function streamableText(text) {
-  if (!text?.trim()) return false
-  if (text.includes("](")) return false
-  if (hasHiddenTag(text)) return false
-  return !hasHiddenPrefix(text)
 }
 
 function hasHiddenPrefix(text, minimum = 0) {
@@ -95,70 +99,143 @@ function hasHiddenPrefix(text, minimum = 0) {
   )
 }
 
-function settledRows(items, project, reserved = 0) {
+function settledRows(page, mode, answer) {
   const rows = []
-  let budget = textBudget - reserved
-  for (const item of items.slice(-messageLimit).toReversed()) {
+  let truncated = false
+  let budget = textBudget - (answer?.bytes ?? 0)
+  let available = readerLimit - envelopeReserve - wireSize(page.session.id)
+  let links = 0
+  if (answer) available -= wireSize(answer.line)
+
+  const first = Math.max(0, page.items.length - messageLimit)
+  for (let index = page.items.length - 1; index >= first; index--) {
+    const item = page.items[index]
     if (item.isGenerating !== false) continue
-    if (!readable(item)) continue
-    const files = userFiles(item)
-    const apps = pluginLabels(item)
-    if (!item.text.trim() && !files.length && !apps.length) continue
-    budget -= Buffer.byteLength(item.text)
-    if (budget < 0) break
+    const prompt = displayedMessage(page, index, mode, budget)
+    if (!prompt) continue
+    const row = messageRow(item, prompt, mode)
+    if (!row) continue
 
-    const row = project(item, files, apps)
-    if (row) rows.push(row)
+    budget -= Buffer.byteLength(row.line.text)
+    available -= wireSize(row.line)
+    if (!row.line.user && row.line.text.includes("](")) links = fileLinkReserve
+    if (budget < 0 || available < links) {
+      truncated = true
+      break
+    }
+    rows.push(row)
+    if (prompt.clipped) truncated = true
   }
-  return rows.toReversed()
+  return { rows: rows.toReversed(), truncated }
 }
 
-function liveRow(item, files, apps) {
-  const row = messageRow(item, apps)
-  if (!row) return undefined
-
-  const { line } = row
-  if (files.length) line.files = files
-  if (isMessageUuid(item.id)) line.message = item.id.toLowerCase()
-  if (line.user && isMessageUuid(item.messageId)) line.outgoing = item.messageId.toLowerCase()
-  const detail = detailKey(item)
-  if (detail) line.detail = detail
-  return row
+function wireSize(value) {
+  return Buffer.byteLength(JSON.stringify(value)) + 1
 }
 
-function archivedLine(item, files, apps) {
-  const line = messageRow(item, apps, archivedText)?.line
-  if (!line) return undefined
-
-  if (files.length) line.files = files.map(({ name }) => ({ id: "", name, image: false }))
-  return line
-}
-
-function archivedText(text) {
-  return linkLabels(text).replaceAll("](", "] (")
-}
-
-function linkLabels(text) {
-  const link = /!?\[([^[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/gu
-  return text.replace(link, (_, title) => title || "Link")
-}
-
-function messageRow(item, apps, display = (text) => text) {
-  const prompt = displayedMessage(item, display)
-  if (!prompt || hasHiddenTag(prompt.text)) return undefined
+function messageRow(item, prompt, mode) {
+  const files = userFiles(item)
+  const apps = pluginLabels(item)
+  if (!prompt.text.trim() && !files.length && !apps.length) return undefined
 
   const text = apps.length && !prompt.text.trim() ? "" : prompt.text
   const line = { user: item.role === "user", text, seconds: elapsed(item) }
   if (prompt.quotes.length) line.quotes = prompt.quotes.map(({ mark }) => mark)
   if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
+  if (mode === "live") addLiveFields(line, item, files)
+  else if (files.length) line.files = files.map(({ name }) => ({ id: "", name, image: false }))
   return { item, line, quotes: prompt.quotes }
 }
 
-function displayedMessage(item, display) {
-  const raw = item.text.toWellFormed()
-  if (item.role === "user") return quotedPrompt(raw, display)
-  if (hasHiddenTag(raw) || hasHiddenPrefix(raw, 5)) return undefined
-  return { text: display(raw), quotes: [] }
+function addLiveFields(line, item, files) {
+  if (files.length) line.files = files
+  if (isMessageUuid(item.id)) line.message = item.id.toLowerCase()
+  if (line.user && isMessageUuid(item.messageId)) line.outgoing = item.messageId.toLowerCase()
+  const detail = detailKey(item)
+  if (detail) line.detail = detail
+}
+
+function displayedMessage(page, index, mode, budget = messageBytes) {
+  const item = page.items[index]
+  if (!readable(item)) return undefined
+
+  const bytes = Buffer.byteLength(item.text)
+  const extended = bytes > messageBytes
+  if (extended && item.role !== "assistant") return undefined
+  if (extended && item.isGenerating && !completeStream(page, item, bytes)) return undefined
+  if (!publicSnapshot(page, index)) return undefined
+  if (item.role === "user") return userPrompt(item.text, mode === "archive")
+
+  return displayedAnswer(item.text, bytes, mode, budget)
+}
+
+function completeStream(page, item, bytes) {
+  return (
+    bytes <= textBudget &&
+    Array.isArray(page.conversation) &&
+    item.textResource != null &&
+    Number.isSafeInteger(item.textRevision) &&
+    item.textRevision >= 0 &&
+    Number.isSafeInteger(item.textGeneration) &&
+    item.textGeneration >= 0
+  )
+}
+
+function displayedAnswer(raw, bytes, mode, budget) {
+  const extended = bytes > messageBytes
+  const strict = mode !== "live" || extended
+  const labels = publicAnswer(raw, mode, strict)
+  if (labels === undefined) return undefined
+
+  const inert = mode !== "live" || bytes > inlineBytes || (extended && bytes > budget)
+  const text = inert ? labels : raw
+  const canClip = extended && budget > noticeBytes && text.trim() !== ""
+  if (canClip && Buffer.byteLength(text) > budget) return answerPreview(text, budget)
+  return { text, quotes: [] }
+}
+
+function userPrompt(text, inert) {
+  if (inert && ambiguousLinks(text, true)) return undefined
+  const prompt = quotedPrompt(text, inert ? linkLabels : (value) => value)
+  if (!prompt || hiddenAnswer(prompt.text, settledPrefix)) return undefined
+  if (inert && prompt.text.includes("](")) return undefined
+  return prompt
+}
+
+function ambiguousLinks(text, rejectEscapes) {
+  if (/\]\s*:/.test(text)) return true
+  return rejectEscapes && text.includes("](") && text.includes("\\")
+}
+
+function linkLabels(text) {
+  const link = /!?\[([^[\]\\\n]*)\]\((?:[^()\\\n]|\([^()\\\n]*\))*\)/gu
+  return text.replace(link, (_, title) => title || "Link")
+}
+
+function publicAnswer(text, mode, strict) {
+  if (strict && ambiguousLinks(text, mode === "stream")) return undefined
+  if (strict && /\p{Bidi_Control}/u.test(text)) return undefined
+  const minimum = mode === "stream" ? 0 : settledPrefix
+  if (hiddenAnswer(text, minimum)) return undefined
+  const labels = linkLabels(text)
+  if (strict && labels.includes("](")) return undefined
+  if (labels !== text && hiddenAnswer(labels, minimum)) return undefined
+  return labels
+}
+
+function hiddenAnswer(text, minimum) {
+  if (hasHiddenTag(text) || hasHiddenPrefix(text, minimum)) return true
+  const plain = text.replace(/[*_~\x60]/gu, "")
+  return plain !== text && (hasHiddenTag(plain) || hasHiddenPrefix(plain, minimum))
+}
+
+function answerPreview(text, budget) {
+  const room = budget - noticeBytes
+  const { read } = utf8.encodeInto(text, new Uint8Array(room))
+  const boundary = graphemes.segment(text).containing(read).index
+  const prefix = text.slice(0, boundary)
+  if (hiddenAnswer(prefix, settledPrefix)) return undefined
+  return { text: prefix + clippingNotice, quotes: [], clipped: true }
 }
 
 function userFiles(item) {
@@ -176,9 +253,13 @@ function userFiles(item) {
   }))
 }
 
-function safeFileName({ name }) {
+function safeFileName(file) {
+  const { name } = file
   return (
-    Buffer.byteLength(name) <= 255 && !/[\p{Cc}\p{Bidi_Control}]/u.test(name) && !hasHiddenTag(name)
+    publicSource(file, "user") &&
+    Buffer.byteLength(name) <= 255 &&
+    !/[\p{Cc}\p{Bidi_Control}]/u.test(name) &&
+    !hasHiddenTag(name)
   )
 }
 
@@ -196,35 +277,115 @@ function answerPhase(item) {
 }
 
 function readable(item) {
-  if (
-    (item.role !== "user" && item.role !== "assistant") ||
-    typeof item.text !== "string" ||
-    item.text.length > messageBytes ||
-    Buffer.byteLength(item.text) > messageBytes ||
-    item.origin != null ||
-    item.sentByAgentId != null ||
-    item.sentByAgentMachineId != null ||
-    item.attribution != null ||
-    item.compaction != null ||
-    !answerPhase(item) ||
-    item.text.includes("<codevisor-event")
-  )
+  if (item.role !== "user" && item.role !== "assistant") return false
+  const { text } = item
+  if (typeof text !== "string" || text.length > answerUnits || !text.isWellFormed()) return false
+  if (item.markdown !== undefined && item.markdown !== text) return false
+  if (item.offset !== undefined && item.offset !== 0) return false
+  if (item.totalLength !== undefined && item.totalLength !== text.length) return false
+  if (item.role === "assistant" && /(?!\r\n|[\n\t])\p{Cc}/u.test(text)) return false
+  if (!answerPhase(item) || !publicSource(item, item.role)) return false
+  return completeResource(item)
+}
+
+function publicSnapshot(page, index) {
+  if (page.session.isBot || page.session.latestBotMessage != null || !publicSource(page))
     return false
+  const copies = page.conversation
+  if (copies === undefined) return true
+  if (!Array.isArray(copies)) return false
+
+  const item = page.items[index]
+  if (copies.length !== page.items.length || copies[index]?.id !== item.id) return false
+  if (copies.some((row, indexOther) => indexOther !== index && row?.id === item.id)) return false
+  return sameSnapshot(item, copies[index])
+}
+
+function sameSnapshot(item, copy) {
+  if (!readable(copy)) return false
+  if (copy.sessionId !== undefined && copy.sessionId !== item.sessionId) return false
+  if (copy.messageId !== undefined && copy.messageId !== item.messageId) return false
+  if (copy.role !== item.role || copy.isGenerating !== item.isGenerating) return false
+  if (copy.phase != null && copy.phase !== item.phase) return false
+  return copy.text === item.text
+}
+
+function completeSnapshot(value) {
+  if (value.isSnapshot !== undefined && value.isSnapshot !== true) return false
+  return !value.partial && !value.truncated
+}
+
+function publicSource(value, role) {
+  if (!publicFields(value, role)) return false
+  for (const meta of [value.meta, value._meta, value.metadata]) {
+    if (meta != null && !publicFields(meta, role)) return false
+  }
+  return true
+}
+
+function publicFields(value, role) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  if (!completeSnapshot(value) || value.isBot) return false
+  if (value.visible !== undefined && value.visible !== true) return false
+  if (value.isVisible !== undefined && value.isVisible !== true) return false
+  if (value.hidden || value.isHidden || value.private || value.isPrivate) return false
+  if (value.visibility != null && value.visibility !== "public") return false
+  if (value.channel != null && value.channel !== "final") return false
+  if (value.phase != null && !["commentary", "final"].includes(value.phase)) return false
+  if (value.role != null && value.role !== role) return false
+  if (value.speaker != null && value.speaker !== role) return false
+  if (value.sender != null && value.sender !== role) return false
+  if (value.audience !== undefined && !userAudience(value.audience)) return false
+  if (value.annotations !== undefined && !publicAnnotations(value.annotations)) return false
+  return (
+    value.origin == null &&
+    value.sentByAgentId == null &&
+    value.sentByAgentMachineId == null &&
+    value.attribution == null &&
+    value.compaction == null &&
+    value.parentToolCallId == null &&
+    value.codevisorSubagent == null &&
+    value.detailResource == null &&
+    value.botId == null
+  )
+}
+
+function publicAnnotations(value) {
+  if (!userAudience(value?.audience)) return false
+  return Object.keys(value).every((key) => ["audience", "priority", "lastModified"].includes(key))
+}
+
+function userAudience(audience) {
+  return (
+    Array.isArray(audience) &&
+    audience.includes("user") &&
+    audience.every((role) => role === "user" || role === "assistant")
+  )
+}
+
+function completeResource(item) {
   const resource = item.textResource
   if (resource == null) return true
+  if (!publicSource(resource, item.role) || !isTextKey(resource.entryKey, item.messageId))
+    return false
+  if (typeof item.id !== "string" || !item.id || resource.itemId !== item.id) return false
+  if (!Array.isArray(resource.fields) || resource.fields.length !== 1) return false
+
+  const [field] = resource.fields
   return (
-    typeof resource.entryKey === "string" &&
-    Array.isArray(resource.fields) &&
-    resource.fields.every((field) => field != null) &&
-    resource.itemId === item.id &&
-    /^(?:message::.+|imported-text|text:\d+)$/.test(resource.entryKey) &&
-    resource.fields.some(
-      (field) =>
-        field.name === "text" &&
-        field.encoding === "text" &&
-        field.sizeBytes === item.text.length * 2
-    )
+    publicSource(field, item.role) &&
+    field.name === "text" &&
+    field.encoding === "text" &&
+    field.sizeBytes === item.text.length * 2 &&
+    (item.textRevision == null || field.revision === item.textRevision) &&
+    (item.textGeneration == null || field.generation === item.textGeneration)
   )
+}
+
+function isTextKey(key, messageId) {
+  if (typeof key !== "string" || !/^(?:message::.+|imported-text|text:\d+)$/.test(key)) return false
+  if (messageId == null || !key.startsWith("message::")) return true
+  return typeof messageId === "string" && key === "message::" + messageId
 }
 
 function bindQuotes(rows) {
@@ -271,6 +432,7 @@ function pluginLabels(item) {
   if (item.role !== "assistant" || !Array.isArray(item.apps)) return []
   const result = []
   for (const app of item.apps.slice(0, 16)) {
+    if (!publicSource(app, "assistant")) continue
     const view = label(app?.viewId)
     const provider = label(app?.serverId)
     const title = label(app?.serverName)

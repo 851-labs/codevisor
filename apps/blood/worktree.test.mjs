@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { createdAt, sessionId } from "./delivery-fixture.mjs"
+import { mirrorTranscript, createdAt, sessionId } from "./delivery-fixture.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { acceptsBoot } from "./records.mjs"
 import { hasSandboxChoices, projectCatalog, projectNavigation, worktree } from "./worktree.mjs"
@@ -172,6 +172,7 @@ test("an explicitly final answer grows only on the live reader and settles on th
   const id = "1a53c958-5294-4bd1-a112-7854b6929154"
   const tail = detail.items.at(-1)
   Object.assign(tail, { id, isGenerating: true, text: "One" })
+  mirrorTranscript(detail)
   const live = await worktree(root, { live: true })
   t.after(() => live.close())
   const reader = await worktree(root)
@@ -191,6 +192,7 @@ test("an explicitly final answer grows only on the live reader and settles on th
 
   detail.eventCursor++
   tail.text = "One more"
+  mirrorTranscript(detail)
   const next = await live.open(sessionId)
   assert.ok(next.cursor > first.cursor)
   assert.equal(next.lines.length, first.lines.length)
@@ -198,6 +200,7 @@ test("an explicitly final answer grows only on the live reader and settles on th
   assert.equal(next.lines.at(-1).text, tail.text)
   detail.eventCursor++
   tail.isGenerating = false
+  mirrorTranscript(detail)
   const done = await live.open(sessionId)
   assert.equal(done.lines.length, first.lines.length)
   assert.equal(done.lines.at(-1).message, id)
@@ -210,6 +213,7 @@ test("a delayed snapshot never republishes older generated text, even after sett
   const { root, detail } = await localServer(t)
   const tail = detail.items.at(-1)
   Object.assign(tail, { id: "8574282b-d536-4836-8f64-68dbac6082d2", text: "Completed." })
+  mirrorTranscript(detail)
   const client = await worktree(root, { live: true })
   t.after(() => client.close())
   const done = await client.open(sessionId)
@@ -217,6 +221,7 @@ test("a delayed snapshot never republishes older generated text, even after sett
   detail.eventCursor--
   tail.text = "Old draft"
   tail.isGenerating = true
+  mirrorTranscript(detail)
   const old = await client.open(sessionId)
   assert.equal(old.lines.length, 1)
   assert.equal(old.following, true)

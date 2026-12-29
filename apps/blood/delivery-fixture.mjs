@@ -20,6 +20,18 @@ export function chat(root = "/project") {
   return { expected, navigation, detail }
 }
 
+export function mirrorTranscript(detail) {
+  detail.conversation = detail.items.map((item) => ({
+    id: item.id,
+    role: item.role,
+    messageId: item.messageId,
+    text: item.text,
+    createdAt: item.createdAt,
+    isGenerating: item.isGenerating,
+    attachments: item.attachments
+  }))
+}
+
 export function setSession(page, change) {
   Object.assign(page.navigation.sessions[0], structuredClone(change))
   Object.assign(page.detail.session, change)
