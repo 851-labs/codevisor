@@ -1,6 +1,5 @@
 namespace codevisor
 
-priv const PEER_RETRY_LIMIT: u64 = 160
 priv const PEER_FAST_READS: u64 = 4
 priv const PEER_FAST_MS: u64 = 1100
 priv const PEER_SLOW_MS: u64 = 3000
@@ -43,13 +42,24 @@ fn finish_peer_refresh(mut s: State, move completed: Reader) {
     if completed.superseded || !watch.owns(s) || !resolved_peer_chat(s) { return }
 
     watch.phase = .Cooldown
-    if std.mem.replace(mut completed.reply, .None) is .Some(page) && watch.accepts(s, page) {
-        if peer_delivery(s) is .Some(index) {
+    if completed.waiting_for_history() {
+        let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+        pair.peer.wait_until_current(completed.history_cursor)
+        s.split = .Some(move pair)
+    }
+    let accepted = completed.reply is .Some(candidate) && watch.accepts(s, candidate)
+    if accepted && s.split is .Some(current) && current.peer.waiting_for_history() {
+        s.histories.restore(mut completed)
+    }
+    if accepted && std.mem.replace(mut completed.reply, .None) is .Some(page) {
+        if completed.history_cursor == 0 && peer_delivery(s) is .Some(index) {
             let _ = confirm_prompt(mut s.drafts[index], mut s.attachments, page)
         }
         watch.confirmed = page.confirmed.clone()
         let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
         replace_chat_page(mut pair.peer, move page)
+        pair.peer.history_cursor = completed.history_cursor
+        pair.peer.stale_reads = 0
         s.split = .Some(move pair)
         watch.stalled = 0
     } else { watch.stalled += 1 }
@@ -62,7 +72,7 @@ priv fn watching_peer(s: State) -> bool {
     let peer = pair.peer
     if peer.pending || peer.superseded || peer.raster || peer.blank is .Some || peer.wanted.starts_with("side-draft:") { return false }
     let .Some(page) = peer.reply else { return false }
-    peer_page(page, peer.wanted) && (page.updating() || peer.history_cursor > 0 || peer_delivery(s) is .Some)
+    peer.waiting_for_history() || (peer_page(page, peer.wanted) && (page.updating() || peer.history_cursor > 0 || peer_delivery(s) is .Some))
 }
 
 priv fn peer_delivery(s: State) -> Option<u64> {
@@ -110,6 +120,7 @@ priv fn PeerRefresh.accepts(watch: PeerRefresh, s: State, page: Reply) -> bool {
     let .Some(pair) = s.split else { return false }
     let .Some(current) = pair.peer.reply else { return false }
     if !peer_page(page, watch.route) || page.cursor < std.num.max(current.cursor, pair.peer.history_cursor) { return false }
+    if pair.peer.waiting_for_history() { return true }
     if page.confirmed == watch.confirmed {
         return page.cursor > current.cursor || page.history_key != current.history_key || (current.following && !page.following) ||
             page.prompts != current.prompts || page.receipts != current.receipts ||
@@ -142,8 +153,8 @@ priv fn peer_due(mut s: State, now_ms: u64) -> bool {
     if s.peer_refresh is .Some(current) && !current.owns(s) { cancel_peer_refresh(mut s) }
     if s.peer_refresh is .None { s.peer_refresh = peer_watch(s) }
     let .Some(watch) = s.peer_refresh else { return false }
-    if watch.stalled >= PEER_RETRY_LIMIT { return false }
-    if watch.reads >= 12 && s.split is .Some(pair) && pair.peer.reply is .Some(page) && !page.updating() { return false }
+    if watch.stalled >= CHAT_RETRY_LIMIT { return false }
+    if watch.reads >= 12 && s.split is .Some(pair) && pair.peer.reply is .Some(page) && pair.peer.history_cursor == 0 && !page.updating() { return false }
     if watch.phase is .Waiting { due } { return now_ms >= due }
     if watch.phase is .Reading { return false }
 

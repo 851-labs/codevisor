@@ -6,7 +6,7 @@ fn overlays_chat(s: State) -> bool {
     if s.bots || s.workspace is .None || s.split is .Some || s.reader.blank is .Some ||
        s.attention.failed || s.navigation.section_error || s.navigation.pin_error ||
        s.reader.wanted.is_empty() || side_index(s) is .Some || is_archive(s) || viewing_file(s) { return false }
-    selected_history(s)
+    selected_history(s) || s.reader.waiting_for_history() || (s.reader.pending && s.reader.reply is .None)
 }
 
 fn chat_top(s: State) -> f32 {
@@ -218,6 +218,12 @@ fn glass_lighting(c: Palette, face: ui.Rect, density: f32, mut v: ui.View<Msg>) 
 }
 
 fn layered_chat(s: State, available: f32, mut v: ui.View<Msg>) {
+    if !selected_history(s) {
+        v.col("opening", ui.Box { h: .Fill, pad: ui.Insets { top: CHAT_TITLEBAR } }) { mut v =>
+            s.load_delay.chat_status(s, mut v)
+        }
+        return
+    }
     let inset = glass_dock(s, s.reader.wanted, available, CHAT_TITLEBAR, mut v)
     selected_messages(s, available, mut v, inset)
 }

@@ -125,3 +125,31 @@ priv fn close_history_peer(move app: HistoryPeer) {
     std.sync.Channel.release(move app.requests)
     std.sync.Channel.release(move app.replies)
 }
+
+test "a cached split waits for a fresh peer without erasing the layout or losing older chat" {
+    let app = HistoryPeer { s: split_composer() }
+    defer close_history_peer(move app)
+    app.focus_file()
+    request(mut app.s)
+    app.dispatch(.Poll)
+    app.receive("file:notes", versioned_reply("Notes"))
+    app.receive("chat", Reply { route: "chat", ok: false, history_floor: 51 })
+    assert app.s.split is .Some(waiting) && waiting.peer.waiting_for_history()
+    assert !app.s.layouts.is_empty() && viewing_file(app.s) && !app.s.histories.entries.is_empty()
+
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app.s, mut shell, ui.OutlineText {}, draw)
+    app.refresh(mut scene, peer_history_tail("history-a", "Too old"))
+    assert app.s.split is .Some(still) && still.peer.waiting_for_history()
+    assert !app.s.histories.entries.is_empty()
+    let fresh = peer_history_tail("history-a", "Updated")
+    fresh.cursor = 51
+    app.refresh(mut scene, move fresh)
+    assert app.s.reader.wanted == "file:notes" && !app.s.layouts.is_empty()
+    let .Some(pair) = app.s.split else { assert false; return }
+    assert pair.peer.history_cursor == 0 && ready_pane(pair.peer)
+    let .Some(page) = pair.peer.reply else { assert false; return }
+    assert page.history_first == 16 && page.cursor == 51 && page.lines.len() == 2
+    assert page.lines[0].text == "Earlier question" && page.lines[1].text == "Updated"
+}

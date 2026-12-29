@@ -179,8 +179,14 @@ priv fn HistoryReturn.load_history(mut app: HistoryReturn, move initial: Reply, 
 }
 
 priv fn HistoryReturn.read(mut app: HistoryReturn, tick: bool) {
-    let cmds = ui.Cmds.new<Msg>()
-    read_views(mut app.chat.s, app.requests, app.replies, tick, mut cmds, app.chat.scene.focused())
+    let focused = app.chat.scene.focused()
+    let requests = app.requests
+    let replies = app.replies
+    ui.dispatch_with(mut app.chat.scene, mut app.chat.s, .Poll, draw, |mut s, move msg, move cmds| {
+        let next = on(mut s, move msg, move cmds)
+        read_views(mut s, requests, replies, tick, mut next, focused)
+        move next
+    })
     app.chat.draw_page()
 }
 
@@ -376,4 +382,79 @@ priv fn expect_dense_history(reader: Reader, key: str, first: u64, last: u64) {
     assert page.before == "${first}" && page.history_first == first && page.history_last == last
     assert page.lines.len() == last - first + 1
     for i in 0..page.lines.len() { assert page.lines[i].position == first + i }
+}
+
+test "Back waits for a verified history floor across a second delayed reply and restores the prefix" {
+    for split in [false, true] {
+        let app = history_return_client(split)
+        defer close_history_return(move app)
+        let original = return_window(50, 77)
+        original.ticket = "old-send"
+        app.load_history(move original, 80)
+        app.leave_and_return()
+        let generation = app.chat.s.generation
+        app.receive("chat", Reply { route: "chat", ok: false, history_floor: 80 })
+        assert app.chat.s.reader.waiting_for_history() && app.chat.s.reader.scheduled
+        assert app.chat.s.reader.history_cursor == 80 && !ready_prompt(app.chat.s, 0)
+        assert app.chat.s.drafts[0].field.value() == "Can we share the preview?"
+        app.dispatch(.CheckChat { generation: generation - 1 })
+        assert app.requests.try_recv() is .Err
+        app.dispatch(.CheckChat { generation })
+        let stale = return_window(52, 79)
+        stale.ticket = "stale"
+        app.receive("chat", move stale)
+        assert app.chat.s.reader.waiting_for_history() && app.chat.s.reader.scheduled
+        assert !ready_prompt(app.chat.s, 0) && app.chat.s.reader.stale_reads == 2
+        app.dispatch(.CheckChat { generation })
+        let fresh = return_window(52, 80)
+        fresh.ticket = "current"
+        app.receive("chat", move fresh)
+        if split { app.receive("file:notes", versioned_reply("Notes")) }
+        assert ready_prompt(app.chat.s, 0) && app.chat.s.reader.history_cursor == 0
+        assert app.chat.scene.focused() == draft_id(.Some(0))
+        let .Some(page) = app.chat.s.reader.reply else { assert false; return }
+        assert page.cursor == 80 && page.ticket == "current" && page.history_first == 34
+        assert page.lines[14].text == "How do I open the preview?"
+        assert app.chat.s.drafts[0].field.value() == "Can we share the preview?"
+        assert (app.chat.s.split is .Some) == split
+    }
+}
+
+test "a fresh page respects keyboard focus moved to the sidebar while waiting for history" {
+    let app = history_return_client(false)
+    defer close_history_return(move app)
+    let original = return_window(50, 77)
+    original.ticket = "old-send"
+    app.chat.s.sidebar = true
+    app.load_history(move original)
+    app.leave_and_return()
+    app.receive("chat", Reply { route: "chat", ok: false, history_floor: 80 })
+    assert app.chat.s.reader.waiting_for_history() && app.chat.s.reader.scheduled
+    let chosen = sidebar_mode_button(.Closed, false)
+    app.chat.scene.input_with(mut app.chat.s, .Focus { id: chosen }, draw, on)
+    assert app.chat.scene.focused() == chosen
+    app.dispatch(.CheckChat { generation: app.chat.s.generation })
+    assert app.chat.s.focus_launch is .None
+    app.receive("chat", return_window(52, 80))
+    assert app.chat.scene.focused() == chosen
+}
+
+test "Tab to Show Sidebar while waiting for history keeps that button focused after the chat appears" {
+    let app = history_return_client(false)
+    defer close_history_return(move app)
+    let original = return_window(50, 77)
+    original.ticket = "old-send"
+    app.load_history(move original)
+    app.leave_and_return()
+    app.receive("chat", Reply { route: "chat", ok: false, history_floor: 80 })
+    assert app.chat.s.reader.waiting_for_history() && app.chat.s.reader.scheduled
+    let _ = retain_prompt_selection(mut app.chat.s, mut app.chat.scene)
+    app.press(.Tab, ui.Mods {})
+    let toggle = PanelHint.Toggle { control: .ShowSidebar }.target(app.chat.s)
+    assert app.chat.scene.focused() == toggle
+    app.dispatch(.CheckChat { generation: app.chat.s.generation })
+    app.receive("chat", return_window(52, 80))
+    assert app.chat.scene.focused() == toggle
+    app.press(.Space, ui.Mods {})
+    assert app.chat.s.sidebar
 }

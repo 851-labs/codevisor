@@ -83,6 +83,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     }
     let inspecting = s.reader.target().starts_with("@parameters:")
     let reading = s.reader.pending
+    if s.reader.waiting_for_history() && focused != ui.Id.none() { s.focus_launch = .None }
     pump(mut s.reader, requests, replies, tick, mut cmds)
     if reading && s.reader.prepended && s.find.open { s.find.dirty = true }
     if reading && !s.reader.pending {
@@ -110,7 +111,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             profile_tick(mut s, requests, replies, false, mut cmds)
             return
         }
-        if !background { focus_opened(mut s, mut cmds) }
+        if !background && !s.reader.waiting_for_history() { focus_opened(mut s, mut cmds) }
         if busy_start(s) {
             opening_tick(mut s, requests, replies, false, mut cmds)
             return

@@ -1,5 +1,7 @@
 namespace codevisor
 
+const CHAT_RETRY_LIMIT: u64 = 160
+
 struct Reader {
     stream: ReplyMotion = ReplyMotion {}
     raster: bool = false
@@ -101,25 +103,23 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
                 r.superseded = false
                 return
             }
-            if !r.superseded && !r.earlier.is_empty() && r.reply is .Some(loaded) && !loaded.history_key.is_empty() {
+            if !r.superseded && !r.raster && reply.route == r.target() &&
+                ((!reply.ok && reply.history_floor > 0) || (r.waiting_for_history() && (!reply.ok || reply.cursor < r.history_cursor))) {
+                r.wait_until_current(reply.history_floor)
+            } else if !r.superseded && !r.earlier.is_empty() && r.reply is .Some(loaded) && !loaded.history_key.is_empty() {
                 receive_earlier(mut r, move reply)
             } else if !r.superseded {
                 if r.raster { r.photo = FileImage {} }
                 let keep = !r.raster && r.reply is .Some(old) && old.ok && old.route == r.target() &&
                     (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor || r.history_cursor > reply.cursor)
-                if keep && reply.route == r.target() {
-                    if !reply.ok && reply.history_floor > 0 {
-                        r.history_cursor = std.num.max(r.history_cursor, reply.history_floor)
-                    }
-                    if reply.ok || reply.history_floor > 0 { reconcile_ticket(mut r, reply) }
-                }
+                if keep && reply.ok && reply.route == r.target() { reconcile_ticket(mut r, reply) }
                 if !r.earlier.is_empty() {
                     r.earlier_error = keep || !reply.ok || reply.route != r.target() || reply.before == r.earlier
                     r.prepended = !r.earlier_error
                     r.earlier = ""
                     if r.earlier_error { return }
                 }
-                r.stale_reads = if keep { std.num.min(160u64, r.stale_reads + 1) } else { 0u64 }
+                r.stale_reads = if keep { std.num.min(CHAT_RETRY_LIMIT, r.stale_reads + 1) } else { 0u64 }
                 if !keep && reply.route == r.target() && (!r.raster || (reply.ok && valid_picture(reply.picture))) {
                     replace_chat_page(mut r, move reply)
                 } else if !keep {
@@ -147,6 +147,24 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
         }
     }
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
+}
+
+fn Reader.waiting_for_history(r: Reader) -> bool {
+    r.history_cursor > 0 && r.reply is .Some(page) && !page.ok && page.route == r.wanted && page.history_floor > 0
+}
+
+fn Reader.wait_until_current(mut r: Reader, floor: u64) {
+    r.history_cursor = std.num.max(r.history_cursor, floor)
+    r.stale_reads = std.num.min(CHAT_RETRY_LIMIT, r.stale_reads + 1)
+    if !r.earlier.is_empty() {
+        r.earlier = ""
+        r.earlier_error = true
+        r.prepended = false
+    }
+    let gap = Reply { route: r.target().to_owned(), ok: false, history_floor: r.history_cursor }
+    if r.reply is .Some(page) && page.ok && page.route == gap.route {
+        reconcile_ticket(mut r, gap)
+    } else { r.reply = .Some(move gap) }
 }
 
 priv fn reconcile_ticket(mut r: Reader, reply: Reply) {

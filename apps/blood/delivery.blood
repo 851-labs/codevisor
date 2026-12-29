@@ -244,7 +244,7 @@ fn initial_chat_poll(s: State) -> bool {
 }
 
 priv fn can_schedule_chat(reader: Reader) -> bool {
-    !reader.scheduled && !reader.refresh && reader.stale_reads < 160
+    !reader.scheduled && !reader.refresh && reader.stale_reads < CHAT_RETRY_LIMIT
 }
 
 priv fn can_follow_chat(s: State) -> bool {
@@ -271,6 +271,10 @@ fn confirm_prompt(mut draft: ChatDraft, mut tray: Attachments, page: Reply) -> b
 }
 
 fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.reader.waiting_for_history() {
+        if !s.reader.pending && can_schedule_chat(s.reader) { schedule_chat(mut s, false, mut cmds) }
+        return
+    }
     if !can_follow_chat(s) { return }
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
@@ -282,7 +286,11 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }
     if !watching && s.reader.rechecks < 12 { watching = s.drafts[i].awaiting_queue() }
     if !watching || !can_schedule_chat(s.reader) { return }
+    schedule_chat(mut s, page.stopping, mut cmds)
+}
+
+priv fn schedule_chat(mut s: State, stopping: bool, mut cmds: ui.Cmds<Msg>) {
     s.reader.scheduled = true
-    let ms: i64 = if page.stopping && s.reader.rechecks < 20 { 100 } else if s.reader.rechecks < 4 { 450 } else if s.reader.rechecks < 12 { 1100 } else { 3000 }
+    let ms: i64 = if stopping && s.reader.rechecks < 20 { 100 } else if s.reader.rechecks < 4 { 450 } else if s.reader.rechecks < 12 { 1100 } else { 3000 }
     cmds.after(std.time.millis(ms), .CheckChat { generation: s.generation })
 }
