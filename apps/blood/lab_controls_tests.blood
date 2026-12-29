@@ -130,7 +130,7 @@ test "Controls uses the same glass drag as the sidebar without starting a reader
     let app = controls_scene()
     let picker = ui.key("page").child("choices").child("selection").child("header").child("picker")
     let mode = picker.child("mode")
-    let lens = mode.child("lens").child("surface")
+    let lens = mode.child("optics").child("lens").child("surface")
     let code = mode.child("segments").child("Code").child("button")
     let .Some(hit) = app.scene.rect_of(code) else { assert false; return }
     let x = hit.x + hit.w * 0.5

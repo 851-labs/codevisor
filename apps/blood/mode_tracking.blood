@@ -52,7 +52,7 @@ fn mode_center(bots: bool) -> f32 {
     if bots { edge } else { MODE_TRACK.w - edge }
 }
 
-fn mode_pointer(s: State) -> Option<f32> {
+fn mode_pointer(s: State) -> Option<SelectionGrab> {
     let .Some(grab) = s.mode_grab else { return .None }
     if !grab.current(s) { return .None }
     let e = grab.event
@@ -63,5 +63,6 @@ fn mode_pointer(s: State) -> Option<f32> {
     let origin = mode_center(grab.from_bots)
     let offset = e.start_x - r.x - origin
     let release = std.num.clamp(e.dx.abs() / 16.0, 0.0, 1.0)
-    .Some(std.num.clamp(e.x - r.x - offset * (1.0 - release), first, last))
+    let center = std.num.clamp(e.x - r.x - offset * (1.0 - release), first, last)
+    .Some(SelectionGrab { origin, center })
 }

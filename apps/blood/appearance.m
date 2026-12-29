@@ -27,6 +27,12 @@ float codevisor_backing_scale(uint64_t host) {
     return window ? (float)window.backingScaleFactor : 1;
 }
 
+uint64_t codevisor_reduce_transparency(void) {
+    @autoreleasepool {
+        return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    }
+}
+
 uint64_t codevisor_reduce_motion(void) {
     @autoreleasepool {
         return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;

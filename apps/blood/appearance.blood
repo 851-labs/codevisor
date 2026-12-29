@@ -12,6 +12,7 @@ extern service SystemAppearance {
     fn pointer_in_band(host: u64, height: f32) -> u64 = "codevisor_pointer_in_band"
     fn visible(host: u64) -> u64 = "codevisor_window_visible"
     fn scale(host: u64) -> f32 = "codevisor_backing_scale"
+    fn reduce_transparency() -> u64 = "codevisor_reduce_transparency"
     fn reduce_motion() -> u64 = "codevisor_reduce_motion"
     fn dark() -> u64 = "codevisor_dark_appearance"
     fn folder(mut pixels: [u8]) -> u64 = "codevisor_folder_icon"

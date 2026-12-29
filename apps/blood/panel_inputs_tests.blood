@@ -33,7 +33,7 @@ priv fn expect_mode(app: SidebarTest, group: ui.Id, title: str, selected: bool, 
     let lens = mode_lens_surface(app.state.drawer == .Sidebar)
     assert (app.rect(lens) == app.rect(face)) == selected
     assert app.style(face).bg is .None && app.style(lens).corners == .Capsule
-    assert app.style(lens).bg == .Some(ink(app.state.colors.segment))
+    assert app.style(lens).bg == .Some(lens_fill(app.state.colors))
     let label = face.child("name")
     assert app.scene.a11y.node(label) is .None && declared_text(app.scene, label) == title
     let text = app.rect(label)
@@ -68,7 +68,7 @@ priv fn press_panel_target(mut app: SidebarTest, id: ui.Id, x: f32, y: f32) {
     assert app.scene.pressed() == id
     if app.state.mode_grab is .Some {
         let lens = mode_lens_surface(app.state.drawer == .Sidebar)
-        assert app.style(lens).bg != .Some(ink(app.state.colors.segment))
+        assert app.style(lens).bg != .Some(lens_fill(app.state.colors))
         assert panel_alpha(app, rect) == 0.0
     } else { assert panel_alpha(app, rect) > hovered }
     assert app.rect(id) == rect

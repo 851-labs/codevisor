@@ -1,7 +1,7 @@
 namespace codevisor
 
 fn mode_lens_surface(drawer: bool = false) -> ui.Id {
-    mode_frame(drawer).child("lens").child("surface")
+    mode_frame(drawer).child("optics").child("lens").child("surface")
 }
 
 priv fn mode_lens_scene(dark: bool, drawer: bool) -> SidebarTest {
@@ -16,7 +16,7 @@ priv fn expect_resting_mode(app: SidebarTest, drawer: bool, bots: bool) {
     let source = app.rect(sidebar_mode_button(app.state.drawer, bots))
     let inset: f32 = if bots { 4.0 } else { 3.0 }
     assert app.rect(lens) == ui.Rect.new(source.x + inset, source.y + 4.0, 49.0, 28.0)
-    assert style.corners == .Capsule && style.bg == .Some(ink(app.state.colors.segment))
+    assert style.corners == .Capsule && style.bg == .Some(lens_fill(app.state.colors))
     assert app.scene.control(lens) is .None && app.scene.a11y.node(lens) is .None
 }
 

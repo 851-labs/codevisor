@@ -32,6 +32,19 @@ uint64_t codevisor_metal_source(uint8_t *output, uint64_t capacity) {
     return 0;
 }
 
+uint64_t codevisor_reduce_transparency(void) {
+#if defined(_WIN32)
+    DWORD enabled = 1;
+    DWORD size = sizeof(enabled);
+    LSTATUS status = RegGetValueW(HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"EnableTransparency", RRF_RT_REG_DWORD, NULL, &enabled, &size);
+    return status == ERROR_SUCCESS && enabled == 0;
+#else
+    return 0;
+#endif
+}
+
 uint64_t codevisor_reduce_motion(void) {
 #if defined(_WIN32)
     BOOL enabled = TRUE;
