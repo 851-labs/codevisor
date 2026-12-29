@@ -40,10 +40,20 @@ test("mixed groups send only visible, recognized kind overrides and keep integra
     { text: "Second", failed: false },
     { text: "Listed skills", failed: false, icon: "book" },
     { text: "Tool", failed: false, kind: "other" },
-    { text: "Unknown", failed: false },
+    { text: "Unknown", failed: false, kind: "other" },
     { text: "Run", failed: false, kind: "execute" },
     { text: "Searched available tools", failed: false, icon: "magnifyingglass" }
   ])
+})
+
+test("an unclassified last call never borrows a destructive action from the group", async () => {
+  const { steps } = await read([
+    { kind: "delete", title: "First" },
+    { kind: "delete", title: "Second" },
+    { title: "Inspect" }
+  ])
+  assert.equal(steps[0].kind, "delete")
+  assert.deepEqual(steps[0].labels.at(-1), { text: "Inspect", failed: false, kind: "other" })
 })
 
 test("workflow marks follow the tool call status even when execution state lags", async () => {

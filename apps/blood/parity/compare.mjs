@@ -1,14 +1,15 @@
 import { Buffer } from "node:buffer"
 import { hash } from "node:crypto"
-import { open, readFile, realpath, writeFile } from "node:fs/promises"
+import { open, realpath, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 
+import { readJson } from "./evidence-input.mjs"
+import { inspectFramePair } from "./frame-validation.mjs"
 import { measureLayers } from "./icon-metrics.mjs"
 
 const sharp = createRequire(new URL("../../server/package.json", import.meta.url))("sharp")
 const maxWidth = 2560
 const maxHeight = 1600
-const maxCornerRadiusPt = 32
 const maxSlotSide = 24
 const maxSlotPercent = 1
 const guard = 1
@@ -36,9 +37,16 @@ async function diagnose(swift, blood, fixture) {
     decode(swift, fixture.reference, "Swift"),
     decode(blood, fixture.reference, "Blood")
   ])
+  const frameCheck = inspectFramePair(reference, candidate, fixture.scale)
+  const opaqueInside = frameCheck.reference.opaqueInside && frameCheck.candidate.opaqueInside
+  if (!opaqueInside) throw new Error("Both captures must be opaque inside the window.")
+
+  const { alphaMismatches } = frameCheck
   const issues = []
-  const { diff, alphaMismatches } = differences(reference, candidate, fixture.scale, issues)
+  if (frameCheck.reference.blank) issues.push("Swift capture is blank.")
+  if (frameCheck.candidate.blank) issues.push("Blood capture is blank.")
   if (alphaMismatches) issues.push(alphaError)
+  const diff = differences(reference, candidate)
   const excluded = new Uint8Array(reference.width * reference.height)
   const icons = inspectIcons(reference, candidate, fixture, diff, excluded, issues)
   const frame = measureArea(diff, excluded, fixture.reference, fixture.budgets, "frame", issues)
@@ -209,47 +217,17 @@ async function decode(bytes, expected, label) {
   return { width, height, channels, data }
 }
 
-function differences(reference, candidate, scale, issues) {
+function differences(reference, candidate) {
   const { width, height, data: source } = reference
   const target = candidate.data
   const data = Buffer.allocUnsafe(width * height * 3)
-  const radius = Math.min(maxCornerRadiusPt * scale, Math.floor((Math.min(width, height) - 1) / 2))
-  let alphaMismatches = 0
-  let firstOpaque
-  let uniform = true
   let out = 0
   for (let i = 0; i < source.length; i += 4) {
     const alpha = Math.abs(source[i + 3] - target[i + 3])
-    if (alpha) alphaMismatches++
-    const opaque = source[i + 3] === 255 && target[i + 3] === 255
-    if (opaque) firstOpaque ??= i
-    if (
-      (source[i + 3] !== 255 && !outsideCorner(reference, i, radius)) ||
-      (target[i + 3] !== 255 && !outsideCorner(candidate, i, radius))
-    )
-      throw new Error("Both captures must be opaque inside the window.")
-
-    for (let c = 0; c < 3; c++) {
+    for (let c = 0; c < 3; c++)
       data[out++] = Math.max(alpha, Math.abs(source[i + c] - target[i + c]))
-      if (opaque && target[i + c] !== target[firstOpaque + c]) uniform = false
-    }
   }
-  if (uniform) issues.push("Blood capture is blank.")
-  return { diff: { width, height, channels: 3, data }, alphaMismatches }
-}
-
-function outsideCorner({ width, height, data }, offset, radius) {
-  const x = (offset / 4) % width
-  const y = Math.floor(offset / 4 / width)
-  const dx = Math.min(x, width - 1 - x)
-  const dy = Math.min(y, height - 1 - y)
-  if (dx + dy >= radius) return false
-
-  const horizontal = x < width / 2 ? -4 : 4
-  const vertical = y < height / 2 ? -4 * width : 4 * width
-  const reachesSide = dx === 0 || data[offset + horizontal + 3] !== 255
-  const reachesTopOrBottom = dy === 0 || data[offset + vertical + 3] !== 255
-  return reachesSide && reachesTopOrBottom
+  return { width, height, channels: 3, data }
 }
 
 function physical({ x, y, width, height }, scale, inset = 0) {
@@ -372,7 +350,7 @@ async function main(args) {
   if (args.length !== 3 && !withDiff) throw new Error(usage)
   if (args.slice(0, 3).some((path) => !path || path.startsWith("-"))) throw new Error(usage)
 
-  const reviewed = JSON.parse(await readFile(fixture, "utf8"))
+  const reviewed = await readJson(fixture)
   const reference = await readCapture(swift)
   const candidate = await readCapture(blood, reference)
   const { report, diff } = await diagnose(reference.bytes, candidate.bytes, reviewed)

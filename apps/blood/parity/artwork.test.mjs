@@ -26,6 +26,7 @@ function bitmap(rows, scale) {
 async function frame(rows, scale, center) {
   const width = 100 * scale
   const data = Buffer.alloc(width * width * 3, 255)
+  data.fill(192, 0, width * 3 * 2 * scale)
   const ink = bitmap(rows, scale)
   const side = 10 * scale
   for (let i = 0; i < ink.length; i++) {

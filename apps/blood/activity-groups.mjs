@@ -17,10 +17,9 @@ const descriptions = new Map([
 export function toolSummary(payload) {
   const title = clean(payload.title)
   if (!title) return undefined
-  const kind = payload.kind
-  const tool = descriptions.has(kind) ? { kind } : { kind: "other", untyped: true }
+  const kind = descriptions.has(payload.kind) ? payload.kind : "other"
   const failed = payload.status === "failed"
-  return { ...tool, text: title, failed, ...integration(payload, title, failed) }
+  return { kind, text: title, failed, ...integration(payload, title, failed) }
 }
 
 export function workedSteps(entries) {
@@ -155,7 +154,7 @@ function standalone(call) {
 function toolLabel(call, groupKind) {
   const label = { text: call.text, failed: call.failed }
   if (call.integration) label.icon = call.icon ?? integrationIcon
-  else if (!call.untyped && call.kind !== groupKind) label.kind = call.kind
+  else if (call.kind !== groupKind) label.kind = call.kind
   if (call.result) label.result = call.result
   return label
 }

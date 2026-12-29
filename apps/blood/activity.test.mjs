@@ -78,7 +78,7 @@ test("earlier activity is bounded to public commentary and tool summaries in ord
       failed: true,
       labels: [
         { text: tool.title, failed: false },
-        { text: tool.title, failed: true }
+        { text: tool.title, failed: true, kind: "other" }
       ]
     }
   ])
