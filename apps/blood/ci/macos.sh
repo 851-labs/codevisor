@@ -13,6 +13,14 @@ keychain="$work/preview.keychain-db"
 app="dist/sign/Codevisor Blood.app"
 output=dist/Codevisor-Blood-macOS-arm64.zip
 bundle=com.851labs.Codevisor.Blood.Preview
+[[ $# -eq 1 ]]
+case "$1" in
+  sign-local|notarize-local)
+    bundle=com.851labs.Codevisor.Blood
+    output=dist/Codevisor-Blood-Local-macOS-arm64.zip ;;
+  sign|notarize) ;;
+  *) exit 2 ;;
+esac
 
 original=()
 set_search_list() {
@@ -38,12 +46,25 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 verify_signature() {
-  codesign --verify --strict --deep -R="anchor apple generic and identifier \"$bundle\" and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$1"
+  local identity="${2:-$bundle}"
+  codesign --verify --strict --deep -R="anchor apple generic and identifier \"$identity\" and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$1"
   codesign -dvvv "$1" 2>"$work/signature"
   grep -Eq '^CodeDirectory .+flags=0x[0-9a-f]+\(runtime\)' "$work/signature"
   grep -Eq '^Authority=Developer ID Application: ' "$work/signature"
   grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" "$work/signature"
   grep -Eq '^Timestamp=.' "$work/signature"
+  if [[ "$bundle" == com.851labs.Codevisor.Blood ]]; then
+    codesign --display --entitlements - "$1" >"$work/entitlements"
+    [[ ! -s "$work/entitlements" ]]
+  fi
+}
+
+verify_app() {
+  if [[ "$bundle" == com.851labs.Codevisor.Blood ]]; then
+    verify_signature "$1/Contents/Frameworks/BloodImaging.node" "$bundle.Imaging"
+    verify_signature "$1/Contents/Helpers/CodevisorReader" "$bundle.Reader"
+  fi
+  verify_signature "$1"
 }
 
 sign() {
@@ -84,8 +105,18 @@ sign() {
     exit 1
   fi
   umask 022
-  bash scripts/release/codesign-with-timestamp-retry.sh --force --sign "$identities" --options runtime --timestamp "$app"
-  verify_signature "$app"
+  local signer=(bash scripts/release/codesign-with-timestamp-retry.sh --force --sign "$identities" --options runtime --timestamp)
+  if [[ "$bundle" == com.851labs.Codevisor.Blood ]]; then
+    local imaging="$app/Contents/Frameworks/BloodImaging.node"
+    local reader="$app/Contents/Helpers/CodevisorReader"
+    [[ -f "$imaging" && ! -L "$imaging" && -f "$reader" && ! -L "$reader" ]]
+    "${signer[@]}" --identifier "$bundle.Imaging" "$imaging"
+    verify_signature "$imaging" "$bundle.Imaging"
+    "${signer[@]}" --identifier "$bundle.Reader" "$reader"
+    verify_signature "$reader" "$bundle.Reader"
+  fi
+  "${signer[@]}" "$app"
+  verify_app "$app"
 }
 
 staple() {
@@ -99,7 +130,7 @@ staple() {
 }
 
 notarize() {
-  verify_signature "$app"
+  verify_app "$app"
   : "${APP_STORE_CONNECT_API_KEY_BASE64:?Missing notary API key}"
   : "${APP_STORE_CONNECT_API_KEY_ID:?Missing key ID}"
   : "${APP_STORE_CONNECT_ISSUER_ID:?Missing issuer}"
@@ -112,18 +143,18 @@ notarize() {
   rm "$key"
   submission="$(jq -er '.id | select(type == "string" and test("^[0-9a-fA-F-]{36}$"))' "$response")"
   if ! jq -e '.status == "Accepted"' "$response" >/dev/null; then
-    echo "Apple did not accept the preview (submission $submission)" >&2
+    echo "Apple did not accept the Blood app (submission $submission)" >&2
     exit 1
   fi
   echo "Notarization accepted ($submission)"
   staple
   xcrun stapler validate "$app"
-  verify_signature "$app"
+  verify_app "$app"
   [[ ! -e "$output" ]]
   ditto --norsrc -c -k --keepParent "$app" "$output"
   ditto -x -k "$output" "$work/reopened"
   local reopened="$work/reopened/Codevisor Blood.app"
-  verify_signature "$reopened"
+  verify_app "$reopened"
   xcrun stapler validate "$reopened"
   spctl --assess --type execute --verbose=2 "$reopened"
   digest="$(shasum -a 256 "$output" | awk '{print $1}')"
@@ -131,7 +162,7 @@ notarize() {
 }
 
 case "$1" in
-  sign) sign ;;
-  notarize) notarize ;;
+  sign|sign-local) sign ;;
+  notarize|notarize-local) notarize ;;
   *) exit 2 ;;
 esac

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { test } from "node:test"
 
-import { publishPreview } from "./publish.mjs"
+import { publishLocal, publishPreview } from "./publish.mjs"
 
 const repo = "851-labs/codevisor"
 const tag = "blood-preview-127"
@@ -17,13 +17,16 @@ function hash(buffer) {
   return createHash("sha256").update(buffer).digest("hex")
 }
 
-function fixture(t) {
+function fixture(t, local = false) {
+  const expectedTag = local ? "blood-local-127" : tag
+  const archiveName = local ? "Codevisor-Blood-Local-macOS-arm64.zip" : mac
   const root = mkdtempSync(join(tmpdir(), "blood-preview-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const [dir, app] of [
-    ["mac", mac],
+    ["mac", archiveName],
     ["windows", windows]
   ]) {
+    if (local && dir === "windows") continue
     mkdirSync(join(root, dir))
     writeFileSync(join(root, dir, app), app)
   }
@@ -35,12 +38,12 @@ function fixture(t) {
     GITHUB_REF_PROTECTED: "true",
     GITHUB_RUN_ID: "127",
     GITHUB_RUN_ATTEMPT: "3",
-    MAC_SHA256: hash(mac),
+    MAC_SHA256: hash(archiveName),
     WINDOWS_SHA256: hash(windows)
   }
   const remote = {
     id: 7,
-    tag_name: tag,
+    tag_name: expectedTag,
     target_commitish: commit,
     prerelease: true,
     draft: true,
@@ -52,14 +55,14 @@ function fixture(t) {
     calls.push(args)
     const [operation, action, target] = args
     if (operation === "release") {
-      assert.equal(target, tag)
+      assert.equal(target, expectedTag)
       assert.equal(args[args.indexOf("--repo") + 1], repo)
       if (action === "view") return JSON.stringify({ databaseId: 7 })
       assert.ok(args.includes("--prerelease") && args.includes("--latest=false"))
       if (action === "create") {
         assert.ok(args.includes("--draft"))
         assert.equal(args[args.indexOf("--target") + 1], commit)
-        remote.assets = args.slice(-3).map((path) => ({
+        remote.assets = args.slice(local ? -2 : -3).map((path) => ({
           name: basename(path),
           digest: "sha256:" + hash(readFileSync(path)),
           state: "uploaded"
@@ -73,19 +76,50 @@ function fixture(t) {
       return ""
     }
     assert.equal(operation, "api")
-    if (action === `repos/${repo}/git/matching-refs/tags/${tag}`)
+    if (action === `repos/${repo}/git/matching-refs/tags/${expectedTag}`)
       return JSON.stringify(session.references ?? [])
     if (action === `repos/${repo}/releases?per_page=100`) {
       assert.deepEqual(args.slice(2), ["--jq", "map({id, tag_name})"])
       return JSON.stringify(session.prior ? [{ id: remote.id, tag_name: remote.tag_name }] : [])
     }
-    if (action === `repos/${repo}/git/ref/tags/${tag}`)
+    if (action === `repos/${repo}/git/ref/tags/${expectedTag}`)
       return JSON.stringify({ object: { sha: session.ref, type: "commit" } })
     assert.equal(action, `repos/${repo}/releases/7`)
     return JSON.stringify(remote)
   }
   return session
 }
+
+test("local Mac releases have a dedicated tag, verified archive, checksums and connection instructions", (t) => {
+  const job = fixture(t, true)
+  const name = "Codevisor-Blood-Local-macOS-arm64.zip"
+  delete job.env.WINDOWS_SHA256
+  assert.equal(publishLocal(job), `https://github.com/${repo}/releases/tag/blood-local-127`)
+  assert.deepEqual(
+    job.remote.assets.map((a) => a.name),
+    [name, "SHA256SUMS"]
+  )
+  assert.equal(readFileSync(join(job.root, "SHA256SUMS"), "utf8"), `${hash(name)}  ${name}\n`)
+  const args = job.calls.find(([cmd, action]) => cmd === "release" && action === "create")
+  const text = args[args.indexOf("--notes") + 1]
+  assert.match(text, /Connect Read-Only/)
+  assert.match(text, /Allow Changes/)
+  assert.match(text, /server/)
+  assert.doesNotMatch(text, /Windows/)
+})
+
+test("a different local Mac release artifact cannot be substituted before or after upload", (t) => {
+  const wrong = fixture(t, true)
+  wrong.env.MAC_SHA256 = hash(mac)
+  assert.throws(() => publishLocal(wrong), /digest mismatch/)
+  assert.deepEqual(wrong.calls, [])
+  const altered = fixture(t, true)
+  altered.adjust = () => {
+    altered.remote.assets[0].name = mac
+  }
+  assert.throws(() => publishLocal(altered), /asset/)
+  assert.equal(altered.remote.draft, true)
+})
 
 test("the separate prerelease contains the verified archives and checksums for those exact bytes", (t) => {
   const release = fixture(t)

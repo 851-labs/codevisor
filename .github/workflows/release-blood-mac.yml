@@ -1,0 +1,166 @@
+name: Blood for Mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Sign, notarize, verify and publish a separate local workspace app
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-local-apple-silicon
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    if: >-
+      github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+      attempt: ${{ steps.build.outputs.attempt }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - name: Install locked build dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install the pinned Blood toolchain
+        run: node apps/blood/ci/install.mjs
+      - name: Test and package the local Mac app
+        id: build
+        run: node apps/blood/ci/build-local.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: upload
+        with:
+          name: blood-local-input-${{ github.run_attempt }}
+          path: dist/local/blood-app.bin
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 1
+
+  sign:
+    if: >-
+      github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [mac]
+    runs-on: macos-26
+    timeout-minutes: 50
+    outputs:
+      sha256: ${{ steps.notarize.outputs.sha256 }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            apps/blood/ci
+            apps/blood/brand
+            scripts/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: ${{ needs.mac.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - name: Verify the exact tested Mac bundle before signing
+        env:
+          BLOOD_BUILD_ATTEMPT: ${{ needs.mac.outputs.attempt }}
+          BLOOD_BUILD_SHA256: ${{ needs.mac.outputs.sha256 }}
+        run: node apps/blood/ci/mac-verify.mjs
+      - name: Sign with the team Developer ID Application certificate
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: bash apps/blood/ci/macos.sh sign-local
+      - name: Notarize, staple and check the unpacked distribution
+        id: notarize
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: bash apps/blood/ci/macos.sh notarize-local
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: upload
+        with:
+          name: blood-local-mac-${{ github.run_attempt }}
+          path: dist/Codevisor-Blood-Local-macOS-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  smoke:
+    if: >-
+      github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [mac, sign]
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/blood
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - name: Verify the signed release and exercise its reader in temporary workspaces
+        env:
+          MAC_SHA256: ${{ needs.sign.outputs.sha256 }}
+          BLOOD_BUILD_ATTEMPT: ${{ needs.mac.outputs.attempt }}
+        run: node apps/blood/ci/smoke-local.mjs
+
+  publish:
+    if: >-
+      github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [sign, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/blood/ci
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          merge-multiple: true
+          path: dist/mac
+      - name: Publish the verified Mac prerelease and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: node apps/blood/ci/publish.mjs --local

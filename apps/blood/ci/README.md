@@ -1,4 +1,17 @@
-# Blood preview builds
+# Blood builds
+
+## Codevisor Blood for Mac
+
+[Blood for Mac](../../../.github/workflows/release-blood-mac.yml) builds a separate client for Apple silicon on macOS 15 or later. It can connect to the local server managed by Codevisor or open the offline sample. See the [connection choices](../README.md#mac-app-with-local-workspaces). The bundle ID is `com.851labs.Codevisor.Blood`.
+
+Choose **Run workflow** on protected main. The default checks the app without publishing. Enable publication to produce the Developer ID signed, notarized and stapled ZIP and a checksum on a `blood-local-*` prerelease. This workflow does not change the Swift apps or their update feeds.
+
+1. Build the app with the locked SDK. Test the reader against temporary local server fixtures. Package the ten files in fixed order, then unpack and exercise them again.
+2. A clean signing runner checks the digest, build identity, metadata, file types, Mac architecture, platform and system imports. Only the fixed file list can be written. Sign the image library and reader before sealing the app. Use the hardened runtime without extra entitlements. No step on the signing runner launches downloaded code.
+3. Submit the ZIP, staple the ticket and check the reopened archive with Gatekeeper. On a fresh Mac runner without signing credentials, check the digest and run the installed signature check, two headless captures, development flag rejections and isolated reader exercises.
+4. The publication job checks the ZIP digest and reconciles a draft against the target commit and asset checksums before making it public.
+
+## Standalone preview builds
 
 [Blood preview](../../../.github/workflows/release-blood.yml) builds for macOS on Apple silicon and Windows x64 after changes on main. GitHub-hosted runners use Node from `.node-version`, a fresh SDK cache and a SHA-256 pinned Blood release. CI rejects a changed lockfile. It lints the app, runs package and native tests, compiles the optimized `codevisor.preview.main` entry and packages only the executable, app metadata and notices.
 

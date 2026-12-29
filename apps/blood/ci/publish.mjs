@@ -7,10 +7,11 @@ import { verifyDigest } from "./verify.mjs"
 
 const repo = "851-labs/codevisor"
 const mac = "Codevisor-Blood-macOS-arm64.zip"
+const localMac = "Codevisor-Blood-Local-macOS-arm64.zip"
 const windows = "Codevisor-Blood-Windows-x64.zip"
 const checksums = "SHA256SUMS"
 
-function release(env) {
+function release(env, product) {
   if (
     env.GITHUB_REPOSITORY !== repo ||
     env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
@@ -21,25 +22,32 @@ function release(env) {
     !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT)
   )
     throw new Error("Only a manual release from protected main is allowed")
-  const tag = `blood-preview-${env.GITHUB_RUN_ID}`
+  const tag = `blood-${product}-${env.GITHUB_RUN_ID}`
   const commit = env.GITHUB_SHA
   return { tag, commit }
 }
 
-function manifest(root, env) {
-  const archives = [join(root, "mac", mac), join(root, "windows", windows)]
-  verifyDigest(archives[0], env.MAC_SHA256)
-  verifyDigest(archives[1], env.WINDOWS_SHA256)
-  const text = `${env.MAC_SHA256}  ${mac}\n${env.WINDOWS_SHA256}  ${windows}\n`
+function manifest(root, env, product) {
+  const inputs =
+    product === "local"
+      ? [["mac", localMac, env.MAC_SHA256]]
+      : [
+          ["mac", mac, env.MAC_SHA256],
+          ["windows", windows, env.WINDOWS_SHA256]
+        ]
+  const files = []
+  const hashes = new Map()
+  for (const [folder, name, digest] of inputs) {
+    const path = join(root, folder, name)
+    verifyDigest(path, digest)
+    hashes.set(name, digest)
+    files.push(path)
+  }
+  const text = Array.from(hashes, ([name, digest]) => `${digest}  ${name}\n`).join("")
   const sum = join(root, checksums)
   writeFileSync(sum, text, { flag: "wx" })
-  const files = [...archives, sum]
-  const hashes = new Map([
-    [mac, env.MAC_SHA256],
-    [windows, env.WINDOWS_SHA256],
-    [checksums, createHash("sha256").update(text).digest("hex")]
-  ])
-  return { files, hashes }
+  hashes.set(checksums, createHash("sha256").update(text).digest("hex"))
+  return { files: [...files, sum], hashes }
 }
 
 function check(result, expected, hashes, draft) {
@@ -64,6 +72,16 @@ function check(result, expected, hashes, draft) {
   }
 }
 
+function localNotes(commit) {
+  return [
+    "Try this experimental client with local Codevisor workspaces on Apple silicon running macOS 15 or newer. The app is Developer ID signed, notarized and stapled.",
+    "Unzip the archive and open Codevisor Blood. Start the usual Codevisor app first so its local server is running. You can also open an offline sample.",
+    "Choose **Connect Read-Only** to browse. Choose **Connect and Allow Changes** to send real prompts and change local workspaces. Try a test workspace first. Drafts last until quit.",
+    "Only local workspaces are available. Blood is distributed separately from Alpha and Stable. Check the ZIP against SHA256SUMS.",
+    `[Source at ${commit.slice(0, 10)}](https://github.com/${repo}/tree/${commit}/apps/blood)`
+  ].join("\n\n")
+}
+
 function notes(commit) {
   return [
     "Try the Blood client with an offline workspace. Send a sample message, open a file or explore UI Playground. Replies are simulated and the session resets when you quit. No account or server required.",
@@ -78,10 +96,18 @@ function github(...args) {
   return execFileSync("gh", args, { encoding: "utf8" }).trim()
 }
 
-export function publishPreview({ env = process.env, root = resolve("dist"), gh = github } = {}) {
-  const target = release(env)
+export function publishPreview(options) {
+  return publish("preview", options)
+}
+
+export function publishLocal(options) {
+  return publish("local", options)
+}
+
+function publish(product, { env = process.env, root = resolve("dist"), gh = github } = {}) {
+  const target = release(env, product)
   const { tag, commit } = target
-  const { files, hashes } = manifest(root, env)
+  const { files, hashes } = manifest(root, env, product)
   const base = `repos/${repo}`
   const tags = JSON.parse(gh("api", `${base}/git/matching-refs/tags/${tag}`))
   const existing = tags.find((ref) => ref.ref === `refs/tags/${tag}`)
@@ -107,9 +133,10 @@ export function publishPreview({ env = process.env, root = resolve("dist"), gh =
       "--target",
       commit,
       "--title",
-      "Codevisor Blood preview · " + commit.slice(0, 10),
+      (product === "local" ? "Codevisor Blood for Mac · " : "Codevisor Blood preview · ") +
+        commit.slice(0, 10),
       "--notes",
-      notes(commit),
+      product === "local" ? localNotes(commit) : notes(commit),
       ...files
     )
   }
@@ -135,4 +162,9 @@ export function publishPreview({ env = process.env, root = resolve("dist"), gh =
   return `https://github.com/${repo}/releases/tag/${tag}`
 }
 
-if (import.meta.main ?? process.argv[1] === import.meta.filename) console.log(publishPreview())
+if (import.meta.main ?? process.argv[1] === import.meta.filename) {
+  const args = process.argv.slice(2)
+  if (args.length === 0) console.log(publishPreview())
+  else if (args.length === 1 && args[0] === "--local") console.log(publishLocal())
+  else throw new Error("Unexpected Blood release arguments")
+}

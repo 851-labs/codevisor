@@ -81,7 +81,13 @@ function archive() {
   }
 }
 
-dependencies()
-test()
-build()
-archive()
+export function checkClient() {
+  dependencies()
+  test()
+}
+
+if (import.meta.main ?? process.argv[1] === import.meta.filename) {
+  checkClient()
+  build()
+  archive()
+}
