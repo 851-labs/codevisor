@@ -126,7 +126,7 @@ function off(flag) {
   return flag === undefined || flag === false
 }
 
-function available(row) {
+export function available(row) {
   if (row.enabled !== undefined && row.enabled !== true) return false
   return off(row.disabled) && off(row.blocked)
 }
@@ -199,7 +199,7 @@ function readyChat(route, checkout, chat) {
   return activeChat(route, checkout, chat) && chat.latestBotMessage == null && idle(chat)
 }
 
-function activeChat(route, checkout, chat) {
+export function activeChat(route, checkout, chat) {
   if (!owned(route, chat) || chat.workspaceId !== route.workspaceId) return false
   if (chat.id !== route.id || chat.createdAt !== route.createdAt) return false
   if (chat.cwd !== route.root || chat.checkoutId !== checkout.id) return false
@@ -221,7 +221,7 @@ function idle(chat) {
   )
 }
 
-function unblocked(state) {
+export function unblocked(state) {
   return (
     off(state.actionRequired) &&
     state.actionRequiredKind == null &&
@@ -259,20 +259,20 @@ function all(rows, predicate) {
   return rows === undefined || (Array.isArray(rows) && rows.every(predicate))
 }
 
-function finishedGoal(goal) {
+export function finishedGoal(goal) {
   return goal.status === "complete" && goal.activity == null
 }
 
-function finishedTask(task) {
+export function finishedTask(task) {
   return ["completed", "failed", "cancelled", "stopped", "killed"].includes(task?.status)
 }
 
-function finishedSetup(activity) {
+export function finishedSetup(activity) {
   const local = ["project.setup", "worktree.setup"].includes(activity?.kind)
   return local && activity.state === "completed"
 }
 
-function currentConfiguration(summary, session, updates) {
+export function currentConfiguration(summary, session, updates) {
   if (!Array.isArray(updates)) return undefined
   if (!updates.every((row) => validSessionUpdate(row, session))) return undefined
 

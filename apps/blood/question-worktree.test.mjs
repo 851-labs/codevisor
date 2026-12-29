@@ -384,3 +384,29 @@ for (const [name, response, reason, change] of [
     }
   )
 }
+
+test("a pending plan without a question keeps an external review notice until it clears", async (t) => {
+  const server = await liveChat(t)
+  const { client, detail, navigation, writes } = server
+  delete detail.pendingQuestion
+  delete detail.items.at(-1).interactions
+  detail.pendingPlanApproval = true
+  setSession(server, { pendingPlanApproval: true, actionRequiredKind: "planApproval" })
+  const waiting = await client.open(sessionId)
+  assert.equal(waiting.question, undefined)
+  assert.equal(waiting.question_status, "external")
+  assert.equal(waiting.ticket, undefined)
+  assert.equal(waiting.queue_ticket, undefined)
+  publicData(waiting)
+  detail.pendingPlanApproval = false
+  setSession(server, {
+    pendingPlanApproval: false,
+    actionRequiredKind: undefined,
+    actionRequired: false,
+    sidebarState: "idle"
+  })
+  detail.eventCursor++
+  navigation.eventCursor++
+  assert.equal((await client.open(sessionId)).question_status, undefined)
+  assert.deepEqual(writes(), [])
+})

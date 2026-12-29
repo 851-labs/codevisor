@@ -63,9 +63,12 @@ export function questionActions({ routes, delivery, check, post }) {
     if (!checkout) {
       pending.delete(route.id)
       if (
-        page.pendingQuestion &&
-        page.session?.actionRequired &&
-        page.session.sidebarState === "waitingForUser"
+        page.session?.sidebarState === "waitingForUser" &&
+        ((page.session.actionRequired && page.pendingQuestion) ||
+          page.pendingPlanApproval === true ||
+          page.session.pendingPlanApproval === true ||
+          (page.session.actionRequired &&
+            ["approval", "planApproval"].includes(page.session.actionRequiredKind)))
       )
         return { question_status: "external" }
       return undefined

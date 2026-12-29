@@ -102,7 +102,7 @@ fn composer_ticket(s: State) -> str {
     if browsing(s) { return "" }
     if side_index(s) is .Some(i) && ready_side(s, i) { return s.navigation.launch.clone() }
     if s.active_draft is .Some(i) && ready_prompt(s, i) && s.reader.reply is .Some(reply) {
-        return reply.ticket.clone()
+        return reply.send_ticket()
     }
     if s.active_draft is .None && ready_start(s) { return s.navigation.launch.clone() }
     ""

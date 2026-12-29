@@ -10,6 +10,7 @@ import { groupedWorkspaces } from "./sections.mjs"
 import { assignProjectGroups } from "./sidebar-groups.mjs"
 
 export function liveActions({
+  supportsSteering,
   folders,
   sides,
   info,
@@ -56,6 +57,7 @@ export function liveActions({
     return { navigation: listing, page, queue }
   }
   const delivery = new Delivery({
+    supportsSteering,
     files,
     check,
     inspect: (session) => checkSavedConfiguration(get, session),
