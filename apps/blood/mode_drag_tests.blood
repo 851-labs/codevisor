@@ -7,7 +7,7 @@ fn mode_drag_scene(move state: State, drawer: bool = false) -> SidebarTest {
     move app
 }
 
-priv fn SidebarTest.expect_committed_mode(app: SidebarTest, bots: bool, generation: u64) {
+fn SidebarTest.expect_committed_mode(app: SidebarTest, bots: bool, generation: u64) {
     assert app.state.bots == bots && app.state.generation == generation
     let expected = sidebar_mode_button(app.state.drawer, bots)
     let decl = app.scene.slab.v.decl

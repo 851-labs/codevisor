@@ -41,12 +41,17 @@ test "General keyboard traversal reaches controls below the fold and reverse tra
         let scene = ui.Scene.new<Msg>(size.w, size.h)
         settings_render(mut s, mut scene)
         let scroll = settings_detail().child("scroll")
-        let dark = scroll.child("form").child("display").child("picker").child("theme-2")
+        let group = scroll.child("form").child("display").child("picker")
+        let system = group.child("theme-0")
+        let dark = group.child("theme-2")
         let quit = scroll.child("form").child("general").child("choices").child("quit").child("switch").child("control")
         for _ in 0..28 {
             setting_key(mut s, mut scene, .Tab, false)
-            if scene.focused() == dark { break }
+            if scene.focused() == system { break }
         }
+        assert scene.focused() == system
+        setting_key(mut s, mut scene, .Right, false)
+        setting_key(mut s, mut scene, .Right, false)
         assert scene.focused() == dark
         assert scene.rect_of(dark) is .Some(rect) && rect.bottom() <= size.h
         setting_key(mut s, mut scene, .Space, false)
@@ -179,7 +184,8 @@ test "Saving a theme keeps keyboard focus for subsequent reverse traversal" {
     let picker = settings_detail().child("scroll").child("form").child("display").child("picker")
     let dark = picker.child("theme-2")
     setting_key(mut s, mut scene, .Tab, true)
-    assert scene.focused() == dark
+    assert scene.focused() == picker.child("theme-0")
+    settings_nav_input(mut s, mut scene, .Focus { id: dark })
     setting_key(mut s, mut scene, .Space, false)
     assert s.settings.write is .Some(change) && change.value == "dark"
     assert scene.a11y.node(dark) is .Some(node) && node.flags & ui.READ_ONLY != 0
@@ -189,7 +195,9 @@ test "Saving a theme keeps keyboard focus for subsequent reverse traversal" {
     scene.invalidate()
     settings_render(mut s, mut scene)
     assert scene.focused() == dark
-    assert scene.a11y.node(dark) is .Some(node) && node.flags & ui.SELECTED != 0
+    assert scene.a11y.node(dark) is .Some(node) && node.flags & (ui.SELECTED | ui.CHECKED) != 0
     setting_key(mut s, mut scene, .Tab, true)
-    assert scene.focused() == picker.child("theme-1")
+    assert scene.focused() != picker.child("theme-1") && scene.focused() != dark
+    setting_key(mut s, mut scene, .Tab, false)
+    assert scene.focused() == dark
 }

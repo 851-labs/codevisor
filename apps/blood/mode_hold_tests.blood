@@ -75,7 +75,10 @@ test "mode hold tracks across the seam at full size and shrinks onto the release
     app.press_mode(sidebar_mode_button(.Closed, false))
     app.input(.Move { x: track.code.x, y })
     app.strip_tick(600)
-    assert track.surface(app) == ui.Rect.new(track.code.x - 33.5, track.code.y - 4.0, 67.0, 44.0)
+    let at_seam = track.surface(app)
+    assert at_seam.x + at_seam.w * 0.5 == track.code.x - 0.5
+    assert at_seam.y == track.code.y - 4.0
+    assert at_seam.w == 67.0 && at_seam.h == 44.0
     app.move_to(sidebar_mode_button(.Closed, true))
     app.strip_tick(1200)
     track.expect_hold(app, true)

@@ -31,7 +31,8 @@ struct State {
     collapsed: Vec<str> = []
     archive_limit: u64 = 0
     bots: bool = false
-    mode_grab: Option<ModeGrab> = .None
+    mode_grab: Option<SegmentGrab> = .None
+    mode_glide: ui.motion.Track = ui.motion.Track.rest(0.0)
     directory: BotList = BotList {}
     project_form: ProjectForm = ProjectForm {}
     project_link: ProjectLink = ProjectLink {}

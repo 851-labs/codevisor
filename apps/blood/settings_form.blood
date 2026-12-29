@@ -61,15 +61,10 @@ fn form_toggle(s: State, key: str, title: str, checked: bool, setting: Option<Pr
 }
 
 fn form_button(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, mut v: ui.View<Msg>) {
-    form_choice(colors, key, title, width, action, false, mut v)
-}
-
-priv fn form_choice(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, active: bool, mut v: ui.View<Msg>) {
-    let bg = if active { colors.action } else if colors.dark { 0x58585bu32 } else { 0xffffffu32 }
-    let label = if active { 0xffffffu32 } else { colors.label }
+    let bg = if colors.dark { 0x58585bu32 } else { 0xffffffu32 }
     let face = v.style(ui.Style {
-        color: .Some(ink(label)), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
-        radius: 5.0, bg: .Some(ink(bg)), hover_bg: .Some(ink(if active { colors.accent } else { colors.hover }))
+        color: .Some(ink(colors.label)), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+        radius: 5.0, bg: .Some(ink(bg)), hover_bg: .Some(ink(colors.hover))
         border: .Some(ink(colors.border)), border_w: 1.0
         pad: ui.Insets { top: 1.0, bottom: 3.0 }
     })
@@ -166,21 +161,7 @@ priv fn appearance_section(s: State, width: f32, mut v: ui.View<Msg>) {
     v.col("display", ui.Box { gap: 10.0 }) { mut v =>
         form_title(s.colors, "Appearance", mut v)
         let card = form_box(s.colors, mut v)
-        v.row("picker", card) { mut v =>
-            label(mut v, "label", "Theme", 13.0, ui.FACE_REGULAR, s.colors.primary)
-            v.space()
-            let names = ["System", "Light", "Dark"]
-            let values = ["system", "light", "dark"]
-            let keys = [PreferenceKey.System, .Light, .Dark]
-            let current = if s.settings.override is .Some(dark) { if dark { "dark" } else { "light" } }
-                else { s.settings.prefs.appearance }
-            for i in 0..keys.len() {
-                let active = current == values[i]
-                form_choice(s.colors, "theme-${i}", names[i], 66.0, .Set { key: keys[i] }, active, mut v)
-                if active { v.describe(ui.SELECTED, "") }
-                preference_status(s.settings, s.settings.override is .Some, mut v)
-            }
-        }
+        theme_picker(s, card, mut v)
         if s.settings.override is .Some {
             form_note(s.colors, "Appearance was set when this window opened.", width, mut v)
         }

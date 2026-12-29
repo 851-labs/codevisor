@@ -70,7 +70,7 @@ test "mode lens lifts into glass on press, follows a partial drag and settles on
         app.input(.Move { x: seam, y: cy })
         app.strip_tick(300)
         let held = app.rect(lens)
-        assert std.f32.abs(held.x + held.w * 0.5 - seam) < 0.5
+        assert std.f32.abs(held.x + held.w * 0.5 - (seam - 0.5)) < 0.01
         assert !app.state.bots
         app.release_mode(seam - 1.0, cy)
         assert app.state.bots && app.state.mode_grab is .None

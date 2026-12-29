@@ -1,0 +1,61 @@
+namespace codevisor
+
+test "grab velocity preserves momentum and rejects duplicate, sub-frame and stale samples" {
+    let hand = SegmentHand { x: 80.0, time_ns: 1_000_000 }
+    hand.sample(20.0, 1_000_000)
+    hand.sample(40.0, 3_999_999)
+    assert hand.velocity == 0.0 && hand.x == 80.0
+    hand.sample(72.0, 11_000_000)
+    assert (hand.velocity + 480.0).abs() < 0.01
+    let release = hand.release(12_000_000)
+    assert release.sample(12_000_000).x == 0.0
+    assert release.sample(22_000_000).x < -2.0
+    assert release.sample(912_000_000).x == 0.0
+    assert hand.release(61_000_000).sample(71_000_000).x < -2.0
+    assert hand.release(61_000_001).sample(71_000_000).x == 0.0
+    assert hand.release(0).sample(20_000_000).x == 0.0
+    hand.sample(82.0, 21_000_000)
+    assert hand.velocity > 0.0 && hand.release(22_000_000).sample(32_000_000).x > 0.0
+}
+
+test "selection glide a recent fast grab carries through release while a paused one settles from rest" {
+    let centers = Vec.new<f32>()
+    for fast in [true, false] {
+        let app = mode_drag_scene(picker_workspace())
+        let code = sidebar_mode_button(.Closed, false)
+        let cy = app.middle(code)
+        let x = app.rect(code).x + 6.0
+        app.strip_tick(100)
+        app.press_mode(code)
+        app.strip_tick(124)
+        app.input(.Move { x, y: cy })
+        let time = if fast { 124u64 } else { 220u64 }
+        app.strip_tick(time)
+        let surface = mode_lens_surface()
+        let old = app.rect(surface)
+        app.release_mode(x, cy)
+        let first = app.rect(surface)
+        assert (old.x + old.w * 0.5 - first.x - first.w * 0.5).abs() < 0.001
+        app.strip_tick(time + 16)
+        let next = app.rect(surface)
+        centers.push(next.x + next.w * 0.5)
+        app.strip_tick(1120)
+        assert app.state.mode_grab is .None && !app.state.bots
+        assert app.rect(surface).x == app.rect(code).x + 3.0
+    }
+    assert centers[0] < centers[1] - 1.0
+}
+
+test "selection glide ignores a matching rectangle owned by a different control" {
+    let app = mode_drag_scene(picker_workspace())
+    let code = sidebar_mode_button(.Closed, false)
+    app.press_mode(code)
+    let .Some(grab) = std.mem.replace(mut app.state.mode_grab, .None) else { assert false; return }
+    assert grab.captured(grab.context, app.scene)
+    grab.last.owner = sidebar_mode_button(.Closed, true)
+    app.state.mode_grab = .Some(move grab)
+    assert release_lost_mode(mut app.state, mut app.scene)
+    assert app.state.mode_grab is .None
+    app.release_mode(app.rect(code).x - 10.0, app.middle(code))
+    assert !app.state.bots
+}

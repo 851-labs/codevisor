@@ -1,68 +1,41 @@
 namespace codevisor
 
-@derive(Copy) struct ModeGrab {
-    generation: u64
-    drawer: Drawer
-    from_bots: bool
-    selected: bool
-    event: ui.DragEvent
+const MODE_LAYOUT: SegmentLayout = SegmentLayout { count: 2, track: MODE_TRACK, face: MODE_FACE }
+
+priv fn mode_context(s: State) -> ui.Id {
+    let group = sidebar_mode_button(s.drawer, s.bots).index(s.generation)
+    if s.drawer == .Inspector { group.child("inspector") } else { group }
 }
 
-fn ModeGrab.current(g: ModeGrab, s: State) -> bool {
-    g.generation == s.generation && g.drawer == s.drawer && g.selected == s.bots &&
-        s.menu == .Closed && !s.preediting && !showing_picture(s) && s.closing is .None && s.settings.prompt == .None
+priv fn accepts_mode_drag(s: State) -> bool {
+    s.menu == .Closed && !s.preediting && !showing_picture(s) && s.closing is .None && s.settings.prompt == .None
 }
 
-fn ModeGrab.track(g: ModeGrab) -> ui.Rect {
-    let r = g.event.rect
-    ui.Rect.new(if g.from_bots { r.x } else { r.x - r.w }, r.y, r.w * 2.0, r.h)
-}
-
-fn track_mode(mut s: State, bots: bool, sample: Option<ui.DragEvent>) -> Option<bool> {
-    let prior = std.mem.replace(mut s.mode_grab, .None)
-    let .Some(event) = sample else { return .None }
-    if event.kind == .Cancel || !event.rect.contains(event.start_x, event.start_y) { return .None }
-    if event.kind == .Start {
-        let press = ModeGrab { generation: s.generation, drawer: s.drawer, from_bots: bots, selected: s.bots, event }
-        if press.current(s) { s.mode_grab = .Some(press) }
+fn track_mode(mut s: State, bots: bool, sample: Option<SegmentSample>) -> Option<bool> {
+    if !accepts_mode_drag(s) {
+        s.mode_grab = .None
         return .None
     }
-    let .Some(grab) = prior else { return .None }
-    if !grab.current(s) || grab.from_bots != bots || grab.event.rect != event.rect ||
-        grab.event.start_x != event.start_x || grab.event.start_y != event.start_y { return .None }
-    if event.kind == .Move {
-        s.mode_grab = .Some(ModeGrab { event, ..grab })
-    } else {
-        let track = grab.track()
-        if track.contains(event.x, event.y) { return .Some(event.x < track.x + track.w * 0.5) }
-    }
-    .None
+    let context = mode_context(s)
+    let index = if bots { 0u64 } else { 1u64 }
+    let result = MODE_LAYOUT.track_drag(mut s.mode_grab, mut s.mode_glide, context, index, sample)
+    if result is .Some(target) { .Some(target == 0) } else { .None }
 }
 
 fn release_lost_mode(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     let .Some(grab) = s.mode_grab else { return false }
-    if grab.current(s) && scene.is_dragging() && scene.rect_of(scene.pressed()) == .Some(grab.event.rect) { return false }
+    if accepts_mode_drag(s) && grab.captured(mode_context(s), scene) { return false }
     s.mode_grab = .None
     scene.invalidate()
     true
 }
 
 fn mode_center(bots: bool) -> f32 {
-    let edge = MODE_INSET + MODE_FACE.w * 0.5
-    if bots { edge } else { MODE_TRACK.w - edge }
+    MODE_LAYOUT.center(if bots { 0 } else { 1 })
 }
 
 fn mode_pointer(s: State) -> Option<SelectionGrab> {
     let .Some(grab) = s.mode_grab else { return .None }
-    if !grab.current(s) { return .None }
-    let e = grab.event
-    let r = grab.track()
-    if e.y < r.y || e.y >= r.bottom() { return .None }
-    let first = mode_center(true)
-    let last = mode_center(false)
-    let origin = mode_center(grab.from_bots)
-    let offset = e.start_x - r.x - origin
-    let release = std.num.clamp(e.dx.abs() / 16.0, 0.0, 1.0)
-    let center = std.num.clamp(e.x - r.x - offset * (1.0 - release), first, last)
-    .Some(SelectionGrab { origin, center })
+    if !accepts_mode_drag(s) || grab.context != mode_context(s) { return .None }
+    .Some(grab.pointer(MODE_LAYOUT))
 }

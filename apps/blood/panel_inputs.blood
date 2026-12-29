@@ -22,7 +22,7 @@ fn sidebar_mode(s: State, mut v: ui.View<Msg>) {
         plate.button(mut v, width, height)
         v.decorative()
         let prefs = LensPreferences { reduced: s.pulse.reduced, opaque: s.reduce_transparency }
-        let lens = selection_lens(mut v, mode_center(s.bots), mode_pointer(s), prefs)
+        let lens = selection_lens(mut v, mode_center(s.bots), mode_pointer(s), prefs, s.mode_glide)
         let frame = lens.frame(MODE_TRACK, MODE_FACE)
         lens.draw(mut v, s.colors, s.density, MODE_TRACK, frame)
         v.row("segments", ui.Box.fill()) { mut v =>
@@ -53,7 +53,9 @@ priv fn mode_option(s: State, bots: bool, lens: SelectionLens, frame: ui.Rect, m
         v.decorative()
         let hover: f32 = if s.mode_grab is .Some { 0.0 } else { 0.035 }
         button_target(mut v, title, .Mode { bots }, .Some(s.colors.label), hover, 0.0)
-        v.on_drag(|event| .Some(.ModeDrag { bots, event: .Some(event) }))
+        let owner = v.scope_id().child("button")
+        let now_ns = if s.pulse.reduced || v.springs.pref != .Full { 0u64 } else { v.now_ns }
+        v.on_drag(|event| .Some(.ModeDrag { bots, event: .Some(SegmentSample { owner, event, now_ns }) }))
         v.describe(selection_flags(selected), "")
         v.on_key(.Enter, ui.Mods {}, .Mode { bots, focus: .Picker })
         v.on_key(.Space, ui.Mods {}, .Mode { bots, focus: .Picker })

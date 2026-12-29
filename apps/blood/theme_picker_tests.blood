@@ -1,0 +1,139 @@
+namespace codevisor
+
+priv fn theme_test_id(index: u64) -> ui.Id {
+    let form = settings_detail().child("scroll").child("form")
+    form.child("display").child("picker").child("theme-${index}")
+}
+
+priv fn theme_test_scene(mut s: State) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    scene.prefer(.Instant)
+    settings_render(mut s, mut scene)
+    move scene
+}
+
+priv fn click_theme_option(mut s: State, mut scene: ui.Scene<Msg>, id: ui.Id) {
+    let hit = settings_test_rect(scene, id)
+    settings_test_click(mut s, mut scene, id, hit.x + hit.w * 0.5, hit.y + hit.h * 0.5)
+}
+
+priv fn expect_theme_options(scene: ui.Scene<Msg>, selected: u64, disabled: bool = false) {
+    let titles = ["System", "Light", "Dark"]
+    for i in 0..titles.len() {
+        let id = theme_test_id(i)
+        let .Some(node) = scene.a11y.node(id) else { assert false; return }
+        if std.os.macos() {
+            assert node.role == .Button && (node.flags & ui.SELECTED != 0) == (i == selected)
+        } else {
+            assert node.role == .RadioButton && (node.flags & ui.CHECKED != 0) == (i == selected)
+        }
+        assert scene.a11y.speak(id).contains(titles[i])
+        assert (node.flags & ui.DISABLED != 0) == disabled
+    }
+}
+
+priv fn expect_outside_theme(scene: ui.Scene<Msg>) {
+    let focus = scene.focused()
+    assert scene.control(focus) is .Some
+    for i in 0..3u64 { assert focus != theme_test_id(i) }
+}
+
+priv fn expect_unchanged_theme(s: State, appearance: str) {
+    assert s.settings.prefs.appearance == appearance
+    assert s.settings.write is .None && !s.settings.pending && s.settings.revision == 0
+}
+
+test "General Theme has one Tab stop at the saved choice in both directions" {
+    let values = ["system", "light", "dark"]
+    for i in 0..values.len() {
+        let prefs = GeneralPreferences { appearance: values[i].clone() }
+        let s = State { settings: initial_settings(.Some(move prefs), false, .None) }
+        let scene = theme_test_scene(mut s)
+        let selected = theme_test_id(i)
+        setting_key(mut s, mut scene, .Tab, true)
+        assert scene.focused() == selected
+        expect_theme_options(scene, i)
+
+        setting_key(mut s, mut scene, .Tab, true)
+        expect_outside_theme(scene)
+        setting_key(mut s, mut scene, .Tab, false)
+        assert scene.focused() == selected
+        setting_key(mut s, mut scene, .Tab, false)
+        expect_outside_theme(scene)
+        setting_key(mut s, mut scene, .Tab, true)
+        assert scene.focused() == selected
+        expect_unchanged_theme(s, values[i])
+    }
+}
+
+priv fn expect_theme_choice(s: State, scene: ui.Scene<Msg>, index: u64, value: str) {
+    assert s.settings.prefs.appearance == value && scene.focused() == theme_test_id(index)
+    expect_theme_options(scene, index)
+}
+
+test "General Theme follows clicks and arrows and Shift Tab returns to the new choice" {
+    let s = State {}
+    let scene = theme_test_scene(mut s)
+    setting_key(mut s, mut scene, .End, false)
+    expect_unchanged_theme(s, "system")
+    click_theme_option(mut s, mut scene, theme_test_id(2))
+    expect_theme_choice(s, scene, 2, "dark")
+
+    setting_key(mut s, mut scene, .Left, false)
+    expect_theme_choice(s, scene, 1, "light")
+    setting_key(mut s, mut scene, .Left, false)
+    expect_theme_choice(s, scene, 0, "system")
+    setting_key(mut s, mut scene, .Right, false)
+    expect_theme_choice(s, scene, 1, "light")
+    setting_key(mut s, mut scene, .Tab, false)
+    expect_outside_theme(scene)
+    setting_key(mut s, mut scene, .Tab, true)
+    expect_theme_choice(s, scene, 1, "light")
+    setting_key(mut s, mut scene, .Right, false)
+    expect_theme_choice(s, scene, 2, "dark")
+}
+
+test "General Theme ignores reselection and Space writes only the newly focused choice" {
+    let s = State { settings: initial_settings(.Some(GeneralPreferences {}), false, .None) }
+    let scene = theme_test_scene(mut s)
+    setting_key(mut s, mut scene, .End, false)
+    let system = theme_test_id(0)
+    click_theme_option(mut s, mut scene, system)
+    assert scene.focused() == system
+    expect_unchanged_theme(s, "system")
+    setting_key(mut s, mut scene, .Space, false)
+    expect_unchanged_theme(s, "system")
+
+    let light = theme_test_id(1)
+    settings_nav_input(mut s, mut scene, .Focus { id: light })
+    assert scene.focused() == light
+    expect_unchanged_theme(s, "system")
+    expect_theme_options(scene, 0)
+    setting_key(mut s, mut scene, .Space, false)
+    assert s.settings.write is .Some(change) && change.key == "appearance" && change.value == "light"
+    assert s.settings.prefs.appearance == "system" && scene.focused() == light
+}
+
+test "Locked and overridden General Theme options stay disabled and skip traversal without writing" {
+    for locked in [false, true] {
+        let forced: Option<bool> = if locked { .None } else { .Some(true) }
+        let s = State { settings: initial_settings(.Some(GeneralPreferences {}), locked, forced) }
+        let scene = theme_test_scene(mut s)
+        setting_key(mut s, mut scene, .End, false)
+        expect_theme_options(scene, if locked { 0 } else { 2 }, true)
+
+        let light = theme_test_id(1)
+        let hit = settings_test_rect(scene, light)
+        let port = settings_test_rect(scene, settings_detail())
+        let x = hit.x + hit.w * 0.5
+        let y = hit.y + hit.h * 0.5
+        assert hit.contains(x, y) && port.contains(x, y)
+        settings_nav_input(mut s, mut scene, .Down { x, y })
+        settings_nav_input(mut s, mut scene, .Up { x, y })
+        settings_nav_input(mut s, mut scene, .Activate { id: light })
+        assert scene.focused() != light
+        setting_key(mut s, mut scene, .Tab, true)
+        expect_outside_theme(scene)
+        expect_unchanged_theme(s, "system")
+    }
+}

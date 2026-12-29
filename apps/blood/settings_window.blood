@@ -35,7 +35,8 @@ fn settings_draw(s: State, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
     v.stack("settings", ui.Box { h: .Fill, style }) { mut v =>
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Settings { action: .Close })
-        v.key(.Escape, ui.Mods {}, .Settings { action: .Close })
+        let escape: SettingsAction = if s.settings.theme_grab is .Some { SettingsAction.ThemeDrag { index: 0 } } else { .Close }
+        v.key(.Escape, ui.Mods {}, .Settings { action: escape })
         if settings_can_refresh(s.settings) {
             v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Settings { action: .RefreshServer })
         }
@@ -136,7 +137,8 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, me
         panel.tab = s.settings.history.current
         s.settings.scroll = .Some(.Start)
     }
-    if scroll_settings(mut s, mut panel.scene) {
+    let scrolled = scroll_settings(mut s, mut panel.scene)
+    if release_lost_theme(mut s.settings, mut panel.scene) || scrolled {
         kind = panel.scene.step_host_with(s, mut panel.window, settings_draw)
     }
     let active = panel.scene.wants_frame()
@@ -182,6 +184,7 @@ fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events:
     if s.settings.dismiss || (!alive && !application_quit(events)) {
         s.settings.dismiss = false
         s.settings.visible = false
+        s.settings.theme_grab = .None
         retire_server_read(mut s.settings.server)
         SettingsHost.restore(host, panel.window.host_handle())
         panel.window.close()

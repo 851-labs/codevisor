@@ -47,7 +47,7 @@ enum Msg {
     Inspect { action: StripAction }
     Tree { row: TreeRow, action: TreeAction }
     ReloadFiles
-    ModeDrag { bots: bool, event: Option<ui.DragEvent> = .None }
+    ModeDrag { bots: bool, event: Option<SegmentSample> = .None }
     Mode { bots: bool, focus: ModeFocus = .Content }
     Bot { action: BotAction }
     Compose

@@ -2,7 +2,7 @@ namespace codevisor
 
 priv const LENS_RAISE: motion.Spring = motion.Spring { duration: 0.25, bounce: 0.0 }
 priv const LENS_SEEK: motion.Spring = motion.Spring { duration: 0.35, bounce: 0.0 }
-priv const LENS_SETTLE: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
+const LENS_SETTLE: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
 priv const LENS_OVERSCAN: f32 = 16.0
 
 @derive(Copy) struct LensPreferences { reduced: bool, opaque: bool }
@@ -18,7 +18,8 @@ priv fn follow_selection(mut v: ui.View<Msg>, name: str, value: f32, spring: mot
     v.spring(name, value, motion.Token { enter: spring, exit: spring })
 }
 
-fn selection_lens(mut v: ui.View<Msg>, selected: f32, pointer: Option<SelectionGrab>, prefs: LensPreferences) -> SelectionLens {
+fn selection_lens(mut v: ui.View<Msg>, selected: f32, pointer: Option<SelectionGrab>, prefs: LensPreferences,
+                  glide: ui.motion.Track) -> SelectionLens {
     let opaque = prefs.opaque
     let pref = v.springs.pref
     let quiet = prefs.reduced || pref != .Full || v.now_ns == 0
@@ -37,11 +38,12 @@ fn selection_lens(mut v: ui.View<Msg>, selected: f32, pointer: Option<SelectionG
     let lead = follow_selection(mut v, "selection-lead", distance, LENS_SETTLE)
     let stretch = if pressed && !quiet && !opaque {
         let along = if distance < 0.0 { lag - lead } else { lead - lag }
-        std.num.clamp(along * 0.061, -0.05, 0.05)
+        if along.abs() < 0.001 { 0.0f32 } else { std.num.clamp(along * 0.061, -0.05, 0.05) }
     } else { 0.0f32 }
     let target = if pressed { from + distance } else { selected }
     if pressed { v.springs.pref = .Instant }
-    let center = follow_selection(mut v, "selection-center", target, LENS_SETTLE)
+    let base = follow_selection(mut v, "selection-center", target, LENS_SETTLE)
+    let center = if quiet || pressed { base } else { base + glide.sample(v.now_ns).x }
     v.springs.pref = pref
     SelectionLens { center, lift: std.num.clamp(lift, 0.0, 1.0), stretch, pressed }
 }
@@ -140,7 +142,7 @@ fn SelectionLens.draw(lens: SelectionLens, mut v: ui.View<Msg>, c: Palette, dens
 
 fn SelectionTitle.paint(title: SelectionTitle, mut v: ui.View<Msg>, value: str, start: f32, end: f32, scale: f32) {
     if start > 0.0 { title.band(mut v, value, 0.0, start, false, scale) }
-    title.band(mut v, value, start, end, true, scale)
+    if end > start { title.band(mut v, value, start, end, true, scale) }
     if end < title.width { title.band(mut v, value, end, title.width, false, scale) }
 }
 
@@ -154,7 +156,8 @@ priv fn SelectionTitle.band(title: SelectionTitle, mut v: ui.View<Msg>, value: s
         let font = ui.Font.sized(size, face)
         let w = v.measure_text(value, font)
         let x = (title.width - w) * 0.5 + title.bias - left
-        let at = ui.Rect.new(x, 0.0, w, title.height)
+        let height = std.num.min(title.height, size * 1.5)
+        let at = ui.Rect.new(x, (title.height - height) * 0.5, w, height)
         let _ = v.paint_text(value, ui.PaintText { at, font, color: title.color })
     }
 }
