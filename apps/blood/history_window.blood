@@ -1,0 +1,140 @@
+namespace codevisor
+
+priv const HISTORY_WINDOW_MIN: u64 = 48
+
+@derive(Copy) priv struct MeasuredMessage {
+    slot: u64
+    stamp: u64
+    height: f32
+    gap: f32
+    outside: bool
+}
+
+struct HistoryWindow {
+    key: str = ""
+    width: f32 = 0.0
+    density: f32 = 0.0
+    first: u64 = 0
+    generation: u64 = 0
+    rows: Vec<MeasuredMessage> = []
+}
+
+priv fn offscreen_text(mut v: ui.View<Msg>, text: str, width: f32, height: f32) {
+    let style = v.style(ui.Style { skip_text_measure: true })
+    v.text_box("reading", text, .Fixed(width), .Fixed(height), style)
+}
+
+priv fn spoken_message(mut v: ui.View<Msg>, source: str, size: (f32, f32)) {
+    let parts = Vec.new<str>()
+    for block in answer_blocks(source) { parts.push(visible_text(block.text, block.spans())) }
+    let (width, height) = size
+    offscreen_text(mut v, std.text.join(parts, "\n"), width, height)
+}
+
+priv fn distant_text(mut v: ui.View<Msg>, line: Line, width: f32, height: f32) {
+    if !line.user && (line.text.contains("*") || line.text.contains("_") || line.text.contains("`") || line.text.contains("~")) {
+        v.memo2("speech", line.text, (width, height), spoken_message)
+    } else { offscreen_text(mut v, line.text, width, height) }
+}
+
+priv fn work_title(line: Line) -> bool {
+    !line.user && (line.seconds >= 0 || !line.detail.is_empty())
+}
+
+fn distant_message(mut v: ui.View<Msg>, line: Line, slot: u64, width: f32, height: f32, gap: f32) {
+    v.row_ix(slot, ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets { top: gap } }) { mut v =>
+        if work_title(line) {
+            v.col("answer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                distant_worked(mut v, line)
+                distant_text(mut v, line, width, std.num.max(1.0, height - gap - WORK_LINE))
+            }
+        } else { distant_text(mut v, line, width, height - gap) }
+    }
+}
+
+priv fn reusable_message(line: Line) -> bool {
+    !line.streaming && !line.text.is_empty() && line.files.is_empty() && line.quotes.is_empty() && line.apps.is_empty()
+}
+
+priv fn message_layout(line: Line) -> u64 {
+    ui.stamp_mix(ui.key(line.text).child(line.detail).bits, ui.Stamp.stamp((line.user, line.seconds)))
+}
+
+fn HistoryWindow.start(window: HistoryWindow, s: State, page: Reply, width: f32) -> u64 {
+    let n = page.lines.len()
+    if s.bots || n < HISTORY_WINDOW_MIN || page.route != s.reader.wanted || page.history_key.is_empty() ||
+        window.rows.is_empty() || window.generation != s.generation || width != window.width ||
+        window.density != s.density || window.key != page.history_key { return n }
+    let i = 0u64
+    while i < n && page.lines[i].position < window.first { i += 1 }
+    i
+}
+
+fn HistoryWindow.distant(window: HistoryWindow, s: State, page: Reply, i: u64, offset: u64, slot: u64, gap: f32) -> f32 {
+    if i < offset || i + 8 >= page.lines.len() || i - offset >= window.rows.len() { return 0.0 }
+    let measured = window.rows[i - offset]
+    if !measured.outside || measured.slot != slot || measured.gap != gap || measured.height <= gap { return 0.0 }
+    let line = page.lines[i]
+    if !reusable_message(line) || !line.outgoing.is_empty() && s.sending is .Some { return 0.0 }
+    if !line.detail.is_empty() && (line.user || !untouched_work(s, line.detail)) { return 0.0 }
+    if !line.user && (line.text.contains("#") || line.text.contains("](") || line.text.contains("```") || line.text.contains("~~~")) { return 0.0 }
+    if s.find.open && s.find.current is .Some(hit) && hit < s.find.hits.len() && s.find.hits[hit].row == i { return 0.0 }
+    if s.highlight is .Some(h) && h.source == line.message { return 0.0 }
+    if message_layout(line) != measured.stamp { return 0.0 }
+    measured.height
+}
+
+fn measure_history_window(mut window: HistoryWindow, scene: ui.Scene<Msg>, page: Reply, id: ui.Id,
+                          bounds: ui.Rect, offset: f32, density: f32, generation: u64, settled: bool) -> bool {
+    if page.history_key.is_empty() || page.lines.len() < HISTORY_WINDOW_MIN {
+        window.rows.clear()
+        return false
+    }
+    if window.generation != generation { window.rows.clear() }
+    window.generation = generation
+    let width = transcript_width(bounds.w)
+    let first = page.lines[0].position
+    if !settled && (window.rows.is_empty() || window.key != page.history_key || window.width != width || window.density != density) {
+        window.rows.clear()
+        return false
+    }
+    let decl = scene.slab.v.decl
+    let laid = scene.slab.laid.target
+    let shown = scene.slab.shown
+    let .Some(root) = decl.find(id) else { window.rows.clear(); return false }
+    if window.key != page.history_key { window.key = page.history_key.clone() }
+    window.density = density
+    window.width = width
+    window.first = first
+    let had_rows = !window.rows.is_empty()
+    window.rows.clear()
+    let extra = std.num.max(500.0f32, bounds.h)
+    let top = bounds.y + offset
+    let bottom = bounds.bottom() + offset
+    let focused = scene.focused()
+    let voice = !scene.eph.voice.is_none()
+    let end = decl.end[root.to_u64()].to_u64()
+    let j = root.to_u64() + 1
+    let redraw = false
+    for i in 0..page.lines.len() {
+        let slot = page.lines[i].slot(i)
+        let key = id.index(slot)
+        while j < end && decl.id[j] != key { j = decl.end[j].to_u64() }
+        if j >= end || j >= laid.len() || j >= shown.presented.len() || j >= shown.id.len() || shown.id[j] != key {
+            window.rows.clear()
+            return had_rows
+        }
+        let rect = shown.presented[j]
+        let detail = !page.lines[i].detail.is_empty()
+        let pinned = voice || (detail && focused == key.child("answer").child("worked"))
+        let distant = rect.bottom() < top - extra || rect.y > bottom + extra
+        let next = decl.end[j].to_u64()
+        let parent = if work_title(page.lines[i]) { key.child("answer") } else { key }
+        let parked = next > j + 1 && decl.id[next - 1] == parent.child("reading")
+        if parked && (pinned || (rect.bottom() >= top - 96.0 && rect.y <= bottom + 96.0)) { redraw = true }
+        let outside = (parked || settled) && distant && !pinned && reusable_message(page.lines[i])
+        window.rows.push(MeasuredMessage { slot, stamp: message_layout(page.lines[i]), height: laid[j].h, gap: turn_gap(page.lines, i), outside })
+        j = next
+    }
+    redraw
+}

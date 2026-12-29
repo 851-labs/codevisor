@@ -1,0 +1,265 @@
+namespace codevisor
+
+priv fn scrolling_chat(n: u64 = 160, first: u64 = 0) -> ChromeTest {
+    let s = long_chat()
+    let page = Reply { ok: true, route: "chat", history_key: "history", history_first: first, history_last: n - 1, cursor: 1200 }
+    if first > 0 { page.before = "${first}" }
+    for i in first..n {
+        let user = i % 2 == 0
+        let text = if user { "Check item ${i}." }
+            else if i == 5 { "A single **match** for chartreuse appears in the first few answers." }
+            else { "Report ${i}. The addresses and release settings are ready. Keep the inspector visible on a wide screen." }
+        page.lines.push(Line { text: move text, position: i, message: "id-${i}", user })
+    }
+    s.reader.reply = .Some(move page)
+    let app = ChromeTest { s: move s }
+    app.scene.prefer(.Instant)
+    move app
+}
+
+priv fn item_row(i: u64) -> ui.Id {
+    history_id("chat").index(ui.key("id-${i}").index(i).bits)
+}
+
+priv fn item_contents(i: u64) -> ui.Id {
+    item_row(i).child(if i % 2 == 0 { "bubble" } else { "answer" })
+}
+
+priv fn full_height_rows(app: ChromeTest, n: u64) -> Vec<ui.Rect> {
+    let rows = Vec.new<ui.Rect>()
+    for i in 0..n { rows.push(app.bounds(item_row(i))) }
+    move rows
+}
+
+priv fn check_measured_rows(app: ChromeTest, rows: Vec<ui.Rect>) {
+    let id = history_id("chat")
+    let bounds = app.bounds(id)
+    let y = app.scene.scroll_of(id)
+    for i in 0..rows.len() {
+        let frame = app.bounds(item_row(i))
+        assert frame.h == rows[i].h && std.f32.abs(frame.y + y - rows[i].y) < 0.01
+        if frame.bottom() > bounds.y && frame.y < bounds.bottom() {
+            assert app.scene.rect_of(item_contents(i)) is .Some
+        }
+    }
+}
+
+test "measured history reuses exact fractional row heights without rebuilding distant content" {
+    for density in [1.0f32, 2.0f32] {
+        let app = scrolling_chat()
+        app.s.density = density
+        let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
+        let count = app.scene.slab.v.decl.id.len()
+        let rows = full_height_rows(app, 160)
+        assert app.scene.rect_of(item_contents(1)) is .Some
+        app.draw_page()
+        app.draw_page()
+        app.draw_page()
+        assert app.scene.slab.v.decl.id.len() < count * 3 / 4
+        assert app.scene.rect_of(item_contents(1)) is .None
+        check_measured_rows(app, rows)
+    }
+}
+
+test "measured history fills the viewport after large wheel events even without a new message" {
+    let app = scrolling_chat()
+    let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
+    let rows = full_height_rows(app, 160)
+    app.draw_page()
+    app.draw_page()
+    app.draw_page()
+    let bottom = app.scene.scroll_of(history_id("chat"))
+    assert bottom > 3000.0
+    for dy in [-0.6 * bottom, -bottom, bottom, -820.0f32, -1500.0, 0.4 * bottom] {
+        app.scene.input_with(mut app.s, .Wheel { x: 300.0, y: 180.0, dy, precise: true }, draw, on)
+        let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
+        if follow_history(mut app.r, mut app.s, mut app.scene) {
+            let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
+        }
+        check_measured_rows(app, rows)
+    }
+}
+
+test "measured history keeps a remote Find target reachable in the same frame" {
+    let app = scrolling_chat()
+    app.draw_page()
+    app.draw_page()
+    app.draw_page()
+    assert app.scene.rect_of(item_contents(5)) is .None
+    assert open_frame_find(mut app.s, mut app.scene, "chartreuse")
+    app.draw_page()
+    let id = history_id("chat")
+    assert find_status(app.s.find) == "1 of 1"
+    assert app.scene.rect_of(item_contents(5)) is .Some
+    let port = chat_viewport(app.s, app.scene, app.bounds(id))
+    let answer = app.bounds(item_contents(5))
+    assert answer.y >= port.y && answer.bottom() <= port.bottom()
+}
+
+test "measured history waits for the host to settle and remeasures edited messages under the same key" {
+    let app = scrolling_chat()
+    let id = history_id("chat")
+    app.draw_page()
+    assert app.scene.rect_of(item_contents(0)) is .Some
+    assert app.scene.rect_of(item_contents(1)) is .Some
+    let initial = app.bounds(item_row(0)).h
+    app.draw_page()
+    app.draw_page()
+    assert app.scene.rect_of(item_contents(0)) is .None
+    let bottom = app.scene.scroll_of(id)
+    let .Some(page) = std.mem.replace(mut app.s.reader.reply, .None) else { assert false; return }
+    page.lines[0].text.push("\nCheck again.\nAnd once more.")
+    app.s.reader.reply = .Some(move page)
+    app.draw_page()
+    assert app.bounds(item_row(0)).h == initial + 32.0
+    assert app.scene.scroll_of(id) == bottom + 32.0
+    app.draw_page()
+    assert app.bounds(item_row(0)).h == initial + 32.0
+}
+
+test "measured history restores a distant activity control before pointer or keyboard activation" {
+    let app = scrolling_chat()
+    let .Some(page) = std.mem.replace(mut app.s.reader.reply, .None) else { assert false; return }
+    page.lines[1].detail = "work:chat:one:4"
+    page.lines[1].seconds = 12
+    app.s.reader.reply = .Some(move page)
+    let row = item_contents(1).child("worked")
+    app.draw_page()
+    let label = row.child("title")
+    let full = app.bounds(row)
+    assert declared_text(app.scene, label) == "Worked for 12s"
+    app.draw_page()
+    app.draw_page()
+    assert app.bounds(row) == full
+    assert app.scene.rect_of(label) is .None
+    assert app.scene.a11y.speak(row).contains("Worked for 12s")
+    assert app.scene.a11y.speak(item_contents(1).child("reading")).contains("Report 1.")
+    assert app.scene.control(row) is .None
+    let id = history_id("chat")
+    let offset = app.scene.scroll_of(id)
+    app.scene.input_with(mut app.s, .Wheel { x: 300.0, y: 200.0, dy: -offset, precise: true }, draw, on)
+    let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
+    if follow_history(mut app.r, mut app.s, mut app.scene) {
+        let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
+    }
+    let button = app.bounds(row)
+    assert button.y == full.y + offset && button.h == full.h && button.w == full.w
+    assert app.scene.pick(.Control, button.x + 14.0, button.y + 5.0) is .Some(hit) && hit.target.owner.key == row.bits
+    app.scene.input_with(mut app.s, .Focus { id: row }, draw, on)
+    app.draw_page()
+    assert app.scene.focused() == row
+    assert declared_text(app.scene, label) == "Worked for 12s"
+    app.scene.input_with(mut app.s, .Key { key: .Enter }, draw, on)
+    app.draw_page()
+    assert app.s.activity.sections.len() == 1
+    assert app.s.activity.sections[0].key == "work:chat:one:4"
+    assert app.s.activity.sections[0].expanded
+}
+
+test "measured history forgets distant heights when the width changes" {
+    let app = scrolling_chat()
+    app.draw_page()
+    app.draw_page()
+    app.draw_page()
+    let before = app.bounds(item_row(1))
+    assert app.scene.rect_of(item_contents(1)) is .None
+    app.scene.input_with(mut app.s, .Resize { width: 420.0, height: 620.0 }, draw, on)
+    app.draw_page()
+    let narrow = app.bounds(item_row(1))
+    assert narrow.w < before.w && narrow.h > before.h
+    app.draw_page()
+    app.draw_page()
+    assert app.scene.rect_of(item_contents(1)) is .None
+    assert app.bounds(item_row(1)) == narrow
+    app.scene.input_with(mut app.s, .Resize { width: 820.0, height: 620.0 }, draw, on)
+    app.draw_page()
+    assert app.bounds(item_row(1)) == before
+}
+
+test "measured history preserves accessible text without markdown syntax or duplicate messages" {
+    let app = scrolling_chat()
+    app.draw_page()
+    app.draw_page()
+    app.draw_page()
+    let prompt = item_row(0).child("reading")
+    let answer = item_row(5).child("reading")
+    assert app.scene.a11y.speak(prompt).contains("Check item 0.")
+    assert app.scene.a11y.node(answer) is .Some(node) && node.role == .Label
+    assert app.scene.a11y.speak(answer).contains("A single match for chartreuse")
+    assert app.scene.rect_of(item_contents(5)) is .None
+    app.scene.input_with(mut app.s, .Wheel { x: 420.0, y: 220.0, dy: -30000.0, precise: true }, draw, on)
+    app.draw_page()
+    assert app.scene.a11y.node(answer) is .None && app.scene.a11y.node(prompt) is .None
+    assert app.scene.rect_of(item_contents(5)) is .Some
+}
+
+test "measured history discards old file heights when an attachment disappears" {
+    let app = scrolling_chat()
+    app.draw_page()
+    let height = app.bounds(item_row(0)).h
+    let .Some(page) = std.mem.replace(mut app.s.reader.reply, .None) else { assert false; return }
+    page.lines[0].files.push(thumbnail_file(1))
+    app.s.reader.reply = .Some(move page)
+    app.draw_page()
+    app.draw_page()
+    app.draw_page()
+    assert app.bounds(item_row(0)).h > height
+    assert app.scene.rect_of(item_row(0).child("user").child("bubble")) is .Some
+    let .Some(next) = std.mem.replace(mut app.s.reader.reply, .None) else { assert false; return }
+    next.lines[0].files.clear()
+    app.s.reader.reply = .Some(move next)
+    app.draw_page()
+    assert app.bounds(item_row(0)).h == height
+    app.draw_page()
+    assert app.bounds(item_row(0)).h == height
+}
+
+test "measured history keeps the same first visible message under the toolbar while resizing" {
+    let app = scrolling_chat()
+    app.draw_page()
+    app.draw_page()
+    app.draw_page()
+    let row = item_row(80)
+    let top = app.bounds(row).y + 33.0
+    let dy = top - 41.0
+    app.scene.input_with(mut app.s, .Wheel { x: 420.0, y: 220.0, dy, precise: true }, draw, on)
+    app.draw_page()
+    assert app.bounds(row).y + 33.0 == 41.0
+    for width in [420.0f32, 709.0, 820.0, 1280.0] {
+        app.scene.input_with(mut app.s, .Resize { width, height: 620.0 }, draw, on)
+        app.draw_page()
+        app.draw_page()
+        assert app.bounds(row).y + 33.0 == 41.0
+        assert app.scene.rect_of(item_contents(80)) is .Some
+    }
+}
+
+test "measured history keeps clipped text fixed when an older page changes the first turn gap" {
+    let app = scrolling_chat(160, 2)
+    app.draw_page()
+    app.draw_page()
+    app.draw_page()
+    let first = item_contents(2)
+    let dy = app.bounds(item_row(2)).y - 45.0
+    app.scene.input_with(mut app.s, .Wheel { x: 400.0, y: 200.0, dy, precise: true }, draw, on)
+    app.draw_page()
+    app.draw_page()
+    assert app.bounds(first).y == 45.0
+    let row = app.bounds(item_row(2))
+    assert app.scene.rect_of(item_contents(100)) is .None
+    app.s.reader.earlier = "2"
+    receive_earlier(mut app.s.reader, Reply {
+        route: "chat", ok: true, history_request: "2", history_key: "history", history_first: 0, history_last: 1, cursor: 1201
+        lines: [
+            Line { position: 0, message: "id-0", user: true, text: "Earlier prompt." },
+            Line { position: 1, message: "id-1", user: false, text: "Earlier answer." }
+        ]
+    })
+    assert app.s.reader.prepended
+    app.draw_page()
+    assert app.bounds(first).y == 45.0
+    assert app.bounds(item_row(2)).h == row.h + 33.0
+    assert app.scene.rect_of(item_contents(100)) is .None
+    app.draw_page()
+    assert app.bounds(first).y == 45.0
+}

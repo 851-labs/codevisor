@@ -170,9 +170,16 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
             thread_earlier(s, reply, mut v)
         }
         let follower = 1.0f32
+        let start = s.history_window.start(s, reply, width)
         for i in 0..reply.lines.len() {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
             let gap = if s.bots { bot_gap(reply.lines, i) } else { turn_gap(reply.lines, i) }
+            let slot = reply.lines[i].slot(i)
+            let cached = s.history_window.distant(s, reply, i, start, slot, gap)
+            if cached > 0.0 {
+                distant_message(mut v, reply.lines[i], slot, width, cached, gap)
+                continue
+            }
             let stamped = s.bots && !reply.lines[i].stamp.is_empty()
             if stamped { bot_stamp(s.colors, mut v, reply.lines[i].stamp, width, gap, i) }
             let pad = ui.Insets { top: if stamped { 0.0 } else { gap } }
@@ -181,7 +188,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
                 follower = if reply.confirmed == ticket && reply.route == s.reader.wanted { send_follower(s, ticket) } else { 1.0 }
                 send_message_style(s, ticket, mut v)
             } else if follower < 1.0 { v.style(ui.Style { opacity: follower }) } else { ui.StyleId.none() }
-            v.row_ix(reply.lines[i].slot(i), ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
+            v.row_ix(slot, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
                 let line = reply.lines[i]
                 if s.bots && !line.user && !line.party.is_empty() {
                     thread_message(s, mut v, reply, width, i)

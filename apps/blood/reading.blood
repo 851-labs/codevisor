@@ -3,6 +3,7 @@ namespace codevisor
 struct Place {
     route: str
     offset: f32 = 0.0
+    width: f32 = 0.0
     bottom: f32 = 0.0
     sending: bool = false
     anchor: Option<HistoryAnchor> = .None
@@ -103,6 +104,9 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     let last = reading.pages.len()
     let current = last > 0 && reading.pages[last - 1].route == s.reader.wanted
     let restoring = !current || !reading.visible
+    let width = transcript_width(bounds.w)
+    let reflow = !restoring && reading.pages[last - 1].width != width
+    let settled = !restoring && !reflow && reading.pages[last - 1].bottom == bottom && !s.reader.prepended
     let earlier = !restoring && s.reader.prepended
     let previous = if earlier { reading.pages[last - 1].bottom } else { 0.0 }
     let held = current && reading.visible && s.activity.hold_scroll
@@ -110,8 +114,9 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     let redirected = false
     let target = position(mut reading, s.reader.wanted, y, bottom)
     let recent = reading.pages.len() - 1
-    if restoring && reading.pages[recent].anchor is .Some(anchor) {
-        target = restore_history_anchor(anchor, s, scene, port, bottom) ?? bottom
+    reading.pages[recent].width = width
+    if (restoring || reflow) && reading.pages[recent].anchor is .Some(anchor) {
+        target = restore_history_anchor(anchor, s, scene, port, bottom) ?? (if restoring { bottom } else { target })
     }
     if current && thumbnail is .Some(anchor) && target == y {
         target = std.num.clamp(y + thumbnail_shift(anchor, s, scene, id, port), 0.0, bottom)
@@ -169,7 +174,9 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         scene.rect_of(id.child("question")) is .Some(card) && card.y + y - target < port.bottom()
     let visible = bottom - target > 1.0 && !moving && !answering
     let glass = titlebar_overlap(s, scene, id, bounds, y, target)
-    let changed = focused != scene.focused() || visible != s.jump_visible || !glass.same_material(s.titlebar) || panned
+    let reveal = !s.bots && s.reader.reply is .Some(page) &&
+        measure_history_window(mut s.history_window, scene, page, id, bounds, target - y, s.density, s.generation, settled)
+    let changed = reveal || focused != scene.focused() || visible != s.jump_visible || !glass.same_material(s.titlebar) || panned
     s.titlebar = glass
     reading.pages[recent].anchor = if !moving && target < bottom - 1.0 {
         capture_history_anchor(s, scene, port, target)
