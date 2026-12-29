@@ -2,6 +2,7 @@ import { diff, isDeepStrictEqual } from "node:util"
 
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { projectDetails } from "./details.mjs"
+import { branchComparison, selectBase } from "./review-bases.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
 const routePattern =
@@ -9,7 +10,7 @@ const routePattern =
 const pair = /^(?:[0-9a-f]{40}\.\.[0-9a-f]{40}|[0-9a-f]{64}\.\.[0-9a-f]{64})$/
 
 export function reviewRoute(route) {
-  return routePattern.test(route)
+  return routePattern.test(route) || selectBase.test(route)
 }
 
 function check(ok) {
@@ -45,7 +46,7 @@ function validateFile(file, names) {
         check(typeof text === "string" && text.isWellFormed() && Buffer.byteLength(text) <= 1048576)
     }
   }
-  return { path, old_path: oldPath ?? "", status }
+  return { path, old_path: oldPath ?? "", status, fingerprint }
 }
 
 function summary(result, mode, scope, batch) {
@@ -134,7 +135,9 @@ function render(file) {
   )
     return large
   const rows = expand(diff(left, right), start + 1)
-  return { pages: paginate(rows), notice: "" }
+  const added = rows.filter((row) => row.kind === "added").length
+  const removed = rows.filter((row) => row.kind === "removed").length
+  return { pages: paginate(rows), notice: "", added, removed }
 }
 
 export function gitReview(inspector, info, get) {
@@ -153,27 +156,55 @@ export function gitReview(inspector, info, get) {
       root,
       owner,
       projectCreated: project.createdAt,
+      projectBase: project.worktreeBase,
       path,
       identity: checkoutIdentity(path)
     }
   }
 
   return async (route) => {
-    const match = routePattern.exec(route)
+    const selection = selectBase.exec(route)
+    const match = selection ? [route, "branch", selection[1]] : routePattern.exec(route)
     check(match)
     const [, mode, root, token, file = "0", offset = "0"] = match
     const index = Number(file)
     const page = Number(offset)
     if (!token) {
+      const old = latest
+      const selected = selection && old?.header.bases?.[Number(selection[3])]
+      if (selection)
+        check(selected && old.header.batch === Number(selection[2]) && old.scope.root === root)
       latest = undefined
       const serial = ++batch
       const start = await scope(root)
+      if (selected) check(isDeepStrictEqual(old.scope, start))
       const query = new URLSearchParams({ path: start.path, mode })
-      const result = await get("fs/git/diff?" + query)
-      const header = summary(result, mode, start, serial)
+      let choices
+      let result
+      if (mode === "branch") {
+        choices = await branchComparison(get, start, selected)
+        result = choices.result
+      } else {
+        result = await get("fs/git/diff?" + query)
+        check(result)
+      }
+      const header = result
+        ? summary(result, mode, start, serial)
+        : {
+            mode,
+            batch: serial,
+            files: [],
+            base: choices.base,
+            truncated: false,
+            unavailable: true
+          }
+      if (choices) {
+        header.bases = choices.choices
+        header.partial = choices.partial
+      }
       const current = await scope(root)
       check(serial === batch && isDeepStrictEqual(current, start))
-      latest = { header, scope: start, files: result.files }
+      latest = { header, scope: start, files: result?.files ?? [] }
     } else {
       const saved = latest
       check(
@@ -188,10 +219,12 @@ export function gitReview(inspector, info, get) {
       latest.view = render(latest.files[index])
       latest.index = index
     }
-    const { pages, notice } = latest.view
+    const { pages, notice, added = 0, removed = 0 } = latest.view
     check(page === 0 || page < pages.length)
     const review = {
       ...latest.header,
+      added,
+      removed,
       index,
       page,
       pages: pages.length,

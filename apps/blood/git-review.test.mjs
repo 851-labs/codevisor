@@ -24,7 +24,17 @@ async function fixture(t, mode = "uncommitted", access = "interactive") {
   const client = await managedClient(server.home, access)
   t.after(() => client.close())
   const result = { repositoryRoot: server.root, mode, files: [edit()], truncated: false, revision }
-  if (mode === "branch") result.base = "origin/main"
+  if (mode === "branch") {
+    result.base = "origin/main"
+    server.pages.set("/v1/fs/git/refs", {
+      currentBranch: "feature",
+      defaultBase: result.base,
+      branches: [
+        { name: "main", remote: false },
+        { name: "origin/main", remote: true }
+      ]
+    })
+  }
   const key = "GET /v1/fs/git/diff?" + new URLSearchParams({ path: server.root, mode })
   routes[key] = () => ({ status: 200, body: result })
   const route = "review:" + mode + ":" + client.snapshot.workspaces[0].home.folder
@@ -170,4 +180,70 @@ test("review rejects foreign roots, misattributed or ambiguous file changes", as
     Object.assign(result, original, { unchanged: false }, mutation)
     await assert.rejects(get())
   }
+})
+
+test("selecting a local review base uses only the advertised name and counts the changed lines", async (t) => {
+  const { routes, key, get, route, result, requests } = await fixture(t, "branch")
+  const first = await get()
+  assert.deepEqual(
+    first.bases.map((ref) => ref.name),
+    ["main", "origin/main"]
+  )
+  assert.deepEqual([first.added, first.removed], [1, 1])
+  const pick = route + ":base:" + first.batch + ":0"
+  assert.ok(reviewRoute(pick))
+  const target = key + "&base=main"
+  routes[target] = () => ({ status: 200, body: { ...result, base: "main" } })
+  const next = await get(pick)
+  assert.equal(next.base, "main")
+  assert.equal(next.files[0].fingerprint, revision)
+  assert.equal(requests.filter((x) => x === target).length, 1)
+  await assert.rejects(get(pick))
+  assert.ok(requests.every((x) => x.startsWith("GET ")))
+})
+
+test("a missing default comparison still offers the checkout's local branches", async (t) => {
+  const { routes, key, get, route, result } = await fixture(t, "branch")
+  routes[key] = () => ({ status: 400, body: { code: "unknown_base" } })
+  const first = await get()
+  assert.equal(first.unavailable, true)
+  assert.deepEqual(first.files, [])
+  routes[key + "&base=main"] = () => ({ status: 200, body: { ...result, base: "main" } })
+  assert.equal((await get(route + ":base:" + first.batch + ":0")).base, "main")
+})
+
+test("base selection rejects a branch that disappeared or changed from local to remote", async (t) => {
+  const { get, pages, route, requests } = await fixture(t, "branch")
+  const first = await get()
+  pages.get("/v1/fs/git/refs").branches[0].remote = true
+  await assert.rejects(get(route + ":base:" + first.batch + ":0"))
+  const next = await get()
+  pages.get("/v1/fs/git/refs").branches.shift()
+  await assert.rejects(get(route + ":base:" + next.batch + ":0"))
+  assert.equal(requests.filter((x) => x.includes("&base=")).length, 0)
+})
+
+test("base selection ignores ambiguous and malformed choices and refuses an unrelated comparison", async (t) => {
+  const { get, pages, routes, key, route, result } = await fixture(t, "branch")
+  const list = pages.get("/v1/fs/git/refs").branches
+  list.push(
+    ...["main", "-unknown", "/bad", "a/../b", "line\nbreak", "HEAD"].map((name) => ({
+      name,
+      remote: true
+    }))
+  )
+  const first = await get()
+  assert.deepEqual(first.bases, [{ name: "origin/main", remote: true }])
+  assert.ok(!reviewRoute(route + ":base:1:other"))
+  await assert.rejects(get(route + ":base:" + first.batch + ":1"))
+  routes[key + "&base=origin%2Fmain"] = () => ({ status: 200, body: { ...result, base: "other" } })
+  await assert.rejects(get(route + ":base:" + first.batch + ":0"))
+})
+
+test("branch review follows the selected project's saved base", async (t) => {
+  const { get, pages, routes, key, result } = await fixture(t, "branch")
+  pages.get("/v1/navigation").projects[0].worktreeBase = { remote: "origin", branch: "release" }
+  const expected = key + "&base=origin%2Frelease"
+  routes[expected] = () => ({ status: 200, body: { ...result, base: "origin/release" } })
+  assert.equal((await get()).base, "origin/release")
 })

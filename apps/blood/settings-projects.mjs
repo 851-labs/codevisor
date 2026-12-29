@@ -118,7 +118,7 @@ function jsonBytes(value) {
   return Buffer.byteLength(JSON.stringify(value))
 }
 
-function baseBranch(base) {
+export function baseBranch(base) {
   if (!base || typeof base !== "object" || Array.isArray(base)) return ""
   const { remote, branch } = base
   if (!safeText(remote, maxLabelBytes) || !safeText(branch, maxLabelBytes)) return ""
@@ -127,7 +127,7 @@ function baseBranch(base) {
   return Buffer.byteLength(value) <= maxLabelBytes ? value : ""
 }
 
-function refPart(part) {
+export function refPart(part) {
   if (part.includes("..") || part.endsWith(".") || part.endsWith(".lock")) return false
   return /^[\p{L}\p{N}_+][\p{L}\p{M}\p{N}._+-]*$/u.test(part)
 }

@@ -4,6 +4,7 @@ namespace codevisor
     path: str
     old_path: str = ""
     status: str
+    fingerprint: str = ""
 }
 
 @derive(std.Json) struct ChangeLine {
@@ -24,6 +25,11 @@ namespace codevisor
     rows: Vec<ChangeLine> = []
     notice: str = ""
     truncated: bool = false
+    unavailable: bool = false
+    partial: bool = false
+    added: u64 = 0
+    removed: u64 = 0
+    bases: Vec<ReviewBase> = []
 }
 
 struct ChangePanel {
@@ -35,6 +41,10 @@ struct ChangePanel {
     page: u64 = 0
     result: Option<GitReview> = .None
     list: bool = false
+    picking: bool = false
+    filter: str = ""
+    viewed: Vec<ViewedChange> = []
+    requested: str = ""
 }
 
 enum ChangeAction {
@@ -42,6 +52,10 @@ enum ChangeAction {
     Compare { mode: str }
     File { batch: u64, index: u64, page: u64 }
     List
+    Viewed { batch: u64, index: u64 }
+    Bases { open: bool }
+    Base { batch: u64, index: u64 }
+    Filter { query: str }
 }
 
 fn can_review_changes(s: State) -> bool {
@@ -66,7 +80,8 @@ fn change_title(mode: str) -> str {
 
 priv fn compare_files(mut p: FilesPanel, mode: str) {
     if change_title(mode).is_empty() { return }
-    p.changes = ChangePanel { origin: p.changes.origin, generation: p.changes.generation, mode: mode.clone() }
+    let viewed = std.mem.replace(mut p.changes.viewed, [])
+    p.changes = ChangePanel { origin: p.changes.origin, generation: p.changes.generation, mode: mode.clone(), viewed: move viewed }
     let route = "review:${mode}:${p.root}"
     want(mut p, route)
 }
@@ -83,10 +98,43 @@ fn change_action(mut s: State, generation: u64, root: str, move action: ChangeAc
     }
     if s.menu != .Changes || generation != s.files_panel.changes.generation { return }
     if action is .Compare { mode } {
+        if mode == "branch" && !s.files_panel.changes.requested.is_empty() && s.files_panel.changes.result is .Some(r) {
+            for i in 0..r.bases.len() {
+                if r.bases[i].name == s.files_panel.changes.requested {
+                    request_base(mut s.files_panel, r.batch, i)
+                    return
+                }
+            }
+        }
         compare_files(mut s.files_panel, mode)
         return
     }
     let .Some(review) = s.files_panel.changes.result else { return }
+    if action is .Filter { query } {
+        if s.files_panel.changes.picking && query.len() <= 512 { s.files_panel.changes.filter = query.clone() }
+        return
+    }
+    if action is .Bases { open } {
+        if review.mode != "branch" || review.bases.is_empty() { return }
+        s.files_panel.changes.picking = open
+        s.files_panel.changes.filter = ""
+        let sheet = ui.key("root").child("changes").child("sheet")
+        cmds.focus(if open { sheet.child("filter").child("text") } else { sheet.child("summary").child("choose") })
+        return
+    }
+    if action is .Base { batch, index } {
+        if s.files_panel.changes.picking && batch == review.batch && index < review.bases.len() {
+            request_base(mut s.files_panel, batch, index)
+            cmds.focus(ui.key("root").child("changes").child("sheet").child("heading").child("done"))
+        }
+        return
+    }
+    if action is .Viewed { batch, index } {
+        if s.files_panel.read.wanted.is_empty() && !s.files_panel.failed {
+            mark_viewed(mut s.files_panel.changes, batch, index)
+        }
+        return
+    }
     if action is .List { s.files_panel.changes.list = true; return }
     let .File { batch, index, page } = action else { return }
     if batch != review.batch || index >= review.files.len() { return }
@@ -110,6 +158,9 @@ fn finish_changes(mut p: FilesPanel, reply: Reply) {
         p.failed = true
         return
     }
+    if panel.batch == 0 {
+        p.changes.viewed = retain_viewed(panel.viewed, review)
+    }
     p.changes.result = .Some(review.clone())
 }
 
@@ -121,4 +172,16 @@ fn dismiss_changes(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.files_panel.failed = false
     if s.files_panel.details is .None { reload_files(mut s.files_panel) }
     cmds.focus(panel.origin)
+}
+
+priv fn request_base(mut p: FilesPanel, batch: u64, index: u64) {
+    let .Some(r) = p.changes.result else { return }
+    let base = r.bases[index].name.clone()
+    let viewed = std.mem.replace(mut p.changes.viewed, [])
+    p.changes = ChangePanel {
+        origin: p.changes.origin, generation: p.changes.generation, mode: "branch"
+        requested: move base, viewed: move viewed
+    }
+    let route = "review:branch:${p.root}:base:${batch}:${index}"
+    want(mut p, route)
 }

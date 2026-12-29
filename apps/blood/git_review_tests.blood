@@ -22,7 +22,7 @@ priv fn sample_comparison() -> GitReview {
     GitReview {
         mode: "uncommitted", batch: 7, pages: 2
         files: [
-            ChangedFile { path: "src/Cards.swift", status: "modified" }
+            ChangedFile { path: "src/Cards.swift", status: "modified", fingerprint: "a..b" }
             ChangedFile { path: "提案.md", old_path: "draft.md", status: "renamed" }
         ]
         rows: [
@@ -67,7 +67,7 @@ test "git review paging and file selection stay scoped to the chosen comparison"
     let app = review_sample()
     app.return_comparison(sample_comparison())
     let sheet = change_dialog()
-    app.input(.Activate { id: sheet.child("summary").child("next") })
+    app.input(.Activate { id: sheet.child("body").child("preview").child("paging").child("next") })
     app.step()
     assert app.state.files_panel.read.wanted == "review:uncommitted:tree:1:7:0:1"
     let files = sheet.child("body").child("files-7")
@@ -110,7 +110,7 @@ test "git review fails closed on wrong file, page or batch and keeps workspace s
     for kind in 0..3 {
         let app = review_sample()
         app.return_comparison(sample_comparison())
-        app.input(.Activate { id: change_dialog().child("summary").child("next") })
+        app.input(.Activate { id: change_dialog().child("body").child("preview").child("paging").child("next") })
         let wrong = sample_comparison()
         if kind == 1 { wrong.page = 1; wrong.index = 1 }
         if kind == 2 { wrong.page = 1; wrong.batch = 8 }
@@ -149,4 +149,89 @@ test "git review closing in flight supersedes the response and preserves workspa
     assert app.state.menu == .Closed && app.state.files_panel.read.superseded
     assert app.state.files_panel.read.wanted.is_empty()
     assert app.state.files_panel.details is .Some(info) && info.project == "Garden"
+}
+
+priv fn branch_sample() -> DraftScene {
+    let app = review_sample()
+    app.input(.Activate { id: change_dialog().child("modes-0").child("branch") })
+    assert app.state.files_panel.read.wanted == "review:branch:tree:1"
+    let result = sample_comparison()
+    result.mode = "branch"
+    result.base = "main"
+    result.bases = [ReviewBase { name: "main", remote: false }, ReviewBase { name: "origin/release", remote: true }]
+    app.return_comparison(move result)
+    app.input(.Activate { id: change_dialog().child("summary").child("choose") })
+    app.step()
+    assert app.state.files_panel.changes.picking
+    move app
+}
+
+test "git review searches bases and refreshes against the verified remote branch" {
+    let app = branch_sample()
+    let sheet = change_dialog()
+    assert app.scene.focused() == sheet.child("filter").child("text")
+    app.input(.Commit { text: "LEASE" })
+    app.step()
+    assert app.scene.rect_of(sheet.child("refs").child("ref-0")) is .None
+    app.input(.Activate { id: sheet.child("refs").child("ref-1") })
+    assert app.state.files_panel.read.wanted == "review:branch:tree:1:base:7:1"
+    assert !app.state.files_panel.changes.picking
+    let next = sample_comparison()
+    next.mode = "branch"
+    next.batch = 8
+    next.base = "origin/release"
+    next.bases = [ReviewBase { name: "origin/release", remote: true }]
+    app.return_comparison(move next)
+    app.input(.Activate { id: sheet.child("heading").child("refresh") })
+    assert app.state.files_panel.read.wanted == "review:branch:tree:1:base:8:0"
+}
+
+test "git review Escape from branch search restores the comparison without a request" {
+    let app = branch_sample()
+    app.input(.Key { key: .Escape })
+    app.step()
+    assert app.state.files_panel.read.wanted.is_empty()
+    assert !app.state.files_panel.changes.picking && app.state.menu == .Changes
+    assert app.scene.focused() == change_dialog().child("summary").child("choose")
+    assert app.state.files_panel.changes.result is .Some(r) && r.base == "main"
+}
+
+test "git review keeps the Viewed mark only while path and fingerprint match" {
+    let app = review_sample()
+    app.return_comparison(sample_comparison())
+    let mark = change_dialog().child("body").child("preview").child("heading").child("mark")
+    let refresh = change_dialog().child("heading").child("refresh")
+    app.input(.Activate { id: mark })
+    app.step()
+    assert app.state.files_panel.changes.viewed.len() == 1
+    app.input(.Activate { id: refresh })
+    let next = sample_comparison()
+    next.batch = 8
+    app.return_comparison(move next)
+    assert app.state.files_panel.changes.viewed.len() == 1
+    app.input(.Activate { id: mark })
+    app.step()
+    assert app.state.files_panel.changes.viewed.is_empty()
+    app.input(.Activate { id: mark })
+    app.step()
+    assert app.state.files_panel.changes.viewed.len() == 1
+    app.input(.Activate { id: refresh })
+    let changed = sample_comparison()
+    changed.batch = 9
+    changed.files[0].fingerprint = "a..c"
+    app.return_comparison(move changed)
+    assert app.state.files_panel.changes.viewed.is_empty()
+}
+
+test "git review shows a base picker after a missing default instead of an empty diff" {
+    let app = review_sample()
+    app.input(.Activate { id: change_dialog().child("modes-0").child("branch") })
+    let base = ReviewBase { name: "trunk", remote: false }
+    app.return_comparison(GitReview { mode: "branch", batch: 5, unavailable: true, bases: [move base] })
+    let sheet = change_dialog()
+    assert declared_text(app.scene, sheet.child("empty")).contains("another base")
+    app.input(.Activate { id: sheet.child("summary").child("choose") })
+    app.step()
+    app.input(.Activate { id: sheet.child("refs").child("ref-0") })
+    assert app.state.files_panel.read.wanted == "review:branch:tree:1:base:5:0"
 }
