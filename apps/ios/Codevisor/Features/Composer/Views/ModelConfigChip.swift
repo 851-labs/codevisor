@@ -29,16 +29,8 @@ struct ModelConfigChip: View {
   }
 
   var body: some View {
-    if controller.usesSandboxSignIns {
-      SandboxHarnessPicker(controller: controller)
-    } else {
-      modelControls
-    }
-  }
-
-  private var modelControls: some View {
     let presentation = controller.modelPickerPresentation
-    return Group {
+    Group {
       if presentation.modelChip == .loading {
         ProgressView()
           .controlSize(.small)

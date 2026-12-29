@@ -147,13 +147,22 @@ public final class ConfigSync {
   }
 
   public func synchronizeMachine(_ machineId: String) async {
-    guard syncs(with: machineId) else { return }
+    await synchronizeConfiguration(machineId)
+    if syncs(with: machineId) { await synchronizeSkills() }
+  }
+
+  private func synchronizeConfiguration(_ machineId: String) async {
+    guard syncs(with: machineId) else {
+      if machines.isRunningSandbox(machineId) {
+        await push(loadNamespace("harnesses"), namespace: "harnesses", to: machineId)
+      }
+      return
+    }
     let client = machines.client(for: machineId)
     await synchronize(machineId: machineId)
     _ = try? await client.reconcileMcpsSync()
     _ = try? await client.reconcileHarnessesSync()
     try? await client.publishAccountsSync()
-    await synchronizeSkills()
   }
 
   public func startPeriodicSweep(every interval: Duration = .seconds(300)) {
@@ -173,12 +182,8 @@ public final class ConfigSync {
   }
 
   public func synchronizeAll() async {
-    for machine in syncedMachines {
-      let client = machines.client(for: machine.id)
-      await synchronize(machineId: machine.id)
-      _ = try? await client.reconcileMcpsSync()
-      _ = try? await client.reconcileHarnessesSync()
-      try? await client.publishAccountsSync()
+    for machine in syncedMachines + runningSandboxes {
+      await synchronizeConfiguration(machine.id)
     }
     await synchronizeSkills()
   }
@@ -242,19 +247,24 @@ public final class ConfigSync {
 
   private func pushEverywhere(namespace: String) {
     let entries = loadNamespace(namespace)
-    for machine in syncedMachines {
-      let client = machines.client(for: machine.id)
-      Task {
-        guard
-          (try? await client.mergeSyncDocument(namespace: namespace, entries: entries))
-            != nil
-        else { return }
-        await self.reconcile(namespace: namespace, machineId: machine.id)
-      }
+    let recipients = namespace == "harnesses" ? syncedMachines + runningSandboxes : syncedMachines
+    for machine in recipients {
+      Task { await self.push(entries, namespace: namespace, to: machine.id) }
     }
     if namespace == Self.skillsNamespace {
       Task { await synchronizeSkills() }
     }
+  }
+
+  private func push(_ entries: [ServerSyncEntry], namespace: String, to machineId: String) async {
+    guard !entries.isEmpty else { return }
+    let client = machines.client(for: machineId)
+    guard (try? await client.mergeSyncDocument(namespace: namespace, entries: entries)) != nil else { return }
+    await reconcile(namespace: namespace, machineId: machineId)
+  }
+
+  private var runningSandboxes: [CodevisorMachine] {
+    machines.allMachines.filter { machines.isRunningSandbox($0.id) }
   }
 
   private var syncedMachines: [CodevisorMachine] {

@@ -67,6 +67,21 @@ struct ConfigSyncSandboxTests {
     )
   }
 
+  @Test("A running sandbox receives normal harness settings without contributing its own preferences")
+  func sandboxFollowsHarnessSettings() async {
+    let sync = await makeSync()
+    sandboxFake.seedSyncEntries(namespace: "harnesses", [entry("sandbox-only", "local")])
+    HarnessFleet.set(
+      .init(id: "opencode", name: "OpenCode", symbolName: "terminal", enabled: false, installed: true), in: sync)
+
+    await sync.synchronizeMachine(sandbox.id)
+    let setting = sandboxFake.syncEntries(namespace: "harnesses").first { $0.key == "opencode" }
+    #expect(setting?.value["enabled"] == .bool(false))
+    #expect(setting?.value["installed"] == .bool(true))
+    #expect(sandboxFake.operationLog.contains("harnesses.reconcile"))
+    #expect(sync.value(namespace: "harnesses", key: "sandbox-only") == nil)
+  }
+
   @Test("A local write gossips to regular machines and never to a sandbox one")
   func writesSkipSandbox() async throws {
     let sync = await makeSync()

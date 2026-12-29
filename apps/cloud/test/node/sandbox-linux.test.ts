@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
 
+import { environment as runnerEnvironment } from "./sandbox-runner-test-support.ts"
 import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
 
 const gate = () => {
@@ -8,6 +9,14 @@ const gate = () => {
     resolve = done
   })
   return { promise, resolve }
+}
+
+const allHarnesses = {
+  entries: expect.arrayContaining([
+    expect.objectContaining({ key: "codex" }),
+    expect.objectContaining({ key: "claude-code" }),
+    expect.objectContaining({ key: "devin" })
+  ])
 }
 
 const linux = async () => {
@@ -47,7 +56,64 @@ const linux = async () => {
   return { world, start, harnesses }
 }
 
-it("clones with Git credentials while the selected harness is syncing, then accepts a later choice", async () => {
+it("uses the normal Runpod install and clone for new projects and retries of failed runner setups", async () => {
+  const { world, manager, deps, request, signIn } = await runnerEnvironment({
+    id: "runpod",
+    images: false
+  })
+  await signIn()
+  const exec = world.provider.exec
+  vi.spyOn(world.provider, "exec").mockImplementation(async (id, command) => {
+    if (command.script.includes("--provision"))
+      return { exitCode: 1, stdout: "", stderr: "private detail" }
+    return exec(id, command)
+  })
+  const failed = await manager.create(request)
+  await world.settled()
+  expect.soft(await deps.records.existing(failed.id)).toMatchObject({
+    state: "failed",
+    error: "The Codevisor runner exited during setup (exit code 1)."
+  })
+
+  Object.assign(world.provider, { ephemeralInstallDir: "/opt/codevisor/server" })
+  const fresh = await manager.create(request)
+  await world.settled()
+  await manager.retry(failed.id)
+  await world.settled()
+
+  for (const { id } of [fresh, failed]) {
+    const sandbox = await deps.records.existing(id)
+    expect.soft(sandbox).toMatchObject({ state: "ready", remoteProjectId: "remote-project" })
+    expect.soft(sandbox.runner).toBeUndefined()
+  }
+  expect(world.calls.filter((call) => call.path === "/v1/git/auth/sign-ins")).toHaveLength(2)
+})
+
+it.each(["single", "disabled", "multiple"])(
+  "uses a server that accepts changes to %s harness settings",
+  async (scenario) => {
+    const { world, manager, deps, request, signIn } = await runnerEnvironment()
+    await signIn()
+    const timestamp = { wallMs: 1, counter: 0, deviceId: "mac" }
+    const entries = [
+      { key: "codex", value: { installed: true, enabled: scenario !== "disabled" }, timestamp }
+    ]
+    if (scenario === "multiple")
+      entries.push({ key: "opencode", value: { installed: true, enabled: true }, timestamp })
+    await deps.environment.merge("harnesses", entries)
+
+    const { id } = await manager.create(request)
+    await world.settled()
+    const sandbox = await deps.records.existing(id)
+    expect(sandbox.state).toBe("ready")
+    expect(sandbox.runner).toBeUndefined()
+    expect(world.calls.find((call) => call.path === "/v1/sync/harnesses")?.body).toEqual({
+      entries: expect.arrayContaining(entries)
+    })
+  }
+)
+
+it("clones with Git credentials while the machine’s harnesses sync, then accepts a later choice", async () => {
   const { world, start, harnesses } = await linux()
   const { records } = world.deps
   const exec = world.provider.exec
@@ -85,9 +151,10 @@ it("clones with Git credentials while the selected harness is syncing, then acce
     new Date(Date.parse(ready.createdAt) + 500).toISOString()
   )
   expect(preferencesAt).toBe("ready")
-  expect(harnesses()).toEqual([{ entries: [expect.objectContaining({ key: "codex" })] }])
+  expect(harnesses()).toEqual([allHarnesses])
   await world.manager.chooseHarness(sandbox.id, "claude-code")
-  expect(harnesses().at(-1)).toEqual({ entries: [expect.objectContaining({ key: "claude-code" })] })
+  expect((await records.existing(sandbox.id)).harnessId).toBe("claude-code")
+  expect(harnesses().at(-1)).toEqual(allHarnesses)
 })
 
 it("holds agent launch until the clone completes and keeps the workspace if background sync fails", async () => {
@@ -157,7 +224,7 @@ it("keeps a harness choice made while the first batch is running", async () => {
     state: "ready",
     harnessId: "claude-code"
   })
-  expect(harnesses()).toContainEqual({ entries: [expect.objectContaining({ key: "claude-code" })] })
+  expect(harnesses()).toContainEqual(allHarnesses)
 })
 
 it("stops polling the clone and releases the VM when required sync fails", async () => {
@@ -205,15 +272,7 @@ it("keeps all harnesses for chats in a restored workspace even when one is selec
   const sandbox = await start(true)
   await world.settled()
   expect((await world.deps.records.existing(sandbox.id)).state).toBe("ready")
-  expect(harnesses()).toEqual([
-    {
-      entries: expect.arrayContaining([
-        expect.objectContaining({ key: "codex" }),
-        expect.objectContaining({ key: "claude-code" }),
-        expect.objectContaining({ key: "devin" })
-      ])
-    }
-  ])
+  expect(harnesses()).toEqual([allHarnesses])
 })
 
 afterEach(() => vi.unstubAllGlobals())

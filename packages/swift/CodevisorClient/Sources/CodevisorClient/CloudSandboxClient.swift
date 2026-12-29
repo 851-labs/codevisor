@@ -125,14 +125,6 @@ public struct CloudSandboxClient: SandboxClienting {
     try await get("/api/sandbox-environment")
   }
 
-  public func saveSandboxAPIKey(_ key: String, for harness: CloudSandboxHarness) async throws -> CloudSandboxSignIn {
-    var saved: CloudSandboxSignIn = try await send(
-      "/api/sandbox-environment/sign-ins/\(harness.rawValue)", method: "PUT", body: ["apiKey": key])
-    guard saved.harnessId == harness.rawValue else { throw CodevisorServerClientError.invalidResponse }
-    saved.selected = true
-    return saved
-  }
-
   public func saveGitHubToken(_ token: String) async throws {
     guard !token.isEmpty, try await sandboxEnvironment().canSaveGitHubToken else {
       throw CodevisorServerClientError.invalidResponse

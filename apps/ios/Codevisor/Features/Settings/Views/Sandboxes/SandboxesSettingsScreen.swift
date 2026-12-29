@@ -22,7 +22,6 @@ struct SandboxesSettingsScreen: View {
   var body: some View {
     List {
       if !model.hasNothingSetUp && !model.needsEnabling {
-        SandboxSignInSection(sheet: $sheet)
         SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) {
           navigate(.push(.editProfile(profileId: $0.id)))
         }
