@@ -68,12 +68,6 @@ float codevisor_backing_scale(uint64_t host) {
     return 1;
 }
 
-uint64_t codevisor_folder_icon(uint8_t *pixels, uint64_t length) {
-    (void)pixels;
-    (void)length;
-    return 0;
-}
-
 uint64_t codevisor_image_fitting(void) {
     return 0;
 }

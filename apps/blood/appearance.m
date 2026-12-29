@@ -1,5 +1,4 @@
 #import <AppKit/AppKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <math.h>
 
 void codevisor_interrupt_reader(void) {
@@ -54,46 +53,4 @@ uint64_t codevisor_dark_appearance(void) {
         ]];
         return [best isEqualToString:NSAppearanceNameDarkAqua];
     }
-}
-
-static BOOL DrawImage(NSImage *icon, NSRect rect, uint8_t *pixels, size_t side, CGFloat scale) {
-    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    if (!rgb) return 0;
-    CGContextRef target = CGBitmapContextCreate(pixels, side, side, 8, side * 4, rgb,
-        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(rgb);
-    if (!target) return 0;
-    CGContextScaleCTM(target, scale, scale);
-    NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithCGContext:target flipped:NO];
-    if (!context) {
-        CGContextRelease(target);
-        return 0;
-    }
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext = context;
-    [icon drawInRect:rect fromRect:NSZeroRect
-           operation:NSCompositingOperationCopy fraction:1];
-    [NSGraphicsContext restoreGraphicsState];
-    CGContextRelease(target);
-    return YES;
-}
-
-uint64_t codevisor_folder_icon(uint8_t *pixels, uint64_t length) {
-    const size_t side = length == 15 * 15 * 4 ? 15 : 30;
-    if (!pixels || length != side * side * 4 || !NSThread.isMainThread) return 0;
-    if (@available(macOS 11.0, *)) {
-        @autoreleasepool {
-            NSImage *icon = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
-            if (!icon.isValid) return 0;
-            if (!DrawImage(icon, NSMakeRect(0, 0, 15, 15), pixels, side, side / 15.0)) return 0;
-            for (size_t i = 0; i < length; i += 4) {
-                unsigned alpha = pixels[i + 3];
-                if (!alpha || alpha == 255) continue;
-                for (size_t j = i; j < i + 3; j++)
-                    pixels[j] = MIN(255u, (pixels[j] * 255u + alpha / 2u) / alpha);
-            }
-            return 1;
-        }
-    }
-    return 0;
 }

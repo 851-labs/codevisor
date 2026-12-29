@@ -203,7 +203,6 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         let scale = window_density(window)
         if scale > 0.0 && state.density != scale {
             state.density = scale
-            state.folder = folder_icon(mut window, scale, state.folder)
             scene.invalidate()
         }
         if sync_file_images(mut state, mut window) { scene.invalidate() }

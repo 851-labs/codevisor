@@ -1,0 +1,85 @@
+namespace codevisor
+
+priv fn expect_folder_mark(scene: ui.Scene<Msg>, id: ui.Id, points: f32, side: f32, background: ui.Color) {
+    let slot = work_rect(scene, id)
+    assert slot.w == side && slot.h == side
+    assert scene.a11y.node(id) is .None && scene.control(id) is .None
+    assert command_image(scene, id).is_none()
+    expect_mark(scene, id, "folder.fill", points)
+
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(id) else { assert false; return }
+    let base = luminance(background)
+    for canvas in decl.canvases {
+        if canvas.node != node { continue }
+        let darkest = 1.0f32
+        let lightest = 0.0f32
+        for i in canvas.from.to_u64()..canvas.to.to_u64() {
+            let rgba = std.simd.f16x4.to_array(decl.strokes[i].ink)
+            let color = ui.Color { r: rgba[0].to_f32(), g: rgba[1].to_f32(), b: rgba[2].to_f32(), a: rgba[3].to_f32() }
+            assert color.a == 1.0 && color.b > color.g && color.g > color.r
+            let level = luminance(color)
+            assert (std.num.max(base, level) + 0.05) / (std.num.min(base, level) + 0.05) >= 3.0
+            darkest = std.num.min(darkest, level)
+            lightest = std.num.max(lightest, level)
+        }
+        assert lightest - darkest > 0.10
+        return
+    }
+    assert false
+}
+
+test "Add Project keeps two blue folder tones on plain and selected tiles in both themes" {
+    let form = sheet_folders(2)
+    form.selected = .Some(1)
+    let app = project_sheet_app(move form)
+    for dark in [false, true] {
+        app.s.colors = palette(dark)
+        app.scene.invalidate()
+        app.step()
+        let grid = project_test_sheet().child("grid").child("suggestions")
+        let .Some(base) = appearance_node(app.scene, grid).bg else { assert false; return }
+        for i in 0..2 {
+            let icon = project_test_tile(0, i).child("face").child("icon")
+            let .Some(plate) = appearance_node(app.scene, icon).bg else { assert false; return }
+            assert (plate.a > 0.0) == (i == 1)
+            let background = base.over_srgb(ink(app.s.colors.label), plate.a)
+            expect_folder_mark(app.scene, icon.child("folder"), 42.0, 48.0, background)
+        }
+    }
+}
+
+test "Files keeps both folder tones legible on the panel and the focused selection beside supplied artwork" {
+    let tree = tree_port("tree:1", false)
+    let original = ui.ImageId { raw: 7u32 }
+    let untinted = ui.ImageId { raw: 8u32 }
+    let mask = ui.ImageId { raw: 9u32 }
+    for dark in [false, true] {
+        let s = strip_session()
+        s.colors = palette(dark)
+        s.files = [original, untinted]
+        s.section_icons.files = [InspectorFileMask { art: 2, image: mask }]
+        s.files_panel.rows = [
+            FileRow { tab: Tab { id: "docs", title: "Docs", kind: "folder" }, depth: 0 },
+            FileRow { tab: Tab { id: "src", title: "Source", kind: "folder" }, depth: 0 },
+            FileRow { tab: Tab { id: "logo", title: "Logo", kind: "file", art: 1 }, depth: 0 },
+            FileRow { tab: Tab { id: "note", title: "Note", kind: "file", art: 2 }, depth: 0 }
+        ]
+        pick_entry(mut s, 1, "src", false)
+        let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+        app.scene.prefer(.Instant)
+        app.redraw()
+
+        let docs = tree.child("docs")
+        let src = tree.child("src")
+        let .Some(focus) = appearance_node(app.scene, src).bg else { assert false; return }
+        assert focus == ink(app.state.colors.focused_file)
+        expect_folder_mark(app.scene, docs.child("folder"), 15.0, 15.0, ink(app.state.colors.panel))
+        expect_folder_mark(app.scene, src.child("folder"), 15.0, 15.0, focus)
+        let logo = tree.child("logo").child("art").child("icon")
+        let note = tree.child("note").child("art").child("icon")
+        assert command_image(app.scene, logo) == original && command_image(app.scene, note) == mask
+        assert app.rect(docs.child("folder")).x == app.rect(logo).x
+        assert app.rect(src.child("title")).x == app.rect(src.child("folder")).right() + 6.0
+    }
+}
