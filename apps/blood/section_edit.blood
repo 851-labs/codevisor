@@ -205,6 +205,18 @@ fn sidebar_warning(s: State, width: f32, mut v: ui.View<Msg>) {
         else if s.navigation.section_error { "Couldn’t update workspace sections" }
         else if s.navigation.pin_error { "Couldn’t access saved workspace pins" }
         else { return }
+    let reserve = workspace_caption_width(s, v.width())
+    if reserve == 0.0 {
+        warning_label(s, message, width, mut v)
+        return
+    }
+    let pad = ui.Insets { right: reserve }
+    v.row("warning", ui.Box { justify: .Center, pad }) { mut v =>
+        warning_label(s, message, width - reserve, mut v)
+    }
+}
+
+priv fn warning_label(s: State, message: str, width: f32, mut v: ui.View<Msg>) {
     compact(mut v, "pin-error", message, 12.0, ui.FACE_REGULAR, width - 16.0, s.colors.destructive)
     v.on_click(.HideSidebarWarning)
     v.describe_click_label("${message}. Dismiss")

@@ -16,7 +16,8 @@ fn bot_form_note(b: BotForm) -> str {
 fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     if browsing(s) { bot_form_unavailable(s, mut v); return }
     let b = s.bot_form
-    let width = std.num.min(460.0, v.width() - 16.0)
+    let bounds = sheet_bounds(s.windows_caption, 460.0, mut v)
+    let width = bounds.width
     let small = v.height() < 450.0
     let margin: f32 = if small { 12.0 } else { 24.0 }
     let gap: f32 = if small { 10.0 } else { 20.0 }
@@ -25,14 +26,12 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     let rows = bot_form_rows(b)
     let fields = 132.0 + rows.to_f32() * 38.0
     let message: f32 = if note.is_empty() { 0.0 } else { 40.0 }
-    let height = std.num.min(v.height() - 16.0, 2.0 * (margin + gap) + side + 29.0 + fields + message + 28.0)
+    let frame = bounds.frame(2.0 * (margin + gap) + side + 29.0 + fields + message + 28.0, true)
     let style = setup_sheet_style(s.colors, mut v)
     let backdrop = sheet_backdrop(s.colors, mut v)
-    let space = v.height() - height
-    let offset = space - std.f32.floor(space / 2.0) * 2.0
-    let sheet = ui.Box { w: .Fixed(width), h: .Fixed(height), style, pad: ui.Insets.xy(24.0, margin), gap }
+    let sheet = ui.Box { w: .Fixed(width), h: .Fixed(frame.h), style, pad: ui.Insets.xy(24.0, margin), gap }
     let body = width - 48.0
-    v.col("bot-form", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: offset }, style: backdrop }) { mut v =>
+    v.col("bot-form", sheet_container(frame, backdrop)) { mut v =>
         if b.picker == .None && b.panel is .None {
             v.key(.Escape, ui.Mods {}, b.message(.Cancel))
             v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.message(.Cancel))
@@ -63,7 +62,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
             bot_form_buttons(b, s.colors, mut v)
         }
     }
-    if b.panel is .Some(panel) { mascot_panel(s.colors, panel, mut v) }
+    if b.panel is .Some(panel) { mascot_panel(s.colors, panel, mut v, s.windows_caption) }
     else if b.picker != .None { bot_menu_view(s, mut v) }
 }
 

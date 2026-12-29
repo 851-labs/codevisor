@@ -21,15 +21,26 @@ fn project_sheet(s: State, mut v: ui.View<Msg>) {
     let b = s.project_form
     if b.repository.visible { repository_sheet(s, mut v); return }
     let ready = !browsing(s) && can_register_project(s)
+
+    let bounds = sheet_bounds(s.windows_caption, 480.0, mut v)
+    let pad = ui.Insets.xy(20.0, if bounds.viewport_height < 340.0 { 12.0 } else { 20.0 })
+    let gap: f32 = 12.0
+    let body = bounds.width - pad.left - pad.right
+    let notice = project_notice(s, body, mut v)
+    let height = pad.top + 16.0 + gap + 216.0 + gap + 28.0 + pad.bottom
+    if !notice.text.is_empty() { height += gap + notice.height }
+
+    let frame = bounds.frame(height)
     let backdrop = sheet_backdrop(s.colors, mut v)
-    let center = ui.Box { h: .Fill, align: .Center, justify: .Center, style: backdrop }
-    v.col("project-form", center) { mut v =>
+    let style = setup_sheet_style(s.colors, mut v)
+    let panel = ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, gap, style }
+    v.col("project-form", sheet_container(frame, backdrop)) { mut v =>
         if !b.saving {
             v.key(.Escape, ui.Mods {}, b.message(.Cancel))
             v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.message(.Cancel))
             if ready { v.key(.Enter, ui.Mods {}, b.message(.Add)) }
         }
-        project_panel(s, ready, mut v)
+        project_panel(s, ready, panel, body, notice, mut v)
     }
 }
 
@@ -77,20 +88,11 @@ fn reveal_project_folder(mut b: ProjectForm, mut scene: ui.Scene<Msg>) -> bool {
     reveal_row(port, "row-${row}", PROJECT_INSET, row == 0, mut scene) ?? false
 }
 
-priv fn project_panel(s: State, ready: bool, mut v: ui.View<Msg>) {
-    let width = std.num.min(480.0, v.width() - 16.0)
-    let pad = ui.Insets.xy(20.0, if v.height() < 340.0 { 12.0 } else { 20.0 })
-    let body = width - pad.left - pad.right
-    let note = project_notice(s)
-    let font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
-    let lines = prompt_rows(mut v, note, font, body)
-    let message: f32 = if note.is_empty() { 0.0 } else { std.num.min(3.0, lines.len().to_f32()) * 16.0 + 12.0 }
-    let height = std.num.min(v.height() - 16.0, pad.top + 16.0 + 12.0 + 216.0 + 12.0 + 28.0 + pad.bottom + message)
-    let style = setup_sheet_style(s.colors, mut v)
+priv fn project_panel(s: State, ready: bool, panel: ui.Box, body: f32, notice: ProjectNotice, mut v: ui.View<Msg>) {
     let columns = project_columns(body)
     let b = s.project_form
     let editable = !browsing(s) && !b.loading && !b.checking && !b.choosing && !b.saving && !b.uncertain
-    v.col("sheet", ui.Box { w: .Fixed(width), h: .Fixed(height), pad, gap: 12.0, style }) { mut v =>
+    v.col("sheet", panel) { mut v =>
         v.describe_dialog()
         v.describe_pane_title("Add Project")
         if editable && !b.folders.is_empty() {
@@ -106,23 +108,35 @@ priv fn project_panel(s: State, ready: bool, mut v: ui.View<Msg>) {
             }
             project_suggestions(s, body, columns, editable, mut v)
         }
-        if !note.is_empty() {
+        if !notice.text.is_empty() {
             let color = if b.note.is_empty() { s.colors.secondary_label } else { s.colors.failure }
-            let notice = v.style(ui.Style { font, color: .Some(ink(color)) })
-            v.text_box("notice", note, .Fill, .Fixed(message - 12.0), notice)
+            let style = v.style(ui.Style { font: notice.font, color: .Some(ink(color)) })
+            v.text_box("notice", notice.text, .Fill, .Fixed(notice.height), style)
             v.describe_live_polite()
         }
         project_buttons(s, editable, ready, body, mut v)
     }
 }
 
-priv fn project_notice(s: State) -> str {
+priv struct ProjectNotice {
+    text: str
+    font: ui.Font
+    height: f32
+}
+
+priv fn project_notice(s: State, width: f32, mut v: ui.View<Msg>) -> ProjectNotice {
     let b = s.project_form
     let message = b.note.clone()
     if b.saving { message = if b.uncertain { "Checking…" } else { "Adding Project…" } }
     else if b.checking { message = "Checking Folder…" }
     else if b.loading && !b.folders.is_empty() { message = "Finding Recent Folders…" }
-    move message
+
+    let font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+    let height: f32 = if message.is_empty() { 0.0 } else {
+        let rows = prompt_rows(mut v, message, font, width)
+        std.num.min(3.0, rows.len().to_f32()) * 16.0
+    }
+    ProjectNotice { text: move message, font, height }
 }
 
 priv fn project_header(s: State, width: f32, columns: u64, mut v: ui.View<Msg>) {

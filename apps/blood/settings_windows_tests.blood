@@ -1,0 +1,152 @@
+namespace codevisor
+
+priv fn settings_test_toolbar() -> ui.Id {
+    ui.key("settings").child("layout").child("detail").child("toolbar")
+}
+
+priv fn settings_test_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn settings_test_click(mut s: State, mut scene: ui.Scene<Msg>, id: ui.Id, x: f32, y: f32) {
+    assert scene.pick(.Control, x, y) is .Some(hit) && hit.target.owner.key == id.bits
+    settings_nav_input(mut s, mut scene, .Down { x, y })
+    settings_nav_input(mut s, mut scene, .Up { x, y })
+}
+
+priv fn expect_settings_caption_free(scene: ui.Scene<Msg>, width: f32) {
+    let bar = settings_test_rect(scene, settings_test_toolbar())
+    assert bar.y >= 32.0 || bar.right() <= width - 138.0
+    for offset in [23.0f32, 69.0f32, 115.0f32] {
+        assert scene.pick(.Control, width - offset, 16.0) is .None
+    }
+    let content = settings_test_rect(scene, settings_detail())
+    assert content.y == bar.bottom() && content.right() == width
+}
+
+test "Settings only reserves the native caption while its own window requests it" {
+    let s = State { native_titlebar: true, density: 2.0 }
+    s.navigation.project_access = true
+    for i in 0..7u64 { s.navigation.projects.push(Project { id: "p-${i}", name: "Garden ${i}" }) }
+    settings_navigate(mut s.settings.history, .Projects)
+    let scene = ui.Scene.new<Msg>(780.0, 560.0)
+    scene.set_pixel_scale(2.0)
+    scene.prefer(.Instant)
+    let bar = settings_test_toolbar()
+    let add = bar.child("add").child("button")
+    settings_nav_render(s, mut scene)
+    assert settings_test_rect(scene, add).right() == 772.0
+
+    s.settings.windows_caption = true
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    expect_settings_caption_free(scene, 780.0)
+    assert settings_test_rect(scene, add) == ui.Rect.new(598.0, 8.0, 36.0, 36.0)
+    let search = settings_test_rect(scene, settings_project_search())
+    assert search.w == 200.0 && search.right() < 598.0
+    assert settings_test_rect(scene, bar.child("heading").child("title")).right() < search.x
+    assert scene.pick(.Control, 300.0, 24.0) is .None
+    settings_test_click(mut s, mut scene, settings_project_search(), search.x + 15.0, search.y + 14.0)
+    assert scene.focused() == settings_project_search()
+    settings_nav_input(mut s, mut scene, .Commit { text: "Garden" })
+    assert s.settings.project_query == "Garden"
+    settings_nav_input(mut s, mut scene, .Key { key: .Escape })
+    assert s.settings.project_query.is_empty() && !s.settings.dismiss
+
+    s.settings.windows_caption = false
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    assert settings_test_rect(scene, add).right() == 772.0
+}
+
+test "Windows Settings keeps project search, Clear and Add usable across compact resize" {
+    let s = State {}
+    s.settings.windows_caption = true
+    s.navigation.project_access = true
+    s.navigation.projects.push(Project { id: "garden", name: "Garden" })
+    settings_navigate(mut s.settings.history, .Projects)
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    let search = settings_project_search()
+    assert scene.rect_of(search) is .None
+    settings_nav_input(mut s, mut scene, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+    assert scene.focused() == search
+    settings_nav_input(mut s, mut scene, .Commit { text: "rose" })
+    settings_nav_input(mut s, mut scene, .Resize { width: 420.0, height: 320.0 })
+    expect_settings_caption_free(scene, 420.0)
+    assert scene.focused() == search && s.settings.project_query == "rose"
+
+    let bar = settings_test_toolbar()
+    let filter = bar.child("filter")
+    let field = settings_test_rect(scene, search)
+    assert field == settings_test_rect(scene, filter) && field.y >= 32.0 && field.w >= 120.0
+    assert settings_test_rect(scene, bar.child("heading").child("title")).right() < field.x
+    let clear = filter.child("clear").child("button")
+    let target = settings_test_rect(scene, clear)
+    assert target == ui.Rect.new(field.right() - 28.0, field.y, 28.0, 28.0)
+    settings_test_click(mut s, mut scene, clear, target.x + 1.0, target.y + 14.0)
+    assert s.settings.project_query.is_empty() && !s.settings.dismiss && scene.rect_of(search) is .None
+
+    let add = bar.child("add").child("button")
+    let button = settings_test_rect(scene, add)
+    assert button.y >= 32.0 && button.right() == 412.0 && button.x > field.right()
+    settings_test_click(mut s, mut scene, add, button.right() - 1.0, button.y + 18.0)
+    assert s.settings.add_project && s.settings.dismiss && !s.settings.close_main
+}
+
+test "Compact Windows Settings keeps sidebar navigation labeled and closes just the Settings window" {
+    let s = State { demonstration: true }
+    s.settings.windows_caption = true
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    expect_settings_caption_free(scene, 420.0)
+    let tabs = ui.key("settings").child("layout").child("sidebar").child("body").child("tabs")
+    let projects = tabs.child("account").child("Projects")
+    let row = settings_test_rect(scene, projects)
+    assert scene.a11y.speak(projects).contains("Projects")
+    assert row.right() < settings_test_rect(scene, settings_detail()).x
+    settings_test_click(mut s, mut scene, projects, row.right() - 1.0, row.y + 16.0)
+    assert listing_projects(s) && !s.settings.dismiss
+    let bar = settings_test_toolbar()
+    let back = bar.child("history").child("buttons").child("back").child("button")
+    let target = settings_test_rect(scene, back)
+    settings_test_click(mut s, mut scene, back, target.x + 1.0, target.y + 18.0)
+    assert s.settings.history.current == .General && !s.settings.dismiss
+    settings_nav_input(mut s, mut scene, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+    assert s.settings.dismiss && !s.settings.close_main
+}
+
+test "Windows Settings truncates long project titles and keeps Back, Forward and Close independent" {
+    let s = State {}
+    s.settings.windows_caption = true
+    let name = "Garden"
+    for _ in 0..32 { name.push(" North") }
+    s.navigation.projects.push(Project { id: "garden", name: move name })
+    settings_navigate(mut s.settings.history, .Projects)
+    settings_visit(mut s.settings.history, .Projects, "garden")
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    expect_settings_caption_free(scene, 900.0)
+    let bar = settings_test_toolbar()
+    let title = bar.child("heading").child("title")
+    assert declared_text(scene, title).contains("…")
+    assert settings_test_rect(scene, title).right() <= 762.0
+
+    let buttons = bar.child("history").child("buttons")
+    let back = buttons.child("back").child("button")
+    let forward = buttons.child("forward").child("button")
+    settings_test_click(mut s, mut scene, back, 194.0, 26.0)
+    assert listing_projects(s) && !s.settings.dismiss
+    settings_nav_input(mut s, mut scene, .Resize { width: 420.0, height: 320.0 })
+    let arrow = settings_test_rect(scene, forward)
+    assert arrow.w == 36.0 && arrow.h == 36.0 && arrow.y >= 32.0
+    settings_test_click(mut s, mut scene, forward, arrow.right() - 1.0, arrow.y + 18.0)
+    assert s.settings.history.project == "garden" && !s.settings.dismiss
+    assert settings_test_rect(scene, title).right() <= 412.0
+    settings_nav_input(mut s, mut scene, .Key { key: .Escape })
+    assert s.settings.dismiss && !s.settings.close_main
+}

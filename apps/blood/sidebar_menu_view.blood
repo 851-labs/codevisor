@@ -35,7 +35,7 @@ priv fn flyout_offset(items: Vec<SidebarOption>, page: SidebarPage) -> f32 {
     0.0
 }
 
-priv fn sidebar_popup(mut v: ui.View<Msg>, main: ui.Rect, page: SidebarPage, y: f32, items: Vec<SidebarOption>) -> ui.Rect {
+priv fn sidebar_popup(mut v: ui.View<Msg>, main: ui.Rect, page: SidebarPage, y: f32, items: Vec<SidebarOption>, caption: bool) -> ui.Rect {
     let width: f32 = 118.0
     let height: f32 = if page == .Properties { 165.0 } else { 82.0 }
     if page == .Destinations {
@@ -47,7 +47,9 @@ priv fn sidebar_popup(mut v: ui.View<Msg>, main: ui.Rect, page: SidebarPage, y: 
     }
     let right = main.right() - 5.0
     let left = if right + width <= v.width() - 8.0 { right } else { std.num.max(8.0, main.x - width + 5.0) }
-    let top = std.num.min(y, v.height() - height - 8.0)
+    let inset = caption_top(caption, v.width(), left + width, 8.0)
+    height = std.num.min(height, ui.nonneg_f32(v.height() - inset - 8.0))
+    let top = std.num.max(inset, std.num.min(y, v.height() - height - 8.0))
     ui.Rect.new(left, top, width, height)
 }
 
@@ -67,7 +69,8 @@ fn sidebar_menu(s: State, mut v: ui.View<Msg>) {
     w = std.num.max(w, sidebar_shortcut_width(items, mut v))
     let h = options_height(items)
     let x = std.num.clamp(anchor.x + 1.0, 8.0, v.width() - w - 8.0)
-    let y = std.num.clamp(anchor.y - 6.0, 8.0, v.height() - h - 8.0)
+    let inset = caption_top(s.windows_caption, v.width(), x + w, 8.0)
+    let y = std.num.clamp(anchor.y - 6.0, inset, std.num.max(inset, v.height() - h - 8.0))
     let main = ui.Rect.new(x, y, w, h)
     let page = s.picker.sidebar
     let cover = v.style(ui.Style { overlay: true, blocks_input: true })
@@ -85,7 +88,7 @@ fn sidebar_menu(s: State, mut v: ui.View<Msg>) {
         sidebar_panel(s, mut v, .Root, main, items)
         if page != .Root {
             let sub = sidebar_options(s, page)
-            let rect = sidebar_popup(mut v, main, page, y + flyout_offset(items, page), sub)
+            let rect = sidebar_popup(mut v, main, page, y + flyout_offset(items, page), sub, s.windows_caption)
             sidebar_panel(s, mut v, page, rect, sub)
         }
     }

@@ -32,7 +32,9 @@ priv const SETTINGS_SIDEBAR_WIDTH: f32 = 185.0
 priv const SETTINGS_HEADER_HEIGHT: f32 = 52.0
 priv const SETTINGS_INSET: f32 = 8.0
 priv const SETTINGS_TILE_SIZE: f32 = 20.0
-priv const SETTINGS_ARROW_SIZE: f32 = 36.0
+const SETTINGS_TOOLBAR_BUTTON: f32 = 36.0
+const SETTINGS_TOOLBAR_GAP: f32 = 13.0
+priv const SETTINGS_MIN_DETAIL_WIDTH: f32 = 368.0
 
 fn settings_available(s: State, tab: SettingsTab) -> bool {
     match tab {
@@ -65,11 +67,13 @@ fn settings_step(mut history: SettingsHistory, next: bool) {
 }
 
 fn settings_layout(s: State, mut v: ui.View<Msg>) {
-    let width = v.width() - SETTINGS_SIDEBAR_WIDTH
+    let rail = SETTINGS_TILE_SIZE + 4.0 * SETTINGS_INSET
+    let side = if compact_settings_sidebar(s, v.width()) { rail } else { SETTINGS_SIDEBAR_WIDTH }
+    let width = v.width() - side
     v.row("layout", ui.Box.fill()) { mut v =>
-        settings_sidebar(s, mut v)
+        settings_sidebar(s, side, mut v)
         v.col("detail", ui.Box { h: .Fill }) { mut v =>
-            settings_toolbar(s, mut v)
+            settings_toolbar(s, width, mut v)
             v.col("content", ui.Box.fill()) { mut v =>
                 settings_content(s, width, mut v)
             }
@@ -92,10 +96,14 @@ priv fn remember_settings_tab(mut entries: Vec<SettingsPage>, tab: SettingsTab, 
     entries.push(SettingsPage { tab, project: project.clone() })
 }
 
-priv fn settings_sidebar(s: State, mut v: ui.View<Msg>) {
+priv fn compact_settings_sidebar(s: State, width: f32) -> bool {
+    s.settings.windows_caption && width < SETTINGS_SIDEBAR_WIDTH + SETTINGS_MIN_DETAIL_WIDTH
+}
+
+priv fn settings_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
     let style = panel_surface(s.colors, false, mut v)
     let rule = v.style(ui.Style { bg: .Some(ink(s.colors.rule)) })
-    v.stack("sidebar", ui.Box { w: .Fixed(SETTINGS_SIDEBAR_WIDTH), h: .Fill, style }) { mut v =>
+    v.stack("sidebar", ui.Box { w: .Fixed(width), h: .Fill, style }) { mut v =>
         v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v =>
             v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
             v.decorative()
@@ -130,11 +138,13 @@ priv fn settings_sidebar_row(s: State, tab: SettingsTab, mut v: ui.View<Msg>) {
     let style = settings_row_style(s.colors, selected, enabled, mut v)
     let pad = ui.Insets.xy(SETTINGS_INSET, 6.0)
     let flags = selection_flags(selected)
+    let compact = compact_settings_sidebar(s, v.width())
     v.row(section.title, ui.Box { h: .Fixed(32.0), pad, gap: 8.0, align: .Center, style }) { mut v =>
         v.on_click(.Settings { action: .Tab { tab } })
-        v.describe(if enabled { flags } else { flags | ui.DISABLED }, "")
+        v.describe(if enabled { flags } else { flags | ui.DISABLED }, if compact { section.title } else { "" })
         v.describe_click_label(section.title)
         settings_icon_tile(section, mut v)
+        if compact { return }
         label(mut v, "name", section.title, 13.0, ui.FACE_REGULAR, s.colors.label)
         if tab == .Updates && enabled && s.navigation.updates is .Some(report) && report.count > 0 {
             settings_updates_badge(s.colors, report.count, mut v)
@@ -200,30 +210,46 @@ priv fn settings_icon_tile(section: SettingsSection, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn settings_toolbar(s: State, mut v: ui.View<Msg>) {
+priv fn settings_toolbar(s: State, width: f32, mut v: ui.View<Msg>) {
     let pad = ui.Insets.xy(SETTINGS_INSET, 0.0)
-    let section = settings_section(s.settings.history.current, s.colors)
-    v.row("toolbar", ui.Box { h: .Fixed(SETTINGS_HEADER_HEIGHT), pad, gap: 13.0, align: .Center }) { mut v =>
-        settings_history_group(s, mut v)
-        if s.settings.history.current == .Projects {
-            projects_toolbar(s, mut v)
+    let bar = ui.Box { h: .Fixed(SETTINGS_HEADER_HEIGHT), pad, gap: SETTINGS_TOOLBAR_GAP, align: .Center }
+    let available: Option<f32> = .None
+    if s.settings.windows_caption {
+        let room = width
+        if width - WINDOWS_CAPTION_SIZE.w >= SETTINGS_MIN_DETAIL_WIDTH {
+            room -= WINDOWS_CAPTION_SIZE.w
         } else {
-            settings_title(s.colors, section.title, mut v)
+            v.spacer("caption", .Fill, .Fixed(WINDOWS_CAPTION_SIZE.h))
+        }
+        bar.w = .Fixed(room)
+        available = .Some(room - 2.0 * (SETTINGS_INSET + SETTINGS_TOOLBAR_BUTTON) - SETTINGS_TOOLBAR_GAP)
+    }
+    v.row("toolbar", bar) { mut v =>
+        settings_history_group(s, mut v)
+        if s.settings.history.current != .Projects {
+            let section = settings_section(s.settings.history.current, s.colors)
+            settings_title(s.colors, section.title, mut v, available)
+        } else if available is .Some(room) {
+            windows_project_toolbar(s, room, mut v)
+        } else {
+            projects_toolbar(s, mut v)
         }
     }
 }
 
-fn settings_title(c: Palette, text: str, mut v: ui.View<Msg>) {
+fn settings_title(c: Palette, text: str, mut v: ui.View<Msg>, available: Option<f32> = .None) {
     let pad = ui.Insets { bottom: 2.0 }
-    let limit = v.width() - 302.0
-    v.row("heading", ui.Box { w: .Hug, h: .Fixed(20.0), pad, align: .Center }) { mut v =>
+    let limit = available ?? (v.width() - 302.0)
+    let box = ui.Box { w: .Hug, h: .Fixed(20.0), pad, align: .Center }
+    if available is .Some { box.w = .Fill }
+    v.row("heading", box) { mut v =>
         middle_label(mut v, "title", text, 15.0, ui.FACE_SEMIBOLD, limit, c.primary)
         v.describe_heading()
     }
 }
 
 priv fn settings_history_group(s: State, mut v: ui.View<Msg>) {
-    let side = SETTINGS_ARROW_SIZE
+    let side = SETTINGS_TOOLBAR_BUTTON
     let pill = toolbar_surface(s.colors, side / 2.0)
     let rule = v.style(ui.Style { bg: pill.border })
     let surface = v.style(pill)
@@ -252,7 +278,7 @@ priv fn settings_history_button(s: State, entries: Vec<SettingsPage>, next: bool
     let button = IconButton {
         title: if next { "Forward" } else { "Back" }
         glyph: if next { "chevron.right" } else { "chevron.left" }
-        size: SETTINGS_ARROW_SIZE, face: 15.0, side: 20.0, weight: 1
+        size: SETTINGS_TOOLBAR_BUTTON, face: 15.0, side: 20.0, weight: 1
         color: if enabled { s.colors.label } else { s.colors.inactive }
         enabled
     }

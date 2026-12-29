@@ -1,9 +1,33 @@
 namespace codevisor
 
 fn workspace_mode(hidden: bool = false) -> ui.SurfaceMode {
-    .Standard { start_hidden: hidden, unified_toolbar: std.os.macos(), tabbed: true, min_w_pt: 420.0, min_h_pt: 320.0 }
+    .Standard { start_hidden: hidden, unified_toolbar: unified_caption(), tabbed: true, min_w_pt: 420.0, min_h_pt: 320.0 }
 }
 
 fn settings_mode() -> ui.SurfaceMode {
-    .Standard { unified_toolbar: std.os.macos(), tabbed: false, min_w_pt: 780.0, min_h_pt: 560.0 }
+    .Standard { unified_toolbar: unified_caption(), tabbed: false, min_w_pt: 780.0, min_h_pt: 560.0 }
+}
+
+fn unified_caption() -> bool {
+    std.os.macos() || std.os.windows()
+}
+
+fn caption_visible(window: ui.Window) -> bool needs { SystemAppearance } {
+    std.os.windows() && SystemAppearance.caption_visible(window.host_handle()) == 1
+}
+
+fn update_caption(mut enabled: bool, mut scene: ui.Scene<Msg>, window: ui.Window) needs { SystemAppearance } {
+    let visible = caption_visible(window)
+    if enabled == visible { return }
+    enabled = visible
+    scene.invalidate()
+}
+
+fn publish_caption(mut last: CaptionBoundary, scene: ui.Scene<Msg>, window: ui.Window, enabled: bool, height: f32 = CHAT_TITLEBAR) needs { SystemAppearance } {
+    if !enabled { return }
+    let next = caption_boundary(scene, height)
+    if next.height == last.height && next.rects == last.rects { return }
+    if SystemAppearance.titlebar(window.host_handle(), next.height, next.rects.view_of()) == 1 {
+        last = move next
+    }
 }

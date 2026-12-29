@@ -91,7 +91,7 @@ priv fn file_popover(s: State, anchor: ui.Rect, mut v: ui.View<Msg>) {
         entries.push(FileItem { title: "Copy Contents", glyph: "doc.on.doc", action: .CopyCode { text: source.to_owned() } })
     }
 
-    let layout = file_menu_layout(anchor, v.vp(), entries.len(), transfers > 0)
+    let layout = file_menu_layout(anchor, v.vp(), entries.len(), transfers > 0, s.windows_caption)
     let rect = layout.rect
     let inset = ui.Insets { left: rect.x, top: rect.y }
     v.stack("popover", ui.Box { h: .Fill, pad: inset }) { mut v =>
@@ -105,13 +105,13 @@ priv fn file_popover(s: State, anchor: ui.Rect, mut v: ui.View<Msg>) {
     popover_arrow(s.colors, anchor, rect, mut v, false)
 }
 
-priv fn file_menu_layout(anchor: ui.Rect, size: ui.Size, rows: u64, transfers: bool) -> FileMenuLayout {
+priv fn file_menu_layout(anchor: ui.Rect, size: ui.Size, rows: u64, transfers: bool, caption: bool) -> FileMenuLayout {
     let dividers: f32 = if transfers { 2.0 } else { 1.0 }
     let fixed = FILE_MENU_STATUS + dividers
     let height = FILE_MENU_PAD * 2.0 + fixed + FILE_MENU_ROW * rows.to_f32()
     let below = ui.nonneg_f32(size.h - anchor.y - anchor.h - FILE_MENU_GAP - FILE_MENU_MARGIN)
     let desired = ui.Size { w: 208.0, h: std.num.min(height, below) }
-    let rect = picker_bounds(.Some(anchor), size, desired, FILE_MENU_GAP)
+    let rect = picker_bounds(.Some(anchor), size, desired, FILE_MENU_GAP, caption)
     let spare = rect.h - fixed - FILE_MENU_MIN_ROW * rows.to_f32()
     let vertical = std.num.clamp(spare * 0.5, 0.0, FILE_MENU_PAD)
     FileMenuLayout { rect, pad: ui.Insets.xy(FILE_MENU_PAD, vertical) }

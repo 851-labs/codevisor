@@ -7,19 +7,17 @@ fn updates_done() -> ui.Id {
 fn updates_dialog(s: State, mut v: ui.View<Msg>) {
     if s.menu != .Updates { return }
     let shade = sheet_backdrop(s.colors, mut v)
-    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: shade }
+    let frame = sheet_bounds(s.windows_caption, 520.0, mut v, 16.0).frame(420.0)
     let busy = s.updates.phase == .Loading
-    v.col("updates", center) { mut v =>
+    v.col("updates", sheet_container(frame, shade)) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
         if !busy { v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .RefreshUpdates) }
-        updates_sheet(s, busy, mut v)
+        updates_sheet(s, busy, frame.w, frame.h, mut v)
     }
 }
 
-priv fn updates_sheet(s: State, busy: bool, mut v: ui.View<Msg>) {
-    let width = std.num.min(v.width() - 32.0, 520.0)
-    let height = std.num.min(v.height() - 32.0, 420.0)
+priv fn updates_sheet(s: State, busy: bool, width: f32, height: f32, mut v: ui.View<Msg>) {
     let pad = ui.Insets.all(18.0)
     let panel = sheet_panel(s.colors, mut v)
     v.col("sheet", ui.Box { w: .Fixed(width), h: .Fixed(height), pad, gap: 14.0, style: panel }) { mut v =>

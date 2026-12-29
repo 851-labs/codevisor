@@ -58,4 +58,6 @@ $env:PATH = "$clangDirectory;$env:PATH"
 $env:BLOOD_CPU = 'x86-64'
 
 node apps/blood/ci/build.mjs
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+& (Join-Path $PSScriptRoot 'titlebar.ps1') -Binary 'dist/reopened/dist/blood/Codevisor Blood.exe' -Capture (Join-Path $PWD 'dist/blood-window.png')

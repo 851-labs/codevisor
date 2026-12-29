@@ -45,6 +45,9 @@ test("isolated Blood app sources retain dependency locks and exclude tests and N
   for (const path of ["package.lock", "main.blood", "mac/installed.blood", "mac/Worker.m"]) {
     assert.deepEqual(readFileSync(join(stage, path)), readFileSync(join(root, path)))
   }
+  const links = appManifest(source).split("macos: Link {")[1].split("linux: Link {")[0]
+  const native = JSON.parse(links.match(/c_sources: (\[[^\]]+\])/)[1])
+  for (const name of native) assert.ok(existsSync(join(stage, name)), name)
   assert.ok(!existsSync(join(stage, "mac/package.blood")))
   const files = readdirSync(stage, { recursive: true })
   assert.deepEqual(

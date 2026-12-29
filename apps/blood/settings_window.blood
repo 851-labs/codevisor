@@ -20,6 +20,7 @@ struct SettingsWindow {
     dark: bool = false
     menu_bar: bool = false
     pipeline: TextPipeline = TextPipeline {}
+    caption: CaptionBoundary = CaptionBoundary {}
     failed: bool = false
 }
 
@@ -97,7 +98,7 @@ fn settings_menu(mut panel: SettingsWindow, mut s: State, main: ui.Window) needs
     }
 }
 
-fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, metal: str, mut scene: ui.Scene<Msg>) needs { ui.WindowHost, SettingsHost } {
+fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, metal: str, mut scene: ui.Scene<Msg>) needs { ui.WindowHost, SettingsHost, SystemAppearance } {
     let intent = SettingsHost.intent(main.host_handle())
     let opening = take_settings_open(mut s, mut scene, intent)
     settings_menu(mut panel, mut s, main)
@@ -110,12 +111,14 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, me
             if !panel.window.is_open() { return }
             panel.pipeline.loading = !metal.is_empty() && panel.window.reload_shaders(metal)
             panel.scene = ui.Scene.new<Msg>(900.0, 612.0)
+            panel.caption = CaptionBoundary {}
             panel.revision = s.settings.revision
         } else {
             panel.window.set_visible(true)
         }
     }
     if panel.window.host_handle() == 0 { return }
+    update_caption(mut s.settings.windows_caption, mut panel.scene, panel.window)
     s.settings.visible = true
     if entering { refresh_server(mut s.settings) }
     if panel.dark != s.colors.dark {
@@ -138,6 +141,7 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, me
     }
     let active = panel.scene.wants_frame()
     if !(kind is ui.engine.FrameKind.Idle) || panel.window.has_pending_submit() || panel.window.needs_active_disarm(active) {
+        publish_caption(mut panel.caption, panel.scene, panel.window, s.settings.windows_caption)
         let _ = panel.window.present(mut panel.scene, kind, active)
     }
 }

@@ -1,0 +1,232 @@
+namespace codevisor
+
+priv fn CaptionBoundary.excludes(boundary: CaptionBoundary, x: f32, y: f32) -> bool {
+    let data = boundary.rects
+    assert data.len() <= 1024 && data.len() % 4 == 0
+    for i in 0..data.len() / 4 {
+        let at = i * 4
+        if x >= data[at] && x < data[at] + data[at + 2] &&
+            y >= data[at + 1] && y < data[at + 1] + data[at + 3] { return true }
+    }
+    false
+}
+
+priv fn expect_caption_target<M>(scene: ui.Scene<M>, boundary: CaptionBoundary, id: ui.Id) {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return }
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    assert scene.pick(.Control, x, y) is .Some(hit) && hit.target.owner.key == id.bits
+    assert boundary.excludes(x, y)
+}
+
+priv fn caption_scene(width: f32, render: |f32, mut ui.View<u64>| -> () from { render }) -> ui.Scene<u64> {
+    let scene = ui.Scene.new<u64>(width, 320.0)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(width, mut shell, ui.OutlineText {}, render)
+    move scene
+}
+
+priv fn centered_caption(width: f32, mut v: ui.View<u64>) {
+    v.stack("frame", ui.Box.fill()) { mut v =>
+        let bar = ui.Box { w: .Fixed(width), h: .Fixed(52.0), align: .Center, justify: .Center, gap: 8.0 }
+        v.row("controls", bar) { mut v =>
+            let field = ui.FieldSpec { w: .Fixed(120.0), h: .Fixed(26.0) }
+            v.field("query", "Search", "", field, |move value| value.len())
+            v.rect("go", ui.Box.fixed(32.0, 26.0))
+            v.on_click(1u64)
+        }
+        let style = v.style(ui.Style { overlay: true, blocks_input: false })
+        v.stack("decoration", ui.Box.fill().with_style(style)) { mut v =>
+            v.rect("gloss", ui.Box.fill())
+        }
+        v.decorative()
+    }
+    v.on_input(|move event| {
+        if event.kind is .Down { button: .Right, .. } { return .Send(2u64) }
+        .Pass
+    })
+}
+
+test "a decorative overlay leaves centered caption controls clickable and the gaps draggable" {
+    for width in [720.0f32, 1280.0] {
+        let scene = caption_scene(width, centered_caption)
+        let boundary = caption_boundary(scene)
+        let controls = ui.key("frame").child("controls")
+        expect_caption_target(scene, boundary, controls.child("query"))
+        expect_caption_target(scene, boundary, controls.child("go"))
+
+        let left = width * 0.5 - 80.0
+        assert boundary.height == 52.0
+        assert scene.pick(.Control, 40.0, 26.0) is .Some(root) && root.target.owner.key == ui.key("frame").bits
+        assert !boundary.excludes(40.0, 26.0)
+        assert !boundary.excludes(left - 0.25, 26.0)
+        assert boundary.excludes(left, 13.0)
+        assert !boundary.excludes(left + 120.0, 26.0)
+        assert !boundary.excludes(left + 127.75, 26.0)
+        assert boundary.excludes(left + 128.0, 38.75)
+        assert !boundary.excludes(left + 160.0, 26.0)
+        assert !boundary.excludes(left + 144.0, 39.0)
+    }
+}
+
+priv fn caption_workspace(move s: State) -> SidebarTest {
+    s.native_titlebar = true
+    s.density = 2.0
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1281.0, 821.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+test "sidebar context routing and the chat wheel shield leave logical drag bands after relayout" {
+    let app = caption_workspace(picker_workspace())
+    let side = content_id().child("sidebar")
+    let header = content_id().child("main").child("header")
+    let toggle = side.child("header").child("toggle").child("button")
+    let before = caption_boundary(app.scene)
+    expect_caption_target(app.scene, before, sidebar_mode_button(.Closed, true))
+    expect_caption_target(app.scene, before, sidebar_mode_button(.Closed, false))
+    expect_caption_target(app.scene, before, toggle)
+
+    let hide = app.rect(toggle)
+    let gap = (app.rect(sidebar_mode_button(.Closed, false)).right() + hide.x) * 0.5
+    assert app.scene.pick(.Control, gap, 26.0) is .Some(nav) && nav.target.owner.key == side.bits
+    assert app.scene.pick(.Control, 600.0, 26.0) is .Some(glass) && glass.target.owner.key == header.bits
+    assert !before.excludes(gap, 26.0) && !before.excludes(600.0, 26.0)
+    assert !before.excludes(hide.x + 10.0, 48.0)
+
+    let x = hide.x + hide.w * 0.5
+    app.input(.Down { x, y: 26.0 })
+    app.input(.Up { x, y: 26.0 })
+    assert !app.state.sidebar
+    let after = caption_boundary(app.scene)
+    expect_caption_target(app.scene, after, header.child("toggle").child("button"))
+    assert !after.excludes(x, 26.0) && !after.excludes(90.0, 26.0)
+}
+
+test "a split keeps pane actions and the clipped divider inside only the band they intersect" {
+    let s = split_composer()
+    s.sidebar = false
+    let app = caption_workspace(move s)
+    let active = center_id().child("bar")
+    let peer = pane_group_id().child("peer").child("leaf").child("bar")
+    let bar = app.rect(active)
+    let y = bar.y + bar.h * 0.5
+    let grip = content_id().child("main").child("center").child("split-grip").index(app.state.generation)
+    let line = app.rect(grip.child("rule").child("line"))
+    let x = line.x + line.w * 0.5
+    let normal = caption_boundary(app.scene)
+    assert bar.y == normal.height
+    assert !normal.excludes(x, 26.0) && !normal.excludes(x, y)
+
+    let extended = caption_boundary(app.scene, bar.bottom())
+    for pane in [active, peer] {
+        expect_caption_target(app.scene, extended, pane.child("title").child("actions").child("button"))
+    }
+    expect_caption_target(app.scene, extended, peer.child("title").child("select"))
+    assert app.scene.pick(.Control, x, y) is .Some
+    assert extended.excludes(x - 6.0, y) && extended.excludes(x + 6.0, y)
+    assert !extended.excludes(x, bar.bottom())
+    assert !extended.excludes(bar.x + bar.w * 0.5, y)
+}
+
+test "the command modal owns the caption until a click in the drag band dismisses it" {
+    let app = caption_workspace(picker_workspace())
+    assert !caption_boundary(app.scene).excludes(600.0, 26.0)
+    app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    assert app.state.menu == .Commands
+    let modal = caption_boundary(app.scene)
+    assert modal.excludes(18.0, 26.0) && modal.excludes(600.0, 26.0)
+    assert !modal.excludes(600.0, 52.0)
+    app.input(.Down { x: 600.0, y: 26.0 })
+    app.input(.Up { x: 600.0, y: 26.0 })
+    assert app.state.menu == .Closed && app.state.sidebar
+    assert !caption_boundary(app.scene).excludes(600.0, 26.0)
+}
+
+test "only enabled Settings history arrows take caption input" {
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    assert caption_boundary(scene).rects.is_empty()
+    settings_navigate(mut s.settings.history, .Machines)
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    let history = ui.key("settings").child("layout").child("detail").child("toolbar").child("history")
+    let buttons = history.child("buttons")
+    let boundary = caption_boundary(scene)
+    expect_caption_target(scene, boundary, buttons.child("back").child("button"))
+    assert !boundary.excludes(247.0, 26.0) && !boundary.excludes(100.0, 26.0)
+}
+
+priv fn shielded_caption(width: f32, mut v: ui.View<u64>) {
+    v.stack("frame", ui.Box.fill()) { mut v =>
+        let pad = ui.Insets { left: 80.0, top: 8.0 }
+        v.col("place", ui.Box { h: .Fill, pad }) { mut v =>
+            let style = v.style(ui.Style { overlay: true, blocks_input: true })
+            v.rect("shield", ui.Box.fixed(60.0, 24.0).with_style(style))
+            v.on_input(|move event| {
+                if event.kind is .Down { return .Take }
+                .Pass
+            })
+        }
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("clip", ui.Box.fixed(200.0, 70.0).with_style(clip)) { mut v =>
+            v.rect("link", ui.Box.fixed(width, 90.0))
+            v.on_click(1u64)
+        }
+    }
+}
+
+test "a partial shield removes only the hidden part of a clipped action" {
+    let scene = caption_scene(800.0, shielded_caption)
+    let boundary = caption_boundary(scene, 42.5)
+    let shield = ui.key("frame").child("place").child("shield")
+    assert scene.pick(.Control, 100.0, 20.0) is .Some(hit) && hit.target.owner.key == shield.bits
+    assert !boundary.excludes(100.0, 20.0)
+    assert boundary.excludes(79.75, 20.0) && boundary.excludes(140.0, 20.0)
+    assert boundary.excludes(100.0, 7.75) && boundary.excludes(100.0, 32.0)
+    assert boundary.excludes(199.75, 42.25) && !boundary.excludes(200.0, 42.25)
+    assert !boundary.excludes(100.0, 42.5)
+    for invalid in [0.0f32, -1.0, std.f32.NAN, std.f32.INFINITY] {
+        let empty = caption_boundary(scene, invalid)
+        assert empty.height == 0.0 && empty.rects.is_empty()
+    }
+}
+
+priv fn crowded_caption(width: f32, mut v: ui.View<u64>) {
+    let row = ui.Box { w: .Fixed(width), h: .Fixed(52.0), gap: 2.0, align: .Center }
+    v.col("frame", ui.Box.fill()) { mut v =>
+        v.row("row", row) { mut v =>
+            for i in 0..260 {
+                v.rect("handle-${i}", ui.Box.fixed(4.0, 20.0))
+                v.on_drag(|event| {
+                    if event.kind == .Start { return .Some(i) }
+                    .None
+                })
+            }
+        }
+    }
+}
+
+test "more than 256 disjoint drag handles stay protected without consuming the clear bands" {
+    let scene = caption_scene(1800.0, crowded_caption)
+    let boundary = caption_boundary(scene)
+    let lost_gaps = 0u64
+    for i in 0..260 {
+        let x = i.to_f32() * 6.0 + 2.0
+        let frame = scene.rect_of(ui.key("frame").child("row").child("handle-${i}")) ?? ui.Rect.zero()
+        assert frame.x == x - 2.0
+        assert frame.y == 16.0
+        assert frame.w == 4.0
+        assert frame.h == 20.0
+        assert scene.pick(.Control, x, 26.0) is .Some
+        assert boundary.excludes(x, 26.0)
+        assert !boundary.excludes(x, 12.0) && !boundary.excludes(x, 40.0)
+        if i < 259 && boundary.excludes(x + 3.0, 26.0) { lost_gaps += 1 }
+    }
+    assert lost_gaps <= 4
+    assert !boundary.excludes(1600.0, 26.0)
+}

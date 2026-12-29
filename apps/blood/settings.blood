@@ -62,6 +62,7 @@ struct SettingsState {
     revision: u64 = 0
     manage_harnesses: bool = false
     visible: bool = false
+    windows_caption: bool = false
     add_project: bool = false
     project_query: str = ""
     project_search: bool = false

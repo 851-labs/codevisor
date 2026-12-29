@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv struct ProjectSheetApp {
+struct ProjectSheetApp {
     s: State
     scene: ui.Scene<Msg>
     shell: ui.FakeShell = ui.FakeShell {}
@@ -14,7 +14,7 @@ priv fn sheet_folders(count: u64) -> ProjectForm {
     move b
 }
 
-priv fn project_sheet_app(move form: ProjectForm, live: bool = true, width: f32 = 1280.0, height: f32 = 820.0) -> ProjectSheetApp {
+fn project_sheet_app(move form: ProjectForm, live: bool = true, width: f32 = 1280.0, height: f32 = 820.0) -> ProjectSheetApp {
     let s = State {
         menu: .AddProject, project_form: move form, folder: ui.ImageId { raw: 1u32 }
         navigation: Navigation { can_add_project: live }
@@ -25,21 +25,21 @@ priv fn project_sheet_app(move form: ProjectForm, live: bool = true, width: f32 
     move app
 }
 
-priv fn ProjectSheetApp.step(mut app: ProjectSheetApp) {
+fn ProjectSheetApp.step(mut app: ProjectSheetApp) {
     let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
 }
 
-priv fn ProjectSheetApp.input(mut app: ProjectSheetApp, event: ui.Input) {
+fn ProjectSheetApp.input(mut app: ProjectSheetApp, event: ui.Input) {
     app.scene.input_with(mut app.s, event, draw, on)
     app.step()
 }
 
-priv fn ProjectSheetApp.rect(app: ProjectSheetApp, id: ui.Id) -> ui.Rect {
+fn ProjectSheetApp.rect(app: ProjectSheetApp, id: ui.Id) -> ui.Rect {
     let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
     rect
 }
 
-priv fn ProjectSheetApp.click(mut app: ProjectSheetApp, id: ui.Id) {
+fn ProjectSheetApp.click(mut app: ProjectSheetApp, id: ui.Id) {
     let rect = app.rect(id)
     let x = rect.x + rect.w / 2.0
     let y = rect.y + rect.h / 2.0

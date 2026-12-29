@@ -101,7 +101,8 @@ fn change_column(mut s: State, side: ColumnSide, viewport: f32, generation: u64,
 
 fn resize_inspector_strip(mut s: State, viewport: f32) {
     let .Some(saved) = s.files_panel.strip else { return }
-    if saved.target.width == inspector_width(s, viewport) { return }
+    let width = inspector_width(s, viewport)
+    if saved.target.width == inspector_strip_width(s, width, inspector_collapsed(s, viewport)) { return }
     s.files_panel.strip = .None
     s.files_panel.press = .None
 }

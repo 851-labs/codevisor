@@ -1,0 +1,70 @@
+namespace codevisor
+
+priv fn captioned_project(move form: ProjectForm, width: f32, height: f32) -> ProjectSheetApp {
+    let app = project_sheet_app(move form, true, width, height)
+    app.s.native_titlebar = true
+    app.s.windows_caption = true
+    app.scene.invalidate()
+    app.step()
+    move app
+}
+
+test "Add Project keeps wrapped feedback and Add visible while scrolling below Windows caption buttons" {
+    let form = sheet_folders(10)
+    form.note = "This folder is no longer available on the selected machine. Choose a different folder or reconnect the drive and try again."
+    let app = captioned_project(move form, 420.0, 320.0)
+    let sheet = project_test_sheet()
+    assert app.rect(ui.key("root").child("project-form")) == ui.Rect.new(0.0, 0.0, 420.0, 320.0)
+    assert app.rect(sheet) == ui.Rect.new(8.0, 32.0, 404.0, 280.0)
+    let port = app.rect(sheet.child("grid").child("suggestions"))
+    let note = app.rect(sheet.child("notice"))
+    let buttons = app.rect(sheet.child("buttons"))
+    assert note.h > 16.0 && port.bottom() < note.y && note.bottom() < buttons.y
+    assert buttons.bottom() == 300.0
+
+    app.input(.Wheel { x: port.x + 16.0, y: port.y + 16.0, dy: 1000.0 })
+    let last = project_test_tile(3, 9).child("button")
+    assert app.rect(last).y >= port.y && app.rect(last).bottom() <= port.bottom()
+    assert app.rect(sheet.child("buttons")) == buttons
+    app.click(last)
+    assert app.s.project_form.selected == .Some(9) && app.scene.rect_of(sheet.child("notice")) is .None
+    app.click(project_add_id())
+    assert app.s.project_form.saving && app.s.project_link.jobs.len() == 1
+    assert app.s.project_link.jobs[0].kind == .Add && app.s.project_link.jobs[0].payload.contains("f9")
+}
+
+test "Clone Repository stays centered until its status needs the Windows caption clearance" {
+    let app = captioned_project(sheet_folders(1), 420.0, 320.0)
+    app.click(project_clone_id())
+    let sheet = repository_sheet_id()
+    assert app.rect(sheet) == ui.Rect.new(8.0, 46.0, 404.0, 227.0)
+    assert app.scene.focused() == repository_field_id(true)
+    app.input(.Commit { text: "https://example.org/garden.git" })
+    app.click(repository_button_id(true))
+    assert app.s.project_link.jobs.len() == 1 && app.s.project_link.jobs[0].kind == .Clone
+    assert app.rect(ui.key("root").child("repository-form")) == ui.Rect.new(0.0, 0.0, 420.0, 320.0)
+    assert app.rect(sheet) == ui.Rect.new(8.0, 32.0, 404.0, 279.0)
+    let cancel = app.rect(repository_button_id(false))
+    assert app.rect(sheet.child("status")).bottom() < cancel.y && cancel.bottom() == 287.0
+    app.click(repository_button_id(false))
+    assert app.s.project_form.repository.stop
+}
+
+test "a resized sheet only moves when the centered panel crosses the caption edge" {
+    let app = captioned_project(sheet_folders(1), 756.0, 365.0)
+    let sheet = project_test_sheet()
+    assert app.rect(sheet) == ui.Rect.new(138.0, 20.5, 480.0, 324.0)
+    app.input(.Resize { width: 755.0, height: 365.0 })
+    assert app.rect(sheet) == ui.Rect.new(137.5, 32.0, 480.0, 324.0)
+    app.input(.Resize { width: 755.0, height: 405.0 })
+    assert app.rect(sheet) == ui.Rect.new(137.5, 40.5, 480.0, 324.0)
+    app.input(.Resize { width: 420.0, height: 320.0 })
+    assert app.rect(sheet) == ui.Rect.new(8.0, 32.0, 404.0, 280.0)
+
+    app.s.windows_caption = false
+    app.scene.invalidate()
+    app.step()
+    assert app.rect(sheet) == ui.Rect.new(8.0, 8.0, 404.0, 304.0)
+    app.click(project_test_cancel())
+    assert app.s.menu == .Closed
+}

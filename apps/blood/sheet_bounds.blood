@@ -1,0 +1,36 @@
+namespace codevisor
+
+@derive(Copy) struct SheetBounds {
+    x: f32
+    width: f32
+    top: f32
+    max_height: f32
+    viewport_height: f32
+}
+
+fn caption_top(windows_caption: bool, viewport_width: f32, right: f32, margin: f32) -> f32 {
+    if !windows_caption || right <= viewport_width - WINDOWS_CAPTION_SIZE.w { return margin }
+    std.num.max(margin, WINDOWS_CAPTION_SIZE.h)
+}
+
+fn sheet_bounds(windows_caption: bool, preferred_width: f32, mut v: ui.View<Msg>, margin: f32 = 8.0) -> SheetBounds {
+    let viewport_width = v.width()
+    let viewport_height = v.height()
+    let width = std.num.min(preferred_width, ui.nonneg_f32(viewport_width - 2.0 * margin))
+    let x = (viewport_width - width) * 0.5
+    let top = caption_top(windows_caption, viewport_width, x + width, margin)
+    let max_height = ui.nonneg_f32(viewport_height - top - margin)
+    SheetBounds { x, width, top, max_height, viewport_height }
+}
+
+fn SheetBounds.frame(bounds: SheetBounds, preferred_height: f32, floor_y: bool = false) -> ui.Rect {
+    let height = std.num.min(preferred_height, bounds.max_height)
+    let center = (bounds.viewport_height - height) * 0.5
+    let y = if floor_y { std.f32.floor(center) } else { center }
+    ui.Rect.new(bounds.x, std.num.max(bounds.top, y), bounds.width, height)
+}
+
+fn sheet_container(frame: ui.Rect, style: ui.StyleId) -> ui.Box {
+    let pad = ui.Insets { left: frame.x, top: frame.y }
+    ui.Box { w: .Fill, h: .Fill, pad, style }
+}

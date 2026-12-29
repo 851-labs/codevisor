@@ -7,14 +7,17 @@ fn archive_cancel() -> ui.Id {
 fn archive_alert(s: State, mut v: ui.View<Msg>) {
     let notice = archive_notice(s.archive)
     let backdrop = alert_backdrop(s.colors, mut v)
-    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }
+    let width = std.num.min(388.0, v.width() - 32.0)
+    let top = caption_top(s.windows_caption, v.width(), (v.width() + width) * 0.5, ARCHIVE_MARGIN)
+    let pad = ui.Insets { top: top - ARCHIVE_MARGIN }
+    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop, pad }
     v.col("archive", center) { mut v =>
         if !notice.dismiss.is_empty() {
             v.key(.Escape, ui.Mods {}, .Dismiss)
             v.key(.Enter, ui.Mods {}, .Dismiss)
             v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
         }
-        archive_sheet(s, notice, mut v)
+        archive_sheet(s, notice, width, top, mut v)
     }
 }
 
@@ -96,15 +99,14 @@ priv const ARCHIVE_LINE: f32 = 16.0
 priv const ARCHIVE_MARGIN: f32 = 10.0
 priv const ARCHIVE_HEADING: f32 = 18.0
 
-priv fn archive_sheet(s: State, notice: ArchiveNotice, mut v: ui.View<Msg>) {
-    let width = std.num.min(388.0, v.width() - 32.0)
+priv fn archive_sheet(s: State, notice: ArchiveNotice, width: f32, top: f32, mut v: ui.View<Msg>) {
     let panel = alert_panel(s.colors, 0.0, mut v)
     panel.w = .Fixed(width)
     panel.h = .Hug
     let font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
     let inner = width - panel.pad.left - panel.pad.right
     let rows = prompt_rows(mut v, notice.body, font, inner - 8.0)
-    let room = v.height() - 2.0 * ARCHIVE_MARGIN - panel.pad.top - panel.pad.bottom - ARCHIVE_HEADING - panel.gap
+    let room = v.height() - top - ARCHIVE_MARGIN - panel.pad.top - panel.pad.bottom - ARCHIVE_HEADING - panel.gap
     if !notice.body.is_empty() { room -= rows.len().to_f32() * ARCHIVE_LINE + panel.gap }
     if !notice.dismiss.is_empty() { room -= ALERT_ACTION_HEIGHT + panel.gap }
 

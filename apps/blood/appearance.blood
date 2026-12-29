@@ -1,6 +1,8 @@
 namespace codevisor
 
 extern service SystemAppearance {
+    fn caption_visible(host: u64) -> u64 = "codevisor_caption_visible"
+    fn titlebar(host: u64, height: f32, rects: [f32]) -> u64 = "codevisor_titlebar"
     fn interrupt_reader() = "codevisor_interrupt_reader"
     fn metal(mut out: [u8]) -> u64 = "codevisor_metal_source"
     fn file_actions() -> u64 = "codevisor_file_actions"

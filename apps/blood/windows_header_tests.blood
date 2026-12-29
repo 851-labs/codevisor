@@ -1,0 +1,168 @@
+namespace codevisor
+
+priv fn SidebarTest.press_header(mut app: SidebarTest, id: ui.Id) {
+    let r = app.rect(id)
+    assert r.w > 0.0 && r.h > 0.0 && r.x >= 0.0
+    assert r.right() <= app.rect(content_id()).w - 138.0 || r.y >= 32.0
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+test "Windows reserves caption space once when the inspector docks" {
+    let s = picker_workspace()
+    s.windows_caption = true
+    s.navigation.connection = "interactive"
+    s.navigation.workspaces[0].name = LONG_CONNECTION_NAME
+    persist_column(mut s.settings, .Sidebar, 360.0)
+    persist_column(mut s.settings, .Inspector, 220.0)
+    let app = connection_scene(move s, 960.0)
+    let main = content_id().child("main")
+    let bar = main.child("header")
+    let show = bar.child("inspector").child("toggle").child("button")
+    assert app.rect(sidebar_mode_button(.Closed, true)).x == 8.0
+    assert app.rect(main).w == 600.0 && app.rect(bar).h == 52.0
+    assert app.rect(show).right() <= 960.0 - 138.0
+    app.press_header(show)
+
+    let hide = tree_port("header", false).child("toggle").child("button")
+    assert app.rect(hide).right() <= 960.0 - 138.0
+    assert app.rect(tree_port("sections", false)) == ui.Rect.new(740.0, 52.0, 220.0, 44.0)
+    assert app.rect(main).w == 380.0
+    let connection = app.rect(bar.child("connection"))
+    assert connection.right() > 720.0 && connection.right() <= 740.0
+    assert app.rect(bar.child("heading").child("title")).right() < connection.x
+    app.press_header(hide)
+    assert app.rect(main).w == 600.0
+    assert app.rect(show).right() <= 960.0 - 138.0
+}
+
+test "Windows keeps the workspace warning dismissible above an archived heading" {
+    let s = with_archives(1)
+    s.windows_caption = true
+    s.navigation.connection = "read-only"
+    s.navigation.workspaces[1].name = LONG_CONNECTION_NAME
+    select_destination(mut s, "old-1", .None)
+    s.navigation.pin_error = true
+    let app = connection_scene(move s)
+    let main = content_id().child("main")
+    let warning = main.child("warning").child("pin-error")
+    assert app.rect(warning).right() <= 420.0 - 138.0
+    app.press_header(warning)
+    assert !app.state.navigation.pin_error
+    let bar = main.child("header")
+    let heading = bar.child("heading")
+    assert app.rect(bar).y == 0.0 && app.rect(bar).h == 52.0
+    assert declared_text(app.scene, heading.child("subtitle")) == "Archived"
+    assert app.rect(heading.child("title")).right() < app.rect(bar.child("connection")).x
+    assert app.rect(bar.child("connection")).right() <= 420.0 - 138.0
+}
+
+test "Only the Windows caption takes space from a native file toolbar" {
+    for width in [420.0f32, 720.0f32] {
+        let s = source_fixture("# Notes")
+        s.sidebar = true
+        s.native_titlebar = true
+        s.density = 1.5
+        s.navigation.connection = "read-only"
+        s.navigation.workspaces[0].tabs[0].title = "${LONG_CONNECTION_NAME}.md"
+        s.sources.docs[0].failure = true
+        persist_column(mut s.settings, .Sidebar, 360.0)
+        sync_files(mut s)
+        let app = connection_scene(move s, width)
+        let main = content_id().child("main")
+        let header = main.child("header")
+        let preview = header.child("actions").child("items").child("preview").child("button")
+        let toggle = header.child("inspector").child("toggle").child("button")
+        let body = app.rect(main.child("center"))
+        let original = app.rect(toggle)
+        assert (original.right() - (width - 7.0)).abs() < 0.001
+
+        app.state.windows_caption = true
+        app.scene.invalidate()
+        app.redraw()
+        assert app.rect(main.child("center")) == body
+        assert (app.rect(toggle).right() - (original.right() - 138.0)).abs() < 0.001
+        let connection = app.rect(header.child("connection"))
+        let edited = app.rect(header.child("edited"))
+        assert edited.w > 0.0 && edited.right() < connection.x
+        assert connection.right() < app.rect(preview).x
+        assert app.rect(preview).right() <= app.rect(file_menu_trigger()).x
+        assert app.rect(file_menu_trigger()).right() < app.rect(toggle).x
+        app.press_header(preview)
+        assert previewing(app.state)
+    }
+}
+
+test "Windows keeps a paged drawer on the same tabs when the viewport widens" {
+    let s = picker_workspace()
+    s.windows_caption = true
+    let app = connection_scene(move s)
+    let header = content_id().child("main").child("header")
+    assert app.rect(header.child("toggle").child("button")).x == 7.0
+    app.press_header(header.child("inspector").child("toggle").child("button"))
+    let strip = tree_port("sections", true)
+    let next = strip.child("next").child("edge").child("inset").child("scroll").child("button")
+    assert app.rect(strip).right() <= 420.0 - 138.0
+    app.press_header(next)
+    let files = strip.child("track").child("body").child("labels").child("Files")
+    let end = app.rect(files)
+    assert app.state.files_panel.section == .Info && end.right() <= app.rect(strip).right()
+    resize_panels(mut app.state, 540.0)
+    app.input(.Resize { width: 540.0, height: 560.0 })
+    assert app.rect(files).x == end.x + 120.0
+    assert app.scene.a11y.speak(files).contains("Files")
+    app.press_header(files)
+    assert app.state.files_panel.section == .Files
+    let tree = app.rect(tree_port("tree:1", true))
+    assert tree.y == 52.0 && tree.w == 300.0
+}
+
+test "Windows clips the moving inspector strip before it reaches the caption" {
+    let app = drawer_scene()
+    app.state.windows_caption = true
+    app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: true } })
+    app.strip_tick(90)
+    let panel = app.rect(drawer_id(.Inspector))
+    let strip = app.rect(tree_port("sections", true))
+    assert panel.right() > 612.0 && panel.w == 300.0
+    assert strip.w > 0.0 && strip.right() <= 620.0 - 138.0
+}
+
+test "Windows fits the bot portrait between New Bot and Local when a conversation fails" {
+    let s = slim_test_state()
+    s.windows_caption = true
+    s.navigation.connection = "interactive"
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: false })
+    let app = connection_scene(move s)
+    let bot = center_id().child("bot")
+    let tools = bot.child("tools")
+    let portrait = app.rect(bot.child("portrait").child("avatar"))
+    assert app.rect(tools.child("sidebar").child("button")).x == 7.0
+    assert app.rect(tools.child("new-bot")).right() < portrait.x
+    assert portrait.right() < app.rect(tools.child("connection")).x
+    assert app.rect(tools.child("connection")).right() < app.rect(tools.child("refresh")).x
+    assert app.rect(tools.child("refresh")).right() < app.rect(tools.child("toggle")).x
+    assert app.rect(tools.child("toggle")).right() <= 420.0 - 138.0
+}
+
+test "Windows keeps voice and paired thread headings clear of Back and Read-only" {
+    for title in ["Voice chat", "Conversation between two bots with long names"] {
+        let s = thread_state()
+        s.windows_caption = true
+        s.navigation.connection = "read-only"
+        bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
+        s.reader.reply = .Some(Reply { route: "bot:a:room", ok: true, thread_title: title.clone() })
+        let app = connection_scene(move s)
+        let bot = center_id().child("bot")
+        let tools = bot.child("tools")
+        let back = tools.child("back").child("button")
+        let heading = if title == "Voice chat" { bot.child("heading").child("capsule") } else { bot.child("faces").child("pair") }
+        assert app.rect(back).right() < app.rect(heading).x
+        assert app.rect(heading).right() < app.rect(tools.child("connection")).x
+        assert app.rect(tools.child("toggle")).right() <= 420.0 - 138.0
+        app.press_header(back)
+        assert app.state.directory.thread.is_empty()
+    }
+}

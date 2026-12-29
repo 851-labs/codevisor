@@ -56,7 +56,7 @@ fn PanelMotion.place(panels: PanelMotion, s: State, width: f32, mut v: ui.View<M
         }
         if trailing {
             let start = v.node_count()
-            files_panel(s, INSPECTOR_DRAWER_WIDTH, true, mut v)
+            files_panel(s, INSPECTOR_DRAWER_WIDTH, true, mut v, inspector_travel)
             drawer_surface(start, panels.trailing, panels.active == .Inspector, mut v)
         }
         v.spacer("inset", .Fixed(DRAWER_INSET), .Fill)

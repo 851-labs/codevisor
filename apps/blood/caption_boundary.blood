@@ -1,0 +1,125 @@
+namespace codevisor
+
+struct CaptionBoundary {
+    height: f32 = 0.0
+    rects: Vec<f32> = []
+}
+
+priv const CAPTION_RECT_LIMIT: u64 = 256
+priv const CAPTION_HEIGHT_LIMIT: f32 = 16384.0
+
+fn caption_boundary<M>(scene: ui.Scene<M>, height: f32 = CHAT_TITLEBAR) -> CaptionBoundary {
+    let size = scene.vp()
+    let viewport = ui.Rect.new(0.0, 0.0, ui.nonneg_f32(size.w), ui.nonneg_f32(size.h))
+    let limit = std.num.min(CAPTION_HEIGHT_LIMIT, viewport.h)
+    let band = viewport.with_h(std.num.min(ui.nonneg_f32(height), limit))
+    if band.w <= 0.0 || band.h <= 0.0 { return CaptionBoundary {} }
+
+    let areas = Vec.new<ui.Rect>()
+    for overlay in [false, true] {
+        for hit in scene.slab.out.hits {
+            if hit.overlay != overlay || hit.at.y >= band.h { continue }
+            let area = ui.engine.clip_to(band, hit.at)
+            if area.w <= 0.0 { continue }
+            match caption_role(scene, hit, viewport) {
+                .Ignore => continue
+                .Shield => uncover_caption(mut areas, area)
+                .Action => protect_caption(mut areas, area)
+                .Modal => return CaptionBoundary { height: band.h, rects: [0.0, 0.0, band.w, band.h] }
+            }
+        }
+    }
+    pack_caption(band.h, areas)
+}
+
+@derive(Copy) priv enum CaptionRole { Ignore, Shield, Action, Modal }
+
+priv fn caption_role<M>(scene: ui.Scene<M>, hit: ui.engine.Hit, viewport: ui.Rect) -> CaptionRole {
+    let control = hit.kind is .Button && scene.members.projected(hit) is .Some
+    if !control && !hit.blocks { return .Ignore }
+    if control && !caption_action(scene, hit.node) { return .Shield }
+    if ui.engine.clip_to(viewport, hit.at) == viewport {
+        if hit.blocks { return .Modal }
+        return .Shield
+    }
+    if control { .Action } else { .Shield }
+}
+
+priv fn caption_action<M>(scene: ui.Scene<M>, node: u32) -> bool {
+    let decl = scene.slab.v.decl
+    let i = node.to_u64()
+    if decl.kind[i] is .Button || decl.msg[i] is .Some { return true }
+
+    let mark = scene.members.mark[i].to_u64()
+    while mark < decl.marks.len() && decl.marks[mark].node == node {
+        if decl.marks[mark].draggable { return true }
+        mark += 1
+    }
+    false
+}
+
+priv fn uncover_caption(mut areas: Vec<ui.Rect>, shield: ui.Rect) {
+    let i = areas.len()
+    while i > 0 {
+        i -= 1
+        let area = areas[i]
+        let cut = ui.engine.clip_to(shield, area)
+        if cut.w <= 0.0 { continue }
+
+        let _ = areas.swap_remove(i) ?? ui.Rect.zero()
+        if cut == area { continue }
+        protect_caption(mut areas, ui.Rect.new(area.x, area.y, area.w, cut.y - area.y))
+        protect_caption(mut areas, ui.Rect.new(area.x, cut.bottom(), area.w, area.bottom() - cut.bottom()))
+        protect_caption(mut areas, ui.Rect.new(area.x, cut.y, cut.x - area.x, cut.h))
+        protect_caption(mut areas, ui.Rect.new(cut.right(), cut.y, area.right() - cut.right(), cut.h))
+    }
+}
+
+priv fn protect_caption(mut areas: Vec<ui.Rect>, area: ui.Rect) {
+    if area.w <= 0.0 || area.h <= 0.0 { return }
+    let full = areas.len() == CAPTION_RECT_LIMIT
+    let closest = 0u64
+    let least = std.f32.INFINITY
+    for i in 0..areas.len() {
+        let prior = areas[i]
+        let overlap = ui.engine.clip_to(prior, area)
+        if overlap == area { return }
+        if overlap == prior || caption_neighbors(prior, area) {
+            areas[i] = caption_union(prior, area)
+            return
+        }
+        if !full { continue }
+
+        let joined = caption_union(prior, area)
+        let extra = joined.w * joined.h - prior.w * prior.h - area.w * area.h + overlap.w * overlap.h
+        if extra < least {
+            least = extra
+            closest = i
+        }
+    }
+    if full { areas[closest] = caption_union(areas[closest], area) }
+    else { areas.push(area) }
+}
+
+priv fn caption_neighbors(a: ui.Rect, b: ui.Rect) -> bool {
+    let row = a.y == b.y && a.h == b.h && a.x <= b.right() && b.x <= a.right()
+    let column = a.x == b.x && a.w == b.w && a.y <= b.bottom() && b.y <= a.bottom()
+    row || column
+}
+
+priv fn caption_union(a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    ui.Rect.new(x, y, std.num.max(a.right(), b.right()) - x, std.num.max(a.bottom(), b.bottom()) - y)
+}
+
+priv fn pack_caption(height: f32, areas: Vec<ui.Rect>) -> CaptionBoundary {
+    let rects = Vec.with_capacity<f32>(areas.len() * 4)
+    for area in areas {
+        rects.push(area.x)
+        rects.push(area.y)
+        rects.push(area.w)
+        rects.push(area.h)
+    }
+    CaptionBoundary { height, rects: move rects }
+}

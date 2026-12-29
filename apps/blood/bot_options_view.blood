@@ -24,7 +24,7 @@ priv fn menu_size(b: BotForm) -> ui.Size {
 fn bot_menu_view(s: State, mut v: ui.View<Msg>) {
     let b = s.bot_form
     let size = ui.Size { w: v.width(), h: v.height() }
-    let rect = picker_bounds(b.anchor, size, menu_size(b), 4.0)
+    let rect = picker_bounds(b.anchor, size, menu_size(b), 4.0, s.windows_caption)
     let cover = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("bot-options", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.key(.Escape, ui.Mods {}, b.message(.Cancel))

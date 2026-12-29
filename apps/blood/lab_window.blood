@@ -14,6 +14,7 @@ struct LabWindow {
     scene: ui.Scene<Msg>
     lab: Lab
     pipeline: TextPipeline = TextPipeline {}
+    caption: CaptionBoundary = CaptionBoundary {}
 }
 
 @derive(Copy, Eq) enum LabStatus {
@@ -47,7 +48,7 @@ priv fn open_lab_window(spec: LabSpec, dark: bool, output: bool) -> Option<LabWi
     let mode = if output {
         ui.SurfaceMode.Headless { scale: if spec.scale == 1 { .Scale1x } else { .Retina2x } }
     } else {
-        ui.SurfaceMode.Standard { unified_toolbar: std.os.macos(), tabbed: false, min_w_pt: 480.0, min_h_pt: 400.0 }
+        ui.SurfaceMode.Standard { unified_toolbar: unified_caption(), tabbed: false, min_w_pt: 480.0, min_h_pt: 400.0 }
     }
     let window = ui.Window.open(width, height, "Blood Playground", if dark { .Dark } else { .Light }, mode)
     if !window.is_open() { return .None }
@@ -92,7 +93,8 @@ fn Lab.poll_status(mut lab: Lab, alive: bool, events: [ui.engine.HostEvent], own
     .CloseAndRestore { owner, child }
 }
 
-fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { ui.WindowHost } {
+fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { ui.WindowHost, SystemAppearance } {
+    update_caption(mut panel.lab.app.windows_caption, mut panel.scene, panel.window)
     if panel.lab.app.density != density {
         panel.lab.app.density = density
         panel.scene.invalidate()
@@ -113,6 +115,7 @@ fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { u
     }
     let active = panel.scene.wants_frame()
     if !(kind is ui.engine.FrameKind.Idle) || panel.window.has_pending_submit() || panel.window.needs_active_disarm(active) {
+        publish_caption(mut panel.caption, panel.scene, panel.window, panel.lab.app.windows_caption, 52.0)
         let _ = panel.window.present(mut panel.scene, kind, active)
     }
 }

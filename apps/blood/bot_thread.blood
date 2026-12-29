@@ -35,12 +35,13 @@ fn bot_marker(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, rout
     }
 }
 
-fn thread_heading(s: State, sidebar: bool, width: f32, mut v: ui.View<Msg>) {
+fn thread_heading(s: State, sidebar: bool, width: f32, trailing: f32, mut v: ui.View<Msg>) {
     let .Some(page) = s.reader.reply else { return }
     if !page.ok || page.route != bot_target(s) || page.thread_title.is_empty() { return }
     let voice = page.thread_title == "Voice chat"
-    let leading = if sidebar { 58.0 } else { window_leading(s) + if voice { 95.0 } else { 74.0 } }
-    let layout = bot_heading_layout(width, leading)
+    let back = if s.windows_caption { BOT_ACTION_LEADING } else if voice { 95.0 } else { 74.0 }
+    let leading = if sidebar { 58.0 } else { window_leading(s) + back }
+    let layout = bot_heading_layout(width, leading, trailing)
     if !voice {
         v.col("faces", ui.Box { h: .Fixed(74.0), pad: layout.padding(4.0), align: .Center }) { mut v =>
             let style = v.style(ui.Style { bg: .Some(ink(s.colors.panel)), radius: 22.0 })

@@ -1,14 +1,15 @@
 namespace codevisor
 
-fn files_panel(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
+fn files_panel(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>, travel: f32 = 0.0) {
     let side = panel_surface(s.colors, drawer, mut v)
     v.col("inspector", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         if !drawer {
-            v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+            let pad = ui.Insets { left: TITLEBAR_EDGE, right: TITLEBAR_EDGE + windows_caption_width(s, width) }
+            v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, pad }) { mut v =>
                 panel_button(s, mut v, .HideInspector)
             }
         }
-        sections(s, width, mut v)
+        sections(s, width, drawer, travel, mut v)
         match shown_section(s) {
             .Files => file_list(s, width, drawer, mut v)
             .Info => workspace_details(s, width, mut v)

@@ -32,11 +32,12 @@ fn mascot_focus() -> ui.Id {
     ui.key("root").child("mascot").child("sheet").child("sections").child("color").child("button")
 }
 
-fn mascot_panel(colors: Palette, panel: MascotPanel, mut v: ui.View<Msg>) {
+fn mascot_panel(colors: Palette, panel: MascotPanel, mut v: ui.View<Msg>, caption: bool = false) {
     let shade = sheet_backdrop(colors, mut v)
-    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: shade }
-    let width = std.num.min(680.0, ui.nonneg_f32(v.width() - 16.0))
-    let height = std.num.min(560.0, ui.nonneg_f32(v.height() - 16.0))
+    let frame = sheet_bounds(caption, 680.0, mut v).frame(560.0)
+    let center = sheet_container(frame, shade)
+    let width = frame.w
+    let height = frame.h
     let style = v.style(ui.Style {
         overlay: true, blocks_input: true, clip_children: true, radius: 16.0
         shadow_alpha: 0.18, shadow_blur: 25.0, shadow_dy: 12.0
