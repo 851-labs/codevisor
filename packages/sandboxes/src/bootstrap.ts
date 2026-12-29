@@ -11,7 +11,7 @@ import { alphaRelease, stableImageRelease } from "./sandbox-release.js"
 import { windowsArchive, windowsInstall, type WindowsArchive } from "./windows-archive.js"
 import { joinWindowsServer, startWindowsServer } from "./windows-bootstrap.js"
 
-export { alphaInstallEnvironment, serverManifestUrl } from "./sandbox-release.js"
+export { alphaInstallEnvironment, serverArchiveBase, serverManifestUrl } from "./sandbox-release.js"
 export { windowsArchive, waitForWindowsInstall, type WindowsArchive } from "./windows-archive.js"
 export { SANDBOX_SERVER_PORT } from "./windows-bootstrap.js"
 

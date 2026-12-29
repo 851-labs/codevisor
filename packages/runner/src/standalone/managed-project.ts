@@ -28,6 +28,9 @@ export const ManagedToken = Schema.Struct({
 const decodeToken = Schema.decodeUnknownOption(ManagedToken)
 const isManagedHarness = Schema.is(ManagedHarnessId)
 
+export const runnerVersion = async (dataDir: string) =>
+  (await readFile(join(dataDir, "../runner/VERSION"), "utf8")).trim()
+
 export const managedProject = (
   project: ManagedProject,
   runtime: AgentRuntimeService,
@@ -91,7 +94,7 @@ export const managedProject = (
   ) => {
     if (url.pathname === "/v1/projects") return [record]
     if (url.pathname === "/v1/info" || url.pathname === "/v1/health") {
-      const version = (await readFile(join(dataDir, "../runner/VERSION"), "utf8")).trim()
+      const version = await runnerVersion(dataDir)
       if (url.pathname === "/v1/health")
         return { ok: true, version, database: "ready" } satisfies HealthResponse
       return {

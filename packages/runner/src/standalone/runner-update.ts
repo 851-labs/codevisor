@@ -1,21 +1,12 @@
-import { spawn } from "node:child_process"
-import {
-  closeSync,
-  existsSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync
-} from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { rename, rm } from "node:fs/promises"
 import { createConnection, createServer } from "node:net"
 import { dirname, join } from "node:path"
 
+import { pendingRunner, restartPrevious, startUpdated } from "./runner-activation.js"
 import { readStandaloneConfig } from "./standalone-config.js"
 
 const socketPath = (dataDir: string) => join(dataDir, "update.sock")
-const startupDeadlineMs = 60_000
 
 export const listenForUpdate = async (dataDir: string, pause: () => Promise<void>) => {
   const path = socketPath(dataDir)
@@ -96,50 +87,6 @@ const stopIdleLegacyRunner = (dataDir: string) => {
   return true
 }
 
-const launch = (dataDir: string, runner: string, verify: boolean) => {
-  const log = openSync(join(dataDir, "runner.log"), "a", 0o600)
-  try {
-    const child = spawn(
-      "flock",
-      [
-        "-w",
-        "20",
-        "-F",
-        join(dataDir, "runner.lock"),
-        join(runner, "bin/codevisor-runner"),
-        "--data-dir",
-        dataDir
-      ],
-      {
-        detached: true,
-        stdio: verify ? ["ignore", log, log, "ipc"] : ["ignore", log, log]
-      }
-    )
-    child.unref()
-    return child
-  } finally {
-    closeSync(log)
-  }
-}
-
-const startUpdated = (dataDir: string, runner: string) =>
-  new Promise<void>((resolve, reject) => {
-    const child = launch(dataDir, runner, true)
-    const timeout = setTimeout(() => child.kill("SIGTERM"), startupDeadlineMs)
-    const failed = () => {
-      clearTimeout(timeout)
-      reject(new Error("The updated runner failed to connect"))
-    }
-    child.once("error", failed)
-    child.once("exit", failed)
-    child.once("message", (message) => {
-      if (message !== "connected") return
-      clearTimeout(timeout)
-      child.disconnect()
-      resolve()
-    })
-  })
-
 export const activateRunner = async (
   dataDir: string,
   stage: string,
@@ -150,6 +97,8 @@ export const activateRunner = async (
   const root = dirname(dataDir)
   const runner = join(root, "runner")
   const backup = join(root, "runner.previous")
+  const pending = pendingRunner(dataDir)
+  if (existsSync(pending)) throw new Error("A previous update needs recovery")
   if (readStandaloneConfig(dataDir).deviceId !== deviceId) throw new Error("Sandbox changed")
   const build = JSON.parse(readFileSync(join(stage, "BUILD.json"), "utf8"))
   const [base, number] = version.split("-alpha.")
@@ -161,17 +110,16 @@ export const activateRunner = async (
     if (!(await drain(dataDir))) return false
   } else if (!allowIdle || !stopIdleLegacyRunner(dataDir)) return false
   try {
-    await rename(runner, backup)
+    await rename(runner, pending)
     await rename(stage, runner)
-    await startUpdated(dataDir, runner)
+    await startUpdated(dataDir, runner, backup)
   } catch (cause) {
-    if (existsSync(backup)) {
+    if (existsSync(pending)) {
       if (existsSync(runner)) await rename(runner, stage)
-      await rename(backup, runner)
+      await rename(pending, runner)
     }
-    launch(dataDir, runner, false)
+    restartPrevious(dataDir, runner)
     throw cause
   }
-  await rm(backup, { recursive: true, force: true })
   return true
 }

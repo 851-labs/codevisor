@@ -1,7 +1,9 @@
-import type { AgentRuntimeService } from "@codevisor/agent-runtime"
+import type { AgentRuntimeService, RuntimeEvent } from "@codevisor/agent-runtime"
 import { Effect } from "effect"
 
 import { idleRuntime } from "../test-support.js"
+import { openChatBindings } from "./chat-bindings.js"
+import { makeChatCommands, type ChatCommandsOptions } from "./chat-commands.js"
 
 export const recordingRuntime = () => {
   const calls: Array<string> = []
@@ -61,4 +63,27 @@ export const recordingRuntime = () => {
       })
   }
   return { runtime, calls, finishTurn: () => turns.shift()?.() }
+}
+
+export const commandsFor = (
+  directory: string,
+  runtime: AgentRuntimeService,
+  recover: ChatCommandsOptions["recover"] = async () => undefined,
+  attachments?: ChatCommandsOptions["attachments"]
+) => {
+  const events: Array<readonly [string, RuntimeEvent]> = []
+  const activity: Array<boolean> = []
+  const bindings = openChatBindings(directory)
+  const commands = makeChatCommands({
+    runtime,
+    bindings,
+    recover,
+    attachments,
+    activity: (running) => activity.push(running),
+    sink: (chatId) => (event) => {
+      events.push([chatId, event])
+    },
+    log: () => undefined
+  })
+  return { commands, bindings, events, activity }
 }

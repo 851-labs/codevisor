@@ -1,5 +1,6 @@
 import { environmentAssignments, serverUserLines, shellQuote } from "./bootstrap.js"
 import type { ExecRequest } from "./provider.js"
+import { superviseRunner } from "./runner-supervisor.js"
 
 const runnerHome = [
   ...serverUserLines,
@@ -10,16 +11,8 @@ const runnerHome = [
   'as_runner() { as_server env PATH="$home/.local/bin:$PATH" "$@"; }'
 ]
 
-const startLines = (env?: Readonly<Record<string, string>>) => [
-  `as_runner ${environmentAssignments(env)}sh -ec '`,
-  "  umask 077",
-  '  test -f "$2/runner.json"',
-  '  nohup flock -n -F "$2/runner.lock" "$1/bin/codevisor-runner" --data-dir "$2" </dev/null >>"$2/runner.log" 2>&1 &',
-  `' sh "$runner" "$data"`
-]
-
 export const startRunnerRequest = (env?: Readonly<Record<string, string>>): ExecRequest => ({
-  script: ["set -eu", ...runnerHome, ...startLines(env), ""].join("\n")
+  script: ["set -eu", ...runnerHome, ...superviseRunner(env), ""].join("\n")
 })
 
 export const runnerWorkRequest = (request: unknown): ExecRequest => ({
@@ -112,7 +105,7 @@ export const joinRunnerRequest = (
     ...runnerHome,
     `as_runner ${environmentAssignments(env)}"$runner/bin/codevisor-runner" --data-dir "$data" --provision`,
     ...(branches.length ? checkoutPushedBranch(branches) : []),
-    ...startLines(env),
+    ...superviseRunner(env),
     ""
   ].join("\n")
 })
@@ -122,6 +115,8 @@ const stageUpdate = [
   "umask 077",
   'base="$1"; runner="$2"; data="$3"; device="$4"; idle="$5"; version="$6"',
   'test -f "$data/runner.json"',
+  'test ! -d "$runner.pending" || exit 75',
+  'if test -f "$runner/VERSION" && test "$(cat "$runner/VERSION")" = "$version" && ! flock -n "$data/runner.lock" true; then exit 0; fi',
   'stage=$(mktemp -d "$runner.next.XXXXXXXX")',
   `trap 'rm -rf "$stage"' EXIT`,
   `sh -ec ${shellQuote(install)} sh "$base" "$stage" "$data" "$7"`,
@@ -144,7 +139,8 @@ export const updateRunnerRequest = (
   script: [
     "set -eu",
     ...runnerHome,
-    `as_runner ${environmentAssignments(env)}flock -n -E 75 -o "$data/update.lock" sh -ec ${shellQuote(stageUpdate)} sh ${shellQuote(release.archiveBase)} "$runner" "$data" ${shellQuote(deviceId)} ${idle ? "idle" : "active"} ${shellQuote(release.version)} ${shellQuote(release.harnessId ?? "codex")} </dev/null`,
+    ...superviseRunner(env),
+    `as_runner ${environmentAssignments(env)}flock -w 2 -E 75 -o "$data/update.lock" sh -ec ${shellQuote(stageUpdate)} sh ${shellQuote(release.archiveBase)} "$runner" "$data" ${shellQuote(deviceId)} ${idle ? "idle" : "active"} ${shellQuote(release.version)} ${shellQuote(release.harnessId ?? "codex")} </dev/null`,
     ""
   ].join("\n")
 })

@@ -24,6 +24,7 @@ import {
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
+import { canRecover, ensureRunner, repairRunner } from "./runner-recovery.js"
 import { pinnedRunnerHarness, runnerNames } from "./runner-setup.js"
 import { applyRunnerUpdate } from "./runner-update.js"
 import { sandboxReach } from "./sandbox-reach.js"
@@ -283,7 +284,9 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         sandbox.providerMachineId
       ) {
         const { provider } = await connectFor(deps, sandbox)
-        if ((await provider.status(sandbox.providerMachineId)).state === "gone") {
+        const status = await provider.status(sandbox.providerMachineId)
+        if (status.state === "running") await ensureRunner(deps, sandbox, provider)
+        if (status.state === "gone") {
           const lost = await lostSandbox(deps, sandbox)
           if (lost?.replacingDevice && (lost.runner || lost.restoreFrom === id)) sandbox = lost
         }
@@ -415,19 +418,11 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     recoverRunner: async (id, deviceId) => {
       if (busy.has(key(id))) return
       const sandbox = await standing(id)
-      if (
-        !sandbox.runner ||
-        !sandbox.workspaceId ||
-        sandbox.deviceId !== deviceId ||
-        sandbox.state !== "ready" ||
-        sandbox.power ||
-        sandbox.setupOwner ||
-        sandbox.destroyWaitsForDevice ||
-        !sandbox.providerMachineId
-      )
-        return
+      if (!canRecover(sandbox, deviceId) || !sandbox.providerMachineId) return
       const { provider } = await connectFor(deps, sandbox)
-      if ((await provider.status(sandbox.providerMachineId)).state !== "gone") return
+      const { state } = await provider.status(sandbox.providerMachineId)
+      if (state === "running") return repairRunner(deps, sandbox, provider)
+      if (state !== "gone") return
       const lost = await lostSandbox(deps, sandbox)
       if (
         !lost?.replacingDevice ||
