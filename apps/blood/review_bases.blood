@@ -1,0 +1,84 @@
+namespace codevisor
+
+@derive(std.Json) struct ReviewBase {
+    name: str
+    remote: bool
+}
+
+struct ViewedChange {
+    path: str
+    fingerprint: str
+}
+
+fn file_viewed(viewed: Vec<ViewedChange>, file: ChangedFile) -> bool {
+    if file.fingerprint.is_empty() { return false }
+    for item in viewed {
+        if item.path == file.path && item.fingerprint == file.fingerprint { return true }
+    }
+    false
+}
+
+fn retain_viewed(viewed: Vec<ViewedChange>, review: GitReview) -> Vec<ViewedChange> {
+    let kept = Vec.new<ViewedChange>()
+    if viewed.is_empty() { return move kept }
+    for file in review.files {
+        if file_viewed(viewed, file) {
+            kept.push(ViewedChange { path: file.path.clone(), fingerprint: file.fingerprint.clone() })
+        }
+    }
+    move kept
+}
+
+fn mark_viewed(mut panel: ChangePanel, batch: u64, index: u64) {
+    let .Some(r) = panel.result else { return }
+    if r.batch != batch || index != r.index || index >= r.files.len() { return }
+    let file = r.files[index]
+    if file.fingerprint.is_empty() { return }
+    for i in 0..panel.viewed.len() {
+        if panel.viewed[i].path == file.path {
+            let _ = panel.viewed.remove(i) ?? ViewedChange { path: "", fingerprint: "" }
+            return
+        }
+    }
+    panel.viewed.push(ViewedChange { path: file.path.clone(), fingerprint: file.fingerprint.clone() })
+}
+
+fn branch_picker(s: State, r: GitReview, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let generation = s.generation
+    let root = s.files_panel.root.clone()
+    let query = s.files_panel.changes.filter
+    v.row("filter", ui.Box { h: .Fixed(30.0), gap: 10.0, align: .Center }) { mut v =>
+        let style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(c.body)), bg: .Some(ink(c.surface)), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0) })
+        let spec = ui.FieldSpec { h: .Fixed(28.0), style }
+        v.field("text", "Search branches", query, spec, |move text| .Changes { root: root.clone(), generation, action: .Filter { query: move text } })
+        sheet_pill(c, "close", "Cancel", 72.0, .Cancel, true, change_message(s, .Bases { open: false }), mut v)
+    }
+    let search = PickerSearch.new(query)
+    let count = 0u64
+    if r.partial {
+        label(mut v, "partial", "Some branches are unavailable.", 12.0, ui.FACE_REGULAR, c.secondary)
+    }
+    v.scroll("refs", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+        for i in 0..r.bases.len() {
+            let item = r.bases[i]
+            if !search.matches(item.name) { continue }
+            count += 1
+            if count > 100 { break }
+            let selected = item.name == r.base
+            let style = v.style(ui.Style {
+                radius: 7.0, bg: .Some(ink(if selected { c.selected } else { c.surface })), hover_bg: .Some(ink(c.hover))
+            })
+            v.row("ref-${i}", ui.Box { h: .Fixed(32.0), style, pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
+                v.on_click(change_message(s, .Base { batch: r.batch, index: i }))
+                if selected { v.describe(ui.SELECTED, "") }
+                action_name(mut v, "Compare with ${item.name}")
+                middle_label(mut v, "name", item.name, 13.0, ui.FACE_REGULAR, width - 105.0, c.body)
+                v.space()
+                label(mut v, "source", if item.remote { "Remote" } else { "Local" }, 11.0, ui.FACE_REGULAR, c.secondary)
+            }
+        }
+        if count == 0 { label(mut v, "empty", "No matching branches", 13.0, ui.FACE_REGULAR, c.secondary) }
+        if count > 100 { label(mut v, "more", "Refine your search to see more branches.", 12.0, ui.FACE_REGULAR, c.secondary) }
+    }
+}

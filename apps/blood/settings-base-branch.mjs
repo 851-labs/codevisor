@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { localProjectGroups } from "./project-choices.mjs"
 import { validId } from "./records.mjs"
-import { safeProjectPath, settingsProjects } from "./settings-projects.mjs"
+import { refPart, safeProjectPath, settingsProjects } from "./settings-projects.mjs"
 
 const legacyBase = { remote: "origin", branch: "main" }
 const pageSize = 20
@@ -128,11 +128,6 @@ function branchName(base) {
   if (Buffer.byteLength(name) > labelLimit || !safeProjectPath("/refs/remotes/" + name)) return ""
   if (!refPart(remote) || !branch.split("/").every(refPart)) return ""
   return name
-}
-
-function refPart(part) {
-  if (part.includes("..") || part.endsWith(".") || part.endsWith(".lock")) return false
-  return /^[\p{L}\p{N}_+][\p{L}\p{M}\p{N}._+-]*$/u.test(part)
 }
 
 function loadAction(scope, title, query = "") {

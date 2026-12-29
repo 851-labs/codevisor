@@ -12,7 +12,9 @@ fn change_sheet(s: State, mut v: ui.View<Msg>) {
     let frame = sheet_bounds(s.windows_caption, 980.0, mut v).frame(660.0)
     let shade = sheet_backdrop(s.colors, mut v)
     v.col("changes", sheet_container(frame, shade)) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Dismiss)
+        if s.files_panel.changes.picking {
+            v.key(.Escape, ui.Mods {}, change_message(s, .Bases { open: false }))
+        } else { v.key(.Escape, ui.Mods {}, .Dismiss) }
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
         let panel = sheet_panel(s.colors, mut v)
         let pad = ui.Insets.all(if frame.w < 480.0 { 12.0 } else { 20.0 })
@@ -81,32 +83,34 @@ priv fn change_modes(s: State, modes: Vec<str>, start: u64, end: u64, mut v: ui.
 }
 
 priv fn comparison(s: State, r: GitReview, width: f32, mut v: ui.View<Msg>) {
+    if s.files_panel.changes.picking { branch_picker(s, r, width, mut v); return }
     let wide = width >= 690.0
     let side = if wide { 230.0f32 } else { width }
     let list = wide || s.files_panel.changes.list
     let loading = !s.files_panel.read.wanted.is_empty()
     let c = s.colors
     let count = r.files.len()
-    let total = if r.truncated { "First ${count} files" } else if count == 1 { "1 file" } else { "${count} files" }
+    let total = if r.unavailable { "Unavailable" } else if r.truncated { "First ${count} files" } else if count == 1 { "1 file" } else { "${count} files" }
     v.row("summary", ui.Box { h: .Fixed(26.0), align: .Center, gap: 10.0 }) { mut v =>
         if !wide && !list && count > 0 {
             sheet_pill(c, "list", "Files", 58.0, .Cancel, true, change_message(s, .List), mut v, 24.0)
         }
         label(mut v, "count", total, 12.0, ui.FACE_SEMIBOLD, c.secondary)
-        if !r.base.is_empty() && width >= 480.0 {
-            compact(mut v, "base", "Compared with ${r.base}", 12.0, ui.FACE_REGULAR, width - 340.0, c.secondary)
+        if r.mode == "branch" {
+            if !r.bases.is_empty() {
+                sheet_pill(c, "choose", "Base Branch…", 117.0, .Cancel, true, change_message(s, .Bases { open: true }), mut v, 24.0)
+            }
+            if !r.base.is_empty() && width >= 450.0 {
+                middle_label(mut v, "base", r.base, 12.0, ui.FACE_MEDIUM, width - 300.0, c.body)
+            }
         }
         v.space()
-        if loading {
-            label(mut v, "progress", "Loading…", 12.0, ui.FACE_REGULAR, c.secondary)
-        } else if r.pages > 1 && (!list || wide) {
-            sheet_pill(c, "prev", "Previous", 78.0, .Cancel, r.page > 0, page_target(s, r, false), mut v, 24.0)
-            label(mut v, "page", "${r.page + 1} / ${r.pages}", 12.0, ui.FACE_REGULAR, c.secondary)
-            sheet_pill(c, "next", "Next", 56.0, .Cancel, r.page + 1 < r.pages, page_target(s, r, true), mut v, 24.0)
-        }
+        if loading { label(mut v, "progress", "Loading…", 12.0, ui.FACE_REGULAR, c.secondary) }
     }
     if count == 0 {
-        label(mut v, "empty", "No changes", 13.0, ui.FACE_REGULAR, c.secondary)
+        let note = if r.unavailable { "Can’t load this comparison. Try another base branch." } else { "No changes" }
+        let style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(c.secondary)) })
+        v.text_box("empty", note, .Fill, .Hug, style)
         return
     }
     v.row("body", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
@@ -117,7 +121,7 @@ priv fn comparison(s: State, r: GitReview, width: f32, mut v: ui.View<Msg>) {
         }
         if !loading && (wide || !list) {
             let room = if wide { width - side - 12.0 } else { width }
-            change_code(c, r, room, mut v)
+            change_code(s, r, room, mut v)
         }
     }
 }
@@ -145,7 +149,8 @@ priv fn change_item(s: State, r: GitReview, index: u64, width: f32, mut v: ui.Vi
         if selected { v.describe(ui.SELECTED, "") }
         action_name(mut v, "${file.path}, ${status}")
         middle_label(mut v, "path", file.path, 13.0, ui.FACE_MEDIUM, width - 22.0, c.body)
-        label(mut v, "status", status, 11.0, ui.FACE_REGULAR, tone)
+        let subtitle = if file_viewed(s.files_panel.changes.viewed, file) { "${status} · Viewed" } else { status.clone() }
+        label(mut v, "status", subtitle, 11.0, ui.FACE_REGULAR, tone)
     }
 }
 
@@ -153,13 +158,31 @@ priv fn addition_ink(c: Palette) -> u32 {
     if c.dark { 0x72d98c } else { 0x196b38 }
 }
 
-priv fn change_code(c: Palette, r: GitReview, room: f32, mut v: ui.View<Msg>) {
+priv fn change_code(s: State, r: GitReview, room: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
     let file = r.files[r.index]
     let style = v.style(ui.Style { bg: .Some(ink(c.code)), radius: 8.0, clip_children: true })
     let title = if file.old_path.is_empty() { file.path.clone() } else { "${file.old_path} → ${file.path}" }
     v.col("preview", ui.Box { w: .Fixed(room), h: .Fill, style }) { mut v =>
         v.row("heading", ui.Box { h: .Fixed(38.0), pad: ui.Insets.xy(12.0, 0.0), align: .Center }) { mut v =>
-            middle_label(mut v, "path", title, 13.0, ui.FACE_SEMIBOLD, room - 24.0, c.primary)
+            let show_count = room >= 410.0 && r.added + r.removed > 0
+            let reserve = if show_count { 260.0f32 } else { 141.0f32 }
+            middle_label(mut v, "path", title, 13.0, ui.FACE_SEMIBOLD, room - reserve, c.primary)
+            v.space()
+            if show_count {
+                label(mut v, "add", "+${r.added}  ", 12.0, ui.FACE_MEDIUM, addition_ink(c))
+                label(mut v, "remove", "−${r.removed}    ", 12.0, ui.FACE_MEDIUM, c.failure)
+            }
+            let marked = file_viewed(s.files_panel.changes.viewed, file)
+            let event = change_message(s, .Viewed { batch: r.batch, index: r.index })
+            sheet_pill(c, "mark", if marked { "Unmark Viewed" } else { "Mark Viewed" }, 112.0, .Cancel, true, move event, mut v, 24.0)
+        }
+        if r.pages > 1 {
+            v.row("paging", ui.Box { h: .Fixed(32.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                sheet_pill(c, "prev", "Previous", 78.0, .Cancel, r.page > 0, page_target(s, r, false), mut v, 24.0)
+                label(mut v, "page", "${r.page + 1} / ${r.pages}", 12.0, ui.FACE_REGULAR, c.secondary)
+                sheet_pill(c, "next", "Next", 56.0, .Cancel, r.page + 1 < r.pages, page_target(s, r, true), mut v, 24.0)
+            }
         }
         let key = "lines-${r.batch}-${r.index}-${r.page}"
         v.scroll(key, ui.Box { h: .Fill }) { mut v =>
