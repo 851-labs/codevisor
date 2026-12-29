@@ -14,6 +14,7 @@ import type {
 } from "@codevisor/automation"
 import {
   browserResultPageUrl,
+  iosToolDefinitions,
   CodeExecutionToolError,
   codevisorToolName
 } from "@codevisor/automation"
@@ -112,7 +113,9 @@ const assertAutomationToolArguments = (
   if (provider.id !== "browser" && provider.id !== "computer" && provider.id !== "codevisor") {
     throw new Error(`Unknown automation provider: ${String(provider.id)}`)
   }
-  const definition = provider.tools.find((candidate) => candidate.name === toolName)
+  const tools =
+    provider.id === "codevisor" && toolName.startsWith("ios.") ? iosToolDefinitions : provider.tools
+  const definition = tools.find((candidate) => candidate.name === toolName)
   if (definition === undefined) throw new Error(`Unknown ${provider.id} tool: ${toolName}`)
   const declared = definition.inputSchema.properties
   const properties = isRecord(declared) ? declared : {}
@@ -220,6 +223,22 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
         publishRecording,
         ...computerUsePermissionPrompt(context, remote),
         ...(onApp === undefined ? {} : { onApp })
+      }
+    } else if (provider.id === "codevisor" && toolName.startsWith("ios.")) {
+      if (
+        remote ||
+        isExternalClientKey(context.sessionId) ||
+        !config.ios ||
+        !(await config.ios.enabled())
+      )
+        throw new Error("iOS Distribution is unavailable in this chat.")
+      providerContext = {
+        ...callContext,
+        ios: {
+          service: config.ios,
+          approve: (question) =>
+            browserSetupBroker.requestApproval(context.sessionId, question, context)
+        }
       }
     } else if (provider.id === "codevisor" && remote !== undefined) {
       providerContext = {

@@ -87,6 +87,7 @@ export const makeMcpManager = (config: McpManagerConfig): McpManager => {
   })
   const manager: McpManager = {
     composerSkills: composerSkillsFor,
+    refreshGatewayInventories,
     detectAuth: detectMcpAuth,
     prepareOAuth: oauthDiscoveries.prepare,
     ...serverOperations,

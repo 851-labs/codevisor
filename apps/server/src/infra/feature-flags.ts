@@ -1,4 +1,9 @@
-import { FEATURE_FLAGS_NAMESPACE, VOICE_FEATURE_FLAG, type FeatureFlagState } from "@codevisor/api"
+import {
+  IOS_DISTRIBUTION_FLAG,
+  FEATURE_FLAGS_NAMESPACE,
+  VOICE_FEATURE_FLAG,
+  type FeatureFlagState
+} from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import type { SyncEntryRecord, SyncMergeResult } from "@codevisor/sync"
 import { Effect } from "effect"
@@ -23,6 +28,12 @@ export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
     title: "Developer Mode",
     description:
       "Adds a Developer section to the command palette with tools such as the debug overlay."
+  },
+  {
+    id: IOS_DISTRIBUTION_FLAG,
+    title: "iOS Distribution",
+    description:
+      "Build and install signed iPhone apps from chat using Xcode on your Mac. Requires an Apple Developer Program team and Codevisor Cloud."
   },
   {
     id: "sentryIntegrationPlugin",

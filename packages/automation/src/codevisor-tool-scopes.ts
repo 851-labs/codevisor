@@ -9,7 +9,7 @@ const onMachineObjects = new Set(["files.read", "machines.list"])
 const onMachineObjectGroups = new Set(["shell", "clients"])
 const onWorkspaceGlobal = /^workspaces\.(mirror|archive_own$)/
 
-const chatGroups = new Set(["context", "events", "jobs", "messages", "bot"])
+const chatGroups = new Set(["ios", "context", "events", "jobs", "messages", "bot"])
 const chatTools = new Set([
   "agents.subscribe",
   "agents.subscriptions",

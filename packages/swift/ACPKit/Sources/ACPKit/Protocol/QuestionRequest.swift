@@ -17,6 +17,7 @@ public enum QuestionPresentation: String, Sendable, Codable, Equatable {
   case browserExtensionWaiting
   case browserExtensionUpdate
   case computerUsePermissions
+  case iosInstall
   case pluginSetup
 }
 

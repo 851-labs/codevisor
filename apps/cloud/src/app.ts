@@ -19,6 +19,7 @@ import { advertisedEndpoints } from "./endpoints.js"
 import { DEV_USER, isDevAuthEnabled, type CloudEnv } from "./env.js"
 import { githubPersonalUninstall } from "./github-personal-uninstall.js"
 import { inboxRoutes } from "./inbox-routes.js"
+import { iosReleases } from "./ios-releases.js"
 import { machineInviteRoutes } from "./machine-invites.js"
 import { verifyMachineKey } from "./machine-keys.js"
 import { removeMachine } from "./machine-removal.js"
@@ -65,6 +66,7 @@ app.route("/", credentialRoutes)
 app.route("/", realtimeTickets)
 app.route("/", machineInviteRoutes)
 app.route("/", inboxRoutes)
+app.route("/", iosReleases)
 app.route("/", pluginOAuthCallback)
 app.route("/", githubPersonalUninstall)
 app.route("/", oauthClientRoutes)

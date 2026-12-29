@@ -22,6 +22,7 @@ import { routeFirstRun } from "./routes/first-run.js"
 import { routeGatewayInvoke } from "./routes/gateway-invoke.js"
 import { routeGitAuth } from "./routes/git-auth.js"
 import { routeHarnesses } from "./routes/harnesses.js"
+import { routeIOSDistribution } from "./routes/ios-distribution.js"
 import { routeLinkPreviews } from "./routes/link-previews.js"
 import { routeMachineStats } from "./routes/machine-stats.js"
 import { routeMcpGateways } from "./routes/mcp-gateways.js"
@@ -159,6 +160,7 @@ const resourceRouteFamilies: ReadonlyArray<RouteFamily> = [
   ({ services, request, response, url }) => routeSkills(services, request, response, url),
   routeSync,
   routeFeatureFlags,
+  routeIOSDistribution,
   routeVoice,
   routeDesktop,
   ({ services, request, response, url }) => routeSessionEvents(services, request, response, url),

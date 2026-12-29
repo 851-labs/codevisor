@@ -1,0 +1,108 @@
+import { mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import type { IOSChat } from "@codevisor/automation"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
+
+import { stringField } from "../unknown-values.js"
+import { makeIOSService } from "./service.js"
+import { validateExport } from "./verify-package.js"
+import { checkedProject } from "./xcode.js"
+
+const phone = { name: "Test Phone", deviceId: "known", udid: "private-udid", available: false }
+const target = { project: "App.xcodeproj", scheme: "App", teamId: "A123456789" }
+const setup = { action: "request_setup" as const, ...target, deviceId: phone.deviceId }
+const metadata = { title: "Test", version: "42", bundleId: "org.example.test" }
+const chat: IOSChat = { sessionId: "chat", approve: async () => true }
+const decline = { ...chat, approve: async () => false }
+const workspace = async () => {
+  const root = await mkdtemp(join(tmpdir(), "ios-service-"))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, target.project))
+  return root
+}
+
+afterEach(() => vi.useRealTimers())
+
+it("rejects project symlinks outside the checkout and option-like schemes", async () => {
+  const root = await workspace()
+  const other = await workspace()
+  await symlink(join(other, target.project), join(root, "Escape.xcodeproj"))
+  await expect(checkedProject(root, "Escape.xcodeproj", target.scheme)).rejects.toThrow("checkout")
+  await expect(checkedProject(root, target.project, "-exportArchive")).rejects.toThrow("scheme")
+})
+
+it("keeps build artifacts and approval scoped to one chat, with a private link available only to the client", async () => {
+  const root = (await checkedProject(await workspace(), target.project, target.scheme)).root
+  const directory = join(root, "export")
+  await mkdir(directory)
+  const path = join(directory, "App.ipa")
+  await writeFile(path, "PK")
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout"] })
+  const download = {
+    url: "https://private.example/ios-install/secret/install",
+    expiresAt: Date.now() + 5000
+  }
+  const upload = vi.fn(async () => download)
+  let enabled = true
+  const service = makeIOSService({
+    enabled: async () => enabled,
+    workspace: async () => root,
+    phones: async () => [phone],
+    signing: async () => ({ xcode: true, teamIds: [target.teamId] }),
+    archive: async () => ({ file: await open(path, "r"), size: 2, ...metadata }),
+    cloud: () => ({ check: async () => undefined, upload })
+  })
+  expect(await service.invoke(decline, setup)).toMatchObject({ outcome: "cancelled" })
+  await expect(service.invoke(chat, { action: "build" })).rejects.toThrow("setup")
+  expect(JSON.stringify(await service.invoke(chat, setup))).not.toContain(phone.udid)
+  const result = await service.invoke(chat, { action: "build" })
+  const buildId = stringField(result, "buildId")!
+  const distribute = { action: "distribute" as const, buildId }
+  await expect(service.invoke({ ...chat, sessionId: "elsewhere" }, distribute)).rejects.toThrow(
+    "unavailable"
+  )
+  await service.invoke(decline, distribute)
+  expect(upload).not.toHaveBeenCalled()
+  const sent = await service.invoke(chat, distribute)
+  expect(sent).toMatchObject({ outcome: "ready" })
+  expect(JSON.stringify(sent)).not.toContain("secret")
+  await expect(service.installation("elsewhere", buildId)).rejects.toThrow("unavailable")
+  expect(await service.installation("chat", buildId)).toEqual({ url: download.url })
+  enabled = false
+  await expect(service.installation("chat", buildId)).rejects.toThrow("off")
+  enabled = true
+  vi.setSystemTime(download.expiresAt)
+  await expect(service.installation("chat", buildId)).rejects.toThrow("expired")
+})
+
+it("checks the exported device list, entitlements, team, app and profile validity", () => {
+  const signed = {
+    info: { CFBundleName: "Test", CFBundleVersion: "42", CFBundleIdentifier: "org.example.test" },
+    devices: [phone.udid],
+    expiration: Date.now() + 60_000,
+    entitlements: {
+      "get-task-allow": false,
+      "application-identifier": "PREFIX.org.example.test",
+      "com.apple.developer.team-identifier": target.teamId
+    }
+  }
+  const approved = { ...target, root: "/app", phone }
+  expect(validateExport(signed, approved)).toEqual(metadata)
+  expect(() => validateExport({ ...signed, devices: ["other"] }, approved)).toThrow("Register")
+  expect(() => validateExport({ ...signed, expiration: 0 }, approved)).toThrow("expired")
+  expect(() => validateExport(signed, { ...approved, teamId: "OTHER" })).toThrow("team")
+  expect(() =>
+    validateExport(
+      { ...signed, entitlements: { ...signed.entitlements, "get-task-allow": true } },
+      approved
+    )
+  ).toThrow("distribution")
+  expect(() =>
+    validateExport(
+      { ...signed, info: { ...signed.info, CFBundleIdentifier: "org.example.other" } },
+      approved
+    )
+  ).toThrow("match")
+})

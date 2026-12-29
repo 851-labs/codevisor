@@ -1,5 +1,7 @@
+import { isExternalClientKey, parseRemoteSessionKey } from "@codevisor/api"
 import {
   CODEVISOR_BOT_TOOL_NAMES,
+  iosToolDefinitions,
   codevisorToolName,
   type AutomationToolProvider
 } from "@codevisor/automation"
@@ -90,13 +92,20 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
     return CODEVISOR_BOT_TOOL_NAMES
   }
 
+  const iosAvailable = async (id?: string) => {
+    if (id === undefined || isExternalClientKey(id) || parseRemoteSessionKey(id)) return false
+    return (await config.ios?.enabled()) === true
+  }
+
   const providerTools = async (
     provider: AutomationToolProvider,
     sessionId: string | undefined
   ): Promise<ReadonlyArray<Tool>> => {
     if (provider.id !== "codevisor" || sessionId === undefined) return provider.tools
     const hidden = await hiddenCodevisorTools(sessionId)
-    return provider.tools.filter((tool) => !hidden.has(tool.name))
+    const tools = provider.tools.filter((tool) => !hidden.has(tool.name))
+    if (await iosAvailable(sessionId)) tools.push(...iosToolDefinitions)
+    return tools
   }
 
   const pluginSkillReader = makePluginSkillReader({ accounts: config.accounts, connectUpstream })
@@ -107,6 +116,8 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
     if (enabledIds.has("codevisor") && (await isBotChat(sessionId))) {
       enabledIds.add("bot")
     }
+    if (enabledIds.has("codevisor") && (await iosAvailable(sessionId)))
+      enabledIds.add("iosDistribution")
     const saved = await skillEntries(builtinSkills, { enabledIds }, config.skillSource)
     const plugins = pluginSkillEntries(enabled, pluginSkillReader)
     return { enabled, plugins, skills: [...saved, ...plugins] }

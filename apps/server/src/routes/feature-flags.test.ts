@@ -1,6 +1,6 @@
 import { FeatureFlagsResponse } from "@codevisor/api"
 import { Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { jsonRequest, makeServices, readWebSocketEvents, startWithApp } from "../test-support.js"
 import { field } from "./response-test-support.js"
@@ -15,6 +15,22 @@ const enabledIds = async (server: Awaited<ReturnType<typeof startWithApp>>) => {
 }
 
 describe("/v1/feature-flags", () => {
+  it("refreshes chat tools on local and synced changes to iOS Distribution", async () => {
+    const { services } = await makeServices("server-ios-flags")
+    const server = await startWithApp(services)
+    const refresh = vi.spyOn(services.mcp, "refreshGatewayInventories")
+    await jsonRequest(server, "/v1/feature-flags/iosDistribution", put(true))
+    expect(await enabledIds(server)).toEqual(["iosDistribution"])
+    expect(refresh).toHaveBeenCalledTimes(1)
+    const timestamp = { wallMs: Date.now() + 10_000, counter: 0, deviceId: "second-mac" }
+    await jsonRequest(server, "/v1/sync/feature-flags", {
+      method: "PUT",
+      body: JSON.stringify({ entries: [{ key: "iosDistribution", value: false, timestamp }] })
+    })
+    expect(await enabledIds(server)).toEqual([])
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
   it("lists every flag off until it is turned on, and publishes the change to the apps", async () => {
     const server = await startWithApp((await makeServices("server-flags")).services)
     expect(await enabledIds(server)).toEqual([])
@@ -65,7 +81,7 @@ describe("/v1/feature-flags", () => {
     const response = await jsonRequest(server, "/v1/feature-flags/robots", put(true))
     expect(response.status).toBe(404)
     expect(field(response.body, "error")).toBe(
-      "Unknown feature flag: robots. Known flags: connectedAgents, developerMode, sentryIntegrationPlugin, voice"
+      "Unknown feature flag: robots. Known flags: connectedAgents, developerMode, iosDistribution, sentryIntegrationPlugin, voice"
     )
   })
 })

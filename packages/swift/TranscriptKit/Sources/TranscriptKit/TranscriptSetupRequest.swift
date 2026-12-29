@@ -30,7 +30,7 @@ public struct TranscriptSetupRequest: Sendable, Equatable, Identifiable {
     switch presentation {
     case .computerUsePermissions: .computerUse
     case .browserExtensionSetup, .browserExtensionWaiting, .browserExtensionUpdate: .chromeExtension
-    case .pluginSetup, nil: nil
+    case .iosInstall, .pluginSetup, nil: nil
     }
   }
 }

@@ -33,6 +33,7 @@ export interface ForwardDependencies {
 export const RETRY_AFTER_SECONDS = 5
 
 export const headerTimeoutMs = (path: string): number => {
+  if (path.startsWith("/api/machine/ios-releases/")) return 65_000
   if (path.startsWith("/api/auth/")) return 15_000
   if (/^\/api\/sandboxes\/[^/]+\/wait$/.test(path)) return 55_000
   return 3_000

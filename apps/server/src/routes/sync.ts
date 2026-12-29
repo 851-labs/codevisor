@@ -23,6 +23,7 @@ import type { RouteContext } from "./route-context.js"
 import { refreshHarnessReadiness, refreshMcpReadiness } from "./sync-readiness.js"
 import {
   publishSyncChanged,
+  publishSyncEntries,
   reconcileForNamespace,
   type SyncReconcileNamespace
 } from "./sync-reconcilers.js"
@@ -156,7 +157,7 @@ const mergeNamespace = async (route: RouteContext, namespace: string): Promise<b
   }
 
   if (result.changed.length > 0) {
-    publishNamespaceChanged(route, namespace, result)
+    publishSyncEntries(services, fanout, namespace, result.changed)
     if (namespace === MCP_OVERLAYS_NAMESPACE) await refreshMcpReadiness(services, config, fanout)
   }
 
@@ -192,17 +193,6 @@ const refreshHarnessAuth = (
   void Promise.allSettled(harnessIds.map(async (harnessId) => services.auth?.refresh(harnessId)))
     .then(() => refreshHarnessReadiness(services, config, fanout, [], result.changed))
     .catch(swallowError)
-}
-
-const publishNamespaceChanged = (
-  { services, fanout }: RouteContext,
-  namespace: string,
-  result: SyncMergeResult
-): void => {
-  void appendAndPublish(services.db, fanout, "sync.changed", namespace, {
-    namespace,
-    entries: result.changed
-  }).catch(swallowError)
 }
 
 const readRawBody = async (request: IncomingMessage): Promise<Buffer> => {
