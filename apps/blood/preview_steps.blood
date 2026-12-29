@@ -24,6 +24,25 @@ fn preview_activity(room: PreviewRoom, route: str) -> Option<Reply> {
     .None
 }
 
+fn preview_progress(stage: u64) -> TurnProgress {
+    let title = match stage {
+        0 => "Inspect theme.blood"
+        1 => "Check the order of the themes"
+        _ => "Run the theme cycle test"
+    }
+    let plan = WorkingPlan { total: 3, completed: stage, current: title }
+    let page = TurnProgress { plan: .Some(move plan) }
+    let read = if stage == 0 { "Simulated · Reading theme.blood" } else { "Simulated · Inspected theme.blood" }
+    page.steps.push(WorkStep { kind: "read", text: move read })
+    if stage > 0 {
+        page.steps.push(WorkStep { kind: "commentary", text: "The switch should return to System after three clicks." })
+    }
+    if stage > 1 {
+        page.steps.push(WorkStep { kind: "execute", text: "Simulated · Running the theme cycle test" })
+    }
+    move page
+}
+
 priv fn preview_steps(key: str) -> Vec<WorkStep> {
     [
         WorkStep { kind: "read", text: "Simulated · Inspected theme.blood", result: "${key}:theme" },

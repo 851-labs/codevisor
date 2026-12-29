@@ -23,15 +23,15 @@ fn begin_working_frame(s: State, mut scene: ui.Scene<Msg>, now: u64, mut last_bo
     scene.invalidate()
 }
 
-fn working_label(s: State, mut v: ui.View<Msg>, opacity: f32 = 1.0) {
+fn working_label(s: State, mut v: ui.View<Msg>, opacity: f32 = 1.0, title: str = WORKING_TEXT) {
     let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
-    let width = v.measure_text(WORKING_TEXT, font)
+    let width = v.measure_text(title, font)
     let style = v.style(ui.Style { font, color: .Some(ink(s.colors.detail)), opacity })
-    v.text_box("working", WORKING_TEXT, .Fixed(width), .Fixed(WORKING_HEIGHT), style)
+    v.text_box("working", title, .Fixed(width), .Fixed(WORKING_HEIGHT), style)
 
     let .Some(elapsed) = working_cycle_ns(v, s.pulse.reduced) else { return }
     let sweep = WorkingSweep.at(width, elapsed)
-    sweep.paint(mut v, font, s.colors.label, opacity)
+    sweep.paint(mut v, title, font, s.colors.label, opacity)
 }
 
 fn working_cycle_ns(v: ui.View<Msg>, reduced: bool) -> Option<u64> {
@@ -91,7 +91,7 @@ priv fn WorkingSweep.opacity(sweep: WorkingSweep, x: f32) -> f32 {
     near_peak + (1.0 - near_peak) * (position - shoulder) / (0.5 - shoulder)
 }
 
-priv fn WorkingSweep.paint(sweep: WorkingSweep, mut v: ui.View<Msg>, font: ui.Font, tint: u32, alpha: f32) {
+priv fn WorkingSweep.paint(sweep: WorkingSweep, mut v: ui.View<Msg>, title: str, font: ui.Font, tint: u32, alpha: f32) {
     let clip = v.style(ui.Style { clip_children: true })
     let direction = v.style(ui.Style { direction: .LeftToRight })
     let overlay = ui.Box { w: .Fixed(sweep.width), h: .Fixed(0.0), align: .End, style: direction }
@@ -105,7 +105,7 @@ priv fn WorkingSweep.paint(sweep: WorkingSweep, mut v: ui.View<Msg>, font: ui.Fo
                 if opacity > 0.0 {
                     let at = ui.Rect.new(-x, 0.0, sweep.width, WORKING_HEIGHT)
                     let color = ui.Color.from_rgb(tint, opacity)
-                    let _ = v.paint_text(WORKING_TEXT, ui.PaintText { at, font, color })
+                    let _ = v.paint_text(title, ui.PaintText { at, font, color })
                 }
             }
         }

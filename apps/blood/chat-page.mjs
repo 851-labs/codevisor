@@ -6,14 +6,21 @@ export async function chatPage(
   route,
   listing,
   page,
-  { actions, frame, history, read, checkMachine, positions = false }
+  { actions, frame, history, progress, read, checkMachine, positions = false }
 ) {
   verifiedSession(route, page)
   let bodies
   if (positions) bodies = await history.newestAnswers(route, page)
   else bodies = await history.answers(route, page)
   let queue = []
-  if (!frame) queue = await readQueue(route, page, read)
+  let activity
+  if (!frame) {
+    const results = await Promise.all([
+      readQueue(route, page, read),
+      progress?.latest(route, listing, page)
+    ])
+    ;[queue, activity] = results
+  }
   await checkMachine()
   const delivery = actions?.delivery
   const prompts = queueView(queue)
@@ -48,10 +55,13 @@ export async function chatPage(
     const receipts = delivery.receipts(route, page)
     if (receipts.length) prompts.receipts = receipts
   }
-  const reserved =
+  if (current && activity && fields.following && !fields.question && !fields.question_status)
+    fields.progress = activity
+  let reserved =
     current && (prompts.prompts || prompts.receipts)
       ? Buffer.byteLength(JSON.stringify(prompts))
       : 0
+  if (fields.progress) reserved += Buffer.byteLength(JSON.stringify(fields.progress))
   const reply = conversation(route, page, {
     streaming: !!delivery && current,
     reserved: reserved + (fields.config ? Buffer.byteLength(JSON.stringify(fields.config)) : 0),

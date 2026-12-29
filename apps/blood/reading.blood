@@ -6,6 +6,8 @@ struct Place {
     width: f32 = 0.0
     bottom: f32 = 0.0
     sending: bool = false
+    was_working: bool = false
+    reading_offset: Option<f32> = .None
     anchor: Option<HistoryAnchor> = .None
 }
 
@@ -29,12 +31,12 @@ fn history_id(route: str) -> ui.Id {
     surface.child("messages").child("history-${route}")
 }
 
-fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
+fn position(mut r: Reading, route: str, y: f32, bottom: f32, working: bool = false) -> f32 {
     let n = r.pages.len()
     let restored = !r.visible || n == 0 || r.pages[n - 1].route != route
     let index = recent_page(mut r.pages, route)
     r.visible = true
-    chat_position(mut r.pages[index], restored, y, bottom)
+    chat_position(mut r.pages[index], restored, y, bottom, working)
 }
 
 priv fn recent_page(mut pages: Vec<Place>, route: str) -> u64 {
@@ -52,10 +54,22 @@ priv fn recent_page(mut pages: Vec<Place>, route: str) -> u64 {
     pages.len() - 1
 }
 
-priv fn chat_position(mut page: Place, restored: bool, y: f32, bottom: f32) -> f32 {
+priv fn chat_position(mut page: Place, restored: bool, y: f32, bottom: f32, working: bool = false) -> f32 {
     let current = if restored { page.offset } else { y }
     let moving = page.sending && std.f32.abs(current - page.offset) <= 1.0
+    let untouched = restored || std.f32.abs(current - page.offset) <= 1.0 || std.f32.abs(current - std.num.min(page.offset, bottom)) <= 1.0
+    let displaced = page.offset < page.bottom - 1.0 && page.offset >= bottom - 1.0
+    let preserve = !moving && untouched && page.was_working && (displaced || page.reading_offset is .Some)
+    page.was_working = working
     page.sending = false
+    if preserve {
+        let original = page.reading_offset ?? page.offset
+        page.offset = std.num.min(original, bottom)
+        page.reading_offset = if working && original >= bottom - 1.0 { .Some(original) } else { .None }
+        page.bottom = bottom
+        return page.offset
+    }
+    page.reading_offset = .None
     let follows = moving || (current >= page.bottom - 1.0 && (restored || page.bottom != bottom))
     page.offset = if follows { bottom } else { std.num.clamp(current, 0.0, bottom) }
     page.bottom = bottom
@@ -112,7 +126,8 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     let held = current && reading.visible && s.activity.hold_scroll
     s.activity.hold_scroll = false
     let redirected = false
-    let target = position(mut reading, s.reader.wanted, y, bottom)
+    let working = s.reader.reply is .Some(active) && active.following
+    let target = position(mut reading, s.reader.wanted, y, bottom, working)
     let recent = reading.pages.len() - 1
     reading.pages[recent].width = width
     if (restoring || reflow) && reading.pages[recent].anchor is .Some(anchor) {
@@ -168,6 +183,7 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     }
     if s.sending is .Some { target = send_scroll(mut s, y, target, bottom, port, requested, redirected) }
     let moving = s.sending is .Some(send) && send.shift is .Some
+    if requested || redirected || moving || earlier || reflow { reading.pages[recent].reading_offset = .None }
     reading.pages[recent].offset = target
     reading.pages[recent].sending = moving
     let answering = s.reader.reply is .Some(page) && page.question is .Some &&
@@ -301,7 +317,7 @@ fn follow_companion(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>
     let restore = previous != id
     let target = if chat {
         let dy = if wheel is .Some(w) && w.matches(s, tab.id) { w.dy } else { 0.0 }
-        companion_position(mut reading, tab.id, restore, y, bottom, dy)
+        companion_position(mut reading, tab.id, restore, y, bottom, dy, page.following)
     } else if peer_source(s, pair, page) is .Some(j) {
         let shared = source_index(s) == .Some(j) && previewing(s) == preview
         let stored = if preview { s.sources.docs[j].preview_scroll } else { s.sources.docs[j].scroll }
@@ -317,12 +333,12 @@ fn follow_companion(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>
     true
 }
 
-priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bottom: f32, dy: f32 = 0.0) -> f32 {
+priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bottom: f32, dy: f32 = 0.0, working: bool = false) -> f32 {
     if !restore {
         for i in 0..r.pages.len() {
             if r.pages[i].route == route {
                 r.pages[i].anchor = .None
-                return chat_position(mut r.pages[i], false, y + dy, bottom)
+                return chat_position(mut r.pages[i], false, y + dy, bottom, working)
             }
         }
     }
@@ -334,7 +350,7 @@ priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bo
         index -= 1
     }
     r.pages[index].anchor = .None
-    let target = chat_position(mut r.pages[index], true, y, bottom)
+    let target = chat_position(mut r.pages[index], true, y, bottom, working)
     if dy == 0.0 { return target }
-    chat_position(mut r.pages[index], false, target + dy, bottom)
+    chat_position(mut r.pages[index], false, target + dy, bottom, working)
 }

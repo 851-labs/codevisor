@@ -25,6 +25,7 @@ import { sideTargets } from "./side-targets.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
+import { TurnProgress } from "./turn-progress.mjs"
 import { projectUpdates } from "./updates.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation } from "./workspaces.mjs"
@@ -311,6 +312,15 @@ async function openClient(
     verifyTab(expected, latest.routes.get(expected.id))
     return checkedRead("sessions/" + expected.id)
   }
+  const progress = new TurnProgress((path) =>
+    read(
+      record.port,
+      path,
+      256 * 1024,
+      AbortSignal.any([stop.signal, AbortSignal.timeout(250)]),
+      true
+    )
+  )
   const history = new ChatHistory(checkedRead, inspectChat)
   const pictures = chatPictures(record.port, stop.signal, checkMachine, (expected, locator) =>
     history.picture(expected, locator, routes)
@@ -424,6 +434,7 @@ async function openClient(
     return readChatPage(expected, listing, page, {
       detail,
       earlier,
+      progress,
       history,
       actions,
       frame,

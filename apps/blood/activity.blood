@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(std.Json) struct ToolLabel {
+@derive(std.Json, Eq) struct ToolLabel {
     text: str
     kind: str = ""
     failed: bool = false
@@ -8,7 +8,7 @@ namespace codevisor
     result: str = ""
 }
 
-@derive(std.Json) struct WorkStep {
+@derive(std.Json, Eq) struct WorkStep {
     kind: str
     text: str
     failed: bool = false
@@ -239,7 +239,7 @@ priv fn work_row(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, w
     let opened = output_index(visible_work(s, part.key).outputs, step.result)
     let expanded = (grouped && step.expanded) || (single && opened is .Some)
     v.col_ix(index, ui.Box {}) { mut v =>
-        work_heading(s, mut v, part, index, expanded)
+        work_heading(s, mut v, part.key, part.steps, index, expanded)
         if expanded {
             v.row("contents", ui.Box { gap: MARK_GAP }) { mut v =>
                 v.col("marks", ui.Box { w: .Fixed(MARK_COLUMN), h: .Fill, align: .Center }) { mut v =>
@@ -260,23 +260,23 @@ priv fn work_row(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, w
     }
 }
 
-priv fn work_heading(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, expanded: bool) {
-    let step = part.steps[index]
+fn work_heading(s: State, mut v: ui.View<Msg>, key: str, steps: Vec<WorkStep>, index: u64, expanded: bool) {
+    let step = steps[index]
     let grouped = !step.labels.is_empty()
     let colors = s.colors
-    let actionable = grouped || !step.result.is_empty()
+    let actionable = !key.is_empty() && (grouped || !step.result.is_empty())
     v.row("heading", ui.Box { gap: MARK_GAP }) { mut v =>
         if actionable {
             if grouped {
-                v.on_click(.ToggleTools { key: part.key.clone(), index })
+                v.on_click(.ToggleTools { key: key.clone(), index })
             } else {
-                v.on_click(.ToggleOutput { key: part.key.clone(), index, result: step.result.clone() })
+                v.on_click(.ToggleOutput { key: key.clone(), index, result: step.result.clone() })
             }
             v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
             v.describe_click_label(step.text)
         }
         let hovered = actionable && v.is_hovered(v.scope_id())
-        work_marks(s, mut v, part, index, expanded, hovered)
+        work_marks(s, mut v, key, steps, index, expanded, hovered)
         let pad = ui.Insets { top: WORK_PADDING, bottom: if expanded { 0.0 } else { WORK_PADDING } }
         let minimum = if grouped { pad.top + WORK_LINE + pad.bottom } else { 0.0 }
         v.col("step", ui.Box { pad, min_h: minimum }) { mut v =>
@@ -288,10 +288,10 @@ priv fn work_heading(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u6
     }
 }
 
-priv fn work_marks(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, expanded: bool, hovered: bool) {
+priv fn work_marks(s: State, mut v: ui.View<Msg>, key: str, steps: Vec<WorkStep>, index: u64, expanded: bool, hovered: bool) {
     let colors = s.colors
     let disclosure = expanded || hovered
-    let step = part.steps[index]
+    let step = steps[index]
     let note = step.kind == "commentary"
     let diameter = if note { 5.0f32 } else { TOOL_SIDE }
     let center = WORK_PADDING + CALL_LINE / 2.0
@@ -309,11 +309,11 @@ priv fn work_marks(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64,
             let dot = v.style(ui.Style { bg: .Some(ink(colors.detail)), radius: diameter / 2.0 })
             v.rect("dot", ui.Box { w: .Fixed(diameter), h: .Fixed(diameter), style: dot })
         } else if disclosure {
-            activity_chevron(s, mut v, "icon", part.key, expanded)
+            activity_chevron(s, mut v, "icon", key, expanded)
         } else {
             work_glyph(s, mut v, step_marker(step), TOOL_SIDE, colors.detail)
         }
-        if index + 1 < part.steps.len() {
+        if index + 1 < steps.len() {
             v.rect("after", ui.Box { w: .Fixed(RAIL_WIDTH), h: .Fill, style: rail })
         }
     }
