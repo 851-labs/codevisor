@@ -214,3 +214,116 @@ for (const mode of ["read-only", "interactive"]) {
     }
   )
 }
+
+function botSetup() {
+  const prefix = "/v1/sessions/fern-session"
+  const probe = "GET " + prefix + "/transcript?limit=1&before=0"
+  const createdAt = "2026-11-10T12:34:56.000Z"
+  const home = { serverId: "local", projectId: "fern-project", workspaceId: "fern-home", createdAt }
+  const session = { ...home, id: "fern-session", sidebarState: "idle" }
+  const bot = { ...home, id: "fern", sessionId: session.id, name: "Fern", isArchived: false }
+  const conversation = {
+    messages: [
+      { id: "welcome", sessionId: session.id, sender: "bot", sequence: 1, text: "Hello", createdAt }
+    ],
+    hasMore: false,
+    working: false
+  }
+  const context = { items: [], eventCursor: 4 }
+  function register(pages) {
+    const listing = pages.get("/v1/navigation")
+    listing.projects.push({ id: home.projectId, createdAt, isBot: true })
+    listing.workspaces.push({
+      ...home,
+      id: home.workspaceId,
+      mainSessionId: session.id,
+      isArchived: false
+    })
+    listing.sessions.push(session)
+    pages.set("/v1/bots", [bot])
+    pages.set("/v1/sync/bot-sections", { namespace: "bot-sections", entries: [] })
+    pages.set(prefix + "/conversation", conversation)
+  }
+  const routes = {
+    [probe]: () => ({ status: 200, body: page(context.eventCursor) }),
+    ["GET " + prefix + "/transcript?limit=32"]: () => ({ status: 200, body: context })
+  }
+  return { session, bot, register, context, conversation, probe, routes }
+}
+
+for (const mode of ["read-only", "interactive"]) {
+  test(
+    "a visible " + mode + " bot wakes for a new message without rebuilding the directory",
+    async (t) => {
+      const { session, register, context, conversation, probe, routes } = botSetup()
+      const portable = process.platform === "win32"
+      const server = await (portable ? localServer : managedServer)(t, { routes })
+      const { pages, requests } = server
+      register(pages)
+      let client
+      if (portable) client = await worktree(server.root, { live: mode === "interactive" })
+      else client = await managedClient(server.home, mode)
+      t.after(() => client.close())
+      const key = "@idle:bot:fern"
+      await assert.rejects(client.open(key), /Unknown/)
+      await client.open("@bots")
+      await assert.rejects(client.open(key), /Unknown/)
+      const old = await client.open("bot:fern")
+      assert.equal(old.cursor, 4)
+      assert.ok(old.bot_scope)
+      assert.deepEqual(await read(client.open, key), { route: key, ok: true, through: 4 })
+      const initial = requests.length
+      session.latestBotMessage = { text: "The garden is ready" }
+      session.unreadCount = 1
+      conversation.messages.push({
+        ...conversation.messages[0],
+        id: "update",
+        sequence: 2,
+        text: "The garden is ready"
+      })
+      context.eventCursor = 6
+      assert.deepEqual(await read(client.open, key), { route: key, ok: true, through: 6 })
+      assert.deepEqual(
+        requests.slice(initial).filter((r) => r.includes("sessions")),
+        [probe]
+      )
+      const reply = await client.open("bot:fern")
+      assert.equal(reply.cursor, 6)
+      assert.equal(reply.bot_scope, old.bot_scope)
+      assert.equal(reply.lines.at(-1).text, session.latestBotMessage.text)
+      assert.equal(reply.bot_activity.preview, session.latestBotMessage.text)
+      assert.equal(reply.bot_activity.unread, true)
+      assert.equal(requests.filter((r) => r === "GET /v1/sync/bot-sections").length, 1)
+      assert.ok(requests.every((r) => r.startsWith("GET ")))
+      session.createdAt = "2026-11-21T02:12:01Z"
+      await assert.rejects(client.open("bot:fern"), /no longer available/)
+      await assert.rejects(client.open(key), /Unknown/)
+    }
+  )
+}
+
+test("bot probes reject extra path components, arbitrary session IDs and replaced owners", async () => {
+  const key = "@idle:bot:fern"
+  const gate = Promise.withResolvers()
+  let owner = { expected: { session: "safe" } }
+  let calls = 0
+  const poll = watchIdleChat(
+    new Map(),
+    async (url) => {
+      assert.equal(url, "sessions/safe/transcript?limit=1&before=0")
+      calls++
+      return calls === 1 ? gate.promise : page(5)
+    },
+    (id) => (id === "fern" ? owner : undefined)
+  )
+  for (const suffix of [":thread", ":", "/x", "?search", "#", ":12"]) {
+    assert.equal(idleTarget(key + suffix), undefined)
+    assert.throws(() => poll(key + suffix), /Unknown/)
+  }
+  assert.throws(() => poll("@idle:bot:safe"), /Unknown/)
+  assert.deepEqual(poll(key), { route: key, ok: true, waiting: true })
+  owner = { expected: { session: "safe" } }
+  gate.resolve(page(132))
+  assert.deepEqual(await read(poll, key), { route: key, ok: true, through: 5 })
+  assert.equal(calls, 2)
+})

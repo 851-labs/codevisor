@@ -64,6 +64,17 @@ fn bot_target(s: State) -> str {
     "bot:${s.directory.selected}"
 }
 
+fn refresh_bot_activity(mut s: State) {
+    if !idle_bot_home(s) { return }
+    let .Some(page) = s.reader.reply else { return }
+    let .Some(row) = page.bot_activity else { return }
+    if row.archived || row.id != s.directory.selected { return }
+    let .Some(i) = bot_index(s.directory, row.id) else { return }
+    s.directory.rows[i].unread = row.unread
+    s.directory.rows[i].preview = row.preview.clone()
+    s.directory.rows[i].status = row.status.clone()
+}
+
 fn finish_bots(mut s: State) -> bool {
     if !s.bots || s.directory.phase != .Loading || s.reader.wanted != "@bots" || s.reader.pending { return false }
     let .Some(reply) = s.reader.reply else { return false }

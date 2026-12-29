@@ -10,6 +10,7 @@ priv const IDLE_CHAT_MS: u64 = 3000
     cursor: u64
     folder: str = ""
     selected: str = ""
+    scope: str = ""
 }
 
 struct IdleChats {
@@ -32,16 +33,32 @@ priv fn IdleChats.defer_read(mut watch: IdleChats, peer: bool, until: u64) {
     else { watch.primary = until }
 }
 
-priv fn quiet_chat(reader: Reader) -> bool {
+fn idle_bot_home(s: State) -> bool {
+    if !s.bots || s.directory.phase != .Ready || !s.directory.thread.is_empty() { return false }
+    let .Some(i) = bot_index(s.directory, s.directory.selected) else { return false }
+    if s.directory.rows[i].archived || bot_target(s) != s.reader.wanted { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    page.ok && !page.bot_scope.is_empty() && !page.archived && s.active_draft is .Some && editable(s, s.active_draft, .None)
+}
+
+priv fn quiet_chat(reader: Reader, bot: bool = false) -> bool {
     if reader.pending || reader.superseded || reader.refresh || reader.scheduled || reader.raster || reader.blank is .Some { return false }
-    if reader.history_cursor > 0 || !reader.earlier.is_empty() || reader.wanted.is_empty() || reader.wanted.contains(":") { return false }
+    if reader.history_cursor > 0 || !reader.earlier.is_empty() || reader.wanted.is_empty() || (!bot && reader.wanted.contains(":")) { return false }
     let .Some(page) = reader.reply else { return false }
     page.ok && page.route == reader.wanted && !page.updating() && !page.archived && page.document is .None &&
-        page.document_id.is_empty() && page.bot_scope.is_empty() && page.side is .None
+        page.document_id.is_empty() && (bot || page.bot_scope.is_empty()) && page.side is .None
 }
 
 priv fn idle_target(s: State, scene: ui.Scene<Msg>, peer: bool) -> Option<IdleTarget> {
-    if s.bots || s.demonstration || !s.settings.server.connected { return .None }
+    if s.demonstration || !s.settings.server.connected { return .None }
+    if s.bots {
+        if peer || !idle_bot_home(s) || !quiet_chat(s.reader, true) { return .None }
+        let .Some(page) = s.reader.reply else { return .None }
+        return .Some(IdleTarget {
+            peer, route: page.route.clone(), generation: s.generation, workspace: "", cursor: page.cursor
+            scope: page.bot_scope.clone()
+        })
+    }
     let .Some(i) = s.workspace else { return .None }
     if i >= s.navigation.workspaces.len() { return .None }
     let w = s.navigation.workspaces[i]
@@ -97,7 +114,7 @@ fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Ch
             s.idle.request = .Some(move target)
             return
         }
-        if reply.through <= target.cursor || !background_read_idle(s) { return }
+        if reply.through <= target.cursor || !background_read_idle(s, s.bots) { return }
         let peer = target.peer
         let through = reply.through
         ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
@@ -119,7 +136,7 @@ fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Ch
         s.idle = IdleChats { primary: now + IDLE_CHAT_MS, companion: now + IDLE_CHAT_MS }
         return
     }
-    if !background_read_idle(s) {
+    if !background_read_idle(s, s.bots) {
         s.idle.retry = now + 160
         return
     }

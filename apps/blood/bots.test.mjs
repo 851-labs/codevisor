@@ -61,7 +61,7 @@ test("only an issued bot row can read its conversation and project public timeli
   assert.equal(result.route, "bot:echo")
   assert.equal(result.lines[0].text, "Hello")
   assert.equal(JSON.stringify(result).includes("private"), false)
-  assert.deepEqual(calls.slice(3), ["navigation", "bots", route, events, "navigation", "bots"])
+  assert.deepEqual(calls.slice(3), ["navigation", "bots", events, route, "navigation", "bots"])
 })
 
 test("a replaced conversation fails before the conversation request starts", async () => {

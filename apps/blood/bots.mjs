@@ -136,18 +136,19 @@ export function botDirectory(info, get, delivery) {
     const fresh = await verify(expected)
     const look = fresh.bots.find((b) => b?.id === id)?.mascot
     const path = "sessions/" + expected.session
-    const [page, events, icon] = await Promise.all([
+    const context = await get(path + "/transcript?limit=32").catch(() => undefined)
+    const [page, icon] = await Promise.all([
       get(path + "/conversation?limit=32"),
-      get(path + "/transcript?limit=32")
-        .then((context) => botEvents(expected, context))
-        .catch(() => []),
       portrait(look).catch(() => undefined)
     ])
-    const reply = botHistory(expected, page, new Date(), events)
+    const reply = botHistory(expected, page, new Date(), botEvents(expected, context))
     const listing = await verify(expected)
     const editor = editors.get(id)
     if (editor) {
       reply.bot_scope = editor.token
+      if (Number.isSafeInteger(context?.eventCursor) && context.eventCursor >= 0)
+        reply.cursor = context.eventCursor
+      reply.bot_activity = listing.rows.find((row) => row.id === id)
       if (delivery && currentHome === home) {
         const state = await delivery.offerBot(editor, listing, page, get, () =>
           verifyEditor(editor)
@@ -218,7 +219,20 @@ export function botDirectory(info, get, delivery) {
     return thread(parts[1], parts[2], parts[3])
   }
 
-  return { load, choices, portraits, jump, created, conversation, open, panel }
+  function idleHome(id) {
+    const home = currentHome
+    if (
+      !home?.verified ||
+      home.expected.id !== id ||
+      home.expected.state !== "active" ||
+      routes.get(id) !== home.expected ||
+      !editors.has(id)
+    )
+      return undefined
+    return home
+  }
+
+  return { load, choices, portraits, jump, created, conversation, open, panel, idleHome }
 }
 
 async function prepareDirectory(directory, expected) {

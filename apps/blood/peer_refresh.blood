@@ -176,10 +176,10 @@ priv fn peer_watch(s: State) -> Option<PeerRefresh> {
     })
 }
 
-fn background_read_idle(s: State) -> bool {
+fn background_read_idle(s: State, bot: bool = false) -> bool {
     if !idle_reader(s) || s.sources.save is .Some || s.pulse.pending || s.command_bots.pending || !s.command_bots.wanted.is_empty() { return false }
     if s.bot_link.pending is .Some || !s.bot_link.jobs.is_empty() || !s.project_link.jobs.is_empty() { return false }
-    if s.reader.refresh || s.reader.superseded || !s.reader.earlier.is_empty() || !ready_pane(s.reader) { return false }
+    if s.reader.refresh || s.reader.superseded || !s.reader.earlier.is_empty() || !(if bot { idle_bot_home(s) } else { ready_pane(s.reader) }) { return false }
     if showing_picture(s) || ready_for_files(s.attachments) || s.closing is .Some || s.settings.prompt != .None { return false }
     s.activity.read.wanted.is_empty() && s.files_panel.read.wanted.is_empty() && s.menu == .Closed && s.drawer == .Closed
 }

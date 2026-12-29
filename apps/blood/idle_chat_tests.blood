@@ -187,3 +187,73 @@ test "idle chat never polls files, archive pages, samples or active replies" {
         assert app.requests.try_recv() is .Err && !app.s.idle.pending
     }
 }
+
+priv fn idle_bot_scene() -> IdleScene {
+    let s = slim_test_state()
+    s.settings.server.connected = true
+    s.drafts[0].field.insert("Unsent")
+    let app = IdleScene { s: move s }
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    let _ = app.scene.eph.focus_to(draft_id(.Some(0)))
+    app.frame(0)
+    move app
+}
+
+test "idle bot refreshes its conversation and sidebar without changing the focused draft" {
+    let app = idle_bot_scene()
+    defer close_idle_scene(move app)
+    app.probe(3000, "bot:a")
+    app.receive(3001, 7, "bot:a")
+    assert app.requests.try_recv() is .Ok(query) && query == "bot:a"
+    assert app.s.reader.pending && app.s.reader.history_cursor == 7
+    app.s.drafts[0].field.insert(" note")
+    let row = BotRow { id: "a", name: "Garden", status: "waiting", preview: "Ready for review" }
+    let reply = Reply { route: "bot:a", ok: true, cursor: 7, bot_scope: "scope", ticket: "fresh",
+        bot_activity: .Some(move row), lines: [Line { user: false, text: "Ready for review" }] }
+    assert app.replies.try_send(move reply) is .Ok
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.s, app.requests, app.replies, true, mut cmds, app.scene.focused())
+    assert app.s.reader.reply is .Some(page) && page.lines[0].text == "Ready for review"
+    assert app.s.directory.rows[0].status == "waiting" && !app.s.directory.rows[0].unread
+    assert app.s.directory.rows[0].preview == "Ready for review" && app.s.directory.rows[1].status == "working"
+    assert app.s.reader.history_cursor == 0 && composer_ticket(app.s) == "fresh"
+    assert app.s.drafts.len() == 1 && app.s.drafts[0].field.value() == "Unsent note"
+    assert app.scene.focused() == draft_id(.Some(0))
+    app.probe(6001, "bot:a")
+    app.receive(6002, 7, "bot:a")
+    assert !app.s.reader.pending && app.requests.try_recv() is .Err
+}
+
+test "idle bot discards stale probes on selection, scope, thread, archive or generation changes" {
+    for fault in 0..5 {
+        let app = idle_bot_scene()
+        defer close_idle_scene(move app)
+        app.probe(3000, "bot:a")
+        if fault == 0 { app.s.directory.selected = "b" }
+        if fault == 1 { app.s.drafts[0].bot_scope = "different" }
+        if fault == 2 { app.s.directory.thread = "room" }
+        if fault == 3 { app.s.directory.rows[0].archived = true }
+        if fault == 4 { app.s.generation += 1 }
+        app.receive(3001, 75, "bot:a")
+        assert app.requests.try_recv() is .Err
+        assert app.s.reader.history_cursor == 0 && !app.s.reader.pending
+    }
+}
+
+test "idle bot holds the prior page when the refresh cursor or draft identity disagrees" {
+    for changed in [true, false] {
+        let app = idle_bot_scene()
+        defer close_idle_scene(move app)
+        app.probe(3000, "bot:a")
+        app.receive(3001, 7, "bot:a")
+        assert app.requests.try_recv() is .Ok(query) && query == "bot:a"
+        let reply = Reply { route: "bot:a", ok: true, cursor: if changed { 8 } else { 6 },
+            bot_scope: if changed { "new" } else { "scope" }, lines: [Line { user: false, text: "Foreign" }] }
+        assert app.replies.try_send(move reply) is .Ok
+        let cmds = ui.Cmds.new<Msg>()
+        read_views(mut app.s, app.requests, app.replies, true, mut cmds)
+        assert app.s.reader.reply is .Some(page) && page.lines[0].text == "Hello"
+        assert app.s.reader.history_cursor == 7 && app.s.drafts[0].field.value() == "Unsent"
+        assert composer_ticket(app.s).is_empty()
+    }
+}

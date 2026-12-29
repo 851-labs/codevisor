@@ -224,7 +224,7 @@ In the attachment picker, Tab, Shift-Tab and the arrow keys move between choices
 
 Blood checks for local workspace changes every three seconds while you use the sidebar, command palette, Rename, the project picker or the Projects list in Settings. New projects, workspaces with a main chat and side chats can appear while you type. Blood keeps your current selection and drafts. Closing a tab in this window keeps it closed. Reopen the app to pick up external archive, restore and pane replacement changes.
 
-Blood checks visible workspace chats for new replies every three seconds, even when the sidebar is hidden. This includes both panes of a split. Idle bot conversations and archives are excluded.
+Blood checks visible workspace chats and the open bot conversation for new replies every three seconds, even when the sidebar is hidden. This includes both panes of a split. Archived chats and bot threads are excluded. Use Command-R to refresh a bot thread.
 
 When the server reports changes, Blood refreshes names and activity for verified workspaces and chats. Working time uses the server’s turn start. With Reduce Motion enabled the activity glyph stays still. Reading these indicators does not mark a conversation as read.
 

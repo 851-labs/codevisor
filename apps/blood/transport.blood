@@ -104,7 +104,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         finish_parameters(mut s, mut cmds)
     }
     if !s.reader.pending {
-        if s.bots { update_bot_draft(mut s, focused, mut cmds) }
+        if s.bots {
+            update_bot_draft(mut s, focused, mut cmds)
+            if reading { refresh_bot_activity(mut s) }
+        }
         if ready_for_files(s.attachments) {
             stage_tick(mut s, requests, replies, false, mut cmds)
             if s.attachments.pending { return }
