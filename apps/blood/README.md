@@ -266,6 +266,7 @@ The Mac app and the worktree reader load Settings from the connected machine. Co
 
 - **Notifications** on Mac offers separate sounds for finished workspace chats and requests for input. Turn notifications on in Blood and allow alerts in macOS for background banners. Alerts show the workspace name. Blood checks known chats even with the sidebar hidden, skips existing unread messages at launch and pauses notifications in menu bar mode.
 - **Developer** shows the synced Stable or Alpha channel and experimental flags. Changing either requires confirmation. Machine overrides and Blood’s own release channel are separate.
+- **Voice** appears when enabled in Developer. Choose a voice, add or remove your synced OpenAI key and preview a voice on Mac. Previews require confirmation and can incur charges. Live bot calls still require the main Mac app.
 - **Account** shows the machine’s Cloud connection and relay status. Use the main Codevisor app for sign-in and linked accounts.
 - **Machines** lists the local and remote machines. In interactive mode you can disconnect a remote machine or change local network access.
 - **Sandboxes** shows providers, accounts and profiles. Create and edit supported accounts and profiles. On Mac, enter new credentials in protected fields. Leave saved credentials blank to keep them. Enable cloud sandboxes in Codevisor first. Only verified unused local accounts can be removed here.

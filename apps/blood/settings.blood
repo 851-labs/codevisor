@@ -42,6 +42,7 @@ namespace codevisor
     Theme { index: u64 }
     ThemeDrag { index: u64, sample: Option<SegmentSample> = .None }
     Permission { index: u64 }
+    StopSample
     Notice { command: NoticeCommand }
     ConfirmExit { confirmed: bool }
     ManageHarnesses
@@ -56,6 +57,7 @@ namespace codevisor
 }
 
 struct SettingsState {
+    voice: VoiceSample = VoiceSample {}
     notices: NoticeState = NoticeState {}
     sample: DemoSettings = DemoSettings {}
     history: SettingsHistory = SettingsHistory {}
@@ -309,6 +311,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
                 if notice_page(s) { set_preference(mut s.settings, key) }
             } else if s.settings.history.current == .General { set_preference(mut s.settings, key) }
         }
+        .StopSample => if s.settings.voice.playing { s.settings.voice.stop = true }
         .Notice { command } => if notice_page(s) { s.settings.notices.command = command }
         .Permission { index } => {
             if settings_can_open_permissions(s) && index >= 1 && index <= 4 &&

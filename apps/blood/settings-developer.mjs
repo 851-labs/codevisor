@@ -135,6 +135,7 @@ function page({ flags, channel }, editor, reload) {
   return {
     title: "Developer",
     note: access,
+    voice_enabled: flags?.get("voice")?.enabled === true,
     groups: [
       {
         title: "App Version",
@@ -144,7 +145,7 @@ function page({ flags, channel }, editor, reload) {
       {
         title: "Experimental Features",
         rows: features.map((feature) => flagRow(feature, flags, editor)),
-        note: "These are server flags. Mac app controls such as the debug overlay and Voice settings aren’t available in Blood."
+        note: "These are server flags. Enable Voice to show its settings. The debug overlay and live calls require the main Mac app."
       }
     ],
     actions: [{ title: "Refresh", run: reload }]
@@ -209,6 +210,11 @@ function flagState(item) {
   ensure(typeof title === "string" && title.length <= 512 && title.trim())
   ensure(typeof description === "string" && description.length <= 2048)
   return { id, title, description, enabled }
+}
+
+export async function voiceEnabled(get) {
+  const flags = await readFlags(get)
+  return flags.get("voice")?.enabled === true
 }
 
 async function readFlags(get) {

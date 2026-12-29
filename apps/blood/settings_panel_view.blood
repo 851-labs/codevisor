@@ -33,6 +33,9 @@ fn settings_panel(s: State, width: f32, mut v: ui.View<Msg>) {
     }
     let .Some(page) = flow.page else { return }
     v.col("panel-${flow.generation}", ui.Box { gap: 22.0 }) { mut v =>
+        if page.tab == "voice" && s.settings.voice.playing {
+            form_button(s.colors, "stop", "Stop Preview", 120.0, .StopSample, mut v)
+        }
         if !page.note.is_empty() { form_note(s.colors, page.note, width, mut v) }
         for i in 0..page.groups.len() {
             let group = page.groups[i]

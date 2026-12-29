@@ -1,0 +1,52 @@
+namespace codevisor
+
+struct VoiceSample {
+    clip: str = ""
+    playing: bool = false
+    stop: bool = false
+    check: u64 = 0
+}
+
+fn set_voice_available(mut settings: SettingsState, enabled: bool) {
+    settings.server.voice_enabled = enabled
+    if enabled { return }
+    for back in [true, false] {
+        let stack = if back { std.mem.replace(mut settings.history.back, []) }
+            else { std.mem.replace(mut settings.history.forward, []) }
+        for entry in stack {
+            if entry.tab == .Voice { continue }
+            if back { settings.history.back.push(entry.clone()) }
+            else { settings.history.forward.push(entry.clone()) }
+        }
+    }
+}
+
+fn can_play_voice(s: State) -> bool {
+    std.os.macos() && !s.demonstration && s.settings.visible && !s.settings.dismiss &&
+        s.settings.history.current == .Voice && s.settings.server.voice_enabled &&
+        s.settings.server.connected && !browsing(s) && s.navigation.settings_write &&
+        s.settings.server.flow.ask is .None && !panel_locked(s.settings.server)
+}
+
+fn voice_tick(mut s: State, now: u64) needs { SettingsHost } {
+    if !s.settings.voice.playing && s.settings.voice.clip.is_empty() { return }
+    let stop = std.mem.replace(mut s.settings.voice.stop, false) || !can_play_voice(s)
+    let clip = std.mem.replace(mut s.settings.voice.clip, "")
+    let playing = false
+    if stop {
+        let _ = SettingsHost.voice_preview(2, std.bytes.of_str(""))
+    } else if !clip.is_empty() {
+        playing = SettingsHost.voice_preview(1, std.bytes.of_str(clip)) == 1
+        if !playing {
+            s.settings.server.flow.error = "Couldn’t play this voice sample."
+            s.settings.revision += 1
+        }
+    } else if now >= s.settings.voice.check {
+        playing = SettingsHost.voice_preview(0, std.bytes.of_str("")) == 1
+    } else { return }
+    s.settings.voice.check = now + 200
+    if s.settings.voice.playing != playing {
+        s.settings.voice.playing = playing
+        s.settings.revision += 1
+    }
+}

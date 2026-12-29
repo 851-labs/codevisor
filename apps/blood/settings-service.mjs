@@ -114,6 +114,7 @@ function prepare(tab, page, editable, secureFields) {
     fields: pageFields(page.fields, secureFields && editable),
     actions: actions(page.actions, 6)
   }
+  if (tab === "developer" && page.voice_enabled === true) panel.voice_enabled = true
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
   return { panel, commands }
 }
@@ -167,7 +168,14 @@ export function settingsService(factories, context) {
     Promise.resolve()
       .then(invoke)
       .then((page) => {
-        task.result = prepare(tab, page, editable, context.secureFields === true)
+        const result = prepare(tab, page, editable, context.secureFields === true)
+        if (page.voice_clip !== undefined) {
+          if (tab !== "voice" || !writing || !confirmed || !context.audioPlayback) invalid()
+          task.clip = text(page.voice_clip, 960060, true)
+          if (Buffer.byteLength(JSON.stringify(result.panel)) + task.clip.length > 1020 * 1024)
+            invalid()
+        }
+        task.result = result
       })
       .catch(() => {
         task.failed = true
@@ -182,7 +190,13 @@ export function settingsService(factories, context) {
     job = undefined
     if (task.failed) return { ...no, key, reason: task.writing ? "unconfirmed" : "unavailable" }
     current = task.result
-    return { route, ok: true, key, panel: current.panel }
+    return {
+      route,
+      ok: true,
+      key,
+      panel: current.panel,
+      ...(task.clip && { voice_clip: task.clip })
+    }
   }
 
   return (line) => {

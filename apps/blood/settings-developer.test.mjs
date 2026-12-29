@@ -115,7 +115,8 @@ test("read-only shows synced choices, refreshes changes and never exposes write 
   assert.equal(row(page, mode).value, "Off")
   assert.equal(row(page, "Voice").value, "On")
   assert.match(page.groups[0].note, /Machine settings can override/)
-  assert.match(page.groups[1].note, /aren’t available in Blood/)
+  assert.match(page.groups[1].note, /live calls require the main Mac app/)
+  assert.equal(page.voice_enabled, true)
   assert.doesNotMatch(JSON.stringify(page), /private-/)
   assert.ok(rows(page).every((item) => !item.actions.length))
   assert.deepEqual(

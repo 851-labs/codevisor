@@ -1,0 +1,90 @@
+namespace codevisor
+
+priv fn voice_settings_state() -> State {
+    let s = State {}
+    s.navigation.settings_write = true
+    s.navigation.connection = "interactive"
+    s.settings.visible = true
+    s.settings.server.connected = true
+    set_voice_available(mut s.settings, true)
+    settings_navigate(mut s.settings.history, .Voice)
+    s.settings.server.target = .Voice
+    move s
+}
+
+test "Settings Voice follows Developer, hides in offline mode and drops unavailable history" {
+    let s = State {}
+    s.settings.server.connected = true
+    assert !settings_available(s, .Voice)
+    install_settings_panel(mut s.settings, SettingsPanel { tab: "developer", token: "flags", title: "Developer", voice_enabled: true })
+    assert settings_available(s, .Voice)
+    s.demonstration = true
+    assert !settings_available(s, .Voice)
+    s.demonstration = false
+    settings_navigate(mut s.settings.history, .Voice)
+    assert panel_route(s.settings) == "voice"
+    settings_navigate(mut s.settings.history, .Developer)
+    settings_navigate(mut s.settings.history, .Voice)
+    settings_step(mut s.settings.history, false)
+    assert s.settings.history.current == .Developer
+    install_settings_panel(mut s.settings, SettingsPanel { tab: "developer", token: "disabled", title: "Developer" })
+    assert !settings_available(s, .Voice)
+    settings_step(mut s.settings.history, true)
+    assert s.settings.history.current == .Developer
+    settings_step(mut s.settings.history, false)
+    assert s.settings.history.current == .General
+}
+
+test "Settings Voice has a working sidebar and a separate explicit Stop Preview control" {
+    if !std.os.macos() { return }
+    let s = voice_settings_state()
+    let page = SettingsPanel { tab: "voice", token: "active", title: "Voice" }
+    install_settings_panel(mut s.settings, move page)
+    s.settings.voice.playing = true
+    let scene = ui.Scene.new<Msg>(780.0, 560.0)
+    settings_nav_render(s, mut scene)
+    expect_settings_toolbar(scene, "Voice", (true, false))
+    let found = false
+    for id in scene.slab.v.decl.id {
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        if node.role == .Button && scene.a11y.speak(id).contains("Stop Preview") {
+            let _ = settings_on(mut s, .Settings { action: .StopSample }, ui.Cmds.new<Msg>())
+            found = true
+        }
+    }
+    assert found && s.settings.voice.stop && !profile_queued(s)
+}
+
+test "Settings Voice accepts preview samples only on the confirmed active job" {
+    for error in 0..4 {
+        let s = voice_settings_state()
+        s.settings.server.flow.task = "job"
+        s.settings.server.flow.writing = error != 1
+        if error == 2 { s.settings.server.voice_enabled = false }
+        let page = SettingsPanel { tab: "voice", token: "active", title: "Voice" }
+        let reply = Reply { ok: true, route: "@settings-panel", key: if error == 3 { "other" } else { "job" },
+            panel: .Some(move page), voice_clip: "fixture" }
+        let cmds = ui.Cmds.new<Msg>()
+        panel_result(mut s.settings, move reply, mut cmds)
+        assert (s.settings.voice.clip == "fixture") == (error == 0)
+    }
+}
+
+test "Settings Voice suppresses playback on navigation, confirmation, close and read-only connections" {
+    let s = voice_settings_state()
+    assert can_play_voice(s) == std.os.macos()
+    s.settings.visible = false
+    assert !can_play_voice(s)
+    s.settings.visible = true
+    s.settings.dismiss = true
+    assert !can_play_voice(s)
+    s.settings.dismiss = false
+    s.settings.server.flow.ask = .Some(PageButton { id: 1, title: "Preview" })
+    assert !can_play_voice(s)
+    s.settings.server.flow.ask = .None
+    s.navigation.connection = "read-only"
+    assert !can_play_voice(s)
+    s.navigation.connection = "interactive"
+    settings_navigate(mut s.settings.history, .Machines)
+    assert !can_play_voice(s)
+}

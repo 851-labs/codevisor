@@ -20,6 +20,7 @@ import { hasSandboxChoices, localProjects } from "./project-choices.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { workspaceDocuments } from "./save-document.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
+import { voiceEnabled } from "./settings-developer.mjs"
 import { safeProjectPath } from "./settings-projects.mjs"
 import { settingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
 import { sideTargets } from "./side-targets.mjs"
@@ -337,6 +338,8 @@ async function openClient(
     }
     if (id === "@server-preferences" && !frame) {
       const server = serverPreferences(await checkedRead("sync/settings"))
+      const voice = await voiceEnabled(checkedRead).catch(() => false)
+      if (voice) server.voice_enabled = true
       return { ok: true, route: id, server }
     }
     if (id === "@updates" && reportUpdates && !frame) {

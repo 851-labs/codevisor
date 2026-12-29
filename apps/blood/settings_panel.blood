@@ -35,6 +35,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct SettingsPanel {
+    voice_enabled: bool = false
     tab: str
     token: str
     title: str
@@ -73,6 +74,7 @@ struct PanelFlow {
 
 fn settings_panel_name(tab: SettingsTab) -> str {
     match tab {
+        .Voice => "voice"
         .Developer => "developer"
         .Account => "account"
         .Sandboxes => "sandboxes"
@@ -105,6 +107,7 @@ fn reset_settings_panel(mut server: ServerRead) {
 }
 
 fn install_settings_panel(mut settings: SettingsState, move page: SettingsPanel) {
+    if page.tab == "developer" { set_voice_available(mut settings, page.voice_enabled) }
     let editors: Vec<PageEditor> = []
     for field in page.fields { editors.push(page_editor(field)) }
     settings.server.flow = PanelFlow {
@@ -228,6 +231,10 @@ fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmd
     }
     if !task.is_empty() && reply.panel is .Some(page) && page.tab == panel_route(settings) &&
         !page.token.is_empty() && page.fields.len() <= 12 && !page.title.is_empty() {
+        if !reply.voice_clip.is_empty() && settings.history.current == .Voice && settings.server.flow.writing &&
+            settings.server.voice_enabled && reply.voice_clip.len() <= 960060 {
+            settings.voice.clip = move reply.voice_clip
+        }
         install_settings_panel(mut settings, page.clone())
     } else { panel_failure(mut settings) }
 }
