@@ -14,8 +14,8 @@ Package {
             frameworks: ["AppKit", "CoreGraphics", "UniformTypeIdentifiers", "WebKit", "QuartzCore"]
         }
         linux: Link {
-            c_sources: ["win_titlebar.c", "appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c"]
-            libs: ["codevisor_syntax", "codevisor_grammars", "stdc++"]
+            c_sources: ["linux_shader.c", "win_titlebar.c", "appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c"]
+            libs: ["codevisor_syntax", "codevisor_grammars", "stdc++", "dl"]
         }
         windows: Link { c_sources: ["win_titlebar.c", "appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c"], libs: ["codevisor_syntax", "codevisor_grammars", "advapi32", "user32"] }
     } }

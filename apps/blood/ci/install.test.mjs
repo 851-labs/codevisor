@@ -1,7 +1,15 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { hash } from "node:crypto"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
@@ -88,6 +96,8 @@ test("each installation appends a fresh binary and empty cache for subsequent st
   for (const paths of [first, second]) {
     assert.equal(readFileSync(paths.BLOOD_BIN, "utf8"), "fixture")
     assert.deepEqual(readdirSync(paths.BLOOD_CACHE_DIR), [])
+    if (process.platform !== "win32")
+      assert.equal(statSync(paths.BLOOD_CACHE_DIR).mode & 0o777, 0o700)
   }
   assert.equal(
     readFileSync(env.GITHUB_ENV, "utf8"),

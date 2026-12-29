@@ -19,6 +19,8 @@ Both jobs re-open the archive, inspect native imports and render an example chat
 
 The Windows job opens the unpacked offline app and checks native hit testing at the current monitor scale. It verifies the sidebar controls, drag area, resize edge and all three caption buttons. The probe only targets the preview process it starts.
 
+The Linux job builds the same preview on Ubuntu x64 with Mesa software Vulkan. It exercises the shader fallback contract, runs the native tests, checks workspace and Playground pixels, then opens the client inside a private Xvfb and Openbox session. It drags the frame, sends a sample message, toggles the sidebar and Bots/Code controls, resizes, and closes the window. The job saves the screenshots for review. Linux is currently a build and interaction check only. The two release archives are unchanged.
+
 ## Publish
 
 Choose **Run workflow** on protected main and enable **Sign, notarize and publish**. The default runs the checks only. Distribution requires both platforms to pass. The Windows build is unsigned. Keep the short-lived Mac signing input internal.

@@ -63,7 +63,7 @@ export async function installBlood({
 
     const binary = installedBinary(directory, release.executable)
     const cache = join(directory, "cache")
-    mkdirSync(cache)
+    mkdirSync(cache, { mode: 0o700 })
     appendFileSync(githubEnv, `BLOOD_BIN=${binary}\nBLOOD_CACHE_DIR=${cache}\n`)
     return { BLOOD_BIN: binary, BLOOD_CACHE_DIR: cache }
   } catch (error) {
