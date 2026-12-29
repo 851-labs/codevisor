@@ -225,6 +225,10 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
             kind = scene.step_host_with(s, mut window, draw)
         }
     }
+    if sync_backdrop(mut s, mut window) {
+        scene.invalidate()
+        kind = scene.step_host_with(s, mut window, draw)
+    }
     let fitted = fit_file_images(mut s, scene, mut window)
     if fitted { scene.invalidate() }
     let selection = retain_prompt_selection(mut s, mut scene)

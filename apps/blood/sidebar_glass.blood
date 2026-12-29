@@ -1,0 +1,29 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum WindowBackdrop { Off, Light, Dark, Unsupported }
+
+fn sidebar_backdrop(s: State, native: bool) -> WindowBackdrop {
+    if s.backdrop == .Unsupported { return .Unsupported }
+    if !native || s.reduce_transparency || !s.sidebar || s.compact_sidebar { return .Off }
+    if s.colors.dark { .Dark } else { .Light }
+}
+
+fn WindowBackdrop.enabled(mode: WindowBackdrop) -> bool {
+    mode == .Light || mode == .Dark
+}
+
+fn WindowBackdrop.knobs(mode: WindowBackdrop) -> ui.GlassKnobs {
+    if !mode.enabled() { return ui.GlassKnobs.off() }
+    ui.GlassKnobs {
+        appearance: if mode == .Dark { .Dark } else { .Light }
+        ..ui.GlassKnobs.glass(.Regular, 0.0)
+    }
+}
+
+fn sync_backdrop(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let mode = sidebar_backdrop(s, std.os.macos() && window.mode is .Standard)
+    if mode == s.backdrop { return false }
+    let before = s.backdrop
+    s.backdrop = if window.set_glass(mode.knobs()) { mode } else { .Unsupported }
+    before.enabled() != s.backdrop.enabled()
+}

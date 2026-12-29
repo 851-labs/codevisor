@@ -60,8 +60,11 @@ fn panel_glass(colors: Palette, radius: f32, tint: ui.Color, covered: bool = fal
     }
 }
 
-fn panel_surface(colors: Palette, drawer: bool, mut v: ui.View<Msg>) -> ui.StyleId {
-    if !drawer { return v.style(ui.Style { bg: .Some(ink(colors.panel)), clip_children: true }) }
+fn panel_surface(colors: Palette, drawer: bool, mut v: ui.View<Msg>, backdrop: WindowBackdrop = .Off) -> ui.StyleId {
+    if !drawer {
+        let opacity = if !backdrop.enabled() { 1.0f32 } else if colors.dark { 0.50f32 } else { 0.40f32 }
+        return v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors.panel, opacity)), clip_children: true })
+    }
 
     let tint = ui.Color.from_rgb(colors.glass, if colors.dark { 0.90 } else { 0.80 })
     let material = panel_glass(colors, DRAWER_RADIUS, tint)
