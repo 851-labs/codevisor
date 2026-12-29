@@ -73,6 +73,12 @@ function sdkRoot({ BLOOD_BIN }, compiler) {
 function documents(root, sdk, resources) {
   return {
     [notices]: input(resources, notices),
+    ...licenseFiles(root, sdk)
+  }
+}
+
+export function licenseFiles(root, sdk) {
+  return {
     LICENSE: input(root, "LICENSE"),
     "Blood-LICENSE.txt": input(sdk, "LICENSE"),
     "THIRD-PARTY-NOTICES.md": input(sdk, "THIRD-PARTY-NOTICES.md")
@@ -119,13 +125,21 @@ function write(folder, name, bytes, mode = 0o644) {
 }
 
 export function releasePlist(env) {
+  return applicationPlist(env, "com.851labs.Codevisor.Blood.Preview")
+}
+
+export function connectedPlist(env) {
+  return applicationPlist(env, "com.851labs.Codevisor.Blood")
+}
+
+function applicationPlist(env, identifier) {
   const run = runValue(env, "GITHUB_RUN_NUMBER")
   const attempt = runValue(env, "GITHUB_RUN_ATTEMPT")
   return `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>${product}</string>
-  <key>CFBundleIdentifier</key><string>com.851labs.Codevisor.Blood.Preview</string>
+  <key>CFBundleIdentifier</key><string>${identifier}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>${product}</string>
   <key>CFBundleIconFile</key><string>Preview.icns</string>
