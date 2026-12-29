@@ -437,6 +437,7 @@ export const sessionEvents = async (
   if (!Number.isSafeInteger(since) || since < 0)
     throw new SandboxFailure(400, "Invalid event cursor")
   const { chatId, revision } = chat
+  if (since >= revision) return { revision, events: [] }
   const rows = await tx
     .select()
     .from(cloudChatEvent)

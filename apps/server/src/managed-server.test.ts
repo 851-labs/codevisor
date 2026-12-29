@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { once } from "node:events"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -7,6 +8,7 @@ import { McpServer } from "@codevisor/api"
 import type { ManagedMachine } from "@codevisor/runner/standalone"
 import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
+import { WebSocket } from "ws"
 
 import { account, entry, linear, linked, snapshot } from "./managed-plugin-test-support.js"
 import { serveManagedMachine } from "./managed-server.js"
@@ -49,7 +51,9 @@ const managed = async (environment?: () => ReturnType<typeof snapshot>) => {
         res.end(JSON.stringify([{ title: "Cloud chat" }]))
         return true
       },
-      events: () => undefined
+      events: (subjectId, since, socket) => {
+        socket.send(JSON.stringify({ kind: "keepalive", subjectId, id: since }))
+      }
     },
     refresh: async () => undefined,
     cwd: () => folderPath,
@@ -110,6 +114,17 @@ it("serves the same machine API alongside authoritative Cloud sessions with no p
   expect(await get(url, "/v1/projects")).toMatchObject([{ id: host.project!.id }])
   const denied = await fetch(url + "/v1/sync/mcps", { method: "PUT", body: "{}" })
   expect(denied.status).toBe(403)
+})
+
+it("reconnects to the exact Cloud chat ID at the client's last event", async () => {
+  const { url } = await managed()
+  const id = "8CF59B01-732D-48A2-8A59-9917C08A4FB3"
+  const socket = new WebSocket(
+    url.replace("http:", "ws:") + `/v1/sessions/${id}/events/socket?since=41&sync=1`
+  )
+  onTestFinished(() => socket.terminate())
+  const [frame] = await once(socket, "message")
+  expect(JSON.parse(String(frame))).toEqual({ kind: "keepalive", subjectId: id, id: 41 })
 })
 
 it("shows Cloud plugin and account changes on the next read without a reconnect", async () => {

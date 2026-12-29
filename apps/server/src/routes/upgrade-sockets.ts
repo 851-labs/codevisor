@@ -3,7 +3,7 @@ import type { Socket } from "node:net"
 
 import { CODEVISOR_BROWSER_EXTENSION_ID } from "@codevisor/automation"
 import type { CodevisorDatabaseService } from "@codevisor/db"
-import { attachTerminalSocket } from "@codevisor/machine-routes"
+import { attachTerminalSocket, machineEventSocket } from "@codevisor/machine-routes"
 import type { WebSocket, WebSocketServer } from "ws"
 
 import type { ClientControlBroker } from "../infra/client-control.js"
@@ -58,7 +58,6 @@ export const acceptAuthorizedSocket = (upgrade: SocketUpgrade, url: URL): void =
   if (acceptBrowserHost(upgrade, url)) return
   if (acceptClientControl(upgrade, url)) return
   if (acceptEventStream(upgrade, url)) return
-  if (acceptSessionEventStream(upgrade, url)) return
   acceptTerminal(upgrade, url)
 }
 
@@ -145,15 +144,19 @@ const acceptClientControl = (upgrade: SocketUpgrade, url: URL): boolean => {
 }
 
 const acceptEventStream = (upgrade: SocketUpgrade, url: URL): boolean => {
-  if (!isGetTo(upgrade.request, url, "/v1/events/socket")) return false
-
-  accept(upgrade, (webSocket) => streamEvents(upgrade, url, webSocket, undefined))
-  return true
-}
-
-const acceptSessionEventStream = (upgrade: SocketUpgrade, url: URL): boolean => {
-  const sessionId = matchRoute(url.pathname, "/v1/sessions/:id/events/socket")
   if (upgrade.request.method !== "GET") return false
+  const cloud = upgrade.services.cloudSessions
+  const stream = machineEventSocket(cloud, url)
+  if (stream) {
+    accept(upgrade, stream)
+    return true
+  }
+  if (url.pathname === "/v1/events/socket") {
+    accept(upgrade, (webSocket) => streamEvents(upgrade, url, webSocket, undefined))
+    return true
+  }
+  if (cloud) return false
+  const sessionId = matchRoute(url.pathname, "/v1/sessions/:id/events/socket")
   if (sessionId === undefined) return false
 
   accept(upgrade, (webSocket) => streamEvents(upgrade, url, webSocket, sessionId))
@@ -186,10 +189,6 @@ const streamEvents = (
   webSocket: WebSocket,
   subjectId: string | undefined
 ): void => {
-  const cloud = services.cloudSessions
-  if (cloud && subjectId !== undefined)
-    return cloud.events(subjectId, numberSearchParam(url, "since"), webSocket)
-  if (cloud?.shellEvents) return cloud.shellEvents(numberSearchParam(url, "since"), webSocket)
   void attachEventSocket(
     services.db,
     fanout,
