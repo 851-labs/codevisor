@@ -13,6 +13,7 @@ import {
   pictureResponse,
   workspaceResponse
 } from "./picture-wire.mjs"
+import { queueCards } from "./queue-files.mjs"
 import { validId } from "./records.mjs"
 import { savePicture } from "./save-picture.mjs"
 import { saveSource } from "./save-source.mjs"
@@ -372,7 +373,7 @@ async function queueReply(line, apply) {
     if (result?.route !== "@queue") return failure
     if (
       result.ok === false &&
-      ["changed", "rejected", "busy", "unconfirmed"].includes(result.reason)
+      ["changed", "rejected", "busy", "unconfirmed", "upload"].includes(result.reason)
     )
       return { ...failure, reason: result.reason }
     if (result.ok !== true || result.ticket !== request.ticket) return failure
@@ -381,10 +382,15 @@ async function queueReply(line, apply) {
       if (typeof result.queue_text !== "string" || Buffer.byteLength(result.queue_text) > 8192)
         return failure
       reply.queue_text = result.queue_text
+      if (result.queue_files !== undefined) {
+        reply.queue_files = queueCards(result.queue_files)
+        if (result.queue_owned === true) reply.queue_owned = true
+      }
     }
     if (request.action === "edit") {
       if (!validId(result.queue_version)) return failure
       reply.queue_version = result.queue_version
+      if (result.queue_owned === true) reply.queue_owned = true
     }
     if (request.action === "now") {
       if (!["queued", "steered", "sent"].includes(result.delivered)) return failure

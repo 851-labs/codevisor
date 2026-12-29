@@ -7,10 +7,7 @@ struct QueueEdit {
     loading: bool
     source: str
     files: u64
-}
-
-fn editing_queue(s: State, target: Option<u64>) -> bool {
-    target is .Some(i) && i < s.drafts.len() && s.drafts[i].editing is .Some
+    slots: Vec<str> = []
 }
 
 fn Reply.queue_version_for(page: Reply, id: str) -> view str from { page } {
@@ -25,7 +22,7 @@ fn can_open_queue(s: State, i: u64, item: str) -> bool {
     if preparing_files(s, .Some(i)) || s.prompt_drag is .Some || s.preediting { return false }
     let draft = s.drafts[i]
     if draft.delivery is .Some { return false }
-    if draft.editing is .Some(edit) { return edit.item != item && edit.source == draft.field.value() }
+    if draft.editing is .Some(edit) { return edit.item != item && !edit.loading && !edit.changed(draft.field) }
     true
 }
 
@@ -33,9 +30,9 @@ fn can_save_queue(s: State, i: u64, page: Reply, item: str, revision: u64) -> bo
     let draft = s.drafts[i]
     let .Some(edit) = draft.editing else { return false }
     if edit.loading || edit.item != item || edit.version.is_empty() || page.queue_version_for(item) != edit.version ||
-        draft.field.revision() != revision || draft.field.doc.len() > 8192 || !draft.field.files.is_empty() { return false }
+        draft.field.revision() != revision || draft.field.doc.len() > 8192 || draft.field.files.len() > 10 || preparing_files(s, .Some(i)) { return false }
     let text = std.text.trim(draft.field.value())
-    if text.is_empty() { return edit.files > 0 && draft.field.value().is_empty() }
+    if text.is_empty() { return !draft.field.files.is_empty() && draft.field.value().is_empty() }
     !text.starts_with("/")
 }
 
@@ -56,6 +53,8 @@ fn begin_queue_edit(mut s: State, i: u64, id: str, mut cmds: ui.Cmds<Msg>) -> bo
     for row in page.prompts {
         if row.id != id { continue }
         files = row.files
+        if files > 10 { return false }
+        if files > 0 { complete = false }
         if complete { text = row.text.clone() }
     }
     let next = Prompt.new(text.clone())
@@ -63,6 +62,7 @@ fn begin_queue_edit(mut s: State, i: u64, id: str, mut cmds: ui.Cmds<Msg>) -> bo
     next.select(text.len(), text.len())
     let old = std.mem.replace(mut s.drafts[i].field, move next)
     let original = if std.mem.replace(mut s.drafts[i].editing, .None) is .Some(prev) {
+        release_queue_cards(mut s.attachments, old, [])
         prev.original
     } else { move old }
     s.drafts[i].editing = .Some(QueueEdit {
@@ -76,7 +76,7 @@ fn begin_queue_edit(mut s: State, i: u64, id: str, mut cmds: ui.Cmds<Msg>) -> bo
 fn receive_queue_edit(mut s: State, i: u64, job: QueueTransfer, result: Reply, mut cmds: ui.Cmds<Msg>) {
     let .Some(edit) = s.drafts[i].editing else { return }
     if !edit.loading || edit.item != job.request.item { return }
-    let valid = job.generation == s.generation && queue_focus(s, i) && result.queue_text.len() <= 8192 &&
+    let valid = edit.accepts(s.attachments, result.queue_files) && job.generation == s.generation && queue_focus(s, i) && result.queue_text.len() <= 8192 &&
         (!result.queue_text.is_empty() || edit.files > 0) && s.reader.reply is .Some(page) && queue_interactive(s, page) &&
         page.queue_action == job.request.ticket && page.queue_version_for(edit.item) == edit.version &&
         s.drafts[i].field.doc.len() + result.queue_text.len() <= 65536
@@ -96,6 +96,8 @@ fn receive_queue_edit(mut s: State, i: u64, job: QueueTransfer, result: Reply, m
     let .Some(loaded) = std.mem.replace(mut s.drafts[i].editing, .None) else { return }
     loaded.source = text.clone()
     loaded.loading = false
+    install_queue_cards(mut s.attachments, mut next, s.drafts[i], loaded, result)
+    loaded.slots = next.files.clone()
     s.drafts[i].field = move next
     s.drafts[i].editing = .Some(move loaded)
 }
@@ -108,14 +110,16 @@ fn cancel_queue_load(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
 
 fn finish_queue_edit(mut s: State, i: u64, keep: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(edit) = std.mem.replace(mut s.drafts[i].editing, .None) else { return }
-    if keep && !restorable(edit.original, s.drafts[i].field.value(), []) {
+    let files = if keep { staged_queue_files(s.attachments, s.drafts[i].field) } else { Vec.new<str>() }
+    if keep && !restorable(edit.original, s.drafts[i].field.value(), files) {
         s.drafts[i].editing = .Some(move edit)
         s.drafts[i].queue_notice = "Draft full. Copy your changes before canceling."
         return
     }
     let previous = s.drafts[i].field.revision()
     let restored = edit.original
-    if keep { restored.prepend(s.drafts[i].field.value()) }
+    release_queue_cards(mut s.attachments, s.drafts[i].field, files)
+    if keep { restore_attachments(mut restored, s.drafts[i].field.value(), files) }
     restored.epoch = previous + 1
     s.drafts[i].field = move restored
     s.drafts[i].queue_notice = ""
@@ -126,13 +130,12 @@ fn saved_queue_edit(mut s: State, i: u64, job: QueueTransfer, result: Reply, mut
     let .Some(text) = job.request.text else { return }
     let .Some(edit) = std.mem.replace(mut s.drafts[i].editing, .None) else { return }
     if edit.item != job.request.item { s.drafts[i].editing = .Some(move edit); return }
-    if s.drafts[i].queued_index(edit.item) is .Some(slot) {
-        s.drafts[i].queued[slot].request.text = text.clone()
-    }
+    let continuing = s.drafts[i].field.revision() != job.revision || s.preediting || s.prompt_drag is .Some
+    settle_queue_files(mut s.drafts[i], mut s.attachments, edit, text, result, continuing)
+    edit.slots = s.drafts[i].field.files.clone()
     edit.source = text.clone()
     edit.version = result.queue_version.clone()
+    edit.files = s.drafts[i].field.files.len()
     s.drafts[i].editing = .Some(move edit)
-    if s.drafts[i].field.revision() == job.revision && !s.preediting && s.prompt_drag is .None {
-        finish_queue_edit(mut s, i, false, mut cmds)
-    }
+    if !continuing { finish_queue_edit(mut s, i, false, mut cmds) }
 }

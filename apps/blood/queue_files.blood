@@ -1,0 +1,117 @@
+namespace codevisor
+
+priv fn kept_id(version: str, index: u64) -> str {
+    "kept-${version}-${index}"
+}
+
+fn queue_files_locked(s: State, target: Option<u64>) -> bool {
+    let .Some(i) = target else { return false }
+    if i >= s.drafts.len() { return true }
+    let .Some(edit) = s.drafts[i].editing else { return false }
+    edit.loading || (s.queue_job is .Some(job) && job.request.session == s.drafts[i].route)
+}
+
+fn QueueEdit.original_slot(edit: QueueEdit, id: str) -> Option<u64> {
+    for i in 0..edit.slots.len() {
+        if id == edit.slots[i] { return .Some(i) }
+    }
+    .None
+}
+
+fn QueueEdit.same_files(edit: QueueEdit, field: Prompt) -> bool {
+    edit.files == field.files.len() && edit.slots == field.files
+}
+
+fn QueueEdit.submitted_files(edit: QueueEdit, field: Prompt) -> Vec<str> {
+    let files = Vec.new<str>()
+    for id in field.files {
+        if edit.original_slot(id) is .Some(index) { files.push(kept_id(edit.version, index)) }
+        else { files.push(id.clone()) }
+    }
+    move files
+}
+
+fn QueueEdit.changed(edit: QueueEdit, field: Prompt) -> bool {
+    edit.source != field.value() || !edit.same_files(field)
+}
+
+fn QueueEdit.accepts(edit: QueueEdit, tray: Attachments, files: Vec<SelectedFile>) -> bool {
+    if edit.files != files.len() || files.len() > 10 { return false }
+    for i in 0..files.len() {
+        let file = files[i]
+        if file.id != kept_id(edit.version, i) || file.name.is_empty() || file.name.len() > 255 ||
+            file.width != 0 || file.height != 0 || !file.rgba.is_empty() || card_index(tray, file.id) is .Some {
+            return false
+        }
+    }
+    true
+}
+
+priv fn local_queue_slot(draft: ChatDraft, edit: QueueEdit) -> Option<u64> {
+    let .Some(slot) = draft.queued_index(edit.item) else { return .None }
+    let sent = draft.queued[slot]
+    if sent.progress != .Accepted || sent.request.text != edit.source || sent.request.files.len() != edit.files { return .None }
+    .Some(slot)
+}
+
+fn install_queue_cards(mut tray: Attachments, mut field: Prompt, draft: ChatDraft, edit: QueueEdit, result: Reply) {
+    let source: Option<u64> = if result.queue_owned { local_queue_slot(draft, edit) } else { .None }
+    for i in 0..result.queue_files.len() {
+        if source is .Some(slot) {
+            let id = draft.queued[slot].request.files[i]
+            if card_index(tray, id) is .Some(index) && !tray.cards[index].retained {
+                tray.cards[index].owners += 1
+                field.files.push(id.clone())
+                continue
+            }
+        }
+        let file = result.queue_files[i]
+        field.files.push(file.id.clone())
+        tray.cards.push(Attachment { file: file.clone(), retained: true })
+    }
+}
+
+fn staged_queue_files(tray: Attachments, field: Prompt) -> Vec<str> {
+    let ids = Vec.new<str>()
+    for id in field.files {
+        if card_index(tray, id) is .Some(i) && !tray.cards[i].retained { ids.push(id.clone()) }
+    }
+    move ids
+}
+
+fn release_queue_cards(mut tray: Attachments, field: Prompt, keep: Vec<str>) {
+    for id in field.files {
+        if !keep.contains(id) { free_attachment(mut tray, id) }
+    }
+}
+
+priv fn replace_queue_files(mut tray: Attachments, mut request: Submission, edit: QueueEdit, field: Prompt) {
+    let files = Vec.new<str>()
+    for id in field.files {
+        if edit.original_slot(id) is .Some(slot) { files.push(request.files[slot].clone()) }
+        else {
+            if card_index(tray, id) is .Some(i) { tray.cards[i].owners += 1 }
+            files.push(id.clone())
+        }
+    }
+    for id in request.files {
+        if !files.contains(id) { free_attachment(mut tray, id) }
+    }
+    request.files = move files
+}
+
+fn settle_queue_files(mut draft: ChatDraft, mut tray: Attachments, edit: QueueEdit, text: str, result: Reply, continuing: bool) {
+    if result.queue_owned && local_queue_slot(draft, edit) is .Some(slot) {
+        replace_queue_files(mut tray, mut draft.queued[slot].request, edit, draft.field)
+        draft.queued[slot].request.text = text.clone()
+    }
+    if !continuing { return }
+    for i in 0..draft.field.files.len() {
+        let id = draft.field.files[i]
+        if card_index(tray, id) is .Some(index) && tray.cards[index].retained {
+            let next = kept_id(result.queue_version, i)
+            tray.cards[index].file.id = next.clone()
+            draft.field.files[i] = move next
+        }
+    }
+}

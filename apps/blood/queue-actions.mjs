@@ -3,14 +3,22 @@ import { isDeepStrictEqual } from "node:util"
 
 import { queueText } from "./conversation.mjs"
 import { accepted, checkoutIdentity } from "./delivery-rules.mjs"
-import { plainPrompt } from "./prompt-input.mjs"
+import { plainPrompt, requireFiles } from "./prompt-input.mjs"
 import { promptSnapshot, queueLimit } from "./prompt-queue.mjs"
+import {
+  editableFiles,
+  forgetMissing,
+  originals,
+  prepareEdit,
+  queueSelection
+} from "./queue-files.mjs"
 import { timestamp, validId } from "./records.mjs"
 import { runningTurn } from "./running-turn.mjs"
+import { MissingAttachment } from "./upload-rules.mjs"
 
 const failure = (reason) => ({ route: "@queue", ok: false, reason })
 
-export function queueActions({ routes, delivery, check, verify, write, supportsSteering }) {
+export function queueActions({ routes, delivery, check, verify, write, supportsSteering, files }) {
   const offered = new Map()
   const active = new Set()
   const recent = new WeakMap()
@@ -94,7 +102,7 @@ export function queueActions({ routes, delivery, check, verify, write, supportsS
     const entry = offered.get(id)
     if (!entry || active.has(id) || request.ticket !== entry.wire.queue_action)
       return failure("changed")
-    const plan = operation(entry, request)
+    const plan = operation(entry, request, files)
     if (!plan) return failure("rejected")
     offered.delete(id)
     active.add(id)
@@ -104,15 +112,28 @@ export function queueActions({ routes, delivery, check, verify, write, supportsS
       validate(entry, snapshot.page, snapshot)
       if (plan.action === "open") {
         offered.set(id, entry)
-        return {
+        const reply = {
           route: "@queue",
           ok: true,
           ticket: entry.wire.queue_action,
           queue_text: plan.row.text
         }
+        if (plan.row.attachments?.length) {
+          reply.queue_files = originals(entry, plan.row)
+          if (delivery.ownsQueued(entry.route, plan.row, snapshot.page)) reply.queue_owned = true
+        }
+        return reply
+      }
+      if (plan.selection?.changed) {
+        try {
+          await prepareEdit(plan, files)
+        } catch {
+          return failure("upload")
+        }
       }
       const result = await write(plan.method, plan.path, plan.body, (page, fresh) => {
         validate(entry, page, fresh)
+        if (plan.selection) requireFiles(files, plan.selection.added)
         dispatched = true
       })
       if (!confirmed(entry, plan, result)) return failure("unconfirmed")
@@ -137,7 +158,7 @@ export function queueActions({ routes, delivery, check, verify, write, supportsS
             return failure("unconfirmed")
         } else if (!isDeepStrictEqual(observed, result)) return failure("unconfirmed")
       }
-      delivery.queueChanged(entry.route, plan, result)
+      const owned = delivery.queueChanged(entry.route, plan, result, snapshot.page)
       const reply = { route: "@queue", ok: true, ticket: entry.wire.queue_action }
       if (plan.action === "now") reply.delivered = result.delivered
       if (plan.action === "edit") {
@@ -150,9 +171,14 @@ export function queueActions({ routes, delivery, check, verify, write, supportsS
         )
         recent.set(entry.route, { ...entry, queue, wire: { ...entry.wire, queue_edits: edits } })
         reply.queue_version = version
+        if (owned) reply.queue_owned = true
       }
       return reply
     } catch (error) {
+      if (dispatched && error instanceof MissingAttachment) {
+        forgetMissing(plan, files, error.fileId)
+        return failure("rejected")
+      }
       if (error?.status === 409) return failure("busy")
       return failure(dispatched ? "unconfirmed" : "changed")
     } finally {
@@ -164,8 +190,12 @@ export function queueActions({ routes, delivery, check, verify, write, supportsS
 }
 
 function canEdit(item) {
-  if (item.steered || typeof item.text !== "string" || item.text !== queueText(item)) return false
-  return plainPrompt(item.text) || (item.text === "" && item.attachments?.length > 0)
+  return !item.steered && editableFiles(item) && editableText(item, item.attachments?.length ?? 0)
+}
+
+function editableText(item, count) {
+  if (typeof item.text !== "string" || item.text !== queueText(item)) return false
+  return plainPrompt(item.text) || (item.text === "" && count > 0)
 }
 
 function fields(request, ...extra) {
@@ -175,7 +205,7 @@ function fields(request, ...extra) {
   )
 }
 
-function operation(entry, request) {
+function operation(entry, request, files) {
   const { action, item, text, order } = request
   const base = "sessions/" + entry.route.id + "/queue"
   if (action === "order") {
@@ -200,14 +230,20 @@ function operation(entry, request) {
   if (!row) return undefined
   const path = base + "/" + item
   if (action === "edit") {
+    const explicit = Object.hasOwn(request, "files")
     if (
-      !fields(request, "item", "text") ||
-      !canEdit(row) ||
-      text === row.text ||
-      !canEdit({ ...row, text })
+      !(explicit ? fields(request, "item", "text", "files") : fields(request, "item", "text")) ||
+      !canEdit(row)
     )
       return undefined
-    return { action, row, method: "PATCH", path, body: { text } }
+    const selection = explicit ? queueSelection(entry, row, request.files, files) : undefined
+    if (explicit && !selection) return undefined
+    const count = selection
+      ? selection.kept.length + selection.added.length
+      : (row.attachments?.length ?? 0)
+    if ((text === row.text && !selection?.changed) || !editableText({ ...row, text }, count))
+      return undefined
+    return { action, row, method: "PATCH", path, body: { text }, selection }
   }
   if (!fields(request, "item")) return undefined
   if (action === "open" && canEdit(row)) return { action, row }
@@ -225,12 +261,15 @@ function confirmed(entry, plan, result) {
       return accepted(result, entry.route.id, plan.row.id)
     case "delete":
       return result === undefined
-    case "edit":
+    case "edit": {
+      const expected = { ...plan.row, ...plan.body, updatedAt: result?.updatedAt }
+      if (plan.body.attachments?.length === 0) delete expected.attachments
       return (
         timestamp(result?.updatedAt) &&
         Date.parse(result.updatedAt) >= Date.parse(plan.row.updatedAt) &&
-        isDeepStrictEqual(result, { ...plan.row, ...plan.body, updatedAt: result.updatedAt })
+        isDeepStrictEqual(result, expected)
       )
+    }
     default:
       return false
   }

@@ -121,7 +121,7 @@ function validKind({ kind, mimeType, sizeBytes }, header) {
   return kind === (image ? "image" : "file")
 }
 
-function validName(name) {
+export function validName(name) {
   return (
     typeof name === "string" &&
     name.trim() !== "" &&

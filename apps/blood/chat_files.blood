@@ -29,7 +29,7 @@ fn finish_attachments(mut tray: Attachments, page: Reply, ticket: str, ids: Vec<
     for i in 0..ids.len() {
         if matches == 1 && page.lines[index].files.len() == ids.len() {
             let file = page.lines[index].files[i]
-            if file.image && card_index(tray, ids[i]) is .Some(slot) && !tray.cards[slot].image.is_none() {
+            if file.image && card_index(tray, ids[i]) is .Some(slot) && tray.cards[slot].owners == 1 && !tray.cards[slot].image.is_none() {
                 let image = tray.cards[slot].image
                 let width = tray.cards[slot].file.width
                 let height = tray.cards[slot].file.height

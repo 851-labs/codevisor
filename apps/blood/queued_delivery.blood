@@ -10,6 +10,11 @@ fn Reply.outcome(page: Reply, ticket: str) -> str {
     result
 }
 
+fn Reply.removed_prompt(page: Reply, ticket: str) -> bool {
+    !ticket.is_empty() && page.outcome(ticket) == "removed" && page.confirmed != ticket &&
+        !page.prompts.any({ row => row.id == ticket })
+}
+
 fn Reply.confirms(page: Reply, ticket: str) -> bool {
     if ticket.is_empty() { return false }
     let result = page.outcome(ticket)
@@ -43,12 +48,12 @@ fn settle_queue(mut draft: ChatDraft, mut tray: Attachments, page: Reply) {
             let _ = draft.queued.remove(i) catch { NotFound {} => return }
             continue
         }
-        let result = page.outcome(request.ticket)
-        if result == "removed" && !page.prompts.any({ row => row.id == request.ticket }) {
+        if page.removed_prompt(request.ticket) {
             let removed = draft.queued.remove(i) catch { NotFound {} => return }
             for id in removed.request.files { free_attachment(mut tray, id) }
             continue
         }
+        let result = page.outcome(request.ticket)
         if result == "withdrawn" { draft.queued[i].progress = .Withdrawn }
         if result == "edited" { draft.queued[i].progress = .Edited }
         if result == "queued" || result == "steered" {

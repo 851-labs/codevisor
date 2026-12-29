@@ -445,6 +445,7 @@ test("queue requests forward only the chosen action and its verified fields", as
   const input = (value) => "@queue:" + JSON.stringify({ ...base, ...value }) + "\n"
   const failure = { route: "@queue", ok: false }
   const receipt = { ...failure, ok: true, ticket: base.ticket }
+  const card = { id: "kept-ef35b230-0361-44c8-8eb7-fccff103ff09-0", name: "sample.png" }
   const callbacks = {
     queue(request) {
       calls.push(request)
@@ -452,7 +453,9 @@ test("queue requests forward only the chosen action and its verified fields", as
         ...receipt,
         private: "omitted",
         queue_version: "edited-id",
+        queue_owned: true,
         queue_text: "Check.",
+        queue_files: [{ ...card, fileId: "private" }],
         delivered: "steered"
       }
     }
@@ -473,9 +476,9 @@ test("queue requests forward only the chosen action and its verified fields", as
   assert.deepEqual(jsonReplies(bytes), [
     failure,
     failure,
-    { ...receipt, queue_text: "Check." },
+    { ...receipt, queue_text: "Check.", queue_files: [card], queue_owned: true },
     { ...receipt, delivered: "steered" },
-    { ...receipt, queue_version: "edited-id" }
+    { ...receipt, queue_version: "edited-id", queue_owned: true }
   ])
   assert.deepEqual(calls, [open, send, edit])
   assert.deepEqual(jsonReplies(await exchange(t, [input(edit)], { queue: () => receipt })), [

@@ -24,6 +24,7 @@ enum QueueOperation {
     @std.Json(omit_empty) item: str = ""
     @std.Json(omit_empty) text: Option<str> = .None
     @std.Json(omit_empty) order: Vec<str> = []
+    @std.Json(omit_empty) files: Option<Vec<str>> = .None
 }
 
 struct QueueTransfer {
@@ -73,6 +74,7 @@ fn queue_command(mut s: State, move target: QueueTarget, move operation: QueueOp
     if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || s.preediting || busy_start(s) { return }
     let .Some(i) = s.active_draft else { return }
     if i >= s.drafts.len() || target.session != s.drafts[i].route || s.reader.wanted != target.session { return }
+    if s.drafts[i].editing is .Some && preparing_files(s, .Some(i)) { return }
     if operation is .Cancel || operation is .Keep {
         let keep = operation is .Keep
         let rev = match operation { .Cancel { revision } => revision, .Keep { revision } => revision, _ => return }
@@ -100,7 +102,10 @@ fn queue_command(mut s: State, move target: QueueTarget, move operation: QueueOp
         .Save { revision } => {
             if !can_save_queue(s, i, page, target.item, revision) { return }
             let text = s.drafts[i].field.doc.to_str()
-            if s.drafts[i].editing is .Some(edit) && edit.source == text {
+            let .Some(edit) = s.drafts[i].editing else { return }
+            if !edit.same_files(s.drafts[i].field) {
+                request.files = .Some(edit.submitted_files(s.drafts[i].field))
+            } else if edit.source == text {
                 finish_queue_edit(mut s, i, false, mut cmds)
                 return
             }
@@ -157,6 +162,7 @@ priv fn QueueTransfer.accepts(job: QueueTransfer, reply: Reply) -> bool {
 }
 
 priv fn queue_failure(reason: str) -> str {
+    if reason == "upload" { return "Couldn’t upload the files. Try again." }
     if reason == "busy" { return "Message busy. Try again." }
     if reason == "changed" { return "Queue changed. Review and try again." }
     if reason == "rejected" { return "Couldn’t update the queue." }

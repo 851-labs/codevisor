@@ -273,6 +273,11 @@ export class Selections {
     )
   }
 
+  uploadNames(ids) {
+    if (!this.valid(ids)) return []
+    return ids.map((id) => this.#items.get(id).metadata.name)
+  }
+
   async original(id) {
     const item = this.#retainedImage(id)
     const bytes = await imageBytes(item)

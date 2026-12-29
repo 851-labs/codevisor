@@ -258,6 +258,12 @@ fn confirm_prompt(mut draft: ChatDraft, mut tray: Attachments, page: Reply) -> b
     let .Some(out) = draft.delivery else { return false }
     if !echoed_in(page, out.request) {
         if out.request.session != page.route { return false }
+        if (out.progress == .Accepted || out.progress == .Unknown) && !out.request.delivery.is_empty() &&
+            page.removed_prompt(out.request.ticket) {
+            for id in out.request.files { free_attachment(mut tray, id) }
+            draft.delivery = .None
+            return true
+        }
         if page.withdrawn == out.request.ticket && !out.request.delivery.is_empty() && out.progress != .Withdrawn {
             draft.delivery = .Some(Outgoing { request: out.request.clone(), progress: .Withdrawn })
         } else if page.edited == out.request.ticket && out.progress != .Edited {

@@ -43,7 +43,9 @@ namespace codevisor
     queue_steering: bool = false
     queue_edits: Vec<QueueRevision> = []
     queue_version: str = ""
+    queue_owned: bool = false
     queue_text: str = ""
+    queue_files: Vec<SelectedFile> = []
     prompts: Vec<QueuedPrompt> = []
     receipts: Vec<QueueReceipt> = []
     queue_more: u64 = 0

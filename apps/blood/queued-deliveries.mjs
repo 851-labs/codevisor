@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { editedBody, priorEcho, promptEcho, recordedPrompt } from "./delivery-echo.mjs"
 import { checkoutIdentity, destination } from "./delivery-rules.mjs"
 import { following, queueLimit } from "./prompt-queue.mjs"
+import { sameAttachments } from "./upload-rules.mjs"
 
 export function sameOwner(entry, route, page) {
   return receiptOwner(route, page)(entry)
@@ -63,14 +64,32 @@ export class QueuedDeliveries {
     book.pending.set(entry.ticket, entry)
   }
 
-  changed(route, plan, result) {
-    const entry = this.#sessions.get(route.id)?.pending.get(plan.row.id)
-    if (entry?.route !== route) return
+  #match(route, row, page) {
+    const entry = this.#sessions.get(route.id)?.pending.get(row.id)
+    if (entry?.route !== route || !sameOwner(entry, route, page) || !sameAgent(entry, page.session))
+      return undefined
+    if (entry.body.text !== row.text || !sameAttachments(entry.body.attachments, row.attachments))
+      return undefined
+    return entry
+  }
+
+  owns(route, row, page) {
+    return !!this.#match(route, row, page)
+  }
+
+  changed(route, plan, result, page) {
+    const entry = this.#match(route, plan.row, page)
+    if (!entry) return false
     if (plan.action === "delete") this.settle(entry, "removed")
     if (plan.action === "now" && result.delivered === "steered") entry.accepted = "steered"
-    if (plan.action === "edit" && entry.body.text === plan.row.text) {
-      entry.body = Object.freeze({ ...entry.body, text: plan.body.text })
+    if (plan.action === "edit") {
+      const updated = { ...entry.body, text: plan.body.text }
+      if (result.attachments?.length) updated.attachments = structuredClone(result.attachments)
+      else delete updated.attachments
+      entry.body = Object.freeze(updated)
+      return true
     }
+    return false
   }
 
   settle(entry, result) {
