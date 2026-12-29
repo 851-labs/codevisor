@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct ChatDraft {
+    skills: Option<SkillCursor> = .None
     question: QuestionDraft = QuestionDraft {}
     route: str
     workspace: str = ""
@@ -103,6 +104,9 @@ fn chat_dock_layout(s: State, route: str, width: f32, mut v: ui.View<Msg>, tiled
     let find = if !passive && find_open(s) { CHAT_FIND_SPACE } else { 0.0 }
     let room = pane_room(s, v.height(), passive) - composer_height(layout) - bottom - link - CHAT_MIN_READING - find
     let queue = queue_height(s, route, room)
+    if !passive && queue == 0.0 && layout.width >= 192.0 {
+        layout.skills = skill_menu(s, index, room)
+    }
     .Some(ChatDock { index, layout: move layout, bottom, passive, queue })
 }
 

@@ -22,6 +22,7 @@ fn main_allows(s: State, msg: Msg) -> bool {
 }
 
 fn composition_blocks(m: Msg) -> bool {
+    if m is .Skill { return true }
     if m is .Question { action } { return !(action.input is .Edit) }
     if m is .CloseWindow || m is .Queue || m is .MoveQueue || m is .TurnQuestion || m is .PasteDraft || m is .Recall || m is .Recover || m is .KeepEdit { return true }
     if m is .DraftKey { key, .. } {

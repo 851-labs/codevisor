@@ -1,0 +1,45 @@
+namespace codevisor
+
+fn bind_skill_keys(s: State, menu: SkillMenu, mut v: ui.View<Msg>) {
+    let .Some(page) = s.reader.reply else { return }
+    let key = menu.cursor.key
+    let active = page.skills[menu.matches[menu.cursor.selected]].invocation
+    v.on_key(.Up, ui.Mods {}, .Skill { key, action: .Previous })
+    v.on_key(.Down, ui.Mods {}, .Skill { key, action: .Next })
+    v.on_key(.Escape, ui.Mods {}, .Skill { key, action: .Dismiss })
+    v.on_key(.Enter, ui.Mods {}, .Skill { key, action: .Insert { invocation: active.clone() } })
+}
+
+fn skill_choices(s: State, menu: SkillMenu, width: f32, mut v: ui.View<Msg>) {
+    let .Some(page) = s.reader.reply else { return }
+    let key = menu.cursor.key
+    let selected = menu.cursor.selected
+    let first = if selected < menu.rows { 0u64 } else { selected + 1 - menu.rows }
+    let style = v.style(queued_surface(s, menu.height(), v))
+    let pad = ui.Insets.xy(6.0, 6.0)
+    v.col("skills", ui.Box { h: .Fixed(menu.height()), pad, style }) { mut v =>
+        for i in first..first + menu.rows {
+            let skill = page.skills[menu.matches[i]]
+            let highlight = selection(s.colors, mut v, i == selected)
+            let inset = ui.Insets.xy(10.0, 0.0)
+            v.row(skill.invocation, ui.Box { h: .Fixed(SKILL_ROW), pad: inset, align: .Center, style: highlight }) { mut v =>
+                v.on_click(.Skill { key, action: .Insert { invocation: skill.invocation.clone() } })
+                let name = if skill.hint.is_empty() { skill.invocation.clone() } else { "${skill.invocation}. ${skill.hint}" }
+                describe_choice(mut v, name, i == selected)
+                let source = !skill.source.is_empty() && width >= 320.0
+                let available = width - if source { 112.0 } else { 32.0 }
+                v.col("words", ui.Box { w: .Fixed(available), h: .Fill, justify: .Center, gap: 2.0 }) { mut v =>
+                    truncated(mut v, "name", skill.invocation, 13.0, ui.FACE_SEMIBOLD, available, s.colors.primary)
+                    if !skill.hint.is_empty() {
+                        truncated(mut v, "hint", skill.hint, 12.0, ui.FACE_REGULAR, available, s.colors.secondary)
+                    }
+                }
+                if source {
+                    v.space()
+                    label(mut v, "source", skill.source, 11.0, ui.FACE_REGULAR, s.colors.muted)
+                }
+            }
+        }
+    }
+    v.spacer("after-skills", .Fill, .Fixed(QUEUE_GAP))
+}
