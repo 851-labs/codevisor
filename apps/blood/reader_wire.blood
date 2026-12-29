@@ -1,0 +1,69 @@
+namespace codevisor
+
+fn packet(limit: u64) -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let data = std.bytes.Bytes.new()
+    while data.len() < limit {
+        let count = std.sys.Stdio.read_in_max(mut data, limit - data.len())?
+        if count == 0 { return data.to_str()? }
+        if data.byte(data.len() - 1) == 10u8 { return data.to_str()? }
+    }
+    ""
+}
+
+fn query(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let bytes = std.bytes.of_str("${route}\n")
+    std.sys.Stdio.write_out(bytes)?
+    std.json.decode<Reply>(packet(1048576)?)?
+}
+
+const STAGE_PNG: str = "@stage-png"
+const PASTED_PNG_LIMIT: u64 = 32 * 1024 * 1024
+
+fn stage_png(images: std.sync.Receiver<Vec<u8>>) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let .Ok(png) = images.try_recv() else { return Reply { route: "@stage", ok: false } }
+    if png.is_empty() || png.len() > PASTED_PNG_LIMIT { return Reply { route: "@stage", ok: false } }
+    std.sys.Stdio.write_out(std.bytes.of_str("${STAGE_PNG}:${png.len()}\n"))?
+    std.sys.Stdio.write_out(png.view_of())?
+    std.json.decode<Reply>(packet(1048576)?)?
+}
+
+fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>, images: std.sync.Receiver<Vec<u8>>) needs { std.sys.Stdio } {
+    loop {
+        let route = requests.recv() ?? ""
+        if route.is_empty() { break }
+        if route == STAGE_PNG {
+            let staged = stage_png(images) ?? Reply { route: "@stage", ok: false }
+            let _ = replies.send(move staged)
+            continue
+        }
+        if route.starts_with("@copy-picture:") || route.starts_with("@workspace-original:") {
+            let copy = load_export_bytes(route) ?? Reply { route: "@copy-picture", ok: false }
+            let _ = replies.send(move copy)
+            continue
+        }
+        let prefix = "@workspace-picture:"
+        if route.starts_with("@picture:") || route.starts_with(prefix) {
+            let picture = load_picture(route) ?? Reply { route: "@picture", ok: false }
+            if route.starts_with(THUMBNAIL_REQUEST) { picture.route = route.clone() }
+            if route.starts_with(prefix) { picture.route = route[prefix.len()..route.len()].clone() }
+            let _ = replies.send(move picture)
+            continue
+        }
+        let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
+            else if route.starts_with("@project-star:") { "@project-star" }
+            else if route.starts_with("@preferences:") { "@preferences" }
+            else if route.starts_with("@pin:") { "@pin" }
+            else if route.starts_with("@attention:") { "@attention" }
+            else if route.starts_with("@add-project:") { "@add-project" }
+            else if route.starts_with("@bot-form:") { "@bot-form" }
+            else if route.starts_with("@rename:") { "@rename" }
+            else if route.starts_with("@archive:") { "@archive" }
+            else if route.starts_with("@save-source:") { "@save-source" }
+            else if route.starts_with("@save-workspace-picture:") { "@save-workspace-picture" }
+            else if route.starts_with("@save-picture:") { "@save-picture" }
+            else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
+        let reason = if fallback == "@bot-form" || fallback == "@add-project" { "unconfirmed" } else { "" }
+        let reply = query(route) ?? Reply { route: move fallback, ok: false, reason: reason.clone() }
+        let _ = replies.send(move reply)
+    }
+}

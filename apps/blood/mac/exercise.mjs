@@ -148,6 +148,22 @@ async function exerciseSession(stdin, reader, mode, fixture) {
   assert.equal(chat.ok, true)
   assert.equal(chat.lines.length, 2)
 
+  write("@stage-png:" + fixture.photo.bytes.length)
+  stdin.write(fixture.photo.bytes)
+  const pasted = await reader.json("clipboard image")
+  if (mode === "read-only") {
+    assert.deepEqual(pasted, { route: "@stage", ok: false })
+  } else {
+    assert.equal(pasted.route, "@stage")
+    assert.equal(pasted.ok, true)
+    assert.match(pasted.asset.id, uuid)
+    assert.match(pasted.asset.name, /^Pasted image .+\.png$/)
+    assert.equal(pasted.asset.rgba, pixels.toString("base64"))
+    await picture("@picture:draft:" + pasted.asset.id)
+    const retired = await request("@stage", { path: "", release: pasted.asset.id })
+    assert.deepEqual(retired, { route: "@stage", ok: true })
+  }
+  checkNoWrites(fixture)
   const selection = { path: fixture.photo.path, release: "" }
   if (mode === "read-only") return checkReadOnly(request, chat, selection)
   return checkInteractive(request, picture, chat, selection, fixture)

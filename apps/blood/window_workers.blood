@@ -18,16 +18,27 @@ fn WindowPort.close<Request: std.Portable, Response: std.Portable>(move port: Wi
     std.sync.Sink.release(move outgoing)
 }
 
-fn start_reader(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Stdio } {
-    let port = window_port(requests, replies)
-    let start = std.sys.Thread.spawn<WindowPort<str, Reply>, ()>(move port, std.sys.Thread.Options {}, |move io| {
-        defer WindowPort.close(move io)
-        receive(io.incoming, io.outgoing)
+linear struct ReaderPort {
+    io: WindowPort<str, Reply>
+    images: std.sync.Receiver<Vec<u8>>
+}
+
+fn ReaderPort.close(move port: ReaderPort) {
+    let ReaderPort { io, images } = move port
+    WindowPort.close(move io)
+    std.sync.Receiver.release(move images)
+}
+
+fn start_reader(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, images: std.sync.Channel<Vec<u8>>) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Stdio } {
+    let port = ReaderPort { io: window_port(requests, replies), images: images.with_receiver(|r| { r.share() }) }
+    let start = std.sys.Thread.spawn<ReaderPort, ()>(move port, std.sys.Thread.Options {}, |move reader| {
+        defer ReaderPort.close(move reader)
+        receive(reader.io.incoming, reader.io.outgoing, reader.images)
     })
     match move start {
         .Ok(thread) => .Some(move thread)
         .Err(error) => {
-            WindowPort.close(move error.arg)
+            ReaderPort.close(move error.arg)
             .None
         }
     }

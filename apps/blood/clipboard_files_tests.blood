@@ -1,0 +1,126 @@
+namespace codevisor
+
+priv fn paste_target(s: State) -> DraftLine {
+    DraftLine { target: .None, revision: s.draft.doc.rev(), start: 0, end: s.draft.value().len() }
+}
+
+priv fn paste_bytes() -> Vec<u8> {
+    [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8, 0u8, 255u8]
+}
+
+test "draft paste keeps text, caret and owner while the clipboard attachment stages behind a release" {
+    provide { ui.desktop.Host.Memory } {
+        let s = picker_sample()
+        s.draft.select(2, 7)
+        s.attachments.enabled = true
+        let images = std.sync.Channel.new<Vec<u8>>(1)
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        defer std.sync.Channel.release(move images)
+        let cmds = ui.Cmds.new<Msg>()
+        let line = paste_target(s)
+        ui.desktop.MemoryDesktopCtrl.set_clipboard_png(.Some(paste_bytes()))
+        s.attachments.release.push("old")
+        assert paste_attachments(mut s, line, images)
+        assert s.draft.value() == "Keep this" && s.draft.selected() == "ep th"
+        assert preparing_files(s, .None) && s.attachments.warning.is_empty()
+        stage_tick(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(retire) && retire.starts_with("@stage:") && retire.contains("old")
+        assert s.attachments.pending && s.attachments.retiring
+        assert replies.try_send(Reply { route: "@stage", ok: true }) is .Ok
+        stage_tick(mut s, requests, replies, true, mut cmds)
+        assert requests.try_recv() is .Ok(first) && first == "@stage-png"
+        assert images.try_recv() is .Ok(bytes) && bytes == paste_bytes()
+        assert paste_attachments(mut s, line, images)
+        assert images.try_recv() is .Err && !s.attachments.warning.is_empty()
+        s.drafts.push(ChatDraft { route: "other" })
+        s.active_draft = .Some(0)
+        let card = SelectedFile { id: "png", name: "Pasted image.png" }
+        assert replies.try_send(Reply { route: "@stage", ok: true, asset: .Some(move card) }) is .Ok
+        stage_tick(mut s, requests, replies, true, mut cmds)
+        assert !s.attachments.pending && s.attachments.batch is .None
+        assert s.draft.files.len() == 1 && s.draft.files[0] == "png"
+        assert s.drafts[0].field.files.is_empty() && requests.try_recv() is .Err
+        assert s.draft.selected() == "ep th"
+    }
+}
+
+test "draft paste defers to text unless an editable connected draft accepts clipboard data" {
+    provide { ui.desktop.Host.Memory } {
+        let s = picker_sample()
+        let images = std.sync.Channel.new<Vec<u8>>(1)
+        defer std.sync.Channel.release(move images)
+        let line = paste_target(s)
+        s.attachments.enabled = true
+        assert !paste_attachments(mut s, line, images)
+        ui.desktop.MemoryDesktopCtrl.set_clipboard_png(.Some(paste_bytes()))
+        s.attachments.enabled = false
+        assert !paste_attachments(mut s, line, images)
+        s.attachments.enabled = true
+        s.demonstration = true
+        assert !paste_attachments(mut s, line, images)
+        s.demonstration = false
+        s.menu = .Models
+        assert !paste_attachments(mut s, line, images)
+        s.menu = .Closed
+        s.draft.insert("!")
+        assert !paste_attachments(mut s, line, images)
+        assert images.try_recv() is .Err && s.attachments.batch is .None
+        assert s.attachments.warning.is_empty()
+    }
+}
+
+test "draft paste gives file URLs priority and limits the batch to available attachment slots" {
+    provide { ui.desktop.Host.Memory } {
+        let s = picker_sample()
+        s.attachments.enabled = true
+        let images = std.sync.Channel.new<Vec<u8>>(1)
+        defer std.sync.Channel.release(move images)
+        ui.desktop.MemoryDesktopCtrl.set_clipboard_png(.Some(paste_bytes()))
+        ui.desktop.MemoryDesktopCtrl.set_clipboard_files(["/private/one.png", "/private/two.md"])
+        for i in 0..9 { s.draft.files.push("file-${i}") }
+        let line = paste_target(s)
+        assert paste_attachments(mut s, line, images)
+        assert !s.attachments.warning.is_empty() && images.try_recv() is .Err
+        assert s.attachments.batch is .Some(b) && !b.choose && b.paths.len() == 1
+        assert stage_command(s.attachments) is .Some(c) && c.path == "/private/one.png"
+        s.attachments.pending = true
+        let card = SelectedFile { id: "ten", name: "one.png" }
+        staged_result(mut s, Reply { route: "@stage", ok: true, asset: .Some(move card) })
+        assert paste_attachments(mut s, line, images)
+        assert !s.attachments.warning.is_empty() && s.draft.files.len() == 10
+        assert s.attachments.batch is .None && images.try_recv() is .Err
+    }
+}
+
+test "draft paste writes one length-prefixed image through the reader without trailing data" {
+    provide { std.sys.Stdio.Capture } {
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        let images = std.sync.Channel.new<Vec<u8>>(1)
+        defer std.sync.Channel.release(move images)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let port = window_port(requests, replies)
+        defer WindowPort.close(move port)
+        let pngs = images.with_receiver(|r| { r.share() })
+        defer std.sync.Receiver.release(move pngs)
+        let empty = stage_png(pngs) ?? Reply { route: "", ok: true }
+        assert !empty.ok && empty.route == "@stage"
+        assert std.sys.Stdio.CaptureControl.stdout_bytes().is_empty()
+        std.sys.Stdio.CaptureControl.feed_text("{\"route\":\"@stage\",\"ok\":true}\n")
+        assert images.try_send(paste_bytes()) is .Ok
+        assert requests.try_send("@stage-png") is .Ok
+        requests.close()
+        receive(port.incoming, port.outgoing, pngs)
+        let response = replies.try_recv()
+        assert response is .Ok(r) && r.ok && r.route == "@stage"
+        let written = std.sys.Stdio.CaptureControl.stdout_bytes()
+        let prefix = std.bytes.of_str("@stage-png:10\n")
+        assert written.len() == prefix.len() + paste_bytes().len()
+        for i in 0..prefix.len() { assert written[i] == prefix[i] }
+        for i in 0..10 { assert written[prefix.len() + i] == paste_bytes()[i] }
+    }
+}

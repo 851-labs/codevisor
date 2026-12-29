@@ -20,6 +20,7 @@ struct FileBatch {
     index: u64 = 0
     choose: bool = true
     images: bool = false
+    clipboard: bool = false
 }
 
 struct Attachments {

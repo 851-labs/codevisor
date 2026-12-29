@@ -8,7 +8,9 @@ test "a denied reader releases both endpoints before the window opens" {
         let replies = std.sync.Channel.new<Reply>(1)
         defer std.sync.Channel.release(move requests)
         defer std.sync.Channel.release(move replies)
-        let reader = start_reader(requests, replies)
+        let images = std.sync.Channel.new<Vec<u8>>(1)
+        defer std.sync.Channel.release(move images)
+        let reader = start_reader(requests, replies, images)
         assert reader is .None
         stop_worker(move reader, requests, replies)
         assert requests.is_closed() && replies.is_closed()
@@ -34,7 +36,9 @@ test "an idle reader can receive a request and finish after the input stream end
         let replies = std.sync.Channel.new<Reply>(1)
         defer std.sync.Channel.release(move requests)
         defer std.sync.Channel.release(move replies)
-        let reader = start_reader(requests, replies)
+        let images = std.sync.Channel.new<Vec<u8>>(1)
+        defer std.sync.Channel.release(move images)
+        let reader = start_reader(requests, replies, images)
         assert reader is .Some
         assert requests.try_send("@models") is .Ok
         let response = replies.recv_timeout(WINDOW_WORKER_TEST_TIMEOUT_NS)
@@ -51,7 +55,9 @@ test "closing a window releases a reader blocked behind an unread reply" {
         defer std.sync.Channel.release(move requests)
         defer std.sync.Channel.release(move replies)
         assert replies.try_send(Reply { route: "unread", ok: false }) is .Ok
-        let reader = start_reader(requests, replies)
+        let images = std.sync.Channel.new<Vec<u8>>(1)
+        defer std.sync.Channel.release(move images)
+        let reader = start_reader(requests, replies, images)
         assert reader is .Some
         assert requests.send("first") is .Ok
         assert requests.send("second") is .Ok
