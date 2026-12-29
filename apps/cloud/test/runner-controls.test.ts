@@ -1,19 +1,22 @@
 import { toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
-import { expect, it, onTestFinished } from "vitest"
+import { expect, it } from "vitest"
 
-import { nextCommand, sessionClient, uploadEvents } from "./chat-command-test-support.js"
-import { connectMachine, devLogin } from "./cloud-test-support.js"
+import {
+  connectChatMachine,
+  nextCommand,
+  sessionClient,
+  uploadEvents
+} from "./chat-command-test-support.js"
+import { devLogin } from "./cloud-test-support.js"
 
 it("restores the assigned runner's current mode and goal from committed events", async () => {
   const token = await devLogin()
-  const machine = await connectMachine(token, "controls")
-  onTestFinished(() => machine.socket.close())
+  const machine = await connectChatMachine(token, "controls")
   const { id, call, request, session, project } = sessionClient(machine)
   await call("open", { session, project })
   await call("config", { configId: "effort", value: "high" })
 
-  const other = await connectMachine(token, "other runner")
-  onTestFinished(() => other.socket.close())
+  const other = await connectChatMachine(token, "other runner")
   expect((await sessionClient(other, id).request("controls")).status).toBe(404)
   expect((await request("controls", undefined, toBase64Url(new Uint8Array(32)))).status).toBe(403)
   expect(await call("controls")).toMatchObject({ hasHistory: false, modeId: null, goal: null })

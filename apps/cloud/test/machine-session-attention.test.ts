@@ -1,14 +1,19 @@
 import { TranscriptPage } from "@codevisor/api"
 import { Schema } from "effect"
-import { expect, it, onTestFinished } from "vitest"
+import { expect, it } from "vitest"
 
-import { finishTurn, sessionClient, uploadEvents } from "./chat-command-test-support.js"
-import { connectApp, connectMachine, devLogin } from "./cloud-test-support.js"
+import {
+  connectChatMachine,
+  connectChatApp,
+  finishTurn,
+  sessionClient,
+  uploadEvents
+} from "./chat-command-test-support.js"
+import { devLogin } from "./cloud-test-support.js"
 
 const openChat = async () => {
   const token = await devLogin()
-  const machine = await connectMachine(token, "attention")
-  onTestFinished(() => machine.socket.close())
+  const machine = await connectChatMachine(token, "attention")
   const client = sessionClient(machine)
   await client.call("open", { session: client.session, project: client.project })
   return { ...client, machine, token }
@@ -117,8 +122,7 @@ it("clears plan approval without losing the plan or the manual unread mark and r
   expect(before.pendingPlanApproval).toBe(true)
   expect(before.items).toHaveLength(1)
 
-  const app = await connectApp(token)
-  onTestFinished(() => app.socket.close())
+  const app = await connectChatApp(token)
   const revision = before.eventCursor + 1
   const cleared = {
     id,

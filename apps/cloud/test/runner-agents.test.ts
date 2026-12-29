@@ -1,12 +1,12 @@
-import { expect, it, onTestFinished } from "vitest"
+import { expect, it } from "vitest"
 
 import {
+  connectChatMachine,
   finishTurn,
   nextCommand,
   sessionClient,
   uploadEvents
 } from "./chat-command-test-support.js"
-import { connectMachine } from "./cloud-test-support.js"
 import { agent, setupRunnerAgents, start } from "./runner-agent-test-support.js"
 
 it("starts a Claude child on the same runner and routes follow-ups to only that child", async () => {
@@ -68,8 +68,7 @@ it("starts a Claude child on the same runner and routes follow-ups to only that 
     project: parent.project
   })
   expect((await other.request("agents", status)).status).toBe(404)
-  const foreign = await connectMachine(token, "stranger")
-  onTestFinished(() => foreign.socket.close())
+  const foreign = await connectChatMachine(token, "stranger")
   const stranger = sessionClient(foreign, agentId)
   expect((await stranger.request("claude-token", {})).status).toBe(404)
   expect((await finishTurn(machine, agentId)).ok).toBe(true)
