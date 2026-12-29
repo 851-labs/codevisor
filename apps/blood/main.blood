@@ -328,17 +328,20 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     let inset: f32 = if visible { sidebar_width(s, width) } else { 0.0 }
     let detail: f32 = if inspector { inspector_width(s, width) } else { 0.0 }
     let main_width = width - inset - detail
-    let root = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
+    let surface = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
+    let (root, pane) = if visible && s.backdrop.enabled() {
+        (ui.StyleId.none(), surface)
+    } else { (surface, ui.StyleId.none()) }
     v.row("content", ui.Box { h: .Fill, style: root }) { mut v =>
         if visible { sidebar(s, false, mut v) }
         if overlays_chat(s) {
-            v.stack("main", ui.Box.fill()) { mut v =>
+            v.stack("main", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
                 center(s, visible, main_width, height, mut v, .Overlay)
                 header(s, visible, main_width, mut v, .Overlay)
                 if s.titlebar.scrolled { chat_separator(s, mut v) }
             }
         } else {
-            v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.col("main", ui.Box { h: .Fill, align: .Center, style: pane }) { mut v =>
                 sidebar_warning(s, main_width, mut v)
                 center(s, visible, main_width, height, mut v)
             }
