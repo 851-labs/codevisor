@@ -176,3 +176,6 @@
 [submodule ".repos/miso"]
 	path = .repos/miso
 	url = https://github.com/851-labs/miso.git
+[submodule ".repos/giftapfel"]
+	path = .repos/giftapfel
+	url = https://github.com/851-labs/giftapfel.git
