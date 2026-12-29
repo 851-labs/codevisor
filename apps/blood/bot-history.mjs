@@ -1,4 +1,5 @@
 import { insertBotEvents } from "./bot-events.mjs"
+import { projectTables } from "./markdown-table.mjs"
 import { validId } from "./records.mjs"
 
 export function botHistory(route, page, now = new Date(), events = []) {
@@ -167,7 +168,7 @@ function validName(name) {
 
 function projectLine({ id, sender, text: raw, attachments = [] }) {
   const fileIds = verifiedFileIds(attachments)
-  const text = readableText(raw, fileIds, sender === "notice")
+  const text = readableText(raw, fileIds, sender)
   const line = { user: sender === "user", text: preview(text), message: id }
   if (sender === "notice") line.notice = true
   if (attachments.length) line.files = attachments.map(({ name }) => fileLabel(name, fileIds))
@@ -189,7 +190,7 @@ const address =
 const uuid = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/gi
 const attachmentOrigin = "https://attachments.codevisor.invalid/"
 
-function readableText(raw, fileIds, notice) {
+function readableText(raw, fileIds, sender) {
   const source = raw.replace(/\r\n?/g, "\n")
   if (/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(source.replace(/[\n\t]/g, "")))
     throw new Error("Invalid bot message characters")
@@ -197,16 +198,32 @@ function readableText(raw, fileIds, notice) {
   const quoted = source.replace(quote, quoteText)
   if (/<\/?codevisor-/i.test(quoted)) throw new Error("Invalid bot message markup")
 
-  const text = quoted
-    .replace(link, (markup, label, target) => {
-      const image = markup.startsWith("!") && embeddedFile(target, fileIds)
-      if (image) return ""
-      return label || "Link"
-    })
+  const notice = sender === "notice"
+  const framed = sender === "bot" ? frameImageTables(quoted, fileIds) : quoted
+  const text = readableLinks(framed, fileIds)
     .replace(address, (value) => (notice ? addressLabel(value) : plainAddress(value)))
     .trim()
   if (text.includes("](")) throw new Error("Invalid bot message link")
   return withoutIds(notice ? text.replace(uuid, "…") : text, fileIds)
+}
+
+function frameImageTables(text, fileIds) {
+  if (!fileIds.size || !text.includes("![") || !text.includes("|")) return text
+
+  let emptied = false
+  const framed = projectTables(text, (cell) => {
+    if (!cell.startsWith("![") || readableLinks(cell, fileIds).trim()) return cell
+    emptied = true
+    return ""
+  })
+  return emptied ? framed : text
+}
+
+function readableLinks(text, fileIds) {
+  return text.replace(link, (markup, label, target) => {
+    if (markup.startsWith("!") && embeddedFile(target, fileIds)) return ""
+    return label || "Link"
+  })
 }
 
 function quoteText(_, body) {

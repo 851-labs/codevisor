@@ -108,15 +108,28 @@ fn transcript_matches(lines: Vec<Line>, query: str) -> Vec<FindHit> {
                         results.push(FindHit { row, message, block, part: i, span, role: part.kind })
                     }
                 }
+            } else if part.kind is .Table {
+                let .Some(table) = part.table else { continue }
+                for i in 0..table.cells.len() {
+                    for span in finder.inline_ranges(table.cells[i]) {
+                        let table_row = (i / table.alignments.len()).to_u32()
+                        results.push(FindHit { row, message, block, part: i, table_row, span, role: part.kind })
+                    }
+                }
             } else {
-                let rendered = visible_text(part.text, inline_runs(part.text))
-                for span in finder.ranges(rendered) {
+                for span in finder.inline_ranges(part.text) {
                     results.push(FindHit { row, message, block, span, role: part.kind })
                 }
             }
         }
     }
     move results
+}
+
+priv fn FindWindow.inline_ranges(mut finder: FindWindow, text: str) -> Vec<FindRange> {
+    if text.is_empty() { return [] }
+    let rendered = visible_text(text, inline_runs(text))
+    finder.ranges(rendered)
 }
 
 fn hit_for_row(hits: Vec<FindHit>, row: u64) -> u64 {

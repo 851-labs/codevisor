@@ -2,7 +2,7 @@ namespace codevisor
 
 priv const SIDEBAR_TEST_REFLOW: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
 
-priv fn SidebarTest.exposed_row(app: SidebarTest, id: ui.Id) -> ui.Rect {
+fn SidebarTest.exposed_row(app: SidebarTest, id: ui.Id) -> ui.Rect {
     let .Some(node) = app.scene.slab.v.decl.find(id) else { assert false; return ui.Rect.zero() }
     ui.engine.clip_to(app.scene.slab.shown.clip[node.to_u64()], app.rect(id))
 }

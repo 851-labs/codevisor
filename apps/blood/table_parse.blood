@@ -1,0 +1,141 @@
+namespace codevisor
+
+struct ParsedTable {
+    table: MarkdownTable
+    next: u64
+}
+
+priv const TABLE_MAX_COLUMNS: u64 = 32
+priv const TABLE_MAX_CELLS: u64 = 2_048
+priv const TABLE_MAX_BYTES: u64 = 65_536
+
+fn parse_table(lines: Vec<str>, header: u64, remaining: u64 = TABLE_MAX_CELLS) -> Option<ParsedTable> {
+    if header >= lines.len() || lines.len() - header < 2 { return .None }
+    let bytes = lines[header].len() + 1 + lines[header + 1].len()
+    if bytes > TABLE_MAX_BYTES || !lines[header].contains("|") { return .None }
+
+    let alignments = table_separator(lines[header + 1])
+    let width = alignments.len()
+    if width == 0 || width > remaining { return .None }
+    let cells = table_fields(table_data_line(lines[header]))
+    if cells.len() != width { return .None }
+
+    let next = header + 2
+    while next < lines.len() {
+        let line = table_data_line(lines[next])
+        if line.is_empty() { break }
+        if lines[next].len() > TABLE_MAX_BYTES { return .None }
+        let row = table_fields(line)
+        if row.is_empty() { break }
+        if row.len() > TABLE_MAX_COLUMNS { return .None }
+        if next + 1 < lines.len() && table_separator(lines[next + 1]).len() == row.len() { break }
+
+        bytes += 1 + lines[next].len()
+        if bytes > TABLE_MAX_BYTES || cells.len() + width > remaining { return .None }
+        if row.len() > width { row.truncate(width) }
+        if row.len() < width {
+            row.reserve(width - row.len())
+            while row.len() < width { row.push("") }
+        }
+        cells.append_move(move row)
+        next += 1
+    }
+    let table = MarkdownTable { alignments: move alignments, cells: move cells }
+    .Some(ParsedTable { table: move table, next })
+}
+
+priv fn trim_table_line(raw: str) -> view str from { raw } {
+    if !raw.contains("|") || raw.contains("\r") { return "" }
+    let indent = leading(raw, ' ')
+    if indent > 3 || raw.byte(indent) == 9u8 { return "" }
+    std.text.trim_view(raw)
+}
+
+priv fn table_data_line(raw: str) -> view str from { raw } {
+    let line = trim_table_line(raw)
+    if line.is_empty() || fence_width(line) > 0 || line.starts_with(">") { return "" }
+    let hashes = leading(line, '#')
+    if hashes > 0 && hashes <= 6 && hashes < line.len() && source_space(line.byte(hashes)) { return "" }
+    if table_list_item(line) { return "" }
+    line
+}
+
+priv fn table_list_item(line: str) -> bool {
+    let longest_marker = 10u64
+    for i in 1..std.num.min(line.len(), longest_marker + 1) {
+        let ch = line.byte(i)
+        if ch == ' ' { return list_mark(line) > 0 }
+        if ch == 9u8 { return list_mark("${line[0..i]} ") > 0 }
+    }
+    false
+}
+
+priv fn table_separator(raw: str) -> Vec<TableAlignment> {
+    if raw.len() > TABLE_MAX_BYTES || !raw.contains("-") { return [] }
+    let line = trim_table_line(raw)
+    if line.is_empty() { return [] }
+    for i in 0..line.len() {
+        let ch = line.byte(i)
+        if ch != '|' && ch != '-' && ch != ':' && !source_space(ch) { return [] }
+    }
+    let fields = table_fields(line)
+    if fields.len() > TABLE_MAX_COLUMNS { return [] }
+    let alignments = Vec.new<TableAlignment>()
+    for field in fields {
+        let .Some(alignment) = parse_table_alignment(field) else { return [] }
+        alignments.push(alignment)
+    }
+    move alignments
+}
+
+priv fn parse_table_alignment(field: str) -> Option<TableAlignment> {
+    let left = field.starts_with(":")
+    let right = field.ends_with(":")
+    let start = if left { 1u64 } else { 0u64 }
+    let dashes = leading(field[start..], '-')
+    let end = if right { field.len() - 1 } else { field.len() }
+    if dashes == 0 || start + dashes != end { return .None }
+    if left && right { return .Some(.Center) }
+    if right { return .Some(.Right) }
+    .Some(.Left)
+}
+
+priv fn table_fields(line: str) -> Vec<str> {
+    let fields = Vec.new<str>()
+    let ends = inline_code_ends(line)
+    let start = 0u64
+    let at = 0u64
+    while at < line.len() {
+        let ch = line.byte(at)
+        let next = std.text.cluster_in(line, at, line.len()).end
+        if next != at + 1 { at = next; continue }
+        if ch == 92u8 { at = escaped_end(line, next); continue }
+        if ch == 96u8 && ends[at] > 0 { at = ends[at]; continue }
+        if ch == '|' {
+            if at > 0 { fields.push(unescape_table_cell(line[start..at])) }
+            if fields.len() > TABLE_MAX_COLUMNS { return move fields }
+            start = next
+        }
+        at = next
+    }
+    if start > 0 && start < line.len() { fields.push(unescape_table_cell(line[start..])) }
+    move fields
+}
+
+priv fn unescape_table_cell(raw: str) -> str {
+    let text = std.text.trim_view(raw)
+    if !text.contains("\\|") { return text.to_owned() }
+    let cell = ""
+    let start = 0u64
+    let i = 0u64
+    while i + 1 < text.len() {
+        if text.byte(i) != 92u8 { i += 1; continue }
+        if text.byte(i + 1) == '|' {
+            cell.push(text[start..i])
+            start = i + 1
+        }
+        i += 2
+    }
+    cell.push(text[start..])
+    move cell
+}

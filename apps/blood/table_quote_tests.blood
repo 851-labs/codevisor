@@ -1,0 +1,154 @@
+namespace codevisor
+
+test "a table quote reveals a distant last column once and preserves manual panning through expiry" {
+    let key = std.text.repeat("a", 192)
+    expect_distant_table_quote("| ${key} | target |", "other")
+}
+
+test "a table quote reveals the suffix of an unbreakable token even when the column extends farther" {
+    let prefix = std.text.repeat("b", 192)
+    expect_distant_table_quote("| item | ${prefix}target |", "${prefix}${prefix}")
+}
+
+test "a visible table quote highlights the text without moving the table or history" {
+    let wide = std.text.repeat("c", 192)
+    for extra in ["", "\n| next | ${wide} |"] {
+        let app = table_quote_scene("| item | target |${extra}")
+        let marked = table_quote_cell(1)
+        let before = work_rect(app.scene, marked)
+        let scroll = app.scene.scroll_of(history_id("chat"))
+
+        app.open_table_quote()
+        let _ = app.visible_table_quote(marked)
+        assert app.state.fence_offsets.is_empty()
+        assert work_rect(app.scene, marked) == before
+        assert app.scene.scroll_of(history_id("chat")) == scroll
+    }
+}
+
+priv fn expect_distant_table_quote(values: str, other: str) {
+    let row = 24u64
+    let earlier = std.text.repeat("| key | value |\n", row - 1)
+    let later = std.text.repeat("\n| key | value |", 16)
+    let app = table_quote_scene("${earlier}${values}\n| next | ${other} |${later}")
+    let marked = table_quote_cell(row)
+    let table = work_rect(app.scene, quoted_table_id())
+    let before = work_rect(app.scene, marked.index(0).child("run-0"))
+    let history = history_id("chat")
+    let bottom = app.scene.scroll_of(history)
+    assert before.bottom() < app.table_quote_port().y
+    assert before.right() - table_quote_width() > table.right()
+
+    app.open_table_quote()
+    let mark = app.visible_table_quote(marked)
+    let scroll = app.scene.scroll_of(history)
+    assert scroll > 0.0 && scroll < bottom
+    assert app.state.fence_offsets.len() == 1
+    let revealed = app.state.fence_offsets[0].offset
+    assert revealed > table.w
+
+    let x = mark.x + mark.w * 0.5
+    let y = mark.y + mark.h * 0.5
+    app.input(.Move { x, y })
+    app.input(.Wheel { x, y, dx: -table.w, dy: 0.0, precise: true })
+    let manual = work_rect(app.scene, marked)
+    assert app.state.fence_offsets.len() == 1
+    let offset = app.state.fence_offsets[0].offset
+    assert offset > 0.0 && (revealed - offset - table.w).abs() < 0.01
+
+    app.at(1599)
+    let .Some(moved) = table_quote_mark(app.scene, marked) else { assert false; return }
+    assert moved.x > table.right() && (moved.x - mark.x - table.w).abs() < 0.01
+    assert work_rect(app.scene, marked) == manual && app.scene.scroll_of(history) == scroll
+
+    app.at(1600)
+    assert app.state.highlight is .None && table_quote_mark(app.scene, marked) is .None
+    assert app.state.fence_offsets.len() == 1 && app.state.fence_offsets[0].offset == offset
+    assert work_rect(app.scene, marked) == manual && app.scene.scroll_of(history) == scroll
+}
+
+priv fn table_quote_scene(rows: str) -> QuoteFadeScene {
+    let source = Line { user: false, message: "grid", text: "| Key | Value |\n| --- | --- |\n${rows}" }
+    let text = "“target”"
+    let quote = QuoteMark { start: 0, end: text.len(), label: "target", source: "grid" }
+    let prompt = Line { user: true, text: move text, quotes: [move quote] }
+    let state = find_fixture(Reply { route: "chat", ok: true, lines: [move source, move prompt] })
+    let app = QuoteFadeScene { state: move state, scene: ui.Scene.new<Msg>(520.0, 510.0) }
+    app.scene.prefer(.Instant)
+    app.at(0)
+    move app
+}
+
+priv fn QuoteFadeScene.open_table_quote(mut app: QuoteFadeScene) {
+    let badge = history_id("chat").index(1).child("bubble").index(0).child("badge-0")
+    app.input(.Activate { id: badge })
+    assert app.state.highlight is .Some
+}
+
+priv fn quoted_table_id() -> ui.Id {
+    history_id("chat").index(0).child("answer").child("body").index(0).child("table")
+}
+
+priv fn table_quote_cell(row: u64) -> ui.Id {
+    quoted_table_id().child("track").index(row).index(row * 2 + 1).child("marked")
+}
+
+priv fn QuoteFadeScene.table_quote_port(app: QuoteFadeScene) -> ui.Rect {
+    chat_viewport(app.state, app.scene, work_rect(app.scene, history_id("chat")))
+}
+
+priv fn table_quote_width() -> f32 {
+    "target".len().to_f32() * ui.engine.HostText.headless().fallback_adv
+}
+
+priv fn table_quote_mark(scene: ui.Scene<Msg>, marked: ui.Id) -> Option<ui.Rect> {
+    let decl = scene.slab.v.decl
+    let .Some(first) = decl.find(marked) else { assert false; return .None }
+    let end = decl.end[first.to_u64()]
+    let mark: Option<ui.Rect> = .None
+    for paint in decl.paints {
+        if paint.node < first || paint.node >= end || !is_passage_mark(paint.mark) { continue }
+        let id = decl.id[paint.node.to_u64()]
+        assert id == marked.child("passage") && mark is .None
+        let line = work_rect(scene, id)
+        let at = paint.mark.at
+        mark = .Some(ui.Rect.new(line.x + at.x, line.y + at.y, at.w, at.h))
+    }
+    mark
+}
+
+priv fn QuoteFadeScene.visible_table_quote(app: QuoteFadeScene, marked: ui.Id) -> ui.Rect {
+    let .Some(mark) = table_quote_mark(app.scene, marked) else { assert false; return ui.Rect.zero() }
+    let line = marked.child("passage")
+    let run = line.child("run-0")
+    let text = work_rect(app.scene, run)
+    assert declared_text(app.scene, run).ends_with("target")
+    assert (mark.w - table_quote_width() - 2.0).abs() < 0.01 && mark.h == 16.0
+    assert (mark.right() - text.right() - 1.0).abs() < 0.01
+    assert (mark.y + mark.h * 0.5 - text.y - text.h * 0.5).abs() < 0.01
+
+    let slab = app.scene.slab
+    let .Some(node) = slab.v.decl.find(line) else { assert false; return ui.Rect.zero() }
+    let visible = ui.engine.clip_to(slab.shown.clip[node.to_u64()], mark)
+    assert (visible.w - mark.w).abs() < 0.01 && (visible.h - mark.h).abs() < 0.01
+    for bounds in [work_rect(app.scene, quoted_table_id()), app.table_quote_port()] {
+        assert mark.x >= bounds.x && mark.right() <= bounds.right()
+        assert mark.y >= bounds.y && mark.bottom() <= bounds.bottom()
+    }
+    assert app.painted_table_quote(mark)
+    mark
+}
+
+priv fn QuoteFadeScene.painted_table_quote(app: QuoteFadeScene, mark: ui.Rect) -> bool {
+    let slab = app.scene.slab
+    let frame = ui.engine.FrameBuffers.empty()
+    frame.ensure_for(slab.v.decl, slab.shown)
+    ui.engine.encode_gpu(slab.v.decl, slab.shown, if app.state.colors.dark { .Dark } else { .Light }, mut frame)
+    for quad in frame.quads {
+        let r = std.simd.f32x4.to_array(quad.rect)
+        if (r[0] - mark.x).abs() >= 0.01 || (r[1] - mark.y).abs() >= 0.01 { continue }
+        if (r[2] - mark.w).abs() >= 0.01 || (r[3] - mark.h).abs() >= 0.01 { continue }
+        if std.simd.f16x4.to_array(quad.fill)[3].to_f32() > 0.0 { return true }
+    }
+    false
+}

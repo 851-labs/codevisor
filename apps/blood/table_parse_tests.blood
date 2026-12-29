@@ -1,0 +1,155 @@
+namespace codevisor
+
+priv fn expect_parsed_cells(parsed: ParsedTable, next: u64, cells: Vec<str>) {
+    assert parsed.next == next
+    assert parsed.table.cells.len() == cells.len()
+    for i in 0..cells.len() { assert parsed.table.cells[i] == cells[i] }
+}
+
+test "a table starts at the supplied line and keeps raw inline text in reading order" {
+    let source = "Summary\r\n\r\n  | Name | Guide | State | Cost   \r\n--- | :--- | :---: | ---: |\r\n"
+    source.push("  **東京**\t| [Open](docs/目次.md) | 👩🏽‍💻 | `42`   \r\nAfter")
+    let normalized = std.text.replace(source, "\r\n", "\n")
+    let lines = normalized.split("\n")
+    let .Some(parsed) = parse_table(lines, 2) else { assert false; return }
+    let alignments: Vec<TableAlignment> = [.Left, .Left, .Center, .Right]
+    assert parsed.table.alignments.len() == alignments.len()
+    for i in 0..alignments.len() { assert parsed.table.alignments[i] == alignments[i] }
+    expect_parsed_cells(parsed, 5, [
+        "Name", "Guide", "State", "Cost",
+        "**東京**", "[Open](docs/目次.md)", "👩🏽‍💻", "`42`"
+    ])
+    assert lines[parsed.next] == "After"
+}
+
+test "edge pipes frame a row while empty fields and short rows keep their positions" {
+    let lines: Vec<str> = [
+        "Day | AM | PM |", "|:--|:-:|--:|",
+        "| Mon |", "Tue || 5", "|| noon ||", "Thu | 7 | 8 | ignored |", "  | Fri | 9 |   "
+    ]
+    let .Some(parsed) = parse_table(lines, 0) else { assert false; return }
+    expect_parsed_cells(parsed, 7, [
+        "Day", "AM", "PM", "Mon", "", "", "Tue", "", "5",
+        "", "noon", "", "Thu", "7", "8", "Fri", "9", ""
+    ])
+}
+
+test "a one column table requires a structural pipe and stops before ordinary text" {
+    let text = "| Notes |\n:---: |\n| café\nend\\||\n||\nUse `a|b` here."
+    let .Some(parsed) = parse_table(text.split("\n"), 0) else { assert false; return }
+    assert parsed.table.alignments.len() == 1 && parsed.table.alignments[0] is .Center
+    expect_parsed_cells(parsed, 5, ["Notes", "café", "end|", ""])
+}
+
+test "only the slash escaping a pipe is removed even at the right edge" {
+    let lines: Vec<str> = [
+        "Key \\| alias | Value", "---|---",
+        "| a\\|b\\|c | x\\|", "dir\\\\| path", "a\\\\\\|b | \\*literal\\*",
+        "e\u{0301} | `a\\|b`", "tail | `a\\\\|b`"
+    ]
+    let .Some(parsed) = parse_table(lines, 0) else { assert false; return }
+    expect_parsed_cells(parsed, 7, [
+        "Key | alias", "Value", "a|b|c", "x|", "dir\\\\", "path",
+        "a\\\\|b", "\\*literal\\*", "e\u{0301}", "`a|b`", "tail", "`a\\\\|b`"
+    ])
+}
+
+test "only matched backtick runs of equal width protect internal pipes" {
+    let lines: Vec<str> = [
+        "`a|b` | Meaning", "-|-",
+        "``a ` | b`` | nested", "``open | short`", "\\`lit | tick`",
+        "| ```left|right``` | code |", "x|\u{0301}y | decorated"
+    ]
+    let .Some(parsed) = parse_table(lines, 0) else { assert false; return }
+    expect_parsed_cells(parsed, 7, [
+        "`a|b`", "Meaning", "``a ` | b``", "nested", "``open", "short`",
+        "\\`lit", "tick`", "```left|right```", "code", "x|\u{0301}y", "decorated"
+    ])
+}
+
+test "invalid headers separators and out of range offsets leave the source to prose" {
+    for source in [
+        "A title\n---", "A title\n|---|", "| A title |\n---", "a \\| b\n|---|", "Use `x|y`\n|---|",
+        "A|B", "A|B\n\n---|---", "A|B\n|---|", "A|B\n---|---|---", "A|B|C\n---||---",
+        "A|B\n---|:", "A|B\n::---|---", "A|B\n-- --|---", "A|B\n---|--- extra", "A|B\n---\\|---",
+        "A|B\n    ---|---"
+    ] {
+        assert parse_table(source.split("\n"), 0) is .None
+    }
+    let lines = "A|B\n---|---".split("\n")
+    assert parse_table(lines, 1) is .None
+    assert parse_table(lines, lines.len()) is .None
+    assert parse_table(lines, std.u64.MAX) is .None
+}
+
+test "other Markdown blocks containing pipes cannot open or continue a table" {
+    for block in [
+        "- one | two", "  + one | two", "*\tone | two", "1. first | last", "12)\tfirst | last",
+        "```sh | shell", "   ~~~~text|plain", "## Title | subtitle", "> quote | source",
+        "    code | more", "\tcode | more"
+    ] {
+        let head = "${block}\n---|---"
+        assert parse_table(head.split("\n"), 0) is .None
+        let body = "A|B\n---|---\nx|y\n${block}\nleft|right"
+        let .Some(parsed) = parse_table(body.split("\n"), 0) else { assert false; return }
+        expect_parsed_cells(parsed, 3, ["A", "B", "x", "y"])
+    }
+}
+
+test "a blank line or a line without a dividing pipe ends the table before that line" {
+    for end in ["", "   ", "---", "More text", "Use a \\| here", "Try `x|y`.", "|"] {
+        let text = "| A | B |\n| --- | --- |\n${end}\nx|y"
+        let .Some(parsed) = parse_table(text.split("\n"), 0) else { assert false; return }
+        expect_parsed_cells(parsed, 2, ["A", "B"])
+    }
+}
+
+test "another table can start immediately after the last data row" {
+    let lines = "A|B\n---|---\none|two\nDay|AM|PM\n:--|--:|--:\nMon|3|5".split("\n")
+    let .Some(first) = parse_table(lines, 0) else { assert false; return }
+    expect_parsed_cells(first, 3, ["A", "B", "one", "two"])
+    let .Some(second) = parse_table(lines, first.next) else { assert false; return }
+    expect_parsed_cells(second, 6, ["Day", "AM", "PM", "Mon", "3", "5"])
+}
+
+test "the column and padded cell limits reject the whole candidate instead of a partial table" {
+    let source = std.text.repeat("H|", 32)
+    source.push("\n")
+    source.push(std.text.repeat("---|", 32))
+    source.push(std.text.repeat("\n|one|", 63))
+    let .Some(parsed) = parse_table(source.split("\n"), 0) else { assert false; return }
+    assert parsed.next == 65 && parsed.table.alignments.len() == 32
+    assert parsed.table.cells.len() == 2_048
+    assert parsed.table.cells[2_016] == "one" && parsed.table.cells[2_047] == ""
+    source.push("\n|overflow|")
+    assert parse_table(source.split("\n"), 0) is .None
+
+    let wide = std.text.repeat("H|", 33)
+    let header = "${wide}\n"
+    header.push(std.text.repeat("---|", 33))
+    assert parse_table(header.split("\n"), 0) is .None
+    let body = "A|B\n---|---\n${wide}"
+    assert parse_table(body.split("\n"), 0) is .None
+}
+
+test "the byte limit counts untrimmed UTF8 rows and intervening newlines" {
+    let text = "A|B\n---|---\n雪|"
+    let tail = std.text.repeat("x", 65_536 - text.len())
+    text.push(tail)
+    let .Some(parsed) = parse_table(text.split("\n"), 0) else { assert false; return }
+    assert parsed.next == 3 && parsed.table.cells[2] == "雪" && parsed.table.cells[3] == tail
+    text.push(" ")
+    assert parse_table(text.split("\n"), 0) is .None
+}
+
+test "one reply shares its expanded cell budget across separate tables" {
+    let header = std.text.repeat("| A ", 32)
+    let delimiter = std.text.repeat("| - ", 32)
+    let rows = std.text.repeat("| x |\n", 63)
+    let source = "${header}\n${delimiter}\n${rows}\n| End |\n| - |\n| done |"
+    let blocks = answer_blocks(source)
+    assert blocks.len() == 2
+    let .Some(table) = blocks[0].table else { assert false; return }
+    assert table.cells.len() == 2048
+    assert blocks[1].kind is .Paragraph && blocks[1].text.contains("done")
+}

@@ -1,21 +1,11 @@
+import { fenceStart, closesFence } from "./markdown-fences.mjs"
+export { fenceStart, closesFence }
+import { parseTable, projectTables, maxCells } from "./markdown-table.mjs"
+
 const reference = /\]\s*:/u
 const linkBytes = 1536
 const destinationBytes = 1024
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
-
-export function fenceStart(source) {
-  const line = source.trimStart()
-  const open = /^(?:(?:[-*+]|\d{1,9}[.)]) +)?(`{3,}|~{3,})/u.exec(line)
-  if (!open) return undefined
-  const mark = open[1]
-  const indent =
-    open[0].length === mark.length ? 0 : source.length - line.length + open[0].length - mark.length
-  return { mark, indent }
-}
-
-export function closesFence(line, { mark }) {
-  return line.startsWith(mark) && /^(`+|~+)$/u.test(line)
-}
 
 export function namedLinkAt(text, index) {
   if (text[index] !== "[" || text[index - 1] === "!") return undefined
@@ -85,13 +75,22 @@ function inlineParts(line, prose, literal) {
   return parts.join("")
 }
 
-function project(text, prose, literal) {
-  if (!text.includes("`") && !text.includes("~~~")) return prose(text)
-  const lines = text.split("\n")
+function project(text, prose, literal, visibleCells = false) {
+  const tables = visibleCells && text.includes("|")
+  if (!tables && !text.includes("`") && !text.includes("~~~")) return prose(text)
+  const lines = (tables ? text.replaceAll("\r\n", "\n") : text).split("\n")
   const result = []
+  let remaining = maxCells
   for (let i = 0; i < lines.length; i++) {
     const open = fenceStart(lines[i])
     if (!open) {
+      const table = tables && parseTable(lines, i, remaining)
+      if (table) {
+        remaining -= table.cells.length
+        for (const cell of table.cells) inlineParts(cell, prose, literal)
+        i = table.next - 1
+        continue
+      }
       result.push(inlineParts(lines[i], prose, literal))
       continue
     }
@@ -122,7 +121,8 @@ export function fileLinkTargets(text) {
       }
       return ""
     },
-    () => ""
+    () => "",
+    true
   )
   return targets
 }
@@ -144,7 +144,7 @@ export function linkLabels(text) {
 }
 
 function inertLinkAt(text, index) {
-  const flat = /\[([^[\]\\\n]*)\]\((?:[^()\\\n]|\([^()\\\n]*\))*\)/uy
+  const flat = /\[([^[\]\\\n]*)\]\((?:<[^<>\\\n]*>|(?:[^()<>\\\n]|\([^()<>\\\n]*\))*)\)/uy
   flat.lastIndex = index
   const match = flat.exec(text)
   if (!match || match[1].includes("`")) {
@@ -174,11 +174,18 @@ function literalReferences(code) {
 }
 
 export function answerLabels(text, strict, stream) {
-  if (!strict) return linkLabels(text)
   if (!text.includes("](") && !reference.test(text)) return text
-  if (stream && text.includes("](") && text.includes("\\")) return undefined
-  if (/\][ \t]*[^\S \t]\s*:/u.test(text)) return undefined
+  if (strict && /\][ \t]*[^\S \t]\s*:/u.test(text)) return undefined
+  const checkEscapes = stream && text.includes("](")
+  function labels(part) {
+    if (!strict) return linkLabels(part)
+    if (checkEscapes && part.includes("\\")) return undefined
+    return checkedLabels(part)
+  }
+  return projectTables(text, labels, labels)
+}
 
+function checkedLabels(text) {
   let valid = true
   const labels = project(
     text,

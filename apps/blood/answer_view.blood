@@ -59,6 +59,10 @@ priv fn answer_marker(colors: Palette, mut v: ui.View<Msg>, text: str, height: f
 }
 
 fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64, row: Option<u64>, inset: f32, runs: Vec<Run>, shades: Vec<StreamShade>, origin: LinkOrigin = LinkOrigin {}) {
+    if block.table is .Some(table) {
+        render_table(s, mut v, table, width, table_target(owner, index, block), row, index, route, origin)
+        return
+    }
     let colors = s.colors
     let marks = if block.kind is .Fence { Vec.new<FindMark>() } else { find_marks(s.find, row, index, 0) }
     let quoted = answer_passage(s, owner, row, index, 0)

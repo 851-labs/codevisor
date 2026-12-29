@@ -1,6 +1,25 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum Role { Paragraph, Heading, List, Quote, Rule, Fence }
+@derive(Copy, Eq) enum Role { Paragraph, Heading, List, Quote, Rule, Fence, Table }
+
+@derive(Copy, Eq) enum TableAlignment { Left, Center, Right }
+
+struct MarkdownTable {
+    alignments: Vec<TableAlignment>
+    cells: Vec<str>
+}
+
+fn MarkdownTable.tsv(table: MarkdownTable, rendered: bool = false) -> str {
+    let content = ""
+    let columns = table.alignments.len()
+    for i in 0..table.cells.len() {
+        if i > 0 { content.push(if i % columns == 0 { "\n" } else { "\t" }) }
+        let cell = table.cells[i]
+        if rendered { content.push(visible_text(cell, inline_runs(cell))) }
+        else { content.push(cell) }
+    }
+    move content
+}
 
 struct AnswerBlock {
     kind: Role = .Paragraph
@@ -8,10 +27,11 @@ struct AnswerBlock {
     level: u64 = 0
     label: str = ""
     marker: str = ""
+    table: Option<MarkdownTable> = .None
 }
 
 fn AnswerBlock.spans(block: AnswerBlock) -> Vec<Run> {
-    if block.kind is .Fence || block.kind is .Rule { return [] }
+    if block.kind is .Fence || block.kind is .Rule || block.kind is .Table { return [] }
     inline_runs(block.text)
 }
 
@@ -92,6 +112,7 @@ fn answer_blocks(source: str) -> Vec<AnswerBlock> {
     let blocks = Vec.new<AnswerBlock>()
     let i = 0u64
     let join = false
+    let remaining = TABLE_MAX_CELLS
     while i < lines.len() {
         let line = std.text.trim(lines[i])
         i += 1
@@ -117,6 +138,14 @@ fn answer_blocks(source: str) -> Vec<AnswerBlock> {
             }
             let language = fence_label(opener[ticks..opener.len()])
             blocks.push(AnswerBlock { kind: .Fence, label: move language, marker: list_label(line, mark), text: std.text.join(code, "\n") })
+            join = false
+            continue
+        }
+        if remaining > 0 && parse_table(lines, i - 1, remaining) is .Some(found) {
+            remaining -= found.table.cells.len()
+            i = found.next
+            let text = found.table.tsv()
+            blocks.push(AnswerBlock { kind: .Table, text: move text, table: .Some(move found.table) })
             join = false
             continue
         }

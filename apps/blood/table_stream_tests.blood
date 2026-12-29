@@ -1,0 +1,115 @@
+namespace codevisor
+
+priv fn AnswerSample.expect_table_revision(app: AnswerSample, cells: Vec<str>) {
+    let stream = app.s.reader.stream
+    assert stream.message == "answer"
+    let blocks = answer_blocks(stream.source)
+    assert !blocks.is_empty() && blocks[0].kind is .Table
+    let .Some(table) = blocks[0].table else { assert false; return }
+    assert table.cells == cells
+}
+
+priv fn AnswerSample.expect_plain_cells(app: AnswerSample, cells: Vec<str>) {
+    app.expect_table_revision(cells)
+    let decl = app.scene.slab.v.decl
+    let labels = Vec.new<str>()
+    for i in 0..decl.id.len() {
+        if decl.text_len[i] > 0 { labels.push(declared_text(app.scene, decl.id[i])) }
+    }
+    assert labels == cells
+}
+
+priv fn AnswerSample.settle_table(mut app: AnswerSample, source: str) {
+    app.revise_answer(source, 320, true)
+    app.advance(5000)
+    assert !app.s.reader.stream.playing
+    let frames = app.shell.presented
+    app.advance(5010)
+    assert !app.s.reader.stream.playing && app.shell.presented == frames
+}
+
+test "appending rows to a streaming table keeps each earlier row exactly once" {
+    let first = "| Plant | Light |\n| --- | --- |\n| Fern | Shade |"
+    let app = rich_stream_sample(first)
+    app.expect_ink("Fern", 1)
+    let second = "${first}\n| Rose | Sun |"
+    app.revise_answer(second, 200)
+    app.expect_plain_cells(["Plant", "Light", "Fern", "Shade", "Rose", "Sun"])
+    app.advance(260)
+    app.expect_ink("Fern", 1)
+
+    let third = "${second}\n| Mint | Partial |"
+    app.revise_answer(third, 260)
+    let cells: Vec<str> = ["Plant", "Light", "Fern", "Shade", "Rose", "Sun", "Mint", "Partial"]
+    app.expect_plain_cells(cells)
+    app.expect_ink("Fern", 1)
+    app.settle_table(third)
+    for cell in cells { app.expect_ink(cell, 1) }
+}
+
+test "a same-length table correction replaces the old cell before the answer settles" {
+    let header = "| Gate | State |\n| --- | --- |"
+    let before = "${header}\n| East | Open |\n| Main | Shut |"
+    let app = rich_stream_sample(before)
+    app.expect_ink("East", 1)
+    let after = "${header}\n| West | Open |\n| Main | Shut |"
+    app.revise_answer(after, 200)
+    let cells: Vec<str> = ["Gate", "State", "West", "Open", "Main", "Shut"]
+    app.expect_plain_cells(cells)
+    app.expect_ink("East", 0)
+    app.settle_table(after)
+    app.expect_ink("East", 0)
+    for cell in cells { app.expect_ink(cell, 1) }
+}
+
+test "a streamed delimiter promotes the plain header without leaving a paragraph behind" {
+    let header = "| Trail | Miles |"
+    let app = rich_stream_sample(header)
+    app.expect_ink(header, 1)
+    let source = "${header}\n| --- | ---: |\n| Ridge | 12 |"
+    app.revise_answer(source, 200)
+    let cells: Vec<str> = ["Trail", "Miles", "Ridge", "12"]
+    app.expect_plain_cells(cells)
+    app.expect_ink(header, 0)
+    app.settle_table(source)
+    app.expect_ink(header, 0)
+    for cell in cells { app.expect_ink(cell, 1) }
+}
+
+priv fn AnswerSample.expect_guide_links(mut app: AnswerSample, first: str, second: str) {
+    let links = Vec.new<ui.Id>()
+    for id in app.scene.slab.v.decl.id {
+        if app.scene.control(id) is .Some && app.scene.a11y.speak(id).contains("Guide") {
+            links.push(id)
+        }
+    }
+    assert links.len() == 2
+    assert work_rect(app.scene, links[0]).y < work_rect(app.scene, links[1]).y
+    let targets = [first.clone(), second.clone()]
+    for i in 0..links.len() {
+        app.s.link_target = ""
+        app.scene.input_with(mut app.s, .Activate { id: links[i] }, draw_answer_sample, on)
+        assert app.s.link_target == targets[i]
+    }
+}
+
+test "a same-clock target edit updates only its own repeated table link" {
+    let header = "| Plant | Notes |\n| --- | --- |"
+    let rows = "${header}\n| Fern | [Guide](old.md) |\n| Rose | [Guide](old.md) |"
+    let app = rich_stream_sample(rows)
+    app.expect_guide_links("old.md", "old.md")
+    let tail = "\n| Mint | Pending |\n\nChecking the next row."
+    app.revise_answer("${rows}${tail}", 200)
+    app.advance(260)
+    assert app.s.reader.stream.playing
+
+    let revised = "${header}\n| Fern | [Guide](new.md) |\n| Rose | [Guide](old.md) |${tail}"
+    app.revise_answer(revised, 260)
+    app.expect_table_revision(["Plant", "Notes", "Fern", "[Guide](new.md)", "Rose", "[Guide](old.md)", "Mint", "Pending"])
+    app.expect_guide_links("new.md", "old.md")
+    app.settle_table(revised)
+    app.expect_ink("Fern", 1)
+    app.expect_ink("Rose", 1)
+    app.expect_ink("Mint", 1)
+    app.expect_guide_links("new.md", "old.md")
+}

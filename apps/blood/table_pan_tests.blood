@@ -1,0 +1,173 @@
+namespace codevisor
+
+priv const TABLE_EDGE_WHEEL: f32 = 4096.0
+
+test "repeated pans move the table header and body together while vertical wheels scroll chat history" {
+    let earlier = std.text.repeat("Earlier\n\n", 18)
+    let table = wide_monthly_table()
+    let app = table_pan_scene("${earlier}Forecast\n\n${table}")
+    let reading = Reading {}
+    app.follow_table_history(mut reading)
+    let history = history_id("chat")
+    let bottom = app.scene.scroll_of(history)
+    assert bottom > 32.0
+    let caption = app.pan_label("Forecast")
+    let header = app.pan_label("Site")
+    let body = app.pan_label("Pine")
+    assert header.bottom() <= body.y
+
+    app.wheel_over_table(body, 12.0)
+    let first = app.pan_label("Site")
+    expect_table_pan(header, first, 12.0)
+    expect_table_pan(body, app.pan_label("Pine"), 12.0)
+    assert app.scene.scroll_of(history) == bottom
+
+    app.wheel_over_table(first, 12.0)
+    let panned = app.pan_label("Pine")
+    expect_table_pan(header, app.pan_label("Site"), 24.0)
+    expect_table_pan(body, panned, 24.0)
+    assert app.pan_label("Forecast") == caption
+    assert app.scene.scroll_of(history) == bottom
+
+    app.wheel_over_table(panned, 1.0, -32.0)
+    app.follow_table_history(mut reading)
+    let offset = app.scene.scroll_of(history)
+    let travel = bottom - offset
+    let scrolled = app.pan_label("Pine")
+    assert offset > 0.0 && travel > 0.0 && scrolled.x == panned.x
+    assert std.f32.abs(scrolled.y - panned.y - travel) < 0.01
+    assert std.f32.abs(app.pan_label("Forecast").y - caption.y - travel) < 0.01
+
+    app.wheel_over_table(scrolled, -12.0, 1.0)
+    app.follow_table_history(mut reading)
+    expect_table_pan(scrolled, app.pan_label("Pine"), -12.0)
+    assert app.scene.scroll_of(history) == offset
+}
+
+test "a wide table stops at its last column and pans back to its first" {
+    let app = table_pan_scene(wide_monthly_table())
+    let start = app.pan_label("Valley")
+    assert app.visible_pan_labels("Hazel").is_empty()
+
+    app.wheel_over_table(start, TABLE_EDGE_WHEEL)
+    let end = app.pan_label("Hazel")
+    assert app.visible_pan_labels("Valley").is_empty()
+    app.wheel_over_table(end, 32.0)
+    assert app.pan_label("Hazel") == end
+
+    app.wheel_over_table(end, -TABLE_EDGE_WHEEL)
+    assert app.pan_label("Valley") == start
+    assert app.visible_pan_labels("Hazel").is_empty()
+}
+
+test "horizontal wheels leave a fitting table in place" {
+    let app = table_pan_scene("| Region | Site |\n| --- | --- |\n| Valley | Pine |")
+    let header = app.pan_label("Region")
+    let body = app.pan_label("Pine")
+    assert header.right() < body.x && header.bottom() <= body.y
+
+    app.wheel_over_table(body, 96.0)
+    assert app.pan_label("Region") == header && app.pan_label("Pine") == body
+    app.wheel_over_table(header, -96.0)
+    assert app.pan_label("Region") == header && app.pan_label("Pine") == body
+}
+
+test "identical wide tables in one answer keep independent horizontal positions" {
+    let table = wide_monthly_table()
+    let app = table_pan_scene("${table}\n\n${table}")
+    let upper = app.pan_label("Pine", 0)
+    let lower = app.pan_label("Pine", 1)
+    assert upper.bottom() < lower.y
+
+    app.wheel_over_table(upper, 16.0)
+    let shifted = app.pan_label("Pine", 0)
+    expect_table_pan(upper, shifted, 16.0)
+    assert app.pan_label("Pine", 1) == lower
+
+    app.wheel_over_table(lower, 24.0)
+    let other = app.pan_label("Pine", 1)
+    expect_table_pan(lower, other, 24.0)
+    assert app.pan_label("Pine", 0) == shifted
+
+    app.wheel_over_table(shifted, -96.0)
+    assert app.pan_label("Pine", 0) == upper
+    assert app.pan_label("Pine", 1) == other
+}
+
+test "chat Find reveals a distant table cell again on Enter after a manual pan" {
+    let table = wide_monthly_table()
+    let app = table_pan_scene("Forecast\n\n${table}")
+    let reading = Reading {}
+    app.follow_table_history(mut reading)
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+    assert app.scene.focused() == find_field(false)
+    let start = app.pan_label("Valley")
+    assert app.visible_pan_labels("Hazel").is_empty()
+
+    app.input(.Commit { text: "Hazel" })
+    app.follow_table_history(mut reading)
+    let found = app.pan_label("Hazel")
+    assert app.visible_pan_labels("Valley").is_empty()
+
+    app.wheel_over_table(found, -TABLE_EDGE_WHEEL)
+    app.follow_table_history(mut reading)
+    assert app.pan_label("Valley") == start
+    assert app.visible_pan_labels("Hazel").is_empty()
+    assert app.scene.focused() == find_field(false)
+
+    app.input(.Key { key: .Enter })
+    app.follow_table_history(mut reading)
+    assert app.pan_label("Hazel") == found
+}
+
+priv fn wide_monthly_table() -> str {
+    let months = "Jan | Feb | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct | Nov | Dec"
+    let rule = std.text.repeat(" --- |", 15)
+    let values = std.text.repeat(" 123456 |", 12)
+    "| Region | Site | ${months} | Owner |\n|${rule}\n| Valley | Pine |${values} **Hazel** |"
+}
+
+priv fn table_pan_scene(text: str) -> SidebarTest {
+    let app = SidebarTest { state: find_chat_fixture(text), scene: ui.Scene.new<Msg>(440.0, 620.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.follow_table_history(mut app: SidebarTest, mut reading: Reading) {
+    if follow_history(mut reading, mut app.state, mut app.scene) { app.redraw() }
+}
+
+priv fn SidebarTest.wheel_over_table(mut app: SidebarTest, rect: ui.Rect, dx: f32, dy: f32 = 0.0) {
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    app.input(.Move { x, y })
+    app.input(.Wheel { x, y, dx, dy, precise: true })
+}
+
+priv fn expect_table_pan(before: ui.Rect, after: ui.Rect, dx: f32) {
+    assert std.f32.abs(before.x - after.x - dx) < 0.01
+    assert after.y == before.y
+}
+
+priv fn SidebarTest.pan_label(app: SidebarTest, text: str, index: u64 = 0) -> ui.Rect {
+    let matches = app.visible_pan_labels(text)
+    assert index < matches.len()
+    matches[index]
+}
+
+priv fn SidebarTest.visible_pan_labels(app: SidebarTest, text: str) -> Vec<ui.Rect> {
+    let port = chat_viewport(app.state, app.scene, app.rect(history_id("chat")))
+    let width = transcript_width(port.w)
+    let left = port.x + (port.w - width) * 0.5
+    let matches = Vec.new<ui.Rect>()
+    for id in app.answer_labels() {
+        if declared_text(app.scene, id) != text { continue }
+        let .Some(rect) = app.scene.rect_of(id) else { continue }
+        if rect.w <= 0.0 || rect.h <= 0.0 { continue }
+        if rect.x < left || rect.right() > left + width { continue }
+        if rect.y < port.y || rect.bottom() > port.bottom() { continue }
+        matches.push(rect)
+    }
+    move matches
+}

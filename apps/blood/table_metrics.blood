@@ -1,0 +1,88 @@
+namespace codevisor
+
+const TABLE_HORIZONTAL_PADDING: f32 = 12.0
+
+fn table_widths(mut v: ui.View<Msg>, table: MarkdownTable, runs: Vec<Vec<Run>>, width: f32) -> Vec<f32> {
+    let count = table.alignments.len()
+    if count == 0 { return [] }
+
+    let naturals = Vec.filled<f32>(count, 0.0)
+    let minimums = Vec.filled<f32>(count, 0.0)
+    for i in 0..table.cells.len() {
+        let kind = if i < count { Role.Table } else { Role.Paragraph }
+        let cell = table_cell_widths(mut v, table.cells[i], runs[i], kind)
+        let column = i % count
+        naturals[column] = std.num.max(naturals[column], cell.natural)
+        minimums[column] = std.num.max(minimums[column], cell.minimum)
+    }
+    distribute_table_widths(move naturals, move minimums, width)
+}
+
+priv fn distribute_table_widths(move naturals: Vec<f32>, move minimums: Vec<f32>, width: f32) -> Vec<f32> {
+    let count = naturals.len()
+    if count == 0 { return [] }
+
+    let natural_total: f32 = 0.0
+    let minimum_total: f32 = 0.0
+    for i in 0..count {
+        let natural = std.num.max(1.0, naturals[i])
+        let minimum = std.num.clamp(minimums[i], 1.0, natural)
+        naturals[i] = natural
+        minimums[i] = minimum
+        natural_total += natural
+        minimum_total += minimum
+    }
+    if !std.f32.is_finite(width) || width <= 0.0 { return move naturals }
+
+    let padding = TABLE_HORIZONTAL_PADDING * 2.0 * count.to_f32()
+    let budget = std.num.max(count.to_f32(), width - padding)
+    if natural_total <= budget {
+        let scale = budget / natural_total
+        for i in 0..count { naturals[i] *= scale }
+        return move naturals
+    }
+    if minimum_total >= budget { return move minimums }
+
+    let deficit = natural_total - budget
+    let slack = natural_total - minimum_total
+    for i in 0..count {
+        let share = (naturals[i] - minimums[i]) / slack
+        naturals[i] = std.num.max(minimums[i], naturals[i] - deficit * share)
+    }
+    move naturals
+}
+
+@derive(Copy) priv struct TableCellWidths {
+    natural: f32
+    minimum: f32
+}
+
+priv fn table_cell_widths(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role) -> TableCellWidths {
+    let line: f32 = 0.0
+    let widest: f32 = 0.0
+    let word: f32 = 0.0
+    for span in spans {
+        let font = run_font(kind, 0, span.style)
+        let advance = v.measure_text(text[span.start..span.end], font)
+        line += advance
+
+        let start = span.start
+        let at = start
+        while at < span.end {
+            let scalar = std.text.decode_char(text, at)
+            if std.text.is_whitespace(scalar.c) {
+                if start < at { word += v.measure_text(text[start..at], font) }
+                widest = std.num.max(widest, word)
+                word = 0.0
+                start = at + scalar.len
+            }
+            at += scalar.len
+        }
+        if start == span.start { word += advance }
+        else if start < span.end { word += v.measure_text(text[start..span.end], font) }
+    }
+
+    let natural = std.f32.ceil(line)
+    let minimum = std.f32.ceil(std.num.max(widest, word))
+    TableCellWidths { natural, minimum: std.num.min(minimum, natural) }
+}

@@ -67,7 +67,7 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
     let stream = reply_motion(s, route)
     let playing = stream.matches(owner, line.text)
     if !playing && origin.position != std.u64.MAX { stamp = ui.stamp_mix(stamp, origin.stamp) }
-    if line.text.contains("```") || line.text.contains("~~~") {
+    if line.text.contains("```") || line.text.contains("~~~") || line.text.contains("|") {
         stamp = fence_view_stamp(s, owner, stamp)
     }
     for entry in s.copies.active {

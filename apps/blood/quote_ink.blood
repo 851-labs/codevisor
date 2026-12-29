@@ -44,8 +44,8 @@ fn passage_style(style: ui.Style, colors: Palette, run: Run, quoted: Option<Pass
     ui.Style { color: .Some(foreground), bg: background, ..style }
 }
 
-fn paint_spans(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, range: Passage) {
-    let x = 0.0f32
+fn paint_spans(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, range: Passage, start: f32 = 0.0) {
+    let x = start
     let left = 0.0f32
     let right = 0.0f32
     for run in spans {

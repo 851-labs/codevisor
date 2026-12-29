@@ -89,7 +89,7 @@ priv fn ReplyMotion.advance(mut stream: ReplyMotion, page: Reply, now: u64, anim
         stream.blocks = []
         stream.sections = []
     }
-    painted != stream.playing || (stream.playing && (updated || now != last))
+    painted != stream.playing || (updated && !entering) || (stream.playing && now != last)
 }
 
 priv fn ReplyMotion.continues(stream: ReplyMotion, page: Reply) -> bool {
@@ -107,8 +107,16 @@ priv fn block_stamp(block: AnswerBlock) -> u64 {
         .Quote => 3
         .Fence => 4
         .Rule => 5
+        .Table => 6
     }
     let stamp = ui.stamp_mix(ui.Stamp.stamp(block.text), ui.Stamp.stamp(block.label))
+    if block.table is .Some(table) {
+        for alignment in table.alignments {
+            let code: u64 = match alignment { .Left => 1, .Center => 2, .Right => 3 }
+            stamp = ui.stamp_mix(stamp, code)
+        }
+        for cell in table.cells { stamp = ui.stamp_mix(stamp, cell.len()) }
+    }
     if !block.marker.is_empty() { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(block.marker)) }
     ui.stamp_mix(stamp, ui.Stamp.stamp((kind, block.level)))
 }

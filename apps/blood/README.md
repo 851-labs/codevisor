@@ -11,6 +11,8 @@ Download the Mac or Windows archive on the [Blood preview release](https://githu
 
 In **Files**, expand **Docs** and **Fixtures**. Open **Guides** inside **Docs**, then select a read-only sample. Use Left and Right on a folder to collapse and expand it.
 
+Send **table** in Theme Switcher to compare the Blood and Swift files. Click a file name to see its source. In a narrow window, scroll sideways or use Shift and the mouse wheel to see more columns. Find in Chat brings the matching cell into view.
+
 Send **question** to try a three-page design question with single choices, checkboxes and a text answer. Send **progress** in Theme Switcher to watch a simulated three-step plan, then expand the completed activity. Send **tests** for a shorter run. Send **stream** to see words arrive progressively. In the preview, use **Stop** to interrupt a reply while keeping your next draft. Send **Swift** to the Theme Switcher chat to compare the highlighted code block with its read-only `Theme.swift` file. Choose **+** to attach a sample photo or text file. Pick Photos twice for a sunset and a moonlit scene. Click either photo before or after Send to zoom and page between them. Samples stay in memory, with no file picker or upload.
 
 Open **Media** in the inspector to see the latest 60 photos sent across the workspace’s chats. Click a tile or press Return to open it. Use Left and Right to page through photos and Escape to return to the original tile.

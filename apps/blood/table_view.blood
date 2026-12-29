@@ -1,0 +1,73 @@
+namespace codevisor
+
+priv const TABLE_VERTICAL_PADDING: f32 = 7.0
+priv const TABLE_RADIUS: f32 = 8.0
+
+struct TableLayout {
+    runs: Vec<Vec<Run>>
+    widths: Vec<f32>
+    extent: f32 = 0.0
+}
+
+fn layout_table(mut v: ui.View<Msg>, table: MarkdownTable, width: f32) -> TableLayout {
+    let runs = Vec.new<Vec<Run>>()
+    runs.reserve(table.cells.len())
+    for cell in table.cells { runs.push(inline_runs(cell)) }
+    let widths = table_widths(mut v, table, runs, width)
+    let total = 0.0f32
+    for content in widths {
+        let full = content + 2.0 * TABLE_HORIZONTAL_PADDING
+        total += full
+    }
+    TableLayout { runs: move runs, widths: move widths, extent: total }
+}
+
+fn table_indent(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, width: f32, alignment: TableAlignment) -> f32 {
+    if alignment is .Left { return 0.0 }
+    let extra = std.num.max(0.0, width - run_width(mut v, text, spans, kind, level))
+    if alignment is .Center { extra * 0.5 } else { extra }
+}
+
+fn render_table(s: State, mut v: ui.View<Msg>, table: MarkdownTable, width: f32, target: FenceTarget,
+                row: Option<u64>, index: u64, route: str, origin: LinkOrigin) {
+    let columns = table.alignments.len()
+    if columns == 0 || table.cells.is_empty() { return }
+    let layout = layout_table(mut v, table, width)
+    let viewport = table_viewport(s, mut v, table, layout, width, target, row, index)
+    let rule = ink(s.colors.secondary).scale_alpha(0.25)
+    let outer = v.style(ui.Style { clip_children: true, radius: TABLE_RADIUS, border: .Some(rule), border_w: 1.0 })
+    let line = v.style(ui.Style { bg: .Some(rule) })
+    let pad = ui.Insets.xy(TABLE_HORIZONTAL_PADDING, TABLE_VERTICAL_PADDING)
+    let corners = ui.CornerRadii.new(TABLE_RADIUS, TABLE_RADIUS, 0.0, 0.0)
+    let top = v.style(ui.Style { bg: .Some(ink(s.colors.label).scale_alpha(0.05)), radii: .Some(corners) })
+    v.col("table", ui.Box { w: .Fixed(width), align: .End, style: outer }) { mut v =>
+        v.col("track", ui.Box { w: .Fixed(width + viewport.pan.offset) }) { mut v =>
+            for line_index in 0..table.cells.len() / columns {
+                let header = line_index == 0
+                if !header { v.rect("rule-${line_index}", ui.Box { w: .Fixed(layout.extent), h: .Fixed(1.0), style: line }) }
+                let style = if header { top } else { ui.StyleId.none() }
+                v.row_ix(line_index, ui.Box { w: .Fixed(layout.extent), style }) { mut v =>
+                    for column in 0..columns {
+                        let i = line_index * columns + column
+                        let cell_width = layout.widths[column] + 2.0 * TABLE_HORIZONTAL_PADDING
+                        v.col_ix(i, ui.Box { w: .Fixed(cell_width), pad }) { mut v =>
+                            let text = table.cells[i]
+                            let runs = layout.runs[i]
+                            let level = if header { 0u64 } else { 1u64 }
+                            if runs.is_empty() {
+                                v.spacer("empty", .Fill, .Fixed(run_font(.Table, level, .Plain).line_height))
+                                return
+                            }
+                            let marks = find_marks(s.find, row, index, i)
+                            let range = answer_passage(s, target.owner, row, index, i)
+                            let length = run_width(mut v, text, runs, .Table, level)
+                            marked_runs(s.colors, mut v, text, runs, layout.widths[column], .Table, level, route, marks,
+                                        length, range, [], origin, table.alignments[column])
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if viewport.pan.limit > 0.0 { v.on_input(|move event| viewport.input(target, move event)) }
+}

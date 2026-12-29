@@ -91,7 +91,7 @@ priv fn SidebarTest.expect_link_name(app: SidebarTest, id: ui.Id, label: str) {
     assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == label
 }
 
-priv fn SidebarTest.link_fragment(app: SidebarTest, text: str) -> ui.Id {
+fn SidebarTest.link_fragment(app: SidebarTest, text: str) -> ui.Id {
     for id in app.answer_labels() {
         if declared_text(app.scene, id) == text { return id }
     }
@@ -99,7 +99,7 @@ priv fn SidebarTest.link_fragment(app: SidebarTest, text: str) -> ui.Id {
     ui.Id.none()
 }
 
-priv fn SidebarTest.click_link_point(mut app: SidebarTest, x: f32, y: f32) {
+fn SidebarTest.click_link_point(mut app: SidebarTest, x: f32, y: f32) {
     app.input(.Move { x, y })
     app.input(.Down { x, y })
     app.input(.Up { x, y })

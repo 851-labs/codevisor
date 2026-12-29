@@ -75,6 +75,7 @@ fn SourcePan.reveal(mut pan: SourcePan, mut v: ui.View<Msg>, text: str, span: Fi
 fn quoted_fence_pan(s: State, mut scene: ui.Scene<Msg>, id: ui.Id, row: u64, h: Highlight, line: Line) -> Option<FencePosition> {
     if !quoted_line(s, line, h.route) || line.user || h.hits.is_empty() { return .None }
     let hit = h.hits[0]
+    if hit.role == .Table { return quoted_table_pan(s, mut scene, id, row, h, line, hit) }
     if hit.role != .Fence { return .None }
     let blocks = answer_blocks(line.text)
     if hit.block >= blocks.len() || blocks[hit.block].kind != .Fence { return .None }

@@ -70,7 +70,7 @@ test "styled file links keep separate targets and Tab stops when Hebrew and Engl
     expect_plant_open(app.state)
 }
 
-priv fn plant_chat(text: str, width: f32 = 820.0) -> SidebarTest {
+fn plant_chat(text: str, width: f32 = 820.0) -> SidebarTest {
     let app = SidebarTest { state: linked(), scene: ui.Scene.new<Msg>(width, 620.0) }
     app.state.sidebar = false
     let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return move app }
@@ -92,7 +92,7 @@ fn SidebarTest.answer_labels(app: SidebarTest) -> Vec<ui.Id> {
     move labels
 }
 
-priv fn SidebarTest.expect_file_label(app: SidebarTest, id: ui.Id, label: str, face: u8) {
+fn SidebarTest.expect_file_label(app: SidebarTest, id: ui.Id, label: str, face: u8) {
     assert declared_text(app.scene, id) == label
     assert app.scene.control(id) is .Some
     let .Some(node) = app.scene.a11y.node(id) else { assert false; return }
@@ -103,7 +103,7 @@ priv fn SidebarTest.expect_file_label(app: SidebarTest, id: ui.Id, label: str, f
     assert style.font.face == face && style.color == .Some(ink(app.state.colors.text_link))
 }
 
-priv fn expect_plant_open(s: State) {
+fn expect_plant_open(s: State) {
     assert viewing_file(s) && s.reader.wanted == "preview:1" && s.reader.line == 3
     assert s.tab is .Some(i) && s.navigation.workspaces[0].tabs[i].title == "Plant.md"
     assert s.link_target.is_empty()

@@ -216,6 +216,7 @@ fn PreviewChat.respond(mut chat: PreviewChat, move answer: str, activity: bool) 
 }
 
 priv fn preview_answer(text: str, example: bool, cursor: u64) -> str {
+    if text == "table" { return theme_table(example) }
     if !example && PickerSearch.new("test").matches(text) {
         return "A useful test for a toggle checks both directions. That catches a switch that can turn on only once.\n\n~~~blood\nfn toggle(on: bool) -> bool { !on }\n\ntest \"two taps restore the switch\" {\n    assert toggle(false)\n    assert !toggle(true)\n}\n~~~"
     }
@@ -260,6 +261,17 @@ fn preview_source(name: str) -> str {
     else { code.push(test_code()) }
     code.push("\n")
     move code
+}
+
+priv fn theme_table(example: bool) -> str {
+    let answer = "Theme Switcher cycles through System, Light and Dark in both languages.\n\n"
+    answer.push("| Topic | Blood | Swift |\n")
+    answer.push("| :--- | :---: | ---: |\n")
+    answer.push("| Next theme | `cycle(theme)` | `theme.next` |\n")
+    answer.push("| After Dark | `.System` | `.system` |\n")
+    if example { answer.push("| Source | [theme.blood](theme.blood) | [Theme.swift](Theme.swift) |\n") }
+    answer.push("| **Notes** | *Exhaustive* match | *Exhaustive* switch |")
+    move answer
 }
 
 priv fn theme_example() -> str {

@@ -1,0 +1,90 @@
+namespace codevisor
+
+test "table columns grow in proportion to their natural widths after both insets" {
+    let widths = distribute_table_widths([20.0, 40.0], [12.0, 30.0], 126.75)
+    assert widths.len() == 2
+    assert widths[0] == 26.25 && widths[1] == 52.5
+}
+
+test "table columns shrink in proportion to their spare width and leave fixed words alone" {
+    let widths = distribute_table_widths([40.0, 100.0, 160.0], [40.0, 40.0, 60.0], 292.5)
+    assert widths.len() == 3
+    assert widths[0] == 40.0
+    assert widths[1] == 70.1875 && widths[2] == 110.3125
+}
+
+test "table words retain their full minimum widths even when padding alone exceeds the viewport" {
+    for width in [428.0f32, 120.0f32, 1.0f32] {
+        let widths = distribute_table_widths([300.0, 300.0], [200.0, 180.0], width)
+        assert widths[0] == 200.0 && widths[1] == 180.0
+    }
+}
+
+test "empty columns keep one point and no minimum exceeds the natural width" {
+    assert distribute_table_widths([], [], 200.0).is_empty()
+    let widths = distribute_table_widths([0.0, 30.0, 40.0], [0.0, 35.0, 0.0], 10.0)
+    assert widths[0] == 1.0 && widths[1] == 30.0 && widths[2] == 1.0
+}
+
+test "an unavailable table width returns natural content sizes without padding" {
+    for width in [0.0f32, -1.0f32, std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY] {
+        let widths = distribute_table_widths([0.0, 82.5], [0.0, 31.0], width)
+        assert widths[0] == 1.0 && widths[1] == 82.5
+    }
+}
+
+priv fn draw_table_metrics(table: MarkdownTable, mut v: ui.View<Msg>) {
+    let runs = Vec.with_capacity<Vec<Run>>(table.cells.len())
+    for cell in table.cells { runs.push(inline_runs(cell)) }
+    let natural = table_widths(mut v, table, runs, 0.0)
+    let minimum = table_widths(mut v, table, runs, 1.0)
+    v.col("widths", ui.Box { align: .Start }) { mut v =>
+        for i in 0..natural.len() {
+            v.spacer("natural-${i}", .Fixed(natural[i]), .Fixed(4.0))
+            v.spacer("minimum-${i}", .Fixed(minimum[i]), .Fixed(4.0))
+        }
+    }
+}
+
+priv fn table_width_scene(table: MarkdownTable) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(800.0, 100.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(table, mut shell, ui.OutlineText { advance: 6.25 }, draw_table_metrics)
+    move scene
+}
+
+priv fn expect_table_column(scene: ui.Scene<Msg>, column: u64, natural: f32, minimum: f32) {
+    let root = ui.key("widths")
+    assert scene.rect_of(root.child("natural-${column}")) is .Some(line) && line.w == std.f32.ceil(natural)
+    assert scene.rect_of(root.child("minimum-${column}")) is .Some(word) && word.w == std.f32.ceil(minimum)
+}
+
+test "the longest line and widest word can come from different rows in the same table column" {
+    let table = MarkdownTable {
+        alignments: [.Left, .Center, .Right]
+        cells: ["One two three", "ID", "", "**Blue**[berry](notes.md)", "x `see`dling z", "", "a", "b", ""]
+    }
+    let scene = table_width_scene(table)
+    let title = scene.slab.v.measure_text("One two three", run_font(.Table, 0, .Plain))
+    let bold = scene.slab.v.measure_text("Blue", run_font(.Paragraph, 0, .Strong))
+    let plain = run_font(.Paragraph, 0, .Plain)
+    let label = scene.slab.v.measure_text("berry", plain)
+    expect_table_column(scene, 0, title, bold + label)
+
+    let prefix = scene.slab.v.measure_text("x ", plain)
+    let code = scene.slab.v.measure_text("see", run_font(.Paragraph, 0, .InlineCode))
+    let suffix = scene.slab.v.measure_text("dling z", plain)
+    let ending = scene.slab.v.measure_text("dling", plain)
+    expect_table_column(scene, 1, prefix + code + suffix, code + ending)
+    expect_table_column(scene, 2, 1.0, 1.0)
+}
+
+test "Unicode whitespace and tabs separate words while their advances remain in the full header" {
+    let header = "a\u{2003}orchard\t  b"
+    let table = MarkdownTable { alignments: [.Right], cells: [header.clone()] }
+    let scene = table_width_scene(table)
+    let font = run_font(.Table, 0, .Plain)
+    let line = scene.slab.v.measure_text(header, font)
+    let word = scene.slab.v.measure_text("orchard", font)
+    expect_table_column(scene, 0, line, word)
+}

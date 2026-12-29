@@ -1,11 +1,43 @@
 namespace codevisor
 
-fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, length: f32, quoted: Option<Passage>, shades: Vec<StreamShade>, origin: LinkOrigin = LinkOrigin {}) {
+fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, length: f32, quoted: Option<Passage>, shades: Vec<StreamShade>, origin: LinkOrigin = LinkOrigin {}, alignment: TableAlignment = .Left) {
     let font = run_font(kind, level, spans[0].style)
     let pitch = font.line_height
-    let rows = Vec.new<RowRuns>()
+    let rows = wrap_run_rows(mut v, text, spans, width, kind, level, length)
     let raw = raw_marks(marks, spans)
     let passage = raw_passage(quoted, spans)
+    let align = if kind is .Heading { ui.Align.Start } else { ui.Align.Center }
+    v.col("marked", ui.Box {}) { mut v =>
+        let lower = 0u64
+        let prior: Option<u64> = .None
+        for i in 0..rows.len() {
+            let runs = rows[i].spans
+            if runs.is_empty() { continue }
+            let end = runs[runs.len() - 1].end
+            let active = current_row(raw, lower, end)
+            let anchored = passage is .Some(p) && p.span.start >= lower && p.span.start < end
+            lower = end
+            let b = ui.Box { h: .Fixed(pitch), align }
+            let group = if active { v.open_row("current", b) } else if anchored { v.open_row("passage", b) } else { v.open_row_ix(i, b) }
+            let shift = table_indent(mut v, text, runs, kind, level, width, alignment)
+            if shift > 0.0 { v.spacer("before", .Fixed(shift), .Fixed(pitch)) }
+            let x = shift
+            for run in runs {
+                let face = run_font(kind, level, run.style)
+                paint_marks(colors, mut v, text, run, raw, face, x, pitch, .Answer)
+                x += v.measure_text(text[run.start..run.end], face)
+            }
+            if passage is .Some(range) { paint_spans(colors, mut v, text, runs, kind, level, range, shift) }
+            render_runs(colors, mut v, text, runs, kind, level, route, passage, shades, origin, spans, prior)
+            prior = if runs[runs.len() - 1].style is .Link { lo, .. } { .Some(lo) } else { .None }
+            v.end(move group)
+        }
+    }
+}
+
+fn wrap_run_rows(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, length: f32) -> Vec<RowRuns> {
+    let font = run_font(kind, level, spans[0].style)
+    let rows = Vec.new<RowRuns>()
     if length <= width {
         rows.push(RowRuns { spans: spans.clone(), width: length })
     } else if spans.len() == 1 || kind is .Fence {
@@ -33,29 +65,5 @@ fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
             }
         }
     }
-    let align = if kind is .Heading { ui.Align.Start } else { ui.Align.Center }
-    v.col("marked", ui.Box {}) { mut v =>
-        let lower = 0u64
-        let prior: Option<u64> = .None
-        for i in 0..rows.len() {
-            let runs = rows[i].spans
-            if runs.is_empty() { continue }
-            let end = runs[runs.len() - 1].end
-            let active = current_row(raw, lower, end)
-            let anchored = passage is .Some(p) && p.span.start >= lower && p.span.start < end
-            lower = end
-            let b = ui.Box { h: .Fixed(pitch), align }
-            let group = if active { v.open_row("current", b) } else if anchored { v.open_row("passage", b) } else { v.open_row_ix(i, b) }
-            let x = 0.0
-            for run in runs {
-                let face = run_font(kind, level, run.style)
-                paint_marks(colors, mut v, text, run, raw, face, x, pitch, .Answer)
-                x += v.measure_text(text[run.start..run.end], face)
-            }
-            if passage is .Some(range) { paint_spans(colors, mut v, text, runs, kind, level, range) }
-            render_runs(colors, mut v, text, runs, kind, level, route, passage, shades, origin, spans, prior)
-            prior = if runs[runs.len() - 1].style is .Link { lo, .. } { .Some(lo) } else { .None }
-            v.end(move group)
-        }
-    }
+    move rows
 }

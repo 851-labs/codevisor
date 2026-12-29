@@ -19,7 +19,7 @@ priv fn quote_badge_id() -> ui.Id {
     history_id("chat").index(11).child("bubble").index(0).child("badge-0")
 }
 
-priv fn QuoteFadeScene.input(mut app: QuoteFadeScene, move event: ui.Input) {
+fn QuoteFadeScene.input(mut app: QuoteFadeScene, move event: ui.Input) {
     app.scene.input_with(mut app.state, event, draw, on)
     let now = app.scene.now_ns
     let text = ui.OutlineText { advance: ui.engine.HostText.headless().fallback_adv }

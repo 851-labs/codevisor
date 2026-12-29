@@ -26,13 +26,18 @@ priv fn offscreen_text(mut v: ui.View<Msg>, text: str, width: f32, height: f32) 
 
 priv fn spoken_message(mut v: ui.View<Msg>, source: str, size: (f32, f32)) {
     let parts = Vec.new<str>()
-    for block in answer_blocks(source) { parts.push(visible_text(block.text, block.spans())) }
+    for block in answer_blocks(source) {
+        if block.kind is .Rule { continue }
+        if block.table is .Some(table) { parts.push(table.tsv(true)) }
+        else if block.kind is .Fence { parts.push(block.text.clone()) }
+        else { parts.push(visible_text(block.text, block.spans())) }
+    }
     let (width, height) = size
     offscreen_text(mut v, std.text.join(parts, "\n"), width, height)
 }
 
 priv fn distant_text(mut v: ui.View<Msg>, line: Line, width: f32, height: f32) {
-    if !line.user && (line.text.contains("*") || line.text.contains("_") || line.text.contains("`") || line.text.contains("~")) {
+    if !line.user && (line.text.contains("|") || line.text.contains("](") || line.text.contains("*") || line.text.contains("_") || line.text.contains("`") || line.text.contains("~")) {
         v.memo2("speech", line.text, (width, height), spoken_message)
     } else { offscreen_text(mut v, line.text, width, height) }
 }

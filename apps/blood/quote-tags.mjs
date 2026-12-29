@@ -1,4 +1,5 @@
 import { closesFence, fenceStart, literalCalls, namedLinkAt } from "./markdown-links.mjs"
+import { parseTable, maxCells } from "./markdown-table.mjs"
 
 const opening = "<codevisor-quote"
 const closing = "</codevisor-quote>"
@@ -118,6 +119,7 @@ function renderedAnswer(text) {
   const lines = text.replaceAll("\r\n", "\n").split("\n")
   const blocks = []
   const paragraph = []
+  let remaining = maxCells
   function finishParagraph() {
     if (!paragraph.length) return
     blocks.push(renderedInline(paragraph.join(" ")))
@@ -127,6 +129,23 @@ function renderedAnswer(text) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim()
     const fence = fenceStart(lines[i])
+    const table = !fence && parseTable(lines, i, remaining)
+    if (table) {
+      remaining -= table.cells.length
+      finishParagraph()
+      const rows = []
+      for (let j = 0; j < table.cells.length; j += table.columns) {
+        rows.push(
+          table.cells
+            .slice(j, j + table.columns)
+            .map(renderedInline)
+            .join("\t")
+        )
+      }
+      blocks.push(rows.join("\n"))
+      i = table.next - 1
+      continue
+    }
     const prose = proseBlock(line)
     if (!fence && prose === line && line) {
       paragraph.push(line)
