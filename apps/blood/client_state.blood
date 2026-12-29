@@ -67,6 +67,7 @@ struct State {
     peer_refresh: Option<PeerRefresh> = .None
     peer_load: Reader = Reader {}
     reader: Reader = Reader {}
+    history_window: HistoryWindow = HistoryWindow {}
     histories: HistoryCache = HistoryCache {}
     load_delay: LoadDelay = .Idle
     sources: SourceShelf = SourceShelf {}

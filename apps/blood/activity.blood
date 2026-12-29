@@ -123,6 +123,19 @@ fn finish_activity(mut a: Activity) {
     a.read = Reader {}
 }
 
+fn untouched_work(s: State, key: str) -> bool {
+    work_index(visible_work(s, key), key) is .None
+}
+
+fn distant_worked(mut v: ui.View<Msg>, line: Line) {
+    let title = if line.seconds < 0 { "Worked" } else { worked(line.seconds) }
+    if line.detail.is_empty() {
+        v.text_box("worked", title, .Fill, .Fixed(WORK_LINE), ui.StyleId.none())
+    } else {
+        v.button_box("worked", title, .Fill, .Fixed(WORK_LINE), ui.StyleId.none(), .ToggleWorked { key: line.detail.clone() })
+    }
+}
+
 fn worked_section(s: State, mut v: ui.View<Msg>, line: Line, width: f32) {
     let colors = s.colors
     let activity = visible_work(s, line.detail)
@@ -154,7 +167,7 @@ fn worked_section(s: State, mut v: ui.View<Msg>, line: Line, width: f32) {
     }
 }
 
-priv const WORK_LINE: f32 = 18.0
+const WORK_LINE: f32 = 18.0
 priv const WORK_PADDING: f32 = 6.0
 priv const MARK_COLUMN: f32 = 18.0
 priv const MARK_GAP: f32 = 8.0
