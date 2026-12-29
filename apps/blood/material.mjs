@@ -14,17 +14,31 @@ export const glassTaps = [...taps(0.12, 1 - halo), ...taps(1.3, halo)]
 const shadow = "out_col = float4(0.0f, 0.0f, 0.0f, sh);"
 const weights = "0.1945945946f, 0.1216216216f, 0.0540540541f, 0.0162162162f"
 const step = "float2 o = texel_step * float(i);"
+const stroke = "float cov = clamp((hw + 0.5f * aa - d) / max(aa, 1e-4f), 0.0f, 1.0f) * clip_cov;"
+
+const opticalCoverage = `float cov;
+    if ((s.meta.z & 32u) != 0u) {
+        float density = max(u.scale, 1.0f);
+        float area = min(saturate((hw - d) * density + 0.5f), 2.0f * hw * density);
+        float4 paint = float4(s.ink);
+        float value = saturate(dot(paint.rgb, float3(0.2126f, 0.7152f, 0.0722f)) / max(paint.a, 0.001f));
+        float perceptual = txb_text_coverage(area, value, 0u);
+        cov = mix(area, perceptual, 0.58f) * clip_cov;
+    } else {
+        ${stroke.slice("float ".length)}
+    }`
 
 function values(key) {
   return glassTaps.map((tap) => tap[key].toFixed(8) + "f").join(", ")
 }
 
 export function glassPipeline(source) {
-  for (const anchor of [shadow, weights, step]) {
+  for (const anchor of [shadow, weights, step, stroke]) {
     const at = source.indexOf(anchor)
     if (at < 0 || at !== source.lastIndexOf(anchor)) return ""
   }
   return source
+    .replace(stroke, opticalCoverage)
     .replace(
       shadow,
       `sh *= 1.0f - fill_cov * (1.0f - float(q.fill.a));

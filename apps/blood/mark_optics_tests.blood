@@ -1,0 +1,67 @@
+namespace codevisor
+
+priv fn mark_thickness(points: f32, weight: f32, dark: bool) -> f32 {
+    let v = ui.View.new<Msg>(4, 24.0, 24.0)
+    codevisor_mark(mut v, "stem", "arrow.right", ui.Size { w: 24.0, h: 24.0 }, MarkStyle {
+        points, strength: weight, primary: ink(0x123456), light_on_dark: dark
+    })
+    std.simd.f32x4.to_array(v.decl.strokes[0].end_w)[2] * 2.0
+}
+
+test "mark optics protect small hairlines and preserve all five weights in each appearance" {
+    for dark in [false, true] {
+        let small = mark_thickness(10.0, 1.0, dark)
+        let full = mark_thickness(19.0, 1.0, dark)
+        assert small > 0.92 && small < 1.22
+        assert small / 10.0 > full / 19.0
+        assert full > 1.55 && full < 2.05
+        for points in [9.0f32, 12.0f32, 16.0f32, 19.0f32] {
+            let last = 0.0f32
+            for weight in [0.72f32, 1.0f32, 1.12f32, 1.26f32, 1.4f32] {
+                let stem = mark_thickness(points, weight, dark)
+                assert stem > last
+                last = stem
+            }
+        }
+    }
+}
+
+test "mark optics keep pane frames symmetric with an open center and a mirrored rail" {
+    let left = mark_probe("sidebar.leading")
+    let right = mark_probe("sidebar.trailing")
+    for x in 0..48 {
+        for y in 0..48 {
+            let px = x.to_f32() * 0.5 + 0.25
+            let py = y.to_f32() * 0.5 + 0.25
+            assert left.covers(px, py) == right.covers(24.0 - px, py)
+            if px < 4.0 || px > 20.0 { assert left.covers(px, py) == left.covers(px, 24.0 - py) }
+        }
+    }
+    assert left.covers(8.0, 12.0) && !right.covers(8.0, 12.0)
+    assert !left.covers(12.0, 12.0) && !left.covers(5.0, 10.5)
+    assert left.covers(5.0, 8.5) && left.covers(5.0, 12.0) && left.covers(5.0, 15.5)
+}
+
+test "mark optics use tangent circular corners with no doubled caps even when rotated or mirrored" {
+    for mirror in [true, false] {
+        for radians in [0.0f32, 0.7f32] {
+            let v = ui.View.new<Msg>(4, 24.0, 24.0)
+            let style = MarkStyle { points: 19.0, primary: ink(0x123456), mirror, radians }
+            v.canvas_static("frame", ui.Size { w: 24.0, h: 24.0 }) { mut c =>
+                assert draw_mark(mut c, "R 2 4 20 16 4", style)
+            }
+            assert v.decl.strokes.len() == 8
+            let arcs = 0u64
+            for stroke in v.decl.strokes {
+                let meta = std.simd.u32x4.to_array(stroke.meta)
+                assert (meta[2] & ui.CAP_ROUND) == 0
+                if meta[3] != ui.engine.STROKE_ARC { continue }
+                let ctrl = std.simd.f32x4.to_array(stroke.ctrl)
+                assert std.f32.abs(std.f32.abs(ctrl[3] - ctrl[2]) - 1.5707964) < 0.001
+                assert std.simd.f32x4.to_array(stroke.end_w)[0] == 4.0
+                arcs += 1
+            }
+            assert arcs == 4
+        }
+    }
+}

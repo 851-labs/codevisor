@@ -80,7 +80,7 @@ priv fn WorkDrawing.is_book(d: WorkDrawing) -> bool {
 
 priv fn WorkDrawing.is_puzzle_piece(d: WorkDrawing) -> bool {
     let tabs = d.reaches(-1.0, -5.0) && d.reaches(5.0, 1.0)
-    tabs && d.reaches(-2.5, 1.0) && d.reaches(-1.0, 2.5)
+    tabs && d.reaches(-3.38, 1.17) && d.reaches(-1.17, 3.38)
 }
 
 priv fn expect_work_chevron(scene: ui.Scene<Msg>, id: ui.Id, x: f32, y: f32, expanded: bool, tint: u32) {
@@ -103,13 +103,13 @@ priv fn expect_work_header(scene: ui.Scene<Msg>, header: ui.Id, expanded: bool, 
 priv fn work_call_drawing(scene: ui.Scene<Msg>, call: ui.Id, tint: u32) -> WorkDrawing {
     let title = work_rect(scene, call.child("title"))
     let slot = ui.Rect.new(title.x - 24.0, title.y, 14.0, 16.0)
-    work_drawing(scene, call.child("icon"), slot, 1.1, tint)
+    work_drawing(scene, call.child("icon"), slot, 1.19, tint)
 }
 
 priv fn work_heading_drawing(scene: ui.Scene<Msg>, heading: ui.Id, tint: u32) -> WorkDrawing {
     let row = work_rect(scene, heading)
     let slot = ui.Rect.new(row.x + 2.0, row.y + 7.0, 14.0, 14.0)
-    work_drawing(scene, heading.child("marks").child("icon"), slot, 1.1, tint)
+    work_drawing(scene, heading.child("marks").child("icon"), slot, 1.19, tint)
 }
 
 priv fn expect_call_layout(scene: ui.Scene<Msg>, row: ui.Id, disclosure: u32) {
