@@ -91,6 +91,7 @@ namespace codevisor
     withdrawn: str = ""
     delivery: str = ""
     following: bool = false
+    progress: Option<TurnProgress> = .None
     cursor: u64 = 0
     harness: str = ""
     model: str = ""

@@ -1,0 +1,59 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct TurnProgress {
+    started_ms: i64 = 0
+    steps: Vec<WorkStep> = []
+    plan: Option<WorkingPlan> = .None
+}
+
+@derive(std.Json, Eq) struct WorkingPlan {
+    completed: u64
+    total: u64
+    current: str = ""
+}
+
+fn TurnProgress.elapsed(progress: TurnProgress, now: i64) -> i64 {
+    if progress.started_ms <= 0 || now <= progress.started_ms { return 0 }
+    (now - progress.started_ms) / 1000
+}
+
+fn progress_changed(reader: Reader, before: i64, now: i64) -> bool {
+    let .Some(page) = reader.reply else { return false }
+    if !page.ok || !page.following || page.route != reader.wanted { return false }
+    let .Some(progress) = page.progress else { return false }
+    progress.elapsed(before) != progress.elapsed(now)
+}
+
+fn turn_progress(s: State, mut v: ui.View<Msg>, progress: TurnProgress, width: f32, opacity: f32) {
+    let elapsed = progress.elapsed(s.navigation.observed_ms)
+    let title = if elapsed > 0 && width >= 135.0 { "Working for ${work_duration(elapsed)}" } else { "Working…" }
+    working_label(s, mut v, opacity, title)
+    let style = v.style(ui.Style { opacity })
+    let pad = ui.Insets { top: 6.0 }
+    v.col("progress", ui.Box { w: .Fixed(width), pad, style }) { mut v =>
+        for i in 0..progress.steps.len() {
+            v.col_ix(i, ui.Box {}) { mut v =>
+                work_heading(s, mut v, "", progress.steps, i, false)
+            }
+        }
+        if progress.plan is .Some(plan) && plan.completed < plan.total && plan.total <= 64 {
+            let gap = if progress.steps.is_empty() { 0.0 } else { 6.0 }
+            plan_progress(s, mut v, plan, width, gap)
+        }
+    }
+}
+
+priv fn plan_progress(s: State, mut v: ui.View<Msg>, plan: WorkingPlan, width: f32, gap: f32) {
+    let pad = ui.Insets { left: 2.0, top: gap }
+    v.row("plan", ui.Box { w: .Fixed(width), pad, gap: 6.0, align: .Center }) { mut v =>
+        work_glyph(s, mut v, "list.bullet", 18.0, s.colors.detail)
+        let status = "${plan.completed}/${plan.total}"
+        label(mut v, "count", status, 11.0, ui.FACE_REGULAR, s.colors.detail)
+        if width >= 112.0 {
+            let current = if plan.current.is_empty() { "Progress" } else { plan.current.clone() }
+            let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+            let style = v.style(ui.Style { font, color: .Some(ink(s.colors.secondary)) })
+            v.text_box("current", current, .Fill, .Hug, style)
+        }
+    }
+}

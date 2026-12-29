@@ -67,7 +67,7 @@ function displayedTurn(reply, { chat, id }, parent) {
   return matches.length === 1 && matches[0].user === false && matches[0].detail === parent
 }
 
-function currentPage(data, { chat, id, revision }) {
+export function currentPage(data, { chat, id, revision }) {
   return (
     data?.itemId === id &&
     data.revision === revision &&
@@ -133,7 +133,7 @@ function offersResult(steps, key) {
   )
 }
 
-function commentary({ payload, key, revision }, id) {
+export function commentary({ payload, key, revision }, id) {
   const { detailResource, ...note } = payload
   if (
     payload.chatItemId !== id ||

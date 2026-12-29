@@ -470,3 +470,19 @@ test "an earlier page observed a newer cursor before the user switched panes" {
     app.quiet()
     assert app.scene.focused() == source_editor_id(app.state).child("input")
 }
+
+test "turn progress can recover at the peer's existing cursor without stealing focus" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    let focus = app.scene.focused()
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    let page = peer_snapshot(7, true, "Working")
+    page.progress = .Some(preview_progress(1))
+    app.complete(move page)
+    assert app.scene.focused() == focus
+    let .Some(pair) = app.state.split else { assert false; return }
+    let .Some(peer) = pair.peer.reply else { assert false; return }
+    assert peer.cursor == 7 && peer.progress is .Some(progress) && progress.steps.len() == 2
+}

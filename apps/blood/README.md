@@ -11,7 +11,7 @@ Download the Mac or Windows archive on the [Blood preview release](https://githu
 
 In **Files**, expand **Docs** and **Fixtures**. Open **Guides** inside **Docs**, then select a read-only sample. Use Left and Right on a folder to collapse and expand it.
 
-Send **question** to try a three-page design question with single choices, checkboxes and a text answer. Send **tests** to the sample project and expand the simulated activity. Send **stream** to see words arrive progressively. In the preview, use **Stop** to interrupt a reply while keeping your next draft. Send **Swift** to the Theme Switcher chat to compare the highlighted code block with its read-only `Theme.swift` file. Choose **+** to attach a sample photo or text file. Pick Photos twice for a sunset and a moonlit scene. Click either photo before or after Send to zoom and page between them. Samples stay in memory, with no file picker or upload.
+Send **question** to try a three-page design question with single choices, checkboxes and a text answer. Send **progress** in Theme Switcher to watch a simulated three-step plan, then expand the completed activity. Send **tests** for a shorter run. Send **stream** to see words arrive progressively. In the preview, use **Stop** to interrupt a reply while keeping your next draft. Send **Swift** to the Theme Switcher chat to compare the highlighted code block with its read-only `Theme.swift` file. Choose **+** to attach a sample photo or text file. Pick Photos twice for a sunset and a moonlit scene. Click either photo before or after Send to zoom and page between them. Samples stay in memory, with no file picker or upload.
 
 Open **Media** in the inspector to see the latest 60 photos sent across the workspace’s chats. Click a tile or press Return to open it. Use Left and Right to page through photos and Escape to return to the original tile.
 
@@ -96,6 +96,8 @@ Select Bots to browse this worktree’s local conversations. Use ⌘⌥↑ or �
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold, italic, strikethrough, inline code and fenced code. Italic uses the registered macOS system font. Nested emphasis is limited, and marked-up lines over 16 KiB fall back to plain text.
 
 Scroll sideways within a code block to read long lines. Find in chat can reveal matches beyond the right edge. Copy always includes the full block without its fences. On macOS, Windows and Linux, labeled reply blocks use the editor’s Tree-sitter queries and themes. The active conversation and its companion share a budget of 32 blocks and 64 KiB. Other blocks use basic coloring or plain text.
+
+While a verified chat is working, Blood shows recent public progress notes, tool categories and the current plan step when available. The progress display in both connection modes is read-only. It uses a bounded read of the latest activity for that reply revision. If the details are unavailable or change mid-read, the chat can continue with its Working label. Commands, tool inputs and results stay out of live progress.
 
 Select a Worked disclosure to load public progress notes and tool summaries. Select a tool group to see individual actions. This view uses the most recent page of activity, capped at 64 entries, and skips partial commentary. If there is no separate activity the disclosure disappears after loading.
 

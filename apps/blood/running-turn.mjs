@@ -58,8 +58,44 @@ export function stoppableTurn(route, navigation, detail) {
 }
 
 function identifyTurn(route, navigation, detail, action) {
+  if (!readyDetail(detail, action)) return undefined
+  const active = activeAssistant(route, navigation, detail)
+  if (!active) return undefined
+  const { membership, location, assistant } = active
+  const { summary } = membership
+  const { session } = detail
+
+  if (action === "stop") {
+    if (!isDeepStrictEqual(summary.configSelections, session.configSelections)) return undefined
+    return fingerprint(route, membership, location, session.harnessAccountId ?? null, assistant)
+  }
+  const configuration = currentConfiguration(summary, session, detail.stateUpdates)
+  if (!configuration) return undefined
+  return fingerprint(route, membership, location, configuration, assistant)
+}
+
+export function progressTurn(route, navigation, detail) {
+  if (!snapshot(detail) || detail.hasNewer !== false || !record(detail.session)) return undefined
+  const active = activeAssistant(route, navigation, detail)
+  if (!active) return undefined
+  const { membership, location, assistant } = active
+  if (!publicChat(membership.summary) || !publicChat(detail.session)) return undefined
+  return fingerprint(
+    route,
+    membership,
+    location,
+    detail.session.harnessAccountId ?? null,
+    assistant
+  )
+}
+
+function publicChat({ origin, ...chat }) {
+  return origin === "codevisor" && publicSource(chat)
+}
+
+function activeAssistant(route, navigation, detail) {
   const membership = chatMembership(route, navigation)
-  if (!membership || !snapshot(navigation) || !readyDetail(detail, action)) return undefined
+  if (!membership || !snapshot(navigation)) return undefined
 
   const { summary, checkout } = membership
   const { session } = detail
@@ -70,14 +106,7 @@ function identifyTurn(route, navigation, detail, action) {
 
   const assistant = generatingAssistant(detail)
   if (!assistant || !sameStart(assistant, summary, session)) return undefined
-
-  if (action === "stop") {
-    if (!isDeepStrictEqual(summary.configSelections, session.configSelections)) return undefined
-    return fingerprint(route, membership, location, session.harnessAccountId ?? null, assistant)
-  }
-  const configuration = currentConfiguration(summary, session, detail.stateUpdates)
-  if (!configuration) return undefined
-  return fingerprint(route, membership, location, configuration, assistant)
+  return { membership, location, assistant }
 }
 
 function snapshot(value) {

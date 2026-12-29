@@ -13,10 +13,11 @@ struct PreviewChat {
 }
 
 @derive(Copy) struct PreviewTurn { sent: u64, phase: PreviewPhase }
-@derive(Copy, Eq) enum PreviewPhase { Ordinary, WaitingForTests, Testing, Streaming { chunks: u64 } }
+@derive(Copy, Eq) enum PreviewPhase { Ordinary, WaitingForTests, Testing, Activity { stage: u64 }, Streaming { chunks: u64 } }
 
 priv const PREVIEW_LINES: u64 = 32
 const PREVIEW_REPLY_MS: u64 = 800
+priv const PREVIEW_PROGRESS_MS: u64 = 1800
 priv const PREVIEW_TEST_MS: u64 = 400
 priv const PREVIEW_CHUNK_MS: u64 = 250
 priv const PREVIEW_GUIDE: [str; 17] = [
@@ -51,6 +52,7 @@ fn preview_chats() -> Vec<PreviewChat> {
 fn PreviewChat.route(chat: PreviewChat) -> str { "chat-${chat.index}" }
 
 fn PreviewTurn.duration_ms(turn: PreviewTurn) -> u64 {
+    if turn.phase is .Activity { return 3 * PREVIEW_PROGRESS_MS }
     if turn.phase is .Streaming { return (PREVIEW_GUIDE.len() + 1) * PREVIEW_CHUNK_MS }
     PREVIEW_REPLY_MS
 }
@@ -61,6 +63,7 @@ fn PreviewChat.page_cursor(chat: PreviewChat) -> u64 {
     let .Some(turn) = chat.pending else { return base }
     match turn.phase {
         .Testing => base + 1
+        .Activity { stage } => base + stage
         .Streaming { chunks } => base + chunks
         _ => base
     }
@@ -117,7 +120,7 @@ fn PreviewChat.advance(mut chat: PreviewChat, now: u64) {
 
     match turn.phase {
         .Streaming { .. } => chat.respond(preview_guide(PREVIEW_GUIDE.len()), false)
-        .WaitingForTests | .Testing => chat.respond(test_example(), true)
+        .WaitingForTests | .Testing | .Activity { .. } => chat.respond(test_example(), true)
         .Ordinary => {
             let text = chat.lines[chat.lines.len() - 1].text
             if std.text.trim(text) == "question" {
@@ -147,6 +150,7 @@ fn preview_stop(mut chat: PreviewChat, ticket: str) -> bool {
 
 priv fn preview_phase(text: str, example: bool) -> PreviewPhase {
     if PickerSearch.new("stream").matches(text) { return .Streaming { chunks: 0 } }
+    if example && std.text.trim(text) == "progress" { return .Activity { stage: 0 } }
     if example && PickerSearch.new("test").matches(text) { return .WaitingForTests }
     .Ordinary
 }
@@ -155,6 +159,7 @@ priv fn PreviewTurn.progress(turn: PreviewTurn, elapsed: u64) -> PreviewPhase {
     if turn.phase is .Streaming { chunks } {
         return .Streaming { chunks: std.num.max(chunks, elapsed / PREVIEW_CHUNK_MS) }
     }
+    if turn.phase is .Activity { stage } { return .Activity { stage: std.num.max(stage, elapsed / PREVIEW_PROGRESS_MS) } }
     if turn.phase == .WaitingForTests && elapsed >= PREVIEW_TEST_MS { return .Testing }
     turn.phase
 }
@@ -163,6 +168,7 @@ priv fn PreviewChat.show_progress(chat: PreviewChat, mut page: Reply, phase: Pre
     if phase is .Streaming { chunks } && chunks > 0 {
         page.lines.push(chat.answer_line(preview_guide(chunks), true))
     }
+    if phase is .Activity { stage } { page.progress = .Some(preview_progress(stage)) }
     if phase == .Testing {
         page.lines.push(Line {
             user: false, message: "progress-${chat.index}-${chat.cursor}"

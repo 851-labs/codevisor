@@ -254,6 +254,11 @@ function userPrompt(text, inert, history = false) {
   return prompt
 }
 
+export function progressText(text) {
+  if (!text.isWellFormed() || /(?!\r\n|[\n\t])\p{Cc}/u.test(text)) return undefined
+  return publicAnswer(text, "stream", true)
+}
+
 function publicAnswer(text, mode, strict) {
   if (strict && /\p{Bidi_Control}/u.test(text)) return undefined
   const minimum = mode === "stream" ? 0 : settledPrefix

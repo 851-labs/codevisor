@@ -1,0 +1,167 @@
+namespace codevisor
+
+priv fn progress_page() -> Reply {
+    let progress = preview_progress(2)
+    progress.started_ms = 5_000
+    let prompt = Line { user: true, text: "Check the theme" }
+    Reply { route: "home", ok: true, following: true, cursor: 90, progress: .Some(move progress), lines: [move prompt] }
+}
+
+priv fn progress_app(width: f32 = 830.0) -> SidebarTest {
+    let s = live_chat()
+    s.navigation.observed_ms = 70_000
+    exchange_history_page(mut s.reader, "home", progress_page())
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(width, 680.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+test "turn progress shares the settled timeline and keeps its header clock in sync" {
+    let app = progress_app()
+    let history = history_id("home")
+    let working = history.child("working")
+    assert declared_text(app.scene, working) == "Working for 1m 5s"
+    let progress = history.child("progress")
+    let tool = progress.index(0).child("heading")
+    let note = progress.index(1).child("heading")
+    let last = progress.index(2).child("heading")
+    let plan = progress.child("plan")
+    assert declared_text(app.scene, plan.child("count")) == "2/3"
+    assert declared_text(app.scene, plan.child("current")) == "Run the theme cycle test"
+    assert declared_text(app.scene, note.child("step").child("label")).contains("three clicks")
+    assert app.rect(tool).y >= app.rect(working).bottom()
+    assert app.rect(note).y >= app.rect(tool).bottom()
+    assert app.rect(last).y >= app.rect(note).bottom()
+    assert app.rect(plan).y >= app.rect(last).bottom()
+    assert app.rect(note.child("marks").child("dot")).w == 5.0
+    assert app.rect(note.child("marks").child("before")).w == 1.5
+    assert app.rect(note.child("marks").child("after")).w == 1.5
+    assert app.rect(note.child("step")).x == app.rect(tool).x + 26.0
+
+    assert !progress_changed(app.state.reader, 70_000, 70_999)
+    assert progress_changed(app.state.reader, 70_999, 71_000)
+    assert !app.state.sidebar
+    app.state.navigation.observed_ms = 71_000
+    app.scene.invalidate()
+    app.redraw()
+    assert declared_text(app.scene, working) == "Working for 1m 6s"
+}
+
+test "turn progress stays quiet during reduced motion but follows the same activity clock" {
+    let app = progress_app(420.0)
+    let history = history_id("home")
+    for pref in [ui.MotionPref.Instant, ui.MotionPref.Reduced, ui.MotionPref.Full] {
+        app.scene.prefer(pref)
+        app.state.pulse.reduced = pref == .Full
+        app.scene.invalidate()
+        app.input(.Tick { now_ns: 600_000_000 })
+        assert app.scene.rect_of(history.child("working-light")) is .None
+        let working = history.child("working")
+        assert declared_text(app.scene, working) == "Working for 1m 5s"
+        assert app.rect(history.child("progress")).right() <= app.rect(history).right()
+        assert app.scene.a11y.speak(working).contains("Working for 1m 5s")
+    }
+}
+
+test "turn progress rejects an old clock and retires upon the first final word" {
+    let app = progress_app()
+    let history = history_id("home")
+    let progress = history.child("progress")
+    let old = progress_page()
+    old.cursor = 89
+    old.progress = .None
+    exchange_history_page(mut app.state.reader, "home", move old)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(progress) is .Some
+
+    let page = progress_page()
+    page.cursor = 91
+    page.lines.push(Line { user: false, text: "Ready", streaming: true, message: "reply" })
+    exchange_history_page(mut app.state.reader, "home", page.clone())
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(progress) is .None
+    assert app.scene.rect_of(history.child("working")) is .None
+
+    page.cursor = 92
+    page.following = false
+    page.lines[1].streaming = false
+    page.lines[1].detail = "finished"
+    page.lines[1].seconds = 67
+    page.progress = .None
+    exchange_history_page(mut app.state.reader, "home", move page)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(progress) is .None
+    assert !progress_changed(app.state.reader, 71_999, 72_000)
+    assert app.state.reader.reply is .Some(done) && done.lines.len() == 2
+    assert app.state.drafts[0].field.value() == "a\nhello 🌿"
+}
+
+test "turn progress in the offline example advances without appending temporary replies" {
+    let room = PreviewRoom {}
+    let page = room.chats[0].page()
+    let send = sample_submission(page, "progress")
+    assert submit_preview(mut room, send, 100).delivery == "accepted"
+    let cursor = page.cursor
+    for i in 0..3 {
+        let pending = preview_reply(mut room, page.route, 100 + i * 1800)
+        assert pending.cursor > cursor && pending.following && pending.confirmed == send.ticket
+        cursor = pending.cursor
+        assert pending.lines.len() == page.lines.len() + 1
+        let .Some(progress) = pending.progress else { assert false; return }
+        assert progress.steps.len() == i + 1
+        assert progress.plan is .Some(plan) && plan.completed == i && plan.total == 3
+        assert pending.ticket.is_empty()
+    }
+    let settled = preview_reply(mut room, page.route, 5500)
+    assert settled.cursor > cursor && !settled.following && settled.progress is .None
+    assert settled.lines.len() == page.lines.len() + 2
+    assert !settled.ticket.is_empty() && !settled.lines[page.lines.len() + 1].detail.is_empty()
+}
+
+test "turn progress stops locally without reviving a delayed simulated action" {
+    let room = PreviewRoom {}
+    let page = room.chats[0].page()
+    let send = sample_submission(page, "progress")
+    assert submit_preview(mut room, send, 100).delivery == "accepted"
+    let middle = preview_reply(mut room, page.route, 2100)
+    assert middle.progress is .Some
+    assert preview_stop(mut room.chats[0], send.ticket)
+    let settled = preview_reply(mut room, page.route, 9000)
+    assert !settled.following && settled.progress is .None && !settled.ticket.is_empty()
+    assert settled.lines.len() == page.lines.len() + 2
+    assert settled.lines[page.lines.len() + 1].text.contains("Canceled")
+}
+
+test "turn progress replacement restores a temporarily clamped reading position" {
+    let reading = Reading {}
+    assert position(mut reading, "chat", 0.0, 900.0, true) == 900.0
+    assert position(mut reading, "chat", 840.0, 900.0, true) == 840.0
+    assert position(mut reading, "chat", 790.0, 790.0, true) == 790.0
+    assert position(mut reading, "chat", 790.0, 790.0, true) == 790.0
+    assert position(mut reading, "chat", 790.0, 960.0, true) == 840.0
+    assert position(mut reading, "chat", 840.0, 750.0, true) == 750.0
+    assert position(mut reading, "chat", 688.0, 750.0, true) == 688.0
+    assert position(mut reading, "chat", 688.0, 920.0, true) == 688.0
+    assert position(mut reading, "chat", 920.0, 920.0, true) == 920.0
+    assert position(mut reading, "chat", 920.0, 790.0, true) == 790.0
+    assert position(mut reading, "chat", 790.0, 1010.0, false) == 1010.0
+}
+
+test "turn progress clocks do not roll back when a current response spent time in transit" {
+    let s = active_sidebar()
+    s.pulse.reduced = true
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let _ = sidebar_tick(mut s, requests, replies, 1000)
+    let _ = sidebar_tick(mut s, requests, replies, 4000)
+    assert requests.try_recv() is .Ok(id) && id == "@sidebar"
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, unchanged: true, observed_ms: 188020 }) is .Ok
+    let _ = sidebar_tick(mut s, requests, replies, 5400)
+    assert s.navigation.observed_ms == 189400
+}
