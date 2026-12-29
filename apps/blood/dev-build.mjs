@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { parseArgs } from "node:util"
 
-import { parseFrameArgs } from "../desktop/dev-settings.mjs"
+import { parseFrameArgs } from "./dev-settings.mjs"
 
 export function parseBuildArgs(command, args, options) {
   const parse = command === "frame" ? parseFrameArgs : parseArgs

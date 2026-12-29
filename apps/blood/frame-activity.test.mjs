@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { parseArgs } from "node:util"
 
-import { parseFrameArgs } from "../desktop/dev-settings.mjs"
+import { parseFrameArgs } from "./dev-settings.mjs"
 import { frameData, frameOptions, frameWorktree } from "./frame.mjs"
 import { activityRoute } from "./reader.mjs"
 

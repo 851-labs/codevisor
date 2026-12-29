@@ -9,8 +9,6 @@ on:
       - LICENSE
       - scripts/release/codesign-with-timestamp-retry.sh
       - apps/blood/**
-      - apps/desktop/dev-*.mjs
-      - apps/desktop/syntax/**
       - packages/swift/CodeHighlighter/**
       - packages/swift/CodevisorTheming/Sources/CodevisorTheming/Resources/Themes/**
   workflow_dispatch:

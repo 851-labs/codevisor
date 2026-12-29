@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { parseArgs } from "node:util"
 
-import { parseFrameArgs } from "../desktop/dev-settings.mjs"
+import { parseFrameArgs } from "./dev-settings.mjs"
 import { frameData, frameOptions, frameWorktree, renderFrame } from "./frame.mjs"
 
 function fixture(t) {

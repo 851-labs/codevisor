@@ -4,8 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { parseFrameArgs } from "../desktop/dev-settings.mjs"
 import { buildPlan, developmentBundleId, parseBuildArgs, testClient } from "./dev-build.mjs"
+import { parseFrameArgs } from "./dev-settings.mjs"
 import { frameOptions, frameWorktree } from "./frame.mjs"
 
 function harness(failure) {

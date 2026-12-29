@@ -1,4 +1,4 @@
-import { validateFlags } from "../desktop/dev-settings.mjs"
+import { validateFlags } from "./dev-settings.mjs"
 import { openFolder, sharedFlags, singleFlag } from "./frame-actions.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { unique } from "./workspaces.mjs"

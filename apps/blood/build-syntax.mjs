@@ -132,15 +132,15 @@ function target(tool, system) {
 }
 
 async function loadSources() {
-  const { grammarFiles, root, vendor } = await import("../desktop/syntax/grammars.mjs")
+  const { grammarFiles, root, vendor } = await import("./syntax/grammars.mjs")
   return {
     grammarFiles,
     root,
     vendor,
-    native: fileURLToPath(new URL("../desktop/syntax", import.meta.url)),
+    native: fileURLToPath(new URL("./syntax", import.meta.url)),
     syntaxHost: fileURLToPath(new URL("./syntax_host.cpp", import.meta.url)),
     async assets() {
-      const { syntaxAssets } = await import("../desktop/syntax/assets.mjs")
+      const { syntaxAssets } = await import("./syntax/assets.mjs")
       return syntaxAssets()
     }
   }
