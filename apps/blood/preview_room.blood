@@ -220,18 +220,36 @@ fn PreviewRoom.followed_chat(room: PreviewRoom, reader: Reader) -> Option<u64> {
     .None
 }
 
+priv fn PreviewRoom.accepted_peer(room: PreviewRoom, s: State, peer: Reader) -> Option<u64> {
+    let .Some(page) = peer.reply else { return .None }
+    if peer.superseded || !page.ok || page.route != peer.wanted || page.ticket.is_empty() { return .None }
+    let .Some(i) = pane_draft(s, page.route) else { return .None }
+    let .Some(out) = s.drafts[i].delivery else { return .None }
+    if out.progress != .Accepted || out.request.ticket != page.ticket || out.request.session != page.route { return .None }
+    for j in 0..room.chats.len() {
+        if room.chats[j].confirmed == page.ticket && room.chats[j].route() == page.route { return .Some(j) }
+    }
+    .None
+}
+
 fn refresh_preview_peer(mut room: PreviewRoom, mut s: State, now: u64) -> bool {
     if !s.demonstration || s.bots || s.peer_load.pending || split_peer(s) is .None { return false }
     let .Some(pair) = s.split else { return false }
-    let .Some(i) = room.followed_chat(pair.peer) else { return false }
+    let match_chat = room.followed_chat(pair.peer)
+    if match_chat is .None { match_chat = room.accepted_peer(s, pair.peer) }
+    let .Some(i) = match_chat else { return false }
     let .Some(page) = pair.peer.reply else { return false }
 
     room.chats[i].advance(now)
     let chat = room.chats[i]
     if chat.page_cursor() <= page.cursor { return false }
 
+    let snapshot = chat.page()
+    if pane_draft(s, page.route) is .Some(j) {
+        let _ = confirm_prompt(mut s.drafts[j], mut s.attachments, snapshot)
+    }
     let .Some(updated) = std.mem.replace(mut s.split, .None) else { return false }
-    updated.peer.reply = .Some(chat.page())
+    updated.peer.reply = .Some(move snapshot)
     s.split = .Some(move updated)
     true
 }

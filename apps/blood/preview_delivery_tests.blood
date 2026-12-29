@@ -1,0 +1,116 @@
+namespace codevisor
+
+priv fn until_snapshot(mut app: PreviewWalkthrough) {
+    let limit = app.scene.now_ns + 2_000_000_000u64
+    while !app.state.reader.pending || app.state.flight is .Some {
+        let .Some(next) = app.scene.next_deadline_ns() else { assert false; return }
+        let now_ns = std.num.max(next, app.scene.now_ns + WALKTHROUGH_NS_PER_MS)
+        assert now_ns < limit
+        app.input(.Tick { now_ns })
+    }
+    assert app.state.reader.target() == app.state.reader.wanted
+}
+
+test "preview boundary Stop drains a queued progress snapshot and leaves the next draft sendable" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let start = app.page()
+    app.enter("stream")
+    app.send()
+    let sent = app.next_page(start.cursor)
+    assert sent.following
+    app.enter("Next prompt")
+    until_snapshot(mut app)
+    assert stop_action(app.state) is .Some
+    let .Some(i) = app.state.active_draft else { assert false; return }
+    let card = center_id().child("draft-${i}").child("card").child("content")
+    app.click(card.child("tools").child("stop").child("button"))
+    assert !app.page().following
+    let ticket = app.page().ticket.clone()
+    assert !ticket.is_empty()
+    app.settle()
+    app.expect_draft("Next prompt")
+    assert composer_ticket(app.state) == ticket
+    app.send()
+    app.settle()
+    assert app.page().confirmed == ticket
+}
+
+test "preview boundary Split Right during acceptance still presents the reply in the original chat" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let start = app.page()
+    app.enter("Swift")
+    app.send()
+    until_snapshot(mut app)
+    let .Some(i) = app.state.active_draft else { assert false; return }
+    assert app.state.drafts[i].delivery is .Some(out) && out.progress == .Accepted
+    app.input(.Key { key: .Char { ch: 'd' }, mods: ui.Mods { cmd: true } })
+    assert app.state.split is .Some
+    app.input(.Tick { now_ns: app.scene.now_ns + 1_500_000_000u64 })
+    app.frame()
+    let .Some(pair) = app.state.split else { assert false; return }
+    let .Some(page) = pair.peer.reply else { assert false; return }
+    assert page.route == start.route && !page.following
+    assert page.confirmed == start.ticket
+    assert page.lines.len() == start.lines.len() + 2
+    assert page.lines[start.lines.len() + 1].text.contains("Theme.swift")
+    assert app.state.drafts[i].delivery is .None
+}
+
+test "preview boundary a foreign acceptance cannot replace a peer's page or confirm its attachments" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let home = app.page()
+    app.enter("Swift")
+    app.send()
+    until_snapshot(mut app)
+    let .Some(i) = app.state.active_draft else { assert false; return }
+    app.pipe.room.chats[0].confirmed = "someone-else"
+    app.input(.Key { key: .Char { ch: 'd' }, mods: ui.Mods { cmd: true } })
+    assert !refresh_preview_peer(mut app.pipe.room, mut app.state, 2000)
+    assert app.state.split is .Some(pair) && pair.peer.reply is .Some(page) && page.ticket == home.ticket
+    assert app.state.drafts[i].delivery is .Some
+}
+
+test "native highlighting runs through the demo queue, then settles after opening a Swift link" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let queue = SyntaxQueue {}
+    app.enter("Swift")
+    app.send()
+    app.settle()
+    let page = app.page()
+    let row = page.lines.len() - 1
+    let code = for block in answer_blocks(page.lines[row].text) {
+        if block.kind is .Fence { break block.text.clone() }
+    } else { assert false; return }
+    provide { SyntaxHost } {
+        for _ in 0..4 { let _ = queue.preview(mut app.state) }
+        let spans = Vec.new<SourceSpan>()
+        for token in fence_tokens(app.state, "swift", code) { spans.push(token) }
+        assert !spans.is_empty() && !queue.preview(mut app.state)
+        let answer = history_id(page.route).index(row).child("answer")
+        let link = swift_file_link(app.scene, answer)
+        assert app.scene.a11y.speak(link).contains("Theme.swift")
+        app.input(.Activate { id: link })
+        assert viewing_file(app.state)
+        app.settle()
+        let .Some(i) = source_index(app.state) else { assert false; return }
+        assert app.state.sources.docs[i].name == "Theme.swift"
+        assert queue.preview(mut app.state)
+        assert app.state.sources.docs[i].syntax.spans == spans
+        assert !queue.preview(mut app.state)
+    }
+}
+
+priv fn swift_file_link(scene: ui.Scene<Msg>, answer: ui.Id) -> ui.Id {
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(answer) else { assert false; return ui.Id.none() }
+    for i in node.to_u64()..decl.end[node.to_u64()].to_u64() {
+        let id = decl.id[i]
+        if decl.text_len[i] > 0 && declared_text(scene, id) == "Theme.swift" && scene.control(id) is .Some { return id }
+    }
+    assert false
+    ui.Id.none()
+}

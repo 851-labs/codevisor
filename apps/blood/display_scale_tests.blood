@@ -1,0 +1,60 @@
+namespace codevisor
+
+test "moving to a secondary Windows display keeps fractional DPI separate from UI zoom" {
+    let monitor = ui.DisplayMetrics.zero()
+    monitor.flags = ui.DISPLAY_TOP_LEFT_ORIGIN | ui.DISPLAY_IS_PRIMARY
+    monitor.scale = 1.0
+    let primary = display_backing(.Some(monitor)) ?? 2.0f32
+    assert scaled_density(primary, 1.25) == 1.25
+
+    monitor.flags = ui.DISPLAY_TOP_LEFT_ORIGIN
+    monitor.scale = 1.5
+    let secondary = display_backing(.Some(monitor)) ?? 1.0f32
+    assert scaled_density(secondary, 1.25) == 1.875
+    assert scaled_density(secondary, 0.75) == 1.125
+}
+
+test "Mac display flags do not override Retina scale or the native fallback" {
+    let screen = ui.DisplayMetrics.zero()
+    screen.flags = ui.DISPLAY_HAS_NOTCH | ui.DISPLAY_IS_PRIMARY
+    screen.scale = 2.0
+    assert display_backing(.Some(screen)) == .Some(2.0f32)
+    assert display_backing(.None) is .None
+
+    for invalid in [0.0f32, -1.0f32, std.f32.NAN, std.f32.INFINITY] {
+        screen.scale = invalid
+        let backing = display_backing(.Some(screen)) ?? 2.0f32
+        assert scaled_density(backing, 0.75) == 1.5
+        assert scaled_density(invalid, 1.25) == 1.25
+        assert scaled_density(2.0, invalid) == 2.0
+    }
+}
+
+test "offscreen density follows the requested surface even without a native window" {
+    let standard = ui.Window.headless(.Light)
+    let single = ui.Window.headless_with(.Light, .Headless { scale: .Scale1x }, ui.Capabilities.none())
+    let retina = ui.Window.headless_with(.Dark, .Headless { scale: .Retina2x }, ui.Capabilities.none())
+    provide { ui.WindowHost, SystemAppearance } {
+        assert window_density(standard) == 1.0
+        assert window_density(single) == 1.0
+        assert window_density(retina) == 2.0
+    }
+}
+
+test "offscreen density includes supported UI zoom exactly once" {
+    provide { ui.WindowHost, SystemAppearance } {
+        let window = ui.Window.open(320.0, 200.0, "Density", .Light, .Headless { scale: .Retina2x })
+        assert window.is_open()
+        defer window.close()
+        assert window_density(window) == 2.0
+        if window.set_ui_scale(1250) {
+            assert window.pixel_size() == ui.PixelSize { w: 800u32, h: 500u32 }
+            assert window_density(window) == 2.5
+            assert window.set_ui_scale(750)
+            assert window.pixel_size() == ui.PixelSize { w: 480u32, h: 300u32 }
+            assert window_density(window) == 1.5
+            assert window.set_ui_scale(1000)
+            assert window_density(window) == 2.0
+        }
+    }
+}

@@ -208,6 +208,10 @@ priv fn preview_answer(text: str, example: bool, cursor: u64) -> str {
     if PickerSearch.new("split").matches(text) || PickerSearch.new("side chat").matches(text) {
         return "Choose **Split Right** in the command palette, then **Side Chat**. Each pane keeps its own draft. Switch back to the first pane to pick up where you left off."
     }
+    if example && PickerSearch.new("swift").matches(text) {
+        let code = swift_theme()
+        return "In [Theme.swift](Theme.swift), every theme has a next value. The `switch` covers all three cases, so the compiler can catch a missing branch if a fourth theme is added.\n\n~~~swift\n${code}\n~~~"
+    }
     if example && PickerSearch.new("theme").matches(text) { return theme_example() }
     if PickerSearch.new("motion").matches(text) || cursor % 4 == 3 {
         return "Open **UI Playground** from the sidebar and choose **Motion**. Select **80 ms**, **150 ms** and **400 ms** to follow the message from the composer to its bubble."
@@ -222,11 +226,21 @@ fn PreviewHome.files(home: PreviewHome) -> Vec<Tab> {
     if !home.example { return [] }
     [
         Tab { id: "preview:theme-${home.index}", title: "theme.blood", kind: "file", format: "blood", folder: home.folder() },
-        Tab { id: "preview:tests-${home.index}", title: "theme_tests.blood", kind: "file", format: "blood", folder: home.folder() }
+        Tab { id: "preview:tests-${home.index}", title: "theme_tests.blood", kind: "file", format: "blood", folder: home.folder() },
+        Tab { id: "preview:swift-${home.index}", title: "Theme.swift", kind: "file", format: "swift", folder: home.folder() }
     ]
 }
 
+priv fn swift_theme() -> str {
+    let code = "enum Theme {\n    case system, light, dark\n\n"
+    code.push("    var next: Theme {\n        switch self {\n")
+    code.push("        case .system: .light\n        case .light: .dark\n        case .dark: .system\n")
+    code.push("        }\n    }\n}")
+    move code
+}
+
 fn preview_source(name: str) -> str {
+    if name == "Theme.swift" { return swift_theme() }
     let code = "namespace themes\n\n"
     if name == "theme.blood" { code.push(theme_code()) }
     else { code.push(test_code()) }

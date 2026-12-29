@@ -132,10 +132,6 @@ test "headless syntax fills the split editor and every fence including settled n
     assert s.sources.docs[0].syntax.current(s.sources.docs[0])
     assert next_syntax_request(s, false) is .None
     assert fence_tokens(s, "unknown-language", "plain").is_empty()
-    if std.os.windows() {
-        assert fence_tokens(s, "swift", "let café = 42").is_empty()
-        return
-    }
     let number = SourceSpan { start: 12, end: 14, light: 0x01005cc5, dark: 0x0179b8ff }
     let matched = false
     for span in fence_tokens(s, "swift", "let café = 42") {

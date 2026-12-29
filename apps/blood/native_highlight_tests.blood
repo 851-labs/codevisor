@@ -1,0 +1,95 @@
+namespace codevisor
+
+priv fn example_ink(name: str, target: SyntaxTarget, source: str) -> Vec<SourceSpan> needs { SyntaxHost } {
+    let key = SyntaxKey { target, serial: 1, revision: 1 }
+    let parsed = parse_syntax(SyntaxRequest { key, name: name.clone(), text: source.clone() })
+    move parsed.spans
+}
+
+priv fn expect_language(tag: str, filename: str, source: str) needs { SyntaxHost } {
+    let doc = example_ink(filename, .File { name: ui.Stamp.stamp(filename) }, source)
+    let fence = example_ink(tag, .Fence, source)
+    assert !doc.is_empty()
+    assert fence == doc
+    let colored = false
+    for span in doc {
+        if (span.light & span.dark & 0x01000000u32) != 0 && span.light != span.dark { colored = true }
+    }
+    assert colored
+}
+
+test "native highlighting colors every public language in files and code fences" {
+    provide { SyntaxHost } {
+        expect_language("bash", "sample.sh", "echo \"hello\"")
+        expect_language("c", "sample.c", "int count = 42;")
+        expect_language("cpp", "sample.cpp", "auto count = 42;")
+        expect_language("css", "sample.css", "body { color: #abcdef; }")
+        expect_language("diff", "sample.diff", "@@ -1 +1 @@\n-old\n+new\n")
+        expect_language("go", "sample.go", "package main\nvar n = 42")
+        expect_language("html", "sample.html", "<p class=\"tag\">Text</p>")
+        expect_language("java", "Sample.java", "class Sample { int number = 42; }")
+        expect_language("javascript", "sample.js", "const n = 42;")
+        expect_language("json", "sample.json", "{\"count\": 42}")
+        expect_language("jsx", "sample.jsx", "const p = <p>Hello</p>;")
+        expect_language("kotlin", "Sample.kt", "val n = 42")
+        expect_language("markdown", "sample.md", "# Title\n\nSee [this](file.md).")
+        expect_language("python", "sample.py", "print('hello')")
+        expect_language("ruby", "sample.rb", "n = 42")
+        expect_language("rust", "sample.rs", "const SIZE: usize = 42;")
+        expect_language("sql", "sample.sql", "SELECT 42;")
+        expect_language("swift", "Sample.swift", "let n = 42")
+        expect_language("toml", "sample.toml", "count = 42")
+        expect_language("tsx", "sample.tsx", "const p = <p>Hello</p>;")
+        expect_language("typescript", "sample.ts", "const n: number = 42;")
+        expect_language("yaml", "sample.yml", "count: 42\n")
+        assert SyntaxHost.prepare(1, std.bytes.of_str("markdown_inline")) == 0
+    }
+}
+
+test "native highlighting keeps raw UTF8 offsets after LF and CRLF on repeated Swift parses" {
+    provide { SyntaxHost } {
+        for separator in ["\r\n", "\n", "\r\n"] {
+            let first = "// é${separator}"
+            let source = "${first}let x = 42"
+            let spans = example_ink("SWIFT", .Fence, source)
+            let matched = false
+            for span in spans {
+                if span.start == first.len() && span.end == first.len() + 3 {
+                    assert source[span.start..span.end] == "let"
+                    matched = true
+                }
+            }
+            assert matched
+        }
+    }
+}
+
+test "native highlighting in the preview shares Swift code between the response and file" {
+    let room = PreviewRoom {}
+    let start = room.chats[0].page()
+    assert submit_preview(mut room, sample_submission(start, "Show this in Swift"), 100).delivery == "accepted"
+    let page = preview_reply(mut room, start.route, 100 + PREVIEW_REPLY_MS)
+    let answer = page.lines[page.lines.len() - 1].text
+    assert answer.contains("[Theme.swift](Theme.swift)")
+    let link = ""
+    for file in page.links {
+        if file.href == "Theme.swift" { link = file.tab.id.clone() }
+    }
+    assert !link.is_empty()
+    let file = preview_reply(mut room, link, 1000)
+    let .Some(source) = file.document else { assert false; return }
+    let found = false
+    for block in answer_blocks(answer) {
+        if !(block.kind is .Fence) { continue }
+        assert block.label == "SWIFT" && block.text == std.text.trim(source)
+        let key = SyntaxKey { target: .Fence, serial: 1, revision: 1 }
+        let file_key = SyntaxKey { target: .File { name: ui.Stamp.stamp("Theme.swift") }, ..key }
+        provide { SyntaxHost } {
+            let fence = parse_syntax(SyntaxRequest { key, name: block.label.clone(), text: block.text.clone() })
+            let doc = parse_syntax(SyntaxRequest { key: file_key, name: "Theme.swift", text: source.clone() })
+            assert !fence.spans.is_empty() && fence.spans == doc.spans
+        }
+        found = true
+    }
+    assert found
+}

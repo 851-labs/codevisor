@@ -63,7 +63,7 @@ priv fn open_lab_window(spec: LabSpec, dark: bool, output: bool) -> Option<LabWi
 fn LabWindow.step(mut panel: LabWindow, wait_ms: u64, main: u64 = 0) -> LabStatus needs { ui.WindowHost, SystemAppearance } {
     if panel.lab.closed { return .Closed }
     let host = panel.window.host_handle()
-    let density = SystemAppearance.scale(host) * panel.window.ui_scale()
+    let density = window_density(panel.window)
     panel.present_lab(density, ui.WindowHost.now_ns() / 1_000_000)
 
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }

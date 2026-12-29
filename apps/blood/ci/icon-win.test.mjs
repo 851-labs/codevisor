@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { crc32, deflateSync } from "node:zlib"
 
+import { buildWindowsPreview } from "./icon.mjs"
+
 const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
 
 test("Windows preview icons", { skip: process.platform !== "win32" }, async (t) => {
@@ -14,6 +16,36 @@ test("Windows preview icons", { skip: process.platform !== "win32" }, async (t) 
   const images = sizes.map(png)
   const empty = compile(root, images[0])
   const ico = iconFile(images)
+
+  await t.test(
+    "the packaged GUI keeps the console entry point and all original icon resolutions",
+    () => {
+      const binary = join(root, "Standalone Preview.exe")
+      buildWindowsPreview(binary, (path) => writeFileSync(path, empty))
+      const preview = readFileSync(binary)
+      assert.equal(head(empty).readUInt16LE(68), 3)
+      assert.equal(head(preview).readUInt16LE(68), 2)
+      assert.equal(head(preview).readUInt32LE(16), head(empty).readUInt32LE(16))
+      const original = readFileSync(new URL("../brand/Preview.ico", import.meta.url))
+      const pngs = sizes.map((_, i) => {
+        const offset = 6 + i * 16
+        const start = original.readUInt32LE(offset + 12)
+        return original.subarray(start, start + original.readUInt32LE(offset + 8))
+      })
+      const entries = resources(preview)
+      assert.deepEqual(entries.get("14/1/0"), group(pngs))
+      pngs.forEach((data, i) => assert.deepEqual(entries.get(`3/${i + 1}/0`), data))
+      assert.equal(spawnSync(binary, []).status, 0)
+      assert.throws(
+        () =>
+          buildWindowsPreview(binary, () => {
+            throw new Error("compile failed")
+          }),
+        /compile failed/
+      )
+      assert.deepEqual(readFileSync(binary), preview)
+    }
+  )
 
   await t.test("an empty executable receives group 1 and all ten exact PNGs", () => {
     const updated = embed(root, empty, ico)
@@ -80,6 +112,10 @@ test("Windows preview icons", { skip: process.platform !== "win32" }, async (t) 
     embed(root, Buffer.from("MZ"), ico, /executable/)
   })
 })
+
+function head(bytes) {
+  return bytes.subarray(bytes.readUInt32LE(60) + 24)
+}
 
 function compile(cwd, sample) {
   const source = join(import.meta.dirname, "icon-win.c")

@@ -73,10 +73,6 @@ test "native syntax frames use the visible draft and the Swift style for both ap
     provide { SyntaxHost } { prepare_source_syntax(mut s) }
     let doc = s.sources.docs[0]
     assert doc.syntax.current(doc) && doc.buffer.value() == "let café = 42"
-    if std.os.windows() {
-        assert doc.syntax.spans.is_empty() && next_syntax_request(s, false) is .None
-        return
-    }
     let mut_match = false
     for span in doc.syntax.spans {
         if span.start == 12 && span.end == 14 {

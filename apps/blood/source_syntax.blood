@@ -138,6 +138,13 @@ fn SyntaxQueue.tick(mut queue: SyntaxQueue, mut s: State, requests: std.sync.Cha
     changed
 }
 
+fn SyntaxQueue.preview(mut queue: SyntaxQueue, mut s: State) -> bool needs { SyntaxHost } {
+    let changed = refresh_fence_syntax(mut s)
+    let .Some(job) = next_syntax_request(s, queue.peer_first) else { return changed }
+    queue.peer_first = !queue.peer_first
+    accept_syntax(mut s.sources, parse_syntax(job)) || changed
+}
+
 fn prepare_source_syntax(mut s: State) needs { SyntaxHost } {
     invalidate_fence_syntax(mut s.sources)
     let _ = refresh_fence_syntax(mut s)

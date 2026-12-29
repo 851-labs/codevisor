@@ -33,7 +33,12 @@ function test() {
     .map((name) => join(scripts, name))
   if (windows)
     tests.push(join(client, "windows-build.test.mjs"), join(client, "windows-smoke.test.mjs"))
-  run(process.execPath, ["--test", ...tests, join(client, "dev-build.test.mjs")])
+  run(process.execPath, [
+    "--test",
+    ...tests,
+    join(client, "dev-build.test.mjs"),
+    join(client, "build-syntax.test.mjs")
+  ])
   run(process.execPath, [join(client, "dev.mjs"), "lint"])
   run(process.execPath, [join(client, "dev.mjs"), "test"])
 }

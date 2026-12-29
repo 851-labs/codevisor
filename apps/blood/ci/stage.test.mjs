@@ -213,6 +213,7 @@ test("Windows rejects bogus PE offsets, ARM64, DLLs, PE32 and missing executable
     [changed(binary, peOffset + 4, 0xaa64, 2), /x64 PE/],
     [changed(binary, peOffset + 22, 0x2022, 2), /x64 PE/],
     [changed(binary, peOffset + 24, 0x10b, 2), /PE32\+/],
+    [changed(binary, peOffset + 24 + 68, 3, 2), /GUI subsystem/],
     [binary.subarray(0, -1), /truncated PE section/],
     [changed(binary, peOffset + 40, 0x3000), /entry point/]
   ])
