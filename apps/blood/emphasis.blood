@@ -9,7 +9,7 @@ priv const INLINE_RUNS: u64 = 128
     Content { span: Run }
 }
 
-@derive(Copy) priv struct InlineToken {
+priv struct InlineToken {
     start: u64
     end: u64
     kind: InlineKind = .Literal
@@ -123,11 +123,12 @@ priv fn InlineScan.delimiter(mut scan: InlineScan, text: str, start: u64, end: u
 
 priv fn InlineScan.close_pair(mut scan: InlineScan, text: str, start: u64, end: u64) -> bool {
     let .Some(i) = scan.opener else { return false }
-    let open = scan.tokens[i]
+    let open_start = scan.tokens[i].start
+    let open_end = scan.tokens[i].end
     scan.opener = .None
     let ch = text.byte(start)
-    if text.byte(open.start) != ch { return false }
-    if open.end - open.start != end - start { return false }
+    if text.byte(open_start) != ch { return false }
+    if open_end - open_start != end - start { return false }
     if ch == '_' && file_suffix(text, end) { return false }
 
     scan.tokens[i].kind = .Change { next: emphasis_style(ch, end - start) }

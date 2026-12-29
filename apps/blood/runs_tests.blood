@@ -60,7 +60,7 @@ test "code and links keep their own ranges inside an emphasized phrase" {
     assert visible_text(text, spans) == "Read my_file and a ` *b* ~~c~~ today"
     assert spans.len() == 5
     assert spans[0].style is .Strong && spans[2].style is .Strong && spans[4].style is .Strong
-    let .Link { lo, hi } = spans[1].style else { assert false; return }
+    let .Link { lo, hi, .. } = spans[1].style else { assert false; return }
     assert text[lo..hi] == "docs/a_1_.md"
     assert spans[3].style is .InlineCode
     assert text[spans[3].start..spans[3].end] == "a ` *b* ~~c~~"

@@ -4,7 +4,7 @@ test "Markdown link labels keep byte ranges through wrapping and literal code" {
     let text = "Read [garden 🌿](docs/garden.md#L6) or `[literal](a.md)`"
     let spans = inline_runs(text)
     assert visible_text(text, spans) == "Read garden 🌿 or [literal](a.md)"
-    let .Link { lo, hi } = spans[1].style else { assert false; return }
+    let .Link { lo, hi, .. } = spans[1].style else { assert false; return }
     assert text[lo..hi] == "docs/garden.md#L6"
     let style = spans[1].style
     let rows = wrap([

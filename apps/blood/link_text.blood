@@ -1,0 +1,44 @@
+namespace codevisor
+
+priv fn has_label_markup(text: str) -> bool {
+    text.contains("`") || text.contains("*") || text.contains("_") || text.contains("~~")
+}
+
+priv fn inline_decoration(style: StyleRun) -> LinkText {
+    match style {
+        .Link { label, .. } => label
+        .Strong => .Strong
+        .Italic => .Italic
+        .InlineCode => .Code
+        .Strikethrough => .Struck
+        _ => .Plain
+    }
+}
+
+priv fn styled_links(text: str, move spans: Vec<Run>, first: u64) -> Vec<Run> {
+    let result = Vec.new<Run>()
+    for i in 0..spans.len() {
+        let span = spans[i]
+        if i < first || !(span.style is .Link) {
+            result.push(span)
+            continue
+        }
+        let .Link { lo, hi, .. } = span.style else { continue }
+        let label = text[span.start..span.end]
+        if !has_label_markup(label) {
+            result.push(span)
+            continue
+        }
+        let parts = inline_spans(label)
+        let remaining = spans.len() - i - 1
+        if parts.is_empty() || result.len() + parts.len() + remaining > INLINE_RUNS {
+            result.push(span)
+            continue
+        }
+        for part in parts {
+            let style = StyleRun.Link { lo, hi, label: inline_decoration(part.style) }
+            segment(mut result, span.start + part.start, span.start + part.end, style)
+        }
+    }
+    move result
+}

@@ -125,3 +125,13 @@ test("quotes can target literal subscript calls in inline and listed code", () =
     [false, false, false]
   )
 })
+
+test("bound excerpts match the visible words of formatted link labels only", () => {
+  const phrase = "How to grow a cactus in a glass house. ".repeat(3)
+  const text = phrase + "Open [the **garden** `guide.md`](hidden/Notes.md#L17) now"
+  const visible = phrase + "Open the garden guide.md now"
+  const { quotes } = quotedLine(text, [visible, text, phrase + "Open hidden/Notes.md#L17 now"])
+  assert.equal(quotes[0].excerpt, visible)
+  assert.equal(quotes[1].excerpt, undefined)
+  assert.equal(quotes[2].excerpt, undefined)
+})

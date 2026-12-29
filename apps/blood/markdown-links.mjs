@@ -14,13 +14,32 @@ export function closesFence(line, { mark }) {
   return line.startsWith(mark) && /^(`+|~+)$/u.test(line)
 }
 
+export function namedLinkAt(text, index) {
+  if (text[index - 1] === "!") return undefined
+  const pattern = /\[([^[\]\\\r\n]+)\]\(([^\p{Cc} ()<>\\]+)\)/uy
+  pattern.lastIndex = index
+  const match = pattern.exec(text)
+  if (!match) return undefined
+  const [raw, body, destination] = match
+  if (Buffer.byteLength(raw) > 1536 || Buffer.byteLength(destination) > 1024) return undefined
+  return { body, end: pattern.lastIndex }
+}
+
 function inlineParts(line, prose, literal) {
   if (!line.includes("`")) return prose(line)
   const parts = []
   let cursor = 0
   let start
-  for (const token of line.matchAll(/\\.|`+/gu)) {
+  const tokens = /\\.|\[|`+/gu
+  for (let token = tokens.exec(line); token; token = tokens.exec(line)) {
     if (token[0].startsWith("\\")) continue
+    if (token[0] === "[") {
+      if (!start) {
+        const link = namedLinkAt(line, token.index)
+        if (link) tokens.lastIndex = link.end
+      }
+      continue
+    }
     if (!start) start = token
     else if (token[0] === start[0]) {
       parts.push(prose(line.slice(cursor, start.index)))

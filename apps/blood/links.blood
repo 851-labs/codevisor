@@ -43,7 +43,7 @@ fn named_link(text: str, at: u64) -> Option<Run> {
     let end = at + 1
     while end < limit && text.byte(end) != ']' {
         let ch = text.byte(end)
-        if ch == '[' || ch == 92u8 || ch == 10u8 || ch == 96u8 { return .None }
+        if ch == '[' || ch == 92u8 || ch == 10u8 || ch == 13u8 { return .None }
         end += 1
     }
     if end == at + 1 || end + 2 >= limit || text.byte(end + 1) != '(' { return .None }

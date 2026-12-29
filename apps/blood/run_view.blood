@@ -13,13 +13,14 @@ fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
 }
 
 priv fn run_face(kind: Role, level: u64, style: StyleRun) -> u8 {
-    if style is .Strong { return ui.FACE_BOLD }
-    if style is .Italic && std.os.macos() { return SYSTEM_ITALIC_FACE }
+    let decoration = inline_decoration(style)
+    if decoration == .Strong { return ui.FACE_BOLD }
+    if decoration == .Italic && std.os.macos() { return SYSTEM_ITALIC_FACE }
     if kind is .Heading {
         if level == 1 || level == 2 || level == 4 { return ui.FACE_BOLD }
         return ui.FACE_SEMIBOLD
     }
-    if style is .InlineCode { return ui.FACE_MONO }
+    if decoration == .Code { return ui.FACE_MONO }
     ui.FACE_REGULAR
 }
 
@@ -38,7 +39,7 @@ fn run_color(colors: Palette, kind: Role, style: StyleRun) -> u32 {
 
 fn run_style(colors: Palette, kind: Role, level: u64, style: StyleRun) -> ui.Style {
     let base = ui.Style { font: run_font(kind, level, style), color: .Some(ink(run_color(colors, kind, style))) }
-    if style is .InlineCode {
+    if inline_decoration(style) == .Code {
         return ui.Style { bg: .Some(ink(colors.code)), radius: 3.0, ..base }
     }
     base
@@ -58,7 +59,7 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
         return
     }
 
-    let needs_rows = spans.len() > 1 || spans[0].style is .Strikethrough
+    let needs_rows = spans.len() > 1 || struck(spans[0].style)
     if !marks.is_empty() || needs_rows {
         marked_runs(colors, mut v, text, spans, width, kind, level, route, marks, length, quoted, shades, origin)
         return
@@ -80,7 +81,7 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
             "wrapped-${origin.stamp}-${ui.Stamp.stamp(text)}"
         } else { "wrapped" }
         v.text_box(key, visible, .Fill, .Hug, style)
-        link_action(mut v, text, spans[0].style, route, origin)
+        link_action(mut v, text, spans[0], route, origin)
         if kind is .Heading { v.describe_heading() }
         if fading { stream_paragraph(mut v, text, spans[0], width, base, shades) }
     }
@@ -116,18 +117,22 @@ fn render_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
         let style = if shades.is_empty() { v.style(appearance) } else {
             stream_style(mut v, text, span, appearance, i, shades)
         }
-        let key = if span.style is .Link { lo, hi } && origin.position != std.u64.MAX {
+        let key = if span.style is .Link { lo, hi, .. } && origin.position != std.u64.MAX {
             "run-${i}-${origin.stamp}-${ui.Stamp.stamp(text[lo..hi])}"
         } else { "run-${i}" }
         v.text(key, text[span.start..span.end], style)
-        link_action(mut v, text, span.style, route, origin)
+        link_action(mut v, text, span, route, origin)
         if kind is .Heading { v.describe_heading() }
     }
 }
 
+priv fn struck(style: StyleRun) -> bool {
+    inline_decoration(style) == .Struck
+}
+
 priv fn has_strikethrough(spans: Vec<Run>) -> bool {
     for span in spans {
-        if span.style is .Strikethrough { return true }
+        if struck(span.style) { return true }
     }
     false
 }
@@ -138,7 +143,7 @@ priv fn paint_strikethrough(colors: Palette, mut v: ui.View<Msg>, text: str, spa
     for span in spans {
         let font = run_font(kind, level, span.style)
         let width = v.measure_text(text[span.start..span.end], font)
-        if span.style is .Strikethrough {
+        if struck(span.style) {
             let at = ui.Rect { x, y: 0.0, w: width, h: 1.0 }
             let fill = ink(run_color(colors, kind, span.style))
             let _ = v.paint_rect(ui.PaintRect { at, fill, pin_y: .Center })
@@ -147,10 +152,10 @@ priv fn paint_strikethrough(colors: Palette, mut v: ui.View<Msg>, text: str, spa
     }
 }
 
-fn link_action(mut v: ui.View<Msg>, text: str, style: StyleRun, route: str, origin: LinkOrigin) {
-    if style is .Link { lo, hi } {
+fn link_action(mut v: ui.View<Msg>, text: str, span: Run, route: str, origin: LinkOrigin) {
+    if span.style is .Link { lo, hi, .. } {
         let href = text[lo..hi]
         v.on_click(.Follow { route: route.clone(), href: href.clone(), origin })
-        v.describe_click_label(href)
+        v.describe_click_label(text[span.start..span.end])
     }
 }

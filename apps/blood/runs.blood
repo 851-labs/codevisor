@@ -1,12 +1,14 @@
 namespace codevisor
 
+@derive(Copy, Eq) enum LinkText { Plain, Strong, Italic, Code, Struck }
+
 @derive(Copy, Eq) enum StyleRun {
     Plain
     Strong
     Italic
     Strikethrough
     InlineCode
-    Link { lo: u64, hi: u64 }
+    Link { lo: u64, hi: u64, label: LinkText = .Plain }
     Badge { index: u64 }
     Keyword
     StringLiteral
@@ -37,6 +39,23 @@ fn inline_runs(text: str) -> Vec<Run> {
     if text.is_empty() { return [] }
     if text.len() > INLINE_BYTES { return [Run { start: 0, end: text.len() }] }
 
+    let spans = inline_spans(text)
+    if !text.contains("](") || spans.len() > INLINE_RUNS { return move spans }
+    let i = 0u64
+    while i < spans.len() {
+        let span = spans[i]
+        if span.style is .Link {
+            let label = text[span.start..span.end]
+            if has_label_markup(label) {
+                return styled_links(text, move spans, i)
+            }
+        }
+        i += 1
+    }
+    move spans
+}
+
+priv fn inline_spans(text: str) -> Vec<Run> {
     let spans = Vec.new<Run>()
     let start = 0u64
     let style = StyleRun.Plain

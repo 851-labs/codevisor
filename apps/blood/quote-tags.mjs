@@ -1,4 +1,4 @@
-import { closesFence, fenceStart, literalCalls } from "./markdown-links.mjs"
+import { closesFence, fenceStart, literalCalls, namedLinkAt } from "./markdown-links.mjs"
 
 const opening = "<codevisor-quote"
 const closing = "</codevisor-quote>"
@@ -9,8 +9,6 @@ const quoteLimit = 16
 const titleLimit = 80
 const excerptBudget = 4096
 const inlineLimit = 127
-const linkBytes = 1536
-const destinationBytes = 1024
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 
 export function hasHiddenTag(text) {
@@ -248,18 +246,11 @@ function inlineContent(text, match, clusters) {
 }
 
 function namedLink(text, index, clusters) {
-  if (text[index - 1] === "!") return undefined
-  const link = /\[([^[\]\\\n`]+)\]\(([^\p{Cc} ()<>\\]+)\)/uy
-  link.lastIndex = index
-  const match = link.exec(text)
+  const match = namedLinkAt(text, index)
   if (!match) return undefined
-
-  const [raw, body, destination] = match
-  if (Buffer.byteLength(raw) > linkBytes || Buffer.byteLength(destination) > destinationBytes)
-    return undefined
-  if (!atBoundary(clusters, index + 1 + body.length) || !atBoundary(clusters, link.lastIndex))
-    return undefined
-  return { body, end: link.lastIndex }
+  const { body, end } = match
+  if (!atBoundary(clusters, index + 1 + body.length) || !atBoundary(clusters, end)) return undefined
+  return { body: renderedInline(body), end }
 }
 
 function emphasis(scan, text, token, start) {
