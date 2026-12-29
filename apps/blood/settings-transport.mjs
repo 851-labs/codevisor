@@ -9,6 +9,7 @@ import { clonePanel } from "./settings-clone.mjs"
 import { developerPanel, featureFlagPaths } from "./settings-developer.mjs"
 import { harnessesPanel } from "./settings-harnesses.mjs"
 import { machinesPanel } from "./settings-machines.mjs"
+import { catalogReadKind } from "./settings-plugin-catalog.mjs"
 import { pluginsPanel } from "./settings-plugins.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
 import { sandboxesPanel } from "./settings-sandboxes.mjs"
@@ -132,7 +133,12 @@ export function settingsTransport(options) {
   if (management) allowed.push(...managementReads)
 
   function get(path) {
-    if (!allowed.some((pattern) => matches(pattern, path))) throw new Error("Invalid settings read")
+    const kind = catalogReadKind(path)
+    const catalog =
+      kind === "catalog" ||
+      (kind === "sign-in" && editable && confirmationScope.getStore() === true)
+    if (!catalog && !allowed.some((pattern) => matches(pattern, path)))
+      throw new Error("Invalid settings read")
     return checkedRead(path, undefined, readSettings)
   }
 
@@ -144,7 +150,7 @@ export function settingsTransport(options) {
     {
       skills: skillsPanel,
       clone: clonePanel,
-      plugins: pluginsPanel,
+      plugins: (api) => pluginsPanel({ ...api, blockedPublishers: () => [] }),
       sandboxes: sandboxesPanel,
       machines: machinesPanel,
       harnesses: () => harnessesPanel(manage),
@@ -157,8 +163,7 @@ export function settingsTransport(options) {
   )
   return (line) => {
     signal.throwIfAborted()
-    if (installed) return confirmationScope.run(confirmed(line), panels, line)
-    return panels(line)
+    return confirmationScope.run(confirmed(line), panels, line)
   }
 }
 
