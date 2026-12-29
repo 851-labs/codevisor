@@ -48,8 +48,9 @@ fn refresh_server(mut settings: SettingsState) {
     if !page.is_empty() {
         if !settings.server.flow.task.is_empty() { return }
         let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone() })
+        let subpage = settings.server.flow.subpage
         reset_settings_panel(mut settings.server)
-        settings.server.flow.subpage = page == "privacy" || page == "clone"
+        settings.server.flow.subpage = subpage
         settings.server.flow.request = "@settings-panel:${data}"
     }
     settings.server.value = .None

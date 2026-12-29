@@ -24,7 +24,7 @@ fn valid_project_info(rows: Vec<ProjectInfo>) -> bool {
 }
 
 fn listing_projects(s: State) -> bool {
-    s.settings.history.current == .Projects && s.settings.history.project.is_empty() && !s.settings.server.flow.subpage
+    s.settings.history.current == .Projects && s.settings.history.project.is_empty() && s.settings.server.flow.subpage == .Root
 }
 
 fn settings_can_add_project(s: State) -> bool {
@@ -39,7 +39,7 @@ fn clear_project_search(mut settings: SettingsState) {
 
 fn projects_changed(mut settings: SettingsState, preserve_search: bool = false) {
     if !preserve_search { clear_project_search(mut settings) }
-    if settings.history.current != .Projects || settings.server.flow.subpage { return }
+    if settings.history.current != .Projects || settings.server.flow.subpage != .Root { return }
     retire_server_read(mut settings.server)
     if settings.visible { refresh_server(mut settings) }
     settings.revision += 1
@@ -48,7 +48,7 @@ fn projects_changed(mut settings: SettingsState, preserve_search: bool = false) 
 fn present_projects(mut s: State, id: str) {
     if s.menu != .Closed || showing_picture(s) || s.settings.prompt != .None { return }
     if s.settings.server.flow.writing || s.settings.server.flow.ask is .Some { return }
-    if s.settings.server.flow.subpage { retire_server_read(mut s.settings.server) }
+    if s.settings.server.flow.subpage != .Root { retire_server_read(mut s.settings.server) }
     if !s.settings.visible { s.settings.history = SettingsHistory { current: .Projects } }
     else { settings_navigate(mut s.settings.history, .Projects) }
     if !id.is_empty() { settings_visit(mut s.settings.history, .Projects, id) }

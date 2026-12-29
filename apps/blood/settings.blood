@@ -40,7 +40,7 @@ namespace codevisor
     RefreshServer
     PanelAction { generation: u64, id: u64, confirmed: bool = false }
     CancelPanel
-    ToggleSubpage { tab: SettingsTab }
+    ToggleSubpage { tab: SettingsTab, branches: bool = false }
     ChooseCloneFolder { generation: u64 }
     AddProject
     SearchProjects
@@ -243,12 +243,16 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
     let previous = s.settings.history.current
     match action {
         .PanelAction { generation, id, confirmed } => run_panel_button(mut s, generation, id, confirmed)
-        .ToggleSubpage { tab } => if tab == previous && (tab == .General || tab == .Projects) &&
-            s.settings.server.connected && !s.settings.server.pending && (s.settings.server.flow.subpage ||
-                (s.navigation.settings_write && !browsing(s) && (tab == .General || listing_projects(s)))) {
-            let enabled = !s.settings.server.flow.subpage
+        .ToggleSubpage { tab, branches } => if tab == previous && (tab == .General || tab == .Projects) &&
+            s.settings.server.connected && !s.settings.server.pending && (!branches || tab == .Projects) &&
+            (s.settings.server.flow.subpage != .Root ||
+                ((branches || (s.navigation.settings_write && !browsing(s))) && (tab == .General || listing_projects(s)))) {
+            let target = if s.settings.server.flow.subpage != .Root { SettingsSubpage.Root }
+                else if tab == .General { SettingsSubpage.Privacy }
+                else if branches { SettingsSubpage.Branches }
+                else { SettingsSubpage.Clone }
             retire_server_read(mut s.settings.server)
-            s.settings.server.flow.subpage = enabled
+            s.settings.server.flow.subpage = target
             s.settings.scroll = .Some(.Start)
             refresh_server(mut s.settings)
         }
