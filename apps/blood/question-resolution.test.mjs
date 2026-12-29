@@ -149,6 +149,19 @@ test("answer preflight rejects changed, foreign, ambiguous and agent queue entri
   assert.deepEqual(server.writes(), [])
 })
 
+test("the selected answer preserves a literal format option and emoji exactly once", async (t) => {
+  const server = await interactive(t)
+  server.respond({ status: 202, body: { questionId, outcome: "answered" } })
+  const answer = await server.client.answer({
+    ticket: server.ticket,
+    outcome: "answered",
+    answers: [{ question: 1, options: [], other: "  --format=json 👩🏽‍💻  " }]
+  })
+  assert.equal(answer.ok, true)
+  assert.equal(server.bodies.length, 1)
+  assert.deepEqual(server.bodies[0].answers["city-field-92"].answers, ["--format=json 👩🏽‍💻"])
+})
+
 test("typed answers retain emoji without making invisible or hidden content publishable", async (t) => {
   const server = await interactive(t)
   const { client, ticket } = server

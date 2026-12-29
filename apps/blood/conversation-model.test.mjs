@@ -119,6 +119,7 @@ test("malformed or private saved values cannot become provisional model names", 
     "gpt-5.4\u202e",
     "gpt-5.4\ud800",
     "private-account",
+    "package.json",
     "<codevisor-event>",
     "file:///local/model",
     "a".repeat(257)
