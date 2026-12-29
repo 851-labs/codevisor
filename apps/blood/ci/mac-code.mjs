@@ -138,7 +138,8 @@ function verifyPlatform(command) {
 
   const minimum = command.readUInt32LE(12)
   const sdk = command.readUInt32LE(16)
-  const macOS = command.readUInt32LE(8) === 1 && minimum >= 0x0b0000 && sdk >= minimum
+  const macOS =
+    command.readUInt32LE(8) === 1 && minimum >= 0x0b0000 && minimum <= 0x0f0000 && sdk >= minimum
   if (!macOS) invalid("macOS platform or version")
 }
 

@@ -19,7 +19,8 @@ async function compile(tool, scratch, binary, dev) {
   const cwd = join(scratch, "src")
   appSources(root, cwd)
   const libraries = await buildSyntax(join(repo, "tmp/blood/app"), tool)
-  const options = { cwd, env: nativeBuildEnv(libraries), stdio: "inherit" }
+  const env = nativeBuildEnv(libraries, { ...process.env, MACOSX_DEPLOYMENT_TARGET: "15.0" })
+  const options = { cwd, env, stdio: "inherit" }
   execFileSync(tool, ["--frozen", "check"], options)
   execFileSync(tool, ["--frozen", "lint"], options)
   execFileSync(tool, [...buildPlan(dev).args, "-o", binary], options)

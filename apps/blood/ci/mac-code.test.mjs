@@ -26,7 +26,7 @@ test("accepts a macOS 13.5 Node SEA with a short read-only blob and padded segme
   assert.doesNotThrow(() => verifyMacCode(encode(commands), "executable"))
 })
 
-test("accepts a clang bundle with dyld info, no main, and a newer macOS deployment target", () => {
+test("accepts a clang bundle with dyld info, no main, and a newer macOS SDK", () => {
   const commands = fixture("bundle")
   commands.appKit = pathCommand(0x80000018, appKit)
   assert.doesNotThrow(() => verifyMacCode(encode(commands, "bundle"), "bundle"))
@@ -112,6 +112,8 @@ test("requires one unambiguous macOS target with a compatible SDK", () => {
     rejects((c) => c.build.writeUInt32LE(platform, 8), /macOS/, "bundle")
   }
   rejects((c) => c.build.writeUInt32LE(0, 12), /version/)
+  rejects((c) => c.build.writeUInt32LE(0x0f0001, 12), /version/)
+  rejects((c) => c.build.writeUInt32LE(0x1b0000, 12), /version/, "bundle")
   rejects((c) => c.build.writeUInt32LE(0x0e0000, 16), /version/)
   rejects((c) => {
     c.ios = command(0x25, 16)
@@ -359,7 +361,7 @@ function fixture(flavor = "executable") {
     commands.linker = pathCommand(0xe, "/usr/lib/dyld")
     commands.main = command(0x80000028, 24, [textStart])
   }
-  const minimum = bundle ? 0x1b0000 : 0x0f0000
+  const minimum = sea ? 0x0d0500 : 0x0f0000
   const sdk = sea ? 0x0f0500 : 0x1b0300
   commands.build = command(0x32, 32, [1, sea ? 0x0d0500 : minimum, sdk, 1, 3, 1])
   commands.uuid = command(0x1b, 24)

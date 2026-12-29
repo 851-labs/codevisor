@@ -65,7 +65,7 @@ export function sameBoot(port, other) {
   return other.pid === port.pid && other.bootId === port.bootId
 }
 
-function failedContender(startup) {
+export function failedContender(startup) {
   if (startup.stage !== "acquiringDatabase" || startup.state !== "failed") return false
   if (!validBoot(startup)) return false
   try {
