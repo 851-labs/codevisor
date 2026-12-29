@@ -175,6 +175,7 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                     }
                 }
                 if !reply.unchanged {
+                    if notices_enabled(s) { s.settings.notices.queued = reply.notices.clone() }
                     changed = refresh_marks(mut s.navigation, reply.sidebar) || s.pulse.failed
                     s.pulse.failed = false
                     let added = sidebar_arrivals(mut s, reply)
@@ -189,7 +190,7 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             }
         }
     } else if now >= s.pulse.due &&
-            (sidebar_in_use(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() && s.bot_link.pending is .None && s.bot_link.jobs.is_empty() {
+            (sidebar_in_use(s) || notices_enabled(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() && s.bot_link.pending is .None && s.bot_link.jobs.is_empty() {
         s.pulse.requested_ms = s.navigation.observed_ms
         s.pulse.pending = requests.try_send("@sidebar") is .Ok
         if !s.pulse.pending { s.pulse.due = now + 1000 }

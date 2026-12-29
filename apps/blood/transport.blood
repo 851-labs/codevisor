@@ -271,6 +271,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             }
         }
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
+        notices_tick(mut state, mut scene, now / 1000000)
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         if parsing && syntax.tick(mut state, jobs, results) { scene.invalidate() }
         let hover_fade = bot_hover_frame(mut state, mut scene, host, window.ui_scale(), now)

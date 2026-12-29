@@ -1,0 +1,175 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum NoticeCommand { None, Authorize, Test, Preview { action: bool } }
+@derive(std.Json) struct ChatNotice { workspace: str, chat: str, action: bool = false, clear: bool = false }
+struct NoticeState {
+    command: NoticeCommand = .None
+    status: u64 = 4
+    check: u64 = 0
+    clicks: u64 = 0
+    queued: Vec<ChatNotice> = []
+}
+
+fn notice_page(s: State) -> bool {
+    settings_can_open_permissions(s) && s.settings.history.current == .Notifications
+}
+
+fn notice_key(key: PreferenceKey) -> bool {
+    key == .Notifications || key == .Sounds || key == .Banners || key is .Tone
+}
+
+fn tone_name(index: u64) -> str {
+    if index == 1 { return "Glass" }
+    if index == 2 { return "Ping" }
+    if index == 3 { return "Pop" }
+    if index == 4 { return "Hero" }
+    ""
+}
+
+fn tone_index(name: str) -> u64 {
+    for i in 1..5 { if name == tone_name(i) { return i } }
+    0
+}
+
+priv fn notice_tone(p: GeneralPreferences, action: bool) -> u64 {
+    if action { tone_index(p.action_tone) } else { tone_index(p.finished_tone) }
+}
+
+fn notices_enabled(s: State) -> bool {
+    std.os.macos() && !s.demonstration && s.settings.server.connected &&
+        !s.settings.prefs.menu_bar && s.settings.prefs.notifications
+}
+
+priv fn notice_status_text(status: u64) -> str {
+    if status == 1 { return "Allow notifications to see alerts when Blood is in the background." }
+    if status == 2 { return "Notifications are off for Blood in System Settings." }
+    if status == 3 { return "Notifications are allowed for Blood on this Mac." }
+    if status == 4 { return "Checking notification permission…" }
+    "Notification permission is unavailable."
+}
+
+fn notification_sections(s: State, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let p = s.settings.prefs
+    let status = s.settings.notices.status
+    let enabled = !s.settings.locked && s.settings.write is .None && !s.settings.pending
+    v.col("chat-notices", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(c, "Chat Notifications", mut v)
+        v.col("options", form_box(c, mut v)) { mut v =>
+            form_toggle(s, "enabled", "Enable notifications", p.notifications, .Some(.Notifications), mut v)
+            form_divider(c, "after-enabled", mut v)
+            form_toggle(s, "banners", "Show alerts when Blood is inactive", p.notice_banners, .Some(.Banners), mut v)
+            form_divider(c, "after-banners", mut v)
+            form_toggle(s, "sounds", "Play notification sounds", p.notice_sounds, .Some(.Sounds), mut v)
+        }
+        let note = if p.menu_bar { "Chat notifications are paused in menu bar mode." }
+            else { "Get notified when a workspace chat finishes or needs your input. Alerts use the workspace name." }
+        form_note(c, note, width, mut v)
+    }
+    v.col("authorization", ui.Box { gap: 8.0 }) { mut v =>
+        form_title(c, "On This Mac", mut v)
+        form_note(c, notice_status_text(status), width, mut v)
+        if status == 1 {
+            form_button(c, "allow", "Allow Notifications…", 168.0, .Notice { command: .Authorize }, mut v)
+        } else {
+            form_button(c, "test", "Send Test Notification", 176.0, .Notice { command: .Test }, mut v, status == 3)
+        }
+    }
+    for i in 0..2 {
+        let action = i == 1
+        let title = if action { "Action Required" } else { "Chat Finished" }
+        let current = notice_tone(p, action)
+        v.col("tone-${i}", ui.Box { gap: 8.0 }) { mut v =>
+            form_title(c, title, mut v)
+            v.row("tones", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                for index in 1..5 {
+                    let name = tone_name(index)
+                    let label = if current == index { "✓ ${name}" } else { name.clone() }
+                    let select = SettingsAction.Set { key: .Tone { action, index } }
+                    form_button(c, "sound-${index}", label, 70.0, select, mut v, enabled, "${title}, ${label}")
+                }
+                form_button(c, "play", "Play", 50.0, .Notice { command: .Preview { action } }, mut v, true, "Play ${title} sound")
+            }
+        }
+    }
+}
+
+priv fn notification_settings_tick(mut s: State, now: u64) needs { SettingsHost } {
+    let command = std.mem.replace(mut s.settings.notices.command, .None)
+    if !s.settings.visible || !notice_page(s) { return }
+    if now < s.settings.notices.check && command == .None { return }
+    let status = SettingsHost.notice_status()
+    if s.settings.notices.status != status {
+        s.settings.notices.status = status
+        s.settings.revision += 1
+    }
+    s.settings.notices.check = now + if status == 4 { 200u64 } else { 1000u64 }
+    match command {
+        .Authorize => if status == 1 { SettingsHost.notice_authorize() }
+        .Preview { action } => { let _ = SettingsHost.notice_preview(notice_tone(s.settings.prefs, action)) }
+        .Test => if status == 3 {
+            let sound = if s.settings.prefs.notice_sounds { notice_tone(s.settings.prefs, false) } else { 0u64 }
+            let _ = SettingsHost.notice_test(sound)
+        }
+        .None => {}
+    }
+}
+
+struct NoticeTarget { owner: str, tab: Option<str>, title: str }
+
+fn notice_target(nav: Navigation, key: str) -> Option<NoticeTarget> {
+    let target: Option<NoticeTarget> = .None
+    if key.is_empty() { return .None }
+    for w in nav.workspaces {
+        if w.archived { continue }
+        if w.home is .Some(home) && home.id == key && home.kind == "chat" {
+            if target is .Some { return .None }
+            target = .Some(NoticeTarget { owner: w.id.clone(), tab: .None, title: w.name.clone() })
+        }
+        for tab in w.tabs {
+            if tab.kind != "chat" || tab.id != key { continue }
+            if target is .Some { return .None }
+            target = .Some(NoticeTarget { owner: w.id.clone(), tab: .Some(key.clone()), title: w.name.clone() })
+        }
+    }
+    move target
+}
+
+priv fn notify_chat(s: State, item: ChatNotice) needs { SettingsHost } {
+    let key = std.bytes.of_str(item.chat)
+    if item.clear { SettingsHost.notice_clear(key); return }
+    if !notices_enabled(s) { return }
+    let .Some(target) = notice_target(s.navigation, item.chat) else { return }
+    if target.owner != item.workspace { return }
+    let p = s.settings.prefs
+    let sound = if p.notice_sounds { notice_tone(p, item.action) } else { 0u64 }
+    if p.notice_banners {
+        let _ = SettingsHost.notice_post(key, std.bytes.of_str(target.title), if item.action { 1 } else { 0 }, sound)
+    } else if sound > 0 {
+        let _ = SettingsHost.notice_preview(sound)
+    }
+}
+
+fn notices_tick(mut s: State, mut scene: ui.Scene<Msg>, now: u64) needs { SettingsHost } {
+    if !std.os.macos() || s.demonstration { return }
+    notification_settings_tick(mut s, now)
+    if !s.settings.notices.queued.is_empty() {
+        let queue = std.mem.replace(mut s.settings.notices.queued, [])
+        for item in queue { notify_chat(s, item) }
+    }
+    if !notices_enabled(s) || now < s.settings.notices.clicks || s.menu != .Closed || saving_workspace(s) { return }
+    s.settings.notices.clicks = now + 300
+    let buffer = std.buf.filled<u8>(1024, 0u8)
+    let out = std.buf.slice_mut<u8>(mut buffer, 0, 1024)
+    let count = SettingsHost.notice_click(mut out)
+    if count == 0 || count > 1024 { return }
+    let key = std.bytes.to_str(out[0..count]) ?? ""
+    let .Some(target) = notice_target(s.navigation, key) else { return }
+    if s.bots { ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
+        switch_mode(mut state, false, mut cmds)
+        move cmds
+    }) }
+    if !s.bots {
+        ui.dispatch_with(mut scene, mut s, .Workspace { id: target.owner.clone(), tab: target.tab.clone() }, draw, on)
+    }
+}

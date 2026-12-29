@@ -21,6 +21,11 @@ const widthBounds = new Map([
 ])
 const preferenceKeys = new Set([
   ...requiredKeys,
+  "notifications",
+  "notice_banners",
+  "notice_sounds",
+  "finished_tone",
+  "action_tone",
   ...widthBounds.keys(),
   "sidebar_grouping",
   "sidebar_pr",
@@ -114,6 +119,7 @@ function columnWidth(key, text) {
 }
 
 function choices(key) {
+  if (key === "finished_tone" || key === "action_tone") return ["Glass", "Ping", "Pop", "Hero"]
   if (key === "sidebar_grouping") return ["automatic", "flat", "project", "machine"]
   return key === "appearance" ? appearances : switches
 }
