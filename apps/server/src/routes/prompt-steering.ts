@@ -2,7 +2,12 @@ import { isCompactPrompt, type AgentSessionMetadata } from "@codevisor/agent-run
 import type { PromptQueueItem } from "@codevisor/api"
 import { queuedPrompt } from "@codevisor/chat-core"
 
-import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
+import {
+  run,
+  swallowError,
+  type CodevisorServerServices,
+  type EventFanout
+} from "../server-context.js"
 import { botForChat } from "./bot-turns.js"
 import { markAppContextsDelivered } from "./prompt-app-context.js"
 import { promptInput } from "./prompt-input.js"
@@ -18,21 +23,18 @@ export const steerClaimedPrompt = async (
   sessionId: string,
   item: PromptQueueItem
 ): Promise<boolean> => {
-  if (await answeredPendingQuestion(services, fanout, serverId, sessionId, item)) {
-    await run(services.db.completePromptQueueItem(sessionId, item.id))
-    return true
-  }
-
   const steer = await steerIntoRunningTurn(services, fanout, serverId, sessionId, item).catch(
-    () => declinedSteer
+    swallowError
   )
-  if (!steer.steered) {
+  if (steer === undefined) {
     await run(services.db.releasePromptQueueItem(sessionId, item.id))
     return false
   }
 
   if (steer.timing === "nextStep") return holdUntilAbsorbed(services, fanout, sessionId, item)
-  await recordUserPrompt(services, fanout, serverId, sessionId, queuedPrompt(item))
+  if (steer.timing !== "answered") {
+    await recordUserPrompt(services, fanout, serverId, sessionId, queuedPrompt(item))
+  }
   await run(services.db.completePromptQueueItem(sessionId, item.id))
   if (steer.timing === "interruptsStep") await interruptRunningStep(services, steer.agentSessionId)
   return true
@@ -49,13 +51,9 @@ export const interruptRunningStep = (
 
 type SteerTiming = "immediate" | "nextStep" | "interruptsStep"
 
-interface SteerResult {
-  readonly steered: boolean
-  readonly timing: SteerTiming
-  readonly agentSessionId: string
-}
-
-const declinedSteer: SteerResult = { steered: false, timing: "immediate", agentSessionId: "" }
+type SteerResult =
+  | { readonly timing: "answered" }
+  | { readonly timing: SteerTiming; readonly agentSessionId: string }
 
 const steerIntoRunningTurn = async (
   services: CodevisorServerServices,
@@ -63,19 +61,24 @@ const steerIntoRunningTurn = async (
   serverId: string,
   sessionId: string,
   item: PromptQueueItem
-): Promise<SteerResult> => {
+): Promise<SteerResult | undefined> => {
+  if (isCompactPrompt(item.text)) return undefined
+  if (await answeredPendingQuestion(services, fanout, serverId, sessionId, item)) {
+    return { timing: "answered" }
+  }
+
   const steer = services.agents.steer
   /* v8 ignore next */
-  if (steer === undefined) return declinedSteer
-  if (isCompactPrompt(item.text)) return declinedSteer
+  if (steer === undefined) return undefined
 
   const agentSession = await ensureAgentSessionFor(services, fanout, serverId, sessionId)
   const timing = await steerTiming(services, sessionId, agentSession)
   const prompt = await promptInput(services, sessionId, item, agentSession.skills)
   const steerId = timing === "immediate" ? undefined : item.id
   const steered = await run(steer(agentSession.sessionId, prompt.input, steerId))
-  if (steered) await markAppContextsDelivered(services, sessionId, prompt.delivered)
-  return { steered, timing, agentSessionId: agentSession.sessionId }
+  if (!steered) return undefined
+  await markAppContextsDelivered(services, sessionId, prompt.delivered)
+  return { timing, agentSessionId: agentSession.sessionId }
 }
 
 const steerTiming = async (

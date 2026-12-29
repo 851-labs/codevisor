@@ -1,5 +1,5 @@
 import type { EventEnvelope } from "@codevisor/api"
-import { isAgentQuestion, setupQuestionPresentation } from "@codevisor/chat-store"
+import { isAgentQuestion, isAutomationQuestion } from "@codevisor/chat-store"
 import { Effect } from "effect"
 
 import { attempt, type DatabaseError } from "./errors.js"
@@ -32,8 +32,7 @@ export const makeStreamingReconciliationService = (
           const active = page.items.at(-1)
           const pending = page.pendingQuestion
           const agentQuestion = pending !== undefined && isAgentQuestion(pending)
-          const setupPrompt =
-            pending !== undefined && setupQuestionPresentation(pending) !== undefined
+          const setupPrompt = pending !== undefined && isAutomationQuestion(pending)
           const orphaned =
             active?.role === "assistant" &&
             (active.isGenerating ||

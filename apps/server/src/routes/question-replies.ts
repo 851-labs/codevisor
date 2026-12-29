@@ -1,4 +1,4 @@
-import { isCompactPrompt, type PromptInput } from "@codevisor/agent-runtime"
+import type { PromptInput } from "@codevisor/agent-runtime"
 import type { PromptQueueItem } from "@codevisor/api"
 import { queuedPrompt } from "@codevisor/chat-core"
 
@@ -24,7 +24,6 @@ export const answeredPendingQuestion = async (
   sessionId: string,
   item: PromptQueueItem
 ): Promise<boolean> => {
-  if (isCompactPrompt(item.text)) return false
   const question = await pendingAgentQuestion(services, sessionId)
   if (question === undefined) return false
 

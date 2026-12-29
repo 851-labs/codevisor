@@ -134,6 +134,8 @@ export const QuestionOption = Schema.Struct({
 })
 export type QuestionOption = typeof QuestionOption.Type
 
+export const AUTOMATION_QUESTION_PREFIX = "browser-setup:"
+
 export const QuestionPresentation = Schema.Literals([
   "browserExtensionSetup",
   "browserExtensionWaiting",

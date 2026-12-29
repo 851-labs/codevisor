@@ -11,8 +11,9 @@ import { describe, expect, it, vi } from "vitest"
 import { makeEventFanout } from "../server.js"
 import { makeServices, run, tempDirs } from "../test-support.js"
 import { steerQueuedPrompt } from "./prompt-queue.js"
+import { reconcileOrphanedSessionTurns } from "./prompt-recovery.js"
 
-const askedChat = async (presentation?: string) => {
+const askedChat = async (presentation?: string, questionId = "q") => {
   const { agents, services } = await makeServices("server-a")
   const folder = mkdtempSync(join(tmpdir(), "codevisor-question-reply-"))
   tempDirs.push(folder)
@@ -24,7 +25,7 @@ const askedChat = async (presentation?: string) => {
   await run(
     services.db.appendEvent("session.output", session.id, {
       sessionUpdate: "question",
-      questionId: "q",
+      questionId,
       questions: [
         { id: "db", question: "Which database?", options: [], allowsOther: true, presentation }
       ]
@@ -134,14 +135,38 @@ describe("sending a message while a question waits", () => {
     })
   })
 
-  it("leaves setup requests to their card", async () => {
-    const { agents, send } = await askedChat("computerUsePermissions")
-    const replies = recordReplies(agents, true)
-    const steered = steerAll(agents)
+  it.each([
+    { presentation: "computerUsePermissions", questionId: "permissions" },
+    { presentation: "iosInstall", questionId: "install" },
+    { presentation: undefined, questionId: "browser-setup:signing" }
+  ])(
+    "leaves $questionId to its card and steers the message",
+    async ({ presentation, questionId }) => {
+      const { agents, services, session, send } = await askedChat(presentation, questionId)
+      const replies = recordReplies(agents, true)
+      const steered = steerAll(agents)
 
-    await send("Keep going")
+      expect(await send("Keep going")).toBe(true)
 
-    expect(replies).toEqual([])
-    expect(steered).toEqual(["Keep going"])
+      expect(replies).toEqual([])
+      expect(steered).toEqual(["Keep going"])
+      expect((await run(services.db.getSessionPendingQuestion(session.id)))?.questionId).toBe(
+        questionId
+      )
+      expect(await run(services.db.listProcessingPromptQueue(session.id))).toEqual([])
+    }
+  )
+
+  it("keeps an interrupted iOS approval in the transcript as a cancelled question", async () => {
+    const questionId = "browser-setup:upload"
+    const { services, session } = await askedChat("iosInstall", questionId)
+
+    await reconcileOrphanedSessionTurns(services, await run(makeEventFanout), "server-a")
+
+    const page = await run(services.db.getTranscriptPage(session.id, undefined, 8))
+    expect(page.pendingQuestion).toBeUndefined()
+    expect(page.items.flatMap((item) => item.interactions ?? [])).toMatchObject([
+      { id: questionId, answer: { outcome: "cancelled" } }
+    ])
   })
 })

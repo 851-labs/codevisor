@@ -185,11 +185,6 @@ public final class TranscriptQueueSendSources {
       record()
     }
 
-    override public func viewWillMove(toWindow newWindow: NSWindow?) {
-      if newWindow == nil { record() }
-      super.viewWillMove(toWindow: newWindow)
-    }
-
     private func record() {
       TranscriptQueueSendSources.shared.record(id: id, text: text, view: self)
     }
