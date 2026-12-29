@@ -1,0 +1,126 @@
+namespace codevisor
+
+test "styled file links show one inline code label and open Plant.md at line three on click" {
+    let app = plant_chat("[`Plant.md`](Plant.md#L3)")
+    let labels = app.answer_labels()
+    assert labels.len() == 1
+    let id = labels[0]
+    app.expect_file_label(id, "Plant.md", ui.FACE_MONO)
+    assert app.style(id).bg == .Some(ink(app.state.colors.code))
+
+    app.input(.Focus { id })
+    assert app.scene.focused() == id
+    app.press(id)
+    expect_plant_open(app.state)
+}
+
+test "styled file links show one bold label and follow its destination on Enter" {
+    let app = plant_chat("[**Growing guide**](Plant.md#L3)")
+    let labels = app.answer_labels()
+    assert labels.len() == 1
+    let id = labels[0]
+    app.expect_file_label(id, "Growing guide", ui.FACE_BOLD)
+
+    app.input(.Focus { id })
+    assert app.scene.focused() == id
+    app.input(.Key { key: .Enter })
+    expect_plant_open(app.state)
+}
+
+test "styled file links leave literal code inert beside an ordinary link" {
+    let app = plant_chat("`[seed](Plant.md#L3)`[Plant](Plant.md#L3)")
+    let labels = app.answer_labels()
+    assert labels.len() == 2
+    let code = labels[0]
+    assert declared_text(app.scene, code) == "[seed](Plant.md#L3)"
+    assert app.style(code).font.face == ui.FACE_MONO && app.scene.control(code) is .None
+    app.expect_file_label(labels[1], "Plant", ui.FACE_REGULAR)
+    assert app.style(labels[1]).bg is .None
+
+    app.press(code)
+    assert app.state.reader.wanted == "chat" && app.state.tab is .None && app.state.link_target.is_empty()
+    app.press(labels[1])
+    expect_plant_open(app.state)
+}
+
+test "styled file links keep separate targets and Tab stops when Hebrew and English wrap" {
+    let prefix = std.text.repeat("שלום garden ", 8)
+    let app = plant_chat("${prefix}[הערות](Notes.md#L8) [`Plant.md`](Plant.md#L3)", 360.0)
+    let labels = app.answer_labels()
+    let links = Vec.new<ui.Id>()
+    for id in labels {
+        if app.scene.control(id) is .Some { links.push(id) }
+    }
+    assert links.len() == 2
+    let notes = links[0]
+    let plant = links[1]
+    app.expect_file_label(notes, "הערות", ui.FACE_REGULAR)
+    app.expect_file_label(plant, "Plant.md", ui.FACE_MONO)
+    assert app.rect(plant).y > app.rect(labels[0]).y
+
+    app.input(.Focus { id: notes })
+    assert app.scene.focused() == notes
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == plant
+
+    app.press(notes)
+    assert app.state.reader.wanted == "chat" && app.state.tab is .None
+    assert app.state.link_target == "Notes.md#L8"
+    app.press(plant)
+    expect_plant_open(app.state)
+}
+
+priv fn plant_chat(text: str, width: f32 = 820.0) -> SidebarTest {
+    let app = SidebarTest { state: linked(), scene: ui.Scene.new<Msg>(width, 620.0) }
+    app.state.sidebar = false
+    let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return move app }
+    page.lines[0].text = text.clone()
+    app.state.reader.reply = .Some(move page)
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.answer_labels(app: SidebarTest) -> Vec<ui.Id> {
+    let body = history_id("chat").index(0).child("answer").child("body")
+    let decl = app.scene.slab.v.decl
+    let .Some(root) = decl.find(body) else { assert false; return [] }
+    let labels = Vec.new<ui.Id>()
+    for i in root.to_u64()..decl.end[root.to_u64()].to_u64() {
+        if decl.text_len[i] > 0 { labels.push(decl.id[i]) }
+    }
+    move labels
+}
+
+priv fn SidebarTest.expect_file_label(app: SidebarTest, id: ui.Id, label: str, face: u8) {
+    assert declared_text(app.scene, id) == label
+    assert app.scene.control(id) is .Some
+    let .Some(node) = app.scene.a11y.node(id) else { assert false; return }
+    let start = node.label_at.to_u64()
+    let bytes = app.scene.a11y.curr.name_bytes()
+    assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == label
+    let style = app.style(id)
+    assert style.font.face == face && style.color == .Some(ink(app.state.colors.text_link))
+}
+
+priv fn expect_plant_open(s: State) {
+    assert viewing_file(s) && s.reader.wanted == "preview:1" && s.reader.line == 3
+    assert s.tab is .Some(i) && s.navigation.workspaces[0].tabs[i].title == "Plant.md"
+    assert s.link_target.is_empty()
+}
+
+test "styled file links keep every run of a mixed label on its original target" {
+    let text = "[Open **docs** or *notes* for `式.swift` ~~now~~](docs/Notes.md#L8) [Next](Plant.md#L3)"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "Open docs or notes for 式.swift now Next"
+    let expected: Vec<LinkText> = [.Plain, .Strong, .Plain, .Italic, .Plain, .Code, .Plain, .Struck]
+    assert spans.len() == expected.len() + 2
+    for i in 0..expected.len() {
+        let .Link { lo, hi, label } = spans[i].style else { assert false; return }
+        assert text[lo..hi] == "docs/Notes.md#L8"
+        assert label == expected[i]
+    }
+    assert spans[8].style is .Plain
+    let .Link { lo, hi, label } = spans[9].style else { assert false; return }
+    assert text[lo..hi] == "Plant.md#L3" && label == .Plain
+}

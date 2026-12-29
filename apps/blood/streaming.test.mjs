@@ -224,3 +224,16 @@ test("streaming omits ambiguous link destinations and interrupted internal tags"
     assert.equal(live({ ...answer, isGenerating: false, text })[0].text, text)
   }
 })
+
+test("a formatted streaming label never reveals even a partial file destination", () => {
+  for (const title of ["`Plant.md`", "**Checklist**", "read `Plan` here"]) {
+    const start = "Open [" + title + "]("
+    const destination = "internal/secret.md#L27"
+    for (let i = 0; i <= destination.length; i++) {
+      const text = start + destination.slice(0, i)
+      assert.deepEqual(live({ ...answer, text }), [], text)
+    }
+    const text = start + destination + ") now"
+    assert.deepEqual(live({ ...answer, text }), [{ ...line, text: "Open " + title + " now" }])
+  }
+})

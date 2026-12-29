@@ -77,3 +77,18 @@ test("file links never register subscript calls or example paths in code", () =>
   assert.deepEqual(calls, [join(root, "real.txt")])
   assert.equal(result.length, 1)
 })
+
+test("code and bold labels register the same local file without treating its examples as links", () => {
+  const text = [
+    "Open [`Plant.md`](./docs/Plant%20guide.md#L7) or [**the index**](Index.md).",
+    "`[skip](sample.txt)` [`rejected`](../other.md)",
+    "```md",
+    "[`ignore`](secret.txt)",
+    "```"
+  ].join("\n")
+  const paths = fileLinks(root, [message(text)], (path) => path)
+  assert.deepEqual(paths, [
+    { href: "./docs/Plant%20guide.md#L7", tab: join(root, "docs", "Plant guide.md"), line: 7 },
+    { href: "Index.md", tab: join(root, "Index.md"), line: 0 }
+  ])
+})
