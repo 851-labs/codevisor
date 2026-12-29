@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import type { PromptInput } from "@codevisor/agent-runtime"
+import { AgentRuntimeError, type PromptInput } from "@codevisor/agent-runtime"
 import { PromptAcceptedResponse, decode } from "@codevisor/api"
 import { Effect } from "effect"
 import { describe, expect, it, vi } from "vitest"
@@ -20,7 +20,7 @@ import {
   waitFor
 } from "../test-support.js"
 import { deliverQueuedPrompt } from "./prompt-delivery.js"
-import { drainPromptQueue } from "./prompt-queue.js"
+import { drainPromptQueue, promptRunsSettled } from "./prompt-queue.js"
 import { createFirstSession, setUpWorkspace, type StartedServer } from "./session-test-support.js"
 
 const prompt = async (server: StartedServer, sessionId: string, body: object) =>
@@ -84,6 +84,43 @@ describe("prompt delivery", () => {
     expect(result.delivered).toBe("steered")
     expect(steered()).toEqual(["also check the tests"])
     expect(await queue()).toEqual([])
+  })
+
+  it("drains a failed question reply once and accepts the next message", async () => {
+    const { agents, server, services, sessionId, prompted, queue } =
+      await sessionRunning("ask until cancelled")
+    const { db } = services
+    await waitFor(async () => (await run(db.getSessionPendingQuestion(sessionId))) !== undefined)
+    vi.spyOn(agents, "replyToQuestion").mockImplementationOnce((_, questionId) =>
+      Effect.fail(
+        new AgentRuntimeError({
+          operation: "replyToQuestion",
+          message: `No pending question: ${questionId}`
+        })
+      )
+    )
+
+    const reply = await prompt(server, sessionId, { text: "Explain first" })
+    expect(reply).toMatchObject({ delivered: "queued", steerDeclined: true })
+    expect(await queue()).toMatchObject([{ id: reply.queueItemId, text: "Explain first" }])
+
+    await jsonRequest(server, `/v1/sessions/${sessionId}/cancel`, { method: "POST" })
+    await promptRunsSettled(db)
+    expect(prompted()).toEqual(["ask until cancelled", "Explain first"])
+    expect(await run(db.hasLiveTurn(sessionId))).toBe(false)
+
+    const next = await prompt(server, sessionId, { text: "Continue" })
+    expect(next.delivered).toBe("sent")
+    await promptRunsSettled(db)
+
+    const page = await run(db.getTranscriptPage(sessionId, undefined, 12))
+    const messages = ["ask until cancelled", "Explain first", "Continue"]
+    expect(prompted()).toEqual(messages)
+    expect(page.items.filter((item) => item.role === "user").map((item) => item.text)).toEqual(
+      messages
+    )
+    expect(await queue()).toEqual([])
+    expect(await run(db.listProcessingPromptQueue(sessionId))).toEqual([])
   })
 
   it("takes a retried steer or queued prompt once when the first attempt already landed", async () => {

@@ -44,7 +44,11 @@ export * from "./rows.js"
 export * from "./saved-chat-service.js"
 export * from "./service.js"
 
-export { isAgentQuestion, setupQuestionPresentation } from "@codevisor/chat-store"
+export {
+  isAgentQuestion,
+  isAutomationQuestion,
+  setupQuestionPresentation
+} from "@codevisor/chat-store"
 
 export type { AutoResumeRecord, AutoResumeState } from "./auto-resume-service.js"
 export type { CheckoutPlace } from "./checkouts.js"

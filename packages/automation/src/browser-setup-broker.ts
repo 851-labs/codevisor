@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto"
 
 import type { QuestionAnswer, RuntimeEventSink } from "@codevisor/agent-runtime"
-import type { QuestionResolvedPayload, QuestionSpec } from "@codevisor/api"
+import {
+  AUTOMATION_QUESTION_PREFIX,
+  type QuestionResolvedPayload,
+  type QuestionSpec
+} from "@codevisor/api"
 
 import type {
   BrowserClientPlatform,
@@ -145,7 +149,7 @@ export const makeBrowserSetupBroker = (provider: BrowserUseProvider): BrowserSet
   }
 
   const ask = async (sessionId: string, question: QuestionSpec) => {
-    const questionId = `browser-setup:${randomUUID()}`
+    const questionId = AUTOMATION_QUESTION_PREFIX + randomUUID()
     const questions = [question]
     const answer = new Promise<Settled>((resolve) => {
       pending.set(questionId, { sessionId, questions, resolve })
