@@ -51,7 +51,11 @@ fn settle_queue(mut draft: ChatDraft, mut tray: Attachments, page: Reply) {
         }
         if result == "withdrawn" { draft.queued[i].progress = .Withdrawn }
         if result == "edited" { draft.queued[i].progress = .Edited }
-        if result == "steered" { draft.queued[i].delivered = "steered" }
+        if result == "queued" || result == "steered" {
+            let steered = result == "steered"
+            if page.prompts.any({ row => row.id == request.ticket && row.steered != steered }) { continue }
+            draft.queued[i].delivered = move result
+        }
     }
 }
 

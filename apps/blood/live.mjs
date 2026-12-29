@@ -9,6 +9,7 @@ import { questionActions } from "./question-actions.mjs"
 import { queueActions } from "./queue-actions.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { assignProjectGroups } from "./sidebar-groups.mjs"
+import { stopActions } from "./stop-actions.mjs"
 
 export function liveActions({
   checkedChat,
@@ -188,6 +189,7 @@ export function liveActions({
     questions,
     queue,
     archive: archive?.change,
+    stops: stopActions({ routes, delivery, check, verify, write }),
     start: launcher.start.bind(launcher)
   }
 }

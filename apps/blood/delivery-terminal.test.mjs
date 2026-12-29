@@ -1,7 +1,14 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { chat, later, sessionId } from "./delivery-fixture.mjs"
+import {
+  chat,
+  createdAt,
+  later,
+  messageId as itemId,
+  mirrorTranscript,
+  sessionId
+} from "./delivery-fixture.mjs"
 import { destination } from "./delivery-rules.mjs"
 
 test("a cancelled assistant turn needs no text or stop reason on the conversation copy", () => {
@@ -10,7 +17,10 @@ test("a cancelled assistant turn needs no text or stop reason on the conversatio
 
   const item = page.detail.items.at(-1)
   delete item.phase
-  item.endedAt = later
+  Object.assign(item, { turnId: "turn-1", startedAt: createdAt, endedAt: later })
+  mirrorTranscript(page.detail)
+  assert.equal(resolve(page)?.sessionId, sessionId)
+
   item.interactions = [{ kind: "question", answer: { outcome: "cancelled" } }]
   page.detail.sessionPlan = { entries: [{ status: "completed" }] }
   assert.equal(resolve(page)?.sessionId, sessionId)
@@ -41,16 +51,42 @@ test("a completed answer or a cancellation may leave unfinished checklist entrie
   }
 })
 
-test("the server can finish a tool-only turn or fall back to the last commentary", () => {
-  for (const text of ["", "I opened the selected document."]) {
-    const page = chat()
-    const item = page.detail.items.at(-1)
-    Object.assign(item, { text, stopReason: "end_turn", endedAt: later, hasDetails: true })
-    if (text) Object.assign(item, { phase: "commentary", messageId: "commentary" })
-    Object.assign(page.detail.conversation.at(-1), { text, messageId: item.messageId })
+test("a tool-only completion needs an end time", () => {
+  const page = chat()
+  const item = page.detail.items.at(-1)
+  delete item.phase
+  Object.assign(item, { text: "", stopReason: "end_turn", endedAt: later, hasDetails: true })
+  mirrorTranscript(page.detail)
+  assert.equal(resolve(page)?.sessionId, sessionId)
+  delete item.endedAt
+  assert.equal(resolve(page), undefined)
+})
+
+test("finished and cancelled turns can settle on their last commentary", () => {
+  for (const stopReason of ["end_turn", "cancelled"]) {
+    const page = commentary({ stopReason })
     assert.equal(resolve(page)?.sessionId, sessionId)
-    delete item.endedAt
+    assert.equal(resolve(commentary({ stopReason, endedAt: undefined })), undefined)
+    page.detail.conversation.at(-1).messageId = "other"
     assert.equal(resolve(page), undefined)
+  }
+})
+
+test("commentary needs a settled turn and an identifiable nonblank message", () => {
+  for (const change of [
+    { endedAt: "invalid" },
+    { messageId: undefined },
+    { messageId: " " },
+    { messageId: 4 },
+    { text: "" },
+    { text: " " },
+    { stopReason: undefined },
+    { stopReason: "refusal" },
+    { stopKind: "interrupted" },
+    { retryable: true },
+    { isGenerating: true }
+  ]) {
+    assert.equal(resolve(commentary(change)), undefined, JSON.stringify(change))
   }
 })
 
@@ -142,6 +178,34 @@ test("an empty cancellation still needs an idle session, empty queue and settled
     ]
   )
 })
+
+function commentary(change) {
+  const page = chat()
+  const text = "I opened the selected document."
+  const field = { name: "text", encoding: "text", sizeBytes: text.length * 2, pageCount: 1 }
+  Object.assign(page.detail.items.at(-1), {
+    id: itemId,
+    turnId: "turn-1",
+    startedAt: createdAt,
+    endedAt: later,
+    stopReason: "cancelled",
+    phase: "commentary",
+    hasDetails: true,
+    messageId: "text:4",
+    text,
+    textPosition: 1,
+    textRevision: 4,
+    textGeneration: 0,
+    textResource: {
+      itemId,
+      entryKey: "text:4",
+      fields: [{ ...field, revision: 4, generation: 0 }]
+    },
+    ...change
+  })
+  mirrorTranscript(page.detail)
+  return page
+}
 
 function cancelled() {
   const page = chat()

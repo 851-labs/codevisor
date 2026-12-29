@@ -1,0 +1,92 @@
+namespace codevisor
+
+@derive(std.Json) struct StopRequest {
+    session: str
+    ticket: str
+}
+
+struct StopJob {
+    generation: u64
+    request: StopRequest
+    pending: bool = false
+}
+
+priv fn verified_stop(s: State) -> bool {
+    if s.demonstration || s.bots || browsing(s) || s.reader.superseded || s.active_draft is .None { return false }
+    if !editable(s, s.active_draft, .None) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    page.ok && page.following && page.route == s.reader.wanted && page.ticket.is_empty() &&
+        page.question is .None && page.question_status.is_empty()
+}
+
+fn stopping_turn(s: State) -> bool {
+    if !verified_stop(s) { return false }
+    if s.stop_job is .Some(job) && job.request.session == s.reader.wanted { return true }
+    s.reader.reply is .Some(page) && page.stopping
+}
+
+fn live_stop_action(s: State) -> Option<Msg> {
+    if s.stop_job is .Some || !verified_stop(s) || s.queue_job is .Some || s.answer is .Some || s.flight is .Some { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if page.stop_ticket.is_empty() || page.stopping { return .None }
+    .Some(.StopTurn { route: page.route.clone(), ticket: page.stop_ticket.clone(), generation: s.generation })
+}
+
+priv fn StopJob.current(job: StopJob, s: State) -> bool {
+    if job.generation != s.generation || job.request.session != s.reader.wanted { return false }
+    live_stop_action(s) is .Some(.StopTurn { ticket, .. }) && ticket == job.request.ticket
+}
+
+fn request_live_stop(mut s: State, move job: StopJob, mut cmds: ui.Cmds<Msg>) {
+    if s.preediting || s.drawer != .Closed || s.menu != .Closed || showing_picture(s) || busy_start(s) { return }
+    if !job.current(s) { return }
+    let .Some(i) = s.active_draft else { return }
+    s.drafts[i].stop_uncertain = false
+    s.stop_job = .Some(move job)
+    cmds.focus(draft_id(s.active_draft))
+}
+
+fn start_live_stop(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(job) = std.mem.replace(mut s.stop_job, .None) else { return false }
+    if !job.current(s) { return false }
+    let json = std.json.encode<StopRequest>(job.request)
+    if requests.try_send("@stop:${json}") is .Ok {
+        job.pending = true
+        s.stop_job = .Some(move job)
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    if s.active_draft is .Some(i) { s.drafts[i].queue_notice = "Couldn’t request Stop." }
+    false
+}
+
+fn drain_live_stop(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !(s.stop_job is .Some(job) && job.pending) { return false }
+    if !tick { return true }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let .Some(job) = std.mem.replace(mut s.stop_job, .None) else { return false }
+    if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
+    let accepted = reply.ok && reply.route == "@stop" && reply.ticket == job.request.ticket
+    let changed = !reply.ok && reply.route == "@stop" && reply.reason == "changed"
+    if !accepted && s.active_draft is .Some(i) {
+        if changed { s.drafts[i].queue_notice = "The turn changed. Stop wasn’t sent." }
+        else { s.drafts[i].stop_uncertain = true }
+    }
+    if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
+        if page.route == job.request.session && page.stop_ticket == job.request.ticket {
+            page.stop_ticket = ""
+            page.stopping = !changed
+            page.stop_delayed = false
+            page.queue_ticket = ""
+            page.queue_action = ""
+        }
+        s.reader.reply = .Some(move page)
+    }
+    s.reader.refresh = true
+    s.reader.scheduled = false
+    s.reader.rechecks = 0
+    false
+}

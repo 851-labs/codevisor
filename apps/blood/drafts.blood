@@ -9,6 +9,8 @@ struct ChatDraft {
     delivery: Option<Outgoing> = .None
     queued: Vec<Outgoing> = []
     editing: Option<QueueEdit> = .None
+    stop_uncertain: bool = false
+    dismissed_stop: str = ""
     queue_notice: str = ""
     side_model: Option<DraftModel> = .None
 }

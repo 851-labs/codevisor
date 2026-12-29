@@ -478,6 +478,7 @@ async function openClient(
     submit: delivery?.submit.bind(delivery),
     answer: actions?.questions.answer,
     queue: actions?.queue.apply,
+    stop: actions?.stops.apply,
     start: actions?.start,
     archive: actions?.archive,
     attention: browsing ? undefined : sidebar?.attention,

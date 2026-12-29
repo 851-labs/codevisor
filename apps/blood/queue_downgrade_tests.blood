@@ -1,0 +1,26 @@
+namespace codevisor
+
+test "a dropped steer shows Queued when its row leaves the visible queue" {
+    let s = find_chat_fixture("Working")
+    let request = Submission { session: "chat", ticket: "later", text: "Check tests", delivery: "steer", retry: false }
+    s.drafts[0].delivery = .Some(Outgoing { request: move request, progress: .Unknown })
+    let page = Reply {
+        route: "chat", ok: true, following: true
+        prompts: [QueuedPrompt { id: "later", text: "Check tests", steered: true }]
+        receipts: [QueueReceipt { ticket: "later", result: "steered" }]
+    }
+    assert confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+    assert s.drafts[0].queued[0].delivered == "steered"
+
+    page.receipts[0].result = "queued"
+    let _ = confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+    assert s.drafts[0].queued[0].delivered == "steered"
+
+    page.prompts[0].steered = false
+    let _ = confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+    let .Some(refresh) = s.reader.reply else { assert false; return }
+    let _ = confirm_prompt(mut s.drafts[0], mut s.attachments, refresh)
+    let app = prompt_drag_scene(move s)
+    let row = history_id("chat").child("queued-out-later").child("outgoing")
+    assert declared_text(app.scene, row.child("status").child("note")) == "Queued"
+}

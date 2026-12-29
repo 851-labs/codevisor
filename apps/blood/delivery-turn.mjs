@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { validId } from "./records.mjs"
+import { timestamp as isoTimestamp, validId } from "./records.mjs"
 
 export function settledTranscript(detail) {
   const { items, conversation } = detail
@@ -92,18 +92,22 @@ function terminalAssistant(item, prior) {
     (item.retryable !== undefined && item.retryable !== false)
   )
     return false
-  if (item.phase !== undefined && item.phase !== "final" && item.phase !== "commentary")
-    return false
-  if (item.stopReason === "cancelled")
-    return item.phase !== "commentary" && (item.text !== "" || item.textResource == null)
-  if (item.phase === "commentary" || !item.text.trim()) {
+  if (item.phase === "commentary") return settledCommentary(item)
+  if (item.phase !== undefined && item.phase !== "final") return false
+  if (item.stopReason === "cancelled") return item.text !== "" || item.textResource == null
+  if (!item.text.trim()) {
     if (item.stopReason !== "end_turn" || !timestamp(item.endedAt)) return false
-    if (item.phase === "commentary") return Boolean(item.messageId && item.text.trim())
     return (
       item.textResource == null && (item.hasDetails === true || resumedAfterQuestion(item, prior))
     )
   }
   return item.stopReason === undefined || item.stopReason === "end_turn"
+}
+
+function settledCommentary(item) {
+  if (item.stopReason !== "end_turn" && item.stopReason !== "cancelled") return false
+  if (!isoTimestamp(item.endedAt) || !item.text.trim()) return false
+  return typeof item.messageId === "string" && item.messageId.trim() !== ""
 }
 
 function timestamp(value) {

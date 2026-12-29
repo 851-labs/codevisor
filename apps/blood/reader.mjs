@@ -318,6 +318,7 @@ async function responseParts(route, open, callbacks) {
   if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
   if (key === "@stage") return jsonReply(await selection(route, files), failure)
 
+  if (key === "@stop") return jsonReply(await stopReply(route, callbacks.stop), failure)
   if (key === "@queue") return jsonReply(await queueReply(route, callbacks.queue), failure)
   if (key === "@answer") return jsonReply(await answerQuestion(route, callbacks.answer), failure)
   if (key === "@send") return jsonReply(await submission(route, callbacks.submit), failure)
@@ -330,6 +331,23 @@ async function responseParts(route, open, callbacks) {
   if (!openRoute(route)) return undefined
   const reply = await Promise.resolve(open(route)).catch(() => ({ route, ok: false, lines: [] }))
   return jsonReply(reply, { route, ok: false })
+}
+
+async function stopReply(line, apply) {
+  const failure = { route: "@stop", ok: false }
+  if (!apply || Buffer.byteLength(line) > 1024) return failure
+  try {
+    const request = JSON.parse(line.slice(6))
+    if (!validId(request?.ticket) || !validId(request.session) || Object.keys(request).length !== 2)
+      return failure
+    const response = await apply(request)
+    if (response?.route !== "@stop") return failure
+    if (response.ok === true && response.ticket === request.ticket)
+      return { route: "@stop", ok: true, ticket: request.ticket }
+    if (response.ok === false && ["changed", "unconfirmed"].includes(response.reason))
+      return { ...failure, reason: response.reason }
+  } catch {}
+  return failure
 }
 
 async function queueReply(line, apply) {

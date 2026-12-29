@@ -7,7 +7,8 @@ struct PreviewStop {
 }
 
 fn stop_action(s: State) -> Option<Msg> {
-    if !s.demonstration || s.bots || s.reader.superseded || s.active_draft is .None || !editable(s, s.active_draft, .None) { return .None }
+    if !s.demonstration { return live_stop_action(s) }
+    if s.bots || s.reader.superseded || s.active_draft is .None || !editable(s, s.active_draft, .None) { return .None }
     let .Some(page) = s.reader.reply else { return .None }
     if !page.following || page.confirmed.is_empty() || !page.ticket.is_empty() { return .None }
     .Some(.StopPreview { route: page.route.clone(), ticket: page.confirmed.clone(), generation: s.generation })

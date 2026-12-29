@@ -35,9 +35,9 @@ fn Reply.send_ticket(page: Reply) -> str {
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
-    if s.queue_job is .Some || browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
+    if s.stop_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
-    if s.reader.superseded { return false }
+    if s.reader.superseded || page.stopping { return false }
     if page.follow_up() {
         if s.bots || s.demonstration { return false }
     } else {
@@ -283,6 +283,6 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !watching && s.reader.rechecks < 12 { watching = s.drafts[i].awaiting_queue() }
     if !watching || !can_schedule_chat(s.reader) { return }
     s.reader.scheduled = true
-    let ms: i64 = if s.reader.rechecks < 4 { 450 } else if s.reader.rechecks < 12 { 1100 } else { 3000 }
+    let ms: i64 = if page.stopping && s.reader.rechecks < 20 { 100 } else if s.reader.rechecks < 4 { 450 } else if s.reader.rechecks < 12 { 1100 } else { 3000 }
     cmds.after(std.time.millis(ms), .CheckChat { generation: s.generation })
 }
