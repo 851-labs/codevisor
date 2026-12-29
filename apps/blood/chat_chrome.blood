@@ -10,6 +10,21 @@ fn overlays_chat(s: State) -> bool {
     reply.ok && reply.route == s.reader.wanted && has_messages(s, reply)
 }
 
+fn chat_top(s: State) -> f32 {
+    if overlays_chat(s) { return CHAT_TITLEBAR }
+    let .Some(pair) = s.split else { return 0.0 }
+    if pair.floating is .Some || s.bots || viewing_file(s) || side_index(s) is .Some || is_archive(s) ||
+        s.reader.blank is .Some || !tile_has_chat(s, s.reader) || split_peer(s) is .None { return 0.0 }
+    PANE_HEADER
+}
+
+fn tile_has_chat(s: State, reader: Reader) -> bool {
+    let .Some(page) = reader.reply else { return false }
+    if !page.ok || reader.blank is .Some || reader.wanted != page.route { return false }
+    let .Some(i) = pane_draft(s, page.route) else { return false }
+    !page.lines.is_empty() || page.following || s.drafts[i].delivery is .Some
+}
+
 fn shield_chat(mut v: ui.View<Msg>, generation: u64) {
     v.on_input(|move event| {
         if event.kind is .Down { return .Take }
@@ -77,7 +92,7 @@ fn glass_composer(c: Palette) -> ui.Style {
     }
 }
 
-priv fn dock_fade(s: State, available: f32, layout: DraftLayout, bottom: f32, mut v: ui.View<Msg>) {
+priv fn dock_fade(s: State, available: f32, layout: DraftLayout, bottom: f32, passive: bool, mut v: ui.View<Msg>) {
     let height = composer_height(layout)
     let start = height * 0.15
     let end = std.num.max(height * 0.5, height - CARD_RADIUS)
@@ -88,7 +103,7 @@ priv fn dock_fade(s: State, available: f32, layout: DraftLayout, bottom: f32, mu
         bg: .Some(ui.Color.from_rgb(s.colors.surface, 0.01))
     })
     let base = s.colors.surface
-    let clear = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ink(base)) })
+    let clear = v.style(ui.Style { overlay: true, blocks_input: !passive, bg: .Some(ink(base)) })
     v.col("fade", ui.Box { h: .Fill, justify: .End }) { mut v =>
         for i in 0..8 {
             let from = ui.Color.from_rgb(base, fade_stop(i))
@@ -141,11 +156,17 @@ fn glass_lighting(c: Palette, face: ui.Rect, density: f32, mut v: ui.View<Msg>) 
 
 fn layered_chat(s: State, available: f32, mut v: ui.View<Msg>) {
     let .Some(reply) = s.reader.reply else { return }
+    let inset = glass_dock(s, reply, available, CHAT_TITLEBAR, mut v)
+    messages(s, reply, available, mut v, inset)
+}
+
+fn glass_dock(s: State, reply: Reply, available: f32, top: f32, mut v: ui.View<Msg>) -> ui.Insets {
     let width = transcript_width(available)
-    let link: f32 = if s.link_target.is_empty() { 0.0 } else { 32.0 }
-    let dock = chat_dock_layout(s, reply, width, mut v)
+    let tiled = top == PANE_HEADER
+    let show = reply.route == s.reader.wanted && !s.link_target.is_empty()
+    let link = if show && (!tiled || !tile_header_link(s, v.height())) { LINK_HEIGHT } else { 0.0 }
+    let dock = chat_dock_layout(s, reply, width, mut v, tiled)
     let height = if dock is .Some(d) { composer_height(d.layout) + d.bottom } else { 0.0 }
-    let inset = ui.Insets { top: CHAT_TITLEBAR, bottom: height + link }
     if link > 0.0 {
         v.col("links", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: height } }) { mut v =>
             link_actions(s.colors, mut v, s.link_target, width, .Some(s.generation))
@@ -154,19 +175,20 @@ fn layered_chat(s: State, available: f32, mut v: ui.View<Msg>) {
     if dock is .Some(d) {
         let edge = (available - d.layout.width) * 0.5
         let pad = ui.Insets { left: edge, right: edge, bottom: d.bottom }
-        dock_fade(s, available, d.layout, d.bottom, mut v)
+        dock_fade(s, available, d.layout, d.bottom, d.passive, mut v)
         v.col("draft-${d.index}", ui.Box { h: .Fill, justify: .End, pad }) { mut v =>
-            composer(s, s.drafts[d.index].field, d.layout, mut v, false, .Glass)
+            composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive, .Glass)
         }
     }
-    messages(s, reply, available, mut v, inset)
+    ui.Insets { top, bottom: height + link }
 }
 
 fn chat_viewport(s: State, scene: ui.Scene<Msg>, bounds: ui.Rect) -> ui.Rect {
-    if !overlays_chat(s) { return bounds }
+    let inset = chat_top(s)
+    if inset == 0.0 { return bounds }
     let leaf = center_id()
-    let top = bounds.y + CHAT_TITLEBAR
-    let bottom = if scene.rect_of(leaf.child("links").child("link")) is .Some(row) { row.y }
+    let top = bounds.y + inset
+    let bottom = if scene.rect_of(leaf.child("links").child("link")) is .Some(row) && row.y >= top { row.y }
         else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("card")) is .Some(card) { card.y }
         else { bounds.bottom() }
     ui.Rect.new(bounds.x, top, bounds.w, std.num.max(1.0, bottom - top))

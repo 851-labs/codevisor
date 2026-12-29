@@ -1,0 +1,173 @@
+namespace codevisor
+
+priv fn bot_strip_scene(width: f32) -> SidebarTest {
+    let s = slim_test_state()
+    toggle_files(mut s)
+    select_section(mut s.files_panel, .Links)
+    persist_column(mut s.settings, .Inspector, width)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.strip_tick(0)
+    move app
+}
+
+priv fn SidebarTest.resize_strip(mut app: SidebarTest, width: f32) {
+    persist_column(mut app.state.settings, .Inspector, width)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.rect(strip_root()).w == width
+}
+
+priv fn expect_centered_strip(app: SidebarTest) {
+    let port = app.rect(strip_root())
+    let leading = app.rect(strip_key().child("Info")).x - port.x
+    let trailing = port.right() - app.rect(strip_key().child("Links")).right()
+    assert leading > 10.0 && leading == trailing
+    for edge in ["previous", "next"] {
+        assert app.scene.rect_of(strip_root().child(edge)) is .None
+    }
+}
+
+priv fn expect_strip_target(app: SidebarTest, id: ui.Id, selected: bool) {
+    let rect = app.rect(id)
+    let .Some(node) = app.scene.a11y.node(id) else { assert false; return }
+    assert node.flags & ui.SELECTABLE != 0
+    let frame = node.bounds
+    let parent = node.parent
+    while !parent.is_none() {
+        let .Some(ancestor) = app.scene.a11y.node(parent) else { assert false; return }
+        frame.x += ancestor.bounds.x
+        frame.y += ancestor.bounds.y
+        parent = ancestor.parent
+    }
+    assert frame == rect
+    assert (node.flags & ui.SELECTED != 0) == selected
+    for x in [rect.x + 1.0, rect.right() - 1.0] {
+        let hit = app.scene.pick(.Control, x, app.middle(id))
+        assert hit is .Some(pick) && pick.target.owner.key == id.bits
+    }
+}
+
+test "a scrolled inspector centers on expansion and restores the selected edge on contraction" {
+    let app = bot_strip_scene(220.0)
+    app.scene.prefer(.Instant)
+    let info = strip_key().child("Info")
+    let links = strip_key().child("Links")
+    let last = app.rect(links)
+    assert last.right() == app.rect(strip_root()).right() - 10.0
+    let y = app.middle(links)
+    app.input(.Wheel { x: last.x + 12.0, y, dy: -16.0 })
+    assert app.rect(links).x == last.x + 16.0
+    assert app.rect(strip_face()) == app.rect(links)
+
+    app.resize_strip(400.0)
+    expect_centered_strip(app)
+    expect_strip_target(app, info, false)
+    expect_strip_target(app, links, true)
+    assert app.rect(strip_face()) == app.rect(links)
+    let extent = app.rect(links).right() - app.rect(info).x + 20.0
+    app.resize_strip(extent)
+    assert app.rect(info).x == app.rect(strip_root()).x + 10.0
+    assert app.rect(links).right() == app.rect(strip_root()).right() - 10.0
+    app.resize_strip(extent - 2.0)
+    assert app.rect(links).right() == app.rect(strip_root()).right() - 10.0
+    assert app.scene.rect_of(strip_root().child("previous")) is .Some
+    expect_strip_target(app, links, true)
+    app.input(.Activate { id: info })
+    assert app.rect(info).x == app.rect(strip_root()).x + 10.0
+    assert app.rect(strip_face()) == app.rect(info)
+    expect_strip_target(app, info, true)
+}
+
+test "the moving highlight and its clipped ink follow a centered strip through resize" {
+    let app = bot_strip_scene(400.0)
+    let links = strip_key().child("Links")
+    let media = strip_key().child("Media")
+    app.input(.Focus { id: links })
+    app.input(.Key { key: .Left })
+    app.strip_tick(60)
+    app.resize_strip(391.0)
+    expect_centered_strip(app)
+    assert app.scene.focused() == media
+    expect_strip_target(app, media, true)
+    expect_strip_target(app, links, false)
+    let face = app.rect(strip_face())
+    assert face.x < app.rect(links).x && face.right() > app.rect(links).x
+    assert app.rect(strip_highlight()) == face
+    let frame = strip_frame(app)
+    for title in ["Media", "Links"] {
+        let tab = strip_key().child(title)
+        let copy = strip_highlight().child("labels").child(title)
+        let label = copy.child("label")
+        assert (app.rect(copy).x - app.rect(tab).x).abs() < 0.001
+        assert app.scene.control(copy) is .None && app.scene.a11y.node(label) is .None
+        assert app.style(tab.child("label")).color == .Some(ink(app.state.colors.secondary_label))
+        assert app.style(label).color == .Some(ink(app.state.colors.label))
+        let .Some(run) = strip_run(app, frame, label) else { assert false; return }
+        assert run.face == ui.FACE_SEMIBOLD
+        expect_capsule_clip(frame, run, face)
+    }
+    app.strip_tick(1000)
+    assert app.rect(strip_face()) == app.rect(media)
+    assert app.style(media.child("label")).color == .Some(ink(app.state.colors.label))
+}
+
+test "centered tab drags use the visible button boundaries and ignore the outer space" {
+    let app = bot_strip_scene(400.0)
+    app.scene.prefer(.Instant)
+    expect_centered_strip(app)
+    let links = strip_key().child("Links")
+    let info = strip_key().child("Info")
+    let y = app.middle(info)
+    let right = app.rect(links).right()
+    let left = app.rect(info).x
+    app.input(.Down { x: right - 1.0, y })
+    app.input(.Move { x: left - 1.0, y })
+    assert app.state.files_panel.section == .Links
+    app.input(.Move { x: left + 1.0, y })
+    assert app.state.files_panel.section == .Info
+    app.input(.Up { x: left + 1.0, y })
+    assert app.state.files_panel.press is .None
+    assert app.rect(strip_face()) == app.rect(info)
+    expect_strip_target(app, info, true)
+}
+
+test "the Bots Harness uses primary template ink only inside the selection and preserves color artwork" {
+    for dark in [false, true] {
+        let s = slim_test_state()
+        s.colors = palette(dark)
+        s.directory.rows[0].harness = "codex"
+        s.navigation.harnesses = ["codex"]
+        s.navigation.artwork = [icon_bytes(1024)]
+        let original = ui.ImageId { raw: 3u32 }
+        let primary = ui.ImageId { raw: 4u32 }
+        s.icons = [original]
+        sync_files(mut s)
+        toggle_files(mut s)
+        let shared = ui.ImageId { raw: 5u32 }
+        s.sidebar_icons.dark = .Some(dark)
+        s.sidebar_icons.masks.push(SidebarMask { art: SidebarArt { file: false, index: 0 }, normal: shared, selected: shared })
+        assert inspector_harness_slot(s) == .Some(0)
+        assert section_ink(s) == s.colors.label
+        s.section_icons.harness = InspectorHarness { index: .Some(0), image: shared }
+        assert inspector_harness_icon(s, 0, true) == original
+        s.section_icons.harness = InspectorHarness { index: .Some(0), image: primary, highlighted: true }
+        let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+        app.strip_tick(0)
+        let harness = strip_key().child("Harness")
+        let icon = harness.child("icon")
+        assert command_image(app.scene, icon) == original
+        app.input(.Activate { id: harness })
+        app.strip_tick(60)
+        let copy = strip_highlight().child("labels").child("Harness").child("icon")
+        assert command_image(app.scene, copy) == primary
+        assert command_image(app.scene, icon) == original
+        app.strip_tick(1000)
+        assert command_image(app.scene, icon) == primary
+        assert app.style(harness.child("label")).color == .Some(ink(app.state.colors.label))
+        app.state.navigation.artwork[0] = icon_bytes(4096)
+        assert inspector_harness_slot(app.state) is .None
+        app.scene.invalidate()
+        app.redraw()
+        assert command_image(app.scene, icon) == original
+    }
+}

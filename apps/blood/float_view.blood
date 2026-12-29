@@ -13,6 +13,7 @@ fn float_layout(s: State, pair: PanePair, other: Stop, card: FloatCard,
             let .Some(tab) = split_tab(w, index) else { continue }
             let id = if active { "selected" } else { "peer" }
             let rect = if floating { frame } else { ui.Rect.new(0.0, 0.0, area.w, area.h) }
+            let header: Option<FloatHeader> = if floating { .Some(float_header(s, tab, active)) } else { .None }
             let pad = ui.Insets { left: rect.x, top: rect.y }
             v.col(id, ui.Box { h: .Fill, pad }) { mut v =>
                 let native = floating && html_file(tab) && html_source(s, !active) is .Some &&
@@ -20,11 +21,11 @@ fn float_layout(s: State, pair: PanePair, other: Stop, card: FloatCard,
                 let style = v.style(if floating { floating_style(s.colors, native) } else { ui.Style { clip_children: true } })
                 let box = ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), align: .Center, style }
                 v.col("leaf", box) { mut v =>
-                    if floating { floating_header(s, tab, active, native, rect.w, mut v) }
+                    if header is .Some(bar) { floating_header(s, tab, active, native, bar, rect.w, mut v) }
                     pane_body(s, tab, pair, active, rect.w, mut v)
                 }
             }
-            if floating { float_grips(s.generation, area, rect, tab.title, mut v) }
+            if header is .Some(bar) { float_grips(s.generation, area, rect, bar, tab.title, mut v) }
         }
     }
 }
@@ -41,25 +42,23 @@ priv fn floating_style(colors: Palette, native: bool) -> ui.Style {
     }
 }
 
-priv fn floating_header(s: State, tab: Tab, active: bool, native: bool, width: f32, mut v: ui.View<Msg>) {
-    let show_preview = markdown_file(tab) || (html_file(tab) && html_source(s, !active, .Toggle) is .Some)
-    let close = tab.kind != "chat"
-    let controls: f32 = 38.0 + (if show_preview { 38.0 } else { 0.0 }) + (if close { 38.0 } else { 0.0 })
-    let pad = ui.Insets { left: 12.0, right: 6.0 }
+priv fn floating_header(s: State, tab: Tab, active: bool, native: bool, header: FloatHeader,
+                        width: f32, mut v: ui.View<Msg>) {
     let style = v.style(if native { ui.Style {
         bg: .Some(ink(s.colors.surface)), blocks_input: true, squircle: true
         radii: .Some(ui.CornerRadii.new(12.0, 12.0, 0.0, 0.0))
     } } else { ui.Style {} })
     v.col("floating", ui.Box { h: .Fixed(FLOAT_BAR), style }) { mut v =>
-        v.row("title", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad }) { mut v =>
+        v.row("title", ui.Box { h: .Fill, align: .Center, gap: FLOAT_TITLE_GAP, pad: FLOAT_TITLE_PAD }) { mut v =>
             v.row("drag", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                truncated(mut v, "name", tab.title, 11.5, ui.FACE_MEDIUM, ui.nonneg_f32(width - controls - 18.0), s.colors.primary)
+                truncated(mut v, "name", tab.title, 11.5, ui.FACE_MEDIUM, header.title_width(width), s.colors.primary)
                 if !active {
                     v.on_click(.Tile { generation: s.generation, action: .Switch })
                     v.describe_click_label("Focus ${tab.title}")
                 }
             }
-            if show_preview {
+            if header.actions { floating_file_actions(s, mut v) }
+            if header.preview {
                 let source: Option<u64> = if active { source_index(s) }
                     else if s.split is .Some(pair) && pair.peer.reply is .Some(page) { peer_source(s, pair, page) }
                     else { .None }
@@ -68,7 +67,7 @@ priv fn floating_header(s: State, tab: Tab, active: bool, native: bool, width: f
             }
             let action: TileAction = if active { .Actions } else { .OtherActions }
             float_button(s, "menu", "Floating pane actions", "ellipsis", action, mut v)
-            if close { float_button(s, "close", "Close ${tab.title}", "xmark", .CloseFloat, mut v) }
+            if header.closable { float_button(s, "close", "Close ${tab.title}", "xmark", .CloseFloat, mut v) }
         }
         let line = ink(s.colors.surface).over_srgb(ink(s.colors.label), if s.colors.dark { 0.145 } else { 0.11 })
         let rule = v.style(ui.Style { bg: .Some(line) })
@@ -77,15 +76,15 @@ priv fn floating_header(s: State, tab: Tab, active: bool, native: bool, width: f
 }
 
 priv fn float_button(s: State, key: str, title: str, glyph: str, action: TileAction, mut v: ui.View<Msg>) {
-    let plate = toolbar_plate(s.colors, mut v, false, 28.0)
-    v.stack(key, ui.Box { w: .Fixed(32.0), h: .Fixed(28.0) }) { mut v =>
-        plate.button(mut v, 34.0, 30.0)
+    let plate = toolbar_plate(s.colors, mut v, false, FLOAT_BUTTON.h)
+    v.stack(key, ui.Box { w: .Fixed(FLOAT_BUTTON.w), h: .Fixed(FLOAT_BUTTON.h) }) { mut v =>
+        plate.button(mut v, FLOAT_BUTTON.w + 2.0, FLOAT_BUTTON.h + 2.0)
         let style = v.style(ui.Style {
-            radius: 14.0, hover_bg: .Some(ui.Color.from_rgb(s.colors.primary, 0.08))
+            radius: FLOAT_BUTTON.h * 0.5, hover_bg: .Some(ui.Color.from_rgb(s.colors.primary, 0.08))
             pressed_bg: .Some(ui.Color.from_rgb(s.colors.primary, 0.16))
         })
         let spec = IconButton {
-            title: title.clone(), glyph: glyph.clone(), size: 28.0, width: 32.0
+            title: title.clone(), glyph: glyph.clone(), size: FLOAT_BUTTON.h, width: FLOAT_BUTTON.w
             face: if action == .CloseFloat { 12.0 } else { 13.0 }
             side: 18.0, weight: if action == .CloseFloat { 3 } else { 2 }, color: s.colors.primary, surface: style
         }
@@ -93,12 +92,12 @@ priv fn float_button(s: State, key: str, title: str, glyph: str, action: TileAct
     }
 }
 
-priv fn float_grips(generation: u64, area: ui.Size, rect: ui.Rect, title: str, mut v: ui.View<Msg>) {
+priv fn float_grips(generation: u64, area: ui.Size, rect: ui.Rect, header: FloatHeader, title: str, mut v: ui.View<Msg>) {
     let names = ["Move", "Resize left", "Resize right", "Resize top", "Resize bottom",
                  "Resize top left", "Resize top right", "Resize bottom left", "Resize bottom right"]
     for i in 0..FLOAT_HANDLES.len() {
         let handle = FLOAT_HANDLES[i]
-        let grip = float_grip_rect(rect, handle)
+        let grip = float_grip_rect(rect, handle, header)
         let change = FloatChange { generation, area, handle }
         let pad = ui.Insets { left: grip.x, top: grip.y }
         v.col_at("handles", i, ui.Box { h: .Fill, pad }) { mut v =>

@@ -196,7 +196,7 @@ priv fn section_row(tab: SectionFrame, density: f32, highlighted: bool) -> ui.Bo
 }
 
 priv fn section_label(s: State, section: Section, highlighted: bool, mut v: ui.View<Msg>) {
-    let color = if highlighted { s.colors.label } else { section_ink(s) }
+    let color = section_label_ink(s, highlighted)
     let icon = section.symbol_size(highlighted).to_f32()
     if section == .Harness && inspector_harness_index(s) is .Some(index) {
         v.image("icon", ui.Size { w: icon, h: icon }, inspector_harness_icon(s, index, highlighted))
@@ -269,8 +269,11 @@ fn sections(s: State, width: f32, mut v: ui.View<Msg>) {
         let selected = strip.tabs[strip.current].frame
         let position = strip.view.resolve(selected, s.files_panel.strip)
         strip.view = strip_present(mut v, position, s.pulse.reduced)
-        v.col("track", ui.Box { h: .Fill, align: .End }) { mut v =>
-            v.stack("body", ui.Box { w: .Fixed(width + strip.view.offset), h: .Fill }) { mut v =>
+        let fits = strip.view.extent <= width
+        let align = if fits { ui.Align.Center } else { ui.Align.End }
+        let body = if fits { strip.view.extent } else { width + strip.view.offset }
+        v.col("track", ui.Box { h: .Fill, align }) { mut v =>
+            v.stack("body", ui.Box { w: .Fixed(body), h: .Fill }) { mut v =>
                 section_track(s, strip, selected, mut v)
             }
         }

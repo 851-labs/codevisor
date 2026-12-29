@@ -1,24 +1,13 @@
 namespace codevisor
 
-priv fn source_menu_id() -> ui.Id {
-    center_id().child("document").child("popover").child("file-menu")
-}
-
-priv fn compact_menu_app(move s: State) -> EditorApp {
-    resize_panels(mut s, 420.0)
-    let field = source_editor_id(s).child("input")
-    let app = EditorApp { s: move s, field, scene: ui.Scene.new<Msg>(420.0, 320.0) }
-    app.step()
-    move app
-}
-
 priv fn open_source_menu(mut app: EditorApp) {
-    app.input(.Activate { id: file_actions_button() })
+    app.input(.Activate { id: file_menu_trigger() })
     assert app.s.menu == .File
+    assert app.scene.rect_of(file_menu_id()) is .Some
 }
 
 priv fn expect_source_toggle(scene: ui.Scene<Msg>, title: str, glyph: str, checked: bool) {
-    let item = source_menu_id().child(title)
+    let item = file_menu_id().child(title)
     let face = item.child("face")
     assert declared_text(scene, face.child("title")) == title
     expect_mark(scene, face.child("symbol"), glyph, 13.0)
@@ -35,7 +24,7 @@ priv fn expect_source_toggle(scene: ui.Scene<Msg>, title: str, glyph: str, check
 
 test "File Actions reflects both source switches and a click changes only the requested setting" {
     let app = editing_app("unchanged", false)
-    let menu = source_menu_id()
+    let menu = file_menu_id()
     open_source_menu(mut app)
     expect_source_toggle(app.scene, "Wrap Lines", "arrow.turn.down.left", false)
     expect_source_toggle(app.scene, "Show Line Numbers", "list.number", true)
@@ -57,29 +46,33 @@ test "File Actions reflects both source switches and a click changes only the re
     assert app.value() == "unchanged" && !unsaved_sources(app.s, "")
 }
 
-test "the full File Actions menu fits below expanded Find at the minimum window size" {
+test "the full File Actions menu stays attached to its button over expanded Find at minimum size" {
     let s = source_fixture("red")
     edit_source(mut s, "draft ")
-    let app = compact_menu_app(move s)
+    let app = file_menu_app(move s, 420.0, 320.0)
     app.command('f', true)
     app.input(.Commit { text: "red" })
     app.input(.Focus { id: replacement_field() })
     app.input(.Commit { text: "blue" })
     open_source_menu(mut app)
 
-    let menu = source_menu_id()
+    let menu = file_menu_id()
     let .Some(find) = app.scene.rect_of(center_id().child("find")) else { assert false; return }
     let .Some(box) = app.scene.rect_of(menu) else { assert false; return }
-    assert box.x >= 0.0 && box.right() <= 420.0 && box.y >= find.bottom() && box.bottom() <= 320.0
+    let .Some(toggle) = app.scene.rect_of(file_menu_trigger()) else { assert false; return }
+    assert toggle.right() == 420.0 - 7.0 - 2.5
+    expect_file_anchor(app, file_menu_trigger())
+    assert box.y < find.bottom()
     let bottom = box.y
     for title in ["Go to Line…", "Wrap Lines", "Show Line Numbers", "Save a Copy…", "Discard Changes…", "Copy File Name", "Copy Contents"] {
         let .Some(row) = app.scene.rect_of(menu.child(title)) else { assert false; return }
-        assert row.y >= bottom && row.h > 0.0 && row.bottom() <= box.bottom()
+        assert row.y >= bottom && row.h == 26.0 && row.bottom() <= box.bottom()
         bottom = row.bottom()
     }
 
     app.input(.Activate { id: menu.child("Wrap Lines").child("button") })
     assert app.s.menu == .Closed && app.s.sources.docs[0].wrap && find_open(app.s) && app.s.find.replace
+    assert app.scene.focused() == app.field && app.s.sources.docs[0].numbers
     assert app.s.find.query.value == "red" && app.s.find.replacement.value == "blue"
     assert app.value() == "draft red" && app.s.sources.save is .None && app.s.closing is .None
 }
@@ -125,9 +118,9 @@ test "rendered previews and files without a source buffer keep navigation but hi
         let s = if rendered { source_fixture("# Title") } else { find_file_fixture("# Title") }
         if rendered { toggle_preview(mut s, "file:notes") }
         assert previewing(s) == rendered
-        let app = compact_menu_app(move s)
+        let app = file_menu_app(move s, 420.0, 320.0)
         open_source_menu(mut app)
-        let menu = source_menu_id()
+        let menu = file_menu_id()
         assert app.scene.rect_of(menu.child("Go to Line…")) is .Some
         assert app.scene.rect_of(menu.child("Wrap Lines")) is .None
         assert app.scene.rect_of(menu.child("Show Line Numbers")) is .None
@@ -141,15 +134,33 @@ test "rendered previews and files without a source buffer keep navigation but hi
     }
 }
 
+test "File Actions never offers stale contents while a file is loading or has been superseded" {
+    for pending in [false, true] {
+        let s = source_fixture("previous")
+        s.reader.pending = pending
+        s.reader.superseded = !pending
+        let app = file_menu_app(move s, 420.0, 320.0)
+        open_source_menu(mut app)
+        let menu = file_menu_id()
+        assert app.scene.rect_of(menu.child("Copy File Name")) is .Some
+        assert app.scene.rect_of(menu.child("Copy Contents")) is .None
+        assert app.scene.rect_of(menu.child("Save a Copy…")) is .None
+        app.input(.Key { key: .Escape })
+        assert app.s.menu == .Closed && app.scene.focused() == file_menu_trigger()
+        assert app.value() == "previous" && app.s.sources.save is .None
+    }
+}
+
 test "source File Actions moves out of the editor and into the requested switch on arrow keys" {
     let app = editing_app("unchanged", false)
-    app.input(.Focus { id: app.field })
+    app.command('a')
     open_source_menu(mut app)
     app.input(.Key { key: .Down })
-    assert app.scene.focused() == source_menu_id().child("Go to Line…")
+    assert app.scene.focused() == file_menu_id().child("Go to Line…")
     app.input(.Key { key: .Down })
-    assert app.scene.focused() == source_menu_id().child("Wrap Lines").child("button")
+    assert app.scene.focused() == file_menu_id().child("Wrap Lines").child("button")
     app.input(.Key { key: .Enter })
     assert app.s.menu == .Closed && app.scene.focused() == app.field
     assert app.s.sources.docs[0].wrap && app.value() == "unchanged"
+    assert app.s.sources.docs[0].buffer.selected() == "unchanged"
 }

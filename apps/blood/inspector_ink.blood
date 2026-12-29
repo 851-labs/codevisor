@@ -4,8 +4,13 @@ fn inspector_ink(colors: Palette) -> u32 {
     sidebar_detail(colors, false)
 }
 
-fn section_ink(s: State) -> u32 {
+priv fn section_label_ink(s: State, highlighted: bool) -> u32 {
+    if highlighted { return s.colors.label }
     if s.bots { s.colors.secondary_label } else { inspector_ink(s.colors) }
+}
+
+fn section_ink(s: State) -> u32 {
+    section_label_ink(s, harness_mask_highlighted(s))
 }
 
 @derive(Copy) struct InspectorRowInk {
@@ -56,6 +61,7 @@ fn inspector_disclosure(s: State, row: FileRow, strong: bool, secondary: u32, mu
 @derive(Copy) struct InspectorHarness {
     index: Option<u64> = .None
     image: ui.ImageId = ui.ImageId.none()
+    highlighted: bool = false
 }
 
 fn inspector_harness_index(s: State) -> Option<u64> {
@@ -71,20 +77,29 @@ fn inspector_harness_index(s: State) -> Option<u64> {
     .None
 }
 
+priv fn harness_mask_highlighted(s: State) -> bool {
+    s.bots
+}
+
+priv fn harness_template(s: State, index: u64) -> bool {
+    index < s.navigation.artwork.len() && s.navigation.artwork[index].len() == 1024
+}
+
 fn inspector_harness_icon(s: State, index: u64, active: bool) -> ui.ImageId {
-    if active || s.bots { return s.icons[index] }
-    let shared = inspector_sidebar_mask(s, false, index)
-    if !shared.is_none() { return shared }
+    if active != harness_mask_highlighted(s) || !harness_template(s, index) { return s.icons[index] }
+    if !active {
+        let shared = inspector_sidebar_mask(s, false, index)
+        if !shared.is_none() { return shared }
+    }
     let mask = s.section_icons.harness
-    if mask.index != .Some(index) || mask.image.is_none() { return s.icons[index] }
+    if mask.highlighted != active || mask.index != .Some(index) || mask.image.is_none() { return s.icons[index] }
     mask.image
 }
 
 fn inspector_harness_slot(s: State) -> Option<u64> {
-    if s.bots { return .None }
     let .Some(index) = inspector_harness_index(s) else { return .None }
-    if index >= s.navigation.artwork.len() || s.navigation.artwork[index].len() != 1024 { return .None }
-    if !inspector_sidebar_mask(s, false, index).is_none() { return .None }
+    if !harness_template(s, index) { return .None }
+    if !harness_mask_highlighted(s) && !inspector_sidebar_mask(s, false, index).is_none() { return .None }
     .Some(index)
 }
 
@@ -92,7 +107,7 @@ fn inspector_harness_mask(s: State, index: Option<u64>, tint: u32, coverage: Vec
     let slot = s.section_icons.harness.image
     if index is .Some(i) && i < s.navigation.artwork.len() {
         let image = inspector_mask(mut window, s.navigation.artwork[i], tint, coverage, slot)
-        return InspectorHarness { index, image }
+        return InspectorHarness { index, image, highlighted: harness_mask_highlighted(s) }
     }
     if !slot.is_none() { window.release_image(slot) }
     InspectorHarness { index }

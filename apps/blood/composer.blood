@@ -86,14 +86,17 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
 @derive(Copy, Eq) enum ComposerPlacement { Dock, Launch, Glass }
 
 fn composer_height(layout: DraftLayout) -> f32 {
-    90.0 + layout.extra - layout.trim
+    DOCK_HEIGHT + layout.extra - layout.trim
 }
 
 fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, passive: bool = false, placement: ComposerPlacement = .Dock) {
     let form = placement == .Launch
     let send = if passive { "" } else { composer_ticket(s) }
     let height = composer_height(layout)
-    let line_pad = 7.0 - layout.trim * 0.5
+    let line_pad = ui.nonneg_f32(7.0 - layout.trim * 0.5)
+    let tight = ui.nonneg_f32(layout.trim - 14.0)
+    let pad = 12.0 - std.num.min(tight * 0.5, 6.0)
+    let gap = 9.0 - ui.nonneg_f32(tight - 12.0)
     let baseline = if form && layout.target is .Some { std.num.min(line_pad, 1.0 / s.density) } else { 0.0 }
     let face = card_face(layout.width, height, !form)
     let glass = placement == .Glass
@@ -103,9 +106,9 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
         else { card_lighting(s.colors, face, s.density, mut v) }
         let inset: f32 = if !form && (passive || s.active_draft is .Some) { 13.0 } else { 12.0 }
         let mask = v.style(ui.Style { radius: CARD_RADIUS, clip_children: true })
-        v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 12.0), style: mask }) { mut v =>
+        v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, pad), style: mask }) { mut v =>
             if !passive && s.draft_focused {
-                let top = 12.0 + line_pad - baseline + if layout.strip > 0.0 { layout.strip + 4.0 } else { 0.0 }
+                let top = pad + line_pad - baseline + if layout.strip > 0.0 { layout.strip + 4.0 } else { 0.0 }
                 paint_draft_selection(mut v, field, layout, ui.Rect.new(inset, top, layout.width - 2.0 * inset, PROMPT_LINE_HEIGHT))
             }
             if layout.strip > 0.0 {
@@ -115,7 +118,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
             v.spacer("top-inset", .Fill, .Fixed(line_pad - baseline))
             prompt_view(s, field, layout, "Do something", send, mut v, passive)
             v.spacer("bottom-inset", .Fill, .Fixed(line_pad + baseline))
-            v.spacer("to-controls", .Fill, .Fixed(9.0))
+            v.spacer("to-controls", .Fill, .Fixed(gap))
             composer_tools(s, field, layout.width, inset, send, mut v, passive)
         }
     }

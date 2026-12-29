@@ -1,0 +1,81 @@
+namespace codevisor
+
+priv fn float_grip_scene(move s: State, passive: bool = false) -> SidebarTest {
+    assert float_selected(mut s)
+    if passive { assert focus_other(mut s, false) }
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn floating_control(leaf: ui.Id, key: str) -> ui.Id {
+    leaf.child("floating").child("title").child(key).child("actions").child("button")
+}
+
+priv fn SidebarTest.click_float_edge(mut app: SidebarTest, id: ui.Id) {
+    let button = app.rect(id)
+    let x = button.x + 0.5
+    let y = button.y + button.h * 0.5
+    app.input(.Down { x, y })
+    assert !app.scene.is_dragging()
+    app.input(.Up { x, y })
+}
+
+test "the first point of Preview toggles a passive file and returns to source after focus swaps" {
+    for format in ["md", "html"] {
+        let s = twin_state(false)
+        s.navigation.workspaces[0].tabs[0].format = format.clone()
+        s.html.enabled = true
+        let app = float_grip_scene(move s, true)
+        let peer = pane_group_id().child("peer").child("leaf")
+        let frame = app.rect(peer)
+        assert app.state.reader.wanted == "file:beta"
+        app.click_float_edge(floating_control(peer, "preview"))
+        assert app.state.reader.wanted == "file:alpha" && previewing(app.state)
+        assert app.rect(center_id()) == frame
+        app.click_float_edge(floating_control(center_id(), "preview"))
+        assert !previewing(app.state) && app.scene.focused() == source_editor_id(app.state).child("input")
+    }
+}
+
+test "a plain file drags up to the actions button even while Markdown has focus" {
+    let s = twin_state(false)
+    assert focus_other(mut s, false)
+    let app = float_grip_scene(move s, true)
+    let peer = pane_group_id().child("peer").child("leaf")
+    let frame = app.rect(peer)
+    let menu = app.rect(floating_control(peer, "menu"))
+    let x = menu.x - 0.5
+    let y = menu.y + menu.h * 0.5
+    app.input(.Down { x, y })
+    assert app.scene.is_dragging()
+    app.input(.Move { x: x - 80.0, y: y + 60.0 })
+    assert app.state.reader.wanted == "file:alpha" && app.rect(peer) == frame.offset(-80.0, 60.0)
+    app.input(.Up { x: x - 80.0, y: y + 60.0 })
+    assert app.state.reader.wanted == "file:beta" && app.rect(center_id()) == frame.offset(-80.0, 60.0)
+    app.click_float_edge(floating_control(center_id(), "menu"))
+    assert app.state.menu == .Pane
+}
+
+test "an HTML file without Preview gives its title the space back until the toggle appears" {
+    let s = twin_state(false)
+    s.navigation.workspaces[0].tabs[0].format = "html"
+    let app = float_grip_scene(move s)
+    let grip = pane_group_id().child("handles").index(0).child("grip")
+    let preview = floating_control(center_id(), "preview")
+    let actions = file_menu_anchor(app.state)
+    let menu = floating_control(center_id(), "menu")
+    assert app.scene.rect_of(preview) is .None
+    let start = app.rect(actions)
+    assert app.rect(grip).right() == start.x
+    assert start.right() + 6.0 == app.rect(menu).x
+    app.state.html.enabled = true
+    app.scene.invalidate()
+    app.redraw()
+    assert app.rect(grip).right() == app.rect(actions).x
+    assert app.rect(preview).x == start.x
+    assert app.rect(actions).right() + 6.0 == app.rect(preview).x
+    app.click_float_edge(floating_control(center_id(), "close"))
+    assert app.state.split is .None && app.state.reader.wanted == "file:beta"
+}

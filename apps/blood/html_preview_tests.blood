@@ -161,14 +161,15 @@ test "file actions cover the native HTML surface with a blocking dismissal layer
     app.input(.Activate { id: file_menu_trigger() })
     assert app.s.menu is .File && html_preview_mode(app.s) == 2
     let .Some(place) = app.scene.surface(HTML_SLOT) else { assert false; return }
-    let document = center_id().child("document").child("tools")
+    let document = ui.key("root").child("file-actions")
     let dismiss = document.child("dismiss")
     let .Some(bounds) = app.scene.rect_of(dismiss) else { assert false; return }
-    assert bounds == place.rect
+    assert bounds.x <= place.rect.x && bounds.y <= place.rect.y
+    assert bounds.right() >= place.rect.right() && bounds.bottom() >= place.rect.bottom()
     let .Some(hit) = app.scene.slab.v.decl.find(document) else { assert false; return }
     assert app.scene.slab.v.decl.is_overlay(hit.to_u64())
     assert app.scene.slab.v.decl.style_of(hit.to_u64()).blocks_input
-    let menu = document.child("popover").child("file-menu")
+    let menu = file_menu_id()
     let go = menu.child("Go to Line…")
     assert app.scene.a11y.node(go) is .Some
     app.input(.Key { key: .Down })

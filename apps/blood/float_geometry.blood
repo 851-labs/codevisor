@@ -1,6 +1,11 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum FloatHandle { Move, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
+@derive(Copy) struct FloatHeader {
+    closable: bool = false
+    actions: bool = false
+    preview: bool = false
+}
 
 priv const FLOAT_DEFAULT: ui.Size = ui.Size { w: 420.0, h: 480.0 }
 priv const FLOAT_MINIMUM: ui.Size = ui.Size { w: 280.0, h: 180.0 }
@@ -8,8 +13,10 @@ priv const FLOAT_MARGIN: f32 = 12.0
 priv const FLOAT_SNAP: f32 = 16.0
 priv const FLOAT_EDGE: f32 = 6.0
 priv const FLOAT_CORNER: f32 = 14.0
-priv const FLOAT_HEADER: f32 = 40.0
-priv const FLOAT_ACTIONS: f32 = 112.0
+priv const FLOAT_CHAT_TRAILING: f32 = 112.0
+const FLOAT_TITLE_PAD: ui.Insets = ui.Insets { left: 12.0, right: 6.0 }
+const FLOAT_TITLE_GAP: f32 = 6.0
+const FLOAT_BUTTON: ui.Size = ui.Size { w: 32.0, h: 28.0 }
 const FLOAT_HANDLES: [FloatHandle; 9] = [
     FloatHandle.Move, .Left, .Right, .Top, .Bottom, .TopLeft, .TopRight, .BottomLeft, .BottomRight
 ]
@@ -40,7 +47,21 @@ fn float_adjust(start: ui.Rect, handle: FloatHandle, dx: f32, dy: f32, size: ui.
     float_clamp(ui.Rect.new(horizontal.origin, vertical.origin, horizontal.length, vertical.length), size)
 }
 
-fn float_grip_rect(rect: ui.Rect, handle: FloatHandle) -> ui.Rect {
+priv fn FloatHeader.controls_width(header: FloatHeader) -> f32 {
+    let slot = FLOAT_TITLE_GAP + FLOAT_BUTTON.w
+    let menu = FLOAT_BUTTON.w + FLOAT_TITLE_PAD.right
+    let width = menu
+    if header.closable { width += slot }
+    if header.actions { width += slot }
+    if header.preview { width += slot }
+    width
+}
+
+fn FloatHeader.title_width(header: FloatHeader, width: f32) -> f32 {
+    ui.nonneg_f32(width - FLOAT_TITLE_PAD.left - FLOAT_TITLE_GAP - header.controls_width())
+}
+
+fn float_grip_rect(rect: ui.Rect, handle: FloatHandle, header: FloatHeader = FloatHeader {}) -> ui.Rect {
     let w = ui.nonneg_f32(rect.w)
     let h = ui.nonneg_f32(rect.h)
     let corner = std.num.min(FLOAT_CORNER, std.num.min(w, h) * 0.5)
@@ -60,8 +81,9 @@ fn float_grip_rect(rect: ui.Rect, handle: FloatHandle) -> ui.Rect {
         .Top => ui.Rect.new(rect.x + corner, rect.y, across, edge)
         .Bottom => ui.Rect.new(rect.x + corner, bottom - edge, across, edge)
         .Move => {
-            let width = ui.nonneg_f32(w - corner - FLOAT_ACTIONS)
-            let height = std.num.min(FLOAT_HEADER, h - edge) - edge
+            let trailing = if header.closable { header.controls_width() } else { FLOAT_CHAT_TRAILING }
+            let width = ui.nonneg_f32(w - corner - trailing)
+            let height = std.num.min(FLOAT_BAR, h - edge) - edge
             ui.Rect.new(rect.x + corner, rect.y + edge, width, height)
         }
     }

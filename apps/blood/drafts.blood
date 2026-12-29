@@ -72,15 +72,26 @@ struct ChatDock {
     passive: bool
 }
 
-fn chat_dock_layout(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) -> Option<ChatDock> {
+const CHAT_MIN_READING: f32 = 32.0
+const DOCK_HEIGHT: f32 = 90.0
+priv const DOCK_TRIM: f32 = 34.0
+
+fn tile_header_link(s: State, height: f32) -> bool {
+    if s.link_target.is_empty() || s.active_draft is .None { return false }
+    let strip = minimum_strip(s, launch_field(s, s.active_draft), s.active_draft)
+    pane_room(s, height, false) < DOCK_HEIGHT - DOCK_TRIM + CHAT_MIN_READING + strip + LINK_HEIGHT
+}
+
+fn chat_dock_layout(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>, tiled: bool = false) -> Option<ChatDock> {
     let draft = pane_draft(s, reply.route)
     let .Some(index) = draft else { return .None }
     let passive = s.active_draft != draft
-    let link: f32 = if passive || s.link_target.is_empty() { 0.0 } else { 32.0 }
-    let extra = pane_room(s, v.height(), passive) - 90.0 - link
+    let link = if passive || s.link_target.is_empty() || (tiled && tile_header_link(s, v.height())) { 0.0 } else { LINK_HEIGHT }
+    let reserve = if tiled { CHAT_MIN_READING } else { 0.0 }
+    let extra = pane_room(s, v.height(), passive) - DOCK_HEIGHT - link - reserve
     let bottom = dock_padding(s, draft, extra).bottom
     let layout = attached_layout(s, mut v, draft, width + 2.0, extra - bottom - 10.0)
-    layout.trim = std.num.clamp(layout.extra - extra, 0.0, 14.0)
+    layout.trim = std.num.clamp(layout.extra - extra, 0.0, if tiled { DOCK_TRIM } else { 14.0 })
     .Some(ChatDock { index, layout: move layout, bottom, passive })
 }
 

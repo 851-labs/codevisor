@@ -144,7 +144,12 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: u
     let draft = pane_draft(s, reply.route)
     let pending = draft is .Some(i) && (draft != s.active_draft || editable(s, draft, .None)) &&
         s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
-    let padding = ui.Insets { left: gutter, right: gutter, top: inset.top + 28.0, bottom: inset.bottom + history_clearance(reply, pending, s.bots) }
+    let clearance = history_clearance(reply, pending, s.bots)
+    if inset.top == PANE_HEADER {
+        let room = pane_room(s, v.height(), reply.route != s.reader.wanted) - inset.bottom
+        clearance = std.num.min(clearance, ui.nonneg_f32(room - CHAT_MIN_READING))
+    }
+    let padding = ui.Insets { left: gutter, right: gutter, top: inset.top + 28.0, bottom: inset.bottom + clearance }
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(available), h: .Fill, pad: padding }) { mut v =>
         if s.bots && !s.directory.thread.is_empty() && !reply.before.is_empty() {
             thread_earlier(s, reply, mut v)
@@ -184,8 +189,11 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: u
     }
 }
 
-fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str, bottom: f32 = 0.0) {
-    v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: bottom + 8.0 } }) { mut v =>
+fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str, bottom: f32 = 0.0, tight: bool = false) {
+    let box = if tight { ui.Box { h: .Fill, align: .End, pad: ui.Insets { top: 1.0, right: 40.0 } } }
+        else { ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: bottom + 8.0 } } }
+    if tight { box.style = v.style(ui.Style { overlay: true, blocks_input: false }) }
+    v.col("jump", box) { mut v =>
         let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors.toolbar, 0.95)), ..toolbar_surface(colors, 13.0) })
         let button = IconButton { title: "Scroll to bottom", glyph: "arrow.down", face: 12.0, side: 16.0, weight: 2, color: colors.muted, surface: style }
         icon_button(mut v, "latest", button, .Latest { route: route.clone() })
@@ -196,11 +204,11 @@ fn has_messages(s: State, reply: Reply) -> bool {
     !reply.lines.is_empty() || reply.following || (s.active_draft is .Some(i) && s.drafts[i].delivery is .Some)
 }
 
-fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: ui.Insets = ui.Insets {}) {
+fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: ui.Insets = ui.Insets {}, tight: bool = false) {
     v.stack("messages", ui.Box { w: .Fixed(available), h: .Fill }) { mut v =>
         history(mut v, reply, available, s, inset)
-        chat_jump_button(s, mut v, reply.route, inset.bottom)
-        chat_find_bar(s, available, mut v, inset.top, s.find.closing)
+        chat_jump_button(s, mut v, reply.route, inset.bottom, tight)
+        chat_find_bar(s, available, mut v, inset.top, s.find.closing, tight)
     }
 }
 

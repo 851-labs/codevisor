@@ -60,7 +60,7 @@ fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu == .File { cmds.focus(file_menu_trigger()) }
+    if s.menu == .File { cmds.focus(file_menu_anchor(s)) }
     if s.menu == .SidebarOptions { dismiss_sidebar_menu(mut s, mut cmds); return }
     if s.menu == .AddProject { dismiss_project_form(mut s, mut cmds); return }
     if s.menu == .BotEditor { dismiss_bot_form(mut s, mut cmds); return }
@@ -102,6 +102,7 @@ priv fn attachment_trigger(s: State) -> ui.Id {
 }
 
 fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu == .File { return place_file_menu(mut s, mut scene) }
     if !has_picker(s.menu) { return false }
     let anchor = if s.menu == .Pane {
         scene.rect_of(pane_menu_anchor(s))

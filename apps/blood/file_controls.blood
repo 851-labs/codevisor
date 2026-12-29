@@ -1,15 +1,19 @@
 namespace codevisor
 
+const FILE_ACTIONS_TITLE: str = "File Actions"
+priv const FILE_TOGGLE_WIDTH: f32 = 39.0
+priv const FILE_EDITOR_WIDTH: f32 = 32.0
+
 struct FileToggle {
     title: str
     glyph: str
-    width: f32 = 39.0
+    width: f32 = FILE_TOGGLE_WIDTH
 }
 
 fn file_toggle(s: State, rendered: bool, index: Option<u64>) -> FileToggle {
     if !rendered { return FileToggle { title: "Show Preview", glyph: "eye" } }
     if index is .Some(i) && s.sources.docs[i].editable {
-        return FileToggle { title: "Show Editor", glyph: "pencil", width: 32.0 }
+        return FileToggle { title: "Show Editor", glyph: "pencil", width: FILE_EDITOR_WIDTH }
     }
     FileToggle { title: "Show Source", glyph: "chevron.left.forwardslash.chevron.right" }
 }
@@ -19,7 +23,26 @@ fn current_file_toggle(s: State) -> FileToggle {
 }
 
 fn file_bar_width(s: State) -> f32 {
-    if can_preview(s) { 43.0 + current_file_toggle(s).width } else { 42.0 }
+    let width = match file_preview(s) {
+        .Unavailable => return 42.0
+        .LoadingMarkdown => loading_toggle_width(s)
+        .Ready => current_file_toggle(s).width
+    }
+    43.0 + width
+}
+
+priv fn loading_toggle_width(s: State) -> f32 {
+    let .Some(i) = s.workspace else { return FILE_TOGGLE_WIDTH }
+    let .Some(j) = s.tab else { return FILE_TOGGLE_WIDTH }
+    let workspace = s.navigation.workspaces[i]
+    let tab = workspace.tabs[j]
+    if !tab.preview || tab.folder.is_empty() { return FILE_TOGGLE_WIDTH }
+    for doc in s.sources.docs {
+        if doc.folder != tab.folder || !doc.uses(workspace.id, tab.id) { continue }
+        if s.reader.reply is .Some(page) && page.document_id != doc.key { continue }
+        if doc.editable { return FILE_EDITOR_WIDTH }
+    }
+    FILE_TOGGLE_WIDTH
 }
 
 fn file_controls(s: State, mut v: ui.View<Msg>) {
@@ -46,12 +69,14 @@ fn file_action_items(s: State, preview: bool, mut v: ui.View<Msg>) {
             side: 28.0
             inset: ui.Insets { right: 2.0 }
             color: s.colors.primary
+            feedback: .Some(s.colors.label)
         }
         icon_button(mut v, "preview", button, .PreviewFile { route: s.reader.wanted.clone() })
     }
     let more = IconButton {
-        title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 36.0
+        title: FILE_ACTIONS_TITLE, glyph: "ellipsis.circle", size: 34.0, width: 36.0
         face: 16.5, side: 21.0, inset: ui.Insets { left: 2.0 }, color: s.colors.primary
+        feedback: .Some(s.colors.label)
     }
     icon_button(mut v, "more", more, .Open { menu: .File })
 }

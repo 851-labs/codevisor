@@ -1,0 +1,36 @@
+namespace codevisor
+
+@derive(Copy) struct PeerWheel {
+    generation: u64
+    route: u64
+    dy: f32
+}
+
+fn PeerWheel.matches(wheel: PeerWheel, s: State, route: str) -> bool {
+    s.generation == wheel.generation && wheel.route == ui.Stamp.stamp(route)
+}
+
+fn scroll_peer(mut s: State, wheel: PeerWheel) {
+    let .Some(pair) = s.split else { return }
+    if pair.floating is .Some || !wheel.matches(s, pair.peer.wanted) || !std.f32.is_finite(wheel.dy) { return }
+    let prior = if s.peer_wheel is .Some(last) && last.matches(s, pair.peer.wanted) { last.dy } else { 0.0 }
+    let dy = prior + wheel.dy
+    if std.f32.is_finite(dy) { s.peer_wheel = .Some(PeerWheel { dy, ..wheel }) }
+}
+
+fn peer_wheels(mut v: ui.View<Msg>, generation: u64, tab: Tab) {
+    let route = ui.Stamp.stamp(tab.id)
+    v.on_input(|move event| {
+        let .Wheel { dy, .. } = event.kind else { return .Pass }
+        if dy == 0.0 || !std.f32.is_finite(dy) { return .Take }
+        .Send(.ScrollPeer { wheel: PeerWheel { generation, route, dy } })
+    })
+}
+
+fn tile_bar(s: State, blocks: bool) -> ui.Style {
+    let tint = if !std.os.macos() { 0.98 } else if s.colors.dark { 0.91 } else { 0.78 }
+    ui.Style {
+        overlay: true, blocks_input: blocks, frost: 1.0
+        bg: .Some(ui.Color.from_rgb(s.colors.surface, tint))
+    }
+}

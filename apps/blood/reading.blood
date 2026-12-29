@@ -131,7 +131,7 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         redirected = true
         reading.revealed = s.reveal_generation
     }
-    if wheel != 0.0 && overlays_chat(s) {
+    if wheel != 0.0 && chat_top(s) > 0.0 {
         target = std.num.clamp(y + wheel, 0.0, bottom)
         redirected = true
     }
@@ -216,6 +216,7 @@ fn follow_tree(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
 }
 
 fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost, SystemAppearance } {
+    follow_group_focus(mut s, mut scene)
     if !s.activity.outputs.is_empty() { follow_output_focus(mut s.copies, mut scene) }
     if s.find.dirty { refresh_find(mut s, false) }
     let kind = scene.step_host_with(s, mut window, draw)
@@ -248,6 +249,7 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
 }
 
 fn follow_companion(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let wheel = std.mem.replace(mut s.peer_wheel, .None)
     let previous = std.mem.replace(mut reading.companion, ui.Id.none())
     let .Some(other) = split_peer(s) else { return false }
     let .Some(i) = other.workspace else { return false }
@@ -266,7 +268,8 @@ fn follow_companion(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>
     let y = scene.scroll_of(id)
     let restore = previous != id
     let target = if chat {
-        companion_position(mut reading, tab.id, restore, y, bottom)
+        let dy = if wheel is .Some(w) && w.matches(s, tab.id) { w.dy } else { 0.0 }
+        companion_position(mut reading, tab.id, restore, y, bottom, dy)
     } else if peer_source(s, pair, page) is .Some(j) {
         let shared = source_index(s) == .Some(j) && previewing(s) == preview
         let stored = if preview { s.sources.docs[j].preview_scroll } else { s.sources.docs[j].scroll }
@@ -282,10 +285,10 @@ fn follow_companion(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>
     true
 }
 
-priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bottom: f32) -> f32 {
+priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bottom: f32, dy: f32 = 0.0) -> f32 {
     if !restore {
         for i in 0..r.pages.len() {
-            if r.pages[i].route == route { return chat_position(mut r.pages[i], false, y, bottom) }
+            if r.pages[i].route == route { return chat_position(mut r.pages[i], false, y + dy, bottom) }
         }
     }
     let n = r.pages.len()
@@ -295,5 +298,7 @@ priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bo
         r.pages.swap(index, index - 1)
         index -= 1
     }
-    chat_position(mut r.pages[index], true, y, bottom)
+    let target = chat_position(mut r.pages[index], true, y, bottom)
+    if dy == 0.0 { return target }
+    chat_position(mut r.pages[index], false, target + dy, bottom)
 }

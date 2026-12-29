@@ -1,0 +1,46 @@
+namespace codevisor
+
+test "native editor events keep keyboard focus through a stacked chat split" {
+    provide { ui.WindowHost, SystemAppearance } {
+        for width in [420.0f32, 1280.0] {
+            let height = if width < 500.0 { 421.0f32 } else { 820.0f32 }
+            let window = ui.Window.open(width, height, "Split input", .Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+            assert window.is_open()
+            defer window.close()
+            let launch = preview_launch()
+            let scale = window_density(window)
+            let s = initial(mut window, move launch.navigation, .Ready, true, scale)
+            s.demonstration = true
+            s.inspection.enabled = true
+            s.settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+            assert preset(mut s, launch.harness, launch.model, launch.effort)
+            let .Some(page) = launch.page else { assert false; return }
+            assert place_page(mut s, page)
+            let scene = ui.Scene.new<Msg>(width, height)
+            scene.prefer(.Full)
+            let reading = Reading {}
+            let _ = scene.eph.focus_to(draft_id(s.active_draft))
+            let _ = draw_page(mut reading, mut s, mut scene, mut window)
+            assert scene.focused() == draft_id(s.active_draft)
+            let mods = ui.engine.mac_mod_bits(ui.Mods { cmd: true, shift: true })
+            assert window.post_event(ui.engine.EV_KEY, mods, 'd', 0)
+            let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+            let events: [ui.engine.HostEvent; 8] = [empty; 8]
+            assert poll_editor_inputs(mut window, 0u64, mut events, mut scene, mut s, on)
+            assert choosing_tab(s)
+            let start = scene.now_ns
+            for ms in [0u64, 1, 5, 8, 16, 32, 64, 160, 225, 315, 420, 500] {
+                begin_split_frame(mut s, mut scene, start + ms * 1_000_000)
+                let _ = draw_page(mut reading, mut s, mut scene, mut window)
+                let target = tab_search()
+                assert scene.focused() == target
+                assert scene.a11y.node(target) is .Some
+                assert poll_editor_inputs(mut window, 0u64, mut events, mut scene, mut s, on)
+                assert scene.focused() == tab_search()
+            }
+            assert window.post_event(ui.engine.EV_TEXT, 0u32, 0, 's')
+            assert poll_editor_inputs(mut window, 0u64, mut events, mut scene, mut s, on)
+            assert s.reader.blank is .Some(page) && page.query == "s"
+        }
+    }
+}

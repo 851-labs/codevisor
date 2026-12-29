@@ -15,11 +15,11 @@ priv fn transfer_fixture() -> State {
     move s
 }
 
-priv fn transfer_scene(s: State) -> ui.Scene<Msg> {
+priv fn transfer_scene(mut s: State) -> ui.Scene<Msg> {
     let scene = ui.Scene.new<Msg>(420.0, 320.0)
     let shell = ui.FakeShell {}
     scene.prefer(.Instant)
-    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    picker_step(mut s, mut scene, mut shell)
     move scene
 }
 
@@ -30,8 +30,8 @@ priv fn workspace_export(mut s: State, action: FileTransferAction) {
 
 test "a compact workspace image menu exposes the four native actions in order and activates Copy" {
     let s = transfer_fixture()
-    let scene = transfer_scene(s)
-    let menu = center_id().child("document").child("popover").child("file-menu")
+    let scene = transfer_scene(mut s)
+    let menu = file_menu_id()
     let y = 0.0
     for title in ["Download", "Save As…", "Copy", "Share…", "Copy File Name"] {
         let id = menu.child(title)
@@ -51,8 +51,8 @@ test "a compact workspace image menu exposes the four native actions in order an
 test "unavailable or passive workspaces cannot request a transfer with a stale image token" {
     let s = transfer_fixture()
     s.transfers.native = false
-    let menu = center_id().child("document").child("popover").child("file-menu")
-    let scene = transfer_scene(s)
+    let menu = file_menu_id()
+    let scene = transfer_scene(mut s)
     assert scene.rect_of(menu.child("Download")) is .None && scene.rect_of(menu.child("Share…")) is .None
     assert scene.rect_of(menu.child("Copy")) is .Some && scene.rect_of(menu.child("Save As…")) is .Some
     workspace_export(mut s, .Download)
@@ -66,7 +66,7 @@ test "unavailable or passive workspaces cannot request a transfer with a stale i
     s.reader.pending = false
     s.reader.photo.image = ui.ImageId.none()
     workspace_export(mut s, .Save)
-    let loading = transfer_scene(s)
+    let loading = transfer_scene(mut s)
     assert loading.rect_of(menu.child("Copy")) is .None && s.transfers.job is .None
 }
 
@@ -112,7 +112,7 @@ test "workspace Copy publishes once only for a current image and unchanged clipb
         for scenario in ["newer", "switched", "wrong", "sheet", "failed", "current"] {
             let s = transfer_fixture()
             s.menu = .Closed
-            let scene = transfer_scene(s)
+            let scene = transfer_scene(mut s)
             scene.input_with(mut s, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }, draw, on)
             assert scene.key_handled
             prepare_file_transfer(mut s, 100)
@@ -166,8 +166,8 @@ priv fn menu_key(mut s: State, mut scene: ui.Scene<Msg>, key: ui.KeyIn, shift: b
 
 test "workspace image File Actions moves real focus through the displayed actions and activates just the chosen transfer" {
     let s = transfer_fixture()
-    let scene = transfer_scene(s)
-    let menu = center_id().child("document").child("popover").child("file-menu")
+    let scene = transfer_scene(mut s)
+    let menu = file_menu_id()
     menu_key(mut s, mut scene, .Down)
     assert scene.focused() == menu.child("Download")
     menu_key(mut s, mut scene, .Up)
@@ -186,8 +186,8 @@ test "workspace image File Actions moves real focus through the displayed action
 test "portable image File Actions skips unavailable commands and dismisses without writing" {
     let s = transfer_fixture()
     s.transfers.native = false
-    let scene = transfer_scene(s)
-    let menu = center_id().child("document").child("popover").child("file-menu")
+    let scene = transfer_scene(mut s)
+    let menu = file_menu_id()
     menu_key(mut s, mut scene, .Down)
     assert scene.focused() == menu.child("Save As…")
     menu_key(mut s, mut scene, .End)

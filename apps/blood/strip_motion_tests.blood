@@ -9,7 +9,7 @@ priv fn strip_scene(dark: bool = false, density: f32 = 1.0f32) -> SidebarTest {
     move app
 }
 
-priv fn SidebarTest.strip_tick(mut app: SidebarTest, ms: u64) {
+fn SidebarTest.strip_tick(mut app: SidebarTest, ms: u64) {
     app.input(.Tick { now_ns: 1_000_000_000 + ms * 1_000_000 })
 }
 

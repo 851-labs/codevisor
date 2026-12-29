@@ -58,7 +58,7 @@ test "source reflow works after a menu takes focus and a wrapped window resizes"
     app.step()
     let .Some(before) = source_ime(app.s, app.scene) else { assert false; return }
     let selection = app.s.sources.docs[0].buffer.selection
-    let button = center_id().child("document").child("popover").child("file-menu").child("Wrap Lines").child("button")
+    let button = file_menu_id().child("Wrap Lines").child("button")
     app.input(.Activate { id: file_actions_button() })
     assert app.s.menu == .File
     app.input(.Focus { id: button })

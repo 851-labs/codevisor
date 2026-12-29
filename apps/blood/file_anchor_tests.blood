@@ -1,0 +1,166 @@
+namespace codevisor
+
+fn file_menu_id() -> ui.Id {
+    ui.key("root").child("file-actions").child("popover").child("file-menu")
+}
+
+fn file_menu_app(move s: State, width: f32, height: f32) -> EditorApp {
+    resize_panels(mut s, width)
+    let field = source_editor_id(s).child("input")
+    let app = EditorApp { s: move s, field, scene: ui.Scene.new<Msg>(width, height) }
+    app.scene.prefer(.Instant)
+    app.step()
+    move app
+}
+
+priv fn EditorApp.file_rect(app: EditorApp, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert rect.w > 0.0 && rect.h > 0.0
+    rect
+}
+
+fn expect_file_anchor(app: EditorApp, trigger: ui.Id) {
+    let button = app.file_rect(trigger)
+    let panel = app.file_rect(file_menu_id())
+    let window = app.file_rect(content_id())
+    assert app.s.menu == .File && app.s.picker.anchor == .Some(button)
+    assert panel.y == button.bottom() + 12.0
+    assert panel.x <= button.x && panel.right() >= button.right()
+    assert panel.x >= window.x + 8.0 && panel.right() <= window.right() - 8.0
+    assert panel.bottom() <= window.bottom() - 8.0
+    let center = button.x + button.w * 0.5
+    if center + panel.w * 0.5 <= window.right() - 8.0 {
+        assert panel.x + panel.w * 0.5 == center
+    } else { assert panel.right() == window.right() - 8.0 }
+}
+
+priv fn press_file_actions(mut app: EditorApp, trigger: ui.Id) {
+    let button = app.file_rect(trigger)
+    assert app.scene.a11y.speak(trigger) == "File Actions, button"
+    let x = button.x + button.w * 0.5
+    let y = button.y + button.h * 0.5
+    app.input(.Down { x, y })
+    assert app.scene.pressed() == trigger && !app.scene.is_dragging()
+    app.input(.Up { x, y })
+    assert app.file_rect(trigger) == button
+    expect_file_anchor(app, trigger)
+}
+
+priv fn dismiss_over(mut app: EditorApp, id: ui.Id, trigger: ui.Id) {
+    let target = app.file_rect(id)
+    let x = target.x + target.w * 0.5
+    let y = target.y + target.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.s.menu == .Closed && app.scene.focused() == trigger
+    assert app.scene.rect_of(file_menu_id()) is .None
+    assert app.s.sources.save is .None && app.s.closing is .None && app.s.transfers.job is .None
+}
+
+test "left split File Actions opens under the main ellipsis and shields the other pane" {
+    let app = file_menu_app(twin_state(false), 1280.0, 820.0)
+    let trigger = file_actions_button()
+    let document = center_id().child("document")
+    let left = app.file_rect(document)
+    let peer = pane_group_id().child("peer").child("leaf")
+    assert left.right() <= app.file_rect(peer).x && app.s.reader.wanted == "file:alpha"
+    press_file_actions(mut app, trigger)
+    assert app.file_rect(file_menu_id()).x > left.right() && app.file_rect(document) == left
+    dismiss_over(mut app, peer.child("body").child("activate"), trigger)
+    assert app.s.reader.wanted == "file:alpha" && split_peer(app.s) is .Some && !previewing(app.s)
+}
+
+test "resizing an open File Actions menu follows the toolbar without activating the focused row" {
+    let app = editing_app("selected")
+    app.command('a')
+    let trigger = file_actions_button()
+    press_file_actions(mut app, trigger)
+    app.input(.Key { key: .End })
+    let last = file_menu_id().child("Copy Contents")
+    assert app.scene.focused() == last
+    let before = app.file_rect(trigger)
+    app.input(.Resize { width: 620.0, height: 420.0 })
+    assert app.file_rect(trigger).x < before.x
+    expect_file_anchor(app, trigger)
+    assert app.scene.focused() == last
+    app.input(.Key { key: .Escape })
+    assert app.s.menu == .Closed && app.scene.focused() == trigger
+    assert app.s.sources.docs[0].buffer.selected() == "selected" && !unsaved_sources(app.s, "")
+}
+
+test "adding Find and Replace rows moves the document but leaves File Actions under the toolbar" {
+    let app = editing_app("red red")
+    let trigger = file_actions_button()
+    let document = center_id().child("document")
+    app.command('f')
+    app.input(.Commit { text: "red" })
+    let before = app.file_rect(document)
+    press_file_actions(mut app, trigger)
+    let first = app.file_rect(file_menu_id())
+    app.input(.Key { key: .Escape })
+    assert find_open(app.s) && app.scene.focused() == trigger
+
+    app.command('f', true)
+    assert app.file_rect(document).y > before.y && app.s.find.replace
+    press_file_actions(mut app, trigger)
+    assert app.file_rect(file_menu_id()) == first
+    dismiss_over(mut app, find_field(true), trigger)
+    assert find_open(app.s) && app.s.find.query.value == "red" && app.value() == "red red"
+}
+
+test "a low floating file keeps its menu below its own ellipsis and leaves pane actions alone" {
+    let s = twin_state(false)
+    assert float_selected(mut s)
+    edit_source(mut s, "draft ")
+    let app = file_menu_app(move s, 1280.0, 820.0)
+    let center = app.file_rect(content_id().child("main").child("center"))
+    let area = ui.Size { w: center.w, h: center.h }
+    let generation = app.s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    adjust_float(mut app.s, FloatChange { generation, area, handle: .Top, dy: 300.0 }, mut cmds)
+    adjust_float(mut app.s, FloatChange { generation, area, handle: .Move, dx: -240.0, dy: 400.0 }, mut cmds)
+    app.scene.invalidate()
+    app.step()
+    let card = app.file_rect(center_id())
+    assert card.h == 180.0 && card.bottom() == center.bottom() - 12.0
+    let title = center_id().child("floating").child("title")
+    let trigger = title.child("more").child("button")
+    assert app.scene.rect_of(file_actions_button()) is .None
+    press_file_actions(mut app, trigger)
+    let discard = app.file_rect(file_menu_id().child("Discard Changes…"))
+    let last = app.file_rect(file_menu_id().child("Copy Contents"))
+    assert discard.h >= 16.0 && last.h >= 16.0 && last.bottom() <= app.file_rect(file_menu_id()).bottom()
+    dismiss_over(mut app, title.child("menu").child("actions").child("button"), trigger)
+    assert app.file_rect(center_id()) == card && app.s.reader.wanted == "file:alpha"
+    assert !previewing(app.s) && unsaved_sources(app.s, "w")
+
+    app.input(.Key { key: .Enter })
+    expect_file_anchor(app, trigger)
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == file_menu_id().child("Go to Line…")
+    app.input(.Key { key: .Escape })
+    assert app.s.menu == .Closed && app.scene.focused() == trigger
+}
+
+test "the docked file uses its main toolbar while a different file floats above it" {
+    let s = twin_state(false)
+    assert float_selected(mut s)
+    assert focus_other(mut s, false)
+    let app = file_menu_app(move s, 1280.0, 820.0)
+    let title = pane_group_id().child("peer").child("leaf").child("floating").child("title")
+    assert app.scene.rect_of(title.child("more").child("button")) is .None
+    let trigger = file_actions_button()
+    press_file_actions(mut app, trigger)
+    dismiss_over(mut app, title.child("drag"), trigger)
+    assert app.s.reader.wanted == "file:beta" && !app.scene.is_dragging()
+}
+
+test "a narrow file menu stays inside the window and consumes a click on Preview" {
+    let app = file_menu_app(source_fixture("# Keep"), 420.0, 320.0)
+    let trigger = file_actions_button()
+    let preview = content_id().child("main").child("header").child("actions").child("items").child("preview").child("button")
+    press_file_actions(mut app, trigger)
+    dismiss_over(mut app, preview, trigger)
+    assert !previewing(app.s) && app.value() == "# Keep"
+    assert !app.s.sources.docs[0].wrap && app.s.sources.docs[0].numbers
+}
