@@ -281,10 +281,7 @@ public enum SessionUpdate: Sendable, Codable, Equatable {
       try container.encode(markdown, forKey: .markdown)
       try container.encodeIfPresent(resource, forKey: .detailResource)
       try container.encodeIfPresent(revision, forKey: .stateRevision)
-    case let .iosBuild(build):
-      try container.encode("ios_build", forKey: .sessionUpdate)
-      try container.encode(build, forKey: .build)
-    case .question, .questionResolved, .pluginSetup:
+    case .question, .questionResolved, .pluginSetup, .iosBuild:
       try encodeInteraction(to: encoder)
     }
   }
@@ -309,6 +306,9 @@ public enum SessionUpdate: Sendable, Codable, Equatable {
     case let .pluginSetup(setup):
       try container.encode("plugin_setup", forKey: .sessionUpdate)
       try setup.encode(to: encoder)
+    case let .iosBuild(build):
+      try container.encode("ios_build", forKey: .sessionUpdate)
+      try container.encode(build, forKey: .build)
     default:
       break
     }

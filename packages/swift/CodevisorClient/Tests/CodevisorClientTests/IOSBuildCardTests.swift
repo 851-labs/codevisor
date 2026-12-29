@@ -15,6 +15,8 @@ struct IOSBuildCardTests {
       """
     let event = #"{"sessionUpdate":"ios_build","build":\#(build)}"#
     let update = try JSONDecoder().decode(SessionUpdate.self, from: Data(event.utf8))
+    let encoded = try JSONEncoder().encode(update)
+    #expect(try JSONDecoder().decode(SessionUpdate.self, from: encoded) == update)
     var turn = AssistantTurn()
     TranscriptReducer.apply(update, to: &turn)
     TranscriptReducer.apply(update, to: &turn)
