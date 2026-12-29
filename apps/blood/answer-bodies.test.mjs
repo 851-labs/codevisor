@@ -267,3 +267,21 @@ test("a legacy imported answer can lack phase, completion date and message ID", 
   assert.equal(calls, chunks.length)
   assert.equal(reply.lines[0].text, text)
 })
+
+test("the reader keeps subscript calls intact across body pages in a 60 KiB code fence", async () => {
+  const rows = Array.from({ length: 1500 }, (_, i) => {
+    const width = i < 229 ? 39 : 40
+    if (i === 0) return "if rows[0]:".padEnd(width)
+    if (i === 749) return "    handlers[i](TOKEN)".padEnd(width)
+    if (i === 1499) return "    return final".padEnd(200)
+    return ("    handle_row(" + i + ")").padEnd(width)
+  })
+  const text = "~~~py\n" + rows.join("\n") + "\n~~~"
+  assert.equal(Buffer.byteLength(text), 60 * 1024)
+  const { open, calls } = fixture(text)
+  const { reply } = await open()
+  assert.equal(reply.truncated, undefined)
+  assert.equal(reply.lines.length, 1)
+  assert.equal(reply.lines[0].text === text, true)
+  assert.equal(calls.length, 9)
+})

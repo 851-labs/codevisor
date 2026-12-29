@@ -116,3 +116,31 @@ test "ordinary copy actions preserve the payload without scheduling fence feedba
     copy_result(mut copies, msg, true, mut cmds)
     assert copies.active.is_empty() && cmds.is_empty()
 }
+
+priv fn listed_code_copy(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .CopyFence {
+        assert copy_text(msg) == "if rows[0]:\n    handlers[i](TOKEN)  "
+        copy_result(mut s.copies, msg, true, mut cmds)
+    }
+    on(mut s, move msg, move cmds)
+}
+
+test "list fence Copy preserves the complete code and excludes the following instruction" {
+    let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(Tab { id: "chat", title: "Steps" }) }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move ws] } }
+    let code = "- ~~~py\n  if rows[0]:\n      handlers[i](TOKEN)  \n  ~~~\n- Now review the result."
+    let lines: Vec<Line> = [Line { user: false, message: "example", text: code }]
+    assert place_page(mut s, Reply { ok: true, route: "chat", lines: move lines })
+    let scene = ui.Scene.new<Msg>(860.0, 720.0)
+    let host = ui.FakeShell {}
+    let owner = history_id("chat").index(0).child("answer").child("body")
+    let button = copy_button_id(owner, 0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, button, "Copy", "doc.on.doc")
+    let tag = owner.index(0).child("mark")
+    assert declared_text(scene, tag) == "•"
+    assert work_rect(scene, tag).right() + 6.0 == work_rect(scene, owner.index(0).child("code")).x
+    scene.input_with(mut s, .Activate { id: button }, draw, listed_code_copy)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, button, "Copied", "checkmark")
+}

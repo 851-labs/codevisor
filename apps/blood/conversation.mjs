@@ -1,6 +1,7 @@
 import { detailKey } from "./activity.mjs"
 import { sessionOptions } from "./conversation-model.mjs"
 import { completeResource, publicSource } from "./conversation-visibility.mjs"
+import { ambiguousLinks, answerLabels, linkLabels } from "./markdown-links.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
@@ -12,6 +13,7 @@ const textBudget = 65536
 const readerLimit = 1024 * 1024
 const envelopeReserve = 96 * 1024
 const fileLinkReserve = 288 * 1024
+const oversizeBody = Symbol("oversizeBody")
 const clippingNotice = "\n\n… (response truncated)"
 const noticeBytes = Buffer.byteLength(clippingNotice)
 const settledPrefix = 5
@@ -51,6 +53,10 @@ export function conversation(
 export function archivedConversation(expected, page, bodies) {
   verifiedArchive(expected, page)
   return settledRows(page, "archive", { bodies }).rows.map(({ line }) => line)
+}
+
+export function oversizeNotice(text) {
+  return publicAnswer(text, "live", true)?.trim() ? oversizeBody : undefined
 }
 
 export function verifiedSession(expected, page) {
@@ -137,26 +143,20 @@ function settledRows(page, mode, { answer, reserved = 0, positions = false, bodi
       else truncated = true
       break
     }
-    const prompt = displayedMessage(page, index, mode, budget, positions, body)
-    if (!prompt) continue
-    const row = messageRow(item, prompt, mode)
+    const row = settledRow(page, index, mode, budget, positions, body)
     if (!row) continue
 
     if (positions) row.line.position = item.sequence
     budget -= Buffer.byteLength(row.line.text)
     available -= wireSize(row.line)
     if (!row.line.user && row.line.text.includes("](")) links = fileLinkReserve
-    if (
-      budget < 0 ||
-      available < links ||
-      (positions && prompt.clipped && (rows.length || answer))
-    ) {
+    if (budget < 0 || available < links || (positions && row.clipped && (rows.length || answer))) {
       if (positions) start = index + 1
       else truncated = true
       break
     }
     rows.push(row)
-    if (prompt.clipped) truncated = true
+    if (row.clipped) truncated = true
   }
   return { rows: rows.toReversed(), truncated, start }
 }
@@ -165,7 +165,15 @@ function wireSize(value) {
   return Buffer.byteLength(JSON.stringify(value)) + 1
 }
 
-function messageRow(item, prompt, mode) {
+function settledRow(page, index, mode, budget, positions, body) {
+  const item = page.items[index]
+  if (body === oversizeBody) {
+    const line = { user: false, notice: true, text: "Response too large to display." }
+    return { item, line, quotes: [] }
+  }
+
+  const prompt = displayedMessage(page, index, mode, budget, positions, body)
+  if (!prompt) return undefined
   const files = userFiles(item)
   const apps = pluginLabels(item)
   if (!prompt.text.trim() && !files.length && !apps.length) return undefined
@@ -176,7 +184,7 @@ function messageRow(item, prompt, mode) {
   if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
   if (mode === "live") addLiveFields(line, item, files)
   else if (files.length) line.files = files.map(({ name }) => ({ id: "", name, image: false }))
-  return { item, line, quotes: prompt.quotes }
+  return { item, line, quotes: prompt.quotes, clipped: prompt.clipped }
 }
 
 function addLiveFields(line, item, files) {
@@ -246,23 +254,12 @@ function userPrompt(text, inert, history = false) {
   return prompt
 }
 
-function ambiguousLinks(text, rejectEscapes) {
-  if (/\]\s*:/.test(text)) return true
-  return rejectEscapes && text.includes("](") && text.includes("\\")
-}
-
-function linkLabels(text) {
-  const link = /!?\[([^[\]\\\n]*)\]\((?:[^()\\\n]|\([^()\\\n]*\))*\)/gu
-  return text.replace(link, (_, title) => title || "Link")
-}
-
 function publicAnswer(text, mode, strict) {
-  if (strict && ambiguousLinks(text, mode === "stream")) return undefined
   if (strict && /\p{Bidi_Control}/u.test(text)) return undefined
   const minimum = mode === "stream" ? 0 : settledPrefix
   if (hiddenAnswer(text, minimum)) return undefined
-  const labels = linkLabels(text)
-  if (strict && labels.includes("](")) return undefined
+  const labels = answerLabels(text, strict, mode === "stream")
+  if (labels === undefined) return undefined
   if (labels !== text && hiddenAnswer(labels, minimum)) return undefined
   return labels
 }
@@ -380,6 +377,11 @@ function bindQuotes(rows) {
   for (const { item, line, quotes } of rows) {
     for (const quote of quotes) {
       const target = earlier[quote.role].get(sourceKey(quote.message))
+      if (target?.notice) {
+        delete quote.mark.target
+        delete quote.mark.role
+        continue
+      }
       if (!target?.message) continue
       if (visible.get(target.message) === target) bind(quote, target)
     }

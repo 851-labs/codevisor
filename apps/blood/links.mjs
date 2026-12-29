@@ -1,11 +1,13 @@
 import { isAbsolute, join } from "node:path"
 
+import { fileLinkSource } from "./markdown-links.mjs"
+
 export function fileLinks(root, lines, register) {
   if (!root || !isAbsolute(root)) return []
   const selected = new Map()
   for (const item of lines) {
     if (item.user) continue
-    for (const match of item.text.matchAll(/\]\(([^()\s<>]{1,1024})\)/gu)) {
+    for (const match of fileLinkSource(item.text).matchAll(/\]\(([^()\s<>]{1,1024})\)/gu)) {
       if (selected.size >= 64) break
       const href = match[1]
       if (selected.has(href)) continue

@@ -114,3 +114,14 @@ test("a short label can use the entire excerpt budget preserving exact whitespac
   assert.equal(line.quotes[0].excerpt, exact)
   assert.deepEqual(line.quotes[1], { start: 10, end: 19, label: "c d", source, truncated: true })
 })
+
+test("quotes can target literal subscript calls in inline and listed code", () => {
+  const text =
+    "Use `handlers[i](event)`.\n- ~~~py\n  if rows[0]:\n      handlers[i](TOKEN)\n  ~~~\n- Done"
+  const words = ["handlers[i](event)", "if rows[0]: handlers[i](TOKEN)", "handlers[i](TOKEN) Done"]
+  const line = quotedLine(text, words)
+  assert.deepEqual(
+    line.quotes.map((quote) => quote.truncated ?? false),
+    [false, false, false]
+  )
+})
