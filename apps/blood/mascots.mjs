@@ -1,11 +1,10 @@
-import { createRequire } from "node:module"
+import { mascotPixels } from "./mascot-pixels.mjs"
 
 const pixelBudget = 110000
 const badgeSide = 18
 const choiceSide = 2 * badgeSide
+const sourceSide = 384
 const makeup = { blush: false, freckles: false, lashes: false }
-const source = new URL("../../packages/bot-mascot/dist/index.js", import.meta.url)
-const serverRequire = createRequire(new URL("../server/package.json", import.meta.url))
 
 export function drawing(look, library) {
   if (!look || typeof look.color !== "string") return undefined
@@ -43,10 +42,29 @@ export async function choicePortraits(rows, bots) {
 
 export async function portrait(look) {
   if (!look) return undefined
-  const library = await import(source.href)
+  const library = await import("../../packages/bot-mascot/dist/index.js")
   const config = drawing(look, library)
   if (!config) return undefined
   return renderMascot(library, config, 88, true)
+}
+
+export async function renderMascot(library, config, side, head) {
+  const viewBox = head ? library.portraitViewBox(config.hat) : library.FIGURE_VIEW_BOX
+  const svg = library.renderBotMascotSvg({ ...config, viewBox, size: sourceSide })
+  return encodedPixels(svg, side, Boolean(head))
+}
+
+export async function renderSwatch(colors, side) {
+  const validSide = Number.isSafeInteger(side) && side > 0
+  if (!validSide || !validSwatchColors(colors)) throw new Error("Invalid mascot swatch")
+
+  const radius = side / 2
+  const { paint, gradient } = swatchFill(colors)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">
+    ${gradient}
+    <circle cx="${radius}" cy="${radius}" r="${radius}" fill="${paint}"/>
+  </svg>`
+  return encodedPixels(svg, side, false)
 }
 
 async function renderRows(rows, bots, head, designs) {
@@ -54,7 +72,7 @@ async function renderRows(rows, bots, head, designs) {
   const selected = rows.filter((row) => looks.has(row.id))
   if (!selected.length) return
 
-  const library = await import(source.href)
+  const library = await import("../../packages/bot-mascot/dist/index.js")
   const bound = figureSize(selected.length)
   const side = head ? Math.min(bound, choiceSide) : bound
   const badges = head && selected.length * (side ** 2 + badgeSide ** 2) <= pixelBudget
@@ -74,28 +92,17 @@ async function renderRows(rows, bots, head, designs) {
   }
 }
 
-export async function renderMascot(library, config, side, head) {
-  const sharp = serverRequire("sharp")
-  const viewBox = head ? library.portraitViewBox(config.hat) : library.FIGURE_VIEW_BOX
-  const svg = library.renderBotMascotSvg({ ...config, viewBox, size: 384 })
-  const image = sharp(Buffer.from(svg)).ensureAlpha()
-  if (!head) return (await image.resize(side, side).raw().toBuffer()).toString("base64")
-  return croppedPortrait(sharp, image, side)
+async function encodedPixels(svg, side, head) {
+  const pixels = await mascotPixels(Buffer.from(svg), side, head)
+  return pixels.toString("base64")
 }
 
-export async function renderSwatch(colors, side) {
-  const sharp = serverRequire("sharp")
-  const radius = side / 2
-  const valid = colors.length > 0 && colors.every((hex) => /^#[0-9a-f]{6}$/i.test(hex))
-  if (!valid) throw new Error("Invalid mascot swatch")
-
-  const { paint, gradient } = swatchFill(colors)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">
-    ${gradient}
-    <circle cx="${radius}" cy="${radius}" r="${radius}" fill="${paint}"/>
-  </svg>`
-  const pixels = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer()
-  return pixels.toString("base64")
+function validSwatchColors(colors) {
+  if (!Array.isArray(colors) || colors.length === 0) return false
+  for (const hex of colors) {
+    if (typeof hex !== "string" || !/^#[0-9a-f]{6}$/i.test(hex)) return false
+  }
+  return true
 }
 
 function swatchFill(colors) {
@@ -107,43 +114,4 @@ function swatchFill(colors) {
   })
   const gradient = `<linearGradient id="fill" x2="0" y2="1">${stops.join("")}</linearGradient>`
   return { paint: "url(#fill)", gradient }
-}
-
-async function centeredSamples(sharp, image, size) {
-  const { data, info } = await image
-    .resize(size * 3, size * 3)
-    .raw()
-    .toBuffer({ resolveWithObject: true })
-  return sharp(data, { raw: info })
-}
-
-async function croppedPortrait(sharp, image, side) {
-  const size = Math.round(side * 1.32)
-  const left = Math.round((size - side) / 2)
-  const top = left - Math.round(side * 0.12)
-  const badge = side === badgeSide
-  let raster = image
-  if (badge) raster = await centeredSamples(sharp, image, size)
-  const crop = await raster
-    .resize(size, size, { kernel: badge ? sharp.kernel.nearest : sharp.kernel.lanczos3 })
-    .extract({ left, top, width: side, height: side })
-    .raw()
-    .toBuffer()
-  const raw = { width: side, height: side, channels: 4 }
-  const dimensions = `width="${side}" height="${side}"`
-  const radius = side / 2
-  const circle = Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" ${dimensions}><circle cx="${radius}" cy="${radius}" r="${radius}"/></svg>`
-  )
-  const background = Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" ${dimensions}><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#f7f7f7"/><stop offset="1" stop-color="#e0e0e0"/></linearGradient><rect ${dimensions} fill="url(#fill)"/></svg>`
-  )
-  const pixels = await sharp(background)
-    .composite([
-      { input: crop, raw },
-      { input: circle, blend: "dest-in" }
-    ])
-    .raw()
-    .toBuffer()
-  return pixels.toString("base64")
 }

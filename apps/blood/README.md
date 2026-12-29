@@ -205,6 +205,10 @@ Browser and terminal titles come from the launch snapshot. Terminal activity als
 
 Saving edits back to the workspace, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
+## Test the standalone Mac reader
+
+On Apple silicon, run `node apps/blood/mac/build-reader.mjs` with Xcode command line tools and the workspace dependencies installed. It verifies the pinned Node distribution, compiles the native image handlers, bundles the artwork and exercises both access modes in temporary directories. The smoke test uses a synthetic service and covers photo staging, submission and thumbnail reads. Its ad hoc signatures are for local checks only.
+
 ## Connect to the local Mac app
 
 Run `node apps/blood/dev.mjs run --local=read-only` to browse workspaces on the server managed by Codevisor on this Mac. Start Codevisor first. Blood checks the local startup records, database owner and server identity. If that server restarts, reopen Blood.

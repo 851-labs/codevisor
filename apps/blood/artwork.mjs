@@ -1,42 +1,73 @@
 import { createHash } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
-const models = /\.(?:glb|gltf|obj|stl|ply|fbx|usd|usda|usdc|usdz|3mf)$/i
+import { assignFileIcons } from "./mac/palette.mjs"
 
-function iconKey(aliases, title) {
-  const name = title.toLowerCase()
-  if (Object.hasOwn(aliases.fileNames, name)) return aliases.fileNames[name]
-  const parts = name.split(".")
-  for (let i = 1; i < parts.length; i++) {
-    const suffix = parts.slice(i).join(".")
-    if (Object.hasOwn(aliases.fileExtensions, suffix)) return aliases.fileExtensions[suffix]
-  }
-  return ""
-}
+const emptyIcon = Buffer.alloc(0)
 
 export async function harnessArt(repo) {
-  const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
+  const sharp = artworkSharp(repo)
   const folder = join(repo, "packages/swift/CodevisorUI/Symbols")
   const names = readdirSync(folder)
     .filter((name) => /^harness-[a-z0-9_-]+\.svg$/i.test(name))
+    .toSorted()
     .slice(0, 64)
   const harnesses = names.map((name) => name.slice(8, -4))
-  const artwork = await Promise.all(names.map((name) => renderIcon(sharp, folder, name, true)))
-  return { harnesses, artwork }
+  const masks = await Promise.all(names.map((name) => renderIcon(sharp, folder, name, true)))
+  return { harnesses, artwork: masks.map((mask) => Array.from(mask)) }
+}
+
+export function fileIconCatalog(repo) {
+  const sharp = artworkSharp(repo)
+  const resources = join(repo, "packages/swift/CodevisorUI/Sources/CodevisorUI/Resources")
+  const path = join(resources, "FileIcons/associations.json")
+  const catalog = JSON.parse(readFileSync(path, "utf8"))
+  const fileNames = iconAliases(catalog.fileNames)
+  const fileExtensions = iconAliases(catalog.fileExtensions)
+  const types = new Set([...Object.values(fileNames), ...Object.values(fileExtensions)])
+
+  function variants(type) {
+    if (!types.has(type)) throw new Error("Unknown file icon type")
+    return fileVariants(sharp, resources, type)
+  }
+  return { aliases: { fileNames, fileExtensions }, types, variants }
+}
+
+export async function filePalette(repo, workspaces) {
+  const { aliases, variants } = fileIconCatalog(repo)
+  const { mapping, ...palette } = assignFileIcons(aliases, workspaces)
+  const images = await Promise.all(Array.from(mapping.keys(), variants))
+  return {
+    files: images.map(([light]) => Array.from(light)),
+    darkFiles: images.map(([, dark]) => Array.from(dark ?? emptyIcon)),
+    ...palette
+  }
+}
+
+function artworkSharp(repo) {
+  return createRequire(resolve(repo, "apps/server/package.json"))("sharp")
+}
+
+function validAlias([, type]) {
+  return typeof type === "string" && /^[a-z0-9_-]+$/i.test(type)
+}
+
+function iconAliases(entries) {
+  return Object.fromEntries(Object.entries(entries).filter(validAlias))
 }
 
 async function renderIcon(sharp, folder, name, template) {
-  if (!name || !/^[a-z0-9_-]+\.svg$/i.test(name)) return []
+  if (!name || !/^[a-z0-9_-]+\.svg$/i.test(name)) return emptyIcon
   try {
     const image = sharp(join(folder, name), { density: 192 })
       .resize(32, 32, { fit: "contain", background: "#0000" })
       .ensureAlpha()
     if (template) image.extractChannel("alpha")
-    return Array.from(await image.raw().toBuffer())
+    return await image.raw().toBuffer()
   } catch {
-    return []
+    return emptyIcon
   }
 }
 
@@ -49,67 +80,13 @@ async function fileVariants(sharp, resources, type) {
       entry.appearances?.some((a) => a.appearance === "luminosity" && a.value === "dark")
     )
     const template = manifest.properties?.["template-rendering-intent"] === "template"
-    return await Promise.all([
-      renderIcon(sharp, folder, primary?.filename, template),
-      renderIcon(sharp, folder, dark?.filename, template)
-    ])
+    const images = [primary]
+    if (dark) images.push(dark)
+    return await Promise.all(
+      images.map((entry) => renderIcon(sharp, folder, entry?.filename, template))
+    )
   } catch {
-    return [[], []]
-  }
-}
-
-export async function filePalette(repo, workspaces) {
-  const tabs = workspaces.flatMap((workspace) => workspace.tabs.filter((t) => t.kind === "file"))
-  const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
-  const resources = join(repo, "packages/swift/CodevisorUI/Sources/CodevisorUI/Resources")
-  const aliases = JSON.parse(readFileSync(join(resources, "FileIcons/associations.json"), "utf8"))
-  const icons = new Map()
-  function include(title) {
-    if (models.test(title)) return
-    const type = iconKey(aliases, title)
-    if (!type || !/^[a-z0-9_-]+$/i.test(type) || icons.has(type)) return
-    icons.set(type, icons.size + 1)
-  }
-  for (const tab of tabs) {
-    if (icons.size >= 16) break
-    include(tab.title)
-  }
-  for (const ext of [
-    "md",
-    "txt",
-    "rs",
-    "swift",
-    "ts",
-    "tsx",
-    "js",
-    "json",
-    "py",
-    "html",
-    "css",
-    "png",
-    "mp4",
-    "pdf",
-    "toml",
-    "yaml"
-  ]) {
-    include("file." + ext)
-  }
-  function decorate(entries) {
-    for (const tab of entries) {
-      if (tab.kind !== "file") continue
-      tab.model_file = models.test(tab.title)
-      tab.art = tab.model_file ? undefined : icons.get(iconKey(aliases, tab.title))
-    }
-  }
-  decorate(tabs)
-  const variants = await Promise.all(
-    Array.from(icons.keys(), (type) => fileVariants(sharp, resources, type))
-  )
-  return {
-    files: variants.map(([light]) => light),
-    darkFiles: variants.map(([, dark]) => dark),
-    imageArt: icons.get(iconKey(aliases, "image.png")),
-    decorate
+    return [emptyIcon]
   }
 }
 

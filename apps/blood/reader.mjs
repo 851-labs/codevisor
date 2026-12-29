@@ -1,6 +1,7 @@
+import { isUtf8 } from "node:buffer"
 import { spawn } from "node:child_process"
-import { once } from "node:events"
-import { createInterface } from "node:readline"
+import { on, once } from "node:events"
+import { finished } from "node:stream"
 
 import { activityTarget } from "./activity.mjs"
 import {
@@ -14,11 +15,20 @@ import { savePicture } from "./save-picture.mjs"
 import { saveSource } from "./save-source.mjs"
 import { selection } from "./staging.mjs"
 
-function submitRoute(route) {
-  return (
-    validId(route) ||
-    (typeof route === "string" && route.startsWith("bot:") && validId(route.slice(4)))
-  )
+const maxLineBytes = 2 ** 20
+const lineFeed = 10
+const carriageReturn = 13
+const disconnected = Symbol("disconnected")
+const disconnectCodes = new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_PREMATURE_CLOSE"])
+const changeCallbacks = {
+  "@toggle": "toggle",
+  "@pin": "pin",
+  "@section": "section",
+  "@project-star": "star",
+  "@rename": "rename",
+  "@attention": "attention",
+  "@archive": "archive",
+  "@favorite": "favorite"
 }
 
 export async function submission(line, submit) {
@@ -52,34 +62,8 @@ export async function opening(line, start) {
   }
 }
 
-export async function runReader(
-  program,
-  cwd,
-  input,
-  open,
-  {
-    submit,
-    botForm,
-    addProject,
-    start,
-    favorite,
-    pin,
-    section,
-    star,
-    rename,
-    attention,
-    archive,
-    toggle,
-    files,
-    picture,
-    thumbnail,
-    original,
-    workspaceOriginal,
-    close,
-    preferences,
-    offline
-  }
-) {
+export async function runReader(program, cwd, input, open, callbacks) {
+  const { offline, close } = callbacks
   const child = spawn(program, [offline ? "--snapshot" : "--reader"], {
     cwd,
     stdio: ["pipe", "pipe", "inherit"]
@@ -88,134 +72,34 @@ export async function runReader(
     await close?.()
     return result
   })
-  const ids = createInterface({ input: child.stdout, crlfDelay: Infinity })
   child.stdin.on("error", (error) => {
     if (error.code !== "EPIPE") console.error("Unable to deliver worktree data")
   })
-  child.stdin.write(input + "\n")
-  async function read() {
-    for await (const route of ids) {
-      if (route.startsWith("@preferences:")) {
-        const reply = preferences?.(route) ?? { route: "@preferences", ok: false }
-        if (child.stdin.destroyed) break
-        child.stdin.write(JSON.stringify(reply) + "\n")
-        continue
-      }
-      if (offline) {
-        child.stdin.end()
-        break
-      }
-      if (route.startsWith("@save-source:")) {
-        const reply = await saveSource(route)
-        if (child.stdin.destroyed) break
-        child.stdin.write(JSON.stringify(reply) + "\n")
-        continue
-      }
-      if (route.startsWith("@save-picture:") || route.startsWith("@save-workspace-picture:")) {
-        const reply = await savePicture(route, files, original, workspaceOriginal)
-        if (child.stdin.destroyed) break
-        child.stdin.write(JSON.stringify(reply) + "\n")
-        continue
-      }
-      if (
-        route.startsWith("@picture:") ||
-        route.startsWith("@copy-picture:") ||
-        route.startsWith("@workspace-original:") ||
-        route.startsWith("@workspace-picture:")
-      ) {
-        let parts
-        if (route.startsWith("@workspace-picture:")) parts = await workspaceResponse(route, open)
-        else if (route.startsWith("@workspace-original:"))
-          parts = await originalResponse(route, workspaceOriginal)
-        else if (route.startsWith("@picture:"))
-          parts = await pictureResponse(route, files, picture, thumbnail)
-        else parts = await copyResponse(route, files, original, workspaceOriginal)
-        if (child.stdin.destroyed) break
-        for (const bytes of parts) child.stdin.write(bytes)
-        continue
-      }
-      if (route.startsWith("@stage:")) {
-        const reply = await selection(route, files)
-        if (child.stdin.destroyed) break
-        child.stdin.write(JSON.stringify(reply) + "\n")
-        continue
-      }
-      if (route.startsWith("@bot-form:") || route.startsWith("@add-project:")) {
-        const project = route.startsWith("@add-project:")
-        const form = project ? addProject : botForm
-        const key = project ? "@add-project" : "@bot-form"
-        const reply = await form?.(route)
-        if (child.stdin.destroyed) break
-        const packet = reply && JSON.stringify(reply) + "\n"
-        child.stdin.write(
-          packet && Buffer.byteLength(packet) < 2 ** 20
-            ? packet
-            : JSON.stringify({ route: key, ok: false, reason: "unconfirmed" }) + "\n"
-        )
-        continue
-      }
-      if (/^@(toggle|pin|section|project-star|rename|attention|archive):/.test(route)) {
-        const key = route.split(":", 1)[0]
-        const change = {
-          "@toggle": toggle,
-          "@pin": pin,
-          "@section": section,
-          "@project-star": star,
-          "@rename": rename,
-          "@attention": attention,
-          "@archive": archive
-        }[key]
-        const reply = (await change?.(route)) ?? { route: key, ok: false }
-        if (child.stdin.destroyed) break
-        child.stdin.write(JSON.stringify(reply) + "\n")
-        continue
-      }
-      if (route.startsWith("@favorite:")) {
-        const reply = favorite?.(route) ?? { route: "@favorite", ok: false }
-        if (child.stdin.destroyed) break
-        child.stdin.write(JSON.stringify(reply) + "\n")
-        continue
-      }
-      if (route.startsWith("@send:") || route.startsWith("@launch:")) {
-        const action = route.startsWith("@launch:")
-          ? opening(route, start)
-          : submission(route, submit)
-        const receipt = await action
-        if (child.stdin.destroyed) break
-        child.stdin.write(JSON.stringify(receipt) + "\n")
-        continue
-      }
-      if (
-        route !== "@sidebar" &&
-        route !== "@bots" &&
-        route !== "@bot-choices" &&
-        route !== "@bot-portraits" &&
-        !botJumpRoute(route) &&
-        !/^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) &&
-        route !== "@models" &&
-        !(route.startsWith("@parameters:") && Buffer.byteLength(route) <= 4096) &&
-        route !== "@harnesses" &&
-        route !== "@updates" &&
-        route !== "@server-preferences" &&
-        route !== "@settings-projects" &&
-        route !== "@harness-refresh" &&
-        !activityRoute(route) &&
-        !/^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) &&
-        !/^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)
-      ) {
-        child.stdin.end()
-        break
-      }
-      const reply = await open(route).catch(() => ({ route, ok: false, lines: [] }))
-      if (child.stdin.destroyed) break
-      const body = JSON.stringify(reply) + "\n"
-      child.stdin.write(
-        Buffer.byteLength(body) < 2 ** 20 ? body : JSON.stringify({ route, ok: false }) + "\n"
-      )
-    }
-  }
-  const [[code]] = await Promise.all([done, read()])
+
+  const reading = serveReader(input, open, callbacks, child.stdout, child.stdin)
+  const [[code]] = await Promise.all([done, reading])
   process.exitCode = code ?? 1
+}
+
+export async function serveReader(input, open, callbacks, incoming, outgoing) {
+  const session = readerStreams(incoming, outgoing)
+  try {
+    await session.write(input + "\n")
+
+    for await (const route of requestLines(session.chunks)) {
+      const parts = await session.reply(route, open, callbacks)
+      if (!parts) {
+        await session.end()
+        return
+      }
+
+      for (const part of parts) await session.write(part)
+    }
+  } catch (error) {
+    if (error !== disconnected) throw error
+  } finally {
+    await session.detach()
+  }
 }
 
 export function botJumpRoute(route) {
@@ -233,4 +117,216 @@ export function activityRoute(route) {
   } catch {
     return false
   }
+}
+
+function submitRoute(route) {
+  return (
+    validId(route) ||
+    (typeof route === "string" && route.startsWith("bot:") && validId(route.slice(4)))
+  )
+}
+
+function readerStreams(incoming, outgoing) {
+  const controller = new AbortController()
+  const chunks = on(incoming, "data", { close: ["end", "close"], highWaterMark: 1 })
+  const detachInput = watch(incoming, { writable: false }, (error) => {
+    if (error) stop(inputFailure(error))
+    else if (incoming.readableAborted) stop(inputFailure(incoming.errored))
+  })
+  const detachOutput = watch(outgoing, { readable: false }, () => stop(disconnected))
+  if (!incoming.readable) void chunks.return()
+  else if (incoming.isPaused()) incoming.resume()
+
+  function stop(reason) {
+    controller.abort(reason)
+    void chunks.return()
+  }
+
+  function wait(start, cancel) {
+    if (incoming.readableAborted) stop(inputFailure(incoming.errored))
+    if (!outgoing.writable) stop(disconnected)
+    controller.signal.throwIfAborted()
+    return interruptible(controller.signal, start, cancel)
+  }
+
+  function reply(route, open, callbacks) {
+    return wait((resolve, reject) => responseParts(route, open, callbacks).then(resolve, reject))
+  }
+
+  function write(bytes) {
+    return wait((resolve, reject) => {
+      outgoing.write(bytes, (error) => {
+        if (error) reject(disconnected)
+        else resolve()
+      })
+    }, cancelWrite)
+  }
+
+  function cancelWrite() {
+    if (outgoing.writableLength > 0) outgoing.destroy()
+  }
+
+  function end() {
+    return wait((resolve) => outgoing.end(resolve))
+  }
+
+  async function detach() {
+    await chunks.return()
+    if (incoming.readable) incoming.pause()
+    await Promise.all([detachInput(), detachOutput()])
+  }
+
+  return { chunks, reply, write, end, detach }
+}
+
+function watch(stream, options, complete) {
+  const settled = Promise.withResolvers()
+  const cleanup = finished(stream, options, (error) => {
+    settled.resolve()
+    complete(error)
+  })
+
+  return async () => {
+    if (stream.errored) await settled.promise
+    cleanup()
+  }
+}
+
+async function interruptible(signal, start, cancel) {
+  let abort
+  const result = new Promise((resolve, reject) => {
+    abort = () => {
+      reject(signal.reason)
+      cancel?.()
+    }
+    signal.addEventListener("abort", abort, { once: true })
+    start(resolve, reject)
+  })
+
+  try {
+    const value = await result
+    signal.throwIfAborted()
+    return value
+  } finally {
+    signal.removeEventListener("abort", abort)
+  }
+}
+
+function inputFailure(error) {
+  if (!error || disconnectCodes.has(error.code)) return disconnected
+  return error
+}
+
+async function* requestBytes(chunks) {
+  try {
+    for await (const [chunk] of chunks) {
+      if (typeof chunk === "string") yield Buffer.from(chunk)
+      else yield chunk
+    }
+  } catch (error) {
+    throw inputFailure(error)
+  }
+}
+
+async function* requestLines(chunks) {
+  const buffer = Buffer.allocUnsafe(maxLineBytes + 1)
+  let length = 0
+  for await (const bytes of requestBytes(chunks)) {
+    let start = 0
+    while (start < bytes.length) {
+      const newline = bytes.indexOf(lineFeed, start)
+      const end = newline === -1 ? bytes.length : newline
+      const size = length + end - start
+      if (size > buffer.length) {
+        yield null
+        return
+      }
+
+      buffer.set(bytes.subarray(start, end), length)
+      length = size
+      const trailingCR = buffer[length - 1] === carriageReturn
+      const body = buffer.subarray(0, trailingCR ? length - 1 : length)
+      if (body.length > maxLineBytes) {
+        yield null
+        return
+      }
+      if (newline === -1) break
+
+      if (body.includes(carriageReturn) || !isUtf8(body)) {
+        yield null
+        return
+      }
+      yield body.toString()
+      length = 0
+      start = newline + 1
+    }
+  }
+}
+
+async function responseParts(route, open, callbacks) {
+  if (!route) return undefined
+  const separator = route.indexOf(":")
+  const key = separator < 0 ? "" : route.slice(0, separator)
+  if (key === "@preferences") return changeReply(route, key, callbacks.preferences)
+  if (callbacks.offline) return undefined
+
+  const { files, picture, thumbnail, original, workspaceOriginal } = callbacks
+  const failure = { route: key, ok: false }
+  if (key === "@save-source") return jsonReply(await saveSource(route), failure)
+  if (key === "@save-picture" || key === "@save-workspace-picture")
+    return jsonReply(await savePicture(route, files, original, workspaceOriginal), failure)
+  if (key === "@workspace-picture") return workspaceResponse(route, open)
+  if (key === "@workspace-original") return originalResponse(route, workspaceOriginal)
+  if (key === "@picture") return pictureResponse(route, files, picture, thumbnail)
+  if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
+  if (key === "@stage") return jsonReply(await selection(route, files), failure)
+
+  if (key === "@send") return jsonReply(await submission(route, callbacks.submit), failure)
+  if (key === "@launch") return jsonReply(await opening(route, callbacks.start), failure)
+  if (key === "@bot-form") return formReply(route, key, callbacks.botForm)
+  if (key === "@add-project") return formReply(route, key, callbacks.addProject)
+  if (Object.hasOwn(changeCallbacks, key))
+    return changeReply(route, key, callbacks[changeCallbacks[key]])
+
+  if (!openRoute(route)) return undefined
+  const reply = await Promise.resolve(open(route)).catch(() => ({ route, ok: false, lines: [] }))
+  return jsonReply(reply, { route, ok: false })
+}
+
+async function changeReply(route, key, change) {
+  const failure = { route: key, ok: false }
+  return jsonReply((await change?.(route)) ?? failure, failure)
+}
+
+async function formReply(route, key, form) {
+  const failure = { route: key, ok: false, reason: "unconfirmed" }
+  const reply = await form?.(route)
+  return jsonReply(reply || failure, failure)
+}
+
+function jsonReply(reply, fallback) {
+  const line = JSON.stringify(reply) + "\n"
+  if (Buffer.byteLength(line) >= maxLineBytes) return [JSON.stringify(fallback) + "\n"]
+  return [line]
+}
+
+function openRoute(route) {
+  return (
+    route === "@sidebar" ||
+    route === "@bots" ||
+    route === "@bot-choices" ||
+    route === "@bot-portraits" ||
+    botJumpRoute(route) ||
+    /^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) ||
+    route === "@models" ||
+    (route.startsWith("@parameters:") && Buffer.byteLength(route) <= 4096) ||
+    route === "@harnesses" ||
+    route === "@updates" ||
+    route === "@server-preferences" ||
+    route === "@settings-projects" ||
+    route === "@harness-refresh" ||
+    activityRoute(route) ||
+    /^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) ||
+    /^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)
+  )
 }
