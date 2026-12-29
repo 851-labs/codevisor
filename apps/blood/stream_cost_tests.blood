@@ -1,0 +1,266 @@
+namespace codevisor
+
+priv const STREAM_BEDS: u64 = 4
+priv const STREAM_BED_BLOCKS: u64 = 4
+priv const STREAM_TAIL_BLOCK: u64 = STREAM_BEDS * STREAM_BED_BLOCKS
+
+priv fn stream_guide() -> str {
+    let text = ""
+    for i in 0..STREAM_BEDS {
+        let bed = i + 1
+        text.push("## Bed ${bed}\n\n")
+        text.push("Start at the café end of the garden and work toward the gate. ")
+        text.push("Lift the mulch in several places to see how far the rain has soaked into the soil. ")
+        text.push("The shaded corner near the wall often stays damp long after the sunny edge has dried out.\n\n")
+        text.push("Read the [guide](beds/${bed}.md#L8) for **depth** and `spacing`.\n\n")
+        text.push("```text\nbed = ${bed}\nexposure = morning\n```\n\n")
+    }
+    move text
+}
+
+priv fn rich_stream_sample(source: str) -> AnswerSample {
+    let app = AnswerSample { scene: ui.Scene.new<Msg>(420.0, 1600.0) }
+    app.s.reader = Reader { wanted: "chat", reply: .Some(incoming_line(source)) }
+    app.advance(100)
+    assert !app.s.reader.stream.playing
+    move app
+}
+
+fn AnswerSample.revise_answer(mut app: AnswerSample, source: str, ms: u64, final: bool = false) {
+    app.s.reader.reply = .Some(incoming_line(source, final))
+    app.advance(ms)
+}
+
+fn AnswerSample.single_alpha(app: AnswerSample, text: str) -> u8 {
+    let alpha = 0u8
+    for run in app.frame.runs {
+        if run.rgba[3] == 0 || run.byte_len.to_u64() != text.len() { continue }
+        let start = run.byte_off.to_u64()
+        let end = start + run.byte_len.to_u64()
+        let value = std.bytes.to_str(app.scene.slab.v.decl.bytes[start..end]) ?? ""
+        if value != text { continue }
+        assert alpha == 0
+        alpha = run.rgba[3]
+    }
+    assert alpha > 0
+    alpha
+}
+
+fn AnswerSample.expect_guide(app: AnswerSample, original: Vec<ui.Rect>, button: ui.Rect) {
+    let body = ui.key("answer").child("body")
+    for i in 0..original.len() {
+        assert work_rect(app.scene, body.index(i)) == original[i]
+    }
+    for i in 0..STREAM_BEDS {
+        let heading = body.index(i * STREAM_BED_BLOCKS).child("row").child("run-0")
+        assert declared_text(app.scene, heading) == "Bed ${i + 1}"
+    }
+    let copy = copy_button_id(body, STREAM_TAIL_BLOCK - 1)
+    assert work_rect(app.scene, copy) == button && app.scene.focused() == copy
+    assert app.scene.control(copy) is .Some
+    assert app.single_alpha("bed = ${STREAM_BEDS}") == 255
+}
+
+test "rich stream keeps earlier blocks and focused code controls in place as the tail wraps" {
+    let guide = stream_guide()
+    let app = rich_stream_sample("${guide}Water")
+    let body = ui.key("answer").child("body")
+    let tail = body.index(STREAM_TAIL_BLOCK)
+    let copy = copy_button_id(body, STREAM_TAIL_BLOCK - 1)
+    let original = Vec.new<ui.Rect>()
+    for i in 0..STREAM_TAIL_BLOCK {
+        let rect = work_rect(app.scene, body.index(i))
+        assert rect.w > 0.0 && rect.h > 0.0
+        original.push(rect)
+    }
+    assert original[1].h > 60.0
+    let button = work_rect(app.scene, copy)
+    app.scene.input_with(mut app.s, .Focus { id: copy }, draw_answer_sample, on)
+    app.revise_answer("${guide}Water slowly", 200)
+    app.advance(260)
+    let short = work_rect(app.scene, tail)
+    assert app.s.reader.stream.playing && app.scene.focused() == copy
+
+    let paragraph = "Water slowly until the soil is damp below the roots. Leave the surface to drain before checking the shaded corner again."
+    app.revise_answer("${guide}${paragraph}", 260)
+    app.expect_guide(original, button)
+    let wrapped = work_rect(app.scene, tail)
+    assert wrapped.y == short.y && wrapped.h > short.h
+    assert declared_text(app.scene, tail.child("paragraph").child("wrapped")) == paragraph
+
+    let extended = "${guide}${paragraph}\n\n### Drainage"
+    app.revise_answer(extended, 300)
+    let title = body.index(STREAM_TAIL_BLOCK + 1).child("row").child("run-0")
+    assert declared_text(app.scene, title) == "Drainage"
+    assert app.scene.a11y.node(title) is .Some(node) && node.role == .Heading
+    assert work_rect(app.scene, title).y >= wrapped.bottom()
+    app.revise_answer(extended, 320, true)
+    for ms in [340u64, 5000u64] {
+        app.advance(ms)
+        app.expect_guide(original, button)
+        assert work_rect(app.scene, tail) == wrapped
+    }
+}
+
+test "rich stream completes a split link and keeps identical labels tied to separate destinations" {
+    let start = "${stream_guide()}Check"
+    let app = rich_stream_sample(start)
+    let body = ui.key("answer").child("body")
+    let earlier = body.index(2).child("row").child("run-1")
+    let original = work_rect(app.scene, earlier)
+    let row = body.index(STREAM_TAIL_BLOCK).child("row")
+    let link = row.child("run-1")
+    let partial = "${start} [guide](beds/new.md#L12"
+    app.revise_answer(partial, 200)
+    assert declared_text(app.scene, row.child("run-0")) == "Check [guide](beds/new.md#L12"
+    assert app.scene.control(row.child("run-0")) is .None && app.scene.control(link) is .None
+
+    let complete = "${partial}) before"
+    app.revise_answer(complete, 260)
+    let hit = work_rect(app.scene, link)
+    assert hit.w > 0.0 && hit.h > 0.0 && app.scene.control(link) is .Some
+    let x = hit.x + hit.w * 0.5
+    let y = hit.y + hit.h * 0.5
+    app.scene.input_with(mut app.s, .Down { x, y }, draw_answer_sample, on)
+    app.revise_answer("${complete} planting.", 310)
+    assert app.scene.pressed() == link && app.s.link_target.is_empty()
+    assert app.s.reader.stream.playing && work_rect(app.scene, link) == hit
+    assert work_rect(app.scene, earlier) == original
+    for id in [earlier, link] {
+        assert declared_text(app.scene, id) == "guide"
+        assert app.scene.a11y.speak(id).contains("guide")
+    }
+    app.scene.input_with(mut app.s, .Up { x, y }, draw_answer_sample, on)
+    assert app.s.link_target == "beds/new.md#L12"
+    app.advance(340)
+    app.scene.input_with(mut app.s, .Activate { id: earlier }, draw_answer_sample, on)
+    assert app.s.link_target == "beds/1.md#L8"
+}
+
+test "rich stream paints each word once when another arrives during its fade" {
+    let start = "${stream_guide()}Check"
+    let app = rich_stream_sample(start)
+    let first = "${start} **moisture**"
+    app.revise_answer(first, 200)
+    app.expect_ink("moisture", 0)
+    app.advance(270)
+    let alpha = app.single_alpha("moisture")
+    assert alpha < 255
+
+    let both = "${first} [weekly](schedule.md)"
+    let frames = app.shell.presented
+    app.revise_answer(both, 270)
+    let link = ui.key("answer").child("body").index(STREAM_TAIL_BLOCK).child("row").child("run-3")
+    assert app.shell.presented == frames + 1 && declared_text(app.scene, link) == "weekly"
+    assert app.single_alpha("Bed 1") == 255 && app.single_alpha("moisture") == alpha
+    app.expect_ink("weekly", 0)
+    app.revise_answer(both, 270)
+    assert app.shell.presented == frames + 1
+
+    app.advance(330)
+    let older = app.single_alpha("moisture")
+    let newer = app.single_alpha("weekly")
+    assert older > alpha && older < 255 && newer < older
+    app.revise_answer(both, 340, true)
+    assert app.single_alpha("moisture") >= older && app.single_alpha("weekly") > newer
+    app.advance(5000)
+    assert !app.s.reader.stream.playing
+    assert app.single_alpha("moisture") == 255 && app.single_alpha("weekly") == 255
+    let settled = app.shell.presented
+    app.advance(5010)
+    assert app.shell.presented == settled
+}
+
+test "rich stream updates an open fence even when the animated prose is unchanged" {
+    let start = "${stream_guide()}Record"
+    let app = rich_stream_sample(start)
+    let open = "${start} **sunlight**\n\n~~~text\nstart = dawn"
+    app.revise_answer(open, 200)
+    app.advance(270)
+    let alpha = app.single_alpha("sunlight")
+    assert alpha < 255
+    let body = ui.key("answer").child("body")
+    let panel = body.index(STREAM_TAIL_BLOCK + 1).child("code")
+    let before = work_rect(app.scene, panel)
+
+    let more = "${open}\n[noon](inside.md)"
+    app.revise_answer(more, 270)
+    let grown = work_rect(app.scene, panel)
+    assert grown.y == before.y && grown.h > before.h
+    assert app.single_alpha("[noon](inside.md)") == 255
+    assert app.single_alpha("sunlight") == alpha
+    let next = body.index(STREAM_TAIL_BLOCK + 2)
+    assert app.scene.rect_of(next) is .None
+
+    app.revise_answer("${more}\n~~~\n\n[evening](outside.md)", 310)
+    assert work_rect(app.scene, panel) == grown
+    assert app.single_alpha("sunlight") > alpha
+    let link = next.child("row").child("run-0")
+    assert declared_text(app.scene, link) == "evening" && app.scene.control(link) is .Some
+    app.scene.input_with(mut app.s, .Activate { id: link }, draw_answer_sample, on)
+    assert app.s.link_target == "outside.md"
+}
+
+test "rich stream updates the action and role of already visible text on a same-tick revision" {
+    let app = rich_stream_sample("[Plant](old.md)\n\nPart")
+    app.revise_answer("[Plant](old.md)\n\nPart one is starting", 200)
+    app.advance(260)
+    let row = ui.key("answer").child("body").index(0).child("row")
+    let link = row.child("run-0")
+    let before = work_rect(app.scene, link)
+    assert app.scene.control(link) is .Some && app.s.reader.stream.playing
+    app.revise_answer("[Plant](new.md)\n\nPart one is starting", 260)
+    assert work_rect(app.scene, link) == before
+    app.scene.input_with(mut app.s, .Activate { id: link }, draw_answer_sample, on)
+    assert app.s.link_target == "new.md"
+    app.revise_answer("## [Plant](new.md)\n\nPart one is starting", 260)
+    assert app.scene.a11y.node(link) is .Some(node) && node.role == .Heading
+    assert work_rect(app.scene, link).h > before.h
+}
+
+test "rich stream recomputes the active Find row in an earlier paragraph without restarting the fade" {
+    let words = "Check **soil** first.\n\nCheck later"
+    let app = rich_stream_sample(words)
+    app.revise_answer("${words} after watering", 200)
+    app.advance(270)
+    let .Some(page) = app.s.reader.reply else { assert false; return }
+    let hits = transcript_matches(page.lines, "Check")
+    assert hits.len() == 2
+    app.s.find = FindPanel { route: "chat", open: true, hits: move hits, current: .Some(0) }
+    app.s.find.query.set("Check")
+    let body = ui.key("answer").child("body")
+    let first = body.index(0).child("marked").child("current")
+    let last = body.index(1).child("marked").child("current")
+    for i in [0u64, 1u64, 0u64] {
+        app.s.find.current = .Some(i)
+        app.s.find.visit += 1
+        app.scene.invalidate()
+        app.advance(270)
+        assert app.s.reader.stream.playing
+        assert (app.scene.rect_of(first) is .Some) == (i == 0)
+        assert (app.scene.rect_of(last) is .Some) == (i == 1)
+    }
+    app.s.find = FindPanel {}
+    app.scene.invalidate()
+    app.advance(280)
+    assert app.scene.rect_of(first) is .None && app.scene.rect_of(last) is .None
+    assert declared_text(app.scene, body.index(0).child("row").child("run-1")) == "soil"
+}
+
+test "rich stream releases its parsed projection when disabled and resumes from visible content" {
+    let app = rich_stream_sample("## Start")
+    app.revise_answer("## Start\n\n**One** two", 200)
+    assert app.s.reader.stream.blocks.len() == 2
+    app.scene.prefer(.Reduced)
+    app.advance(210)
+    assert !app.s.reader.stream.playing
+    assert app.s.reader.stream.sections.is_empty() && app.s.reader.stream.blocks.is_empty()
+    assert app.single_alpha("One") == 255
+    app.scene.prefer(.Full)
+    app.revise_answer("## Start\n\n**One** two\n\n**Three**", 240)
+    assert app.s.reader.stream.playing && app.single_alpha("One") == 255
+    app.expect_ink("Three", 0)
+    app.advance(8000)
+    assert app.single_alpha("Three") == 255
+    assert app.s.reader.stream.sections.is_empty() && app.s.reader.stream.blocks.is_empty()
+}

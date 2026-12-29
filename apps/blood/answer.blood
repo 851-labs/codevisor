@@ -9,6 +9,11 @@ struct AnswerBlock {
     label: str = ""
 }
 
+fn AnswerBlock.spans(block: AnswerBlock) -> Vec<Run> {
+    if block.kind is .Fence || block.kind is .Rule { return [] }
+    inline_runs(block.text)
+}
+
 fn block_gap(previous: Role, next: AnswerBlock, list_index: u64) -> f32 {
     if next.kind is .Heading {
         if next.level <= 3 { return 19.5 }

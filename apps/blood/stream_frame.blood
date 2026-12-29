@@ -6,10 +6,19 @@ struct ReplyMotion {
     message: str = ""
     source: str = ""
     owner: ui.Id = ui.Id.none()
-    offsets: Vec<u64> = []
+    blocks: Vec<AnswerBlock> = []
+    sections: Vec<StreamSection> = []
+    visible: u64 = 0
     timing: StreamTiming = StreamTiming {}
     now_ms: u64 = 0
     playing: bool = false
+}
+
+struct StreamSection {
+    start: u64
+    end: u64
+    stamp: u64
+    runs: Vec<Run>
 }
 
 @derive(Copy) struct StreamShade {
@@ -64,7 +73,8 @@ priv fn ReplyMotion.advance(mut stream: ReplyMotion, page: Reply, now: u64, anim
     let updated = changed || stream.source != line.text
     stream.owner = ui.key("reply").child(page.route).child(line.message).index(index)
     if updated {
-        let source = project_stream(line.text, mut stream.offsets)
+        stream.blocks = answer_blocks(line.text)
+        let source = project_stream(stream.blocks, mut stream.sections)
         stream.source = line.text.clone()
         stream.timing.update(source, now, animate && !entering)
     } else if !animate && painted {
@@ -73,6 +83,12 @@ priv fn ReplyMotion.advance(mut stream: ReplyMotion, page: Reply, now: u64, anim
 
     stream.now_ms = now
     stream.playing = stream.timing.active(now)
+    if stream.playing {
+        stream.visible = stream.timing.visible_prefix(now)
+    } else if updated || painted {
+        stream.blocks = []
+        stream.sections = []
+    }
     painted != stream.playing || (stream.playing && (updated || now != last))
 }
 
@@ -83,14 +99,28 @@ priv fn ReplyMotion.continues(stream: ReplyMotion, page: Reply) -> bool {
         (stream.playing || last.text != stream.source)
 }
 
-priv fn project_stream(source: str, mut offsets: Vec<u64>) -> str {
-    offsets.clear()
+priv fn block_stamp(block: AnswerBlock) -> u64 {
+    let kind: u64 = match block.kind {
+        .Paragraph => 0
+        .Heading => 1
+        .List => 2
+        .Quote => 3
+        .Fence => 4
+        .Rule => 5
+    }
+    let stamp = ui.stamp_mix(ui.Stamp.stamp(block.text), ui.Stamp.stamp(block.label))
+    ui.stamp_mix(stamp, ui.Stamp.stamp((kind, block.level)))
+}
+
+priv fn project_stream(blocks: Vec<AnswerBlock>, mut sections: Vec<StreamSection>) -> str {
+    sections.clear()
     let rendered = ""
-    for block in answer_blocks(source) {
+    for block in blocks {
         if !rendered.is_empty() { rendered.push("\n") }
-        offsets.push(rendered.len())
-        if block.kind is .Fence || block.kind is .Rule { continue }
-        rendered.push(visible_text(block.text, inline_runs(block.text)))
+        let start = rendered.len()
+        let runs = block.spans()
+        for run in runs { rendered.push(block.text[run.start..run.end]) }
+        sections.push(StreamSection { start, end: rendered.len(), stamp: block_stamp(block), runs: move runs })
     }
     move rendered
 }
@@ -104,12 +134,14 @@ fn ReplyMotion.matches(stream: ReplyMotion, owner: ui.Id, text: str) -> bool {
     stream.playing && stream.owner == owner && stream.source == text
 }
 
-fn ReplyMotion.shades(stream: ReplyMotion, block: u64, text: str, runs: Vec<Run>) -> Vec<StreamShade> {
+fn ReplyMotion.shades(stream: ReplyMotion, block: u64) -> Vec<StreamShade> {
     let shades = Vec.new<StreamShade>()
-    if !stream.playing || block >= stream.offsets.len() { return move shades }
-    let base = stream.offsets[block]
-    for run in runs {
-        let i = run.start
+    if !stream.playing || block >= stream.sections.len() || stream.sections[block].end <= stream.visible { return move shades }
+    let base = stream.sections[block].start
+    let text = stream.blocks[block].text
+    for run in stream.sections[block].runs {
+        let skip = std.num.min(std.u64.saturating_sub(stream.visible, base), run.end - run.start)
+        let i = run.start + skip
         while i < run.end {
             let alpha = stream.timing.opacity(base + i - run.start, stream.now_ms)
             let start = i
