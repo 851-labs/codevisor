@@ -1,0 +1,106 @@
+namespace codevisor
+
+priv fn pick_preview_entry(mut room: PreviewRoom, mut s: State, title: str, depth: u64) -> str {
+    let index = for i in 0..s.files_panel.rows.len() {
+        if s.files_panel.rows[i].tab.title == title { break i }
+    } else { assert false; return "" }
+    let row = s.files_panel.rows[index]
+    assert row.depth == depth && row.tab.folder == s.files_panel.root
+    let route = row.tab.id.clone()
+    pick_entry(mut s, index, route, false)
+    read_preview(mut room, mut s, 0)
+    assert !s.files_panel.failed && !s.files_panel.truncated && !s.files_panel.read.pending
+    move route
+}
+
+test "folding Docs hides its nested guide and leaves Fixtures open for a read-only text preview" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    toggle_files(mut s)
+    read_preview(mut room, mut s, 0)
+    let docs = pick_preview_entry(mut room, mut s, "Docs", 0)
+    let fixtures = pick_preview_entry(mut room, mut s, "Fixtures", 0)
+    let guides = pick_preview_entry(mut room, mut s, "Guides", 1)
+    let guide = pick_preview_entry(mut room, mut s, "system-theme.md", 2)
+    assert viewing_file(s) && s.reader.wanted == guide && can_preview(s)
+    let .Some(i) = source_index(s) else { assert false; return }
+    assert !s.sources.docs[i].can_export()
+    assert s.sources.docs[i].buffer.value().starts_with("# Check the system theme")
+
+    assert pick_preview_entry(mut room, mut s, "Docs", 0) == docs
+    assert file_row_index(s.files_panel.rows, guides) is .None
+    assert file_row_index(s.files_panel.rows, guide) is .None
+    let .Some(open) = file_row_index(s.files_panel.rows, fixtures) else { assert false; return }
+    assert s.files_panel.rows[open].expanded
+    let cycle = pick_preview_entry(mut room, mut s, "cycle.txt", 1)
+    assert viewing_file(s) && s.reader.wanted == cycle && !can_preview(s)
+    let .Some(j) = source_index(s) else { assert false; return }
+    assert !s.sources.docs[j].can_export() && s.sources.docs[j].buffer.value().contains("Dark -> System")
+}
+
+priv fn preview_child(mut room: PreviewRoom, parent: str, title: str) -> Tab {
+    let page = preview_reply(mut room, parent, 0)
+    assert page.ok && page.route == parent && !page.truncated
+    for entry in page.entries {
+        if entry.title == title { return entry.clone() }
+    }
+    assert false
+    Tab { id: "", title: "" }
+}
+
+priv fn preview_new_home(mut room: PreviewRoom, start: StartRequest) -> Tab {
+    let opened = open_preview(mut room, start, 0)
+    assert opened.delivery == "accepted"
+    if opened.workspace is .Some(w) && w.home is .Some(home) { return home.clone() }
+    assert false
+    Tab { id: "", title: "" }
+}
+
+test "example homes have distinct stable document routes and a scratch home at the same index serves none" {
+    let room = PreviewRoom {}
+    let launch = preview_launch()
+    let .Some(original) = launch.navigation.workspaces[0].home else { assert false; return }
+    let start = sample_opening(launch)
+    let example = preview_new_home(mut room, start)
+    let first = preview_child(mut room, original.folder, "Docs")
+    let second = preview_child(mut room, example.folder, "Docs")
+    assert first.id != second.id && second.folder == example.folder
+    let a = preview_child(mut room, first.id, "appearance.md")
+    let b = preview_child(mut room, second.id, "appearance.md")
+    assert a.id != b.id && b.folder == example.folder
+    let page = preview_reply(mut room, a.id, 0)
+    let other = preview_reply(mut room, b.id, 0)
+    assert page.ok && other.ok && page.document is .Some && other.document is .Some
+    assert page.document_id != other.document_id && !other.document_writable
+    assert preview_child(mut room, example.folder, "Docs").id == second.id
+    assert preview_child(mut room, second.id, "appearance.md").id == b.id
+
+    let scratch = PreviewRoom {}
+    start.project = ""
+    let empty = preview_new_home(mut scratch, start)
+    assert empty.folder == example.folder
+    let root = preview_reply(mut scratch, empty.folder, 0)
+    assert root.ok && root.entries.is_empty()
+    assert !preview_reply(mut scratch, second.id, 0).ok
+    assert !preview_reply(mut scratch, b.id, 0).ok
+}
+
+test "forged folder and file routes fail without exposing a listing or document" {
+    let room = PreviewRoom {}
+    let docs = preview_child(mut room, "tree:0", "Docs")
+    let note = preview_child(mut room, docs.id, "labels.txt")
+    assert preview_reply(mut room, note.id, 0).ok
+    let padding = std.text.repeat("x", 4096 - note.id.len())
+    let at_limit = "${note.id}${padding}"
+    for route in [
+        "${docs.id}:extra", "${note.id}:extra", "${docs.id}/../Fixtures", "${note.id}/labels.txt",
+        std.text.replace(docs.id, "tree:", "preview:"), std.text.replace(note.id, "preview:", "tree:"),
+        std.text.replace(docs.id, ":0:", ":1:"), std.text.replace(note.id, ":0:", ":1:"), at_limit.clone()
+    ] {
+        let reply = preview_reply(mut room, route, 0)
+        assert !reply.ok && reply.route == route && reply.entries.is_empty()
+        assert reply.document is .None && reply.document_id.is_empty()
+    }
+    let oversized = preview_reply(mut room, "${at_limit}x", 0)
+    assert !oversized.ok && oversized.route.is_empty() && oversized.document is .None
+}

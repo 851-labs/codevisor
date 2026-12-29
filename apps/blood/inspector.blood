@@ -46,6 +46,7 @@ priv fn selected_root(s: State) -> str {
 }
 
 priv fn want(mut p: FilesPanel, route: str) {
+    p.motion.reading = .None
     p.read.superseded = p.read.pending
     p.read.wanted = route.clone()
     p.read.reply = .None
@@ -122,6 +123,10 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
     select_file(mut s.files_panel.selection, id)
     s.files_panel.focus = id.clone()
     if row.tab.kind == "folder" {
+        if s.files_panel.read.wanted == id {
+            want(mut s.files_panel, "")
+            return
+        }
         if row.expanded {
             let end = index + 1
             while end < s.files_panel.rows.len() && s.files_panel.rows[end].depth > row.depth {
@@ -161,6 +166,7 @@ fn finish_files(mut p: FilesPanel) {
             p.gallery = reply.entries.clone()
             p.more = reply.truncated
         } else if reply.ok && active_section(p) == .Files {
+            if reply.route == p.root { p.motion.closing = [] }
             install_files(mut p.rows, mut p.truncated, reply, p.root)
             retain_files(mut p.selection, p.rows)
             p.loaded = true
@@ -181,7 +187,7 @@ priv fn install_files(mut rows: Vec<FileRow>, mut truncated: bool, reply: Reply,
         rows = []
         truncated = false
     }
-    if rows.len() + reply.entries.len() > 1024 { truncated = true; return }
+    if rows.len() + reply.entries.len() > INSPECTOR_ROW_LIMIT { truncated = true; return }
     if !top { rows[insert - 1].expanded = true }
     let depth = if top { 0u64 } else { rows[insert - 1].depth + 1 }
     truncated = truncated || reply.truncated

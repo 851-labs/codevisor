@@ -190,22 +190,14 @@ priv fn PreviewChat.workspace(chat: PreviewChat) -> Workspace {
 
 priv fn PreviewHome.read(home: PreviewHome, route: str) -> Option<Reply> {
     let root = home.folder()
-    if route == root { return .Some(Reply { route: move root, ok: true, entries: home.files() }) }
+    if route == root { return .Some(Reply { route: move root, ok: true, entries: home.root_entries() }) }
     if route == "info:${root}" {
         return .Some(Reply { route: route.clone(), ok: true, details: .Some(WorkspaceDetails { project: home.name() }) })
     }
     if route == "media:${root}" || route == "links:${root}" {
         return .Some(Reply { route: route.clone(), ok: true })
     }
-    if !home.example || !route.starts_with("preview:") { return .None }
-    for file in home.files() {
-        if route != file.id { continue }
-        return .Some(Reply {
-            route: route.clone(), ok: true, document: .Some(preview_source(file.title))
-            document_id: "document:${file.id}", document_version: "1"
-        })
-    }
-    .None
+    home.read_example(route)
 }
 
 fn PreviewRoom.followed_chat(room: PreviewRoom, reader: Reader) -> Option<u64> {

@@ -3,21 +3,21 @@ namespace codevisor
 priv const INSPECTOR_TEST_REFLOW: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
 priv const INSPECTOR_TEST_TURN: motion.Spring = motion.Spring { duration: 0.16, bounce: 0.0 }
 
-priv fn SidebarTest.inspector_frame(mut app: SidebarTest, ms: u64) {
+fn SidebarTest.inspector_frame(mut app: SidebarTest, ms: u64) {
     let now = 1_000_000_000u64 + ms * 1_000_000
     app.scene.input_with(mut app.state, .Tick { now_ns: now }, draw, on)
     begin_inspector_frame(mut app.state, mut app.scene, now)
     app.redraw()
 }
 
-priv fn SidebarTest.open_folder(mut app: SidebarTest, id: ui.Id, ms: u64) {
+fn SidebarTest.open_folder(mut app: SidebarTest, id: ui.Id, ms: u64) {
     app.input(.Focus { id })
     app.input(.Key { key: .Right })
     app.inspector_frame(ms)
     assert app.scene.focused() == id
 }
 
-priv fn SidebarTest.list_folder(mut app: SidebarTest, route: str, ms: u64) {
+fn SidebarTest.list_folder(mut app: SidebarTest, route: str, ms: u64) {
     let entries: Vec<Tab> = [
         Tab { id: "preview:6", title: "First.txt", kind: "file" },
         Tab { id: "preview:7", title: "Second.txt", kind: "file" },
@@ -228,14 +228,14 @@ test "reopening a closing folder resumes at the current height and only shows th
     assert app.rect(sibling) == halfway
     app.list_folder("tree:2", 550)
     assert (app.rect(sibling).y - halfway.y).abs() < 0.01
-    assert app.state.files_panel.motion.closing is .None
+    assert app.state.files_panel.motion.closing.is_empty()
     app.inspector_frame(1050)
     assert app.scene.control(port.child("preview:7")) is .Some
     assert app.rect(sibling).y == initial.y + 69.0
     app.input(.Key { key: .Left })
     app.state.pulse.reduced = true
     app.inspector_frame(1051)
-    assert app.state.files_panel.motion.closing is .None
+    assert app.state.files_panel.motion.closing.is_empty()
     assert app.rect(sibling) == initial
 }
 
