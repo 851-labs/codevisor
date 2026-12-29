@@ -1,0 +1,195 @@
+namespace codevisor
+
+test "small pointer motion on a trailing blank row still clears the full selection as a native click" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_form("one\n")
+        app.scene.input_with(mut app.state, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, draw, on)
+        app.prompt_frame()
+        assert app.state.draft.selected() == "one\n"
+        let click = app.prompt_point("input")
+        let near = ui.engine.HostEvent { a: click.a + 16, ..click }
+        app.prompt_event(ui.engine.EV_DOWN, click)
+        app.prompt_event(ui.engine.EV_MOVE, near)
+        app.prompt_frame()
+        assert app.state.draft.selected() == "one\n"
+        app.prompt_event(ui.engine.EV_UP, near)
+        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 4
+        app.scene.input_with(mut app.state, .Commit { text: "!" }, draw, on)
+        assert app.state.draft.value() == "one\n!"
+    }
+}
+
+test "Shift clicks extend and reverse from the previous document anchor even after Shift is released" {
+    provide { ui.WindowHost } {
+        let state = State { sidebar: false }
+        state.draft.insert("blue\nred\nlast")
+        state.draft.select(7, 2)
+        let app = prompt_drag_scene(move state)
+        let shift = ui.engine.mac_mod_bits(ui.Mods { shift: true })
+        let last = app.prompt_point("draft-line-2", "la")
+        app.prompt_event(ui.engine.EV_DOWN, last, shift)
+        app.prompt_frame()
+        app.prompt_event(ui.engine.EV_UP, last)
+        app.prompt_frame()
+        assert app.state.draft.selection.anchor == 7 && app.state.draft.selection.caret == 11
+        assert app.state.draft.selected() == "d\nla"
+
+        let first = app.prompt_point("draft-line-0", "bl")
+        app.prompt_event(ui.engine.EV_DOWN, first, shift)
+        app.prompt_event(ui.engine.EV_UP, first)
+        assert app.state.draft.selection.anchor == 7 && app.state.draft.selection.caret == 2
+        assert app.state.draft.selected() == "ue\nre"
+        app.scene.input_with(mut app.state, .Key { key: .Enter, mods: ui.Mods { shift: true } }, draw, on)
+        assert app.state.draft.value() == "bl\nd\nlast"
+    }
+}
+
+test "a Shift drag keeps the caret from a prior ordinary click" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_form("one\ntwo\nlast")
+        let first = app.prompt_point("draft-line-0")
+        app.prompt_event(ui.engine.EV_DOWN, first)
+        app.prompt_frame()
+        assert app.scene.focused() == draft_content(.None).child("draft-line-0")
+        app.prompt_event(ui.engine.EV_UP, first)
+        app.prompt_frame()
+        assert app.state.draft.selection.caret == 0
+
+        let middle = app.prompt_point("draft-line-1", "t")
+        let end = app.prompt_point("draft-line-2", "la")
+        app.prompt_event(ui.engine.EV_DOWN, middle, ui.engine.mac_mod_bits(ui.Mods { shift: true }))
+        app.prompt_event(ui.engine.EV_MOVE, end)
+        app.prompt_event(ui.engine.EV_UP, end)
+        assert app.state.draft.selected() == "one\ntwo\nla"
+        assert app.scene.focused() == draft_id(.None)
+    }
+}
+
+test "a second click with Shift uses the newly placed caret before the first click has been drawn" {
+    provide { ui.WindowHost } {
+        for clipped in [false, true] {
+            let text = if clipped { "0\n1\n2\n3\n4\n5\none\ntwo\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\nlast" } else { "one\ntwo\nlast" }
+            let app = prompt_drag_form(text)
+            let first = app.prompt_point(if clipped { "draft-line-6" } else { "draft-line-0" })
+            let middle = app.prompt_point(if clipped { "draft-line-7" } else { "draft-line-1" }, "tw")
+            let anchor = if clipped { 12u64 } else { 0u64 }
+            app.prompt_event(ui.engine.EV_DOWN, first)
+            app.prompt_event(ui.engine.EV_UP, first)
+            assert app.state.draft.selection.caret == anchor
+            app.prompt_event(ui.engine.EV_DOWN, middle, ui.engine.mac_mod_bits(ui.Mods { shift: true }))
+            app.prompt_event(ui.engine.EV_UP, middle)
+            app.prompt_frame()
+            assert app.state.draft.selected() == "one\ntw"
+            assert app.state.draft.selection.anchor == anchor && app.state.draft.selection.caret == anchor + 6
+        }
+    }
+}
+
+test "blur abandons an uncommitted press without replaying it into a later frame" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_form("one\ntwo")
+        let first = app.prompt_point("draft-line-0")
+        let last = app.prompt_point("input", "t")
+        app.prompt_event(ui.engine.EV_DOWN, first)
+        app.prompt_event(ui.engine.EV_BLUR, first)
+        app.prompt_frame()
+        app.prompt_event(ui.engine.EV_MOVE, last)
+        app.prompt_event(ui.engine.EV_UP, last)
+        app.prompt_frame()
+        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 7
+        app.scene.input_with(mut app.state, .Commit { text: "!" }, draw, on)
+        assert app.state.draft.value() == "one\ntwo!"
+    }
+}
+
+test "a new navigation generation cancels the press even if the same draft and text revision remain mounted" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_scene(live_chat())
+        let start = app.prompt_point("draft-line-0")
+        let end = app.prompt_point("input", "he")
+        app.prompt_event(ui.engine.EV_DOWN, start)
+        app.state.generation += 1
+        app.prompt_event(ui.engine.EV_MOVE, end)
+        app.prompt_event(ui.engine.EV_UP, end)
+        app.prompt_frame()
+        assert app.state.drafts[0].field.selection.empty()
+        assert app.state.drafts[0].field.selection.caret == "a\nhello 🌿".len()
+    }
+}
+
+test "a release cannot overwrite the caret of a newer revision of the same draft" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_form("one\ntwo")
+        let first = app.prompt_point("draft-line-0")
+        let end = app.prompt_point("input", "t")
+        app.prompt_event(ui.engine.EV_DOWN, first)
+        app.prompt_event(ui.engine.EV_MOVE, end)
+        assert app.state.draft.selected() == "one\nt"
+        app.state.draft.insert("fresh")
+        app.scene.invalidate()
+        app.prompt_frame()
+        app.prompt_event(ui.engine.EV_UP, first)
+        app.prompt_frame()
+        assert app.state.draft.value() == "freshwo"
+        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 5
+    }
+}
+
+test "a drag stays with its chat when another draft at the same revision becomes active" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_scene(live_chat())
+        let start = app.prompt_point("draft-line-0", "a")
+        let end = app.prompt_point("input", "he")
+        app.prompt_event(ui.engine.EV_DOWN, start)
+        app.prompt_event(ui.engine.EV_MOVE, end)
+        assert app.state.drafts[0].field.selected() == "\nhe"
+
+        app.state.reader.wanted = "other"
+        app.state.reader.reply = .Some(Reply { ok: true, route: "other" })
+        switch_draft(mut app.state)
+        assert app.state.active_draft == .Some(1)
+        app.state.drafts[1].field.insert("b\nother")
+        app.state.drafts[1].field.select(0, 7)
+        assert app.state.drafts[0].field.doc.rev() == app.state.drafts[1].field.doc.rev()
+        app.scene.invalidate()
+        app.prompt_frame()
+        app.scene.input_with(mut app.state, .Focus { id: draft_id(.Some(1)) }, draw, on)
+        app.prompt_event(ui.engine.EV_UP, end)
+        app.prompt_frame()
+        assert app.state.drafts[1].field.selected() == "b\nother"
+        assert app.state.drafts[0].field.selected() == "\nhe"
+    }
+}
+
+test "IME preedit takes over the selected range and survives further pointer movement and release" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_form("one\ntwo")
+        let first = app.prompt_point("draft-line-0", "o")
+        let last = app.prompt_point("input", "t")
+        app.prompt_event(ui.engine.EV_DOWN, first)
+        app.prompt_event(ui.engine.EV_MOVE, last)
+        assert app.state.draft.selected() == "ne\nt"
+        app.scene.input_with(mut app.state, .Preedit { text: "き", cursor_end: 3 }, draw, on)
+        app.prompt_event(ui.engine.EV_MOVE, first)
+        app.prompt_event(ui.engine.EV_UP, first)
+        app.prompt_frame()
+        assert app.scene.eph.preedit is .Some(mark) && mark.field == draft_id(.None)
+        assert app.state.draft.selected() == "ne\nt"
+        app.scene.input_with(mut app.state, .Commit { text: "木", composed: true }, draw, on)
+        assert app.state.draft.value() == "o木wo"
+        assert app.scene.eph.preedit is .None
+    }
+}
+
+test "a secondary button cannot begin a draft selection" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_form("one\ntwo")
+        let first = app.prompt_point("draft-line-0")
+        let last = app.prompt_point("input", "t")
+        let right = 1u32 << ui.engine.BUTTON_SHIFT
+        app.prompt_event(ui.engine.EV_DOWN, first, right)
+        app.prompt_event(ui.engine.EV_MOVE, last)
+        app.prompt_event(ui.engine.EV_UP, last, right)
+        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 7
+    }
+}

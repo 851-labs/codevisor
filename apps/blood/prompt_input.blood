@@ -5,20 +5,56 @@ fn poll_editor_inputs(
     mut scene: ui.Scene<Msg>, mut state: State,
     on: |mut State, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
 ) -> bool needs { ui.WindowHost } {
-    let split_events = state.split is .Some || !scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some
-    poll_composer(mut window, wait_ms, mut events, mut scene, mut state, draw, on, after_prompt_input, split_events, mark_prompt)
+    let split_events = state.split is .Some || state.prompt_drag is .Some || !scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some
+    let alive = poll_composer_events(mut window, wait_ms, mut events, mut scene, mut state, draw, on, after_prompt_input, split_events, mark_prompt)
+    if !alive { state.prompt_drag = .None }
+    alive
 }
 
-priv fn after_prompt_input(mut s: State, mut scene: ui.Scene<Msg>, kind: u32) {
+@derive(Copy) priv struct PromptInput {
+    pressed: ui.Id
+    marked: bool
+    deferred: bool
+}
+
+priv fn before_prompt_input(scene: ui.Scene<Msg>) -> PromptInput {
+    PromptInput {
+        pressed: scene.pressed()
+        marked: !scene.eph.preedit_text().is_empty()
+        deferred: scene.eph.deferred_selection is .Some
+    }
+}
+
+priv fn after_prompt_input(
+    mut s: State, mut scene: ui.Scene<Msg>, move event: ui.engine.HostEvent, move before: PromptInput, host: u64,
+) needs { ui.WindowHost } {
+    let kind = event.kind
+    if (kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP) && !(ui.engine.button_from_mods(event.mods) is .Left) { return }
     if kind == ui.engine.EV_DOWN {
+        s.prompt_drag = .None
         if s.pane_press is .Some {
             let content = draft_content(s.active_draft)
             let _ = restore_pane_caret(mut s, mut scene, content)
+        } else if !before.marked && !before.deferred {
+            begin_prompt_drag(mut s, mut scene, ui.engine.mac_mods(event.mods).shift, host)
         }
         return
     }
-    let clicked = kind == ui.engine.EV_UP && over_focused_field(scene)
-    let _ = retain_prompt_selection(mut s, mut scene, clicked)
+    if kind == ui.engine.EV_MOVE || kind == ui.engine.EV_UP {
+        let up = kind == ui.engine.EV_UP
+        if track_prompt_drag(mut s, mut scene, before.pressed, up, host) || !up { return }
+        let clicked = scene.eph.pointer_focus && before.pressed == scene.focused() && over_focused_field(scene)
+        let _ = retain_prompt_selection(mut s, mut scene, clicked)
+        return
+    }
+    if kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE {
+        cancel_prompt_drag(mut s, mut scene)
+        return
+    }
+    if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT || kind == ui.engine.EV_PREEDIT || kind == ui.engine.EV_COMMIT {
+        s.prompt_drag = .None
+    }
+    if kind == ui.engine.EV_KEY { let _ = retain_prompt_selection(mut s, mut scene) }
 }
 
 priv fn mark_prompt(mut s: State, marked: bool) {
@@ -33,22 +69,36 @@ fn poll_composer<A>(
     dispatch: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, dispatch },
     after: |mut A, mut ui.Scene<Msg>, u32| -> (), split_events: bool, mark: |mut A, bool| -> (),
 ) -> bool needs { ui.WindowHost } {
+    poll_composer_events(mut window, wait_ms, mut events, mut scene, mut app, draw, dispatch, |mut app, mut scene, move event, move _, _| {
+        let kind = event.kind
+        if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP || kind == ui.engine.EV_KEY {
+            after(mut app, mut scene, kind)
+        }
+    }, split_events, mark)
+}
+
+priv fn poll_composer_events<A>(
+    mut window: ui.Window, wait_ms: u64, mut events: [ui.engine.HostEvent],
+    mut scene: ui.Scene<Msg>, mut app: A,
+    draw: |A, mut ui.View<Msg>| -> () from { draw },
+    dispatch: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, dispatch },
+    after: |mut A, mut ui.Scene<Msg>, move ui.engine.HostEvent, move PromptInput, u64| -> (), split_events: bool, mark: |mut A, bool| -> (),
+) -> bool needs { ui.WindowHost } {
     if !split_events {
         return window.poll_inputs_with(wait_ms, mut events, mut scene, mut app, ui.OutlineText {}, draw, dispatch)
     }
     for i in 0..events.len() {
         let next: [ui.engine.HostEvent; 1] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }]
         let wait = if i == 0 { wait_ms } else { 0u64 }
-        mark(mut app, !scene.eph.preedit_text().is_empty())
+        let before = before_prompt_input(scene)
+        mark(mut app, before.marked)
         let alive = window.poll_inputs_with(wait, mut next, mut scene, mut app, ui.OutlineText {}, draw, dispatch)
         mark(mut app, false)
         events[i] = next[0]
         if !alive { return false }
-        let kind = next[0].kind
-        if kind == 0u32 { break }
-        if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP || kind == ui.engine.EV_KEY {
-            after(mut app, mut scene, kind)
-        }
+        if next[0].kind == 0u32 { break }
+        let event = next[0]
+        after(mut app, mut scene, move event, move before, window.host_handle())
     }
     true
 }

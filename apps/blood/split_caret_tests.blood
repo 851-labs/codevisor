@@ -17,7 +17,7 @@ priv fn tiled_chats(placement: TabPlacement) -> ComposerSample {
     move app
 }
 
-priv fn ComposerSample.caret_input(mut app: ComposerSample, event: ui.Input) {
+fn ComposerSample.caret_input(mut app: ComposerSample, event: ui.Input) {
     app.scene.input_with(mut app.state, event, draw, on)
     if event is .Up || event is .Key {
         let clicked = event is .Up && over_focused_field(app.scene)

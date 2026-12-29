@@ -40,6 +40,7 @@ priv fn slim_field(s: State, field: Prompt, width: f32, mut v: ui.View<Msg>) {
     let strip = attachment_height(s, field, s.active_draft)
     let room = slim_room(s, v.width(), v.height(), strip, status)
     let layout = draft_layout(mut v, field, text_width, room)
+    keep_prompt_drag_rows(s, s.active_draft, mut layout)
     let pad = slim_padding(layout.count, strip)
     let style = v.style(glass(s.colors, SLIM_DIAMETER * 0.5))
 
