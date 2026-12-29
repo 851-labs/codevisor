@@ -111,7 +111,8 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
             } else if !r.superseded {
                 if r.raster { r.photo = FileImage {} }
                 let keep = !r.raster && r.reply is .Some(old) && old.ok && old.route == r.target() &&
-                    (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor || r.history_cursor > reply.cursor)
+                    (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor || r.history_cursor > reply.cursor ||
+                    (r.history_cursor > 0 && !old.bot_scope.is_empty() && old.bot_scope != reply.bot_scope))
                 if keep && reply.ok && reply.route == r.target() { reconcile_ticket(mut r, reply) }
                 if !r.earlier.is_empty() {
                     r.earlier_error = keep || !reply.ok || reply.route != r.target() || reply.before == r.earlier

@@ -123,6 +123,7 @@ namespace codevisor
     peer_portrait: str = ""
     thread_title: str = ""
     bot_scope: str = ""
+    bot_activity: Option<BotRow> = .None
     enabled: Option<bool> = .None
     revision: str = ""
     observed_ms: i64 = 0

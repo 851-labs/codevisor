@@ -293,7 +293,7 @@ async function openClient(
   if (live && !browsing && !frame) view.settings_write = true
   view.has_harnesses = !mode
   const bots = botDirectory(after, checkedRead, delivery)
-  const idle = frame ? undefined : watchIdleChat(routes, checkedRead)
+  const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
   view.bot_access = true
   async function inspectChat(expected) {
     const latest = projectNavigation(after, await checkedRead("navigation"))

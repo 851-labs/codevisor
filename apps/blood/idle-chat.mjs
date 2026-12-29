@@ -3,7 +3,7 @@ import { validId } from "./records.mjs"
 export function idleTarget(route) {
   if (route.startsWith("@idle:")) {
     const id = route.slice(6)
-    if (validId(id)) return id
+    if (validId(id) || (id.startsWith("bot:") && validId(id.slice(4)))) return id
   }
   return undefined
 }
@@ -22,12 +22,15 @@ export async function transcriptRevision(get, id) {
   return page.eventCursor
 }
 
-export function watchIdleChat(routes, get) {
+export function watchIdleChat(routes, get, idleHome) {
   let active
   return (route) => {
     const id = idleTarget(route)
-    const owner = id && routes.get(id)
-    if (!owner || owner.id !== id || owner.path) throw new Error("Unknown chat")
+    const bot = id?.startsWith("bot:")
+    const owner = bot ? idleHome?.(id.slice(4)) : id && routes.get(id)
+    const session = bot ? owner?.expected.session : id
+    if (!owner || !validId(session) || (!bot && (owner.id !== id || owner.path)))
+      throw new Error("Unknown chat")
 
     const pending = { route, ok: true, waiting: true }
     if (active) {
@@ -38,7 +41,7 @@ export function watchIdleChat(routes, get) {
     }
     const request = { route, owner }
     active = request
-    transcriptRevision(get, id).then(
+    transcriptRevision(get, session).then(
       (through) => {
         request.reply = { route, ok: true, through }
       },
