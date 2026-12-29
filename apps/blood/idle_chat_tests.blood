@@ -1,0 +1,189 @@
+namespace codevisor
+
+priv struct IdleScene {
+    s: State
+    scene: ui.Scene<Msg> = ui.Scene.new<Msg>(1280.0, 820.0)
+    shell: ui.FakeShell = ui.FakeShell {}
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+priv fn idle_scene(peer: bool = false) -> IdleScene {
+    let s = if peer { twin_state(true) } else {
+        find_fixture(Reply { route: "chat", ok: true, cursor: 5, ticket: "send",
+            lines: [Line { user: false, text: "Previous" }] })
+    }
+    s.settings.server.connected = true
+    s.drafts[0].field.insert("Draft")
+    if peer {
+        s.reader.reply = .Some(Reply { route: "main", ok: true, cursor: 5, confirmed: "prior",
+            lines: [Line { user: false, text: "Previous" }] })
+        assert focus_other(mut s, true)
+    }
+    let app = IdleScene { s: move s }
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    let focus = if peer { source_editor_id(app.s).child("input") } else { draft_id(app.s.active_draft) }
+    let _ = app.scene.eph.focus_to(focus)
+    app.frame(0)
+    move app
+}
+
+priv fn close_idle_scene(move app: IdleScene) {
+    std.sync.Channel.release(move app.requests)
+    std.sync.Channel.release(move app.replies)
+}
+
+priv fn IdleScene.frame(mut app: IdleScene, now: u64, visible: bool = true) {
+    idle_chat_frame(mut app.s, mut app.scene, app.requests, app.replies, now, visible)
+}
+
+priv fn IdleScene.probe(mut app: IdleScene, now: u64, route: str = "chat") {
+    app.frame(now)
+    assert app.requests.try_recv() is .Ok(query) && query == "@idle:${route}"
+    assert app.s.idle.pending && !idle_reader(app.s)
+}
+
+priv fn IdleScene.receive(mut app: IdleScene, now: u64, cursor: u64, route: str = "chat", waiting: bool = false, ok: bool = true) {
+    assert app.replies.try_send(Reply { route: "@idle:${route}", ok, waiting, through: cursor }) is .Ok
+    app.frame(now)
+    assert !app.s.idle.pending
+}
+
+priv fn IdleScene.complete(mut app: IdleScene, cursor: u64, route: str = "chat", following: bool = false) {
+    assert app.requests.try_recv() is .Ok(id) && id == route
+    assert app.replies.try_send(Reply { route: route.clone(), ok: true, cursor, following,
+        lines: [Line { user: false, text: "External turn" }] }) is .Ok
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.s, app.requests, app.replies, true, mut cmds)
+}
+
+test "idle chat watches a hidden-sidebar draft and refreshes only after its own revision advances" {
+    let app = idle_scene()
+    defer close_idle_scene(move app)
+    let focus = draft_id(app.s.active_draft)
+    assert !app.s.sidebar && app.scene.focused() == focus
+    app.frame(2999)
+    assert app.requests.try_recv() is .Err
+    app.probe(3000)
+    app.receive(3001, 0, "chat", true)
+    app.frame(3160)
+    assert app.requests.try_recv() is .Err && idle_reader(app.s)
+    app.probe(3161)
+    app.receive(3162, 5)
+    app.probe(6162)
+    app.receive(6163, 4)
+    app.probe(9163)
+    assert composer_ticket(app.s) == "send"
+    app.receive(9164, 6)
+    assert app.s.reader.pending && app.s.reader.history_cursor == 6 && composer_ticket(app.s).is_empty()
+    app.s.drafts[0].field.insert(" continues")
+    app.complete(6)
+    assert app.s.reader.reply is .Some(page) && page.cursor == 6 && page.lines[0].text == "External turn"
+    assert app.s.reader.history_cursor == 0 && !app.s.reader.scheduled
+    assert app.scene.focused() == focus && app.s.drafts[0].field.value() == "Draft continues"
+    app.s.drafts[0].field.apply(.Undo)
+    assert app.s.drafts[0].field.value() == "Draft"
+    assert app.requests.try_recv() is .Err
+}
+
+test "idle chat retires results when the current workspace or generation changes" {
+    for generation in [true, false] {
+        let app = idle_scene()
+        defer close_idle_scene(move app)
+        app.probe(3000)
+        if generation { app.s.generation += 1 }
+        else { app.s.navigation.workspaces[0].id = "another" }
+        app.receive(3001, 99)
+        assert app.requests.try_recv() is .Err && !app.s.reader.pending && app.s.reader.history_cursor == 0
+        assert app.s.reader.reply is .Some(page) && page.lines[0].text == "Previous"
+    }
+}
+
+test "idle chat drains probes before the next foreground navigation" {
+    let app = idle_scene()
+    defer close_idle_scene(move app)
+    app.probe(3000)
+    show_workspace(mut app.s, 0, .Some(0))
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.s, app.requests, app.replies, false, mut cmds)
+    assert app.requests.try_recv() is .Err && !app.s.reader.pending
+    app.receive(3001, 50)
+    read_views(mut app.s, app.requests, app.replies, true, mut cmds)
+    assert app.requests.try_recv() is .Ok(route) && route == "file:notes"
+    assert app.s.reader.pending && app.s.reader.history_cursor == 0
+}
+
+test "idle chat backs off on a failed check and ignores replies for a different tab" {
+    let app = idle_scene()
+    defer close_idle_scene(move app)
+    app.probe(3000)
+    app.receive(3001, 20, "chat", false, false)
+    app.frame(13000)
+    assert app.requests.try_recv() is .Err
+    app.probe(13001)
+    app.receive(13002, 33, "other")
+    assert app.requests.try_recv() is .Err && app.s.reader.history_cursor == 0
+    app.probe(23002)
+    app.receive(23003, 7)
+    app.complete(7, "chat", true)
+    assert app.s.reader.scheduled
+    app.frame(30000)
+    assert app.requests.try_recv() is .Err
+}
+
+test "idle chat defers while invisible or busy and discards a hidden window reply" {
+    let app = idle_scene()
+    defer close_idle_scene(move app)
+    app.frame(3000, false)
+    app.s.pulse.pending = true
+    app.frame(6000)
+    assert app.requests.try_recv() is .Err
+    app.s.pulse.pending = false
+    app.probe(6160)
+    assert app.replies.try_send(Reply { route: "@idle:chat", ok: true, through: 6 }) is .Ok
+    app.frame(6161, false)
+    assert !app.s.idle.pending && app.requests.try_recv() is .Err
+    assert app.s.reader.history_cursor == 0
+}
+
+test "idle chat refuses to roll back after the revision check gets ahead of a session read" {
+    let app = idle_scene()
+    defer close_idle_scene(move app)
+    app.probe(3000)
+    app.receive(3001, 8)
+    app.complete(7)
+    assert app.s.reader.scheduled && app.s.reader.history_cursor == 8
+    assert app.s.reader.reply is .Some(page) && page.cursor == 5 && page.lines[0].text == "Previous"
+    assert composer_ticket(app.s).is_empty()
+}
+
+test "idle chat refreshes the visible companion without moving keyboard focus out of a file" {
+    let app = idle_scene(true)
+    defer close_idle_scene(move app)
+    let focus = app.scene.focused()
+    let generation = app.s.generation
+    app.probe(3000, "main")
+    app.receive(3001, 7, "main")
+    assert reading_peer(app.s) && app.s.peer_load.pending
+    peer_refresh_frame(mut app.s, mut app.scene, app.requests, app.replies, 3002)
+    app.complete(7, "main")
+    let .Some(pair) = app.s.split else { assert false; return }
+    assert pair.peer.reply is .Some(page) && page.cursor == 7 && page.lines[0].text == "External turn"
+    assert app.s.reader.wanted == "file:beta" && app.s.generation == generation && app.scene.focused() == focus
+    assert app.s.drafts[0].field.value() == "Draft" && app.s.peer_refresh is .None
+}
+
+test "idle chat never polls files, archive pages, samples or active replies" {
+    for reason in ["file", "archive", "sample", "working", "offline", "scheduled"] {
+        let app = idle_scene()
+        defer close_idle_scene(move app)
+        if reason == "file" { app.s.reader.wanted = "file:notes" }
+        if reason == "archive" { app.s.navigation.workspaces[0].archived = true }
+        if reason == "sample" { app.s.demonstration = true }
+        if reason == "working" { app.s.reader.reply = .Some(Reply { route: "chat", ok: true, following: true }) }
+        if reason == "offline" { app.s.settings.server.connected = false }
+        if reason == "scheduled" { app.s.reader.scheduled = true }
+        app.frame(3000)
+        assert app.requests.try_recv() is .Err && !app.s.idle.pending
+    }
+}

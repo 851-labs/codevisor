@@ -9,6 +9,7 @@ import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
 import { frameFolder } from "./frame-locations.mjs"
 import { harnessPanel } from "./harness-panel.mjs"
+import { watchIdleChat } from "./idle-chat.mjs"
 import { readDetails } from "./info-panel.mjs"
 import { inspectorImages, installImageTab } from "./inspector-images.mjs"
 import { Inspector } from "./inspector.mjs"
@@ -306,6 +307,7 @@ async function openClient(
   })
   view.has_harnesses = !mode
   const bots = botDirectory(after, checkedRead, delivery)
+  const idle = frame ? undefined : watchIdleChat(routes, checkedRead)
   view.bot_access = true
   async function inspectChat(expected) {
     const latest = projectNavigation(after, await checkedRead("navigation"))
@@ -382,6 +384,7 @@ async function openClient(
     if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
     if (id === "@sidebar" && sidebar) return sidebar.poll()
+    if (idle && id.startsWith("@idle:")) return idle(id)
     if (!mode && (id === "@harnesses" || id === "@harness-refresh")) return harnesses.list(id)
     if (id === "@models-refresh" && mode === "interactive" && models) {
       if (!models().waiting) refresh()

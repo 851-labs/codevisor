@@ -51,6 +51,7 @@ struct State {
     sending: Option<Sending> = .None
     generation: u64 = 0
     pulse: SidebarPulse = SidebarPulse {}
+    idle: IdleChats = IdleChats {}
     navigation: Navigation = Navigation {}
     visits: SidebarHistory = SidebarHistory {}
     icons: Vec<ui.ImageId> = []

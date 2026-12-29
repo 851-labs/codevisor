@@ -6,6 +6,7 @@ import { finished } from "node:stream"
 import { activityTarget } from "./activity.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { historyRoute } from "./chat-history.mjs"
+import { idleTarget } from "./idle-chat.mjs"
 import { imageByteLimit } from "./image-input.mjs"
 import {
   copyResponse,
@@ -445,6 +446,7 @@ function jsonReply(reply, fallback) {
 function openRoute(route) {
   return (
     route === "@sidebar" ||
+    idleTarget(route) !== undefined ||
     route === "@bots" ||
     route === "@bot-choices" ||
     route === "@bot-portraits" ||
