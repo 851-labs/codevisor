@@ -1,0 +1,152 @@
+namespace codevisor
+
+priv fn change_button() -> ui.Id { info_key().child("changes").child("open") }
+
+priv fn change_dialog() -> ui.Id { ui.key("root").child("changes").child("sheet") }
+
+priv fn review_sample() -> DraftScene {
+    let s = info_session()
+    s.navigation.git_review = true
+    fill_details(mut s, WorkspaceDetails { project: "Garden", branch: "report" })
+    let app = DraftScene { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.step()
+    app.input(.Activate { id: change_button() })
+    app.step()
+    assert app.state.menu == .Changes
+    assert app.state.files_panel.read.wanted == "review:uncommitted:tree:1"
+    move app
+}
+
+priv fn sample_comparison() -> GitReview {
+    GitReview {
+        mode: "uncommitted", batch: 7, pages: 2
+        files: [
+            ChangedFile { path: "src/Cards.swift", status: "modified" }
+            ChangedFile { path: "提案.md", old_path: "draft.md", status: "renamed" }
+        ]
+        rows: [
+            ChangeLine { kind: "removed", before: 13, text: "old row" }
+            ChangeLine { kind: "added", after: 13, text: "new row" }
+        ]
+    }
+}
+
+priv fn DraftScene.return_comparison(mut app: DraftScene, move r: GitReview) {
+    let route = app.state.files_panel.read.wanted.clone()
+    let reply = Reply { route: move route, ok: true, review: .Some(move r) }
+    app.state.files_panel.read.reply = .Some(move reply)
+    finish_files(mut app.state.files_panel)
+    app.scene.invalidate()
+    app.step()
+}
+
+test "git review shows numbered changes and restores focus after dismissal" {
+    let app = review_sample()
+    app.return_comparison(sample_comparison())
+    let sheet = change_dialog()
+    assert app.scene.focused() == sheet.child("heading").child("done")
+    let lines = sheet.child("body").child("preview").child("lines-7-0-0")
+    let old = lines.child("line-0")
+    let next = lines.child("line-1")
+    assert declared_text(app.scene, old.child("before")) == "13"
+    assert declared_text(app.scene, old.child("sign")) == "−"
+    assert declared_text(app.scene, old.child("code")) == "old row"
+    assert declared_text(app.scene, next.child("after")) == "13"
+    assert declared_text(app.scene, next.child("sign")) == "+"
+    assert declared_text(app.scene, next.child("code")) == "new row"
+    assert app.scene.rect_of(old) is .Some(a) && app.scene.rect_of(next) is .Some(b) && a.y + a.h == b.y
+    app.input(.Key { key: .Escape })
+    app.step()
+    assert app.state.menu == .Closed && app.state.files_panel.changes.result is .None
+    assert app.scene.focused() == change_button()
+    assert app.state.files_panel.details is .Some && app.state.files_panel.read.wanted.is_empty()
+}
+
+test "git review paging and file selection stay scoped to the chosen comparison" {
+    let app = review_sample()
+    app.return_comparison(sample_comparison())
+    let sheet = change_dialog()
+    app.input(.Activate { id: sheet.child("summary").child("next") })
+    app.step()
+    assert app.state.files_panel.read.wanted == "review:uncommitted:tree:1:7:0:1"
+    let files = sheet.child("body").child("files-7")
+    assert app.scene.rect_of(files) is .Some
+    let next = sample_comparison()
+    next.page = 1
+    app.return_comparison(move next)
+    app.input(.Activate { id: files.child("file-1") })
+    assert app.state.files_panel.read.wanted == "review:uncommitted:tree:1:7:1:0"
+    let renamed = sample_comparison()
+    renamed.index = 1
+    renamed.rows = []
+    renamed.pages = 0
+    renamed.notice = "No text changes"
+    app.return_comparison(move renamed)
+    let preview = sheet.child("body").child("preview")
+    assert declared_text(app.scene, preview.child("heading").child("path")) == "draft.md → 提案.md"
+    assert declared_text(app.scene, preview.child("lines-7-1-0").child("status").child("notice")) == "No text changes"
+}
+
+test "git review changing modes discards an outstanding comparison and keeps the new route" {
+    let app = review_sample()
+    let p = change_dialog().child("modes-0")
+    app.state.files_panel.read.pending = true
+    app.input(.Activate { id: p.child("staged") })
+    assert app.state.files_panel.read.superseded
+    app.state.files_panel.read.reply = .Some(Reply { ok: true, route: "review:uncommitted:tree:1", review: .Some(sample_comparison()) })
+    finish_files(mut app.state.files_panel)
+    app.scene.invalidate()
+    assert app.state.files_panel.changes.result is .None
+    assert app.state.files_panel.read.wanted == "review:staged:tree:1"
+    app.state.files_panel.read.pending = false
+    app.return_comparison(sample_comparison())
+    assert app.state.files_panel.failed && app.state.files_panel.changes.result is .None
+    app.input(.Activate { id: change_dialog().child("heading").child("refresh") })
+    assert !app.state.files_panel.failed && app.state.files_panel.read.wanted == "review:staged:tree:1"
+}
+
+test "git review fails closed on wrong file, page or batch and keeps workspace shortcuts outside the dialog" {
+    for kind in 0..3 {
+        let app = review_sample()
+        app.return_comparison(sample_comparison())
+        app.input(.Activate { id: change_dialog().child("summary").child("next") })
+        let wrong = sample_comparison()
+        if kind == 1 { wrong.page = 1; wrong.index = 1 }
+        if kind == 2 { wrong.page = 1; wrong.batch = 8 }
+        app.return_comparison(move wrong)
+        assert app.state.files_panel.failed
+        assert app.scene.rect_of(change_dialog().child("body")) is .None
+        assert !dialog_allows(.Changes, .ToggleSidebar)
+        assert !dialog_allows(.Changes, .Settings { action: .Open })
+        assert dialog_allows(.Changes, .Poll)
+    }
+}
+
+test "git review requires an interactive verified checkout and never opens for bots" {
+    let s = info_session()
+    assert !can_review_changes(s)
+    s.navigation.git_review = true
+    assert can_review_changes(s)
+    s.navigation.connection = "read-only"
+    assert !can_review_changes(s)
+    s.navigation.connection = "interactive"
+    s.bots = true
+    assert !can_review_changes(s)
+    s.bots = false
+    s.demonstration = true
+    assert !can_review_changes(s)
+    s.demonstration = false
+    s.files_panel.root = "bot:test"
+    assert !can_review_changes(s)
+}
+
+test "git review closing in flight supersedes the response and preserves workspace details" {
+    let app = review_sample()
+    app.state.files_panel.read.pending = true
+    app.input(.Key { key: .Escape })
+    app.step()
+    assert app.state.menu == .Closed && app.state.files_panel.read.superseded
+    assert app.state.files_panel.read.wanted.is_empty()
+    assert app.state.files_panel.details is .Some(info) && info.project == "Garden"
+}

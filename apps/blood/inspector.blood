@@ -13,6 +13,7 @@ struct FilesPanel {
     root: str = ""
     section: Section = .Info
     harness: bool = false
+    changes: ChangePanel = ChangePanel {}
     details: Option<WorkspaceDetails> = .None
     strip: Option<StripPosition> = .None
     press: Option<StripPress> = .None
@@ -45,7 +46,7 @@ priv fn selected_root(s: State) -> str {
     ""
 }
 
-priv fn want(mut p: FilesPanel, route: str) {
+fn want(mut p: FilesPanel, route: str) {
     p.motion.reading = .None
     p.read.superseded = p.read.pending
     p.read.wanted = route.clone()
@@ -77,6 +78,7 @@ fn sync_files(mut s: State) {
 fn reload_files(mut p: FilesPanel) {
     if !p.visible || p.root.is_empty() { return }
     p.details = .None
+    p.changes = ChangePanel {}
     let route = match active_section(p) {
         .Info => "info:${p.root}"
         .Links => "links:${p.root}"
@@ -108,6 +110,7 @@ fn sync_inspector(mut s: State) {
     if !visible {
         s.files_panel.press = .None
         s.files_panel.details = .None
+        s.files_panel.changes = ChangePanel {}
         clear_tree_focus(mut s.files_panel)
         want(mut s.files_panel, "")
     } else {
@@ -160,7 +163,9 @@ fn finish_files(mut p: FilesPanel) {
         return
     }
     if p.visible {
-        if reply.ok && active_section(p) == .Info && reply.details is .Some(details) && !details.project.is_empty() {
+        if reply.route.starts_with("review:") {
+            finish_changes(mut p, reply)
+        } else if reply.ok && active_section(p) == .Info && reply.details is .Some(details) && !details.project.is_empty() {
             p.details = .Some(details.clone())
         } else if reply.ok && (p.section == .Media || p.section == .Links) {
             p.gallery = reply.entries.clone()

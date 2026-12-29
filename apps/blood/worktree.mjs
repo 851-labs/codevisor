@@ -8,6 +8,7 @@ import { cloneHttp } from "./clone-http.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
 import { frameFolder } from "./frame-locations.mjs"
+import { gitReview } from "./git-review.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
 import { readDetails } from "./info-panel.mjs"
 import { inspectorImages, installImageTab } from "./inspector-images.mjs"
@@ -295,6 +296,8 @@ async function openClient(
   view.has_harnesses = !mode
   const bots = botDirectory(after, checkedRead, delivery)
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
+  const changes = live && !browsing && !frame ? gitReview(inspector, after, checkedRead) : undefined
+  if (changes) view.git_review = true
   view.bot_access = true
   async function inspectChat(expected) {
     const latest = projectNavigation(after, await checkedRead("navigation"))
@@ -366,6 +369,7 @@ async function openClient(
       if (!expected) throw new Error("Archived tab unavailable")
       return readArchive(expected, after, checkedRead)
     }
+    if (changes && id.startsWith("review:")) return changes(id)
     if (id === "@bot-choices") return bots.choices()
     if (id === "@bot-portraits") return bots.portraits()
     if (id.startsWith("@bot-jump:")) return bots.jump(id.slice("@bot-jump:".length))

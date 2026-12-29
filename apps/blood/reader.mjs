@@ -6,6 +6,7 @@ import { finished } from "node:stream"
 import { activityTarget } from "./activity.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { historyRoute } from "./chat-history.mjs"
+import { reviewRoute } from "./git-review.mjs"
 import { idleTarget } from "./idle-chat.mjs"
 import { imageByteLimit } from "./image-input.mjs"
 import {
@@ -453,6 +454,7 @@ function jsonReply(reply, fallback) {
 function openRoute(route) {
   return (
     route === "@sidebar" ||
+    reviewRoute(route) ||
     /^@skills:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
     idleTarget(route) !== undefined ||
     route === "@bots" ||
