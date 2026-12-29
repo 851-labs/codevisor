@@ -3,7 +3,15 @@ import { test } from "node:test"
 
 import { archiveViews, readArchive } from "./archives.mjs"
 import { conversation } from "./conversation.mjs"
-import { chat, createdAt, later, messageId, sessionId, setSession } from "./delivery-fixture.mjs"
+import {
+  mirrorTranscript,
+  chat,
+  createdAt,
+  later,
+  messageId,
+  sessionId,
+  setSession
+} from "./delivery-fixture.mjs"
 
 const info = { kind: "local", id: "local", machineId: "mac" }
 const archived = { isArchived: true, archivedAt: later }
@@ -337,9 +345,9 @@ test("archive reads keep settled text and inert badges while the live guard stil
         '">Ready</codevisor-quote> now',
       attachments: [image]
     },
-    { ...answer, phase: "analysis" },
-    { ...answer, isGenerating: true },
-    { ...answer, text: "<codevisor-event>hidden" },
+    { ...answer, id: "analysis", phase: "analysis" },
+    { ...answer, id: "draft", isGenerating: true },
+    { ...answer, id: "event", text: "<codevisor-event>hidden" },
     {
       ...answer,
       apps: [app],
@@ -348,6 +356,7 @@ test("archive reads keep settled text and inert badges while the live guard stil
       endedAt: later
     }
   ]
+  mirrorTranscript(detail)
   const { get, reads } = reader(page)
   const reply = await readArchive(expected, info, get)
 

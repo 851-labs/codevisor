@@ -157,8 +157,20 @@ function registeredProject(id, folderPath, isScratch) {
 function capabilities(id) {
   const harness = { id, name: "Local", readiness: { state: "ready" } }
   const configOptions = [
-    { id: "model", category: "model", currentValue: "large", options: [{ value: "large" }] },
-    { id: "effort", category: "thought_level", currentValue: "high", options: [{ value: "high" }] }
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      currentValue: "large",
+      options: [{ value: "large", name: "large" }]
+    },
+    {
+      id: "effort",
+      name: "Effort",
+      category: "thought_level",
+      currentValue: "high",
+      options: [{ value: "high", name: "high" }]
+    }
   ]
   return { harnesses: [{ harness, configOptions }] }
 }

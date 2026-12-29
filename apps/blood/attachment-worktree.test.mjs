@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { createdAt, sessionId } from "./delivery-fixture.mjs"
+import { mirrorTranscript, createdAt, sessionId } from "./delivery-fixture.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { submission } from "./reader.mjs"
 import { selection } from "./staging.mjs"
@@ -65,6 +65,7 @@ test("the worktree bridge sends the selected versions exactly once and recognize
     text: "",
     attachments: prompt.attachments
   })
+  mirrorTranscript(detail)
   detail.eventCursor++
   const echo = await client.open(sessionId)
   assert.equal(echo.confirmed, page.ticket)

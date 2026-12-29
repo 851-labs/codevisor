@@ -287,6 +287,110 @@ test("only the latest option snapshot can verify the selected model and settings
   }
 })
 
+test("model settings bind defaults and saved choices by exact ID without exposing values", () => {
+  const page = chat()
+  const baseline = resolve(page)
+  const { configOptions } = page.detail.stateUpdates[0]
+  const style = option("style", "model_config", "brief", "full")
+  configOptions.push(style)
+  const defaults = resolve(page)
+  assert.equal(defaults?.sessionId, sessionId)
+  assert.notEqual(defaults.configuration, baseline.configuration)
+
+  const format = option("format", "model_config", "fine / 詳細", "plain")
+  format.options = [{ group: "detail", name: "Detail", options: format.options }]
+  configOptions.push(format)
+  const grouped = resolve(page)
+  assert.equal(grouped?.sessionId, sessionId)
+  assert.notEqual(grouped.configuration, defaults.configuration)
+  assert.doesNotMatch(JSON.stringify(grouped), /style|brief|format|詳細/)
+
+  configOptions.reverse()
+  style.name = "Response style"
+  style.options.reverse()
+  assert.deepEqual(resolve(page), grouped)
+  style.currentValue = "full"
+  const changed = resolve(page)
+  assert.notEqual(changed.configuration, grouped.configuration)
+  select(page, "style", "full")
+  const saved = resolve(page)
+  assert.notEqual(saved.configuration, changed.configuration)
+
+  page.detail.session.configSelections.style = "brief"
+  assert.equal(resolve(page), undefined)
+  page.navigation.sessions[0].configSelections.style = "brief"
+  assert.equal(resolve(page), undefined)
+})
+
+test("provider IDs keep their model, effort, speed and mode roles", () => {
+  const page = chat()
+  const { configOptions } = page.detail.stateUpdates[0]
+  const [model, effort, speed] = configOptions
+  model.id = "engine"
+  effort.id = "budget"
+  speed.id = "tier"
+  const mode = option("permissions", "mode", "agent", "plan")
+  configOptions.push(mode)
+  setSession(page, {
+    configSelections: { engine: "gpt-5.4", budget: "high", tier: "standard" }
+  })
+  const target = resolve(page)
+  assert.equal(target?.sessionId, sessionId)
+
+  mode.currentValue = "plan"
+  assert.equal(resolve(page), undefined)
+  mode.currentValue = "agent"
+  speed.category = "model_config"
+  assert.notEqual(resolve(page).configuration, target.configuration)
+})
+
+test("settings cannot come from a conflicting session, harness or incomplete update", () => {
+  rejectChanges(
+    (page) => page.detail.stateUpdates[0],
+    [
+      { sessionId: "other" },
+      { serverId: "remote" },
+      { agentSessionId: "different-thread" },
+      { harnessId: "pi" },
+      { harnessAccountId: "different-account" },
+      { status: "pending" },
+      { disabled: true }
+    ]
+  )
+})
+
+test("every extra field must be a safe, unambiguous select in the latest snapshot", () => {
+  const style = option("style", "model_config", "brief", "full")
+  const [selected, other] = style.options
+  const group = { group: "first", name: "First", options: [selected] }
+  for (const extra of [
+    [style, style],
+    [{ ...style, id: "constructor" }],
+    [{ ...style, id: "reasoning" }],
+    [{ ...style, id: "mode" }],
+    [{ ...style, id: "style\u200b" }],
+    [{ ...style, category: undefined }],
+    [{ ...style, category: "model" }],
+    [{ ...style, category: "thought_level" }],
+    [{ ...style, category: "speed" }],
+    [option("mode", "mode", "agent", "plan"), option("access", "mode", "agent", "plan")],
+    [{ ...style, type: "boolean" }],
+    [{ ...style, blocked: true }],
+    [{ ...style, status: "pending" }],
+    [{ ...style, hidden: true }],
+    [{ ...style, currentValue: "missing" }],
+    [{ ...style, options: [other, group] }],
+    [{ ...style, options: [{ ...selected, disabled: true }] }],
+    [{ ...style, options: [{ ...group, enabled: false }] }],
+    [{ ...style, options: [group, { ...group, group: "second" }] }],
+    Array.from({ length: 16 }, (_, i) => ({ ...style, id: "setting-" + i }))
+  ]) {
+    const page = chat()
+    page.detail.stateUpdates[0].configOptions.push(...extra)
+    assert.equal(resolve(page), undefined, JSON.stringify(extra))
+  }
+})
+
 test("a new default model changes the destination even when there are no saved choices", () => {
   const page = worktreeChat()
   const target = resolve(page)

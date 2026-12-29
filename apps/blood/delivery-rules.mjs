@@ -3,6 +3,8 @@ import { realpathSync, statSync } from "node:fs"
 import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
+import { settledTranscript } from "./delivery-turn.mjs"
+import { availableParameters, selectFields } from "./model-catalog.mjs"
 import { validId } from "./records.mjs"
 
 export function checkoutIdentity(path) {
@@ -35,17 +37,12 @@ export function chatMembership(expected, navigation) {
 
 export function destination(expected, navigation, detail) {
   const membership = chatMembership(expected, navigation)
-  if (!membership || !record(detail)) return undefined
+  if (!membership) return undefined
   const { project, checkout, pane, summary } = membership
-  const session = detail.session
-  if (!readyChat(expected, checkout, summary)) return undefined
-  if (!readyChat(expected, checkout, session)) return undefined
-  if (!sameAgent(summary, session, navigation.sessions)) return undefined
-  if (!settled(detail)) return undefined
-
-  const configuration = currentConfiguration(summary, session, detail.stateUpdates)
-  if (!configuration) return undefined
-
+  const configuration = settledConfiguration(expected, membership, detail)
+  if (!configuration || agentStatus(summary, detail.session, navigation.sessions) !== "current")
+    return undefined
+  const { session } = detail
   return {
     sessionId: session.id,
     projectCreated: project.createdAt,
@@ -56,6 +53,18 @@ export function destination(expected, navigation, detail) {
     harnessId: session.harnessId,
     configuration
   }
+}
+
+export function waitingForAgent(expected, membership, navigation, detail) {
+  if (membership?.summary.agentSessionId !== "") return false
+  if (!settledConfiguration(expected, membership, detail)) return false
+  return agentStatus(membership.summary, detail.session, navigation.sessions) === "connecting"
+}
+
+function settledConfiguration(expected, { checkout, summary }, detail) {
+  if (!record(detail) || !readyChat(expected, checkout, summary)) return undefined
+  if (!readyChat(expected, checkout, detail.session) || !settled(detail)) return undefined
+  return currentConfiguration(summary, detail.session, detail.stateUpdates)
 }
 
 export function accepted(receipt, sessionId, messageId) {
@@ -223,29 +232,27 @@ function unblocked(state) {
   )
 }
 
-function sameAgent(summary, session, sessions) {
+function agentStatus(summary, session, sessions) {
   const { harnessId, harnessAccountId, agentSessionId } = session
-  if (!builtInHarnesses.has(harnessId) || summary.harnessId !== harnessId) return false
-  if (harnessAccountId !== undefined && !validId(harnessAccountId)) return false
-  if (summary.harnessAccountId !== harnessAccountId) return false
-  if (!validId(agentSessionId) || summary.agentSessionId !== agentSessionId) return false
+  if (!builtInHarnesses.has(harnessId) || summary.harnessId !== harnessId) return undefined
+  if (harnessAccountId !== undefined && !validId(harnessAccountId)) return undefined
+  if (summary.harnessAccountId !== harnessAccountId || !validId(agentSessionId)) return undefined
   const usesAgent = (row) =>
     row?.serverId === session.serverId && row.agentSessionId === agentSessionId
-  return only(sessions, usesAgent) === summary
+  if (summary.agentSessionId === "" && !sessions.some(usesAgent)) return "connecting"
+  if (only(sessions, usesAgent) === summary) return "current"
+  return undefined
 }
 
 function settled(detail) {
-  if (!available(detail) || !unblocked(detail) || !off(detail.hasNewer)) return false
+  if (!available(detail) || !unblocked(detail) || detail.hasNewer !== false) return false
   if (!Array.isArray(detail.promptQueue) || detail.promptQueue.length) return false
   if (detail.goal != null && !finishedGoal(detail.goal)) return false
   if (!all(detail.backgroundTasks, finishedTask)) return false
-  if (!all(detail.setupActivities, finishedSetup)) return false
+  if (!Array.isArray(detail.setupActivities)) return false
+  if (!detail.setupActivities.every(finishedSetup)) return false
 
-  const { items, conversation } = detail
-  if (!Array.isArray(items) || !Array.isArray(conversation)) return false
-  if (items.length !== conversation.length) return false
-  if (!items.every((item, i) => settledItem(item, conversation[i], detail.session.id))) return false
-  return finalAnswer(items.at(-1))
+  return settledTranscript(detail)
 }
 
 function all(rows, predicate) {
@@ -265,73 +272,66 @@ function finishedSetup(activity) {
   return local && activity.state === "completed"
 }
 
-function resolved(answer) {
-  return ["answered", "cancelled", "autoResolved", "replied"].includes(answer?.outcome)
-}
-
-function settledItem(item, message, sessionId) {
-  if (item?.sessionId !== sessionId || !record(message)) return false
-  if (message.sessionId != null && message.sessionId !== sessionId) return false
-  if (!validId(item.id) || item.id !== message.id) return false
-  if (!["user", "assistant"].includes(item.role) || item.role !== message.role) return false
-  if (typeof item.text !== "string" || item.text !== message.text) return false
-  if (item.isGenerating !== false || message.isGenerating !== false) return false
-  if (item.compaction === "started" || !all(item.setupRequests, resolved)) return false
-  if (!all(item.interactions, (interaction) => resolved(interaction?.answer))) return false
-  return all(item.pluginSetups, (setup) => setup?.state === "connected")
-}
-
-function finalAnswer(item) {
-  return (
-    item?.role === "assistant" &&
-    item.origin == null &&
-    item.compaction == null &&
-    item.stopKind == null &&
-    (item.phase == null || item.phase === "final") &&
-    item.text.trim().length > 0
-  )
-}
-
 function currentConfiguration(summary, session, updates) {
   if (!Array.isArray(updates)) return undefined
-  if (!updates.every((row) => knownUpdates.has(row?.sessionUpdate))) return undefined
+  if (!updates.every((row) => validSessionUpdate(row, session))) return undefined
 
   const latest = updates.findLast((row) => row.sessionUpdate === "config_option_update")
   const mode = updates.findLast((row) => row.sessionUpdate === "current_mode_update")
   if (mode && !validId(mode.currentModeId)) return undefined
 
   const fields = selectedFields(latest?.configOptions)
-  if (!fields) return undefined
-  const matches = savedChoicesMatch(fields, summary.configSelections, session.configSelections)
-  if (!matches) return undefined
+  if (!fields || !savedChoicesMatch(fields, summary.configSelections, session.configSelections))
+    return undefined
 
-  const selectedMode = fields.get("mode")
-  if (mode && selectedMode && selectedMode.currentValue !== mode.currentModeId) return undefined
+  const selectedMode = fields.find((field) => field.role === "mode")
+  if (mode && selectedMode && selectedMode.current !== mode.currentModeId) return undefined
 
   return configurationFingerprint(session, fields, mode?.currentModeId)
 }
 
+function validSessionUpdate(row, session) {
+  if (!knownUpdates.has(row?.sessionUpdate) || !available(row) || row.status !== undefined)
+    return false
+  if (row.sessionId !== undefined && row.sessionId !== session.id) return false
+  const keys = ["serverId", "harnessId", "harnessAccountId", "agentSessionId"]
+  return keys.every((key) => row[key] === undefined || row[key] === session[key])
+}
+
 function configurationFingerprint(session, fields, mode) {
-  const choices = []
-  for (const category of [...fields.keys()].toSorted((a, b) => a.localeCompare(b, "en"))) {
-    const { id, currentValue } = fields.get(category)
-    choices.push([id, currentValue, Object.hasOwn(session.configSelections ?? {}, id)])
-  }
+  const saved = session.configSelections ?? {}
+  const ordered = fields.toSorted((a, b) => (a.id < b.id ? -1 : 1))
+  const choices = ordered.map(({ id, role, current }) => {
+    return [id, role, current, Object.hasOwn(saved, id)]
+  })
   const binding = [session.harnessAccountId ?? null, mode ?? null, choices]
   return createHash("sha256").update(JSON.stringify(binding)).digest("hex")
 }
 
 function selectedFields(options) {
-  if (!Array.isArray(options)) return undefined
-  const fields = new Map()
-  for (const option of options) {
-    const category = categories.get(option?.id)
-    if (!category || fields.has(category) || !available(option)) return undefined
-    if (option.category != null && option.category !== category) return undefined
-    if (!token(option.currentValue) || !offered(option)) return undefined
-    fields.set(category, option)
+  if (!Array.isArray(options) || !options.every(validOption)) return undefined
+  const fields = selectFields(options).filter(({ role }) => role !== "parameter")
+  for (const { field, current, speed } of availableParameters(options)) {
+    fields.push({ id: field, current, role: speed ? "speed" : "model_config" })
   }
-  return fields.has("model") ? fields : undefined
+  if (fields.length !== options.length || fields.some(({ current }) => !current)) return undefined
+
+  const roles = fields.map(({ role }) => role).filter((role) => role !== "model_config")
+  if (!roles.includes("model") || new Set(roles).size !== roles.length) return undefined
+  return fields
+}
+
+function validOption(option) {
+  if (!record(option) || !visibleOption(option) || !offered(option)) return false
+  const expected = categories.get(option.id)
+  if (expected) return option.category === undefined || option.category === expected
+  return knownCategories.has(option.category)
+}
+
+function visibleOption(option) {
+  if (option.status !== undefined || option.state !== undefined) return false
+  if (typeof option.name !== "string" || !available(option) || !off(option.hidden)) return false
+  return option.visible === undefined || option.visible === true
 }
 
 function offered({ currentValue, options }) {
@@ -343,26 +343,25 @@ function offered({ currentValue, options }) {
   }
   if (!choices.every(simpleChoice)) return false
   const selected = only(choices, (choice) => choice.value === currentValue)
-  return selected !== undefined && available(selected)
+  return selected !== undefined && visibleOption(selected)
 }
 
 function choiceGroup(group) {
-  if (!token(group?.group) || !available(group)) return false
+  if (!token(group?.group) || !visibleOption(group)) return false
   return group.value === undefined && Array.isArray(group.options)
 }
 
 function simpleChoice(choice) {
-  if (typeof choice?.value !== "string") return false
+  if (typeof choice?.value !== "string" || typeof choice.name !== "string") return false
   return choice.group === undefined && choice.options === undefined
 }
 
-function savedChoicesMatch(fields, saved = {}, current = {}) {
-  if (!record(saved) || !record(current)) return false
-  if (Object.keys(saved).length !== Object.keys(current).length) return false
-  return Object.entries(saved).every(([id, value]) => {
-    const field = fields.get(categories.get(id))
-    return field?.id === id && field.currentValue === value && current[id] === value
-  })
+function savedChoicesMatch(fields, saved, current) {
+  if (saved === undefined) return current === undefined
+  if (!record(saved) || !isDeepStrictEqual(saved, current)) return false
+  return Object.entries(saved).every(([id, value]) =>
+    fields.some((field) => field.id === id && field.current === value)
+  )
 }
 
 const sandboxLabels = new Set([
@@ -377,13 +376,14 @@ const knownUpdates = new Set([
 ])
 const categories = new Map([
   ["model", "model"],
+  ["mode", "mode"],
+  ["speed", "speed"],
   ["effort", "thought_level"],
   ["thought_level", "thought_level"],
   ["reasoning_effort", "thought_level"],
-  ["reasoning", "thought_level"],
-  ["mode", "mode"],
-  ["speed", "speed"]
+  ["reasoning", "thought_level"]
 ])
+const knownCategories = new Set([...categories.values(), "model_config"])
 
 const builtInHarnesses = new Set([
   "amp",
@@ -477,7 +477,7 @@ export function botDestination(owner, { bots, navigation }, detail) {
   const session = detail === undefined ? summary : detail.session
   if (!activeChat(route, checkout, summary) || !activeChat(route, checkout, session))
     return undefined
-  if (!sameAgent(summary, session, sessions)) return undefined
+  if (agentStatus(summary, session, sessions) !== "current") return undefined
   if (!isDeepStrictEqual(summary.configSelections, session.configSelections)) return undefined
   const settings = session.configSelections ?? {}
   if (!record(settings) || !Object.values(settings).every(token)) return undefined
