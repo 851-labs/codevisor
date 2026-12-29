@@ -233,7 +233,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
 }
 
 fn Reply.updating(page: Reply) -> bool {
-    page.following || page.question is .Some || !page.question_status.is_empty()
+    page.following || !page.prompts.is_empty() || page.question is .Some || !page.question_status.is_empty()
 }
 
 fn initial_chat_poll(s: State) -> bool {

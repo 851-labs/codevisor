@@ -378,3 +378,21 @@ test "a verified peer can end polling on an unchanged transcript cursor when its
     let .Some(pair) = app.state.split else { assert false; return }
     assert pair.peer.reply is .Some(page) && !page.following
 }
+
+test "a peer queue arriving on the same cursor survives a missed queue read and drains" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    app.frame(0)
+    app.frame(1100)
+    app.expect_read()
+    let queued = peer_snapshot(7, true, "Working")
+    queued.prompts = [QueuedPrompt { id: "incoming", text: "Recheck" }]
+    app.complete(move queued)
+    assert app.state.split is .Some(pair) && pair.peer.reply is .Some(page) && page.prompts.len() == 1
+    app.frame(2200)
+    app.frame(3300)
+    app.expect_read()
+    app.complete(peer_snapshot(7, true, "Working"))
+    assert app.state.split is .Some(pair) && pair.peer.reply is .Some(page) && page.prompts.is_empty()
+    assert app.scene.focused() == source_editor_id(app.state).child("input")
+}

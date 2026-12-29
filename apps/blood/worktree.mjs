@@ -2,6 +2,7 @@ import { activityTarget, readActivity } from "./activity.mjs"
 import { archiveViews, readArchive } from "./archives.mjs"
 import { botSetup } from "./bot-setup.mjs"
 import { botDirectory } from "./bots.mjs"
+import { chatPage } from "./chat-page.mjs"
 import { cloneHttp } from "./clone-http.mjs"
 import { conversation } from "./conversation.mjs"
 import { discoverModels } from "./discovery.mjs"
@@ -414,34 +415,21 @@ async function openClient(
       return inspector.document(expected, file)
     }
     const page = await read(record.port, "sessions/" + id)
-    await checkMachine()
-    const reply = conversation(expected, page, { streaming: live && !detail })
     if (detail) {
+      await checkMachine()
+      const reply = conversation(expected, page)
       const result = await readActivity(detail, reply, (path) =>
         read(record.port, path, 4 * 1024 * 1024)
       )
       await checkMachine()
       return result
     }
-    if (delivery) {
-      reply.confirmed = await delivery.reconcile(expected, page, async (cursor) => {
-        const older = await read(
-          record.port,
-          "sessions/" + id + "/transcript?limit=64&before=" + cursor
-        )
-        await checkMachine()
-        return older
-      })
-      if (reply.lines.at(-1)?.streaming && !delivery.currentSnapshot(expected, page))
-        reply.lines = conversation(expected, page).lines
-      reply.edited = delivery.edited(expected)
-      reply.withdrawn = delivery.withdrawn(expected)
-      Object.assign(reply, actions.questions.offer(expected, listing, page))
-      Object.assign(reply, delivery.offers(expected, listing, page))
-      reply.following = delivery.following(expected, listing, page)
-      reply.cursor =
-        Number.isSafeInteger(page.eventCursor) && page.eventCursor > 0 ? page.eventCursor : 0
-    }
+    const reply = await chatPage(expected, listing, page, {
+      actions,
+      frame,
+      read: (path) => read(record.port, path),
+      checkMachine
+    })
     pictures.offer(expected, page, reply)
     return { ...reply, links: inspector.links(expected, reply.lines) }
   }

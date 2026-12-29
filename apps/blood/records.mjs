@@ -83,3 +83,14 @@ function ownsDatabase(folder, port, record) {
     sameBoot(port, owner) && owner.databasePath === join(folder, name) && owner.appOwned === false
   )
 }
+
+const timestampLimit = 64
+const isoTime =
+  /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i
+
+export function timestamp(value) {
+  if (typeof value !== "string" || value.length > timestampLimit) return false
+  const day = isoTime.exec(value)?.[1]
+  if (!day || !Number.isFinite(Date.parse(value))) return false
+  return new Date(day).toISOString().startsWith(day)
+}

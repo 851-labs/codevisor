@@ -140,12 +140,27 @@ priv fn history_clearance(reply: Reply, pending: bool, bots: bool) -> f32 {
     80.0
 }
 
-fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: ui.Insets = ui.Insets {}) {
+@derive(Copy) struct HistoryInsets {
+    top: f32 = 0.0
+    bottom: f32 = 0.0
+    docked_queue: bool = false
+    search: f32 = 0.0
+    outside: f32 = 0.0
+}
+
+fn stacked_history(dock: Option<ChatDock>) -> HistoryInsets {
+    let .Some(d) = dock else { return HistoryInsets {} }
+    let outside = composer_height(d.layout) + d.bottom + d.queue_space()
+    HistoryInsets { outside, docked_queue: d.queue > 0.0 }
+}
+
+fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: HistoryInsets = HistoryInsets {}) {
     let width = transcript_width(available)
     let draft = pane_draft(s, reply.route)
     let pending = draft is .Some(i) && (draft != s.active_draft || editable(s, draft, .None)) &&
-        s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
-    let padding = history_padding(s, reply.route, available, inset, history_clearance(reply, pending, s.bots), v.height())
+        s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request) && !queued_echo(reply, out)
+    let clearance = history_clearance(reply, pending, s.bots)
+    let padding = history_padding(s, reply.route, available, inset, clearance, v.height())
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(available), h: .Fill, pad: padding }) { mut v =>
         if s.bots && !s.directory.thread.is_empty() && !reply.before.is_empty() {
             thread_earlier(s, reply, mut v)
@@ -175,6 +190,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: u
                 } else { message_row(s, mut v, line, width, reply.route, i) }
             }
         }
+        waiting_prompts(reply, s.colors, width, mut v)
         if pending && draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
             outgoing_row(s, mut v, out, i, width, reply.lines.is_empty())
         }
@@ -189,6 +205,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: u
             if s.bots { typing_bubble(s.colors, mut v, s.pulse.reduced) }
             else { working_label(s, mut v, follower) }
         }
+        if !inset.docked_queue && !s.bots { inline_queue(s.colors, reply, width, mut v) }
     }
 }
 
@@ -207,22 +224,25 @@ fn has_messages(s: State, reply: Reply) -> bool {
     !reply.lines.is_empty() || reply.updating() || (s.active_draft is .Some(i) && s.drafts[i].delivery is .Some)
 }
 
-fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: ui.Insets = ui.Insets {}, tight: bool = false) {
+fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: HistoryInsets = HistoryInsets {}, tight: bool = false) {
     v.stack("messages", ui.Box { w: .Fixed(available), h: .Fill }) { mut v =>
-        history(mut v, reply, available, s, inset)
+        let search = if !tight && find_open(s) { CHAT_FIND_SPACE } else { 0.0 }
+        history(mut v, reply, available, s, HistoryInsets { search, ..inset })
         chat_jump_button(s, mut v, reply.route, inset.bottom, tight)
         chat_find_bar(s, available, mut v, inset.top, s.find.closing, tight)
     }
 }
 
-priv fn history_padding(s: State, route: str, available: f32, inset: ui.Insets, space: f32, height: f32) -> ui.Insets {
+priv fn history_padding(s: State, route: str, available: f32, inset: HistoryInsets, space: f32, height: f32) -> ui.Insets {
     let gutter = (available - transcript_width(available)) * 0.5
     let clearance = space
-    if inset.top == PANE_HEADER {
-        let room = pane_room(s, height, route != s.reader.wanted) - inset.bottom
+    let start = 28.0f32
+    if inset.top > 0.0 || inset.outside > 0.0 {
+        let room = pane_room(s, height, route != s.reader.wanted) - inset.bottom - inset.outside - inset.search
         clearance = std.num.min(clearance, ui.nonneg_f32(room - CHAT_MIN_READING))
+        if room < 120.0 { start = std.num.max(start, inset.search) }
     }
-    ui.Insets { left: gutter, right: gutter, top: inset.top + 28.0, bottom: inset.bottom + clearance }
+    ui.Insets { left: gutter, right: gutter, top: inset.top + start, bottom: inset.bottom + clearance }
 }
 
 fn selected_history(s: State) -> bool {
@@ -231,7 +251,7 @@ fn selected_history(s: State) -> bool {
     reply.ok && reply.route == s.reader.wanted && has_messages(s, reply)
 }
 
-fn selected_messages(s: State, available: f32, mut v: ui.View<Msg>, inset: ui.Insets = ui.Insets {}, tight: bool = false) {
+fn selected_messages(s: State, available: f32, mut v: ui.View<Msg>, inset: HistoryInsets = HistoryInsets {}, tight: bool = false) {
     if s.reader.reply is .Some(reply) {
         messages(s, reply, available, mut v, inset, tight)
         return
@@ -250,14 +270,16 @@ fn selected_messages(s: State, available: f32, mut v: ui.View<Msg>, inset: ui.In
 
 fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
     let width = transcript_width(available)
+    let active = !is_archive(s) && (accepted_launch(s) is .Some || (s.reader.reply is .Some(reply) && reply.ok))
+    let dock: Option<ChatDock> = if active { chat_dock_layout(s, s.reader.wanted, width, mut v) } else { .None }
     if selected_history(s) {
-        selected_messages(s, available, mut v)
+        selected_messages(s, available, mut v, stacked_history(dock))
     } else {
         s.load_delay.chat_status(s, mut v)
     }
-    if !is_archive(s) && (accepted_launch(s) is .Some || (s.reader.reply is .Some(reply) && reply.ok)) {
+    if active {
         if !s.link_target.is_empty() { link_actions(s, mut v, s.link_target, width) }
-        chat_dock(s, s.reader.wanted, width, mut v)
+        chat_dock(s, s.reader.wanted, dock, mut v)
     }
 }
 

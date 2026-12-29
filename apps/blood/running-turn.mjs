@@ -15,7 +15,7 @@ import {
   unblocked
 } from "./delivery-rules.mjs"
 import { off } from "./initial-chat.mjs"
-import { validId } from "./records.mjs"
+import { timestamp, validId } from "./records.mjs"
 
 export function runningTurn(route, navigation, detail) {
   const membership = chatMembership(route, navigation)
@@ -224,17 +224,6 @@ function sameStart(item, summary, session) {
 
 function atOrAfter(value, start) {
   return timestamp(value) && Date.parse(value) >= Date.parse(start)
-}
-
-const timestampLimit = 64
-const isoTime =
-  /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i
-
-function timestamp(value) {
-  if (typeof value !== "string" || value.length > timestampLimit) return false
-  const day = isoTime.exec(value)?.[1]
-  if (!day || !Number.isFinite(Date.parse(value))) return false
-  return new Date(day).toISOString().startsWith(day)
 }
 
 function fingerprint(route, { project, checkout, pane, summary }, location, configuration, item) {

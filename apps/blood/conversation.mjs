@@ -20,12 +20,12 @@ const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 const sessionFields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
 const archiveFields = ["archivedAt", "agentSessionId", "harnessId", "harnessAccountId", "origin"]
 
-export function conversation(expected, page, { streaming = false } = {}) {
+export function conversation(expected, page, { streaming = false, reserved = 0 } = {}) {
   const session = verifiedSession(expected, page)
   if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
 
   const answer = streamingAnswer(page, streaming)
-  const { rows, truncated } = settledRows(page, "live", answer)
+  const { rows, truncated } = settledRows(page, "live", answer, reserved)
   bindQuotes(rows)
   const lines = rows.map(({ line }) => line)
   if (answer) lines.push(answer.line)
@@ -100,11 +100,11 @@ function hasHiddenPrefix(text, minimum = 0) {
   )
 }
 
-function settledRows(page, mode, answer) {
+function settledRows(page, mode, answer, reserved = 0) {
   const rows = []
   let truncated = false
   let budget = textBudget - (answer?.bytes ?? 0)
-  let available = readerLimit - envelopeReserve - wireSize(page.session.id)
+  let available = readerLimit - envelopeReserve - reserved - wireSize(page.session.id)
   let links = 0
   if (answer) available -= wireSize(answer.line)
 
@@ -193,6 +193,17 @@ function displayedAnswer(raw, bytes, mode, budget) {
   const canClip = extended && budget > noticeBytes && text.trim() !== ""
   if (canClip && Buffer.byteLength(text) > budget) return answerPreview(text, budget)
   return { text, quotes: [] }
+}
+
+export function queueText(row) {
+  const { origin, ...source } = row
+  if (origin !== undefined && origin !== "user") return undefined
+  if (!publicSource(source, "user") || !readable({ ...source, role: "user" })) return undefined
+  if (/[\p{Bidi_Control}]/u.test(row.text) || /(?!\r\n|[\n\t])\p{Cc}/u.test(row.text))
+    return undefined
+  const item = userPrompt(row.text, true)
+  if (!item || hiddenAnswer(item.text, settledPrefix)) return undefined
+  return item.text
 }
 
 function userPrompt(text, inert) {

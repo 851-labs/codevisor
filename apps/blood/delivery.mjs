@@ -11,6 +11,7 @@ import {
   waitingForAgent
 } from "./delivery-rules.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
+import { following } from "./prompt-queue.mjs"
 import { validId } from "./records.mjs"
 import { runningTurn } from "./running-turn.mjs"
 import { MissingAttachment } from "./upload-rules.mjs"
@@ -20,14 +21,6 @@ export { echoed } from "./delivery-echo.mjs"
 export { plainPrompt } from "./prompt-input.mjs"
 
 export { checkoutIdentity }
-
-export function following(detail) {
-  return (
-    detail?.session?.sidebarState === "inProgress" ||
-    detail?.items?.some((item) => item.isGenerating === true) ||
-    (detail?.promptQueue?.length ?? 0) > 0
-  )
-}
 
 function tail(page) {
   const item = page.items.at(-1)
