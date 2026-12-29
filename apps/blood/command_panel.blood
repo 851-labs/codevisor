@@ -209,7 +209,7 @@ priv fn command_surface(s: State, height: f32) -> ui.Style {
         let lift = std.num.max(0.0, 1.0 - height / 160.0) * 0.06
         ui.Color.from_rgb(colors.choice_surface, 0.65).over_srgb(ink(colors.label), lift)
     } else { ui.Color.from_rgb(colors.card, 0.90) }
-    let material = panel_glass(colors, COMMAND_RADIUS, tint, command_covers_overlay(s))
+    let material = panel_glass(s, COMMAND_RADIUS, tint, command_covers_overlay(s))
     ui.Style { border_w: if colors.dark { 0.0 } else { 1.0 }, ..material }
 }
 

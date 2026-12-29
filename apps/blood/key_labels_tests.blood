@@ -1,43 +1,51 @@
 namespace codevisor
 
 test "Windows labels follow the SDK modifiers and put Control before Alt and Shift" {
-    assert display_keys_for("⌘K", true) == "Ctrl+K"
-    assert display_keys_for("⇧⌘T", true) == "Ctrl+Shift+T"
-    assert display_keys_for("⌥⌘←", true) == "Ctrl+Alt+Left"
-    assert display_keys_for("⌥⇧⌘F", true) == "Ctrl+Alt+Shift+F"
-    assert display_keys_for("⌃G", true) == "Win+G"
-    assert display_keys_for("⌘,", true) == "Ctrl+,"
-    assert display_keys_for("⌥", true) == "Alt"
+    assert display_keys_for("⌘K", .Windows) == "Ctrl+K"
+    assert display_keys_for("⇧⌘T", .Windows) == "Ctrl+Shift+T"
+    assert display_keys_for("⌥⌘←", .Windows) == "Ctrl+Alt+Left"
+    assert display_keys_for("⌥⇧⌘F", .Windows) == "Ctrl+Alt+Shift+F"
+    assert display_keys_for("⌃G", .Windows) == "Win+G"
+    assert display_keys_for("⌘,", .Windows) == "Ctrl+,"
+    assert display_keys_for("⌥", .Windows) == "Alt"
 }
 
 test "Windows keycaps keep alternatives and ranges independent" {
-    assert display_keys_for("⌘1–⌘9", true) == "Ctrl+1–Ctrl+9"
-    assert display_keys_for("⌥⌘[ / ⌥⌘]", true) == "Ctrl+Alt+[ / Ctrl+Alt+]"
-    assert display_keys_for("⇧⌘G / ⇧↩", true) == "Ctrl+Shift+G / Shift+Enter"
-    assert display_keys_for("↩ / ⌘↩", true) == "Enter / Ctrl+Enter"
-    assert display_keys_for("⇧↩ / ⌥↩", true) == "Shift+Enter / Alt+Enter"
-    assert display_keys_for("⎋", true) == "Esc"
+    assert display_keys_for("⌘1–⌘9", .Windows) == "Ctrl+1–Ctrl+9"
+    assert display_keys_for("⌥⌘[ / ⌥⌘]", .Windows) == "Ctrl+Alt+[ / Ctrl+Alt+]"
+    assert display_keys_for("⇧⌘G / ⇧↩", .Windows) == "Ctrl+Shift+G / Shift+Enter"
+    assert display_keys_for("↩ / ⌘↩", .Windows) == "Enter / Ctrl+Enter"
+    assert display_keys_for("⇧↩ / ⌥↩", .Windows) == "Shift+Enter / Alt+Enter"
+    assert display_keys_for("⎋", .Windows) == "Esc"
 }
 
 test "Windows speech names the displayed modifiers, punctuation and navigation keys" {
-    assert spoken_keys(display_keys_for("⌃G", true)) == "Windows-G"
-    assert spoken_keys(display_keys_for("⌥⌘→", true)) == "Control-Alt-Right Arrow"
-    assert spoken_keys(display_keys_for("⇧⌘[", true)) == "Control-Shift-Left Bracket"
-    assert spoken_keys(display_keys_for("⌘1–⌘9", true)) == "Control-1 through Control-9"
-    assert spoken_keys(display_keys_for("⌘G / ↩", true)) == "Control-G or Enter"
-    assert spoken_keys(display_keys_for("⎋", true)) == "Escape"
+    assert spoken_keys(display_keys_for("⌃G", .Windows)) == "Windows-G"
+    assert spoken_keys(display_keys_for("⌥⌘→", .Windows)) == "Control-Alt-Right Arrow"
+    assert spoken_keys(display_keys_for("⇧⌘[", .Windows)) == "Control-Shift-Left Bracket"
+    assert spoken_keys(display_keys_for("⌘1–⌘9", .Windows)) == "Control-1 through Control-9"
+    assert spoken_keys(display_keys_for("⌘G / ↩", .Windows)) == "Control-G or Enter"
+    assert spoken_keys(display_keys_for("⎋", .Windows)) == "Escape"
 }
 
-test "Non-Windows labels retain the original glyphs and shortcut speech" {
-    let keys = display_keys_for("⇧⌘G / ⇧↩", false)
+test "Linux matches the host primary, alt and super modifiers in labels and speech" {
+    assert display_keys_for("⌃G", .Linux) == "Super+G"
+    assert spoken_keys(display_keys_for("⌃G", .Linux)) == "Super-G"
+    assert display_keys_for("⌥⌘→", .Linux) == "Ctrl+Alt+Right"
+    assert display_keys_for("⇧⌘[", .Linux) == "Ctrl+Shift+["
+    assert display_keys_for("↩ / ⌘↩", .Linux) == "Enter / Ctrl+Enter"
+}
+
+test "Mac labels retain the original glyphs and shortcut speech" {
+    let keys = display_keys_for("⇧⌘G / ⇧↩", .Mac)
     assert keys == "⇧⌘G / ⇧↩"
     assert spoken_keys(keys) == "Shift-Command-G or Shift-Return"
-    assert display_keys_for("⌥⌘↑", false) == "⌥⌘↑"
-    assert display_keys_for("⌘1–⌘9", false) == "⌘1–⌘9"
+    assert display_keys_for("⌥⌘↑", .Mac) == "⌥⌘↑"
+    assert display_keys_for("⌘1–⌘9", .Mac) == "⌘1–⌘9"
 }
 
 test "An empty shortcut stays hidden and unmodified keys retain their text" {
-    assert display_keys_for("", true) == ""
-    assert display_keys_for("F12", true) == "F12"
-    assert display_keys_for("⌘É", true) == "Ctrl+É"
+    assert display_keys_for("", .Windows) == ""
+    assert display_keys_for("F12", .Windows) == "F12"
+    assert display_keys_for("⌘É", .Windows) == "Ctrl+É"
 }

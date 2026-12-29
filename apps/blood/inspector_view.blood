@@ -1,7 +1,7 @@
 namespace codevisor
 
 fn files_panel(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>, travel: f32 = 0.0) {
-    let side = panel_surface(s.colors, drawer, mut v)
+    let side = panel_surface(s, drawer, mut v)
     v.col("inspector", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         if !drawer {
             let pad = ui.Insets { left: TITLEBAR_EDGE, right: TITLEBAR_EDGE + windows_caption_width(s, width) }

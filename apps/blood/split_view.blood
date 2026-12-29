@@ -107,7 +107,7 @@ priv fn selected_chat_tile(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) 
         if tile_header_link(s, v.height()) && !find_open(s) {
             let pad = ui.Insets { left: 8.0 }
             v.col("links", ui.Box { h: .Fixed(PANE_HEADER), pad }) { mut v =>
-                link_actions(s.colors, mut v, s.link_target, width - 80.0, .Some(s.generation), PANE_HEADER - 1.0)
+                link_actions(s, mut v, s.link_target, width - 80.0, .Some(s.generation), PANE_HEADER - 1.0)
             }
         }
     }

@@ -24,6 +24,23 @@ priv fn chrome_card() -> ui.Id {
     center_id().child("draft-0").child("card")
 }
 
+test "reduced transparency stops chat ink showing through the title and composer" {
+    for dark in [false, true] {
+        let app = ChromeTest { s: long_chat() }
+        app.s.colors = palette(dark)
+        app.s.reduce_transparency = true
+        app.draw_page()
+        for id in [content_id().child("main").child("header"), chrome_card()] {
+            let style = appearance_node(app.scene, id)
+            assert style.overlay && style.frost == 0.0
+            assert style.bg is .Some(fill) && fill.a == 1.0 && style.gradient is .None
+        }
+        let header = tile_bar(app.s, true)
+        assert header.frost == 0.0 && header.blocks_input
+        assert header.bg is .Some(fill) && fill.a == 1.0
+    }
+}
+
 test "Chat glass spans both edges without changing the resting row or composer gap" {
     let app = ChromeTest { s: long_chat() }
     app.draw_page()
@@ -37,9 +54,9 @@ test "Chat glass spans both edges without changing the resting row or composer g
     let line = content_id().child("main").child("separator").child("line")
     assert app.bounds(line).y == 52.0 && app.bounds(line).h == 1.0
     let top = appearance_node(app.scene, bar)
-    assert app.bounds(bar).h == 52.0 && top.overlay && top.frost > 0.0
+    assert app.bounds(bar).h == 52.0 && top.overlay && (top.frost > 0.0) == std.os.macos()
     let panel = appearance_node(app.scene, chrome_card())
-    assert panel.overlay && panel.frost > 0.0
+    assert panel.overlay && (panel.frost > 0.0) == std.os.macos()
     app.scene.input_with(mut app.s, .Wheel { x: 400.0, y: 22.0, dy: -2400.0 }, draw, on)
     app.draw_page()
     assert app.scene.scroll_of(id) == 0.0 && app.scene.rect_of(line) is .None
@@ -215,10 +232,18 @@ test "Chat glass changes with the actual image crossing the toolbar in both dire
     let y = app.bounds(picture).y
     assert app.scene.eph.scroll_by(id, y - 26.0, range, 0u64)
     app.draw_page()
-    assert app.s.titlebar.coverage == 0.5
+    assert (app.bounds(picture).y - 26.0).abs() < 0.01
+    if std.os.macos() { assert app.s.titlebar.coverage == 0.5 }
+    else { assert app.s.titlebar == ChatGlass { scrolled: true } }
     assert app.scene.eph.scroll_by(id, 60.0, range, 0u64)
     app.draw_page()
-    assert app.s.titlebar.coverage == 1.0
+    assert (app.bounds(picture).y + 34.0).abs() < 0.01
+    if std.os.macos() { assert app.s.titlebar.coverage == 1.0 }
+    else { assert app.s.titlebar == ChatGlass { scrolled: true } }
+    app.s.reduce_transparency = true
+    app.draw_page()
+    assert app.s.titlebar == ChatGlass { scrolled: true }
+    assert appearance_node(app.scene, content_id().child("main").child("header")).frost == 0.0
     assert app.scene.eph.scroll_by(id, -range, range, 0u64)
     app.draw_page()
     assert app.s.titlebar == ChatGlass {}
@@ -247,7 +272,8 @@ test "Chat glass never blends the sharp image back into a blurred header" {
             s.titlebar = ChatGlass { scrolled: true, coverage }
             let style = chat_titlebar(s)
             assert style.overlay && style.blocks_input
-            assert style.frost == 1.0
+            if std.os.macos() { assert style.frost == 1.0 }
+            else { assert style.frost == 0.0 && style.bg is .Some(fill) && fill.a == 1.0 }
         }
     }
 }

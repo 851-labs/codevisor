@@ -23,7 +23,7 @@ fn choice_divider(i: u64, colors: Palette, mut v: ui.View<Msg>) {
 }
 
 fn project_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
-    let panel = choice_panel(s.colors, mut v)
+    let panel = choice_panel(s, mut v)
     let rows = ordered_projects(s.navigation, s.query)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
     v.col("projects", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>

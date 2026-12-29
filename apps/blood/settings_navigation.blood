@@ -101,7 +101,7 @@ priv fn compact_settings_sidebar(s: State, width: f32) -> bool {
 }
 
 priv fn settings_sidebar(s: State, width: f32, mut v: ui.View<Msg>) {
-    let style = panel_surface(s.colors, false, mut v)
+    let style = panel_surface(s, false, mut v)
     let rule = v.style(ui.Style { bg: .Some(ink(s.colors.rule)) })
     v.stack("sidebar", ui.Box { w: .Fixed(width), h: .Fill, style }) { mut v =>
         v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v =>

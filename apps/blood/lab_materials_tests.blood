@@ -40,6 +40,20 @@ priv fn MaterialsScene.rect(app: MaterialsScene, id: ui.Id) -> ui.Rect {
     rect
 }
 
+test "Materials respects reduced transparency for the lens and picker" {
+    let app = materials_scene(872.0)
+    app.lab.app.reduce_transparency = true
+    app.scene.invalidate()
+    app.input(.Tick { now_ns: 700_000_000 })
+    let page = ui.key("page")
+    let lens = app.style(page.child("landscape").child("position").child("lens"))
+    assert lens.frost == 0.0 && lens.glass is .Pill
+    assert lens.bg is .Some(fill) && fill.a == 1.0
+    assert lens.pressed_bg is .Some(pressed) && pressed.a == 1.0
+    let popup = app.style(page.child("samples").child("menu").child("stage").child("picker"))
+    assert popup.frost == 0.0 && popup.bg is .Some(tint) && tint.a == 1.0
+}
+
 test "Materials changes the glass finish independently of the frosted backdrop picker" {
     let app = materials_scene(872.0)
     let page = ui.key("page")
@@ -53,7 +67,7 @@ test "Materials changes the glass finish independently of the frosted backdrop p
     assert glass.glass is .Pill && glass.frost == 1.0 && glass.overlay && !glass.blocks_input
     app.input(.Activate { id: bar.child("buttons").child("finish").child("Clear") })
     assert app.style(lens).glass is .Pill && app.style(lens).frost == 0.0
-    assert app.style(picker).frost == 1.0 && app.style(picker).overlay && !app.style(picker).blocks_input
+    assert (app.style(picker).frost == 1.0) == std.os.macos() && app.style(picker).overlay && !app.style(picker).blocks_input
 
     app.input(.Activate { id: picker.child("Bloom") })
     assert app.style(art).gradient != dusk && app.style(lens).frost == 0.0

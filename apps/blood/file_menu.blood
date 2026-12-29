@@ -95,7 +95,7 @@ priv fn file_popover(s: State, anchor: ui.Rect, mut v: ui.View<Msg>) {
     let rect = layout.rect
     let inset = ui.Insets { left: rect.x, top: rect.y }
     v.stack("popover", ui.Box { h: .Fill, pad: inset }) { mut v =>
-        let style = picker_panel(s.colors, mut v, 12.0)
+        let style = picker_panel(s, mut v, 12.0)
         v.col("file-menu", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad: layout.pad, style }) { mut v =>
             v.describe_pane_title("File Actions")
             let editable = index is .Some(i) && s.sources.docs[i].editable

@@ -83,7 +83,7 @@ fn location_keys(s: State, mut v: ui.View<Msg>) {
 
 fn location_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
     let .Some(project) = git_project(s) else { return }
-    let panel = choice_panel(s.colors, mut v)
+    let panel = choice_panel(s, mut v)
     let rows = available_locations(s.query)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
     v.col("locations", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>

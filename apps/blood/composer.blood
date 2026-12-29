@@ -71,7 +71,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
     let gap = if form { 10.0 } else { 9.0 - ui.nonneg_f32(tight - 12.0) }
     let face = if form { ui.Rect.new(0.0, 0.0, layout.width, height) } else { card_face(layout.width, height, true) }
     let glass = placement == .Glass
-    let card = v.style(if glass { glass_composer(s.colors) } else if form { launch_shadow(s.colors) } else { card_background(s.colors) })
+    let card = v.style(if glass { s.glass_surface(glass_composer(s.colors)) } else if form { launch_shadow(s.colors) } else { card_background(s.colors) })
     v.stack("card", ui.Box { h: .Fixed(height), style: card }) { mut v =>
         if form { launch_surface(s, face, mut v) }
         else if glass { glass_lighting(s.colors, face, s.density, mut v) }

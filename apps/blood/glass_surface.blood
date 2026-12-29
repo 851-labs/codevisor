@@ -1,0 +1,19 @@
+namespace codevisor
+
+fn State.samples_backdrop(s: State) -> bool {
+    std.os.macos() && !s.reduce_transparency
+}
+
+fn State.glass_surface(s: State, style: ui.Style, covered: bool = false) -> ui.Style {
+    if s.samples_backdrop() && !covered { return style }
+    solid_glass(style)
+}
+
+fn solid_glass(style: ui.Style) -> ui.Style {
+    let result = style
+    result.frost = 0.0
+    result.gradient = .None
+    if style.bg is .Some(fill) { result.bg = .Some(fill.with_alpha(1.0)) }
+    if style.pressed_bg is .Some(pressed) { result.pressed_bg = .Some(pressed.with_alpha(1.0)) }
+    result
+}

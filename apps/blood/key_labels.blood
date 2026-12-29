@@ -1,15 +1,18 @@
 namespace codevisor
 
+@derive(Copy, Eq) enum ShortcutPlatform { Mac, Windows, Linux }
+
 fn display_keys(keys: str) -> str {
-    display_keys_for(keys, std.os.windows())
+    let platform: ShortcutPlatform = if std.os.macos() { .Mac } else if std.os.windows() { .Windows } else { .Linux }
+    display_keys_for(keys, platform)
 }
 
-fn display_keys_for(keys: str, windows: bool) -> str {
-    if !windows || keys.is_empty() { return keys.clone() }
+fn display_keys_for(keys: str, platform: ShortcutPlatform) -> str {
+    if platform == .Mac || keys.is_empty() { return keys.clone() }
     let label = ""
     let at = 0u64
     while at < keys.len() {
-        label.push(windows_chord(keys, mut at))
+        label.push(desktop_chord(keys, mut at, platform))
     }
     move label
 }
@@ -49,7 +52,7 @@ fn spoken_keys(label: str) -> str {
     move value
 }
 
-priv fn windows_chord(keys: str, mut at: u64) -> str {
+priv fn desktop_chord(keys: str, mut at: u64, platform: ShortcutPlatform) -> str {
     let mods = ui.Mods {}
     let key = ""
     while at < keys.len() {
@@ -61,19 +64,19 @@ priv fn windows_chord(keys: str, mut at: u64) -> str {
             "⌥" => mods.opt = true
             "⇧" => mods.shift = true
             "⌃" => mods.ctrl = true
-            _ => { key = windows_key(part.clone()); break }
+            _ => { key = desktop_key(part.clone()); break }
         }
     }
     let parts = Vec.new<str>()
     if mods.cmd { parts.push("Ctrl") }
     if mods.opt { parts.push("Alt") }
     if mods.shift { parts.push("Shift") }
-    if mods.ctrl { parts.push("Win") }
+    if mods.ctrl { parts.push(if platform == .Windows { "Win" } else { "Super" }) }
     if !key.is_empty() { parts.push(move key) }
     std.text.join(parts, "+")
 }
 
-priv fn windows_key(move key: str) -> str {
+priv fn desktop_key(move key: str) -> str {
     match key {
         "↩" => "Enter"
         "⎋" => "Esc"

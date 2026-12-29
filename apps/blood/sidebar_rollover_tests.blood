@@ -122,11 +122,11 @@ test "Sidebar rollover context menus use the clicked owner and advertise Archive
     app.input(.Key { key: .Escape })
     let active = app.menu_for(list.child("a"))
     let shortcut = active.child("archive").child("key")
-    let expected: f32 = if std.os.windows() { 209.0 } else { 208.0 }
+    let expected: f32 = if !std.os.macos() { 209.0 } else { 208.0 }
     assert app.rect(active).w == expected
     assert app.rect(active.child("archive").child("title")).right() < app.rect(shortcut).x
     assert app.rect(shortcut).right() <= app.rect(active).right() - 12.0
-    if std.os.windows() { assert declared_text(app.scene, shortcut) == "Ctrl+Shift+A" }
+    if !std.os.macos() { assert declared_text(app.scene, shortcut) == "Ctrl+Shift+A" }
     else { assert declared_text(app.scene, shortcut) == "⇧⌘A" }
     app.input(.Key { key: .Escape })
     let archived = app.menu_for(list.child("c"))
@@ -145,11 +145,11 @@ test "Sidebar rollover preview menu keeps and closes an inactive file with no fo
     app.input(.Activate { id: preview.child("keep") })
     assert app.state.menu == .Closed && !app.state.navigation.workspaces[1].tabs[0].temporary
     let kept = app.menu_for(id)
-    let expected: f32 = if std.os.windows() { 177.0 } else { 157.0 }
+    let expected: f32 = if !std.os.macos() { 177.0 } else { 157.0 }
     assert app.rect(kept).w == expected && app.rect(kept).h == 34.0
     let close = kept.child("close")
     assert app.rect(close.child("title")).right() < app.rect(close.child("key")).x
-    if std.os.windows() { assert declared_text(app.scene, close.child("key")) == "Ctrl+W" }
+    if !std.os.macos() { assert declared_text(app.scene, close.child("key")) == "Ctrl+W" }
     else { assert declared_text(app.scene, close.child("key")) == "⌘W" }
     assert app.scene.rect_of(kept.child("keep")) is .None && app.scene.rect_of(kept.child("close").child("key")) is .Some
     app.input(.Key { key: .Down })

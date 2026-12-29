@@ -24,7 +24,7 @@ priv fn launch_glass(c: Palette, density: f32, capsule: bool) -> ui.Style {
 }
 
 fn launch_surface(s: State, face: ui.Rect, mut v: ui.View<Msg>) {
-    let glass = v.style(launch_glass(s.colors, s.density, false))
+    let glass = v.style(s.glass_surface(launch_glass(s.colors, s.density, false)))
     v.rect("glass", ui.Box { h: .Fill, style: glass })
     if !s.colors.dark { glass_lighting(s.colors, face, s.density, mut v) }
 }
@@ -82,7 +82,7 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
     let name = if s.project is .Some(i) { s.navigation.projects[i].name } else { "No project" }
     let widths = run_widths(s, width, name, machine, location, mut v)
     let c = s.colors
-    let style = v.style(launch_glass(c, s.density, true))
+    let style = v.style(s.glass_surface(launch_glass(c, s.density, true)))
     let pad = ui.Insets.xy(RUN_INSET, 0.0)
     v.row("options", ui.Box { w: .Hug, h: .Fixed(LAUNCH_OPTIONS_HEIGHT), align: .Center, pad, style }) { mut v =>
         let project = v.is_hovered(v.scope_id().child("project"))

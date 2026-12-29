@@ -60,7 +60,7 @@ fn pane_menu_size(items: Vec<PaneMenuItem>) -> ui.Size {
 }
 
 fn pane_menu(s: State, items: Vec<PaneMenuItem>, rect: ui.Rect, mut v: ui.View<Msg>) {
-    let style = picker_panel(s.colors, mut v, 12.0)
+    let style = picker_panel(s, mut v, 12.0)
     let pad = ui.Insets.all(PANE_MENU_PAD)
     v.col("pane", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style }) { mut v =>
         v.describe_pane_title("Pane actions")

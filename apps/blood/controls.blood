@@ -188,7 +188,7 @@ fn content_id() -> ui.Id {
 }
 
 fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
-    let side = panel_surface(s.colors, drawer, mut v, s.backdrop)
+    let side = panel_surface(s, drawer, mut v, s.backdrop)
     let width = if drawer { 270.0f32 } else { sidebar_width(s, v.width()) }
     v.col("sidebar", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         let bar = if drawer {

@@ -52,9 +52,10 @@ fn follow(mut s: State, route: str, href: str) {
 
 const LINK_HEIGHT: f32 = 32.0
 
-fn link_actions(colors: Palette, mut v: ui.View<Msg>, target: str, width: f32, glass: Option<u64> = .None, height: f32 = LINK_HEIGHT) {
+fn link_actions(s: State, mut v: ui.View<Msg>, target: str, width: f32, glass: Option<u64> = .None, height: f32 = LINK_HEIGHT) {
+    let colors = s.colors
     let style = if glass is .Some {
-        v.style(ui.Style { overlay: true, blocks_input: false, frost: 1.0, bg: .Some(ui.Color.from_rgb(colors.surface, 0.86)) })
+        v.style(s.glass_surface(ui.Style { overlay: true, blocks_input: false, frost: 1.0, bg: .Some(ui.Color.from_rgb(colors.surface, 0.86)) }))
     } else { ui.StyleId.none() }
     v.row("link", ui.Box { w: .Fixed(width), style, h: .Fixed(height), align: .Center, gap: 12.0 }) { mut v =>
         symbol(mut v, "icon", "link", 12.0, 14.0, colors.secondary)

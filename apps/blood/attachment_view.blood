@@ -54,7 +54,7 @@ fn pick_control(s: State, mut v: ui.View<Msg>) {
 }
 
 fn attachment_menu(s: State, mut v: ui.View<Msg>) {
-    let style = picker_panel(s.colors, mut v, 12.0)
+    let style = picker_panel(s, mut v, 12.0)
     let target = s.active_draft
     let photos = s.picker.active != .Some(1)
     v.col("attach", ui.Box { w: .Fixed(172.0), h: .Fixed(64.0), pad: ui.Insets.all(6.0), style }) { mut v =>

@@ -32,9 +32,9 @@ fn glass_peer_input(mut v: ui.View<Msg>, generation: u64, tab: Tab, activate: bo
 }
 
 fn tile_bar(s: State, blocks: bool) -> ui.Style {
-    let tint = if !std.os.macos() { 0.98 } else if s.colors.dark { 0.91 } else { 0.78 }
-    ui.Style {
+    let tint = if s.colors.dark { 0.91 } else { 0.78 }
+    s.glass_surface(ui.Style {
         overlay: true, blocks_input: blocks, frost: 1.0
         bg: .Some(ui.Color.from_rgb(s.colors.surface, tint))
-    }
+    })
 }

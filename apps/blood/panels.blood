@@ -45,29 +45,29 @@ fn inspector_collapsed(s: State, width: f32) -> bool {
 priv const DRAWER_DIM: f32 = 0.12
 priv const DRAWER_RADIUS: f32 = 12.0
 
-fn panel_glass(colors: Palette, radius: f32, tint: ui.Color, covered: bool = false) -> ui.Style {
-    let fallback = !std.os.macos() || covered
-    let fill = if fallback { tint.with_alpha(0.97) } else { tint }
+fn panel_glass(s: State, radius: f32, tint: ui.Color, covered: bool = false) -> ui.Style {
+    let colors = s.colors
     let rim = if colors.dark {
         ui.GlassRim { sheen: 0.16, corner: 0.08, wash: 0.006 }
     } else {
         ui.GlassRim { width: 1.0, sheen: 0.32, corner: 0.16, glow: 0.02, wash: 0.012 }
     }
-    ui.Style {
+    s.glass_surface(ui.Style {
         radius, overlay: true, blocks_input: true, clip_children: true
-        bg: .Some(fill), frost: 1.0, glass: .Surface, glass_rim: .Some(rim)
+        bg: .Some(tint), frost: 1.0, glass: .Surface, glass_rim: .Some(rim)
         border: .Some(ui.Color.from_rgb(0xffffff, if colors.dark { 0.115 } else { 0.59 }))
-    }
+    }, covered)
 }
 
-fn panel_surface(colors: Palette, drawer: bool, mut v: ui.View<Msg>, backdrop: WindowBackdrop = .Off) -> ui.StyleId {
+fn panel_surface(s: State, drawer: bool, mut v: ui.View<Msg>, backdrop: WindowBackdrop = .Off) -> ui.StyleId {
+    let colors = s.colors
     if !drawer {
         let opacity = if !backdrop.enabled() { 1.0f32 } else if colors.dark { 0.50f32 } else { 0.40f32 }
         return v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors.panel, opacity)), clip_children: true })
     }
 
     let tint = ui.Color.from_rgb(colors.glass, if colors.dark { 0.90 } else { 0.80 })
-    let material = panel_glass(colors, DRAWER_RADIUS, tint)
+    let material = panel_glass(s, DRAWER_RADIUS, tint)
     v.style(ui.Style { corners: .Squircle, group_opacity: true, ..material })
 }
 

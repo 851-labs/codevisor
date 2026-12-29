@@ -85,5 +85,5 @@ fn file_transfer_controls(s: State, mut v: ui.View<Msg>) {
             .Share => "Preparing to share…"
         }
     } else { s.transfers.notice }
-    if !line.is_empty() { image_notice(s.colors, line, mut v) }
+    if !line.is_empty() { image_notice(s, line, mut v) }
 }
