@@ -2,6 +2,7 @@ import { workspaceArchive } from "./archive-change.mjs"
 import { archiveViews } from "./archives.mjs"
 import { verifiedSession } from "./conversation.mjs"
 import { Delivery } from "./delivery.mjs"
+import { checkSavedConfiguration } from "./launch-config.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { Launcher } from "./launch.mjs"
 import { questionActions } from "./question-actions.mjs"
@@ -57,6 +58,7 @@ export function liveActions({
   const delivery = new Delivery({
     files,
     check,
+    inspect: (session) => checkSavedConfiguration(get, session),
     post: (id, body, validate) => post("sessions/" + id + "/prompt", body, validate)
   })
   const server = info.id

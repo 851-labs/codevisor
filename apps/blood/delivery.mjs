@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { checkBotPrompt, issueBotPrompt, readBotEcho } from "./bot-delivery.mjs"
+import { deferredChat } from "./deferred-chat.mjs"
 import { priorEcho, promptEcho, recordedPrompt, validReceipt } from "./delivery-echo.mjs"
 import {
   chatMembership,
@@ -53,10 +54,20 @@ function unchangedOffer(entry, route, navigation, page) {
 
 function newOffer(route, navigation, page) {
   const target = destination(route, navigation, page)
-  if (!target) return undefined
+  const verify = target ? undefined : deferredChat(route, navigation, page)
+  if (!target && !verify) return undefined
   try {
     const checkout = checkoutIdentity(route.root)
-    return { route, owner: { ...route }, target, checkout, tail: tail(page), ticket: randomUUID() }
+    return {
+      route,
+      owner: { ...route },
+      target,
+      verify,
+      deferred: !!verify,
+      checkout,
+      tail: tail(page),
+      ticket: randomUUID()
+    }
   } catch {
     return undefined
   }
@@ -78,11 +89,13 @@ export class Delivery {
   #seen = new Map()
   #cursors = new Map()
   #read
+  #inspect
   #post
   #files
 
-  constructor({ check, post, files }) {
+  constructor({ check, inspect, post, files }) {
     this.#read = check
+    this.#inspect = inspect
     this.#post = post
     this.#files = files
   }
@@ -296,12 +309,13 @@ export class Delivery {
   async #prepare(entry) {
     if (!entry.bot) {
       const { navigation, page, queue } = await this.#read(entry.route)
-      const missing = (candidate) =>
-        this.#check(entry, { navigation, page: candidate, queue }) === "missing"
+      if (this.#check(entry, { navigation, page, queue }) !== "missing") return { sent: true }
+      if (entry.deferred) await this.#inspect(page.session)
       return {
-        sent: !missing(page),
-        validate: (latest) => {
-          if (!missing(latest)) throw new Error("Message already present")
+        sent: false,
+        validate: (latest, ownership = { navigation, queue }) => {
+          if (this.#check(entry, { ...ownership, page: latest }) !== "missing")
+            throw new Error("Message already present")
         }
       }
     }

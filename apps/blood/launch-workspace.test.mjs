@@ -74,6 +74,11 @@ test("a launch needs fresh distinct ids, a local folder, a model and ordinary te
     { server: "bad/server" },
     { project: "" },
     { harness: "bad harness" },
+    { account: null },
+    { account: false },
+    { account: 0 },
+    { account: "" },
+    { account: "bad/account" },
     { workspace: "workspace" },
     { session: workspace },
     { session: "session" },
@@ -90,7 +95,20 @@ test("a launch needs fresh distinct ids, a local folder, a model and ordinary te
   }
 })
 
-test("a deferred chat may have an active account and creation events but no runtime", () => {
+test("workspace receipts and recovery must match the requested account exactly", () => {
+  const request = { ...plan(), account: "active-account" }
+  const response = createdChat()
+  assert.equal(verifyWorkspace(request, response), undefined)
+
+  for (const account of [undefined, "ACTIVE-ACCOUNT"]) {
+    if (account === undefined) delete response.session.harnessAccountId
+    else response.session.harnessAccountId = account
+    assert.throws(() => verifyWorkspace(request, response), /harnessAccountId/)
+    assert.throws(() => inspectWorkspace(request, opening(response).navigation), /harnessAccountId/)
+  }
+})
+
+test("a deferred chat accepts a server-selected account before its agent starts", () => {
   const response = createdChat()
   const data = opening(response)
   const { projects, checkouts, sessions } = data.navigation
@@ -160,6 +178,7 @@ test("the POST must return the planned main chat, checkout and local Codevisor p
       { title: "Renamed" },
       { harnessId: "other" },
       { harnessAccountId: "" },
+      { harnessAccountId: null },
       { agentSessionId: undefined },
       { agentSessionId: "native" },
       { configSelections: { model: "provider/large" } },

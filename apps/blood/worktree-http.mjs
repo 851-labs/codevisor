@@ -46,13 +46,17 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (validate) {
         if (!prompt && !answer) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        const page = await read(
-          record.port,
-          answer ? answer[1] : path.slice(0, -"/prompt".length),
-          undefined,
-          signal
-        )
-        validate(page)
+        const current = (target) => read(record.port, target, undefined, signal)
+        if (answer) validate(await current(answer[1]))
+        else {
+          const session = path.slice(0, -"/prompt".length)
+          const [navigation, queue, page] = await Promise.all([
+            current("navigation"),
+            current(session + "/queue"),
+            current(session)
+          ])
+          validate(page, { navigation, queue })
+        }
         signal.throwIfAborted()
       }
     } catch (error) {

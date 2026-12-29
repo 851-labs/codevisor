@@ -1,0 +1,52 @@
+function completeSnapshot(value) {
+  if (value.isSnapshot !== undefined && value.isSnapshot !== true) return false
+  return !value.partial && !value.truncated
+}
+
+export function publicSource(value, role) {
+  if (!publicFields(value, role)) return false
+  for (const meta of [value.meta, value._meta, value.metadata]) {
+    if (meta != null && !publicFields(meta, role)) return false
+  }
+  return true
+}
+
+function publicFields(value, role) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  if (!completeSnapshot(value) || value.isBot) return false
+  if (value.visible !== undefined && value.visible !== true) return false
+  if (value.isVisible !== undefined && value.isVisible !== true) return false
+  if (value.hidden || value.isHidden || value.private || value.isPrivate) return false
+  if (value.visibility != null && value.visibility !== "public") return false
+  if (value.channel != null && value.channel !== "final") return false
+  if (value.phase != null && !["commentary", "final"].includes(value.phase)) return false
+  if (value.role != null && value.role !== role) return false
+  if (value.speaker != null && value.speaker !== role) return false
+  if (value.sender != null && value.sender !== role) return false
+  if (value.audience !== undefined && !userAudience(value.audience)) return false
+  if (value.annotations !== undefined && !publicAnnotations(value.annotations)) return false
+  return (
+    value.origin == null &&
+    value.sentByAgentId == null &&
+    value.sentByAgentMachineId == null &&
+    value.attribution == null &&
+    value.compaction == null &&
+    value.parentToolCallId == null &&
+    value.codevisorSubagent == null &&
+    value.detailResource == null &&
+    value.botId == null
+  )
+}
+
+function publicAnnotations(value) {
+  if (!userAudience(value?.audience)) return false
+  return Object.keys(value).every((key) => ["audience", "priority", "lastModified"].includes(key))
+}
+
+function userAudience(audience) {
+  return (
+    Array.isArray(audience) &&
+    audience.includes("user") &&
+    audience.every((role) => role === "user" || role === "assistant")
+  )
+}

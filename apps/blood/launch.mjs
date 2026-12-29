@@ -86,12 +86,13 @@ function reconcileWorkspace(attempt, listing) {
   }
 
   const found = openingIdentity(current.chat)
-  if (creation.sessionCreated && creation.sessionCreated !== found.sessionCreated)
-    throw new WorkspaceConflict("New session identity changed")
+  if (creation.receipt) {
+    const { sessionCreated, account } = creation.receipt
+    if (sessionCreated !== found.sessionCreated || account !== found.account)
+      throw new WorkspaceConflict("New session identity changed")
+  }
   if (creation.kind === "confirmed") {
     if (!isDeepStrictEqual(creation.identity, found)) throw new WorkspaceConflict("Opening changed")
-  } else if (plan.account !== found.account) {
-    throw new WorkspaceConflict("Cannot confirm the launch account")
   }
   attempt.creation = { ...creation, kind: "confirmed", checkout: current.checkout, identity: found }
   return current
@@ -316,7 +317,10 @@ export class Launcher {
     }
     if (plan.side) {
       attempt.creation.kind = "observed"
-      attempt.creation.sessionCreated = response.createdAt
+      attempt.creation.receipt = {
+        sessionCreated: response.createdAt,
+        account: response.harnessAccountId
+      }
     } else {
       attempt.creation = {
         ...attempt.creation,

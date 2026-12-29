@@ -234,7 +234,7 @@ function unblocked(state) {
 
 function agentStatus(summary, session, sessions) {
   const { harnessId, harnessAccountId, agentSessionId } = session
-  if (!builtInHarnesses.has(harnessId) || summary.harnessId !== harnessId) return undefined
+  if (!builtInHarness(harnessId) || summary.harnessId !== harnessId) return undefined
   if (harnessAccountId !== undefined && !validId(harnessAccountId)) return undefined
   if (summary.harnessAccountId !== harnessAccountId || !validId(agentSessionId)) return undefined
   const usesAgent = (row) =>
@@ -384,6 +384,10 @@ const categories = new Map([
   ["reasoning", "thought_level"]
 ])
 const knownCategories = new Set([...categories.values(), "model_config"])
+
+export function builtInHarness(id) {
+  return builtInHarnesses.has(id)
+}
 
 const builtInHarnesses = new Set([
   "amp",

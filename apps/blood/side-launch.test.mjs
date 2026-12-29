@@ -140,6 +140,7 @@ for (const [what, mutate] of [
 ]) {
   test("an uncertain creation cannot replay over a changed " + what, async (t) => {
     const f = fixture(t, undefined, { side: "managed" })
+    f.models.harnesses[0].harness.auth = { activeAccountId: "original" }
     f.create = loseReply
     assert.equal((await f.start()).delivery, "unknown")
     mutate(f)

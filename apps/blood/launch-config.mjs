@@ -40,6 +40,21 @@ export async function resolveConfiguration(get, path, choice) {
   }
 }
 
+export async function checkSavedConfiguration(get, session) {
+  const { cwd, harnessId, harnessAccountId, configSelections = {} } = session
+  const query = new URLSearchParams({ cwd, harnessId })
+  for (const [id, value] of Object.entries(configSelections)) query.set("config." + id, value)
+  const scope = await inspect(get, query)
+  if (harnessAccountId !== undefined && scope.account !== harnessAccountId)
+    throw new Error("Cannot verify the original harness account.")
+  for (const [id, value] of Object.entries(configSelections)) {
+    const role = fieldRole({ id })
+    const field = offeredSelection(scope, role, value, id)
+    if (field.id !== id || field.currentValue !== value)
+      throw new Error("Saved configuration is no longer available.")
+  }
+}
+
 export async function frameCapabilities(get, { harness, model, effort, models }, cwd) {
   const directory = cwd ? new URLSearchParams({ cwd }) : undefined
   const all = directory ? `capabilities?${directory}` : "capabilities"

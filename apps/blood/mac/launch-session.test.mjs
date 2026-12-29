@@ -82,6 +82,7 @@ test("retrying a configured project launch never duplicates the prompt", managed
   assert.equal(session.projectId, choice.project)
   assert.equal(session.workspaceId, workspace.id)
   assert.equal(session.harnessId, choice.harness)
+  assert.equal(session.harnessAccountId, account)
   assert.equal(session.deferAgentSession, true)
   assert.deepEqual(session.configSelections, { model: "gpt-5.4", effort: "high", speed: "fast" })
   assert.deepEqual(pane, { id: session.id, title: "Review the sidebar" })
@@ -254,11 +255,7 @@ function capabilities(...configOptions) {
 }
 
 function createChat(navigation, body) {
-  const { response, page } = addSide(navigation, {
-    ...body.session,
-    createdBy: "user",
-    harnessAccountId: account
-  })
+  const { response, page } = addSide(navigation, { ...body.session, createdBy: "user" })
   response.workspace = { ...body.workspace, ...response.workspace }
   navigation.workspaces.push(response.workspace)
   return { response, page }
