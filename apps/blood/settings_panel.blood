@@ -55,6 +55,8 @@ namespace codevisor
 }
 @derive(std.Json) struct PagePoll { task: str }
 
+@derive(Copy, Eq) enum SettingsSubpage { Root, Privacy, Clone, Branches }
+
 struct PanelFlow {
     page: Option<SettingsPanel> = .None
     editors: Vec<PageEditor> = []
@@ -65,7 +67,7 @@ struct PanelFlow {
     error: str = ""
     failed: bool = false
     writing: bool = false
-    subpage: bool = false
+    subpage: SettingsSubpage = .Root
     choosing: bool = false
 }
 
@@ -85,10 +87,10 @@ fn settings_panel_name(tab: SettingsTab) -> str {
 
 fn panel_route(settings: SettingsState) -> str {
     let tab = settings.history.current
-    if settings.server.flow.subpage {
-        if tab == .General { return "privacy" }
-        if tab == .Projects { return "clone" }
-    }
+    let page = settings.server.flow.subpage
+    if tab == .General && page == .Privacy { return "privacy" }
+    if tab == .Projects && page == .Clone { return "clone" }
+    if tab == .Projects && page == .Branches { return "branches" }
     settings_panel_name(tab)
 }
 

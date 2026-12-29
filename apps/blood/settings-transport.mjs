@@ -5,6 +5,7 @@ import { harnessPanel } from "./harness-panel.mjs"
 import { identifier } from "./question-fields.mjs"
 import { validId } from "./records.mjs"
 import { accountPanel } from "./settings-account.mjs"
+import { branchPanel } from "./settings-base-branch.mjs"
 import { clonePanel } from "./settings-clone.mjs"
 import { developerPanel, featureFlagPaths } from "./settings-developer.mjs"
 import { harnessesPanel } from "./settings-harnesses.mjs"
@@ -54,6 +55,7 @@ export function worktreeHarnesses({
 }
 
 const reads = [
+  "navigation",
   "feature-flags",
   "info",
   "cloud",
@@ -75,6 +77,7 @@ const reads = [
   "updates/run"
 ]
 const interactiveReads = [
+  "projects/:id/git/branches",
   "projects/clone-settings",
   "cloud/local-network",
   "mcps/codevisor/tools",
@@ -97,6 +100,7 @@ const puts = [
   "sync/settings"
 ]
 const changes = [
+  ["PATCH", "projects/:id", 200],
   ["POST", "skills", 201],
   ["POST", "skills/discover-remote", 200],
   ["POST", "skills/import-remote", 201],
@@ -160,6 +164,7 @@ export function settingsTransport(options) {
     {
       skills: skillsPanel,
       clone: clonePanel,
+      branches: branchPanel,
       plugins: (api) => pluginsPanel({ ...api, blockedPublishers: () => [] }),
       sandboxes: sandboxesPanel,
       machines: machinesPanel,

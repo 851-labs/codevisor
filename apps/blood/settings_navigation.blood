@@ -226,7 +226,7 @@ priv fn settings_toolbar(s: State, width: f32, mut v: ui.View<Msg>) {
         if s.settings.history.current != .Projects || showing_settings_panel(s) {
             let section = settings_section(s.settings.history.current, s.colors)
             if showing_settings_panel(s) && s.settings.server.flow.page is .Some(page) {
-                let title = if page.back || s.settings.server.flow.subpage { page.title.clone() } else { section.title.clone() }
+                let title = if page.back || s.settings.server.flow.subpage != .Root { page.title.clone() } else { section.title.clone() }
                 settings_title(s.colors, title, mut v, available)
                 if !s.demonstration && !s.settings.windows_caption && !page.back && !has_panel_refresh(page) {
                     v.space()
@@ -280,11 +280,11 @@ priv fn settings_history_button(s: State, entries: Vec<SettingsPage>, next: bool
     let enabled = !entries.is_empty() && settings_available(s, entries[entries.len() - 1].tab)
     let key = if next { "forward" } else { "back" }
     let action = SettingsAction.Step { next }
-    if showing_settings_panel(s) && s.settings.server.flow.page is .Some(page) && (page.back || s.settings.server.flow.subpage) {
+    if showing_settings_panel(s) && s.settings.server.flow.page is .Some(page) && (page.back || s.settings.server.flow.subpage != .Root) {
         enabled = !next && !s.settings.server.flow.writing
         if page.back && !s.settings.server.flow.failed {
             action = .PanelAction { generation: s.settings.server.flow.generation, id: 0 }
-        } else if s.settings.server.flow.subpage { action = .ToggleSubpage { tab: s.settings.history.current } }
+        } else if s.settings.server.flow.subpage != .Root { action = .ToggleSubpage { tab: s.settings.history.current } }
         else { action = .RefreshServer }
     }
     if enabled {

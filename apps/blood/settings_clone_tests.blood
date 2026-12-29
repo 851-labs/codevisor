@@ -32,7 +32,7 @@ test "Projects only opens clone settings in interactive mode" {
 
 test "Projects choosing a clone folder edits only the current form until the confirmed Save" {
     let s = clone_settings_app()
-    s.settings.server.flow.subpage = true
+    s.settings.server.flow.subpage = .Clone
     let page = SettingsPanel {
         tab: "clone", token: "form", title: "Clone Location"
         fields: [PageField { key: "folder", title: "Folder", value: "/old" }]
@@ -54,4 +54,22 @@ test "Projects choosing a clone folder edits only the current form until the con
     assert !can_choose_clone_folder(s) && !profile_queued(s)
     clone_settings_step(mut s, .PanelAction { generation: latest, id: 1, confirmed: true })
     assert s.settings.server.flow.writing && s.settings.server.flow.request.contains("/work/team")
+}
+
+test "Settings keeps the project branch page separate from clone location across refresh and Back" {
+    for connection in ["interactive", "read-only"] {
+        let s = clone_settings_app()
+        s.navigation.connection = connection.clone()
+        clone_settings_step(mut s, .ToggleSubpage { tab: .Projects, branches: true })
+        assert panel_route(s.settings) == "branches" && !can_choose_clone_folder(s)
+        assert s.settings.server.flow.request.contains("branches")
+        s.settings.server.queued = false
+        install_settings_panel(mut s.settings, SettingsPanel { title: "Base Branch", token: "choice", tab: "branches" })
+        refresh_server(mut s.settings)
+        assert s.settings.server.flow.request.contains("branches")
+        s.settings.server.queued = false
+        clone_settings_step(mut s, .ToggleSubpage { tab: .Projects })
+        assert panel_route(s.settings).is_empty() && listing_projects(s)
+        assert !s.settings.server.flow.request.contains("branches")
+    }
 }
