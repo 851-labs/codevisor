@@ -4,6 +4,7 @@ import { on, once } from "node:events"
 import { finished } from "node:stream"
 
 import { activityTarget } from "./activity.mjs"
+import { imageByteLimit } from "./image-input.mjs"
 import {
   copyResponse,
   originalResponse,
@@ -16,6 +17,7 @@ import { saveSource } from "./save-source.mjs"
 import { selection } from "./staging.mjs"
 
 const maxLineBytes = 2 ** 20
+const imageCommand = "@stage-png"
 const lineFeed = 10
 const carriageReturn = 13
 const disconnected = Symbol("disconnected")
@@ -86,7 +88,7 @@ export async function serveReader(input, open, callbacks, incoming, outgoing) {
   try {
     await session.write(input + "\n")
 
-    for await (const route of requestLines(session.chunks)) {
+    for await (const route of requests(session.chunks)) {
       const parts = await session.reply(route, open, callbacks)
       if (!parts) {
         await session.end()
@@ -228,12 +230,25 @@ async function* requestBytes(chunks) {
   }
 }
 
-async function* requestLines(chunks) {
+async function* requests(chunks) {
   const buffer = Buffer.allocUnsafe(maxLineBytes + 1)
   let length = 0
+  let image
   for await (const bytes of requestBytes(chunks)) {
     let start = 0
     while (start < bytes.length) {
+      if (image) {
+        const count = Math.min(image.length - length, bytes.length - start)
+        image.set(bytes.subarray(start, start + count), length)
+        length += count
+        start += count
+        if (length === image.length) {
+          yield image
+          image = undefined
+          length = 0
+        }
+        continue
+      }
       const newline = bytes.indexOf(lineFeed, start)
       const end = newline === -1 ? bytes.length : newline
       const size = length + end - start
@@ -256,15 +271,29 @@ async function* requestLines(chunks) {
         yield null
         return
       }
-      yield body.toString()
+      const header = body.toString()
+      if (header.startsWith(imageCommand)) {
+        const match = /^@stage-png:([1-9][0-9]{0,7})$/.exec(header)
+        if (trailingCR || !match || Number(match[1]) > imageByteLimit) {
+          yield null
+          return
+        }
+        image = Buffer.allocUnsafe(Number(match[1]))
+      } else yield header
       length = 0
       start = newline + 1
     }
   }
+  if (image || buffer.toString("utf8", 0, Math.min(length, imageCommand.length)) === imageCommand)
+    yield null
 }
 
 async function responseParts(route, open, callbacks) {
   if (!route) return undefined
+  if (Buffer.isBuffer(route)) {
+    const files = callbacks.offline ? undefined : callbacks.files
+    return jsonReply(await selection(route, files), { route: "@stage", ok: false })
+  }
   const separator = route.indexOf(":")
   const key = separator < 0 ? "" : route.slice(0, separator)
   if (key === "@preferences") return changeReply(route, key, callbacks.preferences)

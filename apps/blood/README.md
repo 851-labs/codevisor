@@ -199,6 +199,8 @@ In the model picker, click the star beside a model or highlight it and press Com
 
 Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Drag across visible lines to select text or Shift-click to extend a selection. Command-A selects the entire draft. Option-Left and Option-Right move by word. Command-Up and Command-Down move to the beginning and end. Hold Shift while moving to extend the selection. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
 
+In a connected chat with attachments enabled, use Command-V on macOS or Ctrl-V on Windows to paste copied files or a screenshot. Blood checks for files first, then PNG images, then text. macOS also converts TIFF screenshots to PNG. Pasted images are limited to 32 MiB and 48 million pixels. Inspect or remove them before sending. Upload starts when you send the message.
+
 In the attachment picker, Tab, Shift-Tab and the arrow keys move between choices. Press Return or Space to select the focused item. Escape returns to the composer. Closing the window with unsent drafts, pending submissions or unsaved file edits asks for confirmation.
 
 While the sidebar, command palette or Rename dialog is visible, Blood checks the worktree event cursor every three seconds. When it changes, Blood refreshes workspace names and activity for the same workspaces and tabs. Working time uses the server’s turn start. With Reduce Motion enabled the activity glyph stays still. Reading these indicators does not mark a conversation as read.
@@ -273,7 +275,7 @@ In Bots, choose an active local bot with an established session. The compact Mes
 
 If a receipt is lost, Retry checks conversation history, session detail and queued messages before resubmitting the original request. A changed destination or a gap in the available history can prevent retry. Pending requests and drafts are kept in memory only.
 
-Choose **+ → Files** to attach up to ten files, or **Photos** to filter the system file picker for images. A message can contain files alone. The client holds a temporary copy of each selection until you remove it, delivery is confirmed or the app closes. Uploads require `--live` and an explicit send. Retrying uses verified upload receipts from this run. The upload includes the file name and contents. The selected folder path stays local. Both clients shorten uploaded names over 210 UTF-8 bytes to leave room for server processing.
+Choose **+ → Files** to attach up to ten files, or **Photos** to filter the system file picker for images. A message can contain files alone. The client holds a temporary copy of each selection until you remove it, delivery is confirmed or the app closes. Uploads require **Connect and Allow Changes** or a live development connection and an explicit send. Retrying uses verified upload receipts from this run. The upload includes the file name and contents. The selected folder path stays local. Both clients shorten uploaded names over 210 UTF-8 bytes to leave room for server processing.
 
 Use `--attachment <path>` on a worktree run or frame to open with a file already attached. Repeat it for more files. Frames accept up to 32 MiB per file and never upload. Add `--opening` to a New Chat frame with `--harness` and `--model` to inspect pending messages. Add `--lightbox` with an attached image to inspect the image viewer. The output includes the image and its filename.
 

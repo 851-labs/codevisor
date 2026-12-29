@@ -29,12 +29,42 @@ fn pick_files(mut s: State) needs { ui.desktop.Host } {
         s.attachments.warning = "Couldn’t open the file picker"
         return
     }
+    stage_paths(mut s, target, paths.view_of())
+}
+
+priv fn stage_paths(mut s: State, target: Option<u64>, paths: [str]) {
     let remaining = 10 - file_count(s, target)
     if paths.len() > remaining { s.attachments.warning = "Up to 10 attachments per message" }
     if remaining == 0 { return }
     let accepted = Vec.new<str>()
     for i in 0..std.num.min(paths.len(), remaining) { accepted.push(paths[i].clone()) }
     s.attachments.batch = .Some(FileBatch { target, paths: move accepted, choose: false })
+}
+
+fn paste_attachments(mut s: State, line: DraftLine, images: std.sync.Channel<Vec<u8>>) -> bool needs { ui.desktop.Host } {
+    if s.demonstration || !s.attachments.enabled || browsing(s) || s.menu != .Closed || !active_line(s, line) { return false }
+    let paths = ui.desktop.clipboard_read_files() ?? Vec.new<str>()
+    let bytes = if paths.is_empty() { ui.desktop.clipboard_read_png() ?? .None } else { Option<Vec<u8>>.None }
+    if paths.is_empty() && bytes is .None { return false }
+    let target = line.target
+    s.attachments.owner = target
+    s.attachments.warning = ""
+    if s.attachments.batch is .Some {
+        s.attachments.warning = "Preparing the previous attachment"
+    } else if !paths.is_empty() {
+        stage_paths(mut s, target, paths.view_of())
+    } else if file_count(s, target) >= 10 {
+        s.attachments.warning = "Up to 10 attachments per message"
+    } else if move bytes is .Some(png) {
+        if png.len() > PASTED_PNG_LIMIT {
+            s.attachments.warning = "Pasted images must be 32 MB or smaller"
+        } else if !png.is_empty() && images.try_send(move png) is .Ok {
+            s.attachments.batch = .Some(FileBatch { target, choose: false, clipboard: true })
+        } else {
+            s.attachments.warning = "Couldn’t paste this image"
+        }
+    }
+    true
 }
 
 fn restore_picker_focus(s: State, mut scene: ui.Scene<Msg>, source: Option<u64>, generation: u64) {
@@ -90,7 +120,10 @@ fn stage_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             } else { staged_result(mut s, reply.clone()) }
         }
     }
-    if stage_command(s.attachments) is .Some(command) {
+    if !s.attachments.pending && s.attachments.release.is_empty() &&
+        s.attachments.batch is .Some(batch) && batch.clipboard {
+        if requests.try_send(STAGE_PNG.clone()) is .Ok { s.attachments.pending = true }
+    } else if stage_command(s.attachments) is .Some(command) {
         let json = std.json.encode<StageCommand>(command)
         if requests.try_send("@stage:${json}") is .Ok {
             s.attachments.pending = true
