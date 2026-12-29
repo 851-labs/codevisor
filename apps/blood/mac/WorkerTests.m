@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -133,6 +134,19 @@ static void TestDuplicateStart(void) {
     Require(BloodStartChild(Fixture, "nonzero", Home) == 0);
     Ping();
     Require(BloodStopChild() == 1);
+}
+
+static void TestExitWithoutProcessEvents(void) {
+    Start("exchange");
+    Ping();
+    struct rlimit original;
+    Require(getrlimit(RLIMIT_NOFILE, &original) == 0);
+    struct rlimit full = { .rlim_cur = STDERR_FILENO + 1, .rlim_max = original.rlim_max };
+    Require(setrlimit(RLIMIT_NOFILE, &full) == 0);
+    Require(kqueue() == -1 && errno == EMFILE);
+    int clean = BloodStopChild();
+    Require(setrlimit(RLIMIT_NOFILE, &original) == 0);
+    Require(clean == 1);
 }
 
 static void TestNonzeroExit(void) {
@@ -264,6 +278,7 @@ int main(int argc, char **argv) {
     Run("closed stderr", TestClosedStderr);
     Run("duplicate start", TestDuplicateStart);
     Run("nonzero exit", TestNonzeroExit);
+    Run("exit without process events", TestExitWithoutProcessEvents);
     Run("partial response", TestPartialResponse);
     Run("blocked write and ignored shutdown", TestBlockedWriteAndIgnoredShutdown);
     Run("fresh attempt", TestFreshAttempt);

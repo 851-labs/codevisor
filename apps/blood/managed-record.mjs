@@ -9,7 +9,7 @@ import {
 } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 
-import { matchesReadyBoot, sameBoot, validAddress } from "./records.mjs"
+import { failedContender, matchesReadyBoot, sameBoot, validAddress } from "./records.mjs"
 
 const maxRecordBytes = 16n * 1024n
 const privateMode = 0o600n
@@ -47,11 +47,13 @@ function validVersion(version) {
 }
 
 function readyStartup(record, startup) {
+  if (startup?.version !== 1) return false
+  if (sameBoot(record, startup)) return startup.stage === "ready" && startup.state === "ready"
   return (
-    sameBoot(record, startup) &&
-    startup.version === 1 &&
-    startup.stage === "ready" &&
-    startup.state === "ready"
+    startup.pid > 1 &&
+    startup.pid !== record.pid &&
+    startup.bootId !== record.bootId &&
+    failedContender(startup)
   )
 }
 

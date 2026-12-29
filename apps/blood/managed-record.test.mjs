@@ -174,6 +174,41 @@ test("rejects other boots, unfinished startups and foreign or unmanaged leases",
   }
 })
 
+test("a dead database contender cannot displace a live managed server", posixOnly, (t) => {
+  const probes = []
+  let error = "ESRCH"
+  const { home, publish } = fixture(t, (pid, signal) => {
+    probes.push([pid, signal])
+    if (pid === boot.pid) return true
+    throw Object.assign(new Error(error), { code: error })
+  })
+  const startup = { pid: 4272, bootId: "second-boot", stage: "acquiringDatabase", state: "failed" }
+  publish({ startup })
+  assert.deepEqual(managedRecord(home), address)
+  assert.deepEqual(probes, [
+    [4272, 0],
+    [boot.pid, 0]
+  ])
+  assert.equal(acceptsManagedBoot(address, health, info), true)
+  assert.equal(acceptsManagedBoot(address, { ...health, bootId: startup.bootId }, info), false)
+  error = "EPERM"
+  assert.throws(() => managedRecord(home))
+  error = "ESRCH"
+  for (const patch of [
+    { bootId: boot.bootId },
+    { pid: 1 },
+    { pid: boot.pid },
+    { version: 2 },
+    { state: "starting" },
+    { stage: "ready" }
+  ]) {
+    publish({ startup: { ...startup, ...patch } })
+    assert.throws(() => managedRecord(home))
+  }
+  publish({ startup, owner: { bootId: startup.bootId } })
+  assert.throws(() => managedRecord(home))
+})
+
 for (const code of ["ESRCH", "EPERM"]) {
   test(`rejects a matching lease when the PID probe returns ${code}`, posixOnly, (t) => {
     const { home } = fixture(t, (pid, signal) => {

@@ -98,16 +98,13 @@ static int Reap(ReaderProcess *child, int wait) {
     return result > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 1 : -1;
 }
 
-static int WaitFor(ReaderProcess *child, unsigned milliseconds) {
-    int done = Reap(child, 0);
-    if (done) return done;
+static int ObserveExit(pid_t pid, uint64_t limit) {
     int queue = kqueue();
     if (queue < 0) return 0;
     struct kevent wake;
-    EV_SET(&wake, child->pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+    EV_SET(&wake, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
     int exited = 0;
     if (kevent(queue, &wake, 1, NULL, 0, NULL) == 0) {
-        uint64_t limit = clock_gettime_nsec_np(CLOCK_MONOTONIC) + milliseconds * 1000000ULL;
         while (1) {
             uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
             if (now >= limit) break;
@@ -121,7 +118,22 @@ static int WaitFor(ReaderProcess *child, unsigned milliseconds) {
         }
     }
     close(queue);
-    return Reap(child, exited);
+    return exited;
+}
+
+static int WaitFor(ReaderProcess *child, unsigned milliseconds) {
+    int done = Reap(child, 0);
+    if (done) return done;
+    uint64_t limit = clock_gettime_nsec_np(CLOCK_MONOTONIC) + milliseconds * 1000000ULL;
+    if (ObserveExit(child->pid, limit)) return Reap(child, 1);
+    while ((done = Reap(child, 0)) == 0) {
+        uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+        if (now >= limit) break;
+        uint64_t left = limit - now;
+        struct timespec pause = { 0, left < 5000000 ? (long)left : 5000000 };
+        nanosleep(&pause, NULL);
+    }
+    return done;
 }
 
 static int Finish(ReaderProcess *child, unsigned grace) {
