@@ -97,6 +97,7 @@ enum Msg {
     Edit { target: Option<u64>, change: ui.FieldChange }
     PasteDraft { line: DraftLine }
     DraftKey { line: DraftLine, key: DraftKey }
+    Recall { line: DraftLine, older: bool }
     CopyCode { text: str }
     PanFence { pan: FencePosition }
     CopyFence { target: FenceTarget, text: str }
@@ -327,6 +328,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .PasteDraft { .. } => {}
         .DraftKey { line, key } => draft_key(mut s, line, key, mut cmds)
+        .Recall { line, older } => recall_prompt(mut s, line, older, mut cmds)
     }
     move cmds
 }

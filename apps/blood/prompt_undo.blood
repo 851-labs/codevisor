@@ -23,6 +23,7 @@ fn Prompt.prepend(mut p: Prompt, text: str) {
     let before = p.selection
     let rev = p.doc.rev()
     let .Some(delta) = p.doc.apply(rev, edit) else { return }
+    p.recall = .None
     p.select(before.anchor + delta.inserted_len, before.caret + delta.inserted_len)
     p.history.record(before, p.selection, .Separate, p.doc.undo_len())
 }
@@ -31,6 +32,7 @@ fn Prompt.apply(mut p: Prompt, edit: ui.doc.Edit, run: PromptRun = .Separate) {
     if edit is .Undo || edit is .Redo { p.replay(edit); return }
     let rev = p.doc.rev()
     let .Some(delta) = p.doc.apply(rev, edit) else { return }
+    p.recall = .None
     let before = p.selection
     let caret = ui.doc.boundary(p.value(), delta.at + delta.inserted_len, .After)
     p.selection = ui.FieldSelection { anchor: caret, caret }

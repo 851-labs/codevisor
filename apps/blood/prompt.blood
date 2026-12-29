@@ -2,6 +2,7 @@ namespace codevisor
 
 struct Prompt {
     epoch: u64 = 0
+    recall: Option<PromptRecall> = .None
     files: Vec<str> = []
     lead: u64 = 0
     doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
@@ -11,6 +12,13 @@ struct Prompt {
 
 fn Prompt.new(move value: str) -> Prompt {
     Prompt { doc: ui.doc.Document.new(move value, ui.doc.HistoryLimit {}) }
+}
+
+fn Prompt.replacement(p: Prompt, move value: str, at_start: bool = false) -> Prompt {
+    let next = Prompt.new(move value)
+    next.epoch = p.revision() + 1
+    if !at_start { next.select(next.doc.len(), next.doc.len()) }
+    move next
 }
 
 fn Prompt.revision(p: Prompt) -> u64 { p.epoch + p.doc.rev() }

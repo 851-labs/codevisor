@@ -57,9 +57,7 @@ fn begin_queue_edit(mut s: State, i: u64, id: str, mut cmds: ui.Cmds<Msg>) -> bo
         if files > 0 { complete = false }
         if complete { text = row.text.clone() }
     }
-    let next = Prompt.new(text.clone())
-    next.epoch = s.drafts[i].field.revision() + 1
-    next.select(text.len(), text.len())
+    let next = s.drafts[i].field.replacement(text.clone())
     let old = std.mem.replace(mut s.drafts[i].field, move next)
     let original = if std.mem.replace(mut s.drafts[i].editing, .None) is .Some(prev) {
         release_queue_cards(mut s.attachments, old, [])
@@ -85,9 +83,7 @@ fn receive_queue_edit(mut s: State, i: u64, job: QueueTransfer, result: Reply, m
         return
     }
     let text = result.queue_text
-    let next = Prompt.new(text.clone())
-    next.epoch = s.drafts[i].field.revision() + 1
-    next.select(text.len(), text.len())
+    let next = s.drafts[i].field.replacement(text.clone())
     if s.drafts[i].field.doc.len() > 0 {
         let typed = s.drafts[i].field
         next.insert(typed.value())

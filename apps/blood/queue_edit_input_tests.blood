@@ -150,3 +150,25 @@ priv fn expect_original_queue_draft(app: ComposerSample) {
     assert draft.field.files == ["draft-file"]
     assert draft.delivery is .None && app.state.flight is .None
 }
+
+test "prompt recall resumes the original position after canceling an unrelated queue edit" {
+    let s = split_composer()
+    s.sidebar = false
+    s.navigation.connection = "interactive"
+    s.reader.reply = .Some(queue_scene_page())
+    install_recall_history(mut s, "Inspect the sidebar")
+    s.drafts[0].field = Prompt.new("")
+    let app = queue_dock_scene(move s)
+    let driver = QueueEditDriver {}
+    defer close_queue_edit_input(move driver)
+    driver.input(mut app, .Focus { id: draft_id(.Some(0)) })
+    driver.input(mut app, .Key { key: .Up })
+    expect_queue_editor(app, "Most recent")
+    driver.open_second(mut app)
+    driver.finish(mut app, .Escape)
+    expect_queue_editor(app, "Most recent")
+    assert app.state.drafts[0].editing is .None
+    driver.input(mut app, .Key { key: .Up })
+    expect_queue_editor(app, "Inspect the sidebar")
+    assert driver.requests.try_recv() is .Err
+}
