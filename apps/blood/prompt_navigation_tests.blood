@@ -1,0 +1,149 @@
+namespace codevisor
+
+priv fn draft_at(text: str, caret: u64) -> DraftScene {
+    let state = State { sidebar: false }
+    state.draft.insert(text)
+    state.draft.select(caret, caret)
+    draft_scene(move state)
+}
+
+test "Option Backspace and Option Delete remove one entire soft-wrapped word in one undo step" {
+    let word = std.text.repeat("e\u{301}界", 100)
+    let text = "keep ${word} tail"
+    let start = "keep ".len()
+    for forward in [false, true] {
+        let app = draft_at(text, if forward { start } else { start + word.len() })
+        assert app.scene.slab.v.fields.len() > 1
+        let key = if forward { ui.KeyIn.Delete } else { ui.KeyIn.Backspace }
+        app.input(.Key { key, mods: ui.Mods { opt: true } })
+        assert app.state.draft.value() == "keep  tail"
+        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == start
+        assert app.scene.focused() == draft_id(.None)
+
+        app.step()
+        app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+        assert app.state.draft.value() == text
+        let original = if forward { start } else { start + word.len() }
+        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == original
+    }
+}
+
+test "Option Backspace at a row start skips blank lines and a whole emoji before the previous word" {
+    let prefix = "keep can’t👩🏽‍💻\n\n"
+    let app = draft_at("${prefix}next", prefix.len())
+    app.input(.Key { key: .Backspace, mods: ui.Mods { opt: true } })
+    assert app.state.draft.value() == "keep next"
+    app.input(.Commit { text: "新" })
+    assert app.state.draft.value() == "keep 新next"
+}
+
+test "Option Delete at a chat line end crosses the newline and stops before the next separator" {
+    let state = picker_workspace()
+    state.drafts[0].field = Prompt.new("a\nhello 🌿")
+    state.drafts[0].field.select(1, 1)
+    let app = draft_scene(move state)
+    app.input(.Key { key: .Delete, mods: ui.Mods { opt: true } })
+    assert app.state.drafts[0].field.value() == "a 🌿"
+    assert app.state.drafts[0].field.selection.caret == 1
+    assert app.scene.focused() == draft_id(.Some(0))
+}
+
+test "plain forward Delete removes only the newline and then one complete grapheme" {
+    let app = draft_at("a\n👩🏽‍💻e\u{301}", 1)
+    app.input(.Key { key: .Delete })
+    assert app.state.draft.value() == "a👩🏽‍💻e\u{301}"
+    app.step()
+    app.input(.Key { key: .Delete })
+    assert app.state.draft.value() == "ae\u{301}"
+    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 1
+}
+
+test "Command Shift Up and Down keep a single anchor across hidden rows and a trailing newline" {
+    let prefix = std.text.repeat("first\n", 16)
+    let suffix = "👩🏽‍💻e\u{301}\nlast\n"
+    let text = "${prefix}${suffix}"
+    let app = draft_at(text, prefix.len())
+    let extend = ui.Mods { cmd: true, shift: true }
+    app.input(.Key { key: .Up, mods: extend })
+    app.step()
+    assert app.state.draft.selection.caret == 0 && app.state.draft.selected() == prefix
+    app.input(.Key { key: .Down, mods: extend })
+    app.step()
+    assert app.state.draft.selection.caret == text.len() && app.state.draft.selected() == suffix
+
+    app.input(.Key { key: .Backspace, mods: ui.Mods { opt: true } })
+    assert app.state.draft.value() == prefix
+    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == prefix.len()
+}
+
+test "Command arrows collapse to draft edges and Option Delete respects a reversed selection" {
+    let app = new_chat_draft("one\ntwo\nthree")
+    let command = ui.Mods { cmd: true }
+    app.input(.Key { key: .Up, mods: command })
+    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 0
+    app.input(.Key { key: .Down, mods: command })
+    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == app.state.draft.doc.len()
+    app.input(.Key { key: .Up, mods: ui.Mods { cmd: true, shift: true } })
+    app.input(.Key { key: .Delete, mods: ui.Mods { opt: true } })
+    assert app.state.draft.value().is_empty()
+}
+
+test "Command arrows on a single row select from the original grapheme boundary" {
+    let app = draft_at("👩🏽‍💻e\u{301}", "👩🏽‍💻".len())
+    app.input(.Key { key: .Down, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.state.draft.selected() == "e\u{301}"
+    app.input(.Key { key: .Up, mods: ui.Mods { cmd: true } })
+    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 0
+}
+
+test "marked input keeps its insertion point through word deletion and Command navigation" {
+    let app = draft_at("one\ntwo", 4)
+    app.input(.Preedit { text: "き", cursor_end: 3 })
+    app.state.preediting = !app.scene.eph.preedit_text().is_empty()
+    app.input(.Key { key: .Backspace, mods: ui.Mods { opt: true } })
+    app.input(.Key { key: .Delete, mods: ui.Mods { opt: true } })
+    app.input(.Key { key: .Up, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.scene.eph.preedit is .Some
+    assert app.state.draft.value() == "one\ntwo"
+    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 4
+    app.input(.Commit { text: "木", composed: true })
+    assert app.state.draft.value() == "one\n木two"
+    assert app.scene.eph.preedit is .None
+}
+
+test "Option arrows cross hard and soft lines and keep the original selection anchor" {
+    let word = std.text.repeat("e\u{301}界", 100)
+    let text = "first\n\n${word} next"
+    let app = draft_at(text, 5)
+    let extend = ui.Mods { shift: true, opt: true }
+    app.input(.Key { key: .Right, mods: extend })
+    assert app.state.draft.selected() == "\n\n${word}"
+    assert app.state.draft.selection.anchor == 5
+    app.step()
+    app.input(.Key { key: .Left, mods: extend })
+    assert app.state.draft.selected() == "\n\n"
+    assert app.state.draft.selection.anchor == 5
+    app.step()
+    app.input(.Key { key: .Left, mods: ui.Mods { opt: true } })
+    assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 0
+}
+
+test "draft shortcuts leave preedit untouched and accept the composed replacement" {
+    let s = State {}
+    s.draft.insert("focus")
+    s.draft.select(4, 1)
+    let line = DraftLine { target: .None, revision: s.draft.doc.rev(), start: 0, end: 5 }
+    s.preediting = true
+    assert !main_allows(s, .PasteDraft { line })
+    assert !main_allows(s, .DraftKey { line, key: .Cut })
+    assert !main_allows(s, .DraftKey { line, key: .Undo })
+    assert !main_allows(s, .DraftKey { line, key: .Redo })
+    assert !main_allows(s, .DraftKey { line, key: .All })
+    assert !main_allows(s, .DraftKey { line, key: .Insert { text: "\n" } })
+    let change = ui.FieldChange { operation: .Commit, text: "語", selection: s.draft.selection, basis: .Some(line.revision) }
+    let _ = on(mut s, .Edit { target: .None, change: move change }, ui.Cmds.new<Msg>())
+    assert s.draft.value() == "f語s"
+    s.preediting = false
+    s.draft.apply(.Undo)
+    assert s.draft.value() == "focus" && s.draft.selection.anchor == 4 && s.draft.selection.caret == 1
+}

@@ -5,6 +5,7 @@ struct Prompt {
     lead: u64 = 0
     doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
     selection: ui.FieldSelection = ui.FieldSelection {}
+    history: PromptHistory = PromptHistory {}
 }
 
 fn Prompt.new(move value: str) -> Prompt {
@@ -27,16 +28,17 @@ fn Prompt.selected(p: Prompt) -> view str from { p } {
 fn Prompt.select(mut p: Prompt, anchor: u64, caret: u64) {
     let a = ui.doc.boundary(p.value(), anchor, .Before)
     let b = ui.doc.boundary(p.value(), caret, .Before)
+    if a != p.selection.anchor || b != p.selection.caret { p.history.run = .Separate }
     p.selection = ui.FieldSelection { anchor: a, caret: b }
 }
 
-fn Prompt.apply(mut p: Prompt, edit: ui.doc.Edit) {
-    let rev = p.doc.rev()
-    if p.doc.apply(rev, edit) is .Some(delta) {
-        let at = delta.at + delta.inserted_len
-        let caret = ui.doc.boundary(p.value(), at, .After)
-        p.selection = ui.FieldSelection { anchor: caret, caret }
-    }
+fn Prompt.clear_after_send(mut p: Prompt) {
+    p.files = []
+    p.lead = 0
+    let length = p.doc.len()
+    p.select(0, length)
+    p.replace("")
+    p.history = PromptHistory {}
 }
 
 fn clean_insertion(value: str) -> str {
@@ -57,7 +59,7 @@ fn clean_insertion(value: str) -> str {
     move text
 }
 
-fn Prompt.replace(mut p: Prompt, text: str) {
+fn Prompt.replace(mut p: Prompt, text: str, run: PromptRun = .Separate) {
     let s = ui.doc.Selection { anchor: p.selection.anchor, caret: p.selection.caret }
     if text.len() + p.value().len() - p.selected().len() > 65536 { return }
     if p.selected() == text {
@@ -65,25 +67,28 @@ fn Prompt.replace(mut p: Prompt, text: str) {
         p.select(end, end)
         return
     }
-    p.apply(.Replace { selection: s, text: text.clone() })
+    let kind = if p.selection.empty() { run } else { PromptRun.Separate }
+    p.apply(.Replace { selection: s, text: text.clone() }, kind)
 }
 
-fn Prompt.insert(mut p: Prompt, text: str) {
+fn Prompt.insert(mut p: Prompt, text: str, typing: bool = false) {
     if text.len() > 65536 { return }
     let value = clean_insertion(text)
-    if !value.is_empty() { p.replace(value) }
+    if value.is_empty() { return }
+    let run = if typing && !value.contains("\n") { PromptRun.Typing } else { PromptRun.Separate }
+    p.replace(value, run)
 }
 
 fn Prompt.remove(mut p: Prompt, forward: bool) {
+    if !p.selection.empty() { p.replace(""); return }
     let at = p.selection.caret
-    if at == p.selection.anchor {
-        if forward && at < p.value().len() {
-            p.selection.caret = ui.doc.boundary(p.value(), at + 1, .After)
-        } else if !forward && at > 0 {
-            p.selection.caret = ui.doc.boundary(p.value(), at - 1, .Before)
-        } else { return }
-    }
-    p.replace("")
+    if forward && at >= p.doc.len() { return }
+    if !forward && at == 0 { return }
+    let edge = if forward { ui.doc.boundary(p.value(), at + 1, .After) }
+        else { ui.doc.boundary(p.value(), at - 1, .Before) }
+    let selection = ui.doc.Selection { anchor: at, caret: edge }
+    let run = if forward { PromptRun.Forward } else { PromptRun.Backward }
+    p.apply(.Replace { selection, text: "" }, run)
 }
 
 fn Prompt.change(mut p: Prompt, change: ui.FieldChange) {
@@ -95,7 +100,8 @@ fn Prompt.change(mut p: Prompt, change: ui.FieldChange) {
         .Backspace => p.remove(false)
         .ForwardDelete => p.remove(true)
         .Cut => p.replace("")
-        .Type | .Commit | .Paste => p.insert(change.text)
+        .Type => p.insert(change.text, true)
+        .Commit | .Paste => p.insert(change.text)
         _ => {}
     }
 }

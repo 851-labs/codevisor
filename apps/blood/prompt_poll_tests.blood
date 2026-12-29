@@ -91,3 +91,47 @@ test "Return waits for IME preedit to clear and submits the draft in the same ed
         assert app.state.drafts[0].field.value().is_empty()
     }
 }
+
+priv fn PromptPoll.burst(mut app: PromptPoll, text: str) needs { ui.WindowHost } {
+    let i = 0u64
+    let n = 0u64
+    while i < text.len() {
+        let c = std.text.decode_char(text, i)
+        assert app.window.post_event(ui.engine.EV_TEXT, 0u32, 0, c.c.to_i32())
+        i += c.len
+        n += 1
+    }
+    while n > 0 {
+        app.poll()
+        let _ = app.scene.step_with(app.state, mut app.window, ui.OutlineText {}, draw)
+        n -= std.num.min(n, 8)
+    }
+}
+
+test "one editor poll preserves typing bursts across redraws and draft undo" {
+    provide { ui.WindowHost } {
+        let app = prompt_poll()
+        defer app.window.close()
+        app.focus_draft()
+        let text = "The full sample ends here, with another line of text."
+        app.burst(text)
+        assert app.state.drafts[0].field.value() == "a\nhello 🌿${text}"
+        app.scene.input_with(mut app.state, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, draw, on)
+        assert app.state.drafts[0].field.value() == "a\nhello 🌿"
+    }
+}
+
+test "one editor poll preserves a full Find query across redraws with the draft focused first" {
+    provide { ui.WindowHost } {
+        let app = prompt_poll()
+        defer app.window.close()
+        app.focus_draft()
+        let text = "The full sample ends here"
+        app.scene.input_with(mut app.state, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } }, draw, on)
+        let _ = app.scene.step_with(app.state, mut app.window, ui.OutlineText {}, draw)
+        assert find_open(app.state)
+        app.burst(text)
+        assert app.state.find.query.value == text
+        assert app.state.drafts[0].field.value() == "a\nhello 🌿"
+    }
+}

@@ -51,11 +51,7 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
     stage_send(mut s, ticket, request.text, request.files, false)
     s.drafts[i].delivery = .Some(Outgoing { request: move request })
     s.flight = .Some(Flight { index: i })
-    let length = s.drafts[i].field.doc.len()
-    s.drafts[i].field.files = []
-    s.drafts[i].field.lead = 0
-    s.drafts[i].field.select(0, length)
-    s.drafts[i].field.replace("")
+    s.drafts[i].field.clear_after_send()
     s.jump_requested = true
     cmds.focus(draft_id(.Some(i)))
 }

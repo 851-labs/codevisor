@@ -82,7 +82,6 @@ fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send:
         let color = if selected { prompt_style(s.colors, p, mut v, true) } else { style }
         v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(PROMPT_LINE_HEIGHT), style: color }, |move c| projected_change(line, selection, move c))
         if active {
-            if layout.rows.len() > 1 { v.on_input(|move event| draft_arrow(p, line, event)) }
             bind_editor_keys(mut v, p, line)
             if !send.is_empty() {
                 v.on_key(.Enter, ui.Mods {}, send_action(target, p, send))

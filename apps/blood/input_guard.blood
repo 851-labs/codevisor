@@ -22,6 +22,12 @@ fn main_allows(s: State, msg: Msg) -> bool {
 }
 
 fn composition_blocks(m: Msg) -> bool {
+    if m is .PasteDraft { return true }
+    if m is .DraftKey { key, .. } {
+        if key is .Edit { change } { return !(change.operation is .Commit) }
+        return true
+    }
+    if m is .Edit { change, .. } { return !(change.operation is .Commit) }
     if m is .Repository { action, .. } { return action is .Submit || action is .Back }
     if m is .NewTab { action, .. } { return !(action is .Edit) }
     if m is .Find { action, .. } { return !(action is .Edit) }

@@ -1,0 +1,52 @@
+namespace codevisor
+
+fn draft_arrow(p: Prompt, line: DraftLine, event: ui.InputEvent) -> ui.Reply<Msg> {
+    let .Key { key, .. } = event.kind else { return .Pass }
+    let mods = event.mods
+    if mods.cmd && !mods.opt && !mods.ctrl {
+        let edge = key is .Up || key is .Down || (!std.os.macos() && (key is .Home || key is .End))
+        if edge {
+            let at = if key is .Down || key is .End { p.doc.len() } else { 0u64 }
+            return .Send(.DraftKey { line, key: .Move { at, extend: mods.shift } })
+        }
+    }
+
+    match ui.edit_key(key, mods) {
+        .Delete { unit: .Word, right } => {
+            let at = ui.edit_step(p.value(), 0, p.doc.len(), p.selection.caret, right, .Word)
+            .Send(.DraftKey { line, key: .DeleteTo { at } })
+        }
+        .Delete { unit: .Line, right } => {
+            let at = if right { line.end } else { line.start }
+            .Send(.DraftKey { line, key: .DeleteTo { at } })
+        }
+        .Move { unit: .Word, right, extend } => {
+            let at = ui.edit_step(p.value(), 0, p.doc.len(), p.selection.caret, right, .Word)
+            .Send(.DraftKey { line, key: .Move { at, extend } })
+        }
+        .Move { unit: .Grapheme, right, extend } => draft_grapheme(p, line, right, extend)
+        _ => .Pass
+    }
+}
+
+fn Prompt.delete_to(mut p: Prompt, at: u64) {
+    if !p.selection.empty() { p.replace(""); return }
+    let caret = p.selection.caret
+    if at == caret || at > p.doc.len() { return }
+    let selection = ui.doc.Selection { anchor: caret, caret: at }
+    p.apply(.Replace { selection, text: "" })
+}
+
+priv fn draft_grapheme(p: Prompt, line: DraftLine, right: bool, extend: bool) -> ui.Reply<Msg> {
+    let selection = p.selection
+    let clipped = selection.anchor < line.start || selection.anchor > line.end
+    let crosses = if right { selection.caret == line.end && line.end < p.doc.len() }
+        else { selection.caret == line.start && line.start > 0 }
+    if !clipped && !crosses { return .Pass }
+
+    let collapse = !extend && !selection.empty()
+    let at = if collapse {
+        if right { selection.end() } else { selection.start() }
+    } else { ui.edit_step(p.value(), 0, p.doc.len(), selection.caret, right, .Grapheme) }
+    .Send(.DraftKey { line, key: .Move { at, extend } })
+}
