@@ -1,9 +1,15 @@
+import {
+  available,
+  fieldRole,
+  fieldChoices,
+  record,
+  selectable,
+  visible
+} from "./capability-fields.mjs"
 import { display, unique } from "./workspaces.mjs"
 
 const maxChoices = 512
-const maxIdentifierLength = 256
 const maxParameters = 16
-const legacyEffortIds = new Set(["thought_level", "reasoning", "reasoning_effort", "effort"])
 
 export function projectCatalog(capabilities) {
   if (!Array.isArray(capabilities?.harnesses)) return []
@@ -25,13 +31,15 @@ export function selectFields(configOptions) {
   const result = []
   for (const entries of byId.values()) {
     const [field] = entries
-    if (!uniqueId(field, byId) || !selectable(field)) continue
+    if (!selectableField(field, byId)) continue
     const role = fieldRole(field)
     const mode = field.id === "mode" || field.category === "mode"
     if (!role && !mode) continue
     const single = role === "model" || role === "effort"
     if (single && byRole.get(role).length !== 1) continue
-    result.push({ id: field.id, role: role ?? "mode", ...selection(field, "parameter") })
+    const selected = selection(field, role ?? "mode")
+    if (single && !selected.options.length) continue
+    result.push({ id: field.id, role: role ?? "mode", ...selected })
   }
   return result
 }
@@ -68,7 +76,8 @@ function ready(row) {
     inspectionFailed === false &&
     record(unappliedConfigSelections) &&
     Object.keys(unappliedConfigSelections).length === 0 &&
-    Array.isArray(configOptions)
+    Array.isArray(configOptions) &&
+    configOptions.every(record)
   )
 }
 
@@ -80,49 +89,26 @@ function groupFields(configOptions) {
   }
 }
 
-function fieldRole({ id, category }) {
-  if (id === "mode" || category === "mode") return undefined
-  if (id === "model" || category === "model") return "model"
-  if (category === "thought_level") return "effort"
-  if (legacyEffortIds.has(id)) return category ? undefined : "effort"
-  return "parameter"
-}
-
 function singleSelect({ byRole, byId }, role) {
   const fields = byRole.get(role)
   if (fields?.length !== 1) return undefined
 
   const [field] = fields
-  if (!selectable(field)) return undefined
-  if (field.id !== undefined && !uniqueId(field, byId)) return undefined
+  if (!selectableField(field, byId)) return undefined
 
   const selected = selection(field, role)
   if (!selected.options.length) return undefined
   return { name: label(field.name), ...selected }
 }
 
-function uniqueId({ id }, byId) {
-  return (
-    parameterText(id) &&
-    id !== "prototype" &&
-    !Object.hasOwn(Object.prototype, id) &&
-    byId.get(id).length === 1
-  )
-}
-
-function selectable(field) {
-  return (
-    available(field) &&
-    (field.type === undefined || field.type === "select") &&
-    (field.category == null || typeof field.category === "string") &&
-    Array.isArray(field.options)
-  )
+function selectableField(field, byId) {
+  return selectable(field) && byId.get(field.id).length === 1
 }
 
 function extraParameters({ byRole, byId }) {
   const fields = byRole.get("parameter") ?? []
   const candidates = fields
-    .filter((field) => uniqueId(field, byId) && selectable(field))
+    .filter((field) => selectableField(field, byId))
     .map(parameterCandidate)
     .toSorted(parameterOrder)
 
@@ -156,75 +142,23 @@ function parameterOrder(left, right) {
 }
 
 function selection(field, role) {
-  const options = choices(field.options, role)
+  const items = fieldChoices(field, role)
+  const options = items ? displayChoices(items) : []
   const current = options.find((option) => option.id === field.currentValue)?.id
   return { current, options }
 }
 
-function choices(entries, role) {
-  const models = role === "model"
-  const validValue = models ? identifier : parameterText
-  const items = new Map()
-  for (const entry of entries) {
-    for (const option of members(entry)) {
-      if (!simpleChoice(option, validValue)) continue
-      const id = option.value
-      const enabled = available(entry) && available(option)
-      if (!enabled || items.has(id)) {
-        if (!models) items.set(id, undefined)
-        continue
-      }
-
-      items.set(id, { id, name: label(option.name) || id })
-      if (models && items.size === maxChoices) return [...items.values()]
-    }
+function displayChoices(items) {
+  const result = []
+  for (const option of items.values()) {
+    if (!option) continue
+    result.push({ id: option.value, name: label(option.name) || option.value })
+    if (result.length === maxChoices) break
   }
-  return [...items.values()].filter(Boolean).slice(0, maxChoices)
-}
-
-function members(entry) {
-  if (!record(entry)) return []
-  if (entry.options === undefined) return [entry]
-  if (entry.value !== undefined || !Array.isArray(entry.options)) return []
-  return entry.options
-}
-
-function simpleChoice(option, validValue) {
-  return (
-    record(option) &&
-    option.options === undefined &&
-    option.group === undefined &&
-    validValue(option.value)
-  )
-}
-
-function parameterText(value) {
-  return identifier(value) && !/[\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
-}
-
-function identifier(value) {
-  return (
-    typeof value === "string" &&
-    value.length <= maxIdentifierLength &&
-    visible(value) &&
-    value.trim() === value &&
-    !/[\p{Cc}\p{Cs}]/u.test(value)
-  )
+  return result
 }
 
 function label(value) {
   const text = display(value)
   return visible(text) ? text : ""
-}
-
-function visible(value) {
-  return /[^\s\p{Cf}]/u.test(value)
-}
-
-function available(item) {
-  return (item.enabled === undefined || item.enabled === true) && !item.disabled && !item.blocked
-}
-
-function record(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
 }

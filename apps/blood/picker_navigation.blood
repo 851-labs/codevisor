@@ -56,9 +56,10 @@ fn refresh_model_choices(mut s: State, catalog: Vec<Provider>) {
 priv fn highlight_model(mut s: State, direction: Option<bool>, edge: bool = false) {
     if s.menu != .Models { return }
     let results = ordered_models(s.navigation, s.query).choices.len()
-    let footer = picker_has_footer(s)
+    let footer = model_footer(s)
+    let include_footer = footer == .Some(.Manage) || (footer is .Some && direction is .Some)
     let opening = s.picker.source == .Opening && direction is .None && std.text.trim(s.query).is_empty()
-    highlight_results(mut s, results, footer, direction, edge)
+    highlight_results(mut s, results, include_footer, direction, edge)
     if opening { s.picker.source = .Opening }
 }
 
@@ -95,8 +96,8 @@ fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelKeys) {
             v.on_key(.Tab, ui.Mods {}, .FocusFavorite)
             v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, toggle_model_favorite(s, choice))
         }
-    } else if picker_has_footer(s) && s.picker.active == .Some(rows.count) {
-        v.on_key(.Enter, ui.Mods {}, .ManageHarnesses)
+    } else if model_footer(s) is .Some(footer) && s.picker.active == .Some(rows.count) {
+        v.on_key(.Enter, ui.Mods {}, footer.action())
     }
 }
 
@@ -130,8 +131,8 @@ fn picker_row_keys(s: State, mut v: ui.View<Msg>) {
         if s.navigation.can_favorite && s.favorite is .None {
             v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, toggle_model_favorite(s, choice))
         }
-    } else if picker_has_footer(s) && s.picker.active == .Some(rows.choices.len()) {
-        v.key(.Enter, ui.Mods {}, .ManageHarnesses)
+    } else if model_footer(s) is .Some(footer) && s.picker.active == .Some(rows.choices.len()) {
+        v.key(.Enter, ui.Mods {}, footer.action())
     }
 }
 
@@ -195,7 +196,7 @@ priv fn picker_targets(s: State, port: ui.Id) -> PickerTargets {
         if s.model == .Some(choice) { targets.checked = .Some(targets.rows.len()) }
         targets.rows.push(port.child(model_row_key(s, choice)))
     }
-    if picker_has_footer(s) { targets.footer = picker_id().child("models").child("manage") }
+    if model_footer(s) is .Some(footer) { targets.footer = picker_id().child("models").child(footer.key()) }
     move targets
 }
 

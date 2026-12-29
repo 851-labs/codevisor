@@ -4,6 +4,7 @@ import { existsSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { setImmediate } from "node:timers/promises"
 
 import { sessionId } from "../delivery-fixture.mjs"
 import { generalPreferences } from "../general-preferences.mjs"
@@ -11,6 +12,17 @@ import { readerSession } from "../reader-session.mjs"
 import { submission } from "../reader.mjs"
 import { managedClient, worktree } from "../worktree.mjs"
 import { managedServer } from "./managed-fixture.mjs"
+import { localSession } from "./session.mjs"
+
+async function modelResult(open) {
+  const deadline = AbortSignal.timeout(10000)
+  let result = await open("@models")
+  while (result.waiting) {
+    await setImmediate(undefined, { signal: deadline })
+    result = await open("@models")
+  }
+  return result
+}
 
 async function start(t, mode) {
   const server = await managedServer(t)
@@ -69,6 +81,7 @@ describe(
         "@harnesses",
         "@harness-refresh",
         "@models",
+        "@models-refresh",
         "@parameters:x"
       ])
         await assert.rejects(client.open(route))
@@ -136,7 +149,51 @@ describe(
       assert.equal(settled.confirmed, page.ticket)
       assert.equal(settled.lines.at(-1).text, "Reply")
       assert.ok(settled.ticket && settled.ticket !== page.ticket)
-      assert.equal((await client.open("@models")).waiting, true)
+      assert.equal(
+        requests.some((r) => r.includes("capabilities")),
+        false
+      )
+    })
+
+    test("the installed picker only inspects on refresh and recovers from empty and failed reads", async (t) => {
+      const path = "/v1/capabilities"
+      const routes = { ["GET " + path]: () => ({ status: 503, body: {} }) }
+      const { home, pages, requests } = await managedServer(t, { routes })
+      const { open, callbacks } = await localSession(home, "interactive", {
+        aliases: { fileNames: {}, fileExtensions: {} },
+        icons: {},
+        harnesses: [],
+        artwork: []
+      })
+      t.after(() => callbacks.close())
+      const reads = () => requests.filter((r) => r === "GET " + path).length
+      const refresh = "@models-refresh"
+      const waiting = { route: refresh, ok: true, waiting: true }
+      const unavailable = { route: "@models", ok: false }
+      assert.deepEqual(await open("@models"), unavailable)
+      assert.equal(reads(), 0)
+
+      assert.deepEqual(await open(refresh), waiting)
+      assert.deepEqual(await open(refresh), waiting)
+      const empty = { route: "@models", ok: true, catalog: [] }
+      assert.deepEqual(await modelResult(open), empty)
+      pages.delete(path)
+      assert.deepEqual(await open("@models"), empty)
+      assert.equal(reads(), 1)
+
+      assert.deepEqual(await open(refresh), waiting)
+      assert.deepEqual(await modelResult(open), unavailable)
+      assert.deepEqual(await open("@models"), unavailable)
+      assert.equal(reads(), 2)
+
+      const harness = { id: "local", name: "Local", readiness: { state: "ready" } }
+      const configOptions = [{ id: "model", currentValue: "one", options: [{ value: "one" }] }]
+      pages.set(path, { harnesses: [{ harness, configOptions }] })
+      assert.deepEqual(await open(refresh), waiting)
+      const result = await modelResult(open)
+      assert.equal(result.catalog[0].models[0].id, "one")
+      assert.equal(reads(), 3)
+      assert.ok(requests.every((r) => r.startsWith("GET ")))
     })
 
     test("a new owner, service or machine invalidates a previously verified Send", async (t) => {

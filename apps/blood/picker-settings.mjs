@@ -13,6 +13,7 @@ export function pickerSettings(store, interactive) {
   }
 
   function models(reply) {
+    if (reply?.route === "@models-refresh" && reply.ok) catalog = []
     if (reply?.route === "@models" && reply.ok && Array.isArray(reply.catalog))
       catalog = reply.catalog
   }

@@ -14,6 +14,26 @@ fn side_sample(placement: TabPlacement, live: bool = true) -> State {
     move s
 }
 
+test "managed side chat refresh uses the lookup without replacing the draft route" {
+    let s = side_sample(.Tab)
+    s.navigation.connection = "interactive"
+    s.navigation.catalog = []
+    s.drafts[1].field.insert("Side draft")
+    let route = s.reader.wanted.clone()
+    let cmds = ui.Cmds.new<Msg>()
+    open_menu(mut s, .Models, mut cmds)
+    let _ = on(mut s, .RefreshModels, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == route && s.reader.target() == "@models-refresh"
+    s.reader.reply = .Some(Reply { route: "@models-refresh", ok: true, waiting: true })
+    finish_catalog(mut s, mut cmds)
+    let _ = on(mut s, .CheckModels, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == route && s.reader.target() == "@models"
+    s.reader.reply = .Some(Reply { route: "@models", ok: false })
+    finish_catalog(mut s, mut cmds)
+    assert s.discovery == .Failed && s.reader.target().is_empty()
+    assert side_index(s) == .Some(1) && s.drafts[1].field.value() == "Side draft"
+}
+
 priv fn side_result() -> Reply {
     Reply {
         route: "@launch", ok: true, ticket: "ticket", next: "next", delivery: "accepted"

@@ -207,7 +207,7 @@ test("a provider needs one selectable model field with a nonempty available mode
     assert.deepEqual(catalog(...fields), [])
 })
 
-test("legacy models keep the first label and skip malformed groups and hidden choices", () => {
+test("a legacy model field without a usable launch key cannot supply choices", () => {
   const models = {
     category: "model",
     currentValue: "hidden",
@@ -228,7 +228,28 @@ test("legacy models keep the first label and skip malformed groups and hidden ch
       { value: "one", name: "Last" }
     ]
   }
-  const [provider] = catalog(null, models, { category: "thought_level", options: [] })
+  assert.deepEqual(catalog(null, models, { category: "thought_level", options: [] }), [])
+  assert.deepEqual(catalog(models), [])
+})
+
+test("grouped legacy models keep unique labels and omit blocked or ambiguous choices", () => {
+  const [provider] = catalog({
+    id: "model",
+    currentValue: "hidden",
+    options: [
+      { group: "hidden", enabled: false, options: [{ value: "hidden" }] },
+      {
+        group: "valid",
+        options: [
+          { value: "one", name: "First" },
+          { value: "off", blocked: true },
+          { value: "two", name: "\t \u200b" },
+          { value: "ambiguous", name: "First" }
+        ]
+      },
+      { value: "ambiguous", name: "Last" }
+    ]
+  })
   assert.deepEqual(provider, {
     id: "studio",
     name: "Studio",
@@ -328,14 +349,15 @@ test("labels are bounded independently of exact 256-unit field and option values
 })
 
 test("the model limit counts distinct available IDs and omits an unlisted default", () => {
-  const options = Array.from({ length: 513 }, (_, index) => ({ value: "m" + index }))
+  const options = Array.from({ length: 514 }, (_, index) => ({ value: "m" + index }))
   const [provider] = catalog({
     id: "model",
-    currentValue: "m512",
+    currentValue: "m513",
     options: [{ value: "" }, { value: "m0" }, { value: "x".repeat(257) }, ...options]
   })
   assert.equal(provider.models.length, 512)
-  assert.equal(provider.models.at(-1).id, "m511")
+  assert.equal(provider.models[0].id, "m1")
+  assert.equal(provider.models.at(-1).id, "m512")
   assert.equal(Object.hasOwn(provider, "configured"), false)
 })
 

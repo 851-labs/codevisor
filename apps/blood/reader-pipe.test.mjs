@@ -102,6 +102,15 @@ test("the reader sends the launch packet first and answers before EOF", async (t
   assert.equal(outgoing.writable, true)
 })
 
+test("the reader accepts an exact model refresh followed by normal catalog polling", async (t) => {
+  const requests = "@models-refresh\n@models\n@models-refresh:extra\n@models\n"
+  const replies = await exchange(t, [requests], {}, openRoute)
+  assert.deepEqual(jsonReplies(replies), [
+    { route: "@models-refresh", ok: true },
+    { route: "@models", ok: true }
+  ])
+})
+
 test("split UTF-8 and CRLF preserve a send and its place before a batched launch", async (t) => {
   const request = { session: "chat", ticket: "one", retry: false, text: "hello 🌿" }
   const send = Buffer.from("@send:" + JSON.stringify(request) + "\r")

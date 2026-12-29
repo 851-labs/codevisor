@@ -83,13 +83,16 @@ test("the picker accepts only available models and never loads account data", ()
     harness: { id: "one", name: "Harness", readiness: { state: "ready" } },
     configOptions: [
       {
+        id: "model",
         category: "model",
+        currentValue: "hidden",
         options: [
           { name: "Live", value: "m" },
-          { name: "Other", value: "m" }
+          { name: "Other", value: "hidden", blocked: true }
         ]
       },
       {
+        id: "reasoning",
         category: "thought_level",
         options: [{ name: "High", value: "high" }],
         currentValue: "high"

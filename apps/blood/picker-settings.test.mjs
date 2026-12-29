@@ -56,6 +56,9 @@ test("unavailable, malformed, ambiguous and out-of-catalog favorite writes are r
     assert.deepEqual(settings.change(toggle(true)), failed)
   }
   settings.models(catalog)
+  settings.models({ route: "@models-refresh", ok: true, waiting: true })
+  assert.deepEqual(settings.change(toggle(true)), failed)
+  settings.models(catalog)
   for (const line of [
     "@send:{}",
     "@favorite:{",

@@ -1,3 +1,12 @@
+import {
+  available,
+  fieldRole,
+  fieldChoices,
+  fieldId,
+  parameterText,
+  record,
+  selectable
+} from "./capability-fields.mjs"
 import { availableParameters } from "./model-catalog.mjs"
 
 export async function resolveConfiguration(get, path, choice) {
@@ -57,9 +66,6 @@ export async function frameCapabilities(get, { harness, model, effort, models },
 }
 
 const maxParameters = 16
-const maxParameterLength = 256
-const legacyEffortIds = new Set(["thought_level", "reasoning", "reasoning_effort", "effort"])
-const reservedIds = new Set(["mode", "model", ...legacyEffortIds])
 
 export function requestedParameters(parameters = []) {
   if (!Array.isArray(parameters) || parameters.length > maxParameters)
@@ -69,7 +75,8 @@ export function requestedParameters(parameters = []) {
   for (const entry of parameters) {
     if (!parameterEntry(entry)) throw new Error("Invalid parameter choice.")
     const { field, value } = entry
-    const validField = fieldId(field) && !reservedIds.has(field) && !requested.has(field)
+    const validField =
+      fieldId(field) && fieldRole({ id: field }) === "parameter" && !requested.has(field)
     if (!validField || !parameterText(value)) throw new Error("Invalid parameter choice.")
     requested.set(field, value)
   }
@@ -82,16 +89,6 @@ function parameterEntry(entry) {
     Object.keys(entry).length === 2 &&
     Object.hasOwn(entry, "field") &&
     Object.hasOwn(entry, "value")
-  )
-}
-
-function fieldId(id) {
-  return parameterText(id) && id !== "prototype" && !Object.hasOwn(Object.prototype, id)
-}
-
-function parameterText(value) {
-  return (
-    identifier(value) && value.length <= maxParameterLength && !/[\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
   )
 }
 
@@ -171,67 +168,20 @@ function activeAccount(auth) {
 }
 
 function offeredField(options, kind, value) {
-  const matches = options.filter(fields[kind])
+  const matches = options.filter((field) => fieldRole(field) === kind)
   if (matches.length !== 1) throw new Error(`Could not identify the ${kind} setting.`)
 
   const [field] = matches
   const unique = fieldId(field.id) && options.filter((item) => item.id === field.id).length === 1
   if (!unique || !selectable(field)) throw new Error(`Could not verify the ${kind} setting.`)
-  if (!offered(field.options, value)) throw new Error(`The selected ${kind} is unavailable.`)
+  if (!fieldChoices(field, kind)?.get(value))
+    throw new Error(`The selected ${kind} is unavailable.`)
   return field
-}
-
-function selectable(field) {
-  return (
-    available(field) &&
-    (field.type === undefined || field.type === "select") &&
-    (field.category == null || typeof field.category === "string") &&
-    typeof field.currentValue === "string"
-  )
-}
-
-const fields = {
-  model: (field) => {
-    if (field.id === "mode" || field.category === "mode") return false
-    return field.id === "model" || field.category === "model"
-  },
-  effort: (field) => {
-    if (fields.model(field) || field.id === "mode") return false
-    if (field.category) return field.category === "thought_level"
-    return legacyEffortIds.has(field.id)
-  }
-}
-
-function offered(options, value) {
-  if (!Array.isArray(options)) return false
-  let found = false
-  for (const entry of options) {
-    const choices = entry?.options === undefined ? [entry] : entry.options
-    if (!Array.isArray(choices)) return false
-    if (entry?.options !== undefined && entry.value !== undefined) return false
-    for (const item of choices) {
-      const simple =
-        typeof item?.value === "string" && item.options === undefined && item.group === undefined
-      if (!simple) return false
-      if (item.value !== value) continue
-      if (found || !available(entry) || !available(item)) return false
-      found = true
-    }
-  }
-  return found
 }
 
 function identifier(value) {
   if (typeof value !== "string" || !value || value.trim() !== value) return false
   return !/[\p{Cc}\p{Cs}]/u.test(value)
-}
-
-function available(item) {
-  return (item.enabled === undefined || item.enabled === true) && !item.disabled && !item.blocked
-}
-
-function record(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
 function emptyRecord(value) {

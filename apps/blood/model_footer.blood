@@ -1,0 +1,40 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum ModelFooter { Manage, Refresh }
+
+fn model_footer(s: State) -> Option<ModelFooter> {
+    if can_refresh_models(s) { return .Some(.Refresh) }
+    if s.navigation.has_harnesses && s.workspace is .None && !s.bots { return .Some(.Manage) }
+    .None
+}
+
+fn ModelFooter.key(footer: ModelFooter) -> str {
+    if footer == .Refresh { "refresh" } else { "manage" }
+}
+
+fn ModelFooter.title(footer: ModelFooter) -> str {
+    if footer == .Refresh { "Refresh Models" } else { "Manage Harnesses…" }
+}
+
+fn ModelFooter.action(footer: ModelFooter) -> Msg {
+    if footer == .Refresh { .RefreshModels } else { .ManageHarnesses }
+}
+
+fn ModelFooter.draw(footer: ModelFooter, s: State, index: u64, mut v: ui.View<Msg>) {
+    v.spacer("list-end", .Fill, .Fixed(4.0))
+    let line = v.style(ui.Style { bg: .Some(ink(s.colors.choice_separator)) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    v.spacer("bottom-gap", .Fill, .Fixed(4.0))
+    let item = selection(s.colors, mut v, s.picker.active == .Some(index))
+    let pad = ui.Insets { left: 31.0, right: 12.0 }
+    v.row(footer.key(), ui.Box { h: .Fixed(24.0), align: .Center, pad, style: item }) { mut v =>
+        v.on_click(footer.action())
+        let title = footer.title()
+        v.describe_click_label(title)
+        label(mut v, "title", title, 13.0, ui.FACE_REGULAR, s.colors.choice_text)
+        if footer == .Refresh {
+            v.spacer("gap", .Fill, .Fill)
+            label(mut v, "shortcut", display_keys("⌘R"), 12.0, ui.FACE_REGULAR, s.colors.choice_hint)
+        }
+    }
+}
