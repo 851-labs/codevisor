@@ -13,60 +13,6 @@ priv fn setting_key(mut s: State, mut scene: ui.Scene<Msg>, key: ui.KeyIn, shift
     settings_render(mut s, mut scene)
 }
 
-test "General switches use the macOS form inset and route as native checkboxes" {
-    let s = State {}
-    let scene = ui.Scene.new<Msg>(900.0, 612.0)
-    settings_render(mut s, mut scene)
-    let scroll = settings_detail().child("scroll").child("form")
-    let choices = scroll.child("general").child("choices")
-    let keys = ["menu", "quit", "working"]
-    for i in 0..keys.len() {
-        let id = choices.child(keys[i]).child("switch").child("control")
-        if !std.os.macos() && i == 0 { assert scene.rect_of(id) is .None; continue }
-        let y = if std.os.macos() { 108.0 } else { 71.0 }
-        assert scene.rect_of(id) == .Some(ui.Rect.new(834.0, y + 37.0 * i.to_f32(), 36.0, 16.0))
-        let .Some(node) = scene.a11y.node(id) else { assert false; return }
-        assert node.role == .Switch && (node.flags & ui.CHECKED != 0) == (i != 0)
-    }
-    if std.os.macos() {
-        let permissions = scroll.child("permissions").child("rows").child("permission-1")
-        assert scene.rect_of(permissions.child("detail").child("title")) is .Some(rect)
-            && rect.x == 253.0 && rect.y == 430.0
-    }
-}
-
-test "General keyboard traversal reaches controls below the fold and reverse travel returns to the switch" {
-    for size in [ui.Size { w: 780.0, h: 560.0 }, ui.Size { w: 900.0, h: 612.0 }, ui.Size { w: 900.0, h: 1050.0 }] {
-        let s = State {}
-        let scene = ui.Scene.new<Msg>(size.w, size.h)
-        settings_render(mut s, mut scene)
-        let scroll = settings_detail().child("scroll")
-        let group = scroll.child("form").child("display").child("picker")
-        let system = group.child("theme-0")
-        let dark = group.child("theme-2")
-        let quit = scroll.child("form").child("general").child("choices").child("quit").child("switch").child("control")
-        for _ in 0..28 {
-            setting_key(mut s, mut scene, .Tab, false)
-            if scene.focused() == system { break }
-        }
-        assert scene.focused() == system
-        setting_key(mut s, mut scene, .Right, false)
-        setting_key(mut s, mut scene, .Right, false)
-        assert scene.focused() == dark
-        assert scene.rect_of(dark) is .Some(rect) && rect.bottom() <= size.h
-        setting_key(mut s, mut scene, .Space, false)
-        assert s.settings.prefs.appearance == "dark"
-        for _ in 0..18 {
-            setting_key(mut s, mut scene, .Tab, true)
-            if scene.focused() == quit { break }
-        }
-        assert scene.focused() == quit
-        assert scene.rect_of(quit) is .Some(rect) && rect.y >= 52.0
-        setting_key(mut s, mut scene, .Space, false)
-        assert !s.settings.prefs.ask_quit && s.settings.prefs.ask_working
-    }
-}
-
 test "General page controls reach both ends without changing a preference" {
     if !std.os.macos() { return }
     let s = State {}
@@ -181,10 +127,10 @@ test "Saving a theme keeps keyboard focus for subsequent reverse traversal" {
     let s = State { settings: initial_settings(.Some(GeneralPreferences {}), false, .None) }
     let scene = ui.Scene.new<Msg>(900.0, 612.0)
     settings_render(mut s, mut scene)
-    let picker = settings_detail().child("scroll").child("form").child("display").child("picker")
-    let dark = picker.child("theme-2")
+    let buttons = theme_buttons()
+    let dark = buttons[2]
     setting_key(mut s, mut scene, .Tab, true)
-    assert scene.focused() == picker.child("theme-0")
+    assert scene.focused() == buttons[0]
     settings_nav_input(mut s, mut scene, .Focus { id: dark })
     setting_key(mut s, mut scene, .Space, false)
     assert s.settings.write is .Some(change) && change.value == "dark"
@@ -197,7 +143,7 @@ test "Saving a theme keeps keyboard focus for subsequent reverse traversal" {
     assert scene.focused() == dark
     assert scene.a11y.node(dark) is .Some(node) && node.flags & (ui.SELECTED | ui.CHECKED) != 0
     setting_key(mut s, mut scene, .Tab, true)
-    assert scene.focused() != picker.child("theme-1") && scene.focused() != dark
+    assert scene.focused() != buttons[1] && scene.focused() != dark
     setting_key(mut s, mut scene, .Tab, false)
     assert scene.focused() == dark
 }

@@ -125,5 +125,5 @@ fn update_bot_draft(mut s: State, focused: ui.Id, mut cmds: ui.Cmds<Msg>) {
     switch_draft(mut s)
     if old == s.active_draft || s.drawer != .Closed || s.menu != .Closed || showing_picture(s) { return }
     if focused == sidebar_mode_button(s.drawer, true) || focused == sidebar_mode_button(s.drawer, false) { return }
-    if s.active_draft is .Some(i) { cmds.focus(draft_id(.Some(i))) }
+    if s.active_draft is .Some(i) { focus_edit(mut cmds, draft_id(.Some(i))) }
 }

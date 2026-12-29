@@ -28,7 +28,7 @@ fn queue_row_input(s: State, page: Reply, item: QueuedPrompt, list: ui.Id, mut v
     let name = if editable { "Edit queued message" } else { "Queued message" }
     let files = if item.files == 1 { ", 1 attachment" } else if item.files > 1 { ", ${item.files} attachments" } else { "" }
     v.describe(selection_flags(editing_item(s, item.id)), "${name}, ${item.text}${files}")
-    if editable { v.describe_click_label("Edit queued message") }
+    if editable { action_name(mut v, "Edit queued message") }
     if !movable { return }
     v.on_key(.Up, ui.Mods { cmd: true }, .MoveQueue { target: target.clone(), input: .Key { down: false, list } })
     v.on_key(.Down, ui.Mods { cmd: true }, .MoveQueue { target: target.clone(), input: .Key { down: true, list } })

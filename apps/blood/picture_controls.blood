@@ -17,7 +17,7 @@ fn picture_controls(s: State, mut v: ui.View<Msg>) {
     let active = !busy && !g.image.is_none()
     if busy {
         v.row("waiting", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center }) { mut v =>
-            ui.kit.spinner(mut v, "progress", 14.0, ink(s.colors.secondary))
+            loading_indicator(mut v, "progress", 14.0, ink(s.colors.secondary))
         }
         v.describe(0u8, if g.save is .Some(op) && op.copy { "Copying" } else { "Saving" })
     } else if g.saved is .Some(path) && !path.is_empty() {
@@ -62,7 +62,7 @@ priv fn picture_item(c: Palette, title: str, symbol_name: str, selected: bool, a
     let style = selection(c, mut v, selected)
     v.row(title, ui.Box { w: .Fill, h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style }) { mut v =>
         v.on_click(.Picture { action: action.clone() })
-        v.describe_click_label(title)
+        action_name(mut v, title)
         symbol(mut v, "symbol", symbol_name, 13.0, 16.0, c.file_symbol)
         label(mut v, "title", title, 13.0, ui.FACE_REGULAR, c.primary)
     }

@@ -80,3 +80,29 @@ test "the offline inspector only serves demo homes and never resolves a foreign 
         assert preview_bots(route) is .None
     }
 }
+
+test "offline bots have distinct full figures and matching portraits in threads and command results" {
+    let list = ferry_reply("@bots")
+    let choices = ferry_reply("@bot-choices")
+    let portraits = ferry_reply("@bot-portraits")
+    let thread = ferry_reply("bot:demo-sunbeam:twilight")
+    assert list.bots[0].figure != list.bots[1].figure
+    assert thread.portrait != thread.peer_portrait
+    for i in 0..2u64 {
+        let row = list.bots[i]
+        assert row.side == 80 && !bot_pixels(row.figure, 80 * 80 * 4).is_empty()
+        let home = ferry_reply("bot:${row.id}")
+        assert !bot_pixels(home.portrait, 88 * 88 * 4).is_empty()
+        assert home.portrait == if i == 0 { thread.portrait } else { thread.peer_portrait }
+        let choice = choices.bots[i]
+        assert choice.side == 36 && !bot_pixels(choice.figure, 36 * 36 * 4).is_empty()
+        assert !bot_pixels(choice.badge, 18 * 18 * 4).is_empty()
+        assert portraits.bots[i].id == row.id && portraits.bots[i].figure == choice.figure
+    }
+}
+
+test "offline workspace leaves the developer playground out of the command palette" {
+    let state = State { demonstration: true }
+    filtered_menu(mut state, "Playground")
+    assert state.commands.visible.is_empty()
+}

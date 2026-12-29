@@ -48,7 +48,7 @@ priv fn PeerScrollScene.wheel(mut app: PeerScrollScene, id: ui.Id, dy: f32) {
     let x = port.x + 24.0
     let y = port.y + port.h * 0.5
     assert app.scene.scroll_range(x, y) is .Some(range) && range.key == id.bits
-    app.scene.input_with(mut app.s, .Wheel { x, y, dy }, draw, on)
+    app.scene.input_with(mut app.s, .Wheel { x, y, dy, precise: true }, draw, on)
     app.step()
 }
 

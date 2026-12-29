@@ -217,7 +217,7 @@ fn bot_message(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
 }
 
 fn bot_outgoing_palette(dark: bool) -> Palette {
-    let colors = palette(dark)
+    let colors = client_palette(dark)
     colors.bubble = colors.action
     colors.body = 0xffffff
     colors

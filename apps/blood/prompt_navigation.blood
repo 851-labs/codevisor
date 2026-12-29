@@ -30,7 +30,7 @@ fn draft_arrow(p: Prompt, line: DraftLine, event: ui.InputEvent) -> ui.Reply<Msg
 }
 
 fn Prompt.delete_to(mut p: Prompt, at: u64) {
-    if !p.selection.empty() { p.replace(""); return }
+    if !selection_empty(p.selection) { p.replace(""); return }
     let caret = p.selection.caret
     if at == caret || at > p.doc.len() { return }
     let selection = ui.doc.Selection { anchor: caret, caret: at }
@@ -44,7 +44,7 @@ priv fn draft_grapheme(p: Prompt, line: DraftLine, right: bool, extend: bool) ->
         else { selection.caret == line.start && line.start > 0 }
     if !clipped && !crosses { return .Pass }
 
-    let collapse = !extend && !selection.empty()
+    let collapse = !extend && !selection_empty(selection)
     let at = if collapse {
         if right { selection.end() } else { selection.start() }
     } else { ui.edit_step(p.value(), 0, p.doc.len(), selection.caret, right, .Grapheme) }

@@ -78,7 +78,7 @@ fn Prompt.replace(mut p: Prompt, text: str, run: PromptRun = .Separate) {
         p.select(end, end)
         return
     }
-    let kind = if p.selection.empty() { run } else { PromptRun.Separate }
+    let kind = if selection_empty(p.selection) { run } else { PromptRun.Separate }
     p.apply(.Replace { selection: s, text: text.clone() }, kind)
 }
 
@@ -91,7 +91,7 @@ fn Prompt.insert(mut p: Prompt, text: str, typing: bool = false) {
 }
 
 fn Prompt.remove(mut p: Prompt, forward: bool) {
-    if !p.selection.empty() { p.replace(""); return }
+    if !selection_empty(p.selection) { p.replace(""); return }
     let at = p.selection.caret
     if forward && at >= p.doc.len() { return }
     if !forward && at == 0 { return }

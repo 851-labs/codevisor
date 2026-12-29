@@ -65,6 +65,14 @@ priv fn return_after_preedit(menu: Menu, query: str) -> State needs { ui.WindowH
     picker_step(mut s, mut scene, mut shell)
     assert scene.eph.preedit is .Some(mark) && mark.field == search
     poll_picker_return(mut window, mut scene, mut s)
+    if COMMITS_ON_SHORTCUT {
+        assert scene.eph.preedit is .None && s.menu == menu && s.query == "${query}き"
+        picker_step(mut s, mut scene, mut shell)
+        scene.input_with(mut s, .Key { key: .Backspace }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+        scene.input_with(mut s, .Preedit { text: "き", cursor_end: 3 }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+    }
     assert scene.eph.preedit is .Some && scene.focused() == search
     assert s.menu == menu && s.query == query && s.picker.active == .Some(0)
     assert s.model == .Some(Choice { provider: 0, model: 0 })

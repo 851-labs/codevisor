@@ -4,7 +4,7 @@ struct LabHost {
     active: Option<LabWindow> = .None
 }
 
-fn LabHost.open(mut host: LabHost, dark: bool, metal: str) needs { ui.WindowHost, SystemAppearance } {
+fn LabHost.open(mut host: LabHost, dark: bool) needs { ui.WindowHost, SystemAppearance } {
     if std.mem.replace(mut host.active, .None) is .Some(panel) {
         panel.lab.closed = false
         panel.window.set_visible(true)
@@ -13,7 +13,6 @@ fn LabHost.open(mut host: LabHost, dark: bool, metal: str) needs { ui.WindowHost
     }
 
     let .Some(panel) = open_lab_window(LabSpec {}, dark, false) else { return }
-    panel.pipeline.loading = !metal.is_empty() && panel.window.reload_shaders(metal)
     host.active = .Some(move panel)
 }
 

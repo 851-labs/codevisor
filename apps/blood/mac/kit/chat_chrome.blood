@@ -1,0 +1,138 @@
+namespace codevisor
+
+const CHAT_TITLEBAR: f32 = giftapfel.BAR
+
+fn overlays_chat(s: State) -> bool {
+    if s.bots || s.workspace is .None || s.split is .Some || s.reader.blank is .Some ||
+       s.attention.failed || s.navigation.section_error || s.navigation.pin_error ||
+       s.reader.wanted.is_empty() || side_index(s) is .Some || is_archive(s) || viewing_file(s) { return false }
+    selected_history(s) || s.reader.waiting_for_history() || (s.reader.pending && s.reader.reply is .None)
+}
+
+fn chat_top(s: State) -> f32 {
+    if overlays_chat(s) { return CHAT_TITLEBAR }
+    let .Some(pair) = s.split else { return 0.0 }
+    if pair.floating is .Some || s.bots || viewing_file(s) || side_index(s) is .Some || is_archive(s) ||
+        s.reader.blank is .Some || !tile_has_chat(s, s.reader) || split_peer(s) is .None { return 0.0 }
+    PANE_HEADER
+}
+
+fn tile_has_chat(s: State, reader: Reader) -> bool {
+    let .Some(page) = reader.reply else { return reader.wanted == s.reader.wanted && accepted_launch(s) is .Some }
+    if !page.ok || reader.blank is .Some || reader.wanted != page.route { return false }
+    let .Some(i) = pane_draft(s, page.route) else { return false }
+    !page.lines.is_empty() || page.updating() || s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()
+}
+
+fn shield_chat(mut v: ui.View<Msg>, generation: u64) {
+    v.on_input(|move event| {
+        if event.kind is .Down { return .Take }
+        let .Wheel { dy, .. } = event.kind else { return .Pass }
+        if dy == 0.0 || !std.f32.is_finite(dy) { return .Take }
+        .Send(.ScrollChat { generation, dy })
+    })
+}
+
+@derive(Copy, Eq) struct ChatGlass {
+    scrolled: bool = false
+}
+
+fn titlebar_overlap(s: State, _scene: ui.Scene<Msg>, _id: ui.Id, _bounds: ui.Rect, _y: f32, target: f32) -> ChatGlass {
+    ChatGlass { scrolled: target > 0.5 && overlays_chat(s) }
+}
+
+fn ChatGlass.same_material(glass: ChatGlass, other: ChatGlass) -> bool { glass == other }
+
+fn chat_separator(s: State, mut v: ui.View<Msg>) {}
+
+fn titlebar_sides(s: State, width: f32, mut v: ui.View<Msg>) {}
+
+fn chat_titlebar(s: State, mut v: ui.View<Msg>) -> ui.StyleId {
+    let p = gift_surface_palette(s, v)
+    let hovered = v.hover_within(v.scope_id().child("header"))
+    let face: f32 = if s.titlebar.scrolled || hovered { 1.0 } else { 0.0 }
+    let blur: f32 = if s.titlebar.scrolled { 1.0 } else { 0.0 }
+    let style = v.style(ui.Style { blocks_input: false })
+    v.stack("titlebar", ui.Box { h: .Fill, style }) { mut v =>
+        giftapfel.bar_face(mut v, face, blur, CHAT_TITLEBAR, ink(s.colors.surface), p)
+    }
+    v.decorative()
+    v.style(ui.Style { overlay: true, blocks_input: true })
+}
+
+fn gift_composer(s: State, mut v: ui.View<Msg>) {
+    gift_glass(s, mut v, "glass", CARD_RADIUS, 0.5)
+}
+
+priv fn dock_fade(s: State, dock: ChatDock, mut v: ui.View<Msg>) {
+    let height = composer_height(dock.layout)
+    let start = height * 0.15
+    let end = std.num.max(height * 0.5, height - CARD_RADIUS)
+    let ground = ink(s.colors.surface)
+    let p = gift_surface_palette(s, v)
+    let bottom = dock.bottom + height - end
+    let clear = v.style(ui.Style { overlay: true, blocks_input: !dock.passive, bg: .Some(ground) })
+    v.col("fade", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        if !p.reduce_transparency {
+            let edge = v.style(ui.Style {
+                overlay: true, blocks_input: false, frost: 1.0, bg: .Some(kit.bar_tint(ground, p.dark))
+                veil: .Bar { dark: p.dark, at: .Bottom, fade: end - start }
+            })
+            v.rect("edge", ui.Box { h: .Fixed(end - start), style: edge })
+            v.decorative()
+        }
+        v.rect("bottom", ui.Box { h: .Fixed(bottom), style: clear })
+        if !dock.passive { shield_chat(mut v, s.generation) }
+    }
+}
+
+fn layered_chat(s: State, available: f32, mut v: ui.View<Msg>) {
+    if !selected_history(s) {
+        v.col("opening", ui.Box { h: .Fill, pad: ui.Insets { top: CHAT_TITLEBAR } }) { mut v =>
+            s.load_delay.chat_status(s, mut v)
+        }
+        return
+    }
+    let inset = glass_dock(s, s.reader.wanted, available, CHAT_TITLEBAR, mut v)
+    selected_messages(s, available, mut v, inset)
+}
+
+fn glass_dock(s: State, route: str, available: f32, top: f32, mut v: ui.View<Msg>) -> HistoryInsets {
+    let width = transcript_width(available)
+    let tiled = top == PANE_HEADER
+    let show = route == s.reader.wanted && !s.link_target.is_empty()
+    let link = if show && (!tiled || !tile_header_link(s, v.height())) { LINK_HEIGHT } else { 0.0 }
+    let dock = chat_dock_layout(s, route, width, mut v, tiled)
+    let height = if dock is .Some(d) { composer_height(d.layout) + d.bottom + d.queue_space() } else { 0.0 }
+    if link > 0.0 {
+        v.col("links", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: height } }) { mut v =>
+            link_actions(s, mut v, s.link_target, width, .Some(s.generation))
+        }
+    }
+    if dock is .Some(d) {
+        let edge = (available - d.layout.width) * 0.5
+        let pad = ui.Insets { left: edge, right: edge, bottom: d.bottom }
+        dock_fade(s, d, mut v)
+        v.col("draft-${d.index}", ui.Box { h: .Fill, justify: .End, pad }) { mut v =>
+            prompt_queue(s, route, d, mut v)
+            composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive, .Glass)
+        }
+    }
+    HistoryInsets { top, bottom: height + link, docked_queue: dock is .Some(d) && d.queue > 0.0 }
+}
+
+fn chat_viewport(s: State, scene: ui.Scene<Msg>, bounds: ui.Rect) -> ui.Rect {
+    let inset = chat_top(s)
+    if inset == 0.0 { return bounds }
+    let leaf = center_id()
+    let top = bounds.y + inset
+    let bar = leaf.child("messages").child("find").child("bar")
+    if find_open(s) && scene.rect_of(bar) is .Some(query) && query.bottom() > top {
+        top += CHAT_FIND_SPACE
+    }
+    let bottom = if scene.rect_of(leaf.child("links").child("link")) is .Some(row) && row.y >= top { row.y }
+        else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("queue")) is .Some(queue) { queue.y }
+        else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("card")) is .Some(card) { card.y }
+        else { bounds.bottom() }
+    ui.Rect.new(bounds.x, top, bounds.w, std.num.max(1.0, bottom - top))
+}

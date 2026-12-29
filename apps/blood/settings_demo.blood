@@ -1,0 +1,112 @@
+namespace codevisor
+
+struct DemoSettings {
+    plugin: bool = true
+    profile: str = "Ferry preview"
+    instructions: str = "Check the schedule against the departure board.\n\n- Verify the last crossing in both directions.\n- Include the pier number in every alert.\n- Flag any sailing that changes after sunset."
+}
+
+fn demo_settings_tab(tab: SettingsTab) -> bool {
+    match tab {
+        .Account | .Plugins | .Skills | .Sandboxes | .Harnesses | .Updates => true
+        _ => false
+    }
+}
+
+fn open_demo_settings(mut settings: SettingsState) {
+    let tab = settings.history.current
+    if !demo_settings_tab(tab) { return }
+    let page = SettingsPanel {
+        tab: settings_panel_name(tab), token: "sample", title: "Offline preview"
+        note: "Firefly Ferry is a sample workspace. Changes here last until you quit."
+    }
+    match tab {
+        .Account => {
+            page.groups.push(PageGroup { title: "Codevisor Cloud", rows: [
+                PageRow { title: "Offline preview", value: "Not signed in", symbol: "person.crop.circle" }
+            ], note: "Connect to the local Codevisor server to see this machine’s account status." })
+        }
+        .Plugins => {
+            page.groups.push(PageGroup { title: "Built-in Tools", rows: [
+                PageRow { title: "Codevisor", symbol: "message", detail: "Manage chats and workspaces", value: "Always on" },
+                PageRow { title: "Browser Use", symbol: "globe", detail: "Open pages and interact with websites", value: "Off" }
+            ] })
+            let checked = settings.sample.plugin
+            let toggle = PageButton { id: 1, title: if checked { "Disable" } else { "Enable" }, writing: true }
+            page.groups.push(PageGroup { title: "Plugins", rows: [
+                PageRow { title: "Harbor reports", symbol: "puzzlepiece.extension", detail: "Tide levels, wind and visibility", checked: .Some(checked), actions: [toggle] }
+            ] })
+        }
+        .Skills => {
+            page.groups.push(PageGroup { title: "Installed Skills", rows: [
+                PageRow {
+                    title: "schedule-review", symbol: "book", detail: "Check the passenger timetable before publishing."
+                    actions: [PageButton { id: 2, title: "View" }]
+                },
+                PageRow {
+                    title: "service-alert", symbol: "book", detail: "Write short departure notices for the pier displays."
+                    actions: [PageButton { id: 3, title: "View" }]
+                }
+            ] })
+        }
+        .Sandboxes => {
+            page.groups.push(PageGroup { title: "Providers", rows: [
+                PageRow { title: "Firefly Engineering", symbol: "cloud", detail: "Sample provider", value: "1 profile" }
+            ] })
+            page.groups.push(PageGroup { title: "Profiles", rows: [
+                PageRow { title: settings.sample.profile.clone(), symbol: "cube", detail: "Linux · 4 CPUs · 8 GB memory", actions: [PageButton { id: 4, title: "Edit" }] }
+            ] })
+        }
+        .Harnesses => {
+            page.groups.push(PageGroup { title: "Harnesses", rows: [
+                PageRow { title: "Codex", symbol: "terminal", value: "Ready" },
+                PageRow { title: "Claude Code", symbol: "terminal", value: "Ready" }
+            ], note: "The offline preview simulates replies. It doesn’t start a harness." })
+        }
+        .Updates => {
+            page.groups.push(PageGroup { title: "Updates", rows: [
+                PageRow { title: "Codevisor Blood", symbol: "square.and.arrow.down", value: "Offline preview" }
+            ], note: "Connect to a machine to check for harness updates." })
+        }
+        _ => return
+    }
+    install_settings_panel(mut settings, move page)
+}
+
+fn demo_settings_action(mut settings: SettingsState, request: PageRequest) {
+    let page = SettingsPanel { tab: request.tab.clone(), token: "sample", title: "Profile", back: true }
+    match request.action {
+        0 => open_demo_settings(mut settings)
+        1 => {
+            settings.sample.plugin = !settings.sample.plugin
+            open_demo_settings(mut settings)
+        }
+        2 => {
+            page.title = "schedule-review"
+            page.fields.push(PageField {
+                key: "content", title: "Instructions", value: settings.sample.instructions.clone(), multiline: true, required: true
+            })
+            page.actions.push(PageButton { id: 5, title: "Save", writing: true })
+            install_settings_panel(mut settings, move page)
+        }
+        3 => {
+            page.title = "service-alert"
+            page.groups.push(PageGroup { title: "Instructions", rows: [
+                PageRow { title: "Write a service alert", symbol: "book", detail: "Lead with the route and departure time. Explain the change in one sentence and give the next available sailing." }
+            ] })
+            install_settings_panel(mut settings, move page)
+        }
+        4 => {
+            page.fields.push(PageField { key: "name", title: "Profile name", value: settings.sample.profile.clone(), required: true })
+            page.actions.push(PageButton { id: 6, title: "Save", writing: true })
+            install_settings_panel(mut settings, move page)
+        }
+        5 | 6 => {
+            if request.fields.len() != 1 { return }
+            if request.action == 5 { settings.sample.instructions = request.fields[0].value.clone() }
+            else { settings.sample.profile = request.fields[0].value.clone() }
+            open_demo_settings(mut settings)
+        }
+        _ => {}
+    }
+}

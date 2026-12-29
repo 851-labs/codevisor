@@ -138,7 +138,7 @@ test "stopping a launch keeps the visible stream and a delayed stop cannot cance
     assert waiting.following && waiting.cursor > canceled.cursor && waiting.confirmed == next.ticket && waiting.lines.len() == 3
     let done = preview_reply(mut room, home.id, 5900)
     assert !done.following && done.cursor > waiting.cursor && done.lines.len() == 4
-    assert done.lines[1].text == canceled.lines[1].text && !done.lines[3].streaming && done.lines[3].text.contains("UI Playground")
+    assert done.lines[1].text == canceled.lines[1].text && !done.lines[3].streaming && done.lines[3].text.contains("**Bots** and **Code**")
 }
 
 test "stop settles ordinary prompts, test progress and the wait for the first phrase" {

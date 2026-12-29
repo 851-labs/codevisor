@@ -85,7 +85,9 @@ priv fn poll_composer_events<A>(
     after: |mut A, mut ui.Scene<Msg>, move ui.engine.HostEvent, move PromptInput, u64| -> (), split_events: bool, mark: |mut A, bool| -> (),
 ) -> bool needs { ui.WindowHost } {
     if !split_events {
-        return window.poll_inputs_with(wait_ms, mut events, mut scene, mut app, ui.OutlineText {}, draw, dispatch)
+        let alive = window.poll_inputs_with(wait_ms, mut events, mut scene, mut app, ui.OutlineText {}, draw, dispatch)
+        client_events(mut scene, window, events)
+        return alive
     }
     for i in 0..events.len() {
         let next: [ui.engine.HostEvent; 1] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }]
@@ -93,6 +95,7 @@ priv fn poll_composer_events<A>(
         let before = before_prompt_input(scene)
         mark(mut app, before.marked)
         let alive = window.poll_inputs_with(wait, mut next, mut scene, mut app, ui.OutlineText {}, draw, dispatch)
+        client_events(mut scene, window, next)
         mark(mut app, false)
         events[i] = next[0]
         if !alive { return false }

@@ -1,0 +1,221 @@
+namespace codevisor
+
+@derive(std.Json) struct PageButton {
+    id: u64
+    title: str
+    confirm: str = ""
+    destructive: bool = false
+    disabled: bool = false
+    writing: bool = false
+}
+
+@derive(std.Json) struct PageRow {
+    title: str
+    value: str = ""
+    detail: str = ""
+    symbol: str
+    checked: Option<bool> = .None
+    actions: Vec<PageButton> = []
+}
+
+@derive(std.Json) struct PageGroup {
+    title: str = ""
+    note: str = ""
+    rows: Vec<PageRow> = []
+}
+
+@derive(std.Json) struct PageField {
+    key: str
+    title: str
+    placeholder: str = ""
+    value: str = ""
+    multiline: bool = false
+    required: bool = false
+}
+
+@derive(std.Json) struct SettingsPanel {
+    tab: str
+    token: str
+    title: str
+    note: str = ""
+    back: bool = false
+    groups: Vec<PageGroup> = []
+    fields: Vec<PageField> = []
+    actions: Vec<PageButton> = []
+}
+
+@derive(std.Json) struct PageValue { key: str, value: str }
+@derive(std.Json) struct PageRequest {
+    tab: str
+    token: str = ""
+    action: u64 = 0
+    confirmed: bool = false
+    fields: Vec<PageValue> = []
+}
+@derive(std.Json) struct PagePoll { task: str }
+
+struct PanelFlow {
+    page: Option<SettingsPanel> = .None
+    editors: Vec<PageEditor> = []
+    ask: Option<PageButton> = .None
+    generation: u64 = 0
+    request: str = ""
+    task: str = ""
+    error: str = ""
+    failed: bool = false
+    writing: bool = false
+    subpage: bool = false
+    choosing: bool = false
+}
+
+fn settings_panel_name(tab: SettingsTab) -> str {
+    match tab {
+        .Account => "account"
+        .Sandboxes => "sandboxes"
+        .Plugins => "plugins"
+        .Skills => "skills"
+        .Machines => "machines"
+        .Harnesses => "harnesses"
+        .Updates => "updates"
+        _ => ""
+    }
+}
+
+fn panel_route(settings: SettingsState) -> str {
+    let tab = settings.history.current
+    if settings.server.flow.subpage {
+        if tab == .General { return "privacy" }
+        if tab == .Projects { return "clone" }
+    }
+    settings_panel_name(tab)
+}
+
+fn showing_settings_panel(s: State) -> bool {
+    let tab = s.settings.history.current
+    if s.demonstration { return demo_settings_tab(tab) }
+    s.settings.server.connected && !panel_route(s.settings).is_empty()
+}
+
+fn reset_settings_panel(mut server: ServerRead) {
+    server.flow = PanelFlow { generation: server.flow.generation + 1 }
+}
+
+fn install_settings_panel(mut settings: SettingsState, move page: SettingsPanel) {
+    let editors: Vec<PageEditor> = []
+    for field in page.fields { editors.push(page_editor(field)) }
+    settings.server.flow = PanelFlow {
+        generation: settings.server.flow.generation + 1
+        page: .Some(move page), editors: move editors, subpage: settings.server.flow.subpage
+    }
+    settings.revision += 1
+    settings.scroll = .Some(.Start)
+}
+
+fn panel_locked(server: ServerRead) -> bool {
+    server.pending || server.queued || server.flow.choosing || !server.flow.task.is_empty() || server.flow.failed
+}
+
+fn panel_action(page: SettingsPanel, id: u64) -> Option<PageButton> {
+    if id == 0 && page.back { return .Some(PageButton { id, title: "Back" }) }
+    for item in page.actions {
+        if item.id == id && !item.disabled { return .Some(item.clone()) }
+    }
+    for group in page.groups {
+        for row in group.rows {
+            for item in row.actions {
+                if item.id == id && !item.disabled { return .Some(item.clone()) }
+            }
+        }
+    }
+    .None
+}
+
+fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
+    if !showing_settings_panel(s) || panel_locked(s.settings.server) { return }
+    let flow = s.settings.server.flow
+    if generation != flow.generation { return }
+    let .Some(page) = flow.page else { return }
+    let .Some(item) = panel_action(page, id) else { return }
+    if confirmed {
+        let .Some(ask) = flow.ask else { return }
+        if ask.id != id || item.confirm.is_empty() { return }
+    } else if flow.ask is .Some { return }
+    if !s.demonstration && (page.tab != panel_route(s.settings) || (item.writing && (browsing(s) || !s.navigation.settings_write))) { return }
+    let request = PageRequest { tab: page.tab.clone(), token: page.token.clone(), action: id, confirmed }
+    if page.fields.len() != flow.editors.len() { return }
+    for i in 0..page.fields.len() {
+        let field = page.fields[i]
+        if page_marked(flow.editors[i]) { return }
+        let value = page_value(flow.editors[i])
+        if item.writing && field.required && std.text.trim(value).is_empty() {
+            s.settings.server.flow.error = "Enter a value for ${field.title}."
+            s.settings.revision += 1
+            return
+        }
+        if value.len() > (if field.multiline { 131072u64 } else { 4096u64 }) {
+            s.settings.server.flow.error = "The text in ${field.title} is too long."
+            s.settings.revision += 1
+            return
+        }
+        request.fields.push(PageValue { key: field.key.clone(), value: value.clone() })
+    }
+    s.settings.revision += 1
+    s.settings.server.flow.error = ""
+    if !confirmed && !item.confirm.is_empty() {
+        s.settings.server.flow.ask = .Some(item.clone())
+        s.settings.scroll = .Some(.Start)
+        return
+    }
+    s.settings.server.flow.ask = .None
+    if s.demonstration {
+        demo_settings_action(mut s.settings, request)
+        return
+    }
+    let data = std.json.encode<PageRequest>(request)
+    if data.len() + 16 > 900 * 1024 {
+        s.settings.server.flow.error = "These changes are too large to save together."
+        return
+    }
+    s.settings.server.flow.request = "@settings-panel:${data}"
+    s.settings.server.flow.writing = item.writing
+    s.settings.server.queued = true
+    s.settings.server.dispatch = true
+}
+
+fn panel_failure(mut settings: SettingsState) {
+    let message = if settings.server.flow.writing {
+        "Couldn’t confirm the change. Refresh to check what was saved before trying again."
+    } else { "Couldn’t load this page. Check the connection and try again." }
+    settings.server.flow.error = message.clone()
+    settings.server.flow.failed = true
+    settings.server.flow.task = ""
+    settings.server.flow.request = ""
+    settings.server.flow.writing = false
+    settings.revision += 1
+}
+
+fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let task = settings.server.flow.task
+    if !reply.ok || reply.route != "@settings-panel" || reply.key.is_empty() || reply.key.len() > 128 ||
+        (!task.is_empty() && task != reply.key) {
+        panel_failure(mut settings)
+        return
+    }
+    if reply.waiting {
+        settings.server.flow.task = move reply.key
+        cmds.after(std.time.millis(64), .Poll)
+        return
+    }
+    if !task.is_empty() && reply.panel is .Some(page) && page.tab == panel_route(settings) &&
+        !page.token.is_empty() && page.fields.len() <= 12 && !page.title.is_empty() {
+        install_settings_panel(mut settings, page.clone())
+    } else { panel_failure(mut settings) }
+}
+
+fn panel_poll(mut settings: SettingsState) {
+    if settings.server.flow.task.is_empty() || settings.server.pending || settings.server.queued { return }
+    let poll = PagePoll { task: settings.server.flow.task.clone() }
+    let data = std.json.encode<PagePoll>(poll)
+    settings.server.flow.request = "@settings-panel:${data}"
+    settings.server.queued = true
+}

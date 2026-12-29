@@ -30,7 +30,7 @@ fn bot_marker(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, rout
         if target {
             v.on_click(.Bot { action: .OpenThread { route: route.clone(), id: line.thread.clone() } })
             let words = if line.author.is_empty() { line.text.clone() } else { "${line.text} ${line.author}" }
-            v.describe_click_label(words)
+            action_name(mut v, words)
         }
     }
 }

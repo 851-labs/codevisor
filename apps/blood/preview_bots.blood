@@ -6,10 +6,10 @@ priv const NIGHTJAR_NOTE: str = "The last ferry gets a line of its own."
 fn preview_bots(route: str) -> Option<Reply> {
     match route {
         "@bots" => .Some(ferry_directory(route, ""))
-        "@bot-choices" => .Some(Reply { route: route.clone(), ok: true, bots: ferry_choices() })
+        "@bot-choices" => .Some(Reply { route: route.clone(), ok: true, bots: ferry_choices(false) })
         "@bot-jump:pick-sunbeam" => .Some(ferry_directory(route, "demo-sunbeam"))
         "@bot-jump:pick-nightjar" => .Some(ferry_directory(route, "demo-nightjar"))
-        "@bot-portraits" => .Some(Reply { route: route.clone(), ok: true })
+        "@bot-portraits" => .Some(Reply { route: route.clone(), ok: true, bots: ferry_choices(true) })
         "bot:demo-sunbeam" => .Some(ferry_page(route, sunbeam_chat()))
         "bot:demo-nightjar" => .Some(ferry_page(route, nightjar_chat()))
         "bot:demo-sunbeam:twilight" => .Some(ferry_page(route, twilight_thread(), "Sunbeam & Nightjar"))
@@ -22,20 +22,28 @@ fn preview_bots(route: str) -> Option<Reply> {
     }
 }
 
-priv fn ferry_choices() -> Vec<BotRow> {
+priv fn ferry_choices(directory: bool) -> Vec<BotRow> {
     [
-        BotRow { id: "pick-sunbeam", name: "Sunbeam", symbol: "sun" },
-        BotRow { id: "pick-nightjar", name: "Nightjar", symbol: "moon" }
+        BotRow {
+            id: if directory { "demo-sunbeam" } else { "pick-sunbeam" }
+            name: "Sunbeam", symbol: "sun", side: 36, figure: SUNBEAM_CHOICE, badge: SUNBEAM_BADGE
+        },
+        BotRow {
+            id: if directory { "demo-nightjar" } else { "pick-nightjar" }
+            name: "Nightjar", symbol: "moon", side: 36, figure: NIGHTJAR_CHOICE, badge: NIGHTJAR_BADGE
+        }
     ]
 }
 
 priv fn ferry_directory(route: str, selected: str) -> Reply {
-    let bots = ferry_choices()
-    bots[0].id = "demo-sunbeam"
+    let bots = ferry_choices(true)
+    bots[0].side = 80
+    bots[0].figure = SUNBEAM_FIGURE
+    bots[1].side = 80
+    bots[1].figure = NIGHTJAR_FIGURE
     bots[0].preview = SUNBEAM_NOTE
     bots[0].section = "firefly"
     bots[0].heading = "Firefly Ferry · Demo"
-    bots[1].id = "demo-nightjar"
     bots[1].preview = NIGHTJAR_NOTE
     bots[1].section = "firefly"
     Reply { route: route.clone(), ok: true, bots: move bots, selected_bot: selected.clone() }
@@ -45,7 +53,11 @@ priv fn ferry_page(route: str, move lines: Vec<Line>, title: str = "") -> Reply 
     for i in 0..lines.len() {
         lines[i].message = "${route}-${i}"
     }
-    Reply { route: route.clone(), ok: true, lines: move lines, thread_title: title.clone() }
+    Reply {
+        route: route.clone(), ok: true, lines: move lines, thread_title: title.clone()
+        portrait: if route == "bot:demo-nightjar" { NIGHTJAR_PORTRAIT } else { SUNBEAM_PORTRAIT }
+        peer_portrait: if title.is_empty() { "" } else { NIGHTJAR_PORTRAIT }
+    }
 }
 
 priv fn sunbeam_chat() -> Vec<Line> {

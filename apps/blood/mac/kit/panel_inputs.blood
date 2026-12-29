@@ -1,0 +1,95 @@
+namespace codevisor
+
+const MODE_TRACK: ui.Size = ui.Size { w: 112.0, h: 36.0 }
+const MODE_FACE: ui.Size = ui.Size { w: 49.0, h: 28.0 }
+
+fn sidebar_mode_button(drawer: Drawer, bots: bool) -> ui.Id {
+    let parent = if drawer == .Sidebar { ui.key("root").child("drawer").child("place") } else { content_id() }
+    let group = parent.child("sidebar").child("header").child("mode").child("segments")
+    mode_segment(group, bots)
+}
+
+fn mode_segment(group: ui.Id, bots: bool) -> ui.Id {
+    kit.segment_id(group, mode_index(bots))
+}
+
+priv fn mode_index(bots: bool) -> u64 {
+    if bots { 0 } else { 1 }
+}
+
+priv fn mode_title(bots: bool) -> str {
+    if bots { "Bots" } else { "Code" }
+}
+
+fn sidebar_mode(s: State, mut v: ui.View<Msg>) {
+    let box = ui.Box { w: .Fixed(MODE_TRACK.w + 2.0), h: .Fixed(MODE_TRACK.h + 2.0), pad: ui.Insets.all(1.0) }
+    v.stack("mode", box) { mut v =>
+        let group = v.scope_id().child("segments")
+        let bots = mode_segment(group, true)
+        let code = mode_segment(group, false)
+        let p = gift_surface_palette(s, v)
+        p.accent = ink(if p.dark { 0x606060 } else { 0xffffff })
+        p.on_accent = p.full
+        p.m.heights.extra_large = MODE_TRACK.h
+        p.m.pads.extra_large = p.m.pads.mini
+        let items = kit.titled([mode_title(true), mode_title(false)])
+        let held = v.is_held(bots) || v.is_held(code)
+        let pose = if held && s.mode_grab is .None { kit.Pose.Rest } else { kit.Pose.Live }
+        let look = kit.Segmented { size: .ExtraLarge, w: MODE_TRACK.w, use: kit.Use { pose } }
+        let first = v.decl.marks.len()
+        let drag = v.drag_request
+        let focus = if drag is .Some { ModeFocus.Content } else { ModeFocus.Picker }
+        kit.segmented(mut v, "segments", "Sidebar Mode", items, [mode_index(s.bots)], look, p) { i =>
+            .Mode { bots: i == 0, focus }
+        }
+        if drag is .Some(request) && v.drag_request is .None {
+            mode_capture(s, request, bots, mut v)
+        }
+        mode_navigation(mut v, first, bots, code)
+        if s.mode_grab is .Some(grab) && (grab.last.owner == bots || grab.last.owner == code) {
+            v.key(.Escape, ui.Mods {}, .ModeDrag { bots: s.bots })
+        }
+    }
+}
+
+priv fn mode_navigation(mut v: ui.View<Msg>, first: u64, bots: ui.Id, code: ui.Id) {
+    for i in first..v.decl.marks.len() {
+        let id = v.decl.id[v.decl.marks[i].node.to_u64()]
+        if id != bots && id != code { continue }
+        v.decl.marks[i].skips_tab = false
+        v.decl.marks[i].walks = .None
+        v.decl.marks[i].keeps_focus = false
+    }
+    segment_arrow(mut v, bots, .Right, .Mode { bots: false, focus: .Picker })
+    segment_arrow(mut v, code, .Left, .Mode { bots: true, focus: .Picker })
+}
+
+fn segment_arrow(mut v: ui.View<Msg>, owner: ui.Id, key: ui.KeyIn, move msg: Msg) {
+    let slot = v.decl.keys.len()
+    v.key(key, ui.Mods {}, move msg)
+    let binding = v.decl.keys[slot].id
+    v.decl.keys[slot].id = binding.index(owner.bits)
+    v.decl.keys[slot].scope = owner
+    v.decl.keys[slot].owner = owner
+}
+
+priv fn mode_capture(s: State, request: ui.engine.DragRequest, left: ui.Id, mut v: ui.View<Msg>) {
+    let owner = ui.Id { bits: request.key }
+    let bots = owner == left
+    let event = request.event
+    if event.kind == .Start {
+        let sample = SegmentSample { owner, event, now_ns: 0 }
+        v.reply = .Some(.ModeDrag { bots, event: .Some(sample) })
+        return
+    }
+    if event.kind == .Move { return }
+    if event.kind == .End && v.reply is .Some && current_mode_press(s, owner, event) { return }
+    v.reply = .Some(.ModeDrag { bots })
+}
+
+priv fn current_mode_press(s: State, owner: ui.Id, event: ui.DragEvent) -> bool {
+    let .Some(grab) = s.mode_grab else { return false }
+    if !accepts_mode_drag(s) || grab.context != mode_context(s) || grab.last.owner != owner { return false }
+    let start = grab.last.event
+    start.rect == event.rect && start.start_x == event.start_x && start.start_y == event.start_y
+}

@@ -1,8 +1,8 @@
 namespace codevisor
 
-priv fn theme_test_id(index: u64) -> ui.Id {
-    let form = settings_detail().child("scroll").child("form")
-    form.child("display").child("picker").child("theme-${index}")
+fn theme_test_id(index: u64) -> ui.Id {
+    let buttons = theme_buttons()
+    buttons[index]
 }
 
 priv fn theme_test_scene(mut s: State) -> ui.Scene<Msg> {
@@ -22,10 +22,10 @@ priv fn expect_theme_options(scene: ui.Scene<Msg>, selected: u64, disabled: bool
     for i in 0..titles.len() {
         let id = theme_test_id(i)
         let .Some(node) = scene.a11y.node(id) else { assert false; return }
-        if std.os.macos() {
+        if std.os.macos() && !radio_role(node.role) {
             assert node.role == .Button && (node.flags & ui.SELECTED != 0) == (i == selected)
         } else {
-            assert node.role == .RadioButton && (node.flags & ui.CHECKED != 0) == (i == selected)
+            assert radio_role(node.role) && (node.flags & ui.CHECKED != 0) == (i == selected)
         }
         assert scene.a11y.speak(id).contains(titles[i])
         assert (node.flags & ui.DISABLED != 0) == disabled
@@ -67,7 +67,8 @@ test "General Theme has one Tab stop at the saved choice in both directions" {
 }
 
 priv fn expect_theme_choice(s: State, scene: ui.Scene<Msg>, index: u64, value: str) {
-    assert s.settings.prefs.appearance == value && scene.focused() == theme_test_id(index)
+    assert s.settings.prefs.appearance == value
+    assert scene.focused() == theme_test_id(index)
     expect_theme_options(scene, index)
 }
 

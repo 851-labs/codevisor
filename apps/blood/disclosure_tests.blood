@@ -27,16 +27,7 @@ priv fn expect_disclosure_ink(app: SidebarTest, arrow: ui.Id, turn: f32, side: f
 
 priv fn expect_disclosure_action(app: SidebarTest, heading: ui.Id, title: str, action: str) {
     assert app.scene.a11y.speak(heading).contains("${title}, button")
-    let decl = app.scene.slab.v.decl
-    let .Some(node) = decl.find(heading) else { assert false; return }
-    for mark in decl.marks {
-        if mark.node != node || mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
-        let at = mark.value_at.to_u64()
-        let label = std.bytes.to_str(decl.bytes[at..(at + mark.value_len.to_u64())]) ?? ""
-        assert label == "${action} ${title}"
-        return
-    }
-    assert false
+    expect_action_name(app.scene, heading, "${action} ${title}")
 }
 
 priv fn expect_section_turn(app: SidebarTest, heading: ui.Id, turn: f32) {

@@ -51,7 +51,7 @@ priv fn file_list(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
         let blank = TreeRow { port, key: port.child("blank"), index: .None, compact: drawer }
         v.rect("blank", ui.Box { h: .Fill, w: .Fill })
         v.on_click(.Tree { row: blank, action: .Clear })
-        v.describe_click_label("Clear file selection")
+        action_name(mut v, "Clear file selection")
         v.on_input(|move ev| tree_input(move ev, blank, false))
     }
 }
@@ -129,7 +129,7 @@ priv fn file_control(s: State, row: FileRow, target: TreeRow, active: bool, mut 
     let flags = selection_flags(active)
     let expanded = folder_expanded(s.files_panel, row)
     v.describe(if expanded { flags | ui.EXPANDED } else { flags }, "")
-    v.describe_click_label(row.tab.title)
+    action_name(mut v, row.tab.title)
 }
 
 priv fn file_contents(s: State, row: FileRow, room: f32, look: InspectorRowInk, secondary: u32, mut v: ui.View<Msg>) {

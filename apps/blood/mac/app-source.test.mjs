@@ -9,6 +9,8 @@ import { appManifest, appSources } from "./app-source.mjs"
 const root = join(import.meta.dirname, "..")
 const source = readFileSync(join(root, "package.blood"), "utf8")
 
+const data = (folder, file) => readFileSync(join(folder, file), "utf8")
+
 test("installed application binds only the Mac link to its local reader and selector", () => {
   const manifest = appManifest(source)
   assert.ok(manifest.includes('entry: "codevisor.installed.main"'))
@@ -35,14 +37,17 @@ test("staging aborts when entry or native manifest layout is ambiguous", () => {
     assert.throws(() => appManifest(source + key), /manifest/)
 })
 
-test("isolated Blood app sources retain dependency locks and exclude tests and Node", (t) => {
+test("installed sources use the Giftapfel workspace and exclude tests and Node", (t) => {
   const folder = mkdtempSync(join(tmpdir(), "codevisor-app-"))
   t.after(() => rmSync(folder, { recursive: true, force: true }))
   const stage = join(folder, "src")
   appSources(root, stage)
-  assert.throws(() => appSources(root, stage))
-  assert.equal(readFileSync(join(stage, "package.blood"), "utf8"), appManifest(source))
-  for (const path of ["package.lock", "main.blood", "mac/installed.blood", "mac/Worker.m"]) {
+  const manifest = readFileSync(join(stage, "package.blood"), "utf8")
+  assert.match(manifest, /name: "giftapfel", allow_ffi: true/)
+  assert.match(manifest, /name: "kit", allow_ffi: true/)
+  assert.equal(manifest.split("ffi: .Some")[1], appManifest(source).split("ffi: .Some")[1])
+  assert.equal(existsSync(join(stage, "package.lock")), false)
+  for (const path of ["main.blood", "mac/installed.blood", "mac/Worker.m"]) {
     assert.deepEqual(readFileSync(join(stage, path)), readFileSync(join(root, path)))
   }
   const links = appManifest(source).split("macos: Link {")[1].split("linux: Link {")[0]
@@ -54,4 +59,46 @@ test("isolated Blood app sources retain dependency locks and exclude tests and N
     files.filter((file) => /test|\.mjs$/i.test(file)),
     []
   )
+})
+
+test("Mac preview and installed app share Giftapfel controls and isolate the local worker", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "blood-kit-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const preview = join(dir, "preview")
+  const installed = join(dir, "app")
+  appSources(root, preview, false)
+  appSources(root, installed, true)
+  for (const name of [
+    "platform_ui.blood",
+    "panel_inputs.blood",
+    "gift_forms.blood",
+    "gift_theme.blood",
+    "panel_gloss.blood",
+    "gift_palette.blood",
+    "glass_surface.blood",
+    "sidebar_glass.blood"
+  ]) {
+    assert.equal(data(preview, name), data(installed, name))
+    assert.equal(data(preview, name), data(join(root, "mac/kit"), name))
+  }
+  for (const file of [
+    "form_controls.blood",
+    "switch_thumb.blood",
+    "portable_theme.blood",
+    "toolbar.blood",
+    "mac/installed.blood",
+    "mac/Host.m"
+  ]) {
+    assert.equal(existsSync(join(preview, file)), false)
+  }
+  assert.match(data(preview, "panel_inputs.blood"), /kit\.segmented\(/)
+  assert.match(data(preview, "gift_theme.blood"), /kit\.segmented\(/)
+  assert.match(data(preview, "gift_forms.blood"), /kit\.switch\(/)
+  assert.match(data(preview, "platform_ui.blood"), /v\.moves_window\(/)
+  assert.match(data(preview, "gift_modes_tests.blood"), /press_is_free/)
+  assert.doesNotMatch(
+    data(preview, "package.blood"),
+    /codevisor\.installed|codevisor_start_reader|CODEVISOR_INSTALLED/
+  )
+  assert.match(data(installed, "package.blood"), /codevisor\.installed\.main/)
 })

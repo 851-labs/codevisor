@@ -4,7 +4,6 @@ extern service SystemAppearance {
     fn caption_visible(host: u64) -> u64 = "codevisor_caption_visible"
     fn titlebar(host: u64, height: f32, rects: [f32]) -> u64 = "codevisor_titlebar"
     fn interrupt_reader() = "codevisor_interrupt_reader"
-    fn metal(mut out: [u8]) -> u64 = "codevisor_metal_source"
     fn file_actions() -> u64 = "codevisor_file_actions"
     fn file_panel_ended(host: u64) = "codevisor_file_panel_ended"
     fn clipboard_revision() -> u64 = "codevisor_clipboard_revision"
@@ -23,7 +22,7 @@ extern service SystemAppearance {
 fn apply_appearance(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, dark: bool) needs { ui.WindowHost } {
     if s.colors.dark == dark { return }
     let _ = window.set_theme(if dark { .Dark } else { .Light })
-    s.colors = palette(dark)
+    s.colors = client_palette(dark)
     s.icons = load_icons(mut window, s.navigation.artwork, [], dark, s.icons)
     s.files = load_icons(mut window, s.navigation.files, s.navigation.dark_files, dark, s.files)
     scene.invalidate()

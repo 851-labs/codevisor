@@ -31,7 +31,7 @@ fn tool_output(colors: Palette, mut v: ui.View<Msg>, result: ToolResult, copies:
 priv fn retry_tool_output(colors: Palette, mut v: ui.View<Msg>, result: ToolResult) {
     v.row("retry", ui.Box { w: .Hug, min_h: 24.0, align: .Center }) { mut v =>
         v.on_click(.ToggleOutput { key: result.key.clone(), index: result.index, result: result.route.clone() })
-        v.describe_click_label("Retry loading output")
+        action_name(mut v, "Couldn’t load output. Try again")
         label(mut v, "title", "Couldn’t load output. Try again", 12.0, ui.FACE_REGULAR, colors.action)
     }
 }

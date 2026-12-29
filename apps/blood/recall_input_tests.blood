@@ -34,13 +34,13 @@ test "prompt recall follows chat order in both directions and skips assistant re
     let app = recall_input_chat()
     app.expect_recall_input(.Key { key: .Up }, "Run tests")
     app.expect_recall_input(.Key { key: .Up }, "Fix café parsing")
-    assert app.state.drafts[0].field.selection.empty()
+    assert selection_empty(app.state.drafts[0].field.selection)
     assert app.state.drafts[0].field.selection.caret == 0
 
     app.expect_recall_input(.Key { key: .Up }, "Reproduce the bug")
     app.expect_recall_input(.Key { key: .Up }, "Reproduce the bug")
     app.expect_recall_input(.Key { key: .Down }, "Fix café parsing")
-    assert app.state.drafts[0].field.selection.empty()
+    assert selection_empty(app.state.drafts[0].field.selection)
     assert app.state.drafts[0].field.selection.caret == "Fix café parsing".len()
     app.expect_recall_input(.Key { key: .Down }, "Run tests")
 }
@@ -175,7 +175,7 @@ test "prompt recall keeps distinct verified quote excerpts and skips missing or 
         app.step()
         let field = app.state.drafts[0].field
         assert field.value() == "“${prefix}${sample}” Review"
-        assert field.selection.empty() && field.selection.caret == 0
+        assert selection_empty(field.selection) && field.selection.caret == 0
         assert app.scene.focused() == draft_id(.Some(0))
     }
 }

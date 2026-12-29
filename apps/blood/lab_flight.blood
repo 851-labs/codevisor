@@ -69,7 +69,7 @@ fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Edit { target, change } => {
             if target is .Some { return }
             if change.operation is .Select && editable(lab.app, target, change.basis) {
-                cmds.focus(lab_input())
+                focus_edit(mut cmds, lab_input())
             }
             edit_draft(mut lab.app, target, change)
         }
@@ -84,7 +84,7 @@ fn lab_flight_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             lab.app.draft = Prompt {}
             let reduced = lab.motion_reduced()
             start_lab_flight(mut lab.flight, reduced)
-            cmds.focus(lab_input())
+            focus_edit(mut cmds, lab_input())
         }
         .Open { menu: .Models } => {
             if lab.app.model is .Some(choice) { lab.app.model = .Some(Choice { model: 1 - choice.model, provider: 0 }) }
@@ -112,7 +112,7 @@ priv fn lab_flight_event(mut lab: Lab, event: LabFlight, mut cmds: ui.Cmds<Msg>)
         .Speed => lab.flight.slow = !lab.flight.slow
         .UseSample => {
             lab.app.draft.replace(EXAMPLE_MESSAGE)
-            cmds.focus(lab_input())
+            focus_edit(mut cmds, lab_input())
         }
         .Reset => {
             lab.flight = LabPlayback { now: lab.flight.now }
@@ -123,7 +123,7 @@ priv fn lab_flight_event(mut lab: Lab, event: LabFlight, mut cmds: ui.Cmds<Msg>)
 
 priv fn lab_draft_key(mut lab: Lab, key: DraftKey, mut cmds: ui.Cmds<Msg>) {
     prompt_key(mut lab.app.draft, key)
-    cmds.focus(lab_input())
+    focus_edit(mut cmds, lab_input())
 }
 
 fn lab_client() -> State {
@@ -263,7 +263,7 @@ priv fn LabTimeline.input(timeline: LabTimeline, mut v: ui.View<Msg>, seek: |u64
     let rtl = v.rtl()
     button_target(mut v, timeline.title, seek(next))
     v.describe(0u8, "${timeline.elapsed} ms of ${timeline.end_ms} ms. Use arrow keys, Home or End to seek.")
-    v.describe_range(timeline.elapsed.to_f32(), 0.0, timeline.end_ms.to_f32(), true, true)
+    range_value(mut v, timeline.elapsed.to_f32(), 0.0, timeline.end_ms.to_f32())
     v.on_drag(|event| {
         let .Some(ms) = timeline.pointer(event, rtl) else { return .None }
         .Some(seek(ms))

@@ -54,7 +54,7 @@ priv fn floating_header(s: State, tab: Tab, active: bool, native: bool, header: 
                 truncated(mut v, "name", tab.title, 11.5, ui.FACE_MEDIUM, header.title_width(width), s.colors.primary)
                 if !active {
                     v.on_click(.Tile { generation: s.generation, action: .Switch })
-                    v.describe_click_label("Focus ${tab.title}")
+                    action_name(mut v, "Focus ${tab.title}")
                 }
             }
             if header.actions { floating_file_actions(s, mut v) }

@@ -1,0 +1,37 @@
+namespace codevisor
+
+fn gift_palette(c: Palette) -> kit.Palette {
+    giftapfel.theme().palette(ui.Look.standard(c.dark))
+}
+
+fn gift_colors(dark: bool) -> Palette {
+    let c = palette(dark)
+    let p = gift_palette(c)
+    let surface = ink(c.surface)
+
+    c.label = gift_rgb(p.full)
+    c.primary = gift_over(surface, p.label)
+    c.secondary = gift_over(surface, p.secondary)
+    c.secondary_label = c.secondary
+    c.accent = gift_rgb(p.blue)
+    c.destructive = gift_rgb(p.red)
+    c.text_link = gift_rgb(p.link)
+
+    c.separator = gift_over(surface, p.separator)
+    c.divider = c.separator
+    c.choice_separator = gift_over(ink(c.choice_surface), p.separator)
+    c.list_selection = gift_rgb(p.selection(false).fill)
+    c.focused_file = gift_rgb(p.selection(true).fill)
+    c
+}
+
+priv fn gift_over(surface: ui.Color, color: ui.Color) -> u32 {
+    gift_rgb(surface.over_srgb(color, color.alpha()))
+}
+
+priv fn gift_rgb(color: ui.Color) -> u32 {
+    let r = ui.linear_to_srgb_u8(color.r).to_u32()
+    let g = ui.linear_to_srgb_u8(color.g).to_u32()
+    let b = ui.linear_to_srgb_u8(color.b).to_u32()
+    (r << 16) | (g << 8) | b
+}

@@ -68,6 +68,7 @@ namespace codevisor
     pin_error: bool = false
     can_favorite: bool = false
     favorite_error: bool = false
+    settings_write: bool = false
     has_harnesses: bool = false
     has_updates: bool = false
     updates: Option<UpdateReport> = .None
@@ -218,7 +219,6 @@ fn sidebar_row_room(width: f32) -> f32 {
 fn browsing(s: State) -> bool { s.navigation.connection == "read-only" }
 
 fn checkout_badge(s: State, width: f32, mut v: ui.View<Msg>) {
-    if s.demonstration { playground_link(s.colors, mut v); return }
     if !s.navigation.checkout.is_empty() {
         let badge = v.style(ui.Style { radius: 8.5, bg: .Some(ink(0xd6b429)) })
         v.row("checkout", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: badge }) { mut v =>
@@ -328,7 +328,7 @@ priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<
         v.on_click(.Workspace { id: w.id.clone(), tab: home.clone() })
         if w.archived {
             v.describe(selection_flags(current), "Archived")
-            v.describe_click_label(w.name)
+            action_name(mut v, w.name)
             let faded = v.style(ui.Style { opacity: 0.6 })
             v.row("archive", ui.Box { h: .Fill, gap: SIDEBAR_ROW_GAP, align: .Center, style: faded }) { mut v =>
                 workspace_label(s, i, room, badge, pr, current, status, text, mut v)
@@ -382,7 +382,7 @@ priv fn workspace_label(s: State, i: u64, room: f32, badge: bool, pr: bool, curr
     if pr && w.pull_request is .Some(request) { pull_request_badge(s, mut v, request) }
     if badge {
         symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, sidebar_detail(s.colors, current))
-        v.describe_image("On ${s.navigation.machine}")
+        image_name(mut v, "On ${s.navigation.machine}")
     }
 }
 

@@ -25,6 +25,7 @@ test "read-only New Chat keeps a local draft with a cached model, parameters and
     app.click(tools.child("attach"))
     app.click(tools.child("send"))
     app.input(.Focus { id: draft_id(.None) })
+    app.input(.Key { key: .Right })
     app.input(.Commit { text: "!" })
     app.input(.Key { key: .Enter })
     app.input(.Key { key: .Enter, mods: ui.Mods { cmd: true } })

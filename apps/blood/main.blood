@@ -1,7 +1,7 @@
 namespace codevisor
 
 enum Msg {
-    ShowPlayground
+    EditSetting { generation: u64, index: u64, input: PageEdit }
     EarlierChat { route: str, key: str, before: str, generation: u64 }
     MoveQueue { target: QueueTarget, input: QueueMove }
     Queue { target: QueueTarget, operation: QueueOperation }
@@ -120,7 +120,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if !main_allows(s, msg) { return move cmds }
     match move msg {
         .Lab { .. } => {}
-        .ShowPlayground => if s.menu == .Closed { s.show_playground = true }
         .EarlierChat { route, key, before, generation } => request_earlier_chat(mut s, generation, route, key, before)
         .MoveQueue { target, input } => move_queue(mut s, move target, input, mut cmds)
         .Queue { target, operation } => queue_command(mut s, move target, move operation, mut cmds)
@@ -138,6 +137,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Source { stamp, action } => source_action(mut s, stamp, move action, mut cmds)
         .ReviewFile { action } => review_file_action(mut s, move action, mut cmds)
         .ResolveClose { discard } => resolve_close(mut s, discard, mut cmds)
+        .EditSetting { .. } => {}
         .Settings { action } => settings_main(mut s, action)
         .ReopenPane { generation, workspace, route } => if s.generation == generation {
             reopen_pane(mut s, workspace, route, mut cmds)
@@ -290,7 +290,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let images = images ?? (s.picker.active != .Some(1))
             dismiss_menu(mut s, mut cmds)
             choose_files(mut s, target, images)
-            if s.demonstration { cmds.focus(draft_id(target)) }
+            if s.demonstration { focus_edit(mut cmds, draft_id(target)) }
             else { cmds.after(std.time.millis(16), .Poll) }
         }
         .RemoveAttachment { target, id } => remove_attachment(mut s, target, id, mut cmds)
@@ -322,7 +322,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Compose => show_composer(mut s, mut cmds)
         .Edit { target, change } => {
             if change.operation is .Select && editable(s, target, change.basis) {
-                cmds.focus(draft_id(target))
+                focus_edit(mut cmds, draft_id(target))
             }
             edit_draft(mut s, target, change)
         }
@@ -366,10 +366,9 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     let detail: f32 = if inspector { inspector_width(s, width) } else { 0.0 }
     let main_width = width - inset - detail
     let surface = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
-    let (root, pane) = if visible && s.backdrop.enabled() {
-        (ui.StyleId.none(), surface)
-    } else { (surface, ui.StyleId.none()) }
-    v.row("content", ui.Box { h: .Fill, style: root }) { mut v =>
+    pane_materials(s, inset, detail, mut v)
+    let pane = surface
+    v.row("content", ui.Box { h: .Fill }) { mut v =>
         if visible { sidebar(s, false, mut v) }
         if overlays_chat(s) {
             v.stack("main", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>

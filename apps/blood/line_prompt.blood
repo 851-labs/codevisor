@@ -77,7 +77,7 @@ priv fn jump_line(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if previewing(s) { toggle_preview(mut s, s.reader.wanted.clone()) }
     if source_index(s) is .Some(i) {
         let line = requested_line(s.line_prompt.input.value, s.sources.docs[i].buffer.doc.line_count())
-        if reveal_source_line(mut s, line) { cmds.focus(source_editor_id(s).child("input")) }
+        if reveal_source_line(mut s, line) { focus_edit(mut cmds, source_editor_id(s).child("input")) }
     } else if s.reader.reply is .Some(reply) && reply.document is .Some(source) {
         s.reader.line = requested_line(s.line_prompt.input.value, source.split("\n").len())
         s.find.current = .None

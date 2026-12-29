@@ -6,14 +6,12 @@ namespace codevisor
     dark: Option<bool> = .None
     section: str = "marks"
     scale: u64 = 1
-    metal: str = ""
 }
 
 struct LabWindow {
     window: ui.Window
     scene: ui.Scene<Msg>
     lab: Lab
-    pipeline: TextPipeline = TextPipeline {}
     caption: CaptionBoundary = CaptionBoundary {}
 }
 
@@ -24,13 +22,12 @@ struct LabWindow {
     ApplicationQuit
 }
 
-fn playground(move spec: LabSpec, path: str) -> u8 needs { ui.WindowHost, SystemAppearance, std.sys.Clock } {
+fn playground(move spec: LabSpec, path: str) -> u8 needs { ui.WindowHost, SystemAppearance } {
     if spec.width < 480 || spec.width > 2560 || spec.height < 400 || spec.height > 1600 || spec.scale < 1 || spec.scale > 2 { return 2u8 }
     let output = !path.is_empty()
     let dark = spec.dark ?? (!output && SystemAppearance.dark() == 1)
     let .Some(panel) = open_lab_window(spec, dark, output) else { return 2u8 }
     defer panel.window.close()
-    if !ready_type(mut panel.window, spec.metal) { return 5u8 }
     if output {
         let kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)
         let _ = panel.window.present_offscreen(mut panel.scene, kind, false)
@@ -54,10 +51,11 @@ priv fn open_lab_window(spec: LabSpec, dark: bool, output: bool) -> Option<LabWi
     if !window.is_open() { return .None }
 
     let lab = Lab { page, reduced: !output && SystemAppearance.reduce_motion() == 1 }
-    lab.app.colors = palette(dark)
+    lab.app.colors = client_palette(dark)
     lab.app.reduce_transparency = !output && SystemAppearance.reduce_transparency() == 1
     lab.app.density = spec.scale.to_f32()
     let scene = ui.Scene.new<Msg>(width, height)
+    sync_client_look(mut scene, window)
     if output || lab.reduced { scene.prefer(.Instant) }
     .Some(LabWindow { window: move window, scene: move scene, lab: move lab })
 }
@@ -111,7 +109,6 @@ fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { u
         panel.scene.invalidate()
     }
     if lab_tick(mut panel.lab, now) { panel.scene.invalidate() }
-    panel.pipeline.check(mut panel.window, mut panel.scene)
 
     let _ = release_lost_mode(mut panel.lab.app, mut panel.scene)
     let kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)

@@ -72,7 +72,7 @@ fn start_chat(mut s: State, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) 
         open_menu(mut s, .Models, mut cmds)
         return
     }
-    if begin_opening(mut s, choice, ticket) { cmds.focus(draft_id(.None)) }
+    if begin_opening(mut s, choice, ticket) { focus_edit(mut cmds, draft_id(.None)) }
 }
 
 fn begin_opening(mut s: State, choice: Choice, ticket: str, target: Option<u64> = .None) -> bool {
@@ -123,7 +123,7 @@ fn restore_start(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
     if target is .Some(i) { restore_attachments(mut s.drafts[i].field, text, files) }
     else { restore_attachments(mut s.draft, text, files) }
     s.opening = .None
-    cmds.focus(draft_id(target))
+    focus_edit(mut cmds, draft_id(target))
 }
 
 fn opening_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
@@ -239,14 +239,14 @@ fn focus_survivor(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 priv fn focus_pane(s: State, source: bool, mut cmds: ui.Cmds<Msg>) {
     if choosing_tab(s) {
-        cmds.focus(tab_search())
+        focus_edit(mut cmds, tab_search())
     } else if find_open(s) {
         if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) { return }
         if s.closing is .Some || s.settings.prompt != .None || find_composing(s) { return }
         cmds.focus(find_field(s.find.source))
     } else if s.active_draft is .Some(i) && editable(s, .Some(i), .None) {
-        cmds.focus(draft_id(.Some(i)))
+        focus_edit(mut cmds, draft_id(.Some(i)))
     } else if source && source_index(s) is .Some && !previewing(s) {
-        cmds.focus(source_editor_id(s).child("input"))
+        focus_edit(mut cmds, source_editor_id(s).child("input"))
     }
 }

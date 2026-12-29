@@ -138,7 +138,7 @@ priv fn transition_heading(lab: Lab, index: u64, width: f32, mut v: ui.View<Msg>
         v.decorative()
         button_target(mut v, section.title, transition_message(.Section { index, expanded: .None }), .Some(c.label))
         v.describe(if expanded { ui.EXPANDED } else { 0u8 }, if expanded { "" } else { "Collapsed" })
-        v.describe_click_label(if expanded { "Collapse ${section.title}" } else { "Expand ${section.title}" })
+        action_name(mut v, if expanded { "Collapse ${section.title}" } else { "Expand ${section.title}" })
         let rtl = v.rtl()
         let collapse = transition_message(.Section { index, expanded: .Some(false) })
         let expand = transition_message(.Section { index, expanded: .Some(true) })

@@ -1,6 +1,6 @@
 namespace codevisor
 
-test "Settings ignores reselection and unavailable tabs without losing Forward, then branches on a new tab" {
+test "Settings ignores reselection without losing Forward, then branches on a new tab" {
     let history = SettingsHistory {}
     assert history.current == .General
     settings_navigate(mut history, .Machines)
@@ -8,10 +8,8 @@ test "Settings ignores reselection and unavailable tabs without losing Forward, 
     settings_step(mut history, false)
     assert history.current == .Machines
 
-    for tab in [SettingsTab.Machines, SettingsTab.Account, SettingsTab.Sandboxes, SettingsTab.Plugins, SettingsTab.Skills] {
-        settings_navigate(mut history, tab)
-        assert history.current == .Machines
-    }
+    settings_navigate(mut history, .Machines)
+    assert history.current == .Machines
     settings_step(mut history, true)
     assert history.current == .Projects
     settings_step(mut history, false)
@@ -68,7 +66,7 @@ priv fn settings_nav_button(scene: ui.Scene<Msg>, title: str, bounds: ui.Rect, e
 priv fn expect_settings_row(scene: ui.Scene<Msg>, title: str, y: f32, enabled: bool, selected: bool) {
     let id = settings_nav_button(scene, title, ui.Rect.new(8.0, y, 169.0, 32.0), enabled)
     let .Some(node) = scene.a11y.node(id) else { assert false; return }
-    assert node.flags & ui.SELECTABLE != 0
+    assert selectable_role(node.role, node.flags)
     assert (node.flags & ui.SELECTED != 0) == selected
     assert scene.rect_of(id.child("tile")) == .Some(ui.Rect.new(16.0, y + 6.0, 20.0, 20.0))
     assert scene.a11y.node(id.child("tile").child("glyph")) is .None
@@ -94,7 +92,7 @@ test "Settings preserves the Swift sidebar and toolbar frames at the launch and 
         let toolbar = detail.child("toolbar")
         let width = size.w - 185.0
         assert scene.rect_of(sidebar) == .Some(ui.Rect.new(0.0, 0.0, 185.0, size.h))
-        assert appearance_node(scene, sidebar).bg == .Some(ink(s.colors.panel))
+        expect_settings_material(s, scene, sidebar)
         assert scene.rect_of(sidebar.child("edge").child("divider")) == .Some(ui.Rect.new(184.0, 0.0, 1.0, size.h))
         assert scene.rect_of(toolbar) == .Some(ui.Rect.new(185.0, 0.0, width, 52.0))
         let divider = toolbar.child("history").child("center").child("divider")

@@ -106,21 +106,21 @@ priv fn sidebar_panel(s: State, mut v: ui.View<Msg>, page: SidebarPage, rect: ui
                 .Root => {
                     let title = if s.section.row is .Some(row) && !row.route.is_empty() { "Tab" }
                         else if !s.section.workspace.is_empty() { "Workspace" } else if !s.section.heading.is_empty() { "Section" } else { "Sidebar" }
-                    v.describe_pane_title(title)
+                    pane_name(mut v, title)
                     sidebar_entries(s, mut v, items, page, rect.w)
                 }
                 .Destinations => {
-                    v.describe_pane_title("Move to Section")
+                    pane_name(mut v, "Move to Section")
                     v.scroll("sections", ui.Box { h: .Fill }) { mut v =>
                         sidebar_entries(s, mut v, items, page, rect.w)
                     }
                 }
                 .Grouping => {
-                    v.describe_pane_title("Grouping")
+                    pane_name(mut v, "Grouping")
                     for i in 0..SIDEBAR_CHOICES.len() { sidebar_setting(s, mut v, page, i) }
                 }
                 .Properties => {
-                    v.describe_pane_title("Properties")
+                    pane_name(mut v, "Properties")
                     for i in 0..SIDEBAR_PROPERTIES.len() {
                         if i == 2 { sidebar_rule(s.colors, mut v, "divider") }
                         sidebar_setting(s, mut v, page, i)
@@ -173,7 +173,7 @@ priv fn sidebar_entry(s: State, mut v: ui.View<Msg>, item: SidebarOption, page: 
         if item.enabled { v.on_click(.SidebarMenu { action: move action }) }
         let flags = if expanded { ui.EXPANDED } else if !item.enabled { ui.DISABLED } else { 0u8 }
         v.describe(flags | selection_flags(item.checked), if keys == item.shortcut { "" } else { spoken_keys(keys) })
-        v.describe_click_label(item.title)
+        action_name(mut v, item.title)
         if check {
             if item.checked { weighted_symbol(mut v, "check", "checkmark", 11.0, 12.0, 2, s.colors.primary) }
             else { v.spacer("before", .Fixed(12.0), .Fill) }

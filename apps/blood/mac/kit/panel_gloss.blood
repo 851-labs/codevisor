@@ -1,0 +1,50 @@
+namespace codevisor
+
+const SLIDING_EDGE: f32 = 0.5
+
+@derive(Copy)
+struct ToolbarPlate {
+    surface: ui.GlassLook
+    panel: bool
+    height: f32
+}
+
+fn toolbar_plate(colors: Palette, mut v: ui.View<Msg>, panel: bool, height: f32, _density: f32) -> ToolbarPlate {
+    let p = gift_palette(colors)
+    p.contrast = p.contrast || v.look().contrast
+    p.reduce_transparency = p.reduce_transparency || v.look().reduce_transparency
+    let (turn, face) = kit.glass_turn(mut v, p)
+    ToolbarPlate { surface: turn.of(face.glass(face.pill(height))), panel, height }
+}
+
+fn ToolbarPlate.button(plate: ToolbarPlate, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let inset = std.num.max(0.0f32, height - plate.height)
+    v.col("chrome", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
+        plate.draw(mut v, "glass", width - inset)
+    }
+}
+
+fn ToolbarPlate.draw(plate: ToolbarPlate, mut v: ui.View<Msg>, key: str, width: f32) {
+    let w = width + 2.0 * SLIDING_EDGE
+    let h = plate.height + 2.0 * SLIDING_EDGE
+    let box = ui.Box.fixed(w, h)
+    if plate.panel {
+        v.stack(key, box) { mut v => plate.face(mut v, "edge", box) }
+    } else { plate.face(mut v, key, box) }
+}
+
+priv fn ToolbarPlate.face(plate: ToolbarPlate, mut v: ui.View<Msg>, key: str, box: ui.Box) {
+    v.stack(key, ui.Box { pad: ui.Insets.all(SLIDING_EDGE), ..box }) { mut v =>
+        v.glass("surface", plate.surface, .Fill, .Fill)
+    }
+}
+
+fn glass_fill(colors: Palette, panel: bool) -> ui.Color {
+    let p = gift_palette(colors)
+    if panel { p.pane } else { p.content }
+}
+
+fn lifted_plate(colors: Palette) -> ui.Style {
+    let p = gift_palette(colors)
+    ui.Style { radius: 8.5, clip_children: true, bg: .Some(p.pane), border_w: 1.0, border: .Some(p.separator) }
+}

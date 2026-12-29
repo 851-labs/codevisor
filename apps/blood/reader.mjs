@@ -314,6 +314,13 @@ async function responseParts(route, open, callbacks) {
 
   const { files, picture, thumbnail, original, workspaceOriginal } = callbacks
   const failure = { route: key, ok: false }
+  if (key === "@settings-panel") {
+    try {
+      const reply = await open(route)
+      if (reply?.route === key) return jsonReply(reply, failure)
+    } catch {}
+    return jsonReply(failure, failure)
+  }
   if (key === "@save-document")
     return jsonReply(await documentResponse(route, callbacks.saveDocument), failure)
   if (key === "@save-source") return jsonReply(await saveSource(route), failure)

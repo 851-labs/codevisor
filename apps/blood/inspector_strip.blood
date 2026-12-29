@@ -73,8 +73,7 @@ fn section_tab_stop(s: State, mut scene: ui.Scene<Msg>) {
     let stop = if scene.focused() == rail || scene.control(active) is .None { rail } else { active }
     let keys: [u64; 6] = [0u64; 6]
     for i in 0..SECTIONS.len() { keys[i] = rail.child(SECTIONS[i].title()).bits }
-    scene.routing.displayed.tabs.retain { target =>
-        let key = target.owner.key
+    retain_tab_keys(mut scene) { key =>
         let tab = for item in keys { if key == item { break true } } else { false }
         key == stop.bits || (key != rail.bits && !tab)
     }
@@ -279,7 +278,7 @@ priv fn section_buttons(s: State, strip: SectionStrip, moving: bool, mut v: ui.V
     let pad = ui.Insets { left: SECTION_MARGIN, top: SEGMENT_TOP }
     v.row("labels", ui.Box { w: .Fixed(strip.view.extent), h: .Fill, pad }) { mut v =>
         v.on_click(pick(strip.tabs[strip.current], strip.view, .Arrow))
-        v.describe_click_label("Inspector Section")
+        action_name(mut v, "Inspector Section")
         section_keys(strip, strip.current, mut v)
         for i in 0..strip.tabs.len() { section_button(s, strip, i, moving, mut v) }
     }

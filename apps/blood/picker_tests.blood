@@ -97,7 +97,7 @@ test "a checked model is revealed at compact sizes without fighting subsequent w
     let .Some(frame) = scene.rect_of(port) else { assert false; return }
     let .Some(row) = scene.rect_of(port.child("b:three")) else { assert false; return }
     assert row.y >= frame.y && row.y + row.h <= frame.y + frame.h
-    scene.input_with(mut s, .Wheel { x: frame.x + 16.0, y: frame.y + 25.0, dy: -40.0 }, draw, on)
+    scene.input_with(mut s, .Wheel { x: frame.x + 16.0, y: frame.y + 25.0, dy: -40.0, precise: true }, draw, on)
     picker_step(mut s, mut scene, mut shell)
     let .Some(after) = scene.rect_of(port.child("b:three")) else { assert false; return }
     assert after.y > row.y

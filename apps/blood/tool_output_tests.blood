@@ -128,11 +128,12 @@ test "a wheel reaches the end of 100 lines and 8192 bytes inside the clipped out
         let y = port.y + port.h / 2.0
         let .Some(range) = scene.scroll_range(x, y) else { assert false; return }
         assert range.most == content.h + 8.0 - port.h && scene.scroll_of(scroll) == 0.0
-        tool_output_input(mut app, mut scene, .Wheel { x, y, dy: range.most })
+        tool_output_input(mut app, mut scene, .Wheel { x, y, dy: range.most, precise: true })
         assert scene.scroll_of(scroll) == range.most && scene.scroll_of(ui.key("history")) == 0.0
         assert work_rect(scene, text).bottom() == port.bottom() - 4.0
         assert work_rect(scene, copy) == button && work_rect(scene, scroll) == port
-        tool_output_input(mut app, mut scene, .Wheel { x, y, dy: 24.0 })
+        tool_output_input(mut app, mut scene, .Tick { now_ns: 500_000_000 })
+        tool_output_input(mut app, mut scene, .Wheel { x, y, dy: 24.0, precise: true })
         assert scene.scroll_of(ui.key("history")) == 24.0 && app.sent.is_empty()
         tool_output_input(mut app, mut scene, .Activate { id: copy })
         assert app.sent.len() == 1 && copy_text(app.sent[0]) == app.result.text

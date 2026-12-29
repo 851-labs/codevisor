@@ -242,6 +242,18 @@ test "choosing a checked parameter closes the menu without pinning a model defau
     assert app.state.preferences.is_empty() && app.state.parameter_picks.is_empty()
 }
 
+priv fn PickerScrollScene.resume_composition(mut app: PickerScrollScene) {
+    if !COMMITS_ON_SHORTCUT { return }
+    assert app.state.menu != .Closed && app.scene.focused() == app.search
+    assert app.state.query == "it" && app.state.favorite is .None
+    app.input(.Key { key: .Backspace })
+    app.input(.Key { key: .Backspace })
+    assert app.state.query.is_empty() && app.state.picker.active is .None
+    app.input(.Key { key: .Down })
+    assert app.state.picker.active == .Some(0)
+    app.input(.Preedit { text: "it", cursor_end: 2 })
+}
+
 test "marked search text keeps navigation, favorite, Return and Escape from acting on a previous highlight" {
     for menu in [Menu.Models, .Parameters] {
         let s = scrolling_choices()
@@ -252,7 +264,9 @@ test "marked search text keeps navigation, favorite, Return and Escape from acti
         assert app.scene.eph.preedit is .Some(mark) && mark.field == app.search
         app.input(.Key { key: .Char { ch: 'j' }, mods: ui.Mods { ctrl: true } })
         app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, shift: true } })
+        app.resume_composition()
         app.input(.Key { key: .Enter })
+        app.resume_composition()
         app.input(.Key { key: .Escape })
         assert app.state.menu == menu && app.scene.focused() == app.search
         assert app.state.picker.active == .Some(0) && app.state.favorite is .None

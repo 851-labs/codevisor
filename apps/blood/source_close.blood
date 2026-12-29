@@ -98,7 +98,7 @@ fn discard_sheet(s: State, close: PendingClose, mut v: ui.View<Msg>) {
             v.describe_dialog()
             let side = close.target is .Side
             let caption = if side { "Discard side chat draft?" } else { "Discard local changes?" }
-            v.describe_pane_title(if side { caption } else { "Discard changes to ${close.name}?" })
+            pane_name(mut v, if side { caption } else { "Discard changes to ${close.name}?" })
             alert_title(s.colors, caption, mut v)
             v.col("description", ui.Box { h: .Fixed(42.0), align: .Center, gap: 4.0 }) { mut v =>
                 compact(mut v, "name", close.name, 13.0, ui.FACE_SEMIBOLD, ALERT_WIDTH - 30.0, s.colors.body)

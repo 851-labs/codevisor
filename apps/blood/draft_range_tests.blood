@@ -49,7 +49,7 @@ test "dragging backwards over a middle row keeps the later anchor until replacem
         assert app.state.draft.selected() == "one\nmiddle\ntwo"
         app.caret_input(.Commit { text: "X" })
         assert app.state.draft.value() == "A X down"
-        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 3
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 3
     }
 }
 

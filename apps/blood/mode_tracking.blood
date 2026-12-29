@@ -30,10 +30,6 @@ fn release_lost_mode(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     true
 }
 
-fn mode_center(bots: bool) -> f32 {
-    MODE_LAYOUT.center(if bots { 0 } else { 1 })
-}
-
 fn mode_pointer(s: State) -> Option<SelectionGrab> {
     let .Some(grab) = s.mode_grab else { return .None }
     if !accepts_mode_drag(s) || grab.context != mode_context(s) { return .None }

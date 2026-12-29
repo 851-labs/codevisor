@@ -174,13 +174,9 @@ fn panel_button(s: State, mut v: ui.View<Msg>, control: PanelControl, key: str =
     icon_button(mut v, key, button, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
 }
 
-fn selection_flags(active: bool) -> u8 {
-    if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
-}
-
 fn describe_choice(mut v: ui.View<Msg>, label: str, active: bool) {
     v.describe(selection_flags(active), "")
-    v.describe_click_label(label)
+    action_name(mut v, label)
 }
 
 fn content_id() -> ui.Id {
@@ -188,7 +184,7 @@ fn content_id() -> ui.Id {
 }
 
 fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
-    let side = panel_surface(s, drawer, mut v, s.backdrop)
+    let side = panel_surface(s, drawer, mut v)
     let width = if drawer { 270.0f32 } else { sidebar_width(s, v.width()) }
     v.col("sidebar", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         let bar = if drawer {
@@ -209,6 +205,7 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
         updates_footer(s, mut v)
     }
     if !s.bots { v.on_input(|move event| sidebar_context(move event)) }
+    if !drawer { titlebar_space(mut v) }
 }
 
 const WINDOW_BUTTONS_WIDTH: f32 = 95.0
@@ -256,7 +253,7 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placemen
     let gap: f32 = if tight { 4.0 } else if file { 6.0 } else { 11.0 }
     let title_gap = if tight { gap } else { FILE_TITLE_GAP }
     let inspector = show_inspector_button(s)
-    let style = if placement == .Overlay { v.style(chat_titlebar(s)) } else { ui.StyleId.none() }
+    let style = if placement == .Overlay { chat_bar(s, mut v) } else { ui.StyleId.none() }
     let pad = ui.Insets { left, right: TITLEBAR_EDGE + reserve }
     let connection = connection_caption(s)
     let archived = is_archive(s)
@@ -297,7 +294,10 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placemen
         if file { file_controls(s, mut v) }
         if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(s, mut v, .ShowInspector) } }
     }
-    if placement == .Overlay { shield_chat(mut v, s.generation) }
+    if placement == .Overlay {
+        shield_chat(mut v, s.generation)
+        titlebar_space(mut v)
+    }
 }
 
 fn clipped_name(name: str, cuts: Vec<u64>, keep: u64) -> str {

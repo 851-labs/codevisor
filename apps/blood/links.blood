@@ -118,10 +118,10 @@ fn link_actions(s: State, mut v: ui.View<Msg>, target: str, width: f32, glass: O
         v.spacer("space", .Fill, .Fill)
         label(mut v, "copy", "Copy link", 12.0, ui.FACE_MEDIUM, colors.action)
         v.on_click(.CopyCode { text: target.clone() })
-        v.describe_click_label("Copy link")
+        action_name(mut v, "Copy link")
         symbol(mut v, "dismiss", "xmark", 10.0, 16.0, colors.choice_hint)
         v.on_click(.DismissLink)
-        v.describe_click_label("Dismiss link")
+        action_name(mut v, "Dismiss link")
     }
     if glass is .Some(generation) { shield_chat(mut v, generation) }
 }

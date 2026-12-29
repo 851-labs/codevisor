@@ -38,12 +38,17 @@ namespace codevisor
     ConfirmExit { confirmed: bool }
     ManageHarnesses
     RefreshServer
+    PanelAction { generation: u64, id: u64, confirmed: bool = false }
+    CancelPanel
+    ToggleSubpage { tab: SettingsTab }
+    ChooseCloneFolder { generation: u64 }
     AddProject
     SearchProjects
     ClearProjectSearch
 }
 
 struct SettingsState {
+    sample: DemoSettings = DemoSettings {}
     history: SettingsHistory = SettingsHistory {}
     theme_grab: Option<SegmentGrab> = .None
     theme_glide: ui.motion.Track = ui.motion.Track.rest(0.0)
@@ -202,6 +207,13 @@ fn settings_main(mut s: State, action: SettingsAction) {
 }
 
 fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .EditSetting { generation, index, input } {
+        if showing_settings_panel(s) && !panel_locked(s.settings.server) && s.settings.server.flow.ask is .None &&
+            generation == s.settings.server.flow.generation && index < s.settings.server.flow.editors.len() {
+            edit_page_field(mut s.settings.server.flow.editors[index], input.clone(), generation, index, mut cmds)
+        }
+        return move cmds
+    }
     if msg is .FilterProjects { query } {
         if listing_projects(s) {
             s.settings.project_query = query.clone()
@@ -218,7 +230,31 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
     }
     let .Settings { action } = msg else { return move cmds }
     if !(action is .ThemeDrag { .. }) { s.settings.theme_grab = .None }
+    if s.settings.server.flow.ask is .Some {
+        if action is .CancelPanel || action is .Close {
+            s.settings.server.flow.ask = .None
+            s.settings.revision += 1
+        } else if action is .PanelAction { generation, id, confirmed } && confirmed {
+            run_panel_button(mut s, generation, id, true)
+        }
+        return move cmds
+    }
+    if s.settings.server.flow.writing && !(action is .Close) { return move cmds }
+    let previous = s.settings.history.current
     match action {
+        .PanelAction { generation, id, confirmed } => run_panel_button(mut s, generation, id, confirmed)
+        .ToggleSubpage { tab } => if tab == previous && (tab == .General || tab == .Projects) &&
+            s.settings.server.connected && !s.settings.server.pending && (s.settings.server.flow.subpage ||
+                (s.navigation.settings_write && !browsing(s) && (tab == .General || listing_projects(s)))) {
+            let enabled = !s.settings.server.flow.subpage
+            retire_server_read(mut s.settings.server)
+            s.settings.server.flow.subpage = enabled
+            s.settings.scroll = .Some(.Start)
+            refresh_server(mut s.settings)
+        }
+        .ChooseCloneFolder { generation } => if generation == s.settings.server.flow.generation && can_choose_clone_folder(s) {
+            s.settings.server.flow.choosing = true
+        }
         .Close => s.settings.dismiss = true
         .Tab { tab } => if settings_available(s, tab) { settings_navigate(mut s.settings.history, tab) }
         .Step { next } => settings_step(mut s.settings.history, next)
@@ -254,6 +290,10 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
             }
         }
         _ => {}
+    }
+    if s.settings.history.current != previous {
+        retire_server_read(mut s.settings.server)
+        if s.demonstration { open_demo_settings(mut s.settings) }
     }
     move cmds
 }

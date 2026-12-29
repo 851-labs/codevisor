@@ -1,0 +1,40 @@
+namespace codevisor
+
+fn can_choose_clone_folder(s: State) -> bool {
+    let server = s.settings.server
+    if !server.connected || browsing(s) || !s.navigation.settings_write || panel_locked(server) ||
+        server.flow.ask is .Some || panel_route(s.settings) != "clone" { return false }
+    let .Some(page) = server.flow.page else { return false }
+    page.tab == "clone" && page.fields.len() == 1 && page.fields[0].key == "folder" &&
+        server.flow.editors.len() == 1 && !page_marked(server.flow.editors[0])
+}
+
+priv fn pick_clone_folder() -> Option<Vec<str>> needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    ui.desktop.open_files(ui.desktop.OpenFileOptions {
+        title: .Some("Clone Location")
+        prompt: .Some("Choose Folder")
+        can_choose_files: false
+        can_choose_directories: true
+    })?
+}
+
+fn apply_clone_folder(mut s: State, generation: u64, paths: Vec<str>) {
+    if generation != s.settings.server.flow.generation || !can_choose_clone_folder(s) { return }
+    if paths.len() != 1 || !paths[0].starts_with("/") || paths[0].len() > 4096 ||
+        paths[0].contains("\n") || paths[0].contains("\r") {
+        s.settings.server.flow.error = "Choose one local folder."
+    } else {
+        let field = PageField { key: "folder", title: "Folder", value: paths[0].clone() }
+        s.settings.server.flow.editors[0] = page_editor(field)
+        s.settings.server.flow.error = ""
+        s.settings.server.flow.generation += 1
+    }
+    s.settings.revision += 1
+}
+
+fn choose_clone_folder(mut s: State) needs { ui.desktop.Host } {
+    if !std.mem.replace(mut s.settings.server.flow.choosing, false) || !can_choose_clone_folder(s) { return }
+    let generation = s.settings.server.flow.generation
+    let result = pick_clone_folder() ?? .Some(Vec.new<str>())
+    if result is .Some(paths) { apply_clone_folder(mut s, generation, paths) }
+}

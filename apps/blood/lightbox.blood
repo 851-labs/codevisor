@@ -194,7 +194,7 @@ fn picture_action(mut s: State, move event: PictureAction, mut cmds: ui.Cmds<Msg
             if !showing_picture(s) { return }
             let origin = if s.lightbox.tile is .Some(tile) { preview_tile_id(s, tile.key) } else { draft_id(s.active_draft) }
             close_picture(mut s)
-            cmds.focus(origin)
+            focus_edit(mut cmds, origin)
         }
         .Page { next } => {
             let n = s.lightbox.items.len()

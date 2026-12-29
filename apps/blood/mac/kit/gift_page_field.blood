@@ -1,0 +1,50 @@
+namespace codevisor
+
+struct PageEditor { field: ui.TextArea }
+enum PageEdit { Line(str), Area(ui.AreaMsg) }
+
+fn page_editor(field: PageField) -> PageEditor {
+    PageEditor { field: ui.TextArea.of(field.value) }
+}
+
+fn page_value(editor: PageEditor) -> str { editor.field.text.clone() }
+fn page_marked(editor: PageEditor) -> bool { editor.field.composing() }
+
+fn edit_page_field(mut editor: PageEditor, move input: PageEdit, generation: u64, index: u64, mut cmds: ui.Cmds<Msg>) {
+    match input {
+        .Line(text) => editor.field.text = move text
+        .Area(m) => {
+            let _ = cmds.scope({ (move msg: ui.AreaMsg) -> Msg => .EditSetting { generation, index, input: .Area(move msg) } }) { mut c =>
+                kit.area_on(mut editor.field, move m, mut c)
+            }
+        }
+    }
+}
+
+fn page_field(s: State, field: PageField, generation: u64, index: u64, width: f32, mut v: ui.View<Msg>) {
+    let editor = s.settings.server.flow.editors[index]
+    let p = gift_palette(s.colors)
+    if field.multiline {
+        v.scope("edit", { (move msg: ui.AreaMsg) -> Msg => .EditSetting { generation, index, input: .Area(move msg) } }) { mut v =>
+            let height = if field.key == "description" { 64.0 } else { 188.0 }
+            let look = kit.Area { w: width, h: height, prompt: field.placeholder.clone() }
+            kit.text_area(mut v, "text", field.title, editor.field, look, p)
+        }
+        return
+    }
+    let look = kit.Field { w: width, prompt: field.placeholder.clone() }
+    kit.text_field(mut v, "line", field.title, editor.field.text, look, p, { (move text: str) -> Msg =>
+        .EditSetting { generation, index, input: .Line(move text) }
+    })
+}
+
+fn page_switch(s: State, row: PageRow, checked: bool, item: PageButton, mut v: ui.View<Msg>) {
+    let generation = s.settings.server.flow.generation
+    let id = item.id
+    let enabled = !item.disabled && !panel_locked(s.settings.server)
+    let look = kit.Switch { size: .Mini, use: kit.Use { enabled } }
+    kit.switch(mut v, "switch", row.title, checked, look, gift_palette(s.colors)) { next =>
+        if enabled && next != checked { Msg.Settings { action: .PanelAction { generation, id } } }
+        else { Msg.Poll }
+    }
+}

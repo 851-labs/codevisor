@@ -4,7 +4,7 @@ fn settings_content(s: State, width: f32, mut v: ui.View<Msg>) {
     let tab = s.settings.history.current
     let inner = width - 40.0
     let pad = ui.Insets.all(20.0)
-    if tab == .Updates {
+    if tab == .Updates && !showing_settings_panel(s) {
         v.col("catalog", ui.Box { h: .Fill, pad, gap: 12.0 }) { mut v =>
             settings_updates(s, inner, mut v)
         }
@@ -14,7 +14,11 @@ fn settings_content(s: State, width: f32, mut v: ui.View<Msg>) {
         v.col("form", ui.Box { pad, gap: 30.0 }) { mut v =>
             if !s.settings.error.is_empty() {
                 label(mut v, "error", s.settings.error, 13.0, ui.FACE_MEDIUM, s.colors.failure)
-                v.describe_live_polite()
+                announce_change(mut v)
+            }
+            if showing_settings_panel(s) {
+                settings_panel(s, inner, mut v)
+                return
             }
             match tab {
                 .General => settings_general(s, inner, mut v)
@@ -89,8 +93,7 @@ priv fn settings_harnesses(s: State, width: f32, mut v: ui.View<Msg>) {
             v.row("manage", ui.Box { align: .Center }) { mut v =>
                 label(mut v, "title", "Harness preferences and status", 13.0, ui.FACE_REGULAR, s.colors.primary)
                 v.space()
-                form_button(s.colors, "button", "Manage Harnesses…", 144.0, .ManageHarnesses, mut v)
-                if !can_manage_settings(s) { v.describe(ui.DISABLED, "") }
+                form_button(s.colors, "button", "Manage Harnesses…", 144.0, .ManageHarnesses, mut v, can_manage_settings(s))
             }
         }
         if !can_manage_settings(s) {

@@ -182,7 +182,7 @@ priv fn chat_find_status(colors: Palette, summary: ChatFindSummary, room: f32, m
     let style = v.style(ui.Style { font, color: .Some(ink(colors.muted)) })
     v.text_box("status", status, .Fixed(width), .Fixed(15.0), style)
     if summary.matches { v.describe(0u8, "Match ${status}") }
-    v.describe_live_polite()
+    announce_change(mut v)
 }
 
 priv fn chat_find_button(s: State, key: str, title: str, glyph: str, enabled: bool, move action: FindAction, mut v: ui.View<Msg>) {

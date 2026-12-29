@@ -24,8 +24,8 @@ test "theme changes repaint memoized chat text without resetting the editor" {
             apply_appearance(mut s, mut scene, mut window, dark)
         }
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-        let expected = palette(dark)
-        assert appearance_node(scene, content_id()).bg == .Some(ink(expected.surface))
+        let expected = client_palette(dark)
+        assert appearance_node(scene, content_id().child("main")).bg == .Some(ink(expected.surface))
         assert appearance_node(scene, prompt).bg == .Some(ink(expected.bubble))
         assert appearance_node(scene, prompt.child("body-0-0")).color == .Some(ink(expected.body))
         assert appearance_node(scene, answer_text).color == .Some(ink(expected.primary))

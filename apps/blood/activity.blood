@@ -153,7 +153,7 @@ fn worked_section(s: State, mut v: ui.View<Msg>, line: Line, width: f32) {
         if can_open {
             v.on_click(.ToggleWorked { key: line.detail.clone() })
             v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
-            v.describe_click_label(if expanded { "Hide activity" } else { "Show activity" })
+            action_name(mut v, if expanded { "Hide activity" } else { "Show activity" })
         }
         let hovered = can_open && v.is_hovered(v.scope_id())
         label(mut v, "title", title, 12.0, ui.FACE_REGULAR, if hovered { colors.primary } else { colors.detail })
@@ -213,7 +213,7 @@ priv fn timeline(s: State, mut v: ui.View<Msg>, part: WorkSection, width: f32, r
     if part.failed {
         v.row("retry", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center }) { mut v =>
             v.on_click(.ToggleWorked { key: part.key.clone() })
-            v.describe_click_label("Retry activity")
+            action_name(mut v, "Retry activity")
             label(mut v, "title", "Couldn’t load activity. Try again", 12.0, ui.FACE_REGULAR, colors.action)
         }
         return
@@ -273,7 +273,7 @@ fn work_heading(s: State, mut v: ui.View<Msg>, key: str, steps: Vec<WorkStep>, i
                 v.on_click(.ToggleOutput { key: key.clone(), index, result: step.result.clone() })
             }
             v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
-            v.describe_click_label(step.text)
+            action_name(mut v, step.text)
         }
         let hovered = actionable && v.is_hovered(v.scope_id())
         work_marks(s, mut v, key, steps, index, expanded, hovered)
@@ -342,7 +342,7 @@ priv fn work_call(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, 
         if actionable {
             v.on_click(.ToggleOutput { key: part.key.clone(), index, result: call.result.clone() })
             v.describe(if opened is .Some { ui.EXPANDED } else { 0u8 }, "")
-            v.describe_click_label(call.text)
+            action_name(mut v, call.text)
         }
         let hovered = actionable && v.is_hovered(v.scope_id())
         let color = if hovered { s.colors.primary } else { s.colors.detail }

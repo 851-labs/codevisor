@@ -14,12 +14,9 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { compileMetal, metalBytes } from "./bundle-metal.mjs"
-import { macTypography } from "./typography.mjs"
 import { windowsSyntax } from "./windows-syntax.mjs"
 
 const script = fileURLToPath(import.meta.url)
-const metalSource = fileURLToPath(new URL("./bundle-metal.mjs", import.meta.url))
 const maxWorkers = 3
 const localSystem = {
   platform: process.platform,
@@ -27,11 +24,7 @@ const localSystem = {
   env: process.env,
   outputOf,
   compile,
-  loadSources,
-  compileMetal,
-  async shader(tool) {
-    return metalBytes(await macTypography(tool, dirname(script)), process.env.CI)
-  }
+  loadSources
 }
 
 export function nativeBuildEnv(libraries, env = process.env, platform = process.platform) {
@@ -60,14 +53,11 @@ export async function buildSyntax(output, tool, system = localSystem) {
 
   const build = { folder, system, tools }
   const grammars = await library(build, grammarLibrary(source, tools))
-  let metal
-  if (system.platform === "darwin")
-    metal = { flags: tools.cFlags, bytes: await system.shader(tool) }
-  const syntax = await library(build, syntaxLibrary(source, tools, metal))
+  const syntax = await library(build, syntaxLibrary(source, tools))
   return [syntax, grammars]
 }
 
-export function stamp(settings, files, metal) {
+export function stamp(settings, files) {
   const hash = createHash("sha256")
   hash.update(JSON.stringify(settings))
   for (const file of files) {
@@ -76,10 +66,6 @@ export function stamp(settings, files, metal) {
     if (!info.isFile()) throw new Error("Unexpected native syntax input")
     hash.update(JSON.stringify([file, info.size]))
     hash.update(readFileSync(file))
-  }
-  if (metal) {
-    hash.update(JSON.stringify([metal.flags, metal.bytes.length]))
-    hash.update(metal.bytes)
   }
   return hash.digest("hex")
 }
@@ -166,14 +152,12 @@ function grammarLibrary({ native, vendor, grammarFiles }, tools) {
   }
 }
 
-function syntaxLibrary({ native, vendor, root, syntaxHost, assets }, tools, metal) {
+function syntaxLibrary({ native, vendor, root, syntaxHost, assets }, tools) {
   const themes = join(root, "../CodevisorTheming/Sources/CodevisorTheming/Resources/Themes")
   return {
     name: "codevisor_syntax",
-    metal,
     files: [
       syntaxHost,
-      ...(metal ? [metalSource] : []),
       ...sources(native),
       ...sources(join(root, "Resources/Queries")),
       ...sources(themes),
@@ -203,7 +187,7 @@ async function compile(tool, args) {
   if (code !== 0) throw new Error(tool + " could not build the syntax library")
 }
 
-function revision({ system, tools }, { compiler, version, flags, files, metal }) {
+function revision({ system, tools }, { compiler, version, flags, files }) {
   return stamp(
     [
       system.platform,
@@ -214,8 +198,7 @@ function revision({ system, tools }, { compiler, version, flags, files, metal })
       system.outputOf(compiler, version ?? ["--version"]),
       flags
     ],
-    [script, ...tools.scripts, ...files],
-    metal
+    [script, ...tools.scripts, ...files]
   )
 }
 
@@ -229,7 +212,6 @@ async function library(build, spec) {
   const work = mkdtempSync(join(folder, "." + spec.name + "-"))
   try {
     const objects = await compileObjects(work, build, spec)
-    if (spec.metal) objects.push(system.compileMetal(work, spec.metal.flags, spec.metal.bytes))
     const archive = join(work, filename)
     await system.compile(...tools.archive(archive, objects))
     publish(archive, output)

@@ -142,7 +142,7 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
     v.row(key, box) { mut v =>
         v.on_click(.ToggleSection { key: key.clone() })
         v.describe(if expanded { ui.EXPANDED } else { 0u8 }, title)
-        v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
+        action_name(mut v, if expanded { "Collapse ${title}" } else { "Expand ${title}" })
         if paint.hover {
             disclosure_mark(mut v, "chevron", disclosure_target(expanded), 10.0, 18.0, color)
         } else if machine {

@@ -86,7 +86,7 @@ priv fn split_cover(s: State, tab: Tab, frame: SplitFrame, native: bool, mut v: 
 
     let generation = s.generation
     v.on_click(.Tile { generation, action: .Reveal })
-    v.describe_click_label("Show ${tab.title}")
+    action_name(mut v, "Show ${tab.title}")
     v.on_input(|move event| {
         if event.kind is .Down { return .Send(.Tile { generation, action: .Reveal }) }
         if event.kind is .Wheel { return .Take }
@@ -149,7 +149,7 @@ priv fn pane_title(s: State, tab: Tab, width: f32, active: bool, color: u32, mut
     v.row("select", ui.Box { h: .Fill, gap: 7.0, align: .Center }) { mut v =>
         if !active {
             v.on_click(.Tile { generation: s.generation, action: .Switch })
-            v.describe_click_label("Focus ${tab.title}")
+            action_name(mut v, "Focus ${tab.title}")
         }
         if tab.kind == "file" {
             weighted_symbol(mut v, "document", "doc.richtext", 11.0, 18.0, 2, s.colors.secondary_label)
@@ -217,7 +217,7 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
         let style = v.style(ui.Style { bg: .Some(tint), blocks_input: !glass, overlay: native || glass })
         v.row("activate", ui.Box { h: .Fill, style }) { mut v =>
             v.on_click(.Tile { generation, action: .Switch })
-            v.describe_click_label("Focus ${tab.title}")
+            action_name(mut v, "Focus ${tab.title}")
         }
         if glass { glass_peer_input(mut v, generation, tab, true) }
         else if tab.kind == "chat" {

@@ -1,0 +1,130 @@
+namespace codevisor
+
+priv fn gift_form_root() -> ui.Id {
+    settings_detail().child("scroll").child("form")
+}
+
+priv fn gift_switch_id(section: str, key: str) -> ui.Id {
+    kit.touch_id(gift_form_root().child(section).child("choices").child(key).child("switch"))
+}
+
+priv fn gift_form_render(s: State, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+}
+
+priv fn gift_form_scene(s: State) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(900.0, 1100.0)
+    scene.prefer(.Instant)
+    gift_form_render(s, mut scene)
+    move scene
+}
+
+priv fn gift_form_input(mut s: State, mut scene: ui.Scene<Msg>, event: ui.Input) {
+    scene.input_with(mut s, event, settings_draw, settings_on)
+    gift_form_render(s, mut scene)
+}
+
+test "Ask before quitting stays focused and checked until the saved preference arrives" {
+    let s = State { settings: initial_settings(.Some(GeneralPreferences {}), false, .None) }
+    let scene = gift_form_scene(s)
+    let quit = gift_switch_id("general", "quit")
+    let working = gift_switch_id("general", "working")
+    gift_form_input(mut s, mut scene, .Focus { id: quit })
+    gift_form_input(mut s, mut scene, .Key { key: .Space })
+    assert s.settings.write is .Some(w) && w.key == "ask_quit" && w.value == "false"
+    assert exit_choice(s, .Application) == .Quit && scene.focused() == quit
+    for id in [quit, working] {
+        let .Some(node) = scene.a11y.node(id) else { assert false; return }
+        assert node.role == .Switch && node.flags & ui.CHECKED != 0
+        assert node.flags & ui.READ_ONLY != 0 && node.flags & ui.DISABLED == 0
+    }
+    assert scene.spoken(.Switch, "Ask before quitting") == .Some("Saving…")
+    assert scene.spoken(.Switch, "Ask before closing a working chat") == .Some("Saving…")
+
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    preferences_tick(mut s.settings, requests, replies, false, mut cmds)
+    assert s.settings.pending && requests.try_recv() is .Ok(line) && line.contains("ask_quit")
+    gift_form_input(mut s, mut scene, .Activate { id: working })
+    assert s.settings.write is .Some(w) && w.key == "ask_quit" && s.settings.prefs.ask_working
+    let saved = GeneralPreferences { ask_quit: false }
+    assert replies.try_send(Reply { route: "@preferences", ok: true, key: "ask_quit", preferences: .Some(move saved) }) is .Ok
+    preferences_tick(mut s.settings, requests, replies, true, mut cmds)
+    scene.invalidate()
+    gift_form_render(s, mut scene)
+
+    assert exit_choice(s, .Application) == .Confirmed && scene.focused() == quit
+    let .Some(node) = scene.a11y.node(quit) else { assert false; return }
+    assert node.flags & (ui.CHECKED | ui.READ_ONLY | ui.DISABLED) == 0
+    assert scene.spoken(.Switch, "Ask before quitting") == .Some("")
+    assert scene.a11y.node(working) is .Some(other) && other.flags & ui.CHECKED != 0
+}
+
+test "A cancelled switch drag keeps the quit policy and releasing on the other side changes it once" {
+    let s = State { demonstration: true }
+    let scene = gift_form_scene(s)
+    let id = gift_switch_id("general", "quit")
+    let .Some(hit) = scene.rect_of(id) else { assert false; return }
+    let left = hit.x + hit.w * 0.2
+    let right = hit.x + hit.w * 0.8
+    let y = hit.y + hit.h / 2.0
+    for cancel in [true, false] {
+        gift_form_input(mut s, mut scene, .Down { x: right, y })
+        gift_form_input(mut s, mut scene, .Move { x: left, y })
+        assert scene.pressed() == id && exit_choice(s, .Application) == .Quit
+        if cancel { gift_form_input(mut s, mut scene, .Cancel) }
+        else { gift_form_input(mut s, mut scene, .Up { x: left, y }) }
+    }
+    assert exit_choice(s, .Application) == .Confirmed && s.settings.write is .None
+    assert scene.a11y.node(id) is .Some(node) && node.flags & ui.CHECKED == 0
+    gift_form_input(mut s, mut scene, .Down { x: left, y })
+    gift_form_input(mut s, mut scene, .Up { x: left, y })
+    assert exit_choice(s, .Application) == .Quit
+}
+
+test "Locked preferences and fixed server switches expose their current values without accepting input" {
+    let s = State {}
+    s.settings.locked = true
+    s.settings.prefs.ask_quit = false
+    s.settings.server.value = .Some(ServerPreferences { retention: "never", analytics: "on", crash_reports: "off" })
+    let scene = gift_form_scene(s)
+    let quit = gift_switch_id("general", "quit")
+    let usage = gift_switch_id("privacy", "usage")
+    for id in [quit, usage] {
+        let .Some(node) = scene.a11y.node(id) else { assert false; return }
+        assert node.role == .Switch && node.flags & ui.DISABLED != 0
+        assert (node.flags & ui.CHECKED != 0) == (id == usage)
+        gift_form_input(mut s, mut scene, .Focus { id })
+        gift_form_input(mut s, mut scene, .Activate { id })
+        assert scene.focused() != id && s.settings.write is .None
+    }
+    assert !s.settings.prefs.ask_quit
+    s.settings.locked = false
+    scene.invalidate()
+    gift_form_render(s, mut scene)
+    assert scene.a11y.node(usage) is .Some(node) && node.flags & ui.DISABLED != 0
+    assert scene.a11y.node(quit) is .Some(local) && local.flags & ui.DISABLED == 0
+}
+
+test "Manage Harnesses becomes keyboard actionable only when the main window can open it" {
+    let s = State { bots: true }
+    s.navigation.has_harnesses = true
+    s.settings.history.current = .Harnesses
+    let scene = gift_form_scene(s)
+    let row = gift_form_root().child("harnesses").child("list").child("manage")
+    let id = kit.touch_id(row.child("button"))
+    assert scene.a11y.node(id) is .Some(node) && node.role == .Button && node.flags & ui.DISABLED != 0
+    gift_form_input(mut s, mut scene, .Activate { id })
+    assert !s.settings.manage_harnesses && !s.settings.dismiss
+    s.bots = false
+    scene.invalidate()
+    gift_form_render(s, mut scene)
+    gift_form_input(mut s, mut scene, .Focus { id })
+    assert scene.focused() == id && scene.a11y.speak(id).contains("Manage Harnesses")
+    gift_form_input(mut s, mut scene, .Key { key: .Space })
+    assert s.settings.manage_harnesses && s.settings.dismiss
+}

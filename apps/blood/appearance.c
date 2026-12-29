@@ -29,12 +29,6 @@ uint64_t codevisor_window_visible(uint64_t host) {
     return host != 0;
 }
 
-uint64_t codevisor_metal_source(uint8_t *output, uint64_t capacity) {
-    (void)output;
-    (void)capacity;
-    return 0;
-}
-
 uint64_t codevisor_reduce_transparency(void) {
 #if defined(_WIN32)
     DWORD enabled = 1;

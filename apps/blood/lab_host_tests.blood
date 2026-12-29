@@ -21,7 +21,7 @@ test "Reopening the secondary Playground keeps playback and theme until Command-
         assert panel.window.core.theme is .Dark && panel.lab.app.density == 2.0
 
         host.active = .Some(move panel)
-        host.open(false, "")
+        host.open(false)
         let .Some(reused) = std.mem.replace(mut host.active, .None) else { assert false; return }
         assert reused.lab.app.colors.dark && reused.lab.page == .Motion
         assert reused.lab.flight.playing && reused.lab.flight.elapsed == 50

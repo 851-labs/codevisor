@@ -8,7 +8,7 @@ import { chat, createdAt, sessionId } from "./delivery-fixture.mjs"
 import { parseFrameArgs } from "./dev-settings.mjs"
 import { frameData, frameOptions, frameWorktree, renderFrame } from "./frame.mjs"
 import { Inspector } from "./inspector.mjs"
-import { launchPacket } from "./typography.mjs"
+import { launchPacket } from "./launch-packet.mjs"
 import { projectNavigation } from "./workspaces.mjs"
 
 const source = "file:10ccb419-a5b8-4484-a5d4-59f62f387be0"
@@ -127,7 +127,7 @@ async function checkChat(mode, fields) {
 
   assert.equal(reportUpdates, false)
   assert.deepEqual(reads, [sessionId, guide, folder.route])
-  assert.deepEqual(JSON.parse(launchPacket(data, "")), {
+  assert.deepEqual(JSON.parse(launchPacket(data)), {
     navigation: before,
     width: 1440,
     height: 960,
@@ -137,8 +137,7 @@ async function checkChat(mode, fields) {
     page,
     split,
     ...fields,
-    folder,
-    metal: ""
+    folder
   })
 }
 

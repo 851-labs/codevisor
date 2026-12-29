@@ -131,7 +131,7 @@ fn lab_motion_card(c: Palette, width: f32, mut v: ui.View<Msg>) -> ui.Box {
 
 fn lab_motion_title(c: Palette, title: str, mut v: ui.View<Msg>) {
     lab_caption(mut v, "title", title, c.primary, 15.0, true)
-    v.describe_heading()
+    section_heading(mut v)
     v.space()
 }
 

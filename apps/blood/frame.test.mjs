@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { frameData, frameOptions, publishFrame, renderFrame } from "./frame.mjs"
-import { launchPacket } from "./typography.mjs"
+import { launchPacket } from "./launch-packet.mjs"
 
 test("frame publication rechecks the server after rendering and never replaces a file", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "blood-frame-test-"))
@@ -117,7 +117,7 @@ test("Bots palette captures keep workspaces and harness logos and omit legacy sy
   assert.deepEqual(reads, ["@bots", "bot:echo"])
   assert.equal(frame.palette, true)
   assert.deepEqual(frame.page, page)
-  assert.deepEqual(JSON.parse(launchPacket(frame, "")).navigation, expected)
+  assert.deepEqual(JSON.parse(launchPacket(frame)).navigation, expected)
 })
 
 test("the palette requires one worktree and rejects competing flows before any reads", async () => {
@@ -456,13 +456,13 @@ test("frame attachments include only bounded display data, with separate limits 
     assert.ok(asset.width > 0 && asset.width <= 320 && asset.height > 0 && asset.height <= 280)
     assert.equal(Buffer.from(asset.rgba, "base64").length, asset.width * asset.height * 4)
   }
-  const packet = launchPacket(settings, "metal")
+  const packet = launchPacket(settings)
   assert.ok(Buffer.byteLength(packet) > 2 ** 20)
   assert.equal(packet.includes(path), false)
-  assert.equal(JSON.parse(packet).metal, "metal")
-  assert.throws(() => launchPacket({ ...settings, navigation: "a".repeat(2 ** 20) }, ""), /large/)
+  assert.deepEqual(JSON.parse(packet).assets, settings.assets)
+  assert.throws(() => launchPacket({ ...settings, navigation: "a".repeat(2 ** 20) }), /large/)
   assert.throws(
-    () => launchPacket({ assets: [{ width: 1, height: 1, rgba: "a".repeat(500) }] }, ""),
+    () => launchPacket({ assets: [{ width: 1, height: 1, rgba: "a".repeat(500) }] }),
     /thumbnail/
   )
   for (const change of [
@@ -482,7 +482,7 @@ test("lightbox frames decode the selected staged image without exposing its path
   assert.equal(frame.lightbox, frame.assets[1].id)
   assert.ok(image.width > frame.assets[1].width)
   assert.equal(image.pixels.length, image.width * image.height * 4)
-  const input = launchPacket(frame, "")
+  const input = launchPacket(frame)
   assert.ok(!input.includes(icon) && !input.includes("pixels"))
   for (const change of [
     { attachment: [text] },

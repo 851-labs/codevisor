@@ -258,6 +258,7 @@ fn follow_tree(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
 }
 
 fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost, SystemAppearance } {
+    prepare_appearance(s, mut scene, window)
     follow_group_focus(mut s, mut scene)
     if !s.activity.outputs.is_empty() { follow_output_focus(mut s.copies, mut scene) }
     if s.find.dirty { refresh_find(mut s, false) }
@@ -267,10 +268,6 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
             ui.dispatch_with(mut scene, mut s, .ResizePanels { width: bounds.w }, draw, on)
             kind = scene.step_host_with(s, mut window, draw)
         }
-    }
-    if sync_backdrop(mut s, mut window) {
-        scene.invalidate()
-        kind = scene.step_host_with(s, mut window, draw)
     }
     let fitted = fit_file_images(mut s, scene, mut window)
     if fitted { scene.invalidate() }

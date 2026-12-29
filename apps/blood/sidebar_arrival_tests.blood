@@ -39,6 +39,7 @@ fn SidebarTest.poll_arrivals(mut app: SidebarTest, move reply: Reply) -> bool {
 priv fn SidebarTest.edit_before_arrival(mut app: SidebarTest, text: str) {
     let id = draft_id(app.state.active_draft)
     app.input(.Focus { id })
+    if retain_prompt_selection(mut app.state, mut app.scene) { app.redraw() }
     app.input(.Commit { text: text.clone() })
     app.scene.input_with(mut app.state, .Key { key: .Left, mods: ui.Mods { shift: true } }, draw, on)
     let _ = retain_prompt_selection(mut app.state, mut app.scene)

@@ -30,7 +30,7 @@ fn ModelFooter.draw(footer: ModelFooter, s: State, index: u64, mut v: ui.View<Ms
     v.row(footer.key(), ui.Box { h: .Fixed(24.0), align: .Center, pad, style: item }) { mut v =>
         v.on_click(footer.action())
         let title = footer.title()
-        v.describe_click_label(title)
+        action_name(mut v, title)
         label(mut v, "title", title, 13.0, ui.FACE_REGULAR, s.colors.choice_text)
         if footer == .Refresh {
             v.spacer("gap", .Fill, .Fill)

@@ -1,0 +1,39 @@
+namespace codevisor
+
+priv fn preference_status(settings: SettingsState, fixed: bool, mut v: ui.View<Msg>) {
+    if settings.locked || fixed { v.describe(ui.DISABLED, "") }
+    else if settings.write is .Some { v.describe(ui.READ_ONLY, "Saving…") }
+}
+
+fn form_toggle(s: State, key: str, title: str, checked: bool, setting: Option<PreferenceKey>, mut v: ui.View<Msg>) {
+    let size = FORM_SWITCH_SIZE
+    let fixed = setting is .None
+    let colors = s.colors
+    v.row(key, ui.Box { h: .Fixed(size.h), align: .Center }) { mut v =>
+        label(mut v, "label", title, 13.0, ui.FACE_REGULAR, colors.primary)
+        v.decorative()
+        v.space()
+        v.stack("switch", ui.Box.fixed(size.w, size.h)) { mut v =>
+            switch_track(s, checked, fixed, mut v)
+            let clear = ui.Color.clear()
+            let hit = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), clip_children: true, pad: ui.Insets.zero() })
+            let event = if setting is .Some(k) { Msg.Settings { action: .Set { key: k } } } else { Msg.Poll }
+            v.button_box("control", title, .Fill, .Fill, hit, move event)
+            v.describe_switch(checked)
+            preference_status(s.settings, fixed, mut v)
+        }
+    }
+}
+
+fn form_button(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, mut v: ui.View<Msg>, enabled: bool = true, name: str = "") {
+    let bg = if colors.dark { 0x58585bu32 } else { 0xffffffu32 }
+    let face = v.style(ui.Style {
+        color: .Some(ink(colors.label)), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+        radius: 5.0, bg: .Some(ink(bg)), hover_bg: .Some(ink(colors.hover))
+        border: .Some(ink(colors.border)), border_w: 1.0
+        pad: ui.Insets { top: 1.0, bottom: 3.0 }
+    })
+    v.button_box(key, title, .Fixed(width), .Fixed(20.0), face, .Settings { action })
+    if !enabled { v.describe(ui.DISABLED, "") }
+    if !name.is_empty() { v.describe(0u8, name) }
+}

@@ -86,7 +86,7 @@ test "a closing sidebar releases focus, accessibility and pointer hits before re
     let bots = sidebar_mode_button(.Sidebar, true)
     let toggle = content_id().child("main").child("header").child("toggle").child("button")
     assert app.scene.control(toggle) is .None && app.scene.a11y.node(toggle) is .None
-    assert app.scene.a11y.speak(bots) == "Bots, button"
+    assert app.scene.a11y.speak(bots) == MODE_SPOKEN
     app.input(.Focus { id: bots })
     assert app.scene.focused() == bots
     app.input(.Key { key: .Escape })

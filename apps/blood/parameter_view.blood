@@ -9,7 +9,7 @@ priv fn choosing_session_model(s: State) -> bool {
 }
 
 fn parameter_keys(s: State, mut v: ui.View<Msg>) {
-    v.describe_pane_title(if choosing_session_model(s) { "Search models" } else { "Search parameters" })
+    pane_name(mut v, if choosing_session_model(s) { "Search models" } else { "Search parameters" })
     chooser_keys(mut v, false)
     if active_parameter(s) is .Some(action) { v.on_key(.Enter, ui.Mods {}, move action) }
 }
@@ -57,7 +57,7 @@ priv fn parameter_item(s: State, row: ParameterRow, active: bool, width: f32, mu
         let pad = ui.Insets { left: 31.0, top: 4.0 }
         v.row("field-${group}", ui.Box { h: .Fixed(27.0), align: .Center, pad }) { mut v =>
             compact(mut v, "title", heading, 12.0, ui.FACE_REGULAR, width - 49.0, s.colors.group_title)
-            v.describe_heading()
+            section_heading(mut v)
         }
     }
     let style = selection(s.colors, mut v, active)

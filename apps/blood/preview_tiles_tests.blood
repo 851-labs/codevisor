@@ -86,7 +86,7 @@ test "Media centers both Alpine photos at their source aspect ratio and clips al
         let shown = app.scene.slab.shown
         let .Some(node) = shown.find(source) else { assert false; return }
         assert shown.clip[node] == tile
-        for corner in 0..4 { assert shown.clip_radii_at(node)[corner] == 6.0 }
+        for corner in 0..4 { assert clip_radius(app.scene, node, corner) == 6.0 }
         assert app.scene.a11y.node(source) is .None
     }
 }

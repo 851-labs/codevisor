@@ -136,10 +136,7 @@ for (const platform of ["linux", "darwin"]) {
   test(platform + " builds position-independent objects and Unix archives", async (t) => {
     const { build, commands } = fixture(t, platform)
     const [syntax, grammars] = await build()
-    assert.equal(
-      read(syntax, "libcodevisor_syntax.a"),
-      platform === "darwin" ? "query|host|render" : "query|host"
-    )
+    assert.equal(read(syntax, "libcodevisor_syntax.a"), "query|host")
     assert.equal(
       read(grammars, "libcodevisor_grammars.a"),
       "runtime|parser|transformed calloc(1, sizeof(struct ScannerState))"
@@ -253,11 +250,6 @@ function fixture(t, platform = "win32") {
     arch: "x64",
     env: {},
     loadSources: () => source,
-    shader: () => Buffer.from("render"),
-    compileMetal(work, flags, bytes) {
-      assert.ok(flags.includes("-arch"))
-      return makeInput(work, "metal.o", bytes)
-    },
     outputOf: (tool) => {
       if (tool === "/usr/bin/lipo") return "arm64"
       return tool + " version 18"
@@ -320,12 +312,3 @@ function archive(output, objects) {
 function read(dir, name) {
   return readFileSync(join(dir, name), "utf8")
 }
-
-test("a same-length change to the embedded material invalidates its native archive", () => {
-  const settings = ["clang"]
-  const archived = (shader, arch) =>
-    stamp(settings, [], { bytes: Buffer.from(shader), flags: ["-arch", arch] })
-  assert.notEqual(archived("fill", "arm64"), archived("blur", "arm64"))
-  assert.notEqual(archived("fill", "arm64"), archived("fill", "x86_64"))
-  assert.notEqual(stamp(settings, []), archived("", "arm64"))
-})

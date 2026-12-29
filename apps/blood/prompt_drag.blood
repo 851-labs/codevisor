@@ -128,7 +128,9 @@ priv fn PromptDrag.cancel(drag: PromptDrag, mut s: State, mut scene: ui.Scene<Ms
     if scene.focused() != field || !scene.eph.pointer_focus { return }
     let id = draft_id(drag.target)
     let .Some(input) = scene.control(id) else { return }
-    if input.target.owner.gen == drag.owner { scene.input_with(mut s, .Focus { id }, draw, on) }
+    if input.target.owner.gen != drag.owner { return }
+    scene.input_with(mut s, .Focus { id }, draw, on)
+    if restore_draft_selection(mut scene, id) { scene.invalidate() }
 }
 
 priv fn PromptDrag.moved(drag: PromptDrag, x: f32, y: f32) -> bool {

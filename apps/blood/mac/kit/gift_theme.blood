@@ -1,0 +1,51 @@
+namespace codevisor
+
+fn theme_buttons() -> [ui.Id; 3] {
+    let group = theme_group().child("segments")
+    [kit.segment_id(group, 0), kit.segment_id(group, 1), kit.segment_id(group, 2)]
+}
+
+fn theme_picker(s: State, card: ui.Box, mut v: ui.View<Msg>) {
+    let enabled = can_choose_theme(s.settings)
+    let saving = !s.settings.locked && s.settings.override is .None &&
+        (s.settings.write is .Some || s.settings.pending)
+    let items = kit.titled(["System", "Light", "Dark"])
+    let buttons = theme_buttons()
+    let p = gift_surface_palette(s, v)
+    p.m.heights.regular = THEMES.track.h
+    p.m.pads.regular = p.m.pads.mini
+    let ready = kit.Use { enabled: enabled || saving, pose: if saving { .Rest } else { .Live } }
+    let look = kit.Segmented { w: THEMES.track.w, use: ready }
+    v.row("picker", ui.Box { gap: 0.0, align: .Center, ..card }) { mut v =>
+        v.text("label", "Theme", v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+        v.decorative()
+        v.space()
+        let first = v.decl.marks.len()
+        let request = v.drag_request
+        kit.segmented(mut v, "segments", "Theme", items, [theme_index(s.settings)], look, p) { index =>
+            if enabled { Msg.Settings { action: .Theme { index } } } else { Msg.Poll }
+        }
+        if saving { v.describe(ui.READ_ONLY, "Saving…") }
+        for i in first..v.decl.marks.len() {
+            let id = v.decl.id[v.decl.marks[i].node.to_u64()]
+            if id != buttons[0] && id != buttons[1] && id != buttons[2] { continue }
+            if saving { v.decl.marks[i].flags = v.decl.marks[i].flags | ui.READ_ONLY }
+            v.decl.marks[i].walks = .None
+            v.decl.marks[i].keeps_focus = false
+            v.decl.marks[i].skips_tab = false
+        }
+        if enabled {
+            if request is .Some(drag) && v.drag_request is .None {
+                for i in 0..buttons.len() {
+                    if buttons[i].bits != drag.key { continue }
+                    let sample = SegmentSample { owner: buttons[i], event: drag.event, now_ns: 0 }
+                    v.reply = .Some(.Settings { action: .ThemeDrag { index: i, sample: .Some(sample) } })
+                }
+            }
+            for i in 0..buttons.len() {
+                if i > 0 { segment_arrow(mut v, buttons[i], .Left, .Settings { action: .Theme { index: i - 1 } }) }
+                if i + 1 < buttons.len() { segment_arrow(mut v, buttons[i], .Right, .Settings { action: .Theme { index: i + 1 } }) }
+            }
+        }
+    }
+}

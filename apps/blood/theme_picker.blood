@@ -1,19 +1,14 @@
 namespace codevisor
 
-priv const THEMES: SegmentLayout = SegmentLayout {
+const THEMES: SegmentLayout = SegmentLayout {
     count: 3, track: ui.Size { w: 198.0, h: 28.0 }, face: ui.Size { w: 60.0, h: 22.0 }
 }
 
-priv fn theme_group() -> ui.Id {
+fn theme_group() -> ui.Id {
     settings_detail().child("scroll").child("form").child("display").child("picker")
 }
 
-fn theme_buttons() -> [ui.Id; 3] {
-    let group = theme_group()
-    [group.child("theme-0"), group.child("theme-1"), group.child("theme-2")]
-}
-
-priv fn theme_index(settings: SettingsState) -> u64 {
+fn theme_index(settings: SettingsState) -> u64 {
     if settings.override is .Some(dark) { return if dark { 2 } else { 1 } }
     match settings.prefs.appearance {
         "light" => 1
@@ -22,11 +17,11 @@ priv fn theme_index(settings: SettingsState) -> u64 {
     }
 }
 
-priv fn theme_context(settings: SettingsState) -> ui.Id {
+fn theme_context(settings: SettingsState) -> ui.Id {
     theme_group().index(settings.revision).index(theme_index(settings))
 }
 
-priv fn can_choose_theme(settings: SettingsState) -> bool {
+fn can_choose_theme(settings: SettingsState) -> bool {
     settings.history.current == .General && !settings.dismiss && !settings.locked && settings.override is .None &&
         settings.write is .None && !settings.pending && settings.prompt == .None
 }
@@ -35,7 +30,8 @@ fn choose_theme(mut settings: SettingsState, index: u64, mut cmds: ui.Cmds<Msg>)
     if !can_choose_theme(settings) || index >= THEMES.count { return }
     let keys = [PreferenceKey.System, .Light, .Dark]
     set_preference(mut settings, keys[index])
-    cmds.focus(theme_group().child("theme-${index}"))
+    let targets = theme_buttons()
+    cmds.focus(targets[index])
 }
 
 fn track_theme(mut settings: SettingsState, index: u64, sample: Option<SegmentSample>, mut cmds: ui.Cmds<Msg>) {
@@ -54,72 +50,4 @@ fn release_lost_theme(mut settings: SettingsState, mut scene: ui.Scene<Msg>) -> 
     settings.theme_grab = .None
     scene.invalidate()
     true
-}
-
-fn theme_picker(s: State, card: ui.Box, mut v: ui.View<Msg>) {
-    let names = ["System", "Light", "Dark"]
-    let selected = theme_index(s.settings)
-    let active = can_choose_theme(s.settings)
-    let track = THEMES.track
-    let w = track.w / THEMES.count.to_f32()
-    let prefs = LensPreferences { reduced: s.pulse.reduced, opaque: s.reduce_transparency }
-    let pointer: Option<SelectionGrab> = if s.settings.theme_grab is .Some(grab) &&
-        active && grab.context == theme_context(s.settings) { .Some(grab.pointer(THEMES)) } else { .None }
-    v.row("picker", ui.Box { gap: 0.0, align: .Center, ..card }) { mut v =>
-        label(mut v, "label", "Theme", 13.0, ui.FACE_REGULAR, s.colors.primary)
-        v.space()
-        let lens = selection_lens(mut v, THEMES.center(selected), pointer, prefs, s.settings.theme_glide)
-        let frame = lens.frame(track, THEMES.face)
-        v.col("visual", ui.Box.fixed(0.0, track.h)) { mut v =>
-            v.stack("strip", ui.Box.fixed(track.w, track.h)) { mut v =>
-                selection_track(mut v, s.colors, s.density, track)
-                lens.draw(mut v, s.colors, s.density, track, frame)
-                v.row("labels", ui.Box.fill()) { mut v =>
-                    let face = THEMES.face
-                    let pad = ui.Insets.xy((w - face.w) * 0.5, (track.h - face.h) * 0.5)
-                    let title = SelectionTitle { width: face.w, height: face.h, bias: 0.0, size: 12.0, color: ink(s.colors.label) }
-                    for i in 0..names.len() {
-                        let x = THEMES.center(i) - face.w * 0.5
-                        v.row("name-${i}", ui.Box { w: .Fixed(w), h: .Fixed(track.h), pad }) { mut v =>
-                            let start = std.num.clamp(frame.x - x, 0.0, face.w)
-                            let end = std.num.clamp(frame.right() - x, 0.0, face.w)
-                            title.paint(mut v, names[i], start, end, lens.magnification())
-                        }
-                    }
-                }
-            }
-        }
-        v.decorative()
-        for i in 0..names.len() { theme_option(s, names[i], i, w, selected, mut v) }
-    }
-}
-
-priv fn theme_action(index: u64) -> Msg {
-    .Settings { action: .Theme { index } }
-}
-
-priv fn theme_option(s: State, title: str, index: u64, width: f32, selected: u64, mut v: ui.View<Msg>) {
-    let key = "theme-${index}"
-    let owner = v.scope_id().child(key)
-    let enabled = can_choose_theme(s.settings)
-    let clear = ui.Color.clear()
-    let hover: f32 = if enabled && s.settings.theme_grab is .None && index != selected { 0.04 } else { 0.0 }
-    let hit = v.style(ui.Style {
-        bg: .Some(clear), color: .Some(clear), hover_bg: .Some(ink(s.colors.label).scale_alpha(hover))
-        corners: .Capsule, clip_children: true, pad: ui.Insets.zero()
-    })
-    v.button_box(key, title, .Fixed(width), .Fixed(THEMES.track.h), hit, theme_action(index))
-    if std.os.macos() { v.describe(selection_flags(index == selected), "") }
-    else { v.describe_radio(index == selected) }
-    let now_ns = if s.pulse.reduced || v.springs.pref != .Full { 0u64 } else { v.now_ns }
-    v.on_drag(|event| .Some(.Settings {
-        action: .ThemeDrag { index, sample: .Some(SegmentSample { owner, event, now_ns }) }
-    }))
-    if !enabled {
-        if s.settings.write is .Some || s.settings.pending { v.describe(ui.READ_ONLY, "Saving…") }
-        else { v.describe(ui.DISABLED, "") }
-        return
-    }
-    if index > 0 { v.on_key(.Left, ui.Mods {}, theme_action(index - 1)) }
-    if index + 1 < THEMES.count { v.on_key(.Right, ui.Mods {}, theme_action(index + 1)) }
 }

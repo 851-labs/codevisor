@@ -1,0 +1,202 @@
+import { randomUUID } from "node:crypto"
+
+const route = "@settings-panel"
+const capacity = 900 * 1024
+const no = Object.freeze({ route, ok: false })
+const invalid = () => {
+  throw new Error("Invalid settings page")
+}
+
+function text(value, limit, required = false) {
+  if (value === undefined && !required) return ""
+  if (
+    typeof value !== "string" ||
+    !value.isWellFormed() ||
+    value.length > limit ||
+    value.includes("\0") ||
+    (required && !value.trim())
+  )
+    invalid()
+  return value
+}
+
+function list(value, limit) {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > limit) invalid()
+  return value
+}
+
+function fieldValue(value, multiline) {
+  const raw = text(value, multiline ? 131072 : 4096)
+  if (Buffer.byteLength(raw) > (multiline ? 131072 : 4096) || (!multiline && /[\r\n]/.test(raw)))
+    invalid()
+  return raw
+}
+
+function pageFields(inputs) {
+  const keys = new Set()
+  return list(inputs, 12).map((input) => {
+    const key = text(input.key, 64, true)
+    if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(key) || keys.has(key)) invalid()
+    keys.add(key)
+    const multiline = input.multiline === true
+    return {
+      key,
+      title: text(input.title, 160, true),
+      placeholder: text(input.placeholder, 512),
+      value: fieldValue(input.value, multiline),
+      multiline,
+      required: input.required === true
+    }
+  })
+}
+
+function prepare(tab, page, editable) {
+  const commands = new Map()
+  let index = 0
+  function actions(values, max) {
+    return list(values, max).map((button) => {
+      const writing = typeof button.change === "function"
+      const destructive = button.destructive === true
+      let confirm = text(button.confirm, 2048)
+      if (writing && !confirm && (tab === "harnesses" || tab === "updates")) {
+        confirm =
+          "Allow Codevisor to " +
+          text(button.title, 80, true).toLowerCase() +
+          " on this machine? This can contact harness providers."
+      }
+      if (destructive && (!writing || !confirm.trim())) invalid()
+      const disabled = button.disabled === true || (writing && !editable)
+      const id = ++index
+      if (!disabled) {
+        if (writing === (typeof button.run === "function")) invalid()
+        commands.set(id, { perform: writing ? button.change : button.run, writing, confirm })
+      }
+      return {
+        id,
+        title: text(button.title, 80, true),
+        confirm,
+        destructive,
+        disabled,
+        ...(writing && { writing })
+      }
+    })
+  }
+  let count = 0
+  const groups = list(page.groups, 200).map((group) => ({
+    title: text(group.title, 256),
+    note: text(group.note, 2048),
+    rows: list(group.rows, 200).map((row) => {
+      if (++count > 240) invalid()
+      return {
+        title: text(row.title, 512, true),
+        value: text(row.value, 1024),
+        detail: text(row.detail, 2048),
+        symbol: text(row.symbol, 128),
+        ...(typeof row.checked === "boolean" && { checked: row.checked }),
+        actions: actions(row.actions, 3)
+      }
+    })
+  }))
+  const back = typeof page.back === "function"
+  if (back) commands.set(0, { perform: page.back, writing: false, confirm: "" })
+  const panel = {
+    tab,
+    title: text(page.title, 256, true),
+    token: randomUUID(),
+    groups,
+    back,
+    note: text(page.note, 2048),
+    fields: pageFields(page.fields),
+    actions: actions(page.actions, 6)
+  }
+  if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
+  return { panel, commands }
+}
+
+function formValues(fields, entries, validate) {
+  const values = Object.create(null)
+  if (fields.length !== entries.length) invalid()
+  for (const [i, field] of fields.entries()) {
+    const entry = entries[i]
+    if (entry?.key !== field.key || typeof entry.value !== "string") invalid()
+    const value = fieldValue(entry.value, field.multiline)
+    if (validate && field.required && !value.trim()) invalid()
+    values[field.key] = value
+  }
+  return values
+}
+
+export function settingsService(factories, context) {
+  const editable = typeof context.write === "function"
+  let current
+  let job
+
+  function start(input) {
+    const { tab, token, action, confirmed, fields } = input
+    if (
+      !Object.hasOwn(factories, tab) ||
+      typeof tab !== "string" ||
+      typeof token !== "string" ||
+      !Number.isSafeInteger(action) ||
+      typeof confirmed !== "boolean" ||
+      !Array.isArray(fields)
+    )
+      return no
+    let invoke
+    let writing = false
+    if (token === "") {
+      if (action !== 0 || confirmed || fields.length) return no
+      invoke = () => factories[tab](context)
+    } else {
+      if (current?.panel.token !== token || current.panel.tab !== tab) return no
+      const command = current.commands.get(action)
+      if (!command || !!command.confirm !== confirmed || (command.writing && !editable)) return no
+      const values = formValues(current.panel.fields, fields, command.writing)
+      writing = command.writing
+      invoke = () => command.perform(values)
+    }
+    current = undefined
+    const task = { key: randomUUID(), writing }
+    job = task
+    Promise.resolve()
+      .then(invoke)
+      .then((page) => {
+        task.result = prepare(tab, page, editable)
+      })
+      .catch(() => {
+        task.failed = true
+      })
+    return { route, ok: true, waiting: true, key: task.key }
+  }
+
+  function poll(key) {
+    if (!job || typeof key !== "string" || job.key !== key) return no
+    if (!job.failed && !job.result) return { route, ok: true, waiting: true, key }
+    const task = job
+    job = undefined
+    if (task.failed) return { ...no, key, reason: task.writing ? "unconfirmed" : "unavailable" }
+    current = task.result
+    return { route, ok: true, key, panel: current.panel }
+  }
+
+  return (line) => {
+    if (
+      typeof line !== "string" ||
+      !line.startsWith(route + ":") ||
+      Buffer.byteLength(line) > capacity
+    )
+      return no
+    try {
+      const input = JSON.parse(line.slice(route.length + 1))
+      if (input?.task !== undefined) return poll(input.task)
+      if (job?.writing) {
+        if ((job.failed || job.result) && input?.token !== "") return no
+        return { ...no, reason: "busy" }
+      }
+      return start(input)
+    } catch {
+      return no
+    }
+  }
+}

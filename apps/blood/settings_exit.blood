@@ -87,7 +87,7 @@ fn exit_sheet(s: State, mut v: ui.View<Msg>) {
         let style = alert_panel(s.colors, 137.0, mut v)
         v.col("sheet", style) { mut v =>
             v.describe_dialog()
-            v.describe_pane_title(prompt.title)
+            pane_name(mut v, prompt.title)
             alert_title(s.colors, prompt.title, mut v)
             alert_button(s.colors, "ok", prompt.label, if unsaved { .Cancel } else { .Default }, .Settings { action: .ConfirmExit { confirmed: true } }, mut v)
             alert_button(s.colors, "cancel", "Cancel", if unsaved { .Default } else { .Cancel }, .Settings { action: .ConfirmExit { confirmed: false } }, mut v)

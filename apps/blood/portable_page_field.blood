@@ -1,0 +1,29 @@
+namespace codevisor
+
+struct PageEditor { text: str }
+enum PageEdit { Line(str) }
+
+fn page_editor(field: PageField) -> PageEditor { PageEditor { text: field.value.clone() } }
+fn page_value(editor: PageEditor) -> str { editor.text.clone() }
+fn page_marked(editor: PageEditor) -> bool { false }
+
+fn edit_page_field(mut editor: PageEditor, move input: PageEdit, generation: u64, index: u64, mut cmds: ui.Cmds<Msg>) {
+    if input is .Line(text) { editor.text = move text }
+}
+
+fn page_field(s: State, field: PageField, generation: u64, index: u64, width: f32, mut v: ui.View<Msg>) {
+    let value = s.settings.server.flow.editors[index].text
+    let style = v.style(ui.Style {
+        color: .Some(ink(s.colors.primary)), bg: .Some(ink(s.colors.surface))
+        radius: 5.0, pad: ui.Insets.xy(6.0, 4.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+    })
+    let spec = ui.FieldSpec { w: .Fixed(width), h: .Fixed(28.0), style }
+    v.field("line", field.title, value, spec, |move text| .EditSetting { generation, index, input: .Line(move text) })
+}
+
+fn page_switch(s: State, row: PageRow, checked: bool, item: PageButton, mut v: ui.View<Msg>) {
+    let generation = s.settings.server.flow.generation
+    let id = item.id
+    let enabled = !item.disabled && !panel_locked(s.settings.server)
+    form_button(s.colors, "change", item.title, 110.0, .PanelAction { generation, id }, mut v, enabled)
+}

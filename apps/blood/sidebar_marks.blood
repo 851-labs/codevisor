@@ -31,7 +31,7 @@ fn describe_workspace_row(mut v: ui.View<Msg>, title: str, status: str, mark: st
     if !value.is_empty() { name.push(", ${value}") }
     if !details.is_empty() { name.push(", ${details}") }
     v.describe(selection_flags(selected), if value.is_empty() && status.is_empty() { "" } else { name })
-    v.describe_click_label(name)
+    action_name(mut v, name)
 }
 
 fn tab_mark(tab: Tab) -> str {

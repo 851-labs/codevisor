@@ -229,7 +229,7 @@ priv fn preview_answer(text: str, example: bool, cursor: u64) -> str {
     }
     if example && PickerSearch.new("theme").matches(text) { return theme_example() }
     if PickerSearch.new("motion").matches(text) || cursor % 4 == 3 {
-        return "Open **UI Playground** from the sidebar and choose **Motion**. Select **80 ms**, **150 ms** and **400 ms** to follow the message from the composer to its bubble."
+        return "Try switching between **Bots** and **Code**. Your draft stays in place when you return to the chat."
     }
     if example {
         return "Try tracing `cycle(.Dark)` in [theme.blood](theme.blood). The result is `.System`, so the next click returns to `.Light`. Send **tests** to see how each step is checked."

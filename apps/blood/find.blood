@@ -188,7 +188,7 @@ priv fn seed_file_find(mut s: State) {
     let .Some(i) = source_index(s) else { return }
     let buffer = s.sources.docs[i].buffer
     let selection = buffer.selection
-    if selection.empty() || selection.end() > buffer.doc.len() { return }
+    if selection_empty(selection) || selection.end() > buffer.doc.len() { return }
     if selection.end() - selection.start() > FILE_FIND_SEED_BYTES { return }
 
     let text = buffer.selected()

@@ -31,7 +31,7 @@ test "Settings only reserves the native caption while its own window requests it
     for i in 0..7u64 { s.navigation.projects.push(Project { id: "p-${i}", name: "Garden ${i}" }) }
     settings_navigate(mut s.settings.history, .Projects)
     let scene = ui.Scene.new<Msg>(780.0, 560.0)
-    scene.set_pixel_scale(2.0)
+    test_density(mut scene, 2.0)
     scene.prefer(.Instant)
     let bar = settings_test_toolbar()
     let add = bar.child("add").child("button")

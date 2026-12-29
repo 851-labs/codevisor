@@ -1,37 +1,81 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum WindowBackdrop { Off, Light, Dark, Unsupported }
-
-fn sidebar_backdrop(s: State, native: bool) -> WindowBackdrop {
-    if s.backdrop == .Unsupported { return .Unsupported }
-    if !native || s.reduce_transparency || !s.sidebar || s.compact_sidebar { return .Off }
-    if s.colors.dark { .Dark } else { .Light }
+fn pane_materials(s: State, inset: f32, detail: f32, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
+    v.rect("materials", ui.Box { w: .Fill, h: .Fill, style })
+    v.decorative()
 }
 
-fn WindowBackdrop.enabled(mode: WindowBackdrop) -> bool {
-    mode == .Light || mode == .Dark
+fn settings_material(s: State, mut v: ui.View<Msg>) {}
+
+fn prepare_appearance(s: State, mut scene: ui.Scene<Msg>, window: ui.Window) needs { ui.WindowHost } {}
+
+fn chat_bar(s: State, mut v: ui.View<Msg>) -> ui.StyleId { v.style(chat_titlebar(s)) }
+
+fn composer_surface(s: State) -> ui.Style { s.glass_surface(glass_composer(s.colors)) }
+
+fn composer_lighting(s: State, face: ui.Rect, mut v: ui.View<Msg>) {
+    glass_lighting(s.colors, face, s.density, mut v)
 }
 
-fn WindowBackdrop.tint(mode: WindowBackdrop, colors: Palette) -> ui.Color {
-    if !mode.enabled() { return ink(colors.panel) }
-    let alpha = if mode == .Dark { 0.50f32 } else { 0.60f32 }
-    let tint = if mode == .Dark { ink(0x0c0c30) } else { ink(0xdfe1e3) }
-    let encoded = ink(0).over_srgb(tint, alpha)
-    ui.Color { r: encoded.r / alpha, g: encoded.g / alpha, b: encoded.b / alpha, a: alpha }
+fn launch_options_style(s: State, v: ui.View<Msg>) -> ui.Style {
+    s.glass_surface(launch_glass(s.colors, s.density, true))
 }
 
-fn WindowBackdrop.knobs(mode: WindowBackdrop) -> ui.GlassKnobs {
-    if !mode.enabled() { return ui.GlassKnobs.off() }
-    ui.GlassKnobs {
-        appearance: if mode == .Dark { .Dark } else { .Light }
-        ..ui.GlassKnobs.glass(.Regular, 0.0)
+fn launch_shadow(c: Palette) -> ui.Style {
+    ui.Style {
+        overlay: true, blocks_input: false, radius: CARD_RADIUS
+        bg: .Some(ui.Color.from_rgb(c.surface, 0.01))
+        shadow_blur: 12.0, shadow_dy: 6.0, shadow_alpha: if c.dark { 0.11 } else { 0.093 }
     }
 }
 
-fn sync_backdrop(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
-    let mode = sidebar_backdrop(s, std.os.macos() && window.mode is .Standard)
-    if mode == s.backdrop { return false }
-    let before = s.backdrop
-    s.backdrop = if window.set_glass(mode.knobs()) { mode } else { .Unsupported }
-    before.enabled() != s.backdrop.enabled()
+priv fn launch_glass(c: Palette, density: f32, capsule: bool) -> ui.Style {
+    let style = glass_composer(c)
+    style.radius = if capsule { LAUNCH_OPTIONS_HEIGHT * 0.5 } else { CARD_RADIUS }
+    if capsule { style.glass = .Pill }
+    let pixel = 1.0 / std.num.max(1.0, density)
+    if c.dark {
+        style.bg = .Some(ui.Color.from_rgb(c.card, 0.99))
+        style.border = .Some(ui.Color.from_rgb(c.composer_icon, 0.31))
+        style.glass_rim = .Some(ui.GlassRim { width: pixel, glow_spread: 6.0, glow: 0.022, sheen: 0.14, corner: 0.14 })
+    } else {
+        style.glass_rim = .Some(ui.GlassRim { width: pixel, sheen: 0.28, corner: 0.14 })
+    }
+    style
+}
+
+fn launch_surface(s: State, face: ui.Rect, mut v: ui.View<Msg>) {
+    let glass = v.style(s.glass_surface(launch_glass(s.colors, s.density, false)))
+    v.rect("glass", ui.Box { h: .Fill, style: glass })
+    if !s.colors.dark { glass_lighting(s.colors, face, s.density, mut v) }
+}
+
+fn command_plate(s: State, frame: ui.Rect, mut v: ui.View<Msg>) -> ui.StyleId {
+    let shadow = v.style(ui.Style {
+        radius: COMMAND_RADIUS, shadow_alpha: soft_shadow(ink(s.colors.surface), 0.1)
+        shadow_blur: 46.0, shadow_dy: 8.0, blocks_input: false
+    })
+    v.rect("shadow", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), style: shadow })
+    v.decorative()
+
+    v.style(command_surface(s, frame.h))
+}
+
+priv fn command_surface(s: State, height: f32) -> ui.Style {
+    let colors = s.colors
+    let tint = if colors.dark {
+        let lift = std.num.max(0.0, 1.0 - height / 160.0) * 0.06
+        ui.Color.from_rgb(colors.choice_surface, 0.65).over_srgb(ink(colors.label), lift)
+    } else { ui.Color.from_rgb(colors.card, 0.90) }
+    let material = panel_glass(s, COMMAND_RADIUS, tint, command_covers_overlay(s))
+    ui.Style { border_w: if colors.dark { 0.0 } else { 1.0 }, ..material }
+}
+
+fn queued_surface(s: State, height: f32, v: ui.View<Msg>) -> ui.Style {
+    let glass = glass_composer(s.colors)
+    glass.radius = std.num.min(CARD_RADIUS, height * 0.5)
+    glass.squircle = true
+    glass.clip_children = true
+    s.glass_surface(glass)
 }

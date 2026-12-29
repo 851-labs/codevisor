@@ -46,10 +46,10 @@ fn updates_footer(s: State, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { hover_bg: .Some(ink(s.colors.hover)) })
     v.row("updates-footer", ui.Box { h: .Fixed(31.0), pad, align: .Center, gap: 6.0, style }) { mut v =>
         v.on_click(.ShowUpdates)
-        v.describe_click_label("${title}. Show Updates")
+        action_name(mut v, "${title}. Show Updates")
         let inset = ui.Insets { top: 1.0 }
         v.row("glyph", ui.Box { w: .Fixed(14.0), h: .Fill, pad: inset, align: .Center }) { mut v =>
-            if report.installing { ui.kit.spinner(mut v, "busy", 14.0, ink(tint)) }
+            if report.installing { loading_indicator(mut v, "busy", 14.0, ink(tint)) }
             else { symbol(mut v, "icon", "arrow.down.circle", 12.0, 14.0, tint) }
         }
         label(mut v, "status", title, 12.0, ui.FACE_REGULAR, tint)

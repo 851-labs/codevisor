@@ -1,0 +1,44 @@
+namespace codevisor
+
+priv fn draw_gift_mode(s: State, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(v.look().material(.Sidebar)) })
+    v.stack("sample", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(15.0), style }) { mut v =>
+        sidebar_mode(s, mut v)
+    }
+}
+
+priv fn selected_luminance(pixels: [u8], x: u64, scale: u64) -> i32 {
+    let offset = (23 * 144 * scale + x) * 4 * scale
+    let gray = pixels[offset + 1].to_i32()
+    assert (pixels[offset].to_i32() - gray).abs() <= 2
+    assert (pixels[offset + 2].to_i32() - gray).abs() <= 2
+    gray
+}
+
+test "Mac mode pixels distinguish the selected Giftapfel segment at both scales and in both appearances" {
+    provide { ui.WindowHost } {
+        for density in [1u64, 2u64] {
+            let scale = if density == 1 { ui.BackingScale.Scale1x } else { ui.BackingScale.Retina2x }
+            let window = ui.Window.open(144.0, 68.0, "Mode track", .Light, ui.SurfaceMode.Headless { scale })
+            defer window.close()
+            let count = 144 * 68 * 4 * density * density
+            assert window.is_open() && window.pixel_size().byte_len() == count
+            let pixels = Vec.filled<u8>(count, 0)
+            for dark in [false, true] {
+                for bots in [false, true] {
+                    let s = State { colors: gift_colors(dark), bots, density: density.to_f32() }
+                    let scene = ui.Scene.new<Msg>(144.0, 68.0)
+                    scene.set_look(ui.Look.standard(dark))
+                    scene.prefer(.Instant)
+                    let kind = scene.step_host_with(s, mut window, draw_gift_mode)
+                    let _ = window.present_offscreen(mut scene, kind, false)
+                    assert window.read_pixels(mut pixels) == count
+                    let selected = selected_luminance(pixels, if bots { 44 } else { 100 }, density)
+                    let x = if bots { 100u64 } else { 44u64 }
+                    let other = pixels[(23 * 144 * density + x) * 4 * density + 1].to_i32()
+                    assert selected > other + 12
+                }
+            }
+        }
+    }
+}

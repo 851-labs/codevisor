@@ -34,7 +34,7 @@ priv fn full_height_rows(app: ChromeTest, n: u64) -> Vec<ui.Rect> {
 priv fn check_measured_rows(app: ChromeTest, rows: Vec<ui.Rect>) {
     let id = history_id("chat")
     let bounds = app.bounds(id)
-    let y = app.scene.scroll_of(id)
+    let y = rendered_offset(app.scene.scroll_of(id))
     for i in 0..rows.len() {
         let frame = app.bounds(item_row(i))
         assert frame.h == rows[i].h && std.f32.abs(frame.y + y - rows[i].y) < 0.01

@@ -223,7 +223,7 @@ priv fn lab_stream_reply(stream: LabStream, c: Palette, width: f32, lines: u64, 
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("reply", ui.Box { h: .Fixed(lines.to_f32() * font.line_height), style: clip }) { mut v =>
         v.describe(0u8, text)
-        if stream.paused() { v.describe_live_polite() }
+        if stream.paused() { announce_change(mut v) }
         for i in first..rows.len() {
             let y = (i - first).to_f32() * font.line_height
             let at = ui.Rect.new(0.0, y, width, font.line_height)

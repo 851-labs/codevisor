@@ -189,7 +189,7 @@ priv fn glass_lens(m: LabMaterials, s: State, w: f32, h: f32, mut v: ui.View<Msg
             let title = if std.text.trim(m.label).is_empty() { "Liquid Glass" } else { m.label }
             v.on_click(material_message(.Frost { enabled: !m.frosted }))
             v.on_drag(|gesture| .Some(material_message(.Drag { gesture, room })))
-            v.describe_click_label(title)
+            action_name(mut v, title)
             v.describe(0u8, "${title}. Drag or use arrow keys to move. Press Return to change the finish.")
             v.on_key(.Left, ui.Mods {}, material_message(.Nudge { dx: -0.1, dy: 0.0 }))
             v.on_key(.Right, ui.Mods {}, material_message(.Nudge { dx: 0.1, dy: 0.0 }))
@@ -292,7 +292,7 @@ priv fn material_sample(lab: Lab, width: f32, menu: bool, mut v: ui.View<Msg>) {
     v.col(if menu { "menu" } else { "composer" }, card) { mut v =>
         v.row("heading", ui.Box { align: .Center }) { mut v =>
             lab_caption(mut v, "title", if menu { "Menu frost" } else { "Framed composer" }, c.primary, 15.0, true)
-            v.describe_heading()
+            section_heading(mut v)
             v.space()
             lab_caption(mut v, "detail", if menu { "Backdrop" } else { "Glass label" }, c.secondary, 12.0, false)
         }

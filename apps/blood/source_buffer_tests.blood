@@ -16,7 +16,7 @@ test "source paste normalizes breaks and controls in one undoable replacement" {
     b.select(4, 1)
     assert b.replace("\r\n\t🌿\u{0001}\rB\u{0085}C\u{2028}D\u{2029}\u{007f}\u{009f}")
     assert b.value() == "a\n\t🌿\nB\nC\nD\nz"
-    assert b.selection.empty() && b.selection.caret == b.doc.len() - 1
+    assert selection_empty(b.selection) && b.selection.caret == b.doc.len() - 1
     assert b.key(.Undo)
     assert b.value() == "a=x\nz" && b.selection.caret == 4
     assert !b.key(.Undo)
@@ -35,7 +35,7 @@ test "a rejected paste keeps the selection and an equal replacement collapses it
     assert !b.replace("\u{001b}\u{007f}")
     assert b.selection.anchor == 2 && b.selection.caret == 0
     assert !b.replace("a\r\n")
-    assert b.selection.empty() && b.selection.caret == 2
+    assert selection_empty(b.selection) && b.selection.caret == 2
     assert b.value() == "a\nb" && b.doc.rev() == rev
     assert b.key(.Redo)
     assert b.value() == "xb"
@@ -85,7 +85,7 @@ test "source newline copies only indentation before the insertion point" {
     b.select(7, 7)
     assert b.newline()
     assert b.value() == "head\n\t \n\t  tail"
-    assert b.selection.empty() && b.selection.caret == 10
+    assert selection_empty(b.selection) && b.selection.caret == 10
     assert b.key(.Undo)
     assert b.value() == "head\n\t  tail"
 }
@@ -118,10 +118,10 @@ test "source arrows extend across a break and collapse to the requested edge" {
     assert !b.key(left)
     assert b.selection.anchor == 6 && b.selected() == "🌿\n"
     assert !b.key(.Move { unit: .Grapheme, right: true, extend: false })
-    assert b.selection.empty() && b.selection.caret == 6
+    assert selection_empty(b.selection) && b.selection.caret == 6
     assert !b.key(left)
     assert !b.key(.Move { unit: .Grapheme, right: false, extend: false })
-    assert b.selection.empty() && b.selection.caret == 5
+    assert selection_empty(b.selection) && b.selection.caret == 5
     assert b.key(.Delete { unit: .Grapheme, right: true })
     assert b.value() == "a🌿b"
 }
@@ -159,7 +159,7 @@ test "source vertical selection remembers the grapheme column across short and e
     b.vertical(.Up, false)
     b.vertical(.Up, false)
     b.vertical(.Up, false)
-    assert b.selection.empty() && b.selection.caret == 2
+    assert selection_empty(b.selection) && b.selection.caret == 2
 }
 
 test "horizontal movement and typing reset the preferred source column" {
@@ -198,7 +198,7 @@ test "source word selection stays on one line and respects Unicode and punctuati
     b.select_word(14)
     assert b.selected() == "🌿"
     b.select_word(17)
-    assert b.selection.empty() && b.selection.caret == 17
+    assert selection_empty(b.selection) && b.selection.caret == 17
     b.select_word(std.u64.MAX)
     assert b.selected() == "last"
 }
@@ -215,7 +215,7 @@ test "source line selection includes the entire break but line movement stops be
     b.select_line(9)
     assert b.selected() == "two\n"
     b.select_line(std.u64.MAX)
-    assert b.selection.empty() && b.selection.caret == 10
+    assert selection_empty(b.selection) && b.selection.caret == 10
 }
 
 test "deleting an unterminated final source line leaves the preceding break intact" {

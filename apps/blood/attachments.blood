@@ -134,7 +134,7 @@ fn remove_attachment(mut s: State, target: Option<u64>, id: str, mut cmds: ui.Cm
     if removed {
         if target is .Some(i) && s.drafts[i].editing is .Some { s.drafts[i].field.epoch += 1 }
         free_attachment(mut s.attachments, id)
-        cmds.focus(draft_id(target))
+        focus_edit(mut cmds, draft_id(target))
     }
 }
 

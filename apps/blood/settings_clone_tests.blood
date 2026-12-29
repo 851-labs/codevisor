@@ -1,0 +1,57 @@
+namespace codevisor
+
+priv fn clone_settings_app() -> State {
+    let s = State {}
+    s.settings.history.current = .Projects
+    s.settings.server.connected = true
+    s.settings.server.target = .Projects
+    s.settings.visible = true
+    s.navigation.settings_write = true
+    move s
+}
+
+priv fn clone_settings_step(mut s: State, action: SettingsAction) {
+    let _ = settings_on(mut s, .Settings { action }, ui.Cmds.new<Msg>())
+}
+
+test "Projects only opens clone settings in interactive mode" {
+    let s = clone_settings_app()
+    s.navigation.connection = "read-only"
+    clone_settings_step(mut s, .ToggleSubpage { tab: .Projects })
+    assert !profile_queued(s) && listing_projects(s)
+    s.navigation.connection = "interactive"
+    clone_settings_step(mut s, .ToggleSubpage { tab: .General })
+    assert !profile_queued(s)
+    clone_settings_step(mut s, .ToggleSubpage { tab: .Projects })
+    assert profile_queued(s) && s.settings.server.flow.request.contains("clone")
+    assert !listing_projects(s) && showing_settings_panel(s)
+    assert panel_route(s.settings) == "clone"
+    clone_settings_step(mut s, .ToggleSubpage { tab: .Projects })
+    assert listing_projects(s) && s.settings.server.queued && s.settings.server.flow.request.is_empty()
+}
+
+test "Projects choosing a clone folder edits only the current form until the confirmed Save" {
+    let s = clone_settings_app()
+    s.settings.server.flow.subpage = true
+    let page = SettingsPanel {
+        tab: "clone", token: "form", title: "Clone Location"
+        fields: [PageField { key: "folder", title: "Folder", value: "/old" }]
+        actions: [PageButton { id: 1, title: "Save", confirm: "Use this folder?", writing: true }]
+    }
+    install_settings_panel(mut s.settings, move page)
+    let generation = s.settings.server.flow.generation
+    assert can_choose_clone_folder(s)
+    apply_clone_folder(mut s, generation, ["relative"])
+    assert !s.settings.server.flow.error.is_empty() && page_value(s.settings.server.flow.editors[0]) == "/old"
+    apply_clone_folder(mut s, generation, ["/work/team"])
+    apply_clone_folder(mut s, generation, ["/wrong"])
+    assert page_value(s.settings.server.flow.editors[0]) == "/work/team"
+    assert !profile_queued(s)
+    projects_changed(mut s.settings, true)
+    assert can_choose_clone_folder(s)
+    let latest = s.settings.server.flow.generation
+    clone_settings_step(mut s, .PanelAction { generation: latest, id: 1 })
+    assert !can_choose_clone_folder(s) && !profile_queued(s)
+    clone_settings_step(mut s, .PanelAction { generation: latest, id: 1, confirmed: true })
+    assert s.settings.server.flow.writing && s.settings.server.flow.request.contains("/work/team")
+}

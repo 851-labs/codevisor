@@ -8,11 +8,13 @@ import { filePalette, harnessArt, pageArt } from "./artwork.mjs"
 import { buildSyntax, nativeBuildEnv } from "./build-syntax.mjs"
 import { developmentBundleId, parseBuildArgs, testClient } from "./dev-build.mjs"
 import { frameEnvironment } from "./dev-settings.mjs"
+import { launchPacket } from "./launch-packet.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
+import { appSources } from "./mac/app-source.mjs"
 import { connectionChoice } from "./mac/choice.mjs"
+import { fetchKit, kitArgs, kitNotices, workspace } from "./mac/giftapfel.mjs"
 import { playgroundOptions, playgroundPlan, runPlayground } from "./playground.mjs"
 import { readerSession } from "./reader-session.mjs"
-import { launchPacket, macTypography } from "./typography.mjs"
 import { windowsCompile } from "./windows-build.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
@@ -60,14 +62,25 @@ const frame = command === "frame" && frameWorktree(values, tokens)
 const repo = resolve(cwd, "../..")
 const output = join(repo, "tmp/blood", build.directory)
 
+let stage
 function compile(args, libraries = []) {
   const env = nativeBuildEnv(libraries)
+  if (process.platform === "darwin") {
+    if (!stage) {
+      stage = workspace(tool, command)
+      appSources(cwd, stage, false)
+      fetchKit(tool, stage)
+    }
+    env.BLOOD_TOOLCHAIN = "local"
+    env.MACOSX_DEPLOYMENT_TARGET = "15.0"
+    args = kitArgs(args)
+  }
   const invoke = (directory) => spawnSync(tool, args, { cwd: directory, stdio: "inherit", env })
   const native = args[1] === "build" || args[1] === "test"
   const child =
     process.platform === "win32" && native
       ? windowsCompile(tool, cwd, invoke, args[1] === "test")
-      : invoke(cwd)
+      : invoke(stage ?? cwd)
   if (child.error) throw child.error
   if (child.status !== 0) process.exit(child.status ?? 1)
 }
@@ -123,7 +136,10 @@ if (command === "test") {
     if (process.platform === "darwin")
       copyFileSync(join(cwd, "brand/Preview.icns"), join(resources, "Preview.icns"))
     const extra = readFileSync(join(cwd, "syntax-credits.txt"))
-    writeFileSync(join(resources, "ThirdPartyNotices.txt"), Buffer.concat([syntaxNotices(), extra]))
+    writeFileSync(
+      join(resources, "ThirdPartyNotices.txt"),
+      Buffer.concat([syntaxNotices(), extra, ...(stage ? [kitNotices(stage)] : [])])
+    )
   } else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
     throw new Error(
       "Build the Blood client first with node apps/blood/dev.mjs " +
@@ -139,10 +155,9 @@ if (command === "test") {
     if (child.error) throw child.error
     if (child.status !== 0) process.exit(child.status ?? 1)
   } else if (playground) {
-    await runPlayground(binary, cwd, playground, await macTypography(tool, cwd))
+    await runPlayground(binary, cwd, playground)
   } else if (launch) {
     const started = performance.now()
-    const typography = macTypography(tool, cwd)
     let client
     if (local) {
       const { managedClient } = await import("./worktree.mjs")
@@ -158,12 +173,11 @@ if (command === "test") {
     }
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
-      const [icons, palette, pages, updates, metal] = await Promise.all([
+      const [icons, palette, pages, updates] = await Promise.all([
         client ? harnessArt(repo) : {},
         client ? filePalette(repo, snapshot.workspaces) : { files: [] },
         pageArt(snapshot.workspaces, client?.favicon),
-        client?.initialUpdates,
-        typography
+        client?.initialUpdates
       ])
       const {
         open,
@@ -184,7 +198,6 @@ if (command === "test") {
           console.error("frame initialize %dms", Math.round(performance.now() - started))
         await renderFrame(binary, cwd, values, navigation, {
           open,
-          metal,
           verify: client?.verify,
           thumbnail: client?.thumbnail
         })
@@ -204,7 +217,7 @@ if (command === "test") {
         if (values.light || values.dark) launchOptions.dark = !!values.dark
         await selectModel(values, launchOptions, open, { interactive: true })
         const { runReader } = await import("./reader.mjs")
-        const input = launchPacket(launchOptions, metal)
+        const input = launchPacket(launchOptions)
         if (local) await client.verify()
         await runReader(binary, cwd, input, open, callbacks)
       }

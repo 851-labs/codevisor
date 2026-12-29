@@ -92,6 +92,6 @@ test "a connected window exits before polling when the reader cannot start" {
         let window = ui.Window.headless_with(.Light, .Headless { scale: .Scale1x }, ui.Capabilities.none())
         let scene = ui.Scene.new<Msg>(820.0, 620.0)
         let s = live_chat()
-        assert serve(mut window, mut scene, mut s, .Connected, "") == 6u8
+        assert serve(mut window, mut scene, mut s, .Connected) == 6u8
     }
 }

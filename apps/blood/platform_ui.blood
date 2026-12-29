@@ -1,0 +1,72 @@
+namespace codevisor
+
+fn client_palette(dark: bool) -> Palette { palette(dark) }
+
+fn titlebar_space(mut v: ui.View<Msg>) { let _ = v.scope_id() }
+
+fn loading_indicator(mut v: ui.View<Msg>, key: str, side: f32, tint: ui.Color) {
+    ui.kit.spinner(mut v, key, side, tint)
+}
+
+fn layer_style(mut v: ui.View<Msg>, style: ui.Style) -> ui.StyleId {
+    v.style(ui.Style { group_opacity: true, ..style })
+}
+
+fn displayed_prompt_width(line: ui.engine.DisplayedField) -> f32 { line.line_w }
+
+fn selection_flags(active: bool) -> u8 {
+    if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+}
+
+fn radio_role(role: ui.engine.Role) -> bool { role == .RadioButton }
+
+fn section_heading(mut v: ui.View<Msg>) { v.describe_heading() }
+
+fn action_name(mut v: ui.View<Msg>, text: str) { v.describe_click_label(text) }
+
+fn pane_name(mut v: ui.View<Msg>, text: str) { v.describe_pane_title(text) }
+
+fn image_name(mut v: ui.View<Msg>, text: str) {
+    v.describe_image(text)
+}
+
+fn radio_state(mut v: ui.View<Msg>, checked: bool) {
+    v.describe_radio(checked)
+}
+
+fn announce_change(mut v: ui.View<Msg>) { v.describe_live_polite() }
+
+fn range_value(mut v: ui.View<Msg>, value: f32, low: f32, high: f32) {
+    v.describe_range(value, low, high, true, true)
+}
+
+fn sync_client_look(mut scene: ui.Scene<Msg>, window: ui.Window) needs { ui.WindowHost } {
+    scene.invalidate()
+}
+
+fn client_events(mut scene: ui.Scene<Msg>, window: ui.Window, events: [ui.engine.HostEvent]) needs { ui.WindowHost } {
+
+}
+
+fn selection_empty(s: ui.FieldSelection) -> bool { s.anchor == s.caret }
+
+fn tab_info(scene: ui.Scene<Msg>, index: u64) -> (ui.Id, bool) {
+    let target = scene.routing.displayed.tabs[index]
+    (ui.Id { bits: target.owner.key }, target.action == ui.engine.Action.Field.to_u32())
+}
+
+fn tab_neighbor(scene: ui.Scene<Msg>, index: u64) -> Option<ui.Id> {
+    let target = scene.routing.displayed.tabs[index]
+    let id = ui.Id { bits: target.owner.key }
+    if scene.control(id) is .Some(pick) && pick.target == target { .Some(id) } else { .None }
+}
+
+fn retain_tab_keys(mut scene: ui.Scene<Msg>, keep: |u64| -> bool) {
+    scene.routing.displayed.tabs.retain { tab => keep(tab.owner.key) }
+}
+
+fn focus_edit(mut cmds: ui.Cmds<Msg>, id: ui.Id) { cmds.focus(id) }
+
+fn restore_draft_selection(mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
+    false
+}

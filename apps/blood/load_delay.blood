@@ -30,8 +30,8 @@ fn LoadDelay.chat_status(delay: LoadDelay, s: State, mut v: ui.View<Msg>) {
 
     v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
         load_spinner(s, CHAT_SPINNER_SIZE, s.colors.muted, mut v)
-        v.describe_image("Loading conversation…")
-        v.describe_live_polite()
+        image_name(mut v, "Loading conversation…")
+        announce_change(mut v)
     }
 }
 

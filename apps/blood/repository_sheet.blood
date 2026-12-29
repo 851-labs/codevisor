@@ -35,13 +35,13 @@ fn repository_sheet(s: State, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.clone_message(.Back))
         v.col("sheet", sheet) { mut v =>
             v.describe_dialog()
-            v.describe_pane_title("Clone Repository")
+            pane_name(mut v, "Clone Repository")
             v.col("header", ui.Box { h: .Fixed(38.0), gap: 4.0, align: .Center, pad: ui.Insets { left: 2.0 } }) { mut v =>
                 let title = v.style(ui.Style {
                     font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center), color: .Some(ink(c.primary))
                 })
                 v.text_box("title", "Clone Repository", .Fill, .Fixed(19.0), title)
-                v.describe_heading()
+                section_heading(mut v)
                 compact(mut v, "machine", "On ${s.navigation.machine}", 12.0, ui.FACE_REGULAR, width - 48.0, c.secondary_label)
             }
             let fill = if c.dark { sheet_card_color(c) } else { ink(0xf7f7f7) }
@@ -61,7 +61,7 @@ fn repository_sheet(s: State, mut v: ui.View<Msg>) {
                 })
                 v.col("status", ui.Box { h: .Fixed(32.0), gap: 6.0 }) { mut v =>
                     v.text_box("notice", note, .Fill, .Fixed(if progress { 22.0 } else { 32.0 }), text)
-                    v.describe_live_polite()
+                    announce_change(mut v)
                     if progress {
                         let track = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.segment)) })
                         let bar = v.style(ui.Style { radius: 2.0, bg: .Some(ink(c.action)) })

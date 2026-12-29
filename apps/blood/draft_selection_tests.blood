@@ -13,7 +13,7 @@ test "small pointer motion on a trailing blank row still clears the full selecti
         app.prompt_frame()
         assert app.state.draft.selected() == "one\n"
         app.prompt_event(ui.engine.EV_UP, near)
-        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 4
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 4
         app.scene.input_with(mut app.state, .Commit { text: "!" }, draw, on)
         assert app.state.draft.value() == "one\n!"
     }
@@ -96,7 +96,7 @@ test "blur abandons an uncommitted press without replaying it into a later frame
         app.prompt_event(ui.engine.EV_MOVE, last)
         app.prompt_event(ui.engine.EV_UP, last)
         app.prompt_frame()
-        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 7
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 7
         app.scene.input_with(mut app.state, .Commit { text: "!" }, draw, on)
         assert app.state.draft.value() == "one\ntwo!"
     }
@@ -112,7 +112,7 @@ test "a new navigation generation cancels the press even if the same draft and t
         app.prompt_event(ui.engine.EV_MOVE, end)
         app.prompt_event(ui.engine.EV_UP, end)
         app.prompt_frame()
-        assert app.state.drafts[0].field.selection.empty()
+        assert selection_empty(app.state.drafts[0].field.selection)
         assert app.state.drafts[0].field.selection.caret == "a\nhello 🌿".len()
     }
 }
@@ -131,7 +131,7 @@ test "a release cannot overwrite the caret of a newer revision of the same draft
         app.prompt_event(ui.engine.EV_UP, first)
         app.prompt_frame()
         assert app.state.draft.value() == "freshwo"
-        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 5
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 5
     }
 }
 
@@ -190,6 +190,6 @@ test "a secondary button cannot begin a draft selection" {
         app.prompt_event(ui.engine.EV_DOWN, first, right)
         app.prompt_event(ui.engine.EV_MOVE, last)
         app.prompt_event(ui.engine.EV_UP, last, right)
-        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 7
+        assert selection_empty(app.state.draft.selection) && app.state.draft.selection.caret == 7
     }
 }

@@ -1,0 +1,1 @@
+Package { name: "codevisor.dialogs", deps: [Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }] }

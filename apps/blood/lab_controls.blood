@@ -189,7 +189,7 @@ priv fn control_msg(event: LabControl) -> Msg {
 
 priv fn control_title(c: Palette, title: str, mut v: ui.View<Msg>) {
     lab_caption(mut v, "title", title, c.primary, 15.0, true)
-    v.describe_heading()
+    section_heading(mut v)
 }
 
 priv fn control_change_mode(mut lab: Lab, bots: bool) {
@@ -204,7 +204,7 @@ priv fn control_change_mode(mut lab: Lab, bots: bool) {
 priv fn control_mode_message(segments: ui.Id, move msg: Msg) -> Msg {
     let .Mode { bots, focus } = msg else { return move msg }
     let target: Option<ui.Id> = if focus == .Picker {
-        .Some(segments.child(mode_title(bots)).child("button"))
+        .Some(mode_segment(segments, bots))
     } else { .None }
     control_msg(.Mode { bots, focus: target })
 }
@@ -376,7 +376,7 @@ priv fn control_output(lab: Lab, w: f32, mut v: ui.View<Msg>) {
         v.col("message", ui.Box { gap: 4.0 }) { mut v =>
             lab_caption(mut v, "title", "Live output", c.text_link, 12.0, true)
             compact(mut v, "value", lab.controls.output, 13.0, ui.FACE_REGULAR, w - 152.0, c.primary)
-            v.describe_live_polite()
+            announce_change(mut v)
         }
         sheet_button(c, "reset", "Reset", 64.0, false, control_msg(.Reset), mut v)
     }

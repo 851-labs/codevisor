@@ -3,6 +3,8 @@ import { resolve as resolvePath } from "node:path/posix"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 
+import { settingsPutPath } from "../settings-transport.mjs"
+
 const generalMethods = new Set(["GET", "POST", "DELETE", "PATCH"])
 const headerNames = new Set(["accept", "content-type", "content-length"])
 
@@ -21,7 +23,7 @@ export async function fetch(input, options = {}) {
     url.pathname.startsWith("/v1/") &&
     !url.pathname.includes("//")
   const allowedMethod =
-    generalMethods.has(method) || (method === "PUT" && canonicalDocumentTarget(input, url, exact))
+    generalMethods.has(method) || (method === "PUT" && canonicalPutTarget(input, url, exact))
   const supported = local && allowedMethod && redirect === "error" && signal instanceof AbortSignal
   if (!supported) throw new Error("Unsupported local request")
   if (Object.keys(headers).some((key) => !headerNames.has(key.toLowerCase())))
@@ -74,7 +76,9 @@ export async function fetch(input, options = {}) {
   return response
 }
 
-function canonicalDocumentTarget(input, url, prefix) {
+function canonicalPutTarget(input, url, prefix) {
+  const route = url.pathname.slice("/v1/".length)
+  if (input === prefix + route && settingsPutPath(route)) return true
   const path = url.searchParams.get("path")
   if (!path?.startsWith("/")) return false
 

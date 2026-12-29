@@ -9,6 +9,10 @@ priv const MODE_TITLE: str = "Sidebar Mode"
 fn sidebar_mode_button(drawer: Drawer, bots: bool) -> ui.Id {
     let parent = if drawer == .Sidebar { ui.key("root").child("drawer").child("place") } else { content_id() }
     let group = parent.child("sidebar").child("header").child("mode").child("segments")
+    mode_segment(group, bots)
+}
+
+fn mode_segment(group: ui.Id, bots: bool) -> ui.Id {
     group.child(mode_title(bots)).child("button")
 }
 
@@ -27,7 +31,7 @@ fn sidebar_mode(s: State, mut v: ui.View<Msg>) {
             mode_option(s, true, lens, frame, mut v)
             mode_option(s, false, lens, frame, mut v)
         }
-        v.describe_pane_title(MODE_TITLE)
+        pane_name(mut v, MODE_TITLE)
         v.describe(0u8, MODE_TITLE)
     }
 }
@@ -80,4 +84,8 @@ priv fn mode_face(s: State, title: str, bots: bool, lens: SelectionLens, frame: 
         let size = if end > start { 13.0 * lens.magnification() } else { 13.0 }
         label(mut v, "name", title, size, weight, s.colors.label)
     }
+}
+
+priv fn mode_center(bots: bool) -> f32 {
+    MODE_LAYOUT.center(if bots { 0 } else { 1 })
 }

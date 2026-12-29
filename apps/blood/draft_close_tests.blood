@@ -92,13 +92,20 @@ test "a composing new chat blocks quit, window close and Command W while allowin
     assert take_exit_choice(mut app.state, app.scene, .Application) is .None
     assert take_exit_choice(mut app.state, app.scene, .Window) is .None
     assert take_exit_choice(mut app.state, app.scene, .Hide) == .Some(ExitChoice.None)
+    mark_prompt(mut app.state, true)
     app.input(close_shortcut())
+    mark_prompt(mut app.state, false)
     if app.state.settings.close_main {
         assert take_exit_choice(mut app.state, app.scene, .Window) is .None
     }
-    assert !app.state.settings.close_main && app.scene.eph.preedit is .Some(mark) && mark.field == field
-    app.input(.Commit { text: "猫", composed: true })
-    assert app.state.draft.value() == "猫"
+    assert !app.state.settings.close_main
+    if COMMITS_ON_SHORTCUT {
+        assert app.scene.eph.preedit is .None && app.state.draft.value() == "ねこ"
+    } else {
+        assert app.scene.eph.preedit is .Some(mark) && mark.field == field
+        app.input(.Commit { text: "猫", composed: true })
+        assert app.state.draft.value() == "猫"
+    }
     assert take_exit_choice(mut app.state, app.scene, .Application) == .Some(.Unsaved)
     app.input(close_shortcut())
     assert app.state.settings.close_main

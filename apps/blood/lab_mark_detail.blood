@@ -12,7 +12,7 @@ fn lab_mark_detail(lab: Lab, w: f32, mut v: ui.View<Msg>) {
     let panel = v.style(ui.Style { bg: .Some(sheet_card_color(c)) })
     let rule = v.style(ui.Style { bg: .Some(ink(c.divider)) })
     v.col("mark-detail", ui.Box { style: panel, align: .Center }) { mut v =>
-        v.describe_pane_title("Variations for ${lab.marks.selected}")
+        pane_name(mut v, "Variations for ${lab.marks.selected}")
         v.key(.Escape, ui.Mods {}, .Lab { action: .CloseMark { width: w } })
         v.rect("divider", ui.Box { h: .Fixed(1.0), style: rule })
         mark_detail_header(lab, w, mut v)
@@ -38,8 +38,8 @@ priv fn mark_detail_header(lab: Lab, w: f32, mut v: ui.View<Msg>) {
     v.row("header", header) { mut v =>
         let limit = std.num.min(w, MARK_DETAIL_MAX - 48.0) - reserve
         middle_label(mut v, "name", marks.selected, 15.0, ui.FACE_SEMIBOLD, limit, c.label)
-        v.describe_heading()
-        v.describe_live_polite()
+        section_heading(mut v)
+        announce_change(mut v)
         v.space()
         let summary = "${marks.weight.title()} · ${marks.points} pt"
         lab_caption(mut v, "summary", summary, c.title, 12.0, false)

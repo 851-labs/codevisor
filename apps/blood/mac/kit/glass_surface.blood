@@ -1,0 +1,97 @@
+namespace codevisor
+
+fn gift_look(s: State, host: ui.Look) -> ui.Look {
+    let look = host
+    if look.dark != s.colors.dark {
+        look.dark = s.colors.dark
+        look.colors = ui.Look.standard(s.colors.dark).colors
+    }
+    look.reduce_transparency = s.reduce_transparency || host.reduce_transparency
+    look
+}
+
+fn gift_surface_palette(s: State, v: ui.View<Msg>) -> kit.Palette {
+    let p = gift_palette(s.colors)
+    let look = v.look()
+    p.contrast = p.contrast || look.contrast
+    p.reduce_transparency = p.reduce_transparency || s.reduce_transparency || look.reduce_transparency
+    p.reduce_motion = p.reduce_motion || s.pulse.reduced || look.reduce_motion || !(v.springs.pref is .Full)
+    p
+}
+
+fn gift_material(s: State, mut v: ui.View<Msg>, key: str, kind: ui.Material, radius: f32 = 0.0) {
+    let radii = ui.CornerRadii.new(radius, radius, radius, radius)
+    let host = v.look()
+    if host.dark == s.colors.dark && (!s.reduce_transparency || host.reduce_transparency) {
+        v.material(key, kind, radii)
+        return
+    }
+    let color = gift_look(s, host).material(kind)
+    let style = v.style(ui.Style { radii: .Some(radii), bg: .Some(color), blocks_input: false })
+    v.rect(key, ui.Box { h: .Fill, style })
+    v.decorative()
+}
+
+priv fn gift_glass_look(p: kit.Palette, radius: f32, lift: f32 = 0.0) -> ui.GlassLook {
+    let night: f32 = if p.dark { 1.0 } else { 0.0 }
+    ui.GlassLook { lift, night: .Some(night), ..p.glass(radius) }
+}
+
+fn gift_glass(s: State, mut v: ui.View<Msg>, key: str, radius: f32, lift: f32 = 0.0, covered: bool = false) {
+    let p = gift_surface_palette(s, v)
+    let host = v.look()
+    if covered || (p.reduce_transparency && (!host.reduce_transparency || host.dark != p.dark)) {
+        gift_material(s, mut v, key, .WindowBackground, radius)
+        return
+    }
+    v.glass(key, gift_glass_look(p, radius, lift), .Fill, .Fill)
+}
+
+fn gift_overlay(radius: f32 = 0.0) -> ui.Style {
+    ui.Style { overlay: true, blocks_input: false, radius }
+}
+
+fn gift_popover(s: State, v: ui.View<Msg>, radius: f32) -> ui.Style {
+    let material = gift_look(s, v.look()).material_within(.Popover)
+    ui.Style { radius, overlay: true, blocks_input: false, ..material }
+}
+
+fn State.samples_backdrop(s: State) -> bool {
+    std.os.macos() && !s.reduce_transparency
+}
+
+fn State.glass_surface(s: State, style: ui.Style, covered: bool = false) -> ui.Style {
+    if s.samples_backdrop() && !covered { return style }
+    solid_glass(style)
+}
+
+fn solid_glass(style: ui.Style) -> ui.Style {
+    let result = style
+    result.frost = 0.0
+    result.gradient = .None
+    result.glass = .Flat
+    result.glass_rim = .None
+    if style.bg is .Some(fill) { result.bg = .Some(fill.with_alpha(1.0)) }
+    if style.hover_bg is .Some(hover) { result.hover_bg = .Some(hover.with_alpha(1.0)) }
+    if style.pressed_bg is .Some(pressed) { result.pressed_bg = .Some(pressed.with_alpha(1.0)) }
+    result
+}
+
+fn glass_backing(mut v: ui.View<Msg>, panel: ui.Rect, behind: ui.Rect, radius: f32, surface: u32) {
+    let x = std.num.max(panel.x, behind.x)
+    let y = std.num.max(panel.y, behind.y)
+    let w = std.num.min(panel.right(), behind.right()) - x
+    let h = std.num.min(panel.bottom(), behind.bottom()) - y
+    if w <= 0.0 || h <= 0.0 { return }
+    let dx = x - panel.x
+    let dy = y - panel.y
+    let pad = ui.Insets { left: dx, top: dy }
+    let clip = v.style(ui.Style { clip_children: true, blocks_input: false })
+    v.stack("backing", ui.Box { w: .Fixed(panel.w), h: .Fixed(panel.h), pad }) { mut v =>
+        v.decorative()
+        v.stack("overlap", ui.Box { w: .Fixed(w), h: .Fixed(h), style: clip }) { mut v =>
+            let at = ui.Rect.new(-dx, -dy, panel.w, panel.h)
+            let _ = v.paint_rect(ui.PaintRect { at, radius, fill: ink(surface) })
+        }
+    }
+}

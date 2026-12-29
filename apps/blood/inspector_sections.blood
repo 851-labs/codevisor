@@ -32,7 +32,7 @@ fn gallery(colors: Palette, p: FilesPanel, width: f32, mut v: ui.View<Msg>) {
                 label(mut v, "warning", "Preview unavailable", 13.0, ui.FACE_REGULAR, colors.muted)
                 v.row("retry", ui.Box.hug()) { mut v =>
                     v.on_click(.ReloadFiles)
-                    v.describe_click_label("Try Again")
+                    action_name(mut v, "Try Again")
                     label(mut v, "action", "Try Again", 13.0, ui.FACE_MEDIUM, colors.action)
                 }
             } else {

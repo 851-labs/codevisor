@@ -19,7 +19,6 @@ struct SettingsWindow {
     revision: u64 = 0
     dark: bool = false
     menu_bar: bool = false
-    pipeline: TextPipeline = TextPipeline {}
     caption: CaptionBoundary = CaptionBoundary {}
     failed: bool = false
 }
@@ -99,19 +98,19 @@ fn settings_menu(mut panel: SettingsWindow, mut s: State, main: ui.Window) needs
     }
 }
 
-fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, metal: str, mut scene: ui.Scene<Msg>) needs { ui.WindowHost, SettingsHost, SystemAppearance } {
+fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, mut scene: ui.Scene<Msg>) needs { ui.WindowHost, SettingsHost, SystemAppearance } {
     let intent = SettingsHost.intent(main.host_handle())
     let opening = take_settings_open(mut s, mut scene, intent)
     settings_menu(mut panel, mut s, main)
-    let entering = opening || panel.tab != s.settings.history.current
+    let entering = (opening && !s.settings.visible) || panel.tab != s.settings.history.current
     if opening {
         if panel.window.host_handle() == 0 {
             let mode = settings_mode()
             panel.dark = s.colors.dark
             panel.window = ui.Window.open(900.0, 612.0, "Settings", if panel.dark { .Dark } else { .Light }, mode)
             if !panel.window.is_open() { return }
-            panel.pipeline.loading = !metal.is_empty() && panel.window.reload_shaders(metal)
             panel.scene = ui.Scene.new<Msg>(900.0, 612.0)
+            sync_client_look(mut panel.scene, panel.window)
             panel.caption = CaptionBoundary {}
             panel.revision = s.settings.revision
         } else {
@@ -120,8 +119,7 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, me
     }
     if panel.window.host_handle() == 0 { return }
     update_caption(mut s.settings.windows_caption, mut panel.scene, panel.window)
-    s.settings.visible = true
-    if entering { refresh_server(mut s.settings) }
+    if entering { enter_settings_page(mut s) }
     if panel.dark != s.colors.dark {
         panel.dark = s.colors.dark
         let _ = panel.window.set_theme(if panel.dark { .Dark } else { .Light })
@@ -131,7 +129,6 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, me
         panel.revision = s.settings.revision
         panel.scene.invalidate()
     }
-    panel.pipeline.check(mut panel.window, mut panel.scene)
     let kind = panel.scene.step_host_with(s, mut panel.window, settings_draw)
     if panel.tab != s.settings.history.current {
         panel.tab = s.settings.history.current
@@ -170,10 +167,30 @@ fn take_settings_permission(mut s: State) -> Option<u64> {
     .Some(index)
 }
 
+fn enter_settings_page(mut s: State) {
+    s.settings.visible = true
+    if s.demonstration {
+        if s.settings.server.flow.page is .None { open_demo_settings(mut s.settings) }
+        return
+    }
+    let server = s.settings.server
+    if server.target == s.settings.history.current &&
+        (server.flow.writing || server.flow.page is .Some || server.flow.failed) { return }
+    refresh_server(mut s.settings)
+}
+
+fn leave_settings_window(mut settings: SettingsState) {
+    settings.dismiss = false
+    settings.visible = false
+    settings.theme_grab = .None
+    if !settings.server.flow.writing { retire_server_read(mut settings.server) }
+}
+
 fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events: [ui.engine.HostEvent]) needs { ui.WindowHost, SettingsHost } {
     if panel.window.host_handle() == 0 { return }
     clear_events(mut events)
     let alive = panel.window.poll_inputs_with(0, mut events, mut panel.scene, mut s, ui.OutlineText {}, settings_draw, settings_on)
+    client_events(mut panel.scene, panel.window, events)
     if take_settings_permission(mut s) is .Some(index) {
         let opened = SettingsHost.permission(index)
         if opened != 1 {
@@ -182,10 +199,7 @@ fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events:
         }
     }
     if s.settings.dismiss || (!alive && !application_quit(events)) {
-        s.settings.dismiss = false
-        s.settings.visible = false
-        s.settings.theme_grab = .None
-        retire_server_read(mut s.settings.server)
+        leave_settings_window(mut s.settings)
         SettingsHost.restore(host, panel.window.host_handle())
         panel.window.close()
     }

@@ -160,8 +160,8 @@ test "Controls arrows move focus with the mode even when the destination is alre
         let page = ui.key("lab").child("workspace").child("controls")
         let row = if width == 480.0 { page } else { page.child("choices") }
         let modes = row.child("selection").child("header").child("picker").child("mode").child("segments")
-        let code = modes.child("Code").child("button")
-        let bots = modes.child("Bots").child("button")
+        let code = mode_segment(modes, false)
+        let bots = mode_segment(modes, true)
         app.input(.Focus { id: bots })
         app.input(.Key { key: .Right })
         assert !app.lab.app.bots && app.scene.focused() == code
@@ -185,7 +185,7 @@ test "Materials announces selection on the focused glyph button and clears the p
     app.input(.Key { key: .Enter })
     assert app.scene.focused() == leaf && app.scene.a11y.speak(leaf) == "Use leaf, button, selected"
     assert app.scene.a11y.speak(sparkles) == "Use sparkles, button"
-    assert app.scene.a11y.node(sparkles) is .Some(node) && node.flags & ui.SELECTABLE != 0
+    assert app.scene.a11y.node(sparkles) is .Some(node) && selectable_role(node.role, node.flags)
 }
 
 priv fn lab_shortcut(ch: u32) -> ui.Input {
@@ -415,7 +415,7 @@ test "Playground paste and Shift Return follow a click and keyboard movement out
     app.composer_input(.Up { x, y })
     app.composer_input(.Key { key: .Right })
     assert app.scene.focused() == lab_input()
-    assert app.lab.app.draft.selection.empty() && app.lab.app.draft.selection.caret == 1
+    assert selection_empty(app.lab.app.draft.selection) && app.lab.app.draft.selection.caret == 1
 
     app.scene.input_with(mut app.lab, lab_shortcut('v'), lab_draw, |mut lab, move msg, move cmds| {
         assert msg is .PasteDraft { line } && lab_active_line(lab, line)

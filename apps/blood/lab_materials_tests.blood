@@ -47,7 +47,7 @@ test "Materials respects reduced transparency for the lens and picker" {
     app.input(.Tick { now_ns: 700_000_000 })
     let page = ui.key("page")
     let lens = app.style(page.child("landscape").child("position").child("lens"))
-    assert lens.frost == 0.0 && lens.glass is .Pill
+    expect_solid_lens(lens)
     assert lens.bg is .Some(fill) && fill.a == 1.0
     assert lens.pressed_bg is .Some(pressed) && pressed.a == 1.0
     let popup = app.style(page.child("samples").child("menu").child("stage").child("picker"))

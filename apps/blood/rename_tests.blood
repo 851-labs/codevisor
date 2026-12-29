@@ -167,7 +167,7 @@ test "names must be distinct and fit the same UTF-16 limit as the bridge" {
     assert !valid_name(text)
     s.rename.input.set("Today")
     assert can_rename(s)
-    s.rename.input.preedit("x", 0, 1)
+    mark_rename(mut s.rename.input, "x")
     assert !can_rename(s)
 }
 

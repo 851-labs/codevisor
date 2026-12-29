@@ -16,7 +16,7 @@ fn SidebarTest.expect_committed_mode(app: SidebarTest, bots: bool, generation: u
     for i in root.to_u64()..decl.end[root.to_u64()].to_u64() {
         let id = decl.id[i]
         let .Some(node) = app.scene.a11y.node(id) else { continue }
-        if node.flags & ui.SELECTED == 0 { continue }
+        if node.flags & MODE_SELECTED == 0 { continue }
         assert id == expected
         selected += 1
     }
@@ -156,15 +156,14 @@ test "mode tracking the inactive mode buttons of a closing drawer cannot start a
     assert !app.state.bots && app.state.generation == generation
 }
 
-test "mode tracking keeps the uncommitted hover from painting over the lifted lens" {
+test "mode tracking distinguishes a held segment from the committed selection" {
     let app = mode_drag_scene(picker_workspace())
     let bots = sidebar_mode_button(.Closed, true)
     let code = sidebar_mode_button(.Closed, false)
     app.drag_across_modes()
     app.strip_tick(120)
     assert app.scene.hovered() == bots
-    assert panel_alpha(app, app.rect(bots)) == 0.0
-    assert panel_alpha(app, app.rect(code)) == 0.0
+    expect_mode_press(panel_alpha(app, app.rect(bots)), panel_alpha(app, app.rect(code)))
     app.input(.Key { key: .Left })
     assert app.state.mode_grab is .None && app.state.bots
     app.release_mode(app.rect(code).x + 1.0, app.middle(code))

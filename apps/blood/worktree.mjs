@@ -8,7 +8,6 @@ import { cloneHttp } from "./clone-http.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
 import { frameFolder } from "./frame-locations.mjs"
-import { harnessPanel } from "./harness-panel.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
 import { readDetails } from "./info-panel.mjs"
 import { inspectorImages, installImageTab } from "./inspector-images.mjs"
@@ -22,6 +21,7 @@ import { workspaceRename } from "./rename-workspace.mjs"
 import { workspaceDocuments } from "./save-document.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
 import { safeProjectPath } from "./settings-projects.mjs"
+import { settingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
 import { sideTargets } from "./side-targets.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
@@ -145,11 +145,11 @@ async function openClient(
     stop.signal.throwIfAborted()
     return data
   }
-  async function checkedRead(path, bodyDeadline) {
+  async function checkedRead(path, bodyDeadline, load = checkedData) {
     const recordSupport = steering?.begin(path)
     stop.signal.throwIfAborted()
     await checkMachine()
-    const data = await checkedData(record.port, path, stop.signal, bodyDeadline)
+    const data = await load(record.port, path, stop.signal, bodyDeadline)
     await checkMachine()
     stop.signal.throwIfAborted()
     recordSupport?.(data)
@@ -280,31 +280,17 @@ async function openClient(
     projects.settings.refresh()
     models?.refresh()
   }
-  async function saveHarness(path, body) {
-    if (!manageHarnesses || path !== "sync/harnesses") throw new Error("Read-only worktree")
-    const response = await fetch("http://127.0.0.1:" + record.port + "/v1/sync/harnesses", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(7000)]),
-      redirect: "error"
-    })
-    if (response.status !== 200) throw new Error("Could not confirm the change")
-    return readJson(response, 2 * 1024 * 1024)
+  const settings = {
+    record,
+    info: after,
+    signal: stop.signal,
+    checkMachine,
+    refresh,
+    manageHarnesses
   }
-  const harnesses = harnessPanel({
-    serverId: after.id,
-    verify: checkMachine,
-    get: (path) =>
-      read(
-        record.port,
-        path,
-        2 * 1024 * 1024,
-        AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-      ),
-    put: manageHarnesses ? saveHarness : undefined,
-    refresh
-  })
+  const harnesses = worktreeHarnesses(settings)
+  const panel = frame ? undefined : settingsTransport({ ...settings, checkedRead, mode, live })
+  if (live && !browsing && !frame) view.settings_write = true
   view.has_harnesses = !mode
   const bots = botDirectory(after, checkedRead, delivery)
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead)
@@ -336,6 +322,7 @@ async function openClient(
   }
   async function open(id) {
     if (id.startsWith("@workspace-picture:")) return images.open(id)
+    if (panel && id.startsWith("@settings-panel:")) return panel(id)
     if (id === "@settings-projects" && !frame && projects.inspectProjects) {
       const folder = await checkedRead("projects/clone-settings")
         .then((data) => data?.baseFolder)

@@ -131,7 +131,7 @@ fn file_image_view(s: State, r: Reader, tab: Tab, width: f32, passive: bool, mut
             let zoom = v.style(ui.Style { scale: frame.scale, anchor_x: frame.anchor_x, anchor_y: frame.anchor_y })
             let texture = file_texture(photo, frame, s.density, s.colors.surface)
             v.image_styled("picture", frame.fit, texture, zoom)
-            v.describe_image(tab.title)
+            image_name(mut v, tab.title)
             v.describe(0u8, file_zoom_status(frame.scale))
         } else if r.reply is .Some(reply) && !reply.ok {
             label(mut v, "message", "Couldn’t open this image", 13.0, ui.FACE_REGULAR, s.colors.secondary)
@@ -160,7 +160,7 @@ priv fn file_zoom_shortcuts(generation: u64, image: ui.ImageId, view: ui.Size, t
     let label = if scale > 1.0 { "Fit ${title} to pane" } else { "Zoom in on ${title}" }
     let activate = if scale > 1.0 { fit } else { FileImageAction.Center { image, view, step: .Toggle } }
     v.on_click(.ImageFile { generation, action: activate })
-    v.describe_click_label(label)
+    action_name(mut v, label)
     v.describe(0u8, "${label}, ${file_zoom_status(scale)}")
 }
 

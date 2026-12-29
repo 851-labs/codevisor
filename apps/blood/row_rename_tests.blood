@@ -82,7 +82,7 @@ test "row rename keeps palette ownership, blocks composing names and restores th
     assert cmds.pop() is .Some(.Focus { key }) && key == rename_field()
     s.rename.input.set("Flowers")
     assert can_rename(s)
-    s.rename.input.preedit("花", 0, 1)
+    mark_rename(mut s.rename.input, "花")
     rename_action(mut s, .Save)
     assert !profile_queued(s) && !s.rename.input.read_only
     dismiss_rename(mut s, mut cmds)

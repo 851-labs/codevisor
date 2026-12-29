@@ -94,7 +94,7 @@ priv fn project_panel(s: State, ready: bool, panel: ui.Box, body: f32, notice: P
     let editable = !browsing(s) && !b.loading && !b.checking && !b.choosing && !b.saving && !b.uncertain
     v.col("sheet", panel) { mut v =>
         v.describe_dialog()
-        v.describe_pane_title("Add Project")
+        pane_name(mut v, "Add Project")
         if editable && !b.folders.is_empty() {
             let keys: Vec<ui.KeyIn> = [.Left, .Right, .Up, .Down, .Home, .End]
             for key in keys { v.key(key, ui.Mods {}, b.message(.Navigate { key, columns })) }
@@ -112,7 +112,7 @@ priv fn project_panel(s: State, ready: bool, panel: ui.Box, body: f32, notice: P
             let color = if b.note.is_empty() { s.colors.secondary_label } else { s.colors.failure }
             let style = v.style(ui.Style { font: notice.font, color: .Some(ink(color)) })
             v.text_box("notice", notice.text, .Fill, .Fixed(notice.height), style)
-            v.describe_live_polite()
+            announce_change(mut v)
         }
         project_buttons(s, editable, ready, body, mut v)
     }
@@ -143,7 +143,7 @@ priv fn project_header(s: State, width: f32, columns: u64, mut v: ui.View<Msg>) 
     let grid = suggestions_id()
     v.row("header", ui.Box { h: .Fixed(16.0), align: .Center }) { mut v =>
         label(mut v, "title", "Add Project", 13.0, ui.FACE_BOLD, s.colors.primary)
-        v.describe_heading()
+        section_heading(mut v)
         v.space()
         if browsing(s) {
             label(mut v, "mode", "You can’t add or clone projects in read-only mode.", 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
@@ -180,7 +180,7 @@ priv fn project_suggestions(s: State, width: f32, columns: u64, editable: bool, 
             else { "No Recent Folders" }
         v.col("suggestions", ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
             label(mut v, "placeholder", title, 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
-            v.describe_live_polite()
+            announce_change(mut v)
         }
         return
     }
