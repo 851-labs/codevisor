@@ -52,22 +52,27 @@ function userAudience(audience) {
 }
 
 export function completeResource(item) {
+  return item.textResource == null || textField(item)?.sizeBytes === item.text.length * 2
+}
+
+export function textField(item) {
   const resource = item.textResource
-  if (resource == null) return true
+  if (resource == null) return undefined
   if (!publicSource(resource, item.role) || !isTextKey(resource.entryKey, item.messageId))
-    return false
-  if (typeof item.id !== "string" || !item.id || resource.itemId !== item.id) return false
-  if (!Array.isArray(resource.fields) || resource.fields.length !== 1) return false
+    return undefined
+  if (typeof item.id !== "string" || !item.id || resource.itemId !== item.id) return undefined
+  if (!Array.isArray(resource.fields) || resource.fields.length !== 1) return undefined
 
   const [field] = resource.fields
-  return (
+  if (
     publicSource(field, item.role) &&
     field.name === "text" &&
     field.encoding === "text" &&
-    field.sizeBytes === item.text.length * 2 &&
     (item.textRevision == null || field.revision === item.textRevision) &&
     (item.textGeneration == null || field.generation === item.textGeneration)
   )
+    return field
+  return undefined
 }
 
 function isTextKey(key, messageId) {

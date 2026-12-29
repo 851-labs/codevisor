@@ -26,7 +26,7 @@ import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { projectUpdates } from "./updates.mjs"
 import { projectNavigation } from "./workspaces.mjs"
-import { read, readChat, readJson, worktreeWriter } from "./worktree-http.mjs"
+import { checkedData, read, readChat, readJson, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 
 export { projectCatalog, projectNavigation }
@@ -154,16 +154,11 @@ async function openClient(
     stop.signal.throwIfAborted()
     return data
   }
-  async function checkedRead(path) {
+  async function checkedRead(path, bodyDeadline) {
     const recordSupport = steering?.begin(path)
     stop.signal.throwIfAborted()
     await checkMachine()
-    const ms = path.startsWith("capabilities") ? 45000 : 7000
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(ms)])
-    let limit = 16 * 1024 * 1024
-    if (path === "sync/settings") limit = 1024 * 1024
-    if (path === "projects/clone-settings") limit = 16384
-    const data = await read(record.port, path, limit, signal)
+    const data = await checkedData(record.port, path, stop.signal, bodyDeadline)
     await checkMachine()
     stop.signal.throwIfAborted()
     recordSupport?.(data)

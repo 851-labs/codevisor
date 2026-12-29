@@ -6,9 +6,12 @@ export async function chatPage(
   route,
   listing,
   page,
-  { actions, frame, read, checkMachine, positions = false }
+  { actions, frame, history, read, checkMachine, positions = false }
 ) {
   verifiedSession(route, page)
+  let bodies
+  if (positions) bodies = await history.newestAnswers(route, page)
+  else bodies = await history.answers(route, page)
   let queue = []
   if (!frame) queue = await readQueue(route, page, read)
   await checkMachine()
@@ -48,7 +51,13 @@ export async function chatPage(
     current && (prompts.prompts || prompts.receipts)
       ? Buffer.byteLength(JSON.stringify(prompts))
       : 0
-  const reply = conversation(route, page, { streaming: !!delivery && current, reserved, positions })
+  const reply = conversation(route, page, {
+    streaming: !!delivery && current,
+    reserved,
+    positions,
+    bodies
+  })
+  if (!frame) history.latest(route, page, reply, bodies)
   return Object.assign(reply, fields, current ? prompts : undefined)
 }
 
@@ -57,7 +66,7 @@ export async function readChatPage(route, listing, page, options) {
   if (detail) {
     await checkMachine()
     let reply
-    if (frame) reply = conversation(route, page)
+    if (frame) reply = conversation(route, page, { bodies: await history.answers(route, page) })
     else reply = await history.activity(route, page, detail)
     const result = await readActivity(detail, reply, (path) => read(path, 4 * 1024 * 1024))
     await checkMachine()
@@ -75,7 +84,6 @@ export async function readChatPage(route, listing, page, options) {
   }
   const positions = !frame && history.eligible(route, page)
   const reply = await chatPage(route, listing, page, { ...options, positions })
-  if (!frame) history.latest(route, page, reply)
   pictures.offer(route, page, reply)
   return { ...reply, links: inspector.links(route, reply.lines) }
 }
