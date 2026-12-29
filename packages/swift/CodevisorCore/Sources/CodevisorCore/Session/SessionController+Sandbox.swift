@@ -53,10 +53,11 @@ extension SessionController {
   }
 
   private func leaveSandbox(for origin: SandboxOrigin) async {
-    guard sandboxTarget == nil, let client = origin.client else { return }
+    guard sandboxTarget == nil else { return }
 
-    handOff(to: origin.project, serverClient: client)
+    handOff(to: origin.project, serverClient: origin.client)
     sandboxTarget = origin.target
+    guard isServerReady else { return }
     await refreshHarnessCapabilities()
   }
 

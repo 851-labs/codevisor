@@ -1,17 +1,18 @@
 import type { CloudEnv } from "../env.js"
 import { machineEnvironment } from "../sandboxes/environment.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
-import { runnerAccount } from "../sandboxes/runner-setup.js"
+import {
+  runnerAccount,
+  runnerNames,
+  validateRunnerToken,
+  type RunnerHarness
+} from "../sandboxes/runner-setup.js"
 import { sandboxServices, type SandboxServices } from "../sandboxes/services.js"
 import { requireConsent } from "../sandboxes/settings-routes.js"
 import { issueSandboxToken } from "../sandboxes/token-routes.js"
 import type { SessionAccess } from "./machine-session.js"
 import { assertOpenAgent } from "./runner-agent-archive.js"
-import {
-  assignedSession,
-  type AssignedSession,
-  type RunnerHarness
-} from "./runner-agent-assignment.js"
+import { assignedSession, type AssignedSession } from "./runner-agent-assignment.js"
 import { usesAgentAccount } from "./runner-fork-assignment.js"
 
 interface TokenRequest {
@@ -26,7 +27,8 @@ export const runnerAgentAccess = async (
   const { services, assigned } = await openSession(env, access)
   const { harnessId, checkout, runnerStart, session } = assigned
   const binding = { harnessId, cwd: checkout.cwd, assignmentId: runnerStart.commandId }
-  if (!usesAgentAccount(session)) return { kind: "root" as const, ...binding }
+  const usesProjectAccount = harnessId === "codex" && !usesAgentAccount(session)
+  if (usesProjectAccount) return { kind: "root" as const, ...binding }
 
   const { accountId, token } = await agentToken(env, services, assigned, input)
   return {
@@ -42,8 +44,8 @@ export const runnerAgentAccess = async (
 
 export const claudeToken = async (env: CloudEnv, access: SessionAccess, input: TokenRequest) => {
   const { services, assigned } = await openSession(env, access)
-  const isClaudeChild = assigned.harnessId === "claude-code" && assigned.session.createdByAgentId
-  if (!isClaudeChild) throw new SandboxFailure(403, "No Claude sign-in for this chat")
+  if (assigned.harnessId !== "claude-code")
+    throw new SandboxFailure(403, "No Claude sign-in for this chat")
 
   const { accountId, token } = await agentToken(env, services, assigned, input)
   return {
@@ -62,12 +64,7 @@ export const agentAccount = (
 ) => runnerAccount(machineEnvironment(services.store, userId), harnessId, pinned)
 
 export const missingAccount = (harnessId: RunnerHarness) =>
-  new SandboxFailure(
-    409,
-    `Connect ${names[harnessId]} and sync its sign-in to use it in this sandbox.`
-  )
-
-const names = { "claude-code": "Claude Code", codex: "Codex" }
+  new SandboxFailure(409, `Connect ${runnerNames[harnessId]} to use it in this sandbox.`)
 
 const openSession = async (env: CloudEnv, access: SessionAccess) => {
   const services = sandboxServices(env)
@@ -93,9 +90,8 @@ const agentToken = async (
     services,
     chat.userId,
     account.credential,
-    input.rejected
+    input.rejected,
+    validateRunnerToken(harnessId, accountId)
   )
-  if (token.harnessId !== harnessId)
-    throw new SandboxFailure(403, `Reconnect ${names[harnessId]} in Codevisor`)
   return { accountId, token }
 }

@@ -1,8 +1,6 @@
 import { executionJobNotFound, executionJobWaitMs, type MachineCallOrigin } from "@codevisor/api"
 import {
   budgetedCodevisorWait,
-  codevisorToolNames,
-  codevisorToolScopes,
   makeCodeExecutor,
   shapedCodevisorAnswer,
   type CodeToolCall
@@ -35,13 +33,13 @@ import { z } from "zod"
 
 import type { AgentOperations } from "./agent-tools.js"
 import { callChild } from "./runner-children.js"
-import { isRunnerPluginPath, type PairedPluginCall, type RunnerPlugins } from "./runner-plugins.js"
+import { isRunnerPluginPath, type RunnerPlugins } from "./runner-plugins.js"
 import { runnerGuides } from "./runner-skill-routes.js"
 import type { RunnerSkills } from "./runner-skills.js"
 
 export interface ToolHost {
   readonly onEvent?: ((id: string, messageId: string, text: string) => void) | undefined
-  readonly plugins?: ((id: string, paired?: PairedPluginCall) => RunnerPlugins) | undefined
+  readonly plugins?: ((id: string) => RunnerPlugins) | undefined
   readonly savedSkills?: RunnerSkills | undefined
   readonly project?: { readonly id: string; readonly name: string } | undefined
   readonly machine: { readonly id: string; readonly name: string }
@@ -55,7 +53,6 @@ export interface ToolHost {
   ) => Promise<unknown>
 }
 
-const scopes = codevisorToolScopes(codevisorToolNames())
 export const runnerTools = (host: ToolHost, dataDir: string) => {
   const fleet = makeFleet({
     cloud: host.cloud,
@@ -85,7 +82,7 @@ export const runnerTools = (host: ToolHost, dataDir: string) => {
         stillRunning: (job) =>
           JSON.stringify({ ...runningJobFields(job), next: pollJobInstructions(job.jobId) }),
         beginCall: (_args, execution) => {
-          const plugins = host.plugins?.(sessionId, account)
+          const plugins = host.plugins?.(sessionId)
           return {
             ...(plugins && { content: plugins.content }),
             invoker: {
@@ -139,8 +136,7 @@ const readSkill = async (
     return skillsToolResult(entries, args.name, args.file)
   if (saved) {
     entries = [...entries, ...(await saved())]
-    if (args.name && entries.some((entry) => entry.name === args.name))
-      return skillsToolResult(entries, args.name, args.file)
+    return skillsToolResult(entries, args.name, args.file)
   }
   try {
     if (args.name) return SkillReading.parse(await account(DESCRIBE_SKILL_PATH, args))
@@ -165,6 +161,20 @@ interface Caller {
   execution: ExecutionRun
 }
 
+const requireService = (host: ToolHost) => {
+  if (!host.local) throw new Error("Machine service unavailable")
+  return host.local
+}
+
+const childCalls = new Set([
+  "agents.start",
+  "agents.list",
+  "agents.wait",
+  "agents.status",
+  "agents.archive",
+  "agents.message"
+])
+
 const dispatch = async (caller: Caller, { path, args, target }: CodeToolCall) => {
   const { fleet, origin, host, children, account, execution } = caller
   const { signal } = execution
@@ -181,22 +191,22 @@ const dispatch = async (caller: Caller, { path, args, target }: CodeToolCall) =>
     return shapedCodevisorAnswer(tool, { machines: [self, ...fleet.summaries()] })
   }
   if (path.startsWith("codevisor.jobs.")) return job(caller, tool, input)
-  if (path === "codevisor.agents.start" && input.sandbox !== undefined)
+  if (path === "codevisor.agents.start" && input.sandbox !== undefined) {
+    if (host.local) return host.local(path, input, origin, signal)
     return account(path, args, signal)
+  }
   if (path.startsWith("codevisor.agents.")) {
-    if (!tool.startsWith("agents.debug.") && tool !== "agents.cancel" && tool !== "agents.answer")
-      return callChild(children, tool, input, execution, host.project)
+    if (tool === "agents.subscriptions" || tool === "agents.unsubscribe")
+      return requireService(host)(path, input, origin, signal)
+    if (childCalls.has(tool)) return callChild(children, tool, input, execution, host.project)
     await children.call({ action: "status", agentId: z.uuid().parse(input.agentId) })
   }
   if (isRunnerPluginPath(path)) {
     if (host.local && caller.plugins) return host.local(path, input, origin, signal, caller.plugins)
     return account(path, args, signal)
   }
-  if (path.startsWith("codevisor.") && scopes[tool] === "account")
-    return account(path, args, signal)
   if (path.startsWith("codevisor.")) {
-    if (!host.local) throw new Error("Machine service unavailable")
-    return host.local(path, input, origin, signal)
+    return requireService(host)(path, input, origin, signal, caller.plugins)
   }
   throw new Error("Choose a paired machine for " + path + " with machines.get().")
 }

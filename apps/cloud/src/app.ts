@@ -9,6 +9,7 @@ import { chatCommandRoutes } from "./chats/chat-command-routes.js"
 import { chatPromptRoutes } from "./chats/chat-prompt-routes.js"
 import { chatReadRoutes } from "./chats/chat-read-routes.js"
 import { chatRoutes } from "./chats/chat-routes.js"
+import { eventRoutes } from "./chats/events/event-routes.js"
 import { machineSessionRoutes } from "./chats/machine-session-routes.js"
 import { connectedAgentRoutes } from "./connected-agent-routes.js"
 import { credentialRoutes } from "./credential-routes.js"
@@ -40,6 +41,7 @@ import { sandboxArchiveRoutes } from "./sandboxes/archive-routes.js"
 import { sandboxEnvironmentRoutes } from "./sandboxes/environment-routes.js"
 import { runnerFiles } from "./sandboxes/runner-files.js"
 import { runnerGitRoutes } from "./sandboxes/runner-git.js"
+import { runnerPluginSetupRoutes } from "./sandboxes/runner-plugins-setup.js"
 import { runnerSkillRoutes } from "./sandboxes/runner-skills.js"
 import { sandboxRoutes } from "./sandboxes/sandbox-routes.js"
 import { sandboxSettingsRoutes } from "./sandboxes/settings-routes.js"
@@ -72,6 +74,7 @@ app.route("/", connectedAgentRoutes)
 app.route("/", roleRoutes)
 app.route("/", sandboxSettingsRoutes)
 app.route("/", sandboxEnvironmentRoutes)
+app.route("/", runnerPluginSetupRoutes)
 app.route("/", sandboxRoutes)
 app.route("/", sandboxAgentRoutes)
 app.route("/", sandboxArchiveRoutes)
@@ -81,6 +84,7 @@ app.route("/", runnerGitRoutes)
 app.route("/", runnerSkillRoutes)
 app.route("/", sandboxTokenRoutes)
 app.route("/", chatRoutes)
+app.route("/", eventRoutes)
 app.route("/", machineSessionRoutes)
 app.route("/", chatReadRoutes)
 app.route("/", chatPromptRoutes)

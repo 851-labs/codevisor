@@ -8,6 +8,7 @@ import { Effect } from "effect"
 
 import { cloudChatStore } from "./cloud-chat-store.js"
 import type { PostgresChatRows } from "./postgres-chat-rows.js"
+import { stagePrompt } from "./prompt-delivery.js"
 import { openPrompt, pending, promptQueue } from "./prompt-rows.js"
 export {
   openPrompt,
@@ -84,5 +85,6 @@ export const dispatchNextPrompt = (
       text: stored.text,
       ...(attachments.length === 0 ? {} : { attachments })
     }
+    yield* Effect.promise(() => stagePrompt(tx, cipher, rows.chatId, command))
     return command
   })

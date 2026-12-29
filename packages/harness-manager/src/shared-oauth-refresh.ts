@@ -28,6 +28,14 @@ const refreshRejection = async (response: Response): Promise<SharedCredentialErr
   return new OAuthRefreshRejected(response.status, optionalString(body.error))
 }
 const isServerTrouble = (status: number): boolean => status === 429 || status >= 500
+export const sharedOAuthIdentity = (
+  bundle: Pick<SharedTokenBundle, "harnessId" | "subject" | "organizationId">
+): string =>
+  `shared-${createHash("sha256")
+    .update(JSON.stringify([bundle.harnessId, bundle.subject, bundle.organizationId ?? ""]))
+    .digest("hex")
+    .slice(0, 32)}`
+
 export const sharedApiKey = (harnessId: SharedOAuthHarness, key: string): SharedTokenBundle => ({
   harnessId,
   authMethod: "apiKey",

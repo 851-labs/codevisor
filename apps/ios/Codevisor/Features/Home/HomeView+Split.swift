@@ -61,7 +61,7 @@ extension HomeView {
 
   @ViewBuilder
   var splitDetail: some View {
-    if !hasRemoteMachines && !showsSampleSidebar {
+    if !hasRemoteMachines && !canUseCloudSandboxes && !showsSampleSidebar {
       ChatSurfaceBackground()
         .ignoresSafeArea()
     } else {

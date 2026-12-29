@@ -24,6 +24,7 @@ import {
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
+import { pinnedRunnerHarness, runnerNames } from "./runner-setup.js"
 import { applyRunnerUpdate } from "./runner-update.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import {
@@ -364,7 +365,9 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     chooseHarness: async (id, harnessId) => {
       const current = await standing(id)
       if (current.runner) {
-        if (harnessId !== "codex") throw new SandboxFailure(409, "This runner only supports Codex")
+        const pinned = pinnedRunnerHarness(current)
+        if (harnessId !== pinned)
+          throw new SandboxFailure(409, `This runner is assigned to ${runnerNames[pinned]}`)
         return current
       }
       await deps.services.store.setups.chooseHarness(deps.userId, id, harnessId)

@@ -14,6 +14,7 @@ import type { CloudEnv } from "../env.js"
 import type { Caller } from "./caller.js"
 import { SandboxFailure } from "./errors.js"
 import type { ManagerContext } from "./manager-context.js"
+import { CLOUD_CREATOR } from "./manager.js"
 import {
   openSandboxRequest,
   requireConsent,
@@ -153,6 +154,7 @@ export const accountProjects = async (
       machineIdOf(presence)
     ])
   )
+  machines.set(CLOUD_CREATOR, CLOUD_CREATOR)
   return (await context.deps.environment.projects()).flatMap((project) => {
     const machineId = machines.get(project.machineId)
     if (machineId === undefined) return []
@@ -191,6 +193,6 @@ export const projectSource = (project: AccountProject): ProjectSource => ({
 
 const projectHint = (projects: ReadonlyArray<AccountProject>): string => {
   const names = [...new Set(projects.map((project) => project.name))]
-  if (names.length === 0) return "Codevisor Cloud has no projects from your machines yet."
+  if (names.length === 0) return "Codevisor Cloud has no saved projects yet."
   return `Projects: ${names.join(", ")}.`
 }

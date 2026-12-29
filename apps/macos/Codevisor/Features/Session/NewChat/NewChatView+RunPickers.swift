@@ -50,7 +50,7 @@ extension NewChatView {
   }
 
   var showsMachinePicker: Bool {
-    environment.machines.chatMachines.count > 1 || !sandboxChoices.isEmpty
+    environment.machines.chatMachines.count > 1 || !sandboxChoices.isEmpty || environment.cloud.sandboxClient != nil
   }
 
   var sandboxChoices: [SandboxProfileChoice] {
@@ -106,8 +106,7 @@ extension NewChatView {
     guard showsRunPickers, let controller, !controller.hasAcceptedFirstSend, !controller.isSubmitting
     else { return nil }
     if let initialProjectTarget { return initialProjectTarget.sandboxProfileId }
-    guard controller.sandboxTarget == nil else { return nil }
-    return environment.composerDefaults.lastNewWorkspaceSandboxProfileId
+    return controller.initialSandboxTarget?.profileId
   }
 
   private func machineSelection(_ controller: SessionController) -> Binding<MachinePickerTarget> {

@@ -40,6 +40,7 @@ extension ComposerBar {
     if let plan = controller.sandboxSignInPlan { return holdsSandboxSend(plan) }
     guard controller.project.isRunTargetPlaceholder else { return false }
     controller.projectClone = nil
+    if controller.stageSandboxProject(pendingSetupGroup) { return false }
     guard let group = pendingSetupGroup else { return false }
     if projectSetup?.isPresented == true { return true }
 

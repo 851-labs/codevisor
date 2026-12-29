@@ -95,7 +95,13 @@ const runSteps = async (
     },
     { linuxImage, runner: plan === "candidate" }
   )
-  const runner = await selectRunner(deps, record, plan, release.runnerArchiveBase)
+  const runner = await selectRunner(
+    deps,
+    record,
+    plan,
+    release.runnerArchiveBase,
+    release.managedServer
+  )
   if (runner) await say("Using the standalone Linux runner")
   else if (!windows) await say(`Using the ${channel} server release`)
   let created: CreatedMachine

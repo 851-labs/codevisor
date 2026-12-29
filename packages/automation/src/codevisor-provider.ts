@@ -6,7 +6,11 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/server"
 import type { AutomationProviderContext, AutomationToolProvider } from "./automation-provider.js"
 import { textToolResult } from "./automation-provider.js"
 import { codevisorAgentTools } from "./codevisor-agent-tools.js"
-import { makeCodevisorApi, type CodevisorApiConnection } from "./codevisor-api-client.js"
+import {
+  makeCodevisorApi,
+  type CodevisorApi,
+  type CodevisorApiConnection
+} from "./codevisor-api-client.js"
 import { bearerHeaders, requestBody, requestInit, requestUrl } from "./codevisor-api-request.js"
 import { resourceResult, responseError, textResult } from "./codevisor-api-response.js"
 import { CODEVISOR_API_TOOLS, type CodevisorApiToolSpec } from "./codevisor-api-tools.js"
@@ -100,11 +104,13 @@ const invokeAgentTool = async (
   connection: CodevisorApiConnection,
   context: AutomationProviderContext,
   toolName: string,
-  args: UnknownRecord
+  args: UnknownRecord,
+  options: CodevisorProviderOptions
 ): Promise<CallToolResult | undefined> => {
   const tool = agentTools.find((candidate) => candidate.definition.name === toolName)
   if (tool === undefined) return undefined
-  const api = makeCodevisorApi(connection, context, toolName)
+  const api =
+    options.agentApi?.(context, toolName) ?? makeCodevisorApi(connection, context, toolName)
   return textToolResult(JSON.stringify(await tool.run({ api, context }, args)))
 }
 
@@ -128,6 +134,10 @@ export interface CodevisorCurrentContext {
 }
 
 export interface CodevisorProviderOptions {
+  readonly agentApi?: (
+    context: AutomationProviderContext,
+    toolName: string
+  ) => CodevisorApi | undefined
   readonly currentContext?: (context: AutomationProviderContext) => Promise<CodevisorCurrentContext>
 }
 
@@ -161,7 +171,8 @@ export const makeCodevisorProvider = (
       { getBaseUrl, getBearerToken },
       context,
       toolName,
-      args
+      args,
+      options
     )
     if (agentResult !== undefined) return agentResult
     const spec = CODEVISOR_API_TOOLS.find((candidate) => candidate.name === toolName)

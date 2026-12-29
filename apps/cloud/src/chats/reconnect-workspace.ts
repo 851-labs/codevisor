@@ -35,14 +35,6 @@ export const reconnectWorkspace = async (
     return moved
   })
   for (const moved of transfers) {
-    await afterCommit(
-      env,
-      undefined,
-      moved.chat,
-      cipher,
-      moved.revision,
-      moved.command,
-      moved.sealedKey
-    )
+    await afterCommit(env, undefined, moved.chat, cipher, moved.revision, moved.command)
   }
 }

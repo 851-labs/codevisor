@@ -2,7 +2,13 @@ import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { AgentRuntimeService, HarnessAccountContext } from "@codevisor/agent-runtime"
-import { type HealthResponse, type Project, repoIdentityKey, type ServerInfo } from "@codevisor/api"
+import {
+  type Harness,
+  type HealthResponse,
+  type Project,
+  repoIdentityKey,
+  type ServerInfo
+} from "@codevisor/api"
 import { HttpFailure, stringField } from "@codevisor/machine-routes"
 import { Effect, Schema } from "effect"
 
@@ -10,17 +16,17 @@ import type { agentGateway } from "./agent-gateway.js"
 import { archiveBranch, rememberBranch } from "./branch-sync.js"
 import type { ChatBinding } from "./chat-bindings.js"
 import type { UploadClientOptions } from "./chat-upload-client.js"
-import type { ManagedProject } from "./standalone-config.js"
+import { ManagedHarnessId, type ManagedProject } from "./standalone-config.js"
 
-const decodeToken = Schema.decodeUnknownSync(
-  Schema.Struct({
-    harnessId: Schema.Literal("codex"),
-    accessToken: Schema.NonEmptyString,
-    organizationId: Schema.optionalKey(Schema.NonEmptyString),
-    planType: Schema.optionalKey(Schema.NonEmptyString),
-    authMethod: Schema.optionalKey(Schema.String)
-  })
-)
+export const ManagedToken = Schema.Struct({
+  harnessId: ManagedHarnessId,
+  accessToken: Schema.NonEmptyString,
+  organizationId: Schema.optionalKey(Schema.NonEmptyString),
+  planType: Schema.optionalKey(Schema.NonEmptyString),
+  authMethod: Schema.optionalKey(Schema.Literal("apiKey"))
+})
+const decodeToken = Schema.decodeUnknownOption(ManagedToken)
+const isManagedHarness = Schema.is(ManagedHarnessId)
 
 export const managedProject = (
   project: ManagedProject,
@@ -29,6 +35,7 @@ export const managedProject = (
   dataDir: string,
   { deviceId, name: deviceName }: { deviceId: string; name: string }
 ) => {
+  const { id, name, createdAt, folderPath, repoUrl, harnessId = "codex" } = project
   const token = async (rejected?: string) => {
     const url =
       cloud.api() +
@@ -42,26 +49,29 @@ export const managedProject = (
       signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({ rejected })
     })
-    if (!response.ok) throw new HttpFailure(response.status, "Reconnect Codex to use this sandbox")
-    return decodeToken(await response.json())
+    const harness = harnessId === "codex" ? "Codex" : "Claude Code"
+    if (!response.ok)
+      throw new HttpFailure(response.status, `Reconnect ${harness} to use this sandbox`)
+    const result = decodeToken(await response.json().catch(() => undefined))
+    if (result._tag === "None" || result.value.harnessId !== harnessId)
+      throw new HttpFailure(502, `Cloud didn't return a valid ${harness} sign-in`)
+    return result.value
   }
 
   const account = async (binding?: ChatBinding): Promise<HarnessAccountContext> => {
-    if (binding && (binding.harnessId !== "codex" || binding.cwd !== project.folderPath))
-      throw new Error("That chat doesn't belong to this sandbox")
+    const wrongBinding = binding && (binding.harnessId !== harnessId || binding.cwd !== folderPath)
+    if (wrongBinding || harnessId !== "codex")
+      throw new HttpFailure(403, "That chat doesn't belong to this sandbox")
     return codexAccount(join(dataDir, "codex"), project.accountId, token)
   }
 
-  const { id, name, createdAt, folderPath, repoUrl } = project
+  const primaryClaude =
+    harnessId === "claude-code" ? { accountId: project.accountId, token } : undefined
   const validateOpen = (body: unknown) => {
     const { session, project: target } = Object(body)
-    if (
-      !["codex", "claude-code"].includes(stringField(session, "harnessId") ?? "") ||
-      stringField(session, "projectId")?.toLowerCase() !== id.toLowerCase() ||
-      (target &&
-        stringField(session, "harnessId") === "codex" &&
-        stringField(target, "folderPath") !== folderPath)
-    )
+    const sameProject = stringField(session, "projectId")?.toLowerCase() === id.toLowerCase()
+    const wrongFolder = target && stringField(target, "folderPath") !== folderPath
+    if (!isManagedHarness(stringField(session, "harnessId")) || !sameProject || wrongFolder)
       throw new HttpFailure(400, "Choose the project and an available chat on this sandbox")
   }
   const record: Project = {
@@ -101,35 +111,40 @@ export const managedProject = (
       } satisfies ServerInfo & { cloudDeviceId: string }
     }
     if (url.pathname !== "/v1/harnesses" && url.pathname !== "/v1/capabilities") return undefined
-    const requested = url.searchParams.get("harnessId")
+    const requested = url.searchParams.get("harnessId") || harnessId
+    const unavailable = url.pathname === "/v1/harnesses" ? [] : { harnesses: [] }
     if (requested === "claude-code") {
-      const cwd = url.searchParams.get("cwd") ?? folderPath
-      const result = await inspectClaude?.(cwd, url.searchParams.get("sessionId"), (context) =>
-        discoverHarness(url, requested, cwd, async () => context)
+      const cwd = url.searchParams.get("cwd") || folderPath
+      const result = await inspectClaude?.(
+        cwd,
+        url.searchParams.get("sessionId"),
+        (context) => discoverHarness(url, requested, cwd, context),
+        primaryClaude
       )
-      return result ?? (url.pathname === "/v1/harnesses" ? [] : { harnesses: [] })
+      return result ?? unavailable
     }
-    return discoverHarness(url, requested || "codex", folderPath, account)
+    if (requested !== harnessId) return unavailable
+    return discoverHarness(url, requested, folderPath, await account())
   }
   const discoverHarness = async (
     url: URL,
     requested: string,
     cwd: string,
-    signIn: () => Promise<HarnessAccountContext>
+    context: HarnessAccountContext
   ) => {
-    const list = (await Effect.runPromise(runtime.discoverHarnesses)).filter(
-      (h) => h.id === requested && (h.id === "codex" || h.id === "claude-code")
+    const available = (await Effect.runPromise(runtime.discoverHarnesses)).find(
+      (h) => h.id === requested
     )
-    if (url.pathname === "/v1/harnesses") return list
-    const harness = list[0]
-    if (!harness || harness.readiness.state !== "ready") return { harnesses: [] }
+    const harness = available && authenticatedHarness(available, context)
+    if (url.pathname === "/v1/harnesses") return harness ? [harness] : []
+    if (harness?.readiness.state !== "ready") return { harnesses: [] }
     const selections = Object.fromEntries(
       [...url.searchParams].flatMap(([key, value]) =>
         key.startsWith("config.") && key.length > 7 ? [[key.slice(7), value]] : []
       )
     )
     const metadata = await Effect.runPromise(
-      runtime.inspectHarness(harness.id, cwd, await signIn(), selections)
+      runtime.inspectHarness(harness.id, cwd, context, selections)
     )
     return {
       harnesses: [
@@ -139,6 +154,8 @@ export const managedProject = (
           modes: metadata.modes,
           skills: metadata.skills,
           supportsGoals: metadata.supportsGoals,
+          steersAtNextStep: metadata.steersAtNextStep,
+          unappliedConfigSelections: metadata.unappliedConfigSelections,
           supportsSteering: metadata.supportsSteering ?? runtime.steer !== undefined
         }
       ]
@@ -165,13 +182,15 @@ export type ProjectRoutes = Pick<
 export const codexAccount = async (
   path: string,
   accountId: string,
-  token: (rejected?: string) => Promise<ReturnType<typeof decodeToken>>
+  token: (rejected?: string) => Promise<typeof ManagedToken.Type>
 ): Promise<HarnessAccountContext> => {
   await mkdir(path, { recursive: true, mode: 0o700 })
   const initial = await token()
   const profile = { id: accountId, profileKind: "managed" as const }
   if (initial.authMethod === "apiKey")
     return { ...profile, env: { CODEX_HOME: path, OPENAI_API_KEY: initial.accessToken } }
+
+  const initialOAuth = codexOAuth(initial)
   let first = true
   return {
     ...profile,
@@ -180,15 +199,46 @@ export const codexAccount = async (
       token: async (rejected) => {
         const useInitial = first && rejected === undefined
         first = false
-        let current = initial
-        if (!useInitial) current = await token(rejected)
-        if (!current.organizationId) throw new Error("Reconnect Codex to use this sandbox")
-        return {
-          accessToken: current.accessToken,
-          accountId: current.organizationId,
-          ...(current.planType ? { planType: current.planType } : {})
-        }
+        if (useInitial) return initialOAuth
+        return codexOAuth(await token(rejected))
       }
+    }
+  }
+}
+
+const codexOAuth = (current: typeof ManagedToken.Type) => {
+  if (!current.organizationId) throw new HttpFailure(409, "Reconnect Codex to use this sandbox")
+  return {
+    accessToken: current.accessToken,
+    accountId: current.organizationId,
+    ...(current.planType ? { planType: current.planType } : {})
+  }
+}
+
+const authenticatedHarness = (harness: Harness, account: HarnessAccountContext): Harness => {
+  const apiKey = Boolean(account.env?.OPENAI_API_KEY || account.env?.ANTHROPIC_API_KEY)
+  return {
+    ...harness,
+    enabled: true,
+    desiredEnabled: true,
+    auth: {
+      state: "authenticated",
+      activeAccountId: account.id,
+      accounts: [
+        {
+          id: account.id,
+          harnessId: harness.id,
+          profileKind: account.profileKind,
+          label: apiKey ? "API key" : "Codevisor Cloud",
+          ...(apiKey && { authMethod: "apiKey" }),
+          authState: "authenticated",
+          isActive: true,
+          canLogin: false,
+          canLogout: false
+        }
+      ],
+      loginMethods: [],
+      supportsMultipleAccounts: false
     }
   }
 }

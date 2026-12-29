@@ -9,5 +9,5 @@ export {
   type CredentialPointer,
   type SharedTokenBundle
 } from "./shared-credential-types.js"
-export { refreshSharedOAuth } from "./shared-oauth-refresh.js"
+export { refreshSharedOAuth, sharedApiKey, sharedOAuthIdentity } from "./shared-oauth-refresh.js"
 export * from "./shared-account-selection.js"

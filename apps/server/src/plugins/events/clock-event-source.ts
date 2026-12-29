@@ -1,16 +1,10 @@
 import { createHash } from "node:crypto"
 
 import type { CreatePluginEventSubscriptionRequest } from "@codevisor/api"
-
-import { HttpFailure } from "../../server-context.js"
-import type {
-  BuiltinEventSource,
-  BuiltinSourceRun,
-  PreparedSubscription
-} from "./builtin-event-sources.js"
-import { clockDisplay, cronLabel } from "./clock-display.js"
-import { clockEventTypes, clockPlugin } from "./clock-event-types.js"
 import {
+  clockEventTypes,
+  clockPlugin,
+  cronLabel,
   cronSchedule,
   isTimeZone,
   oneShotSchedule,
@@ -18,7 +12,15 @@ import {
   parseLocalTime,
   type ClockSchedule,
   type DueRun
-} from "./clock-schedules.js"
+} from "@codevisor/plugins/events"
+
+import { HttpFailure } from "../../server-context.js"
+import type {
+  BuiltinEventSource,
+  BuiltinSourceRun,
+  PreparedSubscription
+} from "./builtin-event-sources.js"
+import { clockDisplay } from "./clock-display.js"
 import type { EventOccurrence } from "./plugin-event-ingest.js"
 import { sourceKeyOf, type EventSource } from "./plugin-event-source-key.js"
 
@@ -66,10 +68,10 @@ const prepareAt = (clock: ClockRequest): PreparedSubscription =>
 
 const prepareEvery = ({ deps, request, args, timeZone }: ClockRequest): PreparedSubscription => {
   const cron = requireString(args.cron, "cron")
-  requireCron(cron, timeZone)
+  const parsed = requireCron(cron, timeZone)
   return {
     request: { ...request, arguments: { cron, timezone: timeZone, since: iso(deps.now()) } },
-    explained: `${cronLabel(cron, timeZone)} (${timeZone})`
+    explained: `${cronLabel(cron, parsed)} (${timeZone})`
   }
 }
 
@@ -162,9 +164,10 @@ const atTime = (
   return dueAt
 }
 
-const requireCron = (cron: string, timeZone: string): void => {
+const requireCron = (cron: string, timeZone: string) => {
   const parsed = parseCron(cron, timeZone)
   if (typeof parsed === "string") throw badRequest(`cron "${cron}": ${parsed}`)
+  return parsed
 }
 
 const requireTimeZone = (value: unknown): string => {

@@ -31,7 +31,8 @@ extension SessionController {
   }
 
   public var acceptsSends: Bool {
-    sandboxTargetAvailability.map { $0 == .available } ?? true
+    guard !needsSandboxSetup else { return false }
+    return sandboxTargetAvailability.map { $0 == .available } ?? true
   }
 
   var hasPendingSends: Bool {

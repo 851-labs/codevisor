@@ -7,6 +7,7 @@ import { Effect } from "effect"
 
 import type { TurnState } from "./chat-prompts.js"
 import type { PostgresChatRows } from "./postgres-chat-rows.js"
+import { clearDelivery } from "./prompt-delivery.js"
 import { promptQueue, takeSteer, releaseSteers } from "./prompt-rows.js"
 import { appendWithArtifacts } from "./runner-artifacts.js"
 
@@ -29,6 +30,7 @@ export const cloudChatStore = (
       await tx
         .delete(prompt)
         .where(and(eq(prompt.chatId, rows.chatId), eq(prompt.promptId, state.livePromptId)))
+      await clearDelivery(tx, rows.chatId)
       state.livePromptId = null
     })
   })

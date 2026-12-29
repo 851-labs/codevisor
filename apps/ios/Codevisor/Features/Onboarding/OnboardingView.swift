@@ -113,7 +113,7 @@ private struct ConnectMachineStep: View {
   private var cloud: CloudAccountController { environment.cloud }
 
   private var showsLocalNetworkStep: Bool {
-    cloud.state.isSignedIn && environment.needsLocalNetworkChoice
+    cloud.state.isSignedIn && !environment.machines.chatMachines.isEmpty && environment.needsLocalNetworkChoice
   }
 
   var body: some View {
@@ -162,8 +162,8 @@ private struct ConnectMachineStep: View {
         .frame(height: 96)
       OnboardingHero(
         symbol: "lock.icloud",
-        title: "Connect your machines",
-        subtitle: "See and connect to all of your machines from anywhere. End-to-end encrypted."
+        title: "Sign in to Codevisor",
+        subtitle: "Run agents in cloud sandboxes or connect your own machines."
       )
       Spacer(minLength: 0)
     }

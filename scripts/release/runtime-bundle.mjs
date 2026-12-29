@@ -1,5 +1,62 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
+
+export const serverExternals = [
+  "@1password/sdk",
+  "@anthropic-ai/claude-agent-sdk",
+  "@jitl/quickjs-ng-wasmfile-release-sync",
+  "@napi-rs/canvas",
+  "better-sqlite3",
+  "cbor-x",
+  "ffmpeg-static",
+  "imapflow",
+  "jsonc-parser",
+  "node-pty",
+  "pdfjs-dist",
+  "playwright",
+  "quickjs-emscripten",
+  "sharp",
+  "ws"
+]
+
+export const workerEntries = [
+  "packages/agent-runtime/dist/ndjson-worker.js",
+  "packages/files/dist/pdf-preview-worker.js",
+  "packages/automation/dist/browser-pdf-text-worker.js"
+]
+
+export const bundledPlugins = (root) => {
+  const entries = []
+  for (const name of readdirSync(join(root, "plugins"))) {
+    const descriptor = "plugins/" + name + "/server.json"
+    const path = join(root, descriptor)
+    if (!existsSync(path)) continue
+
+    const meta = JSON.parse(readFileSync(path, "utf8"))._meta?.["dev.codevisor/plugin"]
+    if (!meta?.bundled || meta.devOnly) continue
+    const entry = "plugins/" + name + "/" + (meta.entry ?? "dist/main.js")
+    entries.push({ descriptor, entry })
+  }
+  return entries
+}
+
+export const bundledProviders = (root) => ({
+  name: "bundled-providers",
+  setup(builder) {
+    builder.onResolve({ filter: /^@earendil-works\/pi-ai\/providers\/all$/ }, ({ namespace }) => {
+      if (namespace === "bundled-providers") return undefined
+      return { path: "providers", namespace: "bundled-providers" }
+    })
+    builder.onLoad({ filter: /.*/, namespace: "bundled-providers" }, () => ({
+      resolveDir: root,
+      contents: `
+        import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth"
+        export { builtinProviders } from "@earendil-works/pi-ai/providers/all"
+        registerBunOAuthFlows()
+      `
+    }))
+  }
+})
 
 export const workspaceResources = (outdir) => ({
   name: "workspace-resources",

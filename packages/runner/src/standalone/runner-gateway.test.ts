@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { GATEWAY_CHANNEL_TYPE, type Project } from "@codevisor/api"
+import { codevisorToolNames } from "@codevisor/automation/code-execution"
 import type { ChannelPeer, IncomingChannel } from "@codevisor/cloud-client"
 import { HttpFailure } from "@codevisor/machine-routes"
 import { makeLocalCheckouts } from "@codevisor/worktrees"
@@ -55,6 +56,7 @@ const setup = () => {
   const calls: unknown[] = []
   const request: ReturnType<typeof sessionRequest> = async (chat, action, query, body) => {
     calls.push({ chat, action, query, body })
+    if (action === "plugin-events") return { subscriptions: [] }
     if (action === "plugins")
       return [
         {
@@ -171,7 +173,7 @@ const setup = () => {
     channel.onData!({ kind: "end" }, 0)
     return answer.promise
   }
-  return { calls, call }
+  return { calls, call, invoke: tools.invoke }
 }
 
 it("binds remote agent calls to the authenticated machine and rejects arbitrary routes", async () => {
@@ -260,4 +262,25 @@ it("finds enabled sandbox plugins over the paired channel using the local worksp
     result: { result: { items: [{ path: project.id + ".search_models" }] } }
   })
   expect(calls.at(-1)).toMatchObject({ chat: id, action: "plugins", body: { action: "catalog" } })
+})
+
+it("describes every Codevisor operation from the same registry as a normal machine", async () => {
+  const { invoke } = setup()
+  const origin = { machineId: "runner", machineName: "Sandbox", sessionId: id }
+  const signal = new AbortController().signal
+  for (const path of codevisorToolNames()) {
+    expect(await invoke("describe.tool", { path }, origin, signal)).toMatchObject({ name: path })
+  }
+})
+
+it("routes subscriptions through the calling Cloud chat and refuses a forged peer session", async () => {
+  const { invoke, calls, call } = setup()
+  const origin = { machineId: "runner", machineName: "Sandbox", sessionId: id }
+  const signal = new AbortController().signal
+  expect(await invoke("codevisor.events.subscriptions", {}, origin, signal)).toEqual({ items: [] })
+  expect(calls).toEqual([
+    { chat: id, action: "plugin-events", query: "", body: { action: "subscriptions" } }
+  ])
+  expect((await call("events.subscriptions", { sessionId: id })).status).toBe(403)
+  expect(calls).toHaveLength(1)
 })

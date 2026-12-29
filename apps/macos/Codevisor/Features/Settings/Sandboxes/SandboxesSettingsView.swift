@@ -21,8 +21,11 @@ struct SandboxesSettingsView: View {
       } else if model.hasNothingSetUp {
         SandboxEmptyState { sheet = .newProvider }
       } else {
-        Form { SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) }
-          .formStyle(.grouped)
+        Form {
+          SandboxSignInSection(sheet: $sheet)
+          SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting)
+        }
+        .formStyle(.grouped)
       }
     }
     .settingsAddToolbarItem {

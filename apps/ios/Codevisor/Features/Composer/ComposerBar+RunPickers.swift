@@ -27,8 +27,8 @@ extension ComposerBar {
     let machine = environment.machines.machine(for: controller.project.serverId)
     let sandbox = controller.sandboxTarget
     return ComposerRunTargetBar(
-      machineName: sandbox?.profileName ?? machine?.name ?? "Machine",
-      hasOtherMachines: environment.machines.chatMachines.count > 1,
+      machineName: sandbox?.profileName ?? machine?.name ?? "Choose sandbox",
+      showsMachinePicker: environment.machines.chatMachines.count > 1 || environment.cloud.sandboxClient != nil,
       machineIcon: sandbox.map { CodevisorSymbol.sandboxVendor($0.vendorId) }
         ?? Image(systemName: (machine?.icon ?? .fallback).systemImage),
       machines: environment.machines.chatMachines,
@@ -142,6 +142,7 @@ extension ComposerBar {
       preferCloneRunLocation()
     }
     Task {
+      guard environment.machines.availability(for: project.serverId) == .ready else { return }
       await environment.projectList.refreshFromServer(
         serverId: project.serverId,
         client: environment.machines.client(for: project.serverId)

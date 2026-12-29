@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { cronLabel } from "./clock-display.js"
+import { cronLabel } from "./clock-schedule-text.js"
+import { parseCron } from "./clock-schedules.js"
 
 describe("Clock schedule labels", () => {
   it.each([
@@ -24,6 +25,6 @@ describe("Clock schedule labels", () => {
     ["0 9 * 1 *", 'On the cron schedule "0 9 * 1 *"'],
     ["7,19,43 */3 * * *", 'On the cron schedule "7,19,43 */3 * * *"']
   ])("reads %s as %s", (cron, label) => {
-    expect(cronLabel(cron, "America/Los_Angeles")).toBe(label)
+    expect(cronLabel(cron, parseCron(cron, "America/Los_Angeles"))).toBe(label)
   })
 })

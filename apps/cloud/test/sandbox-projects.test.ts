@@ -79,18 +79,28 @@ describe("the account's projects in Codevisor Cloud", () => {
     expect(rows.map((row) => row.sealed).join()).not.toContain("emojis")
   })
 
-  it("takes a project list only from a machine, and only once sandboxes are enabled", async () => {
+  it("keeps client and machine project lists separate and requires consent for both", async () => {
     const session = await devLogin()
     const machine = await connectMachine(session, "mac-studio")
     const upload = { projects: [{ id: "p-1", name: "app" }] }
+    const fromClient = { projects: [{ id: "p-2", name: "Cloud project" }] }
 
+    expect(
+      (await put("/api/sandbox-environment/projects", fromClient, authed(session))).status
+    ).toBe(409)
     expect(
       (await put("/api/sandbox-environment/projects", upload, { "x-api-key": machine.apiKey }))
         .status
     ).toBe(409)
     await agree(session)
-    expect((await put("/api/sandbox-environment/projects", upload, authed(session))).status).toBe(
-      403
+    expect(
+      (await put("/api/sandbox-environment/projects", fromClient, authed(session))).status
+    ).toBe(204)
+    const unsafe = {
+      projects: [{ id: "p-3", name: "Private", repoUrl: "https://token@github.com/org/project" }]
+    }
+    expect((await put("/api/sandbox-environment/projects", unsafe, authed(session))).status).toBe(
+      400
     )
     const status = async () => {
       const response = await call("/api/sandbox-environment", {
@@ -104,6 +114,13 @@ describe("the account's projects in Codevisor Cloud", () => {
         .status
     ).toBe(204)
     expect(await status()).toBe(true)
+    const listed = await call("/api/sandbox-projects", { headers: authed(session) })
+    expect(await listed.json()).toEqual({
+      projects: expect.arrayContaining([
+        { id: "p-1", name: "app", machineId: `cloud:${machine.deviceId}` },
+        { id: "p-2", name: "Cloud project", machineId: "codevisor-cloud" }
+      ])
+    })
   })
 })
 
@@ -141,6 +158,19 @@ describe("a connected agent in Codevisor Cloud's sandboxes", () => {
     expect((await put("/api/sandbox-environment/projects", { projects: [] }, agent)).status).toBe(
       403
     )
+    expect((await put("/api/sandbox-environment/git", { signIns: [] }, agent)).status).toBe(403)
+    expect(
+      (await put("/api/sandbox-environment/sign-ins/codex", { apiKey: "secret" }, agent)).status
+    ).toBe(403)
+    expect(
+      (
+        await put(
+          "/api/sandbox-environment/plugins/github",
+          { catalogId: "dev.codevisor/github" },
+          agent
+        )
+      ).status
+    ).toBe(403)
     expect(
       (
         await put(

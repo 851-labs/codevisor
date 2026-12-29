@@ -27,6 +27,7 @@ struct CloudSandboxSendTests {
     }
     let machines = MachineController(store: InMemoryStore(), projectList: ProjectListModel.fixture())
     machines.cloudProvider = cloud
+    await machines.sandboxSignIns.refresh(using: try #require(cloud.sandboxClient))
     let controller = SessionController(
       project: Project.fromFolder(URL(fileURLWithPath: "/tmp/hello-world"), serverId: "local"),
       configCache: ConfigOptionCache(store: InMemoryStore()),
@@ -49,8 +50,10 @@ struct CloudSandboxSendTests {
     #expect(machines.sandboxProfiles.choices(for: "local").map(\.id) == ["profile-daytona"])
   }
 
-  private nonisolated static func answer(_ method: String, _ path: String) -> String {
+  nonisolated static func answer(_ method: String, _ path: String) -> String {
     switch (method, path) {
+    case ("GET", "/api/sandbox-environment"):
+      #"{"signIns":[{"id":"one","harnessId":"codex","label":"Work","selected":true}],"plugins":[],"gitHosts":[]}"#
     case ("GET", "/api/sandbox-providers"): #"{"providers":[],"capabilities":[]}"#
     case ("GET", "/api/sandbox-accounts"): #"{"accounts":[]}"#
     case ("GET", "/api/sandbox-profiles"):

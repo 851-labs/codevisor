@@ -7,6 +7,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./managed": {
+      "types": "./dist/standalone/standalone-main.d.ts",
+      "import": "./dist/standalone/standalone-main.js"
+    },
     "./standalone": {
       "types": "./dist/standalone/standalone-runner.d.ts",
       "import": "./dist/standalone/standalone-runner.js"

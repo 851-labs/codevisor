@@ -8,6 +8,7 @@ export const machineRouteServices = (services: CodevisorServerServices): Machine
   files: services.files,
   checkouts: services.checkouts,
   terminal: services.terminal,
-  sessionCwd: async (sessionId) => (await run(services.db.getSessionSummary(sessionId))).cwd,
+  sessionCwd: async (sessionId) =>
+    services.sessionCwd?.(sessionId) ?? (await run(services.db.getSessionSummary(sessionId))).cwd,
   ownedBranch: (folder) => folderOwnedBranch(services, folder)
 })

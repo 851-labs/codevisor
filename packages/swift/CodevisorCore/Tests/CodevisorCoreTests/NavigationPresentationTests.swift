@@ -45,10 +45,10 @@ struct NavigationPresentationTests {
     #expect(NavigationPresentation.launch(machines: machines, roster: .verified, hasVisibleContent: false) == .empty)
   }
 
-  @Test("With no machines, onboarding -- unless a cached machine list is still being confirmed")
+  @Test("A verified account with no machines can start in the empty workspace list")
   func noMachines() {
     #expect(NavigationPresentation.launch(machines: [], roster: .none, hasVisibleContent: false) == .onboarding)
-    #expect(NavigationPresentation.launch(machines: [], roster: .verified, hasVisibleContent: false) == .onboarding)
+    #expect(NavigationPresentation.launch(machines: [], roster: .verified, hasVisibleContent: false) == .empty)
     #expect(NavigationPresentation.launch(machines: [], roster: .unverified, hasVisibleContent: false) == .loading)
   }
 

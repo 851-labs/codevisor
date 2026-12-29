@@ -80,10 +80,6 @@ extension WorkspaceScreen {
 
   func setUpDraftIfNeeded() {
     guard isDraft, draftController == nil else { return }
-    guard !environment.machines.allMachines.isEmpty else {
-      IOSNavigationDiagnostics.record("workspace.draftSetup.skipped", "reason=no-machines")
-      return
-    }
     IOSNavigationDiagnostics.record("workspace.draftSetup", "server=\(resolvedServerId)")
     let project =
       draftProjectCandidate
@@ -105,6 +101,9 @@ extension WorkspaceScreen {
         projectList: environment.projectList, workspaces: environment.workspaces)
       guard let controller else { return }
       ChatControllerCache.shared.reregister(controller, from: previous, to: relocated)
+      controller.onAgentSessionCreated = { [weak projectList = environment.projectList] id in
+        projectList?.setAgentSessionId(id, for: relocated.id, serverId: relocated.serverId)
+      }
     }
     controller.onFirstSend = { [weak controller] submittedText in
       guard let controller else { return }
@@ -114,19 +113,15 @@ extension WorkspaceScreen {
   }
 
   var rememberedSandboxTarget: SandboxTarget? {
-    guard isDraft, serverId == nil, let controller = draftController,
-      controller.sandboxTarget == nil, !controller.hasAcceptedFirstSend, !controller.isSubmitting,
-      let profileId = environment.composerDefaults.lastNewWorkspaceSandboxProfileId
-    else { return nil }
-    return environment.machines.sandboxProfiles.choices(for: controller.project.serverId)
-      .first { $0.id == profileId }?.target
+    guard isDraft, serverId == nil || environment.machines.requiresCloudSandbox else { return nil }
+    return draftController?.initialSandboxTarget
   }
 
   private func adoptSession(
     for controller: SessionController,
     submittedText: String
   ) {
-    guard let project = resolvedProject else { return }
+    let project = controller.project
     onDraftWillStart?()
     let session = startSession(for: controller, in: project, submittedText: submittedText)
     let workspace = draftWorkspace(for: session, in: project, awaitsOwnCheckout: controller.awaitsOwnCheckout)

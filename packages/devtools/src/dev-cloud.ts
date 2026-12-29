@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn, type StdioOptions } from "node:child_process"
-import { openSync } from "node:fs"
+import { randomBytes } from "node:crypto"
+import { mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
@@ -170,12 +171,29 @@ function spawnRealtime(options: CloudDevOptions): ChildProcess {
   )
 }
 
+export function devSandboxKey(directory: string, configured?: string): string {
+  if (configured) return configured
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const path = join(directory, "sandbox-secrets.key")
+  try {
+    writeFileSync(path, "1:" + randomBytes(32).toString("base64url"), { flag: "wx", mode: 0o600 })
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+  }
+  return readFileSync(path, "utf8").trim()
+}
+
 function spawnCloudServer(
   options: CloudDevOptions,
   database: CloudDevDatabase
 ): Array<ChildProcess> {
   const { cloud, repoRoot, stdio } = options
   const appDirectory = join(repoRoot, "apps/cloud")
+  const variables = wranglerVariables(cloud.cloudExtraVariables)
+  const key = devSandboxKey(
+    cloud.cloudPersistPath,
+    variables.SANDBOX_SECRETS_KEY ?? process.env.SANDBOX_SECRETS_KEY
+  )
   const watcher = options.watch
     ? [
         spawn("bun", ["run", "build:server", "--watch", "--no-clear-screen"], {
@@ -191,7 +209,8 @@ function spawnCloudServer(
       cwd: appDirectory,
       env: {
         ...process.env,
-        ...wranglerVariables(cloud.cloudExtraVariables),
+        ...variables,
+        SANDBOX_SECRETS_KEY: key,
         CLOUD_DATABASE_URL: database.connectionString,
         PUBLIC_BASE_URL: cloud.cloudUrl,
         INSTANCE_NAME: `Codevisor Cloud (${options.worktreeName})`,

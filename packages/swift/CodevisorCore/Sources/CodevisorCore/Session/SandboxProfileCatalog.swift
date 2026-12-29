@@ -37,6 +37,7 @@ public enum SandboxHostConnection: Sendable {
 
 public struct SandboxProfilesLoadKey: Equatable, Sendable {
   let composerId: String
+  let hasCloudClient: Bool
   let machineAvailabilities: [String: ServerAvailability]
   let machineServerIds: [String: String?]
   let revision: Int
@@ -53,6 +54,12 @@ public final class SandboxProfileCatalog {
 
   public init() {}
 
+  func reset() {
+    targets = []
+    answersByComposer = [:]
+    checkingByComposer = [:]
+  }
+
   public func choices(for composerId: String) -> [SandboxProfileChoice] {
     targets.map { SandboxProfileChoice(target: $0, availability: availability(of: $0.profileId, for: composerId)) }
   }
@@ -67,7 +74,7 @@ public final class SandboxProfileCatalog {
     from composer: any SandboxClienting,
     host: (String) -> SandboxHostConnection
   ) async {
-    guard let loaded = await Self.targets(from: composer) else { return }
+    guard let loaded = await Self.targets(from: composer), !Task.isCancelled else { return }
     targets = loaded
 
     let checks = Self.availabilityChecks(for: loaded, composer: composer, host: host)
@@ -80,6 +87,7 @@ public final class SandboxProfileCatalog {
         group.addTask { (check.profileIds, await Self.availability(from: check.client)) }
       }
       for await (profileIds, answer) in group {
+        guard !Task.isCancelled else { return }
         record(answer, for: profileIds, composerId: composerId)
       }
     }

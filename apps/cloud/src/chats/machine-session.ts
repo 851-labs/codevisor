@@ -18,6 +18,9 @@ import { Schema } from "effect"
 
 import type { AuthenticatedMachine } from "../machine-auth.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
+import { CLOUD_CREATOR } from "../sandboxes/manager.js"
+import { parseStoredSandbox } from "../sandboxes/records.js"
+import { pinnedRunnerHarness, type RunnerHarness } from "../sandboxes/runner-setup.js"
 import { attentionSummary } from "./chat-attention.js"
 import { chatPage } from "./chat-read-routes.js"
 import type { ChatValues } from "./chat-unit.js"
@@ -29,9 +32,25 @@ export interface SessionAccess extends AuthenticatedMachine {
   readonly cipher: ChatCipher
 }
 
-export const assignedWorkspace = async (tx: CloudQueries, userId: string, deviceId: string) => {
-  const [workspace] = await tx
-    .select({ id: runnerWorkspace.id, record: sandboxRecord.record })
+export interface WorkspaceRunner {
+  readonly harnessId: RunnerHarness
+  readonly accountId: string
+}
+
+interface AssignedWorkspace {
+  readonly id: string
+  readonly sandboxId: string
+  readonly record: string
+}
+
+export const assignedWorkspace = async (
+  tx: CloudQueries,
+  userId: string,
+  deviceId: string,
+  workspaceId?: string
+): Promise<AssignedWorkspace | undefined> => {
+  const query = tx
+    .select({ id: runnerWorkspace.id, sandboxId: sandboxRecord.id, record: sandboxRecord.record })
     .from(runnerWorkspace)
     .innerJoin(
       sandboxRecord,
@@ -40,14 +59,34 @@ export const assignedWorkspace = async (tx: CloudQueries, userId: string, device
     .where(
       and(
         eq(runnerWorkspace.userId, userId),
+        workspaceId === undefined ? undefined : eq(runnerWorkspace.id, workspaceId),
         sql`${sandboxRecord.record}::jsonb->>'deviceId' = ${deviceId}`
       )
     )
-  return workspace
+  if (workspaceId !== undefined) return (await query.for("share"))[0]
+  return (await query)[0]
 }
 
-const workspaceForMachine = async (tx: CloudQueries, userId: string, deviceId: string) =>
-  (await assignedWorkspace(tx, userId, deviceId))?.id
+export const workspaceRunner = (
+  workspace: AssignedWorkspace | undefined,
+  projectId: string
+): WorkspaceRunner | undefined => {
+  if (!workspace) return undefined
+  const sandbox = parseStoredSandbox(workspace.record)
+  if (!sandbox.runner) return undefined
+
+  const running =
+    sandbox.id === workspace.sandboxId &&
+    sandbox.workspaceId === workspace.id &&
+    sandbox.createdOn === CLOUD_CREATOR &&
+    sandbox.state === "ready" &&
+    !sandbox.cancelled &&
+    sandbox.power !== "paused" &&
+    !sandbox.replacingDevice &&
+    (sandbox.remoteProjectId ?? sandbox.runner.projectId).toLowerCase() === projectId.toLowerCase()
+  if (!running) return undefined
+  return { harnessId: pinnedRunnerHarness(sandbox), accountId: sandbox.runner.accountId }
+}
 
 const createIfMissing = async (
   tx: CloudQueries,
@@ -61,21 +100,25 @@ const createIfMissing = async (
   }
   if (!project) return undefined
   if (!project.folderPath || !session.projectId) throw new SandboxFailure(400, "Choose a project")
-  const workspaceId = await workspaceForMachine(tx, userId, deviceId)
-  if (workspaceId && session.harnessId !== "codex") return undefined
+
+  const workspace = await assignedWorkspace(tx, userId, deviceId)
+  const runner = workspaceRunner(workspace, session.projectId)
+  if (workspace && session.harnessId !== runner?.harnessId) return undefined
+
   const summary: SessionSummary = {
     id: chatId,
     serverId: deviceId,
     projectId: session.projectId,
     harnessId: session.harnessId,
+    ...(runner?.harnessId === "claude-code" && { harnessAccountId: runner.accountId }),
     title: session.title ?? "New Chat",
     configSelections: session.configSelections,
     origin: session.origin ?? "codevisor",
-    workspaceId: session.workspaceId,
+    workspaceId: workspace?.id ?? session.workspaceId,
     worktreeName: session.worktreeName,
     createdAt: session.createdAt ?? new Date().toISOString()
   }
-  return insertSession(tx, access, summary, project.folderPath, workspaceId)
+  return insertSession(tx, access, summary, project.folderPath, workspace?.id)
 }
 
 export const insertSession = async (
@@ -294,7 +337,7 @@ export const workspaceName = ({ values, session }: LoadedSession) => ({
 
 const projectSessions = async (tx: CloudQueries, access: SessionAccess) => {
   const { userId, deviceId, chatId: projectId } = access
-  const workspaceId = await workspaceForMachine(tx, userId, deviceId)
+  const workspaceId = (await assignedWorkspace(tx, userId, deviceId))?.id
   if (!workspaceId) return []
   const chats = await tx
     .select()

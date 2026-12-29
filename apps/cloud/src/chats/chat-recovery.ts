@@ -13,6 +13,7 @@ import { dispatchNextPrompt, openPrompt, type PromptCommand } from "./chat-promp
 import { renderTouchedItems } from "./chat-render.js"
 import { cloudChatStore } from "./cloud-chat-store.js"
 import { decodeChatValues, postgresChatRows } from "./postgres-chat-rows.js"
+import { stagePrompt } from "./prompt-delivery.js"
 
 type Chat = typeof schema.cloudChat.$inferSelect
 
@@ -198,7 +199,10 @@ export const transferChat = async (tx: CloudQueries, cipher: ChatCipher, move: T
       }
     )
   }
-  if (resume) state.livePromptId = resume.promptId
+  if (resume) {
+    state.livePromptId = resume.promptId
+    await stagePrompt(tx, cipher, chatId, resume)
+  }
   const command =
     resume ?? (await Effect.runPromise(dispatchNextPrompt(tx, cipher, rows, state, deviceId)))
   await Effect.runPromise(renderTouchedItems(tx, cipher, rows))

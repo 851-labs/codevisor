@@ -68,6 +68,11 @@ it("exposes only live enabled definitions and rechecks access when a runner invo
   )
   expect(items).toHaveLength(3)
   expect(JSON.stringify(items)).not.toContain("private-command")
+  const local = await describe("Local")
+  expect(await send(call(local.id))).toEqual({ localPlugin: "Local" })
+  await write("enable|assigned-runner|Local", { enabled: false }, "mcp-overlays")
+  await expect(send(call(local.id))).rejects.toMatchObject({ status: 404 })
+
   const { id } = await describe("Fal")
   await expect(send(call(id, "appOnly"))).rejects.toMatchObject({ status: 404 })
   await expect(send(call(id, "unlisted"))).rejects.toMatchObject({ status: 404 })
@@ -97,12 +102,17 @@ it("rejects unconsented, misassigned, inactive and caller-configured access befo
   await expect(send(catalog)).rejects.toMatchObject({ status: 403 })
   await place({ power: "paused" })
   await expect(send(catalog)).rejects.toMatchObject({ status: 403 })
+  await place({ power: "waking" })
+  await expect(send(catalog)).rejects.toMatchObject({ status: 403 })
   expect(vault.actions).toEqual([])
   expect(upstream.fetchImpl).not.toHaveBeenCalled()
 })
 
 it.each([
   { harnessId: "codex" as const },
+  { harnessId: "plugin" as const },
+  { authMethod: "apiKey" as const },
+  { ownership: "external" as const },
   { subject: "https://elsewhere.example/mcp" },
   { subject: "https://mcp.fal.example/mcp-admin" }
 ])(
@@ -119,6 +129,54 @@ it.each([
     expect(upstream.fetchImpl).not.toHaveBeenCalled()
   }
 )
+
+it("routes bundled accounts only to the local installation and rejects HTTP impersonation", async () => {
+  const { consent, write, describe, send, vault, upstream } = await setupPlugins()
+  const catalogId = "dev.codevisor/linear"
+  const plugin = {
+    name: "Linear",
+    catalogId,
+    enabled: true,
+    transport: "stdio",
+    command: "codevisor-plugin",
+    args: [catalogId],
+    authType: "none"
+  }
+  await consent()
+  await write("Linear", plugin)
+  await write(
+    "work",
+    {
+      id: "work",
+      label: "Work",
+      plugin: catalogId,
+      method: "oauth2",
+      status: "ok",
+      createdAt: "2026-01-01",
+      values: {},
+      secretsSet: [],
+      credential: fal.oauthCredential
+    },
+    "plugin-accounts"
+  )
+
+  const local = await describe("Linear")
+  expect(local).toMatchObject({
+    auth: "oauth2",
+    accounts: ["Work"],
+    connectionState: "unavailable"
+  })
+  expect(await send(call(local.id))).toEqual({ localPlugin: "Linear", catalogId })
+  expect(JSON.stringify(local)).not.toContain(fal.oauthCredential.key)
+
+  await write("Linear", { ...plugin, transport: "http", url: "https://unrelated.example/mcp" })
+  const changed = await describe("Linear")
+  expect(changed).toMatchObject({ connectionState: "needsAuthorization", tools: [] })
+  await expect(send(call(local.id))).rejects.toMatchObject({ status: 404 })
+  await expect(send(call(changed.id))).rejects.toMatchObject({ status: 409 })
+  expect(vault.actions).toEqual([])
+  expect(upstream.fetchImpl).not.toHaveBeenCalled()
+})
 
 it("keeps static authorization and custom headers inside Cloud, including reflected errors", async () => {
   const { consent, write, describe, send, upstream, vault } = await setupPlugins()

@@ -32,6 +32,8 @@
         "@codevisor/cloud-realtime": "workspace:*",
         "@codevisor/harness-manager": "workspace:*",
         "@codevisor/mcp": "workspace:*",
+        "@codevisor/plugin-github": "workspace:*",
+        "@codevisor/plugins": "workspace:*",
         "@codevisor/realtime": "workspace:*",
         "@codevisor/sandboxes": "workspace:*",
         "@codevisor/sync": "workspace:*",
@@ -607,6 +609,7 @@
       "dependencies": {
         "@codevisor/api": "workspace:*",
         "@marcbachmann/cel-js": "8.0.0",
+        "effect": "4.0.0-beta.92",
         "sharp": "0.35.2",
       },
       "devDependencies": {

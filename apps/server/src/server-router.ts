@@ -90,6 +90,7 @@ export const handleRequest = async (
 
     const firstAuthorizedRoute = firstAuthorizedRouteFor(route)
     await authorize(services.db, config, request)
+    if (await services.cloudSessions?.request(request, response, url)) return
     if (firstAuthorizedRoute !== undefined) return firstAuthorizedRoute(route)
     await refuseAgentVerbOnBot(services, request, url)
 

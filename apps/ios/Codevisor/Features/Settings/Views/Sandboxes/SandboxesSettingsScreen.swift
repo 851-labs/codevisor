@@ -22,9 +22,11 @@ struct SandboxesSettingsScreen: View {
   var body: some View {
     List {
       if !model.hasNothingSetUp && !model.needsEnabling {
+        SandboxSignInSection(sheet: $sheet)
         SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) {
           navigate(.push(.editProfile(profileId: $0.id)))
         }
+        SandboxIntegrationsSection(sheet: $sheet)
       }
     }
     .environment(\.defaultMinListRowHeight, SandboxProviderTitleRow.height)
@@ -32,7 +34,7 @@ struct SandboxesSettingsScreen: View {
       if model.needsEnabling {
         SandboxEnableScreen(model: model, client: client)
       } else if model.hasNothingSetUp {
-        SandboxEmptyState()
+        SandboxEmptyState { sheet = .newProvider }
       }
     }
     .navigationTitle("Sandboxes")

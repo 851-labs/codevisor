@@ -12,6 +12,8 @@ import {
 import type { CatalogServer, makeMcpGateway } from "./mcp-gateway.js"
 import type { McpManagerCore } from "./mcp-manager-core.js"
 import type { McpManager } from "./mcp-manager-types.js"
+import { withAccountArguments } from "./mcp-plugin-accounts.js"
+import { toolVisibleTo } from "./mcp-plugin-apps.js"
 import { encryptSecrets, type StoredSecrets } from "./mcp-secret-store.js"
 import {
   connectionSecretsSignature,
@@ -306,16 +308,19 @@ export const makeMcpServerOperations = (
     }
   }
 
-  const tools: McpManager["tools"] = async (id) => {
+  const tools: McpManager["tools"] = async (id, audience) => {
     await builtinsReady
     let pairs: Awaited<ReturnType<typeof allTools>>
     if (id === undefined) {
       pairs = await allTools()
     } else {
       const selected: CatalogServer = await record(id)
-      pairs = (automationProviders.get(id)?.tools ?? (await connectUpstream(id)).tools).map(
-        (tool) => ({ server: selected, tool })
-      )
+      let listed = automationProviders.get(id)?.tools ?? (await connectUpstream(id)).tools
+      if (audience) {
+        const visible = listed.filter((tool) => toolVisibleTo(tool, audience))
+        listed = await withAccountArguments(config.accounts, selected, visible)
+      }
+      pairs = listed.map((tool) => ({ server: selected, tool }))
     }
     return pairs.map(({ server, tool }) => ({
       serverId: server.id,

@@ -132,6 +132,7 @@ extension SessionController {
   private func acceptFirstSend(_ prompt: String) {
     guard !hasSentFirst else { return }
 
+    if usesSandboxSignIns { selectedHarnessId = sandboxHarnessId }
     adoptProvisionalRunTarget()
     firstSendSelections = rememberedConfigValues
     hasSentFirst = true
@@ -253,11 +254,12 @@ extension SessionController {
 
   private func adoptProvisionalRunTarget() {
     guard project.isRunTargetPlaceholder else { return }
-    project = provisionalCloneProject() ?? .scratchAwaitingFolder(serverId: project.serverId)
+    project = sandboxProject ?? provisionalCloneProject() ?? .scratchAwaitingFolder(serverId: project.serverId)
+    sandboxProject = nil
   }
 
   private func createAwaitedScratchFolder() async -> String? {
-    guard project.awaitsScratchFolder else { return nil }
+    guard project.awaitsScratchFolder, !sandboxRunsInCloud else { return nil }
     guard let serverClient else {
       return "Starting a chat needs the Codevisor server. Start it and try again."
     }

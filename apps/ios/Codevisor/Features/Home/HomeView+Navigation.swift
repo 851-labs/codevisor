@@ -109,7 +109,40 @@ extension HomeView {
     return project.name
   }
 
-  var noMachineState: some View {
+  @ViewBuilder var noMachineState: some View {
+    if canUseCloudSandboxes {
+      cloudStart
+    } else {
+      signedOutStart
+    }
+  }
+
+  private var cloudStart: some View {
+    let serverId = environment.defaultComposerServerId
+    let hasProfiles = !machines.sandboxProfiles.choices(for: serverId).isEmpty
+    return ContentUnavailableView {
+      Label("Start a Chat", systemImage: "shippingbox")
+    } description: {
+      Text("Run an agent in a cloud sandbox or connect your own machine.")
+    } actions: {
+      if hasProfiles {
+        Button("New Chat") { presentNewChat() }
+          .buttonStyle(.borderedProminent)
+      } else {
+        Button("Set Up a Sandbox") { presentedSettingsDestination = .section("sandboxes") }
+          .buttonStyle(.borderedProminent)
+      }
+      Button("Connect a Machine") {
+        onboardingStart = .connect
+        onboardingDismissed = false
+      }
+    }
+    .task(id: machines.sandboxProfilesLoadKey(composerId: serverId)) {
+      await environment.loadSandboxProfiles(onMachine: serverId)
+    }
+  }
+
+  private var signedOutStart: some View {
     ContentUnavailableView {
       Label {
         Text("No Machine Connected")
@@ -119,13 +152,13 @@ extension HomeView {
           .foregroundStyle(.tertiary)
       }
     } description: {
-      Text("Codevisor runs coding agents on your own Mac or Linux machine and streams them here.")
+      Text("Sign in to use cloud sandboxes or connect a Mac or Linux machine.")
     } actions: {
       Button {
         onboardingStart = .connect
         onboardingDismissed = false
       } label: {
-        Text("Connect a Machine")
+        Text("Sign In")
           .font(.body.weight(.semibold))
           .foregroundStyle(.white)
           .padding(.horizontal, 14)

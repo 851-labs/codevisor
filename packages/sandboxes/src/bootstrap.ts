@@ -71,6 +71,7 @@ export const bootstrapMachine = async (
 }
 
 export interface SandboxRelease {
+  readonly managedServer?: true
   readonly runnerArchiveBase?: string
   readonly linuxServerVersion?: string | undefined
   readonly archive?: WindowsArchive
@@ -113,7 +114,12 @@ export const resolveSandboxRelease = async (
 }
 
 const runnerArchive = (release: SandboxRelease, enabled: boolean | undefined) =>
-  enabled && release.runnerArchiveBase ? { runnerArchiveBase: release.runnerArchiveBase } : {}
+  enabled && release.runnerArchiveBase
+    ? {
+        runnerArchiveBase: release.runnerArchiveBase,
+        ...(release.managedServer && { managedServer: true as const })
+      }
+    : {}
 
 export const installWindowsMachine = async (
   provider: SandboxProvider,

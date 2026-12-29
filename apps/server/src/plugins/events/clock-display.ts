@@ -1,21 +1,18 @@
+import { cronLabel, parseCron } from "@codevisor/plugins/events"
+
 import type { SubscriptionDisplay } from "./builtin-event-sources.js"
-import { describeCron } from "./clock-schedule-text.js"
-import { parseCron } from "./clock-schedules.js"
 import type { EventSource } from "./plugin-event-source-key.js"
 
 export const clockDisplay = (source: EventSource): SubscriptionDisplay => {
   const args = source.arguments
   const timeZone = String(args.timezone)
-  if (source.eventName === "every") return { label: cronLabel(String(args.cron), timeZone) }
+  if (source.eventName === "every") {
+    const expression = String(args.cron)
+    return { label: cronLabel(expression, parseCron(expression, timeZone)) }
+  }
 
   const dueAt = String(args.dueAt)
   return { label: oneShotLabel(Date.parse(dueAt), timeZone), firesAt: dueAt }
-}
-
-export const cronLabel = (expression: string, timeZone: string): string => {
-  const cron = parseCron(expression, timeZone)
-  const described = typeof cron === "string" ? undefined : describeCron(cron)
-  return described ?? `On the cron schedule "${expression}"`
 }
 
 export const oneShotLabel = (time: number, timeZone: string): string =>

@@ -9,6 +9,32 @@ import Testing
 @MainActor
 @Suite("Sending to a chat whose sandbox is paused", .timeLimit(.minutes(1)))
 struct SessionControllerSandboxWakeTests {
+  @Test("A Cloud-only account keeps saved history and wakes the chat once even if profiles fail to load")
+  func returnToCloudChat() async throws {
+    let fixture = try WakeFixture(cloudOnly: true)
+    defer { fixture.tearDown() }
+    #expect(fixture.machines.chatMachines.isEmpty)
+    await fixture.machines.loadSandboxMachineProfiles()
+    try #require(fixture.controller.sandboxPower == .paused)
+    fixture.chat.openSessionFailure = .httpStatus(503, "unreachable")
+    await fixture.controller.connectIfNeeded()
+    #expect(fixture.userTexts() == ["saved"])
+
+    fixture.controller.composerText = "continue"
+    await fixture.controller.send()
+    await fixture.owner.wakes.cancellableWait()
+    #expect(fixture.chat.promptedTexts.isEmpty)
+    fixture.chat.openSessionFailure = nil
+    fixture.comeOnline()
+    fixture.finishWake()
+    await fixture.machines.loadSandboxMachineProfiles()
+    await fixture.chat.promptRequests.cancellableWait()
+    await awaitObserved { !fixture.controller.hasUnsentMessages }
+    #expect(fixture.owner.wokenIds == ["sbx"])
+    #expect(fixture.chat.promptedTexts == ["continue"])
+    #expect(fixture.userTexts().first == "fresh")
+  }
+
   @Test("Both bot and chat sends wake a paused sandbox and deliver once", arguments: [false, true], [false, true])
   func sendFromAWindowThatNeverConnected(bot: Bool, hasPowerState: Bool) async throws {
     let fixture = try WakeFixture()
@@ -202,14 +228,21 @@ private final class WakeFixture {
   let controller: SessionController
   let cacheFixture: ClientCacheFixture
 
-  init() throws {
-    machines = MachineController(
-      store: InMemoryStore(), projectList: ProjectListModel.fixture(), clientFactory: { [owner] _ in owner })
-    provider = signIn(machines, machines: [ownerMachine, sandbox])
+  init(cloudOnly: Bool = false) throws {
+    if cloudOnly {
+      machines = MachineController(store: InMemoryStore(), projectList: ProjectListModel.fixture())
+      provider = signIn(machines, machines: [sandbox])
+      provider.sandboxClient = owner.cloudClient
+    } else {
+      machines = MachineController(
+        store: InMemoryStore(), projectList: ProjectListModel.fixture(), clientFactory: { [owner] _ in owner })
+      provider = signIn(machines, machines: [ownerMachine, sandbox])
+    }
     provider.cloudMachines = provider.cloudMachines.map { machine in
       guard machine.deviceId == "sandbox" else { return machine }
       var marked = machine
-      marked.ephemeral = CloudEphemeralOrigin(provider: "modal", ownerDeviceId: "owner")
+      marked.ephemeral = CloudEphemeralOrigin(
+        provider: "modal", ownerDeviceId: cloudOnly ? CloudSandboxClient.ownerDeviceId : "owner")
       marked.online = false
       return marked
     }
@@ -294,6 +327,26 @@ private final class WakeOwnerFakeServerClient: CodevisorServerClienting, @unchec
   let wakes = TestSignal()
 
   var wokenIds: [String] { lock.withLock { _wokenIds } }
+
+  var cloudClient: CloudSandboxClient {
+    CloudSandboxClient { [self] method, path, _ in
+      switch (method, path) {
+      case ("POST", "/api/sandboxes/sbx/wake"):
+        _ = try await wakeSandbox(id: "sbx")
+      case ("GET", "/api/sandboxes"), ("GET", "/api/sandboxes/sbx"):
+        break
+      default:
+        return (Data(), 503)
+      }
+      var box = [
+        "id": "sbx", "provider": "modal", "name": "Modal", "deviceId": "sandbox",
+        "state": "ready", "createdOn": CloudSandboxClient.ownerDeviceId,
+      ]
+      box["power"] = power
+      let data = path == "/api/sandboxes" ? try JSONEncoder().encode([box]) : try JSONEncoder().encode(box)
+      return (data, 200)
+    }
+  }
 
   var power: String? {
     get { lock.withLock { _power } }

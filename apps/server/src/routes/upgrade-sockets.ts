@@ -186,6 +186,10 @@ const streamEvents = (
   webSocket: WebSocket,
   subjectId: string | undefined
 ): void => {
+  const cloud = services.cloudSessions
+  if (cloud && subjectId !== undefined)
+    return cloud.events(subjectId, numberSearchParam(url, "since"), webSocket)
+  if (cloud?.shellEvents) return cloud.shellEvents(numberSearchParam(url, "since"), webSocket)
   void attachEventSocket(
     services.db,
     fanout,

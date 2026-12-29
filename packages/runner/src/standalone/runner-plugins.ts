@@ -1,3 +1,4 @@
+import type { McpTool } from "@codevisor/api"
 import { shapedCodevisorAnswer } from "@codevisor/automation/code-execution"
 import { searchGatewayCatalog } from "@codevisor/mcp/gateway-core"
 import {
@@ -31,28 +32,20 @@ const plugin = z.object({
 
 type Plugin = z.infer<typeof plugin>
 
-export type PairedPluginCall = (
-  path: string,
-  args: unknown,
-  signal?: AbortSignal
-) => Promise<unknown>
+export interface LocalPlugin {
+  readonly tools: ReadonlyArray<McpTool>
+  readonly call: (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>
+}
 
-const remoteTool = z.object({
-  serverId: z.uuid(),
-  serverName: z.string(),
-  name: z.string(),
-  description: z.string().optional(),
-  title: z.string().optional(),
-  inputSchema: z.object({ type: z.literal("object") }).passthrough()
-})
-const remotePlugin = z.object({
-  name: z.string(),
-  ready: z.literal(true),
-  enabled: z.literal(true),
-  toolDetails: z.array(remoteTool)
-})
+export type LocalPluginSource = (
+  chatId: string,
+  name: string,
+  catalogId?: string
+) => Promise<LocalPlugin>
+const workerPlugin = z.strictObject({ localPlugin: z.string(), catalogId: z.string().optional() })
 
 export interface RunnerPlugins {
+  readonly artifacts: SandboxArtifactCollector
   readonly invoke: (path: string, args: unknown, signal?: AbortSignal) => Promise<unknown>
   readonly tools: (
     signal?: AbortSignal
@@ -76,7 +69,7 @@ export const runnerPlugins = (
   request: ReturnType<typeof sessionRequest>,
   chatId: string,
   persistence?: SandboxArtifactPersistence,
-  paired?: PairedPluginCall
+  installed?: LocalPluginSource
 ): RunnerPlugins => {
   const artifacts: SandboxArtifactCollector = {
     content: [],
@@ -91,22 +84,16 @@ export const runnerPlugins = (
     return response
   }
 
-  const onPeer = async (name: string, signal?: AbortSignal) => {
-    if (!paired) throw new Error("Connect a machine with " + name + " installed")
-    const response = await paired("codevisor.plugins.describe", { plugin: name }, signal)
-    const remote = remotePlugin.parse(response)
-    if (remote.name !== name) throw new Error("Plugin identity mismatch")
-    return remote.toolDetails.filter((tool) => tool.serverName === name)
-  }
   const resolve = async (server: Plugin, signal?: AbortSignal): Promise<Plugin> => {
-    if (!paired || server.connectionState !== "unavailable") return server
+    if (!installed || server.transport !== "stdio" || server.connectionState !== "unavailable")
+      return server
     try {
-      const remote = await onPeer(server.name, signal)
-      const tools = remote
+      const local = await installed(chatId, server.name, server.catalogId)
+      const tools = local.tools
         .map(({ serverId: _id, serverName: _server, ...tool }) => tool)
         .filter(isSpecType.Tool)
       if (!tools.length) return server
-      return { ...server, tools, connectionState: "connected", detail: "Runs on a paired machine" }
+      return { ...server, tools, connectionState: "connected", detail: "Runs on this sandbox" }
     } catch {
       signal?.throwIfAborted()
       return server
@@ -154,11 +141,13 @@ export const runnerPlugins = (
       default: {
         const target = requireTool(path)
         const result = await send({ action: "call", ...target, arguments: input }, signal)
-        if (isPaired(result)) {
-          const remote = await onPeer(result.pairedPlugin, signal)
-          const match = remote.find((tool) => tool.name === target.tool)
-          if (!paired || !match) throw new Error("No such paired plugin tool")
-          return paired(match.serverId + "." + match.name, input, signal)
+        const grant = workerPlugin.safeParse(result)
+        if (grant.success) {
+          if (!installed) throw new Error("Local plugins unavailable")
+          const local = await installed(chatId, grant.data.localPlugin, grant.data.catalogId)
+          if (!local.tools.some((tool) => tool.name === target.tool))
+            throw new Error("No such model-visible tool")
+          return local.call(target.tool, input, signal)
         }
         if (!isCallToolResult(result)) throw new Error("Invalid plugin result")
         return sandboxSuccessfulToolResult(result, artifacts, path)
@@ -166,11 +155,8 @@ export const runnerPlugins = (
     }
   }
 
-  return { invoke, tools, content: () => artifacts.content }
+  return { invoke, tools, artifacts, content: () => artifacts.content }
 }
-
-const isPaired = (result: unknown): result is { pairedPlugin: string } =>
-  z.strictObject({ pairedPlugin: z.string() }).safeParse(result).success
 
 const toolPath = (path: string) => {
   const separator = path.indexOf(".")

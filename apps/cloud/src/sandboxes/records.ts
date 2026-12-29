@@ -9,7 +9,9 @@ const StoredSandbox = Schema.Struct({
   runner: Schema.optional(
     Schema.Struct({
       projectId: Schema.String,
+      harnessId: Schema.optionalKey(Schema.Literals(["codex", "claude-code"])),
       accountId: Schema.String,
+      managedServer: Schema.optionalKey(Schema.Literal(true)),
       archiveBase: Schema.NonEmptyString
     })
   ),

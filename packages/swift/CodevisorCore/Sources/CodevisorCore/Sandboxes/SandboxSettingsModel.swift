@@ -15,8 +15,13 @@ public final class SandboxSettingsModel {
   public static let statement = "Sandboxes run from Codevisor Cloud, which keeps your keys and sign-ins."
 
   public private(set) var vendors = ServerSandboxVendors()
-  public private(set) var providers: [ServerSandboxProvider] = []
-  public private(set) var profiles: [ServerSandboxProfile] = []
+  @ObservationIgnored var onCatalogChanged: (() -> Void)?
+  public private(set) var providers: [ServerSandboxProvider] = [] {
+    didSet { if providers != oldValue { onCatalogChanged?() } }
+  }
+  public private(set) var profiles: [ServerSandboxProfile] = [] {
+    didSet { if profiles != oldValue { onCatalogChanged?() } }
+  }
   public private(set) var backupFailures: [ServerSandbox] = []
   public private(set) var hosts: [SandboxHost] = []
   public private(set) var hasLoaded = false
@@ -31,18 +36,31 @@ public final class SandboxSettingsModel {
 
   public init() {}
 
+  func reset() {
+    consent = nil
+    providers = []
+    profiles = []
+    vendors = ServerSandboxVendors()
+    hosts = []
+    backupFailures = []
+    profileOptions = [:]
+    hasLoaded = false
+    errorMessage = nil
+  }
+
   public func load(from client: any SandboxClienting, machines: [SandboxMachine]) async {
     async let sandboxes = try? client.sandboxes()
     async let vendors = try? client.sandboxVendors()
     async let providers = try? client.sandboxProviders()
     async let profiles = try? client.sandboxProfiles()
     async let consent = try? client.sandboxConsent()
-    self.vendors = await vendors ?? self.vendors
-    self.providers = await providers ?? self.providers
-    self.profiles = await profiles ?? self.profiles
-    self.consent = await consent ?? self.consent
-    if let loaded = await sandboxes { backupFailures = loaded.filter { $0.backupError != nil } }
+    let loaded = await (vendors, providers, profiles, consent, sandboxes)
     guard !Task.isCancelled else { return }
+    self.vendors = loaded.0 ?? self.vendors
+    self.providers = loaded.1 ?? self.providers
+    self.profiles = loaded.2 ?? self.profiles
+    self.consent = loaded.3 ?? self.consent
+    if let listed = loaded.4 { backupFailures = listed.filter { $0.backupError != nil } }
     hasLoaded = true
     await loadHosts(on: machines)
   }

@@ -60,7 +60,7 @@ const install = [
   '  download "-node" & node_pid=$!',
   "fi",
   'codex_pid=""',
-  "if ! command -v codex >/dev/null; then",
+  'if [ "$4" = "codex" ] && ! command -v codex >/dev/null; then',
   '  (curl --retry 2 -fsSL https://chatgpt.com/codex/install.sh -o "$temp/install-codex" && sh "$temp/install-codex") & codex_pid=$!',
   "fi",
   "failed=0",
@@ -69,16 +69,19 @@ const install = [
   "done",
   'test "$failed" = 0',
   'for archive in "$temp"/*.tar.gz; do tar -xzf "$archive" -C "$runner"; done',
-  "codex --version"
+  'if [ "$4" = "codex" ]; then codex --version; fi'
 ].join("\n")
 
-export const installRunnerRequest = (archiveBase: string): ExecRequest => ({
+export const installRunnerRequest = (
+  archiveBase: string,
+  harness: "codex" | "claude-code" = "codex"
+): ExecRequest => ({
   timeoutMs: 10 * 60_000,
   script: [
     "set -eu",
     'if [ "$(id -u)" = 0 ] && ! id codevisor >/dev/null 2>&1; then useradd -m -s /bin/bash codevisor; fi',
     ...runnerHome,
-    `as_runner sh -ec ${shellQuote(install)} sh ${shellQuote(archiveBase.replace(/\/+$/, ""))} "$runner" "$data" </dev/null`,
+    `as_runner sh -ec ${shellQuote(install)} sh ${shellQuote(archiveBase.replace(/\/+$/, ""))} "$runner" "$data" ${shellQuote(harness)} </dev/null`,
     ""
   ].join("\n")
 })
@@ -121,14 +124,18 @@ const stageUpdate = [
   'test -f "$data/runner.json"',
   'stage=$(mktemp -d "$runner.next.XXXXXXXX")',
   `trap 'rm -rf "$stage"' EXIT`,
-  `sh -ec ${shellQuote(install)} sh "$base" "$stage" "$data"`,
+  `sh -ec ${shellQuote(install)} sh "$base" "$stage" "$data" "$7"`,
   'test "$(cat "$stage/RUNNER_PROTOCOL")" = 1',
   'test "$(cat "$stage/RUNNER_UPDATE")" = 1',
   '"$stage/bin/codevisor-runner" --data-dir "$data" --activate-update "$stage" "$device" "$idle" "$version"'
 ].join("\n")
 
 export const updateRunnerRequest = (
-  release: { archiveBase: string; version: string },
+  release: {
+    archiveBase: string
+    version: string
+    harnessId?: "codex" | "claude-code" | undefined
+  },
   deviceId: string,
   idle: boolean,
   env?: Readonly<Record<string, string>>
@@ -137,7 +144,7 @@ export const updateRunnerRequest = (
   script: [
     "set -eu",
     ...runnerHome,
-    `as_runner ${environmentAssignments(env)}flock -n -E 75 -o "$data/update.lock" sh -ec ${shellQuote(stageUpdate)} sh ${shellQuote(release.archiveBase)} "$runner" "$data" ${shellQuote(deviceId)} ${idle ? "idle" : "active"} ${shellQuote(release.version)} </dev/null`,
+    `as_runner ${environmentAssignments(env)}flock -n -E 75 -o "$data/update.lock" sh -ec ${shellQuote(stageUpdate)} sh ${shellQuote(release.archiveBase)} "$runner" "$data" ${shellQuote(deviceId)} ${idle ? "idle" : "active"} ${shellQuote(release.version)} ${shellQuote(release.harnessId ?? "codex")} </dev/null`,
     ""
   ].join("\n")
 })

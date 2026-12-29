@@ -54,8 +54,8 @@ const requireActiveRunner = (env: CloudEnv, access: SessionAccess) =>
   env.DB.transaction(async (tx) => {
     const { session, workspaceId } = await assignedSession(tx, access)
     assertOpenAgent(session)
-    const workspace = await assignedWorkspace(tx, access.userId, access.deviceId)
-    if (!workspace || workspace.id !== workspaceId) throw inactive()
+    const workspace = await assignedWorkspace(tx, access.userId, access.deviceId, workspaceId)
+    if (!workspace) throw inactive()
 
     const sandbox = parseStoredSandbox(workspace.record)
     const active =

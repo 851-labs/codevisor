@@ -200,7 +200,15 @@ public final class NavigationStore {
   public var pendingIntents: [NavigationOutboxEntry] { outbox.entries }
 
   func withdrawExpectedSession(_ sessionId: UUID, machineId: String) {
+    let project = projectList?.session(sessionId, serverId: machineId)?.projectId
     guard outbox.retireExpectedSessions(machineId: machineId, listed: [sessionId]) else { return }
+    if let project,
+      projectList?.projects.contains(where: {
+        $0.serverId == machineId && $0.id == project && $0.awaitsScratchFolder
+      }) == true
+    {
+      outbox.retireListedProjects(machineId: machineId, listed: [project])
+    }
     rebuild()
   }
 

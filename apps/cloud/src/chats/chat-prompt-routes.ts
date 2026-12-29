@@ -2,7 +2,7 @@ import { CHAT_KEY_HEADER } from "@codevisor/api"
 import { chatCipher, ChatKeyRejected, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { Effect } from "effect"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -23,6 +23,7 @@ import { afterCommit, decodedKey, saveTurnState } from "./chat-routes.js"
 import { followSandbox } from "./follow-sandbox.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
 import { promptAttachments } from "./prompt-attachments.js"
+import { stagePrompt } from "./prompt-delivery.js"
 import { claimSteer } from "./prompt-rows.js"
 
 const PromptBody = z.object({
@@ -37,7 +38,7 @@ type PromptResult =
       readonly chat: typeof schema.cloudChat.$inferSelect
       readonly revision: number
       readonly command: PromptCommand | undefined
-      readonly sealedKey?: string | undefined
+      readonly delivered: "queued" | "sent"
     }
   | { readonly status: "missing" }
 
@@ -62,6 +63,43 @@ export const sendChatPrompt = (
     chat.livePromptId = state.livePromptId
     chat.revision = rows.revision()
     return { revision: rows.revision(), command, steer }
+  })
+
+const previousDelivery = async (
+  tx: CloudQueries,
+  chatId: string,
+  promptId: string
+): Promise<"queued" | "sent" | undefined> => {
+  const prompt = schema.cloudChatPrompt
+  const [pending] = await tx
+    .select({ state: prompt.state })
+    .from(prompt)
+    .where(and(eq(prompt.chatId, chatId), eq(prompt.promptId, promptId)))
+  if (pending) return pending.state === "sent" ? "sent" : "queued"
+  const item = schema.cloudChatItem
+  const [sent] = await tx
+    .select({ id: item.itemId })
+    .from(item)
+    .where(and(eq(item.chatId, chatId), eq(item.role, "user"), eq(item.messageId, promptId)))
+    .limit(1)
+  return sent ? "sent" : undefined
+}
+
+export const acceptChatPrompt = (
+  tx: CloudQueries,
+  cipher: ChatCipher,
+  chat: typeof schema.cloudChat.$inferSelect,
+  promptId: string,
+  prompt: ChatPrompt,
+  steerTurn?: string
+) =>
+  Effect.gen(function* () {
+    const prior = yield* Effect.promise(() => previousDelivery(tx, chat.chatId, promptId))
+    if (prior)
+      return { revision: chat.revision, command: undefined, steer: undefined, delivered: prior }
+    const sent = yield* sendChatPrompt(tx, cipher, chat, promptId, prompt, steerTurn)
+    const delivered: "sent" | "queued" = sent.command?.promptId === promptId ? "sent" : "queued"
+    return { ...sent, delivered }
   })
 
 export const chatPromptRoutes = new Hono<{ Bindings: CloudEnv }>()
@@ -96,34 +134,35 @@ chatPromptRoutes.post(
           .where(eq(schema.cloudChat.chatId, chatId))
           .for("update")
         if (chat === undefined || chat.userId !== caller.userId) return { status: "missing" }
-        if (
-          chat.workspaceId &&
-          (await Effect.runPromise(postgresChatRows(tx, cipher, chat).archived))
-        )
+        if (await Effect.runPromise(postgresChatRows(tx, cipher, chat).archived))
           throw new SandboxFailure(409, "This agent is archived.")
         const moved = await followSandbox(tx, chat, cipher, key)
         const assigned = moved?.chat ?? chat
-        const sent = await Effect.runPromise(sendChatPrompt(tx, cipher, assigned, promptId, prompt))
+        const sent = await Effect.runPromise(
+          acceptChatPrompt(tx, cipher, assigned, promptId, prompt)
+        )
+        if (moved && sent.command)
+          await stagePrompt(tx, cipher, chatId, sent.command, moved.sealedKey)
         return {
           status: "accepted",
           chat: assigned,
           revision: sent.revision,
           command: moved?.command ?? sent.command,
-          sealedKey: moved?.sealedKey
+          delivered: sent.delivered
         }
       })
       if (result.status === "missing") return c.json({ error: "No such chat" }, 404)
-      await afterCommit(
+      const rejected = await afterCommit(
         c.env,
         c.req.raw,
         result.chat,
         cipher,
         result.revision,
         result.command,
-        result.sealedKey
+        true
       )
       return c.json(
-        { promptId, delivered: result.command?.promptId === promptId ? "sent" : "queued" },
+        { promptId, delivered: rejected === promptId ? "queued" : result.delivered },
         202
       )
     } catch (cause) {
