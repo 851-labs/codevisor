@@ -67,7 +67,7 @@ enum Msg {
     SetParameter { harness: str, model: str, pick: ParameterPick }
     Filter { query: str }
     FocusFileItem { generation: u64, id: ui.Id }
-    MovePicker { next: bool }
+    MovePicker { next: bool, edge: bool = false }
     Favorite { choice: Choice, harness: str, model: str, favorite: bool }
     FocusFavorite
     ManageHarnesses
@@ -302,7 +302,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .FocusFileItem { generation, id } => {
             if s.generation == generation && s.menu == .File { cmds.focus(id) }
         }
-        .MovePicker { next } => highlight_picker(mut s, .Some(next))
+        .MovePicker { next, edge } => move_picker(mut s, next, edge, mut cmds)
         .Favorite { choice, harness, model, favorite } => save_favorite(mut s, choice, harness, model, favorite, mut cmds)
         .FocusFavorite => focus_favorite(s, mut cmds)
         .ManageHarnesses => manage_harnesses(mut s, mut cmds)

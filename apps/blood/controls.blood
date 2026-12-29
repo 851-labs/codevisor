@@ -207,6 +207,8 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
     if !s.bots { v.on_input(|move event| sidebar_context(move event)) }
 }
 
+const WINDOW_BUTTONS_WIDTH: f32 = 95.0
+
 fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placement: TitlebarPlacement = .Inline) {
     let floating = s.split is .Some(pair) && pair.floating is .Some(card) && card.active(pair) && split_peer(s) is .Some
     let file = !floating && viewing_file(s)
@@ -216,7 +218,7 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placemen
     let style = if placement == .Overlay { v.style(chat_titlebar(s)) } else { ui.StyleId.none() }
     v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), style, pad: ui.Insets { left, right: 7.0 }, gap, align: .Center }) { mut v =>
         if !visible {
-            v.spacer("traffic", .Fixed(83.0 - gap), .Fill)
+            v.spacer("traffic", .Fixed(WINDOW_BUTTONS_WIDTH - left - gap), .Fill)
             panel_button(s, mut v, .ShowSidebar)
             if file { v.spacer("indent", .Fixed(19.0 - 2.0 * gap), .Fill) }
         }

@@ -24,7 +24,12 @@ fn has_parameters(s: State) -> bool {
     let .Some(choice) = s.model else { return false }
     if choice.provider >= s.navigation.catalog.len() { return false }
     let provider = s.navigation.catalog[choice.provider]
-    choice.model < provider.models.len() && (!provider.efforts.is_empty() || !provider.parameters.is_empty())
+    if choice.model >= provider.models.len() { return false }
+    if !provider.efforts.is_empty() { return true }
+    for field in provider.parameters {
+        if !field.options.is_empty() { return true }
+    }
+    false
 }
 
 priv fn parameter_value(s: State, field: ModelParameter) -> str {
@@ -79,6 +84,22 @@ fn parameter_rows(s: State, search: str) -> Vec<ParameterRow> {
     move rows
 }
 
+fn parameter_targets(s: State, port: ui.Id) -> Vec<ui.Id> {
+    let targets = Vec.new<ui.Id>()
+    for row in parameter_rows(s, s.query) {
+        targets.push(port.child("option-${row.group}-${row.index}"))
+    }
+    move targets
+}
+
+fn active_parameter(s: State) -> Option<Msg> {
+    let .Some(choice) = s.model else { return .None }
+    let .Some(i) = s.picker.active else { return .None }
+    let rows = parameter_rows(s, s.query)
+    if i >= rows.len() { return .None }
+    .Some(parameter_action(s.navigation.catalog[choice.provider], choice.model, rows[i]))
+}
+
 fn parameter_action(provider: Provider, model: u64, row: ParameterRow) -> Msg {
     let field = if row.group == 0 { "" } else { provider.parameters[row.group - 1].field.clone() }
     let value = if row.group == 0 { provider.efforts[row.index].id.clone() } else {
@@ -91,27 +112,33 @@ fn parameter_action(provider: Provider, model: u64, row: ParameterRow) -> Msg {
 }
 
 fn choose_parameter(mut s: State, harness: str, model: str, pick: ParameterPick, mut cmds: ui.Cmds<Msg>) {
-    if !parameters_ready(s) || s.menu != .Parameters || s.opening is .Some || !has_parameters(s) { return }
+    if s.menu != .Parameters || s.opening is .Some { return }
+    if !parameters_ready(s) || !has_parameters(s) { return }
     let .Some(choice) = s.model else { return }
     let provider = s.navigation.catalog[choice.provider]
     if provider.id != harness || provider.models[choice.model].id != model { return }
     for row in parameter_rows(s, s.query) {
-        if row.group == 0 {
-            if !pick.field.is_empty() || provider.efforts[row.index].id != pick.value { continue }
-            s.effort = .Some(row.index)
-        } else {
-            let field = provider.parameters[row.group - 1]
-            if pick.field != field.field || field.options[row.index].id != pick.value { continue }
-            for i in 0..s.parameter_picks.len() {
-                if s.parameter_picks[i].field == field.field {
-                    let _ = s.parameter_picks.remove(i) ?? ParameterPick { field: "", value: "" }
-                    break
-                }
-            }
-            if pick.value != field.current { s.parameter_picks.push(pick.clone()) }
-        }
+        if !matches_parameter(provider, row, pick) { continue }
+        if row.checked { dismiss_menu(mut s, mut cmds); return }
+        if row.group == 0 { s.effort = .Some(row.index) }
+        else { update_parameter(mut s.parameter_picks, provider.parameters[row.group - 1], pick) }
         remember_parameters(mut s, harness, model, pick)
         dismiss_menu(mut s, mut cmds)
         return
     }
+}
+
+priv fn matches_parameter(provider: Provider, row: ParameterRow, pick: ParameterPick) -> bool {
+    if row.group == 0 { return pick.field.is_empty() && provider.efforts[row.index].id == pick.value }
+    let field = provider.parameters[row.group - 1]
+    field.field == pick.field && field.options[row.index].id == pick.value
+}
+
+priv fn update_parameter(mut picks: Vec<ParameterPick>, field: ModelParameter, pick: ParameterPick) {
+    for i in 0..picks.len() {
+        if picks[i].field != field.field { continue }
+        let _ = picks.try_remove(i)
+        break
+    }
+    if pick.value != field.current { picks.push(pick.clone()) }
 }

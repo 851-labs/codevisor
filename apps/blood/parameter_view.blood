@@ -6,13 +6,7 @@ fn parameter_search() -> ui.Id {
 
 fn parameter_keys(s: State, mut v: ui.View<Msg>) {
     chooser_keys(mut v, false)
-    let .Some(choice) = s.model else { return }
-    let .Some(i) = s.picker.active else { return }
-    let rows = parameter_rows(s, s.query)
-    if i < rows.len() {
-        let msg = parameter_action(s.navigation.catalog[choice.provider], choice.model, rows[i])
-        v.on_key(.Enter, ui.Mods {}, move msg)
-    }
+    if active_parameter(s) is .Some(action) { v.on_key(.Enter, ui.Mods {}, move action) }
 }
 
 fn parameter_size(s: State) -> ui.Size {

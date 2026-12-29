@@ -1,0 +1,99 @@
+namespace codevisor
+
+priv struct ContinuityPicker {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn continuity_picker(discovery: Discovery) -> ContinuityPicker {
+    let s = picker_sample()
+    s.discovery = discovery
+    s.navigation.can_favorite = true
+    s.navigation.has_harnesses = true
+    let app = ContinuityPicker { state: move s, scene: ui.Scene.new<Msg>(720.0, 560.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    app.input(.Activate { id: picker_anchor(.Models) })
+    assert app.scene.focused() == model_search()
+    move app
+}
+
+priv fn ContinuityPicker.input(mut app: ContinuityPicker, event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn ContinuityPicker.discover_before_redraw(mut app: ContinuityPicker, arrow: ui.KeyIn) {
+    assert app.state.reader.wanted == "@models"
+    let catalog = app.state.navigation.catalog.clone()
+    catalog[0].models.push(OptionItem { id: "seven", name: "Seven" })
+
+    app.scene.input_with(mut app.state, .Key { key: arrow }, draw, on)
+    app.state.reader.reply = .Some(Reply { route: "@models", ok: true, catalog: move catalog })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_catalog(mut app.state, mut cmds)
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+test "Return selects the hovered model when another model’s star still has focus" {
+    let app = continuity_picker(.Ready)
+    let port = picker_id().child("models").child("results:")
+    let star = favorite_button(port.child("a:one"))
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == star
+
+    let .Some(row) = app.scene.rect_of(port.child("b:three")) else { assert false; return }
+    app.input(.Move { x: row.x + row.w * 0.5, y: row.y + row.h * 0.5 })
+    assert app.state.picker.active == .Some(2)
+    app.input(.Key { key: .Enter })
+
+    assert app.state.favorite is .None
+    assert app.state.menu == .Closed && app.state.model == .Some(Choice { provider: 1, model: 0 })
+}
+
+test "Command Shift F follows Down when discovery inserts a search match before the next frame" {
+    let app = continuity_picker(.Idle)
+    app.input(.Commit { text: "e" })
+    app.discover_before_redraw(.Down)
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, shift: true } })
+
+    let .Some(write) = app.state.favorite else { assert false; return }
+    assert write.change.harness == "b" && write.change.model == "three" && write.change.favorite
+    assert app.state.menu == .Models && app.state.query == "e" && app.state.model is .None
+}
+
+test "model search without a match accepts its available footer immediately" {
+    let app = continuity_picker(.Ready)
+    app.input(.Commit { text: "no match" })
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Harnesses && app.scene.focused() == harness_search()
+    assert app.state.model is .None && app.state.favorite is .None
+}
+
+test "Up from search reaches Manage Harnesses even when discovery grows the list before redraw" {
+    let app = continuity_picker(.Idle)
+    app.discover_before_redraw(.Up)
+    app.input(.Key { key: .Enter })
+
+    assert app.state.menu == .Harnesses && app.scene.focused() == harness_search()
+    assert app.state.model is .None && app.state.favorite is .None
+}
+
+test "shrinking the model picker avoids native window controls without moving unobstructed searches" {
+    let size = ui.Size { w: 420.0, h: 320.0 }
+    let desired = ui.Size { w: 402.0, h: 430.0 }
+    for y in [457.0f32, 194.0f32] {
+        let anchor = ui.Rect.new(46.0, y, 78.0, 24.0)
+        let panel = picker_bounds(.Some(anchor), size, desired, 12.0)
+        assert panel.x >= 8.0 && panel.right() <= 412.0 && panel.bottom() <= 312.0
+        assert panel.y >= (if std.os.macos() { 52.0 } else { 8.0 })
+        assert panel.bottom() <= anchor.y - 12.0
+        assert panel.h >= 128.0
+    }
+    let large = ui.Size { w: 940.0, h: 320.0 }
+    let clear = picker_bounds(.Some(ui.Rect.new(600.0, 194.0, 78.0, 24.0)), large, desired, 12.0)
+    assert clear.y == 8.0 && clear.bottom() == 182.0
+}

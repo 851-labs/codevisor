@@ -33,9 +33,8 @@ fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
     } else if reply.waiting {
         cmds.after(std.time.millis(160), .CheckModels)
     } else {
-        replace_catalog(mut s, reply.catalog)
+        refresh_model_choices(mut s, reply.catalog)
         s.discovery = .Ready
-        highlight_model(mut s, .None)
     }
     s.reader.set_target("")
     s.reader.reply = .None
@@ -88,7 +87,7 @@ priv fn catalog_controls(s: State) -> ModelControls {
 }
 
 fn filtered_models(catalog: Vec<Provider>, text: str) -> Vec<Choice> {
-    let query = PickerSearch.new(text)
+    let query = PickerSearch.new(std.text.trim(text))
     let results = Vec.new<Choice>()
     for i in 0..catalog.len() {
         let all = query.matches(catalog[i].name)
@@ -156,7 +155,7 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
         choice_check(s, checked, mut v)
         single_line(mut v, "title", provider.models[i].name, 13.0, width - 65.0, colors.choice_text)
         let id = v.scope_id()
-        if s.navigation.can_favorite && s.favorite is .None && (active || v.hover_within(id)) {
+        if s.navigation.can_favorite && s.favorite is .None && (active || v.hover_within(id) || s.picker.row_focus == favorite_button(id)) {
             let action = if favorite { "Remove from Favorites" } else { "Add to Favorites" }
             let button = IconButton {
                 title: "${action} — ${provider.models[i].name}"

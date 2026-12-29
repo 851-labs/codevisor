@@ -1,0 +1,288 @@
+namespace codevisor
+
+fn highlight_picker(mut s: State, direction: Option<bool>, edge: bool = false) {
+    if config_picker(s.menu) && direction is .None {
+        let search = std.text.trim(s.query)
+        if s.picker.search == search {
+            s.picker.speech = .Changed { count: true }
+            return
+        }
+        s.picker.search = search.clone()
+    }
+    if s.menu == .Pane {
+        let count = pane_menu_items(s).len()
+        highlight_results(mut s, count, false, direction)
+    } else if s.menu == .Projects {
+        let count = ordered_projects(s.navigation, s.query).choices.len()
+        highlight_results(mut s, count, true, direction)
+    } else if s.menu == .Locations {
+        let count = available_locations(s.query).len()
+        highlight_results(mut s, count, true, direction)
+    } else if s.menu == .Parameters {
+        let count = parameter_rows(s, s.query).len()
+        highlight_results(mut s, count, false, direction, edge)
+    } else { highlight_model(mut s, direction, edge) }
+}
+
+fn move_picker(mut s: State, next: bool, edge: bool, mut cmds: ui.Cmds<Msg>) {
+    highlight_picker(mut s, .Some(next), edge)
+    if !config_picker(s.menu) || s.picker.row_focus.is_none() || !s.picker.reveal { return }
+    let row = picker_targets(s, s.picker.port).id(s.picker.active)
+    if !row.is_none() && row != s.picker.row_focus { cmds.focus(row) }
+}
+
+fn refresh_model_choices(mut s: State, catalog: Vec<Provider>) {
+    let highlighted = if s.menu == .Models && s.picker.active is .Some {
+        picker_targets(s, s.picker.port).id(s.picker.active)
+    } else { ui.Id.none() }
+    replace_catalog(mut s, catalog)
+    if s.menu != .Models { return }
+    if s.picker.source == .Pointer {
+        s.picker.repick = true
+        s.picker.active = .None
+        return
+    }
+    if !highlighted.is_none() {
+        let targets = picker_targets(s, s.picker.port)
+        if targets.index(highlighted) is .Some(i) {
+            if s.picker.active != .Some(i) && s.picker.source == .Keyboard { s.picker.reveal = true }
+            s.picker.active = .Some(i)
+            return
+        }
+    }
+    highlight_model(mut s, .None)
+}
+
+priv fn highlight_model(mut s: State, direction: Option<bool>, edge: bool = false) {
+    if s.menu != .Models { return }
+    let results = ordered_models(s.navigation, s.query).choices.len()
+    let footer = picker_has_footer(s)
+    let opening = s.picker.source == .Opening && direction is .None && std.text.trim(s.query).is_empty()
+    highlight_results(mut s, results, footer, direction, edge)
+    if opening { s.picker.source = .Opening }
+}
+
+priv fn highlight_results(mut s: State, results: u64, footer: bool, direction: Option<bool>, edge: bool = false) {
+    let count = results + if footer { 1u64 } else { 0u64 }
+    let active = s.picker.active
+    let searching = if config_picker(s.menu) { !std.text.trim(s.query).is_empty() } else { !s.query.is_empty() }
+    s.picker.active = if direction is .Some(next) { picker_step_index(active, count, next, edge) }
+        else if searching && (results > 0 || (s.menu == .Models && footer)) { .Some(0) } else { .None }
+    let changed = direction is .None || s.picker.active != active
+    if config_picker(s.menu) { s.picker.source = .Keyboard }
+    if changed || !config_picker(s.menu) { s.picker.reveal = true }
+    if s.menu != .Pane && changed { s.picker.speech = .Changed { count: direction is .None } }
+}
+
+priv fn picker_step_index(active: Option<u64>, count: u64, next: bool, edge: bool) -> Option<u64> {
+    if count == 0 { return .None }
+    if edge { return .Some(if next { count - 1 } else { 0 }) }
+    if active is .Some(i) && i < count {
+        if next { return .Some(if i + 1 < count { i + 1 } else { i }) }
+        return .Some(if i == 0 { 0 } else { i - 1 })
+    }
+    .Some(if next { 0 } else { count - 1 })
+}
+
+@derive(Copy) struct ModelKeys { active: Option<Choice>, count: u64 }
+
+fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelKeys) {
+    v.describe_pane_title("Search models")
+    chooser_keys(mut v, false)
+    if rows.active is .Some(choice) {
+        v.on_key(.Enter, ui.Mods {}, .SelectModel { choice })
+        if s.navigation.can_favorite && s.favorite is .None {
+            v.on_key(.Tab, ui.Mods {}, .FocusFavorite)
+            v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, toggle_model_favorite(s, choice))
+        }
+    } else if picker_has_footer(s) && s.picker.active == .Some(rows.count) {
+        v.on_key(.Enter, ui.Mods {}, .ManageHarnesses)
+    }
+}
+
+priv fn toggle_model_favorite(s: State, choice: Choice) -> Msg {
+    let p = s.navigation.catalog[choice.provider]
+    let favorite = !is_favorite(s.navigation.favorites, p.id, p.models[choice.model].id)
+    favorite_action(p, choice, favorite)
+}
+
+fn picker_row_keys(s: State, mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { ctrl: true }
+    v.key(.Down, ui.Mods {}, .MovePicker { next: true })
+    v.key(.Up, ui.Mods {}, .MovePicker { next: false })
+    v.key(.Char { ch: 'n' }, ctrl, .MovePicker { next: true })
+    v.key(.Char { ch: 'j' }, ctrl, .MovePicker { next: true })
+    v.key(.Char { ch: 'p' }, ctrl, .MovePicker { next: false })
+    v.key(.Char { ch: 'k' }, ctrl, .MovePicker { next: false })
+    v.key(.Home, ui.Mods {}, .MovePicker { next: false, edge: true })
+    v.key(.End, ui.Mods {}, .MovePicker { next: true, edge: true })
+    if s.menu == .Parameters {
+        if active_parameter(s) is .Some(action) { v.key(.Enter, ui.Mods {}, move action) }
+        return
+    }
+
+    let rows = ordered_models(s.navigation, s.query)
+    if rows.active(s) is .Some(choice) {
+        let id = s.picker.port.child(model_row_key(s, choice))
+        if s.picker.row_focus != favorite_button(id) {
+            v.key(.Enter, ui.Mods {}, .SelectModel { choice })
+        }
+        if s.navigation.can_favorite && s.favorite is .None {
+            v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, toggle_model_favorite(s, choice))
+        }
+    } else if picker_has_footer(s) && s.picker.active == .Some(rows.choices.len()) {
+        v.key(.Enter, ui.Mods {}, .ManageHarnesses)
+    }
+}
+
+priv fn model_row_key(s: State, choice: Choice) -> str {
+    let provider = s.navigation.catalog[choice.provider]
+    "${provider.id}:${provider.models[choice.model].id}"
+}
+
+fn favorite_button(row: ui.Id) -> ui.Id {
+    row.child("favorite").child("button")
+}
+
+priv struct PickerTargets {
+    rows: Vec<ui.Id> = []
+    checked: Option<u64> = .None
+    footer: ui.Id = ui.Id.none()
+}
+
+fn follow_model(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !config_picker(s.menu) { return false }
+    let panel = picker_id().child(if s.menu == .Models { "models" } else { "parameters" })
+    let port = panel.child("results:${s.query}")
+    let search = panel.child("filter").child("search")
+    let focus = if scene.focused() == search || scene.eph.pointer_focus { ui.Id.none() } else { scene.focused() }
+    let point = ui.canvas.Pt.new(scene.eph.pointer_x, scene.eph.pointer_y)
+    let repick = s.picker.repick && s.picker.source == .Pointer && scene.pressed().is_none()
+    s.picker.repick = false
+    if repick {
+        let hit = scene.pick(.Control, point.x, point.y)
+        let target = if hit is .Some(h) { ui.Id { bits: h.target.owner.key } } else { ui.Id.none() }
+        let _ = scene.eph.hover_to(target)
+    }
+    let moved = repick || point != s.picker.pointer
+    let scrolled = port == s.picker.port && scene.scroll_of(port) != s.picker.offset
+    let height = if scene.rect_of(port) is .Some(frame) { frame.h } else { 0.0 }
+    if port == s.picker.port && height != s.picker.port_height && s.picker.source == .Keyboard {
+        s.picker.reveal = true
+    }
+    s.picker.port_height = height
+    let changed = s.picker.reveal || port != s.picker.port || focus != s.picker.row_focus
+    s.picker.pointer = point
+    if !repick && !changed && !scrolled && scene.hovered() == s.picker.hover { return false }
+
+    let targets = picker_targets(s, port)
+    let focused = follow_picker_focus(mut s.picker, targets, focus, mut scene)
+    let hovered = follow_picker_pointer(mut s.picker, targets, moved, scrolled, mut scene)
+    let shifted = follow_picker_scroll(mut s, targets, port, mut scene)
+    s.picker.hover = scene.hovered()
+    s.picker.port = port
+    s.picker.offset = scene.scroll_of(port)
+    if !focused && !hovered && !shifted { return false }
+    scene.invalidate()
+    true
+}
+
+priv fn picker_targets(s: State, port: ui.Id) -> PickerTargets {
+    if s.menu == .Parameters { return PickerTargets { rows: parameter_targets(s, port) } }
+    let targets = PickerTargets {}
+    let rows = ordered_models(s.navigation, s.query)
+    for choice in rows.choices {
+        if s.model == .Some(choice) { targets.checked = .Some(targets.rows.len()) }
+        targets.rows.push(port.child(model_row_key(s, choice)))
+    }
+    if picker_has_footer(s) { targets.footer = picker_id().child("models").child("manage") }
+    move targets
+}
+
+priv fn PickerTargets.index(targets: PickerTargets, id: ui.Id) -> Option<u64> {
+    if id.is_none() { return .None }
+    if id == targets.footer { return .Some(targets.rows.len()) }
+    for i in 0..targets.rows.len() {
+        let row = targets.rows[i]
+        if id == row || id == favorite_button(row) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn PickerTargets.id(targets: PickerTargets, index: Option<u64>) -> ui.Id {
+    let .Some(i) = index else { return ui.Id.none() }
+    if i == targets.rows.len() { return targets.footer }
+    if i < targets.rows.len() { targets.rows[i] } else { ui.Id.none() }
+}
+
+priv fn follow_picker_focus(mut picker: Picker, targets: PickerTargets, focus: ui.Id, mut scene: ui.Scene<Msg>) -> bool {
+    let previous = picker.row_focus
+    let navigating = picker.reveal && picker.source == .Keyboard && !previous.is_none()
+    if navigating && (focus == previous || scene.focused().is_none()) {
+        let target = targets.id(picker.active)
+        if target.is_none() || previous == target { return false }
+        if previous == favorite_button(target) && scene.control(previous) is .Some { return false }
+        picker.row_focus = target
+        let _ = scene.eph.focus_to(target)
+        return true
+    }
+    if focus == previous { return false }
+
+    let index = targets.index(focus)
+    picker.row_focus = if index is .Some { focus } else { ui.Id.none() }
+    if index is .Some && index != picker.active {
+        picker.active = index
+        picker.source = .Keyboard
+        picker.speech = .Changed { count: false }
+        picker.reveal = true
+    }
+    picker.row_focus != previous
+}
+
+priv fn follow_picker_pointer(mut picker: Picker, targets: PickerTargets, moved: bool, scrolled: bool, mut scene: ui.Scene<Msg>) -> bool {
+    if !scene.pressed().is_none() { return false }
+    let row = targets.index(scene.hovered())
+    let parked = picker.source == .Keyboard && (!moved || scrolled)
+    if picker.reveal || parked {
+        if row is .Some { return scene.eph.hover_to(ui.Id.none()) }
+        return false
+    }
+    if !moved && !(scrolled && picker.source == .Pointer) { return false }
+    if row is .None && (picker.source != .Pointer || !picker.search.is_empty()) { return false }
+    let changed = picker.active != row
+    picker.active = row
+    picker.source = .Pointer
+    picker.speech = .Quiet
+    changed
+}
+
+priv fn follow_picker_scroll(mut s: State, targets: PickerTargets, port: ui.Id, mut scene: ui.Scene<Msg>) -> bool {
+    if !s.picker.reveal {
+        if s.picker.port == port || s.picker.port.is_none() { return false }
+        return position_picker(port, ui.Id.none(), s.picker.offset, mut scene)
+    }
+    let opening = s.picker.source == .Opening && s.picker.active is .None
+    if opening && s.menu == .Parameters { return follow_parameter(mut s, mut scene) }
+    s.picker.reveal = false
+    if opening && targets.checked is .Some(i) && s.model is .Some(choice) {
+        return reveal_row(port, model_row_key(s, choice), 0.0, i == 0, mut scene) ?? false
+    }
+    if s.picker.active is .Some(i) {
+        if i >= targets.rows.len() { return false }
+        return position_picker(port, targets.rows[i], 0.0, mut scene)
+    }
+    position_picker(port, ui.Id.none(), 0.0, mut scene)
+}
+
+priv fn position_picker(port: ui.Id, target: ui.Id, offset: f32, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(frame) = scene.rect_of(port) else { return false }
+    let .Some(bounds) = scene.scroll_range(frame.x + frame.w * 0.5, frame.y + frame.h * 0.5) else { return false }
+    if bounds.key != port.bits { return false }
+    let now = scene.now_ns
+    let dy = offset - scene.eph.scroll_at(port, now).x
+    if !target.is_none() {
+        let .Some(row) = scene.rect_of(target) else { return false }
+        dy = row.y - frame.y + (row.h - frame.h) * 0.5
+    }
+    scene.eph.scroll_by(port, dy, bounds.most, now)
+}

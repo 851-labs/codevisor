@@ -41,8 +41,7 @@ test "the fixed footer opens Harnesses below an unmatched search and restores th
     scene.input_with(mut s, .Commit { text: "unmatched" }, draw, on)
     picker_step(mut s, mut scene, mut shell)
     assert scene.rect_of(footer) == .Some(before)
-    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
-    assert s.menu == .Models
+    assert s.menu == .Models && s.picker.active == .Some(0)
     scene.input_with(mut s, .Key { key: .Down }, draw, on)
     picker_step(mut s, mut scene, mut shell)
     scene.input_with(mut s, .Key { key: .Enter }, draw, on)

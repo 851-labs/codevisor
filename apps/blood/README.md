@@ -38,7 +38,7 @@ Build from the full checkout. The macOS and Linux builds also use `cc`, a C++17 
 node apps/blood/dev.mjs run
 ```
 
-On Windows, use a Visual Studio 2022 or newer x64 Developer PowerShell with the Windows SDK, MSVC, LLVM 18 or newer (`clang` and `clang++`), `lib.exe`, `editbin.exe` and Node 24 on PATH. Set `BLOOD_BIN` to the full path of `blood.exe` and run the following from the checkout root.
+On Windows, use a Visual Studio 2022 or newer x64 Developer PowerShell with the Windows SDK, MSVC (`cl.exe` for C++), LLVM 18 or newer (`clang` for the C grammars), `lib.exe`, `editbin.exe` and Node 24 on PATH. Set `BLOOD_BIN` to the full path of `blood.exe` and run the following from the checkout root.
 
 ```powershell
 $env:BLOOD_CPU = "x86-64"

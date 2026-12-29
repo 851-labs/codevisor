@@ -1,0 +1,363 @@
+namespace codevisor
+
+priv struct PickerScrollScene {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+    panel: ui.Id
+    search: ui.Id
+}
+
+priv fn scrolling_choices() -> State {
+    let s = picker_sample()
+    let items = Vec.new<OptionItem>()
+    for i in 0..24 {
+        items.push(OptionItem { id: "value-${i}", name: "Item ${i}" })
+    }
+    s.navigation.catalog[0].models = items.clone()
+    s.navigation.catalog[0].parameters = [ModelParameter {
+        field: "format", name: "Format", current: "value-0", options: move items
+    }]
+    s.model = .Some(Choice { provider: 0, model: 0 })
+    move s
+}
+
+priv fn scroll_scene(move state: State, menu: Menu, width: f32 = 720.0, height: f32 = 560.0) -> PickerScrollScene {
+    let app = PickerScrollScene {
+        state: move state
+        scene: ui.Scene.new<Msg>(width, height)
+        panel: picker_id().child(if menu == .Models { "models" } else { "parameters" })
+        search: if menu == .Models { model_search() } else { parameter_search() }
+    }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    app.input(.Activate { id: picker_anchor(menu) })
+    assert app.state.menu == menu && app.scene.focused() == app.search
+    move app
+}
+
+priv fn PickerScrollScene.input(mut app: PickerScrollScene, event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn PickerScrollScene.rect(app: PickerScrollScene, id: ui.Id) -> ui.Rect {
+    let .Some(frame) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    frame
+}
+
+priv fn PickerScrollScene.port(app: PickerScrollScene) -> ui.Id {
+    app.panel.child("results:${app.state.query}")
+}
+
+priv fn PickerScrollScene.item(app: PickerScrollScene, i: u64) -> ui.Id {
+    if app.state.menu == .Models { return app.port().child("a:value-${i}") }
+    app.port().child("option-1-${i}")
+}
+
+priv fn PickerScrollScene.hover(mut app: PickerScrollScene, id: ui.Id) {
+    let row = app.rect(id)
+    app.input(.Move { x: row.x + row.w * 0.5, y: row.y + row.h * 0.5 })
+}
+
+priv fn PickerScrollScene.expect_active_row(app: PickerScrollScene, id: ui.Id, index: u64) {
+    assert app.state.picker.active == .Some(index)
+    let frame = app.rect(app.port())
+    let row = app.rect(id)
+    assert row.h > 0.0 && row.y >= frame.y && row.bottom() <= frame.bottom()
+}
+
+test "keyboard navigation centers the next result while a parked mouse and wheel leave it active" {
+    for menu in [Menu.Models, .Parameters] {
+        let app = scroll_scene(scrolling_choices(), menu)
+        let port = app.port()
+        let frame = app.rect(port)
+        let search = app.rect(app.search)
+        let first = app.rect(app.item(8))
+        let x = first.x + first.w * 0.5
+        let y = frame.y + first.h
+        let offset = first.y - frame.y - first.h * 0.5
+        app.input(.Wheel { x, y, dy: offset })
+        app.input(.Move { x: x + 1.0, y })
+        assert app.state.picker.active == .Some(8)
+        assert std.f32.abs(app.scene.scroll_of(port) - offset) < 0.01
+
+        app.input(.Key { key: .Down })
+        let row = app.rect(app.item(9))
+        assert std.f32.abs(row.y + row.h * 0.5 - frame.y - frame.h * 0.5) <= 0.5
+        let centered = app.scene.scroll_of(port)
+        app.input(.Wheel { x: x + 1.0, y, dy: row.h })
+        assert app.scene.scroll_of(port) > centered
+        assert app.state.picker.active == .Some(9)
+        assert app.rect(app.search) == search && app.scene.focused() == app.search
+        assert app.state.model == .Some(Choice { provider: 0, model: 0 })
+        assert app.state.parameter_picks.is_empty()
+
+        let hovered = app.item(11)
+        app.hover(hovered)
+        assert app.state.picker.active == .Some(11) && app.state.picker.speech is .Quiet
+        app.input(.Key { key: .Enter })
+        assert app.state.menu == .Closed && app.scene.focused() == draft_id(.None)
+        if menu == .Models {
+            assert app.state.model == .Some(Choice { provider: 0, model: 11 })
+        } else {
+            assert app.state.parameter_picks.len() == 1
+            assert app.state.parameter_picks[0].field == "format" && app.state.parameter_picks[0].value == "value-11"
+        }
+    }
+}
+
+test "shrinking the window keeps the last keyboard result visible before Return" {
+    for menu in [Menu.Models, .Parameters] {
+        let app = scroll_scene(scrolling_choices(), menu, 420.0, 820.0)
+        let last = if menu == .Models { app.port().child("b:three") } else { app.item(23) }
+        let index = if menu == .Models { 24u64 } else { 23u64 }
+        app.input(.Key { key: .Up })
+        app.expect_active_row(last, index)
+        let height = app.rect(app.port()).h
+
+        app.input(.Resize { width: 420.0, height: 320.0 })
+        assert app.rect(app.port()).h < height
+        app.expect_active_row(last, index)
+
+        app.input(.Key { key: .Enter })
+        assert app.state.menu == .Closed
+        if menu == .Models {
+            assert app.state.model == .Some(Choice { provider: 1, model: 0 })
+        } else {
+            assert app.state.parameter_picks.len() == 1
+            assert app.state.parameter_picks[0].field == "format" && app.state.parameter_picks[0].value == "value-23"
+        }
+    }
+}
+
+test "an unfiltered hover clears on exit while a search keeps the hovered result through Return" {
+    let s = picker_sample()
+    s.navigation.can_favorite = true
+    let app = scroll_scene(move s, .Models)
+    let one = app.port().child("a:one")
+    app.hover(one)
+    app.hover(one.child("favorite").child("button"))
+    assert app.state.picker.active == .Some(0)
+    let field = app.search
+    app.hover(field)
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Models && app.state.picker.active is .None
+
+    app.input(.Commit { text: "e" })
+    let three = app.port().child("b:three")
+    app.hover(three)
+    app.hover(field)
+    app.input(.Key { key: .Enter })
+    assert app.state.model == .Some(Choice { provider: 1, model: 0 })
+    assert app.state.favorite is .None && app.state.draft.value() == "Keep this"
+}
+
+test "padding a search preserves its highlighted choice and scroll while an internal space starts a new match" {
+    for menu in [Menu.Models, .Parameters] {
+        let app = scroll_scene(scrolling_choices(), menu)
+        app.input(.Commit { text: "  item" })
+        let port = app.port()
+        let frame = app.rect(port)
+        let row = app.rect(app.item(9))
+        let dy = row.y - frame.y - row.h
+        app.input(.Wheel { x: frame.x + 12.0, y: frame.y + 12.0, dy })
+        let ninth = app.item(9)
+        app.hover(ninth)
+        assert app.state.picker.active == .Some(9)
+        let before = app.rect(ninth)
+
+        app.input(.Key { key: .Space })
+        assert app.state.query == "  item " && app.state.picker.active == .Some(9)
+        assert app.rect(app.item(9)) == before
+        app.input(.Commit { text: "2" })
+        assert app.state.query == "  item 2" && app.state.picker.active == .Some(0)
+        assert app.scene.scroll_of(app.port()) == 0.0
+        assert app.scene.rect_of(app.item(9)) is .None
+        app.input(.Key { key: .Enter })
+        if menu == .Models { assert app.state.model == .Some(Choice { provider: 0, model: 2 }) }
+        else { assert parameter_summary(app.state) == "Item 2" }
+    }
+}
+
+test "a focused star can navigate to the pinned footer and back without selecting or favoriting the wrong row" {
+    let s = scrolling_choices()
+    s.navigation.can_favorite = true
+    s.navigation.has_harnesses = true
+    let app = scroll_scene(move s, .Models)
+    let footer = app.panel.child("manage")
+    let pinned = app.rect(footer)
+    let first = app.item(0)
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == first.child("favorite").child("button")
+    app.input(.Key { key: .Char { ch: 'j' }, mods: ui.Mods { ctrl: true, shift: true } })
+    assert app.state.picker.active == .Some(0)
+    app.input(.Key { key: .Char { ch: 'j' }, mods: ui.Mods { ctrl: true } })
+    assert app.scene.focused() == app.item(1)
+    app.input(.Key { key: .End })
+    assert app.scene.focused() == footer && app.scene.scroll_of(app.port()) == 0.0
+    app.input(.Key { key: .Up })
+    let last = app.port().child("b:three")
+    assert app.scene.focused() == last && app.rect(last).bottom() <= app.rect(app.port()).bottom()
+    assert app.rect(footer) == pinned
+    app.input(.Key { key: .Home })
+    assert app.scene.focused() == first && app.scene.scroll_of(app.port()) == 0.0
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.state.favorite is .Some(write) && write.change.model == "value-0"
+    assert app.state.menu == .Models && app.scene.focused() == app.search
+    assert app.state.model == .Some(Choice { provider: 0, model: 0 })
+}
+
+test "a focused parameter row navigates across groups and activates its own raw value" {
+    let s = scrolling_choices()
+    s.navigation.catalog[0].efforts = [OptionItem { id: "short", name: "Brief" }]
+    s.effort = .Some(0)
+    let app = scroll_scene(move s, .Parameters)
+    let effort = app.port().child("option-0-0")
+    app.input(.Focus { id: effort })
+    app.input(.Key { key: .End })
+    assert app.scene.focused() == app.item(23) && app.state.effort == .Some(0)
+    app.input(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { ctrl: true } })
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Closed && app.scene.focused() == draft_id(.None)
+    assert app.state.parameter_picks.len() == 1 && app.state.parameter_picks[0].value == "value-22"
+    assert parameter_summary(app.state) == "Brief · Item 22"
+}
+
+test "a parameter group with no options cannot open an empty picker" {
+    let s = scrolling_choices()
+    s.navigation.catalog[0].parameters[0].options.clear()
+    let _ = on(mut s, .Open { menu: .Parameters }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && parameter_summary(s).is_empty()
+}
+
+test "choosing a checked parameter closes the menu without pinning a model default" {
+    let s = scrolling_choices()
+    s.inspection.enabled = true
+    let app = scroll_scene(move s, .Parameters)
+    let current = app.item(0)
+    app.input(.Activate { id: current })
+    assert app.state.menu == .Closed && app.scene.focused() == draft_id(.None)
+    assert app.state.preferences.is_empty() && app.state.parameter_picks.is_empty()
+}
+
+test "marked search text keeps navigation, favorite, Return and Escape from acting on a previous highlight" {
+    for menu in [Menu.Models, .Parameters] {
+        let s = scrolling_choices()
+        s.navigation.can_favorite = true
+        let app = scroll_scene(move s, menu)
+        app.input(.Key { key: .Down })
+        app.input(.Preedit { text: "it", cursor_end: 2 })
+        assert app.scene.eph.preedit is .Some(mark) && mark.field == app.search
+        app.input(.Key { key: .Char { ch: 'j' }, mods: ui.Mods { ctrl: true } })
+        app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, shift: true } })
+        app.input(.Key { key: .Enter })
+        app.input(.Key { key: .Escape })
+        assert app.state.menu == menu && app.scene.focused() == app.search
+        assert app.state.picker.active == .Some(0) && app.state.favorite is .None
+
+        app.input(.Commit { text: "Item 3", composed: true })
+        app.input(.Key { key: .Enter })
+        assert app.state.menu == .Closed
+        if menu == .Models { assert app.state.model == .Some(Choice { provider: 0, model: 3 }) }
+        else { assert parameter_summary(app.state) == "Item 3" }
+    }
+}
+
+priv fn PickerScrollScene.swap_providers(mut app: PickerScrollScene) {
+    assert app.state.reader.wanted == "@models"
+    let updated = app.state.navigation.catalog.clone()
+    updated.swap(0, 1)
+    app.state.reader.reply = .Some(Reply { route: "@models", ok: true, catalog: move updated })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_catalog(mut app.state, mut cmds)
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+test "a discovery reply that reorders providers keeps Return on the highlighted model" {
+    let s = picker_sample()
+    s.discovery = .Idle
+    let app = scroll_scene(move s, .Models)
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Down })
+    assert app.state.picker.active == .Some(1)
+
+    app.swap_providers()
+    app.input(.Key { key: .Enter })
+    assert app.state.model == .Some(Choice { provider: 1, model: 1 })
+}
+
+priv fn focused_star_scene(discovery: Discovery) -> PickerScrollScene {
+    let s = picker_sample()
+    s.discovery = discovery
+    s.navigation.can_favorite = true
+    s.navigation.catalog[1].models.push(OptionItem { name: "Two", id: "two" })
+    let app = scroll_scene(move s, .Models)
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == app.port().child("a:two").child("favorite").child("button")
+    move app
+}
+
+priv fn PickerScrollScene.expect_favorite(app: PickerScrollScene, harness: str, model: str) {
+    assert app.state.menu == .Models && app.state.model is .None
+    let .Some(write) = app.state.favorite else { assert false; return }
+    assert write.change.harness == harness && write.change.model == model && write.change.favorite
+}
+
+test "Return activates the focused star for the same model after discovery reorders providers" {
+    let app = focused_star_scene(.Idle)
+    let star = app.scene.focused()
+    app.swap_providers()
+    app.expect_active_row(app.port().child("a:two"), 3)
+    assert app.scene.focused() == star
+
+    app.input(.Key { key: .Enter })
+    app.expect_favorite("a", "two")
+}
+
+test "Space activates the focused star after the pointer highlights another model" {
+    let app = focused_star_scene(.Ready)
+    let star = app.scene.focused()
+    let three = app.port().child("b:three")
+    app.hover(star)
+    app.hover(three)
+    app.expect_active_row(three, 2)
+    assert app.scene.rect_of(star) is .Some && app.scene.focused() == star
+
+    app.input(.Key { key: .Space })
+    app.expect_favorite("a", "two")
+}
+
+test "discovery retargets a stationary pointer over a replaced result until the keyboard takes over" {
+    let s = picker_sample()
+    s.discovery = .Idle
+    let app = scroll_scene(move s, .Models)
+    app.hover(app.port().child("a:one"))
+    assert app.state.picker.active == .Some(0) && app.state.picker.source == .Pointer
+    app.swap_providers()
+    let hit = app.scene.pick(.Control, app.scene.eph.pointer_x, app.scene.eph.pointer_y)
+    assert hit is .Some(target) && target.target.owner.key == app.port().child("b:three").bits
+    assert app.scene.hovered() == app.port().child("b:three")
+    app.input(.Key { key: .Enter })
+    assert app.state.model == .Some(Choice { provider: 0, model: 0 })
+}
+
+test "Down then Space in one poll activates the next row without writing the old star" {
+    provide { ui.WindowHost } {
+        let app = focused_star_scene(.Ready)
+        let window = ui.Window.open(720.0, 560.0, "Model keys", .Dark, .Headless { scale: .Scale1x })
+        assert window.is_open()
+        defer window.close()
+        assert window.post_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_DOWN, 0)
+        assert window.post_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_SPACE, 0)
+        let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+        let events: [ui.engine.HostEvent; 8] = [empty; 8]
+        assert poll_editor_inputs(mut window, 0u64, mut events, mut app.scene, mut app.state, on)
+        assert app.state.favorite is .None
+        assert app.state.menu == .Closed && app.state.model == .Some(Choice { provider: 1, model: 0 })
+    }
+}
