@@ -8,6 +8,7 @@ fn source_port(route: str, line: u64) -> ui.Id {
 fn answer_location(row: ui.Id, hit: FindHit) -> ui.Id {
     let block = row.child("answer").child("body").index(hit.block)
     match hit.role {
+        .Table => block.child("table").child("track").index(hit.table_row.to_u64()).index(hit.part)
         .List => block.child("item")
         .Quote => block.child("quote")
         .Fence => block.child("code").child("source").index(hit.part)

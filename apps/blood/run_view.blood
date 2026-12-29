@@ -21,6 +21,7 @@ priv fn run_face(kind: Role, level: u64, style: StyleRun) -> u8 {
         return ui.FACE_SEMIBOLD
     }
     if decoration == .Code { return ui.FACE_MONO }
+    if kind is .Table && level == 0 { return ui.FACE_SEMIBOLD }
     ui.FACE_REGULAR
 }
 
@@ -141,7 +142,11 @@ fn show_run(colors: Palette, mut v: ui.View<Msg>, key: str, text: str, span: Run
     let style = if shades.is_empty() { v.style(appearance) } else {
         stream_style(mut v, text, span, appearance, i, shades)
     }
-    v.text(key, text[span.start..span.end], style)
+    let value = text[span.start..span.end]
+    if kind is .Table {
+        let width = v.measure_text(value, appearance.font)
+        v.text_box(key, value, .Fixed(width), .Hug, style)
+    } else { v.text(key, value, style) }
 }
 
 priv fn struck(style: StyleRun) -> bool {

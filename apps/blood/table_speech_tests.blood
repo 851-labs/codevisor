@@ -1,0 +1,58 @@
+namespace codevisor
+
+priv fn expect_distant_reading(scene: ui.Scene<Msg>, row: ui.Id, expected: str) {
+    let id = row.child("reading")
+    let .Some(node) = scene.a11y.node(id) else { assert false; return }
+    assert node.role == .Label
+    assert declared_text(scene, id) == expected
+    let start = node.label_at.to_u64()
+    let bytes = scene.a11y.curr.name_bytes()
+    assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == expected
+}
+
+test "measured history reads plain table rows at header width and leaves the same prompt literal" {
+    let app = scrolling_chat(64)
+    let .Some(page) = std.mem.replace(mut app.s.reader.reply, .None) else { assert false; return }
+    let source = "Day | AM | PM\n:---|:---:|---:\n| Mon | Sun |\nTue | | Rain | extra"
+    page.lines[0].text = source.clone()
+    page.lines[1].text = source.clone()
+    app.s.reader.reply = .Some(move page)
+    app.draw_page()
+    app.draw_page()
+    app.draw_page()
+
+    expect_distant_reading(app.scene, item_row(0), source)
+    expect_distant_reading(app.scene, item_row(1), "Day\tAM\tPM\nMon\tSun\t\nTue\t\tRain")
+}
+
+priv fn draw_distant_answer(line: Line, mut v: ui.View<Msg>) {
+    v.col("history", ui.Box {}) { mut v =>
+        distant_message(mut v, line, 0, 480.0, 240.0, 0.0)
+    }
+}
+
+priv fn expect_answer_speech(source: str, expected: str) {
+    let scene = ui.Scene.new<Msg>(480.0, 240.0)
+    let host = ui.FakeShell {}
+    let line = Line { user: false, text: source.clone() }
+    let _ = scene.step_with(line, mut host, ui.OutlineText {}, draw_distant_answer)
+    expect_distant_reading(scene, ui.key("history").index(0), expected)
+}
+
+test "distant table speech keeps styled link labels and literal pipes within their cells" {
+    let header = "| [**Guide**](index.md) | Example |\n| --- | --- |"
+    let row = "| [Open `東京`](guide.md#L3) | `x|y` and a\\|b | ignored |"
+    expect_answer_speech("${header}\n${row}", "Guide\tExample\nOpen 東京\tx|y and a|b")
+}
+
+test "distant speech keeps prose and literal code in order around a table" {
+    let intro = "## Results\nSee [details](report.md).\n---"
+    let table = "Crop | Count\n---|---:\n**Mint** | 2"
+    let code = "  pick mint | sort\n  echo **raw**"
+    let source = "${intro}\n${table}\n~~~sh\n${code}\n~~~\n> Done"
+    expect_answer_speech(source, "Results\nSee details.\nCrop\tCount\nMint\t2\n${code}\nDone")
+}
+
+test "distant prose with only a link speaks its label without the destination" {
+    expect_answer_speech("Read [the guide](guide.md).", "Read the guide.")
+}

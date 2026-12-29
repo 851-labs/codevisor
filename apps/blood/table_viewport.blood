@@ -1,0 +1,82 @@
+namespace codevisor
+
+fn table_target(owner: ui.Id, index: u64, block: AnswerBlock) -> FenceTarget {
+    FenceTarget { owner, block: owner.index(index).child("table").index(block_stamp(block)) }
+}
+
+fn table_viewport(s: State, mut v: ui.View<Msg>, table: MarkdownTable, layout: TableLayout,
+                  width: f32, target: FenceTarget, row: Option<u64>, index: u64) -> FenceViewport {
+    let limit = std.num.max(0.0, layout.extent - width)
+    let viewport = FenceViewport { pan: SourcePan { limit } }
+    if limit <= 0.01 { viewport.pan.limit = 0.0; return viewport }
+    let manual = ui.NO_KEY
+    for position in s.fence_offsets {
+        if position.target != target { continue }
+        viewport.pan.offset = std.num.min(limit, position.offset)
+        manual = position.match_id
+        break
+    }
+    let .Some(i) = s.find.current else { return viewport }
+    if !s.find.open || s.find.source || i >= s.find.hits.len() { return viewport }
+    let hit = s.find.hits[i]
+    if row != .Some(hit.row) || hit.block != index || hit.role != .Table || hit.part >= table.cells.len() { return viewport }
+    viewport.match_id = target.block.index(hit.part).index(hit.span.start).index(hit.span.end).index(s.generation).index(s.find.visit)
+    if viewport.match_id != manual { reveal_table_hit(mut viewport.pan, mut v, table, layout, width, hit) }
+    viewport
+}
+
+priv fn reveal_table_hit(mut pan: SourcePan, mut v: ui.View<Msg>, table: MarkdownTable, layout: TableLayout, width: f32, hit: FindHit) {
+    let column = hit.part % layout.widths.len()
+    let x = TABLE_HORIZONTAL_PADDING
+    for i in 0..column { x += layout.widths[i] + 2.0 * TABLE_HORIZONTAL_PADDING }
+    let content = layout.widths[column]
+    if content + 2.0 * TABLE_HORIZONTAL_PADDING <= width {
+        reveal_table_region(mut pan, width, x, x + content)
+        return
+    }
+    let text = table.cells[hit.part]
+    let spans = layout.runs[hit.part]
+    if spans.is_empty() { return }
+    let raw = raw_marks([FindMark { span: hit.span, current: true }], spans)
+    if raw.is_empty() { return }
+    let kind = if hit.part < layout.widths.len() { Role.Table } else { Role.Paragraph }
+    let length = run_width(mut v, text, spans, kind, 0)
+    let rows = wrap_run_rows(mut v, text, spans, content, kind, 0, length)
+    for row in rows {
+        if row.spans.is_empty() || row.spans[row.spans.len() - 1].end <= raw[0].span.start { continue }
+        let start = x + table_indent(mut v, text, row.spans, kind, 0, content, table.alignments[column])
+        for run in row.spans {
+            let font = run_font(kind, 0, run.style)
+            if passage_span(mut v, text, run, raw[0].span, font) is .Some(pair) {
+                let (left, right) = pair
+                reveal_table_region(mut pan, width, start + left, start + right)
+                return
+            }
+            start += v.measure_text(text[run.start..run.end], font)
+        }
+    }
+}
+
+priv fn reveal_table_region(mut pan: SourcePan, width: f32, left: f32, right: f32) {
+    let pad = TABLE_HORIZONTAL_PADDING
+    if left >= pan.offset + pad && right <= pan.offset + width - pad { return }
+    let space = std.num.max(pad, (width - (right - left)) * 0.5)
+    pan.offset = std.num.clamp(left - space, 0.0, pan.limit)
+}
+
+fn quoted_table_pan(s: State, mut scene: ui.Scene<Msg>, id: ui.Id, row: u64, h: Highlight, line: Line, hit: FindHit) -> Option<FencePosition> {
+    let blocks = answer_blocks(line.text)
+    if hit.block >= blocks.len() { return .None }
+    let .Some(table) = blocks[hit.block].table else { return .None }
+    if hit.part >= table.cells.len() { return .None }
+    let block = id.index(line.slot(row)).child("answer").child("body").index(hit.block)
+    let .Some(bounds) = scene.rect_of(block.child("table")) else { return .None }
+    let target = table_target(line.answer_owner(h.route, row), hit.block, blocks[hit.block])
+    let layout = layout_table(mut scene.slab.v, table, bounds.w)
+    let view = table_viewport(s, mut scene.slab.v, table, layout, bounds.w, target, .Some(row), hit.block)
+    if view.pan.limit <= 0.0 { return .None }
+    let initial = view.pan.offset
+    reveal_table_hit(mut view.pan, mut scene.slab.v, table, layout, bounds.w, hit)
+    if initial == view.pan.offset { return .None }
+    .Some(FencePosition { target, offset: view.pan.offset, match_id: view.match_id })
+}

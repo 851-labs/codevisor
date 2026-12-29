@@ -1,0 +1,55 @@
+namespace codevisor
+
+test "table takes precedence over the rotating hint and links to both theme implementations" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    let start = room.chats[0].page()
+    let send = sample_submission(start, "table")
+    assert submit_preview(mut room, send, 0).delivery == "accepted"
+    let page = preview_reply(mut room, start.route, PREVIEW_REPLY_MS)
+    assert !page.following && page.lines.len() == start.lines.len() + 2
+    let blocks = answer_blocks(page.lines[page.lines.len() - 1].text)
+    assert blocks.len() == 2 && blocks[1].kind == .Table
+    let .Some(table) = blocks[1].table else { assert false; return }
+    assert table.alignments.len() == 3 && table.alignments[0] == .Left
+    assert table.alignments[1] == .Center && table.alignments[2] == .Right
+    let cells = table.cells
+    assert cells.len() == 15 && cells[0] == "Topic" && cells[1] == "Blood" && cells[2] == "Swift"
+    assert cells[4] == "`cycle(theme)`" && cells[5] == "`theme.next`"
+    let notes = inline_runs(cells[13])
+    assert cells[12] == "**Notes**" && !notes.is_empty() && notes[0].style is .Italic
+
+    assert place_page(mut s, page)
+    for i in 10..12u64 {
+        let cell = cells[i]
+        let runs = inline_runs(cell)
+        assert runs.len() == 1
+        let .Link { lo, hi, .. } = runs[0].style else { assert false; return }
+        follow(mut s, page.route, cell[lo..hi].clone())
+        read_preview(mut room, mut s, PREVIEW_REPLY_MS)
+        let .Some(doc) = source_index(s) else { assert false; return }
+        let name = if i == 10 { "theme.blood" } else { "Theme.swift" }
+        assert s.sources.docs[doc].buffer.value() == preview_source(name)
+        show_workspace(mut s, 0, .None)
+        read_preview(mut room, mut s, PREVIEW_REPLY_MS)
+    }
+}
+
+test "near matches for table keep the ordinary preview reply" {
+    for text in ["Table", " table", "table ", "show a table", "tables"] {
+        let chat = PreviewChat { index: 0, home: PreviewHome { index: 0, example: true }, title: "Themes" }
+        chat.submit("send", text, 0, [])
+        chat.advance(PREVIEW_REPLY_MS)
+        assert chat.lines.len() == 2 && chat.lines[1].text.contains("cycle(.Dark)")
+        for block in answer_blocks(chat.lines[1].text) { assert block.kind != .Table }
+    }
+}
+
+test "the scratch table omits links to unavailable project files" {
+    let chat = PreviewChat { index: 2, home: PreviewHome { index: 2, example: false }, title: "Scratch" }
+    chat.submit("send", "table", 0, [])
+    chat.advance(PREVIEW_REPLY_MS)
+    let blocks = answer_blocks(chat.lines[1].text)
+    assert blocks.len() == 2 && blocks[1].kind == .Table
+    assert !blocks[1].text.contains("](")
+}

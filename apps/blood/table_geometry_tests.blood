@@ -1,0 +1,190 @@
+namespace codevisor
+
+priv const TABLE_TEST_SIDE: f32 = 12.0
+priv const TABLE_TEST_VERTICAL: f32 = 7.0
+priv const TABLE_TEST_RULE: f32 = 1.0
+
+test "a table fills the answer and aligns semibold headings with each column of regular text" {
+    let header = "| Crop | Bed | Qty |\n| :--- | :---: | ---: |"
+    let app = plant_chat("${header}\n| Rosemary | West | 1200 |\n| Rue | NE | 7 |")
+    let bounds = app.rect(history_id("chat").index(0))
+    assert app.answer_labels().len() == 9
+
+    let crop = app.cell_advance("Rosemary")
+    let bed = app.cell_advance("West")
+    let qty = app.cell_advance("1200")
+    let budget = bounds.w - 6.0 * TABLE_TEST_SIDE
+    let center = bounds.x + 3.0 * TABLE_TEST_SIDE + budget * (crop + bed * 0.5) / (crop + bed + qty)
+    let pitch = app.style(app.link_fragment("Crop")).font.line_height
+    let row = pitch + 2.0 * TABLE_TEST_VERTICAL
+    let step = row + TABLE_TEST_RULE
+    let top = bounds.y + row * 0.5
+    assert (bounds.h - 2.0 * step - row).abs() < 0.01
+
+    app.expect_cell_row(["Crop", "Bed", "Qty"], ui.FACE_SEMIBOLD, bounds, center, top)
+    app.expect_cell_row(["Rosemary", "West", "1200"], ui.FACE_REGULAR, bounds, center, top + step)
+    app.expect_cell_row(["Rue", "NE", "7"], ui.FACE_REGULAR, bounds, center, top + 2.0 * step)
+    expect_table_chrome(app, bounds, row)
+}
+
+test "a table opens Plant.md at line three only when the click stays on the linked code" {
+    let app = plant_chat("| Code | File |\n| ---: | :--- |\n| `x\\|y` | [`Plant.md`](Plant.md#L3) |")
+    let code = app.link_fragment("x|y")
+    let link = app.link_fragment("Plant.md")
+    assert app.style(code).font.face == ui.FACE_MONO && app.scene.control(code) is .None
+    app.expect_file_label(link, "Plant.md", ui.FACE_MONO)
+    for id in [code, link] {
+        assert app.style(id).bg == .Some(ink(app.state.colors.code))
+    }
+
+    let left = app.rect(code)
+    let right = app.rect(link)
+    let x = right.x + right.w * 0.5
+    let y = app.middle(link)
+    assert (right.x - left.right() - 2.0 * TABLE_TEST_SIDE).abs() < 0.01
+    assert (app.middle(code) - y).abs() < 0.01
+    app.press(code)
+    expect_table_chat(app.state)
+    let outside = left.right() + TABLE_TEST_SIDE * 0.5
+    for gap in [outside, right.x - TABLE_TEST_SIDE * 0.5, right.right() + TABLE_TEST_SIDE * 0.5] {
+        app.click_link_point(gap, y)
+        expect_table_chat(app.state)
+    }
+    app.click_link_point(x, right.bottom() + TABLE_TEST_VERTICAL * 0.5)
+    expect_table_chat(app.state)
+
+    app.input(.Move { x, y })
+    app.input(.Down { x, y })
+    assert app.scene.pressed() == link
+    app.input(.Move { x: outside, y })
+    app.input(.Up { x: outside, y })
+    assert app.scene.pressed().is_none()
+    expect_table_chat(app.state)
+    app.click_link_point(x, y)
+    expect_plant_open(app.state)
+}
+
+test "wrapping grows the whole table row while the short cell stays at the top and the next row clears the last line" {
+    let steps = std.text.repeat("water ", 8)
+    let header = "| Crop | Routine |\n| --- | --- |"
+    let app = plant_chat("${header}\n| Rosemary | **Start** ${steps}**Finish** |\n| Mint | Rest |")
+    let wide = app.rect(history_id("chat").index(0))
+    assert app.middle(app.link_fragment("Start")) == app.middle(app.link_fragment("Finish"))
+
+    app.input(.Resize { width: 360.0, height: 620.0 })
+    let narrow = app.rect(history_id("chat").index(0))
+    let start = app.link_fragment("Start")
+    let finish = app.link_fragment("Finish")
+    let crop = app.link_fragment("Rosemary")
+    let pitch = app.style(start).font.line_height
+    let growth = app.middle(finish) - app.middle(start)
+    assert pitch > 0.0 && growth >= pitch
+    assert (narrow.h - wide.h - growth).abs() < 0.01
+    assert (app.middle(crop) - app.middle(start)).abs() < 0.01
+    assert app.rect(start).x >= app.rect(crop).right() + 2.0 * TABLE_TEST_SIDE - 0.01
+    assert app.rect(finish).right() <= narrow.right() - TABLE_TEST_SIDE + 0.01
+
+    let next = app.middle(finish) + pitch + 2.0 * TABLE_TEST_VERTICAL + TABLE_TEST_RULE
+    for text in ["Mint", "Rest"] {
+        assert (app.middle(app.link_fragment(text)) - next).abs() < 0.01
+    }
+}
+
+test "a narrow table keeps unbreakable columns intact and clips both file text and clicks at the answer edge" {
+    let header = "| Crop | Type | Place | File | Qty |\n| --- | --- | --- | --- | ---: |"
+    let row = "| Strawberry | Evergreen | Greenhouse | [`Plant.md`](Plant.md#L3) | 9 |"
+    let initial_width = 820.0f32
+    let app = plant_chat("${header}\n${row}", initial_width)
+    let wide = app.rect(history_id("chat").index(0))
+    let file = app.rect(app.link_fragment("Plant.md"))
+    let leading = TABLE_TEST_SIDE
+    for text in ["Strawberry", "Evergreen", "Greenhouse"] {
+        leading += app.cell_advance(text) + 2.0 * TABLE_TEST_SIDE
+    }
+    let width = initial_width - wide.w + leading + file.w * 0.5
+    app.input(.Resize { width, height: 620.0 })
+
+    let bounds = app.rect(history_id("chat").index(0))
+    let link = app.link_fragment("Plant.md")
+    let full = app.rect(link)
+    let visible = app.exposed_row(link)
+    assert bounds.h == wide.h && (full.w - file.w).abs() < 0.01
+    assert (full.x - bounds.x - leading).abs() < 0.01
+    assert visible.w > 0.0 && visible.w < full.w
+    assert (visible.right() - (bounds.right() - TABLE_TEST_RULE)).abs() < 0.01
+
+    let y = app.middle(link)
+    let gutter = bounds.right() + 4.0
+    assert full.contains(gutter, y) && app.rect(history_id("chat")).contains(gutter, y)
+    app.click_link_point(gutter, y)
+    expect_table_chat(app.state)
+    app.click_link_point(visible.x + visible.w * 0.5, y)
+    expect_plant_open(app.state)
+}
+
+priv fn SidebarTest.cell_advance(mut app: SidebarTest, text: str) -> f32 {
+    let font = app.style(app.link_fragment(text)).font
+    std.f32.ceil(app.scene.slab.v.measure_text(text, font))
+}
+
+priv fn SidebarTest.expect_cell_row(mut app: SidebarTest, cells: Vec<str>, face: u8, bounds: ui.Rect, center: f32, y: f32) {
+    for text in cells {
+        let id = app.link_fragment(text)
+        let font = app.style(id).font
+        let rect = app.rect(id)
+        assert font.face == face && font.size_pt == 13.0
+        assert (app.middle(id) - y).abs() < 0.01
+        assert (rect.w - app.scene.slab.v.measure_text(text, font)).abs() < 0.01
+        let visible = app.exposed_row(id)
+        assert (visible.w - rect.w).abs() < 0.01 && (visible.h - rect.h).abs() < 0.01
+    }
+    let left = app.rect(app.link_fragment(cells[0]))
+    let middle = app.rect(app.link_fragment(cells[1]))
+    let right = app.rect(app.link_fragment(cells[2]))
+    assert (left.x - bounds.x - TABLE_TEST_SIDE).abs() < 0.01
+    assert (middle.x + middle.w * 0.5 - center).abs() <= 0.51
+    assert (bounds.right() - right.right() - TABLE_TEST_SIDE).abs() < 0.01
+    assert left.right() < middle.x && middle.right() < right.x
+}
+
+priv fn expect_table_chrome(app: SidebarTest, bounds: ui.Rect, row: f32) {
+    let frame = strip_frame(app)
+    let header = false
+    let border = false
+    let header_rule = false
+    let body_rule = false
+    for quad in frame.quads {
+        let r = std.simd.f32x4.to_array(quad.rect)
+        let rect = ui.Rect.new(r[0], r[1], r[2], r[3])
+        if rect.y < bounds.y || rect.bottom() > bounds.bottom() { continue }
+        if rect.x < bounds.x || rect.right() > bounds.right() { continue }
+        if rect == bounds && std.simd.f16x4.to_array(quad.border)[0].to_f32() == 1.0 {
+            for radius in std.simd.f16x4.to_array(quad.radii) { assert radius.to_f32() == 8.0 }
+            border = true
+        }
+        let opacity = std.simd.f16x4.to_array(quad.fill)[3].to_f32()
+        if opacity <= 0.0 { continue }
+        assert rect.w != TABLE_TEST_RULE || rect.h < row
+        if rect.h == TABLE_TEST_RULE {
+            assert rect.x == bounds.x && rect.w == bounds.w
+            if rect.y == bounds.y + row {
+                assert !header_rule
+                header_rule = true
+            } else {
+                assert !body_rule && rect.y == bounds.y + 2.0 * row + TABLE_TEST_RULE
+                body_rule = true
+            }
+        }
+        if rect.y == bounds.y && rect.w == bounds.w && rect.h >= row && rect.h <= row + TABLE_TEST_RULE {
+            assert (opacity - 0.05).abs() < 0.001
+            header = true
+        }
+    }
+    assert border && header
+    assert header_rule && body_rule
+}
+
+priv fn expect_table_chat(s: State) {
+    assert s.reader.wanted == "chat" && s.tab is .None
+    assert s.navigation.workspaces[0].tabs.is_empty() && s.link_target.is_empty()
+}

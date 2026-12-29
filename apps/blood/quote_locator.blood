@@ -29,6 +29,8 @@ priv struct QuoteDocument {
 
 @derive(Copy) priv struct QuoteSurface {
     block: u64
+    part: u64
+    table_row: u32
     role: Role
     start: u64
     end: u64
@@ -47,6 +49,9 @@ priv fn quote_document(line: Line) -> QuoteDocument {
         if block.kind is .Rule { continue }
         if block.kind is .Fence {
             document.append(block.text, i, block.kind)
+        } else if block.kind is .Table {
+            let .Some(table) = block.table else { continue }
+            document.append_table(table, i)
         } else {
             let rendered = visible_text(block.text, inline_runs(block.text))
             document.append(rendered, i, block.kind)
@@ -57,26 +62,52 @@ priv fn quote_document(line: Line) -> QuoteDocument {
 
 priv fn QuoteDocument.append(mut document: QuoteDocument, text: str, block: u64, role: Role) {
     if text.is_empty() { return }
+    document.start_block()
+    document.append_surface(text, block, role, 0)
+}
+
+priv fn QuoteDocument.append_table(mut document: QuoteDocument, table: MarkdownTable, block: u64) {
+    let columns = table.alignments.len()
+    if columns == 0 || table.cells.is_empty() { return }
+    document.start_block()
+    for part in 0..table.cells.len() {
+        if part > 0 {
+            let separator = if part % columns == 0 { "\n" } else { "\t" }
+            document.text.push(separator)
+        }
+        let cell = table.cells[part]
+        if cell.is_empty() { continue }
+        let rendered = visible_text(cell, inline_runs(cell))
+        document.append_surface(rendered, block, .Table, part, (part / columns).to_u32())
+    }
+}
+
+priv fn QuoteDocument.start_block(mut document: QuoteDocument) {
     if !document.text.is_empty() { document.text.push("\n\n") }
+}
+
+priv fn QuoteDocument.append_surface(mut document: QuoteDocument, text: str, block: u64, role: Role, part: u64, table_row: u32 = 0) {
     let start = document.text.len()
     document.text.push(text)
     let end = document.text.len()
-    document.surfaces.push(QuoteSurface { block, role, start, end })
+    document.surfaces.push(QuoteSurface { block, part, table_row, role, start, end })
 }
 
 priv fn QuoteSurface.fragments(surface: QuoteSurface, text: str, range: FindRange, message: ui.Id, mut hits: Vec<FindHit>) {
     let limit = std.num.min(range.end, surface.end)
     let start = surface.start
-    let part = 0u64
+    let part = surface.part
     while start < limit {
-        let newline = std.text.find_from(text, "\n", start) ?? surface.end
+        let newline = if surface.role is .Table {
+            surface.end
+        } else { std.text.find_from(text, "\n", start) ?? surface.end }
         let crlf = newline > start && newline < surface.end && text.byte(newline - 1) == 13u8
         let end = if crlf { newline - 1 } else { newline }
         let first = std.num.max(start, range.start)
         let last = std.num.min(end, limit)
         if first < last {
             let span = FindRange { start: first - start, end: last - start }
-            hits.push(FindHit { row: 0, message, block: surface.block, role: surface.role, part, span })
+            hits.push(FindHit { row: 0, message, block: surface.block, role: surface.role, part, table_row: surface.table_row, span })
         }
         start = newline + 1
         part += 1
