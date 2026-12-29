@@ -98,6 +98,7 @@ enum Msg {
     PasteDraft { line: DraftLine }
     DraftKey { line: DraftLine, key: DraftKey }
     Recall { line: DraftLine, older: bool }
+    Skill { key: SkillKey, action: SkillAction }
     CopyCode { text: str }
     PanFence { pan: FencePosition }
     CopyFence { target: FenceTarget, text: str }
@@ -329,6 +330,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .PasteDraft { .. } => {}
         .DraftKey { line, key } => draft_key(mut s, line, key, mut cmds)
         .Recall { line, older } => recall_prompt(mut s, line, older, mut cmds)
+        .Skill { key, action } => use_skill(mut s, key, action, mut cmds)
     }
     move cmds
 }

@@ -62,6 +62,7 @@ export async function chatPage(
       ? Buffer.byteLength(JSON.stringify(prompts))
       : 0
   if (fields.progress) reserved += Buffer.byteLength(JSON.stringify(fields.progress))
+  if (fields.skills) reserved += Buffer.byteLength(JSON.stringify(fields.skills))
   const reply = conversation(route, page, {
     streaming: !!delivery && current,
     reserved: reserved + (fields.config ? Buffer.byteLength(JSON.stringify(fields.config)) : 0),

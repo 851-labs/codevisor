@@ -28,6 +28,7 @@ fn queue_height(s: State, route: str, room: f32) -> f32 {
 }
 
 fn ChatDock.queue_space(dock: ChatDock) -> f32 {
+    if dock.layout.skills is .Some(menu) { return menu.height() + QUEUE_GAP }
     if dock.queue > 0.0 { dock.queue + QUEUE_GAP } else { 0.0 }
 }
 
@@ -40,6 +41,10 @@ fn queued_echo(reply: Reply, out: Outgoing) -> bool {
 }
 
 fn prompt_queue(s: State, route: str, dock: ChatDock, mut v: ui.View<Msg>) {
+    if dock.layout.skills is .Some(menu) {
+        skill_choices(s, menu, dock.layout.width, mut v)
+        return
+    }
     if dock.queue <= 0.0 { return }
     let .Some(page) = prompt_reader(s, route).reply else { return }
     let style = v.style(queued_surface(s, dock.queue, v))

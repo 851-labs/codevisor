@@ -1,0 +1,138 @@
+namespace codevisor
+
+@derive(std.Json) struct ComposerSkill {
+    name: str
+    invocation: str
+    source: str = ""
+    hint: str = ""
+}
+
+@derive(Copy, Eq) struct SkillKey {
+    draft: u64
+    revision: u64
+    generation: u64
+    caret: u64
+    ticket: ui.Id
+}
+
+@derive(Copy) struct SkillCursor {
+    key: SkillKey
+    selected: u64
+    hidden: bool = false
+}
+
+struct SkillMenu {
+    cursor: SkillCursor
+    start: u64
+    matches: Vec<u64>
+    rows: u64
+}
+
+enum SkillAction { Previous, Next, Dismiss, Insert { invocation: str } }
+
+fn leading_skill(skills: Vec<ComposerSkill>, text: str) -> bool {
+    for skill in skills {
+        let n = skill.invocation.len()
+        if n > 1 && text.starts_with(skill.invocation) &&
+            (text.len() == n || std.text.is_whitespace(std.text.decode_char(text, n).c)) { return true }
+    }
+    false
+}
+
+fn skill_start(text: str, caret: u64) -> Option<u64> {
+    let pos = caret
+    while pos > 0 && caret - pos <= 96 {
+        pos = std.text.char_start_before(text, pos)
+        if text.byte(pos) == '/' || text.byte(pos) == 36u8 {
+            if pos == 0 || std.text.is_whitespace(std.text.decode_char(text, std.text.char_start_before(text, pos)).c) {
+                return .Some(pos)
+            }
+            return .None
+        }
+        if std.text.is_whitespace(std.text.decode_char(text, pos).c) { return .None }
+    }
+    .None
+}
+
+fn skill_matches(skills: Vec<ComposerSkill>, query: str) -> Vec<u64> {
+    let exact = Vec.new<u64>()
+    let prefix = Vec.new<u64>()
+    let contained = Vec.new<u64>()
+    let search = PickerSearch.new(query)
+    for i in 0..skills.len() {
+        let name = skills[i].name
+        if !search.matches(name) { continue }
+        if query.is_empty() || search.key.len() == name.len() { exact.push(i) }
+        else if search.key.len() < name.len() && search.matches(name[0..search.key.len()]) { prefix.push(i) }
+        else { contained.push(i) }
+    }
+    for i in prefix { exact.push(i) }
+    for i in contained { exact.push(i) }
+    move exact
+}
+
+const SKILL_ROW: f32 = 38.0
+
+fn SkillMenu.height(menu: SkillMenu) -> f32 { 12.0 + menu.rows.to_f32() * SKILL_ROW }
+
+fn skill_menu(s: State, index: u64, room: f32) -> Option<SkillMenu> {
+    if room < 12.0 + SKILL_ROW + QUEUE_GAP || s.bots || s.preediting || s.prompt_drag is .Some ||
+        s.menu != .Closed || s.drawer != .Closed || browsing(s) || s.reader.superseded || showing_picture(s) { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if page.skills.is_empty() || page.ticket.is_empty() || page.follow_up() || page.question is .Some ||
+        !editable(s, .Some(index), .None) || s.drafts[index].editing is .Some || s.drafts[index].delivery is .Some { return .None }
+    let draft = s.drafts[index]
+    let p = draft.field
+    if !selection_empty(p.selection) { return .None }
+    let caret = p.selection.caret
+    let .Some(start) = skill_start(p.value(), caret) else { return .None }
+    let key = SkillKey { draft: index, generation: s.generation, revision: p.revision(), caret, ticket: ui.key(page.ticket) }
+    let cursor = SkillCursor { key, selected: 0 }
+    if draft.skills is .Some(saved) && saved.key == key {
+        if saved.hidden { return .None }
+        cursor = saved
+    }
+    let matches = skill_matches(page.skills, p.value()[start + 1..caret])
+    if matches.is_empty() { return .None }
+    let limit = ((room - 12.0 - QUEUE_GAP) / SKILL_ROW).to_u64()
+    let rows = std.num.min(std.num.min(5u64, limit), matches.len())
+    if cursor.selected >= matches.len() { cursor.selected = 0 }
+    .Some(SkillMenu { cursor, start, rows, matches: move matches })
+}
+
+fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds<Msg>) {
+    let i = key.draft
+    if i >= s.drafts.len() { return }
+    let .Some(menu) = skill_menu(s, i, 400.0) else { return }
+    if menu.cursor.key != key { return }
+    let .Some(page) = s.reader.reply else { return }
+    let cursor = menu.cursor
+    let count = menu.matches.len()
+    match action {
+        .Previous => cursor.selected = (cursor.selected + count - 1) % count
+        .Next => cursor.selected = (cursor.selected + 1) % count
+        .Dismiss => cursor.hidden = true
+        .Insert { invocation } => {
+            for j in menu.matches {
+                if page.skills[j].invocation == invocation {
+                    let text = s.drafts[i].field.value()
+                    let end = key.caret
+                    if end < text.len() && text.byte(end) == ' ' { end += 1 }
+                    let value = "${invocation} "
+                    if text.len() - (end - menu.start) + value.len() > 65536 { return }
+                    if text[menu.start..end] == value {
+                        s.drafts[i].field.select(end, end)
+                    } else {
+                        let selection = ui.doc.Selection { anchor: menu.start, caret: end }
+                        s.drafts[i].field.apply(.Replace { selection, text: move value })
+                    }
+                    s.drafts[i].skills = .None
+                    focus_edit(mut cmds, draft_id(.Some(i)))
+                    return
+                }
+            }
+            return
+        }
+    }
+    s.drafts[i].skills = .Some(cursor)
+}

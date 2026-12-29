@@ -1,0 +1,101 @@
+namespace codevisor
+
+priv fn composer_skill_scene() -> DraftScene {
+    let skills: Vec<ComposerSkill> = [
+        ComposerSkill { name: "app-build", invocation: "/app-build", source: "Project" },
+        ComposerSkill { name: "build-app", invocation: "/build-app", source: "Personal" },
+        ComposerSkill { name: "build", invocation: "/build", hint: "Build the current project." }
+    ]
+    let app = draft_scene(find_fixture(Reply { route: "chat", ok: true, ticket: "send", skills: move skills }))
+    app.step()
+    move app
+}
+
+test "composer skill Enter inserts the best match without submitting and can undo" {
+    let app = composer_skill_scene()
+    app.input(.Commit { text: "/build" })
+    app.step()
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.drafts[0].field.value() == "/build "
+    assert app.state.flight is .None
+    assert ready_prompt(app.state, 0)
+    assert app.scene.focused() == draft_id(.Some(0))
+    app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    app.step()
+    assert app.state.drafts[0].field.value() == "/build"
+}
+
+test "composer skills rank exact, prefix and substring independent of case" {
+    let app = composer_skill_scene()
+    app.input(.Commit { text: "🪴 café" })
+    app.step()
+    app.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    app.step()
+    app.input(.Commit { text: "$$BuIlD" })
+    app.step()
+    app.input(.Key { key: .Down })
+    app.step()
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.drafts[0].field.value() == "🪴 café\n/build-app "
+    assert app.state.flight is .None
+}
+
+test "composer skill Escape dismisses one query without making unknown commands sendable" {
+    let app = composer_skill_scene()
+    app.input(.Commit { text: "/bui" })
+    app.step()
+    assert skill_menu(app.state, 0, 320.0) is .Some
+    app.input(.Key { key: .Escape })
+    app.step()
+    assert skill_menu(app.state, 0, 320.0) is .None
+    assert !ready_prompt(app.state, 0)
+    app.input(.Commit { text: "l" })
+    app.step()
+    assert skill_menu(app.state, 0, 320.0) is .Some
+}
+
+test "composer skills ignore paths, nonempty selections and composing fields" {
+    assert skill_start("docs/guide", 10) is .None
+    assert skill_start("/usr/local", 10) is .None
+    assert skill_start(" /build ", 8) is .None
+    let app = composer_skill_scene()
+    app.input(.Commit { text: "/b" })
+    app.step()
+    app.state.preediting = true
+    assert skill_menu(app.state, 0, 320.0) is .None
+    app.state.preediting = false
+    app.state.drafts[0].field.select(0, 2)
+    assert skill_menu(app.state, 0, 320.0) is .None
+}
+
+test "composer skills discard stale choices and respect available height" {
+    let app = composer_skill_scene()
+    app.input(.Commit { text: "/" })
+    app.step()
+    assert skill_menu(app.state, 0, 30.0) is .None
+    let .Some(menu) = skill_menu(app.state, 0, 65.0) else { assert false; return }
+    assert menu.rows == 1
+    let cmds = ui.Cmds.new<Msg>()
+    app.state.generation += 1
+    use_skill(mut app.state, menu.cursor.key, .Insert { invocation: "/build" }, mut cmds)
+    assert app.state.drafts[0].field.value() == "/"
+}
+
+test "composer skill clicks above the focused draft choose the clicked row" {
+    let app = composer_skill_scene()
+    app.input(.Commit { text: "Run /" })
+    app.step()
+    let key = center_id().child("draft-0").child("skills").child("/build-app")
+    let .Some(row) = app.scene.rect_of(key) else { assert false; return }
+    let x = row.x + 25.0
+    let y = row.y + row.h * 0.5
+    app.input(.Down { x, y })
+    app.step()
+    app.input(.Up { x, y })
+    app.step()
+    assert app.state.drafts[0].field.value() == "Run /build-app "
+    assert app.scene.focused() == draft_id(.Some(0))
+    assert app.state.flight is .None
+}

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { checkBotPrompt, issueBotPrompt, readBotEcho } from "./bot-delivery.mjs"
+import { leadingSkill, sessionSkills } from "./composer-skills.mjs"
 import { deferredChat } from "./deferred-chat.mjs"
 import { promptEcho, validReceipt } from "./delivery-echo.mjs"
 import {
@@ -46,6 +47,7 @@ function newOffer(route, navigation, page, follow, queue) {
       route,
       owner: { ...route },
       target,
+      skills: target ? sessionSkills(page) : [],
       turn,
       queue: turn ? structuredClone(queue) : undefined,
       verify,
@@ -207,7 +209,10 @@ export class Delivery {
     const ticket = this.#offer(route, navigation, page, true, queue)
     if (!ticket || page.pendingQuestion) return undefined
     const entry = this.#latest.get(route.id)
-    if (!entry.turn) return { ticket }
+    if (!entry.turn) {
+      if (entry.skills?.length) return { ticket, skills: structuredClone(entry.skills) }
+      return { ticket }
+    }
     return { queue_ticket: ticket, can_steer: entry.steering }
   }
 
@@ -290,7 +295,8 @@ export class Delivery {
     const { session, ticket, retry } = request ?? {}
     const entry = this.#latest.get(session)
     if (!entry || (!entry.bot && !validId(session)) || ticket !== entry.ticket) return "blocked"
-    const prompt = promptInput(request)
+    const skill = leadingSkill(request.text, entry.skills)
+    const prompt = promptInput(request, skill)
     if (!prompt) return "blocked"
     const { delivery = "" } = request
     if (entry.turn) {
@@ -408,6 +414,10 @@ export class Delivery {
         throw new Error("No visible queued message")
     }
     if (echo !== "missing") return echo
+
+    const skill = leadingSkill(entry.input.text, entry.skills)
+    if (skill && !isDeepStrictEqual(skill, leadingSkill(entry.input.text, sessionSkills(page))))
+      throw new Error("Skill changed")
 
     if (entry.turn) {
       if (

@@ -39,6 +39,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    skills: Vec<ComposerSkill> = []
     queue_action: str = ""
     queue_steering: bool = false
     queue_edits: Vec<QueueRevision> = []

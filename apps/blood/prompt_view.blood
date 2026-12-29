@@ -4,6 +4,7 @@ const PROMPT_LINE_HEIGHT: f32 = 16.0
 priv const PROMPT_LINE_LIMIT: u64 = 14
 
 struct DraftLayout {
+    skills: Option<SkillMenu> = .None
     rows: Vec<Run>
     active: u64
     first: u64
@@ -83,6 +84,10 @@ fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send:
         v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(PROMPT_LINE_HEIGHT), style: color }, |move c| projected_change(line, selection, move c))
         if active {
             bind_editor_keys(mut v, p, line)
+            if layout.skills is .Some(menu) {
+                bind_skill_keys(s, menu, mut v)
+                continue
+            }
             if i == 0 || i + 1 == layout.rows.len() { bind_recall(s, mut v, line) }
             if target is .Some(index) && s.drafts[index].editing is .Some(edit) {
                 queue_edit_keys(s, edit, index, mut v)

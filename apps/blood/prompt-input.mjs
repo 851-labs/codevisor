@@ -3,22 +3,27 @@ const maxPromptBytes = 8 * 1024
 const localId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/
 
 export function plainPrompt(text) {
+  return acceptedText(text)
+}
+
+function acceptedText(text, skill) {
   return (
     typeof text === "string" &&
     text.isWellFormed() &&
     text.trim() !== "" &&
     Buffer.byteLength(text) <= maxPromptBytes &&
-    !/^\s*\/[\w-]+(?:\s|$)/u.test(text) &&
+    (skill?.invocation === text.trimStart().split(/\s/, 1)[0] ||
+      !/^\s*\/[\w-]+(?:\s|$)/u.test(text)) &&
     !/<\/?codevisor-(?:quote|event)/i.test(text) &&
     !/\p{Cc}/u.test(text.replaceAll("\n", "").replaceAll("\t", ""))
   )
 }
 
-export function promptInput({ text, files = [], attachments }) {
+export function promptInput({ text, files = [], attachments }, skill) {
   if (attachments !== undefined || !Array.isArray(files) || files.length > maxFiles)
     return undefined
   const fileOnly = text === "" && files.length > 0
-  if (!fileOnly && !plainPrompt(text)) return undefined
+  if (!fileOnly && !acceptedText(text, skill)) return undefined
 
   const ids = [...files]
   if (!ids.every((id) => typeof id === "string" && localId.test(id))) return undefined
