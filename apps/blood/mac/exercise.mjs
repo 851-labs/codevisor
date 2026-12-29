@@ -5,7 +5,7 @@ import { unlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { crc32, deflateSync } from "node:zlib"
 
-import { sessionId } from "../delivery-fixture.mjs"
+import { mirrorTranscript, sessionId } from "../delivery-fixture.mjs"
 import { managedServer } from "./managed-fixture.mjs"
 
 const text = "Check the color palette."
@@ -180,6 +180,7 @@ async function checkInteractive(request, picture, chat, selection, fixture) {
   const echo = await request(sessionId)
   const preview = checkEcho(echo, ticket, fixture.files[0].record.id)
   await picture("@picture:thumbnail:" + preview)
+  await checkLongAnswer(request, fixture.detail, ticket)
 }
 
 async function stagePhoto(request, selection) {
@@ -260,7 +261,54 @@ function publishEcho({ detail, files, prompts, routes }) {
     text: sentText,
     attachments
   })
+  mirrorTranscript(detail)
   detail.eventCursor++
+}
+
+async function checkLongAnswer(request, detail, firstTicket) {
+  const id = randomUUID()
+  const messageId = randomUUID()
+  const answer = "An example from the palette. ".repeat(400) + "End of answer."
+  const field = {
+    name: "text",
+    encoding: "text",
+    sizeBytes: 2 * answer.length,
+    revision: 2,
+    generation: 0
+  }
+  const turn = {
+    ...detail.items[1],
+    id,
+    messageId,
+    sequence: detail.items.at(-1).sequence + 1,
+    text: answer,
+    isGenerating: true,
+    textRevision: field.revision,
+    textGeneration: field.generation,
+    textResource: { itemId: id, entryKey: "message::" + messageId, fields: [field] }
+  }
+  detail.items.push(turn)
+  mirrorTranscript(detail)
+  detail.eventCursor++
+  const draft = await request(sessionId)
+  assert.equal(draft.ticket, undefined)
+  assert.equal(draft.following, true)
+  assert.equal(draft.lines.at(-1).message, id)
+  assert.equal(draft.lines.at(-1).text, answer)
+  assert.equal(draft.lines.at(-1).streaming, true)
+
+  turn.isGenerating = false
+  turn.stopReason = "end_turn"
+  mirrorTranscript(detail)
+  detail.eventCursor++
+  const completed = await request(sessionId)
+  assert.equal(completed.following, false)
+  assert.equal(completed.lines.length, 4)
+  assert.equal(completed.lines.at(-1).message, id)
+  assert.equal(completed.lines.at(-1).text, answer)
+  assert.equal(completed.lines.at(-1).streaming, undefined)
+  assert.match(completed.ticket, uuid)
+  assert.notEqual(completed.ticket, firstTicket)
 }
 
 function checkRequests({ files, prompts, requests }) {
