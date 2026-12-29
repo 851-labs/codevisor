@@ -38,7 +38,7 @@ fn drain_skills(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
             if old is .Some(menu) {
                 let previous = page.skills[menu.matches[menu.cursor.selected]].invocation
                 let p = s.drafts[job.draft].field
-                let choices = skill_matches(reply.skills, p.value()[menu.start + 1..p.selection.caret])
+                let choices = skill_matches(reply.skills, p, menu.start)
                 for i in 0..choices.len() {
                     if reply.skills[choices[i]].invocation == previous {
                         s.drafts[job.draft].skills = .Some(SkillCursor { selected: i, ..menu.cursor })

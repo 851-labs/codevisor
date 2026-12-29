@@ -1,3 +1,32 @@
+import { timestamp } from "./records.mjs"
+
+export function completedCompaction(item) {
+  if (item?.compaction !== "completed" || item.role !== "assistant" || item.text !== "")
+    return false
+  const { compaction: _compaction, ...fields } = item
+  return (
+    fields.isGenerating === false &&
+    fields.stopReason === "end_turn" &&
+    fields.stopKind == null &&
+    fields.stopDetail == null &&
+    !fields.retryable &&
+    fields.phase == null &&
+    fields.messageId == null &&
+    fields.textResource == null &&
+    fields.planResource == null &&
+    fields.planDocument == null &&
+    fields.attachments == null &&
+    fields.interactions == null &&
+    fields.setupRequests == null &&
+    fields.pluginSetups == null &&
+    fields.apps == null &&
+    timestamp(fields.endedAt) &&
+    timestamp(fields.createdAt) &&
+    Date.parse(fields.endedAt) >= Date.parse(fields.createdAt) &&
+    publicSource(fields, "assistant")
+  )
+}
+
 function completeSnapshot(value) {
   if (value.isSnapshot !== undefined && value.isSnapshot !== true) return false
   return !value.partial && !value.truncated
