@@ -1,12 +1,12 @@
 namespace codevisor
 
-priv struct DraftScene {
+struct DraftScene {
     state: State
     scene: ui.Scene<Msg> = ui.Scene.new<Msg>(820.0, 620.0)
     shell: ui.FakeShell = ui.FakeShell {}
 }
 
-priv fn draft_scene(move state: State) -> DraftScene {
+fn draft_scene(move state: State) -> DraftScene {
     let app = DraftScene { state: move state }
     app.scene.prefer(.Instant)
     app.step()
@@ -21,14 +21,14 @@ priv fn new_chat_draft(text: str) -> DraftScene {
     draft_scene(move state)
 }
 
-priv fn DraftScene.step(mut app: DraftScene) {
+fn DraftScene.step(mut app: DraftScene) {
     let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
     if retain_prompt_selection(mut app.state, mut app.scene) {
         let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
     }
 }
 
-priv fn DraftScene.input(mut app: DraftScene, event: ui.Input) {
+fn DraftScene.input(mut app: DraftScene, event: ui.Input) {
     let paste = app.scene.clipboard.clone()
     app.scene.input_with(mut app.state, event, draw, |mut s, move msg, move cmds| {
         if msg is .PasteDraft { line } {

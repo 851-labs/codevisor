@@ -1,0 +1,54 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum PromptRun { Separate, Typing, Backward, Forward }
+
+@derive(Copy) struct PromptStep {
+    before: ui.FieldSelection
+    after: ui.FieldSelection
+    joined: bool
+}
+
+struct PromptHistory {
+    steps: Vec<PromptStep> = []
+    through: u64 = 0
+    run: PromptRun = .Separate
+}
+
+fn Prompt.apply(mut p: Prompt, edit: ui.doc.Edit, run: PromptRun = .Separate) {
+    if edit is .Undo || edit is .Redo { p.replay(edit); return }
+    let rev = p.doc.rev()
+    let .Some(delta) = p.doc.apply(rev, edit) else { return }
+    let before = p.selection
+    let caret = ui.doc.boundary(p.value(), delta.at + delta.inserted_len, .After)
+    p.selection = ui.FieldSelection { anchor: caret, caret }
+    p.history.record(before, p.selection, run, p.doc.undo_len())
+}
+
+priv fn PromptHistory.record(mut h: PromptHistory, before: ui.FieldSelection, after: ui.FieldSelection, run: PromptRun, retained: u64) {
+    h.steps.truncate(h.through)
+    let joined = run != .Separate && run == h.run && h.through > 0 &&
+        h.steps[h.through - 1].after.caret == before.caret
+    h.steps.push(PromptStep { before, after, joined })
+    let count = h.steps.len()
+    if count > retained { h.steps.drop_front(count - retained) }
+    h.through = h.steps.len()
+    h.run = run
+}
+
+priv fn Prompt.replay(mut p: Prompt, edit: ui.doc.Edit) {
+    let redo = edit is .Redo
+    p.history.run = .Separate
+    loop {
+        let at = p.history.through
+        if redo && at == p.history.steps.len() { return }
+        if !redo && at == 0 { return }
+        let index = if redo { at } else { at - 1 }
+        let step = p.history.steps[index]
+        let rev = p.doc.rev()
+        if p.doc.apply(rev, edit) is .None { return }
+        p.selection = if redo { step.after } else { step.before }
+        let next = if redo { at + 1 } else { at - 1 }
+        p.history.through = next
+        if next == 0 || next == p.history.steps.len() || !p.history.steps[next].joined { return }
+    }
+}

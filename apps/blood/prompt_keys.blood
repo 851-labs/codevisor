@@ -16,6 +16,7 @@ enum DraftKey {
     Redo
     Back
     Forward
+    DeleteTo { at: u64 }
     Move { at: u64, extend: bool }
 }
 
@@ -58,6 +59,7 @@ fn prompt_key(mut p: Prompt, key: DraftKey) {
         .Redo => p.apply(.Redo)
         .Back => p.remove(false)
         .Forward => p.remove(true)
+        .DeleteTo { at } => p.delete_to(at)
         .Cut => p.replace("")
     }
 }
@@ -86,6 +88,7 @@ priv fn matches_projection(line: DraftLine, selection: ui.FieldSelection, local:
 }
 
 fn bind_editor_keys(mut v: ui.View<Msg>, p: Prompt, line: DraftLine) {
+    v.on_input(|move event| draft_arrow(p, line, event))
     let cmd = ui.Mods { cmd: true }
     workspace_keys(mut v, true)
     v.on_key(.Enter, ui.Mods { shift: true }, .DraftKey { line, key: .Insert { text: "\n" } })
@@ -105,23 +108,6 @@ fn bind_editor_keys(mut v: ui.View<Msg>, p: Prompt, line: DraftLine) {
     if caret == line.end && caret < p.doc.len() {
         v.on_key(.Delete, ui.Mods {}, .DraftKey { line, key: .Forward })
     }
-}
-
-fn draft_arrow(p: Prompt, line: DraftLine, event: ui.InputEvent) -> ui.Reply<Msg> {
-    let .Key { key, .. } = event.kind else { return .Pass }
-    let .Move { unit: .Grapheme, right, extend } = ui.edit_key(key, event.mods) else { return .Pass }
-
-    let selection = p.selection
-    let clipped = selection.anchor < line.start || selection.anchor > line.end
-    let crosses = if right { selection.caret == line.end && line.end < p.doc.len() }
-        else { selection.caret == line.start && line.start > 0 }
-    if !clipped && !crosses { return .Pass }
-
-    let collapse = !extend && !selection.empty()
-    let at = if collapse {
-        if right { selection.end() } else { selection.start() }
-    } else { ui.edit_step(p.value(), 0, p.doc.len(), selection.caret, right, .Grapheme) }
-    .Send(.DraftKey { line, key: .Move { at, extend } })
 }
 
 fn retain_prompt_selection(mut s: State, mut scene: ui.Scene<Msg>, clicked: bool = false) -> bool {

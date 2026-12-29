@@ -1,0 +1,156 @@
+namespace codevisor
+
+priv fn prompt_input(mut p: Prompt, operation: ui.FieldOperation, text: str = "") {
+    let change = ui.FieldChange {
+        operation, selection: p.selection, text: text.clone(), basis: .Some(p.doc.rev())
+    }
+    p.change(change)
+}
+
+priv fn expect_prompt(p: Prompt, text: str, anchor: u64, caret: u64) {
+    assert p.value() == text
+    assert p.selection.anchor == anchor && p.selection.caret == caret
+}
+
+test "draft shortcuts replay consecutive field typing with exact grapheme joins and fresh revisions" {
+    let p = Prompt.new("a\nb")
+    p.select(2, 2)
+    prompt_input(mut p, .Type, "e")
+    prompt_input(mut p, .Type, "\u{0301}")
+    prompt_input(mut p, .Type, "🌿")
+    expect_prompt(p, "a\ne\u{0301}🌿b", 9, 9)
+    let typed = p.doc.rev()
+    p.select(0, 0)
+    prompt_key(mut p, .Undo)
+    expect_prompt(p, "a\nb", 2, 2)
+    let undone = p.doc.rev()
+    assert undone > typed
+    p.change(ui.FieldChange { operation: .Redo, selection: ui.FieldSelection {}, basis: .Some(typed) })
+    assert p.doc.rev() == undone
+    prompt_key(mut p, .Redo)
+    expect_prompt(p, "a\ne\u{0301}🌿b", 9, 9)
+    assert p.doc.rev() > undone && p.doc.line_count() == 2
+}
+
+test "backspace and forward delete preserve the original caret across a row boundary" {
+    let p = Prompt.new("a🌿\nbc")
+    p.select(6, 6)
+    prompt_key(mut p, .Back)
+    prompt_input(mut p, .Backspace)
+    prompt_input(mut p, .ForwardDelete)
+    prompt_key(mut p, .Forward)
+    expect_prompt(p, "a", 1, 1)
+    prompt_input(mut p, .Undo)
+    expect_prompt(p, "abc", 1, 1)
+    prompt_input(mut p, .Undo)
+    expect_prompt(p, "a🌿\nbc", 6, 6)
+    prompt_input(mut p, .Redo)
+    expect_prompt(p, "abc", 1, 1)
+    prompt_input(mut p, .Redo)
+    expect_prompt(p, "a", 1, 1)
+}
+
+test "cut and replacement restore directional selections independently from surrounding typing" {
+    let p = Prompt.new("ab\ncd")
+    p.select(4, 1)
+    prompt_input(mut p, .Type, "x")
+    prompt_input(mut p, .Type, "y")
+    p.apply(.Undo)
+    expect_prompt(p, "axd", 2, 2)
+    p.apply(.Undo)
+    expect_prompt(p, "ab\ncd", 4, 1)
+    p.apply(.Redo)
+    expect_prompt(p, "axd", 2, 2)
+    prompt_key(mut p, .All)
+    prompt_key(mut p, .Cut)
+    expect_prompt(p, "", 0, 0)
+    p.apply(.Undo)
+    expect_prompt(p, "axd", 0, 3)
+}
+
+test "clipboard inserts, field paste, composition and newlines each own a history step" {
+    let p = Prompt {}
+    prompt_input(mut p, .Type, "a")
+    prompt_key(mut p, .Insert { text: "b" })
+    prompt_input(mut p, .Type, "c")
+    prompt_input(mut p, .Paste, "d")
+    prompt_input(mut p, .Type, "e")
+    prompt_input(mut p, .Commit, "文")
+    prompt_input(mut p, .Type, "f")
+    prompt_key(mut p, .Insert { text: "\r\n" })
+    prompt_input(mut p, .Type, "g")
+    assert p.value() == "abcde文f\ng"
+    for expected in ["abcde文f\n", "abcde文f", "abcde文", "abcde", "abcd", "abc", "ab", "a", ""] {
+        p.apply(.Undo)
+        expect_prompt(p, expected, expected.len(), expected.len())
+    }
+}
+
+test "moving away and back or editing after redo closes a typing group" {
+    let p = Prompt {}
+    prompt_input(mut p, .Type, "a")
+    p.select(0, 0)
+    p.select(1, 1)
+    prompt_input(mut p, .Type, "b")
+    p.apply(.Undo)
+    expect_prompt(p, "a", 1, 1)
+    p.apply(.Redo)
+    prompt_input(mut p, .Type, "c")
+    p.apply(.Undo)
+    expect_prompt(p, "ab", 2, 2)
+    prompt_input(mut p, .Paste, "\u{0001}")
+    p.apply(.Redo)
+    expect_prompt(p, "abc", 3, 3)
+    p.apply(.Undo)
+    prompt_input(mut p, .Type, "d")
+    p.apply(.Redo)
+    expect_prompt(p, "abd", 3, 3)
+    p.apply(.Undo)
+    expect_prompt(p, "ab", 2, 2)
+}
+
+test "history follows both SDK retention limits even when eviction splits a run" {
+    for limit in [ui.doc.HistoryLimit { edits: 2 }, ui.doc.HistoryLimit { bytes: 5 }] {
+        let p = Prompt { doc: ui.doc.Document.new("", limit) }
+        prompt_input(mut p, .Type, "a")
+        prompt_input(mut p, .Type, "🌿")
+        prompt_input(mut p, .Type, "b")
+        p.apply(.Undo)
+        expect_prompt(p, "a", 1, 1)
+        p.apply(.Undo)
+        expect_prompt(p, "a", 1, 1)
+        p.apply(.Redo)
+        expect_prompt(p, "a🌿b", 6, 6)
+    }
+}
+
+test "an edit larger than the SDK byte budget becomes the new undo floor" {
+    let p = Prompt { doc: ui.doc.Document.new("", ui.doc.HistoryLimit { bytes: 3 }) }
+    prompt_input(mut p, .Type, "a")
+    prompt_input(mut p, .Type, "🌿")
+    prompt_input(mut p, .Type, "b")
+    prompt_input(mut p, .Type, "c")
+    p.apply(.Undo)
+    expect_prompt(p, "a🌿", 5, 5)
+    p.apply(.Undo)
+    p.apply(.Redo)
+    expect_prompt(p, "a🌿bc", 7, 7)
+}
+
+test "sending fences both history directions even for an attachment-only send" {
+    let p = Prompt {}
+    prompt_input(mut p, .Type, "sent")
+    let revision = p.doc.rev()
+    p.clear_after_send()
+    assert p.doc.rev() > revision
+    prompt_input(mut p, .Type, "next")
+    p.apply(.Undo)
+    p.apply(.Undo)
+    expect_prompt(p, "", 0, 0)
+    p.files.push("file")
+    p.lead = 1
+    p.clear_after_send()
+    assert p.files.is_empty() && p.lead == 0
+    p.apply(.Redo)
+    expect_prompt(p, "", 0, 0)
+}
