@@ -1,0 +1,147 @@
+namespace codevisor
+
+test "Inspector navigation starts on Info and remembers the selected section across dismissal" {
+    let s = preview_state()
+    let room = PreviewRoom {}
+    toggle_files(mut s)
+    assert shown_section(s) == .Info
+    assert s.files_panel.read.wanted == "info:tree:0"
+    read_preview(mut room, mut s, 0)
+    assert s.files_panel.details is .Some(details) && !details.project.is_empty()
+    assert !s.files_panel.loaded
+    show_section(mut s, .Files)
+    assert s.files_panel.read.wanted == "tree:0"
+    read_preview(mut room, mut s, 0)
+    assert s.files_panel.loaded && !s.files_panel.rows.is_empty()
+    toggle_files(mut s)
+    toggle_files(mut s)
+    assert shown_section(s) == .Files && s.files_panel.read.wanted.is_empty()
+}
+
+test "Inspector navigation animates keyboard reveal without stranding a clipped tab" {
+    let app = strip_scene()
+    let rail = strip_key()
+    let files = rail.child("Files")
+    let info = rail.child("Info")
+    let port = app.rect(strip_root())
+    let start = app.rect(info).x
+    assert start < port.x
+    app.input(.Focus { id: files })
+    for name in ["Links", "Media", "Machine", "Harness", "Info"] {
+        app.input(.Key { key: .Left })
+        let target = rail.child(name)
+        let clipped = app.rect(target).right() <= port.x
+        assert shown_section(app.state).title() == name
+        assert app.scene.focused() == if clipped { rail } else { target }
+        assert app.rect(info).x == start
+    }
+    assert app.state.files_panel.section == .Info
+    app.strip_tick(70)
+    let partial = app.rect(info).x
+    let expected = motion.sample(motion.Spring { duration: 0.28, bounce: 0.0 }, start, 0.0, port.x + 10.0, 0.07)
+    assert partial > start && partial < port.x + 10.0
+    assert (partial - expected.x).abs() < 0.01
+    assert app.rect(info).right() < port.x && app.scene.control(info) is .None
+    assert !follow_strip(mut app.state, mut app.scene)
+    assert app.scene.focused() == rail
+    app.strip_tick(180)
+    assert app.scene.control(info) is .Some
+    assert app.scene.focused() == rail
+    assert follow_strip(mut app.state, mut app.scene)
+    assert app.scene.focused() == info
+    app.redraw()
+    assert app.scene.focused() == info
+    app.strip_tick(700)
+    assert app.rect(info).x == port.x + 10.0 && app.rect(strip_face()) == app.rect(info)
+}
+
+test "Inspector navigation drops a manual offset after a round trip through a wide column" {
+    let app = bot_strip_scene(260.0)
+    app.scene.prefer(.Instant)
+    let last = strip_key().child("Links")
+    let rect = app.rect(last)
+    app.input(.Wheel { x: rect.x + 10.0, y: app.middle(last), dy: -26.0 })
+    assert app.rect(last).x > rect.x
+    let cmds = ui.Cmds.new<Msg>()
+    for delta in [-140.0f32, 140.0f32] {
+        change_column(mut app.state, .Inspector, 1280.0, app.state.generation, .Step { dx: delta }, mut cmds)
+        app.scene.invalidate()
+        app.redraw()
+        if delta < 0.0 { expect_centered_strip(app) }
+    }
+    assert app.rect(last) == rect
+    assert app.rect(strip_face()) == rect
+}
+
+test "Inspector navigation does not steal focus after an interruption or switch direction on its own" {
+    for interrupt in [true, false] {
+        let app = strip_scene()
+        let rail = strip_key()
+        let files = rail.child("Files")
+        app.input(.Focus { id: files })
+        for _ in 0..5 {
+            app.input(.Key { key: .Left })
+            assert !follow_strip(mut app.state, mut app.scene)
+        }
+        assert app.scene.focused() == rail && shown_section(app.state) == .Info
+        app.strip_tick(30)
+        if interrupt {
+            let toggle = content_id().child("inspector").child("header").child("toggle").child("button")
+            app.input(.Focus { id: toggle })
+            assert follow_strip(mut app.state, mut app.scene)
+            app.strip_tick(600)
+            assert app.scene.focused() == toggle
+            assert shown_section(app.state) == .Info
+        } else {
+            for _ in 0..5 {
+                app.input(.Key { key: .Right })
+                let _ = follow_strip(mut app.state, mut app.scene)
+            }
+            app.strip_tick(700)
+            assert app.scene.focused() == files && shown_section(app.state) == .Files
+            assert app.rect(strip_face()) == app.rect(files)
+        }
+    }
+}
+
+test "Inspector navigation slides from the exact wheel position and reduce motion holds the final position" {
+    let app = strip_scene()
+    let rail = strip_key()
+    let files = rail.child("Files")
+    let before = app.rect(files)
+    app.input(.Wheel { x: before.x + 4.0, y: app.middle(files), dy: -24.0 })
+    assert app.rect(files).x == before.x + 24.0
+    app.input(.Focus { id: files })
+    app.input(.Key { key: .Left })
+    app.input(.Key { key: .Right })
+    assert app.rect(files).x == before.x + 24.0
+    app.strip_tick(60)
+    assert app.rect(files).x > before.x && app.rect(files).x < before.x + 24.0
+    app.state.pulse.reduced = true
+    app.scene.invalidate()
+    app.redraw()
+    assert app.rect(files) == before
+    app.state.pulse.reduced = false
+    app.scene.invalidate()
+    app.redraw()
+    assert app.rect(files) == before
+}
+
+test "Inspector navigation treats the selected section as a single Tab stop in both directions" {
+    for shift in [false, true] {
+        let app = strip_scene()
+        let rail = strip_key()
+        let files = rail.child("Files")
+        app.input(.Focus { id: files })
+        section_tab_stop(app.state, mut app.scene)
+        app.input(.Key { key: .Tab, mods: ui.Mods { shift } })
+        assert !app.scene.focused().is_none()
+        assert app.scene.focused() != rail
+        for section in SECTIONS { assert app.scene.focused() != rail.child(section.title()) }
+        section_tab_stop(app.state, mut app.scene)
+        app.input(.Key { key: .Tab, mods: ui.Mods { shift: !shift } })
+        assert app.scene.focused() == files && shown_section(app.state) == .Files
+        app.input(.Key { key: .Left })
+        assert app.scene.focused() == rail.child("Links")
+    }
+}

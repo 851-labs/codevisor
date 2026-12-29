@@ -1,0 +1,49 @@
+namespace codevisor
+
+test "the offline Theme Switcher home reports a named checkout on a fictional desktop" {
+    let room = PreviewRoom {}
+    let launch = preview_launch()
+    let workspace = launch.navigation.workspaces[0]
+    let .Some(home) = workspace.home else { assert false; return }
+    let route = "info:${home.folder}"
+    let reply = preview_reply(mut room, route, 0)
+    assert reply.ok && reply.route == route
+    let .Some(details) = reply.details else { assert false; return }
+    assert details.project == "Theme Switcher" && details.project == workspace.project
+    assert details.branch == "cycle-themes" && details.worktree == "daybreak"
+    assert details.size == "32 kB"
+    assert launch.navigation.machine == "Aurora · Demo" && launch.navigation.symbol == "desktopcomputer"
+}
+
+test "a scratch home has no project checkout even when the example is open" {
+    let room = PreviewRoom {}
+    let start = sample_opening(preview_launch())
+    start.project = ""
+    let scratch = preview_new_home(mut room, start)
+    let route = "info:${scratch.folder}"
+    let reply = preview_reply(mut room, route, 0)
+    assert reply.ok && reply.route == route
+    let .Some(details) = reply.details else { assert false; return }
+    assert details.project == "No project"
+    assert details.branch.is_empty() && details.worktree.is_empty() && details.size.is_empty()
+}
+
+test "preview Info displays all five values in the workspace Details card" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    s.demonstration = true
+    show_section(mut s, .Info)
+    read_preview(mut room, mut s, 0)
+
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    scene.prefer(.Instant)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let card = info_key().child("details").child("card")
+    assert declared_text(scene, card.child("Project").child("value")) == "Theme Switcher"
+    assert declared_text(scene, card.child("Branch").child("value")) == "cycle-themes"
+    assert declared_text(scene, card.child("Worktree").child("value")) == "daybreak"
+    assert declared_text(scene, card.child("Size").child("value")) == "32 kB"
+    assert declared_text(scene, card.child("Machine").child("value")) == "Aurora · Demo"
+    expect_mark(scene, card.child("Machine").child("symbol"), "desktopcomputer", 13.0)
+}

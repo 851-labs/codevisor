@@ -1,0 +1,88 @@
+namespace codevisor
+
+priv fn inspector_label_scene(density: f32) -> SidebarTest {
+    let s = strip_session()
+    s.density = density
+    s.navigation.harnesses = ["codex"]
+    s.navigation.artwork = [icon_bytes(4096)]
+    s.icons = [ui.ImageId { raw: 3u32 }]
+    select_section(mut s.files_panel, .Info)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.strip_tick(0)
+    move app
+}
+
+priv fn inspector_glyph(row: ui.Id, title: str) -> ui.Id {
+    if title == "Harness" { return row.child("icon") }
+    row.child("slot").child("icon")
+}
+
+priv fn SidebarTest.expect_inspector_label(mut app: SidebarTest, labels: ui.Id, title: str, face: u8) {
+    let tab = strip_key().child(title)
+    let bounds = app.rect(tab)
+    let row = labels.child(title)
+    let glyph = inspector_glyph(row, title)
+    let label = row.child("label")
+    let icon = app.rect(glyph)
+    let text = app.rect(label)
+    let font = app.style(label).font
+    assert font.face == face && font.size_pt == 11.0
+    assert declared_text(app.scene, label) == title
+    let width = app.scene.slab.v.measure_text(title, font)
+    assert (text.w - width).abs() < 0.001
+    if face == ui.FACE_REGULAR {
+        assert bounds.w == icon.w + 4.0 + std.f32.ceil(width) + 20.0
+    }
+
+    let leading = icon.x - bounds.x
+    let trailing = bounds.right() - text.right()
+    assert leading > 0.0 && (leading - trailing).abs() < 0.001
+    assert (text.x - icon.right() - 4.0).abs() < 0.001
+    assert (app.middle(glyph) - app.middle(tab)).abs() < 0.001
+    assert (app.middle(label) - app.middle(tab)).abs() < 0.001
+}
+
+priv fn expect_inspector_clip(app: SidebarTest, id: ui.Id, capsule: ui.Rect) {
+    let shown = app.scene.slab.shown
+    let .Some(i) = shown.find(id) else { assert false; return }
+    let clip = shown.clip[i]
+    assert (clip.x - capsule.x).abs() < 0.001 && clip.y == capsule.y
+    assert (clip.w - capsule.w).abs() < 0.001 && clip.h == capsule.h
+    assert shown.clip_radii_at(i)[0] == capsule.h * 0.5
+}
+
+test "inspector symbols and harness artwork stay centered with their titles as the capsule crosses tabs" {
+    let tabs = strip_key()
+    let info = tabs.child("Info")
+    let harness = tabs.child("Harness")
+    for density in [1.0f32, 2.0f32] {
+        let app = inspector_label_scene(density)
+        let start = app.rect(info)
+        let end = app.rect(harness)
+        assert app.rect(strip_face()) == start
+        app.expect_inspector_label(tabs, "Info", ui.FACE_SEMIBOLD)
+        app.expect_inspector_label(tabs, "Harness", ui.FACE_REGULAR)
+
+        app.input(.Activate { id: harness })
+        app.strip_tick(60)
+        let capsule = app.rect(strip_highlight())
+        assert capsule.x < end.x && capsule.right() > end.x
+        assert app.rect(info) == start && app.rect(harness) == end
+        expect_strip_target(app, info, false)
+        expect_strip_target(app, harness, true)
+        let copies = strip_highlight().child("labels")
+        for title in ["Info", "Harness"] {
+            app.expect_inspector_label(tabs, title, ui.FACE_REGULAR)
+            app.expect_inspector_label(copies, title, ui.FACE_SEMIBOLD)
+            let copy = copies.child(title)
+            expect_inspector_clip(app, inspector_glyph(copy, title), capsule)
+            expect_inspector_clip(app, copy.child("label"), capsule)
+        }
+
+        app.strip_tick(1000)
+        assert app.rect(strip_face()) == end
+        assert app.rect(info) == start && app.rect(harness) == end
+        app.expect_inspector_label(tabs, "Info", ui.FACE_REGULAR)
+        app.expect_inspector_label(tabs, "Harness", ui.FACE_SEMIBOLD)
+    }
+}

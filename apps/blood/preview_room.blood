@@ -23,7 +23,7 @@ fn preview_launch() -> Launch {
     let workspace = room.chats[0].workspace()
     workspace.tabs.push(room.chats[1].tab())
     let navigation = Navigation {
-        checkout: "Offline preview", launch: room.ticket()
+        checkout: "Offline preview", machine: "Aurora · Demo", launch: room.ticket()
         catalog: preview_providers(PREVIEW_MODEL)
         projects: [Project { id: PREVIEW_PROJECT, name: PREVIEW_NAME }]
         workspaces: [move workspace]
@@ -174,6 +174,13 @@ priv fn PreviewHome.name(home: PreviewHome) -> str {
     if home.example { PREVIEW_NAME } else { "No project" }
 }
 
+priv fn PreviewHome.details(home: PreviewHome) -> WorkspaceDetails {
+    if !home.example { return WorkspaceDetails { project: home.name() } }
+    WorkspaceDetails {
+        project: home.name(), branch: "cycle-themes", worktree: "daybreak", size: "32 kB"
+    }
+}
+
 priv fn PreviewChat.tab(chat: PreviewChat) -> Tab {
     Tab { id: chat.route(), title: chat.title.clone(), harness: PREVIEW_HARNESS, folder: chat.home.folder() }
 }
@@ -192,7 +199,7 @@ priv fn PreviewHome.read(home: PreviewHome, route: str) -> Option<Reply> {
     let root = home.folder()
     if route == root { return .Some(Reply { route: move root, ok: true, entries: home.root_entries() }) }
     if route == "info:${root}" {
-        return .Some(Reply { route: route.clone(), ok: true, details: .Some(WorkspaceDetails { project: home.name() }) })
+        return .Some(Reply { route: route.clone(), ok: true, details: .Some(home.details()) })
     }
     if route == "media:${root}" || route == "links:${root}" {
         return .Some(Reply { route: route.clone(), ok: true })

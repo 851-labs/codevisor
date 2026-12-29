@@ -3,7 +3,7 @@ namespace codevisor
 priv fn column_scene() -> SidebarTest {
     let app = SidebarTest { state: picker_workspace(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
     app.scene.prefer(.Instant)
-    toggle_files(mut app.state)
+    show_section(mut app.state, .Files)
     let file = Tab { id: "file:old", title: "Old.txt", kind: "file" }
     app.state.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: [move file] })
     finish_files(mut app.state.files_panel)

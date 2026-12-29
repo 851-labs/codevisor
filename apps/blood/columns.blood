@@ -96,6 +96,14 @@ fn change_column(mut s: State, side: ColumnSide, viewport: f32, generation: u64,
             if width != initial { persist_column(mut s.settings, side, width) }
         }
     }
+    resize_inspector_strip(mut s, viewport)
+}
+
+fn resize_inspector_strip(mut s: State, viewport: f32) {
+    let .Some(saved) = s.files_panel.strip else { return }
+    if saved.target.width == inspector_width(s, viewport) { return }
+    s.files_panel.strip = .None
+    s.files_panel.press = .None
 }
 
 @derive(Copy) priv struct ColumnGrip {

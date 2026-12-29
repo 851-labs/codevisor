@@ -113,6 +113,7 @@ test "a closing sidebar releases focus, accessibility and pointer hits before re
 
 test "switching sides keeps one scrim and only the incoming inspector accepts actions" {
     let app = drawer_scene(.Sidebar)
+    app.state.files_panel.section = .Files
     let code = sidebar_mode_button(.Sidebar, false)
     assert app.scene.control(code) is .Some
     app.drawer_shortcut(.Inspector)

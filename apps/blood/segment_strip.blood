@@ -22,6 +22,7 @@ const SEGMENT_HEIGHT: f32 = 27.0
 @derive(Copy) struct StripPosition {
     target: StripViewport
     manual: bool = false
+    group: bool = false
 }
 
 @derive(Copy) struct StripIndicator {
@@ -70,8 +71,11 @@ fn StripViewport.resolve(view: StripViewport, selection: Segment, saved: Option<
 
 fn strip_present(mut v: ui.View<Msg>, pos: StripPosition, reduced: bool) -> StripViewport {
     let view = pos.target
-    if reduced || pos.manual { return view }
-    view.scroll(v.spring("offset", view.offset, SEGMENT_SLIDE))
+    let preference = v.springs.pref
+    if reduced || pos.manual { v.springs.pref = .Instant }
+    let offset = v.spring("offset", view.offset, SEGMENT_SLIDE)
+    v.springs.pref = preference
+    view.scroll(offset)
 }
 
 priv fn strip_indicator(mut v: ui.View<Msg>, item: Segment, pressed: bool, reduced: bool) -> StripIndicator {

@@ -11,7 +11,7 @@ struct FileRow {
 struct FilesPanel {
     motion: InspectorReveal = InspectorReveal {}
     root: str = ""
-    section: Section = .Files
+    section: Section = .Info
     harness: bool = false
     details: Option<WorkspaceDetails> = .None
     strip: Option<StripPosition> = .None
