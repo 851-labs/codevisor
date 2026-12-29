@@ -1,0 +1,284 @@
+namespace codevisor
+
+priv fn queued_long_chat(count: u64, steered: bool = false) -> State {
+    let s = long_chat()
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return move s }
+    if steered {
+        page.prompts.push(QueuedPrompt { id: "accepted", text: "Use the new title", steered: true })
+    }
+    for i in 0..count {
+        page.prompts.push(QueuedPrompt { id: "queued-${i}", text: "Review change ${i}" })
+    }
+    s.reader.reply = .Some(move page)
+    move s
+}
+
+priv fn queue_dock_scene(move state: State, width: f32 = 1280.0, height: f32 = 820.0) -> ComposerSample {
+    let app = ComposerSample { state: move state, scene: ui.Scene.new<Msg>(width, height) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    let reading = Reading {}
+    app.follow_split(mut reading)
+    move app
+}
+
+priv fn ComposerSample.docked_queue(app: ComposerSample, root: ui.Id) -> ui.Rect {
+    let pane = app.rect(root)
+    let draft = root.child("draft-0")
+    let card = app.rect(draft.child("card"))
+    let queue = app.rect(draft.child("queue"))
+    assert card.x >= pane.x && card.right() <= pane.right()
+    assert queue.y >= pane.y && card.bottom() <= pane.bottom()
+    assert queue.x == card.x && queue.w == card.w
+    assert queue.bottom() == card.y - 8.0
+    queue
+}
+
+priv fn ComposerSample.expect_roomy_queue(app: ComposerSample, count: u64, passive: bool = false) {
+    let root = if passive { peer_id().child("chat") } else { center_id() }
+    let history = if passive { root.child("history-chat") } else { history_id("chat") }
+    let queue = app.docked_queue(root)
+    assert queue.h == 12.0 + std.num.min(count.to_f32() * 32.0, 220.0)
+    assert app.rect(history.index(23)).bottom() == queue.y - 80.0
+}
+
+test "the queue grows by one row at a time and caps between six and seven prompts" {
+    for count in [1u64, 2, 6, 7, 12] {
+        let app = queue_dock_scene(queued_long_chat(count))
+        app.expect_roomy_queue(count)
+    }
+}
+
+test "a roomy split keeps the last answer clear of the queue in either focus state" {
+    for passive in [false, true] {
+        for count in [1u64, 2, 12] {
+            let s = split_composer()
+            let chat = queued_long_chat(count)
+            s.reader.reply = std.mem.replace(mut chat.reader.reply, .None)
+            s.sidebar = false
+            if passive { assert focus_other(mut s, false) }
+            let app = queue_dock_scene(move s)
+            app.expect_roomy_queue(count, passive)
+        }
+    }
+}
+
+priv fn ComposerSample.expect_waiting_prompt(app: ComposerSample, bottom: f32) {
+    let history = history_id("chat")
+    let waiting = history.child("waiting-accepted")
+    let note = waiting.child("status").child("note")
+    assert declared_text(app.scene, note) == "Waiting on tool"
+    assert app.rect(history.index(23)).bottom() <= app.rect(waiting).y
+    assert app.rect(waiting).bottom() == bottom - 80.0
+}
+
+test "empty and steered-only queues leave the composer unobstructed with tool waits in history" {
+    let draft = center_id().child("draft-0")
+    for steered in [false, true] {
+        let app = queue_dock_scene(queued_long_chat(0, steered))
+        let card = app.rect(draft.child("card"))
+        assert app.scene.rect_of(draft.child("queue")) is .None
+        if steered { app.expect_waiting_prompt(card.y) }
+        else { assert app.rect(history_id("chat").index(23)).bottom() == card.y - 80.0 }
+    }
+}
+
+test "a steered prompt contributes no height alongside a waiting prompt" {
+    let app = queue_dock_scene(queued_long_chat(1, true))
+    let queue = app.docked_queue(center_id())
+    assert queue.h == 44.0
+    app.expect_waiting_prompt(queue.y)
+}
+
+test "a large queue in a minimum window leaves a full answer visible between the header and preview" {
+    let app = queue_dock_scene(queued_long_chat(12), 420.0, 320.0)
+    let queue = app.docked_queue(center_id())
+    assert queue.h >= 44.0 && queue.h < 232.0
+
+    let header = app.rect(content_id().child("main").child("header"))
+    let history = history_id("chat")
+    let port = chat_viewport(app.state, app.scene, app.rect(history))
+    assert port.h >= CHAT_MIN_READING
+    assert port.y >= header.bottom() && port.bottom() <= queue.y
+    let answer = app.rect(history.index(23).child("answer").child("body"))
+    assert answer.h >= PROMPT_LINE_HEIGHT
+    assert answer.y >= port.y && answer.bottom() <= port.bottom()
+}
+
+test "a short tiled queue remains in the transcript when a fixed panel would cover the answer" {
+    for passive in [false, true] {
+        let s = split_composer()
+        let chat = queued_long_chat(2)
+        s.reader.reply = std.mem.replace(mut chat.reader.reply, .None)
+        s.sidebar = false
+        let cmds = ui.Cmds.new<Msg>()
+        tile(mut s, s.generation, .Rotate, mut cmds)
+        if passive { assert focus_other(mut s, false) }
+        let app = queue_dock_scene(move s, 420.0, 320.0)
+        let root = if passive { peer_id().child("chat") } else { center_id() }
+        let history = if passive { root.child("history-chat") } else { history_id("chat") }
+        let draft = root.child("draft-0")
+        assert app.scene.rect_of(draft.child("queue")) is .None
+        let queued = history.child("queued")
+        let last = queued.child("queued-queued-1")
+        assert declared_text(app.scene, last.child("title")) == "Review change 1"
+        assert app.rect(last).bottom() <= app.rect(draft.child("card")).y
+        assert app.rect(last).y >= app.rect(history).y + PANE_HEADER
+        assert app.scene.scroll_of(history) > 0.0
+    }
+}
+
+test "a tall queue takes wheel input independently and keeps scroll ownership at its end" {
+    let app = queue_dock_scene(queued_long_chat(12))
+    let queue = center_id().child("draft-0").child("queue").child("items")
+    let area = app.rect(queue)
+    let history = history_id("chat")
+    let before = app.scene.scroll_of(history)
+    assert app.scene.scroll_of(queue) == 0.0
+    let x = area.x + area.w * 0.5
+    let y = area.y + area.h * 0.5
+    app.input(.Wheel { x, y, dy: 64.0, precise: true })
+    assert app.scene.scroll_of(queue) == 64.0
+    assert app.scene.scroll_of(history) == before
+    app.input(.Wheel { x, y, dy: 500.0, precise: true })
+    assert app.scene.scroll_of(queue) == 12.0 * QUEUE_ROW - area.h
+    assert app.rect(queue.child("queued-queued-11")).bottom() == area.bottom()
+    app.input(.Wheel { x, y, dy: -70.0, precise: true })
+    assert app.scene.scroll_of(queue) == 12.0 * QUEUE_ROW - area.h - 70.0
+    assert app.scene.scroll_of(history) == before
+}
+
+test "a queue separates equal prompts and keeps multiline previews and file counts inside the plate" {
+    let s = queued_long_chat(0)
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+    page.prompts = [
+        QueuedPrompt { id: "first", text: "Before\n\tafter", files: 1 },
+        QueuedPrompt { id: "second", text: "Before\n\tafter", files: 10 },
+        QueuedPrompt { id: "third", text: "", files: 2 }
+    ]
+    s.reader.reply = .Some(move page)
+    let app = queue_dock_scene(move s, 420.0, 480.0)
+    let queue = center_id().child("draft-0").child("queue").child("items")
+    let first = queue.child("queued-first")
+    let second = queue.child("queued-second")
+    let third = queue.child("queued-third")
+    assert declared_text(app.scene, first.child("title")) == "Before after"
+    assert declared_text(app.scene, second.child("title")) == "Before after"
+    assert declared_text(app.scene, third.child("title")) == "Attachments"
+    assert declared_text(app.scene, second.child("files").child("count")) == "10"
+    assert app.rect(second.child("files")).right() <= app.rect(queue).right()
+    assert app.rect(first).bottom() == app.rect(second).y
+    assert app.rect(second).bottom() == app.rect(third).y
+}
+
+test "a passive queue only activates its pane and preserves the unsent text" {
+    let s = split_composer()
+    let chat = queued_long_chat(4)
+    s.reader.reply = std.mem.replace(mut chat.reader.reply, .None)
+    s.sidebar = false
+    assert focus_other(mut s, false)
+    let app = queue_dock_scene(move s)
+    let generation = app.state.generation
+    let items = peer_id().child("chat").child("draft-0").child("queue").child("items")
+    app.click(items.child("queued-queued-1").child("title"))
+    assert app.state.generation == generation + 1 && app.state.reader.wanted == "chat"
+    assert app.state.active_draft == .Some(0)
+    assert app.state.flight is .None && app.state.drafts[0].delivery is .None
+    assert app.state.drafts[0].field.value() == "Keep this"
+}
+
+test "chat Find leaves room for a result above a large queue in a minimum window" {
+    let app = queue_dock_scene(queued_long_chat(10), 420.0, 320.0)
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+    let bar = center_id().child("messages").child("find").child("bar")
+    assert app.state.find.open
+    let queue = app.docked_queue(center_id())
+    assert app.rect(bar).bottom() + CHAT_MIN_READING <= queue.y
+    let reading = Reading {}
+    app.follow_split(mut reading)
+    let answer = app.rect(history_id("chat").index(23).child("answer").child("body"))
+    assert answer.y >= app.rect(bar).bottom() && answer.bottom() <= queue.y
+}
+
+test "an accepted optimistic prompt yields to its own server queue row only" {
+    for ticket in ["queued-0", "another"] {
+        let s = queued_long_chat(1)
+        let request = Submission { session: "chat", ticket: ticket.clone(), text: "Review change 0", delivery: "queue", retry: false }
+        s.drafts[0].delivery = .Some(Outgoing { request: move request, progress: .Accepted, delivered: "queued" })
+        let app = queue_dock_scene(move s)
+        let items = center_id().child("draft-0").child("queue").child("items")
+        assert app.scene.rect_of(items.child("queued-queued-0")) is .Some
+        let pending = app.scene.rect_of(history_id("chat").child("outgoing")) is .Some
+        assert pending == (ticket != "queued-0")
+    }
+}
+
+test "Return cycles between fully visible queue-adjacent matches in a short chat" {
+    let app = queue_dock_scene(queued_long_chat(9), 420.0, 320.0)
+    assert open_frame_find(mut app.state, mut app.scene, "Answer")
+    assert app.state.find.hits.len() == 12
+    let history = history_id("chat")
+    let reading = Reading {}
+    let visited = Vec.new<u64>()
+    for _ in 0..12 {
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+        app.follow_split(mut reading)
+        let find = app.state.find
+        let .Some(i) = find.current else { assert false; return }
+        for row in visited { assert row != i }
+        visited.push(i)
+        let port = chat_viewport(app.state, app.scene, app.rect(history))
+        let hit = app.rect(current_find_row(history, false, find.hits[i]))
+        assert hit.y >= port.y && hit.bottom() <= port.bottom()
+        assert port.bottom() <= app.docked_queue(center_id()).y
+        app.input(.Key { key: .Enter })
+    }
+}
+
+test "a floating queue falls back to scrollable rows at minimum card height" {
+    for passive in [false, true] {
+        let s = split_composer()
+        let chat = queued_long_chat(2)
+        s.reader.reply = std.mem.replace(mut chat.reader.reply, .None)
+        s.sidebar = false
+        let .Some(pair) = std.mem.replace(mut s.split, .None) else { assert false; return }
+        pair.floating = .Some(FloatCard {
+            anchor: pair.anchor == pair.selected
+            frame: .Some(ui.Rect.new(40.0, 120.0, 280.0, 180.0))
+        })
+        s.split = .Some(move pair)
+        if passive { assert focus_other(mut s, false) }
+        let app = queue_dock_scene(move s)
+        let root = if passive { peer_id().child("chat") } else { center_id() }
+        let history = if passive { root.child("history-chat") } else { history_id("chat") }
+        let row = app.rect(history.child("queued").child("queued-queued-1"))
+        assert row.y >= app.rect(history).y
+        assert row.bottom() <= app.rect(root.child("draft-0").child("card")).y
+    }
+}
+
+test "wheeling the passive queue scrolls its own contents and leaves the editor focused" {
+    let s = split_composer()
+    let chat = queued_long_chat(12)
+    s.reader.reply = std.mem.replace(mut chat.reader.reply, .None)
+    s.sidebar = false
+    assert focus_other(mut s, false)
+    let app = queue_dock_scene(move s)
+    let editor = source_editor_id(app.state).child("input")
+    app.input(.Focus { id: editor })
+    let generation = app.state.generation
+    let root = peer_id().child("chat")
+    let port = root.child("draft-0").child("queue").child("items")
+    let history = root.child("history-chat")
+    let reading = Reading {}
+    app.follow_split(mut reading)
+    let y = app.scene.scroll_of(history)
+    let at = app.rect(port)
+    for offset in [46.0f32, 92.0] {
+        app.input(.Wheel { x: at.x + 12.0, y: at.y + 12.0, dy: 46.0, precise: true })
+        app.follow_split(mut reading)
+        assert app.scene.scroll_of(port) == offset
+        assert app.scene.scroll_of(history) == y
+        assert app.state.generation == generation && app.scene.focused() == editor
+    }
+}

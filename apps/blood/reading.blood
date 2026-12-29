@@ -276,6 +276,8 @@ fn follow_companion(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>
     let .Some(port) = scene.rect_of(id) else { return false }
     if previous == id { reading.companion = id }
     let .Some(bottom) = scroll_end(scene, id, port) else { return false }
+    if chat && wheel is .Some(w) && w.matches(s, tab.id) && !page.prompts.is_empty() &&
+       scroll_peer_queue(s, tab.id, w, mut scene) { return true }
     let y = scene.scroll_of(id)
     let restore = previous != id
     let target = if chat {

@@ -19,7 +19,17 @@ namespace codevisor
     apps: Vec<PluginLabel> = []
 }
 
+@derive(std.Json, Eq) struct QueuedPrompt {
+    id: str
+    text: str
+    files: u64 = 0
+    steered: bool = false
+}
+
 @derive(std.Json) struct Reply {
+    prompts: Vec<QueuedPrompt> = []
+    queue_more: u64 = 0
+    waiting_more: u64 = 0
     question: Option<PromptQuestion> = .None
     question_status: str = ""
     side: Option<Tab> = .None

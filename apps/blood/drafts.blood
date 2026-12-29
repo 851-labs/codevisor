@@ -69,6 +69,7 @@ fn dock_padding(s: State, target: Option<u64>, extra: f32) -> ui.Insets {
 
 struct ChatDock {
     layout: DraftLayout
+    queue: f32 = 0.0
     index: u64
     bottom: f32
     passive: bool
@@ -94,13 +95,17 @@ fn chat_dock_layout(s: State, route: str, width: f32, mut v: ui.View<Msg>, tiled
     let bottom = dock_padding(s, draft, extra).bottom
     let layout = attached_layout(s, mut v, draft, width + 2.0, extra - bottom - 10.0)
     layout.trim = std.num.clamp(layout.extra - extra, 0.0, if tiled { DOCK_TRIM } else { 14.0 })
-    .Some(ChatDock { index, layout: move layout, bottom, passive })
+    let find = if !passive && find_open(s) { CHAT_FIND_SPACE } else { 0.0 }
+    let room = pane_room(s, v.height(), passive) - composer_height(layout) - bottom - link - CHAT_MIN_READING - find
+    let queue = queue_height(s, route, room)
+    .Some(ChatDock { index, layout: move layout, bottom, passive, queue })
 }
 
-fn chat_dock(s: State, route: str, width: f32, mut v: ui.View<Msg>) {
-    let .Some(d) = chat_dock_layout(s, route, width, mut v) else { return }
+fn chat_dock(s: State, route: str, dock: Option<ChatDock>, mut v: ui.View<Msg>) {
+    let .Some(d) = dock else { return }
     let pad = ui.Insets { bottom: d.bottom }
     v.col("draft-${d.index}", ui.Box { w: .Fixed(d.layout.width), h: .Hug, pad }) { mut v =>
+        prompt_queue(s, route, d, mut v)
         composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive)
     }
 }

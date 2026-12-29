@@ -11,6 +11,9 @@ priv const CHAT_FIND_BUTTON: f32 = 26.0
 priv const CHAT_FIND_GAP: f32 = 6.0
 priv const CHAT_FIND_LENS: f32 = 18.0
 priv const CHAT_FIND_LIFT: f32 = 6.0
+priv const CHAT_FIND_HEIGHT: f32 = 36.0
+priv const CHAT_FIND_TOP: f32 = 12.0
+const CHAT_FIND_SPACE: f32 = CHAT_FIND_TOP + CHAT_FIND_HEIGHT + 4.0
 
 struct ChatFindSummary {
     status: str = ""
@@ -52,8 +55,8 @@ fn chat_find_bar(s: State, available: f32, mut v: ui.View<Msg>, top: f32 = 0.0, 
     let lift = CHAT_FIND_LIFT * (1.0 - frame.progress)
     let trailing = if tight { 72.0 } else { std.num.min(16.0, available * 0.1) }
     let width = std.num.min(340.0, available - trailing)
-    let height = if tight { PANE_HEADER - 2.0 } else { 36.0f32 }
-    let offset = ui.Insets { top: if tight { 0.5 } else { top + 12.0 - lift }, right: trailing }
+    let height = if tight { PANE_HEADER - 2.0 } else { CHAT_FIND_HEIGHT }
+    let offset = ui.Insets { top: if tight { 0.5 } else { top + CHAT_FIND_TOP - lift }, right: trailing }
     let pad = ui.Insets { left: std.num.min(10.0, width * 0.2), right: std.num.min(4.0, width * 0.1) }
     let style = v.style(s.glass_surface(ui.Style {
         overlay: true, blocks_input: frame.active, frost: 1.0

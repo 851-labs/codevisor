@@ -4,6 +4,8 @@ namespace codevisor
     generation: u64
     route: u64
     dy: f32
+    x: f32 = 0.0
+    y: f32 = 0.0
 }
 
 fn PeerWheel.matches(wheel: PeerWheel, s: State, route: str) -> bool {
@@ -27,7 +29,9 @@ fn glass_peer_input(mut v: ui.View<Msg>, generation: u64, tab: Tab, activate: bo
         }
         let .Wheel { dy, .. } = event.kind else { return .Pass }
         if dy == 0.0 || !std.f32.is_finite(dy) { return .Take }
-        .Send(.ScrollPeer { wheel: PeerWheel { generation, route, dy } })
+        let x = event.rect.x + event.x
+        let y = event.rect.y + event.y
+        .Send(.ScrollPeer { wheel: PeerWheel { generation, route, dy, x, y } })
     })
 }
 

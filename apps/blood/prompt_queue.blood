@@ -1,0 +1,132 @@
+namespace codevisor
+
+const QUEUE_GAP: f32 = 8.0
+const QUEUE_ROW: f32 = 32.0
+priv const QUEUE_INSET: f32 = 6.0
+priv const QUEUE_MAX: f32 = 220.0
+
+fn prompt_reader(s: State, route: str) -> view Reader from { s } {
+    if s.split is .Some(pair) && pair.peer.wanted == route { return pair.peer }
+    s.reader
+}
+
+fn Reply.pending_count(page: Reply) -> u64 {
+    let count = if page.queue_more > 0 { 1u64 } else { 0u64 }
+    for item in page.prompts { if !item.steered { count += 1 } }
+    count
+}
+
+fn queue_height(s: State, route: str, room: f32) -> f32 {
+    if s.bots || room < QUEUE_GAP + QUEUE_ROW + QUEUE_INSET * 2.0 { return 0.0 }
+    let reader = prompt_reader(s, route)
+    let .Some(page) = reader.reply else { return 0.0 }
+    if reader.superseded || reader.wanted != route || !page.ok || page.route != route { return 0.0 }
+    let count = page.pending_count()
+    if count == 0 { return 0.0 }
+    let rows = std.num.min(QUEUE_MAX, QUEUE_ROW * count.to_f32())
+    std.num.min(room - QUEUE_GAP, rows + 2.0 * QUEUE_INSET)
+}
+
+fn ChatDock.queue_space(dock: ChatDock) -> f32 {
+    if dock.queue > 0.0 { dock.queue + QUEUE_GAP } else { 0.0 }
+}
+
+fn queued_echo(reply: Reply, out: Outgoing) -> bool {
+    if out.progress != .Accepted || out.request.session != reply.route { return false }
+    for item in reply.prompts {
+        if item.id == out.request.ticket { return true }
+    }
+    false
+}
+
+fn prompt_queue(s: State, route: str, dock: ChatDock, mut v: ui.View<Msg>) {
+    if dock.queue <= 0.0 { return }
+    let .Some(page) = prompt_reader(s, route).reply else { return }
+    let glass = glass_composer(s.colors)
+    glass.radius = std.num.min(CARD_RADIUS, dock.queue * 0.5)
+    glass.squircle = true
+    glass.clip_children = true
+    let style = v.style(s.glass_surface(glass))
+    let pad = ui.Insets.xy(QUEUE_INSET, QUEUE_INSET)
+    let width = dock.layout.width - QUEUE_INSET * 2.0
+    v.col("queue", ui.Box { h: .Fixed(dock.queue), pad, style }) { mut v =>
+        v.scroll("items", ui.Box { h: .Fill }) { mut v =>
+            v.describe(0u8, "Queued messages")
+            queue_rows(s.colors, page, width, mut v)
+        }
+    }
+    if !dock.passive {
+        v.on_input(|move event| {
+            if event.kind is .Down { return .Take }
+            .Pass
+        })
+    }
+    v.spacer("below-queue", .Fill, .Fixed(QUEUE_GAP))
+}
+
+fn inline_queue(c: Palette, page: Reply, width: f32, mut v: ui.View<Msg>) {
+    if page.pending_count() == 0 { return }
+    v.col("queued", ui.Box { w: .Fixed(width), pad: ui.Insets { top: 14.0 } }) { mut v =>
+        label(mut v, "caption", "Queued", 11.0, ui.FACE_SEMIBOLD, c.muted)
+        queue_rows(c, page, width, mut v)
+    }
+}
+
+priv fn queue_rows(c: Palette, page: Reply, width: f32, mut v: ui.View<Msg>) {
+    for item in page.prompts {
+        if !item.steered { queued_row(c, item, width, mut v) }
+    }
+    if page.queue_more > 0 {
+        v.row("more", ui.Box { h: .Fixed(QUEUE_ROW), align: .Center, justify: .Center }) { mut v =>
+            label(mut v, "count", "${page.queue_more} more queued", 12.0, ui.FACE_REGULAR, c.secondary)
+        }
+    }
+}
+
+priv fn queued_row(c: Palette, item: QueuedPrompt, width: f32, mut v: ui.View<Msg>) {
+    let text = std.text.join(std.text.split_whitespace(item.text), " ")
+    let badge = if item.files > 0 { 36.0f32 } else { 0.0f32 }
+    let pad = ui.Insets { left: 6.0, right: 3.0 }
+    v.row("queued-${item.id}", ui.Box { h: .Fixed(QUEUE_ROW), pad, gap: 8.0, align: .Center }) { mut v =>
+        mark_in(mut v, "glyph", "text.line.first.and.arrowtriangle.forward", 11.0, ui.Size { w: 14.0, h: 14.0 }, 1, ink(c.muted))
+        let title = if text.is_empty() { if item.files == 1 { "Attachment" } else { "Attachments" } } else { text }
+        single_line(mut v, "title", title, 12.0, std.num.max(1.0, width - 31.0 - badge), c.secondary)
+        if item.files > 0 {
+            v.row("files", ui.Box { w: .Fixed(28.0), gap: 2.0, align: .Center }) { mut v =>
+                mark_in(mut v, "clip", "paperclip", 11.0, ui.Size { w: 12.0, h: 14.0 }, 1, ink(c.muted))
+                label(mut v, "count", "${item.files}", 11.0, ui.FACE_REGULAR, c.secondary)
+            }
+        }
+    }
+}
+
+fn waiting_prompts(reply: Reply, c: Palette, width: f32, mut v: ui.View<Msg>) {
+    for item in reply.prompts {
+        if !item.steered { continue }
+        let pad = ui.Insets { top: 22.0 }
+        v.col("waiting-${item.id}", ui.Box { align: .End, pad, gap: 6.0 }) { mut v =>
+            if !item.text.is_empty() { v.memo2("message", item.text, (width, c.dark), cached_user_bubble) }
+            let count = if item.files == 1 { "1 file · " } else if item.files > 1 { "${item.files} files · " } else { "" }
+            v.row("status", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 4.0, align: .Center }) { mut v =>
+                mark_in(mut v, "timer", "hourglass", 11.0, ui.Size { w: 14.0, h: 14.0 }, 1, ink(c.muted))
+                label(mut v, "note", "${count}Waiting on tool", 11.0, ui.FACE_REGULAR, c.muted)
+            }
+        }
+    }
+    if reply.waiting_more > 0 {
+        v.row("more-waiting", ui.Box { h: .Fixed(QUEUE_ROW), align: .Center, justify: .End }) { mut v =>
+            label(mut v, "badge", "${reply.waiting_more} more waiting on a tool", 11.0, ui.FACE_REGULAR, c.muted)
+        }
+    }
+}
+
+fn scroll_peer_queue(s: State, route: str, wheel: PeerWheel, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(index) = pane_draft(s, route) else { return false }
+    let id = peer_id().child("chat").child("draft-${index}").child("queue").child("items")
+    let .Some(port) = scene.rect_of(id) else { return false }
+    if !port.contains(wheel.x, wheel.y) { return false }
+    let .Some(end) = scroll_end(scene, id, port) else { return false }
+    if end <= 0.0 { return false }
+    if scene.eph.scroll_by(id, wheel.dy, end, 0u64) { scene.invalidate() }
+    true
+}

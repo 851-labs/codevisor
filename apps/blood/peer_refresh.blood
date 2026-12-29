@@ -112,6 +112,7 @@ priv fn PeerRefresh.accepts(watch: PeerRefresh, s: State, page: Reply) -> bool {
     if !peer_page(page, watch.route) || page.cursor < current.cursor { return false }
     if page.confirmed == watch.confirmed {
         return page.cursor > current.cursor || (current.following && !page.following) ||
+            page.prompts != current.prompts || page.queue_more != current.queue_more || page.waiting_more != current.waiting_more ||
             (current.question is .Some && (page.question != current.question || page.question_status != current.question_status))
     }
     let .Some(index) = peer_delivery(s) else { return false }

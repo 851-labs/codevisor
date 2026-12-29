@@ -222,13 +222,13 @@ fn layered_chat(s: State, available: f32, mut v: ui.View<Msg>) {
     selected_messages(s, available, mut v, inset)
 }
 
-fn glass_dock(s: State, route: str, available: f32, top: f32, mut v: ui.View<Msg>) -> ui.Insets {
+fn glass_dock(s: State, route: str, available: f32, top: f32, mut v: ui.View<Msg>) -> HistoryInsets {
     let width = transcript_width(available)
     let tiled = top == PANE_HEADER
     let show = route == s.reader.wanted && !s.link_target.is_empty()
     let link = if show && (!tiled || !tile_header_link(s, v.height())) { LINK_HEIGHT } else { 0.0 }
     let dock = chat_dock_layout(s, route, width, mut v, tiled)
-    let height = if dock is .Some(d) { composer_height(d.layout) + d.bottom } else { 0.0 }
+    let height = if dock is .Some(d) { composer_height(d.layout) + d.bottom + d.queue_space() } else { 0.0 }
     if link > 0.0 {
         v.col("links", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: height } }) { mut v =>
             link_actions(s, mut v, s.link_target, width, .Some(s.generation))
@@ -239,10 +239,11 @@ fn glass_dock(s: State, route: str, available: f32, top: f32, mut v: ui.View<Msg
         let pad = ui.Insets { left: edge, right: edge, bottom: d.bottom }
         dock_fade(s, available, d.layout, d.bottom, d.passive, mut v)
         v.col("draft-${d.index}", ui.Box { h: .Fill, justify: .End, pad }) { mut v =>
+            prompt_queue(s, route, d, mut v)
             composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive, .Glass)
         }
     }
-    ui.Insets { top, bottom: height + link }
+    HistoryInsets { top, bottom: height + link, docked_queue: dock is .Some(d) && d.queue > 0.0 }
 }
 
 fn chat_viewport(s: State, scene: ui.Scene<Msg>, bounds: ui.Rect) -> ui.Rect {
@@ -250,7 +251,12 @@ fn chat_viewport(s: State, scene: ui.Scene<Msg>, bounds: ui.Rect) -> ui.Rect {
     if inset == 0.0 { return bounds }
     let leaf = center_id()
     let top = bounds.y + inset
+    let bar = leaf.child("messages").child("find").child("bar")
+    if find_open(s) && scene.rect_of(bar) is .Some(query) && query.bottom() > top {
+        top += CHAT_FIND_SPACE
+    }
     let bottom = if scene.rect_of(leaf.child("links").child("link")) is .Some(row) && row.y >= top { row.y }
+        else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("queue")) is .Some(queue) { queue.y }
         else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("card")) is .Some(card) { card.y }
         else { bounds.bottom() }
     ui.Rect.new(bounds.x, top, bounds.w, std.num.max(1.0, bottom - top))
