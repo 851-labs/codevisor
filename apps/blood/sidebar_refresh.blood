@@ -139,7 +139,7 @@ priv fn redraw_activity(s: State, before: i64, animate: bool) -> bool {
 }
 
 fn idle_reader(s: State) -> bool {
-    s.config_job is .None && s.stop_job is .None && s.queue_job is .None && s.answer is .None && s.attachments.thumbnail_request is .None && s.project_link.pending is .None && !s.peer_load.pending && !s.reader.pending && !s.activity.read.pending && !s.files_panel.read.pending &&
+    !s.idle.pending && s.config_job is .None && s.stop_job is .None && s.queue_job is .None && s.answer is .None && s.attachments.thumbnail_request is .None && s.project_link.pending is .None && !s.peer_load.pending && !s.reader.pending && !s.activity.read.pending && !s.files_panel.read.pending &&
         !s.attachments.pending && s.lightbox.pending is .None && !exporting(s) && !writing_source(s) && !saving_workspace(s) && s.transfers.job is .None && !changing_harness(s) &&
         !profile_queued(s) && s.flight is .None && !busy_start(s)
 }

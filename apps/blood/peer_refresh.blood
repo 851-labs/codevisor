@@ -96,14 +96,14 @@ priv fn peer_page(page: Reply, route: str) -> bool {
         page.document is .None && page.document_id.is_empty() && page.side is .None
 }
 
-priv fn resolved_peer_chat(s: State) -> bool {
+fn resolved_peer_chat(s: State) -> bool {
     let .Some(other) = split_peer(s) else { return false }
     let .Some(i) = other.workspace else { return false }
     let .Some(tab) = split_tab(s.navigation.workspaces[i], other) else { return false }
     tab.kind == "chat" && !tab.raster && !tab.unsupported
 }
 
-priv fn peer_on_screen(scene: ui.Scene<Msg>) -> bool {
+fn peer_on_screen(scene: ui.Scene<Msg>) -> bool {
     let .Some(rect) = scene.rect_of(peer_id().child("chat")) else { return false }
     rect.w > 0.0 && rect.h > 0.0
 }
@@ -127,6 +127,7 @@ priv fn PeerRefresh.accepts(watch: PeerRefresh, s: State, page: Reply) -> bool {
             page.queue_more != current.queue_more || page.waiting_more != current.waiting_more ||
             (current.question is .Some && (page.question != current.question || page.question_status != current.question_status))
     }
+    if pair.peer.history_cursor > current.cursor && page.confirmed.is_empty() && peer_delivery(s) is .None { return true }
     let .Some(index) = peer_delivery(s) else { return false }
     let draft = s.drafts[index]
     if !page.confirmed.is_empty() {
@@ -181,6 +182,15 @@ fn background_read_idle(s: State) -> bool {
     if s.reader.refresh || s.reader.superseded || !s.reader.earlier.is_empty() || !ready_pane(s.reader) { return false }
     if showing_picture(s) || ready_for_files(s.attachments) || s.closing is .Some || s.settings.prompt != .None { return false }
     s.activity.read.wanted.is_empty() && s.files_panel.read.wanted.is_empty() && s.menu == .Closed && s.drawer == .Closed
+}
+
+fn wake_idle_peer(mut s: State, through: u64, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(watch) = peer_watch(s) else { return }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    pair.peer.history_cursor = through
+    s.split = .Some(move pair)
+    s.peer_refresh = .Some(move watch)
+    start_peer_refresh(mut s, requests, replies, mut cmds)
 }
 
 priv fn start_peer_refresh(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, mut cmds: ui.Cmds<Msg>) {

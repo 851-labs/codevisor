@@ -1,0 +1,131 @@
+namespace codevisor
+
+priv const IDLE_CHAT_MS: u64 = 3000
+
+@derive(Eq) struct IdleTarget {
+    peer: bool
+    route: str
+    generation: u64
+    workspace: str
+    cursor: u64
+    folder: str = ""
+    selected: str = ""
+}
+
+struct IdleChats {
+    primary: u64 = 0
+    companion: u64 = 0
+    retry: u64 = 0
+    request: Option<IdleTarget> = .None
+    pending: bool = false
+}
+
+fn IdleChats.due(watch: IdleChats, now: u64) -> bool {
+    if watch.pending { return true }
+    if now < watch.retry { return false }
+    if watch.request is .Some { return true }
+    now >= watch.primary || now >= watch.companion
+}
+
+priv fn IdleChats.defer_read(mut watch: IdleChats, peer: bool, until: u64) {
+    if peer { watch.companion = until }
+    else { watch.primary = until }
+}
+
+priv fn quiet_chat(reader: Reader) -> bool {
+    if reader.pending || reader.superseded || reader.refresh || reader.scheduled || reader.raster || reader.blank is .Some { return false }
+    if reader.history_cursor > 0 || !reader.earlier.is_empty() || reader.wanted.is_empty() || reader.wanted.contains(":") { return false }
+    let .Some(page) = reader.reply else { return false }
+    page.ok && page.route == reader.wanted && !page.updating() && !page.archived && page.document is .None &&
+        page.document_id.is_empty() && page.bot_scope.is_empty() && page.side is .None
+}
+
+priv fn idle_target(s: State, scene: ui.Scene<Msg>, peer: bool) -> Option<IdleTarget> {
+    if s.bots || s.demonstration || !s.settings.server.connected { return .None }
+    let .Some(i) = s.workspace else { return .None }
+    if i >= s.navigation.workspaces.len() { return .None }
+    let w = s.navigation.workspaces[i]
+    if w.archived { return .None }
+    if peer {
+        if s.peer_refresh is .Some || !peer_on_screen(scene) || !resolved_peer_chat(s) { return .None }
+        let .Some(pair) = s.split else { return .None }
+        if pair.workspace != w.id || !quiet_chat(pair.peer) { return .None }
+        let .Some(page) = pair.peer.reply else { return .None }
+        return .Some(IdleTarget {
+            peer, route: page.route.clone(), generation: s.generation, workspace: w.id.clone(), cursor: page.cursor
+            folder: pair.folder.clone(), selected: pair.selected.clone()
+        })
+    }
+    if !quiet_chat(s.reader) || s.active_draft is .None || !editable(s, s.active_draft, .None) { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    let .Some(tab) = split_tab(w, Stop { tab: s.tab }) else { return .None }
+    if tab.kind != "chat" || tab.unsupported || tab.id != page.route { return .None }
+    .Some(IdleTarget { peer, route: page.route.clone(), generation: s.generation, workspace: w.id.clone(), cursor: page.cursor })
+}
+
+priv fn idle_request(mut s: State, scene: ui.Scene<Msg>, now: u64) -> Option<IdleTarget> {
+    if std.mem.replace(mut s.idle.request, .None) is .Some(last) {
+        let current = idle_target(s, scene, last.peer)
+        if current is .Some(target) && target == last { return current }
+        s.idle.defer_read(last.peer, now + IDLE_CHAT_MS)
+    }
+    if now >= s.idle.primary && (s.idle.primary <= s.idle.companion || s.split is .None) {
+        s.idle.primary = now + IDLE_CHAT_MS
+        if idle_target(s, scene, false) is .Some(target) { return .Some(move target) }
+    }
+    if now >= s.idle.companion {
+        s.idle.companion = now + IDLE_CHAT_MS
+        return idle_target(s, scene, true)
+    }
+    .None
+}
+
+fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
+                   replies: std.sync.Channel<Reply>, now: u64, visible: bool = true) {
+    if !s.idle.due(now) { return }
+    if s.idle.pending {
+        let .Ok(reply) = replies.try_recv() else { return }
+        s.idle.pending = false
+        let .Some(target) = std.mem.replace(mut s.idle.request, .None) else { return }
+        let valid = reply.ok && reply.route == "@idle:${target.route}"
+        s.idle.defer_read(target.peer, now + if valid { IDLE_CHAT_MS } else { 10000u64 })
+        if !valid || !visible { return }
+        let .Some(current) = idle_target(s, scene, target.peer) else { return }
+        if current != target { return }
+        if reply.waiting {
+            s.idle.retry = now + 160
+            s.idle.request = .Some(move target)
+            return
+        }
+        if reply.through <= target.cursor || !background_read_idle(s) { return }
+        let peer = target.peer
+        let through = reply.through
+        ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
+            if !(msg is .Poll) { return on(mut state, move msg, move cmds) }
+            if peer {
+                wake_idle_peer(mut state, through, requests, replies, mut cmds)
+            } else {
+                state.reader.history_cursor = through
+                state.reader.rechecks = 0
+                state.reader.stale_reads = 0
+                state.reader.refresh = true
+                pump(mut state.reader, requests, replies, false, mut cmds)
+            }
+            move cmds
+        })
+        return
+    }
+    if s.idle.primary == 0 || !visible {
+        s.idle = IdleChats { primary: now + IDLE_CHAT_MS, companion: now + IDLE_CHAT_MS }
+        return
+    }
+    if !background_read_idle(s) {
+        s.idle.retry = now + 160
+        return
+    }
+    let .Some(target) = idle_request(mut s, scene, now) else { return }
+    if requests.try_send("@idle:${target.route}") is .Ok {
+        s.idle.pending = true
+        s.idle.request = .Some(move target)
+    }
+}
