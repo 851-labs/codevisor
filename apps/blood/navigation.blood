@@ -68,6 +68,7 @@ namespace codevisor
     pin_error: bool = false
     can_favorite: bool = false
     favorite_error: bool = false
+    git_review: bool = false
     settings_write: bool = false
     has_harnesses: bool = false
     has_updates: bool = false

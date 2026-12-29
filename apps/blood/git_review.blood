@@ -1,0 +1,124 @@
+namespace codevisor
+
+@derive(std.Json) struct ChangedFile {
+    path: str
+    old_path: str = ""
+    status: str
+}
+
+@derive(std.Json) struct ChangeLine {
+    before: u64 = 0
+    after: u64 = 0
+    kind: str
+    text: str
+}
+
+@derive(std.Json) struct GitReview {
+    mode: str
+    batch: u64
+    files: Vec<ChangedFile> = []
+    index: u64 = 0
+    base: str = ""
+    page: u64 = 0
+    pages: u64 = 0
+    rows: Vec<ChangeLine> = []
+    notice: str = ""
+    truncated: bool = false
+}
+
+struct ChangePanel {
+    origin: ui.Id = ui.Id.none()
+    generation: u64 = 0
+    mode: str = ""
+    batch: u64 = 0
+    index: u64 = 0
+    page: u64 = 0
+    result: Option<GitReview> = .None
+    list: bool = false
+}
+
+enum ChangeAction {
+    Open { origin: ui.Id }
+    Compare { mode: str }
+    File { batch: u64, index: u64, page: u64 }
+    List
+}
+
+fn can_review_changes(s: State) -> bool {
+    s.navigation.git_review && !s.demonstration && !browsing(s) && !s.bots && s.workspace is .Some &&
+        s.files_panel.visible && s.files_panel.root.starts_with("tree:") && shown_section(s) == .Info
+}
+
+fn change_message(s: State, move action: ChangeAction) -> Msg {
+    .Changes { generation: s.generation, root: s.files_panel.root.clone(), action: move action }
+}
+
+fn change_title(mode: str) -> str {
+    match mode {
+        "uncommitted" => "Uncommitted"
+        "staged" => "Staged"
+        "unstaged" => "Unstaged"
+        "branch" => "Branch"
+        "lastTurn" => "Last Turn"
+        _ => ""
+    }
+}
+
+priv fn compare_files(mut p: FilesPanel, mode: str) {
+    if change_title(mode).is_empty() { return }
+    p.changes = ChangePanel { origin: p.changes.origin, generation: p.changes.generation, mode: mode.clone() }
+    let route = "review:${mode}:${p.root}"
+    want(mut p, route)
+}
+
+fn change_action(mut s: State, generation: u64, root: str, move action: ChangeAction, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || root != s.files_panel.root || !can_review_changes(s) { return }
+    if action is .Open { origin } {
+        if s.menu != .Closed { return }
+        s.menu = .Changes
+        s.files_panel.changes = ChangePanel { origin, generation }
+        compare_files(mut s.files_panel, "uncommitted")
+        cmds.focus(ui.key("root").child("changes").child("sheet").child("heading").child("done"))
+        return
+    }
+    if s.menu != .Changes || generation != s.files_panel.changes.generation { return }
+    if action is .Compare { mode } {
+        compare_files(mut s.files_panel, mode)
+        return
+    }
+    let .Some(review) = s.files_panel.changes.result else { return }
+    if action is .List { s.files_panel.changes.list = true; return }
+    let .File { batch, index, page } = action else { return }
+    if batch != review.batch || index >= review.files.len() { return }
+    if page != 0 && (index != review.index || page >= review.pages) { return }
+    let route = "review:${review.mode}:${root}:${batch}:${index}:${page}"
+    s.files_panel.changes.list = false
+    s.files_panel.changes.batch = batch
+    s.files_panel.changes.index = index
+    s.files_panel.changes.page = page
+    want(mut s.files_panel, route)
+}
+
+fn finish_changes(mut p: FilesPanel, reply: Reply) {
+    let panel = p.changes
+    let .Some(review) = reply.review else { p.failed = true; return }
+    if !reply.ok || active_section(p) != .Info || panel.mode.is_empty() || review.mode != panel.mode ||
+        review.batch == 0 || panel.batch != 0 && review.batch != panel.batch ||
+        review.index != panel.index || review.page != panel.page ||
+        review.index >= std.num.max(review.files.len(), 1u64) || review.page >= std.num.max(review.pages, 1u64) ||
+        review.rows.len() > 160 || review.files.len() > 300 {
+        p.failed = true
+        return
+    }
+    p.changes.result = .Some(review.clone())
+}
+
+fn dismiss_changes(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let panel = std.mem.replace(mut s.files_panel.changes, ChangePanel {})
+    s.menu = .Closed
+    if s.files_panel.read.wanted.starts_with("review:") { want(mut s.files_panel, "") }
+    if !can_review_changes(s) || s.generation != panel.generation { return }
+    s.files_panel.failed = false
+    if s.files_panel.details is .None { reload_files(mut s.files_panel) }
+    cmds.focus(panel.origin)
+}

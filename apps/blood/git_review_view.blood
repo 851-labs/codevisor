@@ -1,0 +1,192 @@
+namespace codevisor
+
+fn review_changes_button(s: State, width: f32, mut v: ui.View<Msg>) {
+    v.row("changes", ui.Box { pad: ui.Insets { left: 10.0, bottom: 16.0 }, h: .Hug }) { mut v =>
+        let origin = v.scope_id().child("open")
+        let message = change_message(s, .Open { origin })
+        sheet_pill(s.colors, "open", "Review Changes", width - 20.0, .Cancel, true, move message, mut v)
+    }
+}
+
+fn change_sheet(s: State, mut v: ui.View<Msg>) {
+    let frame = sheet_bounds(s.windows_caption, 980.0, mut v).frame(660.0)
+    let shade = sheet_backdrop(s.colors, mut v)
+    v.col("changes", sheet_container(frame, shade)) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        let panel = sheet_panel(s.colors, mut v)
+        let pad = ui.Insets.all(if frame.w < 480.0 { 12.0 } else { 20.0 })
+        let width = frame.w - pad.left - pad.right
+        let p = s.files_panel
+        let live = can_review_changes(s) && p.changes.generation == s.generation && !p.changes.mode.is_empty()
+        v.col("sheet", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), style: panel, pad, gap: 12.0 }) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, "Review Changes")
+            v.row("heading", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+                label(mut v, "title", "Review Changes", 17.0, ui.FACE_BOLD, s.colors.primary)
+                section_heading(mut v)
+                if width > 430.0 && p.details is .Some(info) {
+                    compact(mut v, "branch", info.branch, 13.0, ui.FACE_REGULAR, width - 340.0, s.colors.secondary)
+                }
+                v.space()
+                if live {
+                    let refresh = change_message(s, .Compare { mode: p.changes.mode.clone() })
+                    sheet_pill(s.colors, "refresh", "Refresh", 76.0, .Cancel, p.read.wanted.is_empty(), move refresh, mut v)
+                }
+                sheet_pill(s.colors, "done", "Done", 64.0, .Primary, true, .Dismiss, mut v)
+            }
+            if !live {
+                label(mut v, "stale", "Reopen the inspector to review these changes.", 13.0, ui.FACE_REGULAR, s.colors.body)
+                return
+            }
+            let modes: Vec<str> = ["uncommitted", "unstaged", "staged", "branch", "lastTurn"]
+            if width >= 465.0 {
+                change_modes(s, modes, 0, 5, mut v)
+            } else {
+                change_modes(s, modes, 0, 3, mut v)
+                change_modes(s, modes, 3, 5, mut v)
+            }
+            if p.failed || (!p.read.wanted.is_empty() && p.changes.result is .None) {
+                let note = if !p.failed { "Comparing files…" }
+                    else if p.changes.mode == "lastTurn" { "Couldn’t load the last turn. A turn snapshot may be unavailable." }
+                    else if p.changes.mode == "branch" { "Couldn’t compare branches. Check the repository’s base branch." }
+                    else { "Couldn’t load this comparison. Check the checkout and refresh." }
+                let style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(s.colors.secondary)) })
+                v.text_box("status", note, .Fill, .Hug, style)
+                return
+            }
+            if p.changes.result is .Some(r) { comparison(s, r, width, mut v) }
+        }
+    }
+}
+
+priv fn change_modes(s: State, modes: Vec<str>, start: u64, end: u64, mut v: ui.View<Msg>) {
+    v.row("modes-${start}", ui.Box { h: .Fixed(28.0), gap: 4.0 }) { mut v =>
+        for i in start..end {
+            let mode = modes[i]
+            let selected = s.files_panel.changes.mode == mode
+            let bg = if selected { ink(s.colors.selected) } else { ink(s.colors.surface) }
+            let style = v.style(ui.Style {
+                bg: .Some(bg), radius: 7.0, hover_bg: .Some(ink(s.colors.hover))
+            })
+            let width = if i == 0 { 112.0f32 } else if i == 2 { 90.0f32 } else { 80.0f32 }
+            v.row(mode, ui.Box { w: .Fixed(width), h: .Fill, justify: .Center, align: .Center, style }) { mut v =>
+                v.on_click(change_message(s, .Compare { mode: mode.clone() }))
+                if selected { v.describe(ui.SELECTED, "") }
+                action_name(mut v, change_title(mode))
+                label(mut v, "label", change_title(mode), 13.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, s.colors.body)
+            }
+        }
+    }
+}
+
+priv fn comparison(s: State, r: GitReview, width: f32, mut v: ui.View<Msg>) {
+    let wide = width >= 690.0
+    let side = if wide { 230.0f32 } else { width }
+    let list = wide || s.files_panel.changes.list
+    let loading = !s.files_panel.read.wanted.is_empty()
+    let c = s.colors
+    let count = r.files.len()
+    let total = if r.truncated { "First ${count} files" } else if count == 1 { "1 file" } else { "${count} files" }
+    v.row("summary", ui.Box { h: .Fixed(26.0), align: .Center, gap: 10.0 }) { mut v =>
+        if !wide && !list && count > 0 {
+            sheet_pill(c, "list", "Files", 58.0, .Cancel, true, change_message(s, .List), mut v, 24.0)
+        }
+        label(mut v, "count", total, 12.0, ui.FACE_SEMIBOLD, c.secondary)
+        if !r.base.is_empty() && width >= 480.0 {
+            compact(mut v, "base", "Compared with ${r.base}", 12.0, ui.FACE_REGULAR, width - 340.0, c.secondary)
+        }
+        v.space()
+        if loading {
+            label(mut v, "progress", "Loading…", 12.0, ui.FACE_REGULAR, c.secondary)
+        } else if r.pages > 1 && (!list || wide) {
+            sheet_pill(c, "prev", "Previous", 78.0, .Cancel, r.page > 0, page_target(s, r, false), mut v, 24.0)
+            label(mut v, "page", "${r.page + 1} / ${r.pages}", 12.0, ui.FACE_REGULAR, c.secondary)
+            sheet_pill(c, "next", "Next", 56.0, .Cancel, r.page + 1 < r.pages, page_target(s, r, true), mut v, 24.0)
+        }
+    }
+    if count == 0 {
+        label(mut v, "empty", "No changes", 13.0, ui.FACE_REGULAR, c.secondary)
+        return
+    }
+    v.row("body", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        if list {
+            v.scroll("files-${r.batch}", ui.Box { w: .Fixed(side), h: .Fill, gap: 2.0 }) { mut v =>
+                for i in 0..count { change_item(s, r, i, side, mut v) }
+            }
+        }
+        if !loading && (wide || !list) {
+            let room = if wide { width - side - 12.0 } else { width }
+            change_code(c, r, room, mut v)
+        }
+    }
+}
+
+priv fn page_target(s: State, r: GitReview, forward: bool) -> Msg {
+    let page = if forward { r.page + 1 } else if r.page > 0 { r.page - 1 } else { 0u64 }
+    change_message(s, .File { batch: r.batch, index: r.index, page })
+}
+
+priv fn change_item(s: State, r: GitReview, index: u64, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let selected = index == r.index
+    let file = r.files[index]
+    let bg = ink(if selected { c.selected } else { c.surface })
+    let style = v.style(ui.Style { radius: 7.0, bg: .Some(bg), hover_bg: .Some(ink(c.hover)) })
+    let status = match file.status {
+        "added" => "Added"
+        "deleted" => "Deleted"
+        "renamed" => "Renamed"
+        _ => "Modified"
+    }
+    let tone = if file.status == "added" { addition_ink(c) } else if file.status == "deleted" { c.failure } else { c.secondary }
+    v.col("file-${index}", ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(9.0, 5.0), gap: 2.0, style }) { mut v =>
+        v.on_click(change_message(s, .File { batch: r.batch, index, page: 0 }))
+        if selected { v.describe(ui.SELECTED, "") }
+        action_name(mut v, "${file.path}, ${status}")
+        middle_label(mut v, "path", file.path, 13.0, ui.FACE_MEDIUM, width - 22.0, c.body)
+        label(mut v, "status", status, 11.0, ui.FACE_REGULAR, tone)
+    }
+}
+
+priv fn addition_ink(c: Palette) -> u32 {
+    if c.dark { 0x72d98c } else { 0x196b38 }
+}
+
+priv fn change_code(c: Palette, r: GitReview, room: f32, mut v: ui.View<Msg>) {
+    let file = r.files[r.index]
+    let style = v.style(ui.Style { bg: .Some(ink(c.code)), radius: 8.0, clip_children: true })
+    let title = if file.old_path.is_empty() { file.path.clone() } else { "${file.old_path} → ${file.path}" }
+    v.col("preview", ui.Box { w: .Fixed(room), h: .Fill, style }) { mut v =>
+        v.row("heading", ui.Box { h: .Fixed(38.0), pad: ui.Insets.xy(12.0, 0.0), align: .Center }) { mut v =>
+            middle_label(mut v, "path", title, 13.0, ui.FACE_SEMIBOLD, room - 24.0, c.primary)
+        }
+        let key = "lines-${r.batch}-${r.index}-${r.page}"
+        v.scroll(key, ui.Box { h: .Fill }) { mut v =>
+            if !r.notice.is_empty() {
+                v.row("status", ui.Box { pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+                    label(mut v, "notice", r.notice, 13.0, ui.FACE_REGULAR, c.secondary)
+                }
+            }
+            for i in 0..r.rows.len() { change_line(c, i, r.rows[i], mut v) }
+        }
+    }
+}
+
+priv fn change_line(c: Palette, index: u64, line: ChangeLine, mut v: ui.View<Msg>) {
+    let add = line.kind == "added"
+    let remove = line.kind == "removed"
+    let tone = if add { addition_ink(c) } else if remove { c.failure } else { c.body }
+    let bg = ink(c.surface).over_srgb(ink(tone), if add || remove { 0.115 } else { 0.0 })
+    let style = v.style(ui.Style { bg: .Some(bg) })
+    v.row("line-${index}", ui.Box { h: .Hug, style, gap: 6.0, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+        let number = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_TABULAR_MONO, .Right), color: .Some(ink(c.secondary)) })
+        let left = if line.before > 0 { "${line.before}" } else { "" }
+        let right = if line.after > 0 { "${line.after}" } else { "" }
+        v.text_box("before", left, .Fixed(40.0), .Fixed(16.0), number)
+        v.text_box("after", right, .Fixed(40.0), .Fixed(16.0), number)
+        label(mut v, "sign", if add { "+" } else if remove { "−" } else { " " }, 13.0, ui.FACE_MONO, tone)
+        let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(ink(tone)) })
+        v.text_box("code", line.text, .Fill, .Hug, text)
+    }
+}
