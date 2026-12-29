@@ -54,6 +54,8 @@ The Blood 0.0.24 dependency verifier rejects Windows SDK compiler intrinsics. Th
 
 The default launch opens an offline New Chat window. The build goes to `tmp/blood/build`. On macOS the development bundle identity is specific to this checkout.
 
+The preview and connected client highlight code on a dedicated thread. If the system cannot start that thread, code stays readable in plain text. Development launches that need a worktree or preferences reader exit with code 6 if the reader thread cannot start. The standalone preview keeps its demo data in memory and has no reader.
+
 The System theme follows the macOS or Windows app appearance. Linux uses the `GTK_THEME` environment override when available. Pass `--light` or `--dark` to `run` to fix the appearance for that launch.
 
 For a comparison against Swift, start `bun run dev` in the checkout. In another terminal, run the following command.

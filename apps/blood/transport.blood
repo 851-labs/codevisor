@@ -16,7 +16,7 @@ fn query(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError, s
     std.json.decode<Reply>(packet(1048576)?)?
 }
 
-fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) needs { std.sys.Stdio } {
+fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>) needs { std.sys.Stdio } {
     loop {
         let route = requests.recv() ?? ""
         if route.is_empty() { break }
@@ -52,7 +52,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     }
 }
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool, metal: str) needs { std.sys.Stdio, std.tasks.Tasks, SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, session: ClientSession, metal: str) -> u8 needs { std.sys.Stdio, std.sys.Threads, SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
@@ -61,21 +61,14 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
     let results = std.sync.Channel.new<SourceSyntax>(1)
     defer std.sync.Channel.release(move jobs)
     defer std.sync.Channel.release(move results)
-    if state.demonstration || (!live && !state.settings.persist) {
-        run_window(mut window, mut scene, mut state, requests, replies, jobs, results, false, metal)
-        return
-    }
-    scope {
-        let worker = fork { receive(requests, replies) }
-        let parser = fork { receive_syntax(jobs, results) }
-        run_window(mut window, mut scene, mut state, requests, replies, jobs, results, live, metal)
-        jobs.close()
-        results.close()
-        let _ = std.tasks.Task.join_ok(move parser)
-        requests.close()
-        replies.close()
-        let _ = std.tasks.Task.join_ok(move worker)
-    }
+    let connected = session.uses_reader(state.settings.persist)
+    let worker = if connected { start_reader(requests, replies) } else { Option<std.sys.Thread<()>>.None }
+    defer stop_worker(move worker, requests, replies)
+    if connected && worker is .None { return 6u8 }
+    let parser = if session != .Offline { start_parser(jobs, results) } else { Option<std.sys.Thread<()>>.None }
+    defer stop_worker(move parser, jobs, results)
+    run_window(mut window, mut scene, mut state, requests, replies, jobs, results, session, parser is .Some, metal)
+    0u8
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
@@ -195,9 +188,10 @@ fn initial_reader_poll(s: State) -> bool {
         (s.reader.raster && !s.reader.pending && !s.reader.wanted.is_empty() && s.reader.reply is .None)
 }
 
-fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, live: bool, metal: str) needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
-    let local = if state.demonstration { Option<PreviewPipe>.Some(PreviewPipe {}) } else { Option<PreviewPipe>.None }
-    let reading_enabled = live || state.demonstration
+priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, session: ClientSession, parsing: bool, metal: str) needs { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+    let live = session == .Connected
+    let local = if session == .Preview { Option<PreviewPipe>.Some(PreviewPipe {}) } else { Option<PreviewPipe>.None }
+    let reading_enabled = session != .Offline
     let lab = LabHost {}
     defer lab.close()
     let host = window.host_handle()
@@ -315,9 +309,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         pipeline.check(mut window, mut scene)
-        if state.demonstration {
-            if syntax.preview(mut state) { scene.invalidate() }
-        } else if live && syntax.tick(mut state, jobs, results) { scene.invalidate() }
+        if parsing && syntax.tick(mut state, jobs, results) { scene.invalidate() }
         let hover_fade = bot_hover_frame(mut state, mut scene, host, window.ui_scale(), now)
         lightbox_motion.begin_frame(state, mut scene, now)
         state.load_delay = state.load_delay.frame(state, mut scene, now)

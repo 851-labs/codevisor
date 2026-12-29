@@ -13,7 +13,7 @@ pub fn main() -> u8 {
             }
         }
         if !args.is_empty() && !frame { return 2u8 }
-        provide { codevisor.SyntaxHost, ui.WindowHost, codevisor.HtmlHost, codevisor.GestureHost, codevisor.SettingsHost, codevisor.SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.tasks.PoolTasks } {
+        provide { codevisor.SyntaxHost, ui.WindowHost, codevisor.HtmlHost, codevisor.GestureHost, codevisor.SettingsHost, codevisor.SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Threads.Live, std.sys.Stdio.Null } {
             codevisor.run_client(codevisor.preview_launch(), .Preview, if frame { args[1] } else { "" })
         }
     }

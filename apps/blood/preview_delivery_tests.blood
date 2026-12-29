@@ -77,19 +77,29 @@ test "native highlighting runs through the demo queue, then settles after openin
     let app = preview_walkthrough()
     defer close_walkthrough(move app)
     let queue = SyntaxQueue {}
+    let jobs = std.sync.Channel.new<SyntaxRequest>(1)
+    let results = std.sync.Channel.new<SourceSyntax>(1)
+    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.release(move results)
+    let _ = queue.tick(mut app.state, jobs, results)
+    assert queue.pending && jobs.len() == 1
     app.enter("Swift")
     app.send()
     app.settle()
     let page = app.page()
+    assert !page.following && queue.pending && jobs.len() == 1 && results.len() == 0
     let row = page.lines.len() - 1
     let code = for block in answer_blocks(page.lines[row].text) {
         if block.kind is .Fence { break block.text.clone() }
     } else { assert false; return }
-    provide { SyntaxHost } {
-        for _ in 0..4 { let _ = queue.preview(mut app.state) }
+    provide { SyntaxHost, std.sys.Threads.Live } {
+        let parser = start_parser(jobs, results)
+        defer stop_worker(move parser, jobs, results)
+        assert parser is .Some
+        assert highlighted(mut queue, mut app.state, jobs, results)
         let spans = Vec.new<SourceSpan>()
         for token in fence_tokens(app.state, "swift", code) { spans.push(token) }
-        assert !spans.is_empty() && !queue.preview(mut app.state)
+        assert !spans.is_empty() && !queue.tick(mut app.state, jobs, results) && !queue.pending
         let answer = history_id(page.route).index(row).child("answer")
         let link = swift_file_link(app.scene, answer)
         assert app.scene.a11y.speak(link).contains("Theme.swift")
@@ -98,10 +108,23 @@ test "native highlighting runs through the demo queue, then settles after openin
         app.settle()
         let .Some(i) = source_index(app.state) else { assert false; return }
         assert app.state.sources.docs[i].name == "Theme.swift"
-        assert queue.preview(mut app.state)
+        assert highlighted(mut queue, mut app.state, jobs, results)
         assert app.state.sources.docs[i].syntax.spans == spans
-        assert !queue.preview(mut app.state)
+        assert !queue.tick(mut app.state, jobs, results) && !queue.pending
     }
+}
+
+priv fn highlighted(mut queue: SyntaxQueue, mut s: State, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>) -> bool {
+    let changed = queue.tick(mut s, jobs, results)
+    for _ in 0..(s.sources.fences.entries.len() + 2) {
+        if !queue.pending { return changed }
+        let .Ok(result) = results.recv_timeout(WINDOW_WORKER_TEST_TIMEOUT_NS) else { assert false; return false }
+        assert result.key is .Some
+        if queue.finish(mut s.sources, move result) { changed = true }
+        if queue.tick(mut s, jobs, results) { changed = true }
+    }
+    assert !queue.pending
+    changed
 }
 
 priv fn swift_file_link(scene: ui.Scene<Msg>, answer: ui.Id) -> ui.Id {

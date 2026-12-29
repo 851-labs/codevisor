@@ -81,7 +81,7 @@ fn parse_syntax(job: SyntaxRequest) -> SourceSyntax needs { SyntaxHost } {
     move result
 }
 
-fn receive_syntax(requests: std.sync.Channel<SyntaxRequest>, replies: std.sync.Channel<SourceSyntax>) needs { SyntaxHost } {
+fn receive_syntax(requests: std.sync.Receiver<SyntaxRequest>, replies: std.sync.Sink<SourceSyntax>) needs { SyntaxHost } {
     loop {
         let job = requests.recv() catch { std.sync.ChannelClosed { .. } => break }
         let _ = replies.send(parse_syntax(job))
@@ -128,8 +128,7 @@ fn SyntaxQueue.tick(mut queue: SyntaxQueue, mut s: State, requests: std.sync.Cha
     let changed = refresh_fence_syntax(mut s)
     if queue.pending {
         let .Ok(result) = replies.try_recv() else { return changed }
-        if accept_syntax(mut s.sources, move result) { changed = true }
-        queue.pending = false
+        if queue.finish(mut s.sources, move result) { changed = true }
     }
     if next_syntax_request(s, queue.peer_first) is .Some(job) {
         queue.pending = requests.try_send(move job) is .Ok
@@ -138,11 +137,10 @@ fn SyntaxQueue.tick(mut queue: SyntaxQueue, mut s: State, requests: std.sync.Cha
     changed
 }
 
-fn SyntaxQueue.preview(mut queue: SyntaxQueue, mut s: State) -> bool needs { SyntaxHost } {
-    let changed = refresh_fence_syntax(mut s)
-    let .Some(job) = next_syntax_request(s, queue.peer_first) else { return changed }
-    queue.peer_first = !queue.peer_first
-    accept_syntax(mut s.sources, parse_syntax(job)) || changed
+fn SyntaxQueue.finish(mut queue: SyntaxQueue, mut shelf: SourceShelf, move result: SourceSyntax) -> bool {
+    if !queue.pending { return false }
+    queue.pending = false
+    accept_syntax(mut shelf, move result)
 }
 
 fn prepare_source_syntax(mut s: State) needs { SyntaxHost } {
