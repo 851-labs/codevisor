@@ -7,12 +7,11 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
 
 import { comparePngs, validateFixture } from "./compare.mjs"
 
 const sharp = createRequire(new URL("../../server/package.json", import.meta.url))("sharp")
-const script = fileURLToPath(new URL("./compare.mjs", import.meta.url))
+const script = join(import.meta.dirname, "compare.mjs")
 const slot = { name: "compose", x: 12, y: 17, width: 10, height: 10 }
 const variant = {
   1: "309632ff99bcc3bfcacf0075ebc8966e7cd0e276c07e52a75899eb13065bae72",
@@ -275,8 +274,8 @@ test("a uniform candidate cannot pass even when a sparse reference fits within t
   blank.data.fill(255)
   const { report } = await comparePngs(swift, await png(blank), fixture)
   assert.equal(report.ok, false)
-  assert.equal(report.raw.changed, 1)
-  assert.match(report.issues.join("\n"), /blank/)
+  assert.equal(report.raw.changed, 2)
+  assert.deepEqual(report.issues, ["Blood capture is blank."])
 })
 
 test("the digest pins the input bytes and neither capture can change size or hide alpha", async () => {
@@ -332,6 +331,7 @@ test("matching transparency cannot punch holes in the interior or along an edge"
 
 test("corner colors cannot disguise a blank window", async () => {
   const image = canvas()
+  image.data.fill(255, 4)
   image.data[3] = 0
   const blood = await png(image)
   paint(image, 4, 4, 1, 1, 0)
@@ -481,8 +481,9 @@ function smallGlyph(scale, red = 0) {
 
 function canvas(width = 10, height = 10) {
   const data = Buffer.alloc(width * height * 4, 255)
-  data.set([0, 0, 0])
-  return { width, height, channels: 4, data }
+  const image = { width, height, channels: 4, data }
+  paint(image, 0, 0, Math.ceil(width / 5), Math.ceil(height / 10), 0)
+  return image
 }
 
 function paint(image, x, y, width, height, value) {

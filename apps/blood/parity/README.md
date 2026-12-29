@@ -87,3 +87,29 @@ The example below uses strict zero budgets. Replace the illustrative digest with
 Each small, non-overlapping icon slot must include an undisturbed background ring. Slots can occupy at most 1% of the frame in total and each side is limited to 24 points. By default, only pixels measured as ink in both passing icons inside the Swift bounds are excluded from `nonIcon`. After independently reviewing the replacement drawing, you can pin its `artworkSha256` on that slot to include ink from either design inside those same bounds. The digest covers the entire physical slot in row order, one byte per pixel (1 for measured Blood ink, 0 for background). A mismatch fails the slot. Never regenerate approvals automatically. Empty space in both designs stays in the comparison. Missing, cropped, shifted, resized, low-contrast or substantially recolored symbols fail independently. Plates, badges, text, multicolor images and dynamic backgrounds should stay in the raw comparison. Review the shapes side by side as well. A matching ink distribution cannot tell you whether the drawing conveys the right action.
 
 Run `node --test apps/blood/parity/*.test.mjs` with the repository dependencies installed. Negative controls include moving, shrinking and tinting ink, changing the input files, and introducing unexpected transparency.
+
+## Compare interactions
+
+Run these commands from `apps/blood`. Use separate Swift and Blood recordings made with the same synthetic content, window size, display scale, scroll offsets, focus and pointer state.
+
+```sh
+node parity/controls.mjs swift.json blood.json probes.json
+node ci/icon-audit.mjs
+```
+
+Record the probes before measuring Blood. The fixture contains `scale` (1 or 2), `controls` and `probes`. Give each control a unique `id`, choose `kind` from `field`, `button` and `overlay`, and add `glyphSlot: true` when measuring the icon slot. Use window-local top-left logical coordinates for each `{x,y}` probe. The grid includes every physical pixel center and the seams halfway between. Include corners, holes, covered areas and neighboring pixel centers on both sides of each edge. Reset the state before every probe.
+
+Record each snapshot in one coordinate system. Use logical units, rectangles with `x, y, width, height` and points with `x, y`.
+
+- Set `source` to `swift` or `blood`. Supply `scale`, `origin` (`bottomLeft` or `topLeft`), the content rectangle `window` and `context` with `content`, `state`, `scrollX` and `scrollY`.
+- Record each entry of `controls` by `id` and `kind`. Include `bounds`, `hitBounds`, and boolean `selected`, `pressed` and `disabled` states. Include `labelOrigin` on fields and a `glyphSlot` rectangle when requested. Use `"empty"` for measured inactive hit bounds. Unknown bounds (`null`) fail.
+- For each point, record an entry of `hits` containing `x, y, owner, pressed, action, focus, dismissed`. Use the semantic control ID for each outcome and `null` for a measured absence. Hit test through the actual window. Observe the press, release and resulting action or focus in an isolated handler. A layout or accessibility frame alone cannot establish a hit.
+- Check the issue list even if the rectangles look identical. Geometry and spacing allow half a physical pixel. Ownership must agree exactly at each sampled point. Untested locations remain unknown. See [sample measurements](control-fixtures.mjs) and [edge probes](controls.test.mjs).
+
+The CI artwork audit checks catalog paths, known symbol mappings and direct system icon calls. It cannot determine the intent of every runtime name or substitute for reviewing the rendered marks and their accessibility descriptions.
+
+## Compare motion
+
+Use the [transition check](motion.md) for an ordered sequence and the [strict review](review.md) for a finite animation with pinned icon silhouettes, intermediate frames and a settled tail. Static PNGs alone cannot establish timing. Use the same capture method on both sides. Native macOS windows can have transparent rounded corners where offscreen frames are opaque. Keep those pixels in the score.
+
+Use `diagnoseCadence({ referenceMs, candidateMs, maxGapMs, maxSkewMs })` from `cadence.mjs` to check event-relative sample times before decoding images. It reports either aligned timestamps or an inconclusive sequence with the offending intervals. Preserve the original times and all frames. Recapture a missed interval instead of sorting, padding or shifting samples. Aligned timing alone says nothing about the pixels or the action performed.
