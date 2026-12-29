@@ -1,27 +1,41 @@
 import { validId } from "./records.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
 
+export async function checkedData(port, path, stop, bodyDeadline) {
+  if (bodyDeadline instanceof AbortSignal) {
+    const signal = AbortSignal.any([stop, bodyDeadline])
+    return read(port, path, 64 * 1024, signal, true).catch(() => undefined)
+  }
+  const ms = path.startsWith("capabilities") ? 45000 : 7000
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(ms)])
+  let limit = 16 * 1024 * 1024
+  if (path === "sync/settings") limit = 1024 * 1024
+  if (path === "projects/clone-settings") limit = 16384
+  return read(port, path, limit, signal)
+}
+
 export async function read(
   port,
   route,
   limit = 16 * 1024 * 1024,
-  signal = AbortSignal.timeout(5000)
+  signal = AbortSignal.timeout(5000),
+  exact = false
 ) {
   const response = await fetch("http://127.0.0.1:" + port + "/v1/" + route, {
     redirect: "error",
     signal
   })
   const setup = /^projects\/[a-z0-9_-]+\/worktree-setups\/[a-z0-9_-]+$/i.test(route)
-  if (!response.ok || (setup && response.status !== 200)) {
+  if (!response.ok || ((exact || setup) && response.status !== 200)) {
     await response.body?.cancel()
     const error = new Error("Worktree request failed")
     if (setup) error.status = response.status
     throw error
   }
-  return readJson(response, limit)
+  return readJson(response, limit, exact)
 }
 
-export async function readJson(response, limit) {
+export async function readJson(response, limit, exact = false) {
   const chunks = []
   let bytes = 0
   for await (const chunk of response.body) {
@@ -29,7 +43,10 @@ export async function readJson(response, limit) {
     if (bytes > limit) throw new Error("Worktree response too large")
     chunks.push(chunk)
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"))
+  const bytesRead = Buffer.concat(chunks)
+  return JSON.parse(
+    exact ? new TextDecoder("utf-8", { fatal: true }).decode(bytesRead) : bytesRead.toString("utf8")
+  )
 }
 
 export async function readChat(session, current) {

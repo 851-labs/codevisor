@@ -445,3 +445,51 @@ test("detail must match the verified archived session and every item must belong
   const { get } = reader(page)
   await assert.rejects(readArchive(expected, info, get), /identity changed/)
 })
+
+test("archived long answers remain inert and require the same archive on completion", async () => {
+  const page = fixture()
+  const item = page.detail.items.at(-1)
+  const text = "A".repeat(24000) + " [Final note](notes.md)"
+  const field = {
+    name: "text",
+    encoding: "text",
+    sizeBytes: text.length * 2,
+    revision: 1,
+    generation: 0
+  }
+  Object.assign(item, {
+    text: text.slice(0, 24000),
+    id: messageId,
+    role: "assistant",
+    phase: "final",
+    textRevision: 1,
+    textGeneration: 0,
+    messageId: "imported-text",
+    textResource: { itemId: messageId, entryKey: "imported-text", fields: [field] }
+  })
+  mirrorTranscript(page.detail)
+  const expected = archiveViews(info, page.navigation).routes.get(route)
+  const { get } = reader(page)
+  const path =
+    sessionPath + "/transcript/" + messageId + "/body?key=imported-text&field=text&position="
+  let changed = false
+  async function read(source) {
+    if (!source.startsWith(path)) return get(source)
+    const position = Number(source.slice(path.length))
+    const chunk = {
+      position,
+      text: text.slice(position * 8192, (position + 1) * 8192),
+      encoding: "text",
+      revision: 0
+    }
+    if ((position + 1) * 8192 < text.length) chunk.nextPosition = position + 1
+    else if (changed) page.navigation.sessions[0].isArchived = false
+    return chunk
+  }
+  const { lines } = await readArchive(expected, info, read)
+  assert.equal(lines.at(-1).text, "A".repeat(24000) + " Final note")
+  assert.equal(lines.at(-1).message, undefined)
+  assert.equal(lines.at(-1).detail, undefined)
+  changed = true
+  await assert.rejects(readArchive(expected, info, read), /no longer available/)
+})

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
-import { archivedConversation } from "./conversation.mjs"
+import { answerBodies } from "./answer-bodies.mjs"
+import { archivedConversation, verifiedArchive } from "./conversation.mjs"
 import { validId } from "./records.mjs"
 import { display, unique, workspaceGit } from "./workspaces.mjs"
 
@@ -40,7 +41,15 @@ export async function readArchive(expected, info, get) {
 
   const session = navigation.sessions.find((row) => row?.id === current.sessionId)
   const page = await get("sessions/" + current.sessionId)
-  return { route, ok: true, lines: archivedConversation(session, page) }
+  verifiedArchive(session, page)
+  const bodies = await answerBodies(page, get, async () => {
+    const latest = archiveViews(info, await get("navigation")).routes.get(route)
+    if (!sameRoute(expected, latest)) throw new Error("Archived tab no longer available")
+    const fresh = await get("sessions/" + current.sessionId)
+    verifiedArchive(session, fresh)
+    return fresh
+  })
+  return { route, ok: true, lines: archivedConversation(session, page, bodies) }
 }
 
 function localMachine(info) {

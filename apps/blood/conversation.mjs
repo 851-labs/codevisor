@@ -23,13 +23,18 @@ const archiveFields = ["archivedAt", "agentSessionId", "harnessId", "harnessAcco
 export function conversation(
   expected,
   page,
-  { streaming = false, reserved = 0, positions = false } = {}
+  { streaming = false, reserved = 0, positions = false, bodies } = {}
 ) {
   const session = verifiedSession(expected, page)
   if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
 
   const answer = streamingAnswer(page, streaming)
-  const { rows, truncated, start } = settledRows(page, "live", answer, reserved, positions)
+  const { rows, truncated, start } = settledRows(page, "live", {
+    answer,
+    reserved,
+    positions,
+    bodies
+  })
   bindQuotes(rows)
   const lines = rows.map(({ line }) => line)
   if (answer) lines.push(answer.line)
@@ -43,10 +48,9 @@ export function conversation(
   return reply
 }
 
-export function archivedConversation(expected, page) {
-  const session = verifiedSession(expected, page)
-  if (!sameArchive(expected, session)) throw new Error("Archived chat identity changed")
-  return settledRows(page, "archive").rows.map(({ line }) => line)
+export function archivedConversation(expected, page, bodies) {
+  verifiedArchive(expected, page)
+  return settledRows(page, "archive", { bodies }).rows.map(({ line }) => line)
 }
 
 export function verifiedSession(expected, page) {
@@ -56,6 +60,11 @@ export function verifiedSession(expected, page) {
   if (!Array.isArray(page.items) || page.items.some((item) => item?.sessionId !== session.id))
     throw new Error("Chat identity changed")
   return session
+}
+
+export function verifiedArchive(expected, page) {
+  const session = verifiedSession(expected, page)
+  if (!sameArchive(expected, session)) throw new Error("Archived chat identity changed")
 }
 
 function sameArchive(expected, session) {
@@ -109,7 +118,7 @@ function hasHiddenPrefix(text, minimum = 0) {
   )
 }
 
-function settledRows(page, mode, answer, reserved = 0, positions = false) {
+function settledRows(page, mode, { answer, reserved = 0, positions = false, bodies }) {
   const rows = []
   let truncated = false
   let budget = textBudget - (answer?.bytes ?? 0)
@@ -122,7 +131,13 @@ function settledRows(page, mode, answer, reserved = 0, positions = false) {
   for (let index = page.items.length - 1; index >= first; index--) {
     const item = page.items[index]
     if (item.isGenerating !== false) continue
-    const prompt = displayedMessage(page, index, mode, budget, positions)
+    const body = bodies?.get(item)
+    if (body === null) {
+      if (positions) start = index + 1
+      else truncated = true
+      break
+    }
+    const prompt = displayedMessage(page, index, mode, budget, positions, body)
     if (!prompt) continue
     const row = messageRow(item, prompt, mode)
     if (!row) continue
@@ -172,11 +187,11 @@ function addLiveFields(line, item, files) {
   if (detail) line.detail = detail
 }
 
-function displayedMessage(page, index, mode, budget = messageBytes, positions = false) {
+function displayedMessage(page, index, mode, budget = messageBytes, positions = false, body) {
   const item = page.items[index]
-  if (!readable(item)) return undefined
-
-  const bytes = Buffer.byteLength(item.text)
+  if (body === undefined ? !readable(item) : !completeAnswer(item, body)) return undefined
+  const text = body ?? item.text
+  const bytes = Buffer.byteLength(text)
   const extended = bytes > messageBytes
   if (extended && item.role !== "assistant") return undefined
   if (extended && item.isGenerating && !completeStream(page, item, bytes)) return undefined
@@ -184,7 +199,7 @@ function displayedMessage(page, index, mode, budget = messageBytes, positions = 
   if (item.role === "user")
     return userPrompt(item.text, mode === "archive", positions && mode === "live")
 
-  return displayedAnswer(item.text, bytes, mode, budget)
+  return displayedAnswer(text, bytes, mode, budget)
 }
 
 function completeStream(page, item, bytes) {
@@ -306,6 +321,10 @@ function answerPhase(item) {
 }
 
 function readable(item) {
+  return readablePreview(item) && completeResource(item)
+}
+
+export function readablePreview(item) {
   if (item.role !== "user" && item.role !== "assistant") return false
   const { text } = item
   if (typeof text !== "string" || text.length > answerUnits || !text.isWellFormed()) return false
@@ -313,8 +332,21 @@ function readable(item) {
   if (item.offset !== undefined && item.offset !== 0) return false
   if (item.totalLength !== undefined && item.totalLength !== text.length) return false
   if (item.role === "assistant" && /(?!\r\n|[\n\t])\p{Cc}/u.test(text)) return false
-  if (!answerPhase(item) || !publicSource(item, item.role)) return false
-  return completeResource(item)
+  return answerPhase(item) && publicSource(item, item.role)
+}
+
+function completeAnswer(item, text) {
+  return (
+    item.role === "assistant" &&
+    item.isGenerating === false &&
+    item.textResource != null &&
+    readablePreview(item) &&
+    typeof text === "string" &&
+    text.startsWith(item.text) &&
+    text.isWellFormed() &&
+    !/(?!\r\n|[\n\t])\p{Cc}/u.test(text) &&
+    completeResource({ ...item, text })
+  )
 }
 
 export function publicSnapshot(page, index) {

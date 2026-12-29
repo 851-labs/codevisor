@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { activityTarget } from "./activity.mjs"
+import { answerBodies, visibleBodies } from "./answer-bodies.mjs"
 import { publicSource } from "./conversation-visibility.mjs"
 import { conversation, publicSnapshot, verifiedSession } from "./conversation.mjs"
 import { validHistory } from "./delivery-echo.mjs"
@@ -111,6 +112,7 @@ export class ChatHistory {
   #read
   #inspect
   #sessions = new WeakMap()
+  #recent = new Map()
 
   constructor(read, inspect) {
     this.#inspect = inspect
@@ -126,7 +128,7 @@ export class ChatHistory {
     return validWindow(route.id, page, 0)
   }
 
-  latest(route, page, reply) {
+  latest(route, page, reply, bodies) {
     if (this.aheadOf(route, page)) throw changed()
     if (reply.history_first === undefined) {
       this.#sessions.delete(route)
@@ -148,6 +150,10 @@ export class ChatHistory {
     }
     record(state, page, reply)
     state.tail = reply.history_first
+    this.#recent.delete(state.key)
+    const visible = visibleBodies(bodies, reply.lines)
+    if (visible.size) this.#recent.set(state.key, visible)
+    if (this.#recent.size > 2) this.#recent.delete(this.#recent.keys().next().value)
   }
 
   #check(route, detail, state, cursor) {
@@ -218,25 +224,40 @@ export class ChatHistory {
     return this.locate(route, page, locator)
   }
 
+  async newestAnswers(route, page) {
+    const state = this.#sessions.get(route)
+    const recent =
+      state && matches(state, owner(route, page), page) ? this.#recent.get(state.key) : undefined
+    return this.answers(route, page, undefined, { recent })
+  }
+
+  async answers(route, page, confirm = () => this.#inspect(route), options) {
+    verifiedSession(route, page)
+    if (page.session.isArchived || page.session.archivedAt) throw changed()
+    return answerBodies(page, this.#read, confirm, options)
+  }
+
   async activity(route, detail, key) {
     const state = this.#sessions.get(route)
-    if (!state) return conversation(route, detail)
+    if (!state) return conversation(route, detail, { bodies: await this.answers(route, detail) })
     const { id, revision } = activityTarget(key)
     const ref = state.activity.get(id)
     if (!ref || ref.revision !== revision) throw changed()
-    const page = await this.locate(route, detail, {
-      historyKey: state.key,
-      id,
-      sequence: ref.sequence
-    })
-    return conversation(route, page)
+    const locator = { historyKey: state.key, id, sequence: ref.sequence }
+    const page = await this.locate(route, detail, locator)
+    const bodies = await this.answers(route, page, async () =>
+      this.locate(route, await this.#inspect(route), locator)
+    )
+    return conversation(route, page, { bodies })
   }
 
   async earlier(route, detail, before) {
     const state = this.#sessions.get(route)
     if (!state?.cursors.has(before)) throw changed()
-    const source = await this.#older(route, state, detail, pageSize, Number(before))
-    const view = conversation(route, source, { positions: true })
+    const reload = () => this.#older(route, state, detail, pageSize, Number(before))
+    const source = await reload()
+    const bodies = await this.answers(route, source, reload, { earlier: true })
+    const view = conversation(route, source, { positions: true, bodies })
     const reply = {
       route: route.id,
       ok: true,
