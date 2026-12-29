@@ -58,6 +58,9 @@ public enum TranscriptReducer {
     case let .questionResolved(resolution):
       applyResolution(resolution, to: &turn)
 
+    case let .iosBuild(build):
+      turn.interactions.show(build)
+
     case let .pluginSetup(setup):
       turn.interactions.show(TranscriptPluginSetup(setup))
 

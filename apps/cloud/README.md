@@ -133,12 +133,14 @@ key. Local HTTP development servers cannot deliver an iOS installation.
 Enable **iOS Distribution** in the Mac app under Settings → Developer →
 Experimental Features. In a project chat running on that Mac, ask for an
 iPhone build. Pair the phone with Xcode first and sign in to a paid team with
-automatic signing. Review the scheme, team and device before allowing builds.
+automatic signing. Enabling the feature lets local project chats run build scripts and sign apps with Xcode.
 Xcode may register a connected device. For an offline phone the team must
 already have registered it. For updates, retain the bundle identifier and
 signing team and increment the build number.
 
-Each upload requires approval in chat. The Mac encrypts the package in 4 MiB
+Signed builds stay on the Mac for up to 30 minutes. Tap **Download** on the
+build card in the iPhone chat to start the upload, then finish installation
+in Safari and iOS. The Mac encrypts the package in 4 MiB
 parts with a fresh key. Cloud stores a digest of the key and the app metadata.
 The install page, manifest and package are bearer links. Anyone holding the
 link can download the app. Cloud sees the key during the HTTPS handoff and

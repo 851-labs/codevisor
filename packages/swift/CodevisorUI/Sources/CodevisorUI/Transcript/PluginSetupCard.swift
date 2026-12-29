@@ -23,32 +23,10 @@ public struct PluginSetupCard: View {
   }
 
   public var body: some View {
-    HStack(spacing: 0) {
-      content
-        .modifier(TranscriptInlineCardSurface(inBotConversation: inBotConversation))
-        .frame(maxWidth: TranscriptInlineCardMetrics.maxWidth, alignment: .leading)
-      Spacer(minLength: inBotConversation ? TranscriptBubbleMetrics.oppositeSideGap : 0)
-    }
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel(request.name)
+    TranscriptActionCard(
+      name: request.name, summary: summary, inBotConversation: inBotConversation, icon: icon,
+      accessory: accessory, perform: performPrimaryAction)
   }
-
-  #if os(iOS)
-    private var content: some View {
-      PluginSetupCompactRow(
-        name: request.name, summary: summary, icon: icon, accessory: accessory, perform: performPrimaryAction)
-    }
-  #else
-    private var content: some View {
-      HStack(alignment: .center, spacing: TranscriptInlineCardMetrics.iconSpacing) {
-        icon
-        TranscriptInlineCardText(title: request.name, message: summary)
-        Spacer(minLength: 8)
-        PluginSetupCardAccessory(state: accessory, perform: performPrimaryAction)
-      }
-      .padding(ComposerCardStyle.contentPadding)
-    }
-  #endif
 
   private var summary: String {
     request.description.flatMap(Self.firstSentence) ?? request.reason

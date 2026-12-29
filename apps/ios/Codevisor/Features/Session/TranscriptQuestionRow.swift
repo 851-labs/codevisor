@@ -25,6 +25,12 @@ struct TranscriptQuestionRow: View {
       } else {
         TranscriptQuestionSummaryView(question: question, inBotConversation: inBotConversation)
       }
+    case let .iosBuild(build):
+      if let sessionId = controller.serverSession?.id {
+        IOSBuildCard(
+          build: build, sessionId: sessionId, machineId: controller.project.serverId,
+          inBotConversation: inBotConversation)
+      }
     case let .pluginSetup(setup):
       if let request = ServerPluginSetupRequest.decoded(from: setup.request) {
         PluginSetupRow(setup: setup, request: request, inBotConversation: inBotConversation, controller: controller)

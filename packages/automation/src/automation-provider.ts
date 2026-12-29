@@ -1,6 +1,6 @@
-import type { QuestionSpec } from "@codevisor/api"
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server"
 
+import type { IOSChat, IOSDistribution } from "./codevisor-ios-tools.js"
 import { recordOrEmpty, recordOrUndefined, type UnknownRecord } from "./unknown-values.js"
 
 export interface ComputerUseApp {
@@ -28,8 +28,8 @@ export interface AutomationProviderContext {
   readonly invokeBrowser?: (name: string, args: Record<string, unknown>) => Promise<unknown>
   readonly onApp?: (app: ComputerUseApp) => void
   readonly ios?: {
-    readonly service: import("./codevisor-ios-tools.js").IOSDistribution
-    readonly approve: (question: QuestionSpec) => Promise<boolean>
+    readonly service: IOSDistribution
+    readonly showBuild: IOSChat["showBuild"]
   }
   readonly requestPermissions?: () => Promise<boolean>
   readonly publishRecording?: (file: { readonly path: string; readonly name: string }) => Promise<{

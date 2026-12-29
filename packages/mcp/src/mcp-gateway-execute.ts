@@ -122,6 +122,14 @@ const makeExecuteCall = (
       },
       onBrowserPage: steps.onBrowserPage,
       onComputerApp: steps.onComputerApp,
+      onIOSBuild: async (build) => {
+        if (!runtime.sink) throw new Error("Open a project chat to show the iPhone download.")
+        await runtime.sink({
+          kind: "session.output",
+          subjectId: sessionId,
+          payload: { sessionUpdate: "ios_build", build }
+        })
+      },
       onAppView: recorder.app
     })
 

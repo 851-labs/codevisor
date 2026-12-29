@@ -70,6 +70,7 @@ nonisolated enum ServerTranscriptHistoryMapper {
     turn.interactions = TranscriptInteractions(
       (item.interactions ?? []).compactMap(\.transcriptInteraction)
         + (item.pluginSetups ?? []).compactMap(\.transcriptInteraction))
+    for build in item.iosBuilds ?? [] { turn.interactions.show(build) }
     turn.pluginApps = item.apps ?? []
     addPlanState(of: item, to: &turn)
     addCompaction(of: item, to: &turn)

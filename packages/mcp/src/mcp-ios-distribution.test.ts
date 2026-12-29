@@ -7,7 +7,6 @@ import {
   unavailableBrowserProvider,
   unavailableComputerProvider
 } from "./mcp-automation-builtins.js"
-import { isRecord } from "./mcp-guards.js"
 import {
   cleanupMcpManagerTests,
   executeResultValue,
@@ -18,8 +17,9 @@ import {
 
 afterEach(cleanupMcpManagerTests)
 
-it("gates iOS discovery and direct calls, and accepts only the requesting chatâ€™s explicit choice", async () => {
+it("posts the download to the calling chat without a pending question and gates all iOS calls", async () => {
   let enabled = true
+  const build = { buildId: "signed", title: "Beacon", version: "1", expiresAt: 12345 }
   const { db, manager } = await testManager({
     makeBrowserProvider: () => unavailableBrowserProvider("unused"),
     makeComputerProvider: () => unavailableComputerProvider("unused"),
@@ -27,23 +27,17 @@ it("gates iOS discovery and direct calls, and accepts only the requesting chatâ€
       enabled: async () => enabled,
       invoke: async (chat, request) => {
         if (request.action !== "distribute") throw new Error("Expected distribution")
-        return chat.approve({
-          id: request.buildId,
-          header: "Upload",
-          question: "Prepare download?",
-          options: [{ label: "Upload" }, { label: "Cancel" }],
-          allowsOther: false
-        })
+        await chat.showBuild(build)
+        return { outcome: "ready" }
       }
     }
   })
   manager.setBaseUrl(await listen(createServer(manager.handleGatewayRequest)))
   const project = await run(db.createProject({ folderPath: "/tmp/ios-distribution-test" }))
   const session = await run(db.createSession({ harnessId: "codex", projectId: project.id }))
-  let asked = Promise.withResolvers<string>()
+  const events: Array<{ kind: string; subjectId: string; payload: unknown }> = []
   const gateway = await manager.issueGateway(session.id, project.id, (event) => {
-    if (isRecord(event.payload) && event.payload.sessionUpdate === "question")
-      asked.resolve(String(event.payload.questionId))
+    events.push({ kind: event.kind, subjectId: event.subjectId, payload: event.payload })
   })
   const client = new Client({ name: "ios-test", version: "1" })
   await client.connect(
@@ -63,15 +57,17 @@ it("gates iOS discovery and direct calls, and accepts only the requesting chatâ€
     expect(await inventory()).toContain("codevisor-ios")
     expect((await skill()).isError).not.toBe(true)
     expect((await describe()).isError).not.toBe(true)
-    for (const choice of ["Cancel", "Upload"]) {
-      asked = Promise.withResolvers<string>()
-      const result = distribute()
-      const question = await asked.promise
-      const answer = { outcome: "answered" as const, answers: { signed: { answers: [choice] } } }
-      expect(await manager.answerQuestion("another", question, answer)).toBe(false)
-      expect(await manager.answerQuestion(session.id, question, answer)).toBe(true)
-      expect(executeResultValue(await result)).toBe(choice === "Upload")
-    }
+    events.length = 0
+    expect(executeResultValue(await distribute())).toEqual({ outcome: "ready" })
+    const output = events.filter((event) => event.kind === "session.output")
+    expect(output).toContainEqual({
+      kind: "session.output",
+      subjectId: session.id,
+      payload: { sessionUpdate: "ios_build", build }
+    })
+    expect(output).not.toContainEqual(
+      expect.objectContaining({ payload: expect.objectContaining({ sessionUpdate: "question" }) })
+    )
     enabled = false
     await manager.refreshGatewayInventories()
     expect(await inventory()).not.toContain("codevisor-ios")
