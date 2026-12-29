@@ -36,6 +36,39 @@ function jsonReplies(bytes) {
   return lines.map((line) => JSON.parse(line))
 }
 
+test("the reader answers a question once without putting response data in the receipt", async (t) => {
+  const input = {
+    ticket: "answer-token",
+    outcome: "answered",
+    answers: [{ question: 0, options: [1] }]
+  }
+  const line = "@answer:" + JSON.stringify(input) + "\n"
+  const calls = []
+  const callbacks = {
+    async answer(value) {
+      calls.push(value)
+      return { route: "@answer", ok: true, private: "omitted" }
+    }
+  }
+  const ok = { route: "@answer", ok: true }
+  const failed = { route: "@answer", ok: false, reason: "rejected" }
+  const oversized = "@answer:" + JSON.stringify({ ...input, ticket: "é".repeat(16_384) }) + "\n"
+  const bytes = await exchange(
+    t,
+    ["@answer:{\n", oversized, line.slice(0, 7), line.slice(7)],
+    callbacks
+  )
+  assert.deepEqual(jsonReplies(bytes), [failed, failed, ok])
+  assert.deepEqual(calls, [input])
+  assert.deepEqual(jsonReplies(await exchange(t, [line])), [failed])
+  const interrupted = await exchange(t, [line], { answer: interruptedAnswer })
+  assert.deepEqual(jsonReplies(interrupted), [{ ...failed, reason: "uncertain" }])
+})
+
+async function interruptedAnswer() {
+  throw new Error("ignored user input")
+}
+
 function gatedOutput(blockedWrite) {
   const writing = Promise.withResolvers()
   const writes = []

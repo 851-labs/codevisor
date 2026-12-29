@@ -77,6 +77,7 @@ fn place_page(mut s: State, page: Reply) -> bool {
     if s.reader.wanted != page.route { return false }
     if s.reader.raster { return true }
     s.reader.reply = .Some(page.clone())
+    sync_questions(mut s)
     accept_source(mut s)
     true
 }

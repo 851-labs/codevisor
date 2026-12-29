@@ -45,6 +45,7 @@ export function readerSession(
       botForm: client.botForm,
       addProject: client.addProject,
       submit: client.submit,
+      answer: client.answer,
       start: client.start,
       preferences: settings.change,
       favorite: picker.change,

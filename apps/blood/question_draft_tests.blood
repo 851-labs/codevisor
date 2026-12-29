@@ -1,0 +1,197 @@
+namespace codevisor
+
+test "Projected questions decode hints and submit only answered pages with zero based indices" {
+    let wire = "{\"ticket\":\"one\",\"message\":\"Choose\",\"questions\":[{\"header\":\"View\",\"question\":\"Which?\",\"multi_select\":false,\"allows_other\":false,\"options\":[{\"label\":\"List\",\"hint\":\"Compact\"}]},{\"header\":\"\",\"question\":\"Where?\",\"multi_select\":false,\"allows_other\":true,\"options\":[]}]}"
+    let request = std.json.decode<PromptQuestion>(wire)?
+    let draft = QuestionDraft.new(request)
+    assert draft.request.message == "Choose" && draft.page_count() == 2
+    assert draft.question() is .Some(item) && item.header == "View" && item.options[0].hint == "Compact"
+    assert !draft.is_submittable() && draft.submit("one", 0) is .None
+    draft.toggle_other("one", 0)
+    draft.set_typed_answer("one", 0, "Ignored")
+    assert !draft.is_other_selected(0) && draft.typed_answer(0).is_empty()
+    draft.move_by("one", 0, 1)
+    assert draft.question() is .Some(last) && last.question == "Where?" && last.options.is_empty()
+    draft.toggle_other("one", 1)
+    draft.set_typed_answer("one", 1, "  Montréal\n")
+    assert draft.typed_answer(1) == "  Montréal\n"
+    assert draft.submit("one", 1) is .Some(json) && json == "{\"ticket\":\"one\",\"outcome\":\"answered\",\"answers\":[{\"question\":1,\"options\":[],\"other\":\"Montréal\"}]}"
+}
+
+test "Single picks reverse, replace Other and advance only while still selected before the last page" {
+    let draft = QuestionDraft.new(question_fixture())
+    draft.toggle("one", 0, 1)
+    assert draft.page == 0 && draft.advances_after_picking("one", 0, 1)
+    draft.toggle("one", 0, 1)
+    assert !draft.advances_after_picking("one", 0, 1) && !draft.is_submittable()
+    draft.toggle("one", 0, 0)
+    draft.toggle_other("one", 0)
+    assert !draft.is_selected(0, 0) && !draft.is_submittable()
+    draft.set_typed_answer("one", 0, "DuckDB")
+    assert draft.ordered_labels(0) == ["DuckDB"]
+    draft.toggle("one", 0, 0)
+    draft.toggle("one", 0, 1)
+    assert draft.typed_answer(0).is_empty() && !draft.is_other_selected(0)
+    assert draft.ordered_labels(0) == ["SQLite"]
+    draft.move_by("one", 0, 2)
+    draft.toggle("one", 2, 0)
+    assert draft.is_last_page() && !draft.advances_after_picking("one", 2, 0)
+    draft.move_by("one", 2, -2)
+    assert !draft.is_paging_forward && draft.ordered_labels(0) == ["SQLite"]
+}
+
+test "Multi picks preserve provider order and a blank Other blocks every page until corrected or removed" {
+    let draft = QuestionDraft.new(question_fixture())
+    draft.toggle("one", 0, 1)
+    draft.move_by("one", 0, 1)
+    draft.toggle("one", 1, 2)
+    assert !draft.advances_after_picking("one", 1, 2)
+    draft.toggle("one", 1, 1)
+    draft.toggle_other("one", 1)
+    draft.toggle("one", 1, 0)
+    draft.toggle("one", 1, 1)
+    draft.set_typed_answer("one", 1, " \t\n　")
+    draft.move_by("one", 1, -1)
+    assert !draft.is_submittable() && draft.submit("one", 0) is .None
+    draft.move_by("one", 0, 1)
+    draft.set_typed_answer("one", 1, "  Fast \"checks\"\nonly  ")
+    assert draft.ordered_labels(1) == ["Lint", "Tests", "Fast \"checks\"\nonly"]
+    assert draft.is_submittable()
+    let expected = "{\"ticket\":\"one\",\"outcome\":\"answered\",\"answers\":[{\"question\":0,\"options\":[1]},{\"question\":1,\"options\":[0,2],\"other\":\"Fast \\\"checks\\\"\\nonly\"}]}"
+    assert draft.submit("one", 1) is .Some(json) && json == expected
+    draft.toggle_other("one", 1)
+    draft.set_typed_answer("one", 1, "Late edit")
+    assert draft.ordered_labels(1) == ["Lint", "Tests"] && draft.typed_answer(1).is_empty()
+    draft.toggle_other("one", 1)
+    assert !draft.is_submittable()
+}
+
+test "Invalid indices and events from another page or ticket cannot edit, navigate or resolve the draft" {
+    let draft = QuestionDraft.new(question_fixture())
+    draft.move_by("one", 0, -1)
+    draft.move_by("one", 0, 3)
+    draft.move_by("old", 0, 1)
+    draft.toggle("one", 0, 2)
+    draft.toggle("old", 0, 0)
+    draft.toggle_other("one", 3)
+    assert draft.page == 0 && !draft.is_submittable()
+    assert !draft.is_selected(0, 2) && draft.ordered_labels(3).is_empty()
+    draft.toggle_other("one", 0)
+    draft.set_typed_answer("one", 0, "Current")
+    draft.move_by("one", 0, 1)
+    draft.move_by("one", 0, 1)
+    draft.toggle("one", 0, 1)
+    draft.toggle_other("one", 0)
+    draft.set_typed_answer("one", 0, "Stale")
+    assert draft.page == 1 && draft.is_paging_forward && draft.ordered_labels(0) == ["Current"]
+    assert draft.submit("one", 0) is .None && draft.cancel("one", 0) is .None
+    assert draft.submit("old", 1) is .None && draft.cancel("old", 1) is .None
+    assert draft.cancel("one", 1) is .Some(json) && json == "{\"ticket\":\"one\",\"outcome\":\"cancelled\"}"
+}
+
+test "Refresh retains the same draft but changing identity or option ordering drops old answers" {
+    let request = question_fixture()
+    let draft = QuestionDraft.new(request)
+    draft.toggle("one", 0, 1)
+    draft.move_by("one", 0, 1)
+    draft.toggle_other("one", 1)
+    draft.set_typed_answer("one", 1, "Extra")
+    draft.sync(request)
+    assert draft.page == 1 && draft.typed_answer(1) == "Extra" && draft.is_selected(0, 1)
+    request.ticket = "two"
+    draft.sync(request)
+    assert draft.page == 0 && !draft.is_submittable() && draft.typed_answer(1).is_empty()
+    draft.toggle("one", 0, 1)
+    assert !draft.is_selected(0, 1) && draft.cancel("one", 0) is .None
+    draft.toggle("two", 0, 0)
+    assert draft.submit("one", 0) is .None && draft.submit("two", 0) is .Some
+    request.questions[0].options = [question_option("SQLite"), question_option("Postgres")]
+    draft.sync(request)
+    assert !draft.is_submittable()
+    request.ticket = ""
+    draft.sync(request)
+    assert draft.question() is .None && draft.cancel("", 0) is .None
+}
+
+test "Projection limits allow the last option on page sixteen and reject oversized or unanswerable prompts" {
+    let request = question_fixture()
+    let options = Vec.new<PromptQuestionOption>()
+    for i in 0..32 { options.push(question_option("Choice ${i}")) }
+    request.questions[2].options = move options
+    let last = request.questions[2].clone()
+    for i in 3..16 {
+        let item = last.clone()
+        item.question = "Page ${i}?"
+        request.questions.push(move item)
+    }
+    let draft = QuestionDraft.new(request)
+    draft.move_by("one", 0, 15)
+    draft.toggle("one", 15, 31)
+    assert draft.ordered_labels(15) == ["Choice 31"]
+    assert draft.submit("one", 15) is .Some(json) && json == "{\"ticket\":\"one\",\"outcome\":\"answered\",\"answers\":[{\"question\":15,\"options\":[31]}]}"
+    request.questions[15].options.push(question_option("Overflow"))
+    draft.sync(request)
+    assert draft.question() is .None
+    request.questions[15] = last.clone()
+    request.questions.push(move last)
+    draft.sync(request)
+    assert draft.question() is .None
+    request.questions = [PromptQuestionItem { header: "", question: "Which?", multi_select: false, allows_other: false, options: [] }]
+    draft.sync(request)
+    assert draft.question() is .None
+}
+
+test "Other counts trimmed UTF8 bytes and a rejected edit cannot silently send an older answer" {
+    let draft = QuestionDraft.new(question_fixture())
+    draft.toggle_other("one", 0)
+    let full = std.text.repeat("é", 2048)
+    draft.set_typed_answer("one", 0, " ${full} ")
+    assert draft.is_submittable()
+    draft.set_typed_answer("one", 0, "${full}x")
+    assert draft.submit("one", 0) is .None && draft.cancel("one", 0) is .Some
+    draft.set_typed_answer("one", 0, "Short")
+    assert draft.is_submittable()
+}
+
+test "Encoded answer limit includes JSON escaping, ticket and all answered pages" {
+    let request = question_fixture()
+    let item = request.questions[0].clone()
+    request.questions.push(item.clone())
+    request.questions.push(move item)
+    let draft = QuestionDraft.new(request)
+    let quoted = std.text.repeat("a\"", 2048)
+    for i in 0..4 {
+        draft.toggle_other("one", i)
+        draft.set_typed_answer("one", i, quoted)
+        draft.move_by("one", i, 1)
+    }
+    draft.toggle_other("one", 4)
+    draft.set_typed_answer("one", 4, "x")
+    let .Some(base) = draft.submit("one", 4) else { assert false; return }
+    let padding = std.text.repeat("\"", (32_768 - base.len()) / 2)
+    let extra = if base.len() % 2 == 0 { "x" } else { "xx" }
+    draft.set_typed_answer("one", 4, "${extra}${padding}")
+    assert draft.submit("one", 4) is .Some(json) && json.len() == 32_768
+    draft.set_typed_answer("one", 4, "${extra}${padding}y")
+    assert !draft.is_submittable() && draft.cancel("one", 4) is .Some
+}
+
+fn question_fixture() -> PromptQuestion {
+    let database = PromptQuestionItem {
+        header: "Database", question: "Which database?", multi_select: false, allows_other: true
+        options: [question_option("Postgres"), question_option("SQLite")]
+    }
+    let checks = PromptQuestionItem {
+        header: "", question: "Which checks?", multi_select: true, allows_other: true
+        options: [question_option("Lint"), question_option("Build"), question_option("Tests")]
+    }
+    let view_item = PromptQuestionItem {
+        header: "", question: "Which view?", multi_select: false, allows_other: true
+        options: [question_option("List")]
+    }
+    PromptQuestion { ticket: "one", message: "", questions: [move database, move checks, move view_item] }
+}
+
+priv fn question_option(label: str) -> PromptQuestionOption {
+    PromptQuestionOption { label: label.clone(), hint: "" }
+}

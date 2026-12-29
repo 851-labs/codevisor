@@ -1,0 +1,117 @@
+namespace codevisor
+
+fn inline_answer_fixture() -> State {
+    let page = Reply { route: "chat", ok: true, question: .Some(question_fixture()), cursor: 9 }
+    let s = find_fixture(page)
+    sync_questions(mut s)
+    move s
+}
+
+priv fn edit_answer(mut s: State) {
+    s.drafts[0].question.toggle_other("one", 0)
+    s.drafts[0].question.set_typed_answer("one", 0, "Montréal")
+    s.drafts[0].question.move_by("one", 0, 2)
+}
+
+priv fn offer_again(mut s: State, move request: PromptQuestion, status: str = "") {
+    s.reader.reply = .Some(Reply {
+        route: "chat", ok: true, question: .Some(move request), question_status: status.clone(), cursor: 10
+    })
+    sync_questions(mut s)
+}
+
+test "question draft retains verified prefixes on append, but changed text or a new turn starts clean" {
+    let s = inline_answer_fixture()
+    edit_answer(mut s)
+    let next = question_fixture()
+    next.ticket = "two"
+    next.continuation = "one"
+    next.questions.push(PromptQuestionItem {
+        header: "Extra", question: "Any extras?", options: [], multi_select: false, allows_other: true
+    })
+    offer_again(mut s, next.clone())
+    assert s.drafts[0].question.typed_answer(0) == "Montréal"
+    assert s.drafts[0].question.page == 2 && s.drafts[0].question.page_count() == 4
+    let _ = on(mut s, .Question { action: QuestionAction { ticket: "one", page: 2, input: .Submit } }, ui.Cmds.new<Msg>())
+    assert s.answer is .None
+    next.ticket = "three"
+    next.questions[0].options[0].label = "Changed"
+    offer_again(mut s, next.clone())
+    assert s.drafts[0].question.page == 0 && !s.drafts[0].question.is_submittable()
+    s.drafts[0].question.toggle("three", 0, 0)
+    next.ticket = "four"
+    next.continuation = ""
+    offer_again(mut s, move next)
+    assert !s.drafts[0].question.is_submittable()
+}
+
+test "question delivery before POST failure rotates the ticket and allows an explicit retry without retyping" {
+    let s = inline_answer_fixture()
+    edit_answer(mut s)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    act_on_question(mut s, QuestionAction { ticket: "one", page: 2, input: .Submit }, mut cmds)
+    assert start_answer(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Ok(body) && body.contains("Montréal")
+    assert replies.try_send(Reply { route: "@answer", ok: false, reason: "gone" }) is .Ok
+    assert !drain_answer(mut s, replies, true, mut cmds)
+    assert s.answer is .None && s.reader.refresh && s.drafts[0].question.locked
+    let next = question_fixture()
+    next.ticket = "two"
+    next.continuation = "one"
+    offer_again(mut s, move next)
+    assert !s.drafts[0].question.locked && s.drafts[0].question.page == 2
+    assert s.drafts[0].question.typed_answer(0) == "Montréal"
+    assert requests.try_recv() is .Err
+    act_on_question(mut s, QuestionAction { ticket: "two", page: 2, input: .Submit }, mut cmds)
+    assert start_answer(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Ok(retry) && retry.contains("Montréal") && retry.contains("two")
+}
+
+test "question restored after losing a receipt stays locked while the session catches up" {
+    let s = inline_answer_fixture()
+    edit_answer(mut s)
+    offer_again(mut s, question_fixture(), "uncertain")
+    let draft = s.drafts[0].question
+    assert draft.locked && !draft.notice.is_empty() && draft.typed_answer(0) == "Montréal"
+    assert initial_chat_poll(s)
+    let _ = on(mut s, .Question { action: QuestionAction { ticket: "one", page: 2, input: .Cancel } }, ui.Cmds.new<Msg>())
+    assert s.answer is .None
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, ticket: "send", cursor: 11 })
+    sync_questions(mut s)
+    assert s.drafts[0].question.request.ticket.is_empty()
+    assert !unsaved_drafts(s)
+}
+
+test "question draft and pending answers participate in the unsaved quit confirmation" {
+    let s = inline_answer_fixture()
+    assert !unsaved_drafts(s)
+    s.drafts[0].question.toggle("one", 0, 0)
+    assert unsaved_drafts(s)
+    s.drafts[0].question.toggle("one", 0, 0)
+    assert !unsaved_drafts(s)
+    edit_answer(mut s)
+    assert unsaved_drafts(s)
+    s.drafts[0].question = QuestionDraft.new(question_fixture())
+    let _ = on(mut s, .Question { action: QuestionAction { ticket: "one", page: 0, input: .Cancel } }, ui.Cmds.new<Msg>())
+    assert s.answer is .Some && unsaved_drafts(s)
+}
+
+test "question superseded while the shared reader is busy stays editable and explains the missed submit" {
+    let s = inline_answer_fixture()
+    edit_answer(mut s)
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    act_on_question(mut s, QuestionAction { ticket: "one", page: 2, input: .Submit }, mut cmds)
+    assert s.answer is .Some
+    select_destination(mut s, "w", .Some("file:notes"))
+    assert s.reader.wanted == "file:notes"
+    assert !start_answer(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Err && s.answer is .None
+    assert s.drafts[0].question.typed_answer(0) == "Montréal"
+    assert !s.drafts[0].question.notice.is_empty() && !s.drafts[0].question.locked
+}

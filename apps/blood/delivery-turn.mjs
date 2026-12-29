@@ -15,7 +15,7 @@ export function settledTranscript(detail) {
     ids.add(item.id.toLowerCase())
     previous = item.sequence
   }
-  return terminalAssistant(items.at(-1))
+  return terminalAssistant(items.at(-1), items.at(-2))
 }
 
 function all(rows, predicate) {
@@ -50,7 +50,38 @@ function settledItem(item, message, sessionId) {
   return all(item.pluginSetups, (setup) => setup?.state === "connected")
 }
 
-function terminalAssistant(item) {
+function resumedAfterQuestion(item, prior) {
+  if (
+    item.text !== "" ||
+    item.hasDetails !== false ||
+    item.phase !== undefined ||
+    item.messageId !== undefined
+  )
+    return false
+  if (!timestamp(item.turnId) || !timestamp(item.startedAt) || item.startedAt !== item.createdAt)
+    return false
+  if (
+    prior?.role !== "assistant" ||
+    prior.sequence + 1 !== item.sequence ||
+    prior.updatedAt !== item.startedAt
+  )
+    return false
+  if (prior.turnId !== undefined && prior.turnId !== item.turnId) return false
+  if (
+    prior.stopReason != null ||
+    prior.stopKind != null ||
+    prior.hasDetails !== true ||
+    !timestamp(prior.endedAt)
+  )
+    return false
+  return (
+    prior.interactions?.some(
+      (row) => row.kind === "question" && !!row.id && resolved(row.answer)
+    ) === true
+  )
+}
+
+function terminalAssistant(item, prior) {
   if (item.role !== "assistant" || item.origin != null || item.compaction != null) return false
   if (item.initiatedBy !== undefined && item.initiatedBy !== "user") return false
   if (item.attribution != null || item.sentByAgentId != null || item.sentByAgentMachineId != null)
@@ -68,7 +99,9 @@ function terminalAssistant(item) {
   if (item.phase === "commentary" || !item.text.trim()) {
     if (item.stopReason !== "end_turn" || !timestamp(item.endedAt)) return false
     if (item.phase === "commentary") return Boolean(item.messageId && item.text.trim())
-    return item.hasDetails === true && item.textResource == null
+    return (
+      item.textResource == null && (item.hasDetails === true || resumedAfterQuestion(item, prior))
+    )
   }
   return item.stopReason === undefined || item.stopReason === "end_turn"
 }

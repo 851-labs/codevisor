@@ -430,7 +430,8 @@ async function openClient(
       if (reply.lines.at(-1)?.streaming && !delivery.currentSnapshot(expected, page))
         reply.lines = conversation(expected, page).lines
       reply.edited = delivery.edited(expected)
-      reply.ticket = delivery.offer(expected, listing, page)
+      Object.assign(reply, actions.questions.offer(expected, listing, page))
+      reply.ticket = page.pendingQuestion ? undefined : delivery.offer(expected, listing, page)
       reply.following = delivery.following(expected, listing, page)
       reply.cursor =
         Number.isSafeInteger(page.eventCursor) && page.eventCursor > 0 ? page.eventCursor : 0
@@ -468,6 +469,7 @@ async function openClient(
             post
           }),
     submit: delivery?.submit.bind(delivery),
+    answer: actions?.questions.answer,
     start: actions?.start,
     archive: actions?.archive,
     attention: browsing ? undefined : sidebar?.attention,

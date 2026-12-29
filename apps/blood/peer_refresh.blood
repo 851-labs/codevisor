@@ -63,7 +63,7 @@ priv fn watching_peer(s: State) -> bool {
     let peer = pair.peer
     if peer.pending || peer.superseded || peer.raster || peer.blank is .Some || peer.wanted.starts_with("side-draft:") { return false }
     let .Some(page) = peer.reply else { return false }
-    peer_page(page, peer.wanted) && (page.following || peer_delivery(s) is .Some)
+    peer_page(page, peer.wanted) && (page.updating() || peer_delivery(s) is .Some)
 }
 
 priv fn peer_delivery(s: State) -> Option<u64> {
@@ -111,7 +111,8 @@ priv fn PeerRefresh.accepts(watch: PeerRefresh, s: State, page: Reply) -> bool {
     let .Some(current) = pair.peer.reply else { return false }
     if !peer_page(page, watch.route) || page.cursor < current.cursor { return false }
     if page.confirmed == watch.confirmed {
-        return page.cursor > current.cursor || (current.following && !page.following)
+        return page.cursor > current.cursor || (current.following && !page.following) ||
+            (current.question is .Some && (page.question != current.question || page.question_status != current.question_status))
     }
     let .Some(index) = peer_delivery(s) else { return false }
     s.drafts[index].delivery is .Some(out) && echoed_in(page, out.request)
@@ -130,7 +131,7 @@ priv fn peer_due(mut s: State, now_ms: u64) -> bool {
     if s.peer_refresh is .None { s.peer_refresh = peer_watch(s) }
     let .Some(watch) = s.peer_refresh else { return false }
     if watch.stalled >= PEER_RETRY_LIMIT { return false }
-    if watch.reads >= 12 && s.split is .Some(pair) && pair.peer.reply is .Some(page) && !page.following { return false }
+    if watch.reads >= 12 && s.split is .Some(pair) && pair.peer.reply is .Some(page) && !page.updating() { return false }
     if watch.phase is .Waiting { due } { return now_ms >= due }
     if watch.phase is .Reading { return false }
 

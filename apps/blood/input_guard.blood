@@ -3,7 +3,7 @@ namespace codevisor
 fn main_allows(s: State, msg: Msg) -> bool {
     if msg is .CheckChat { return true }
     if browsing(s) && (msg is .SelectModel || msg is .SetParameter || msg is .RetryParameters ||
-        msg is .Favorite || msg is .Recover || msg is .Submit || msg is .ChooseFiles) { return false }
+        msg is .Favorite || msg is .Recover || msg is .Question || msg is .Submit || msg is .ChooseFiles) { return false }
     if s.preediting && composition_blocks(msg) { return false }
     if config_picker(s.menu) && (s.preediting || s.picker.composing) {
         if msg is .MovePicker || msg is .Dismiss || msg is .FocusFavorite || msg is .Favorite ||
@@ -22,7 +22,8 @@ fn main_allows(s: State, msg: Msg) -> bool {
 }
 
 fn composition_blocks(m: Msg) -> bool {
-    if m is .PasteDraft { return true }
+    if m is .Question { action } { return !(action.input is .Edit) }
+    if m is .TurnQuestion || m is .PasteDraft { return true }
     if m is .DraftKey { key, .. } {
         if key is .Edit { change } { return !(change.operation is .Commit) }
         return true

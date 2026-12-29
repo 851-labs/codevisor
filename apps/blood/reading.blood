@@ -8,6 +8,7 @@ struct Place {
 }
 
 struct Reading {
+    question: QuestionFocus = QuestionFocus {}
     pages: Vec<Place> = []
     thumbnail: Option<ThumbnailAnchor> = .None
     companion: ui.Id = ui.Id.none()
@@ -145,14 +146,21 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         target = find_position(mut s.find, scene, id, port, y, target, bottom)
         redirected = redirected || (reveal && !s.find.reveal)
     }
+    let focused = scene.focused()
+    if !requested && !redirected && question_destination(mut reading.question, s, mut scene, id, port, y, target, bottom) is .Some(spot) {
+        target = spot
+        redirected = true
+    }
     if s.sending is .Some { target = send_scroll(mut s, y, target, bottom, port, requested, redirected) }
     let moving = s.sending is .Some(send) && send.shift is .Some
     let last_page = reading.pages.len() - 1
     reading.pages[last_page].offset = target
     reading.pages[last_page].sending = moving
-    let visible = bottom - target > 1.0 && !moving
+    let answering = s.reader.reply is .Some(page) && page.question is .Some &&
+        scene.rect_of(id.child("question")) is .Some(card) && card.y + y - target < port.bottom()
+    let visible = bottom - target > 1.0 && !moving && !answering
     let glass = titlebar_overlap(s, scene, id, bounds, y, target)
-    let changed = visible != s.jump_visible || !glass.same_material(s.titlebar) || panned
+    let changed = focused != scene.focused() || visible != s.jump_visible || !glass.same_material(s.titlebar) || panned
     s.titlebar = glass
     s.jump_visible = visible
     if (target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64)) && !changed { return false }

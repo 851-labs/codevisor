@@ -5,10 +5,10 @@ fn active_preedit(s: State, scene: ui.Scene<Msg>) -> bool {
 }
 
 fn unsaved_drafts(s: State) -> bool {
-    if unsent_prompt(s.draft) || s.opening is .Some || s.attachments.batch is .Some { return true }
+    if s.answer is .Some || unsent_prompt(s.draft) || s.opening is .Some || s.attachments.batch is .Some { return true }
     for draft in s.drafts {
         if draft.route.is_empty() { continue }
-        if unsent_prompt(draft.field) { return true }
+        if draft.question.unsaved() || unsent_prompt(draft.field) { return true }
         if draft.delivery is .Some(out) && out.progress != .Accepted { return true }
     }
     false

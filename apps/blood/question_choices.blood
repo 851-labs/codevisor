@@ -1,0 +1,109 @@
+namespace codevisor
+
+fn question_choices(c: Palette, draft: QuestionDraft, item: PromptQuestionItem, width: f32, busy: bool, mut v: ui.View<Msg>) {
+    v.col("choices", ui.Box { gap: 2.0 }) { mut v =>
+        for i in 0..item.options.len() {
+            question_choice(c, draft, item, i, width, busy, mut v)
+        }
+        if !item.allows_other { return }
+        question_choice(c, draft, item, item.options.len(), width, busy, mut v)
+        if draft.is_other_selected(draft.page) {
+            question_input(c, draft, busy, mut v)
+        }
+    }
+}
+
+priv fn question_choice(c: Palette, draft: QuestionDraft, item: PromptQuestionItem, index: u64, width: f32, busy: bool, mut v: ui.View<Msg>) {
+    let other = index == item.options.len()
+    let key = if other { "other" } else { "option-${index}" }
+    let label = if other { "Other" } else { item.options[index].label }
+    let hint = if other { "" } else { item.options[index].hint }
+    let selected = if other { draft.is_other_selected(draft.page) } else { draft.is_selected(draft.page, index) }
+    let style = question_choice_style(c, key, selected, busy, mut v)
+    let pad = ui.Insets.xy(10.0, 6.0)
+    let available = std.num.max(1.0, width - pad.left - pad.right - 24.0)
+    v.row(key, ui.Box { pad, gap: 10.0, align: .Start, style }) { mut v =>
+        question_choice_target(draft, item, index, label, hint, selected, busy, mut v)
+        question_indicator(c, item.multi_select, selected, mut v)
+        v.col("copy", ui.Box { w: .Fixed(available), gap: 2.0 }) { mut v =>
+            question_text(mut v, "label", label, available, 13.0, ui.FACE_MEDIUM, c.primary)
+            if !hint.is_empty() {
+                question_text(mut v, "hint", hint, available, 12.0, ui.FACE_REGULAR, c.choice_text)
+            }
+        }
+    }
+}
+
+priv fn question_choice_style(c: Palette, key: str, selected: bool, busy: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    let bg = if selected { ui.Color.from_rgb(c.action, 0.12) } else { ui.Color.clear() }
+    let hover = if selected { ui.Color.from_rgb(c.action, 0.18) } else { ui.Color.from_rgb(c.label, 0.06) }
+    v.style(ui.Style {
+        radius: 8.0, bg: .Some(bg), hover_bg: .Some(if busy { bg } else { hover })
+        opacity: if busy { 0.65 } else { 1.0 }
+        focus_for: if busy { ui.Id.none() } else { v.scope_id().child(key) }
+    })
+}
+
+priv fn question_choice_target(draft: QuestionDraft, item: PromptQuestionItem, index: u64, label: str, hint: str, selected: bool, busy: bool, mut v: ui.View<Msg>) {
+    v.on_click(draft.message(.Pick { index }))
+    let flags = selection_flags(selected)
+    v.describe(if busy { flags | ui.DISABLED } else { flags }, "")
+    if hint.is_empty() { v.describe_click_label(label) }
+    else { v.describe_click_label("${label}. ${hint}") }
+    if busy { return }
+    let count = item.options.len() + if item.allows_other { 1u64 } else { 0u64 }
+    let plain = ui.Mods {}
+    v.on_key(.Enter, plain, draft.message(.Enter { index }))
+    v.on_key(.Escape, plain, draft.message(.Escape {}))
+    v.on_key(.Space, plain, draft.message(.Pick { index, keyboard: true }))
+    if index > 0 { v.on_key(.Up, plain, draft.message(.Highlight { index: index - 1 })) }
+    if index + 1 < count { v.on_key(.Down, plain, draft.message(.Highlight { index: index + 1 })) }
+    if draft.page > 0 { v.on_key(.Left, plain, draft.message(.Advance { forward: false })) }
+    if !draft.is_last_page() { v.on_key(.Right, plain, draft.message(.Advance { forward: true })) }
+    let digits: [u32; 9] = ['1','2','3','4','5','6','7','8','9']
+    for i in 0..std.num.min(count, 9u64) {
+        v.on_key(.Char { ch: digits[i] }, plain, draft.message(.Pick { index: i, keyboard: true }))
+    }
+}
+
+priv fn question_indicator(c: Palette, multiple: bool, selected: bool, mut v: ui.View<Msg>) {
+    let edge = if selected { c.action } else { c.secondary_label }
+    let style = v.style(ui.Style {
+        radius: if multiple { 3.5 } else { 7.0 }
+        border_w: 1.0, border: .Some(ink(edge))
+        bg: .Some(if selected { ink(c.action) } else { ui.Color.clear() })
+    })
+    v.row("indicator", ui.Box { w: .Fixed(14.0), h: .Fixed(17.0), align: .Center }) { mut v =>
+        v.row("box", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center, style }) { mut v =>
+            if selected { weighted_symbol(mut v, "check", "checkmark", 11.0, 12.0, 2, 0xffffff) }
+        }
+    }
+}
+
+priv fn question_input(c: Palette, draft: QuestionDraft, busy: bool, mut v: ui.View<Msg>) {
+    let page = draft.page
+    let value = draft.typed_answer(page)
+    let prompt = "Type your answer"
+    let color = if value.is_empty() || busy { c.secondary } else { c.primary }
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(color))
+        bg: .Some(ink(c.surface)), caret_ink: .Some(ink(c.action))
+        border_w: 1.0, border: .Some(ink(c.border)), radius: 8.0
+        pad: ui.Insets.xy(10.0, 7.0), clip_children: true
+        focus_for: if busy { ui.Id.none() } else { v.scope_id().child("input") }
+    })
+    if busy {
+        if value.is_empty() { v.text_box("input", prompt, .Fill, .Fixed(32.0), style) }
+        else { v.text_box("input", value, .Fill, .Fixed(32.0), style) }
+        v.describe(ui.DISABLED, "")
+        return
+    }
+    let ticket = draft.request.ticket.clone()
+    let spec = ui.FieldSpec { h: .Fixed(32.0), style }
+    v.field("input", prompt, value, spec, |move text| .Question {
+        action: QuestionAction { ticket: ticket.clone(), page, input: .Edit { text: move text } }
+    })
+    v.on_key(.Escape, ui.Mods {}, draft.message(.Escape { editor: true }))
+    if !draft.is_last_page() { v.on_key(.Enter, ui.Mods {}, draft.message(.Advance { forward: true })) }
+    else if draft.is_submittable() { v.on_key(.Enter, ui.Mods {}, draft.message(.Submit)) }
+}

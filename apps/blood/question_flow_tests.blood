@@ -1,0 +1,89 @@
+namespace codevisor
+
+priv fn ask_preview_question(mut app: PreviewWalkthrough) -> Reply {
+    let start = app.page()
+    app.enter("question")
+    app.send()
+    let echo = app.next_page(start.cursor)
+    assert echo.following
+    app.enter("Follow up")
+    let page = app.next_page(echo.cursor)
+    assert page.question is .Some && page.ticket.is_empty() && !page.following
+    assert page.route == start.route && page.lines.len() == start.lines.len() + 1
+    app.expect_draft("Follow up")
+    move page
+}
+
+fn question_form(app: PreviewWalkthrough, page: u64) -> ui.Id {
+    let .Some(i) = app.state.active_draft else { assert false; return ui.Id.none() }
+    let draft = app.state.drafts[i].question
+    assert draft.page == page && !draft.request.ticket.is_empty()
+    let id = question_card_id(history_id(app.state.reader.wanted), draft)
+    assert app.scene.rect_of(id) is .Some
+    id
+}
+
+fn question_elapsed(mut app: PreviewWalkthrough, ms: u64) {
+    app.input(.Tick { now_ns: app.scene.now_ns + ms * WALKTHROUGH_NS_PER_MS })
+}
+
+test "Preview question controls preserve a follow-up through auto advance, multiple choices and text" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let page = ask_preview_question(mut app)
+    let first = question_form(app, 0)
+    let dark = first.child("choices").child("option-2")
+    app.click(dark)
+    question_elapsed(mut app, 249)
+    assert first == question_form(app, 0)
+    question_elapsed(mut app, 1)
+    let checks = question_form(app, 1)
+    assert app.scene.rect_of(first) is .None
+    app.click(checks.child("choices").child("option-2"))
+    app.click(checks.child("choices").child("option-0"))
+    question_elapsed(mut app, 300)
+    assert checks == question_form(app, 1)
+    app.click(checks.child("footer").child("next").child("button"))
+    let label = question_form(app, 2)
+    app.click(label.child("choices").child("other"))
+    assert app.scene.focused() == label.child("choices").child("input")
+    app.input(.Commit { text: "Switch ✨" })
+    assert app.scene.focused() == label.child("choices").child("input")
+    assert launch_field(app.state, app.state.active_draft).value() == "Follow up"
+    app.click(label.child("footer").child("submit"))
+    app.settle()
+    let answered = app.page()
+    assert answered.cursor > page.cursor && answered.question is .None
+    assert !answered.ticket.is_empty() && answered.lines.len() == page.lines.len() + 1
+    let text = answered.lines[page.lines.len()].text
+    assert text == "**Local demo** · Theme — Dark · Checks — Keyboard navigation, Animation · Label — Switch ✨"
+    assert app.state.answer is .None && app.scene.rect_of(label) is .None
+    app.expect_draft("Follow up")
+    assert app.scene.focused() == draft_id(app.state.active_draft)
+    app.send()
+    app.settle()
+    let follow = app.page()
+    assert follow.lines[answered.lines.len()].text == "Follow up"
+}
+
+test "Preview question cancellation releases Send and stale timers leave the draft alone" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let page = ask_preview_question(mut app)
+    let first = question_form(app, 0)
+    let pick = first.child("choices").child("option-1")
+    app.click(pick)
+    app.click(pick)
+    question_elapsed(mut app, 300)
+    assert first == question_form(app, 0)
+    app.click(pick)
+    app.click(first.child("footer").child("cancel"))
+    app.settle()
+    let canceled = app.page()
+    assert !canceled.ticket.is_empty() && canceled.question is .None
+    assert canceled.lines.len() == page.lines.len() + 1
+    assert canceled.lines[page.lines.len()].text == "**Local demo** · Question canceled."
+    app.expect_draft("Follow up")
+    assert app.state.answer is .None
+    assert app.scene.focused() == draft_id(app.state.active_draft)
+}

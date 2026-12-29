@@ -1,0 +1,48 @@
+namespace codevisor
+
+fn sample_question(chat: PreviewChat) -> PromptQuestion {
+    let theme = PromptQuestionItem {
+        header: "Theme", question: "Which theme should the switch start on?"
+        multi_select: false, allows_other: true
+        options: [
+            PromptQuestionOption { label: "System", hint: "Follow the device’s appearance." },
+            PromptQuestionOption { label: "Light", hint: "Keep a light background even in dark mode." },
+            PromptQuestionOption { label: "Dark", hint: "Keep a dark background even in light mode." }
+        ]
+    }
+    let checks = PromptQuestionItem {
+        header: "Checks", question: "What should we check on the switch?"
+        multi_select: true, allows_other: true
+        options: [
+            PromptQuestionOption { label: "Keyboard navigation", hint: "" },
+            PromptQuestionOption { label: "Contrast", hint: "" },
+            PromptQuestionOption { label: "Animation", hint: "" }
+        ]
+    }
+    let label = PromptQuestionItem {
+        header: "Label", question: "What label should the switch use?"
+        multi_select: false, allows_other: true, options: []
+    }
+    PromptQuestion {
+        ticket: "question-${chat.index}-${chat.cursor}", message: ""
+        questions: [move theme, move checks, move label]
+    }
+}
+
+fn sample_answer(draft: QuestionDraft, cancelled: bool) -> Option<str> {
+    if cancelled {
+        if draft.cancel(draft.request.ticket, draft.page) is .None { return .None }
+        return .Some("Question canceled.")
+    }
+    if !draft.is_submittable() { return .None }
+
+    let parts = Vec.new<str>()
+    for page in 0..draft.page_count() {
+        let labels = draft.ordered_labels(page)
+        if labels.is_empty() { continue }
+        let header = draft.request.questions[page].header
+        let choices = std.text.join(labels, ", ")
+        parts.push("${header} — ${choices}")
+    }
+    .Some(std.text.join(parts, " · "))
+}

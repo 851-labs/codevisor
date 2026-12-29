@@ -27,7 +27,7 @@ fn ready_prompt(s: State, i: u64) -> bool {
     if browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     if page.ticket.is_empty() || s.reader.superseded { return false }
-    if !s.bots && (page.following || s.reader.pending || s.reader.refresh) { return false }
+    if !s.bots && (page.updating() || s.reader.pending || s.reader.refresh) { return false }
     let draft = s.drafts[i]
     if draft.delivery is .Some || draft.field.doc.len() > 8192 || preparing_files(s, .Some(i)) { return false }
     let text = std.text.trim(draft.field.value())
@@ -202,9 +202,13 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
     }
 }
 
+fn Reply.updating(page: Reply) -> bool {
+    page.following || page.question is .Some || !page.question_status.is_empty()
+}
+
 fn initial_chat_poll(s: State) -> bool {
     if !can_schedule_chat(s.reader) || !can_follow_chat(s) { return false }
-    s.reader.reply is .Some(page) && page.following
+    s.reader.reply is .Some(page) && page.updating()
 }
 
 priv fn can_schedule_chat(reader: Reader) -> bool {
@@ -227,7 +231,7 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !can_follow_chat(s) { return }
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
-    let watching = page.following
+    let watching = page.updating()
     if !confirm_prompt(mut s.drafts[i], mut s.attachments, page) && s.drafts[i].delivery is .Some(out) {
         if page.edited == out.request.ticket && out.progress != .Edited {
             s.drafts[i].delivery = .Some(Outgoing { request: out.request.clone(), progress: .Edited })
