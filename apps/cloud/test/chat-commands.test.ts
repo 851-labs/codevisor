@@ -373,6 +373,10 @@ describe("native chat on a standalone runner", () => {
     expect(events.some((e) => e.kind === "session.output" && e.subjectId === id)).toBe(true)
     expect(replay(await call("events?since=1")).events).toEqual(events.slice(1))
     expect(replay(await call("events?since=" + String(revision))).events).toEqual([])
+    expect(replay(await call(`events?since=${Number.MAX_SAFE_INTEGER}`))).toEqual({
+      revision,
+      events: []
+    })
     expect(await call("read", { throughSequence: revision })).toMatchObject({ unreadCount: 0 })
     const next = { clientActionId: crypto.randomUUID(), text: "next" }
     expect(await call("prompt", next)).toMatchObject({ delivered: "sent" })

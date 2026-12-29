@@ -35,6 +35,19 @@ const numberParam = (url: URL, name: string): number => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
 }
 
+export const machineEventSocket = (
+  sessions: MachineSessionRoutes | undefined,
+  url: URL
+): ((socket: WebSocket) => void) | undefined => {
+  if (!sessions) return undefined
+  const shell = sessions.shellEvents
+  if (shell && url.pathname === "/v1/events/socket")
+    return (socket) => shell(numberParam(url, "since"), socket)
+  const chatId = /^\/v1\/sessions\/([a-f0-9-]+)\/events\/socket$/i.exec(url.pathname)?.[1]
+  if (!chatId) return undefined
+  return (socket) => sessions.events(chatId, numberParam(url, "since"), socket)
+}
+
 const terminalSocketId = (pathname: string): string | undefined => {
   const parts = pathname.split("/").filter(Boolean)
   return parts.length === 4 &&
@@ -85,22 +98,14 @@ export const serveMachineRoutes = async (
   server.on("upgrade", (request, socket, head) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1")
     const terminalId = terminalSocketId(url.pathname)
-    const sessionId = /^\/v1\/sessions\/([a-f0-9-]+)\/events\/socket$/i.exec(url.pathname)?.[1]
-    const shell = url.pathname === "/v1/events/socket" ? sessions?.shellEvents : undefined
-    if (
-      request.method !== "GET" ||
-      (terminalId === undefined && !shell && (!sessions || !sessionId))
-    ) {
+    const stream = machineEventSocket(sessions, url)
+    if (request.method !== "GET" || (terminalId === undefined && !stream)) {
       socket.destroy()
       return
     }
     sockets.handleUpgrade(request, socket, head, (webSocket) => {
       webSocket.on("error", () => undefined)
-      if (shell) return shell(numberParam(url, "since"), webSocket)
-      if (terminalId === undefined) {
-        sessions?.events(sessionId!, numberParam(url, "since"), webSocket)
-        return
-      }
+      if (terminalId === undefined) return stream?.(webSocket)
       void attachTerminalSocket(
         services.terminal,
         terminalId,
