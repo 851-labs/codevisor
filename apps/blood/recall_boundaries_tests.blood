@@ -1,0 +1,155 @@
+namespace codevisor
+
+priv fn recall_boundary_chat(latest: str = "Latest") -> State {
+    find_fixture(Reply {
+        route: "chat", ok: true, ticket: "send"
+        lines: [
+            Line { user: true, text: "Earlier" },
+            Line { user: false, text: "Ready" },
+            Line { user: true, text: latest.clone() }
+        ]
+    })
+}
+
+priv fn ComposerSample.recall_arrow(mut app: ComposerSample, key: ui.KeyIn, text: str, caret: u64) {
+    let .Some(i) = app.state.active_draft else { assert false; return }
+    let id = draft_id(.Some(i))
+    assert app.scene.focused() == id
+    app.caret_input(.Key { key })
+    assert app.scene.focused() == id
+    let field = app.state.drafts[i].field
+    assert field.value() == text
+    assert field.selection.empty() && field.selection.caret == caret
+}
+
+test "recall changes prompts from inside the first and last lines and moves by grapheme on interior lines" {
+    let text = "👩🏽‍💻ab\nmiddle\nend"
+    let app = prompt_drag_scene(recall_boundary_chat(text))
+    app.recall_arrow(.Up, text, 0)
+    app.caret_input(.Key { key: .Right })
+    app.recall_arrow(.Down, text, "👩🏽‍💻ab\nm".len())
+    app.recall_arrow(.Up, text, "👩🏽‍💻".len())
+    app.recall_arrow(.Up, "Earlier", 0)
+
+    app.recall_arrow(.Down, text, text.len())
+    app.caret_input(.Key { key: .Left })
+    app.recall_arrow(.Up, text, "👩🏽‍💻ab\nmi".len())
+    app.recall_arrow(.Down, text, text.len() - 1)
+    app.recall_arrow(.Down, "", 0)
+}
+
+test "recall respects soft wraps and a selection that ends at the start of the last visual line" {
+    let first = std.text.repeat("a", 30)
+    let last = std.text.repeat("b", 26)
+    let text = "${first} ${last}"
+    let app = prompt_drag_scene(recall_boundary_chat(text), 420.0)
+    let id = draft_id(.Some(0))
+    app.recall_arrow(.Up, text, 0)
+    assert declared_text(app.scene, id) == first
+    app.caret_input(.Key { key: .Down, mods: ui.Mods { shift: true } })
+    assert app.state.drafts[0].field.selected() == "${first} "
+    assert declared_text(app.scene, id) == last
+    app.caret_input(.Key { key: .Down })
+    assert app.state.drafts[0].field.value() == text
+
+    app.caret_input(.Key { key: .Up, mods: ui.Mods { cmd: true } })
+    app.recall_arrow(.Down, text, first.len() + 1)
+    app.recall_arrow(.Down, "", 0)
+    app.recall_arrow(.Up, text, 0)
+    app.caret_input(.Key { key: .Down, mods: ui.Mods { cmd: true } })
+    app.recall_arrow(.Up, text, last.len())
+    app.recall_arrow(.Up, "Earlier", 0)
+}
+
+test "blank edge lines of a whitespace draft block recall until the whole draft is cleared" {
+    let app = prompt_drag_scene(recall_boundary_chat())
+    let newline = ui.Input.Key { key: .Enter, mods: ui.Mods { shift: true } }
+    app.caret_input(newline)
+    app.caret_input(.Commit { text: "  " })
+    app.caret_input(newline)
+    let draft = "\n  \n"
+    app.recall_arrow(.Down, draft, draft.len())
+    app.recall_arrow(.Up, draft, 1)
+    app.recall_arrow(.Up, draft, 0)
+    app.recall_arrow(.Up, draft, 0)
+
+    app.caret_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    app.caret_input(.Key { key: .Backspace })
+    assert app.state.drafts[0].field.value().is_empty()
+    app.recall_arrow(.Up, "Latest", 0)
+}
+
+test "an attachment blocks recall on an empty draft and ends an active history cursor" {
+    for recalled in [false, true] {
+        let state = recall_boundary_chat()
+        state.demonstration = true
+        let app = prompt_drag_scene(move state)
+        if recalled { app.recall_arrow(.Up, "Latest", 0) }
+        app.caret_input(.Activate { id: attachment_anchor(.Some(0)).child("button") })
+        app.caret_input(.Activate { id: picker_id().child("attach").child("Sample text file") })
+        assert app.state.menu == .Closed && app.scene.focused() == draft_id(.Some(0))
+        assert app.state.drafts[0].field.files.len() == 1
+        let file = app.state.drafts[0].field.files[0].clone()
+        let expected = if recalled { "Latest" } else { "" }
+        assert app.state.drafts[0].field.value() == expected
+
+        let key = if recalled { ui.KeyIn.Down } else { ui.KeyIn.Up }
+        app.caret_input(.Key { key })
+        assert app.state.drafts[0].field.value() == expected
+        assert app.state.drafts[0].field.files == [file.clone()]
+        let tile = draft_card(.Some(0)).child("content").child("attachments").child(file)
+        app.caret_input(.Activate { id: tile.child("actions").child("remove").child("button") })
+        assert app.state.drafts[0].field.files.is_empty()
+        assert app.scene.focused() == draft_id(.Some(0))
+        app.caret_input(.Key { key: .Up })
+        assert app.state.drafts[0].field.value() == "Latest"
+    }
+}
+
+test "IME composition keeps its insertion point through both arrows in empty and recalled drafts" {
+    for draft in ["", "Latest"] {
+        let app = prompt_drag_scene(recall_boundary_chat())
+        if !draft.is_empty() { app.recall_arrow(.Up, draft, 0) }
+        app.caret_input(.Preedit { text: "き", cursor_end: 3 })
+        app.state.preediting = !app.scene.eph.preedit_text().is_empty()
+        for key in [ui.KeyIn.Up, .Down] {
+            app.recall_arrow(key, draft, 0)
+            let marked = std.bytes.to_str(app.scene.eph.preedit_text()) ?? ""
+            assert marked == "き"
+        }
+        app.caret_input(.Commit { text: "木", composed: true })
+        app.state.preediting = false
+        assert app.scene.eph.preedit_text().is_empty()
+        assert app.state.drafts[0].field.value() == "木${draft}"
+    }
+}
+
+test "switching split chats preserves each pane's recalled prompt and position in history" {
+    let state = picker_workspace()
+    state.sidebar = false
+    state.drafts[0].field = Prompt.new("")
+    assert add_new_tab(mut state, .Right)
+    pick_visible(mut state, "Open Chat")
+    pick_visible(mut state, "Side discussion")
+    state.reader.reply = .Some(Reply {
+        route: "side", ok: true
+        lines: [Line { user: true, text: "First side prompt" }, Line { user: true, text: "Second side prompt" }]
+    })
+    let app = prompt_drag_scene(move state, 1280.0)
+    let mods = ui.Mods { cmd: true, opt: true }
+    assert app.state.active_draft == .Some(1)
+    app.recall_arrow(.Up, "Second side prompt", 0)
+    app.caret_input(.Key { key: .Char { ch: '[' }, mods })
+    assert app.state.active_draft == .Some(0)
+    app.recall_arrow(.Up, "Original", 0)
+    assert app.state.drafts[1].field.value() == "Second side prompt"
+
+    app.caret_input(.Key { key: .Char { ch: ']' }, mods })
+    assert app.state.active_draft == .Some(1)
+    app.recall_arrow(.Up, "First side prompt", 0)
+    assert app.state.drafts[0].field.value() == "Original"
+    app.caret_input(.Key { key: .Char { ch: '[' }, mods })
+    assert app.state.active_draft == .Some(0)
+    app.recall_arrow(.Down, "", 0)
+    assert app.state.drafts[1].field.value() == "First side prompt"
+}

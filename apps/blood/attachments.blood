@@ -86,6 +86,7 @@ fn attach_card(mut s: State, target: Option<u64>, move file: SelectedFile) -> bo
     }
     if target is .Some(i) {
         if s.drafts[i].editing is .Some { s.drafts[i].field.epoch += 1 }
+        s.drafts[i].field.recall = .None
         s.drafts[i].field.files.push(file.id.clone())
     } else {
         s.draft.files.push(file.id.clone())
@@ -145,6 +146,7 @@ fn restorable(field: Prompt, text: str, files: Vec<str>) -> bool {
 
 fn restore_attachments(mut field: Prompt, text: str, files: Vec<str>) {
     if !text.is_empty() { field.prepend(text) }
+    if !files.is_empty() { field.recall = .None }
     let all = files.clone()
     for id in field.files { all.push(id.clone()) }
     field.files = move all

@@ -1,0 +1,188 @@
+namespace codevisor
+
+priv fn recall_input_scene(move lines: Vec<Line>) -> DraftScene {
+    let state = find_fixture(Reply { route: "chat", ok: true, ticket: "send", lines: move lines })
+    let app = draft_scene(move state)
+    app.step()
+    assert app.state.active_draft == .Some(0)
+    assert app.scene.focused() == draft_id(.Some(0))
+    assert app.state.drafts[0].field.value().is_empty()
+    move app
+}
+
+priv fn recall_input_chat() -> DraftScene {
+    recall_input_scene([
+        Line { user: true, text: "Reproduce the bug" },
+        Line { user: false, text: "The parser drops accents" },
+        Line { user: true, text: "Fix café parsing" },
+        Line { user: false, text: "The parser now keeps accents" },
+        Line { user: true, text: "Run tests" },
+        Line { user: false, text: "All tests passed" }
+    ])
+}
+
+priv fn DraftScene.expect_recall_input(mut app: DraftScene, event: ui.Input, expected: str) {
+    app.input(event)
+    app.step()
+    let id = draft_id(.Some(0))
+    assert app.scene.focused() == id
+    assert app.state.drafts[0].field.value() == expected
+    if !expected.is_empty() { assert declared_text(app.scene, id) == expected }
+}
+
+test "prompt recall follows chat order in both directions and skips assistant replies" {
+    let app = recall_input_chat()
+    app.expect_recall_input(.Key { key: .Up }, "Run tests")
+    app.expect_recall_input(.Key { key: .Up }, "Fix café parsing")
+    assert app.state.drafts[0].field.selection.empty()
+    assert app.state.drafts[0].field.selection.caret == 0
+
+    app.expect_recall_input(.Key { key: .Up }, "Reproduce the bug")
+    app.expect_recall_input(.Key { key: .Up }, "Reproduce the bug")
+    app.expect_recall_input(.Key { key: .Down }, "Fix café parsing")
+    assert app.state.drafts[0].field.selection.empty()
+    assert app.state.drafts[0].field.selection.caret == "Fix café parsing".len()
+    app.expect_recall_input(.Key { key: .Down }, "Run tests")
+}
+
+test "prompt recall skips blanks and collapses only consecutive prompts that match after trimming" {
+    let app = recall_input_scene([
+        Line { user: true, text: "Review" },
+        Line { user: true, text: "  Revise  " },
+        Line { user: true, text: "Review" },
+        Line { user: false, text: "One issue remains" },
+        Line { user: true, text: "  Review " },
+        Line { user: true, text: "   " }
+    ])
+    app.expect_recall_input(.Key { key: .Up }, "Review")
+    app.expect_recall_input(.Key { key: .Up }, "Revise")
+    app.expect_recall_input(.Key { key: .Up }, "Review")
+}
+
+test "prompt recall returns to an empty composer past the newest prompt and restarts on Up" {
+    let app = recall_input_chat()
+    app.expect_recall_input(.Key { key: .Down }, "")
+    app.expect_recall_input(.Key { key: .Up }, "Run tests")
+    app.expect_recall_input(.Key { key: .Down }, "")
+    app.expect_recall_input(.Key { key: .Down }, "")
+    app.expect_recall_input(.Key { key: .Up }, "Run tests")
+}
+
+test "prompt recall leaves a manually typed draft alone even when it matches a sent prompt" {
+    let app = recall_input_chat()
+    app.expect_recall_input(.Commit { text: "Fix café parsing" }, "Fix café parsing")
+    app.expect_recall_input(.Key { key: .Up }, "Fix café parsing")
+    app.expect_recall_input(.Key { key: .Down }, "Fix café parsing")
+}
+
+test "prompt recall stays inactive after an arrow encounters an edit and undo restores the text" {
+    let app = recall_input_chat()
+    app.expect_recall_input(.Key { key: .Up }, "Run tests")
+    app.expect_recall_input(.Commit { text: "1. " }, "1. Run tests")
+    app.expect_recall_input(.Key { key: .Down }, "1. Run tests")
+    app.expect_recall_input(.Key { key: .Up }, "1. Run tests")
+
+    app.expect_recall_input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, "Run tests")
+    app.expect_recall_input(.Key { key: .Up }, "Run tests")
+}
+
+test "prompt recall lets Command Z undo new edits without bringing back earlier drafts" {
+    let app = recall_input_chat()
+    app.expect_recall_input(.Commit { text: "x" }, "x")
+    app.expect_recall_input(.Key { key: .Backspace }, "")
+    app.expect_recall_input(.Key { key: .Up }, "Run tests")
+    app.expect_recall_input(.Key { key: .Up }, "Fix café parsing")
+
+    let undo = ui.Input.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }
+    app.expect_recall_input(.Commit { text: "2. " }, "2. Fix café parsing")
+    app.expect_recall_input(undo, "Fix café parsing")
+    app.expect_recall_input(undo, "Fix café parsing")
+}
+
+priv fn install_recall_history(mut s: State, earlier: str, last: str = "Most recent") {
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+    page.lines = [
+        Line { user: true, text: earlier.clone() },
+        Line { user: false, text: "Done" },
+        Line { user: true, text: last.clone() }
+    ]
+    s.reader.reply = .Some(move page)
+}
+
+test "prompt recall leaves the current text alone when an earlier message changes" {
+    let app = recall_input_chat()
+    install_recall_history(mut app.state, "Initial")
+    app.expect_recall_input(.Key { key: .Up }, "Most recent")
+    install_recall_history(mut app.state, "Replacement")
+    app.expect_recall_input(.Key { key: .Up }, "Most recent")
+    app.expect_recall_input(.Key { key: .Down }, "Most recent")
+}
+
+test "prompt recall preserves browsing position through identical entries and an updated answer" {
+    let app = recall_input_chat()
+    install_recall_history(mut app.state, "Initial")
+    app.expect_recall_input(.Key { key: .Up }, "Most recent")
+    let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+    page.cursor += 1
+    page.lines.push(Line { user: false, text: "New result" })
+    app.state.reader.reply = .Some(move page)
+    app.expect_recall_input(.Key { key: .Up }, "Initial")
+}
+
+test "prompt recall offers a visible outgoing message once and never recovers its files" {
+    let app = recall_input_chat()
+    let request = Submission { session: "chat", ticket: "sent", text: "Sent text", files: ["picture"], retry: false }
+    app.state.drafts[0].delivery = .Some(Outgoing { request: move request })
+    app.expect_recall_input(.Key { key: .Up }, "Sent text")
+    assert app.state.drafts[0].field.files.is_empty()
+    app.expect_recall_input(.Key { key: .Up }, "Run tests")
+}
+
+test "prompt recall skips stale outgoing messages and pending queue operations" {
+    for other in [true, false] {
+        let app = recall_input_chat()
+        let request = Submission {
+            session: if other { "other" } else { "chat" }
+            ticket: "other"
+            text: "Unrelated"
+            delivery: if other { "" } else { "queue" }
+            retry: false
+        }
+        app.state.drafts[0].delivery = .Some(Outgoing { request: move request })
+        app.expect_recall_input(.Key { key: .Up }, "Run tests")
+    }
+}
+
+test "prompt recall keeps distinct verified quote excerpts and skips missing or ambiguous quote sources" {
+    let prefix = std.text.repeat("i", 80)
+    let label = "${prefix}…"
+    let quoted = "“${label}”"
+    let lines = Vec.new<Line>()
+    for sample in ["scope A", "scope B", "unverified", "too long", "malformed"] {
+        let mark = QuoteMark {
+            start: if sample == "malformed" { 2u64 } else { 0u64 }
+            end: quoted.len()
+            label: label.clone()
+            source: if sample == "unverified" { "" } else { "source" }
+            excerpt: "${prefix}${sample}"
+            truncated: sample == "too long"
+        }
+        lines.push(Line { user: true, text: "${quoted} Review", quotes: [move mark] })
+    }
+    let app = recall_input_scene(move lines)
+    for sample in ["scope B", "scope A"] {
+        app.input(.Key { key: .Up })
+        app.step()
+        let field = app.state.drafts[0].field
+        assert field.value() == "“${prefix}${sample}” Review"
+        assert field.selection.empty() && field.selection.caret == 0
+        assert app.scene.focused() == draft_id(.Some(0))
+    }
+}
+
+test "prompt recall excludes declined steering now held by the queue" {
+    let app = recall_input_chat()
+    let request = Submission { session: "chat", ticket: "first", text: "Later", delivery: "steer", retry: false }
+    app.state.drafts[0].delivery = .Some(Outgoing { request: move request, delivered: "queued", progress: .Accepted })
+    app.expect_recall_input(.Key { key: .Up }, "Run tests")
+}

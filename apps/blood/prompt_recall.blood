@@ -1,0 +1,103 @@
+namespace codevisor
+
+struct PromptRecall {
+    history: str
+    fingerprint: u64
+    index: u64
+}
+
+fn bind_recall(s: State, mut v: ui.View<Msg>, line: DraftLine) {
+    let .Some(i) = line.target else { return }
+    if !can_recall(s, i) { return }
+    let p = s.drafts[i].field
+    if p.doc.len() > 0 && p.recall is .None { return }
+    if line.start == 0 {
+        v.on_key(.Up, ui.Mods {}, .Recall { line, older: true })
+    }
+    if line.end == p.doc.len() && p.doc.len() > 0 {
+        v.on_key(.Down, ui.Mods {}, .Recall { line, older: false })
+    }
+}
+
+priv fn can_recall(s: State, i: u64) -> bool {
+    if s.prompt_drag is .Some || s.menu != .Closed || s.drawer != .Closed || s.reader.superseded || s.bots { return false }
+    if !editable(s, .Some(i), .None) || preparing_files(s, .Some(i)) { return false }
+    let d = s.drafts[i]
+    d.editing is .None && d.field.files.is_empty() && d.field.selection.empty()
+}
+
+priv fn add_prompt(mut entries: Vec<str>, text: str) {
+    let body = std.text.trim_view(text)
+    if body.is_empty() || body.len() > 65536 { return }
+    let normalized = clean_insertion(body)
+    if normalized.is_empty() || (!entries.is_empty() && entries[entries.len() - 1] == normalized) { return }
+    entries.push(move normalized)
+}
+
+priv fn add_quoted_prompt(mut entries: Vec<str>, line: Line) {
+    if !valid_marks(line) || line.quotes.len() > 16 { return }
+    let prompt = ""
+    let cursor = 0u64
+    for mark in line.quotes {
+        if mark.truncated || mark.source.is_empty() { return }
+        prompt.push(line.text[cursor..mark.start])
+        prompt.push("“")
+        if mark.excerpt.is_empty() { prompt.push(mark.label) }
+        else { prompt.push(mark.excerpt) }
+        prompt.push("”")
+        cursor = mark.end
+    }
+    prompt.push(line.text[cursor..line.text.len()])
+    add_prompt(mut entries, prompt)
+}
+
+priv fn recall_entries(page: Reply, draft: ChatDraft) -> Vec<str> {
+    let entries = Vec.new<str>()
+    for line in page.lines {
+        if !line.user || line.notice { continue }
+        if line.quotes.is_empty() { add_prompt(mut entries, line.text) }
+        else { add_quoted_prompt(mut entries, line) }
+    }
+    if draft.delivery is .Some(out) && out.request.session == page.route && out.request.delivery != "queue" && out.delivered != "queued" &&
+        (out.progress == .Sending || out.progress == .Accepted) && !echoed_in(page, out.request) {
+        add_prompt(mut entries, out.request.text)
+    }
+    move entries
+}
+
+priv fn recall_fingerprint(page: Reply, entries: Vec<str>) -> u64 {
+    let stamp = ui.Stamp.stamp(page.route)
+    for text in entries { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(text)) }
+    stamp
+}
+
+fn recall_prompt(mut s: State, line: DraftLine, older: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = line.target else { return }
+    if !active_line(s, line) || !can_recall(s, i) || s.preediting { return }
+    let .Some(page) = s.reader.reply else { return }
+    if !page.ok || page.route != s.drafts[i].route { return }
+    let p = s.drafts[i].field
+    if (older && line.start != 0) || (!older && line.end != p.doc.len()) { return }
+    let entries = recall_entries(page, s.drafts[i])
+    let count = entries.len()
+    let fingerprint = recall_fingerprint(page, entries)
+    let at = count
+    if p.doc.len() > 0 {
+        let .Some(h) = p.recall else { return }
+        if h.history != page.history_key || h.fingerprint != fingerprint ||
+            h.index >= count || entries[h.index] != p.value() {
+            s.drafts[i].field.recall = .None
+            return
+        }
+        at = h.index
+    }
+    if (older && at == 0) || (!older && at == count) { return }
+    let index = if older { at - 1 } else { at + 1 }
+    let value = if index == count { "" } else { entries[index].clone() }
+    let next = p.replacement(move value, older)
+    if index < count {
+        next.recall = .Some(PromptRecall { history: page.history_key.clone(), fingerprint, index })
+    }
+    s.drafts[i].field = move next
+    cmds.focus(draft_id(line.target))
+}

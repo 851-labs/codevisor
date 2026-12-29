@@ -83,6 +83,7 @@ fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send:
         v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(PROMPT_LINE_HEIGHT), style: color }, |move c| projected_change(line, selection, move c))
         if active {
             bind_editor_keys(mut v, p, line)
+            if i == 0 || i + 1 == layout.rows.len() { bind_recall(s, mut v, line) }
             if target is .Some(index) && s.drafts[index].editing is .Some(edit) {
                 queue_edit_keys(s, edit, index, mut v)
             } else if !send.is_empty() {

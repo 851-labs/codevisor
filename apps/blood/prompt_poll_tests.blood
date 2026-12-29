@@ -135,3 +135,21 @@ test "one editor poll preserves a full Find query across redraws with the draft 
         assert app.state.drafts[0].field.value() == "a\nhello 🌿"
     }
 }
+
+test "prompt recall processes consecutive Up keys and a committed character within a single native poll" {
+    provide { ui.WindowHost } {
+        let app = prompt_poll()
+        defer app.window.close()
+        app.state.drafts[0].field = Prompt.new("")
+        install_recall_history(mut app.state, "Older")
+        app.focus_draft()
+        assert app.window.post_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_UP, 0)
+        assert app.window.post_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_UP, 0)
+        assert app.window.post_event(ui.engine.EV_TEXT, 0u32, 0, 'x')
+        app.poll()
+        assert app.state.drafts[0].field.value() == "xOlder"
+        assert app.state.drafts[0].field.selection.caret == 1
+        assert app.scene.focused() == draft_id(.Some(0))
+        assert app.state.drafts[0].delivery is .None
+    }
+}
