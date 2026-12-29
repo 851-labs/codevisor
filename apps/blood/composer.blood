@@ -121,7 +121,13 @@ fn picker_covers_send(s: State) -> bool {
 
 fn composer_warning(s: State) -> view str from { s } {
     if s.attachments.owner == s.active_draft && !s.attachments.warning.is_empty() { return s.attachments.warning }
-    if s.active_draft is .Some(i) && i < s.drafts.len() { return s.drafts[i].queue_notice }
+    if s.active_draft is .Some(i) && i < s.drafts.len() {
+        if !s.drafts[i].queue_notice.is_empty() { return s.drafts[i].queue_notice }
+        if s.drafts[i].stop_uncertain && stopping_turn(s) { return "Couldn’t confirm Stop. Check the reply." }
+        if s.reader.reply is .Some(page) && page.stop_delayed && s.drafts[i].dismissed_stop != page.stop_ticket {
+            return "Still working. Try Stop again."
+        }
+    }
     ""
 }
 

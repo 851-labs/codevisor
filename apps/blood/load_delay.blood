@@ -75,7 +75,7 @@ priv fn loads_transcript(tab: Tab, route: str) -> bool {
     tab.kind == "chat" && tab.id == route
 }
 
-priv fn load_spinner(s: State, side: f32, tint: u32, mut v: ui.View<Msg>) {
+fn load_spinner(s: State, side: f32, tint: u32, mut v: ui.View<Msg>) {
     let animate = !s.pulse.reduced && v.springs.pref == .Full
     let drift: ui.canvas.Drift = if animate { .Spin { rad_per_s: LOAD_SPIN_RAD_PER_S } } else { .Still }
     let width = std.num.max(1.5f32, side * 0.125)

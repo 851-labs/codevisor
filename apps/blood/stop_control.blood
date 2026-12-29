@@ -5,13 +5,14 @@ priv const STOP_SEND_GAP: f32 = 4.0
 
 enum ComposerActions {
     Send
-    Stop { action: Msg }
-    StopAndSend { action: Msg }
+    Stop { action: Option<Msg> }
+    StopAndSend { action: Option<Msg> }
 }
 
 fn composer_actions(s: State, field: Prompt, passive: bool) -> ComposerActions {
     if passive { return .Send }
-    let .Some(action) = stop_action(s) else { return .Send }
+    let action = stop_action(s)
+    if action is .None && !stopping_turn(s) { return .Send }
 
     let has_draft = !field.files.is_empty() || !std.text.trim(field.value()).is_empty()
     if has_draft { return .StopAndSend { action: move action } }
@@ -32,19 +33,34 @@ fn draw_composer_actions(s: State, field: Prompt, send: str, covered: bool, move
     match move actions {
         .Send => {}
         .Stop { action } => {
-            stop_button(s.colors, move action, mut v)
+            stop_button(s, move action, mut v)
             return
         }
         .StopAndSend { action } => {
-            stop_button(s.colors, move action, mut v)
+            stop_button(s, move action, mut v)
             v.spacer("stop-send-gap", .Fixed(STOP_SEND_GAP), .Fill)
         }
     }
     send_button(s, field, send, covered, mut v)
 }
 
-priv fn stop_button(colors: Palette, move action: Msg, mut v: ui.View<Msg>) {
-    composer_back(colors, "stop", "Stop", "stop.fill", true, move action, mut v)
+priv fn stop_button(s: State, move action: Option<Msg>, mut v: ui.View<Msg>) {
+    if move action is .Some(msg) {
+        if msg is .StopTurn { ticket, generation, .. } {
+            let key = "turn-${generation}-${ticket}"
+            v.stack("stop", ui.Box { w: .Fixed(TOOL_BUTTON), h: .Fixed(TOOL_BUTTON) }) { mut v =>
+                composer_back(s.colors, key, "Stop", "stop.fill", true, move msg, mut v)
+            }
+        } else {
+            composer_back(s.colors, "stop", "Stop", "stop.fill", true, move msg, mut v)
+        }
+        return
+    }
+    v.col("stopping", ui.Box { w: .Fixed(TOOL_BUTTON), h: .Fixed(TOOL_BUTTON), align: .Center, justify: .Center }) { mut v =>
+        load_spinner(s, 14.0, s.colors.secondary, mut v)
+        v.describe_image("Stopping…")
+        v.describe_live_polite()
+    }
 }
 
 fn composer_back(colors: Palette, key: str, title: str, glyph: str, enabled: bool, move action: Msg, mut v: ui.View<Msg>) {

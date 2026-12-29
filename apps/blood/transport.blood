@@ -25,6 +25,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, sess
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
     defer retire_thumbnails(mut s)
     defer sync_questions(mut s)
+    if drain_live_stop(mut s, replies, tick, mut cmds) { return }
     if drain_queue(mut s, replies, tick, mut cmds) { return }
     if drain_answer(mut s, replies, tick, mut cmds, focused) { return }
     if drain_thumbnail(mut s, replies, tick, mut cmds) { return }
@@ -117,6 +118,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         }
         if file_transfer_tick(mut s, requests, replies, false, mut cmds) { return }
         if source_tick(mut s, requests, replies, false, mut cmds) { return }
+        if start_live_stop(mut s, requests, mut cmds) { return }
         if start_queue(mut s, requests, mut cmds) { return }
         if start_answer(mut s, requests, mut cmds) { return }
         follow_chat(mut s, mut cmds)

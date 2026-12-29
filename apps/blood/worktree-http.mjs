@@ -50,10 +50,12 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (typeof path !== "string") throw new Error("Invalid chat action")
 
     let mutation
-    if (targetsQueue(path)) {
+    if (requiresSnapshot(path)) {
       if (live !== true) throw new Error("Read-only worktree")
       if (typeof validate !== "function") throw new Error("Queue check required")
-      mutation = queueMutation(method, path, body)
+      mutation = path.endsWith("/cancel")
+        ? cancelMutation(method, path, body)
+        : queueMutation(method, path, body)
     }
 
     const prompt = method === "POST" && /^sessions\/[a-z0-9_-]+\/prompt$/i.test(path)
@@ -125,12 +127,23 @@ function jsonPayload(body) {
   return { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
 }
 
-function targetsQueue(path) {
-  const prefix = /^\/v1\/sessions\/[^/]*\/queue(?:[/\\?#]|$)/i
+function requiresSnapshot(path) {
+  const prefix = /^\/v1\/sessions\/[^/]*\/(?:queue|cancel)(?:[/\\?#]|$)/i
   const route = "/v1/" + path
   if (prefix.test(route)) return true
   const { pathname } = new URL(route, "http://127.0.0.1")
   return prefix.test(pathname.replace(/\/+/g, "/"))
+}
+
+function cancelMutation(method, path, body) {
+  const session = /^(sessions\/[a-z0-9_-]{1,128})\/cancel$/i.exec(path)?.[1]
+  const id = body?.clientActionId
+  const action = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
+  if (!session || method !== "POST" || typeof id !== "string" || !action.test(id))
+    throw new Error("Invalid stop action")
+  if (Object.keys(body).length !== 1 || !Object.hasOwn(body, "clientActionId"))
+    throw new Error("Invalid stop action")
+  return { session, status: 202, payload: jsonPayload({ clientActionId: id }) }
 }
 
 function queueMutation(method, path, body) {

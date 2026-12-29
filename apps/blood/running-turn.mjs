@@ -18,8 +18,48 @@ import { off } from "./initial-chat.mjs"
 import { timestamp, validId } from "./records.mjs"
 
 export function runningTurn(route, navigation, detail) {
+  return identifyTurn(route, navigation, detail, "submit")
+}
+
+export function stoppableTurn(route, navigation, detail) {
+  const turn = identifyTurn(route, navigation, detail, "stop")
+  if (!turn || detail.pendingQuestion) return undefined
+  const { items } = detail
+  const prompt = items.findLast((item) => item.role === "user")
+  if (prompt && !humanPrompt(prompt)) return undefined
+  if (
+    !prompt &&
+    (items.length < 2 || detail.hasMore !== true || detail.nextBefore !== String(items[0].sequence))
+  )
+    return undefined
+  for (let i = items.length - 2; i >= 0 && items[i] !== prompt; i--) {
+    const part = items[i]
+    if (part.stopReason != null || part.turnId != null || !timestamp(part.endedAt)) return undefined
+    if (!part.interactions?.length && !part.setupRequests?.length && !part.pluginSetups?.length)
+      return undefined
+  }
+  const anchor = prompt ?? items[0]
+  const session = detail.session
+  const provider = [
+    session.id,
+    session.createdAt,
+    session.harnessId,
+    session.harnessAccountId,
+    session.agentSessionId,
+    items.at(-1).turnId
+  ]
+  return {
+    provider: hash("sha256", JSON.stringify(provider)),
+    target: hash(
+      "sha256",
+      JSON.stringify([turn, anchor.id, anchor.messageId, anchor.sequence, anchor.createdAt])
+    )
+  }
+}
+
+function identifyTurn(route, navigation, detail, action) {
   const membership = chatMembership(route, navigation)
-  if (!membership || !snapshot(navigation) || !readyDetail(detail)) return undefined
+  if (!membership || !snapshot(navigation) || !readyDetail(detail, action)) return undefined
 
   const { summary, checkout } = membership
   const { session } = detail
@@ -31,6 +71,10 @@ export function runningTurn(route, navigation, detail) {
   const assistant = generatingAssistant(detail)
   if (!assistant || !sameStart(assistant, summary, session)) return undefined
 
+  if (action === "stop") {
+    if (!isDeepStrictEqual(summary.configSelections, session.configSelections)) return undefined
+    return fingerprint(route, membership, location, session.harnessAccountId ?? null, assistant)
+  }
   const configuration = currentConfiguration(summary, session, detail.stateUpdates)
   if (!configuration) return undefined
   return fingerprint(route, membership, location, configuration, assistant)
@@ -48,11 +92,23 @@ function snapshot(value) {
   )
 }
 
-function readyDetail(detail) {
+function readyDetail(detail, action) {
   if (!snapshot(detail) || detail.hasNewer !== false) return false
   if (!record(detail.session) || !queuedPrompts(detail.promptQueue, detail.session.id)) return false
-  if (detail.goal != null && !finishedGoal(detail.goal)) return false
-  if (!optionalList(detail.backgroundTasks, finishedTask)) return false
+  const stopping = action === "stop"
+  if (
+    detail.goal != null &&
+    !finishedGoal(detail.goal) &&
+    !(stopping && detail.goal.status === "active")
+  )
+    return false
+  if (
+    !optionalList(
+      detail.backgroundTasks,
+      (task) => finishedTask(task) || (stopping && task?.status === "running")
+    )
+  )
+    return false
   return Array.isArray(detail.setupActivities) && detail.setupActivities.every(finishedSetup)
 }
 

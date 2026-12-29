@@ -6,6 +6,7 @@ enum Msg {
     Queue { target: QueueTarget, operation: QueueOperation }
     Question { action: QuestionAction }
     TurnQuestion { ticket: str, page: u64, generation: u64, revision: u64 }
+    StopTurn { route: str, ticket: str, generation: u64 }
     StopPreview { route: str, ticket: str, generation: u64 }
     Lab { action: LabAction }
     ProjectSetup { generation: u64, action: ProjectFormAction }
@@ -120,6 +121,10 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Question { action } => act_on_question(mut s, move action, mut cmds)
         .TurnQuestion { ticket, page, generation, revision } => if generation == s.generation {
             turn_question(mut s, ticket, page, revision, mut cmds)
+        }
+        .StopTurn { route, ticket, generation } => {
+            let request = StopRequest { session: move route, ticket: move ticket }
+            request_live_stop(mut s, StopJob { generation, request: move request }, mut cmds)
         }
         .StopPreview { route, ticket, generation } => request_stop(mut s, PreviewStop { route, ticket, generation }, mut cmds)
         .CloseWindow => s.settings.close_main = true
@@ -287,7 +292,13 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .HideSidebarWarning => dismiss_sidebar_warning(mut s)
         .HideComposerWarning => {
             if !s.attachments.warning.is_empty() && s.attachments.owner == s.active_draft { s.attachments.warning = "" }
-            else if s.active_draft is .Some(i) { s.drafts[i].queue_notice = "" }
+            else if s.active_draft is .Some(i) {
+                s.drafts[i].queue_notice = ""
+                s.drafts[i].stop_uncertain = false
+                if s.reader.reply is .Some(page) && page.stop_delayed {
+                    s.drafts[i].dismissed_stop = page.stop_ticket.clone()
+                }
+            }
         }
         .Submit { target, revision, ticket, files, queue } => submit_prompt(mut s, target, revision, ticket, files, mut cmds, queue)
         .RetryStart { ticket } => resume_start(mut s, ticket)

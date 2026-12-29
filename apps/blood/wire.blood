@@ -71,6 +71,9 @@ namespace codevisor
     workspace: Option<Workspace> = .None
     reason: str = ""
     ticket: str = ""
+    stop_ticket: str = ""
+    stopping: bool = false
+    stop_delayed: bool = false
     queue_ticket: str = ""
     can_steer: bool = false
     delivered: str = ""
