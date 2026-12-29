@@ -101,6 +101,45 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  linux:
+    if: github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install the pinned Blood toolchain
+        run: node apps/blood/ci/install.mjs
+      - name: Install Linux window and rendering dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19 lld-19 libwayland-dev \
+            libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev \
+            libfontconfig-dev fonts-dejavu-core libvulkan1 mesa-vulkan-drivers libdbus-1-dev \
+            xvfb xauth openbox xdotool x11-utils imagemagick unzip
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 -o wgpu.zip https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          echo '95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu.zip' | sha256sum -c -
+          unzip -q wgpu.zip 'include/webgpu/*.h' lib/libwgpu_native.so
+          sudo install -d /usr/local/include/webgpu
+          sudo install -m 0644 include/webgpu/*.h /usr/local/include/webgpu/
+          sudo install -m 0755 lib/libwgpu_native.so /usr/local/lib/
+          sudo ldconfig
+      - name: Test the Linux preview on Vulkan and X11
+        run: bash apps/blood/ci/linux.sh
+      - name: Save Linux preview windows
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: blood-linux-${{ github.run_attempt }}
+          path: dist/blood-linux/*.png
+          if-no-files-found: error
+          retention-days: 7
+
   sign:
     if: >-
       github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&

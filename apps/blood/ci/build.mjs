@@ -16,7 +16,7 @@ function run(executable, args, cwd = process.cwd()) {
   execFileSync(executable, args, { cwd, stdio: "inherit" })
 }
 
-function dependencies() {
+export function dependencies() {
   if (!sdk || !isAbsolute(sdk)) throw new Error("Run the Blood installer first")
   const lockfile = join(client, "package.lock")
   const locked = readFileSync(lockfile)

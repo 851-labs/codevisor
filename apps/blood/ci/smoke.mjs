@@ -33,10 +33,7 @@ export function smokeBlood({
 
     const environment = target.environment(cwd)
     const launch = (args, timeout, status) => run(binary, args, environment, timeout, status)
-    for (const capture of captures)
-      render(system, launch, target.path.join(cwd, capture.name), capture)
-
-    for (const flag of ["--reader", "--snapshot"]) launch([flag], rejectTimeout, 2)
+    exercisePreview(system, launch, cwd, target.path)
     if (local) {
       if (platform !== "darwin") throw new Error("Expected macOS")
       const contents = target.path.dirname(target.path.dirname(binary))
@@ -202,6 +199,24 @@ function checkDlls(imports) {
     const allowed = systemDlls.has(dll) || apiSet.test(dll)
     if (!allowed) throw new Error(`Unexpected Windows import: ${name}`)
   }
+}
+
+function exercisePreview(system, launch, cwd, path) {
+  for (const capture of captures) render(system, launch, path.join(cwd, capture.name), capture)
+  for (const flag of ["--reader", "--snapshot"]) launch([flag], rejectTimeout, 2)
+}
+
+export function smokeLinux(binary, cwd, environment) {
+  const run = runner(host, cwd)
+  exercisePreview(
+    host,
+    (args, timeout, status) => {
+      const { stderr } = run(binary, args, environment, timeout, status)
+      if (stderr.trim()) throw new Error(`Blood ${args[0]} reported: ${stderr.trim()}`)
+    },
+    cwd,
+    posix
+  )
 }
 
 function render(system, launch, output, capture) {
