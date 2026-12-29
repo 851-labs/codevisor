@@ -1,17 +1,21 @@
 namespace codevisor
 
-struct PageEditor { field: ui.TextArea }
-enum PageEdit { Line(str), Area(ui.AreaMsg) }
+struct PageEditor { field: ui.TextArea, secret: kit.Secret }
+enum PageEdit { Line(str), Area(ui.AreaMsg), Secret(kit.SecretMsg) }
 
 fn page_editor(field: PageField) -> PageEditor {
-    PageEditor { field: ui.TextArea.of(field.value) }
+    PageEditor { field: ui.TextArea.of(if field.secret { "" } else { field.value }), secret: kit.Secret.new() }
 }
+
+fn page_secret_empty(editor: PageEditor) -> bool { editor.secret.is_empty() }
+fn take_page_secret(mut editor: PageEditor) -> str { editor.secret.take() }
 
 fn page_value(editor: PageEditor) -> str { editor.field.text.clone() }
 fn page_marked(editor: PageEditor) -> bool { editor.field.composing() }
 
 fn edit_page_field(mut editor: PageEditor, move input: PageEdit, generation: u64, index: u64, mut cmds: ui.Cmds<Msg>) {
     match input {
+        .Secret(m) => { let _ = editor.secret.on(move m) }
         .Line(text) => editor.field.text = move text
         .Area(m) => {
             let _ = cmds.scope({ (move msg: ui.AreaMsg) -> Msg => .EditSetting { generation, index, input: .Area(move msg) } }) { mut c =>
@@ -24,6 +28,13 @@ fn edit_page_field(mut editor: PageEditor, move input: PageEdit, generation: u64
 fn page_field(s: State, field: PageField, generation: u64, index: u64, width: f32, mut v: ui.View<Msg>) {
     let editor = s.settings.server.flow.editors[index]
     let p = gift_palette(s.colors)
+    if field.secret {
+        v.scope("secure", { (move msg: kit.SecretMsg) -> Msg => .EditSetting { generation, index, input: .Secret(move msg) } }) { mut v =>
+            let look = kit.Field { w: width, prompt: field.placeholder.clone() }
+            kit.secure_field(mut v, "value", field.title, editor.secret, look, p)
+        }
+        return
+    }
     if field.multiline {
         v.scope("edit", { (move msg: ui.AreaMsg) -> Msg => .EditSetting { generation, index, input: .Area(move msg) } }) { mut v =>
             let height = if field.key == "description" { 64.0 } else { 188.0 }

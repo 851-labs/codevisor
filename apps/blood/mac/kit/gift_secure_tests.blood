@@ -1,0 +1,47 @@
+namespace codevisor
+
+priv fn private_form() -> State {
+    let s = State {}
+    s.settings.history.current = .Sandboxes
+    s.settings.server.connected = true
+    s.settings.server.target = .Sandboxes
+    s.navigation.settings_write = true
+    let page = SettingsPanel {
+        tab: "sandboxes", title: "Set Up", token: "account", back: true
+        actions: [PageButton { id: 1, title: "Save", confirm: "Add account?", writing: true }]
+        fields: [PageField { key: "apiKey", title: "API key", required: true, secret: true }]
+    }
+    install_settings_panel(mut s.settings, move page)
+    move s
+}
+
+test "Settings secure input is consumed only on explicit confirmation and cleared before polling" {
+    let s = private_form()
+    let id = s.settings.server.flow.generation
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.ask is .None
+    let _ = settings_on(mut s, .EditSetting { generation: id, index: 0,
+        input: .Secret(.Insert("example-value")) }, ui.Cmds.new<Msg>())
+    assert page_value(s.settings.server.flow.editors[0]).is_empty()
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.ask is .Some && s.settings.server.flow.request.is_empty()
+    assert !page_secret_empty(s.settings.server.flow.editors[0])
+    run_panel_button(mut s, id, 1, true)
+    assert page_secret_empty(s.settings.server.flow.editors[0])
+    assert s.settings.server.flow.request.contains("example-value")
+    let cmds = ui.Cmds.new<Msg>()
+    panel_result(mut s.settings, Reply { route: "@settings-panel", key: "job", ok: true, waiting: true }, mut cmds)
+    assert s.settings.server.flow.request.is_empty()
+}
+
+test "Settings discards secrets on Back without including them in the request" {
+    let s = private_form()
+    let id = s.settings.server.flow.generation
+    let _ = settings_on(mut s, .EditSetting { generation: id, index: 0,
+        input: .Secret(.Insert("example-value")) }, ui.Cmds.new<Msg>())
+    assert !page_secret_empty(s.settings.server.flow.editors[0])
+    run_panel_button(mut s, id, 0, false)
+    assert page_secret_empty(s.settings.server.flow.editors[0])
+    assert !s.settings.server.flow.request.contains("example-value")
+    assert s.settings.server.flow.request.starts_with("@settings-panel:")
+}

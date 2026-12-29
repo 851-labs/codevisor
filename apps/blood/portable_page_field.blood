@@ -4,6 +4,8 @@ struct PageEditor { text: str }
 enum PageEdit { Line(str) }
 
 fn page_editor(field: PageField) -> PageEditor { PageEditor { text: field.value.clone() } }
+fn page_secret_empty(editor: PageEditor) -> bool { true }
+fn take_page_secret(mut editor: PageEditor) -> str { "" }
 fn page_value(editor: PageEditor) -> str { editor.text.clone() }
 fn page_marked(editor: PageEditor) -> bool { false }
 
@@ -12,6 +14,7 @@ fn edit_page_field(mut editor: PageEditor, move input: PageEdit, generation: u64
 }
 
 fn page_field(s: State, field: PageField, generation: u64, index: u64, width: f32, mut v: ui.View<Msg>) {
+    if field.secret { return }
     let value = s.settings.server.flow.editors[index].text
     let style = v.style(ui.Style {
         color: .Some(ink(s.colors.primary)), bg: .Some(ink(s.colors.surface))

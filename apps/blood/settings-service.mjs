@@ -33,25 +33,29 @@ function fieldValue(value, multiline) {
   return raw
 }
 
-function pageFields(inputs) {
+function pageFields(inputs, secureFields) {
   const keys = new Set()
   return list(inputs, 12).map((input) => {
     const key = text(input.key, 64, true)
     if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(key) || keys.has(key)) invalid()
     keys.add(key)
     const multiline = input.multiline === true
+    if (input.secret !== undefined && typeof input.secret !== "boolean") invalid()
+    const secret = input.secret === true
+    if (secret && (!secureFields || multiline || (input.value ?? "") !== "")) invalid()
     return {
       key,
       title: text(input.title, 160, true),
       placeholder: text(input.placeholder, 512),
       value: fieldValue(input.value, multiline),
+      ...(secret && { secret }),
       multiline,
       required: input.required === true
     }
   })
 }
 
-function prepare(tab, page, editable) {
+function prepare(tab, page, editable, secureFields) {
   const commands = new Map()
   let index = 0
   function actions(values, max) {
@@ -107,7 +111,7 @@ function prepare(tab, page, editable) {
     groups,
     back,
     note: text(page.note, 2048),
-    fields: pageFields(page.fields),
+    fields: pageFields(page.fields, secureFields && editable),
     actions: actions(page.actions, 6)
   }
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
@@ -121,6 +125,7 @@ function formValues(fields, entries, validate) {
     const entry = entries[i]
     if (entry?.key !== field.key || typeof entry.value !== "string") invalid()
     const value = fieldValue(entry.value, field.multiline)
+    if (field.secret && !validate && value) invalid()
     if (validate && field.required && !value.trim()) invalid()
     values[field.key] = value
   }
@@ -162,7 +167,7 @@ export function settingsService(factories, context) {
     Promise.resolve()
       .then(invoke)
       .then((page) => {
-        task.result = prepare(tab, page, editable)
+        task.result = prepare(tab, page, editable, context.secureFields === true)
       })
       .catch(() => {
         task.failed = true

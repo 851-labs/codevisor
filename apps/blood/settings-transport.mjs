@@ -92,6 +92,7 @@ const puts = [
   "skills/:skill",
   "mcps/:id/machine-state",
   "sandbox-profiles/:id",
+  "sandbox-accounts/:id",
   "cloud/direct-paths",
   "sync/settings"
 ]
@@ -100,6 +101,8 @@ const changes = [
   ["POST", "skills/discover-remote", 200],
   ["POST", "skills/import-remote", 201],
   ["DELETE", "skills/:skill", 200],
+  ["POST", "sandbox-accounts", 201],
+  ["DELETE", "sandbox-accounts/:id", 204],
   ["POST", "sandbox-profiles", 201],
   ["DELETE", "sandbox-profiles/:id", 204],
   ["DELETE", "machines/:machine", 200],
@@ -144,7 +147,14 @@ export function settingsTransport(options) {
 
   const readOnly = { get, info, refresh: () => {} }
   let context = readOnly
-  if (editable) context = { get, info, refresh, write: settingsWriter(options, management) }
+  if (editable)
+    context = {
+      get,
+      info,
+      refresh,
+      secureFields: process.platform === "darwin",
+      write: settingsWriter(options, management)
+    }
   const manage = management ? context : readOnly
   const panels = settingsService(
     {
