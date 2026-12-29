@@ -71,7 +71,15 @@ for (const scale of [1, 2]) {
     const ordinary = (await comparePngs(swift, candidate, fixture)).report
     assert.equal(ordinary.ok, false)
     assert.equal(ordinary.nonIcon.changed, 8 * scale ** 2)
-    const stamp = hash("sha256", bitmap(variant, scale))
+    const approvedInk = bitmap(variant, scale)
+    fixture.slots[0].artworkSha256 = hash("sha256", approvedInk)
+    const stale = (await comparePngs(swift, candidate, fixture)).report
+    assert.equal(stale.ok, false)
+    assert.equal(stale.excludedPixels, 0)
+    assert.match(stale.icons[0].issues.join(" "), /artwork/)
+    const layer = Buffer.alloc(approvedInk.length * 4)
+    for (const [i, ink] of approvedInk.entries()) layer[i * 4] = ink * 255
+    const stamp = hash("sha256", layer)
     assert.equal(ordinary.icons[0].artworkSha256, stamp)
     fixture.slots[0].artworkSha256 = stamp
     const approved = (await comparePngs(swift, candidate, fixture)).report

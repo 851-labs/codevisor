@@ -12,6 +12,7 @@ import { reviewTransition } from "./review.mjs"
 
 const sharp = createRequire(new URL("../../server/package.json", import.meta.url))("sharp")
 const script = join(import.meta.dirname, "review.mjs")
+const isToolbar = ({ name }) => name === "toolbar"
 const times = [-4, 5, 20, 40, 65, 88, 115]
 const curve = [80, 80, 145, 116, 185, 185, 185]
 const pane = { name: "pane", x: 40, y: 0, width: 40, height: 80 }
@@ -46,9 +47,13 @@ test("a mirrored icon with matching bounds and weight fails its settled artwork 
   assert.equal(status, 1)
   assert.equal(report.ok, false)
   assert.equal(report.transition.ok, true)
-  assert.deepEqual(report.issues, ["Checkpoint 6: Icon toggle failed measurement."])
+  assert.match(report.issues[0], /^toolbar candidate still moving in quiet tail/)
+  assert.deepEqual(report.issues.slice(1), [
+    "Checkpoint 6: Icon toggle failed measurement.",
+    "toolbar candidate quiet tail drift 200 > 2."
+  ])
   const icon = report.checkpoints.at(-1).report.icons[0]
-  assert.deepEqual(icon.issues, ["toggle artwork differs from the reviewed Blood silhouette"])
+  assert.deepEqual(icon.issues, ["toggle artwork differs from the reviewed Blood strokes"])
 })
 
 test("each checkpoint enforces local raw budgets even when the frame passes", async (t) => {
@@ -135,6 +140,33 @@ test("a local excursion between settled samples fails even below the rate cap", 
   assert.deepEqual(report.issues, ["pane candidate quiet tail drift 3 > 2."])
 })
 
+test("a stationary toolbar stays fixed between motion checkpoints", async (t) => {
+  const evidence = await example(t, { wrongIcon: 3 })
+  const report = await evidence.check()
+  assert.equal(report.transition.ok, true, report.transition.issues.join("\n"))
+  assert.ok(report.checkpoints.every((point) => point.report.ok))
+  assert.deepEqual(report.issues, ["toolbar candidate stationary drift 200 > 2."])
+})
+
+test("a stationary toolbar cannot briefly mirror its icon in the quiet tail", async (t) => {
+  const evidence = await example(t, { wrongIcon: 5 })
+  const report = await evidence.check()
+  assert.equal(report.transition.ok, true, report.transition.issues.join("\n"))
+  assert.deepEqual(
+    report.checkpoints.map(({ index, report: frame }) => [index, frame.ok]),
+    [
+      [0, true],
+      [2, true],
+      [6, true]
+    ]
+  )
+
+  assert.equal(report.ok, false)
+  assert.equal(report.quiet.reference.regions.find(isToolbar).peakDelta, 0)
+  assert.equal(report.quiet.candidate.regions.find(isToolbar).peakDelta, 200)
+  assert.match(report.issues.join("\n"), /toolbar candidate quiet tail drift 200 > 2/)
+})
+
 test("a moving checkpoint must catch the same region active on both sides", async (t) => {
   const evidence = await example(t, { values: [80, 80, 81, 116, 185, 185, 185] })
   const { candidate, regions } = evidence.manifest
@@ -196,7 +228,9 @@ test("a shared jump at event zero fails a stationary region", async (t) => {
   assert.equal(report.ok, false)
   assert.deepEqual(report.issues, [
     "toolbar reference moved in a stationary region",
-    "toolbar candidate moved in a stationary region"
+    "toolbar candidate moved in a stationary region",
+    "toolbar reference stationary drift 80 > 2.",
+    "toolbar candidate stationary drift 80 > 2."
   ])
 })
 
@@ -339,10 +373,11 @@ function staticFixture({ reference, scale }, index) {
   const budget = { mae: 1, changed: 40, changedPercent: 1, max: 200, p99: 0 }
   const budgets = { raw: { ...budget }, nonIcon: { ...budget } }
   const regions = [toolbar, pane].map((area) => ({ ...area, budgets: structuredClone(budgets) }))
-  const mask = Buffer.alloc((8 * scale) ** 2)
+  const mask = Buffer.alloc((8 * scale) ** 2 * 4)
   for (let y = 2 * scale; y < 6 * scale; y++) {
     const x = Math.floor(y / scale) * scale
-    mask.fill(1, y * 8 * scale + x, y * 8 * scale + x + scale)
+    for (let column = x; column < x + scale; column++)
+      mask.set([200, 230, 230, 230], 4 * (y * 8 * scale + column))
   }
   const slots = [{ ...slot, artworkSha256: hash("sha256", mask) }]
   return { reviewed: true, reference: { width, height, sha256 }, scale, slots, regions, budgets }

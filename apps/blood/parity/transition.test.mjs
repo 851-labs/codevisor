@@ -224,6 +224,20 @@ test("a small change before or after a snap cannot establish motion", async (t) 
   }
 })
 
+test("a snap across event zero cannot make a one-level follow-up meaningful", async (t) => {
+  const values = [80, 180, 181, 181, 181]
+  const times = [-4, 0.01, 10.01, 20, 30]
+  const { check } = await fixture(t, { reference: values, candidate: values, times })
+  const report = await check()
+  const [pane] = report.regions
+  assert.equal(pane.summary.activeOverlap, 1)
+  assert.equal(pane.summary.relativeError, 0)
+
+  const issue = "needs two active intervals with at least 10% of peak movement each"
+  assert.deepEqual(report.issues, [`pane reference ${issue}`, `pane candidate ${issue}`])
+  assert.equal(report.ok, false)
+})
+
 test("delayed motion fails onset even when overlap and rate errors are allowed", async (t) => {
   const { manifest, check } = await fixture(t, { candidate: [0, 0, 0, 40, 80] })
   allowTimingDifferences(manifest, { maxOnsetMs: 9.99 })

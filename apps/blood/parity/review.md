@@ -58,7 +58,7 @@ new pin.
 3. List each required icon once by slot name and containing region. Each
    fixture must include exactly these slots, fully inside their named regions.
    A slot can move within its region between checkpoints. Every slot requires
-   `artworkSha256` for the independently approved Blood silhouette at that
+   `artworkSha256` for the independently approved Blood strokes at that
    phase. Hash the entire physical slot in row order, one byte per pixel
    (1 for measured ink, 0 for background). Inspect the drawing and action
    before approving it. Geometry and weight alone can accept a mirrored mark.
@@ -90,10 +90,12 @@ apply, including its two meaningful active intervals per mover.
 | `quiet.maxDelta`  | 0–2                           | Maximum absolute change of any decoded 8-bit RGBA channel from the anchor at any subsequent sample.                                                 |
 
 These are conservative review limits for static UI at rest. Zero requires
-exact stability. Both quiet checks cover every intended moving region on each
+exact stability. Both quiet checks cover every region on each
 side independently. Comparing every tail frame to the anchor catches local
 drift and excursions even when averaging over a large region hides them.
-Stationary regions retain their manifest checks throughout.
+For a stationary region, the same pixel limit also applies to every frame
+relative to the initial baseline, including frames between checkpoints.
+The manifest's stationary rate check still runs throughout.
 
 ## Results and limits
 

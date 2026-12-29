@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { Buffer } from "node:buffer"
 import { test } from "node:test"
 
-import { measureIcon } from "./icon-metrics.mjs"
+import { measureIcon, measureLayers } from "./icon-metrics.mjs"
 
 const slot = Object.freeze({ name: "toolbar", x: 4, y: 3, width: 18, height: 16 })
 const paper = [20, 24, 28]
@@ -245,6 +245,43 @@ test("redistributing ink between disconnected strokes can move the optical cente
   assertFailure(result, /centroid/)
   assert.equal(result.issues.length, 1)
 })
+
+test("reversing the bright diagonal cannot reuse the approved Blood artwork", () => {
+  const bright = [230, 230, 230]
+  const faint = [39, 39, 39]
+  const swift = diagonals([229, 229, 229], faint)
+  const approved = measureLayers(swift, diagonals(bright, faint), slot, 1)
+  const reversed = measureLayers(swift, diagonals(faint, bright), slot, 1)
+  assert.equal(approved.result.ok, true, approved.result.issues.join(", "))
+
+  for (const { result } of [approved, reversed]) {
+    assert.equal(result.candidate.missing, false)
+    assert.equal(result.candidate.contrast, 200)
+    assert.deepEqual(result.candidate.centroid, { x: 13, y: 11 })
+  }
+
+  const reusesApproval = reversed.result.ok && approved.target.equals(reversed.target)
+  assert.equal(reusesApproval, false, "opposite diagonals share a passing pin")
+})
+
+test("the approved layer distinguishes equal-strength changes in stroke color", () => {
+  const a = [230, 30, 30]
+  const b = [30, 30, 230]
+  const original = diagonals(a, b)
+  const approved = measureLayers(original, original, slot, 1)
+  const swapped = measureLayers(original, diagonals(b, a), slot, 1)
+  assert.equal(approved.result.ok, true, approved.result.issues.join(", "))
+  assert.notDeepEqual(swapped.target, approved.target)
+})
+
+function diagonals(descending, ascending) {
+  const image = canvas(1, [30, 30, 30])
+  for (let i = 0; i < 8; i++) {
+    paint(image, 1, 9 + i, 7 + i, 1, 1, descending)
+    paint(image, 1, 16 - i, 7 + i, 1, 1, ascending)
+  }
+  return image
+}
 
 test("invalid inputs cannot silently move, round or truncate a slot", () => {
   const image = block(1)
