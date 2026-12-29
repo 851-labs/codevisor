@@ -118,7 +118,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       allowed = [200]
     else if (answer || prompt || /^projects\/[a-z0-9_-]+\/worktree-setups$/i.test(path))
       allowed = [202]
-    if (prompt && response.status === 422 && body.attachments?.length) {
+    if ((prompt || mutation?.edit) && response.status === 422 && body.attachments?.length) {
       const result = await readJson(response, 64 * 1024)
       await checkMachine()
       stop.signal.throwIfAborted()
@@ -200,7 +200,12 @@ function queueMutation(method, path, body) {
   if (!validQueueAction(method, item, sendNow, body)) throw new Error("Invalid queue action")
 
   const status = method === "DELETE" ? 204 : 200
-  const mutation = { session: "sessions/" + id, status, payload: {} }
+  const mutation = {
+    session: "sessions/" + id,
+    status,
+    payload: {},
+    edit: method === "PATCH" && !!item
+  }
   if (body !== undefined) mutation.payload = jsonPayload(body)
   return mutation
 }

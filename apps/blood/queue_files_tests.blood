@@ -1,0 +1,337 @@
+namespace codevisor
+
+priv fn queued_attachment_scene() -> ComposerSample {
+    let app = queue_edit_input_scene()
+    app.state.attachments.enabled = true
+    let page = queue_scene_page()
+    page.queue_edits[0].complete = true
+    app.state.reader.reply = .Some(move page)
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    move app
+}
+
+priv fn QueueEditDriver.select_first(driver: QueueEditDriver, mut app: ComposerSample) {
+    let items = center_id().child("draft-0").child("queue").child("items")
+    let hit = app.rect(items.child("queued-first").child("title"))
+    let x = hit.x + hit.w * 0.5
+    let y = hit.y + hit.h * 0.5
+    driver.input(mut app, .Down { x, y })
+    driver.input(mut app, .Up { x, y })
+    let request = take_queue_request(driver.requests)
+    assert request.item == "first" && request.action == "open"
+    assert !can_pick(app.state, .Some(0))
+}
+
+priv fn QueueEditDriver.first_files(driver: QueueEditDriver, mut app: ComposerSample) {
+    driver.select_first(mut app)
+    driver.reply(mut app, Reply {
+        route: "@queue", ok: true, ticket: "offer", queue_text: "Contrast"
+        queue_files: [SelectedFile { id: "kept-first-v1-0", name: "notes.txt" }]
+    })
+    assert can_pick(app.state, .Some(0))
+    assert app.state.drafts[0].field.files == ["kept-first-v1-0"]
+    expect_queue_editor(app, "Contrast")
+}
+
+test "queued attachments load even with a complete preview and removing the last sends an explicit empty list" {
+    let app = queued_attachment_scene()
+    let driver = QueueEditDriver {}
+    defer close_queue_edit_input(move driver)
+    driver.first_files(mut app)
+    let tile = center_id().child("draft-0").child("card").child("content").child("attachments").child("kept-first-v1-0")
+    let remove = tile.child("actions").child("remove").child("button")
+    let box = app.rect(remove)
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    driver.input(mut app, .Move { x, y })
+    assert app.scene.a11y.speak(remove).contains("Remove notes.txt")
+    driver.input(mut app, .Down { x, y })
+    driver.input(mut app, .Up { x, y })
+    assert app.state.drafts[0].field.files.is_empty()
+    assert app.state.attachments.release.is_empty() && unsaved_queue_edit(app.state, "first")
+    assert !can_open_queue(app.state, 0, "second")
+    driver.finish(mut app, .Enter)
+    let save = take_queue_request(driver.requests)
+    assert save.action == "edit" && save.text == .Some("Contrast")
+    assert save.files is .Some(ids) && ids.is_empty()
+    driver.reply(mut app, Reply { route: "@queue", ok: true, ticket: "offer", queue_version: "first-v2" })
+    expect_original_queue_draft(app)
+    assert app.state.attachments.cards.len() == 1 && app.state.attachments.release.is_empty()
+}
+
+test "queued attachments route picker through the editing composer and cancel restores the stashed file" {
+    let app = queued_attachment_scene()
+    let driver = QueueEditDriver {}
+    defer close_queue_edit_input(move driver)
+    driver.first_files(mut app)
+    let trigger = attachment_anchor(.Some(0)).child("button")
+    driver.input(mut app, .Activate { id: trigger })
+    assert app.state.menu == .Attach && app.state.picker.anchor is .Some
+    driver.input(mut app, .Key { key: .Down })
+    driver.input(mut app, .Key { key: .Enter })
+    assert app.state.attachments.batch is .Some(batch) && batch.target == .Some(0)
+    let cmds = ui.Cmds.new<Msg>()
+    let target = queue_test_target(app.state, "first")
+    let revision = app.state.drafts[0].field.revision()
+    queue_command(mut app.state, move target, .Cancel { revision }, mut cmds)
+    assert app.state.drafts[0].editing is .Some && !can_pick(app.state, .Some(0))
+    provide { ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/documents/new.txt"]))
+        pick_files(mut app.state)
+    }
+    app.state.attachments.pending = true
+    let file = SelectedFile { id: "added", name: "new.txt" }
+    staged_result(mut app.state, Reply { route: "@stage", ok: true, asset: .Some(move file) })
+    assert app.state.drafts[0].field.files == ["kept-first-v1-0", "added"]
+    assert app.state.drafts[0].field.revision() != revision
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    driver.finish(mut app, .Escape)
+    expect_original_queue_draft(app)
+    assert app.state.attachments.cards.len() == 1
+    assert app.state.attachments.cards[0].file.id == "draft-file"
+    assert app.state.attachments.release.is_empty() && app.state.attachments.retiring
+    let .Ok(line) = driver.requests.try_recv() else { assert false; return }
+    assert line.starts_with("@stage:")
+    let .Ok(action) = try std.json.decode<StageCommand>(line[7..line.len()]) else { assert false; return }
+    assert action.release == "added" && action.path.is_empty()
+    assert driver.requests.try_recv() is .Err
+}
+
+test "queued attachments reject incomplete or replaced file lists while preserving typed text" {
+    for id in ["", "kept-second-v1-0", "kept-first-v2-0", "kept-first-v1-1", "draft-file"] {
+        let app = queued_attachment_scene()
+        let driver = QueueEditDriver {}
+        defer close_queue_edit_input(move driver)
+        driver.select_first(mut app)
+        driver.input(mut app, .Commit { text: "typed" })
+        let reply = Reply { route: "@queue", ok: true, ticket: "offer", queue_text: "Contrast" }
+        if !id.is_empty() { reply.queue_files = [SelectedFile { id: id.clone(), name: "notes.txt" }] }
+        driver.reply(mut app, move reply)
+        assert app.state.drafts[0].editing is .None
+        assert app.state.drafts[0].field.value() == "typed\nKeep this!"
+        assert app.state.drafts[0].field.files == ["draft-file"]
+        assert app.state.attachments.cards.len() == 1 && app.state.attachments.release.is_empty()
+    }
+}
+
+priv fn tracked_queue_edit() -> State {
+    let s = queue_edit_state()
+    s.attachments.enabled = true
+    s.attachments.cards.push(Attachment { file: SelectedFile { id: "previous", name: "sample.md" } })
+    let request = Submission { session: "chat", ticket: "first", text: "Contrast", files: ["previous"], retry: false, delivery: "queue" }
+    s.drafts[0].queued.push(Outgoing { request: move request, progress: .Accepted, delivered: "queued" })
+    begin_queue_test_edit(mut s, "first", "Contrast")
+    move s
+}
+
+test "queued attachments preserve the original while a replacement is awaiting acceptance" {
+    for success in [false, true] {
+        let s = tracked_queue_edit()
+        let driver = QueueEditDriver {}
+        defer close_queue_edit_input(move driver)
+        let cmds = ui.Cmds.new<Msg>()
+        let old = s.drafts[0].field.revision()
+        remove_attachment(mut s, .Some(0), "kept-first-v1-0", mut cmds)
+        assert s.attachments.release.is_empty()
+        assert attach_card(mut s, .Some(0), SelectedFile { id: "extra", name: "sample.md" })
+        let stale = queue_test_target(s, "first")
+        queue_command(mut s, move stale, .Save { revision: old }, mut cmds)
+        assert s.queue_job is .None
+        let revision = s.drafts[0].field.revision()
+        let save = queue_test_target(s, "first")
+        queue_command(mut s, move save, .Save { revision }, mut cmds)
+        assert start_queue(mut s, driver.requests, mut cmds)
+        let change = take_queue_request(driver.requests)
+        assert change.action == "edit" && change.text == .Some("Contrast")
+        assert change.files is .Some(ids) && ids == ["extra"]
+        assert !can_pick(s, .Some(0))
+        remove_attachment(mut s, .Some(0), "extra", mut cmds)
+        assert s.drafts[0].field.files == ["extra"] && s.attachments.release.is_empty()
+        assert s.drafts[0].queued[0].request.files == ["previous"]
+        let ack = Reply { route: "@queue", ok: success, ticket: "offer", queue_version: "next", queue_owned: true, reason: "busy" }
+        assert driver.replies.try_send(move ack) is .Ok
+        let _ = drain_queue(mut s, driver.replies, true, mut cmds)
+        if success {
+            assert s.drafts[0].editing is .None && s.drafts[0].field.files == ["draft-file"]
+            assert s.drafts[0].queued[0].request.files == ["extra"]
+            assert s.attachments.release == ["previous"]
+        } else {
+            assert s.drafts[0].editing is .Some && s.drafts[0].field.files == ["extra"]
+            assert s.drafts[0].queued[0].request.files == ["previous"]
+            assert s.attachments.release.is_empty()
+        }
+        assert card_index(s.attachments, "extra") is .Some
+    }
+}
+
+test "queued attachments follow a saved revision without erasing edits typed in flight" {
+    let s = tracked_queue_edit()
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "second", name: "sample.md" })
+    let driver = QueueEditDriver {}
+    defer close_queue_edit_input(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    let target = queue_test_target(s, "first")
+    let revision = s.drafts[0].field.revision()
+    queue_command(mut s, move target, .Save { revision }, mut cmds)
+    assert start_queue(mut s, driver.requests, mut cmds)
+    let sent = take_queue_request(driver.requests)
+    assert sent.files is .Some(ids) && ids == ["kept-first-v1-0", "second"]
+    s.drafts[0].field.insert(" again")
+    assert driver.replies.try_send(Reply { route: "@queue", ok: true, ticket: "offer", queue_version: "next", queue_owned: true }) is .Ok
+    let _ = drain_queue(mut s, driver.replies, true, mut cmds)
+    assert s.drafts[0].queued[0].request.files == ["previous", "second"]
+    assert s.drafts[0].field.value() == "Contrast again"
+    assert s.drafts[0].field.files == ["kept-next-0", "second"]
+    assert s.drafts[0].editing is .Some(edit) && edit.same_files(s.drafts[0].field)
+    assert s.attachments.release.is_empty() && s.attachments.cards.len() == 3
+    let .Some(saved) = s.drafts[0].editing else { assert false; return }
+    assert saved.submitted_files(s.drafts[0].field) == ["kept-next-0", "kept-next-1"]
+    assert staged_queue_files(s.attachments, s.drafts[0].field) == ["second"]
+    finish_queue_edit(mut s, 0, false, mut cmds)
+    assert s.attachments.cards.len() == 2 && s.attachments.release.is_empty()
+    assert s.drafts[0].field.value() == "Keep this draft"
+}
+
+test "queued attachments stop at ten combined files and keep only local additions on a conflict" {
+    let s = tracked_queue_edit()
+    for j in 0..9 {
+        assert can_pick(s, .Some(0))
+        assert attach_card(mut s, .Some(0), SelectedFile { id: "extra-${j}", name: "sample.txt" })
+    }
+    assert !can_pick(s, .Some(0))
+    assert !attach_card(mut s, .Some(0), SelectedFile { id: "last", name: "last.txt" })
+    let page = queue_scene_page("new-ticket")
+    page.queue_edits[0].version = "changed"
+    s.reader.reply = .Some(move page)
+    let target = queue_test_target(s, "first")
+    let revision = s.drafts[0].field.revision()
+    let cmds = ui.Cmds.new<Msg>()
+    queue_command(mut s, move target, .Keep { revision }, mut cmds)
+    assert s.drafts[0].editing is .None
+    assert s.drafts[0].field.value() == "Contrast\nKeep this draft"
+    assert s.drafts[0].field.files.len() == 10 && s.drafts[0].field.files[9] == "draft-file"
+    for i in 0..9 { assert s.drafts[0].field.files[i] == "extra-${i}" }
+    assert s.drafts[0].queued[0].request.files == ["previous"]
+    assert card_index(s.attachments, "kept-first-v1-0") is .None && s.attachments.release.is_empty()
+}
+
+test "queued attachments never transfer another window's file to a local recovery draft" {
+    let s = tracked_queue_edit()
+    let cmds = ui.Cmds.new<Msg>()
+    let .Some(edit) = s.drafts[0].editing else { assert false; return }
+    let job = QueueTransfer {
+        generation: s.generation
+        revision: s.drafts[0].field.revision()
+        request: QueueRequest { session: "chat", ticket: "offer", item: edit.item.clone(), action: "edit", text: .Some("Updated") }
+    }
+    let result = Reply { route: "@queue", ok: true, ticket: "offer", queue_version: "new" }
+    saved_queue_edit(mut s, 0, job, result, mut cmds)
+    assert s.drafts[0].editing is .None
+    assert s.drafts[0].queued[0].request.text == "Contrast"
+    assert s.drafts[0].queued[0].request.files == ["previous"]
+    assert s.attachments.release.is_empty()
+}
+
+test "queued attachments can finish staging behind a different pane's save" {
+    let s = tracked_queue_edit()
+    s.attachments.batch = .Some(FileBatch { target: .Some(0), choose: false, paths: ["added"] })
+    s.attachments.pending = true
+    s.queue_job = .Some(QueueTransfer {
+        generation: s.generation
+        request: QueueRequest { session: "other", ticket: "offer", item: "second", action: "edit", text: .Some("Updated") }
+    })
+    staged_result(mut s, Reply { route: "@stage", ok: true, asset: .Some(SelectedFile { id: "added", name: "other.txt" }) })
+    assert s.drafts[0].field.files == ["kept-first-v1-0", "added"]
+    assert s.attachments.release.is_empty()
+    assert s.attachments.batch is .None && !s.attachments.pending
+}
+
+test "queued attachments are released once for acknowledged removal before admission" {
+    for uncertain in [false, true] {
+        let s = find_fixture(queue_scene_page())
+        s.attachments.cards.push(Attachment { file: SelectedFile { id: "original", name: "one.png" } })
+        let request = Submission { session: "chat", ticket: "first", text: "Contrast", files: ["original"], retry: false, delivery: "queue" }
+        s.drafts[0].delivery = .Some(Outgoing { request: move request, progress: if uncertain { .Unknown } else { .Accepted } })
+        let page = queue_scene_page("fresh")
+        page.receipts = [QueueReceipt { ticket: "first", result: "removed" }]
+        assert !confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+        assert s.drafts[0].delivery is .Some && s.attachments.release.is_empty()
+        let _ = page.prompts.remove(1) catch { NotFound {} => { assert false; return } }
+        assert confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+        assert !confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+        assert s.drafts[0].delivery is .None && s.attachments.release == ["original"]
+    }
+}
+
+priv fn local_queue_photo(owned: bool) -> State {
+    let s = queue_edit_state()
+    s.attachments.enabled = true
+    let sample = SelectedFile { id: "local", name: "test.png", width: 32, height: 32 }
+    s.attachments.cards.push(Attachment { file: move sample, image: ui.ImageId { raw: 98u32 } })
+    let request = Submission { session: "chat", ticket: "first", text: "Contrast", files: ["local"], retry: false, delivery: "queue" }
+    s.drafts[0].queued.push(Outgoing { request: move request, progress: .Accepted, delivered: "queued" })
+    let cmds = ui.Cmds.new<Msg>()
+    assert begin_queue_edit(mut s, 0, "first", mut cmds)
+    let reply = Reply {
+        route: "@queue", ok: true, ticket: "offer", queue_text: "Contrast", queue_owned: owned
+        queue_files: [SelectedFile { id: "kept-first-v1-0", name: "test.png", picture: true }]
+    }
+    let job = QueueTransfer {
+        generation: s.generation
+        request: QueueRequest { session: "chat", ticket: "offer", item: "first", action: "open" }
+    }
+    receive_queue_edit(mut s, 0, job, reply, mut cmds)
+    assert s.drafts[0].editing is .Some(edit) && edit.same_files(s.drafts[0].field)
+    move s
+}
+
+test "queued attachments share verified photos until both chat and editor have finished" {
+    for keep in [true, false] {
+        let s = local_queue_photo(true)
+        assert s.drafts[0].field.files == ["local"] && s.attachments.cards[0].owners == 2
+        assert s.attachments.cards.len() == 1 && has_picture(s.attachments.cards[0])
+        let page = Reply {
+            route: "chat", ok: true, receipts: [QueueReceipt { ticket: "first", result: "confirmed" }]
+            lines: [Line { user: true, outgoing: "first", text: "Contrast", files: [ChatFile { id: "server", name: "test.png", image: true }] }]
+        }
+        let _ = confirm_prompt(mut s.drafts[0], mut s.attachments, page)
+        assert s.drafts[0].queued.is_empty() && s.attachments.sent.is_empty()
+        assert s.attachments.cards[0].image.raw == 98u32 && s.attachments.cards[0].owners == 1
+        let cmds = ui.Cmds.new<Msg>()
+        finish_queue_edit(mut s, 0, keep, mut cmds)
+        if keep {
+            assert s.drafts[0].field.files == ["local", "draft-file"]
+            assert s.attachments.release.is_empty()
+            remove_attachment(mut s, .Some(0), "local", mut cmds)
+        }
+        assert s.drafts[0].field.files == ["draft-file"] && s.attachments.cards.is_empty()
+        assert s.attachments.release == ["local"] && s.attachments.textures.len() == 1
+        assert s.attachments.textures[0].raw == 98u32
+    }
+}
+
+test "queued attachments always send retained tokens even when the editor shows local photos" {
+    let s = local_queue_photo(true)
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "second", name: "extra.txt" })
+    let .Some(edit) = s.drafts[0].editing else { assert false; return }
+    assert edit.submitted_files(s.drafts[0].field) == ["kept-first-v1-0", "second"]
+    let cmds = ui.Cmds.new<Msg>()
+    remove_attachment(mut s, .Some(0), "local", mut cmds)
+    assert s.attachments.cards[0].owners == 1 && s.attachments.cards[0].image.raw == 98u32
+    finish_queue_edit(mut s, 0, false, mut cmds)
+    assert s.attachments.release == ["second"] && s.attachments.textures.is_empty()
+    assert s.drafts[0].queued[0].request.files == ["local"]
+}
+
+test "queued attachments never preview another window's replacement using a same-name local photo" {
+    let s = local_queue_photo(false)
+    assert s.drafts[0].field.files == ["kept-first-v1-0"]
+    assert s.attachments.cards.len() == 2 && s.attachments.cards[0].owners == 1
+    assert s.attachments.cards[1].file.picture && !has_picture(s.attachments.cards[1])
+    let cmds = ui.Cmds.new<Msg>()
+    finish_queue_edit(mut s, 0, true, mut cmds)
+    assert s.drafts[0].field.files == ["draft-file"]
+    assert s.attachments.cards.len() == 1 && s.attachments.release.is_empty()
+}

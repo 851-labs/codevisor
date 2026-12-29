@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json) struct SelectedFile {
     id: str
     name: str
+    picture: bool = false
     width: u64 = 0
     height: u64 = 0
     rgba: str = ""
@@ -10,6 +11,8 @@ namespace codevisor
 
 struct Attachment {
     sample: bool = false
+    retained: bool = false
+    owners: u64 = 1
     file: SelectedFile
     image: ui.ImageId = ui.ImageId.none()
 }
@@ -54,7 +57,7 @@ fn preparing_files(s: State, target: Option<u64>) -> bool {
 }
 
 fn can_pick(s: State, target: Option<u64>) -> bool {
-    if browsing(s) || editing_queue(s, target) { return false }
+    if browsing(s) || queue_files_locked(s, target) { return false }
     let allowed = if s.demonstration { !s.bots } else { s.attachments.enabled }
     allowed && s.attachments.batch is .None && s.menu == .Closed &&
         editable(s, target, .None) && file_count(s, target) < 10
@@ -76,12 +79,13 @@ fn choose_files(mut s: State, target: Option<u64>, images: bool) {
 }
 
 fn attach_card(mut s: State, target: Option<u64>, move file: SelectedFile) -> bool {
-    if browsing(s) || editing_queue(s, target) { return false }
+    if browsing(s) || queue_files_locked(s, target) { return false }
     if file.id.is_empty() || file.name.is_empty() || file_count(s, target) >= 10 { return false }
     for item in s.attachments.cards {
         if item.file.id == file.id { return false }
     }
     if target is .Some(i) {
+        if s.drafts[i].editing is .Some { s.drafts[i].field.epoch += 1 }
         s.drafts[i].field.files.push(file.id.clone())
     } else {
         s.draft.files.push(file.id.clone())
@@ -93,11 +97,12 @@ fn attach_card(mut s: State, target: Option<u64>, move file: SelectedFile) -> bo
 fn free_attachment(mut tray: Attachments, id: str) {
     for i in 0..tray.cards.len() {
         if tray.cards[i].file.id != id { continue }
+        if tray.cards[i].owners > 1 { tray.cards[i].owners -= 1; return }
         let image = tray.cards[i].image
         if !image.is_none() { tray.textures.push(image) }
-        let sample = tray.cards[i].sample
+        let staged = !tray.cards[i].sample && !tray.cards[i].retained
         let _ = tray.cards.remove(i) ?? Attachment { file: SelectedFile { id: "", name: "" } }
-        if !sample { tray.release.push(id.clone()) }
+        if staged { tray.release.push(id.clone()) }
         return
     }
 }
@@ -121,17 +126,19 @@ fn take_attachment(mut field: Prompt, id: str) -> bool {
 }
 
 fn remove_attachment(mut s: State, target: Option<u64>, id: str, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || !editable(s, target, .None) { return }
+    if s.menu != .Closed || queue_files_locked(s, target) || !editable(s, target, .None) { return }
     let removed = if target is .Some(i) {
         take_attachment(mut s.drafts[i].field, id)
     } else { take_attachment(mut s.draft, id) }
     if removed {
+        if target is .Some(i) && s.drafts[i].editing is .Some { s.drafts[i].field.epoch += 1 }
         free_attachment(mut s.attachments, id)
         cmds.focus(draft_id(target))
     }
 }
 
 fn restorable(field: Prompt, text: str, files: Vec<str>) -> bool {
+    for id in files { if field.files.contains(id) { return false } }
     let gap: u64 = if text.is_empty() || field.doc.len() == 0 { 0 } else { 1 }
     text.len() + gap + field.doc.len() <= 65536 && field.files.len() + files.len() <= 10
 }

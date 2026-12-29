@@ -21,10 +21,15 @@ priv fn begin_queue_test_edit(mut s: State, id: str, source: str) {
     let request = take_queue_request(requests)
     assert request.action == "open" && request.item == id && request.text is .None
     let result = Reply { route: "@queue", ok: true, ticket: "offer", queue_text: source.clone() }
+    if id == "first" {
+        result.queue_files = [SelectedFile { id: "kept-first-v1-0", name: "Sample.md" }]
+    }
     assert replies.try_send(move result) is .Ok
     read_views(mut s, requests, replies, true, mut cmds)
     assert s.drafts[0].editing is .Some(edit) && edit.item == id
-    assert s.drafts[0].field.value() == source && s.drafts[0].field.files.is_empty()
+    assert s.drafts[0].field.value() == source
+    if id == "first" { assert s.drafts[0].field.files == ["kept-first-v1-0"] }
+    else { assert s.drafts[0].field.files.is_empty() }
     assert !ready_prompt(s, 0)
 }
 

@@ -293,7 +293,9 @@ Choose **Stop** to interrupt a verified local turn. Your draft stays in place an
 
 In a verified interactive chat, drag a queued message onto another one to reorder them. Drop outside the list or press Escape to cancel. With a row focused, use ⌘↑ or ⌘↓ to move it one place. **Send Now** is available when the agent supports steering or the message is waiting on a tool. **Remove** withdraws a message.
 
-Click a queued message to edit its plain text. Return or the checkmark saves. Escape cancels. Blood keeps the original composer draft, selection and attachments aside until you finish editing. Queued attachments stay with the message. If another client changes the message, choose **Keep text in draft** to put your edits before your other draft. The service can begin processing a message while a change is in flight. If the result is uncertain, check the chat before trying again.
+Click a queued message to edit its text and attachments. Remove files with the × on each card, choose **+** to add files, or paste an image. Return or the checkmark saves. Escape cancels. Blood restores your previous draft, selection and attachments. If you keep typing during a save, your newer edits stay open.
+
+If another client changes the message, use the down arrow to put your edits before your previous draft. Blood can keep files it still has locally. Files available only on the server stay with the queued message. The service can begin processing a message while a change is in flight. If the result is uncertain, check the chat before trying again.
 
 With `--live`, Create registers the bot on this worktree’s local server without adding project access. The server can start a greeting immediately. If the reply is lost, keep the form open and choose Check Again. Blood checks the original bot ID, model settings and account without submitting another creation request. Closing the form ends recovery and does not undo a creation that already reached the server.
 
@@ -301,7 +303,7 @@ In Bots, choose an active local bot with an established session. The compact Mes
 
 If a receipt is lost, Retry checks conversation history, session detail and queued messages before resubmitting the original request. A changed destination or a gap in the available history can prevent retry. Pending requests and drafts are kept in memory only.
 
-Choose **+ → Files** to attach up to ten files, or **Photos** to filter the system file picker for images. A message can contain files alone. The client holds a temporary copy of each selection until you remove it, delivery is confirmed or the app closes. Uploads require **Connect and Allow Changes** or a live development connection and an explicit send. Retrying uses verified upload receipts from this run. The upload includes the file name and contents. The selected folder path stays local. Both clients shorten uploaded names over 210 UTF-8 bytes to leave room for server processing.
+Choose **+ → Files** to attach up to ten files, or **Photos** to filter the system file picker for images. A message can contain files alone. The client holds a temporary copy of each selection until you remove it, delivery is confirmed or the app closes. Uploads require **Connect and Allow Changes** or a live development connection and an explicit send or queue edit. Retrying uses verified upload receipts from this run. The upload includes the file name and contents. The selected folder path stays local. Both clients shorten uploaded names over 210 UTF-8 bytes to leave room for server processing.
 
 Use `--attachment <path>` on a worktree run or frame to open with a file already attached. Repeat it for more files. Frames accept up to 32 MiB per file and never upload. Add `--opening` to a New Chat frame with `--harness` and `--model` to inspect pending messages. Add `--lightbox` with an attached image to inspect the image viewer. The output includes the image and its filename.
 

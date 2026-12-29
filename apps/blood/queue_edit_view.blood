@@ -7,7 +7,7 @@ fn editing_item(s: State, id: str) -> bool {
 
 fn unsaved_queue_edit(s: State, id: str) -> bool {
     s.active_draft is .Some(i) && i < s.drafts.len() &&
-        s.drafts[i].editing is .Some(edit) && edit.item == id && edit.source != s.drafts[i].field.value()
+        s.drafts[i].editing is .Some(edit) && edit.item == id && edit.changed(s.drafts[i].field)
 }
 
 priv fn queue_edit_submit(s: State, edit: QueueEdit, i: u64) -> bool {
@@ -24,7 +24,7 @@ priv fn queue_edit_message(s: State, edit: QueueEdit, i: u64, move operation: Qu
 }
 
 fn queue_edit_keys(s: State, edit: QueueEdit, i: u64, mut v: ui.View<Msg>) {
-    if s.queue_job is .Some { return }
+    if s.queue_job is .Some || preparing_files(s, .Some(i)) { return }
     let revision = s.drafts[i].field.revision()
     if queue_edit_submit(s, edit, i) {
         v.on_key(.Enter, ui.Mods {}, queue_edit_message(s, edit, i, .Save { revision }))
@@ -41,15 +41,24 @@ priv fn conflict(s: State, edit: QueueEdit) -> bool {
 
 fn queue_edit_controls(s: State, edit: QueueEdit, i: u64, room: f32, passive: bool, mut v: ui.View<Msg>) {
     let revision = s.drafts[i].field.revision()
-    let idle = !passive && s.queue_job is .None
+    let idle = !passive && s.queue_job is .None && !preparing_files(s, .Some(i))
     let keep = idle && conflict(s, edit)
-    let available = ui.nonneg_f32(room - 2.0 * TOOL_BUTTON - 4.0)
+    let attach = !passive && s.attachments.enabled && room >= 3.0 * TOOL_BUTTON + 12.0 && !keep
+    let reserved = if attach { TOOL_BUTTON + 8.0 } else { 0.0f32 }
+    let available = ui.nonneg_f32(room - 2.0 * TOOL_BUTTON - 4.0 - reserved)
+    let files = s.drafts[i].field.files.len()
     v.row("tools", ui.Box { h: .Fixed(TOOL_BUTTON), align: .Center }) { mut v =>
+        if attach {
+            pick_control(s, mut v)
+            v.spacer("after-attach", .Fixed(8.0), .Fill)
+        }
         if available > 30.0 {
             if !passive && !composer_warning(s).is_empty() { show_composer_notice(s, .Warning, available - 8.0, mut v) }
             else {
-                let status = if edit.loading { "Loading message…" } else if keep { "Queue changed" } else if s.drafts[i].field.doc.len() > 8192 { "Over 8 KiB" }
-                    else if edit.files == 1 { "Editing · 1 file" } else if edit.files > 1 { "Editing · ${edit.files} files" }
+                let status = if edit.loading { "Loading message…" }
+                    else if keep && files > 0 && staged_queue_files(s.attachments, s.drafts[i].field).len() < files { "Queue changed · Only local files can be kept" }
+                    else if keep { "Queue changed" } else if s.drafts[i].field.doc.len() > 8192 { "Over 8 KiB" }
+                    else if files == 1 { "Editing · 1 file" } else if files > 1 { "Editing · ${files} files" }
                     else { "Editing queued message" }
                 single_line(mut v, "editing", status, 11.0, available - 8.0, s.colors.muted)
             }
@@ -60,7 +69,10 @@ fn queue_edit_controls(s: State, edit: QueueEdit, i: u64, room: f32, passive: bo
         v.spacer("between", .Fixed(4.0), .Fill)
         if keep {
             let action = queue_edit_message(s, edit, i, .Keep { revision })
-            composer_submit(s, "keep", "Keep text in draft", "arrow.down.to.line", .Enabled, move action, mut v)
+            let local = !staged_queue_files(s.attachments, s.drafts[i].field).is_empty()
+            let label = if local { "Keep changes and local files in draft" } else { "Keep text in draft" }
+            let enabled = local || s.drafts[i].field.doc.len() > 0
+            composer_submit(s, "keep", label, "arrow.down.to.line", if enabled { .Enabled } else { .Disabled }, move action, mut v)
         } else {
             let action = queue_edit_message(s, edit, i, .Save { revision })
             let state = if idle && queue_edit_submit(s, edit, i) { SubmitStyle.Enabled } else { SubmitStyle.Disabled }

@@ -94,7 +94,8 @@ test("a local edit is confirmed when the revised message reaches history", posix
     route: "@queue",
     ok: true,
     ticket,
-    queue_version: fresh.queue_edits[0].version
+    queue_version: fresh.queue_edits[0].version,
+    queue_owned: true
   })
   assert.notEqual(fresh.queue_action, ticket)
   assert.match(fresh.queue_ticket, /^\S+$/)

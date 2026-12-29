@@ -294,7 +294,7 @@ function userFiles(item) {
   }))
 }
 
-function safeFileName(file) {
+export function safeFileName(file) {
   const { name } = file
   return (
     publicSource(file, "user") &&

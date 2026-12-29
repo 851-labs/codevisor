@@ -152,10 +152,15 @@ export class Delivery {
     return confirmed
   }
 
-  queueChanged(route, plan, result) {
-    if (plan.row) this.#queued.changed(route, plan, result)
+  ownsQueued(route, row, page) {
+    return this.#queued.owns(route, row, page)
+  }
+
+  queueChanged(route, plan, result, page) {
+    const owned = plan.row && this.#queued.changed(route, plan, result, page)
     const entry = this.#latest.get(route.id)
     if (entry?.turn && !entry.working && !entry.body) this.#latest.delete(route.id)
+    return owned
   }
 
   receipts(route, page) {

@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv struct QueueEditDriver {
+struct QueueEditDriver {
     requests: std.sync.Channel<str> = std.sync.Channel.new<str>(2)
     replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
 }
@@ -79,7 +79,7 @@ priv fn close_queue_edit_input(move driver: QueueEditDriver) {
     std.sync.Channel.release(move driver.replies)
 }
 
-priv fn QueueEditDriver.input(driver: QueueEditDriver, mut app: ComposerSample, event: ui.Input) {
+fn QueueEditDriver.input(driver: QueueEditDriver, mut app: ComposerSample, event: ui.Input) {
     walkthrough_input(mut app.state, mut app.scene, event, driver.requests, driver.replies)
     picker_step(mut app.state, mut app.scene, mut app.shell)
 }
@@ -91,7 +91,7 @@ priv fn QueueEditDriver.replace_text(driver: QueueEditDriver, mut app: ComposerS
     assert driver.requests.try_recv() is .Err
 }
 
-priv fn QueueEditDriver.finish(driver: QueueEditDriver, mut app: ComposerSample, key: ui.KeyIn) {
+fn QueueEditDriver.finish(driver: QueueEditDriver, mut app: ComposerSample, key: ui.KeyIn) {
     let focused = app.scene.focused()
     app.scene.input_with(mut app.state, .Key { key }, draw, |mut s, move msg, move cmds| {
         assert !(msg is .Submit)
@@ -104,7 +104,7 @@ priv fn QueueEditDriver.finish(driver: QueueEditDriver, mut app: ComposerSample,
     assert app.state.flight is .None && app.state.drafts[0].delivery is .None
 }
 
-priv fn QueueEditDriver.reply(driver: QueueEditDriver, mut app: ComposerSample, move reply: Reply) {
+fn QueueEditDriver.reply(driver: QueueEditDriver, mut app: ComposerSample, move reply: Reply) {
     assert driver.replies.try_send(move reply) is .Ok
     let focused = app.scene.focused()
     ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move msg, move cmds| {

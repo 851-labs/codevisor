@@ -166,7 +166,7 @@ export function liveActions({
   registry.bind(archive, launcher)
   view.launch = launcher.ticket
   const questions = questionActions({ routes, delivery, check, post })
-  const queue = queueActions({ routes, delivery, check, verify, write, supportsSteering })
+  const queue = queueActions({ routes, delivery, check, verify, write, supportsSteering, files })
   return {
     delivery,
     questions,

@@ -42,7 +42,7 @@ priv fn stage_paths(mut s: State, target: Option<u64>, paths: [str]) {
 }
 
 fn paste_attachments(mut s: State, line: DraftLine, images: std.sync.Channel<Vec<u8>>) -> bool needs { ui.desktop.Host } {
-    if editing_queue(s, line.target) || s.demonstration || !s.attachments.enabled || browsing(s) || s.menu != .Closed || !active_line(s, line) { return false }
+    if queue_files_locked(s, line.target) || s.demonstration || !s.attachments.enabled || browsing(s) || s.menu != .Closed || !active_line(s, line) { return false }
     let paths = ui.desktop.clipboard_read_files() ?? Vec.new<str>()
     let bytes = if paths.is_empty() { ui.desktop.clipboard_read_png() ?? .None } else { Option<Vec<u8>>.None }
     if paths.is_empty() && bytes is .None { return false }
