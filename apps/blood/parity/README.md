@@ -4,7 +4,9 @@
 
 The paths in [mark_art.blood](../mark_art.blood) are original Codevisor drawings. The names also serve as aliases for existing server, bot and settings values. Rendering uses the same geometry on Windows and macOS, including native Mac menus and the status item. Full-color file artwork, provider logos, system file previews and bot portraits have their own image loaders.
 
-Draw on a 24-unit square. Keep the center of mass near the middle and leave room for the heaviest stroke. Use the clipped lower-right corner on larger silhouettes, soft bends and round stroke ends. Preserve recognizable negative space at small sizes. Keep text labels and hit targets separate from the ink.
+Draw on a 24-unit square. Keep the center of mass near the middle and leave room for the heaviest stroke. Use tangent curves, rounded terminals and consistent corner radii. Use `R` for a rounded frame. Its straight edges meet quarter circles without doubled round caps. Keep text labels and hit targets separate from the ink.
+
+Check at 12 points as well as display size, on light and dark backgrounds at 1× and 2×. The renderer gives fine strokes slightly more weight at small sizes. On Metal the app reserves bit 32 in the pinned SDK's stroke flags to apply a one-pixel coverage falloff and text-like contrast to icon strokes. Recheck that bit and the shader anchors before updating the SDK. The other renderers use the same artwork and weight with their own edge coverage.
 
 - [Shopify Polaris](https://github.com/Shopify/polaris-react-archive/blob/main/polaris.shopify.com/content/design/icons/creating-icons.mdx) informed the optical sizing of round and square forms.
 - [Uber Base Web](https://github.com/uber/baseweb/blob/main/src/icon/styled-components.ts) informed sizing and inheriting the surrounding component's color.

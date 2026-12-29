@@ -1,5 +1,7 @@
 namespace codevisor
 
+priv const MARK_COVERAGE: u32 = 32u32
+
 @derive(Copy) struct MarkStyle {
     points: f32
     primary: ui.Color
@@ -41,6 +43,7 @@ priv struct MarkGrid {
     horizontal: f32
     cos: f32
     sin: f32
+    angle: f32
     weight: f32
     stroke: ui.canvas.StrokeStyle
 }
@@ -48,14 +51,16 @@ priv struct MarkGrid {
 priv fn MarkGrid.new(bounds: ui.Rect, style: MarkStyle) -> MarkGrid {
     let side = std.num.min(bounds.w, bounds.h)
     let unit = std.num.min(style.points / 19.0, side / 24.0)
-    let grade: f32 = if style.light_on_dark { -0.18 } else { 0.0 }
-    let weight = std.num.clamp(style.strength + grade, 0.6, 1.65)
+    let grade: f32 = if style.light_on_dark { -0.12 } else { 0.0 }
+    let small = std.num.clamp(1.0 - unit, 0.0, 0.65)
+    let fine = std.num.clamp((1.26 - style.strength) / 0.26, 0.0, 1.0)
+    let weight = std.num.clamp(style.strength + grade + 0.18 * small * fine, 0.6, 1.65)
     MarkGrid {
         center: ui.canvas.Pt.new(bounds.w * 0.5, bounds.h * 0.5)
         unit, horizontal: if style.mirror { -unit } else { unit }
-        cos: std.f32.cos(style.radians), sin: std.f32.sin(style.radians)
+        cos: std.f32.cos(style.radians), sin: std.f32.sin(style.radians), angle: style.radians
         weight
-        stroke: ui.canvas.StrokeStyle { width: unit * 1.9 * weight, ink: style.primary, caps: ui.CAP_ROUND }
+        stroke: ui.canvas.StrokeStyle { width: unit * 1.9 * weight, ink: style.primary, caps: ui.CAP_ROUND | MARK_COVERAGE }
     }
 }
 
@@ -69,27 +74,25 @@ priv fn MarkGrid.box(g: MarkGrid, mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, 
     let right = x + w
     let bottom = y + h
     let r = std.num.min(radius, std.num.min(w, h) * 0.5)
-    let a = g.pt(x + r, y)
-    let b = g.pt(right - r, y)
-    let d = g.pt(right, y + r)
-    let e = g.pt(right, bottom - r)
-    let f = g.pt(right - r, bottom)
-    let k = g.pt(x + r, bottom)
-    let m = g.pt(x, bottom - r)
-    let n = g.pt(x, y + r)
+    let stroke = ui.canvas.StrokeStyle { caps: if r > 0.0 { MARK_COVERAGE } else { g.stroke.caps }, ..g.stroke }
     if w > 2.0 * r {
-        c.line(a, b, g.stroke)
-        c.line(f, k, g.stroke)
+        c.line(g.pt(x + r, y), g.pt(right - r, y), stroke)
+        c.line(g.pt(right - r, bottom), g.pt(x + r, bottom), stroke)
     }
     if h > 2.0 * r {
-        c.line(d, e, g.stroke)
-        c.line(m, n, g.stroke)
+        c.line(g.pt(right, y + r), g.pt(right, bottom - r), stroke)
+        c.line(g.pt(x, bottom - r), g.pt(x, y + r), stroke)
     }
     if r > 0.0 {
-        c.quad_bezier(b, g.pt(right, y), d, g.stroke)
-        c.quad_bezier(e, g.pt(right, bottom), f, g.stroke)
-        c.quad_bezier(k, g.pt(x, bottom), m, g.stroke)
-        c.quad_bezier(n, g.pt(x, y), a, g.stroke)
+        let near = if g.horizontal < 0.0 { right - r } else { x + r }
+        let far = if g.horizontal < 0.0 { x + r } else { right - r }
+        let turn = std.f32.PI * 0.5
+        let a = g.angle
+        let arc_radius = r * g.unit
+        c.arc(g.pt(far, y + r), arc_radius, a - turn, a, stroke)
+        c.arc(g.pt(far, bottom - r), arc_radius, a, a + turn, stroke)
+        c.arc(g.pt(near, bottom - r), arc_radius, a + turn, a + 2.0 * turn, stroke)
+        c.arc(g.pt(near, y + r), arc_radius, a - 2.0 * turn, a - turn, stroke)
     }
 }
 
@@ -107,7 +110,7 @@ priv fn MarkGrid.circle(g: MarkGrid, mut c: ui.canvas.Ctx, x: f32, y: f32, r: f3
     let radius = g.unit * r
     if filled {
         let side = radius * (1.0 + (g.weight - 1.0) * 0.45)
-        c.arc(center, 0.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: side * 2.0, ink: g.stroke.ink })
+        c.arc(center, 0.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: side * 2.0, ink: g.stroke.ink, caps: MARK_COVERAGE })
     } else {
         c.arc(center, radius, 0.0, 6.2831855, g.stroke)
     }

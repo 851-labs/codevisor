@@ -1,0 +1,242 @@
+namespace codevisor
+
+test "mark shapes overlapping bubbles keep opposite tails and an open rear bubble in bold" {
+    for name in ["bubble.left.and.bubble.right", "bubble.left.and.exclamationmark.bubble.right"] {
+        let pair = mark_probe(name, 3)
+        assert pair.covers(4.0, 16.5) && pair.covers(20.0, 21.5)
+        assert pair.covers(12.0, 2.7) && pair.covers(12.0, 6.8)
+        assert !pair.covers(12.0, 4.6) && !pair.covers(5.5, 10.0)
+        assert pair.covers(8.2, 14.0) && !pair.covers(12.0, 14.0)
+    }
+}
+
+test "mark shapes the front bubble keeps the alert stem and dot separate from each other and the frame" {
+    for weight in [0u8, 3u8] {
+        let plain = mark_probe("bubble.left.and.bubble.right", weight)
+        let alert = mark_probe("bubble.left.and.exclamationmark.bubble.right", weight)
+        for y in [6.8f32, 19.0f32] {
+            assert alert.covers(14.7, y) && plain.covers(14.7, y)
+        }
+        for y in [10.2f32, 12.2f32, 15.5f32] {
+            assert alert.covers(14.7, y) && !plain.covers(14.7, y)
+        }
+        for y in [8.6f32, 13.8f32, 17.2f32] { assert !alert.covers(14.7, y) }
+    }
+}
+
+test "mark shapes the bold unread badge clears both ends of the outline and preserves three distinct message dots" {
+    let plain = mark_probe("message", 3)
+    let unread = mark_probe("message.badge", 3)
+    for x in [7.5f32, 12.0f32, 16.5f32] {
+        assert plain.covers(x, 11.0) && unread.covers(x, 11.0)
+    }
+    for x in [5.1f32, 9.8f32, 14.2f32, 18.9f32] {
+        assert !plain.covers(x, 11.0) && !unread.covers(x, 11.0)
+    }
+    assert !plain.covers(19.5, 3.4) && unread.covers(19.5, 3.4)
+    assert plain.covers(14.4, 4.0) && !unread.covers(14.4, 4.0)
+    assert plain.covers(20.8, 8.5) && !unread.covers(20.8, 8.5)
+}
+
+test "mark shapes bold bells leave space around the clapper and notification dot" {
+    for name in ["bell", "bell.badge", "bell.badge.fill"] {
+        let bell = mark_probe(name, 3)
+        assert bell.covers(12.0, 16.0) && bell.covers(12.0, 20.6)
+        assert !bell.covers(10.5, 17.7) && !bell.covers(13.5, 17.7)
+        assert bell.covers(10.0, 10.0) == (name == "bell.badge.fill")
+        assert bell.covers(18.6, 5.3) == (name != "bell")
+        if name != "bell" {
+            assert !bell.covers(14.2, 5.3) && !bell.covers(18.6, 9.8)
+            assert !bell.covers(15.3, 8.6)
+        }
+    }
+}
+
+test "mark shapes regular and bold warning triangles keep the stem and dot cutouts separate" {
+    for weight in [0u8, 3u8] {
+        let warning = mark_probe("exclamationmark.triangle.fill", weight)
+        for y in [6.0f32, 14.4f32, 19.5f32] { assert warning.covers(12.0, y) }
+        for x in [10.0f32, 14.0f32] {
+            assert warning.covers(x, 10.5) && warning.covers(x, 16.8)
+        }
+        for y in [8.5f32, 12.8f32, 15.8f32, 17.8f32] { assert !warning.covers(12.0, y) }
+    }
+}
+
+test "mark shapes the bold approval hand separates four fingers and a thumb above a solid palm" {
+    let hand = mark_probe("hand.raised.fill", 3)
+    for x in [7.3f32, 11.7f32, 15.9f32, 20.3f32] { assert hand.covers(x, 9.0) }
+    for x in [9.4f32, 13.8f32, 18.1f32] {
+        assert !hand.covers(x - 0.4, 9.0) && !hand.covers(x + 0.4, 9.0)
+        assert hand.covers(x, 14.0)
+    }
+    assert hand.covers(3.6, 12.7) && !hand.covers(5.6, 11.8)
+}
+
+test "mark shapes the filled brain reverses the ink in the lobes and along the center seam" {
+    for weight in [0u8, 3u8] {
+        let outline = mark_probe("brain", weight)
+        let filled = mark_probe("brain.fill", weight)
+        for y in [6.5f32, 12.0f32, 17.5f32] {
+            for x in [8.0f32, 16.0f32] {
+                assert !outline.covers(x, y) && filled.covers(x, y)
+            }
+            for x in [11.5f32, 12.5f32] {
+                assert outline.covers(x, y) && !filled.covers(x, y)
+            }
+        }
+    }
+}
+
+test "mark shapes single sheets keep an open upper right fold and matching rounded bottom corners" {
+    for name in ["doc", "doc.text", "text.document", "doc.richtext"] {
+        let sheet = mark_probe(name, 3)
+        assert sheet.covers(16.5, 6.1) && !sheet.covers(18.6, 3.9)
+        assert sheet.covers(12.8, 6.5) && sheet.covers(16.5, 9.7)
+        assert !sheet.covers(14.8, 7.7)
+        assert sheet.covers(5.4, 20.1) && sheet.covers(18.6, 20.1)
+        assert !sheet.covers(4.0, 21.5) && !sheet.covers(20.0, 21.5)
+    }
+}
+
+test "mark shapes the filled folder keeps a clear slit below its tab and a solid pocket in bold" {
+    let folder = mark_probe("folder.fill", 3)
+    for x in [5.5f32, 9.0f32] {
+        assert folder.covers(x, 6.0) && folder.covers(x, 14.0)
+        assert !folder.covers(x, 9.0) && !folder.covers(x, 10.0)
+    }
+    assert folder.covers(15.0, 9.5) && folder.covers(15.0, 14.0)
+}
+
+test "mark shapes bold copy and media stacks leave both edges of the back sheet separate" {
+    let copy = mark_probe("doc.on.doc", 3)
+    assert copy.covers(3.5, 12.0) && copy.covers(7.9, 12.0)
+    assert !copy.covers(5.2, 12.0) && !copy.covers(6.2, 12.0)
+    assert copy.covers(12.0, 16.8) && !copy.covers(12.0, 19.0) && copy.covers(12.0, 21.2)
+
+    let photos = mark_probe("photo.on.rectangle", 3)
+    assert photos.covers(2.8, 12.0) && !photos.covers(5.0, 12.0) && photos.covers(7.2, 12.0)
+    assert photos.covers(12.0, 15.6) && photos.covers(12.0, 20.0)
+    assert !photos.covers(12.0, 17.3) && !photos.covers(12.0, 18.3)
+}
+
+test "mark shapes both bold gears keep eight distinct teeth around an open hub" {
+    for name in ["gearshape", "gearshape.fill"] {
+        let gear = mark_probe(name, 3)
+        let solid = name == "gearshape.fill"
+        assert !gear.covers(12.0, 12.0) && gear.covers(12.0, 8.5)
+        assert gear.covers(13.9, 7.4) == solid
+        for edge in [3.0f32, 21.0f32] {
+            assert gear.covers(edge, 12.0) && gear.covers(12.0, edge)
+        }
+        for x in [5.6f32, 18.4f32] {
+            assert gear.covers(x, 5.6) && gear.covers(x, 18.4)
+        }
+        for side in [3.8f32, 20.2f32] {
+            for gap in [8.6f32, 15.4f32] {
+                assert !gear.covers(side, gap) && !gear.covers(gap, side)
+            }
+        }
+    }
+}
+
+test "mark shapes bold paint wells clear the palette rim and leave the thumb notch open" {
+    let paint = mark_probe("paintpalette", 3)
+    assert paint.covers(12.0, 3.0) && !paint.covers(12.0, 5.0) && paint.covers(12.0, 7.2)
+    for y in [9.6f32, 14.4f32] { assert paint.covers(7.8, y) }
+    assert !paint.covers(6.2, 8.6) && !paint.covers(6.2, 15.4)
+    assert paint.covers(16.2, 9.6) && !paint.covers(17.8, 8.6)
+    assert paint.covers(13.6, 16.0) && !paint.covers(16.5, 16.0)
+}
+
+test "mark shapes bold puzzle pieces keep the two sockets open with room between their edges" {
+    for name in ["puzzlepiece.extension", "puzzlepiece.fill"] {
+        let piece = mark_probe(name, 3)
+        let solid = name == "puzzlepiece.fill"
+        assert !piece.covers(4.0, 14.0) && piece.covers(6.2, 14.0)
+        assert !piece.covers(10.0, 20.0) && piece.covers(10.0, 17.8)
+        assert piece.covers(6.9, 17.1) == solid
+    }
+}
+
+test "mark shapes the bold screwdriver clears both sides of the wrench and its jaw stays open" {
+    let tools = mark_probe("wrench.and.screwdriver", 3)
+    assert tools.covers(7.5, 7.5) && !tools.covers(9.1, 9.1)
+    assert tools.covers(15.2, 8.7) && !tools.covers(17.7, 6.3)
+    assert tools.covers(17.0, 12.3) && !tools.covers(17.0, 14.2)
+    assert tools.covers(16.8, 16.8) && !tools.covers(18.4, 18.4)
+}
+
+test "mark shapes the Mini slot and paired Studio ports stay distinct in bold" {
+    let mini = mark_probe("macmini", 3)
+    let studio = mark_probe("macstudio", 3)
+    assert mini.covers(8.8, 12.0) && mini.covers(17.0, 12.0)
+    assert studio.covers(7.0, 12.0) && studio.covers(10.8, 12.0)
+    assert !studio.covers(8.8, 12.0) && studio.covers(16.0, 12.0)
+    for x in [4.8f32, 12.8f32, 19.2f32] {
+        assert !mini.covers(x, 12.0) && !studio.covers(x, 12.0)
+    }
+}
+
+test "mark shapes bold server bays leave space around each light and vent and between the rails" {
+    let rack = mark_probe("server.rack", 3)
+    for x in [6.0f32, 12.0f32, 18.0f32] {
+        assert rack.covers(x, 10.0) && !rack.covers(x, 12.0) && rack.covers(x, 14.0)
+    }
+    for y in [6.3f32, 17.7f32] {
+        assert rack.covers(7.0, y) && !rack.covers(10.0, y) && rack.covers(15.0, y)
+        for x in [7.0f32, 15.0f32] {
+            assert !rack.covers(x, y - 1.8) && !rack.covers(x, y + 1.8)
+        }
+    }
+}
+
+test "mark shapes an open pull request points across a gap and a closed one stops below a separate cross" {
+    for weight in [0u8, 3u8] {
+        let open = mark_probe("git-pull-request", weight)
+        let closed = mark_probe("git-pull-request-closed", weight)
+        assert !open.covers(10.5, 7.1) && open.covers(12.4, 7.1)
+        assert open.covers(14.8, 5.0) && open.covers(14.8, 9.2)
+        assert !open.covers(16.1, 9.5) && open.covers(18.0, 9.5)
+
+        for x in [15.7f32, 20.7f32] {
+            assert closed.covers(x, 3.5) && closed.covers(x, 8.5)
+        }
+        assert !closed.covers(18.2, 3.5) && closed.covers(18.2, 6.0)
+        assert !closed.covers(18.2, 10.4) && closed.covers(18.2, 13.0)
+    }
+}
+
+test "mark shapes bold draft dots leave clear gaps around the turn and beside both rings" {
+    let draft = mark_probe("git-pull-request-draft", 3)
+    assert draft.covers(8.6, 5.8) && draft.covers(18.2, 15.4)
+    assert draft.covers(13.0, 5.8) && draft.covers(17.5, 6.5) && draft.covers(18.2, 11.0)
+    for offset in [-0.4f32, 0.4f32] {
+        assert !draft.covers(10.7 + offset, 5.8)
+        assert !draft.covers(15.2 + offset, 6.2)
+        assert !draft.covers(17.8, 8.8 + offset)
+        assert !draft.covers(18.2, 13.3 + offset)
+    }
+}
+
+test "mark shapes filled update arrow faces down with a clear shaft and flared cutout" {
+    for weight in [0u8, 3u8] {
+        let update = mark_probe("arrow.down.circle.fill", weight)
+        assert update.covers(12.0, 5.5) && !update.covers(12.0, 8.0)
+        assert update.covers(9.0, 8.0) && update.covers(15.0, 8.0)
+        assert !update.covers(9.0, 11.5) && !update.covers(15.0, 11.5)
+        for x in [6.5f32, 17.5f32] {
+            assert update.covers(x, 15.5) && update.covers(x, 16.0)
+        }
+        assert !update.covers(12.0, 16.0) && update.covers(12.0, 19.0)
+    }
+}
+
+test "mark shapes ladybug wings retain an open seam and two spots on each side" {
+    let bug = mark_probe("ladybug.fill")
+    assert !bug.covers(12.0, 13.8)
+    for x in [7.4f32, 16.6f32] {
+        assert !bug.covers(x, 11.4) && !bug.covers(x, 15.9)
+        assert bug.covers(x, 13.8) && bug.covers(x, 17.8)
+    }
+}

@@ -45,9 +45,25 @@ priv fn mark_stroke_covers(stroke: ui.engine.StrokeInst, p: ui.canvas.Pt) -> boo
     let radius = end[2]
     if std.simd.u32x4.to_array(stroke.meta)[3] == ui.engine.STROKE_ARC {
         let center = ui.canvas.Pt.new(ctrl[0], ctrl[1])
-        return (ui.canvas.Pt.dist(p, center) - end[0]).abs() <= radius
+        if (ui.canvas.Pt.dist(p, center) - end[0]).abs() > radius { return false }
+        let sweep = ctrl[3] - ctrl[2]
+        if sweep.abs() >= 2.0 * std.f32.PI { return true }
+        let offset = std.f32.atan2(p.y - center.y, p.x - center.x) - ctrl[2]
+        let angle = if sweep < 0.0 { -offset } else { offset }
+        let turn = std.f32.PI * 2.0
+        return angle - std.f32.floor(angle / turn) * turn <= sweep.abs()
     }
 
+    if std.simd.u32x4.to_array(stroke.meta)[3] == ui.engine.STROKE_LINE {
+        let dx = end[0] - ctrl[0]
+        let dy = end[1] - ctrl[1]
+        let d = dx * dx + dy * dy
+        if d == 0.0 { return false }
+        let t = ((p.x - ctrl[0]) * dx + (p.y - ctrl[1]) * dy) / d
+        if (std.simd.u32x4.to_array(stroke.meta)[2] & ui.CAP_ROUND) == 0 && (t < 0.0 || t > 1.0) { return false }
+        t = std.num.clamp(t, 0.0, 1.0)
+        return ui.canvas.Pt.dist(p, ui.canvas.Pt.new(ctrl[0] + t * dx, ctrl[1] + t * dy)) <= radius
+    }
     let steps = 32u64
     for i in 0..(steps + 1) {
         let t = i.to_f32() / steps.to_f32()
