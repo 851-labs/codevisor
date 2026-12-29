@@ -31,6 +31,7 @@ fn resize_panels(mut s: State, width: f32) {
         s.drawer = .Closed
     }
     sync_inspector(mut s)
+    resize_inspector_strip(mut s, width)
 }
 
 fn sidebar_collapsed(s: State, width: f32) -> bool {

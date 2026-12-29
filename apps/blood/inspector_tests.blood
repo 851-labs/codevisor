@@ -6,7 +6,7 @@ priv fn inspecting() -> State {
     let workspace = Workspace { name: "Work", project: "Code", id: "ws", home: .Some(move home), tabs: [move file] }
     let state = State { navigation: Navigation { workspaces: [move workspace] }, workspace: .Some(0), sidebar: false }
     request(mut state)
-    toggle_files(mut state)
+    show_section(mut state, .Files)
     move state
 }
 

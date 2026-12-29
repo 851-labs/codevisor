@@ -137,7 +137,7 @@ Drag the inside edge of the docked sidebar or inspector to resize it. You can al
 
 At narrow widths, Command-B opens the sidebar in a drawer below 720 points. The inspector uses a trailing drawer below 960 points. Press Escape or click outside a drawer to dismiss it.
 
-Click or drag across the inspector tabs to switch sections. When a tab has focus, Left and Right select the adjacent section. Use the scroll wheel or the arrows at either edge to reveal more tabs without changing the selection.
+The inspector opens on Info and remembers the last section you selected in this window. Click or drag across the tabs to switch sections. When a tab has focus, Left and Right select the adjacent section and slide it into view. Use the scroll wheel or the arrows at either edge to reveal more tabs without changing the selection.
 
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.
 

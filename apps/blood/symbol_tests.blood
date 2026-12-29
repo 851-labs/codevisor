@@ -11,13 +11,14 @@ test "section marks keep their optical alignment and tab widths when selection m
         let files = strip_key().child("Files")
         let link = links.child("slot").child("icon")
         let folder = files.child("slot").child("icon")
-        let bearing = if density > 1.0 { 11.0f32 } else { 10.0f32 }
-        let top = if density > 1.0 { 6.5f32 } else { 7.0f32 }
+        let top = 6.5f32
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         let before = work_rect(scene, links)
         let last = work_rect(scene, files)
-        assert work_rect(scene, link) == ui.Rect.new(before.x + bearing, before.y + 7.0, 13.0, 13.0)
-        assert work_rect(scene, folder) == ui.Rect.new(last.x + 10.0, last.y + top, 14.0, 14.0)
+        let symbol = work_rect(scene, link)
+        let selected = work_rect(scene, folder)
+        assert symbol == ui.Rect.new(work_rect(scene, links.child("label")).x - 17.0, before.y + 7.0, 13.0, 13.0)
+        assert selected == ui.Rect.new(work_rect(scene, files.child("label")).x - 18.0, last.y + top, 14.0, 14.0)
         expect_mark(scene, folder, "folder", 10.0, 2, .Some(s.colors.label))
 
         scene.input_with(mut s, .Focus { id: files }, draw, on)
@@ -25,8 +26,8 @@ test "section marks keep their optical alignment and tab widths when selection m
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert s.files_panel.section == .Links
         assert work_rect(scene, links) == before && work_rect(scene, files) == last
-        assert work_rect(scene, link) == ui.Rect.new(before.x + 10.0, before.y + top, 14.0, 14.0)
-        assert work_rect(scene, folder) == ui.Rect.new(last.x + bearing, last.y + top, 14.0, 14.0)
+        assert work_rect(scene, link) == ui.Rect.new(work_rect(scene, links.child("label")).x - 18.0, before.y + top, 14.0, 14.0)
+        assert work_rect(scene, folder) == ui.Rect.new(work_rect(scene, files.child("label")).x - 18.0, last.y + top, 14.0, 14.0)
         expect_mark(scene, link, "link", 10.0, 2, .Some(s.colors.label))
         expect_mark(scene, folder, "folder", 10.0, 0, .Some(sidebar_detail(s.colors, false)))
     }

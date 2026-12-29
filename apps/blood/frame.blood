@@ -243,8 +243,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     }
     if frame.info is .Some(info) {
         if frame.folder is .Some || !info.ok || info.details is .None || s.files_panel.root.is_empty() { return false }
-        s.files_panel.section = .Info
-        toggle_files(mut s)
+        show_section(mut s, .Info)
         if !s.files_panel.visible || s.files_panel.read.wanted != info.route { return false }
         s.files_panel.read.reply = .Some(info.clone())
         finish_files(mut s.files_panel)
@@ -252,7 +251,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     }
     if frame.folder is .Some(folder) {
         if !folder.ok || folder.route.is_empty() || folder.route != s.files_panel.root { return false }
-        toggle_files(mut s)
+        show_section(mut s, .Files)
         s.files_panel.read.reply = .Some(folder.clone())
         finish_files(mut s.files_panel)
         if !s.files_panel.loaded { return false }

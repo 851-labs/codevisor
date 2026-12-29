@@ -53,10 +53,44 @@ fn inspect_action(mut s: State, action: StripAction, mut cmds: ui.Cmds<Msg>) {
             }
             if !same { select_section(mut s.files_panel, tab.section) }
             let target = view.reveal(tab.frame)
-            s.files_panel.strip = .Some(StripPosition { target, manual: trigger is .Arrow })
-            cmds.focus(tab.key)
+            let clipped = tab.frame.x + tab.frame.w <= view.offset || tab.frame.x >= view.offset + view.width
+            let group = trigger is .Arrow && clipped && !s.pulse.reduced
+            s.files_panel.strip = .Some(StripPosition { target, group })
+            cmds.focus(if group { inspector_rail(s) } else { tab.key })
         }
     }
+}
+
+priv fn inspector_rail(s: State) -> ui.Id {
+    tree_port("sections", s.compact_inspector).child("track").child("body").child("labels")
+}
+
+fn section_tab_stop(s: State, mut scene: ui.Scene<Msg>) {
+    if !s.files_panel.visible || s.menu != .Closed { return }
+    let rail = inspector_rail(s)
+    let active = rail.child(shown_section(s).title())
+    let stop = if scene.focused() == rail || scene.control(active) is .None { rail } else { active }
+    let keys: [u64; 6] = [0u64; 6]
+    for i in 0..SECTIONS.len() { keys[i] = rail.child(SECTIONS[i].title()).bits }
+    scene.routing.displayed.tabs.retain { target =>
+        let key = target.owner.key
+        let tab = for item in keys { if key == item { break true } } else { false }
+        key == stop.bits || (key != rail.bits && !tab)
+    }
+}
+
+fn follow_strip(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(pos) = s.files_panel.strip else { return false }
+    if !pos.group { return false }
+    let rail = inspector_rail(s)
+    let tab = rail.child(shown_section(s).title())
+    if scene.focused() == rail && s.files_panel.visible && s.menu == .Closed {
+        if scene.control(tab) is .None { return false }
+        scene.input_with(mut s, .Focus { id: tab }, draw, on)
+    }
+    s.files_panel.strip = .Some(StripPosition { group: false, ..pos })
+    scene.invalidate()
+    true
 }
 
 fn inspector_chat(s: State) -> Option<str> {
@@ -187,11 +221,10 @@ priv fn strip_drag(ev: ui.DragEvent, strip: SectionStrip, index: u64, press: Opt
     .None
 }
 
-priv fn section_row(tab: SectionFrame, density: f32, highlighted: bool) -> ui.Box {
-    let bearing = if !highlighted && density > 1.0 { SECTION_MARGIN + 1.0 } else { SECTION_MARGIN }
+priv fn section_row(tab: SectionFrame) -> ui.Box {
     ui.Box {
         w: .Fixed(tab.frame.w), h: .Fixed(SEGMENT_HEIGHT), gap: SECTION_GAP
-        align: .Center, pad: ui.Insets { left: bearing }
+        align: .Center, justify: .Center
     }
 }
 
@@ -201,14 +234,22 @@ priv fn section_label(s: State, section: Section, highlighted: bool, mut v: ui.V
     if section == .Harness && inspector_harness_index(s) is .Some(index) {
         v.image("icon", ui.Size { w: icon, h: icon }, inspector_harness_icon(s, index, highlighted))
     } else {
-        let inset = (SEGMENT_HEIGHT - icon) / 2.0
-        let top = (inset * s.density + 0.5).to_u64().to_f32() / s.density
-        v.col("slot", ui.Box { w: .Fixed(icon), h: .Fill, pad: ui.Insets { top } }) { mut v =>
+        v.col("slot", ui.Box { w: .Fixed(icon), h: .Fill, justify: .Center }) { mut v =>
             weighted_symbol(mut v, "icon", section.symbol(), 10.0, icon, if highlighted { 2 } else { 0 }, color)
         }
     }
+
+    let title = section.title()
     let face = if highlighted { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
-    label(mut v, "label", section.title(), SECTION_FONT, face, color)
+    let font = ui.Font.sized(SECTION_FONT, face)
+    let width = v.measure_text(title, font)
+    let style = v.style(ui.Style { font, color: .Some(ink(color)) })
+    v.text_box("label", title, .Fixed(width), .Hug, style)
+}
+
+priv fn section_keys(strip: SectionStrip, i: u64, mut v: ui.View<Msg>) {
+    if i > 0 { v.on_key(.Left, ui.Mods {}, pick(strip.tabs[i - 1], strip.view, .Arrow)) }
+    if i + 1 < strip.tabs.len() { v.on_key(.Right, ui.Mods {}, pick(strip.tabs[i + 1], strip.view, .Arrow)) }
 }
 
 priv fn section_button(s: State, strip: SectionStrip, i: u64, moving: bool, mut v: ui.View<Msg>) {
@@ -216,12 +257,11 @@ priv fn section_button(s: State, strip: SectionStrip, i: u64, moving: bool, mut 
     let active = strip.current == i
     let title = tab.section.title()
     let highlighted = active && !moving
-    v.row(title, section_row(tab, s.density, highlighted)) { mut v =>
+    v.row(title, section_row(tab)) { mut v =>
         v.on_click(pick(tab, strip.view, .Activate))
         v.on_drag(|ev| strip_drag(ev, strip, i, s.files_panel.press))
         describe_choice(mut v, title, active)
-        if i > 0 { v.on_key(.Left, ui.Mods {}, pick(strip.tabs[i - 1], strip.view, .Arrow)) }
-        if i + 1 < strip.tabs.len() { v.on_key(.Right, ui.Mods {}, pick(strip.tabs[i + 1], strip.view, .Arrow)) }
+        section_keys(strip, i, mut v)
         section_label(s, tab.section, highlighted, mut v)
     }
     v.on_input(|move ev| strip_wheel(move ev, strip.view))
@@ -230,6 +270,9 @@ priv fn section_button(s: State, strip: SectionStrip, i: u64, moving: bool, mut 
 priv fn section_buttons(s: State, strip: SectionStrip, moving: bool, mut v: ui.View<Msg>) {
     let pad = ui.Insets { left: SECTION_MARGIN, top: SEGMENT_TOP }
     v.row("labels", ui.Box { w: .Fixed(strip.view.extent), h: .Fill, pad }) { mut v =>
+        v.on_click(pick(strip.tabs[strip.current], strip.view, .Arrow))
+        v.describe_click_label("Inspector Section")
+        section_keys(strip, strip.current, mut v)
         for i in 0..strip.tabs.len() { section_button(s, strip, i, moving, mut v) }
     }
 }
@@ -245,7 +288,7 @@ priv fn section_highlights(s: State, strip: SectionStrip, frame: Segment, mut v:
                 v.spacer("leading", .Fixed(tab.frame.x), .Fill)
                 first = false
             }
-            v.row(tab.section.title(), section_row(tab, s.density, true)) { mut v =>
+            v.row(tab.section.title(), section_row(tab)) { mut v =>
                 section_label(s, tab.section, true, mut v)
             }
         }

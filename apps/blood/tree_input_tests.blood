@@ -5,7 +5,7 @@ priv fn tree_session() -> State {
     let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(move home) }
     let s = State { navigation: Navigation { workspaces: [move ws] }, workspace: .Some(0) }
     request(mut s)
-    toggle_files(mut s)
+    show_section(mut s, .Files)
     let entries: Vec<Tab> = [
         Tab { id: "tree:2", kind: "folder", title: "Sources" },
         Tab { id: "preview:3", kind: "file", title: "Apple.md" },

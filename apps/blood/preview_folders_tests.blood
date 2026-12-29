@@ -16,7 +16,7 @@ priv fn pick_preview_entry(mut room: PreviewRoom, mut s: State, title: str, dept
 test "folding Docs hides its nested guide and leaves Fixtures open for a read-only text preview" {
     let room = PreviewRoom {}
     let s = preview_state()
-    toggle_files(mut s)
+    show_section(mut s, .Files)
     read_preview(mut room, mut s, 0)
     let docs = pick_preview_entry(mut room, mut s, "Docs", 0)
     let fixtures = pick_preview_entry(mut room, mut s, "Fixtures", 0)
