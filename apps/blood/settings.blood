@@ -58,6 +58,7 @@ namespace codevisor
 
 struct SettingsState {
     voice: VoiceSample = VoiceSample {}
+    copies: FenceCopies = FenceCopies {}
     notices: NoticeState = NoticeState {}
     sample: DemoSettings = DemoSettings {}
     history: SettingsHistory = SettingsHistory {}
@@ -235,6 +236,10 @@ fn settings_main(mut s: State, action: SettingsAction) {
 }
 
 fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .ClearFenceCopy { generation } {
+        expire_copy(mut s.settings.copies, generation)
+        return move cmds
+    }
     if msg is .EditSetting { generation, index, input } {
         if showing_settings_panel(s) && !panel_locked(s.settings.server) && s.settings.server.flow.ask is .None &&
             generation == s.settings.server.flow.generation && index < s.settings.server.flow.editors.len() {

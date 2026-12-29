@@ -107,7 +107,7 @@ priv fn clone_location_section(s: State, width: f32, mut v: ui.View<Msg>) {
         v.col("card", card) { mut v =>
             let pad = ui.Insets.xy(10.0, 0.0)
             v.row("machine", ui.Box { h: .Fixed(40.0), align: .Center, pad, gap: 10.0 }) { mut v =>
-                project_machine(s, width, mut v)
+                let machine = project_machine(s, width, mut v)
                 v.space()
                 if folder.is_empty() {
                     let message = if loading { "Loading…" } else { "Unavailable" }
@@ -118,9 +118,11 @@ priv fn clone_location_section(s: State, width: f32, mut v: ui.View<Msg>) {
                         border_w: 1.0, border: .Some(ui.Color.from_rgb(c.label, 0.1))
                     })
                     let inset = ui.Insets.xy(6.0, 0.0)
-                    v.row("location", ui.Box { w: .Fixed(302.0), h: .Fixed(26.0), align: .Center, pad: inset, style }) { mut v =>
-                        middle_label(mut v, "path", folder, 13.0, ui.FACE_REGULAR, 290.0, c.primary)
+                    let box = std.num.min(302.0, width - machine - 112.0)
+                    v.row("location", ui.Box { w: .Fixed(box), h: .Fixed(26.0), align: .Center, pad: inset, style }) { mut v =>
+                        middle_label(mut v, "path", folder, 13.0, ui.FACE_REGULAR, box - 12.0, c.primary)
                     }
+                    project_copy_button(s, .Clones, folder, mut v)
                 }
             }
         }

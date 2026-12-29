@@ -1,0 +1,57 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum ProjectValue {
+    Repository
+    Branch
+    Location { index: u64 }
+    Clones
+}
+
+fn project_copy_target(s: State, item: ProjectValue, value: str) -> FenceTarget {
+    let name = match item {
+        .Repository => "repository"
+        .Branch => "base"
+        .Clones => "clone"
+        .Location { index } => "folder-${index}"
+    }
+    let owner = ui.key("project-copy").child(s.settings.history.project)
+    FenceTarget { owner, block: owner.child(name).child(value) }
+}
+
+fn project_copy_button(s: State, item: ProjectValue, value: str, mut v: ui.View<Msg>) {
+    let target = project_copy_target(s, item, value)
+    let copied = copied_index(s.settings.copies, target) is .Some
+    let title = match item {
+        .Repository => "Copy Repository"
+        .Branch => "Copy Base Branch"
+        .Clones => "Copy Clone Location"
+        .Location { index } => "Copy Location ${index + 1}"
+    }
+    let button = IconButton {
+        title: if copied { "Copied" } else { title.clone() }, glyph: if copied { "checkmark" } else { "doc.on.doc" }
+        face: 13.0, side: 16.0, color: if copied { s.colors.accent } else { s.colors.muted }
+        feedback: .Some(s.colors.label)
+    }
+    icon_button(mut v, "copy", button, .CopyFence { target, text: value.clone() })
+}
+
+fn current_project_copy(s: State, msg: Msg) -> bool {
+    let .CopyFence { target, text } = msg else { return false }
+    if !s.settings.visible || s.settings.dismiss || s.settings.history.current != .Projects || text.is_empty() { return false }
+    let server = s.settings.server
+    if server.flow.subpage != .Root || server.queued || server.pending { return false }
+    if listing_projects(s) {
+        return server.connected && text == server.clone_folder && target == project_copy_target(s, .Clones, text)
+    }
+    let id = s.settings.history.project
+    let .Some(project) = settings_project_index(s, id) else { return false }
+    let .Some(rows) = server.projects else { return false }
+    let .Some(i) = project_info_index(s, id) else { return false }
+    let info = rows[i]
+    if text == info.repository && target == project_copy_target(s, .Repository, text) { return true }
+    if s.navigation.projects[project].git && text == info.base_branch && target == project_copy_target(s, .Branch, text) { return true }
+    for index in 0..info.locations.len() {
+        if text == info.locations[index] && target == project_copy_target(s, .Location { index }, text) { return true }
+    }
+    false
+}

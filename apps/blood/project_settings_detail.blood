@@ -36,15 +36,15 @@ priv fn detail_sections(s: State, project: Project, info: ProjectInfo, width: f3
         let box = project_card(c, mut v)
         v.col("repository", box) { mut v =>
             if !info.repository.is_empty() {
-                project_property(c, "repository", "Repository", info.repository, width, mut v)
+                project_property(s, "repository", "Repository", info.repository, width, mut v)
             }
             if project.git {
                 if !info.repository.is_empty() { project_rule(c, "base-rule", mut v) }
                 let base = if info.base_branch.is_empty() { "Default" } else { info.base_branch.clone() }
-                project_property(c, "base", "Base branch", base, width, mut v)
+                project_property(s, "base", "Base branch", base, width, mut v, !info.base_branch.is_empty())
                 project_rule(c, "run-rule", mut v)
                 let location = if project.worktree { "New worktree" } else { "Project directory" }
-                project_property(c, "run", "Run new chats in", location, width, mut v)
+                project_property(s, "run", "Run new chats in", location, width, mut v)
             }
         }
     }
@@ -53,7 +53,7 @@ priv fn detail_sections(s: State, project: Project, info: ProjectInfo, width: f3
         let box = project_card(c, mut v)
         v.col("list", box) { mut v =>
             if info.locations.is_empty() {
-                project_property(c, "kind", "Project", project_scope(project), width, mut v)
+                project_property(s, "kind", "Project", project_scope(project), width, mut v)
             }
             for i in 0..info.locations.len() {
                 if i > 0 { project_rule(c, "divider-${i}", mut v) }
@@ -61,7 +61,8 @@ priv fn detail_sections(s: State, project: Project, info: ProjectInfo, width: f3
                 v.row("location-${i}", ui.Box { h: .Fixed(36.0), align: .Center, pad, gap: 10.0 }) { mut v =>
                     let machine = project_machine(s, width, mut v)
                     v.space()
-                    middle_label(mut v, "folder", info.locations[i], 13.0, ui.FACE_REGULAR, width - machine - 76.0, c.muted)
+                    middle_label(mut v, "folder", info.locations[i], 13.0, ui.FACE_REGULAR, width - machine - 112.0, c.muted)
+                    project_copy_button(s, .Location { index: i }, info.locations[i], mut v)
                 }
             }
         }
@@ -79,11 +80,14 @@ fn project_machine(s: State, width: f32, mut v: ui.View<Msg>) -> f32 {
     measured
 }
 
-priv fn project_property(c: Palette, key: str, title: str, value: str, width: f32, mut v: ui.View<Msg>) {
+priv fn project_property(s: State, key: str, title: str, value: str, width: f32, mut v: ui.View<Msg>, branch: bool = false) {
+    let c = s.colors
+    let copy = key == "repository" || branch
     let pad = ui.Insets.xy(10.0, 0.0)
     v.row(key, ui.Box { h: .Fixed(36.0), align: .Center, pad }) { mut v =>
         label(mut v, "label", title, 13.0, ui.FACE_REGULAR, c.primary)
         v.space()
-        middle_label(mut v, "value", value, 13.0, ui.FACE_REGULAR, width - 174.0, c.muted)
+        middle_label(mut v, "value", value, 13.0, ui.FACE_REGULAR, width - (if copy { 210.0 } else { 174.0 }), c.muted)
+        if copy { project_copy_button(s, if branch { .Branch } else { .Repository }, value, mut v) }
     }
 }

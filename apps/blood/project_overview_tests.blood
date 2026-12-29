@@ -164,3 +164,77 @@ test "Projects shows the connected machine’s verified clone folder after the l
     assert scene.rect_of(path) is .None
     assert s.settings.server.queued && s.settings.write is .None
 }
+
+priv fn copy_in_settings(mut s: State, mut scene: ui.Scene<Msg>, id: ui.Id, written: bool = true) {
+    scene.input_with(mut s, .Activate { id }, settings_draw, |mut state, move message, move cmds| {
+        assert current_project_copy(state, message)
+        assert !copy_text(message).contains("…")
+        copy_result(mut state.settings.copies, message, written, mut cmds)
+        move cmds
+    })
+    settings_nav_render(s, mut scene)
+}
+
+test "Projects copies full Unicode values and acknowledges only successful writes" {
+    let s = overview_sample()
+    s.navigation.connection = "read-only"
+    settings_visit(mut s.settings.history, .Projects, "first")
+    let folder = "/code"
+    for _ in 0..18 { folder.push("/project-🌱") }
+    let repository = "example.com/owner/repository"
+    let project = ProjectInfo { id: "first", repository: repository.clone(), base_branch: "origin/trunk", locations: [folder.clone(), "/other"] }
+    s.settings.server.projects = .Some([move project])
+    let scene = project_scene(s, 780.0, 560.0)
+    let form = project_form_id()
+    let row = form.child("locations").child("list").child("location-0")
+    assert declared_text(scene, row.child("folder")).contains("…")
+    let button = row.child("copy").child("button")
+    assert scene.a11y.speak(button).contains("Copy Location 1")
+    copy_in_settings(mut s, mut scene, button, false)
+    assert s.settings.copies.active.is_empty()
+    copy_in_settings(mut s, mut scene, button)
+    assert scene.a11y.speak(button).contains("Copied")
+    let target = project_copy_target(s, .Location { index: 0 }, folder)
+    assert copied_index(s.settings.copies, target) is .Some
+    let group = form.child("repository")
+    copy_in_settings(mut s, mut scene, group.child("repository").child("copy").child("button"))
+    copy_in_settings(mut s, mut scene, group.child("base").child("copy").child("button"))
+    assert copied_index(s.settings.copies, project_copy_target(s, .Repository, repository)) is .Some
+    assert copied_index(s.settings.copies, project_copy_target(s, .Branch, "origin/trunk")) is .Some
+    assert s.settings.copies.active.len() == 3
+    let _ = settings_on(mut s, .ClearFenceCopy { generation: 1 }, ui.Cmds.new<Msg>())
+    assert copied_index(s.settings.copies, target) is .None
+    assert s.settings.copies.active.len() == 2 && !profile_queued(s)
+}
+
+test "Projects copy checks the location against refresh, route changes and missing projects" {
+    let s = overview_sample()
+    settings_visit(mut s.settings.history, .Projects, "first")
+    let target = project_copy_target(s, .Location { index: 1 }, "/white")
+    let copy = Msg.CopyFence { target, text: "/white" }
+    assert current_project_copy(s, copy)
+    assert !current_project_copy(s, .CopyFence { target, text: "/red" })
+    s.settings.server.pending = true
+    assert !current_project_copy(s, copy)
+    s.settings.server.pending = false
+    settings_visit(mut s.settings.history, .Projects, "second")
+    assert !current_project_copy(s, copy)
+    settings_step(mut s.settings.history, false)
+    assert current_project_copy(s, copy)
+    s.navigation.projects[2].unavailable = true
+    assert !current_project_copy(s, copy)
+}
+
+test "Projects copies the machine clone folder only from the root page" {
+    let s = overview_sample()
+    s.settings.server.connected = true
+    s.settings.server.clone_folder = "/Library/Clones"
+    let scene = project_scene(s, 780.0, 560.0)
+    let group = project_form_id().child("clone-location").child("card").child("machine")
+    copy_in_settings(mut s, mut scene, group.child("copy").child("button"))
+    let target = project_copy_target(s, .Clones, "/Library/Clones")
+    assert copied_index(s.settings.copies, target) is .Some
+    s.settings.server.flow.subpage = .Clone
+    assert !current_project_copy(s, .CopyFence { target, text: "/Library/Clones" })
+    assert !profile_queued(s)
+}
