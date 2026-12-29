@@ -40,27 +40,22 @@ priv fn preference_status(settings: SettingsState, fixed: bool, mut v: ui.View<M
     else if settings.write is .Some { v.describe(ui.READ_ONLY, "Saving…") }
 }
 
-fn form_toggle(colors: Palette, key: str, title: str, checked: bool, settings: SettingsState, setting: Option<PreferenceKey>, mut v: ui.View<Msg>) {
-    v.row(key, ui.Box { h: .Fixed(16.0), align: .Center }) { mut v =>
+fn form_toggle(s: State, key: str, title: str, checked: bool, setting: Option<PreferenceKey>, mut v: ui.View<Msg>) {
+    let size = FORM_SWITCH_SIZE
+    let fixed = setting is .None
+    let colors = s.colors
+    v.row(key, ui.Box { h: .Fixed(size.h), align: .Center }) { mut v =>
         label(mut v, "label", title, 13.0, ui.FACE_REGULAR, colors.primary)
         v.decorative()
         v.space()
-        let off = if colors.dark { 0x606063u32 } else { 0xd4d4d4u32 }
-        let color = if checked { colors.action } else { off }
-        let opacity = if setting is .None { 0.55 } else { 1.0 }
-        let track = v.style(ui.Style { radius: 8.0, bg: .Some(ink(color)), opacity })
-        let thumb = v.style(ui.Style { radius: 6.0, bg: .Some(ink(0xffffff)) })
-        v.stack("switch", ui.Box { w: .Fixed(36.0), h: .Fixed(16.0) }) { mut v =>
-            v.row("track", ui.Box { h: .Fill, pad: ui.Insets.all(2.0), style: track }) { mut v =>
-                if checked { v.space() }
-                v.rect("thumb", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: thumb })
-            }
+        v.stack("switch", ui.Box.fixed(size.w, size.h)) { mut v =>
+            switch_track(s, checked, fixed, mut v)
             let clear = ui.Color.clear()
             let hit = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), clip_children: true, pad: ui.Insets.zero() })
             let event = if setting is .Some(k) { Msg.Settings { action: .Set { key: k } } } else { Msg.Poll }
             v.button_box("control", title, .Fill, .Fill, hit, move event)
             v.describe_switch(checked)
-            preference_status(settings, setting is .None, mut v)
+            preference_status(s.settings, fixed, mut v)
         }
     }
 }
@@ -89,12 +84,12 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
         let card = form_box(s.colors, mut v)
         v.col("choices", card) { mut v =>
             if std.os.macos() {
-                form_toggle(s.colors, "menu", "Menu bar mode", p.menu_bar, s.settings, .Some(.MenuBar), mut v)
+                form_toggle(s, "menu", "Menu bar mode", p.menu_bar, .Some(.MenuBar), mut v)
                 form_divider(s.colors, "divider-menu", mut v)
             }
-            form_toggle(s.colors, "quit", "Ask before quitting", p.ask_quit, s.settings, .Some(.Quit), mut v)
+            form_toggle(s, "quit", "Ask before quitting", p.ask_quit, .Some(.Quit), mut v)
             form_divider(s.colors, "divider-quit", mut v)
-            form_toggle(s.colors, "working", "Ask before closing a working chat", p.ask_working, s.settings, .Some(.Working), mut v)
+            form_toggle(s, "working", "Ask before closing a working chat", p.ask_working, .Some(.Working), mut v)
         }
         let quit = if std.os.macos() { "press ⌘Q" } else { "quit the app" }
         form_note(s.colors, "Shows a confirmation when you ${quit}, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on.", width, mut v)

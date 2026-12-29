@@ -30,8 +30,10 @@ priv fn expect_mode(app: SidebarTest, group: ui.Id, title: str, selected: bool, 
     let face = segment.child("inset").child("face")
     let offset = if bots { 4.0f32 } else { 3.0f32 }
     assert app.rect(face) == ui.Rect.new(hit.x + offset, hit.y + 4.0, 49.0, 28.0)
-    let bg = if selected { ink(app.state.colors.segment) } else { ui.Color.clear() }
-    assert app.style(face).bg == .Some(bg) && app.style(face).radius == 15.0
+    let lens = mode_lens_surface(app.state.drawer == .Sidebar)
+    assert (app.rect(lens) == app.rect(face)) == selected
+    assert app.style(face).bg is .None && app.style(lens).corners == .Capsule
+    assert app.style(lens).bg == .Some(ink(app.state.colors.segment))
     let label = face.child("name")
     assert app.scene.a11y.node(label) is .None && declared_text(app.scene, label) == title
     let text = app.rect(label)
@@ -63,7 +65,12 @@ priv fn press_panel_target(mut app: SidebarTest, id: ui.Id, x: f32, y: f32) {
     let hovered = panel_alpha(app, rect)
     assert app.scene.hovered() == id && hovered > 0.0
     app.input(.Down { x, y })
-    assert app.scene.pressed() == id && panel_alpha(app, rect) > hovered
+    assert app.scene.pressed() == id
+    if app.state.mode_grab is .Some {
+        let lens = mode_lens_surface(app.state.drawer == .Sidebar)
+        assert app.style(lens).bg != .Some(ink(app.state.colors.segment))
+        assert panel_alpha(app, rect) == 0.0
+    } else { assert panel_alpha(app, rect) > hovered }
     assert app.rect(id) == rect
     app.input(.Up { x, y })
     assert app.scene.pressed().is_none()

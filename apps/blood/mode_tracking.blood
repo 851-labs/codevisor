@@ -1,0 +1,67 @@
+namespace codevisor
+
+@derive(Copy) struct ModeGrab {
+    generation: u64
+    drawer: Drawer
+    from_bots: bool
+    selected: bool
+    event: ui.DragEvent
+}
+
+fn ModeGrab.current(g: ModeGrab, s: State) -> bool {
+    g.generation == s.generation && g.drawer == s.drawer && g.selected == s.bots &&
+        s.menu == .Closed && !s.preediting && !showing_picture(s) && s.closing is .None && s.settings.prompt == .None
+}
+
+fn ModeGrab.track(g: ModeGrab) -> ui.Rect {
+    let r = g.event.rect
+    ui.Rect.new(if g.from_bots { r.x } else { r.x - r.w }, r.y, r.w * 2.0, r.h)
+}
+
+fn track_mode(mut s: State, bots: bool, sample: Option<ui.DragEvent>) -> Option<bool> {
+    let prior = std.mem.replace(mut s.mode_grab, .None)
+    let .Some(event) = sample else { return .None }
+    if event.kind == .Cancel || !event.rect.contains(event.start_x, event.start_y) { return .None }
+    if event.kind == .Start {
+        let press = ModeGrab { generation: s.generation, drawer: s.drawer, from_bots: bots, selected: s.bots, event }
+        if press.current(s) { s.mode_grab = .Some(press) }
+        return .None
+    }
+    let .Some(grab) = prior else { return .None }
+    if !grab.current(s) || grab.from_bots != bots || grab.event.rect != event.rect ||
+        grab.event.start_x != event.start_x || grab.event.start_y != event.start_y { return .None }
+    if event.kind == .Move {
+        s.mode_grab = .Some(ModeGrab { event, ..grab })
+    } else {
+        let track = grab.track()
+        if track.contains(event.x, event.y) { return .Some(event.x < track.x + track.w * 0.5) }
+    }
+    .None
+}
+
+fn release_lost_mode(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(grab) = s.mode_grab else { return false }
+    if grab.current(s) && scene.is_dragging() && scene.rect_of(scene.pressed()) == .Some(grab.event.rect) { return false }
+    s.mode_grab = .None
+    scene.invalidate()
+    true
+}
+
+fn mode_center(bots: bool) -> f32 {
+    let edge = MODE_INSET + MODE_FACE.w * 0.5
+    if bots { edge } else { MODE_TRACK.w - edge }
+}
+
+fn mode_pointer(s: State) -> Option<f32> {
+    let .Some(grab) = s.mode_grab else { return .None }
+    if !grab.current(s) { return .None }
+    let e = grab.event
+    let r = grab.track()
+    if e.y < r.y || e.y >= r.bottom() { return .None }
+    let first = mode_center(true)
+    let last = mode_center(false)
+    let origin = mode_center(grab.from_bots)
+    let offset = e.start_x - r.x - origin
+    let release = std.num.clamp(e.dx.abs() / 16.0, 0.0, 1.0)
+    .Some(std.num.clamp(e.x - r.x - offset * (1.0 - release), first, last))
+}

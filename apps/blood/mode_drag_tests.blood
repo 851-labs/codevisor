@@ -1,0 +1,172 @@
+namespace codevisor
+
+fn mode_drag_scene(move state: State, drawer: bool = false) -> SidebarTest {
+    let app = panel_scene(move state, drawer)
+    app.scene.prefer(.Full)
+    app.strip_tick(0)
+    move app
+}
+
+priv fn SidebarTest.expect_committed_mode(app: SidebarTest, bots: bool, generation: u64) {
+    assert app.state.bots == bots && app.state.generation == generation
+    let expected = sidebar_mode_button(app.state.drawer, bots)
+    let decl = app.scene.slab.v.decl
+    let .Some(root) = decl.find(mode_frame(app.state.drawer == .Sidebar)) else { assert false; return }
+    let selected = 0u64
+    for i in root.to_u64()..decl.end[root.to_u64()].to_u64() {
+        let id = decl.id[i]
+        let .Some(node) = app.scene.a11y.node(id) else { continue }
+        if node.flags & ui.SELECTED == 0 { continue }
+        assert id == expected
+        selected += 1
+    }
+    assert selected == 1
+}
+
+fn SidebarTest.press_mode(mut app: SidebarTest, id: ui.Id) {
+    let bots = app.state.bots
+    let generation = app.state.generation
+    let hit = app.rect(id)
+    app.move_to(id)
+    app.input(.Down { x: hit.x + hit.w * 0.5, y: app.middle(id) })
+    app.expect_committed_mode(bots, generation)
+}
+
+fn SidebarTest.drag_across_modes(mut app: SidebarTest) {
+    let bots = app.state.bots
+    let generation = app.state.generation
+    let drawer = app.state.drawer
+    app.press_mode(sidebar_mode_button(drawer, bots))
+    app.move_to(sidebar_mode_button(drawer, !bots))
+    assert app.scene.is_dragging()
+    app.expect_committed_mode(bots, generation)
+}
+
+fn SidebarTest.release_mode(mut app: SidebarTest, x: f32, y: f32) {
+    app.input(.Up { x, y })
+    assert !app.scene.is_dragging() && app.scene.pressed().is_none()
+}
+
+test "mode tracking Sidebar Mode drags commit once on the release side of the seam in either direction" {
+    for drawer in [false, true] {
+        let state = picker_workspace()
+        state.navigation.bot_access = true
+        let app = mode_drag_scene(move state, drawer)
+        let code = sidebar_mode_button(app.state.drawer, false)
+        let seam = app.rect(code).x
+        let y = app.middle(code)
+
+        for bots in [true, false] {
+            let generation = app.state.generation
+            let origin = sidebar_mode_button(app.state.drawer, !bots)
+            let x = if bots { seam - 0.25 } else { seam }
+            app.drag_across_modes()
+            app.move_to(origin)
+            app.expect_committed_mode(!bots, generation)
+            app.input(.Move { x, y })
+            app.expect_committed_mode(!bots, generation)
+            app.input(.Tick { now_ns: app.scene.now_ns + 80_000_000u64 })
+            app.expect_committed_mode(!bots, generation)
+
+            app.release_mode(x, y)
+            app.expect_committed_mode(bots, generation + 1)
+            assert app.state.reader.wanted == if bots { "@bots" } else { "home" }
+            assert (app.state.drawer == .Sidebar) == drawer
+        }
+    }
+}
+
+test "mode tracking dragging back across the seam before release keeps the read-only bot conversation" {
+    let app = mode_drag_scene(garden_state())
+    let generation = app.state.generation
+    let bots = sidebar_mode_button(.Closed, true)
+    let hit = app.rect(bots)
+    assert app.state.active_draft is .None && app.state.reader.wanted == "bot:a"
+
+    app.drag_across_modes()
+    app.move_to(bots)
+    app.expect_committed_mode(true, generation)
+    app.release_mode(hit.x + hit.w * 0.5, app.middle(bots))
+    app.expect_committed_mode(true, generation)
+    assert app.state.reader.wanted == "bot:a" && app.state.active_draft is .None
+}
+
+test "mode tracking releasing vertically outside Sidebar Mode cancels the drag and leaves ordinary clicks working" {
+    let app = mode_drag_scene(picker_workspace())
+    let generation = app.state.generation
+    let bots = sidebar_mode_button(.Closed, true)
+    let code = sidebar_mode_button(.Closed, false)
+    let hit = app.rect(bots)
+    let x = hit.x + hit.w * 0.5
+    let below = hit.bottom() + hit.h
+    app.drag_across_modes()
+    app.input(.Move { x, y: below })
+    app.release_mode(x, below)
+    app.expect_committed_mode(false, generation)
+
+    app.drag_across_modes()
+    app.release_mode(x, hit.y * 0.5)
+    app.expect_committed_mode(false, generation)
+
+    for target in [bots, code] {
+        let before = app.state.generation
+        let rect = app.rect(target)
+        app.press_mode(target)
+        app.release_mode(rect.x + rect.w * 0.5, app.middle(target))
+        app.expect_committed_mode(target == bots, before + 1)
+    }
+}
+
+test "mode tracking Escape cancels a mode drag through mouse up and leaves keyboard navigation focused" {
+    let app = mode_drag_scene(picker_workspace())
+    let generation = app.state.generation
+    let code = sidebar_mode_button(.Closed, false)
+    let bots = sidebar_mode_button(.Closed, true)
+    let hit = app.rect(bots)
+    app.input(.Focus { id: code })
+    app.drag_across_modes()
+    app.input(.Key { key: .Escape })
+    app.expect_committed_mode(false, generation)
+    app.release_mode(hit.x + hit.w * 0.5, app.middle(bots))
+    app.expect_committed_mode(false, generation)
+    assert app.scene.focused() == code
+
+    app.input(.Key { key: .Left })
+    assert app.scene.focused() == bots && app.scene.focus_visible()
+    app.move_to(code)
+    app.strip_tick(600)
+    app.expect_committed_mode(true, generation + 1)
+    assert app.scene.focused() == bots
+}
+
+test "mode tracking the inactive mode buttons of a closing drawer cannot start a drag" {
+    let app = drawer_scene(.Sidebar)
+    let generation = app.state.generation
+    let code = sidebar_mode_button(.Sidebar, false)
+    let bots = sidebar_mode_button(.Sidebar, true)
+    app.input(.Key { key: .Escape })
+    assert app.state.drawer == .Closed
+    let start = app.rect(code)
+    let end = app.rect(bots)
+    let y = app.middle(code)
+    app.input(.Down { x: start.x + start.w * 0.5, y })
+    app.move_to(bots)
+    assert !app.scene.is_dragging()
+    app.release_mode(end.x + end.w * 0.5, y)
+    assert !app.state.bots && app.state.generation == generation
+}
+
+test "mode tracking keeps the uncommitted hover from painting over the lifted lens" {
+    let app = mode_drag_scene(picker_workspace())
+    let bots = sidebar_mode_button(.Closed, true)
+    let code = sidebar_mode_button(.Closed, false)
+    app.drag_across_modes()
+    app.strip_tick(120)
+    assert app.scene.hovered() == bots
+    assert panel_alpha(app, app.rect(bots)) == 0.0
+    assert panel_alpha(app, app.rect(code)) == 0.0
+    app.input(.Key { key: .Left })
+    assert app.state.mode_grab is .None && app.state.bots
+    app.release_mode(app.rect(code).x + 1.0, app.middle(code))
+    assert app.state.bots
+}

@@ -1,0 +1,182 @@
+namespace codevisor
+
+priv fn settings_switch(key: str) -> ui.Id {
+    let form = settings_detail().child("scroll").child("form")
+    form.child("general").child("choices").child(key).child("switch")
+}
+
+priv fn switch_frame(mut s: State, mut scene: ui.Scene<Msg>, ms: u64) {
+    let shell = ui.FakeShell {}
+    scene.input_with(mut s, .Tick { now_ns: ms * 1_000_000 }, settings_draw, settings_on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+}
+
+priv fn expect_switch(scene: ui.Scene<Msg>, id: ui.Id, position: f32, dark: bool = false) {
+    let shown = scene.slab.shown
+    let track = id.child("track")
+    let .Some(i) = shown.find(track) else { assert false; return }
+    let .Some(j) = shown.find(track.child("thumb")) else { assert false; return }
+    let bounds = shown.presented[i]
+    let thumb = shown.presented[j]
+    assert scene.rect_of(id.child("control")) == .Some(bounds)
+    assert shown.alpha[i] == 1.0 && shown.alpha[j] == 1.0
+    assert bounds.w == 36.0 && bounds.h == 16.0
+    assert thumb.w == 12.0 && thumb.h == 12.0 && thumb.y == bounds.y + 2.0
+    assert (thumb.x - (bounds.x + 2.0 + 20.0 * position)).abs() < 0.001
+    assert shown.style[j].bg == .Some(ink(0xffffff))
+
+    let off = if dark { ink(0x606063) } else { ink(0xd4d4d4) }
+    assert shown.style[i].bg == .Some(off.over_srgb(ink(palette(dark).action), position))
+}
+
+priv fn switch_stretch(scene: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Rect> {
+    let shown = scene.slab.shown
+    let .Some(i) = shown.find(id.child("press").child("thumb")) else { return .None }
+    if shown.alpha[i] == 0.0 { return .None }
+    assert shown.alpha[i] == 1.0 && shown.style[i].bg == .Some(ink(0xffffff))
+    .Some(shown.presented[i])
+}
+
+test "Settings stretches only the pressed thumb inward and releases it on cancel or click" {
+    let quit = settings_switch("quit")
+    let id = quit.child("control")
+    for checked in [false, true] {
+        let s = State {}
+        s.settings.prefs.ask_quit = checked
+        let scene = ui.Scene.new<Msg>(900.0, 612.0)
+        switch_frame(mut s, mut scene, 1000)
+        let .Some(hit) = scene.rect_of(id) else { assert false; return }
+        let x = hit.x + 18.0
+        let y = hit.y + 8.0
+        settings_nav_input(mut s, mut scene, .Focus { id })
+        settings_nav_input(mut s, mut scene, .Move { x, y })
+        assert switch_stretch(scene, quit) is .None
+
+        settings_nav_input(mut s, mut scene, .Down { x, y })
+        let left = if checked { hit.right() - 18.0 } else { hit.x + 2.0 }
+        assert switch_stretch(scene, quit) == .Some(ui.Rect.new(left, hit.y + 2.0, 16.0, 12.0))
+        assert switch_stretch(scene, settings_switch("working")) is .None
+        assert scene.a11y.node(quit.child("press")) is .None
+        assert scene.pressed() == id && scene.focused() == id && scene.rect_of(id) == .Some(hit)
+        assert s.settings.prefs.ask_quit == checked
+        settings_nav_input(mut s, mut scene, .Cancel)
+        assert switch_stretch(scene, quit) is .None && s.settings.prefs.ask_quit == checked
+
+        switch_frame(mut s, mut scene, 1100)
+        settings_nav_input(mut s, mut scene, .Down { x, y })
+        settings_nav_input(mut s, mut scene, .Up { x, y })
+        assert switch_stretch(scene, quit) is .None && s.settings.prefs.ask_quit != checked
+        assert scene.focused() == id && scene.wants_frame()
+        switch_frame(mut s, mut scene, 2100)
+        expect_switch(scene, quit, if checked { 0.0 } else { 1.0 })
+        assert !scene.wants_frame()
+    }
+}
+
+test "Settings thumb and track start together only when the saved value changes" {
+    let quit = settings_switch("quit")
+    let id = quit.child("control")
+    for dark in [false, true] {
+        let s = State { colors: palette(dark) }
+        s.settings.persist = true
+        s.settings.prefs.ask_quit = false
+        let scene = ui.Scene.new<Msg>(900.0, 612.0)
+        switch_frame(mut s, mut scene, 1000)
+        settings_nav_input(mut s, mut scene, .Focus { id })
+        settings_nav_input(mut s, mut scene, .Key { key: .Space })
+        assert s.settings.write is .Some(change) && change.key == "ask_quit" && change.value == "true"
+        assert scene.a11y.node(id) is .Some(node) && node.flags & ui.READ_ONLY != 0 && node.flags & ui.CHECKED == 0
+        let .Some(hit) = scene.rect_of(id) else { assert false; return }
+        settings_nav_input(mut s, mut scene, .Down { x: hit.x + 18.0, y: hit.y + 8.0 })
+        assert scene.pressed() == id && switch_stretch(scene, quit) is .None
+        settings_nav_input(mut s, mut scene, .Cancel)
+        switch_frame(mut s, mut scene, 2000)
+        expect_switch(scene, quit, 0.0, dark)
+        assert !scene.wants_frame()
+
+        s.settings.prefs.ask_quit = true
+        s.settings.write = .None
+        scene.invalidate()
+        switch_frame(mut s, mut scene, 2000)
+        expect_switch(scene, quit, 0.0, dark)
+        assert scene.focused() == id && scene.wants_frame()
+        assert scene.a11y.node(id) is .Some(node) && node.role == .Switch && node.flags & ui.CHECKED != 0
+        switch_frame(mut s, mut scene, 2080)
+        expect_switch(scene, quit, motion.sample(motion.SNAP.enter, 0.0, 0.0, 1.0, 0.08).x, dark)
+        expect_switch(scene, settings_switch("working"), 1.0, dark)
+        switch_frame(mut s, mut scene, 3000)
+        expect_switch(scene, quit, 1.0, dark)
+        assert !scene.wants_frame()
+    }
+}
+
+test "Settings reverses a moving switch from its current position and velocity" {
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    let quit = settings_switch("quit")
+    let id = quit.child("control")
+    switch_frame(mut s, mut scene, 1000)
+    expect_switch(scene, quit, 1.0)
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    assert scene.a11y.node(id) is .Some(node) && node.flags & ui.CHECKED == 0
+    switch_frame(mut s, mut scene, 1050)
+    let closing = motion.sample(motion.SNAP.exit, 1.0, 0.0, 0.0, 0.05)
+    expect_switch(scene, quit, closing.x)
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    expect_switch(scene, quit, closing.x)
+    assert scene.a11y.node(id) is .Some(node) && node.flags & ui.CHECKED != 0
+    switch_frame(mut s, mut scene, 1051)
+    expect_switch(scene, quit, motion.sample(motion.SNAP.enter, closing.x, closing.v, 1.0, 0.001).x)
+    switch_frame(mut s, mut scene, 1130)
+    expect_switch(scene, quit, motion.sample(motion.SNAP.enter, closing.x, closing.v, 1.0, 0.08).x)
+    switch_frame(mut s, mut scene, 2000)
+    expect_switch(scene, quit, 1.0)
+    assert !scene.wants_frame()
+}
+
+test "Settings snaps in-flight switches for reduced and instant motion without replay" {
+    let quit = settings_switch("quit")
+    let id = quit.child("control")
+    for pref in [ui.MotionPref.Full, .Reduced, .Instant] {
+        let s = State {}
+        let scene = ui.Scene.new<Msg>(900.0, 612.0)
+        switch_frame(mut s, mut scene, 1000)
+        settings_nav_input(mut s, mut scene, .Activate { id })
+        switch_frame(mut s, mut scene, 1050)
+        assert scene.wants_frame()
+        s.pulse.reduced = pref == .Full
+        scene.prefer(pref)
+        scene.invalidate()
+        switch_frame(mut s, mut scene, 1051)
+        expect_switch(scene, quit, 0.0)
+        assert !scene.wants_frame()
+        settings_nav_input(mut s, mut scene, .Activate { id })
+        expect_switch(scene, quit, 1.0)
+        assert !scene.wants_frame()
+        s.pulse.reduced = false
+        scene.prefer(.Full)
+        scene.invalidate()
+        switch_frame(mut s, mut scene, 1060)
+        expect_switch(scene, quit, 1.0)
+        assert !scene.wants_frame()
+    }
+}
+
+test "Untimed Settings changes settle before the first clocked toggle" {
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    let quit = settings_switch("quit")
+    let id = quit.child("control")
+    switch_frame(mut s, mut scene, 0)
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    expect_switch(scene, quit, 0.0)
+    assert !scene.wants_frame()
+
+    switch_frame(mut s, mut scene, 1000)
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    expect_switch(scene, quit, 0.0)
+    assert scene.wants_frame()
+    switch_frame(mut s, mut scene, 2000)
+    expect_switch(scene, quit, 1.0)
+    assert !scene.wants_frame()
+}

@@ -105,6 +105,7 @@ fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { u
     if lab_tick(mut panel.lab, now) { panel.scene.invalidate() }
     panel.pipeline.check(mut panel.window, mut panel.scene)
 
+    let _ = release_lost_mode(mut panel.lab.app, mut panel.scene)
     let kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)
     if follow_lab_mark(mut panel.lab, mut panel.scene) || retain_lab_selection(mut panel.lab, mut panel.scene) {
         kind = panel.scene.step_host_with(panel.lab, mut panel.window, lab_draw)

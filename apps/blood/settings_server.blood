@@ -127,7 +127,7 @@ fn retention_note(server: ServerRead) -> str {
 
 priv fn privacy_row(s: State, key: str, title: str, value: str, mut v: ui.View<Msg>) {
     if value == "on" || value == "off" {
-        form_toggle(s.colors, key, title, value == "on", s.settings, .None, mut v)
+        form_toggle(s, key, title, value == "on", .None, mut v)
         return
     }
     let text = if value == "unset" { "Not set" } else { status_label(s.settings.server) }
