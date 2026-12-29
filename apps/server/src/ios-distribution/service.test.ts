@@ -1,13 +1,15 @@
-import { mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
+import { execFile } from "node:child_process"
+import { copyFile, mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 
 import type { IOSChat } from "@codevisor/automation"
 import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { stringField } from "../unknown-values.js"
 import { makeIOSService } from "./service.js"
-import { validateExport } from "./verify-package.js"
+import { validateExport, verifyPackage } from "./verify-package.js"
 import { checkedProject } from "./xcode.js"
 
 const phone = { name: "Test Phone", deviceId: "known", udid: "private-udid", available: false }
@@ -24,6 +26,33 @@ const workspace = async () => {
 }
 
 afterEach(() => vi.useRealTimers())
+
+it.runIf(process.platform === "darwin")(
+  "evaluates the signing requirement and rejects a valid signature outside the approved team",
+  async () => {
+    const root = await workspace()
+    const payload = join(root, "Payload")
+    const app = join(payload, "Other.app")
+    const archive = join(root, "Other.ipa")
+    const run = promisify(execFile)
+    await mkdir(app, { recursive: true })
+    await copyFile("/usr/bin/true", join(app, "Other"))
+    await writeFile(
+      join(app, "Info.plist"),
+      `<plist version="1.0"><dict>
+        <key>CFBundleExecutable</key><string>Other</string>
+        <key>CFBundleIdentifier</key><string>org.example.other</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+      </dict></plist>`
+    )
+    await run("/usr/bin/codesign", ["--force", "--sign", "-", app])
+    await run("/usr/bin/ditto", ["-c", "-k", "--keepParent", payload, archive])
+    const requirementMismatch = 3
+    await expect(verifyPackage(root, archive, { ...target, root, phone })).rejects.toMatchObject({
+      code: requirementMismatch
+    })
+  }
+)
 
 it("rejects project symlinks outside the checkout and option-like schemes", async () => {
   const root = await workspace()

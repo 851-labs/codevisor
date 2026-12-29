@@ -32,7 +32,7 @@ export const verifyPackage = async (directory: string, path: string, target: Tar
     "--deep",
     "--strict",
     "-R",
-    'anchor apple generic and certificate leaf[subject.OU] = "' + target.teamId + '"',
+    '=anchor apple generic and certificate leaf[subject.OU] = "' + target.teamId + '"',
     app
   ])
   const info = asRecord(
