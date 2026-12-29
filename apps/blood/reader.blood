@@ -140,5 +140,9 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
 priv fn reconcile_ticket(mut r: Reader, reply: Reply) {
     let .Some(page) = std.mem.replace(mut r.reply, .None) else { return }
     if page.ticket != reply.ticket { page.ticket = "" }
+    if page.queue_ticket != reply.queue_ticket || page.can_steer != reply.can_steer {
+        page.queue_ticket = ""
+        page.can_steer = false
+    }
     r.reply = .Some(move page)
 }

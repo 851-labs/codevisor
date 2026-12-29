@@ -1,0 +1,223 @@
+namespace codevisor
+
+priv fn queued_key_page(steer: bool = true) -> Reply {
+    Reply {
+        route: "chat", ok: true, following: true, cursor: 1
+        can_steer: steer, queue_ticket: "later"
+        lines: [Line { user: true, text: "Start the review" }]
+    }
+}
+
+priv fn queued_key_scene(page: Reply) -> ComposerSample {
+    let app = prompt_drag_scene(find_fixture(page))
+    app.caret_input(.Commit { text: "Check the tests" })
+    assert app.state.drafts[0].field.value() == "Check the tests"
+    assert app.scene.focused() == draft_id(.Some(0))
+    move app
+}
+
+priv fn ComposerSample.follow_up_button(app: ComposerSample) -> ui.Id {
+    let action = chat_tools().child("send").child("button")
+    let .Some(button) = app.scene.a11y.node(action) else { assert false; return ui.Id.none() }
+    assert button.role == .Button && button.flags & ui.DISABLED == 0
+    action
+}
+
+priv fn ComposerSample.expect_unsent_follow_up(app: ComposerSample) {
+    assert app.state.flight is .None && app.state.drafts[0].delivery is .None
+    assert app.state.drafts[0].field.value() == "Check the tests"
+    assert app.scene.focused() == draft_id(.Some(0))
+}
+
+test "without steering Return and the visible Queue follow-up button both queue the draft" {
+    for keyboard in [true, false] {
+        let app = queued_key_scene(queued_key_page(false))
+        let action = app.follow_up_button()
+        assert app.scene.a11y.speak(action).contains("Queue follow-up")
+
+        if keyboard {
+            app.caret_input(.Key { key: .Enter })
+            assert app.state.sending is .None
+        } else { app.click(action) }
+
+        let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
+        assert out.request.ticket == "later" && out.request.delivery == "queue" && out.request.text == "Check the tests"
+        assert app.state.drafts[0].field.value().is_empty()
+        assert app.scene.focused() == draft_id(.Some(0))
+    }
+}
+
+test "the primary action still steers when Command Return can queue" {
+    let app = queued_key_scene(queued_key_page())
+    let action = app.follow_up_button()
+    assert !app.scene.a11y.speak(action).contains("Queue follow-up")
+    app.click(action)
+    let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
+    assert out.request.ticket == "later" && out.request.delivery == "steer" && out.request.text == "Check the tests"
+    assert app.scene.focused() == draft_id(.Some(0))
+}
+
+test "Command Return chooses the queue ticket alongside steering and preserves the next draft on acknowledgment" {
+    expect_queued_receipt(ui.Mods { cmd: true }, "queue")
+}
+
+test "Return uses the steering ticket and shows Queued when the server queues the steer" {
+    expect_queued_receipt(ui.Mods {}, "steer")
+}
+
+priv fn expect_queued_receipt(mods: ui.Mods, expected: str) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+
+    let app = SendingTest { s: find_fixture(queued_key_page()) }
+    app.s.pulse.reduced = true
+    app.scene.prefer(.Instant)
+    app.update(0)
+    let id = draft_id(.Some(0))
+    app.scene.input_with(mut app.s, .Focus { id }, draw, on)
+    app.scene.input_with(mut app.s, .Commit { text: "Check the tests" }, draw, on)
+    app.update(0)
+    let enter = ui.Input.Key { key: .Enter, mods }
+    walkthrough_input(mut app.s, mut app.scene, enter, requests, replies)
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    let prefix = "@send:"
+    assert line.starts_with(prefix)
+    let .Ok(sent) = try std.json.decode<Submission>(line[prefix.len()..line.len()]) else { assert false; return }
+    assert sent.session == "chat" && sent.ticket == "later" && sent.delivery == expected && !sent.retry
+    assert sent.text == "Check the tests" && app.scene.focused() == id
+
+    app.update(1)
+    app.scene.input_with(mut app.s, .Commit { text: "Next draft" }, draw, on)
+    app.update(2)
+    let select = ui.Input.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }
+    app.scene.input_with(mut app.s, select, draw, on)
+    assert app.s.drafts[0].field.selected() == "Next draft"
+
+    let receipt = Reply { route: "@send", ok: true, ticket: sent.ticket.clone(), delivery: "accepted", delivered: "queued" }
+    app.receive_launch(requests, replies, move receipt, 3)
+    assert app.s.flight is .None
+    assert requests.try_recv() is .Ok(route) && route == "chat"
+    assert app.scene.focused() == id && declared_text(app.scene, id) == "Next draft"
+    assert app.s.drafts[0].field.selected() == "Next draft"
+
+    let page = Reply { route: "chat", ok: true, following: true, cursor: 2 }
+    app.receive_launch(requests, replies, move page, 4)
+    let status = history_id("chat").child("outgoing").child("status").child("note")
+    assert declared_text(app.scene, status) == "Queued"
+    assert app.scene.focused() == id && declared_text(app.scene, id) == "Next draft"
+    app.scene.input_with(mut app.s, .Commit { text: "Revised draft" }, draw, on)
+    assert app.s.drafts[0].field.value() == "Revised draft"
+}
+
+test "marked text blocks both Return shortcuts until the composed text is committed" {
+    let app = queued_key_scene(queued_key_page())
+    app.input(.Preedit { text: "き", cursor_end: 3 })
+    mark_prompt(mut app.state, !app.scene.eph.preedit_text().is_empty())
+    for command in [false, true] {
+        app.input(.Key { key: .Enter, mods: ui.Mods { cmd: command } })
+        app.expect_unsent_follow_up()
+        assert app.scene.eph.preedit_text().len() == 3
+    }
+
+    app.input(.Commit { text: "木", composed: true })
+    mark_prompt(mut app.state, false)
+    assert app.scene.eph.preedit_text().is_empty()
+    app.caret_input(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
+    assert out.request.ticket == "later" && out.request.text == "Check the tests木"
+}
+
+test "a pending question blocks both composer shortcuts but Return still accepts a focused choice" {
+    let page = queued_key_page()
+    page.question = .Some(question_fixture())
+    let app = queued_key_scene(page)
+    for command in [false, true] {
+        app.caret_input(.Key { key: .Enter, mods: ui.Mods { cmd: command } })
+        app.expect_unsent_follow_up()
+        assert app.state.answer is .None && app.state.drafts[0].question.page == 0
+    }
+
+    let card = question_card_id(history_id("chat"), app.state.drafts[0].question)
+    app.input(.Focus { id: card.child("choices").child("option-0") })
+    app.input(.Key { key: .Enter })
+    assert app.state.drafts[0].question.page == 1 && app.state.drafts[0].question.is_selected(0, 0)
+    assert app.state.drafts[0].delivery is .None && app.state.drafts[0].field.value() == "Check the tests"
+}
+
+test "a question awaiting refresh keeps the composer blocked even without a question card" {
+    let page = queued_key_page(false)
+    page.question_status = "accepted"
+    let app = queued_key_scene(page)
+    app.caret_input(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    app.expect_unsent_follow_up()
+}
+
+
+test "queued follow-ups leave incoming questions visible and interactive" {
+    let page = queued_key_page()
+    page.queue_ticket = ""
+    page.question = .Some(question_fixture())
+    let s = find_fixture(page)
+    let send = Submission { session: "chat", ticket: "later", text: "Wait for this", delivery: "queue", retry: false }
+    s.drafts[0].delivery = .Some(Outgoing { request: move send, delivered: "queued", progress: .Accepted })
+    let app = prompt_drag_scene(move s)
+    let history = history_id("chat")
+    let status = history.child("outgoing").child("status").child("note")
+    assert declared_text(app.scene, status) == "Queued"
+    let card = question_card_id(history, app.state.drafts[0].question)
+    let button = card.child("choices").child("option-0")
+    assert app.scene.rect_of(button) is .Some
+    app.input(.Focus { id: button })
+    app.input(.Key { key: .Enter })
+    assert app.state.drafts[0].question.page == 1
+    assert app.state.drafts[0].delivery is .Some(out) && out.delivered == "queued"
+}
+
+test "an external approval notice is still shown below an outstanding follow-up" {
+    let page = queued_key_page()
+    page.queue_ticket = ""
+    page.question_status = "external"
+    let s = find_fixture(page)
+    let send = Submission { session: "chat", ticket: "later", text: "Wait for this", delivery: "queue", retry: false }
+    s.drafts[0].delivery = .Some(Outgoing { request: move send, delivered: "queued", progress: .Accepted })
+    let app = prompt_drag_scene(move s)
+    assert app.scene.rect_of(history_id("chat").child("request")) is .Some
+}
+
+test "recovering a follow-up does not alter an active input composition" {
+    let app = queued_key_scene(queued_key_page(false))
+    let send = Submission { session: "chat", ticket: "later", text: "Retry", delivery: "queue", retry: false }
+    app.state.drafts[0].delivery = .Some(Outgoing { request: move send, progress: .Blocked })
+    mark_prompt(mut app.state, true)
+    let _ = on(mut app.state, .Recover { index: 0, ticket: "later" }, ui.Cmds.new<Msg>())
+    assert app.state.drafts[0].delivery is .Some
+    assert app.state.drafts[0].field.value() == "Check the tests"
+    mark_prompt(mut app.state, false)
+    let _ = on(mut app.state, .Recover { index: 0, ticket: "later" }, ui.Cmds.new<Msg>())
+    assert app.state.drafts[0].delivery is .None
+    assert app.state.drafts[0].field.value().starts_with("Retry")
+}
+
+
+test "a withdrawn follow-up can be restored or dismissed without submitting it or changing the next draft" {
+    for restore in [false, true] {
+        let page = Reply { route: "chat", ok: true, ticket: "new", withdrawn: "prior" }
+        let s = find_fixture(page)
+        let original = Submission { session: "chat", ticket: "prior", text: "Original", delivery: "queue", retry: false }
+        s.drafts[0].delivery = .Some(Outgoing { request: move original, delivered: "queued", progress: .Accepted })
+        s.drafts[0].field.insert("Next")
+        let cmds = ui.Cmds.new<Msg>()
+        follow_chat(mut s, mut cmds)
+        assert s.drafts[0].delivery is .Some(out) && out.progress == .Withdrawn
+        keep_edit(mut s, 0, "stale", mut cmds)
+        assert s.drafts[0].delivery is .Some
+        if restore { recover_draft(mut s, 0, "prior", mut cmds) }
+        else { keep_edit(mut s, 0, "prior", mut cmds) }
+        assert s.drafts[0].delivery is .None && s.flight is .None
+        let text = s.drafts[0].field.value()
+        if restore { assert text.starts_with("Original") && text.ends_with("Next") }
+        else { assert text == "Next" }
+    }
+}

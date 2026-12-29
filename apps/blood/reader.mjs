@@ -45,6 +45,14 @@ export async function submission(line, submit) {
     )
       return failed
     const delivery = await submit(request)
+    if (delivery === "queued" || delivery === "steered")
+      return {
+        route: "@send",
+        ok: true,
+        ticket: request.ticket,
+        delivery: "accepted",
+        delivered: delivery
+      }
     if (!["accepted", "unknown", "blocked", "pending"].includes(delivery)) return failed
     return { route: "@send", ok: true, ticket: request.ticket, delivery }
   } catch {

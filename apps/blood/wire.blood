@@ -44,8 +44,12 @@ namespace codevisor
     workspace: Option<Workspace> = .None
     reason: str = ""
     ticket: str = ""
+    queue_ticket: str = ""
+    can_steer: bool = false
+    delivered: str = ""
     confirmed: str = ""
     edited: str = ""
+    withdrawn: str = ""
     delivery: str = ""
     following: bool = false
     cursor: u64 = 0

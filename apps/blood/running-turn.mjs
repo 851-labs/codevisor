@@ -1,0 +1,253 @@
+import { hash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+
+import { record } from "./capability-fields.mjs"
+import { publicSource } from "./conversation-visibility.mjs"
+import {
+  activeChat,
+  available,
+  builtInHarness,
+  chatMembership,
+  currentConfiguration,
+  finishedGoal,
+  finishedSetup,
+  finishedTask,
+  unblocked
+} from "./delivery-rules.mjs"
+import { off } from "./initial-chat.mjs"
+import { validId } from "./records.mjs"
+
+export function runningTurn(route, navigation, detail) {
+  const membership = chatMembership(route, navigation)
+  if (!membership || !snapshot(navigation) || !readyDetail(detail)) return undefined
+
+  const { summary, checkout } = membership
+  const { session } = detail
+  const location = localLocation(route, navigation, membership)
+  if (!location || !workingChat(route, checkout, summary)) return undefined
+  if (!workingChat(route, checkout, session)) return undefined
+  if (!establishedAgent(summary, session, navigation.sessions)) return undefined
+
+  const assistant = generatingAssistant(detail)
+  if (!assistant || !sameStart(assistant, summary, session)) return undefined
+
+  const configuration = currentConfiguration(summary, session, detail.stateUpdates)
+  if (!configuration) return undefined
+  return fingerprint(route, membership, location, configuration, assistant)
+}
+
+function snapshot(value) {
+  return (
+    record(value) &&
+    publicSource(value) &&
+    available(value) &&
+    unblocked(value) &&
+    value.deleted === undefined &&
+    Number.isSafeInteger(value.eventCursor) &&
+    value.eventCursor >= 0
+  )
+}
+
+function readyDetail(detail) {
+  if (!snapshot(detail) || detail.hasNewer !== false) return false
+  if (!record(detail.session) || !queuedPrompts(detail.promptQueue, detail.session.id)) return false
+  if (detail.goal != null && !finishedGoal(detail.goal)) return false
+  if (!optionalList(detail.backgroundTasks, finishedTask)) return false
+  return Array.isArray(detail.setupActivities) && detail.setupActivities.every(finishedSetup)
+}
+
+function queuedPrompts(queue, sessionId) {
+  if (!Array.isArray(queue)) return false
+  const ids = new Set()
+  for (const row of queue) {
+    if (!validId(row?.id) || row.sessionId !== sessionId) return false
+    if (typeof row.text !== "string" || !timestamp(row.createdAt) || !timestamp(row.updatedAt))
+      return false
+    if (row.steered !== undefined && typeof row.steered !== "boolean") return false
+    if (ids.has(row.id.toLowerCase()) || !humanPrompt(row)) return false
+    ids.add(row.id.toLowerCase())
+  }
+  return true
+}
+
+function humanPrompt(row) {
+  return (
+    (row.origin === undefined || row.origin === "user") &&
+    (row.role === undefined || row.role === "user") &&
+    row.attribution == null &&
+    row.sentByAgentId == null &&
+    row.sentByAgentMachineId == null
+  )
+}
+
+function localLocation(route, navigation, { project, pane, checkout }) {
+  if (project.origin !== "codevisor") return undefined
+  if (project.serverId !== undefined && project.serverId !== route.serverId) return undefined
+  const workspace = navigation.workspaces.find((row) => row?.id === route.workspaceId)
+  const location = project.locations.find((row) => row?.serverId === route.serverId)
+  if (!validId(location?.id) || !timestamp(location.createdAt)) return undefined
+  const alias = (row) =>
+    row !== location && (sameId(row?.id, location.id) || sameId(row?.serverId, route.serverId))
+  if (project.locations.some(alias)) return undefined
+  if (![project, location, workspace, pane, checkout].every(ordinary)) return undefined
+  return location
+}
+
+const protectedLabel = /^codevisor-(?:sandbox|runner|bot|restored-agent-session)(?:-|$)/i
+
+function ordinary(row) {
+  if (!available(row) || row.deletedAt != null || row.retiredAt != null) return false
+  if (!off(row.isArchived) || row.archivedAt != null || !off(row.isDetached)) return false
+  if (row.createdBy !== undefined && row.createdBy !== "user") return false
+  if (row.createdByAgentId != null || row.createdByAgentMachineId != null) return false
+  if (row.forkedFromAgentId != null || row.forkedFromAgentMachineId != null) return false
+  if (!off(row.isBot) || row.botId != null || row.latestBotMessage != null) return false
+  if (!off(row.isRunner) || !off(row.isSandbox) || row.sandboxId != null) return false
+  if (row.labels === undefined) return true
+  if (!record(row.labels)) return false
+  return Object.entries(row.labels).every(
+    ([key, value]) => !protectedLabel.test(key) && typeof value === "string"
+  )
+}
+
+function workingChat(route, checkout, chat) {
+  if (!activeChat(route, checkout, chat) || !ordinary(chat)) return false
+  if (chat.worktreeId !== undefined && chat.worktreeId !== checkout.worktreeId) return false
+  return (
+    chat.sidebarState === "inProgress" &&
+    off(chat.hasUnreadError) &&
+    chat.lastTurnFailure == null &&
+    off(chat.talkingToAgent)
+  )
+}
+
+function establishedAgent(summary, session, sessions) {
+  const { harnessId, harnessAccountId, agentSessionId } = session
+  if (!builtInHarness(harnessId) || summary.harnessId !== harnessId) return false
+  if (harnessAccountId !== undefined && !validId(harnessAccountId)) return false
+  if (summary.harnessAccountId !== harnessAccountId) return false
+  if (!validId(agentSessionId) || summary.agentSessionId !== agentSessionId) return false
+
+  const sharesAgent = (row) =>
+    row !== summary &&
+    sameId(row?.agentSessionId, agentSessionId) &&
+    (!validId(row.serverId) || sameId(row.serverId, session.serverId))
+  return !sessions.some(sharesAgent)
+}
+
+function sameId(value, expected) {
+  return typeof value === "string" && value.toLowerCase() === expected.toLowerCase()
+}
+
+function generatingAssistant({ items, conversation, session }) {
+  if (!Array.isArray(items) || !Array.isArray(conversation)) return undefined
+  if (!items.length || items.length !== conversation.length) return undefined
+  const tail = items.at(-1)
+  if (!liveAssistant(tail)) return undefined
+
+  const ids = new Set()
+  let previous = -1
+  for (const [index, item] of items.entries()) {
+    if (!alignedItem(item, conversation[index], session.id)) return undefined
+    if (!Number.isSafeInteger(item.sequence) || item.sequence <= previous) return undefined
+    if (ids.has(item.id.toLowerCase())) return undefined
+    const earlier = index < items.length - 1
+    if (earlier && (item.isGenerating !== false || sameId(item.turnId, tail.turnId)))
+      return undefined
+    ids.add(item.id.toLowerCase())
+    previous = item.sequence
+  }
+
+  const prompt = items.findLast((item) => item.role === "user")
+  if (prompt && !humanExchange(prompt)) return undefined
+  return tail
+}
+
+function humanExchange(item) {
+  if (item.initiatedBy !== undefined && item.initiatedBy !== "user") return false
+  return publicSource(item, item.role)
+}
+
+function liveAssistant(item) {
+  if (item?.role !== "assistant" || item.isGenerating !== true) return false
+  if (!humanExchange(item) || !validId(item.turnId)) return false
+  if (item.endedAt != null || item.stopReason != null || item.stopKind != null) return false
+  return item.stopDetail == null && off(item.retryable)
+}
+
+function alignedItem(item, copy, sessionId) {
+  if (!record(item) || !record(copy) || item.sessionId !== sessionId || !validId(item.id))
+    return false
+  if (!["assistant", "user"].includes(item.role) || typeof item.text !== "string") return false
+  if (!timestamp(item.createdAt) || !unblocked(item) || !available(item)) return false
+  if (item.state !== undefined || item.status !== undefined || item.turnState !== undefined)
+    return false
+  if (item.compaction !== undefined && !["completed", "failed"].includes(item.compaction))
+    return false
+  return resolvedRequests(item) && sameMessage(item, copy)
+}
+
+function sameMessage(item, copy) {
+  const required = ["id", "role", "createdAt", "text", "isGenerating"]
+  if (!required.every((key) => Object.hasOwn(copy, key))) return false
+  if (item.role === "assistant" && item.messageId !== copy.messageId) return false
+  if (!isDeepStrictEqual(item.attachments ?? [], copy.attachments ?? [])) return false
+  return Object.keys(copy).every((key) => isDeepStrictEqual(copy[key], item[key]))
+}
+
+function resolvedRequests(item) {
+  const answered = (row) => row?.kind === "question" && resolved(row.answer)
+  return (
+    optionalList(item.interactions, answered) &&
+    optionalList(item.setupRequests, resolved) &&
+    optionalList(item.pluginSetups, (setup) => setup?.state === "connected")
+  )
+}
+
+function resolved(answer) {
+  return ["answered", "cancelled", "autoResolved", "replied"].includes(answer?.outcome)
+}
+
+function optionalList(rows, predicate) {
+  return rows === undefined || (Array.isArray(rows) && rows.every(predicate))
+}
+
+function sameStart(item, summary, session) {
+  const { startedAt, planProposedAt, planResumedAt } = item
+  if (!atOrAfter(startedAt, item.createdAt)) return false
+  if (planProposedAt !== undefined && !atOrAfter(planProposedAt, startedAt)) return false
+  if (planResumedAt !== undefined && !atOrAfter(planResumedAt, planProposedAt ?? startedAt))
+    return false
+  const working = planResumedAt ?? planProposedAt ?? startedAt
+  return summary.workingStartedAt === working && session.workingStartedAt === working
+}
+
+function atOrAfter(value, start) {
+  return timestamp(value) && Date.parse(value) >= Date.parse(start)
+}
+
+const timestampLimit = 64
+const isoTime =
+  /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i
+
+function timestamp(value) {
+  if (typeof value !== "string" || value.length > timestampLimit) return false
+  const day = isoTime.exec(value)?.[1]
+  if (!day || !Number.isFinite(Date.parse(value))) return false
+  return new Date(day).toISOString().startsWith(day)
+}
+
+function fingerprint(route, { project, checkout, pane, summary }, location, configuration, item) {
+  const identity = {
+    project: [route.serverId, project.id, project.createdAt],
+    location: [location.id, location.createdAt, location.folderPath],
+    workspace: [route.workspaceId, route.workspaceCreated],
+    checkout: [checkout.id, checkout.createdAt, checkout.path],
+    worktree: [checkout.worktreeId, checkout.worktreeName],
+    pane: [pane.id, pane.createdAt],
+    session: [summary.id, summary.createdAt, summary.agentSessionId, summary.harnessId],
+    configuration,
+    turn: [item.turnId, item.id, item.sequence, item.createdAt, item.startedAt]
+  }
+  return hash("sha256", JSON.stringify(identity))
+}

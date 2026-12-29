@@ -67,6 +67,13 @@ priv fn stop_button(colors: Palette, move action: Msg, mut v: ui.View<Msg>) {
     icon_button(mut v, "stop", button, move action)
 }
 
+priv fn send_label(s: State, send: str) -> str {
+    if !send.is_empty() && s.reader.reply is .Some(page) && page.queue_ticket == send {
+        return if page.can_steer { "Steer agent" } else { "Queue follow-up" }
+    }
+    "Send message"
+}
+
 priv fn send_button(s: State, field: Prompt, send: str, covered: bool, mut v: ui.View<Msg>) {
     let dim = send.is_empty() && !covered
     let hover = v.is_hovered(v.scope_id().child("send").child("button"))
@@ -75,7 +82,7 @@ priv fn send_button(s: State, field: Prompt, send: str, covered: bool, mut v: ui
         else if hover { accent }
         else { ink(s.colors.card).over_srgb(accent, 0.9) }
     let button = IconButton {
-        title: "Send message"
+        title: send_label(s, send)
         glyph: "arrow.up"
         size: TOOL_BUTTON
         light_on_dark: s.colors.dark

@@ -12,6 +12,7 @@ import {
 } from "./delivery-rules.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
+import { runningTurn } from "./running-turn.mjs"
 import { MissingAttachment } from "./upload-rules.mjs"
 import { UnsentPrompt } from "./worktree-http.mjs"
 
@@ -52,16 +53,21 @@ function unchangedOffer(entry, route, navigation, page) {
   return isDeepStrictEqual(entry.tail, tail(page))
 }
 
-function newOffer(route, navigation, page) {
+function newOffer(route, navigation, page, follow) {
   const target = destination(route, navigation, page)
   const verify = target ? undefined : deferredChat(route, navigation, page)
-  if (!target && !verify) return undefined
+  const turn =
+    follow && !target && !verify && !page.promptQueue?.length
+      ? runningTurn(route, navigation, page)
+      : undefined
+  if (!target && !verify && !turn) return undefined
   try {
     const checkout = checkoutIdentity(route.root)
     return {
       route,
       owner: { ...route },
       target,
+      turn,
       verify,
       deferred: !!verify,
       checkout,
@@ -79,7 +85,7 @@ function promptBody({ input, ticket, bot }, attachments) {
     messageId: ticket,
     clientActionId: bot ? ticket : randomUUID()
   }
-  if (!bot) body.delivery = "queue"
+  if (!bot) body.delivery = input.delivery || "queue"
   if (attachments) body.attachments = attachments
   return Object.freeze(body)
 }
@@ -90,10 +96,12 @@ export class Delivery {
   #cursors = new Map()
   #read
   #inspect
+  #supportsSteering
   #post
   #files
 
-  constructor({ check, inspect, post, files }) {
+  constructor({ check, inspect, post, files, supportsSteering = () => false }) {
+    this.#supportsSteering = supportsSteering
     this.#read = check
     this.#inspect = inspect
     this.#post = post
@@ -151,6 +159,22 @@ export class Delivery {
     )
       echo = "edited"
     if (cursor < prior?.cursor) return undefined
+    if (
+      entry.turn &&
+      echo === "missing" &&
+      !following(page) &&
+      (await this.#withdrawn(entry, page))
+    ) {
+      if (
+        !entry.working &&
+        this.#latest.get(route.id) === entry &&
+        this.currentSnapshot(route, page)
+      ) {
+        this.#seen.set(route.id, { withdrawn: entry.ticket, owner: entry.owner, cursor })
+        this.#latest.delete(route.id)
+      }
+      return undefined
+    }
     if (!entry.working && this.#latest.get(route.id) === entry) {
       if (echo === "confirmed") {
         this.#seen.set(route.id, { confirmed: entry.ticket, owner: entry.owner, cursor })
@@ -160,6 +184,40 @@ export class Delivery {
       }
     }
     return this.#record(route)?.confirmed
+  }
+
+  async #withdrawn(entry, page) {
+    const { route, atSend } = entry
+    if (!atSend || entry.accepted !== "queued" || page.eventCursor <= atSend.cursor) return false
+    const item = page.items.at(-1)
+    if (
+      item?.id !== entry.tail?.id ||
+      item.sequence !== entry.tail.sequence ||
+      item.turnId !== atSend.turn
+    )
+      return false
+    if (
+      atSend.agent !== page.session.agentSessionId ||
+      atSend.account !== page.session.harnessAccountId ||
+      atSend.harness !== page.session.harnessId
+    )
+      return false
+    try {
+      const { navigation, page: fresh, queue } = await this.#read(route)
+      return (
+        Array.isArray(queue) &&
+        !queue.length &&
+        isDeepStrictEqual(page, fresh) &&
+        sameOwner(entry, route, fresh) &&
+        !!destination(route, navigation, fresh)
+      )
+    } catch {
+      return false
+    }
+  }
+
+  withdrawn(route) {
+    return this.#record(route)?.withdrawn
   }
 
   currentSnapshot(route, page) {
@@ -193,7 +251,19 @@ export class Delivery {
     return this.#record(route)?.edited
   }
 
+  offers(route, navigation, page) {
+    const ticket = this.#offer(route, navigation, page, true)
+    if (!ticket || page.pendingQuestion) return undefined
+    const entry = this.#latest.get(route.id)
+    if (!entry.turn) return { ticket }
+    return { queue_ticket: ticket, can_steer: entry.steering }
+  }
+
   offer(route, navigation, page) {
+    return this.#offer(route, navigation, page, false)
+  }
+
+  #offer(route, navigation, page, follow) {
     const current = this.#latest.get(route.id)
     const revision = this.#observe(route, page)
     if (current?.working || page?.eventCursor < this.#record(route)?.cursor) return undefined
@@ -220,7 +290,17 @@ export class Delivery {
       }
     }
     this.#latest.delete(route.id)
-    const next = newOffer(route, navigation, page)
+    const next = newOffer(route, navigation, page, follow)
+    if (next?.turn) {
+      next.steering = this.#supportsSteering(page.session)
+      if (
+        !current?.body &&
+        current?.turn === next.turn &&
+        current.steering === next.steering &&
+        sameOwner(current, route, page)
+      )
+        next.ticket = current.ticket
+    }
     if (next) this.#latest.set(route.id, next)
     return next?.ticket
   }
@@ -257,11 +337,17 @@ export class Delivery {
     const { session, ticket, retry } = request ?? {}
     const entry = this.#latest.get(session)
     if (!entry || (!entry.bot && !validId(session)) || ticket !== entry.ticket) return "blocked"
-    const input = promptInput(request)
-    if (!input || (entry.input && !isDeepStrictEqual(entry.input, input))) return "blocked"
+    const prompt = promptInput(request)
+    if (!prompt) return "blocked"
+    const { delivery = "" } = request
+    if (entry.turn) {
+      if (delivery !== "queue" && !(delivery === "steer" && entry.steering)) return "blocked"
+    } else if (delivery !== "") return "blocked"
+    const input = { ...prompt, delivery }
+    if (entry.input && !isDeepStrictEqual(entry.input, input)) return "blocked"
     if (entry.working) return "pending"
     if (!entry.bot && this.edited(entry.route) === ticket) return "blocked"
-    if (entry.accepted) return "accepted"
+    if (entry.accepted) return entry.accepted
     if (entry.body && retry !== true) return "unknown"
     if (!entry.body && retry !== false) return "blocked"
 
@@ -269,7 +355,7 @@ export class Delivery {
     entry.working = true
     try {
       entry.accepted = await this.#deliver(entry)
-      return entry.accepted ? "accepted" : "unknown"
+      return entry.accepted || "unknown"
     } catch (error) {
       if (error instanceof UnsentPrompt && !retry) entry.body = undefined
       if (error instanceof MissingAttachment && !retry && entry.body?.attachments) {
@@ -290,7 +376,7 @@ export class Delivery {
     const { route, input } = entry
     if (!entry.body) requireFiles(this.#files, input.files)
     let check = await this.#prepare(entry)
-    if (check.sent) return true
+    if (check.sent) return check.sent
 
     let attachments
     if (!entry.body && input.files.length) {
@@ -298,18 +384,26 @@ export class Delivery {
       if (!Array.isArray(attachments) || attachments.length !== input.files.length)
         throw new Error("Incomplete upload")
       check = await this.#prepare(entry)
-      if (check.sent) return true
+      if (check.sent) return check.sent
     }
     entry.body ??= promptBody(entry, attachments)
     const session = entry.bot ? route.session : route.id
     const receipt = await this.#post(session, entry.body, check.validate)
-    return validReceipt(receipt, { ...entry, route: { id: session } })
+    if (!validReceipt(receipt, { ...entry, route: { id: session } })) return undefined
+    if (!entry.turn || receipt.delivered === "sent") return "accepted"
+    if (receipt.delivered === "steered" && entry.body.delivery !== "steer") return undefined
+    return receipt.delivered
   }
 
   async #prepare(entry) {
     if (!entry.bot) {
       const { navigation, page, queue } = await this.#read(entry.route)
-      if (this.#check(entry, { navigation, page, queue }) !== "missing") return { sent: true }
+      const echo = this.#check(entry, { navigation, page, queue })
+      if (echo !== "missing") {
+        if (!entry.turn || echo !== "queued") return { sent: "accepted" }
+        const pending = queue.find((row) => row?.id === entry.ticket)
+        return { sent: pending?.steered === true ? "steered" : "queued" }
+      }
       if (entry.deferred) await this.#inspect(page.session)
       return {
         sent: false,
@@ -323,7 +417,7 @@ export class Delivery {
     if (this.#latest.get("bot:" + entry.route.id) !== entry || result === "conflict")
       throw new Error("Bot conversation changed")
     if (!entry.body) requireFiles(this.#files, entry.input.files)
-    return { sent: result !== "missing" }
+    return { sent: result !== "missing" && "accepted" }
   }
 
   #record(route) {
@@ -357,6 +451,24 @@ export class Delivery {
     if (echo === "conflict") throw new Error("Message conflict")
     if (echo !== "missing") return echo
 
+    if (entry.turn) {
+      if (
+        queue.length ||
+        page.promptQueue?.length ||
+        entry.turn !== runningTurn(entry.route, navigation, page) ||
+        (entry.input.delivery === "steer" && !this.#supportsSteering(page.session))
+      )
+        throw new Error("Running turn changed")
+      entry.atSend = {
+        cursor: page.eventCursor,
+        turn: page.items.at(-1).turnId,
+        agent: page.session.agentSessionId,
+        account: page.session.harnessAccountId,
+        harness: page.session.harnessId
+      }
+      if (!entry.body) requireFiles(this.#files, entry.input.files)
+      return echo
+    }
     if (entry.verify) entry.verify(navigation, page, queue)
     else if (!isDeepStrictEqual(entry.target, destination(entry.route, navigation, page)))
       throw new Error("Chat changed")

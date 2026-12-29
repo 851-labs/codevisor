@@ -22,6 +22,7 @@ import { safeProjectPath } from "./settings-projects.mjs"
 import { sideTargets } from "./side-targets.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
+import { steeringCatalog } from "./steering.mjs"
 import { projectUpdates } from "./updates.mjs"
 import { projectNavigation } from "./workspaces.mjs"
 import { read, readJson, worktreeWriter } from "./worktree-http.mjs"
@@ -83,6 +84,7 @@ async function openClient(
   { live = false, manageHarnesses = false, reportUpdates = false, frame }
 ) {
   const browsing = mode === "read-only"
+  const steering = live ? steeringCatalog() : undefined
   const stop = new AbortController()
   const initialUpdates = reportUpdates
     ? updateReport(record.port, AbortSignal.any([stop.signal, AbortSignal.timeout(3000)])).catch(
@@ -152,6 +154,7 @@ async function openClient(
     return data
   }
   async function checkedRead(path) {
+    const recordSupport = steering?.begin(path)
     stop.signal.throwIfAborted()
     await checkMachine()
     const ms = path.startsWith("capabilities") ? 45000 : 7000
@@ -162,6 +165,7 @@ async function openClient(
     const data = await read(record.port, path, limit, signal)
     await checkMachine()
     stop.signal.throwIfAborted()
+    recordSupport?.(data)
     return data
   }
   const write = worktreeWriter(record, live, stop, checkMachine)
@@ -239,6 +243,7 @@ async function openClient(
   if (live) {
     const { liveActions } = await import("./live.mjs")
     actions = liveActions({
+      supportsSteering: steering.supports,
       sides,
       info: after,
       files,
@@ -430,8 +435,9 @@ async function openClient(
       if (reply.lines.at(-1)?.streaming && !delivery.currentSnapshot(expected, page))
         reply.lines = conversation(expected, page).lines
       reply.edited = delivery.edited(expected)
+      reply.withdrawn = delivery.withdrawn(expected)
       Object.assign(reply, actions.questions.offer(expected, listing, page))
-      reply.ticket = page.pendingQuestion ? undefined : delivery.offer(expected, listing, page)
+      Object.assign(reply, delivery.offers(expected, listing, page))
       reply.following = delivery.following(expected, listing, page)
       reply.cursor =
         Number.isSafeInteger(page.eventCursor) && page.eventCursor > 0 ? page.eventCursor : 0

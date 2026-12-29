@@ -48,8 +48,8 @@ fn launchable_prompt(field: Prompt) -> bool {
     field.doc.len() <= 8192 && (!text.is_empty() || !field.files.is_empty()) && !text.starts_with("/")
 }
 
-fn send_action(target: Option<u64>, field: Prompt, ticket: str) -> Msg {
-    .Submit { target, revision: field.doc.rev(), ticket: ticket.clone(), files: field.files.clone() }
+fn send_action(target: Option<u64>, field: Prompt, ticket: str, queue: bool = false) -> Msg {
+    .Submit { target, queue, revision: field.doc.rev(), ticket: ticket.clone(), files: field.files.clone() }
 }
 
 fn unchanged_prompt(field: Prompt, revision: u64, files: Vec<str>) -> bool {
@@ -58,11 +58,11 @@ fn unchanged_prompt(field: Prompt, revision: u64, files: Vec<str>) -> bool {
     true
 }
 
-fn submit_prompt(mut s: State, target: Option<u64>, revision: u64, ticket: str, files: Vec<str>, mut cmds: ui.Cmds<Msg>) {
+fn submit_prompt(mut s: State, target: Option<u64>, revision: u64, ticket: str, files: Vec<str>, mut cmds: ui.Cmds<Msg>, queue: bool = false) {
     if browsing(s) { return }
     if target != s.active_draft || (target is .Some(i) && i >= s.drafts.len()) { return }
     if !unchanged_prompt(launch_field(s, target), revision, files) { return }
-    if target is .Some(i) { send_draft(mut s, i, revision, ticket, mut cmds) }
+    if target is .Some(i) { send_draft(mut s, i, revision, ticket, mut cmds, queue) }
     else { start_chat(mut s, revision, ticket, mut cmds) }
 }
 
