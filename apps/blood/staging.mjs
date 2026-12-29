@@ -1,21 +1,15 @@
 import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { lstat, open, unlink } from "node:fs/promises"
-import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, join } from "node:path"
 
+import * as raster from "./raster.mjs"
 import { fileType, reference } from "./upload-rules.mjs"
 
 const maximum = 500 * 1024 * 1024
 const imageByteLimit = 32 * 1024 * 1024
-const imagePixelLimit = 48_000_000
 const pictureEdge = 2048
-const requireFromServer = createRequire(new URL("../server/package.json", import.meta.url))
-
-function sharp(input, options) {
-  return requireFromServer("sharp")(input, options)
-}
 
 export const thumbnailWidth = 640
 export const thumbnailHeight = 560
@@ -29,19 +23,12 @@ export function decodeThumbnail(bytes) {
 }
 
 export async function reducePicture({ pixels, width, height }, size) {
-  return sharp(pixels, { raw: { width, height, channels: 4 } })
-    .resize(size.width, size.height, { fit: "fill" })
-    .raw()
-    .toBuffer()
+  return raster.resize(pixels, width, height, size.width, size.height)
 }
 
 export function clipboardPng(bytes) {
   const { original } = checkedRaster(bytes)
-  return sharp(original, { limitInputPixels: imagePixelLimit })
-    .autoOrient()
-    .toColourspace("srgb")
-    .png()
-    .toBuffer()
+  return raster.clipboard(original)
 }
 
 export function checkedRaster(bytes) {
@@ -166,15 +153,8 @@ async function imageBytes({ file, imageLength }) {
 
 async function decodeRaster(bytes, maxWidth, maxHeight) {
   const { original } = checkedRaster(bytes)
-  const { data: pixels, info } = await sharp(original, { limitInputPixels: imagePixelLimit })
-    .autoOrient()
-    .resize(maxWidth, maxHeight, { fit: "inside", withoutEnlargement: true })
-    .toColourspace("srgb")
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true })
+  const { pixels, width, height, channels } = await raster.decode(original, maxWidth, maxHeight)
 
-  const { width, height, channels } = info
   const inside = width > 0 && width <= maxWidth && height > 0 && height <= maxHeight
   const rgba = channels === 4 && Buffer.isBuffer(pixels) && pixels.length === width * height * 4
   if (!inside || !rgba) throw new Error("Invalid image pixels")

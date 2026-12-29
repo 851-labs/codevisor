@@ -8,7 +8,7 @@ import { join } from "node:path"
 
 import { chat, createdAt, sessionId } from "./delivery-fixture.mjs"
 
-export async function localServer(t, { rename, routes = {} } = {}) {
+export async function localServer(t, { rename, routes = {}, uploadKind } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "blood-local-")))
   t.after(() => rm(root, { recursive: true, force: true }))
   const { navigation, detail } = chat(root)
@@ -90,7 +90,7 @@ export async function localServer(t, { rename, routes = {} } = {}) {
         const name = url.searchParams.get("name")
         const record = {
           id: randomUUID(),
-          kind: "file",
+          kind: uploadKind?.(name, req.headers["content-type"], data) ?? "file",
           name,
           createdAt,
           mimeType: req.headers["content-type"],

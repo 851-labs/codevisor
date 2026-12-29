@@ -1,0 +1,207 @@
+#import <Foundation/Foundation.h>
+#include <math.h>
+#include <node_api.h>
+
+NSData *BloodDecode(NSData *input, NSUInteger maxWidth, NSUInteger maxHeight,
+                    NSUInteger *width, NSUInteger *height);
+NSData *BloodResize(NSData *rgba, NSUInteger w, NSUInteger h, NSUInteger targetW, NSUInteger targetH);
+NSData *BloodClipboardPNG(NSData *input);
+NSData *BloodAvatar(NSData *svg, NSUInteger side, BOOL portrait);
+
+static const NSUInteger MaxRasterBytes = 32 * 1024 * 1024;
+static const NSUInteger MaxClipboardBytes = 64 * 1024 * 1024;
+static const NSUInteger MaxSVGBytes = 2 * 1024 * 1024;
+static const NSUInteger MaxSourceEdge = 32768;
+static const NSUInteger MaxEdge = 2048;
+static const NSUInteger MaxAvatarSide = 384;
+static const NSUInteger MaxSafeInteger = 9007199254740991ULL;
+
+static bool ExceptionPending(napi_env env) {
+    bool pending = false;
+    return napi_is_exception_pending(env, &pending) == napi_ok && pending;
+}
+
+static napi_value Fail(napi_env env, const char *message) {
+    if (!ExceptionPending(env)) napi_throw_error(env, NULL, message);
+    return NULL;
+}
+
+static bool Dimension(napi_env env, napi_value value, NSUInteger limit, NSUInteger *result) {
+    double number;
+    napi_status status = napi_get_value_double(env, value, &number);
+    if (status == napi_number_expected) {
+        napi_throw_type_error(env, NULL, "Image dimensions must be numbers");
+        return false;
+    }
+    if (status != napi_ok) return false;
+    if (!isfinite(number) || number < 1 || number > (double)limit || trunc(number) != number) {
+        napi_throw_range_error(env, NULL, "Image dimension is outside the allowed integer range");
+        return false;
+    }
+    *result = (NSUInteger)number;
+    return true;
+}
+
+static bool IsBuffer(napi_env env, napi_value value) {
+    bool buffer, unshared, detached, same;
+    napi_typedarray_type type;
+    napi_value backing, sample, expected, actual;
+    if (napi_is_buffer(env, value, &buffer) != napi_ok || !buffer) return false;
+    if (napi_get_typedarray_info(env, value, &type, NULL, NULL, &backing, NULL) != napi_ok) return false;
+    if (type != napi_uint8_array) return false;
+    if (napi_is_arraybuffer(env, backing, &unshared) != napi_ok || !unshared) return false;
+    if (napi_is_detached_arraybuffer(env, backing, &detached) != napi_ok || detached) return false;
+
+    if (napi_create_buffer(env, 0, NULL, &sample) != napi_ok) return false;
+    if (napi_get_prototype(env, sample, &expected) != napi_ok) return false;
+    if (napi_get_prototype(env, value, &actual) != napi_ok) return false;
+    return napi_strict_equals(env, expected, actual, &same) == napi_ok && same;
+}
+
+static NSData *CopyInput(napi_env env, napi_value value, NSUInteger minimum, NSUInteger maximum) {
+    if (!IsBuffer(env, value)) {
+        if (!ExceptionPending(env)) napi_throw_type_error(env, NULL, "Expected a non-shared Buffer");
+        return nil;
+    }
+
+    void *bytes;
+    size_t length;
+    if (napi_get_buffer_info(env, value, &bytes, &length) != napi_ok) return nil;
+    if (!bytes || length < minimum || length > maximum) {
+        napi_throw_range_error(env, NULL, "Invalid image Buffer length");
+        return nil;
+    }
+    return [NSData dataWithBytes:bytes length:length];
+}
+
+static napi_value CopyOutput(napi_env env, NSData *data) {
+    if (!data.length) return NULL;
+    napi_value buffer;
+    if (napi_create_buffer_copy(env, data.length, data.bytes, NULL, &buffer) != napi_ok) return NULL;
+    return buffer;
+}
+
+static napi_value DecodedImage(napi_env env, NSData *pixels, NSUInteger width, NSUInteger height) {
+    napi_value rgba = CopyOutput(env, pixels);
+    if (!rgba) return NULL;
+    napi_value result, w, h;
+    if (napi_create_object(env, &result) != napi_ok) return NULL;
+    if (napi_create_uint32(env, (uint32_t)width, &w) != napi_ok) return NULL;
+    if (napi_create_uint32(env, (uint32_t)height, &h) != napi_ok) return NULL;
+
+    const napi_property_descriptor fields[] = {
+        { .utf8name = "pixels", .value = rgba, .attributes = napi_default_jsproperty },
+        { .utf8name = "width", .value = w, .attributes = napi_default_jsproperty },
+        { .utf8name = "height", .value = h, .attributes = napi_default_jsproperty }
+    };
+    if (napi_define_properties(env, result, sizeof(fields) / sizeof(*fields), fields) != napi_ok) return NULL;
+    return result;
+}
+
+static napi_value Decode(napi_env env, napi_value *args) {
+    NSUInteger maxW, maxH;
+    if (!Dimension(env, args[1], MaxSafeInteger, &maxW)) return NULL;
+    if (!Dimension(env, args[2], MaxSafeInteger, &maxH)) return NULL;
+    NSData *input = CopyInput(env, args[0], 1, MaxRasterBytes);
+    if (!input) return NULL;
+
+    NSUInteger w = 0, h = 0;
+    NSData *pixels = BloodDecode(input, maxW, maxH, &w, &h);
+    if (!w || !h || w > MIN(maxW, MaxEdge) || h > MIN(maxH, MaxEdge)) return NULL;
+    if (pixels.length != w * h * 4) return NULL;
+    return DecodedImage(env, pixels, w, h);
+}
+
+static napi_value Resize(napi_env env, napi_value *args) {
+    NSUInteger w, h, newW, newH;
+    if (!Dimension(env, args[1], MaxSourceEdge, &w)) return NULL;
+    if (!Dimension(env, args[2], MaxSourceEdge, &h)) return NULL;
+    if (!Dimension(env, args[3], MaxEdge, &newW)) return NULL;
+    if (!Dimension(env, args[4], MaxEdge, &newH)) return NULL;
+    if (w > MaxRasterBytes / 4 / h) {
+        napi_throw_range_error(env, NULL, "RGBA image is too large");
+        return NULL;
+    }
+
+    NSUInteger length = w * h * 4;
+    NSData *input = CopyInput(env, args[0], length, length);
+    if (!input) return NULL;
+    NSData *pixels = BloodResize(input, w, h, newW, newH);
+    if (pixels.length != newW * newH * 4) return NULL;
+    return CopyOutput(env, pixels);
+}
+
+static napi_value Clipboard(napi_env env, napi_value *args) {
+    NSData *input = CopyInput(env, args[0], 1, MaxRasterBytes);
+    if (!input) return NULL;
+    NSData *png = BloodClipboardPNG(input);
+    if (png.length > MaxClipboardBytes) return NULL;
+    return CopyOutput(env, png);
+}
+
+static napi_value Avatar(napi_env env, napi_value *args) {
+    NSUInteger side;
+    if (!Dimension(env, args[1], MaxAvatarSide, &side)) return NULL;
+    bool portrait;
+    napi_status status = napi_get_value_bool(env, args[2], &portrait);
+    if (status == napi_boolean_expected) napi_throw_type_error(env, NULL, "Expected a portrait boolean");
+    if (status != napi_ok) return NULL;
+
+    NSData *trustedSVG = CopyInput(env, args[0], 1, MaxSVGBytes);
+    if (!trustedSVG) return NULL;
+    NSData *pixels = BloodAvatar(trustedSVG, side, portrait);
+    if (pixels.length != side * side * 4) return NULL;
+    return CopyOutput(env, pixels);
+}
+
+typedef napi_value (*ImageOperation)(napi_env env, napi_value *args);
+
+static napi_value Invoke(napi_env env, napi_callback_info info, size_t expected,
+                         ImageOperation operation, const char *failure) {
+    @autoreleasepool {
+        @try {
+            enum { MaxArguments = 5 };
+            napi_value args[MaxArguments + 1];
+            size_t count = sizeof(args) / sizeof(*args);
+            if (napi_get_cb_info(env, info, &count, args, NULL, NULL) != napi_ok) return Fail(env, failure);
+            if (count != expected) {
+                napi_throw_type_error(env, NULL, "Wrong number of imaging arguments");
+                return NULL;
+            }
+            napi_value result = operation(env, args);
+            if (!result) return Fail(env, failure);
+            return result;
+        } @catch (...) {
+            return Fail(env, failure);
+        }
+    }
+}
+
+static napi_value DecodeCallback(napi_env env, napi_callback_info info) {
+    return Invoke(env, info, 3, Decode, "Unable to decode image");
+}
+
+static napi_value ResizeCallback(napi_env env, napi_callback_info info) {
+    return Invoke(env, info, 5, Resize, "Unable to resize RGBA image");
+}
+
+static napi_value ClipboardCallback(napi_env env, napi_callback_info info) {
+    return Invoke(env, info, 1, Clipboard, "Unable to convert image to PNG");
+}
+
+static napi_value AvatarCallback(napi_env env, napi_callback_info info) {
+    return Invoke(env, info, 3, Avatar, "Unable to render SVG avatar");
+}
+
+NAPI_MODULE_INIT() {
+    const napi_property_descriptor methods[] = {
+        { .utf8name = "decode", .method = DecodeCallback, .attributes = napi_enumerable },
+        { .utf8name = "resize", .method = ResizeCallback, .attributes = napi_enumerable },
+        { .utf8name = "clipboard", .method = ClipboardCallback, .attributes = napi_enumerable },
+        { .utf8name = "avatar", .method = AvatarCallback, .attributes = napi_enumerable }
+    };
+    if (napi_define_properties(env, exports, sizeof(methods) / sizeof(*methods), methods) != napi_ok) {
+        return Fail(env, "Unable to export imaging functions");
+    }
+    return exports;
+}

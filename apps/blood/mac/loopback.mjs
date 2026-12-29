@@ -1,0 +1,72 @@
+import { request } from "node:http"
+import { Readable } from "node:stream"
+import { pipeline } from "node:stream/promises"
+
+const methods = new Set(["GET", "POST", "DELETE", "PATCH"])
+const headerNames = new Set(["accept", "content-type", "content-length"])
+
+export async function fetch(input, options = {}) {
+  const url = new URL(input)
+  const { method = "GET", headers = {}, body, signal, redirect } = options
+  const exact = "http://127.0.0.1:" + (url.port || "80") + "/v1/"
+  const local =
+    (input instanceof URL || (typeof input === "string" && input.startsWith(exact))) &&
+    url.port !== "0" &&
+    url.protocol === "http:" &&
+    url.hostname === "127.0.0.1" &&
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    url.pathname.startsWith("/v1/") &&
+    !url.pathname.includes("//")
+  if (!local || !methods.has(method) || redirect !== "error" || !(signal instanceof AbortSignal))
+    throw new Error("Unsupported local request")
+  if (Object.keys(headers).some((key) => !headerNames.has(key.toLowerCase())))
+    throw new Error("Unsupported local header")
+  signal.throwIfAborted()
+  const req = request({
+    hostname: "127.0.0.1",
+    port: Number(url.port || "80"),
+    agent: false,
+    method,
+    headers,
+    signal,
+    path: url.pathname + url.search,
+    maxHeaderSize: 16384
+  })
+  const response = new Promise((resolve, reject) => {
+    req.on("error", reject)
+    req.on("upgrade", (_, socket) => {
+      socket.destroy()
+      reject(new Error("Unexpected local protocol"))
+    })
+    req.once("response", (reply) => {
+      try {
+        const status = reply.statusCode
+        if (status >= 300 && status < 400) throw new Error("Unexpected local redirect")
+        const returned = new Headers()
+        for (let i = 0; i < reply.rawHeaders.length; i += 2)
+          returned.append(reply.rawHeaders[i], reply.rawHeaders[i + 1])
+        const empty = status === 204 || status === 205
+        if (empty) reply.resume()
+        const stream = empty
+          ? null
+          : Readable.toWeb(reply, {
+              strategy: { highWaterMark: 65536, size: (chunk) => chunk.byteLength }
+            })
+        resolve(new Response(stream, { status, headers: returned }))
+      } catch (error) {
+        reply.destroy()
+        reject(error)
+      }
+    })
+  })
+
+  if (body == null || typeof body === "string" || Buffer.isBuffer(body)) req.end(body)
+  else {
+    const sending = pipeline(body, req, { signal })
+    const [reply] = await Promise.all([response, sending])
+    return reply
+  }
+  return response
+}
