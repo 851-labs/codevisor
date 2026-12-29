@@ -22,7 +22,12 @@ import catalog from "../generated/plugin-catalog.json"
 import type { MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
 import { CLOUD_CREATOR } from "./manager.js"
-import { runnerHarness, runnerNames, type RunnerHarness } from "./runner-setup.js"
+import {
+  cloudHarnessDefault,
+  runnerHarness,
+  runnerNames,
+  type RunnerHarness
+} from "./runner-setup.js"
 import type { CredentialReference, SignInBundle } from "./tokens.js"
 
 const displayName = z.string().trim().min(1).max(256)
@@ -110,7 +115,7 @@ export const saveSignIn = async (
     { key: id, value, timestamp },
     { key: "selected:" + harnessId, value: { id, automatic: false }, timestamp }
   ])
-  await enableHarness(environment, harnessId, now)
+  await seedHarnessPreference(environment, harnessId, now)
   return { id, harnessId, label }
 }
 
@@ -248,10 +253,14 @@ const validateHeaders = (headers: Record<string, string> | undefined, bearerToke
 const cloudTimestamp = (entries: readonly SyncEntryRecord[], now: number) =>
   nextSyncTimestamp(CLOUD_CREATOR, latestSyncTimestamp(entries), now)
 
-const enableHarness = async (environment: MachineEnvironment, key: RunnerHarness, now: number) => {
+const seedHarnessPreference = async (
+  environment: MachineEnvironment,
+  key: RunnerHarness,
+  now: number
+) => {
   const entries = await environment.entries("harnesses")
-  const previous = entries.find((entry) => !entry.deleted && entry.key === key)?.value
-  const fields = typeof previous === "object" && previous !== null ? previous : {}
-  const value = { ...fields, enabled: true, installed: true, uninstall: false }
-  await environment.merge("harnesses", [{ key, value, timestamp: cloudTimestamp(entries, now) }])
+  if (entries.some((entry) => entry.key === key)) return
+  await environment.merge("harnesses", [
+    { key, value: cloudHarnessDefault, timestamp: cloudTimestamp(entries, now) }
+  ])
 }

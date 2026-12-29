@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+
 import {
   isCloudHostedSandboxProvider,
   SHARED_ACCOUNTS_NAMESPACE,
@@ -25,6 +27,7 @@ import { stepper } from "./setup-steps.js"
 export const runnerHarness = z.enum(["claude-code", "codex"])
 export type RunnerHarness = z.infer<typeof runnerHarness>
 export const runnerNames = { "claude-code": "Claude Code", codex: "Codex" }
+export const cloudHarnessDefault = { enabled: true, installed: true, uninstall: false } as const
 
 export const pinnedRunnerHarness = (sandbox: StoredSandbox): RunnerHarness => {
   const harness = runnerHarness.safeParse(sandbox.runner?.harnessId ?? "codex")
@@ -105,6 +108,20 @@ export const runnerPlan = (
   return eligible ? "candidate" : "server"
 }
 
+const runnerSupportsPreferences = async (
+  environment: MachineEnvironment,
+  sandbox: StoredSandbox
+) => {
+  const preferences = await environment.entries("harnesses")
+  return preferences.every(
+    (entry) =>
+      entry.key === sandbox.harnessId &&
+      entry.timestamp.deviceId === sandbox.createdOn &&
+      !entry.deleted &&
+      isDeepStrictEqual(entry.value, cloudHarnessDefault)
+  )
+}
+
 export const selectRunner = async (
   deps: ManagerDeps,
   record: RecordWriter,
@@ -117,7 +134,7 @@ export const selectRunner = async (
   const current = await deps.records.existing(record.current().id)
   const harness = runnerHarness.safeParse(current.harnessId)
   if (!harness.success || (harness.data !== "codex" && !managedServer)) return false
-  if ((await deps.environment.entries("harnesses")).length > 0) return false
+  if (!(await runnerSupportsPreferences(deps.environment, current))) return false
   const account = await runnerAccount(deps.environment, harness.data)
   if (!account) return false
   await record.update({

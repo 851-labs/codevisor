@@ -95,11 +95,11 @@ it.each(["single", "disabled", "multiple"])(
     const { world, manager, deps, request, signIn } = await runnerEnvironment()
     await signIn()
     const timestamp = { wallMs: 1, counter: 0, deviceId: "mac" }
+    const enabled = { installed: true, enabled: true, uninstall: false }
     const entries = [
-      { key: "codex", value: { installed: true, enabled: scenario !== "disabled" }, timestamp }
+      { key: "codex", value: { ...enabled, enabled: scenario !== "disabled" }, timestamp }
     ]
-    if (scenario === "multiple")
-      entries.push({ key: "opencode", value: { installed: true, enabled: true }, timestamp })
+    if (scenario === "multiple") entries.push({ key: "opencode", value: enabled, timestamp })
     await deps.environment.merge("harnesses", entries)
 
     const { id } = await manager.create(request)
