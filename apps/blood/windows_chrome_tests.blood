@@ -1,9 +1,9 @@
 namespace codevisor
 
-test "Workspace and Settings reserve the titlebar outside client content on Windows" {
+test "Workspace and Settings integrate the titlebar on Windows and macOS" {
     let workspace = workspace_mode()
     let settings = settings_mode()
-    if !std.os.macos() {
+    if !std.os.macos() && !std.os.windows() {
         assert workspace.open_bits() == ui.WINDOW_TABBED
         assert settings.open_bits() == 0u64
     } else {

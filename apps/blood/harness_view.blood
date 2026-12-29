@@ -9,10 +9,11 @@ fn harness_search() -> ui.Id {
 }
 
 fn harness_dialog(s: State, mut v: ui.View<Msg>) {
-    let width = std.num.min(v.width() - 32.0, 520.0)
-    let height = std.num.min(v.height() - 32.0, 420.0)
+    let frame = sheet_bounds(s.windows_caption, 520.0, mut v, 16.0).frame(420.0)
+    let width = frame.w
+    let height = frame.h
     let shade = sheet_backdrop(s.colors, mut v)
-    v.col("manage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: shade }) { mut v =>
+    v.col("manage", sheet_container(frame, shade)) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
         v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .RefreshHarnesses)

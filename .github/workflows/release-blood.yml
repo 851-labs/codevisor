@@ -93,6 +93,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Save the Windows preview window
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: blood-window-${{ github.run_attempt }}
+          path: dist/blood-window.png
+          if-no-files-found: warn
+          retention-days: 7
 
   sign:
     if: >-

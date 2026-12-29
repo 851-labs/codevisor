@@ -207,6 +207,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     state.transfers.native = live && SystemAppearance.file_actions() == 1
     let pipeline = TextPipeline { loading: !metal.is_empty() && window.reload_shaders(metal) }
     let panel = settings_window()
+    let caption = CaptionBoundary {}
     let syntax = SyntaxQueue {}
     let sidebar_serial = 0u64
     let last_bot_frame = 0u64
@@ -245,6 +246,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             hold_thumbnail_row(mut reading, state, scene)
             scene.invalidate()
         }
+        update_caption(mut state.windows_caption, mut scene, window)
         let scale = window_density(window)
         if scale > 0.0 && state.density != scale {
             state.density = scale
@@ -334,6 +336,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         sync_column_cursor(mut state, mut scene, mut window)
         let active = scene.wants_frame() || lightbox_motion is .Entering || hover_fade
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
+            publish_caption(mut caption, scene, window, state.windows_caption)
             let _ = window.present(mut scene, kind, active)
             section_tab_stop(state, mut scene)
             panel_hints(state, scene, host, window.ui_scale())

@@ -17,6 +17,8 @@ Choose **Run workflow** on protected main. The default checks the app without pu
 
 Both jobs re-open the archive, inspect native imports and render an example chat and UI Playground in an isolated temporary folder without stdin. The preview rejects the development reader and snapshot flags. Its chat data and preferences live in memory. It does not send prompts to a harness, read workspace data or register a background service.
 
+The Windows job opens the unpacked offline app and checks native hit testing at the current monitor scale. It verifies the sidebar controls, drag area, resize edge and all three caption buttons. The probe only targets the preview process it starts.
+
 ## Publish
 
 Choose **Run workflow** on protected main and enable **Sign, notarize and publish**. The default runs the checks only. Distribution requires both platforms to pass. The Windows build is unsigned. Keep the short-lived Mac signing input internal.

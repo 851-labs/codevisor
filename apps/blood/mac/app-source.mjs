@@ -48,7 +48,13 @@ export function appSources(root, output) {
       (file) =>
         /\.(blood|m|h)$/.test(file) && file !== "package.blood" && !file.endsWith("_tests.blood")
     )
-  for (const name of [...files, ...sources, "mac/installed.blood", "package.lock"])
+  for (const name of [
+    ...files,
+    ...sources,
+    "win_titlebar.c",
+    "mac/installed.blood",
+    "package.lock"
+  ])
     copyFileSync(join(root, name), join(output, name))
   writeFileSync(join(output, "package.blood"), manifest)
 }

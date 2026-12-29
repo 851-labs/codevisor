@@ -1,0 +1,293 @@
+namespace codevisor
+
+priv const CAPTION_MIN_WORKSPACE: ui.Size = ui.Size { w: 420.0, h: 320.0 }
+priv const CAPTION_WIDE_WORKSPACE: ui.Size = ui.Size { w: 1280.0, h: 820.0 }
+
+priv fn caption_clear(scene: ui.Scene<Msg>, id: ui.Id, size: ui.Size) -> ui.Rect {
+    let .Some(r) = scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert r.w > 0.0 && r.h > 0.0
+    assert r.x >= 0.0 && r.right() <= size.w
+    assert r.y >= 0.0 && r.bottom() <= size.h
+    assert r.right() <= size.w - 138.0 || r.y >= 32.0
+    r
+}
+
+priv fn caption_control(scene: ui.Scene<Msg>, id: ui.Id, size: ui.Size) -> ui.Rect {
+    assert scene.control(id) is .Some
+    caption_clear(scene, id, size)
+}
+
+priv fn window_controls_sample(move s: State, size: ui.Size = CAPTION_MIN_WORKSPACE) -> SidebarTest {
+    s.native_titlebar = true
+    s.windows_caption = true
+    resize_panels(mut s, size.w)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(size.w, size.h) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn caption_click(mut app: SidebarTest, id: ui.Id, size: ui.Size = CAPTION_MIN_WORKSPACE) {
+    let r = caption_control(app.scene, id, size)
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn caption_header() -> ui.Id {
+    content_id().child("main").child("header")
+}
+
+test "Windows chat leaves the caption clear before and after opening the inspector" {
+    let header = caption_header()
+    let show = header.child("inspector").child("toggle").child("button")
+    for size in [CAPTION_MIN_WORKSPACE, CAPTION_WIDE_WORKSPACE] {
+        let s = picker_workspace()
+        s.navigation.connection = "interactive"
+        s.navigation.workspaces[0].name = "A long workspace title that must leave room for Local and Show Inspector"
+        let app = window_controls_sample(move s, size)
+        let _ = caption_clear(app.scene, header.child("heading").child("title"), size)
+        let _ = caption_clear(app.scene, header.child("connection"), size)
+        caption_click(mut app, show, size)
+        assert app.state.files_panel.visible
+
+        if size.w == CAPTION_MIN_WORKSPACE.w {
+            assert app.state.drawer == .Inspector
+            let strip = tree_port("sections", true)
+            let next = strip.child("next").child("edge").child("inset").child("scroll").child("button")
+            caption_click(mut app, next)
+            let files = strip.child("track").child("body").child("labels").child("Files")
+            caption_click(mut app, files)
+            assert app.state.files_panel.section == .Files
+        } else {
+            let hide = tree_port("header", false).child("toggle").child("button")
+            caption_click(mut app, hide, size)
+            assert !app.state.files_panel.visible
+        }
+    }
+}
+
+test "Windows File Actions stays attached to the live button when resized to minimum" {
+    let s = source_fixture("# Notes")
+    s.native_titlebar = true
+    s.windows_caption = true
+    s.density = 2.0
+    s.navigation.workspaces[0].tabs[0].title = "A file name that must yield to Preview, File Actions and Show Inspector.md"
+    sync_files(mut s)
+    let wide = CAPTION_WIDE_WORKSPACE
+    let app = file_menu_app(move s, wide.w, wide.h)
+    let trigger = file_menu_trigger()
+    let preview = caption_header().child("actions").child("items").child("preview").child("button")
+    let inspector = caption_header().child("inspector").child("toggle").child("button")
+    let _ = caption_control(app.scene, preview, wide)
+    let _ = caption_control(app.scene, inspector, wide)
+    let button = caption_control(app.scene, trigger, wide)
+    let x = button.x + button.w * 0.5
+    let y = button.y + button.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.s.menu == .File && app.s.picker.anchor == .Some(button)
+    let _ = caption_clear(app.scene, file_menu_id(), wide)
+
+    let size = CAPTION_MIN_WORKSPACE
+    resize_panels(mut app.s, size.w)
+    app.input(.Resize { width: size.w, height: size.h })
+    let anchor = caption_clear(app.scene, trigger, size)
+    assert app.s.picker.anchor == .Some(anchor)
+    let menu = caption_clear(app.scene, file_menu_id(), size)
+    assert menu.y >= anchor.bottom()
+    let _ = caption_control(app.scene, file_menu_id().child("Copy File Name"), size)
+    app.input(.Key { key: .Escape })
+    assert app.s.menu == .Closed && app.scene.focused() == trigger
+    let more = caption_control(app.scene, trigger, size)
+    let eye = caption_control(app.scene, preview, size)
+    let toggle = caption_control(app.scene, inspector, size)
+    assert eye.right() <= more.x && more.right() <= toggle.x
+}
+
+test "Windows Bots keeps the failed conversation controls clear of the caption" {
+    let s = slim_test_state()
+    s.navigation.connection = "read-only"
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: false })
+    let app = window_controls_sample(move s)
+    let tools = center_id().child("bot").child("tools")
+    let _ = caption_clear(app.scene, tools.child("connection"), CAPTION_MIN_WORKSPACE)
+    for key in ["refresh", "toggle"] {
+        let _ = caption_control(app.scene, tools.child(key).child("button"), CAPTION_MIN_WORKSPACE)
+    }
+}
+
+test "Windows Projects search, Clear and Add remain usable beside the Settings caption" {
+    let toolbar = ui.key("settings").child("layout").child("detail").child("toolbar")
+    let filter = toolbar.child("filter")
+    let add = toolbar.child("add").child("button")
+    for size in [ui.Size { w: 780.0, h: 560.0 }, ui.Size { w: 900.0, h: 612.0 }] {
+        let s = State { native_titlebar: true, navigation: Navigation { project_access: true } }
+        s.settings.windows_caption = true
+        s.settings.visible = true
+        settings_navigate(mut s.settings.history, .Projects)
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        scene.prefer(.Instant)
+        settings_nav_render(s, mut scene)
+        let _ = caption_control(scene, add, size)
+        settings_nav_input(mut s, mut scene, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+        assert scene.focused() == settings_project_search()
+        settings_nav_input(mut s, mut scene, .Commit { text: "notes" })
+        let search = caption_clear(scene, filter, size)
+        let _ = caption_clear(scene, settings_project_search(), size)
+        let clear = filter.child("clear").child("button")
+        let _ = caption_control(scene, clear, size)
+        let plus = caption_control(scene, add, size)
+        assert search.right() <= plus.x
+        settings_nav_input(mut s, mut scene, .Activate { id: clear })
+        assert s.settings.project_query.is_empty()
+        let r = caption_control(scene, add, size)
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        settings_nav_input(mut s, mut scene, .Down { x, y })
+        settings_nav_input(mut s, mut scene, .Up { x, y })
+        assert s.settings.add_project && s.settings.dismiss
+    }
+}
+
+test "Windows Settings keeps a long project heading clear of the caption" {
+    let size = ui.Size { w: 780.0, h: 560.0 }
+    let s = State { native_titlebar: true }
+    s.settings.windows_caption = true
+    let name = "A project with a long descriptive name that would extend behind the Windows caption buttons"
+    s.navigation.projects.push(Project { id: "notes", name: move name })
+    settings_visit(mut s.settings.history, .Projects, "notes")
+    let scene = ui.Scene.new<Msg>(size.w, size.h)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    let toolbar = ui.key("settings").child("layout").child("detail").child("toolbar")
+    let title = toolbar.child("heading").child("title")
+    let _ = caption_clear(scene, title, size)
+    assert declared_text(scene, title).starts_with("A project")
+}
+
+test "Windows Playground keeps theme and icon search targets clear of the caption" {
+    let bar = ui.key("lab").child("workspace").child("bar")
+    for size in [ui.Size { w: 480.0, h: 400.0 }, ui.Size { w: 1120.0, h: 760.0 }] {
+        let app = LabTest { lab: Lab { page: .Marks }, scene: ui.Scene.new<Msg>(size.w, size.h) }
+        app.lab.app.native_titlebar = true
+        app.lab.app.windows_caption = true
+        app.scene.prefer(.Instant)
+        app.step()
+        if size.w == 1120.0 {
+            let lookup = bar.child("lookup")
+            let _ = caption_clear(app.scene, lookup.child("input"), size)
+            app.input(.Focus { id: lookup.child("input") })
+            app.input(.Commit { text: "photo" })
+            let _ = caption_control(app.scene, lookup.child("clear").child("button"), size)
+        }
+        let dark = app.lab.app.colors.dark
+        let theme = caption_control(app.scene, bar.child("theme").child("button"), size)
+        let x = theme.x + theme.w * 0.5
+        let y = theme.y + theme.h * 0.5
+        app.input(.Down { x, y })
+        app.input(.Up { x, y })
+        assert app.lab.app.colors.dark != dark
+    }
+}
+
+test "Windows model picker and Manage Harnesses sheet fit below the caption at minimum size" {
+    let s = picker_sample()
+    s.navigation.has_harnesses = true
+    s.discovery = .Ready
+    let app = window_controls_sample(move s)
+    app.input(.Activate { id: picker_anchor(.Models) })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    assert app.state.menu == .Models && app.scene.focused() == model_search()
+    assert app.state.picker.anchor == .Some(app.rect(picker_anchor(.Models)))
+    let panel = picker_id().child("models")
+    let _ = caption_clear(app.scene, panel, CAPTION_MIN_WORKSPACE)
+    let _ = caption_clear(app.scene, model_search(), CAPTION_MIN_WORKSPACE)
+    caption_click(mut app, panel.child("manage"))
+    assert app.state.menu == .Harnesses && app.scene.focused() == harness_search()
+    let _ = caption_clear(app.scene, harness_sheet(), CAPTION_MIN_WORKSPACE)
+    caption_click(mut app, harness_sheet().child("top").child("done"))
+    assert app.state.menu == .Closed
+}
+
+test "Windows Move to Section flyout clears the caption even with a full scroll port" {
+    let s = section_scene()
+    s.navigation.pinned = ["b"]
+    for i in 0..20 {
+        s.navigation.sections.push(SidebarSection { key: "section:test${i}", title: "Group ${i}" })
+    }
+    let app = window_controls_sample(move s)
+    caption_click(mut app, caption_header().child("toggle").child("button"))
+    assert app.state.drawer == .Sidebar
+    let row = app.rect(workspace_list_id(app.state).child("b"))
+    let x = (row.x + 40.0).to_i32()
+    let y = (row.y + row.h * 0.5).to_i32()
+    right_click(mut app.state, mut app.scene, x, y)
+    app.redraw()
+    assert app.state.section.workspace == "b"
+    let root = ui.key("root").child("sidebar-options")
+    let parent = root.child("parent").child("menu")
+    let _ = caption_clear(app.scene, parent, CAPTION_MIN_WORKSPACE)
+    app.input(.Activate { id: parent.child("move") })
+    assert app.state.picker.sidebar == .Destinations
+    let sub = root.child("sub").child("menu")
+    let menu = caption_clear(app.scene, sub, CAPTION_MIN_WORKSPACE)
+    let first = caption_control(app.scene, sub.child("sections").child("list"), CAPTION_MIN_WORKSPACE)
+    assert first.y >= menu.y && first.bottom() <= menu.bottom()
+}
+
+test "Windows Updates keeps the sheet and Done button clear at minimum size" {
+    let app = window_controls_sample(State { menu: .Updates, navigation: Navigation { has_updates: true } })
+    let sheet = ui.key("root").child("updates").child("sheet")
+    let _ = caption_clear(app.scene, sheet, CAPTION_MIN_WORKSPACE)
+    caption_click(mut app, updates_done())
+    assert app.state.menu == .Closed
+}
+
+test "Windows archive review keeps long workspace details and actions inside the client" {
+    let archive = ArchiveDialog { phase: .Review, worktree: true, id: "project-notes" }
+    for _ in 0..12 {
+        archive.name.push("Workspace notes ")
+        archive.machine.push("Development machine ")
+    }
+    let app = window_controls_sample(State { menu: .Archive, archive: move archive })
+    let sheet = ui.key("root").child("archive").child("sheet")
+    let _ = caption_clear(app.scene, sheet, CAPTION_MIN_WORKSPACE)
+    let _ = caption_control(app.scene, sheet.child("actions").child("confirm"), CAPTION_MIN_WORKSPACE)
+    caption_click(mut app, archive_cancel())
+    assert app.state.menu == .Closed
+}
+
+test "Windows Add Project and Clone Repository with a notice fit beneath the caption" {
+    let app = window_controls_sample(State { menu: .AddProject, navigation: Navigation { project_access: true } })
+    let sheet = ui.key("root").child("project-form").child("sheet")
+    let _ = caption_clear(app.scene, sheet, CAPTION_MIN_WORKSPACE)
+    caption_click(mut app, project_clone_id())
+    assert app.scene.focused() == repository_field_id(true)
+    app.input(.Commit { text: "example" })
+    let _ = caption_clear(app.scene, repository_sheet_id().child("status"), CAPTION_MIN_WORKSPACE)
+    let _ = caption_clear(app.scene, repository_sheet_id(), CAPTION_MIN_WORKSPACE)
+    caption_click(mut app, repository_button_id(false))
+    assert !app.state.project_form.repository.visible
+}
+
+test "Windows New Bot and the nested mascot tabs clear the caption at minimum size" {
+    let s = slim_test_state()
+    let app = window_controls_sample(move s)
+    let tools = center_id().child("bot").child("tools")
+    caption_click(mut app, tools.child("new-bot").child("button"))
+    assert app.state.menu == .BotEditor
+    let form = ui.key("root").child("bot-form").child("sheet")
+    let _ = caption_clear(app.scene, form, CAPTION_MIN_WORKSPACE)
+    let _ = caption_control(app.scene, form.child("buttons").child("cancel"), CAPTION_MIN_WORKSPACE)
+
+    app.state.bot_form.panel = .Some(MascotPanel { generation: app.state.bot_form.visit })
+    app.scene.invalidate()
+    app.redraw()
+    let sheet = ui.key("root").child("mascot").child("sheet")
+    let _ = caption_clear(app.scene, sheet, CAPTION_MIN_WORKSPACE)
+    let _ = caption_control(app.scene, sheet.child("detail").child("actions").child("done"), CAPTION_MIN_WORKSPACE)
+    caption_click(mut app, sheet.child("sections").child("eyewear").child("button"))
+    assert app.state.bot_form.panel is .Some(panel) && panel.part == "eyewear"
+}

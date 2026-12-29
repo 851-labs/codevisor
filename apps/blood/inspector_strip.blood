@@ -3,6 +3,7 @@ namespace codevisor
 priv const SECTION_MARGIN: f32 = 10.0
 priv const SECTION_GAP: f32 = 4.0
 priv const SECTION_FONT: f32 = 11.0
+priv const SECTION_ICON_WIDTH: f32 = 34.0
 
 @derive(Copy) struct StripPress {
     left: f32
@@ -157,26 +158,31 @@ struct SectionStrip {
     tabs: Vec<SectionFrame> = []
     current: u64 = 0
     view: StripViewport
+    icons_only: bool
 }
 
-priv fn section_strip(mut v: ui.View<Msg>, s: State, width: f32, rail: ui.Id) -> SectionStrip {
+priv fn section_width(section: Section, icons_only: bool, mut v: ui.View<Msg>) -> f32 {
+    if icons_only { return SECTION_ICON_WIDTH }
+    let font = ui.Font.sized(SECTION_FONT, ui.FACE_REGULAR)
+    let measured = v.measure_text(section.title(), font)
+    let text = measured.to_u64().to_f32()
+    let advance = if measured > text { text + 1.0 } else { text }
+    advance + section.symbol_size(false).to_f32() + SECTION_GAP + 2.0 * SECTION_MARGIN
+}
+
+priv fn section_strip(mut v: ui.View<Msg>, s: State, width: f32, rail: ui.Id, icons_only: bool) -> SectionStrip {
     let active = shown_section(s)
     let tabs = Vec.new<SectionFrame>()
-    let font = ui.Font.sized(SECTION_FONT, ui.FACE_REGULAR)
     let current = 0u64
     let x = SECTION_MARGIN
     for section in SECTIONS {
         if !section.available(s) { continue }
         if section == active { current = tabs.len() }
-        let title = section.title()
-        let measured = v.measure_text(title, font)
-        let text = measured.to_u64().to_f32()
-        let advance = if measured > text { text + 1.0 } else { text }
-        let w = advance + section.symbol_size(false).to_f32() + SECTION_GAP + 2.0 * SECTION_MARGIN
-        tabs.push(SectionFrame { section, frame: Segment { x, w }, key: rail.child(title) })
+        let w = section_width(section, icons_only, mut v)
+        tabs.push(SectionFrame { section, frame: Segment { x, w }, key: rail.child(section.title()) })
         x += w
     }
-    SectionStrip { tabs: move tabs, current, view: StripViewport { extent: x + SECTION_MARGIN, width } }
+    SectionStrip { tabs: move tabs, current, icons_only, view: StripViewport { extent: x + SECTION_MARGIN, width } }
 }
 
 priv fn pick(tab: SectionFrame, view: StripViewport, trigger: StripTrigger) -> Msg {
@@ -228,7 +234,7 @@ priv fn section_row(tab: SectionFrame) -> ui.Box {
     }
 }
 
-priv fn section_label(s: State, section: Section, highlighted: bool, mut v: ui.View<Msg>) {
+priv fn section_label(s: State, section: Section, highlighted: bool, icons_only: bool, mut v: ui.View<Msg>) {
     let color = section_label_ink(s, highlighted)
     let icon = section.symbol_size(highlighted).to_f32()
     if section == .Harness && inspector_harness_index(s) is .Some(index) {
@@ -239,6 +245,7 @@ priv fn section_label(s: State, section: Section, highlighted: bool, mut v: ui.V
         }
     }
 
+    if icons_only { return }
     let title = section.title()
     let face = if highlighted { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
     let font = ui.Font.sized(SECTION_FONT, face)
@@ -260,9 +267,10 @@ priv fn section_button(s: State, strip: SectionStrip, i: u64, moving: bool, mut 
     v.row(title, section_row(tab)) { mut v =>
         v.on_click(pick(tab, strip.view, .Activate))
         v.on_drag(|ev| strip_drag(ev, strip, i, s.files_panel.press))
-        describe_choice(mut v, title, active)
+        if strip.icons_only { v.describe(selection_flags(active), title) }
+        else { describe_choice(mut v, title, active) }
         section_keys(strip, i, mut v)
-        section_label(s, tab.section, highlighted, mut v)
+        section_label(s, tab.section, highlighted, strip.icons_only, mut v)
     }
     v.on_input(|move ev| strip_wheel(move ev, strip.view))
 }
@@ -289,7 +297,7 @@ priv fn section_highlights(s: State, strip: SectionStrip, frame: Segment, mut v:
                 first = false
             }
             v.row(tab.section.title(), section_row(tab)) { mut v =>
-                section_label(s, tab.section, true, mut v)
+                section_label(s, tab.section, true, strip.icons_only, mut v)
             }
         }
     }
@@ -304,18 +312,24 @@ priv fn section_track(s: State, strip: SectionStrip, selected: Segment, mut v: u
     if !indicator.moving { section_buttons(s, strip, false, mut v) }
 }
 
-fn sections(s: State, width: f32, mut v: ui.View<Msg>) {
+fn sections(s: State, panel: f32, drawer: bool, travel: f32, mut v: ui.View<Msg>) {
+    let width = inspector_strip_width(s, panel, drawer)
+    let icons_only = width < panel
     let clip = v.style(ui.Style { clip_children: true })
-    v.stack("sections", ui.Box { h: .Fixed(44.0), style: clip }) { mut v =>
+    let box = ui.Box { h: .Fixed(44.0), style: clip }
+    if icons_only { box.w = .Fixed(std.num.max(0.0, width - travel)) }
+    v.stack("sections", box) { mut v =>
         let rail = v.scope_id().child("track").child("body").child("labels")
-        let strip = section_strip(mut v, s, width, rail)
+        let strip = section_strip(mut v, s, width, rail, icons_only)
         let selected = strip.tabs[strip.current].frame
         let position = strip.view.resolve(selected, s.files_panel.strip)
         strip.view = strip_present(mut v, position, s.pulse.reduced)
         let fits = strip.view.extent <= width
         let align = if fits { ui.Align.Center } else { ui.Align.End }
         let body = if fits { strip.view.extent } else { width + strip.view.offset }
-        v.col("track", ui.Box { h: .Fill, align }) { mut v =>
+        let track = ui.Box { h: .Fill, align }
+        if icons_only { track.w = .Fixed(width) }
+        v.col("track", track) { mut v =>
             v.stack("body", ui.Box { w: .Fixed(body), h: .Fill }) { mut v =>
                 section_track(s, strip, selected, mut v)
             }

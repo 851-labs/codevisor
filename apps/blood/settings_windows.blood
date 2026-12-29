@@ -1,0 +1,72 @@
+namespace codevisor
+
+priv const SETTINGS_SEARCH_WIDTH: f32 = 200.0
+priv const SETTINGS_SEARCH_HEIGHT: f32 = 28.0
+priv const SETTINGS_PROJECTS_TITLE_WIDTH: f32 = 72.0
+
+fn windows_project_toolbar(s: State, available: f32, mut v: ui.View<Msg>) {
+    if listing_projects(s) {
+        windows_project_controls(s, available, mut v)
+        return
+    }
+    if settings_project_index(s, s.settings.history.project) is .Some(i) {
+        settings_title(s.colors, s.navigation.projects[i].name, mut v, .Some(available))
+    } else {
+        settings_title(s.colors, "Project", mut v, .Some(available))
+    }
+}
+
+priv fn windows_project_controls(s: State, available: f32, mut v: ui.View<Msg>) {
+    let add = s.navigation.project_access && !browsing(s)
+    let search = s.navigation.projects.len() > 6 || s.settings.project_search || !s.settings.project_query.is_empty()
+    let room = available
+    if add { room -= SETTINGS_TOOLBAR_BUTTON + SETTINGS_TOOLBAR_GAP }
+    let width = ui.nonneg_f32(std.num.min(SETTINGS_SEARCH_WIDTH, room - SETTINGS_TOOLBAR_GAP - SETTINGS_PROJECTS_TITLE_WIDTH))
+    if search { room -= width + SETTINGS_TOOLBAR_GAP }
+
+    settings_title(s.colors, "Projects", mut v, .Some(room))
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Settings { action: .SearchProjects })
+    if search { windows_project_search(s.colors, s.settings.project_query, width, mut v) }
+    if add { windows_add_project(s, mut v) }
+}
+
+priv fn windows_add_project(s: State, mut v: ui.View<Msg>) {
+    let enabled = settings_can_add_project(s)
+    let button = IconButton {
+        title: "Add Project", glyph: "plus", size: SETTINGS_TOOLBAR_BUTTON, side: 20.0, face: 16.0
+        enabled, color: if enabled { s.colors.primary } else { s.colors.inactive }
+        surface: v.style(toolbar_surface(s.colors, SETTINGS_TOOLBAR_BUTTON / 2.0))
+    }
+    icon_button(mut v, "add", button, .Settings { action: .AddProject })
+}
+
+priv fn windows_project_search(c: Palette, query: str, width: f32, mut v: ui.View<Msg>) {
+    let size = SETTINGS_SEARCH_HEIGHT
+    let clear = !query.is_empty()
+    let field = v.style(ui.Style { radius: size / 2.0, bg: .Some(ink(c.search)) }.with_focus_for(settings_project_search()))
+    let style = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        color: .Some(ink(if clear { c.search_text } else { c.search_hint }))
+        caret_ink: .Some(ink(c.accent))
+        pad: ui.Insets { left: 30.0, right: if clear { size } else { 8.0 }, top: 5.0, bottom: 7.0 }
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+    })
+    v.stack("filter", ui.Box { w: .Fixed(width), h: .Fixed(size), style: field }) { mut v =>
+        let spec = ui.FieldSpec { h: .Fill, style }
+        v.field("search", "Search projects", query, spec, |move text| .FilterProjects { query: move text })
+        if clear { v.on_key(.Escape, ui.Mods {}, .Settings { action: .ClearProjectSearch }) }
+        v.col("prefix", ui.Box { pad: ui.Insets { left: 8.0, top: 6.5 } }) { mut v =>
+            symbol(mut v, "icon", "magnifyingglass", 13.0, 15.0, c.search_icon)
+        }
+        v.decorative()
+        if clear {
+            let pad = ui.Insets { left: ui.nonneg_f32(width - size) }
+            v.stack("clear", ui.Box { h: .Fill, pad }) { mut v =>
+                let button = IconButton {
+                    title: "Clear Search", glyph: "xmark.circle.fill", size, face: 14.0, side: 16.0, color: c.muted
+                }
+                button.contents(mut v, size, .Settings { action: .ClearProjectSearch })
+            }
+        }
+    }
+}

@@ -1,0 +1,208 @@
+namespace codevisor
+
+priv fn preview_workspace() -> State {
+    let launch = preview_launch()
+    let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+    let s = State {
+        navigation: move launch.navigation, settings: move settings, discovery: .Ready
+        demonstration: true, native_titlebar: true, windows_caption: true, colors: palette(false)
+    }
+    s.inspection.enabled = true
+    s.pulse.reduced = true
+    assert preset(mut s, launch.harness, launch.model, launch.effort)
+    let .Some(page) = launch.page else { assert false; return move s }
+    assert place_page(mut s, page)
+    assert overlays_chat(s)
+    move s
+}
+
+priv fn caption_loop(move s: State) -> SidebarTest {
+    let size = CAPTION_WIDE_WORKSPACE
+    resize_panels(mut s, size.w)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(size.w, size.h) }
+    app.scene.prefer(.Instant)
+    let _ = app.scene.eph.focus_to(draft_id(app.state.active_draft))
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.resize_caption(mut app: SidebarTest, size: ui.Size) {
+    resize_panels(mut app.state, size.w)
+    app.input(.Resize { width: size.w, height: size.h })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    assert app.scene.vp().w == size.w && app.scene.vp().h == size.h
+}
+
+priv fn loop_excludes(boundary: CaptionBoundary, x: f32, y: f32) -> bool {
+    let data = boundary.rects
+    assert data.len() % 4 == 0 && data.len() <= 1024
+    for i in 0..data.len() / 4 {
+        let j = i * 4
+        if x >= data[j] && x < data[j] + data[j + 2] &&
+            y >= data[j + 1] && y < data[j + 1] + data[j + 3] { return true }
+    }
+    false
+}
+
+priv fn SidebarTest.caption_point(app: SidebarTest, x: f32, y: f32, owner: Option<ui.Id>, excluded: bool) {
+    let boundary = caption_boundary(app.scene)
+    assert boundary.height == 52.0 && y > 0.0 && y < boundary.height
+    assert x > 0.0 && x < app.scene.vp().w - 138.0
+    let picked = app.scene.pick(.Control, x, y)
+    if owner is .Some(id) {
+        assert picked is .Some(hit) && hit.target.owner.key == id.bits
+    } else { assert picked is .None }
+    assert loop_excludes(boundary, x, y) == excluded
+}
+
+priv fn SidebarTest.caption_button(app: SidebarTest, id: ui.Id) -> ui.Rect {
+    let r = caption_control(app.scene, id, app.scene.vp())
+    app.caption_point(r.x + r.w * 0.5, r.y + r.h * 0.5, .Some(id), true)
+    r
+}
+
+priv fn SidebarTest.press_caption(mut app: SidebarTest, r: ui.Rect) {
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn SidebarTest.covered_caption(app: SidebarTest, r: ui.Rect, dismiss: ui.Id) {
+    app.caption_point(r.x + r.w * 0.5, r.y + r.h * 0.5, .Some(dismiss), true)
+}
+
+test "Windows preview caption follows the inspector from dock to drawer and back" {
+    let app = caption_loop(preview_workspace())
+    let header = caption_header()
+    let show = header.child("inspector").child("toggle").child("button")
+    let hide = tree_port("header", false).child("toggle").child("button")
+    let sidebar = header.child("toggle").child("button")
+    let wide = app.caption_button(show)
+    let old_x = wide.x + wide.w * 0.5
+    app.caption_point(600.0, 26.0, .Some(header), false)
+    app.press_caption(wide)
+    assert app.state.files_panel.visible
+    let dock = app.caption_button(hide)
+    assert dock.right() < wide.x
+    app.caption_point(old_x, 26.0, .None, false)
+
+    app.resize_caption(CAPTION_MIN_WORKSPACE)
+    let leading = app.caption_button(sidebar)
+    let narrow = app.caption_button(show)
+    let gap = narrow.x - 5.0
+    app.caption_point(gap, 26.0, .Some(header), false)
+    app.press_caption(narrow)
+    assert app.state.drawer == .Inspector
+    let next = tree_port("sections", true).child("next").child("edge").child("inset").child("scroll").child("button")
+    let _ = app.caption_button(next)
+    app.covered_caption(leading, ui.key("root").child("drawer").child("dismiss"))
+    app.press_caption(leading)
+    assert app.state.drawer == .Closed && app.state.sidebar
+    app.caption_point(gap, 26.0, .Some(header), false)
+    let _ = app.caption_button(sidebar)
+
+    app.resize_caption(CAPTION_WIDE_WORKSPACE)
+    let restored = app.caption_button(hide)
+    app.press_caption(restored)
+    assert !app.state.files_panel.visible
+    assert app.caption_button(show) == wide
+    app.caption_point(dock.x + dock.w * 0.5, 26.0, .Some(header), false)
+}
+
+test "Windows preview caption protects thread Back beside the bot portrait and releases it on return" {
+    let s = preview_workspace()
+    let room = PreviewRoom {}
+    let list = preview_reply(mut room, "@bots", 0)
+    let home = preview_reply(mut room, "bot:demo-sunbeam", 0)
+    assert bot_frame(mut s, list, .Some(home.clone()))
+    bot_action(mut s, .OpenThread { route: home.route.clone(), id: "twilight" })
+    read_preview(mut room, mut s, 0)
+    assert s.reader.reply is .Some(thread) && thread.ok && !thread.thread_title.is_empty()
+    let app = caption_loop(move s)
+    let tools = center_id().child("bot").child("tools")
+    let back = tools.child("back").child("button")
+    let toggle = tools.child("toggle").child("button")
+    let _ = app.caption_button(back)
+    let _ = app.caption_button(toggle)
+    let _ = app.caption_button(sidebar_mode_button(.Closed, false))
+    app.caption_point(600.0, 26.0, .None, false)
+
+    app.resize_caption(CAPTION_MIN_WORKSPACE)
+    let side = app.caption_button(tools.child("sidebar").child("button"))
+    let button = app.caption_button(back)
+    let inspector = app.caption_button(toggle)
+    let pair = app.rect(center_id().child("bot").child("faces").child("pair"))
+    assert side.right() < button.x && button.right() < pair.x && pair.right() < inspector.x
+    app.caption_point((side.right() + button.x) * 0.5, 26.0, .None, false)
+    app.press_caption(button)
+    assert app.state.directory.thread.is_empty() && app.state.reader.wanted == home.route
+    app.caption_point(button.x + button.w * 0.5, 26.0, .None, false)
+}
+
+priv fn SidebarTest.file_caption(app: SidebarTest) -> ui.Rect {
+    let eye = app.caption_button(toolbar_preview_button())
+    let more = app.caption_button(file_menu_trigger())
+    let inspector = app.caption_button(caption_header().child("inspector").child("toggle").child("button"))
+    assert eye.right() <= more.x && more.right() < inspector.x
+    app.caption_point((more.right() + inspector.x) * 0.5, 26.0, .None, false)
+    more
+}
+
+test "Windows preview caption keeps File Actions modal over both buttons through resize" {
+    let s = preview_workspace()
+    let room = PreviewRoom {}
+    show_section(mut s, .Files)
+    read_preview(mut room, mut s, 0)
+    let _ = pick_preview_entry(mut room, mut s, "Docs", 0)
+    let _ = pick_preview_entry(mut room, mut s, "appearance.md", 1)
+    assert viewing_file(s) && can_preview(s)
+    toggle_files(mut s)
+    let app = caption_loop(move s)
+    let more = app.file_caption()
+    let rendered = previewing(app.state)
+    app.press_caption(more)
+    let dismiss = ui.key("root").child("file-actions").child("dismiss")
+    assert app.state.menu == .File && app.state.picker.anchor == .Some(more)
+    app.covered_caption(more, dismiss)
+    app.caption_point(600.0, 26.0, .Some(dismiss), true)
+
+    app.resize_caption(CAPTION_MIN_WORKSPACE)
+    let trigger = app.rect(file_menu_trigger())
+    assert app.state.picker.anchor == .Some(trigger)
+    let preview = app.rect(toolbar_preview_button())
+    app.covered_caption(trigger, dismiss)
+    app.covered_caption(preview, dismiss)
+    app.press_caption(preview)
+    assert app.state.menu == .Closed && previewing(app.state) == rendered
+    let _ = app.file_caption()
+    app.press_caption(preview)
+    assert previewing(app.state) != rendered
+}
+
+test "Windows preview caption routes model picker dismissal ahead of sidebar buttons and drag space" {
+    let app = caption_loop(preview_workspace())
+    app.input(.Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
+    assert app.state.workspace is .None
+    let dismiss = ui.key("root").child("picker").child("dismiss")
+    for size in [CAPTION_WIDE_WORKSPACE, CAPTION_MIN_WORKSPACE] {
+        app.resize_caption(size)
+        let narrow = size.w == CAPTION_MIN_WORKSPACE.w
+        let id = if narrow { caption_header().child("toggle").child("button") } else { sidebar_mode_button(.Closed, true) }
+        let button = app.caption_button(id)
+        let gap = if narrow { 240.0f32 } else { 600.0f32 }
+        app.caption_point(gap, 26.0, .None, false)
+        let anchor = picker_anchor(.Models)
+        app.input(.Activate { id: anchor })
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+        assert app.state.menu == .Models && app.state.picker.anchor == .Some(app.rect(anchor))
+        assert app.scene.focused() == model_search()
+        app.covered_caption(button, dismiss)
+        app.caption_point(gap, 26.0, .Some(dismiss), true)
+        app.press_caption(button)
+        assert app.state.menu == .Closed && app.state.drawer == .Closed && !app.state.bots
+        assert app.caption_button(id) == button
+        app.caption_point(gap, 26.0, .None, false)
+    }
+}

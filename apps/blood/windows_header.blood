@@ -1,0 +1,18 @@
+namespace codevisor
+
+priv const WINDOWS_CAPTION_SIZE: ui.Size = ui.Size { w: 138.0, h: 32.0 }
+
+fn windows_caption_width(s: State, viewport: f32, top: f32 = 0.0) -> f32 {
+    if !s.windows_caption || top >= WINDOWS_CAPTION_SIZE.h { return 0.0 }
+    std.num.clamp(viewport, 0.0, WINDOWS_CAPTION_SIZE.w)
+}
+
+fn workspace_caption_width(s: State, viewport: f32) -> f32 {
+    if s.files_panel.visible && !inspector_collapsed(s, viewport) { return 0.0 }
+    windows_caption_width(s, viewport)
+}
+
+fn inspector_strip_width(s: State, width: f32, drawer: bool) -> f32 {
+    let top = if drawer { DRAWER_INSET } else { CHAT_TITLEBAR }
+    width - windows_caption_width(s, width, top)
+}

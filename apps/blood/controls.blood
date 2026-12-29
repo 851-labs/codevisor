@@ -193,7 +193,7 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
     v.col("sidebar", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         let bar = if drawer {
             ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center, pad: ui.Insets { top: 10.0 } }
-        } else if s.native_titlebar {
+        } else if !traffic_lights(s) {
             ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, pad: ui.Insets.xy(7.0, 0.0) }
         } else if width < 264.0 {
             ui.Box { h: .Fixed(52.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 91.0 } }
@@ -202,7 +202,7 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
         }
         v.row("header", bar) { mut v =>
             sidebar_mode(s, mut v)
-            if !drawer && s.native_titlebar { v.space() }
+            if !drawer && !traffic_lights(s) { v.space() }
             if !drawer { panel_button(s, mut v, .HideSidebar) }
         }
         if s.bots { bot_list(s, mut v) } else { workspace_list(s, mut v) }
@@ -212,12 +212,19 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
 }
 
 const WINDOW_BUTTONS_WIDTH: f32 = 95.0
+const TITLEBAR_EDGE: f32 = 7.0
+
+priv fn traffic_lights(s: State) -> bool {
+    !s.native_titlebar && !s.windows_caption
+}
+
 fn window_leading(s: State) -> f32 {
-    if s.native_titlebar { 7.0 } else { WINDOW_BUTTONS_WIDTH }
+    if traffic_lights(s) { WINDOW_BUTTONS_WIDTH } else { TITLEBAR_EDGE }
 }
 
 priv const PANEL_BUTTON_SIZE: f32 = 38.0
 priv const FILE_TITLE_GAP: f32 = 19.0
+priv const COMPACT_FILE_HEADER: f32 = 320.0
 priv const CONNECTION_SIZE: f32 = 11.0
 
 fn connection_caption(s: State) -> str {
@@ -234,19 +241,27 @@ fn connection_label(colors: Palette, caption: str, mut v: ui.View<Msg>) {
     label(mut v, "connection", caption, CONNECTION_SIZE, ui.FACE_REGULAR, colors.secondary_label)
 }
 
+fn show_inspector_button(s: State) -> bool {
+    !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector)
+}
+
 fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placement: TitlebarPlacement = .Inline) {
     let floating = s.split is .Some(pair) && pair.floating is .Some(card) && card.active(pair) && split_peer(s) is .Some
     let file = !floating && viewing_file(s)
-    let left: f32 = if !visible && s.native_titlebar { window_leading(s) } else if visible && file { 20.5 } else { 12.0 }
-    let gap: f32 = if file { 6.0 } else { 11.0 }
-    let inspector = !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector)
+    let reserve = workspace_caption_width(s, v.width())
+    let room = available - reserve
+    let tight = file && reserve > 0.0 && room < COMPACT_FILE_HEADER
+    let left: f32 = if tight || (!visible && !traffic_lights(s)) { TITLEBAR_EDGE }
+        else if visible && file { 20.5 } else { 12.0 }
+    let gap: f32 = if tight { 4.0 } else if file { 6.0 } else { 11.0 }
+    let title_gap = if tight { gap } else { FILE_TITLE_GAP }
+    let inspector = show_inspector_button(s)
     let style = if placement == .Overlay { v.style(chat_titlebar(s)) } else { ui.StyleId.none() }
-    let pad = ui.Insets { left, right: 7.0 }
+    let pad = ui.Insets { left, right: TITLEBAR_EDGE + reserve }
     let connection = connection_caption(s)
     let archived = is_archive(s)
     let tools = inspector || file
     let spacer = tools || (!archived && !connection.is_empty())
-    let room = available
     if !connection.is_empty() {
         let spacing = if tools { gap } else { 2.0 * gap }
         room -= connection_width(connection, mut v) + spacing
@@ -255,16 +270,16 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>, placemen
     v.row("header", ui.Box { h: .Fixed(CHAT_TITLEBAR), style, pad, gap, align: .Center }) { mut v =>
         if placement == .Overlay { titlebar_sides(s, available, mut v) }
         if !visible {
-            if !s.native_titlebar { v.spacer("traffic", .Fixed(WINDOW_BUTTONS_WIDTH - left - gap), .Fill) }
+            if traffic_lights(s) { v.spacer("traffic", .Fixed(WINDOW_BUTTONS_WIDTH - left - gap), .Fill) }
             panel_button(s, mut v, .ShowSidebar)
-            if file { v.spacer("indent", .Fixed(FILE_TITLE_GAP - 2.0 * gap), .Fill) }
+            if file && !tight { v.spacer("indent", .Fixed(title_gap - 2.0 * gap), .Fill) }
         }
         let title = if floating && s.workspace is .Some(i) { s.navigation.workspaces[i].name.clone() } else { destination_title(s) }
         let buttons: f32 = if inspector { 60.0 } else { 0.0 }
         let inset: f32 = buttons + if visible { 28.0 } else { window_leading(s) + 61.0 }
         if file {
-            let before = if visible { pad.left } else { window_leading(s) + PANEL_BUTTON_SIZE + FILE_TITLE_GAP }
-            let after = file_bar_width(s) + 2.0 * gap + pad.right + if inspector { PANEL_BUTTON_SIZE + gap } else { 0.0 }
+            let before = if visible { pad.left } else { window_leading(s) + PANEL_BUTTON_SIZE + title_gap }
+            let after = file_bar_width(s) + 2.0 * gap + TITLEBAR_EDGE + if inspector { PANEL_BUTTON_SIZE + gap } else { 0.0 }
             source_heading(s, title, room - before - after, mut v)
         } else if archived {
             v.col("heading", ui.Box { align: .Start, pad: ui.Insets { bottom: 1.0 } }) { mut v =>

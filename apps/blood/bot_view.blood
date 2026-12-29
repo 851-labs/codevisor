@@ -41,22 +41,21 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
 priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, hover: Option<BotHeaderHover>, mut v: ui.View<Msg>) {
     let header = bot_header_motion(s, selected, sidebar, mut v)
     if header is .Some(frame) && hover is .Some(band) { frame.backdrop(s.colors, band, mut v) }
-    let connection = connection_caption(s)
-    let failed = s.directory.phase == .Failed || (s.reader.reply is .Some(reply) && !reply.ok)
-    let refresh = failed && can_refresh_bots(s)
-    bot_toolbar(s, sidebar, connection, refresh, mut v)
+    let tools = bot_tools(s, v.width())
+    bot_toolbar(s, sidebar, tools, mut v)
 
     if !s.directory.thread.is_empty() {
-        thread_heading(s, sidebar, width, mut v)
+        let trailing = tools.trailing(mut v)
+        thread_heading(s, sidebar, width, trailing, mut v)
         return
     }
     let .Some(frame) = header else { return }
     if sidebar && frame.opacity == 0.0 { return }
 
     let bot = s.directory.rows[frame.index]
-    let leading = if sidebar { 58.0 } else { window_leading(s) + if can_open_bot_form(s) { 91.0 } else { 49.0 } }
-    let extra = if refresh && !connection.is_empty() { connection_width(connection, mut v) } else { 0.0 }
-    let layout = bot_heading_layout(width, leading, extra)
+    let leading = if sidebar { 58.0 } else { window_leading(s) + if can_open_bot_form(s) { BOT_ACTION_LEADING } else { 49.0 } }
+    let layout = bot_heading_layout(width, leading, tools.trailing(mut v))
+    if tools.reserve > 0.0 && layout.width < BOT_AVATAR_SIZE { return }
     let style = frame.style(layout, width, mut v)
     let pad = layout.padding(BOT_AVATAR_TOP)
     v.col("portrait", ui.Box { h: .Fixed(BOT_HEADER_HEIGHT), align: .Center, pad, style }) { mut v =>
@@ -69,41 +68,80 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, h
     if sidebar { v.decorative() }
 }
 
-priv fn bot_toolbar(s: State, sidebar: bool, connection: str, refresh: bool, mut v: ui.View<Msg>) {
-    v.row("tools", ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, pad: ui.Insets { right: 7.0 } }) { mut v =>
+priv const BOT_REFRESH_SIZE: f32 = 32.0
+priv const BOT_REFRESH_GAP: f32 = 8.0
+priv const BOT_ACTION_GAP: f32 = 11.0
+priv const BOT_ACTION_LEADING: f32 = 2.0 * PANEL_BUTTON_SIZE + BOT_ACTION_GAP + 4.0
+
+priv struct BotTools {
+    connection: str
+    refresh: bool
+    inspector: bool
+    panel_gap: f32
+    reserve: f32
+}
+
+priv fn bot_tools(s: State, viewport: f32) -> BotTools {
+    let connection = connection_caption(s)
+    let failed = s.directory.phase == .Failed || (s.reader.reply is .Some(reply) && !reply.ok)
+    let refresh = failed && can_refresh_bots(s)
+    let panel_gap: f32 = if refresh || connection.is_empty() { 11.0 } else { 6.0 }
+    let reserve = workspace_caption_width(s, viewport)
+    BotTools { connection: move connection, refresh, inspector: show_inspector_button(s), panel_gap, reserve }
+}
+
+priv fn BotTools.trailing(tools: BotTools, mut v: ui.View<Msg>) -> f32 {
+    let connected = !tools.connection.is_empty()
+    if tools.reserve == 0.0 {
+        if tools.refresh && connected { return 102.0 + connection_width(tools.connection, mut v) }
+        return 102.0
+    }
+    let width = tools.reserve + TITLEBAR_EDGE + 6.0
+    if tools.inspector { width += PANEL_BUTTON_SIZE + tools.panel_gap }
+    if tools.refresh { width += BOT_REFRESH_SIZE }
+    if connected {
+        width += connection_width(tools.connection, mut v)
+        if tools.refresh { width += BOT_REFRESH_GAP }
+    }
+    width
+}
+
+priv fn bot_toolbar(s: State, sidebar: bool, tools: BotTools, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { right: TITLEBAR_EDGE + tools.reserve }
+    v.row("tools", ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, pad }) { mut v =>
         if !sidebar {
             v.spacer("leading", .Fixed(window_leading(s)), .Fill)
             panel_button(s, mut v, .ShowSidebar, "sidebar")
         }
         if !s.directory.thread.is_empty() {
             let button = IconButton {
-                title: "Back to conversation", glyph: "chevron.backward", size: 38.0,
+                title: "Back to conversation", glyph: "chevron.backward", size: PANEL_BUTTON_SIZE,
                 face: 16.0, side: 21.0, color: s.colors.primary, weight: 1,
                 surface: v.style(toolbar_surface(s.colors, 19.0))
             }
-            v.spacer("inset", .Fixed(11.0), .Fill)
+            v.spacer("inset", .Fixed(BOT_ACTION_GAP), .Fill)
             icon_button(mut v, "back", button, .Bot { action: .CloseThread })
         } else if can_open_bot_form(s) && !s.directory.rows.is_empty() {
-            let plate = toolbar_plate(s.colors, mut v, false, 38.0, s.density)
+            let plate = toolbar_plate(s.colors, mut v, false, PANEL_BUTTON_SIZE, s.density)
             let button = IconButton {
-                title: "New Bot", glyph: "mascot.badge.plus", size: 38.0
+                title: "New Bot", glyph: "mascot.badge.plus", size: PANEL_BUTTON_SIZE
                 face: 16.0, side: 19.0, color: s.colors.primary
                 inset: ui.Insets { left: 5.0, bottom: 1.0 }
                 plate: .Some(plate)
             }
-            v.spacer("inset", .Fixed(if sidebar { 7.0 } else { 11.0 }), .Fill)
+            v.spacer("inset", .Fixed(if sidebar { TITLEBAR_EDGE } else { BOT_ACTION_GAP }), .Fill)
             icon_button(mut v, "new-bot", button, .NewBot { generation: s.generation })
         }
         v.space()
-        if !connection.is_empty() {
-            connection_label(s.colors, connection, mut v)
-            if refresh { v.spacer("refresh-gap", .Fixed(8.0), .Fill) }
+        if !tools.connection.is_empty() {
+            connection_label(s.colors, tools.connection, mut v)
+            if tools.refresh { v.spacer("refresh-gap", .Fixed(BOT_REFRESH_GAP), .Fill) }
         }
-        if refresh {
+        if tools.refresh {
             let reload = IconButton {
                 title: "Refresh bots"
                 glyph: "arrow.clockwise"
-                size: 32.0
+                size: BOT_REFRESH_SIZE
                 color: s.colors.primary
                 face: 14.0
                 side: 17.0
@@ -111,9 +149,8 @@ priv fn bot_toolbar(s: State, sidebar: bool, connection: str, refresh: bool, mut
             }
             icon_button(mut v, "refresh", reload, .Bot { action: .Reload })
         }
-        if !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector) {
-            let gap: f32 = if refresh || connection.is_empty() { 11.0 } else { 6.0 }
-            v.spacer("panel-gap", .Fixed(gap), .Fill)
+        if tools.inspector {
+            v.spacer("panel-gap", .Fixed(tools.panel_gap), .Fill)
             panel_button(s, mut v, .ShowInspector)
         }
     }
@@ -129,8 +166,7 @@ fn BotHeading.padding(area: BotHeading, top: f32) -> ui.Insets {
     ui.Insets { top, left: std.num.max(0.0, area.shift), right: std.num.max(0.0, -area.shift) }
 }
 
-fn bot_heading_layout(width: f32, leading: f32, extra: f32 = 0.0) -> BotHeading {
-    let trailing = 102.0 + extra
+fn bot_heading_layout(width: f32, leading: f32, trailing: f32) -> BotHeading {
     let area = std.num.max(1.0, width - leading - trailing)
     let centered = std.num.clamp(width - std.num.max(leading, trailing) * 2.0, 152.0, 344.0)
     let size = std.num.min(area, centered)

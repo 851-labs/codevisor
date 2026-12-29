@@ -21,16 +21,16 @@ fn repository_sheet(s: State, mut v: ui.View<Msg>) {
         c.primary = 0xdedede
         c.secondary_label = 0x9a9a9a
     }
-    let width = std.num.min(460.0, v.width() - 16.0)
+    let bounds = sheet_bounds(s.windows_caption, 460.0, mut v)
     let note = repository_notice(s)
     let progress = r.percent >= 0
     let height: f32 = 227.0 + if note.is_empty() { 0.0 } else { 52.0 }
-    let offset = v.height() - height - std.f32.floor((v.height() - height) / 2.0) * 2.0
+    let frame = bounds.frame(height, true)
+    let width = frame.w
     let panel = setup_sheet_style(c, mut v)
-    let sheet = ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(24.0), gap: 20.0, style: panel }
+    let sheet = ui.Box { w: .Fixed(width), h: .Fixed(frame.h), pad: ui.Insets.all(24.0), gap: 20.0, style: panel }
     let backdrop = sheet_backdrop(c, mut v)
-    let center = ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: offset }, style: backdrop }
-    v.col("repository-form", center) { mut v =>
+    v.col("repository-form", sheet_container(frame, backdrop)) { mut v =>
         v.key(.Escape, ui.Mods {}, b.clone_message(.Back))
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.clone_message(.Back))
         v.col("sheet", sheet) { mut v =>
