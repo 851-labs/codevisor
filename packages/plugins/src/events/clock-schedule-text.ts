@@ -1,6 +1,11 @@
 import type { Cron } from "effect"
 
-export const describeCron = (cron: Cron.Cron): string | undefined => {
+export const cronLabel = (expression: string, cron: Cron.Cron | string): string => {
+  const described = typeof cron === "string" ? undefined : describeCron(cron)
+  return described ?? `On the cron schedule "${expression}"`
+}
+
+const describeCron = (cron: Cron.Cron): string | undefined => {
   if (cron.months.size > 0) return undefined
   const days = dayPhrase(cron)
   if (days === undefined) return undefined

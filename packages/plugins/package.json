@@ -22,6 +22,7 @@
   "dependencies": {
     "@codevisor/api": "workspace:*",
     "@marcbachmann/cel-js": "8.0.0",
+    "effect": "4.0.0-beta.92",
     "sharp": "0.35.2"
   },
   "devDependencies": {

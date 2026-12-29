@@ -48,17 +48,17 @@ const latestRun = (cron: Cron.Cron, after: number, now: number): DueRun | undefi
     run <= now;
     run = Cron.next(cron, run).getTime()
   ) {
-    latest = run
-    count += 1
     if (count === maxCountedRuns)
       return { scheduledFor: latestAtOrBefore(cron, now), missedRuns: count }
+    latest = run
+    count += 1
   }
   if (latest === undefined) return undefined
   return { scheduledFor: latest, missedRuns: count - 1 }
 }
 
 const latestAtOrBefore = (cron: Cron.Cron, now: number): number =>
-  Cron.prev(cron, now + 1).getTime()
+  Cron.prev(cron, now + 1_000).getTime()
 
 const hasExplicitOffset = (text: string): boolean => /(?:z|[+-]\d{2}:?\d{2})$/i.test(text.trim())
 

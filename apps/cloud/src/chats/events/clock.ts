@@ -1,17 +1,15 @@
 import type { PluginEventSubscription } from "@codevisor/api"
-import { z } from "zod"
-
 import {
   clockEventTypes,
-  clockPlugin
-} from "../../../../server/src/plugins/events/clock-event-types.js"
-import { describeCron } from "../../../../server/src/plugins/events/clock-schedule-text.js"
-import {
+  clockPlugin,
+  cronLabel,
   cronSchedule,
   isTimeZone,
   parseCron,
   parseLocalTime
-} from "../../../../server/src/plugins/events/clock-schedules.js"
+} from "@codevisor/plugins/events"
+import { z } from "zod"
+
 import { SandboxFailure } from "../../sandboxes/errors.js"
 import type { Watch } from "./event-state.js"
 import type { EventBatch } from "./plugin-sources.js"
@@ -101,7 +99,7 @@ const requireCron = (value: unknown, zone: string) => {
 
 const recurring = (value: unknown, timezone: string, now: number) => {
   const cron = requireCron(value, timezone)
-  const label = describeCron(cron) ?? `On the cron schedule "${String(value)}"`
+  const label = cronLabel(String(value), cron)
   const nextAt = nextOccurrence(cron, now)
   if (!nextAt) throw invalid("Choose a schedule with a future occurrence")
   return {
