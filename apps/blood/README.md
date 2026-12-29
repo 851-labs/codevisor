@@ -264,6 +264,7 @@ The theme and confirmation switches are local to Blood. On macOS you can also ru
 
 The Mac app and the worktree reader load Settings from the connected machine. Command-R refreshes the current page. Read-only connections can inspect stored settings. To make changes, use **Connect and Allow Changes** or run a development worktree with `--live`. The offline sample keeps simulated changes in memory until you quit.
 
+- **Developer** shows the synced Stable or Alpha channel and experimental flags. Changing either requires confirmation. Machine overrides and Blood’s own release channel are separate.
 - **Account** shows the machine’s Cloud connection and relay status. Use the main Codevisor app for sign-in and linked accounts.
 - **Machines** lists the local and remote machines. In interactive mode you can disconnect a remote machine or change local network access.
 - **Sandboxes** shows providers, accounts and profiles. Create, edit or delete supported profiles for existing accounts. Use Codevisor to set up accounts and credentials.

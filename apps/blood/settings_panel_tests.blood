@@ -22,7 +22,7 @@ test "Settings opens all machine panels for either local mode and never sends a 
     let s = reviewing_skill()
     for mode in ["read-only", "interactive"] {
         s.navigation.connection = mode.clone()
-        for tab in [SettingsTab.Account, .Skills, .Sandboxes, .Plugins, .Harnesses, .Machines, .Updates] {
+        for tab in [SettingsTab.Account, .Skills, .Sandboxes, .Plugins, .Harnesses, .Machines, .Updates, .Developer] {
             assert settings_available(s, tab)
             assert !settings_panel_name(tab).is_empty()
         }
