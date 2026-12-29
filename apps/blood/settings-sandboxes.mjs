@@ -2,32 +2,32 @@ import { isDeepStrictEqual } from "node:util"
 
 import { record } from "./capability-fields.mjs"
 import { identifier } from "./question-fields.mjs"
+import {
+  accountActions,
+  accountHost,
+  accountSummary,
+  accountTitles,
+  checkAccountChange,
+  hostId,
+  isMachineField,
+  providerName,
+  removalActions
+} from "./settings-sandbox-accounts.mjs"
 import { label, listing, profilePage, optionRows } from "./settings-sandbox-profiles.mjs"
 
-export async function sandboxesPanel({ get, write, info, refresh }) {
-  const reload = () => sandboxesPanel({ get, write, info, refresh })
+export async function sandboxesPanel({ get, write, info, refresh, secureFields }) {
+  const reload = () => sandboxesPanel({ get, write, info, refresh, secureFields })
   const server = serverIdentity(info)
-  const [providers, accounts, profiles, availability, machines, sandboxes] = await Promise.all([
-    read(get, "sandbox-providers"),
-    read(get, "sandbox-accounts"),
-    read(get, "sandbox-profiles"),
-    read(get, "sandbox-profiles/availability"),
-    read(get, "machines"),
-    read(get, "sandboxes")
+  const [catalog, availability] = await Promise.all([
+    catalogFor(get),
+    read(get, "sandbox-profiles/availability")
   ])
-
-  const catalog = {
-    providers: index(providers?.providers, providerRecord),
-    accounts: index(accounts?.accounts, accountRecord),
-    profiles: index(profiles?.profiles, profileRecord),
-    availability: index(availability?.profiles, availabilityRecord, "profileId"),
-    capabilities: new Set(array(providers?.capabilities)),
-    maximums: providers?.maximums ?? {},
-    local: info.id,
-    get,
-    reload
-  }
-  catalog.hosts = hosts(catalog, info, machines)
+  catalog.availability = index(availability?.profiles, availabilityRecord, "profileId")
+  catalog.local = info.id
+  catalog.reload = reload
+  catalog.secureFields = secureFields === true
+  catalog.hosts = hosts(catalog, info)
+  catalog.titles = accountTitles(catalog)
   if (typeof write === "function" && catalog.accounts && catalog.profiles) {
     catalog.commit = changes(catalog, { write, refresh, info, server })
   }
@@ -35,12 +35,12 @@ export async function sandboxesPanel({ get, write, info, refresh }) {
   return listing({
     title: "Sandboxes",
     groups: [
-      ...backupGroups(sandboxes),
+      ...backupGroups(catalog.sandboxes),
       group(
         "Accounts",
         catalog.accounts,
         (account) => accountRow(catalog, account),
-        "No accounts yet. Set up a provider in Codevisor on macOS."
+        "No accounts yet."
       ),
       ...profileGroups(catalog),
       group(
@@ -55,8 +55,31 @@ export async function sandboxesPanel({ get, write, info, refresh }) {
   })
 }
 
-function serverIdentity(info) {
-  return [info.kind, info.id, info.machineId, info.cloudDeviceId]
+async function catalogFor(get) {
+  const [providers, accounts, profiles, machines, sandboxes] = await Promise.all([
+    read(get, "sandbox-providers"),
+    read(get, "sandbox-accounts"),
+    read(get, "sandbox-profiles"),
+    read(get, "machines"),
+    read(get, "sandboxes")
+  ])
+
+  return {
+    providers: index(providers?.providers, providerRecord),
+    accounts: index(accounts?.accounts, accountRecord),
+    profiles: index(profiles?.profiles, profileRecord),
+    machines: machines?.machines,
+    sandboxes,
+    validCapabilities:
+      Array.isArray(providers?.capabilities) && providers.capabilities.every(validId),
+    capabilities: new Set(array(providers?.capabilities)),
+    maximums: providers?.maximums ?? {},
+    get
+  }
+}
+
+function serverIdentity(info = {}) {
+  return [info.kind, info.id, info.machineId, info.cloudDeviceId, info.version]
 }
 
 async function read(get, path) {
@@ -145,10 +168,6 @@ function backupGroups(sandboxes) {
   ]
 }
 
-function providerName(provider) {
-  return label(provider?.displayName, "Unknown provider")
-}
-
 function providerRow(model, provider) {
   const title = providerName(provider)
   const platform = new Map([
@@ -159,25 +178,28 @@ function providerRow(model, provider) {
   const detail = [label(provider.sandboxNoun), platform.get(provider.platform)]
     .filter(Boolean)
     .join(" · ")
+  const setup = (back) => accountActions(model, provider, undefined, back)
+  function view(back) {
+    const page = listing({
+      title,
+      back,
+      groups: [
+        { title: "Provider", rows: [{ title, detail }] },
+        accountGroup(model, (account) => account.provider === provider.id),
+        { title: "Profile Options", rows: optionRows(provider, {}) }
+      ]
+    })
+    const actions = setup(() => page)
+    if (model.commit && !actions.length)
+      page.note = "This device can’t set up this provider here. Use Codevisor on a supported Mac."
+    page.actions.push(...actions)
+    return page
+  }
   return (back) => ({
     title,
     detail,
     value: provider.tested === false ? "Untested" : "",
-    actions: [
-      {
-        title: "View",
-        run: () =>
-          listing({
-            title,
-            back,
-            groups: [
-              { title: "Provider", rows: [{ title, detail }] },
-              accountGroup(model, (account) => account.provider === provider.id),
-              { title: "Profile Options", rows: optionRows(provider, {}) }
-            ]
-          })
-      }
-    ]
+    actions: [{ title: "View", run: () => view(back) }, ...setup(back)]
   })
 }
 
@@ -186,26 +208,9 @@ function accountGroup(model, matches) {
   return group("Accounts", accounts, (account) => accountRow(model, account), "No accounts yet")
 }
 
-function isMachineField(field) {
-  return field.type === "machine"
-}
-
-function hostId(provider, account, profile) {
-  const accountField = provider?.accountFields.find(isMachineField)
-  const profileField = provider?.profileFields.find(isMachineField)
-  return (
-    (accountField && account?.values[accountField.key]) ??
-    (profileField && profile?.values[profileField.key])
-  )
-}
-
-function accountHost(model, account) {
-  return hostId(model.providers?.get(account.provider), account)
-}
-
-function hosts(model, info, reply) {
+function hosts(model, info) {
   const byId = new Map()
-  const machines = array(reply?.machines).filter((item) => item && !item.ephemeral)
+  const machines = array(model.machines).filter((item) => item && !item.ephemeral)
   const local = machines.find((item) => item.id === info.id)
   const name = label(info.name, label(local?.name, "This Mac"))
   if (model.capabilities.size) {
@@ -281,47 +286,27 @@ function hostRow(model, host) {
   })
 }
 
-function accountTitle(model, account) {
-  const provider = model.providers?.get(account.provider)
-  const host = model.hosts.get(accountHost(model, account))
-  const name = label(account.label) || label(account.identity)
-  const parts = [providerName(provider), host?.name, name].filter(Boolean)
-  if (!name && !host) {
-    const peers = [...model.accounts.values()].filter(
-      (other) => other.provider === account.provider
-    )
-    if (peers.length > 1) parts.push(`Account ${peers.indexOf(account) + 1}`)
-  }
-  return parts.join(" · ").slice(0, 180).toWellFormed()
-}
-
 function linked(model, profile) {
   const account = model.accounts?.get(profile.accountId)
   if (account?.provider === profile.provider) return account
   return undefined
 }
 
-function accountSummary(model, account, provider) {
-  const rows = [{ title: "Provider", value: providerName(provider) }]
-  const host = model.hosts.get(accountHost(model, account))
-  if (host) rows.push({ title: "Host", value: host.name, detail: host.status })
-  if (provider?.id === "daytona" && label(account.values.target))
-    rows.push({ title: "Region", value: label(account.values.target) })
-  return { title: "Account", rows }
-}
-
 function accountRow(model, account) {
   const provider = model.providers?.get(account.provider)
-  const title = accountTitle(model, account)
+  const title = model.titles.get(account.id)
   const profiles =
     model.profiles && [...model.profiles.values()].filter((p) => linked(model, p) === account)
   const count = profiles?.length
   const unit = count === 1 ? "profile" : "profiles"
   const detail = profiles ? `${count} ${unit}` : "Profiles unavailable"
 
-  function addProfileActions(previous) {
+  function editActions(previous) {
     if (!model.commit || !provider) return []
-    return [{ title: "Add Profile", run: () => openProfile(model, account, undefined, previous) }]
+    return [
+      { title: "Add Profile", run: () => openProfile(model, account, undefined, previous) },
+      ...accountActions(model, provider, account, previous)
+    ]
   }
 
   return (back) => {
@@ -337,12 +322,12 @@ function accountRow(model, account) {
           if (provider)
             groups.push({ title: "Profile Options", rows: optionRows(provider, options) })
           const page = listing({ title, groups, back, note: options.note })
-          page.actions.push(...addProfileActions(() => page))
+          page.actions.push(...editActions(() => page), ...removalActions(model, provider, account))
           return page
         }
       }
     ]
-    return { title, detail, actions: [...actions, ...addProfileActions(back)] }
+    return { title, detail, actions: [...actions, ...editActions(back)] }
   }
 }
 
@@ -373,7 +358,7 @@ function profileStatus(model, profile) {
 
 function profileRow(model, profile) {
   const account = linked(model, profile)
-  const owner = account ? accountTitle(model, account) : "Account unavailable"
+  const owner = account ? model.titles.get(account.id) : "Account unavailable"
   const { value, detail } = profileStatus(model, profile)
   return (back) => ({
     title: label(profile.name, "Unnamed profile"),
@@ -405,7 +390,7 @@ async function accountOptions(model, provider, account) {
 async function openProfile(model, account, profile, back) {
   const provider = model.providers?.get(account?.provider ?? profile.provider)
   const options = await accountOptions(model, provider, account)
-  const owner = account ? accountTitle(model, account) : "Account unavailable"
+  const owner = account ? model.titles.get(account.id) : "Account unavailable"
   const target = { account, profile, provider, options }
   const host = model.hosts.get(model.local)
   return profilePage({
@@ -426,18 +411,23 @@ function changes(model, { write, refresh, info, server }) {
     if (busy) throw new Error("Refresh Sandboxes before making another change.")
     busy = true
     try {
-      await recheck(model, target, body)
+      if (target.kind === "account") {
+        const latest = await catalogFor(model.get)
+        const current = await read(model.get, "info")
+        if (!current || !isDeepStrictEqual(server, serverIdentity(current))) throw stale()
+        if (!checkAccountChange(model, latest, target, body, current)) throw stale()
+      } else await recheck(model, target, body)
       if (!isDeepStrictEqual(server, serverIdentity(info))) throw stale()
-      await submit(write, target.profile, body)
+      await submit(write, target, body)
     } catch (error) {
       busy = false
       throw error
     }
     try {
-      refresh()
+      await refresh()
       return await model.reload()
     } catch {
-      throw new Error("The profile change succeeded. Reopen Sandboxes to see the latest settings.")
+      throw new Error("The change succeeded. Reopen Sandboxes to see the latest settings.")
     }
   }
 }
@@ -468,15 +458,21 @@ async function recheck(model, { provider, account, profile, options }, body) {
   if (!isDeepStrictEqual(current?.get(profile.id), profile)) throw stale()
 }
 
-async function submit(write, profile, body) {
+async function submit(write, target, body) {
+  const account = target.kind === "account"
+  const collection = account ? "sandbox-accounts" : "sandbox-profiles"
+  const item = account ? target.account : target.profile
   try {
-    if (!profile) await write("POST", "sandbox-profiles", body, 201)
-    else {
-      const path = `sandbox-profiles/${encodeURIComponent(profile.id)}`
-      if (body) await write("PUT", path, body, 200)
-      else await write("DELETE", path, undefined, 204)
+    if (!item) {
+      await write("POST", collection, body, 201)
+      return
     }
+    const path = collection + "/" + encodeURIComponent(item.id)
+    if (body) await write("PUT", path, body, 200)
+    else await write("DELETE", path, undefined, 204)
   } catch {
+    if (account)
+      throw new Error("Couldn’t change the sandbox account. Refresh and check your settings.")
     throw new Error("Couldn’t change the sandbox profile. Refresh and check your settings.")
   }
 }

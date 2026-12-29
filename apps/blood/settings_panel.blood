@@ -30,6 +30,7 @@ namespace codevisor
     placeholder: str = ""
     value: str = ""
     multiline: bool = false
+    secret: bool = false
     required: bool = false
 }
 
@@ -143,10 +144,21 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
     } else if flow.ask is .Some { return }
     if !s.demonstration && (page.tab != panel_route(s.settings) || (item.writing && (browsing(s) || !s.navigation.settings_write))) { return }
     let request = PageRequest { tab: page.tab.clone(), token: page.token.clone(), action: id, confirmed }
+    let secrets: Vec<u64> = []
     if page.fields.len() != flow.editors.len() { return }
     for i in 0..page.fields.len() {
         let field = page.fields[i]
         if page_marked(flow.editors[i]) { return }
+        if field.secret {
+            secrets.push(i)
+            if item.writing && field.required && page_secret_empty(flow.editors[i]) {
+                s.settings.server.flow.error = "Enter a value for ${field.title}."
+                s.settings.revision += 1
+                return
+            }
+            request.fields.push(PageValue { key: field.key.clone(), value: "" })
+            continue
+        }
         let value = page_value(flow.editors[i])
         if item.writing && field.required && std.text.trim(value).is_empty() {
             s.settings.server.flow.error = "Enter a value for ${field.title}."
@@ -171,6 +183,10 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
     if s.demonstration {
         demo_settings_action(mut s.settings, request)
         return
+    }
+    for i in secrets {
+        let secret = take_page_secret(mut s.settings.server.flow.editors[i])
+        if item.writing { request.fields[i].value = move secret }
     }
     let data = std.json.encode<PageRequest>(request)
     if data.len() + 16 > 900 * 1024 {
@@ -202,6 +218,7 @@ fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmd
         panel_failure(mut settings)
         return
     }
+    settings.server.flow.request = ""
     if reply.waiting {
         settings.server.flow.task = move reply.key
         cmds.after(std.time.millis(64), .Poll)
