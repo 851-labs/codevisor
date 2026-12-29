@@ -226,7 +226,9 @@ extension LocalCodevisorServer {
     for _ in 0..<healthPollAttempts {
       if Task.isCancelled { return fail("Server startup was cancelled.") }
       try? await startupScheduler.sleep(healthPollInterval)
-      if await currentHealth() != nil { return await adoptOrStopAnsweringServer(&clock) }
+      if let health = await currentHealth() {
+        return await adoptOrStopAnsweringServer(health, clock: &clock)
+      }
       guard liveDatabaseOwner() != nil else {
         lifecycleLog.note("ensureRunning: the server that owned the database exited (\(clock.lap()) ms)")
         return nil

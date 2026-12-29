@@ -165,7 +165,7 @@ public final class LocalCodevisorServer: LocalServerControlling {
 
     let computerUse = startComputerUseBridge(&clock)
     if let failure = await prepareManagedService(&clock) { return failure }
-    if let settled = await adoptOrStopAnsweringServer(&clock) { return settled }
+    if let settled = await checkForRunningServer(&clock) { return settled }
     if let process, process.isRunning { return await waitForOwnedProcess(process) }
     if adoptsStandaloneServer { return fail("Waiting for this Mac's Codevisor server to start") }
     if let settled = await waitForLiveDatabaseOwner(&clock) { return settled }
@@ -220,12 +220,16 @@ public final class LocalCodevisorServer: LocalServerControlling {
     return nil
   }
 
-  func adoptOrStopAnsweringServer(_ clock: inout StepClock) async -> LocalCodevisorServerState? {
+  private func checkForRunningServer(_ clock: inout StepClock) async -> LocalCodevisorServerState? {
     startupStep = "health probe"
     guard let health = await currentHealth() else {
       lifecycleLog.note("ensureRunning: no server answering (\(clock.lap()) ms)")
       return nil
     }
+    return await adoptOrStopAnsweringServer(health, clock: &clock)
+  }
+
+  func adoptOrStopAnsweringServer(_ health: ServerHealth, clock: inout StepClock) async -> LocalCodevisorServerState? {
     lifecycleLog.note(
       "ensureRunning: a server answered (version \(health.version), boot \(health.bootId ?? "?"), managed \(health.serviceManaged == true), app-owned \(health.appOwned == true)) (\(clock.lap()) ms)"
     )

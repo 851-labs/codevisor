@@ -36,14 +36,16 @@ extension View {
     shape: S,
     id: ComposerGlassElement? = nil,
     in namespace: Namespace.ID? = nil,
-    transition: GlassEffectTransition = .matchedGeometry
+    transition: GlassEffectTransition = .matchedGeometry,
+    interactive: Bool = false
   ) -> some View {
     modifier(
       ComposerGlassSurfaceModifier(
         shape: shape,
         id: id,
         namespace: namespace,
-        transition: transition
+        transition: transition,
+        interactive: interactive
       )
     )
   }
@@ -54,27 +56,17 @@ private struct ComposerGlassSurfaceModifier<S: Shape>: ViewModifier {
   let id: ComposerGlassElement?
   let namespace: Namespace.ID?
   let transition: GlassEffectTransition
-
-  func body(content: Content) -> some View {
-    glass(content.contentShape(shape))
-  }
+  let interactive: Bool
 
   @ViewBuilder
-  private func glass(_ content: some View) -> some View {
+  func body(content: Content) -> some View {
+    let surface = content.contentShape(shape).glassEffect(.regular.interactive(interactive), in: shape)
     if let id, let namespace {
-      content
-        .glassEffect(
-          .regular,
-          in: shape
-        )
+      surface
         .glassEffectID(id.rawValue, in: namespace)
         .glassEffectTransition(transition)
     } else {
-      content
-        .glassEffect(
-          .regular,
-          in: shape
-        )
+      surface
     }
   }
 }

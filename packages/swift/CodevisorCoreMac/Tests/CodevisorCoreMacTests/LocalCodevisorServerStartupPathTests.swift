@@ -104,25 +104,42 @@ struct LocalCodevisorServerStartupPathTests {
     #expect(launched.count == 1)
   }
 
+  @Test("A recovering database owner is kept even if the next health check would fail")
+  func keepsRecoveringDatabaseOwner() async throws {
+    let runtime = try StartupRuntime(version: "0.2.0")
+    defer { runtime.remove() }
+    let owner = try runtime.startDatabaseOwner()
+    defer {
+      owner.terminate()
+      owner.waitUntilExit()
+    }
+    var managed = ServerHealth.running(version: "0.2.0")
+    managed.bootId = "slow-boot"
+    managed.serviceManaged = true
+    let client = FakeLocalServerClient(healthResults: [
+      .failure(TestError()), .success(managed), .failure(TestError()), .success(managed),
+    ])
+    let server = runtime.server(client: client)
+    server.startupScheduler = AdvancingLocalServerScheduler().scheduler
+    var starts = 0
+    server.configureManagedService(LocalCodevisorManagedService(start: { starts += 1 }, stop: {}))
+
+    #expect(await server.ensureRunning() == .alreadyRunning)
+    #expect(starts == 0)
+    #expect(client.shutdownRequests == 0)
+  }
+
   @Test("Waits for a live server that owns the database, and starts one only after it exits")
   func waitsForLiveDatabaseOwner() async throws {
     let runtime = try StartupRuntime(version: "0.2.0")
     defer { runtime.remove() }
-    let owner = Process()
-    owner.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
-    owner.arguments = ["-f", "/dev/null"]
-    try owner.run()
+    let owner = try runtime.startDatabaseOwner()
     defer {
       if owner.isRunning {
-        owner.terminate(); owner.waitUntilExit()
+        owner.terminate()
+        owner.waitUntilExit()
       }
     }
-    let databasePath = runtime.directory.appendingPathComponent("db.sqlite").path
-    let record: [String: Any] = [
-      "pid": Int(owner.processIdentifier), "bootId": "slow-boot", "databasePath": databasePath,
-    ]
-    try JSONSerialization.data(withJSONObject: record)
-      .write(to: URL(fileURLWithPath: databasePath + ".server-owner.json"))
     var launched: [Process] = []
     defer {
       launched.forEach {
@@ -287,6 +304,26 @@ private struct StartupRuntime {
     entrypoint = directory.appendingPathComponent("main.js")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try version.write(to: directory.appendingPathComponent("VERSION"), atomically: true, encoding: .utf8)
+  }
+
+  func startDatabaseOwner() throws -> Process {
+    let owner = Process()
+    owner.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+    owner.arguments = ["-f", "/dev/null"]
+    try owner.run()
+    do {
+      let databasePath = directory.appendingPathComponent("db.sqlite").path
+      let record: [String: Any] = [
+        "pid": Int(owner.processIdentifier), "bootId": "slow-boot", "databasePath": databasePath,
+      ]
+      try JSONSerialization.data(withJSONObject: record)
+        .write(to: URL(fileURLWithPath: databasePath + ".server-owner.json"))
+      return owner
+    } catch {
+      owner.terminate()
+      owner.waitUntilExit()
+      throw error
+    }
   }
 
   func server(
