@@ -24,6 +24,79 @@ priv fn ContinuityPicker.input(mut app: ContinuityPicker, event: ui.Input) {
     picker_step(mut app.state, mut app.scene, mut app.shell)
 }
 
+priv fn ContinuityPicker.models_reply(mut app: ContinuityPicker, move reply: Reply) {
+    assert app.state.reader.target() == reply.route
+    app.state.reader.reply = .Some(move reply)
+    let cmds = ui.Cmds.new<Msg>()
+    finish_catalog(mut app.state, mut cmds)
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+test "managed model refresh keeps the typed search focused through empty results and a retry" {
+    let s = picker_sample()
+    let catalog = std.mem.replace(mut s.navigation.catalog, [])
+    s.navigation.connection = "interactive"
+    s.navigation.launch = "ticket"
+    s.discovery = .Idle
+    let app = ContinuityPicker { state: move s, scene: ui.Scene.new<Msg>(720.0, 560.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    app.input(.Activate { id: picker_anchor(.Models) })
+    assert app.state.reader.target() == "@models-refresh"
+    app.input(.Commit { text: "Thr" })
+    app.input(.Key { key: .Enter })
+    assert app.state.reader.target() == "@models-refresh"
+    app.models_reply(Reply { route: "@models-refresh", ok: false })
+    assert app.state.discovery == .Failed
+    let refresh = picker_id().child("models").child("refresh")
+    assert app.scene.a11y.speak(refresh).contains("Refresh Models")
+    app.input(.Activate { id: refresh })
+    assert app.scene.focused() == model_search() && app.state.query == "Thr"
+    app.models_reply(Reply { route: "@models-refresh", ok: true, waiting: true })
+    app.input(.Key { key: .Char { ch: 'r' }, mods: ui.Mods { cmd: true } })
+    assert app.state.reader.target().is_empty() && app.state.discovery == .Loading
+    let _ = on(mut app.state, .CheckModels, ui.Cmds.new<Msg>())
+    app.models_reply(Reply { route: "@models", ok: true })
+    assert app.scene.rect_of(refresh) is .Some && app.state.query == "Thr"
+
+    app.input(.Key { key: .Char { ch: 'r' }, mods: ui.Mods { cmd: true } })
+    app.models_reply(Reply { route: "@models-refresh", ok: true, waiting: true })
+    app.input(.Commit { text: "ee" })
+    let _ = on(mut app.state, .CheckModels, ui.Cmds.new<Msg>())
+    app.models_reply(Reply { route: "@models", ok: true, catalog: move catalog })
+    assert app.scene.focused() == model_search() && app.state.query == "Three"
+    assert app.state.menu == .Models && app.state.picker.active == .Some(0)
+    assert app.state.model is .None && app.state.opening is .None
+    assert app.state.draft.value() == "Keep this"
+    app.input(.Commit { text: "x" })
+    assert app.scene.rect_of(refresh) is .None
+    app.input(.Key { key: .Char { ch: 'r' }, mods: ui.Mods { cmd: true } })
+    assert app.state.reader.target().is_empty()
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == draft_id(.None)
+}
+
+test "reopening a failed managed catalog waits for an explicit keyboard action" {
+    let s = State { discovery: .Failed, navigation: Navigation { connection: "interactive", launch: "ticket" } }
+    s.draft.insert("Keep this")
+    let app = ContinuityPicker { state: move s, scene: ui.Scene.new<Msg>(720.0, 560.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    let submit = send_action(.None, app.state.draft, "ticket")
+    ui.dispatch_with(mut app.scene, mut app.state, move submit, draw, on)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    assert app.state.menu == .Models && app.state.reader.target().is_empty()
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Enter })
+    app.models_reply(Reply { route: "@models-refresh", ok: false })
+    assert app.state.discovery == .Failed && app.scene.focused() == model_search()
+    app.input(.Key { key: .Escape })
+    app.input(.Activate { id: picker_anchor(.Models) })
+    assert app.state.reader.target().is_empty() && app.state.draft.value() == "Keep this"
+    assert app.scene.rect_of(picker_id().child("models").child("refresh")) is .Some
+}
+
 priv fn ContinuityPicker.discover_before_redraw(mut app: ContinuityPicker, arrow: ui.KeyIn) {
     assert app.state.reader.wanted == "@models"
     let catalog = app.state.navigation.catalog.clone()

@@ -17,21 +17,50 @@ namespace codevisor
 
 @derive(Copy, Eq) enum Discovery { Offline, Idle, Loading, Ready, Failed }
 
-fn check_models(mut s: State) {
-    if browsing(s) { return }
-    if (s.menu != .Models && s.model_hint is .None) || s.bots || (s.workspace is .Some && side_index(s) is .None) { return }
-    if s.discovery == .Offline || s.discovery == .Ready || !s.reader.target().is_empty() { return }
+priv fn model_source_available(s: State) -> bool {
+    !browsing(s) && !s.bots && s.discovery != .Offline && s.reader.target().is_empty() &&
+        (s.workspace is .None || side_index(s) is .Some)
+}
+
+fn can_refresh_models(s: State) -> bool {
+    if s.navigation.connection != "interactive" || s.menu != .Models || !model_source_available(s) { return false }
+    if s.discovery == .Loading || s.opening is .Some || s.model is .Some { return false }
+    catalog_empty(s)
+}
+
+priv fn catalog_empty(s: State) -> bool {
+    for provider in s.navigation.catalog {
+        if !provider.models.is_empty() { return false }
+    }
+    true
+}
+
+fn refresh_models(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !can_refresh_models(s) { return }
+    s.picker.active = .None
+    s.picker.row_focus = ui.Id.none()
     s.discovery = .Loading
-    s.reader.set_target("@models")
+    s.reader.set_target("@models-refresh")
+    s.reader.reply = .None
+    cmds.focus(model_search())
+}
+
+fn check_models(mut s: State) {
+    if !model_source_available(s) || s.discovery == .Ready { return }
+    if s.menu != .Models && s.model_hint is .None { return }
+    let initial = s.discovery == .Idle && can_refresh_models(s)
+    if s.navigation.connection == "interactive" && !initial && s.discovery != .Loading { return }
+    s.discovery = .Loading
+    s.reader.set_target(if initial { "@models-refresh" } else { "@models" })
     s.reader.reply = .None
 }
 
 fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.reader.target() != "@models" { return }
+    if s.reader.target() != "@models" && s.reader.target() != "@models-refresh" { return }
     let .Some(reply) = s.reader.reply else { return }
     if browsing(s) {
         s.discovery = .Offline
-    } else if !reply.ok || reply.route != "@models" {
+    } else if !reply.ok || reply.route != s.reader.target() {
         s.discovery = .Failed
     } else if reply.waiting {
         cmds.after(std.time.millis(160), .CheckModels)
@@ -108,6 +137,16 @@ fn filtered_models(catalog: Vec<Provider>, text: str) -> Vec<Choice> {
     move results
 }
 
+priv fn model_hint_text(s: State) -> str {
+    if s.discovery == .Loading { return "Loading models…" }
+    if s.discovery == .Failed {
+        if s.navigation.connection == "interactive" { return "Couldn’t load models" }
+        return "Reopen to retry loading models"
+    }
+    if s.discovery == .Idle && can_refresh_models(s) { return "Refresh to load available models" }
+    if catalog_empty(s) { "No models available" } else { "No matching models" }
+}
+
 fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
     let panel = choice_panel(s.colors, mut v)
     let rows = ordered_models(s.navigation, s.query)
@@ -122,12 +161,7 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
         }
         if results.is_empty() {
             v.row("empty", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
-                let hint = match s.discovery {
-                    .Loading => "Loading models…"
-                    .Failed => "Reopen to retry loading models"
-                    _ => if s.navigation.catalog.is_empty() { "No models available" } else { "No matching models" }
-                }
-                label(mut v, "label", hint, 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+                label(mut v, "label", model_hint_text(s), 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
             }
         } else {
             v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
@@ -141,7 +175,7 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if picker_has_footer(s) { harness_footer(s, rows.choices.len(), mut v) }
+        if model_footer(s) is .Some(footer) { footer.draw(s, rows.choices.len(), mut v) }
     }
 }
 

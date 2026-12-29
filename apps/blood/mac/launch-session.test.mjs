@@ -32,6 +32,7 @@ test("read-only New Chat refuses discovery and a forged launch", managed, async 
   assert.equal(f.navigation.launch, undefined)
   assert.equal(f.callbacks.start, undefined)
 
+  await assert.rejects(f.open("@models-refresh"))
   await assert.rejects(f.open("@models"))
   await assert.rejects(f.open(parameters))
   assert.deepEqual(await f.launch({ ticket: messageId }), { route: "@launch", ok: false })
@@ -175,7 +176,9 @@ async function configured(t, onCreate) {
 }
 
 async function catalog(t, { open }, route) {
-  let reply = await open(route)
+  const start = route === "@models" ? "@models-refresh" : route
+  let reply = await open(start)
+  assert.equal(reply.route, start)
   assert.equal(reply.waiting, true)
   while (reply.waiting) {
     await setImmediate(undefined, { signal: t.signal })

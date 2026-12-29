@@ -83,10 +83,6 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.picker = Picker {}
 }
 
-fn picker_has_footer(s: State) -> bool {
-    s.navigation.has_harnesses && s.workspace is .None && !s.bots
-}
-
 fn picker_anchor(menu: Menu, target: Option<u64> = .None) -> ui.Id {
     let form = center_id().child(if target is .Some(i) { "draft-${i}" } else { "form" })
     if menu == .Projects { return form.child("options").child("project") }
@@ -160,7 +156,7 @@ fn preferred_picker(s: State) -> ui.Size {
         if rows.heading(i) { height += if i == 0 { 27.0 } else { 38.0 } }
     }
     if s.navigation.favorite_error { height += 22.0 }
-    if picker_has_footer(s) { height += 33.0 }
+    if model_footer(s) is .Some { height += 33.0 }
     ui.Size { w: 402.0, h: std.num.min(430.0, height) }
 }
 
@@ -177,6 +173,7 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
     let cover = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("picker", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
+        if can_refresh_models(s) { v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .RefreshModels) }
         if config_picker(s.menu) && !s.picker.row_focus.is_none() { picker_row_keys(s, mut v) }
         v.rect("dismiss", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.Dismiss)

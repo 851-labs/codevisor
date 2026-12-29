@@ -266,7 +266,7 @@ async function openClient(
     frame || browsing
       ? undefined
       : discoverModels(async () => projectCatalog(await checkedRead("capabilities")), {
-          eager: !mode
+          manual: mode === "interactive"
         })
   function refresh() {
     catalog = undefined
@@ -364,6 +364,10 @@ async function openClient(
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
     if (id === "@sidebar" && sidebar) return sidebar.poll()
     if (!mode && (id === "@harnesses" || id === "@harness-refresh")) return harnesses.list(id)
+    if (id === "@models-refresh" && mode === "interactive" && models) {
+      if (!models().waiting) refresh()
+      return { route: id, ok: true, waiting: true }
+    }
     if (models && id.startsWith("@parameters:")) {
       const reply = projects.settings.open(id, catalog)
       if (reply.ok && !reply.waiting) await checkMachine()

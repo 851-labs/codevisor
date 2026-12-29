@@ -72,7 +72,7 @@ priv fn spoken_choice(s: State) -> SpokenChoice {
     if s.menu == .Models {
         let rows = ordered_models(s.navigation, s.query)
         let row = SpokenChoice { results: rows.choices.len() }
-        if picker_has_footer(s) { row.footer = harness_footer_title() }
+        if model_footer(s) is .Some(footer) { row.footer = footer.title() }
         if s.picker.active is .Some(i) && i < row.results {
             let choice = rows.choices[i]
             row.title = s.navigation.catalog[choice.provider].models[choice.model].name.clone()

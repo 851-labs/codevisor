@@ -62,6 +62,7 @@ enum Msg {
     Recover { index: u64, ticket: str }
     KeepEdit { index: u64, ticket: str }
     CheckModels
+    RefreshModels
     RetryParameters
     Open { menu: Menu }
     SelectModel { choice: Choice }
@@ -281,6 +282,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Recover { index, ticket } => recover_draft(mut s, index, ticket, mut cmds)
         .KeepEdit { index, ticket } => keep_edit(mut s, index, ticket, mut cmds)
         .RetryParameters => if s.inspection.status == .Failed && s.menu == .Closed { inspect_parameters(mut s) }
+        .RefreshModels => refresh_models(mut s, mut cmds)
         .CheckModels => {
             if s.discovery == .Loading { check_models(mut s) }
         }
