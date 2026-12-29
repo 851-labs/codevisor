@@ -92,7 +92,9 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
             v.spacer("bottom-inset", .Fill, .Fixed(line_pad))
             v.spacer("to-controls", .Fill, .Fixed(gap))
             if form && passive && browsing(s) { return }
-            composer_tools(s, field, layout.width, inset, send, mut v, passive)
+            if layout.target is .Some(i) && i < s.drafts.len() && s.drafts[i].editing is .Some(edit) {
+                queue_edit_controls(s, edit, i, layout.width - inset * 2.0, passive, mut v)
+            } else { composer_tools(s, field, layout.width, inset, send, mut v, passive) }
         }
     }
     if glass { shield_chat(mut v, s.generation) }
@@ -115,10 +117,16 @@ fn picker_covers_send(s: State) -> bool {
     valid_opening_draft(s)
 }
 
-@derive(Copy) enum ComposerNotice { Hidden, FileWarning, DraftOnly, OverLimit }
+@derive(Copy) enum ComposerNotice { Hidden, Warning, DraftOnly, OverLimit }
+
+fn composer_warning(s: State) -> view str from { s } {
+    if s.attachments.owner == s.active_draft && !s.attachments.warning.is_empty() { return s.attachments.warning }
+    if s.active_draft is .Some(i) && i < s.drafts.len() { return s.drafts[i].queue_notice }
+    ""
+}
 
 fn composer_notice(s: State, field: Prompt, send: str) -> ComposerNotice {
-    if !s.attachments.warning.is_empty() && s.attachments.owner == s.active_draft { return .FileWarning }
+    if !composer_warning(s).is_empty() { return .Warning }
     if !send.is_empty() || s.opening is .Some { return .Hidden }
     if field.files.is_empty() && std.text.trim(field.value()).is_empty() { return .Hidden }
     let limited = s.active_draft is .Some || !s.navigation.launch.is_empty()
@@ -132,8 +140,8 @@ fn notice_caption(notice: ComposerNotice, short: bool = false) -> str {
 
 fn show_composer_notice(s: State, notice: ComposerNotice, limit: f32, mut v: ui.View<Msg>) {
     if notice is .Hidden { return }
-    if notice is .FileWarning {
-        file_warning(s, limit, mut v)
+    if notice is .Warning {
+        show_composer_warning(s, limit, mut v)
         return
     }
     let caption = notice_caption(notice)
@@ -146,8 +154,8 @@ fn show_composer_notice(s: State, notice: ComposerNotice, limit: f32, mut v: ui.
     v.describe(0u8, caption)
 }
 
-priv fn file_warning(s: State, limit: f32, mut v: ui.View<Msg>) {
-    let warning = s.attachments.warning
+priv fn show_composer_warning(s: State, limit: f32, mut v: ui.View<Msg>) {
+    let warning = composer_warning(s)
     if limit < 50.0 && v.measure_text(warning, ui.Font.sized(11.0, ui.FACE_REGULAR)) > limit {
         v.row("warning", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
             symbol(mut v, "alert", "exclamationmark.triangle.fill", 12.0, 16.0, s.colors.destructive)
@@ -155,7 +163,7 @@ priv fn file_warning(s: State, limit: f32, mut v: ui.View<Msg>) {
     } else {
         compact(mut v, "warning", warning, 11.0, ui.FACE_REGULAR, limit, s.colors.destructive)
     }
-    v.on_click(.HideFileWarning)
+    v.on_click(.HideComposerWarning)
     v.describe_click_label(warning)
     v.describe(0u8, warning)
 }

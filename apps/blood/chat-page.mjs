@@ -30,6 +30,7 @@ export async function chatPage(route, listing, page, { actions, frame, read, che
     fields.cursor = page.eventCursor
   const current = !delivery || delivery.currentSnapshot(route, page)
   if (current && delivery) {
+    Object.assign(fields, actions.queue.offer(route, listing, page, queue, prompts))
     if (queue && queue.length < queueLimit && queue.length === (prompts.prompts?.length ?? 0)) {
       Object.assign(fields, delivery.offers(route, listing, page, queue))
     }

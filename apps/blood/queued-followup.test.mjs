@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { setImmediate } from "node:timers/promises"
 
 import {
   later,
@@ -12,7 +11,7 @@ import {
 } from "./delivery-fixture.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { managedServer } from "./mac/managed-fixture.mjs"
-import { startTurn } from "./queue-fixture.mjs"
+import { discoverSteering as discover, startTurn } from "./queue-fixture.mjs"
 import { submission } from "./reader.mjs"
 import { managedClient, worktree } from "./worktree.mjs"
 
@@ -266,32 +265,6 @@ test("polling replaces a ticket only when the active turn changes", async (t) =>
   assert.equal(await client.submit(request), "blocked")
   assert.deepEqual(server.writes(), [])
 })
-
-async function discover(server, client, account = "private-account") {
-  server.pages.set("/v1/capabilities", {
-    harnesses: [
-      {
-        harness: {
-          id: "codex",
-          enabled: true,
-          readiness: { state: "ready" },
-          auth: { activeAccountId: account }
-        },
-        configOptions: server.detail.stateUpdates[0].configOptions,
-        supportsSteering: true
-      }
-    ]
-  })
-  await client.open("@models-refresh")
-  let result
-  for (let i = 0; i < 500; i++) {
-    result = await client.open("@models")
-    if (!result.waiting) break
-    await setImmediate()
-  }
-  assert.ok(result.ok && !result.waiting)
-  return client.open(sessionId)
-}
 
 for (const delivery of ["queue", "steer", "declined"]) {
   test(

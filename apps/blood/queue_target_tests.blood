@@ -1,0 +1,202 @@
+namespace codevisor
+
+@derive(std.Json) priv struct QueueTargetPayload {
+    session: str
+    ticket: str
+    item: str
+    action: str
+}
+
+priv struct QueueTargetFixture {
+    app: ComposerSample
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(2)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+test "Remove and Send Now target the second pending prompt among identical previews" {
+    for key in ["remove", "now"] {
+        let fixture = queue_target_fixture()
+        defer close_queue_target(move fixture)
+        fixture.expect_click(key)
+    }
+}
+
+test "a read-only connection blocks both queue buttons even with a cached action ticket" {
+    for key in ["remove", "now"] {
+        let fixture = queue_target_fixture()
+        defer close_queue_target(move fixture)
+        let hit = fixture.press(key)
+        fixture.app.state.navigation.connection = "read-only"
+        fixture.release(hit)
+        fixture.expect_unavailable(key)
+    }
+}
+
+test "a follow-up ticket alone cannot authorize a queued row action" {
+    for key in ["remove", "now"] {
+        let fixture = queue_target_fixture()
+        defer close_queue_target(move fixture)
+        let hit = fixture.press(key)
+        fixture.app.state.reader.reply = .Some(queue_target_page(""))
+        fixture.release(hit)
+        fixture.expect_unavailable(key)
+    }
+}
+
+test "without queue steering Send Now is unavailable but Remove still targets the same prompt" {
+    let fixture = queue_target_fixture()
+    defer close_queue_target(move fixture)
+    let hit = fixture.press("now")
+    fixture.app.state.reader.reply = .Some(queue_target_page("row-ticket", false))
+    fixture.release(hit)
+    fixture.expect_unavailable("now")
+    fixture.expect_click("remove")
+}
+
+test "a changed queue ticket cancels a press even when the same prompt stays in place" {
+    for key in ["remove", "now"] {
+        let fixture = queue_target_fixture()
+        defer close_queue_target(move fixture)
+        let hit = fixture.press(key)
+        fixture.app.state.reader.reply = .Some(queue_target_page("replacement"))
+        fixture.release(hit)
+        fixture.expect_idle()
+
+        fixture.redraw()
+        fixture.expect_click(key, "replacement")
+    }
+}
+
+test "a press at either passive queue action only focuses and refreshes its chat" {
+    for key in ["remove", "now"] {
+        let fixture = queue_target_fixture()
+        defer close_queue_target(move fixture)
+        let active = fixture.app.rect(queue_target_button(center_id(), key))
+        assert focus_other(mut fixture.app.state, false)
+        fixture.redraw()
+        let generation = fixture.app.state.generation
+        let peer = peer_id().child("chat")
+        let hit = fixture.app.scene.rect_of(queue_target_button(peer, key)) ?? active
+        let x = hit.x + hit.w * 0.5
+        let y = hit.y + hit.h * 0.5
+        assert fixture.app.rect(queue_target_row(peer)).contains(x, y)
+        fixture.input(.Down { x, y })
+        fixture.input(.Up { x, y })
+
+        assert fixture.app.state.generation == generation + 1
+        assert fixture.app.state.reader.wanted == "chat" && fixture.app.state.active_draft == .Some(0)
+        assert fixture.requests.try_recv() is .Ok(route) && route == "chat"
+        fixture.expect_idle()
+    }
+}
+
+priv fn queue_target_fixture() -> QueueTargetFixture {
+    let s = split_composer()
+    s.sidebar = false
+    s.navigation.connection = "interactive"
+    s.reader.reply = .Some(queue_target_page("row-ticket"))
+    s.drafts[0].field.select(0, 4)
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "draft-file", name: "notes.txt" })
+    QueueTargetFixture { app: queue_dock_scene(move s) }
+}
+
+priv fn queue_target_page(ticket: str, steering: bool = true) -> Reply {
+    Reply {
+        route: "chat", ok: true, following: true, cursor: 7
+        queue_ticket: "new-follow-up", can_steer: true
+        queue_action: ticket.clone(), queue_steering: steering, queue_edits: [QueueRevision { id: "p-91", version: "p-91-v1" }, QueueRevision { id: "p-37", version: "p-37-v1" }, QueueRevision { id: "p-62", version: "p-62-v1" }]
+        lines: [Line { user: true, text: "Start the review" }]
+        prompts: [
+            QueuedPrompt { id: "waiting", text: "Check tools", steered: true },
+            QueuedPrompt { id: "p-91", text: "Review tests" },
+            QueuedPrompt { id: "p-37", text: "Review tests" },
+            QueuedPrompt { id: "p-62", text: "Review tests" }
+        ]
+    }
+}
+
+priv fn close_queue_target(move fixture: QueueTargetFixture) {
+    std.sync.Channel.release(move fixture.requests)
+    std.sync.Channel.release(move fixture.replies)
+}
+
+priv fn queue_target_row(root: ui.Id) -> ui.Id {
+    root.child("draft-0").child("queue").child("items").child("queued-p-37")
+}
+
+priv fn queue_target_button(root: ui.Id, key: str) -> ui.Id {
+    queue_target_row(root).child("actions").child(key).child("button")
+}
+
+priv fn QueueTargetFixture.redraw(mut fixture: QueueTargetFixture) {
+    fixture.app.scene.invalidate()
+    picker_step(mut fixture.app.state, mut fixture.app.scene, mut fixture.app.shell)
+}
+
+priv fn QueueTargetFixture.input(mut fixture: QueueTargetFixture, event: ui.Input) {
+    walkthrough_input(mut fixture.app.state, mut fixture.app.scene, event, fixture.requests, fixture.replies)
+    picker_step(mut fixture.app.state, mut fixture.app.scene, mut fixture.app.shell)
+}
+
+priv fn QueueTargetFixture.press(mut fixture: QueueTargetFixture, key: str) -> ui.Rect {
+    let id = queue_target_button(center_id(), key)
+    let hit = fixture.app.rect(id)
+    assert fixture.app.scene.a11y.node(id) is .Some(button) && button.flags & ui.DISABLED == 0
+    fixture.input(.Down { x: hit.x + hit.w * 0.5, y: hit.y + hit.h * 0.5 })
+    assert fixture.app.scene.pressed() == id
+    fixture.expect_idle()
+    hit
+}
+
+priv fn QueueTargetFixture.release(mut fixture: QueueTargetFixture, hit: ui.Rect) {
+    fixture.input(.Up { x: hit.x + hit.w * 0.5, y: hit.y + hit.h * 0.5 })
+}
+
+priv fn QueueTargetFixture.expect_draft(fixture: QueueTargetFixture) {
+    let draft = fixture.app.state.drafts[0]
+    assert draft.field.value() == "Keep this" && draft.field.selected() == "Keep"
+    assert draft.field.files == ["draft-file"]
+    assert draft.delivery is .None && fixture.app.state.flight is .None
+}
+
+priv fn QueueTargetFixture.expect_idle(fixture: QueueTargetFixture) {
+    assert fixture.app.state.queue_job is .None
+    assert fixture.requests.try_recv() is .Err
+    fixture.expect_draft()
+}
+
+priv fn QueueTargetFixture.expect_unavailable(mut fixture: QueueTargetFixture, key: str) {
+    fixture.expect_idle()
+    fixture.redraw()
+    assert fixture.app.scene.rect_of(queue_target_row(center_id())) is .Some
+    let id = queue_target_button(center_id(), key)
+    if fixture.app.scene.control(id) is .None { return }
+    assert fixture.app.scene.a11y.node(id) is .Some(button) && button.flags & ui.DISABLED != 0
+    let hit = fixture.app.rect(id)
+    fixture.input(.Down { x: hit.x + hit.w * 0.5, y: hit.y + hit.h * 0.5 })
+    fixture.release(hit)
+    fixture.expect_idle()
+}
+
+priv fn QueueTargetFixture.expect_click(mut fixture: QueueTargetFixture, key: str, ticket: str = "row-ticket") {
+    let hit = fixture.press(key)
+    fixture.release(hit)
+    let action = if key == "remove" { "delete" } else { "now" }
+    let .Ok(line) = fixture.requests.try_recv() else { assert false; return }
+    let prefix = "@queue:"
+    assert line.starts_with(prefix)
+    let payload = line[prefix.len()..line.len()].clone()
+    let .Ok(sent) = try std.json.decode<QueueTargetPayload>(payload) else { assert false; return }
+    assert sent.session == "chat" && sent.ticket == ticket
+    assert sent.item == "p-37" && sent.action == action
+    assert payload.split(",").len() == 4
+    assert fixture.requests.try_recv() is .Err
+    assert fixture.app.state.queue_job is .Some
+    fixture.expect_draft()
+
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut fixture.app.state, fixture.requests, fixture.replies, true, mut cmds)
+    assert fixture.app.state.queue_job is .Some
+    assert fixture.requests.try_recv() is .Err
+    fixture.expect_draft()
+}

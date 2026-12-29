@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct Prompt {
+    epoch: u64 = 0
     files: Vec<str> = []
     lead: u64 = 0
     doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
@@ -11,6 +12,8 @@ struct Prompt {
 fn Prompt.new(move value: str) -> Prompt {
     Prompt { doc: ui.doc.Document.new(move value, ui.doc.HistoryLimit {}) }
 }
+
+fn Prompt.revision(p: Prompt) -> u64 { p.epoch + p.doc.rev() }
 
 fn Prompt.value(p: Prompt) -> view str from { p } { p.doc.text() }
 
@@ -92,7 +95,7 @@ fn Prompt.remove(mut p: Prompt, forward: bool) {
 }
 
 fn Prompt.change(mut p: Prompt, change: ui.FieldChange) {
-    if change.basis is .Some(rev) && rev != p.doc.rev() { return }
+    if change.basis is .Some(rev) && rev != p.revision() { return }
     if change.operation is .Undo { p.apply(.Undo); return }
     if change.operation is .Redo { p.apply(.Redo); return }
     p.select(change.selection.anchor, change.selection.caret)

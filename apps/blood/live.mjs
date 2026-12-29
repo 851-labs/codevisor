@@ -6,10 +6,13 @@ import { checkSavedConfiguration } from "./launch-config.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { Launcher } from "./launch.mjs"
 import { questionActions } from "./question-actions.mjs"
+import { queueActions } from "./queue-actions.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { assignProjectGroups } from "./sidebar-groups.mjs"
 
 export function liveActions({
+  checkedChat,
+  write,
   supportsSteering,
   folders,
   sides,
@@ -35,15 +38,15 @@ export function liveActions({
   const owners = new WeakMap()
   async function check(route) {
     if (routes.get(route.id) !== route) throw new Error("Chat closed")
-    const chat = "sessions/" + route.id
-    const [listing, page, queue] = await Promise.all([
-      get("navigation"),
-      get(chat),
-      get(chat + "/queue")
-    ])
-    if (routes.get(route.id) !== route) throw new Error("Chat closed")
+    const snapshot = await checkedChat(route.id)
+    const { navigation: listing, page } = snapshot
     const owner = owners.get(route)
     if (owner) await sides.verify(owner.side, listing, owner.worktree)
+    verify(route, listing, page)
+    return snapshot
+  }
+  function verify(route, listing, page) {
+    if (routes.get(route.id) !== route) throw new Error("Chat closed")
     verifyTab(route, projectNavigation(info, listing).routes.get(route.id))
     const session = verifiedSession(route, page)
     if (
@@ -51,10 +54,9 @@ export function liveActions({
       session.isArchived ||
       session.checkoutId !== route.checkout ||
       session.cwd !== route.root ||
-      (owner && session.createdBy !== "user")
+      (owners.has(route) && session.createdBy !== "user")
     )
       throw new Error("Chat moved")
-    return { navigation: listing, page, queue }
   }
   const delivery = new Delivery({
     supportsSteering,
@@ -180,5 +182,12 @@ export function liveActions({
   })
   view.launch = launcher.ticket
   const questions = questionActions({ routes, delivery, check, post })
-  return { delivery, questions, archive: archive?.change, start: launcher.start.bind(launcher) }
+  const queue = queueActions({ routes, delivery, check, verify, write, supportsSteering })
+  return {
+    delivery,
+    questions,
+    queue,
+    archive: archive?.change,
+    start: launcher.start.bind(launcher)
+  }
 }

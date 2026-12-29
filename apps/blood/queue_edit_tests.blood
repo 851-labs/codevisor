@@ -1,0 +1,127 @@
+namespace codevisor
+
+priv fn queue_edit_state() -> State {
+    let s = find_fixture(queue_scene_page())
+    let p = Prompt.new("Keep this draft")
+    p.select(10, 5)
+    p.files = ["draft-file"]
+    s.drafts[0].field = move p
+    move s
+}
+
+priv fn begin_queue_test_edit(mut s: State, id: str, source: str) {
+    let cmds = ui.Cmds.new<Msg>()
+    let target = queue_test_target(s, id)
+    queue_command(mut s, move target, .Open, mut cmds)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    read_views(mut s, requests, replies, false, mut cmds)
+    let request = take_queue_request(requests)
+    assert request.action == "open" && request.item == id && request.text is .None
+    let result = Reply { route: "@queue", ok: true, ticket: "offer", queue_text: source.clone() }
+    assert replies.try_send(move result) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].editing is .Some(edit) && edit.item == id
+    assert s.drafts[0].field.value() == source && s.drafts[0].field.files.is_empty()
+    assert !ready_prompt(s, 0)
+}
+
+test "queue edit preserves selections, rejects delayed editor inputs and cancels without a write" {
+    let s = queue_edit_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let initial = s.drafts[0].field.revision()
+    begin_queue_test_edit(mut s, "first", "Before\nediting")
+    assert !can_pick(s, .Some(0))
+    assert !editable(s, .Some(0), .Some(initial))
+    let editing = s.drafts[0].field.revision()
+    let target = queue_test_target(s, "first")
+    queue_command(mut s, target.clone(), .Save { revision: initial }, mut cmds)
+    assert s.queue_job is .None && s.drafts[0].editing is .Some
+    queue_command(mut s, move target, .Cancel { revision: editing }, mut cmds)
+    let p = s.drafts[0].field
+    assert p.value() == "Keep this draft" && p.files == ["draft-file"]
+    assert p.selection.anchor == 10 && p.selection.caret == 5
+    assert p.revision() > editing && s.drafts[0].editing is .None
+    assert !editable(s, .Some(0), .Some(editing)) && ready_prompt(s, 0)
+}
+
+test "queue edit empty caption encodes an explicit empty string and saves against the same row after a change elsewhere" {
+    let s = queue_edit_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    begin_queue_test_edit(mut s, "first", "My caption")
+    s.drafts[0].field.select(0, 10)
+    s.drafts[0].field.replace("")
+    assert unsaved_drafts(s)
+    let page = queue_scene_page("fresh")
+    page.prompts[2].text = "Other change"
+    page.queue_edits[1].version = "second-v2"
+    let target = queue_target(s, page, "first")
+    s.reader.reply = .Some(move page)
+    let revision = s.drafts[0].field.revision()
+    queue_command(mut s, move target, .Save { revision }, mut cmds)
+    read_views(mut s, requests, replies, false, mut cmds)
+    let sent = take_queue_request(requests)
+    assert sent.ticket == "fresh" && sent.action == "edit" && sent.item == "first" && sent.text == .Some("")
+    assert replies.try_send(Reply { route: "@queue", ok: true, ticket: "fresh", queue_version: "first-v2" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].field.value() == "Keep this draft" && s.drafts[0].field.files == ["draft-file"]
+    assert s.drafts[0].editing is .None
+}
+
+test "queue edit survives failed save or a second revision typed while saving" {
+    for ok in [true, false] {
+        let s = queue_edit_state()
+        let cmds = ui.Cmds.new<Msg>()
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        begin_queue_test_edit(mut s, "second", "Other")
+        s.drafts[0].field.insert(" text")
+        let target = queue_test_target(s, "second")
+        let revision = s.drafts[0].field.revision()
+        queue_command(mut s, move target, .Save { revision }, mut cmds)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert take_queue_request(requests).text == .Some("Other text")
+        if ok { s.drafts[0].field.insert(" two") }
+        let result = Reply { route: "@queue", ok, ticket: "offer", reason: "busy", queue_version: "second-v2" }
+        assert replies.try_send(move result) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        let .Some(edit) = s.drafts[0].editing else { assert false; return }
+        assert edit.original.value() == "Keep this draft"
+        if ok {
+            assert edit.version == "second-v2" && edit.source == "Other text"
+            assert s.drafts[0].field.value() == "Other text two"
+        } else {
+            assert edit.version == "second-v1" && edit.source == "Other"
+            assert !s.drafts[0].queue_notice.is_empty() && s.drafts[0].field.value() == "Other text"
+        }
+    }
+}
+
+test "queue edit never writes to a replaced message or silently requeues a withdrawn message" {
+    let s = queue_edit_state()
+    let cmds = ui.Cmds.new<Msg>()
+    begin_queue_test_edit(mut s, "second", "Edit")
+    s.drafts[0].field.insert(" me")
+    let revision = s.drafts[0].field.revision()
+    let page = queue_scene_page("fresh")
+    page.queue_edits[1].version = "second-v2"
+    let target = queue_target(s, page, "second")
+    s.reader.reply = .Some(move page)
+    queue_command(mut s, move target, .Save { revision }, mut cmds)
+    assert s.queue_job is .None && s.drafts[0].field.value() == "Edit me"
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, ticket: "normal" })
+    assert !ready_prompt(s, 0)
+    let target = queue_test_target(s, "second")
+    queue_command(mut s, move target, .Keep { revision }, mut cmds)
+    assert s.queue_job is .None && s.drafts[0].editing is .None
+    assert s.drafts[0].field.value() == "Edit me\nKeep this draft"
+    assert s.drafts[0].field.files == ["draft-file"]
+}

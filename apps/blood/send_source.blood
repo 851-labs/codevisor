@@ -8,7 +8,7 @@ struct SendSnapshot {
 
 fn send_snapshot(s: State) -> SendSnapshot {
     let draft = launch_field(s, s.active_draft)
-    SendSnapshot { revision: draft.doc.rev(), caret: draft.selection.caret }
+    SendSnapshot { revision: draft.revision(), caret: draft.selection.caret }
 }
 
 fn SendSnapshot.capture(mut snapshot: SendSnapshot, scene: ui.Scene<Msg>, content: ui.Id, text: str, mut copy: SendText) -> Option<SendSource> {

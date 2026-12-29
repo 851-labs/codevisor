@@ -190,7 +190,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
                 } else { message_row(s, mut v, line, width, reply.route, i) }
             }
         }
-        waiting_prompts(reply, s.colors, width, mut v)
+        waiting_prompts(s, reply, width, mut v)
         if draft is .Some(i) { queue_recovery(s, i, reply, width, mut v) }
         if pending && draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
             outgoing_row(s, mut v, out, i, width, reply.lines.is_empty())
@@ -206,7 +206,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
             if s.bots { typing_bubble(s.colors, mut v, s.pulse.reduced) }
             else { working_label(s, mut v, follower) }
         }
-        if !inset.docked_queue && !s.bots { inline_queue(s.colors, reply, width, mut v) }
+        if !inset.docked_queue && !s.bots { inline_queue(s, reply, width, mut v) }
     }
 }
 

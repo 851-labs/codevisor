@@ -1,0 +1,152 @@
+namespace codevisor
+
+priv struct QueueEditDriver {
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(2)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+test "Return edits the second matching queue row with the full prompt and leaves the draft intact" {
+    let app = queue_edit_input_scene()
+    let driver = QueueEditDriver {}
+    defer close_queue_edit_input(move driver)
+    driver.open_second(mut app)
+    driver.replace_text(mut app, "Review contrast again")
+
+    driver.finish(mut app, .Enter)
+    let sent = take_queue_request(driver.requests)
+    assert sent.session == "chat" && sent.ticket == "offer" && sent.item == "second"
+    assert sent.action == "edit" && sent.text == .Some("Review contrast again")
+    assert driver.requests.try_recv() is .Err
+
+    driver.reply(mut app, Reply { route: "@queue", ok: true, ticket: "offer", queue_version: "second-v2" })
+    assert driver.requests.try_recv() is .Ok(route) && route == "chat"
+    assert driver.requests.try_recv() is .Err
+    expect_original_queue_draft(app)
+}
+
+test "Escape cancels a queue edit and restores the draft selection, undo history and file" {
+    let app = queue_edit_input_scene()
+    let driver = QueueEditDriver {}
+    defer close_queue_edit_input(move driver)
+    driver.open_second(mut app)
+    driver.replace_text(mut app, "Check contrast later")
+
+    driver.finish(mut app, .Escape)
+    assert driver.requests.try_recv() is .Err
+    expect_original_queue_draft(app)
+    driver.input(mut app, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert declared_text(app.scene, draft_id(.Some(0))) == "Keep this"
+    assert app.state.drafts[0].field.files == ["draft-file"]
+    assert driver.requests.try_recv() is .Err
+
+    driver.open_second(mut app)
+}
+
+test "typing immediately after Edit targets the queued prompt only while full text is in transit" {
+    let app = queue_edit_input_scene()
+    let driver = QueueEditDriver {}
+    defer close_queue_edit_input(move driver)
+    let row = center_id().child("draft-0").child("queue").child("items").child("queued-second")
+    let hit = app.rect(row.child("title"))
+    let x = hit.x + 12.0
+    let y = hit.y + hit.h * 0.5
+    driver.input(mut app, .Down { x, y })
+    driver.input(mut app, .Up { x, y })
+    assert take_queue_request(driver.requests).action == "open"
+    driver.input(mut app, .Commit { text: "A" })
+    driver.reply(mut app, Reply { route: "@queue", ok: true, ticket: "offer", queue_text: "Contrast complete" })
+    driver.input(mut app, .Commit { text: "BC" })
+    expect_queue_editor(app, "Contrast completeABC")
+    driver.finish(mut app, .Escape)
+    expect_original_queue_draft(app)
+}
+
+priv fn queue_edit_input_scene() -> ComposerSample {
+    let s = split_composer()
+    s.sidebar = false
+    s.navigation.connection = "interactive"
+    s.reader.reply = .Some(queue_scene_page())
+    s.drafts[0].field.insert("!")
+    s.drafts[0].field.select(4, 0)
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "draft-file", name: "notes.txt" })
+    let app = queue_dock_scene(move s)
+    app.input(.Focus { id: draft_id(.Some(0)) })
+    move app
+}
+
+priv fn close_queue_edit_input(move driver: QueueEditDriver) {
+    std.sync.Channel.release(move driver.requests)
+    std.sync.Channel.release(move driver.replies)
+}
+
+priv fn QueueEditDriver.input(driver: QueueEditDriver, mut app: ComposerSample, event: ui.Input) {
+    walkthrough_input(mut app.state, mut app.scene, event, driver.requests, driver.replies)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn QueueEditDriver.replace_text(driver: QueueEditDriver, mut app: ComposerSample, text: str) {
+    driver.input(mut app, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    driver.input(mut app, .Commit { text: text.clone() })
+    expect_queue_editor(app, text)
+    assert driver.requests.try_recv() is .Err
+}
+
+priv fn QueueEditDriver.finish(driver: QueueEditDriver, mut app: ComposerSample, key: ui.KeyIn) {
+    let focused = app.scene.focused()
+    app.scene.input_with(mut app.state, .Key { key }, draw, |mut s, move msg, move cmds| {
+        assert !(msg is .Submit)
+        let tick = msg is .Poll
+        let next = on(mut s, move msg, move cmds)
+        read_views(mut s, driver.requests, driver.replies, tick, mut next, focused)
+        move next
+    })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    assert app.state.flight is .None && app.state.drafts[0].delivery is .None
+}
+
+priv fn QueueEditDriver.reply(driver: QueueEditDriver, mut app: ComposerSample, move reply: Reply) {
+    assert driver.replies.try_send(move reply) is .Ok
+    let focused = app.scene.focused()
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move msg, move cmds| {
+        let next = on(mut s, move msg, move cmds)
+        read_views(mut s, driver.requests, driver.replies, true, mut next, focused)
+        move next
+    })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn QueueEditDriver.open_second(driver: QueueEditDriver, mut app: ComposerSample) {
+    let items = center_id().child("draft-0").child("queue").child("items")
+    let hit = app.rect(items.child("queued-second").child("title"))
+    let x = hit.x + hit.w * 0.5
+    let y = hit.y + hit.h * 0.5
+    driver.input(mut app, .Down { x, y })
+    assert driver.requests.try_recv() is .Err
+    driver.input(mut app, .Up { x, y })
+
+    if driver.requests.try_recv() is .Ok(line) {
+        let prefix = "@queue:"
+        assert line.starts_with(prefix)
+        let .Ok(sent) = try std.json.decode<QueueRequest>(line[prefix.len()..line.len()]) else { assert false; return }
+        assert sent.session == "chat" && sent.ticket == "offer" && sent.item == "second"
+        assert sent.action == "open" && sent.text is .None
+        driver.reply(mut app, Reply { route: "@queue", ok: true, ticket: "offer", queue_text: "Contrast complete" })
+    } else { assert false; return }
+    assert driver.requests.try_recv() is .Err
+    expect_queue_editor(app, "Contrast complete")
+}
+
+priv fn expect_queue_editor(app: ComposerSample, text: str) {
+    let editor = app.scene.focused()
+    assert app.scene.a11y.node(editor) is .Some(node) && node.role == .TextField
+    assert declared_text(app.scene, editor) == text
+}
+
+priv fn expect_original_queue_draft(app: ComposerSample) {
+    let id = draft_id(.Some(0))
+    assert app.scene.focused() == id && declared_text(app.scene, id) == "Keep this!"
+    let draft = app.state.drafts[0]
+    assert draft.field.selection.anchor == 4 && draft.field.selection.caret == 0
+    assert draft.field.files == ["draft-file"]
+    assert draft.delivery is .None && app.state.flight is .None
+}

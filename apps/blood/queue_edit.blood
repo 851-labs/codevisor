@@ -1,0 +1,138 @@
+namespace codevisor
+
+struct QueueEdit {
+    item: str
+    version: str
+    original: Prompt
+    loading: bool
+    source: str
+    files: u64
+}
+
+fn editing_queue(s: State, target: Option<u64>) -> bool {
+    target is .Some(i) && i < s.drafts.len() && s.drafts[i].editing is .Some
+}
+
+fn Reply.queue_version_for(page: Reply, id: str) -> view str from { page } {
+    if id.is_empty() || !page.prompts.any({ row => row.id == id && !row.steered }) { return "" }
+    for edit in page.queue_edits {
+        if edit.id == id { return edit.version }
+    }
+    ""
+}
+
+fn can_open_queue(s: State, i: u64, item: str) -> bool {
+    if preparing_files(s, .Some(i)) || s.prompt_drag is .Some || s.preediting { return false }
+    let draft = s.drafts[i]
+    if draft.delivery is .Some { return false }
+    if draft.editing is .Some(edit) { return edit.item != item && edit.source == draft.field.value() }
+    true
+}
+
+fn can_save_queue(s: State, i: u64, page: Reply, item: str, revision: u64) -> bool {
+    let draft = s.drafts[i]
+    let .Some(edit) = draft.editing else { return false }
+    if edit.loading || edit.item != item || edit.version.is_empty() || page.queue_version_for(item) != edit.version ||
+        draft.field.revision() != revision || draft.field.doc.len() > 8192 || !draft.field.files.is_empty() { return false }
+    let text = std.text.trim(draft.field.value())
+    if text.is_empty() { return edit.files > 0 && draft.field.value().is_empty() }
+    !text.starts_with("/")
+}
+
+priv fn queue_focus(s: State, i: u64) -> bool {
+    s.active_draft == .Some(i) && s.reader.wanted == s.drafts[i].route && s.menu == .Closed &&
+        s.drawer == .Closed && !find_open(s) && !showing_picture(s) && s.closing is .None &&
+        s.settings.prompt == .None && !s.preediting && s.prompt_drag is .None
+}
+
+fn begin_queue_edit(mut s: State, i: u64, id: str, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(page) = s.reader.reply else { return false }
+    if !queue_focus(s, i) { return false }
+    let version = page.queue_version_for(id).to_owned()
+    if version.is_empty() { return false }
+    let complete = page.queue_edits.any({ item => item.id == id && item.complete })
+    let files = 0u64
+    let text = ""
+    for row in page.prompts {
+        if row.id != id { continue }
+        files = row.files
+        if complete { text = row.text.clone() }
+    }
+    let next = Prompt.new(text.clone())
+    next.epoch = s.drafts[i].field.revision() + 1
+    next.select(text.len(), text.len())
+    let old = std.mem.replace(mut s.drafts[i].field, move next)
+    let original = if std.mem.replace(mut s.drafts[i].editing, .None) is .Some(prev) {
+        prev.original
+    } else { move old }
+    s.drafts[i].editing = .Some(QueueEdit {
+        item: id.clone(), version: move version, original: move original, source: move text, files, loading: !complete
+    })
+    s.drafts[i].queue_notice = ""
+    cmds.focus(draft_id(.Some(i)))
+    !complete
+}
+
+fn receive_queue_edit(mut s: State, i: u64, job: QueueTransfer, result: Reply, mut cmds: ui.Cmds<Msg>) {
+    let .Some(edit) = s.drafts[i].editing else { return }
+    if !edit.loading || edit.item != job.request.item { return }
+    let valid = job.generation == s.generation && queue_focus(s, i) && result.queue_text.len() <= 8192 &&
+        (!result.queue_text.is_empty() || edit.files > 0) && s.reader.reply is .Some(page) && queue_interactive(s, page) &&
+        page.queue_action == job.request.ticket && page.queue_version_for(edit.item) == edit.version &&
+        s.drafts[i].field.doc.len() + result.queue_text.len() <= 65536
+    if !valid {
+        cancel_queue_load(mut s, i, mut cmds)
+        return
+    }
+    let text = result.queue_text
+    let next = Prompt.new(text.clone())
+    next.epoch = s.drafts[i].field.revision() + 1
+    next.select(text.len(), text.len())
+    if s.drafts[i].field.doc.len() > 0 {
+        let typed = s.drafts[i].field
+        next.insert(typed.value())
+        next.select(text.len() + typed.selection.anchor, text.len() + typed.selection.caret)
+    }
+    let .Some(loaded) = std.mem.replace(mut s.drafts[i].editing, .None) else { return }
+    loaded.source = text.clone()
+    loaded.loading = false
+    s.drafts[i].field = move next
+    s.drafts[i].editing = .Some(move loaded)
+}
+
+fn cancel_queue_load(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if !(s.drafts[i].editing is .Some(edit) && edit.loading) { return }
+    finish_queue_edit(mut s, i, true, mut cmds)
+    s.drafts[i].queue_notice = "Couldn’t open that queued message."
+}
+
+fn finish_queue_edit(mut s: State, i: u64, keep: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(edit) = std.mem.replace(mut s.drafts[i].editing, .None) else { return }
+    if keep && !restorable(edit.original, s.drafts[i].field.value(), []) {
+        s.drafts[i].editing = .Some(move edit)
+        s.drafts[i].queue_notice = "Draft full. Copy your changes before canceling."
+        return
+    }
+    let previous = s.drafts[i].field.revision()
+    let restored = edit.original
+    if keep { restored.prepend(s.drafts[i].field.value()) }
+    restored.epoch = previous + 1
+    s.drafts[i].field = move restored
+    s.drafts[i].queue_notice = ""
+    if queue_focus(s, i) { cmds.focus(draft_id(.Some(i))) }
+}
+
+fn saved_queue_edit(mut s: State, i: u64, job: QueueTransfer, result: Reply, mut cmds: ui.Cmds<Msg>) {
+    let .Some(text) = job.request.text else { return }
+    let .Some(edit) = std.mem.replace(mut s.drafts[i].editing, .None) else { return }
+    if edit.item != job.request.item { s.drafts[i].editing = .Some(move edit); return }
+    if s.drafts[i].queued_index(edit.item) is .Some(slot) {
+        s.drafts[i].queued[slot].request.text = text.clone()
+    }
+    edit.source = text.clone()
+    edit.version = result.queue_version.clone()
+    s.drafts[i].editing = .Some(move edit)
+    if s.drafts[i].field.revision() == job.revision && !s.preediting && s.prompt_drag is .None {
+        finish_queue_edit(mut s, i, false, mut cmds)
+    }
+}

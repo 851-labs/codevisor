@@ -8,6 +8,8 @@ struct ChatDraft {
     field: Prompt = Prompt.new("")
     delivery: Option<Outgoing> = .None
     queued: Vec<Outgoing> = []
+    editing: Option<QueueEdit> = .None
+    queue_notice: str = ""
     side_model: Option<DraftModel> = .None
 }
 
@@ -40,7 +42,7 @@ fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {
     if is_archive(s) || s.active_draft != target || (s.bots && target is .None) { return false }
     if target is .Some(i) {
         if side_index(s) == target || accepted_launch(s) == target {
-            return revision is .None || revision == .Some(s.drafts[i].field.doc.rev())
+            return revision is .None || revision == .Some(s.drafts[i].field.revision())
         }
         let .Some(reply) = s.reader.reply else { return false }
         if i >= s.drafts.len() || !reply.ok || reply.route != s.reader.wanted || reply.route != s.drafts[i].route { return false }
@@ -48,9 +50,9 @@ fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {
             let scope = bot_scope(s)
             if scope.is_empty() || scope != s.drafts[i].bot_scope { return false }
         } else if !s.drafts[i].bot_scope.is_empty() { return false }
-        return revision is .None || revision == .Some(s.drafts[i].field.doc.rev())
+        return revision is .None || revision == .Some(s.drafts[i].field.revision())
     }
-    s.workspace is .None && (revision is .None || revision == .Some(s.draft.doc.rev()))
+    s.workspace is .None && (revision is .None || revision == .Some(s.draft.revision()))
 }
 
 fn edit_draft(mut s: State, target: Option<u64>, change: ui.FieldChange) {

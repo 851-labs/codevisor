@@ -69,7 +69,7 @@ fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send:
             anchor: line_offset(start, end, selection.anchor)
             caret: line_offset(start, end, selection.caret)
         }
-        let line = DraftLine { target, start, end, revision: p.doc.rev() }
+        let line = DraftLine { target, start, end, revision: p.revision() }
         let input = ui.TextField { value: p.value()[start..end].clone(), selection: projected, rev: line.revision }
         let title = if p.doc.len() == 0 { placeholder } else { "" }
         let id = if active { "input" } else { "draft-line-${i}" }
@@ -83,7 +83,9 @@ fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send:
         v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(PROMPT_LINE_HEIGHT), style: color }, |move c| projected_change(line, selection, move c))
         if active {
             bind_editor_keys(mut v, p, line)
-            if !send.is_empty() {
+            if target is .Some(index) && s.drafts[index].editing is .Some(edit) {
+                queue_edit_keys(s, edit, index, mut v)
+            } else if !send.is_empty() {
                 v.on_key(.Enter, ui.Mods {}, send_action(target, p, send))
                 v.on_key(.Enter, ui.Mods { cmd: true }, send_action(target, p, send, true))
             }

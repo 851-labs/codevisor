@@ -35,7 +35,7 @@ fn Reply.send_ticket(page: Reply) -> str {
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
-    if browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
+    if s.queue_job is .Some || browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     if s.reader.superseded { return false }
     if page.follow_up() {
@@ -45,7 +45,7 @@ fn ready_prompt(s: State, i: u64) -> bool {
         if !s.bots && (page.updating() || s.reader.pending || s.reader.refresh) { return false }
     }
     let draft = s.drafts[i]
-    if draft.delivery is .Some || draft.field.doc.len() > 8192 || preparing_files(s, .Some(i)) { return false }
+    if draft.editing is .Some || draft.delivery is .Some || draft.field.doc.len() > 8192 || preparing_files(s, .Some(i)) { return false }
     let text = std.text.trim(draft.field.value())
     (!text.is_empty() || !draft.field.files.is_empty()) && !text.starts_with("/")
 }
@@ -55,7 +55,7 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
         start_side(mut s, i, revision, ticket, mut cmds)
         return
     }
-    if !ready_prompt(s, i) || s.drafts[i].field.doc.rev() != revision { return }
+    if !ready_prompt(s, i) || s.drafts[i].field.revision() != revision { return }
     let .Some(page) = s.reader.reply else { return }
     if page.send_ticket() != ticket { return }
     let mode = if !page.follow_up() { "" } else if queue || !page.can_steer { "queue" } else { "steer" }
@@ -93,7 +93,7 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
     let .Some(out) = s.drafts[i].delivery else { return }
     if out.request.ticket != ticket || out.request.session != s.reader.wanted { return }
     if out.progress == .Blocked || out.progress == .Edited || out.progress == .Withdrawn {
-        if !restorable(s.drafts[i].field, out.request.text, out.request.files) || preparing_files(s, .Some(i)) { return }
+        if s.drafts[i].editing is .Some || !restorable(s.drafts[i].field, out.request.text, out.request.files) || preparing_files(s, .Some(i)) { return }
         let text = out.request.text.clone()
         let files = out.request.files.clone()
         restore_attachments(mut s.drafts[i].field, text, files)
@@ -204,7 +204,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
             .Edited => "Message edited"
             .Withdrawn => "No longer queued"
         }
-        let can_restore = restorable(s.drafts[index].field, out.request.text, out.request.files) && !preparing_files(s, .Some(index))
+        let can_restore = s.drafts[index].editing is .None && restorable(s.drafts[index].field, out.request.text, out.request.files) && !preparing_files(s, .Some(index))
         let action = match out.progress {
             .Sending => ""
             .Accepted => "Refresh"

@@ -49,11 +49,11 @@ fn launchable_prompt(field: Prompt) -> bool {
 }
 
 fn send_action(target: Option<u64>, field: Prompt, ticket: str, queue: bool = false) -> Msg {
-    .Submit { target, queue, revision: field.doc.rev(), ticket: ticket.clone(), files: field.files.clone() }
+    .Submit { target, queue, revision: field.revision(), ticket: ticket.clone(), files: field.files.clone() }
 }
 
 fn unchanged_prompt(field: Prompt, revision: u64, files: Vec<str>) -> bool {
-    if field.doc.rev() != revision || field.files.len() != files.len() { return false }
+    if field.revision() != revision || field.files.len() != files.len() { return false }
     for i in 0..files.len() { if field.files[i] != files[i] { return false } }
     true
 }
@@ -67,7 +67,7 @@ fn submit_prompt(mut s: State, target: Option<u64>, revision: u64, ticket: str, 
 }
 
 fn start_chat(mut s: State, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
-    if !ready_start(s) || revision != s.draft.doc.rev() || s.navigation.launch != ticket { return }
+    if !ready_start(s) || revision != s.draft.revision() || s.navigation.launch != ticket { return }
     let .Some(choice) = s.model else {
         open_menu(mut s, .Models, mut cmds)
         return

@@ -46,6 +46,7 @@ export function readerSession(
       addProject: client.addProject,
       submit: client.submit,
       answer: client.answer,
+      queue: client.queue,
       start: client.start,
       preferences: settings.change,
       favorite: picker.change,

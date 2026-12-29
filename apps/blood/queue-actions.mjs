@@ -1,0 +1,237 @@
+import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+
+import { queueText } from "./conversation.mjs"
+import { accepted, checkoutIdentity } from "./delivery-rules.mjs"
+import { plainPrompt } from "./prompt-input.mjs"
+import { promptSnapshot, queueLimit } from "./prompt-queue.mjs"
+import { timestamp, validId } from "./records.mjs"
+import { runningTurn } from "./running-turn.mjs"
+
+const failure = (reason) => ({ route: "@queue", ok: false, reason })
+
+export function queueActions({ routes, delivery, check, verify, write, supportsSteering }) {
+  const offered = new Map()
+  const active = new Set()
+  const recent = new WeakMap()
+
+  function offer(route, navigation, page, queue, visible) {
+    const id = route.id
+    if (routes.get(id) !== route || active.has(id)) return undefined
+    const previous = offered.get(id)
+    offered.delete(id)
+    if (!queue?.length || queue.length > queueLimit || visible.prompts?.length !== queue.length)
+      return undefined
+    const turn = runningTurn(route, navigation, page)
+    if (!turn || page.pendingQuestion || !delivery.currentSnapshot(route, page)) return undefined
+    let checkout
+    try {
+      checkout = checkoutIdentity(route.root)
+    } catch {
+      return undefined
+    }
+    const steering = supportsSteering(page.session)
+    if (
+      previous?.route === route &&
+      previous.turn === turn &&
+      previous.steering === steering &&
+      isDeepStrictEqual(previous.owner, route) &&
+      isDeepStrictEqual(previous.checkout, checkout) &&
+      isDeepStrictEqual(previous.queue, queue)
+    ) {
+      previous.cursor = page.eventCursor
+      offered.set(id, previous)
+      return previous.wire
+    }
+    const prior = recent.get(route)
+    const unchanged =
+      prior?.turn === turn &&
+      isDeepStrictEqual(prior.owner, route) &&
+      isDeepStrictEqual(prior.checkout, checkout)
+    const editable = queue.filter(canEdit).map((item) => {
+      const old = unchanged && prior.queue.find((row) => row.id === item.id)
+      const previousEdit =
+        old &&
+        isDeepStrictEqual(old, item) &&
+        prior.wire.queue_edits.find((row) => row.id === item.id)
+      const complete = visible.prompts.some((row) => row.id === item.id && row.text === item.text)
+      return { id: item.id, version: previousEdit?.version ?? randomUUID(), complete }
+    })
+    const wire = { queue_action: randomUUID(), queue_edits: editable, queue_steering: steering }
+    const entry = {
+      route,
+      owner: { ...route },
+      turn,
+      checkout,
+      queue: structuredClone(queue),
+      steering,
+      cursor: page.eventCursor,
+      wire
+    }
+    recent.set(route, entry)
+    offered.set(id, entry)
+    return wire
+  }
+
+  function validate(entry, page, { navigation, queue }) {
+    const { route } = entry
+    verify(route, navigation, page)
+    if (
+      !isDeepStrictEqual(entry.owner, route) ||
+      page.pendingQuestion ||
+      page.eventCursor < entry.cursor ||
+      !isDeepStrictEqual(entry.checkout, checkoutIdentity(route.root)) ||
+      runningTurn(route, navigation, page) !== entry.turn ||
+      supportsSteering(page.session) !== entry.steering ||
+      !isDeepStrictEqual(entry.queue, promptSnapshot(page, queue))
+    )
+      throw new Error("Queue changed")
+    entry.cursor = page.eventCursor
+  }
+
+  async function apply(request) {
+    const id = request?.session
+    const entry = offered.get(id)
+    if (!entry || active.has(id) || request.ticket !== entry.wire.queue_action)
+      return failure("changed")
+    const plan = operation(entry, request)
+    if (!plan) return failure("rejected")
+    offered.delete(id)
+    active.add(id)
+    let dispatched = false
+    try {
+      const snapshot = await check(entry.route)
+      validate(entry, snapshot.page, snapshot)
+      if (plan.action === "open") {
+        offered.set(id, entry)
+        return {
+          route: "@queue",
+          ok: true,
+          ticket: entry.wire.queue_action,
+          queue_text: plan.row.text
+        }
+      }
+      const result = await write(plan.method, plan.path, plan.body, (page, fresh) => {
+        validate(entry, page, fresh)
+        dispatched = true
+      })
+      if (!confirmed(entry, plan, result)) return failure("unconfirmed")
+      if (plan.action === "edit" || plan.action === "delete") {
+        const latest = await check(entry.route)
+        const { page, queue, navigation } = latest
+        const rows = promptSnapshot(page, queue)
+        if (
+          !rows ||
+          page.eventCursor < entry.cursor ||
+          !isDeepStrictEqual(entry.owner, entry.route) ||
+          !isDeepStrictEqual(entry.checkout, checkoutIdentity(entry.route.root))
+        )
+          return failure("unconfirmed")
+        const observed = rows.find((row) => row.id === plan.row.id)
+        if (plan.action === "delete") {
+          if (
+            observed ||
+            runningTurn(entry.route, navigation, page) !== entry.turn ||
+            page.items.some((item) => item.messageId?.toLowerCase() === plan.row.id.toLowerCase())
+          )
+            return failure("unconfirmed")
+        } else if (!isDeepStrictEqual(observed, result)) return failure("unconfirmed")
+      }
+      delivery.queueChanged(entry.route, plan, result)
+      const reply = { route: "@queue", ok: true, ticket: entry.wire.queue_action }
+      if (plan.action === "now") reply.delivered = result.delivered
+      if (plan.action === "edit") {
+        const version = randomUUID()
+        const queue = entry.queue.map((item) =>
+          item === plan.row ? structuredClone(result) : item
+        )
+        const edits = entry.wire.queue_edits.map((row) =>
+          row.id === plan.row.id ? { id: row.id, version } : row
+        )
+        recent.set(entry.route, { ...entry, queue, wire: { ...entry.wire, queue_edits: edits } })
+        reply.queue_version = version
+      }
+      return reply
+    } catch (error) {
+      if (error?.status === 409) return failure("busy")
+      return failure(dispatched ? "unconfirmed" : "changed")
+    } finally {
+      active.delete(id)
+    }
+  }
+
+  return { offer, apply }
+}
+
+function canEdit(item) {
+  if (item.steered || typeof item.text !== "string" || item.text !== queueText(item)) return false
+  return plainPrompt(item.text) || (item.text === "" && item.attachments?.length > 0)
+}
+
+function fields(request, ...extra) {
+  const keys = ["session", "ticket", "action", ...extra]
+  return (
+    keys.length === Object.keys(request).length && keys.every((key) => Object.hasOwn(request, key))
+  )
+}
+
+function operation(entry, request) {
+  const { action, item, text, order } = request
+  const base = "sessions/" + entry.route.id + "/queue"
+  if (action === "order") {
+    if (!fields(request, "order") || !Array.isArray(order)) return undefined
+    const pending = entry.queue.filter((row) => !row.steered)
+    const rows = new Map(pending.map((row) => [row.id, row]))
+    if (
+      order.length !== pending.length ||
+      new Set(order).size !== order.length ||
+      !order.every((id) => rows.has(id)) ||
+      order.every((id, index) => id === pending[index].id)
+    )
+      return undefined
+    const expected = [
+      ...entry.queue.filter((row) => row.steered),
+      ...order.map((id) => rows.get(id))
+    ]
+    return { action, method: "PATCH", path: base, body: { queueItemIds: [...order] }, expected }
+  }
+  if (!validId(item)) return undefined
+  const row = entry.queue.find((record) => record.id === item)
+  if (!row) return undefined
+  const path = base + "/" + item
+  if (action === "edit") {
+    if (
+      !fields(request, "item", "text") ||
+      !canEdit(row) ||
+      text === row.text ||
+      !canEdit({ ...row, text })
+    )
+      return undefined
+    return { action, row, method: "PATCH", path, body: { text } }
+  }
+  if (!fields(request, "item")) return undefined
+  if (action === "open" && canEdit(row)) return { action, row }
+  if (action === "delete") return { action, row, method: "DELETE", path }
+  if (action === "now" && (row.steered || entry.steering))
+    return { action, row, method: "POST", path: path + "/send-now", body: {} }
+  return undefined
+}
+
+function confirmed(entry, plan, result) {
+  switch (plan.action) {
+    case "order":
+      return isDeepStrictEqual(plan.expected, result)
+    case "now":
+      return accepted(result, entry.route.id, plan.row.id)
+    case "delete":
+      return result === undefined
+    case "edit":
+      return (
+        timestamp(result?.updatedAt) &&
+        Date.parse(result.updatedAt) >= Date.parse(plan.row.updatedAt) &&
+        isDeepStrictEqual(result, { ...plan.row, ...plan.body, updatedAt: result.updatedAt })
+      )
+    default:
+      return false
+  }
+}

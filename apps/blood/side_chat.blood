@@ -87,7 +87,7 @@ fn valid_side_draft(s: State, i: u64) -> bool {
 }
 
 fn start_side(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
-    if !ready_side(s, i) || revision != s.drafts[i].field.doc.rev() || s.navigation.launch != ticket { return }
+    if !ready_side(s, i) || revision != s.drafts[i].field.revision() || s.navigation.launch != ticket { return }
     let .Some(choice) = s.model else {
         open_menu(mut s, .Models, mut cmds)
         return

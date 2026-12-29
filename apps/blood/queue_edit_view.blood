@@ -1,0 +1,70 @@
+namespace codevisor
+
+fn editing_item(s: State, id: str) -> bool {
+    s.active_draft is .Some(i) && i < s.drafts.len() &&
+        s.drafts[i].editing is .Some(edit) && edit.item == id
+}
+
+fn unsaved_queue_edit(s: State, id: str) -> bool {
+    s.active_draft is .Some(i) && i < s.drafts.len() &&
+        s.drafts[i].editing is .Some(edit) && edit.item == id && edit.source != s.drafts[i].field.value()
+}
+
+priv fn queue_edit_submit(s: State, edit: QueueEdit, i: u64) -> bool {
+    s.queue_job is .None && s.reader.reply is .Some(page) && queue_interactive(s, page) &&
+        can_save_queue(s, i, page, edit.item, s.drafts[i].field.revision())
+}
+
+priv fn queue_edit_message(s: State, edit: QueueEdit, i: u64, move operation: QueueOperation) -> Msg {
+    let ticket = if s.reader.reply is .Some(page) { page.queue_action.clone() } else { "" }
+    let target = QueueTarget {
+        session: s.drafts[i].route.clone(), generation: s.generation, ticket: move ticket, item: edit.item.clone()
+    }
+    .Queue { target: move target, operation: move operation }
+}
+
+fn queue_edit_keys(s: State, edit: QueueEdit, i: u64, mut v: ui.View<Msg>) {
+    if s.queue_job is .Some { return }
+    let revision = s.drafts[i].field.revision()
+    if queue_edit_submit(s, edit, i) {
+        v.on_key(.Enter, ui.Mods {}, queue_edit_message(s, edit, i, .Save { revision }))
+        v.on_key(.Enter, ui.Mods { cmd: true }, queue_edit_message(s, edit, i, .Save { revision }))
+    }
+    v.on_key(.Escape, ui.Mods {}, queue_edit_message(s, edit, i, .Cancel { revision }))
+}
+
+priv fn conflict(s: State, edit: QueueEdit) -> bool {
+    let .Some(page) = s.reader.reply else { return false }
+    if page.queue_action.is_empty() && (s.reader.refresh || s.reader.pending) { return false }
+    page.queue_version_for(edit.item) != edit.version
+}
+
+fn queue_edit_controls(s: State, edit: QueueEdit, i: u64, room: f32, passive: bool, mut v: ui.View<Msg>) {
+    let revision = s.drafts[i].field.revision()
+    let idle = !passive && s.queue_job is .None
+    let keep = idle && conflict(s, edit)
+    let available = ui.nonneg_f32(room - 2.0 * TOOL_BUTTON - 4.0)
+    v.row("tools", ui.Box { h: .Fixed(TOOL_BUTTON), align: .Center }) { mut v =>
+        if available > 30.0 {
+            if !passive && !composer_warning(s).is_empty() { show_composer_notice(s, .Warning, available - 8.0, mut v) }
+            else {
+                let status = if edit.loading { "Loading message…" } else if keep { "Queue changed" } else if s.drafts[i].field.doc.len() > 8192 { "Over 8 KiB" }
+                    else if edit.files == 1 { "Editing · 1 file" } else if edit.files > 1 { "Editing · ${edit.files} files" }
+                    else { "Editing queued message" }
+                single_line(mut v, "editing", status, 11.0, available - 8.0, s.colors.muted)
+            }
+        }
+        v.spacer("gap", .Fill, .Fill)
+        let cancel = queue_edit_message(s, edit, i, .Cancel { revision })
+        composer_back(s.colors, "cancel", "Cancel editing", "xmark", idle, move cancel, mut v)
+        v.spacer("between", .Fixed(4.0), .Fill)
+        if keep {
+            let action = queue_edit_message(s, edit, i, .Keep { revision })
+            composer_submit(s, "keep", "Keep text in draft", "arrow.down.to.line", .Enabled, move action, mut v)
+        } else {
+            let action = queue_edit_message(s, edit, i, .Save { revision })
+            let state = if idle && queue_edit_submit(s, edit, i) { SubmitStyle.Enabled } else { SubmitStyle.Disabled }
+            composer_submit(s, "save", "Save queued message", "checkmark", state, move action, mut v)
+        }
+    }
+}

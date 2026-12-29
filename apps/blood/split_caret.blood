@@ -11,7 +11,7 @@ namespace codevisor
 fn remember_pane_press(mut s: State, x: f32, y: f32) {
     let .Some(draft) = s.active_draft else { return }
     if !std.f32.is_finite(x) || !std.f32.is_finite(y) || !editable(s, .Some(draft), .None) { return }
-    s.pane_press = .Some(PanePress { generation: s.generation, draft, revision: s.drafts[draft].field.doc.rev(), x, y })
+    s.pane_press = .Some(PanePress { generation: s.generation, draft, revision: s.drafts[draft].field.revision(), x, y })
 }
 
 fn restore_pane_caret(mut s: State, mut scene: ui.Scene<Msg>, content: ui.Id) -> bool {

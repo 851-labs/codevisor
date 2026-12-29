@@ -26,7 +26,7 @@ import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { projectUpdates } from "./updates.mjs"
 import { projectNavigation } from "./workspaces.mjs"
-import { read, readJson, worktreeWriter } from "./worktree-http.mjs"
+import { read, readChat, readJson, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 
 export { projectCatalog, projectNavigation }
@@ -169,6 +169,17 @@ async function openClient(
     recordSupport?.(data)
     return data
   }
+  async function checkedChat(id) {
+    stop.signal.throwIfAborted()
+    await checkMachine()
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
+    const snapshot = await readChat("sessions/" + id, (path) =>
+      read(record.port, path, undefined, signal)
+    )
+    await checkMachine()
+    signal.throwIfAborted()
+    return snapshot
+  }
   const write = worktreeWriter(record, live, stop, checkMachine)
   const post = live ? (path, body, validate) => write("POST", path, body, validate) : undefined
   const sidebar = frame
@@ -244,6 +255,8 @@ async function openClient(
   if (live) {
     const { liveActions } = await import("./live.mjs")
     actions = liveActions({
+      checkedChat,
+      write,
       supportsSteering: steering.supports,
       sides,
       info: after,
@@ -464,6 +477,7 @@ async function openClient(
           }),
     submit: delivery?.submit.bind(delivery),
     answer: actions?.questions.answer,
+    queue: actions?.queue.apply,
     start: actions?.start,
     archive: actions?.archive,
     attention: browsing ? undefined : sidebar?.attention,

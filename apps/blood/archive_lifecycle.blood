@@ -66,7 +66,7 @@ priv fn unsent(s: State, w: Workspace) -> bool {
             if tab.id == d.route { break true }
         } else { false }
         if d.workspace != w.id && !linked && closed_index(w, d.route) is .None { continue }
-        if d.field.doc.len() > 0 || !d.field.files.is_empty() || d.delivery is .Some || preparing_files(s, .Some(i)) { return true }
+        if d.editing is .Some || d.field.doc.len() > 0 || !d.field.files.is_empty() || d.delivery is .Some || preparing_files(s, .Some(i)) { return true }
     }
     false
 }
