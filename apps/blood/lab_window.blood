@@ -47,7 +47,7 @@ priv fn open_lab_window(spec: LabSpec, dark: bool, output: bool) -> Option<LabWi
     let mode = if output {
         ui.SurfaceMode.Headless { scale: if spec.scale == 1 { .Scale1x } else { .Retina2x } }
     } else {
-        ui.SurfaceMode.Standard { unified_toolbar: !std.os.windows(), tabbed: false, min_w_pt: 480.0, min_h_pt: 400.0 }
+        ui.SurfaceMode.Standard { unified_toolbar: std.os.macos(), tabbed: false, min_w_pt: 480.0, min_h_pt: 400.0 }
     }
     let window = ui.Window.open(width, height, "Blood Playground", if dark { .Dark } else { .Light }, mode)
     if !window.is_open() { return .None }

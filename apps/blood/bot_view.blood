@@ -51,7 +51,7 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, h
     if sidebar && frame.opacity == 0.0 { return }
 
     let bot = s.directory.rows[frame.index]
-    let leading = if sidebar { 58.0 } else if s.navigation.bot_access { 186.0 } else { 144.0 }
+    let leading = if sidebar { 58.0 } else { window_leading(s) + if s.navigation.bot_access { 91.0 } else { 49.0 } }
     let layout = bot_heading_layout(width, leading)
     let style = frame.style(layout, width, mut v)
     let pad = layout.padding(BOT_AVATAR_TOP)
@@ -68,7 +68,7 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, h
 priv fn bot_toolbar(s: State, sidebar: bool, mut v: ui.View<Msg>) {
     v.row("tools", ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, pad: ui.Insets { right: 7.0 } }) { mut v =>
         if !sidebar {
-            v.spacer("traffic", .Fixed(WINDOW_BUTTONS_WIDTH), .Fill)
+            v.spacer("leading", .Fixed(window_leading(s)), .Fill)
             panel_button(s, mut v, .ShowSidebar, "sidebar")
         }
         if !s.directory.thread.is_empty() {
