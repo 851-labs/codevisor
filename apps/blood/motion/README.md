@@ -27,6 +27,8 @@ Spring pairs give **response in ms / damping fraction**. Parentheses give the ca
 
 ## Sidebar and panes
 
+Use [Miso's Blood kit](../../../.repos/miso/blood-gpu/pkg/kit/controls/) as a reference when calibrating portable controls. Run `git submodule update --init .repos/miso` to inspect the pinned sources. Its [tabs](../../../.repos/miso/blood-gpu/pkg/kit/controls/tabs.blood) and [lens](../../../.repos/miso/blood-gpu/pkg/kit/controls/lens.blood) record the geometry and springs of Mac controls during a press. [Rendering notes](../../../.repos/miso/blood-gpu/docs/DESIGN.md) explain which effects depend on its modified Metal renderer. Our app builds independently from the stock SDK. Compare the result with the Swift control at rest, during the grab, on reversal and after release.
+
 The native Mac sidebar mode picker uses the system’s segmented control. Blood’s [selection lens](../selection_glass.blood) approximates that motion. Two springs follow the pointer with 95 and 155 ms responses. The difference stretches the lens by up to 6 points. A 165 ms spring raises the glass, which settles over the selected label on release. The hit areas stay fixed at 56 × 36 points. Drag out of the control or press Escape and release to keep the previous mode. Try it in Playground → Controls.
 
 With Reduce Motion, dragging still previews the destination while keeping the lens at its resting size. Settings switches snap to the saved value. Without Reduce Motion, the switch thumb and track share a spring and can reverse before settling.

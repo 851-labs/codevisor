@@ -173,3 +173,6 @@
 [submodule ".repos/sentry-mcp"]
 	path = .repos/sentry-mcp
 	url = https://github.com/getsentry/sentry-mcp.git
+[submodule ".repos/miso"]
+	path = .repos/miso
+	url = https://github.com/851-labs/miso.git
