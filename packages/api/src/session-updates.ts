@@ -139,7 +139,8 @@ export const QuestionPresentation = Schema.Literals([
   "browserExtensionWaiting",
   "browserExtensionUpdate",
   "computerUsePermissions",
-  "pluginSetup"
+  "pluginSetup",
+  "iosInstall"
 ])
 export type QuestionPresentation = typeof QuestionPresentation.Type
 

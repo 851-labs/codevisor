@@ -3,6 +3,7 @@ import Foundation
 public enum FeatureFlag: String, CaseIterable, Identifiable, Sendable {
   case connectedAgents
   case developerMode
+  case iosDistribution
   case sentryIntegrationPlugin
   case voice
 
@@ -14,6 +15,7 @@ public enum FeatureFlag: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .connectedAgents: "Connected Agents"
     case .developerMode: "Developer Mode"
+    case .iosDistribution: "iOS Distribution"
     case .sentryIntegrationPlugin: "Sentry Integration Plugin"
     case .voice: "Voice"
     }
@@ -24,6 +26,8 @@ public enum FeatureFlag: String, CaseIterable, Identifiable, Sendable {
     case .connectedAgents:
       "Adds Connected Agents to Account settings, with the MCP URL to add Codevisor to Claude, ChatGPT or any MCP client and the agents you've connected."
     case .developerMode: "Adds a Developer section to the command palette with tools such as the debug overlay."
+    case .iosDistribution:
+      "Build and install signed iPhone apps from chat using Xcode on your Mac. Requires an Apple Developer Program team and Codevisor Cloud."
     case .sentryIntegrationPlugin:
       "Shows the unreleased Sentry plugin that gets instant events from Sentry organizations that installed the Codevisor integration, in place of the Sentry plugin that checks Sentry every 30 seconds."
     case .voice:

@@ -29,6 +29,7 @@ export const RESERVED_SKILL_NAMES: ReadonlySet<string> = new Set([
   "codevisor-clients",
   "codevisor-messages",
   "codevisor-events",
+  "codevisor-ios",
   "codevisor-plugins",
   "attaching-files",
   "create-codevisor-plugin"

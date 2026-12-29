@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { codevisorSandboxSignatures } from "./code-executor.js"
-import { makeCodevisorProvider } from "./codevisor-provider.js"
+import { iosToolDefinitions, makeCodevisorProvider } from "./codevisor-provider.js"
 
 const skillsRoot = join(import.meta.dirname, "..", "resources", "automation-skills")
 const codevisorSkills = readdirSync(skillsRoot)
@@ -13,10 +13,13 @@ const codevisorSkills = readdirSync(skillsRoot)
 
 const sandboxGlobals = ["machines.list", "machines.get", "clients.list", "agents.get"]
 const toolName = "[a-z_]+(?:\\.[a-z_]+)+"
-const providerTools = makeCodevisorProvider(
-  () => "http://unused",
-  async () => "unused"
-).tools
+const providerTools = [
+  ...iosToolDefinitions,
+  ...makeCodevisorProvider(
+    () => "http://unused",
+    async () => "unused"
+  ).tools
+]
 const toolNames = new Set([...providerTools.map((tool) => tool.name), ...sandboxGlobals])
 const namespaces = new Set([...toolNames].map((name) => name.split(".")[0]))
 
@@ -73,6 +76,7 @@ describe("managed Codevisor skills", () => {
       "codevisor-bots",
       "codevisor-clients",
       "codevisor-events",
+      "codevisor-ios",
       "codevisor-machines",
       "codevisor-messages",
       "codevisor-plugins"

@@ -84,6 +84,7 @@ export {
   parseArgs,
   stabilizeServerWorkingDirectory
 } from "./serve-boot.js"
+import { systemIOSDistribution } from "./ios-distribution/system.js"
 import { systemVoiceService } from "./voice/voice-service.js"
 export type { BootScopedDataUpgradeProgress } from "./serve-boot.js"
 
@@ -312,8 +313,10 @@ export const runServe = (
         env: process.env
       })
     )
+    const ios = systemIOSDistribution({ db, checkouts: runner.checkouts }, serverId, cloudControl)
     const { mcp, pluginPlatform, pluginCatalog } = makeServerPlugins({
       db,
+      ios,
       machine,
       dataDir,
       cloud: cloudControl,
@@ -387,6 +390,7 @@ export const runServe = (
           mcpSources: pluginIconSources(mcp?.iconSources, pluginCatalog)
         }),
         linkPreviews: makeLinkPreviewStore({ dir: join(dataDir, "link-previews") }),
+        ios,
         voice: systemVoiceService(),
         machineStats: makeMachineStatsSampler(),
         machines: machineLink,

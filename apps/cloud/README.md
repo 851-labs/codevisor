@@ -118,6 +118,33 @@ been removed; CI checks that `/api/ops/*` answers 404. To change one, update
 it with `flyctl secrets set` and in 1Password. `REALTIME_SIGNING_KEY` is also
 an Actions secret, because CI signs with it.
 
+## Private iPhone builds
+
+iOS Distribution defaults to off. Apply migration `0009_ios_release` and deploy
+both Cloud and realtime. Set `IOS_DISTRIBUTION_ENABLED=1` on Cloud to accept
+signed-in machine uploads. Use a public HTTPS origin in `PUBLIC_BASE_URL`,
+the existing archive bucket and the scheduled cleanup worker. Keep request
+paths under `/ios-install/` out of logs and analytics. They contain the download
+key. Local HTTP development servers cannot deliver an iOS installation.
+
+Enable **iOS Distribution** in the Mac app under Settings → Developer →
+Experimental Features. In a project chat running on that Mac, ask for an
+iPhone build. Pair the phone with Xcode first and sign in to a paid team with
+automatic signing. Review the scheme, team and device before allowing builds.
+Xcode may register a connected device. For an offline phone the team must
+already have registered it. For updates, retain the bundle identifier and
+signing team and increment the build number.
+
+Each upload requires approval in chat. The Mac encrypts the package in 4 MiB
+parts with a fresh key. Cloud stores a digest of the key and the app metadata.
+The install page, manifest and package are bearer links. Anyone holding the
+link can download the app. Cloud sees the key during the HTTPS handoff and
+decrypts the package for iOS. The link expires 15 minutes after upload starts.
+The limits are 512 MiB per app and four active uploads per user, including
+unfinished uploads. The scheduled sweep removes expired data. Turning off the
+Mac flag blocks new actions and link retrieval in chat. Already issued links
+remain valid until expiration unless Cloud disables the feature.
+
 ## Sandboxes
 
 The cloud manages cloud-provider sandboxes (Daytona, E2B, InstaBox, Runpod, Vercel, Modal), so

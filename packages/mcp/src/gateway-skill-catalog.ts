@@ -55,13 +55,18 @@ export const AUTOMATION_SKILLS = [
       "Use when the user wants something shown, opened, or laid out in their Codevisor window"
   },
   {
+    gate: "iosDistribution",
+    name: "codevisor-ios",
+    summary: "Use to build and install or update native apps on a physical iPhone over the air"
+  },
+  {
     gate: "bot",
     name: "codevisor-messages",
     summary:
       "Use when you are a Codevisor bot, before replying to the user or when a codevisor-event arrives"
   }
 ] as const satisfies ReadonlyArray<{
-  gate: "browser" | "computer" | "codevisor" | "bot"
+  gate: "browser" | "computer" | "codevisor" | "bot" | "iosDistribution"
   name: string
   summary: string
   composer?: string

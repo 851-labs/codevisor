@@ -242,7 +242,7 @@ const ensureSessionWorkspace = async (
 }
 
 export const resolveSessionCwdOrFail = async (
-  services: CodevisorServerServices,
+  services: Pick<CodevisorServerServices, "checkouts" | "db">,
   serverId: string,
   project: Project,
   worktreeName: string | undefined

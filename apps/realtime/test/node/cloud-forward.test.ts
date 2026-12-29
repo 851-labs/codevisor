@@ -152,5 +152,7 @@ describe("forwarding cloud paths from cloud.codevisor.dev to Fly", () => {
     expect(headerTimeoutMs("/api/sandboxes/box-1/wait")).toBeLessThan(60_000)
     expect(headerTimeoutMs("/api/sandboxes/box-1")).toBe(3_000)
     expect(headerTimeoutMs("/api/machines")).toBe(3_000)
+    expect(headerTimeoutMs("/api/machine/ios-releases/build/1")).toBe(65_000)
+    expect(headerTimeoutMs("/api/machine/ios-releases")).toBe(3_000)
   })
 })

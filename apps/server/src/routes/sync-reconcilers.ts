@@ -1,4 +1,4 @@
-import type { Harness } from "@codevisor/api"
+import { FEATURE_FLAGS_NAMESPACE, IOS_DISTRIBUTION_FLAG, type Harness } from "@codevisor/api"
 import type { SyncEntryRecord } from "@codevisor/sync"
 
 import { MCPS_SYNC_NAMESPACE, reconcileMcps } from "../infra/config-sync.js"
@@ -61,6 +61,12 @@ export const publishSyncEntries = (
   changedEntries: ReadonlyArray<SyncEntryRecord>
 ): void => {
   if (changedEntries.length === 0) return
+  if (
+    wire === FEATURE_FLAGS_NAMESPACE &&
+    changedEntries.some((entry) => entry.key === IOS_DISTRIBUTION_FLAG)
+  ) {
+    void services.mcp?.refreshGatewayInventories().catch(swallowError)
+  }
 
   void appendAndPublish(services.db, fanout, "sync.changed", wire, {
     namespace: wire,

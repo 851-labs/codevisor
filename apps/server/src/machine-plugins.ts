@@ -46,7 +46,7 @@ interface ManagedPluginPlatform extends PluginPlatform {
 interface ServerPluginOptions
   extends
     Omit<ManagedPluginOptions, "skills">,
-    Pick<McpManagerConfig, "launchEnvironment" | "makeComputerProvider"> {
+    Pick<McpManagerConfig, "ios" | "launchEnvironment" | "makeComputerProvider"> {
   readonly skills: SkillStore | undefined
   readonly serverKind: "local" | "remote"
   readonly port: number
@@ -112,6 +112,7 @@ const preparePlugins = (options: ServerPluginOptions, catalog: PluginCatalog) =>
       serverId,
       machine,
       remoteInvoker: machines.invoke,
+      ...(options.ios === undefined ? {} : { ios: options.ios }),
       oauthVault: vault,
       accounts,
       ...pluginPlatform.mcpOAuth,

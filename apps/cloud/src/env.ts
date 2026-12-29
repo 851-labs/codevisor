@@ -33,6 +33,7 @@ export interface CloudBindings {
   AUTH_EMAIL_FETCH?: FetchLike
   PLUGIN_REPORT_SLACK_WEBHOOK?: string
   PLUGIN_REPORT_FETCH?: FetchLike
+  IOS_DISTRIBUTION_ENABLED?: string
   DEV_AUTH?: string
   RELAY_MAP?: string
   REALTIME_SIGNING_KEY?: string

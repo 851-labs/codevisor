@@ -203,6 +203,7 @@ export interface CodevisorServerServices {
   readonly mirrors?: import("@codevisor/files").MirrorStore
   readonly workspaceMirrors?: import("./infra/workspace-mirrors.js").WorkspaceMirrors
   readonly orphanSweep?: import("./infra/orphan-sweep.js").OrphanSweep
+  readonly ios?: import("./ios-distribution/service.js").IOSService
   readonly voice?: import("./voice/voice-service.js").VoiceService
 }
 

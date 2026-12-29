@@ -5,6 +5,7 @@ import SwiftUI
 import TranscriptKit
 
 struct TranscriptQuestionRow: View {
+  @ClientPreference(FeatureFlag.iosDistribution.preferenceKey, default: false) private var distributionEnabled
   let interaction: TranscriptInteraction
   let inBotConversation: Bool
   let controller: SessionController
@@ -12,7 +13,14 @@ struct TranscriptQuestionRow: View {
   var body: some View {
     switch interaction.content {
     case let .question(question):
-      if question.answer == nil {
+      if distributionEnabled, let spec = question.request.questions.first, spec.presentation == .iosInstall,
+        question.answer?.entries[spec.id]?.answers.first == spec.options.first?.label,
+        let buildId = UUID(uuidString: spec.id), let sessionId = controller.serverSession?.id
+      {
+        IOSInstallationCard(
+          title: spec.header ?? "iPhone build", sessionId: sessionId, buildId: buildId,
+          machineId: controller.project.serverId, inBotConversation: inBotConversation)
+      } else if question.answer == nil {
         TranscriptQuestionCard(controller: controller, request: question.request, inBotConversation: inBotConversation)
       } else {
         TranscriptQuestionSummaryView(question: question, inBotConversation: inBotConversation)

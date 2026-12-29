@@ -15,6 +15,7 @@ import { bearerHeaders, requestBody, requestInit, requestUrl } from "./codevisor
 import { resourceResult, responseError, textResult } from "./codevisor-api-response.js"
 import { CODEVISOR_API_TOOLS, type CodevisorApiToolSpec } from "./codevisor-api-tools.js"
 import { codevisorEventTools } from "./codevisor-event-tools.js"
+import { codevisorIOSTools } from "./codevisor-ios-tools.js"
 import { codevisorPluginTools } from "./codevisor-plugin-tools.js"
 import { codevisorToolName } from "./codevisor-tool-aliases.js"
 import { toolInputSchema } from "./codevisor-tool-schema.js"
@@ -24,7 +25,10 @@ import { recordOrEmpty, type UnknownRecord } from "./unknown-values.js"
 export { CODEVISOR_TOOL_ALIASES, codevisorToolName } from "./codevisor-tool-aliases.js"
 export { CODEVISOR_BOT_TOOL_NAMES } from "./codevisor-api-tools.js"
 
-const agentTools = [...codevisorAgentTools, ...codevisorEventTools, ...codevisorPluginTools]
+const commonAgentTools = [...codevisorAgentTools, ...codevisorEventTools, ...codevisorPluginTools]
+const agentTools = [...commonAgentTools, ...codevisorIOSTools]
+
+export const iosToolDefinitions = codevisorIOSTools.map((tool) => tool.definition)
 
 const tools: ReadonlyArray<Tool> = [
   {
@@ -33,7 +37,7 @@ const tools: ReadonlyArray<Tool> = [
       "Return where you are: agentId, projectId, workspaceId, worktreeName (your git worktree, absent for the project folder), createdByAgentId and createdByAgentMachineId (the agent that started you and the machine it runs on, if an agent started you), the machine you run on, and clientId (the app window that sent the current message, absent for automations and agent-sent messages). An MCP client outside Codevisor gets externalClient (its name) and no agentId, because it has no Codevisor chat.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
-  ...agentTools.map((tool) => tool.definition),
+  ...commonAgentTools.map((tool) => tool.definition),
   ...CODEVISOR_API_TOOLS.map((spec): Tool => ({
     name: spec.name,
     description: spec.description,
@@ -41,7 +45,8 @@ const tools: ReadonlyArray<Tool> = [
   }))
 ]
 
-export const codevisorToolNames = (): ReadonlyArray<string> => tools.map((tool) => tool.name)
+export const codevisorToolNames = (): ReadonlyArray<string> =>
+  [...tools, ...iosToolDefinitions].map((tool) => tool.name)
 
 const invokeApiTool = async (
   getBaseUrl: () => string,

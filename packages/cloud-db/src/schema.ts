@@ -319,3 +319,24 @@ export const authRateLimit = pgTable(
 export * from "./oauth-server-schema.js"
 export * from "./chat-schema.js"
 export * from "./sandbox-schema.js"
+
+export const iosRelease = pgTable(
+  "ios_release",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    machineId: text("machine_id").notNull(),
+    digest: text("digest").notNull().unique(),
+    title: text("title").notNull(),
+    bundleId: text("bundle_id").notNull(),
+    version: text("version").notNull(),
+    size: integer("size").notNull(),
+    parts: text("parts").array().notNull().default([]),
+    received: integer("received").notNull().default(0),
+    expiresAt: epochMilliseconds("expires_at").notNull()
+  },
+  (table) => [
+    index("ios_release_owner").on(table.userId, table.expiresAt),
+    index("ios_release_expiry").on(table.expiresAt)
+  ]
+)

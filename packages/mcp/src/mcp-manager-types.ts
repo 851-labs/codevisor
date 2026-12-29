@@ -107,6 +107,7 @@ export interface McpCreateOptions extends McpSyncOptions {
 }
 
 export interface McpManager {
+  readonly refreshGatewayInventories: () => Promise<void>
   readonly setBaseUrl: (url: string) => void
   readonly list: () => Promise<ReadonlyArray<McpServer>>
   readonly create: (
@@ -264,6 +265,7 @@ export interface McpOAuthRelay {
 }
 
 export interface McpManagerConfig {
+  readonly ios?: import("@codevisor/automation").IOSDistribution
   readonly db: CodevisorDatabaseService
   readonly dataDir: string
   readonly baseUrl: string

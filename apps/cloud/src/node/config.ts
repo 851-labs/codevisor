@@ -48,6 +48,7 @@ const defaultPort = 8080
 const bindingNames = [
   ...CLOUD_SECRET_NAMES,
   "APPLE_NATIVE_CLIENT_ID",
+  "IOS_DISTRIBUTION_ENABLED",
   "DEV_AUTH",
   "RELAY_MAP",
   "REALTIME_URL",

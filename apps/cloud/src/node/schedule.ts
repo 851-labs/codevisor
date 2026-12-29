@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm"
 import { settleCloudChats } from "../chats/chat-settle.js"
 import { eventIntervalMs, runManagedEvents } from "../chats/events/event-schedule.js"
 import type { CloudEnv } from "../env.js"
+import { collectIOSReleases } from "../ios-releases.js"
 import { notifyPluginReports } from "../plugin-reports.js"
 import { forgetEndedWindows } from "../postgres-rate-limit.js"
 import { accountRealtime } from "../realtime.js"
@@ -84,6 +85,7 @@ export const runOnce = async (env: CloudEnv): Promise<void> => {
   if (!objects) return
   await collectArchiveParts(env.DB, objects, Date.now())
   await collectRunnerFiles(env.DB, objects, Date.now())
+  await collectIOSReleases(env.DB, objects, Date.now())
 }
 
 const scheduleLockId = 4_518_001

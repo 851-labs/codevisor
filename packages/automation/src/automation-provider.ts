@@ -1,3 +1,4 @@
+import type { QuestionSpec } from "@codevisor/api"
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server"
 
 import { recordOrEmpty, recordOrUndefined, type UnknownRecord } from "./unknown-values.js"
@@ -26,6 +27,10 @@ export interface AutomationProviderContext {
   readonly remoteCaller?: RemoteCaller | undefined
   readonly invokeBrowser?: (name: string, args: Record<string, unknown>) => Promise<unknown>
   readonly onApp?: (app: ComputerUseApp) => void
+  readonly ios?: {
+    readonly service: import("./codevisor-ios-tools.js").IOSDistribution
+    readonly approve: (question: QuestionSpec) => Promise<boolean>
+  }
   readonly requestPermissions?: () => Promise<boolean>
   readonly publishRecording?: (file: { readonly path: string; readonly name: string }) => Promise<{
     readonly fileId: string
