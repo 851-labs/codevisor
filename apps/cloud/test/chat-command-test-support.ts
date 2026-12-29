@@ -2,10 +2,29 @@ import { CHAT_KEY_HEADER, RunnerChatCommand, SealedChatCommand } from "@codeviso
 import { chatAddress, chatCipher, toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { SELF } from "cloudflare:test"
 import { Schema } from "effect"
-import { expect } from "vitest"
+import { expect, onTestFinished } from "vitest"
 
-import { BASE, type MachineSetup } from "./cloud-test-support.js"
+import {
+  BASE,
+  connectApp,
+  connectMachine,
+  disconnect,
+  type AppSetup,
+  type MachineSetup
+} from "./cloud-test-support.js"
 import { openInboxItem } from "./inbox-test-support.js"
+
+export const connectChatMachine = async (token: string, name: string): Promise<MachineSetup> => {
+  const machine = await connectMachine(token, name)
+  onTestFinished(() => disconnect(token, machine.socket, "finished"))
+  return machine
+}
+
+export const connectChatApp = async (token: string): Promise<AppSetup> => {
+  const app = await connectApp(token)
+  onTestFinished(() => disconnect(token, app.socket, "finished"))
+  return app
+}
 
 export const rawKey = new Uint8Array(32).fill(3)
 export const chatKey = toBase64Url(rawKey)

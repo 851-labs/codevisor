@@ -3,10 +3,17 @@ import { chatAddress, chatCipher, toBase64Url } from "@codevisor/cloud-crypto/ch
 import { cloudChat, cloudChatItem } from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
 import { Schema } from "effect"
-import { it, expect, onTestFinished } from "vitest"
+import { it, expect } from "vitest"
 
-import { finishTurn, nextCommand, sessionClient, rawKey } from "./chat-command-test-support.js"
-import { devLogin, connectApp, connectMachine, type MachineSetup } from "./cloud-test-support.js"
+import {
+  connectChatMachine,
+  connectChatApp,
+  finishTurn,
+  nextCommand,
+  sessionClient,
+  rawKey
+} from "./chat-command-test-support.js"
+import { devLogin, type MachineSetup } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 import { assignWorkspace } from "./runner-agent-test-support.js"
 
@@ -19,8 +26,8 @@ const attachWorkspace = async (machine: MachineSetup, id: string, projectId: str
 
 it("lists only chats attached to the current runner workspace with its durable identity", async () => {
   const token = await devLogin()
-  const machine = await connectMachine(token, "managed")
-  const other = await connectMachine(token, "other")
+  const machine = await connectChatMachine(token, "managed")
+  const other = await connectChatMachine(token, "other")
   const { id, call, project, session } = sessionClient(machine)
   const navigation = sessionClient(machine, project.id)
   await call("open", { session, project })
@@ -55,16 +62,14 @@ it("lists only chats attached to the current runner workspace with its durable i
 
 it("renames only the assigned workspace's main chat and announces the committed chat revision", async () => {
   const token = await devLogin()
-  const machine = await connectMachine(token, "rename")
-  onTestFinished(() => machine.socket.close())
+  const machine = await connectChatMachine(token, "rename")
   const { id, call, project, session } = sessionClient(machine)
   await call("open", { session: { ...session, createdAt: "2026-01-01T00:00:00Z" }, project })
   const workspaceId = await attachWorkspace(machine, id, project.id)
 
   const navigation = sessionClient(machine, project.id)
   const rename = { workspaceId: workspaceId.toUpperCase(), name: " New Chat ", hasCustomName: true }
-  const app = await connectApp(token)
-  onTestFinished(() => app.socket.close())
+  const app = await connectChatApp(token)
   const workspace = { name: "New Chat", hasCustomName: true }
   expect(await navigation.call("rename-workspace", rename)).toMatchObject({ id, workspace })
   expect(await app.reader.nextFrame("chat-changed")).toMatchObject({ chatId: id, revision: 1 })
@@ -91,13 +96,11 @@ it("renames only the assigned workspace's main chat and announces the committed 
 
 it("rejects workspace renames outside the signed-in machine's assignment", async () => {
   const token = await devLogin()
-  const machine = await connectMachine(token, "owner")
-  onTestFinished(() => machine.socket.close())
+  const machine = await connectChatMachine(token, "owner")
   const { id, call, project, session } = sessionClient(machine)
   await call("open", { session, project })
   const workspaceId = await attachWorkspace(machine, id, project.id)
-  const other = await connectMachine(token, "other")
-  onTestFinished(() => other.socket.close())
+  const other = await connectChatMachine(token, "other")
 
   const rename = { name: "Wrong target", workspaceId }
   const path = "rename-workspace"
@@ -111,8 +114,7 @@ it("rejects workspace renames outside the signed-in machine's assignment", async
 })
 
 it("keeps an automatic workspace name until the main chat gets a title", async () => {
-  const machine = await connectMachine(await devLogin(), "automatic")
-  onTestFinished(() => machine.socket.close())
+  const machine = await connectChatMachine(await devLogin(), "automatic")
   const { id, call, project, session } = sessionClient(machine)
   await call("open", { session: { ...session, title: "New Chat" }, project })
   const workspaceId = await attachWorkspace(machine, id, project.id)
@@ -132,7 +134,7 @@ it("keeps an automatic workspace name until the main chat gets a title", async (
 
 it("accepts a first title and keeps explicit renames through stale native sync", async () => {
   const token = await devLogin()
-  const machine = await connectMachine(token, "sync")
+  const machine = await connectChatMachine(token, "sync")
   const { id, call, request, project, session } = sessionClient(machine)
   await call("open", { session: { ...session, title: "New Chat" }, project })
   const fallback = {
@@ -142,7 +144,7 @@ it("accepts a first title and keeps explicit renames through stale native sync",
   }
   expect(await call("update", fallback)).toMatchObject({ id, title: fallback.title })
   const rename = { title: "New Chat", titleIntent: "rename" }
-  const other = sessionClient(await connectMachine(token, "other"), id)
+  const other = sessionClient(await connectChatMachine(token, "other"), id)
   expect((await other.request("update", rename)).status).toBe(404)
   expect((await request("update", { ...rename, workspaceId: crypto.randomUUID() })).status).toBe(
     409
@@ -153,11 +155,11 @@ it("accepts a first title and keeps explicit renames through stale native sync",
 })
 
 it("keeps queue edits, delivery and event replay consistent while a turn runs", async () => {
-  const machine = await connectMachine(await devLogin(), "queue")
+  const machine = await connectChatMachine(await devLogin(), "queue")
   const { id, call, request, session, project } = sessionClient(machine)
   await call("open", { session, project })
   expect(await call("queue")).toEqual([])
-  const stranger = sessionClient(await connectMachine(await devLogin(), "unassigned"), id)
+  const stranger = sessionClient(await connectChatMachine(await devLogin(), "unassigned"), id)
   expect((await stranger.request("queue")).status).toBe(404)
   expect((await request("queue", undefined, toBase64Url(new Uint8Array(32)))).status).toBe(403)
   const send = (messageId: string) => call("prompt", { messageId, text: messageId })
@@ -204,11 +206,11 @@ it("keeps queue edits, delivery and event replay consistent while a turn runs", 
 
 it("persists Codex settings for the same session and rejects other devices", async () => {
   const token = await devLogin()
-  const machine = await connectMachine(token, "configured")
+  const machine = await connectChatMachine(token, "configured")
   const { id, call, request, session, project } = sessionClient(machine)
   await call("open", { session, project })
   const model = { configId: "model", value: "gpt-test" }
-  const other = sessionClient(await connectMachine(token, "other"), id)
+  const other = sessionClient(await connectChatMachine(token, "other"), id)
   expect((await other.request("config", model)).status).toBe(404)
   expect((await request("config", { ...model, configId: "unknown" })).status).toBe(400)
   expect(await call("config", model)).toMatchObject({ configId: "model" })
@@ -219,7 +221,7 @@ it("persists Codex settings for the same session and rejects other devices", asy
 })
 
 it("delivers attachment-only turns and queue edits without embedding image data", async () => {
-  const machine = await connectMachine(await devLogin(), "images")
+  const machine = await connectChatMachine(await devLogin(), "images")
   const { id, call, project, session } = sessionClient(machine)
   await call("open", { session, project })
   const image = {
@@ -245,7 +247,7 @@ it("delivers attachment-only turns and queue edits without embedding image data"
 })
 
 it("pages through a thousand image references with no object store configured", async () => {
-  const machine = await connectMachine(await devLogin(), "image page")
+  const machine = await connectChatMachine(await devLogin(), "image page")
   const { id, call, session, project } = sessionClient(machine)
   await call("open", { session, project })
   const cipher = await chatCipher(rawKey)
