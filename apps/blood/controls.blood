@@ -44,13 +44,13 @@ fn IconButton.contents(b: IconButton, mut v: ui.View<Msg>, w: f32, move msg: Msg
     if !b.enabled { v.describe(ui.DISABLED, "") }
 }
 
-fn button_target(mut v: ui.View<Msg>, title: str, move msg: Msg, feedback: Option<u32> = .None, hover_alpha: f32 = 0.06) {
+fn button_target(mut v: ui.View<Msg>, title: str, move msg: Msg, feedback: Option<u32> = .None, hover_alpha: f32 = 0.06, press_alpha: f32 = 0.14) {
     let clear = ui.Color.clear()
     let style = ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true }
     if feedback is .Some(tint) {
         style.corners = .Capsule
         style.hover_bg = .Some(ui.Color.from_rgb(tint, hover_alpha))
-        style.pressed_bg = .Some(ui.Color.from_rgb(tint, 0.14))
+        style.pressed_bg = .Some(ui.Color.from_rgb(tint, press_alpha))
         style.focus_for = v.scope_id().child("button")
     }
     let target = v.style(style)

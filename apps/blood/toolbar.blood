@@ -6,53 +6,33 @@ const SLIDING_EDGE: f32 = 0.5
 struct ToolbarPlate {
     rim: ui.StyleId
     surface: ui.StyleId
-    gloss: PlateGloss
-}
-
-@derive(Copy) enum PlateGloss {
-    Sheen { style: ui.StyleId }
-    Panel { light: PanelGloss }
+    panel: bool
 }
 
 fn toolbar_plate(colors: Palette, mut v: ui.View<Msg>, panel: bool, height: f32, density: f32) -> ToolbarPlate {
-    let radius = height / 2.0
-    let dark = colors.dark
-    if panel { return panel_plate(colors, mut v, radius, density) }
-    let base = ink(colors.surface)
     let scale = std.num.clamp(density, 1.0, 2.0)
-    let edge = ui.Color.from_rgb(0, if dark { 0.36 / scale } else { 0.50 / scale })
+    let dark = colors.dark
+    let strength: f32 = if panel {
+        if dark { 0.62 } else { 0.34 }
+    } else if dark { 0.36 } else { 0.50 }
     let rim = v.style(ui.Style {
-        radius: radius + SLIDING_EDGE
-        bg: .Some(edge)
-        shadow_alpha: if dark { 0.026 } else { 0.037 }
-        shadow_blur: 9.0
-        shadow_dy: 4.0
+        corners: .Capsule, bg: .Some(ui.Color.from_rgb(0, strength / scale))
+        shadow_alpha: if panel { 0.024 } else if dark { 0.026 } else { 0.037 }
+        shadow_blur: height * 0.25, shadow_dy: height / 9.0
     })
-    let light = plate_light(base, dark, false)
-    let surface = v.style(ui.Style { radius, gradient: .Some(light), border_w: 1.0 })
-    let gloss = ui.Gradient {
-        from: ui.Color.from_rgb(0xffffff, if dark { 0.002 } else { 0.14 })
-        to: ui.Color.from_rgb(0xffffff, 0.0)
-        vertical: true
-    }
-    let sheen = v.style(ui.Style { radius, gradient: .Some(gloss) })
-    ToolbarPlate { rim, surface, gloss: .Sheen { style: sheen } }
-}
-
-priv fn plate_light(base: ui.Color, dark: bool, lifted: bool) -> ui.Gradient {
-    let tint: u32 = if lifted { 0xc6cdff } else { 0xc3c8e8 }
-    let upper: f32 = if lifted { 0.20 } else { 0.17 }
-    let lower: f32 = if lifted { 0.23 } else { 0.175 }
-    ui.Gradient {
-        from: base.over_srgb(ink(if dark { tint } else { 0xf3f3f3 }), if dark { upper } else { 0.60 })
-        to: base.over_srgb(ink(if dark { tint } else { 0xfcfcfc }), if dark { lower } else { 0.60 })
-        vertical: true
-        rim_alpha: if !dark { 0.90 } else if lifted { 0.20 } else { 0.01 }
-    }
+    let surface = v.style(toolbar_glass(colors, panel, density))
+    ToolbarPlate { rim, surface, panel }
 }
 
 fn lifted_plate(colors: Palette) -> ui.Style {
-    let light = plate_light(ink(colors.panel), colors.dark, true)
+    let base = ink(colors.panel)
+    let dark = colors.dark
+    let light = ui.Gradient {
+        from: base.over_srgb(ink(if dark { 0xc6cdff } else { 0xf3f3f3 }), if dark { 0.20 } else { 0.60 })
+        to: base.over_srgb(ink(if dark { 0xc6cdff } else { 0xfcfcfc }), if dark { 0.23 } else { 0.60 })
+        vertical: true
+        rim_alpha: if dark { 0.20 } else { 0.90 }
+    }
     ui.Style {
         radius: 8.5, gradient: .Some(light), border_w: 1.0
         shadow_blur: 6.0, shadow_alpha: 0.18, shadow_dy: 2.0, clip_children: true
@@ -62,26 +42,18 @@ fn lifted_plate(colors: Palette) -> ui.Style {
 fn ToolbarPlate.draw(plate: ToolbarPlate, mut v: ui.View<Msg>, key: str, width: f32, height: f32) {
     let w = width + 2.0 * SLIDING_EDGE
     let h = height + 2.0 * SLIDING_EDGE
-    match plate.gloss {
-        .Sheen { style } => {
-            v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: plate.rim, pad: ui.Insets.all(SLIDING_EDGE) }) { mut v =>
-                v.col("surface", ui.Box { h: .Fill, style: plate.surface }) { mut v =>
-                    v.rect("light", ui.Box { h: .Fill, style })
-                    v.decorative()
-                }
-            }
+    let box = ui.Box { w: .Fixed(w), h: .Fixed(h), style: plate.rim, pad: ui.Insets.all(SLIDING_EDGE) }
+    if plate.panel {
+        v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            plate.face(mut v, "edge", box)
         }
-        .Panel { light } => {
-            let inset = if light.dark { SLIDING_EDGE } else { 0.0 }
-            let inner = ui.Insets.xy(SLIDING_EDGE, SLIDING_EDGE - inset)
-            v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.xy(0.0, inset) }) { mut v =>
-                v.col("edge", ui.Box { h: .Fill, style: plate.rim, pad: inner }) { mut v =>
-                    v.col("surface", ui.Box { h: .Fill, style: plate.surface }) { mut v =>
-                        light.draw(mut v)
-                    }
-                }
-            }
-        }
+    } else { plate.face(mut v, key, box) }
+}
+
+priv fn ToolbarPlate.face(plate: ToolbarPlate, mut v: ui.View<Msg>, key: str, box: ui.Box) {
+    v.col(key, box) { mut v =>
+        v.rect("surface", ui.Box { h: .Fill, style: plate.surface })
+        v.decorative()
     }
 }
 

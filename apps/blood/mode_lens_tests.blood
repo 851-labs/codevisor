@@ -1,0 +1,152 @@
+namespace codevisor
+
+fn mode_lens_surface(drawer: bool = false) -> ui.Id {
+    mode_frame(drawer).child("lens").child("surface")
+}
+
+priv fn mode_lens_scene(dark: bool, drawer: bool) -> SidebarTest {
+    let app = mode_drag_scene(State { colors: palette(dark) }, drawer)
+    app.strip_tick(20)
+    move app
+}
+
+priv fn expect_resting_mode(app: SidebarTest, drawer: bool, bots: bool) {
+    let lens = mode_lens_surface(drawer)
+    let style = app.style(lens)
+    let source = app.rect(sidebar_mode_button(app.state.drawer, bots))
+    let inset: f32 = if bots { 4.0 } else { 3.0 }
+    assert app.rect(lens) == ui.Rect.new(source.x + inset, source.y + 4.0, 49.0, 28.0)
+    assert style.corners == .Capsule && style.bg == .Some(ink(app.state.colors.segment))
+    assert app.scene.control(lens) is .None && app.scene.a11y.node(lens) is .None
+}
+
+test "mode lens glides and reverses with stable key targets and a single selected segment" {
+    for dark in [false, true] {
+        for drawer in [false, true] {
+            let app = mode_lens_scene(dark, drawer)
+            let lens = mode_lens_surface(drawer)
+            let code = sidebar_mode_button(app.state.drawer, false)
+            let bots = sidebar_mode_button(app.state.drawer, true)
+            let a = app.rect(code)
+            let b = app.rect(bots)
+            expect_resting_mode(app, drawer, false)
+            let before = app.rect(lens)
+            app.input(.Focus { id: code })
+            app.input(.Key { key: .Left })
+            assert app.state.bots && app.scene.focused() == bots
+            app.strip_tick(70)
+            let middle = app.rect(lens)
+            assert middle.x > b.x + 4.0 && middle.x < before.x
+            assert app.rect(code) == a && app.rect(bots) == b
+            app.input(.Key { key: .Right })
+            assert app.rect(lens) == middle
+            app.strip_tick(520)
+            let ending = app.rect(lens)
+            assert (ending.x - before.x).abs() < 0.1 && (ending.w - before.w).abs() < 0.1
+            app.strip_tick(890)
+            assert app.scene.focused() == code && !app.state.bots
+            expect_resting_mode(app, drawer, false)
+        }
+    }
+}
+
+test "mode lens lifts into glass on press, follows a partial drag and settles on release" {
+    for dark in [false, true] {
+        let app = mode_lens_scene(dark, false)
+        let code = sidebar_mode_button(.Closed, false)
+        let bots = sidebar_mode_button(.Closed, true)
+        let lens = mode_lens_surface()
+        let at = app.rect(lens)
+        let cy = app.middle(code)
+        app.press_mode(code)
+        app.strip_tick(100)
+        let up = app.rect(lens)
+        assert up.w > at.w && up.h > at.h && up.y < at.y
+        assert app.style(lens).glass == .Surface
+        assert app.style(lens).glass_rim is .Some(rim) && rim.glow > 0.0
+        assert app.style(lens).bg is .Some(fill) && fill.a < 1.0
+        assert app.rect(bots).right() == app.rect(code).x
+        let seam = app.rect(code).x
+        app.input(.Move { x: seam, y: cy })
+        app.strip_tick(300)
+        let held = app.rect(lens)
+        assert std.f32.abs(held.x + held.w * 0.5 - seam) < 0.5
+        assert !app.state.bots
+        app.release_mode(seam - 1.0, cy)
+        assert app.state.bots && app.state.mode_grab is .None
+        app.strip_tick(970)
+        expect_resting_mode(app, false, true)
+    }
+}
+
+test "mode lens disables stretch and travel with Reduce Motion even across a preference change" {
+    for pref in [ui.MotionPref.Instant, ui.MotionPref.Reduced, ui.MotionPref.Full] {
+        let app = mode_lens_scene(false, false)
+        let code = sidebar_mode_button(.Closed, false)
+        let bots = sidebar_mode_button(.Closed, true)
+        app.press_mode(code)
+        app.strip_tick(52)
+        app.scene.prefer(pref)
+        if pref == .Full { app.state.pulse.reduced = true }
+        app.scene.invalidate()
+        app.move_to(bots)
+        let box = app.rect(mode_lens_surface())
+        assert box.w == 49.0 && box.h == 28.0
+        app.release_mode(app.rect(bots).x + 5.0, app.middle(bots))
+        expect_resting_mode(app, false, true)
+        app.scene.prefer(.Full)
+        app.state.pulse.reduced = false
+        app.strip_tick(100)
+        expect_resting_mode(app, false, true)
+    }
+}
+
+test "mode lens cancellation from lost capture cannot change a replacement page" {
+    let app = mode_lens_scene(true, false)
+    app.drag_across_modes()
+    app.state.generation += 1
+    assert release_lost_mode(mut app.state, mut app.scene)
+    let target = sidebar_mode_button(.Closed, true)
+    app.release_mode(app.rect(target).x + 24.0, app.middle(target))
+    app.strip_tick(600)
+    assert !app.state.bots && app.state.mode_grab is .None
+    expect_resting_mode(app, false, false)
+}
+
+test "mode lens paints both weights at the edge without duplicating semantic labels" {
+    let app = mode_lens_scene(false, false)
+    let code = sidebar_mode_button(.Closed, false)
+    app.press_mode(code)
+    app.input(.Move { x: app.rect(code).x, y: app.middle(code) })
+    app.strip_tick(290)
+    let lens = app.rect(mode_lens_surface())
+    let segments = mode_frame(false).child("segments")
+    let frame = strip_frame(app)
+    for title in ["Bots", "Code"] {
+        let segment = segments.child(title)
+        let face = segment.child("inset").child("face")
+        let left = app.rect(face.child(if title == "Bots" { "leading" } else { "trailing" }))
+        let inside = app.rect(face.child("inside"))
+        let x = if title == "Bots" { lens.x } else { lens.right() }
+        assert inside.h == 28.0 && left.h == 28.0
+        assert (inside.w + left.w - 49.0).abs() < 0.001
+        if title == "Bots" { assert (inside.x - x).abs() < 0.001 }
+        else { assert (inside.right() - x).abs() < 0.001 }
+        assert app.scene.a11y.node(face.child("inside")) is .None
+        let button = segment.child("button")
+        assert app.scene.a11y.speak(button).starts_with(title)
+        let count = 0u64
+        for run in frame.runs {
+            let start = run.byte_off.to_u64()
+            let end = start + run.byte_len.to_u64()
+            if (std.bytes.to_str(app.scene.slab.v.decl.bytes[start..end]) ?? "") != title { continue }
+            let clip = working_clip(frame, run)
+            if clip != inside && clip != left { continue }
+            let rect = std.simd.f32x4.to_array(run.rect)
+            assert rect[2] > 0.0 && rect[3] > 0.0 && run.rgba[3] == 255
+            assert (rect[1] + rect[3] * 0.5 - app.middle(button)).abs() < 0.001
+            count += 1
+        }
+        assert count == 2
+    }
+}

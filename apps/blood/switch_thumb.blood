@@ -1,0 +1,32 @@
+namespace codevisor
+
+const FORM_SWITCH_SIZE: ui.kit.SwitchSize = ui.kit.SwitchSize { w: 36.0, h: 16.0, thumb_w: 12.0 }
+priv const SWITCH_STRETCH: f32 = 4.0
+
+priv fn switch_track(s: State, checked: bool, fixed: bool, mut v: ui.View<Msg>) {
+    let target = ui.kit.SwitchPose.rest(checked).x
+    let pref = v.springs.pref
+    if v.now_ns == 0 || s.pulse.reduced { v.springs.pref = .Instant }
+    let position = ui.clamp01(v.spring("position", target, motion.SNAP))
+    v.springs.pref = pref
+    let colors = s.colors
+
+    let off = if colors.dark { 0x606063u32 } else { 0xd4d4d4u32 }
+    let color = ink(off).mix_srgb(ink(colors.action), position)
+    let opacity: f32 = if fixed { 0.55 } else { 1.0 }
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(color), opacity })
+    let thumb = v.style(ui.Style { corners: .Capsule, bg: .Some(ink(0xffffff)) })
+    switch_thumb("track", FORM_SWITCH_SIZE.thumb(position, 0.0), track, thumb, mut v)
+
+    if fixed || s.settings.locked || s.settings.write is .Some { return }
+    let press = v.style(ui.Style { inherit_hover: true, opacity: 0.0, pressed_opacity: .Some(1.0) })
+    switch_thumb("press", FORM_SWITCH_SIZE.thumb(position, SWITCH_STRETCH), press, thumb, mut v)
+    v.decorative()
+}
+
+priv fn switch_thumb(key: str, frame: ui.Rect, layer: ui.StyleId, thumb: ui.StyleId, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: frame.x, top: frame.y }
+    v.row(key, ui.Box { h: .Fill, pad, style: layer }) { mut v =>
+        v.rect("thumb", ui.Box.fixed(frame.w, frame.h).with_style(thumb))
+    }
+}

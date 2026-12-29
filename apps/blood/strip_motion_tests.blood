@@ -32,22 +32,23 @@ priv fn strip_highlight() -> ui.Id {
 priv fn expect_glints(app: SidebarTest, edge: ui.Id) {
     let face = edge.child("surface")
     let bounds = app.rect(face)
-    let dark = app.state.colors.dark
-    let light_edge: f32 = if app.state.density == 2.0 { 0.17 } else { 0.34 }
-    assert app.style(edge).bg == .Some(ui.Color.from_rgb(0, if dark { 0.94 } else { light_edge }))
-    let glint = if dark { ui.Color.from_rgb(0xc3ccff, 0.146) } else { ui.Color.from_rgb(0xffffff, 0.92) }
-    for key in ["rim-top", "rim-bottom"] {
-        let id = face.child(key)
-        let line = app.rect(id)
-        assert line.h * app.state.density == 1.0
-        assert line.x == bounds.x && line.w == bounds.w
-        if key == "rim-top" { assert line.y == bounds.y }
-        else { assert line.bottom() == bounds.bottom() }
-        assert app.style(id).bg == .Some(glint)
-        let .Some(i) = app.scene.slab.shown.find(id) else { assert false; return }
-        assert app.scene.slab.shown.clip[i] == bounds
-        assert app.scene.slab.shown.clip_radii_at(i)[0] == bounds.h * 0.5
+    let style = app.style(face)
+    assert style.corners == .Capsule && style.glass == .Surface && style.gradient is .None
+    assert style.glass_rim is .Some(rim) && (rim.width * app.state.density - 1.0).abs() < 0.001
+    assert style.border is .Some(tint) && tint.a > 0.0
+    let frame = strip_frame(app)
+    let matched = 0u64
+    for quad in frame.quads {
+        let box = std.simd.f32x4.to_array(quad.rect)
+        if ui.Rect.new(box[0], box[1], box[2], box[3]) != bounds || quad.kind != ui.engine.QUAD_GLASS { continue }
+        let width = std.simd.f16x4.to_array(quad.border)[0]
+        assert (width.to_f32() * app.state.density - 1.0).abs() < 0.001
+        for radius in std.simd.f16x4.to_array(quad.radii) {
+            assert radius.to_f32() == bounds.h * 0.5
+        }
+        matched += 1
     }
+    assert matched == 1
 }
 
 test "panel and indicator glints stay one physical pixel when display density changes in either appearance" {
@@ -56,7 +57,7 @@ test "panel and indicator glints stay one physical pixel when display density ch
         let files = strip_key().child("Files")
         let button = app.rect(files)
         let toggle = content_id().child("inspector").child("header").child("toggle")
-        for density in [1.0f32, 2.0f32] {
+        for density in [1.0f32, 1.25f32, 1.5f32, 2.0f32] {
             app.state.density = density
             app.scene.invalidate()
             app.redraw()
@@ -87,8 +88,8 @@ priv fn strip_paint_order(frame: ui.engine.FrameBuffers, face: ui.Rect) -> Strip
         if ui.Rect.new(box[0], box[1], box[2], box[3]) != face { continue }
         let band = (quad.flags & ui.engine.QUAD_DRAW_BAND_MASK) >> ui.engine.QUAD_DRAW_BAND_SHIFT
         let fill = std.simd.f16x4.to_array(quad.fill)
-        if quad.kind == ui.engine.QUAD_GRADIENT {
-            assert fill[3].to_f32() == 1.0 && std.simd.f16x4.to_array(quad.second_ink)[3].to_f32() == 1.0
+        if quad.kind == ui.engine.QUAD_GLASS {
+            assert fill[3].to_f32() > 0.85 && std.simd.f16x4.to_array(quad.second_ink)[3].to_f32() > 0.0
             surface = .Some(band)
             continue
         }

@@ -58,6 +58,9 @@ fn lab_controls(lab: Lab, w: f32, mut v: ui.View<Msg>) {
 
 fn lab_controls_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .ModeDrag { bots, event } => if track_mode(mut lab.app, bots, event) is .Some(target) {
+            control_change_mode(mut lab, target)
+        }
         .Settings { action } => if action is .Set { key } { control_preference(mut lab.controls, key) }
         .BotSetup { generation, action } => {
             if generation == lab.app.bot_form.generation {
@@ -68,11 +71,7 @@ fn lab_controls_input(mut lab: Lab, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let .Control { event } = action else { return }
             if event is .Mode { bots, focus } {
                 if focus is .Some(button) { cmds.focus(button) }
-                if lab.app.bots == bots { return }
-                lab.app.bots = bots
-                lab.controls.query = ""
-                lab.controls.selected = .None
-                lab.controls.output = if bots { "Switched to Bots" } else { "Switched to Code" }
+                control_change_mode(mut lab, bots)
             } else if event is .Reset {
                 lab.app.bots = false
                 lab.controls = LabControls { output: "Samples reset" }
@@ -193,6 +192,15 @@ priv fn control_title(c: Palette, title: str, mut v: ui.View<Msg>) {
     v.describe_heading()
 }
 
+priv fn control_change_mode(mut lab: Lab, bots: bool) {
+    lab.app.mode_grab = .None
+    if lab.app.bots == bots { return }
+    lab.app.bots = bots
+    lab.controls.query = ""
+    lab.controls.selected = .None
+    lab.controls.output = if bots { "Switched to Bots" } else { "Switched to Code" }
+}
+
 priv fn control_mode_message(segments: ui.Id, move msg: Msg) -> Msg {
     let .Mode { bots, focus } = msg else { return move msg }
     let target: Option<ui.Id> = if focus == .Picker {
@@ -290,7 +298,7 @@ priv fn control_switches(lab: Lab, card: ui.Box, mut v: ui.View<Msg>) {
 priv fn control_switch(s: State, key: str, title: str, hint: str, on: bool, item: Option<SidebarProperty>, mut v: ui.View<Msg>) {
     let setting: Option<PreferenceKey> = if item is .Some(property) { .Some(.Property { item: property, shown: !on }) } else { .None }
     v.col(key, ui.Box { h: .Fixed(54.0), gap: 4.0, justify: .Center }) { mut v =>
-        form_toggle(s.colors, "toggle", title, on, s.settings, setting, mut v)
+        form_toggle(s, "toggle", title, on, setting, mut v)
         lab_caption(mut v, "hint", hint, s.colors.secondary, 12.0, false)
     }
 }

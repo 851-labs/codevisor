@@ -27,6 +27,10 @@ Spring pairs give **response in ms / damping fraction**. Parentheses give the ca
 
 ## Sidebar and panes
 
+The native Mac sidebar mode picker uses the system’s segmented control. Blood’s [selection lens](../selection_glass.blood) approximates that motion. Two springs follow the pointer with 95 and 155 ms responses. The difference stretches the lens by up to 6 points. A 165 ms spring raises the glass, which settles over the selected label on release. The hit areas stay fixed at 56 × 36 points. Drag out of the control or press Escape and release to keep the previous mode. Try it in Playground → Controls.
+
+With Reduce Motion, dragging still previews the destination while keeping the lens at its resting size. Settings switches snap to the saved value. Without Reduce Motion, the switch thumb and track share a spring and can reverse before settling.
+
 | State                                 | Timing and visible result                                                                                                                                                                                         | Reduce Motion                | Swift source                                                                     |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------- |
 | Docked toggle                         | Native split controller or visibility binding. Width 260–360, ideal 270. No app duration.                                                                                                                         | System                       | `RootSidebarVisibility`, `RootSplitView`                                         |

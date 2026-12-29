@@ -82,13 +82,12 @@ test "docked panel gloss stays clipped to the face in both appearances" {
         let face = edge.child("surface")
         let bounds = app.rect(face)
         assert bounds.w == 36.0 && bounds.h == 36.0
-        assert app.style(face).clip_children
-        assert app.style(face).gradient is .Some(_)
-        assert app.rect(edge).h == if dark { 36.0 } else { 37.0 }
-        let top = app.rect(face.child("rim-top"))
-        let bottom = app.rect(face.child("rim-bottom"))
-        assert top.h == 1.0 && bottom.h == 1.0
-        assert top.y == bounds.y && bottom.bottom() == bounds.bottom()
+        let surface = app.style(face)
+        assert surface.corners == .Capsule && surface.glass == .Surface
+        assert surface.gradient is .None && surface.border is .Some(rim) && rim.a > 0.0
+        assert app.style(edge).corners == .Capsule && app.rect(edge).h == 37.0
+        assert app.scene.rect_of(face.child("rim-top")) is .None
+        assert app.scene.rect_of(face.child("rim-bottom")) is .None
     }
 }
 
@@ -106,8 +105,10 @@ test "Visible toolbar rims follow display density without moving the control" {
             assert scene.rect_of(rim) == .Some(ui.Rect.new(hit.x + 0.5, hit.y + 0.5, 37.0, 37.0))
             let .Some(color) = appearance_node(scene, rim).bg else { assert false; return }
             assert color.a * density == if dark { 0.36f32 } else { 0.50f32 }
-            let .Some(fill) = appearance_node(scene, rim.child("surface")).gradient else { assert false; return }
-            assert fill.rim_alpha == if dark { 0.01f32 } else { 0.90f32 }
+            let surface = appearance_node(scene, rim.child("surface"))
+            assert surface.corners == .Capsule && surface.glass == .Surface && surface.gradient is .None
+            assert surface.glass_rim is .Some(light) && light.width * density == 1.0
+            assert surface.bg is .Some(tint) && tint.a > 0.0 && tint.a < 1.0
         }
     }
 }
