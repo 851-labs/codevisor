@@ -1,0 +1,28 @@
+namespace codevisor
+
+fn window_density(window: ui.Window) -> f32 needs { ui.WindowHost, SystemAppearance } {
+    if window.mode is .Headless { scale, .. } {
+        return scaled_density(if scale is .Retina2x { 2.0 } else { 1.0 }, window.ui_scale())
+    }
+
+    let host = window.host_handle()
+    if host == 0 { return 1.0 }
+
+    let backing = display_backing(window.window_display()) ?? SystemAppearance.scale(host)
+    scaled_density(backing, window.ui_scale())
+}
+
+fn display_backing(display: Option<ui.DisplayMetrics>) -> Option<f32> {
+    if display is .Some(metrics) && valid_display_scale(metrics.scale) { return .Some(metrics.scale) }
+    .None
+}
+
+fn scaled_density(backing: f32, zoom: f32) -> f32 {
+    let scale = if valid_display_scale(backing) { backing } else { 1.0f32 }
+    let density = scale * zoom
+    if valid_display_scale(density) { density } else { scale }
+}
+
+priv fn valid_display_scale(scale: f32) -> bool {
+    scale > 0.0 && std.f32.is_finite(scale)
+}

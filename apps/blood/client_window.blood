@@ -18,7 +18,7 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 n
         .Connected => Discovery.Idle
         .Preview => Discovery.Ready
     }
-    let scale = SystemAppearance.scale(window.host_handle()) * window.ui_scale()
+    let scale = window_density(window)
     let state = initial(mut window, move launch.navigation, discovery, dark, scale)
     state.demonstration = sample
     state.attachments.enabled = live
@@ -35,6 +35,7 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 n
     let _ = scene.eph.focus_to(draft_id(state.active_draft))
     if headless {
         if !ready_type(mut window, launch.metal) { return 5u8 }
+        if sample { prepare_source_syntax(mut state) }
         scene.prefer(.Instant)
         let reading = Reading {}
         let kind = draw_page(mut reading, mut state, mut scene, mut window)

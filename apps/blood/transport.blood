@@ -61,7 +61,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
     let results = std.sync.Channel.new<SourceSyntax>(1)
     defer std.sync.Channel.release(move jobs)
     defer std.sync.Channel.release(move results)
-    if !live && !state.settings.persist {
+    if state.demonstration || (!live && !state.settings.persist) {
         run_window(mut window, mut scene, mut state, requests, replies, jobs, results, false, metal)
         return
     }
@@ -195,7 +195,7 @@ fn initial_reader_poll(s: State) -> bool {
         (s.reader.raster && !s.reader.pending && !s.reader.wanted.is_empty() && s.reader.reply is .None)
 }
 
-fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, live: bool, metal: str) needs { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, live: bool, metal: str) needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
     let local = if state.demonstration { Option<PreviewPipe>.Some(PreviewPipe {}) } else { Option<PreviewPipe>.None }
     let reading_enabled = live || state.demonstration
     let lab = LabHost {}
@@ -249,7 +249,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             hold_thumbnail_row(mut reading, state, scene)
             scene.invalidate()
         }
-        let scale = SystemAppearance.scale(host) * window.ui_scale()
+        let scale = window_density(window)
         if scale > 0.0 && state.density != scale {
             state.density = scale
             state.folder = folder_icon(mut window, scale, state.folder)
@@ -315,7 +315,9 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         pipeline.check(mut window, mut scene)
-        if live && syntax.tick(mut state, jobs, results) { scene.invalidate() }
+        if state.demonstration {
+            if syntax.preview(mut state) { scene.invalidate() }
+        } else if live && syntax.tick(mut state, jobs, results) { scene.invalidate() }
         let hover_fade = bot_hover_frame(mut state, mut scene, host, window.ui_scale(), now)
         lightbox_motion.begin_frame(state, mut scene, now)
         state.load_delay = state.load_delay.frame(state, mut scene, now)

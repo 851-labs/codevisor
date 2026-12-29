@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -31,7 +31,7 @@ export function verifyIcon(bytes) {
   }
 }
 
-export function installIcon(binary) {
+export function buildWindowsPreview(binary, compile) {
   const cwd = mkdtempSync(join(dirname(binary), "icon-"))
   try {
     const options = { cwd, stdio: "inherit" }
@@ -56,7 +56,8 @@ export function installIcon(binary) {
       ],
       options
     )
-    copyFileSync(binary, fresh)
+    compile(fresh)
+    execFileSync("editbin.exe", ["/NOLOGO", "/SUBSYSTEM:WINDOWS", fresh], options)
     execFileSync(join(cwd, "icon-win.exe"), [fresh, artwork], options)
     renameSync(fresh, binary)
   } finally {

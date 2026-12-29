@@ -231,6 +231,7 @@ function checkPE(bytes) {
     optional + size <= bytes.length &&
     bytes.readUInt16LE(optional) === 0x20b
   if (!validOptional) throw new Error("Invalid PE32+ header")
+  if (bytes.readUInt16LE(optional + 68) !== 2) throw new Error("Expected the Windows GUI subsystem")
   checkPESections(bytes, optional + size, count, bytes.readUInt32LE(optional + 16))
 }
 

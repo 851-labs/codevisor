@@ -9,7 +9,7 @@ Download the Mac or Windows archive on the [Blood preview release](https://githu
 - On Apple silicon, unzip and open **Codevisor Blood**. Requires macOS 15 or newer.
 - On x64 Windows, extract the whole ZIP, then launch **Codevisor Blood.exe**. This build is unsigned. Install the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) if required.
 
-Send **tests** to the sample project and expand the simulated activity. Send **stream** to see words arrive progressively. In the preview, use **Stop** to interrupt a reply while keeping your next draft. Choose **+** to attach a sample photo or text file. Pick Photos twice for a sunset and a moonlit scene. Click either photo before or after Send to zoom and page between them. Samples stay in memory, with no file picker or upload. Try both local models in New Chat, open a thread under Bots, or choose **UI Playground** from the sidebar or command palette. The model and reasoning choices demonstrate the controls. Replies are scripted. To try the same entry point from source, run `node apps/blood/dev.mjs preview --dev`. See [building and publishing a preview](ci/README.md) for the release checks, limitations and SHA-256 verification.
+Send **tests** to the sample project and expand the simulated activity. Send **stream** to see words arrive progressively. In the preview, use **Stop** to interrupt a reply while keeping your next draft. Send **Swift** to the Theme Switcher chat to compare the highlighted code block with its read-only `Theme.swift` file. Choose **+** to attach a sample photo or text file. Pick Photos twice for a sunset and a moonlit scene. Click either photo before or after Send to zoom and page between them. Samples stay in memory, with no file picker or upload. Try both local models in New Chat, open a thread under Bots, or choose **UI Playground** from the sidebar or command palette. The model and reasoning choices demonstrate the controls. Replies are scripted. To try the same entry point from source, run `node apps/blood/dev.mjs preview --dev`. See [building and publishing a preview](ci/README.md) for the release checks, limitations and SHA-256 verification.
 
 See the [motion reference](motion/README.md) for the Swift timings and interaction states used for comparison.
 
@@ -38,7 +38,7 @@ Build from the full checkout. The macOS and Linux builds also use `cc`, a C++17 
 node apps/blood/dev.mjs run
 ```
 
-On Windows, use a Visual Studio 2022 x64 Developer PowerShell with the Windows SDK, MSVC, LLVM clang and Node 24 on PATH. Set `BLOOD_BIN` to the full path of `blood.exe` and run the following from the checkout root.
+On Windows, use a Visual Studio 2022 or newer x64 Developer PowerShell with the Windows SDK, MSVC, LLVM 18 or newer (`clang` and `clang++`), `lib.exe`, `editbin.exe` and Node 24 on PATH. Set `BLOOD_BIN` to the full path of `blood.exe` and run the following from the checkout root.
 
 ```powershell
 $env:BLOOD_CPU = "x86-64"
@@ -48,7 +48,7 @@ node apps/blood/dev.mjs build
 node apps/blood/dev.mjs run --no-build
 ```
 
-Windows uses a standard titlebar and displays Ctrl and Alt shortcuts. The Windows client currently falls back to plain code blocks. To check an offline launch on an unlocked test desktop, run `powershell.exe -NoProfile -File apps/blood/windows-smoke.ps1 -Settings -OutputDirectory "$env:TEMP\blood-smoke-01"` with a new output folder. It types a sample draft, filters commands, toggles the sidebar, checks the titlebar hit target and captures only the test windows.
+Windows uses a standard titlebar and displays Ctrl and Alt shortcuts. The Windows build links the same native syntax libraries as macOS. To check an offline launch on an unlocked test desktop, run `powershell.exe -NoProfile -File apps/blood/windows-smoke.ps1 -Settings -OutputDirectory "$env:TEMP\blood-smoke-01"` with a new output folder. It types a sample draft, filters commands, toggles the sidebar, checks the titlebar hit target and captures only the test windows.
 
 The Blood 0.0.24 dependency verifier rejects Windows SDK compiler intrinsics. The Windows build and test commands stage a temporary local workspace with the 11 locked packages. They check the compiler version, lockfile and SHA-256 digest of the complete SDK tree before allowing native code to compile. Blood treats local packages as trusted and does not enforce the external callback allowlist in this workspace. For `test`, the temporary workspace omits the upstream SDK’s private test batches and their unlocked `verify` test dependency. All Codevisor tests remain included. Review any dependency change before updating the pinned digests in `windows-build.mjs`. The shared package cache and checked-in manifest remain unchanged.
 
@@ -167,7 +167,7 @@ In a file, press ⌃G or choose Go to Line… from File Actions or the command p
 
 Source files open with line numbers visible and wrapping off. Scroll horizontally or use Shift with the mouse wheel to see the rest of a line. The gutter stays fixed. Choose Wrap Lines or Show Line Numbers from File Actions or ⌘K. Blood remembers these choices for each open file. The caret stays on the same screen row when space permits. If you have scrolled away from it, the first visible source line stays in view.
 
-Use the eye button to switch a Markdown file between source and a formatted preview. On macOS and Linux, the source editor colors the current draft using the same 22 languages, queries and GitHub light and dark themes as Swift. Unsupported formats and the Windows build use the simpler source view, which still highlights Markdown headings and links. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
+Use the eye button to switch a Markdown file between source and a formatted preview. On macOS, Windows and Linux, the source editor colors the current draft using the same 22 languages, queries and GitHub light and dark themes as Swift. Unsupported formats use the simpler source view, which still highlights Markdown headings and links. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
 
 In the macOS worktree app, use the eye button on an HTML or HTM file to preview your current draft in WebKit. Each file keeps its own page while you switch panes, float, resize or dock it. Static text, basic inline CSS, disclosures and jumps to headings within the page work. Scripts, forms, images, external links and other resources are disabled. Find returns to the editor. Other platforms and headless frames show HTML source.
 

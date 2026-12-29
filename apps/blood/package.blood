@@ -17,6 +17,6 @@ Package {
             c_sources: ["appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c"]
             libs: ["codevisor_syntax", "codevisor_grammars", "stdc++"]
         }
-        windows: Link { c_sources: ["appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c", "syntax_windows.c"], libs: ["advapi32", "user32"] }
+        windows: Link { c_sources: ["appearance.c", "file_actions.c", "gestures.c", "settings_host.c", "html_preview.c"], libs: ["codevisor_syntax", "codevisor_grammars", "advapi32", "user32"] }
     } }
 }

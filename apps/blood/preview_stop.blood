@@ -35,6 +35,10 @@ fn finish_preview_stop(mut room: PreviewRoom, mut s: State, now: u64) -> bool {
     if s.reader.reply is .Some(current) && current.cursor >= page.cursor { return false }
     s.reader.reply = .Some(move page)
     s.reader.scheduled = false
+    if s.reader.pending {
+        s.reader.superseded = true
+        s.reader.refresh = true
+    }
     if s.find.open { s.find.dirty = true }
     true
 }

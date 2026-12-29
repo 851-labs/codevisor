@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process"
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { basename, delimiter, join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { frameEnvironment } from "../desktop/dev-settings.mjs"
 import { filePalette, harnessArt, pageArt } from "./artwork.mjs"
+import { buildSyntax, nativeBuildEnv } from "./build-syntax.mjs"
 import { developmentBundleId, parseBuildArgs, testClient } from "./dev-build.mjs"
 import { generalPreferences } from "./general-preferences.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
@@ -58,12 +59,7 @@ const repo = resolve(cwd, "../..")
 const output = join(repo, "tmp/blood", build.directory)
 
 function compile(args, libraries = []) {
-  const env = libraries.length
-    ? {
-        ...process.env,
-        LIBRARY_PATH: [...libraries, process.env.LIBRARY_PATH].filter(Boolean).join(delimiter)
-      }
-    : process.env
+  const env = nativeBuildEnv(libraries)
   const invoke = (directory) => spawnSync(tool, args, { cwd: directory, stdio: "inherit", env })
   const native = args[1] === "build" || args[1] === "test"
   const child =
@@ -98,8 +94,7 @@ function executable() {
   return join(contents, "MacOS", "Codevisor Blood")
 }
 
-async function prepareSyntax() {
-  const { buildSyntax } = await import("./build-syntax.mjs")
+function prepareSyntax() {
   return buildSyntax(output, tool)
 }
 
@@ -112,7 +107,11 @@ if (command === "test") {
   const binary = executable()
   if (!values["no-build"]) {
     const libraries = await prepareSyntax()
-    compile([...build.args, "-o", binary], libraries)
+    const compileTo = (path) => compile([...build.args, "-o", path], libraries)
+    if (preview && process.platform === "win32") {
+      const { buildWindowsPreview } = await import("./ci/icon.mjs")
+      buildWindowsPreview(binary, compileTo)
+    } else compileTo(binary)
     const { syntaxNotices } = await import("../desktop/syntax/grammars.mjs")
     const resources =
       process.platform === "darwin"
@@ -121,10 +120,6 @@ if (command === "test") {
     mkdirSync(resources, { recursive: true })
     if (process.platform === "darwin")
       copyFileSync(join(cwd, "brand/Preview.icns"), join(resources, "Preview.icns"))
-    if (preview && process.platform === "win32") {
-      const { installIcon } = await import("./ci/icon.mjs")
-      installIcon(binary)
-    }
     const extra = readFileSync(join(cwd, "syntax-credits.txt"))
     writeFileSync(join(resources, "ThirdPartyNotices.txt"), Buffer.concat([syntaxNotices(), extra]))
   } else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
