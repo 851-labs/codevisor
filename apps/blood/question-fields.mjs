@@ -64,6 +64,8 @@ const products =
 const pairs =
   /\b(?:ci\/cd|ui\/ux|a\/b|i\/o|ios\/android|ios\/macos|client\/server|rest\/graphql|js\/ts|html\/css|[cf]#\/\.net|auth\/jwt|c\/c\+\+)(?!\w)|(?<= )\/(?= )/gi
 const underscore = /(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}])/gu
+const developerTerm =
+  /(?<![^\s(“‘"'])(?:(?:package|tsconfig)\.json|http\/2|tcp\/ip|--format=(?:json|yaml|csv|text))(?=$|[\s,;!?)”’"']|[.:](?=$|\s))/giu
 const invisible = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u
 const personal = /\b(?:ssn|social[\s_-]*security[\s_-]*(?:number|no)|\d{3}[- ]\d{2}[- ]\d{4})\b/i
 const sensitive = [
@@ -104,7 +106,7 @@ export function providerId(value) {
 }
 
 export function optionalText(value, limit) {
-  return value === undefined || value === "" || plainText(value, limit)
+  return value === undefined || value === "" || questionText(value, limit)
 }
 
 function foldText(text) {
@@ -112,6 +114,14 @@ function foldText(text) {
 }
 
 export function plainText(value, limit, multiline = false) {
+  return displayText(value, limit, multiline, false)
+}
+
+export function questionText(value, limit, multiline = false) {
+  return displayText(value, limit, multiline, true)
+}
+
+function displayText(value, limit, multiline, question) {
   if (typeof value !== "string" || !value || value.length > limit) return false
   if (Buffer.byteLength(value) > limit || value !== value.trim() || hasHiddenTag(value))
     return false
@@ -120,12 +130,15 @@ export function plainText(value, limit, multiline = false) {
 
   const original = value.normalize("NFKC")
   if (markup.test(original) || opaque.test(original) || metadata.test(original)) return false
-  const syntax = original
+  const literal = question
+    ? original.replace(developerTerm, (term) => term.replace(/[./=]/g, " "))
+    : original
+  const syntax = literal
     .replace(pairs, "pair")
     .replace(products, "product")
     .replace(underscore, " ")
   if (!plain.test(syntax) || !/[\p{L}\p{N}]/u.test(original)) return false
-  const text = original.replace(products, "product").replace(underscore, " ")
+  const text = literal.replace(products, "product").replace(underscore, " ")
   const words = foldText(text)
   if (auth.test(words.replace(design, "")) && (multiline || !authLabel.test(words))) return false
   return !unsafeDisplay.some((pattern) => pattern.test(words))

@@ -1,7 +1,13 @@
 import { isDeepStrictEqual, types } from "node:util"
 
 import { codexAsync } from "./question-async.mjs"
-import { identifier, optionalText, plainText, providerId, publicText } from "./question-fields.mjs"
+import {
+  identifier,
+  optionalText,
+  questionText,
+  providerId,
+  publicText
+} from "./question-fields.mjs"
 import { isMessageUuid } from "./quote-tags.mjs"
 
 const maxQuestions = 16
@@ -330,7 +336,7 @@ function validQuestions(questions) {
     if (spec.multiSelect !== undefined && spec.multiSelect !== true) return false
     if (typeof spec.allowsOther !== "boolean" || !validOptions(spec)) return false
     if (!optionalText(spec.header, maxTitleBytes)) return false
-    if (!plainText(spec.question, maxTextBytes, true)) return false
+    if (!questionText(spec.question, maxTextBytes, true)) return false
     ids.add(spec.id)
   }
   return true
@@ -341,7 +347,7 @@ function validOptions({ options, allowsOther }) {
   const labels = new Set()
   for (const option of options) {
     if (!record(option, optionFields)) return false
-    if (!plainText(option.label, maxTitleBytes)) return false
+    if (!questionText(option.label, maxTitleBytes)) return false
     if (!optionalText(option.description, maxHintBytes)) return false
     const label = option.label.normalize("NFKC").replace(/\s+/gu, " ").toLowerCase()
     if (labels.has(label) || (allowsOther && label === "other")) return false
@@ -387,7 +393,7 @@ function selectedLabels(spec, { options, other }) {
   const typed = other.trim()
   if (!typed || Buffer.byteLength(typed) > maxTextBytes) return undefined
   const words = typed.replace(/\p{RGI_Emoji}/gv, "").trim()
-  if (words && !plainText(words, maxTextBytes, true)) return undefined
+  if (words && !questionText(words, maxTextBytes, true)) return undefined
   return [...labels, typed]
 }
 

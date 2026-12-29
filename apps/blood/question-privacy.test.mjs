@@ -89,6 +89,32 @@ test("Claude keeps original increasing indices when filtering invalid prompt ent
   refuses(page, (next) => changeSpec(next, { id: "question_1" }, 1), "reversed order")
 })
 
+test("developer questions preserve literal file names, protocol names and options", () => {
+  const page = detail([
+    {
+      ...choice("project_format"),
+      header: "package.json",
+      question: "Use HTTP/2 or TCP/IP?",
+      options: [{ label: "--format=json", description: "Edit tsconfig.json." }, { label: "Skip" }]
+    }
+  ])
+  const offer = projectQuestion(page)
+  assert.deepEqual(offer.wire.questions[0], {
+    header: "package.json",
+    question: "Use HTTP/2 or TCP/IP?",
+    multi_select: false,
+    allows_other: true,
+    options: [
+      { label: "--format=json", hint: "Edit tsconfig.json." },
+      { label: "Skip", hint: "" }
+    ]
+  })
+  assert.doesNotMatch(JSON.stringify(offer.wire), /project_format/)
+  assert.deepEqual(offer.answer(page, submit(pick(0, 0))).body.answers, {
+    project_format: { answers: ["--format=json"] }
+  })
+})
+
 test("timed Codex questions keep provider keys and permit programming terms without exposing routing", () => {
   const labels = [
     "Node.js",
@@ -344,6 +370,15 @@ test("technical labels do not admit credential requests, approvals, hidden data 
     "MCP server",
     "codevisor_event",
     "Node.js.example.test",
+    "package.json.example.test",
+    "/tmp/package.json",
+    "tsconfig.json:443",
+    "package.json/secret",
+    "--token=value",
+    "--format=json.token",
+    "--format=json.example",
+    "HTTP/2/private",
+    "Can I edit package.json?",
     "host.test",
     "C# [Guide](target)",
     "/tmp/file",
