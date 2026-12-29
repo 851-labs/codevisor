@@ -120,9 +120,12 @@ an Actions secret, because CI signs with it.
 
 ## Private iPhone builds
 
-iOS Distribution defaults to off. Apply migration `0009_ios_release` and deploy
-both Cloud and realtime. Set `IOS_DISTRIBUTION_ENABLED=1` on Cloud to accept
-signed-in machine uploads. Use a public HTTPS origin in `PUBLIC_BASE_URL`,
+Codevisor Cloud accepts uploads from authenticated Macs. The Mac app keeps
+iOS Distribution off by default.
+
+For self-hosted deployments, apply migration `0009_ios_release` and deploy
+both Cloud and realtime. Set `IOS_DISTRIBUTION_ENABLED=1` on Cloud to enable
+uploads. Use a public HTTPS origin in `PUBLIC_BASE_URL`,
 the existing archive bucket and the scheduled cleanup worker. Keep request
 paths under `/ios-install/` out of logs and analytics. They contain the download
 key. Local HTTP development servers cannot deliver an iOS installation.

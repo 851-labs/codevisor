@@ -13,6 +13,7 @@ REALTIME_URL = "https://cloud.codevisor.dev"
 TRUSTED_PROXY = "cloudflare"
 DATABASE_POOL_MAX = "4"
 SCHEDULED_WORK = "on"
+IOS_DISTRIBUTION_ENABLED = "1"
 
 [http_service]
 internal_port = 8080
