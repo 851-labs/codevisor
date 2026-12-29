@@ -36,6 +36,9 @@ fn preview_launch() -> Launch {
 }
 
 fn preview_reply(mut room: PreviewRoom, route: str, now: u64) -> Reply {
+    if route.starts_with("@answer:") {
+        return preview_answer_request(mut room, route) ?? Reply { route: "@answer", ok: false, reason: "rejected" }
+    }
     if route.starts_with("@send:") {
         return preview_send(mut room, route, now) ?? Reply { route: "@send", ok: false }
     }

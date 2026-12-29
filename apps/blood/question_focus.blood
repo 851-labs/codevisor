@@ -1,0 +1,74 @@
+namespace codevisor
+
+@derive(Copy)
+struct QuestionFocus {
+    seen: ui.Id = ui.Id.none()
+    last: ui.Id = ui.Id.none()
+    height: f32 = 0.0
+}
+
+fn question_contains(card: ui.Id, item: PromptQuestionItem, focus: ui.Id) -> bool {
+    let choices = card.child("choices")
+    if focus == choices.child("input") || focus == choices.child("other") { return true }
+    for i in 0..item.options.len() {
+        if focus == choices.child("option-${i}") { return true }
+    }
+    let footer = card.child("footer")
+    focus == footer.child("cancel") || focus == footer.child("submit") ||
+        focus == footer.child("next").child("button") || focus == footer.child("back").child("button")
+}
+
+fn question_destination(mut anchor: QuestionFocus, s: State, mut scene: ui.Scene<Msg>, history: ui.Id,
+                        port: ui.Rect, y: f32, target_y: f32, bottom: f32) -> Option<f32> {
+    let .Some(page) = s.reader.reply else { return .None }
+    if page.question is .None || page.route != s.reader.wanted || !page.ok {
+        anchor = QuestionFocus {}
+        return .None
+    }
+    if s.answer is .Some || s.menu != .Closed || s.drawer != .Closed || s.find.open || showing_picture(s) { return .None }
+    if s.closing is .Some || s.settings.prompt != .None || s.preediting || !s.sources.interaction.marked.is_empty() { return .None }
+    let .Some(i) = s.active_draft else { return .None }
+    let draft = s.drafts[i].question
+    let .Some(item) = draft.question() else { return .None }
+    if draft.locked || !page.question_status.is_empty() { return .None }
+    let identity = history.child(draft.request.ticket)
+    let card = question_card_id(history, draft)
+    let focus = scene.focused()
+    if anchor.seen != identity {
+        anchor.seen = identity
+        let field = s.drafts[i].field
+        if (focus == draft_id(.Some(i)) || focus == ui.Id.none()) && field.doc.len() == 0 && field.files.is_empty() &&
+            scene.eph.preedit_text().is_empty() && !s.jump_visible {
+            let first = if item.options.is_empty() { "other" } else { "option-0" }
+            let target = card.child("choices").child(first)
+            if scene.rect_of(target) is .Some && scene.eph.focus_to(target) {
+                focus = target
+                scene.invalidate()
+            }
+        }
+    }
+    if anchor.last == focus && anchor.height == port.h { return .None }
+    anchor.last = focus
+    anchor.height = port.h
+    if !question_contains(card, item, focus) { return .None }
+    let .Some(rect) = scene.rect_of(focus) else { return .None }
+    let padding = 8.0f32
+    let after = target_y - y
+    let box = rect
+    if scene.rect_of(card) is .Some(bounds) {
+        if bounds.h + 2.0 * padding <= port.h {
+            box = bounds
+        } else if focus == card.child("choices").child(if item.options.is_empty() { "other" } else { "option-0" }) &&
+            rect.bottom() - bounds.y + 2.0 * padding <= port.h {
+            box.y = bounds.y
+            box.h = rect.bottom() - bounds.y
+        }
+    }
+    if box.y - after - padding < port.y || box.h > port.h - 2.0 * padding {
+        return .Some(std.num.clamp(y + box.y - padding - port.y, 0.0, bottom))
+    }
+    if box.bottom() - after + padding > port.bottom() {
+        return .Some(std.num.clamp(y + box.bottom() + padding - port.bottom(), 0.0, bottom))
+    }
+    .None
+}

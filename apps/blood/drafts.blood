@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct ChatDraft {
+    question: QuestionDraft = QuestionDraft {}
     route: str
     workspace: str = ""
     bot_scope: str = ""
@@ -55,6 +56,7 @@ fn edit_draft(mut s: State, target: Option<u64>, change: ui.FieldChange) {
     if !editable(s, target, change.basis) { return }
     if target is .Some(i) {
         s.drafts[i].field.change(change)
+        if !s.drafts[i].question.request.ticket.is_empty() { s.drafts[i].question.revision += 1 }
     } else {
         s.draft.change(change)
     }

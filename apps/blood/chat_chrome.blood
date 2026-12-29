@@ -21,7 +21,7 @@ fn tile_has_chat(s: State, reader: Reader) -> bool {
     let .Some(page) = reader.reply else { return reader.wanted == s.reader.wanted && accepted_launch(s) is .Some }
     if !page.ok || reader.blank is .Some || reader.wanted != page.route { return false }
     let .Some(i) = pane_draft(s, page.route) else { return false }
-    !page.lines.is_empty() || page.following || s.drafts[i].delivery is .Some
+    !page.lines.is_empty() || page.updating() || s.drafts[i].delivery is .Some
 }
 
 fn shield_chat(mut v: ui.View<Msg>, generation: u64) {

@@ -310,6 +310,7 @@ async function responseParts(route, open, callbacks) {
   if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
   if (key === "@stage") return jsonReply(await selection(route, files), failure)
 
+  if (key === "@answer") return jsonReply(await answerQuestion(route, callbacks.answer), failure)
   if (key === "@send") return jsonReply(await submission(route, callbacks.submit), failure)
   if (key === "@launch") return jsonReply(await opening(route, callbacks.start), failure)
   if (key === "@bot-form") return formReply(route, key, callbacks.botForm)
@@ -320,6 +321,26 @@ async function responseParts(route, open, callbacks) {
   if (!openRoute(route)) return undefined
   const reply = await Promise.resolve(open(route)).catch(() => ({ route, ok: false, lines: [] }))
   return jsonReply(reply, { route, ok: false })
+}
+
+async function answerQuestion(line, answer) {
+  const route = "@answer"
+  const failure = { route, ok: false, reason: "rejected" }
+  const payload = line.slice(route.length + 1)
+  if (!answer || Buffer.byteLength(payload) > 32 * 1024) return failure
+  let input
+  try {
+    input = JSON.parse(payload)
+  } catch {
+    return failure
+  }
+  try {
+    const result = await answer(input)
+    if (result?.route === route && result.ok === true) return { route, ok: true }
+    if (result?.ok === false && ["gone", "rejected"].includes(result.reason))
+      return { ...failure, reason: result.reason }
+  } catch {}
+  return { ...failure, reason: "uncertain" }
 }
 
 async function changeReply(route, key, change) {

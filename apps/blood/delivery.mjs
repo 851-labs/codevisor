@@ -166,6 +166,12 @@ export class Delivery {
     const summary = membership?.summary
     const working = summary?.sidebarState === "inProgress" || summary?.workingStartedAt != null
     if (working) return true
+    if (
+      summary?.sidebarState === "waitingForUser" &&
+      summary.actionRequiredKind === "question" &&
+      !page.pendingQuestion
+    )
+      return true
     if (this.#latest.get(route.id)?.body) return false
     return waitingForAgent(route, membership, navigation, page)
   }

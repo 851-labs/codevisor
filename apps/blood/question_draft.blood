@@ -1,0 +1,281 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct PromptQuestion {
+    ticket: str
+    continuation: str = ""
+    growing: bool = false
+    message: str
+    questions: Vec<PromptQuestionItem>
+}
+
+@derive(std.Json, Eq) struct PromptQuestionItem {
+    header: str
+    question: str
+    multi_select: bool
+    allows_other: bool
+    options: Vec<PromptQuestionOption>
+}
+
+@derive(std.Json, Eq) struct PromptQuestionOption {
+    label: str
+    hint: str
+}
+
+struct QuestionDraft {
+    request: PromptQuestion = PromptQuestion { ticket: "", message: "", questions: [] }
+    page: u64 = 0
+    is_paging_forward: bool = true
+    revision: u64 = 0
+    notice: str = ""
+    locked: bool = false
+    delivered: bool = false
+    selections: Vec<QuestionSelection> = []
+}
+
+struct QuestionSelection {
+    options: Vec<bool>
+    other: bool = false
+    text: str = ""
+}
+
+priv const QUESTION_PAGE_LIMIT: u64 = 16
+priv const QUESTION_OPTION_LIMIT: u64 = 32
+priv const QUESTION_TEXT_BYTES: u64 = 4096
+priv const QUESTION_PAYLOAD_BYTES: u64 = 32_768
+
+fn QuestionDraft.new(request: PromptQuestion) -> QuestionDraft {
+    if !valid_question_request(request) { return QuestionDraft {} }
+    let selections = Vec.new<QuestionSelection>()
+    for item in request.questions {
+        selections.push(QuestionSelection { options: Vec.filled<bool>(item.options.len(), false) })
+    }
+    QuestionDraft { request: request.clone(), selections: move selections }
+}
+
+fn QuestionDraft.sync(mut draft: QuestionDraft, request: PromptQuestion) {
+    if draft.request.ticket == request.ticket && draft.request == request { return }
+    let next = QuestionDraft.new(request)
+    if draft.continues_with(next.request) {
+        for i in 0..draft.page_count() {
+            next.selections[i] = draft.selections[i].clone()
+        }
+        next.page = draft.page
+        if draft.locked { next.notice = "Your answer wasn’t sent. Review your choices and try again." }
+    }
+    draft = move next
+}
+
+priv fn QuestionDraft.continues_with(draft: QuestionDraft, request: PromptQuestion) -> bool {
+    let old = draft.request
+    if old.ticket.is_empty() || request.continuation.is_empty() || request.ticket == old.ticket { return false }
+    if old.ticket != request.continuation && old.continuation != request.continuation { return false }
+    if old.growing != request.growing { return false }
+    if old.questions.len() > request.questions.len() || old.message != request.message { return false }
+    for i in 0..old.questions.len() {
+        if old.questions[i] != request.questions[i] { return false }
+    }
+    true
+}
+
+fn QuestionDraft.unsaved(draft: QuestionDraft) -> bool {
+    if draft.delivered { return false }
+    for selection in draft.selections {
+        if selection.options.contains(true) || !selection.text.is_empty() { return true }
+    }
+    false
+}
+
+fn QuestionDraft.question(draft: QuestionDraft) -> Option<view PromptQuestionItem> from { draft } {
+    draft.request.questions.get_view(draft.page)
+}
+
+fn QuestionDraft.page_count(draft: QuestionDraft) -> u64 { draft.request.questions.len() }
+
+fn QuestionDraft.is_last_page(draft: QuestionDraft) -> bool {
+    draft.page < draft.page_count() && draft.page + 1 == draft.page_count()
+}
+
+fn QuestionDraft.is_selected(draft: QuestionDraft, page: u64, option: u64) -> bool {
+    if page >= draft.selections.len() { return false }
+    let selected = draft.selections[page].options
+    option < selected.len() && selected[option]
+}
+
+fn QuestionDraft.is_other_selected(draft: QuestionDraft, page: u64) -> bool {
+    page < draft.selections.len() && draft.selections[page].other
+}
+
+fn QuestionDraft.typed_answer(draft: QuestionDraft, page: u64) -> view str from { draft } {
+    if !draft.is_other_selected(page) { return "" }
+    draft.selections[page].text
+}
+
+fn QuestionDraft.ordered_labels(draft: QuestionDraft, page: u64) -> Vec<str> {
+    let labels = Vec.new<str>()
+    if page >= draft.page_count() { return move labels }
+    let options = draft.request.questions[page].options
+    for i in 0..options.len() {
+        if draft.is_selected(page, i) { labels.push(options[i].label.clone()) }
+    }
+    let typed = trimmed_other(draft.typed_answer(page))
+    if !typed.is_empty() { labels.push(move typed) }
+    move labels
+}
+
+fn QuestionDraft.move_by(mut draft: QuestionDraft, ticket: str, page: u64, delta: i64) {
+    if !draft.current(ticket, page) { return }
+    if delta < -page.to_i64() || delta >= (draft.page_count() - page).to_i64() || delta == 0 { return }
+    draft.page = (page.to_i64() + delta).to_u64()
+    draft.is_paging_forward = delta > 0
+}
+
+fn QuestionDraft.toggle(mut draft: QuestionDraft, ticket: str, page: u64, option: u64) {
+    if !draft.current(ticket, page) { return }
+    let item = draft.request.questions[page]
+    if option >= item.options.len() { return }
+    let selected = !draft.is_selected(page, option)
+    if !item.multi_select { draft.selections[page].clear() }
+    draft.selections[page].options[option] = selected
+}
+
+fn QuestionDraft.advances_after_picking(draft: QuestionDraft, ticket: str, page: u64, option: u64) -> bool {
+    if !draft.current(ticket, page) || draft.is_last_page() { return false }
+    !draft.request.questions[page].multi_select && draft.is_selected(page, option)
+}
+
+fn QuestionDraft.toggle_other(mut draft: QuestionDraft, ticket: str, page: u64) {
+    if !draft.current(ticket, page) { return }
+    let item = draft.request.questions[page]
+    if !item.allows_other { return }
+    let selected = !draft.is_other_selected(page)
+    if !item.multi_select { draft.selections[page].clear() }
+    draft.selections[page].other = selected
+    if !selected { draft.selections[page].text = "" }
+}
+
+fn QuestionDraft.set_typed_answer(mut draft: QuestionDraft, ticket: str, page: u64, text: str) {
+    if !draft.current(ticket, page) || !draft.is_other_selected(page) { return }
+    draft.selections[page].text = text.clone()
+}
+
+fn QuestionDraft.is_submittable(draft: QuestionDraft) -> bool {
+    draft.submit(draft.request.ticket, draft.page) is .Some
+}
+
+fn QuestionDraft.submit(draft: QuestionDraft, ticket: str, page: u64) -> Option<str> {
+    if !draft.current(ticket, page) { return .None }
+    let answers = Vec.new<QuestionAnswer>()
+    for i in 0..draft.page_count() {
+        let selection = draft.selections[i]
+        if !selection.other && !selection.options.contains(true) { continue }
+        let typed = trimmed_other(draft.typed_answer(i))
+        if selection.other && (typed.is_empty() || typed.len() > QUESTION_TEXT_BYTES) { return .None }
+        answers.push(QuestionAnswer { question: i, options: selection.indices(), other: move typed })
+    }
+    if answers.is_empty() { return .None }
+    let payload = QuestionSubmission { ticket: ticket.clone(), outcome: "answered", answers: move answers }
+    payload.encoded()
+}
+
+fn QuestionDraft.cancel(draft: QuestionDraft, ticket: str, page: u64) -> Option<str> {
+    if !draft.current(ticket, page) { return .None }
+    let payload = QuestionSubmission { ticket: ticket.clone(), outcome: "cancelled" }
+    payload.encoded()
+}
+
+@derive(std.Json) priv struct QuestionSubmission {
+    ticket: str
+    outcome: str
+    @std.Json(omit_empty) answers: Vec<QuestionAnswer> = []
+}
+
+@derive(std.Json) priv struct QuestionAnswer {
+    question: u64
+    options: Vec<u64>
+    @std.Json(omit_empty) other: str = ""
+}
+
+priv fn valid_question_request(request: PromptQuestion) -> bool {
+    if request.ticket.is_empty() || request.ticket.len() > 1024 || std.text.trim(request.ticket) != request.ticket { return false }
+    if request.questions.is_empty() || request.questions.len() > QUESTION_PAGE_LIMIT { return false }
+    for item in request.questions {
+        if item.options.is_empty() && !item.allows_other { return false }
+        if item.options.len() > QUESTION_OPTION_LIMIT || std.text.trim(item.question).is_empty() { return false }
+        for option in item.options {
+            if std.text.trim(option.label).is_empty() { return false }
+        }
+    }
+    true
+}
+
+fn QuestionDraft.current(draft: QuestionDraft, ticket: str, page: u64) -> bool {
+    ticket == draft.request.ticket && page == draft.page && page < draft.page_count()
+}
+
+priv fn QuestionSelection.clear(mut selection: QuestionSelection) {
+    for i in 0..selection.options.len() { selection.options[i] = false }
+    selection.other = false
+    selection.text = ""
+}
+
+priv fn QuestionSelection.indices(selection: QuestionSelection) -> Vec<u64> {
+    let options = Vec.new<u64>()
+    for i in 0..selection.options.len() {
+        if selection.options[i] { options.push(i) }
+    }
+    move options
+}
+
+priv fn trimmed_other(text: str) -> str {
+    let first = text.len()
+    let end = 0u64
+    let at = 0u64
+    while at < text.len() {
+        let scalar = std.text.decode_char(text, at)
+        if !std.text.is_whitespace(scalar.c) && scalar.c != 0xfeff {
+            if end == 0 { first = at }
+            end = at + scalar.len
+        }
+        at += scalar.len
+    }
+    if end == 0 { return "" }
+    text[first..end].clone()
+}
+
+fn preview_answer_request(mut room: PreviewRoom, route: str) -> Reply fails { std.json.Bad } {
+    let failed = Reply { route: "@answer", ok: false, reason: "rejected" }
+    let prefix = "@answer:"
+    if !route.starts_with(prefix) || route.len() > prefix.len() + QUESTION_PAYLOAD_BYTES { return move failed }
+    let payload = route[prefix.len()..route.len()]
+    let submission = std.json.decode<QuestionSubmission>(payload)?
+    for i in 0..room.chats.len() {
+        if !room.chats[i].asking { continue }
+        let request = sample_question(room.chats[i])
+        if request.ticket != submission.ticket { continue }
+        let draft = QuestionDraft.new(request)
+        let cancel = submission.outcome == "cancelled"
+        for entry in submission.answers {
+            let page = entry.question
+            if page >= draft.page_count() { return move failed }
+            draft.page = page
+            for option in entry.options { draft.toggle(request.ticket, page, option) }
+            if !entry.other.is_empty() {
+                draft.toggle_other(request.ticket, page)
+                draft.set_typed_answer(request.ticket, page, entry.other)
+            }
+        }
+        let encoded = if cancel { draft.cancel(request.ticket, draft.page) } else { draft.submit(request.ticket, draft.page) }
+        if encoded is .None || encoded != .Some(payload.clone()) { return move failed }
+        let .Some(summary) = sample_answer(draft, cancel) else { return move failed }
+        room.chats[i].asking = false
+        room.chats[i].respond(move summary, false)
+        return Reply { route: "@answer", ok: true }
+    }
+    Reply { route: "@answer", ok: false, reason: "gone" }
+}
+
+priv fn QuestionSubmission.encoded(submission: QuestionSubmission) -> Option<str> {
+    let payload = std.json.encode<QuestionSubmission>(submission)
+    if payload.len() > QUESTION_PAYLOAD_BYTES { return .None }
+    .Some(move payload)
+}

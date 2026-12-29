@@ -9,6 +9,7 @@ struct PreviewChat {
     cursor: u64 = 0
     confirmed: str = ""
     pending: Option<PreviewTurn> = .None
+    asking: bool = false
 }
 
 @derive(Copy) struct PreviewTurn { sent: u64, phase: PreviewPhase }
@@ -56,6 +57,7 @@ fn PreviewTurn.duration_ms(turn: PreviewTurn) -> u64 {
 
 fn PreviewChat.page_cursor(chat: PreviewChat) -> u64 {
     let base = chat.cursor * (PREVIEW_GUIDE.len() + 1)
+    if chat.asking { return base + 1 }
     let .Some(turn) = chat.pending else { return base }
     match turn.phase {
         .Testing => base + 1
@@ -70,6 +72,7 @@ fn PreviewChat.page(chat: PreviewChat) -> Reply {
         lines: chat.lines.clone(), cursor: chat.page_cursor(), confirmed: chat.confirmed.clone()
         following: chat.pending is .Some, ticket: chat.ticket()
     }
+    if chat.asking { page.question = .Some(sample_question(chat)) }
     if chat.pending is .Some(turn) { chat.show_progress(mut page, turn.phase) }
     for file in chat.home.files() {
         page.links.push(FileLink { href: file.title.clone(), tab: file.clone() })
@@ -87,7 +90,7 @@ fn PreviewChat.accept(mut chat: PreviewChat, send: Submission, now: u64, move fi
         }
         return true
     }
-    if send.retry || send.ticket != chat.ticket() { return false }
+    if chat.asking || send.retry || send.ticket != chat.ticket() { return false }
     chat.submit(send.ticket, send.text, now, move files)
     true
 }
@@ -117,6 +120,11 @@ fn PreviewChat.advance(mut chat: PreviewChat, now: u64) {
         .WaitingForTests | .Testing => chat.respond(test_example(), true)
         .Ordinary => {
             let text = chat.lines[chat.lines.len() - 1].text
+            if std.text.trim(text) == "question" {
+                chat.pending = .None
+                chat.asking = true
+                return
+            }
             let answer = preview_answer(text, chat.home.example, chat.cursor)
             chat.respond(move answer, false)
         }
@@ -170,7 +178,7 @@ priv fn preview_guide(chunks: u64) -> str {
 }
 
 priv fn PreviewChat.ticket(chat: PreviewChat) -> str {
-    if chat.pending is .Some { return "" }
+    if chat.pending is .Some || chat.asking { return "" }
     "send-${chat.index}-${chat.cursor}"
 }
 
@@ -193,7 +201,7 @@ priv fn PreviewChat.answer_line(chat: PreviewChat, answer: str, streaming: bool)
     }
 }
 
-priv fn PreviewChat.respond(mut chat: PreviewChat, move answer: str, activity: bool) {
+fn PreviewChat.respond(mut chat: PreviewChat, move answer: str, activity: bool) {
     let line = chat.answer_line(answer, false)
     if activity { preview_disclosure(mut line) }
     chat.cursor += 1
@@ -250,7 +258,7 @@ fn preview_source(name: str) -> str {
 
 priv fn theme_example() -> str {
     let code = theme_code()
-    "One enum covers all three choices. In [theme.blood](theme.blood), each branch of `match` gives the next theme.\n\n~~~blood\n${code}\n~~~\n\nOpen [theme_tests.blood](theme_tests.blood) to see the cycle in action, or send **tests** for a walkthrough. Messages stay in this window."
+    "One enum covers all three choices. In [theme.blood](theme.blood), each branch of `match` gives the next theme.\n\n~~~blood\n${code}\n~~~\n\nOpen [theme_tests.blood](theme_tests.blood) to see the cycle in action, or send **tests** for a walkthrough. Send **question** to try answering a few design choices. Messages stay in this window."
 }
 
 priv fn test_example() -> str {

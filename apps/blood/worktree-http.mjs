@@ -38,12 +38,20 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (!live) throw new Error("Read-only worktree")
     stop.signal.throwIfAborted()
     const prompt = method === "POST" && /^sessions\/[a-z0-9_-]+\/prompt$/i.test(path)
+    const answer =
+      method === "POST" && /^(sessions\/[a-z0-9_-]+)\/questions\/[^/?#]+\/answer$/i.exec(path)
     try {
+      if (answer && !validate) throw new Error("Question check required")
       await checkMachine()
       if (validate) {
-        if (!prompt) throw new Error("Invalid prompt path")
+        if (!prompt && !answer) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        const page = await read(record.port, path.slice(0, -"/prompt".length), undefined, signal)
+        const page = await read(
+          record.port,
+          answer ? answer[1] : path.slice(0, -"/prompt".length),
+          undefined,
+          signal
+        )
         validate(page)
         signal.throwIfAborted()
       }
@@ -67,7 +75,8 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       /^sessions\/[a-z0-9_-]+\/(?:read|unread)$/i.test(path)
     )
       allowed = [200]
-    else if (prompt || /^projects\/[a-z0-9_-]+\/worktree-setups$/i.test(path)) allowed = [202]
+    else if (answer || prompt || /^projects\/[a-z0-9_-]+\/worktree-setups$/i.test(path))
+      allowed = [202]
     if (prompt && response.status === 422 && body.attachments?.length) {
       const result = await readJson(response, 64 * 1024)
       await checkMachine()
@@ -82,7 +91,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       await response.body?.cancel()
       throw Object.assign(new Error("No worktree confirmation"), { status: response.status })
     }
-    const data = await readJson(response, prompt ? 64 * 1024 : 1024 * 1024)
+    const data = await readJson(response, prompt || answer ? 64 * 1024 : 1024 * 1024)
     await checkMachine()
     stop.signal.throwIfAborted()
     return data

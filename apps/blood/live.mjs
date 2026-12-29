@@ -4,6 +4,7 @@ import { verifiedSession } from "./conversation.mjs"
 import { Delivery } from "./delivery.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { Launcher } from "./launch.mjs"
+import { questionActions } from "./question-actions.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { assignProjectGroups } from "./sidebar-groups.mjs"
 
@@ -30,31 +31,32 @@ export function liveActions({
   post
 }) {
   const owners = new WeakMap()
+  async function check(route) {
+    if (routes.get(route.id) !== route) throw new Error("Chat closed")
+    const chat = "sessions/" + route.id
+    const [listing, page, queue] = await Promise.all([
+      get("navigation"),
+      get(chat),
+      get(chat + "/queue")
+    ])
+    if (routes.get(route.id) !== route) throw new Error("Chat closed")
+    const owner = owners.get(route)
+    if (owner) await sides.verify(owner.side, listing, owner.worktree)
+    verifyTab(route, projectNavigation(info, listing).routes.get(route.id))
+    const session = verifiedSession(route, page)
+    if (
+      session.archivedAt ||
+      session.isArchived ||
+      session.checkoutId !== route.checkout ||
+      session.cwd !== route.root ||
+      (owner && session.createdBy !== "user")
+    )
+      throw new Error("Chat moved")
+    return { navigation: listing, page, queue }
+  }
   const delivery = new Delivery({
     files,
-    async check(route) {
-      if (routes.get(route.id) !== route) throw new Error("Chat closed")
-      const chat = "sessions/" + route.id
-      const [listing, page, queue] = await Promise.all([
-        get("navigation"),
-        get(chat),
-        get(chat + "/queue")
-      ])
-      if (routes.get(route.id) !== route) throw new Error("Chat closed")
-      const owner = owners.get(route)
-      if (owner) await sides.verify(owner.side, listing, owner.worktree)
-      verifyTab(route, projectNavigation(info, listing).routes.get(route.id))
-      const session = verifiedSession(route, page)
-      if (
-        session.archivedAt ||
-        session.isArchived ||
-        session.checkoutId !== route.checkout ||
-        session.cwd !== route.root ||
-        (owner && session.createdBy !== "user")
-      )
-        throw new Error("Chat moved")
-      return { navigation: listing, page, queue }
-    },
+    check,
     post: (id, body, validate) => post("sessions/" + id + "/prompt", body, validate)
   })
   const server = info.id
@@ -173,5 +175,6 @@ export function liveActions({
     }
   })
   view.launch = launcher.ticket
-  return { delivery, archive: archive?.change, start: launcher.start.bind(launcher) }
+  const questions = questionActions({ routes, delivery, check, post })
+  return { delivery, questions, archive: archive?.change, start: launcher.start.bind(launcher) }
 }

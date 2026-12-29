@@ -20,6 +20,8 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    question: Option<PromptQuestion> = .None
+    question_status: str = ""
     side: Option<Tab> = .None
     updates: Option<UpdateReport> = .None
     server: Option<ServerPreferences> = .None

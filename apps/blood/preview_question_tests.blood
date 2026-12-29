@@ -1,0 +1,65 @@
+namespace codevisor
+
+test "Preview questions identify the chat and turn and explain each theme" {
+    let chat = question_preview_chat()
+    let request = sample_question(chat)
+    assert request.ticket == "question-7-42" && request.message.is_empty()
+    assert request.questions.len() == 3
+    let theme = request.questions[0]
+    assert theme.options.len() == 3 && theme.options[0].label == "System"
+    assert theme.options[1].label == "Light" && theme.options[2].label == "Dark"
+    for option in theme.options { assert !option.hint.is_empty() }
+    assert request.questions[2].options.is_empty()
+
+    chat.cursor += 1
+    assert sample_question(chat).ticket == "question-7-43"
+}
+
+test "Preview answers show the final theme, ordered checks and Unicode text" {
+    let request = sample_question(question_preview_chat())
+    let draft = QuestionDraft.new(request)
+    draft.toggle(request.ticket, 0, 0)
+    draft.toggle(request.ticket, 0, 2)
+    draft.move_by(request.ticket, 0, 1)
+    draft.toggle(request.ticket, 1, 2)
+    draft.toggle(request.ticket, 1, 0)
+    draft.toggle_other(request.ticket, 1)
+    draft.set_typed_answer(request.ticket, 1, "  触覚  ")
+    draft.move_by(request.ticket, 1, 1)
+    draft.toggle_other(request.ticket, 2)
+    draft.set_typed_answer(request.ticket, 2, "  Café 🌗  ")
+
+    let expected = "Theme — Dark · Checks — Keyboard navigation, Animation, 触覚 · Label — Café 🌗"
+    assert sample_answer(draft, false) is .Some(summary) && summary == expected
+}
+
+test "Preview answers omit skipped pages and allow a custom theme" {
+    let request = sample_question(question_preview_chat())
+    let draft = QuestionDraft.new(request)
+    draft.move_by(request.ticket, 0, 1)
+    draft.toggle(request.ticket, 1, 1)
+    draft.move_by(request.ticket, 1, 1)
+    assert sample_answer(draft, false) is .Some(checks) && checks == "Checks — Contrast"
+
+    draft.move_by(request.ticket, 2, -2)
+    draft.toggle_other(request.ticket, 0)
+    draft.set_typed_answer(request.ticket, 0, "Crépuscule")
+    assert sample_answer(draft, false) is .Some(both) && both == "Theme — Crépuscule · Checks — Contrast"
+}
+
+test "Empty and incomplete answers cannot submit and cancellation discards all choices" {
+    let request = sample_question(question_preview_chat())
+    let draft = QuestionDraft.new(request)
+    assert sample_answer(draft, false) is .None
+    draft.toggle(request.ticket, 0, 1)
+    draft.move_by(request.ticket, 0, 2)
+    draft.toggle_other(request.ticket, 2)
+    assert sample_answer(draft, false) is .None
+    assert sample_answer(draft, true) is .Some(message) && message == "Question canceled."
+    assert sample_answer(QuestionDraft {}, true) is .None
+}
+
+priv fn question_preview_chat() -> PreviewChat {
+    let home = PreviewHome { index: 0, example: true }
+    PreviewChat { index: 7, cursor: 42, home, title: "Theme switch" }
+}

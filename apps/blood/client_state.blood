@@ -7,6 +7,7 @@ struct State {
     backdrop: WindowBackdrop = .Off
     demonstration: bool = false
     preview_stop: Option<PreviewStop> = .None
+    answer: Option<AnswerTransfer> = .None
     show_playground: bool = false
     settings: SettingsState = SettingsState {}
     html: HtmlPreview = HtmlPreview {}

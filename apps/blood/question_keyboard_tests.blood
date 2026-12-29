@@ -1,0 +1,164 @@
+namespace codevisor
+
+priv fn ask_with_keyboard(mut app: PreviewWalkthrough) -> ui.Id {
+    let start = app.page()
+    app.enter("question")
+    app.send()
+    let echo = app.next_page(start.cursor)
+    let _ = app.next_page(echo.cursor)
+    question_form(app, 0).child("choices")
+}
+
+priv fn question_key(mut app: PreviewWalkthrough, key: ui.KeyIn) {
+    app.input(.Key { key, mods: ui.Mods {} })
+}
+
+test "question Mac navigation keeps both space selections and submits with Return" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let choices = ask_with_keyboard(mut app)
+    app.input(.Focus { id: choices.child("option-2") })
+    question_key(mut app, .Space)
+    question_elapsed(mut app, 250)
+    let checks = question_form(app, 1).child("choices")
+    assert app.scene.focused() == checks.child("option-0")
+    question_key(mut app, .Space)
+    question_key(mut app, .Down)
+    assert app.scene.focused() == checks.child("option-1")
+    question_key(mut app, .Space)
+    question_key(mut app, .Enter)
+    let label = question_form(app, 2).child("choices")
+    question_key(mut app, .Enter)
+    assert app.scene.focused() == label.child("input")
+    app.input(.Commit { text: "Toggle" })
+    question_key(mut app, .Enter)
+    app.settle()
+    let page = app.page()
+    assert page.lines[page.lines.len() - 1].text == "**Local demo** · Theme — Dark · Checks — Keyboard navigation, Contrast · Label — Toggle"
+    assert app.scene.focused() == draft_id(app.state.active_draft)
+}
+
+test "question keyboard highlights on arrival, digits select immediately and Enter preserves the highlighted radio" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let choices = ask_with_keyboard(mut app)
+    assert app.scene.focused() == choices.child("option-0")
+    question_key(mut app, .Char { ch: '2' })
+    assert app.scene.focused() == choices.child("option-1")
+    let .Some(i) = app.state.active_draft else { assert false; return }
+    assert app.state.drafts[i].question.is_selected(0, 1)
+    question_key(mut app, .Enter)
+    assert app.state.drafts[i].question.page == 1
+    assert app.state.drafts[i].question.is_selected(0, 1)
+    question_elapsed(mut app, 300)
+    assert app.state.drafts[i].question.page == 1
+    question_key(mut app, .Left)
+    question_key(mut app, .Down)
+    question_key(mut app, .Up)
+    question_key(mut app, .Enter)
+    assert app.state.drafts[i].question.page == 1
+    assert app.state.drafts[i].question.is_selected(0, 0)
+}
+
+test "question Other and Escape move the keyboard without canceling or losing text" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let choices = ask_with_keyboard(mut app)
+    app.click(choices.child("other"))
+    app.input(.Commit { text: "Sunset" })
+    question_key(mut app, .Escape)
+    assert app.scene.focused() == choices.child("other")
+    question_key(mut app, .Escape)
+    assert app.scene.focused() == draft_id(app.state.active_draft)
+    app.enter("Still here")
+    let .Some(i) = app.state.active_draft else { assert false; return }
+    assert app.state.drafts[i].question.typed_answer(0) == "Sunset"
+    assert app.page().question is .Some && app.state.answer is .None
+}
+
+test "question keyboard reveal keeps the current selection clear of a compact header and dock" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    app.input(.Resize { width: 420.0, height: 360.0 })
+    let choices = ask_with_keyboard(mut app)
+    for i in 0..4 {
+        let id = if i == 3 { choices.child("other") } else { choices.child("option-${i}") }
+        assert app.scene.focused() == id
+        let .Some(button) = app.scene.rect_of(id) else { assert false; return }
+        let .Some(history) = app.scene.rect_of(history_id(app.state.reader.wanted)) else { assert false; return }
+        let port = chat_viewport(app.state,app.scene,history)
+        assert button.y >= port.y && button.bottom() <= port.bottom()
+        question_key(mut app, .Down)
+    }
+}
+
+test "question opening below the fold exposes the title and first choice in a compact window" {
+    let lines = Vec.new<Line>()
+    for i in 0..18 {
+        lines.push(Line { user: true, text: "Message ${i}" })
+    }
+    let s = find_fixture(Reply { route: "chat", ok: true, lines: move lines, question: .Some(question_fixture()) })
+    let reading = Reading {}
+    let scene = ui.Scene.new<Msg>(420.0, 360.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert follow_history(mut reading, mut s, mut scene)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let history = history_id("chat")
+    let card = question_card_id(history, s.drafts[0].question)
+    let first = card.child("choices").child("option-0")
+    let .Some(bounds) = scene.rect_of(history) else { assert false; return }
+    let port = chat_viewport(s,scene,bounds)
+    assert scene.focused() == first
+    assert scene.rect_of(card.child("header")) is .Some(top) && top.y >= port.y
+    assert !s.jump_visible
+    assert scene.rect_of(center_id().child("messages").child("jump").child("latest").child("button")) is .None
+    assert scene.rect_of(first) is .Some(button) && button.bottom() <= port.bottom()
+    assert scene.eph.scroll_by(history, -320.0, reading.pages[0].bottom, 0u64)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert follow_history(mut reading, mut s, mut scene)
+    assert s.jump_visible
+}
+
+test "question input under IME composition accepts committed text only" {
+    let s = inline_answer_fixture()
+    let draft = s.drafts[0].question
+    s.preediting = true
+    assert !main_allows(s, draft.message(.Enter { index: 0 }))
+    assert !main_allows(s, draft.message(.Cancel))
+    assert !main_allows(s, draft.message(.Submit))
+    assert main_allows(s, draft.message(.Edit { text: "こんにちは" }))
+    s.preediting = false
+    assert main_allows(s, draft.message(.Enter { index: 0 }))
+}
+
+test "question arriving with a follow up draft keeps focus in the composer" {
+    let app = preview_walkthrough()
+    defer close_walkthrough(move app)
+    let start = app.page()
+    app.enter("question")
+    app.send()
+    let echo = app.next_page(start.cursor)
+    app.enter("Follow up")
+    let page = app.next_page(echo.cursor)
+    assert page.question is .Some
+    app.expect_draft("Follow up")
+    assert app.scene.focused() == draft_id(app.state.active_draft)
+}
+
+test "question group buttons make dismissal of future additions explicit" {
+    for growing in [false, true] {
+        let request = question_fixture()
+        request.growing = growing
+        let s = find_fixture(Reply { route: "chat", ok: true, question: .Some(move request) })
+        let scene = ui.Scene.new<Msg>(420.0, 420.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let card = question_card_id(history_id("chat"), s.drafts[0].question)
+        let cancel = card.child("footer").child("cancel")
+        let title = if growing { "Dismiss all" } else { "Cancel" }
+        assert scene.a11y.speak(cancel).contains(title)
+        assert (scene.rect_of(card.child("scope")) is .Some) == growing
+    }
+}

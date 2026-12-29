@@ -1,0 +1,147 @@
+namespace codevisor
+
+struct QuestionAction {
+    ticket: str
+    page: u64
+    input: QuestionInput
+}
+
+enum QuestionInput {
+    Pick { index: u64, keyboard: bool = false }
+    Highlight { index: u64 }
+    Enter { index: u64 }
+    Escape { editor: bool = false }
+    Edit { text: str }
+    Advance { forward: bool }
+    Submit
+    Cancel
+}
+
+fn QuestionDraft.message(draft: QuestionDraft, move input: QuestionInput) -> Msg {
+    .Question { action: QuestionAction { ticket: draft.request.ticket.clone(), page: draft.page, input: move input } }
+}
+
+priv const QUESTION_INSET: f32 = 12.0
+priv const QUESTION_MAX_WIDTH: f32 = 620.0
+
+fn question_card(s: State, draft: QuestionDraft, width: f32, busy: bool, mut v: ui.View<Msg>) {
+    let .Some(item) = draft.question() else { return }
+    let card = std.num.min(width, QUESTION_MAX_WIDTH)
+    let content = card - 2.0 * QUESTION_INSET
+    if content <= 0.0 { return }
+
+    let style = v.style(ui.Style {
+        radius: 14.0, squircle: true, bg: .Some(ink(s.colors.card))
+        border: .Some(ink(s.colors.border)), border_w: 1.0
+    })
+    let box = ui.Box { w: .Fixed(card), pad: ui.Insets.all(QUESTION_INSET), gap: 10.0, style }
+    v.row("question", ui.Box { w: .Fixed(width), justify: .Start }) { mut v =>
+        v.col(question_card_key(draft), box) { mut v =>
+            let can_submit = !busy && draft.is_last_page() && draft.is_submittable()
+            question_header(s.colors, draft, item, content, mut v)
+            question_choices(s.colors, draft, item, content, busy, mut v)
+            if !busy && draft.is_last_page() && !can_submit {
+                question_reminder(s.colors, draft, content, mut v)
+            }
+            if draft.request.growing && !busy {
+                let note = "Submitting or dismissing closes this whole group, including questions added while you send."
+                question_text(mut v, "scope", note, content, 12.0, ui.FACE_REGULAR, s.colors.secondary)
+            }
+            if !draft.notice.is_empty() { question_text(mut v, "notice", draft.notice, content, 12.0, ui.FACE_REGULAR, s.colors.secondary) }
+            question_footer(s.colors, draft, content, busy, can_submit, mut v)
+        }
+    }
+}
+
+fn question_card_id(history: ui.Id, draft: QuestionDraft) -> ui.Id {
+    history.child("question").child(question_card_key(draft))
+}
+
+priv fn question_card_key(draft: QuestionDraft) -> str {
+    "card-${draft.page}-${draft.request.ticket}"
+}
+
+priv fn question_header(c: Palette, draft: QuestionDraft, item: PromptQuestionItem, width: f32, mut v: ui.View<Msg>) {
+    if draft.page == 0 && !draft.request.message.is_empty() {
+        question_text(mut v, "message", draft.request.message, width, 13.0, ui.FACE_REGULAR, c.secondary)
+    }
+    let count = draft.page_count()
+    let caption = if count > 1 { "Question ${draft.page + 1} of ${count}" } else { "Question" }
+    let heading = if item.header.is_empty() { caption.clone() } else { "${caption} · ${item.header}" }
+    v.col("header", ui.Box { gap: 4.0 }) { mut v =>
+        question_text(mut v, "caption", heading, width, 12.0, ui.FACE_MEDIUM, c.secondary)
+        question_text(mut v, "title", item.question, width, 14.0, ui.FACE_SEMIBOLD, c.primary, true)
+        if item.multi_select && !item.options.is_empty() {
+            question_text(mut v, "multiple", "Select all that apply", width, 12.0, ui.FACE_REGULAR, c.secondary)
+        }
+    }
+}
+
+fn question_text(mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, face: u8, color: u32, heading: bool = false) {
+    let font = ui.Font { line_height: size + 4.0, trim_line_height: false, ..ui.Font.sized(size, face) }
+    let style = v.style(ui.Style { font, color: .Some(ink(color)) })
+    let lines = text.split("\n")
+    v.col(key, ui.Box { w: .Fixed(width) }) { mut v =>
+        for i in 0..lines.len() {
+            if lines[i].is_empty() {
+                v.spacer("blank-${i}", .Fill, .Fixed(size + 4.0))
+                continue
+            }
+            let rows = prompt_rows(mut v, lines[i], font, width)
+            for j in 0..rows.len() {
+                let part = lines[i][rows[j].start..rows[j].end]
+                v.text_box("line-${i}-${j}", part, .Fill, .Hug, style)
+                if heading { v.describe_heading() }
+            }
+        }
+    }
+}
+
+priv fn question_reminder(c: Palette, draft: QuestionDraft, width: f32, mut v: ui.View<Msg>) {
+    for i in 0..draft.page {
+        if draft.is_other_selected(i) && std.text.trim(draft.typed_answer(i)).is_empty() {
+            let text = "Enter an answer or deselect Other on question ${i + 1}."
+            question_text(mut v, "reminder", text, width, 12.0, ui.FACE_REGULAR, c.secondary)
+            return
+        }
+    }
+}
+
+priv fn question_footer(c: Palette, draft: QuestionDraft, width: f32, busy: bool, can_submit: bool, mut v: ui.View<Msg>) {
+    let compact = width < 220.0
+    if compact {
+        v.col("footer", ui.Box { gap: 6.0, align: .End }) { mut v =>
+            question_buttons(c, draft, width, busy, can_submit, compact, mut v)
+        }
+        return
+    }
+    v.row("footer", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        question_buttons(c, draft, width, busy, can_submit, compact, mut v)
+    }
+}
+
+priv fn question_buttons(c: Palette, draft: QuestionDraft, width: f32, busy: bool, can_submit: bool, compact: bool, mut v: ui.View<Msg>) {
+    let cancel = draft.message(.Cancel)
+    let label = if draft.request.growing { "Dismiss all" } else { "Cancel" }
+    let limit = if draft.request.growing { 92.0f32 } else { 72.0f32 }
+    sheet_pill(c, "cancel", label, std.num.min(width, limit), .Cancel, !busy, move cancel, mut v)
+    if !compact { v.space() }
+    if draft.page > 0 { question_arrow(c, draft, false, busy, mut v) }
+    if !draft.is_last_page() {
+        question_arrow(c, draft, true, busy, mut v)
+        return
+    }
+    let title = if busy { "Sending…" } else { "Submit" }
+    sheet_pill(c, "submit", title, std.num.min(width, 80.0), .Primary, can_submit, draft.message(.Submit), mut v)
+}
+
+priv fn question_arrow(c: Palette, draft: QuestionDraft, forward: bool, busy: bool, mut v: ui.View<Msg>) {
+    let button = IconButton {
+        title: if forward { "Next question" } else { "Previous question" }
+        glyph: if forward { "arrow.right" } else { "arrow.left" }
+        size: 28.0, face: 15.0, side: 18.0, weight: 1
+        color: if busy { c.disabled_label } else { c.primary }
+        feedback: .Some(c.label), enabled: !busy
+    }
+    icon_button(mut v, if forward { "next" } else { "back" }, button, draft.message(.Advance { forward }))
+}

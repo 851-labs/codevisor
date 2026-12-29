@@ -1,0 +1,206 @@
+namespace codevisor
+
+struct AnswerTransfer {
+    route: str
+    generation: u64
+    ticket: str
+    payload: str
+    pending: bool = false
+}
+
+priv fn question_notice(status: str) -> str {
+    if status == "accepted" { return "Updating conversation…" }
+    if status == "gone" { return "This question has changed." }
+    "Couldn’t confirm your answer. Check this chat in Codevisor."
+}
+
+priv fn QuestionDraft.acknowledge(mut draft: QuestionDraft, status: str) {
+    if !status.is_empty() {
+        draft.locked = true
+        draft.delivered = status == "accepted"
+        draft.notice = question_notice(status)
+    }
+}
+
+fn sync_questions(mut s: State) {
+    let .Some(i) = s.active_draft else { return }
+    let .Some(page) = s.reader.reply else { return }
+    if !page.ok || page.route != s.reader.wanted || page.route != s.drafts[i].route { return }
+    if page.question is .Some(offered) && !browsing(s) && !s.bots && !is_archive(s) {
+        s.drafts[i].question.sync(offered)
+        s.drafts[i].question.acknowledge(page.question_status)
+    } else if !s.drafts[i].question.request.ticket.is_empty() {
+        s.drafts[i].question = QuestionDraft {}
+    }
+}
+
+fn inline_question(s: State, index: u64, offered: PromptQuestion, status: str, width: f32, mut v: ui.View<Msg>) {
+    if browsing(s) || s.bots || is_archive(s) { return }
+    let draft = s.drafts[index].question
+    let busy = s.answer is .Some(action) && action.ticket == offered.ticket
+    if draft.request == offered && (status.is_empty() || draft.locked) {
+        question_card(s, draft, width, busy || draft.locked, mut v)
+    } else {
+        let fresh = if draft.request == offered { draft.clone() } else { QuestionDraft.new(offered) }
+        fresh.acknowledge(status)
+        question_card(s, fresh, width, busy || fresh.locked, mut v)
+    }
+}
+
+priv fn current_question(s: State, i: u64, ticket: str) -> bool {
+    if s.bots || browsing(s) || s.reader.superseded || !editable(s, .Some(i), .None) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    let .Some(offered) = page.question else { return false }
+    page.question_status.is_empty() && offered.ticket == ticket && offered == s.drafts[i].question.request
+}
+
+fn act_on_question(mut s: State, move action: QuestionAction, mut cmds: ui.Cmds<Msg>) {
+    if s.answer is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) { return }
+    let .Some(i) = s.active_draft else { return }
+    sync_questions(mut s)
+    let draft = s.drafts[i].question
+    let ticket = action.ticket
+    let page = action.page
+    if draft.locked || !draft.current(ticket, page) || !current_question(s, i, ticket) { return }
+    let count = draft.request.questions[page].options.len()
+    let other = draft.request.questions[page].allows_other
+    let multiple = draft.request.questions[page].multi_select
+    let last = draft.is_last_page()
+    let choices = question_card_id(history_id(s.reader.wanted), draft).child("choices")
+    s.drafts[i].question.revision += 1
+    if !(action.input is .Escape || action.input is .Highlight) { s.drafts[i].question.notice = "" }
+    match action.input {
+        .Pick { index, keyboard } => {
+            if index == count && other {
+                s.drafts[i].question.toggle_other(ticket, page)
+                let selected = s.drafts[i].question.is_other_selected(page)
+                cmds.focus(choices.child(if selected { "input" } else { "other" }))
+                return
+            }
+            if index >= count { return }
+            if keyboard { cmds.focus(choices.child("option-${index}")) }
+            s.drafts[i].question.toggle(ticket, page, index)
+            if s.drafts[i].question.advances_after_picking(ticket, page, index) {
+                cmds.after(std.time.millis(250), .TurnQuestion {
+                    ticket: ticket.clone(), page, generation: s.generation, revision: s.drafts[i].question.revision
+                })
+            }
+        }
+        .Highlight { index } => {
+            if index < count { cmds.focus(choices.child("option-${index}")) }
+            else if index == count && other { cmds.focus(choices.child("other")) }
+        }
+        .Enter { index } => {
+            if index > count || (index == count && !other) { return }
+            if !multiple {
+                if index == count {
+                    if !s.drafts[i].question.is_other_selected(page) { s.drafts[i].question.toggle_other(ticket, page) }
+                } else if !s.drafts[i].question.is_selected(page, index) { s.drafts[i].question.toggle(ticket, page, index) }
+            }
+            if s.drafts[i].question.is_other_selected(page) && std.text.trim(s.drafts[i].question.typed_answer(page)).is_empty() {
+                cmds.focus(choices.child("input"))
+                return
+            }
+            advance_answer(mut s, i, ticket, page, true, mut cmds)
+        }
+        .Escape { editor } => {
+            if editor { cmds.focus(choices.child("other")) }
+            else { cmds.focus(draft_id(.Some(i))) }
+        }
+        .Edit { text } => s.drafts[i].question.set_typed_answer(ticket, page, text)
+        .Advance { forward } => if !forward || !last {
+            advance_answer(mut s, i, ticket, page, forward, mut cmds)
+        }
+        .Submit => if last {
+            advance_answer(mut s, i, ticket, page, true, mut cmds)
+        }
+        .Cancel => {
+            let payload = s.drafts[i].question.cancel(ticket, page)
+            queue_answer(mut s, ticket, move payload, mut cmds)
+        }
+    }
+}
+
+priv fn advance_answer(mut s: State, i: u64, ticket: str, page: u64, forward: bool, mut cmds: ui.Cmds<Msg>) {
+    if forward && s.drafts[i].question.is_last_page() {
+        let payload = s.drafts[i].question.submit(ticket, page)
+        queue_answer(mut s, ticket, move payload, mut cmds)
+        return
+    }
+    s.drafts[i].question.move_by(ticket, page, if forward { 1 } else { -1 })
+    let draft = s.drafts[i].question
+    let choices = question_card_id(history_id(s.reader.wanted), draft).child("choices")
+    let .Some(item) = draft.question() else { return }
+    if !item.options.is_empty() { cmds.focus(choices.child("option-0")) }
+    else { cmds.focus(choices.child("other")) }
+}
+
+fn turn_question(mut s: State, ticket: str, page: u64, revision: u64, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.active_draft else { return }
+    if s.drafts[i].question.revision != revision { return }
+    let action = QuestionAction { ticket: ticket.clone(), page, input: .Advance { forward: true } }
+    act_on_question(mut s, move action, mut cmds)
+}
+
+priv fn queue_answer(mut s: State, ticket: str, move payload: Option<str>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(encoded) = move payload else { return }
+    s.answer = .Some(AnswerTransfer {
+        route: s.reader.wanted.clone(), generation: s.generation, ticket: ticket.clone(), payload: move encoded
+    })
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+priv fn AnswerTransfer.origin(job: AnswerTransfer, s: State) -> Option<u64> {
+    for i in 0..s.drafts.len() {
+        if s.drafts[i].route == job.route && s.drafts[i].question.request.ticket == job.ticket { return .Some(i) }
+    }
+    .None
+}
+
+fn start_answer(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(job) = std.mem.replace(mut s.answer, .None) else { return false }
+    let .Some(i) = job.origin(s) else { return false }
+    if job.generation != s.generation || job.route != s.reader.wanted || !current_question(s, i, job.ticket) {
+        s.drafts[i].question.notice = "Your answer wasn’t sent. Review your choices and try again."
+        return false
+    }
+    if requests.try_send("@answer:${job.payload}") is .Ok {
+        job.pending = true
+        job.payload = ""
+        s.answer = .Some(move job)
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    s.drafts[i].question.notice = "Couldn’t send the answer. Try again."
+    false
+}
+
+fn drain_answer(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) -> bool {
+    if !(s.answer is .Some(waiting) && waiting.pending) { return false }
+    if !tick { return true }
+    let .Ok(result) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let .Some(job) = std.mem.replace(mut s.answer, .None) else { return false }
+    let .Some(i) = job.origin(s) else { return false }
+    let selected = job.route == s.reader.wanted && current_question(s, i, job.ticket)
+    if result.route == "@answer" && !result.ok && result.reason == "rejected" {
+        s.drafts[i].question.notice = "Check your answer and try again."
+        return false
+    }
+    let delivered = result.route == "@answer" && result.ok
+    let gone = result.route == "@answer" && result.reason == "gone"
+    let status = if delivered { "accepted" } else if gone { "gone" } else { "uncertain" }
+    s.drafts[i].question.acknowledge(status)
+    if !selected { return false }
+    s.reader.refresh = true
+    s.reader.rechecks = 0
+    if job.generation != s.generation || showing_picture(s) || s.menu != .Closed || s.drawer != .Closed || s.find.open { return false }
+    let draft = s.drafts[i].question
+    let card = question_card_id(history_id(job.route), draft)
+    if focused == ui.Id.none() || (draft.question() is .Some(item) && question_contains(card, item, focused)) {
+        cmds.focus(draft_id(s.active_draft))
+    }
+    false
+}
