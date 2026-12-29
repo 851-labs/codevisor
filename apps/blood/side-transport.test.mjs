@@ -15,6 +15,7 @@ async function transport(t, { create, send } = {}) {
   const server = await localServer(t, { routes })
   const { pages } = server
   const nav = pages.get("/v1/navigation")
+  routes["GET /v1/events/cursor"] = () => ({ status: 200, body: { cursor: nav.eventCursor } })
   const harness = { id: "main", enabled: true, readiness: { state: "ready" } }
   const model = {
     id: "model",
@@ -106,6 +107,46 @@ test("a lost HTTP creation reply recovers one side chat in an existing named wor
   assert.equal(prompts[0].messageId, request.ticket)
   assert.equal(prompts[0].attachments[0].fileId, server.files[0].record.id)
 })
+
+async function discover(client) {
+  const signal = AbortSignal.timeout(5000)
+  let result = await client.open("@sidebar")
+  while (result.waiting) {
+    await setImmediate(undefined, { signal })
+    result = await client.open("@sidebar")
+  }
+  assert.equal(result.ok, true)
+  return result.sidebar?.flatMap((row) => row.added_tabs ?? []) ?? []
+}
+
+test(
+  "a missing creation receipt only reserves the matching side chat during discovery",
+  { timeout: 15_000 },
+  async (t) => {
+    const { client, nav, request, sessions, prompts } = await transport(t, {
+      create: () => ({ disconnect: true })
+    })
+    const first = await client.start(request)
+    assert.equal(first.delivery, "unknown")
+    const [pending] = sessions
+    assert.deepEqual(await discover(client), [])
+    await assert.rejects(client.open(pending.id), /Unknown workspace tab/)
+    const id = "df66bfb8-38ef-48cd-8689-e9c37321ac3c"
+    addSide(nav, { ...pending, id, title: "Other client" })
+    const added = await discover(client)
+    assert.deepEqual(
+      added.map((row) => row.id),
+      [id]
+    )
+    await assert.rejects(client.open(pending.id), /Unknown workspace tab/)
+    const retry = await client.start({ ...request, retry: true })
+    assert.equal(retry.delivery, "accepted")
+    assert.equal(retry.side.id, pending.id)
+    assert.deepEqual(await discover(client), [])
+    assert.equal(sessions.length, 1)
+    assert.equal(prompts.length, 1)
+  }
+)
 
 function expired(prompt) {
   const id = prompt.attachments[0].fileId

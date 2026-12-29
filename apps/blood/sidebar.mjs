@@ -1,6 +1,7 @@
 import { sidebarAttention } from "./attention.mjs"
 import { pinPanel } from "./pin-panel.mjs"
 import { sectionPanel } from "./section-panel.mjs"
+import { completeListing, publishArrivals } from "./sidebar-arrivals.mjs"
 import { assignProjectGroups, sidebarGrouping, sidebarProperties } from "./sidebar-groups.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
 import { projectNavigation, unique, workspaceGit, workspaceSessions } from "./workspaces.mjs"
@@ -96,6 +97,11 @@ function identities(navigation, workspaces, routes, info) {
       name: row.name,
       mainId: w.mainSessionId,
       hasChat: Boolean(main),
+      tabs: new Set(
+        row.tabs
+          .filter((tab) => (tab.kind && tab.kind !== "chat") || routes.has(tab.id))
+          .map((tab) => tab.id)
+      ),
       terminals,
       chats
     })
@@ -114,6 +120,7 @@ export function watchSidebar({
   view,
   routes,
   verifyTab,
+  registry,
   get,
   attentionPost,
   clock = Date.now
@@ -130,6 +137,10 @@ export function watchSidebar({
   function register(row, listing) {
     const record = identities(listing, [row], routes, info).get(row.id)
     if (record) {
+      const previous = known.get(row.id)
+      if (previous?.key === record.key) {
+        for (const id of previous.tabs) record.tabs.add(id)
+      }
       known.set(row.id, record)
       attention?.project(listing, [row], routes, true)
     }
@@ -217,7 +228,28 @@ export function watchSidebar({
       }
       if (hasDetails(entry)) sidebar.push(entry)
     }
-    return sidebar
+    const reply = { sidebar }
+    if (registry && !completeListing(listing)) reload = true
+    else if (registry) {
+      const plan = registry.prepare({ listing, fresh, observed, known, sameChat })
+      reload = publishArrivals(reply, plan)
+      if (plan.additions.length) {
+        const records = identities(listing, plan.additions, routes, info)
+        for (const [id, record] of records) known.set(id, record)
+      }
+      const arrivals = [...plan.additions]
+      for (const [id, tabs] of plan.tabs) {
+        const old = known.get(id)
+        const next = observed.get(id)
+        for (const tab of tabs) {
+          old.chats.set(tab.id, next.chats.get(tab.id))
+          old.tabs.add(tab.id)
+        }
+        arrivals.push({ id, tabs })
+      }
+      if (arrivals.length) attention?.project(listing, arrivals, routes, true, true)
+    }
+    return reply
   }
   async function read(revision) {
     const latest = cursor((await get("events/cursor")).cursor)
@@ -226,7 +258,7 @@ export function watchSidebar({
     const listing = await get("navigation")
     if (cursor(listing.eventCursor) < latest) throw new Error("Stale navigation")
     if (revision !== generation) return undefined
-    return { sidebar: changes(listing), through: listing.eventCursor }
+    return { listing, through: listing.eventCursor }
   }
   function poll() {
     if (!result) {
@@ -235,8 +267,6 @@ export function watchSidebar({
       read(revision).then(
         (reply) => {
           if (revision !== generation) return
-          through = reply.through
-          reload = false
           result = { route, ok: true, ...reply, observed_ms: clock() }
         },
         () => {
@@ -246,14 +276,22 @@ export function watchSidebar({
         }
       )
     }
-    const reply = result
-    if (!reply.waiting) {
+    if (result.waiting) return result
+    const { listing, ...reply } = result
+    result = undefined
+    if (!reply.ok) return reply
+    try {
+      reload = false
+      if (listing) Object.assign(reply, changes(listing))
       for (const row of reply.sidebar ?? []) {
         if (row.name) known.get(row.id).name = row.name
       }
-      result = undefined
+      through = reply.through
+      return reply
+    } catch {
+      reload = true
+      return { route, ok: false }
     }
-    return reply
   }
   return { poll, register, remove, refresh, attention: attention?.change }
 }

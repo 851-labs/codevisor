@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(std.Json) struct Project {
+@derive(std.Json, Eq) struct Project {
     id: str
     name: str
     unavailable: bool = false
@@ -31,6 +31,7 @@ namespace codevisor
     id: str
     name: str
     project: str
+    insert_before: str = ""
     project_group: str = ""
     group_project: str = ""
     project_title: str = ""
@@ -98,6 +99,14 @@ fn select_destination(mut s: State, id: str, tab: Option<str>) {
     let selected = stop.tab
     if s.workspace == .Some(i) && s.tab == selected && viewing_file(s) && !file_read_failed(s) { return }
     show_workspace(mut s, i, selected)
+}
+
+fn same_local_id(id: str, owner: str) -> bool {
+    if id.len() != owner.len() { return false }
+    for i in 0..id.len() {
+        if std.text.ascii_lower(id.byte(i)) != std.text.ascii_lower(owner.byte(i)) { return false }
+    }
+    true
 }
 
 fn workspace_stop(nav: Navigation, id: str, tab: Option<str>, fallback: bool) -> Option<Stop> {
@@ -248,9 +257,8 @@ priv fn draw_section(s: State, section: SidebarBucket, position: HeaderPosition,
     if !section.title.is_empty() {
         let key = section.key
         let expanded = if key == "archived" { s.archive_limit > 0 } else { section_open(s, key) }
-        let index = if section.rows.is_empty() { section.slot } else { section.rows[0] }
         list.gap(mut v)
-        sidebar_heading(s, index, section.title, key, expanded, position, width, mut v)
+        sidebar_heading(s, section.title, key, expanded, position, width, mut v)
     }
 
     let list_open = section_open(s, "list")

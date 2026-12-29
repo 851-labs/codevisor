@@ -29,7 +29,7 @@ fn SidebarTest.move_to(mut app: SidebarTest, id: ui.Id) {
     app.input(.Move { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 })
 }
 
-priv fn SidebarTest.press(mut app: SidebarTest, id: ui.Id) {
+fn SidebarTest.press(mut app: SidebarTest, id: ui.Id) {
     let r = app.rect(id)
     let x = r.x + r.w * 0.5
     let y = r.y + r.h * 0.5

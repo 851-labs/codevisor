@@ -15,7 +15,7 @@ fn tab_available(s: State, placement: TabPlacement) -> bool {
     let .Some(i) = s.workspace else { return false }
     let w = s.navigation.workspaces[i]
     if s.bots || w.archived || w.id.is_empty() || w.tabs.len() >= 128 || s.opening is .Some { return false }
-    if placement == .Tab { return !tab_folder(s).is_empty() || !new_tab_page(w, "", "").choices.is_empty() }
+    if placement == .Tab { return !tab_folder(s).is_empty() || !new_tab_page(w, "", "").visible.is_empty() }
     can_split(s) && !choosing_tab(s)
 }
 
@@ -56,16 +56,34 @@ fn refresh_tab_choices(mut s: State) {
     let .Some(i) = s.workspace else { return }
     let .Some(page) = s.reader.blank else { return }
     if page.stage == .Files { return }
-    let w = s.navigation.workspaces[i]
     let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
-    let next = new_tab_page(w, page.folder, other)
-    if page.stage != .Options {
-        next.stage = page.stage
-        next.choices = tab_targets(w, page.stage, page.folder, other)
-    }
-    next.version = page.version
-    next.filter(page.query.clone())
+    let next = page.refreshed(s.navigation.workspaces[i], other)
     s.reader.blank = .Some(move next)
+}
+
+fn refresh_arriving_chats(mut s: State, workspace: str) {
+    let .Some(i) = s.workspace else { return }
+    if s.bots || i >= s.navigation.workspaces.len() { return }
+    let w = s.navigation.workspaces[i]
+    if w.archived || w.id != workspace { return }
+
+    let current = shows_chat_choices(s.reader)
+    let passive = s.split is .Some(pair) && shows_chat_choices(pair.peer)
+    if !current && !passive { return }
+    if s.split is .Some && split_peer(s) is .None { return }
+    if current { refresh_tab_choices(mut s) }
+    if !passive { return }
+
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    if pair.peer.blank is .Some(page) {
+        let next = page.refreshed(s.navigation.workspaces[i], s.reader.wanted)
+        pair.peer.blank = .Some(move next)
+    }
+    s.split = .Some(move pair)
+}
+
+priv fn shows_chat_choices(reader: Reader) -> bool {
+    reader.blank is .Some(page) && (page.stage == .Options || page.stage == .Chats)
 }
 
 fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {

@@ -45,7 +45,7 @@ priv fn expect_section_turn(app: SidebarTest, heading: ui.Id, turn: f32) {
 
 test "a section click turns the original mark through the 160 ms spring and accepts a reversal" {
     let app = disclosure_scene(section_scene())
-    let heading = workspace_list_id(app.state).index(1)
+    let heading = workspace_list_id(app.state).child("heading:section:b")
     let arrow = heading.child("chevron")
     assert app.scene.rect_of(arrow) is .None
     app.move_to(heading)
@@ -75,18 +75,20 @@ test "a section click turns the original mark through the 160 ms spring and acce
 test "a section turn follows its key when the first workspace index changes during a refresh" {
     let app = disclosure_scene(section_scene())
     let list = workspace_list_id(app.state)
-    app.move_to(list.index(1))
-    app.input(.Activate { id: list.index(1) })
+    let second = list.child("heading:section:b")
+    let workspaces = list.child("heading:list")
+    app.move_to(second)
+    app.input(.Activate { id: second })
     app.disclosure_frame(20)
     app.state.navigation.workspaces.swap(1, 2)
     app.scene.invalidate()
     app.redraw()
-    app.move_to(list.index(2))
+    app.move_to(second)
     app.disclosure_frame(60)
     let spring = motion.Spring { duration: 0.16, bounce: 0.0 }
-    expect_section_turn(app, list.index(2), motion.sample(spring, 1.0, 0.0, 0.0, 0.06).x)
-    app.move_to(list.index(1))
-    expect_section_turn(app, list.index(1), 1.0)
+    expect_section_turn(app, second, motion.sample(spring, 1.0, 0.0, 0.0, 0.06).x)
+    app.move_to(workspaces)
+    expect_section_turn(app, workspaces, 1.0)
 }
 
 test "bot archive opens from rest and retains its own turn while the pointer leaves the header" {
@@ -119,7 +121,7 @@ test "a group replaces its icon on hover and changes direction immediately in th
     expect_disclosure_ink(app, arrow, 1.0, 18.0, 10.0 / 19.0, color)
     app.input(.Activate { id: group })
     expect_disclosure_ink(app, arrow, 0.0, 18.0, 10.0 / 19.0, color)
-    app.move_to(list.index(1))
+    app.move_to(list.child("heading:list"))
     assert app.scene.rect_of(arrow) is .None && app.rect(group.child("machine")) == slot
 }
 
@@ -155,7 +157,7 @@ test "folder turns use the 200 ms spring and keep the focused row operable while
 
 test "reducing motion interrupts a turn and headless scene preferences snap later toggles" {
     let app = disclosure_scene(section_scene())
-    let heading = workspace_list_id(app.state).index(2)
+    let heading = workspace_list_id(app.state).child("heading:list")
     app.move_to(heading)
     app.input(.Activate { id: heading })
     app.disclosure_frame(40)

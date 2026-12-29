@@ -32,8 +32,7 @@ fn sidebar_spans(s: State, item: SidebarItem, scene: ui.Scene<Msg>) -> Vec<Sideb
     for bucket in sidebar_sections(s) {
         let key = bucket.key
         if key == "archived" || (item.kind == .Section && !key.starts_with("section:")) { continue }
-        let slot = if bucket.rows.is_empty() { bucket.slot } else { bucket.rows[0] }
-        let heading: Option<ui.Rect> = if bucket.title.is_empty() { .None } else { scene.rect_of(list.index(slot)) }
+        let heading: Option<ui.Rect> = if bucket.title.is_empty() { .None } else { scene.rect_of(list.child(sidebar_heading_key(key))) }
         if item.kind == .Workspace && heading is .Some(frame) {
             slots.push(SidebarSlot { section: key.clone(), frame })
         }

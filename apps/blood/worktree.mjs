@@ -25,6 +25,7 @@ import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { projectUpdates } from "./updates.mjs"
+import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation } from "./workspaces.mjs"
 import { checkedData, read, readChat, readJson, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
@@ -177,17 +178,6 @@ async function openClient(
   }
   const write = worktreeWriter(record, live, stop, checkMachine)
   const post = live ? (path, body, validate) => write("POST", path, body, validate) : undefined
-  const sidebar = frame
-    ? undefined
-    : watchSidebar({
-        navigation,
-        info: after,
-        view,
-        routes,
-        verifyTab,
-        attentionPost: post,
-        get: checkedRead
-      })
   const rename =
     live || frame
       ? workspaceRename({
@@ -245,6 +235,26 @@ async function openClient(
     cloning: live && !frame ? cloneHttp(record, stop, checkMachine) : undefined,
     frame
   })
+  const context = { info: after, navigation, view, routes, inspector }
+  const registry = workspaceRegistry({
+    ...context,
+    preferences,
+    groups,
+    pins,
+    sides: browsing ? undefined : sides,
+    rename,
+    archived,
+    projects
+  })
+  const sidebar = frame
+    ? undefined
+    : watchSidebar({
+        ...context,
+        registry,
+        verifyTab,
+        attentionPost: post,
+        get: checkedRead
+      })
   let catalog
   let actions
   if (live) {
@@ -254,22 +264,15 @@ async function openClient(
       write,
       supportsSteering: steering.supports,
       sides,
-      info: after,
+      ...context,
       files,
-      navigation,
-      view,
-      routes,
-      inspector,
-      groups,
-      preferences,
+      registry,
       projectNavigation,
       verifyTab,
       sidebar,
-      pins,
       folders: projects.folders,
       catalog: (key) => projects.settings.catalog(key, catalog),
       get: checkedRead,
-      rename,
       retired: archives.routes,
       archiveOptions: { rows: archiveRows, repo, write, evidence },
       post

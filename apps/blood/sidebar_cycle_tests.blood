@@ -1,0 +1,56 @@
+namespace codevisor
+
+priv fn SidebarTest.expect_cycle_row(mut app: SidebarTest, key: ui.KeyIn, row: str) {
+    app.input(.Key { key, mods: ui.Mods { cmd: true, opt: true } })
+    let id = workspace_list_id(app.state).child(row)
+    assert app.scene.a11y.node(id) is .Some(node) && node.flags & ui.SELECTED != 0
+}
+
+priv fn SidebarTest.expect_sidebar_cycle(mut app: SidebarTest, rows: Vec<str>) {
+    let list = workspace_list_id(app.state)
+    assert app.scene.a11y.node(list.child("new")) is .Some(start) && start.flags & ui.SELECTED != 0
+    let y = app.middle(list.child("new"))
+    for row in rows {
+        let next = app.middle(list.child(row))
+        assert next > y
+        y = next
+    }
+
+    for row in rows { app.expect_cycle_row(.Down, row) }
+    app.expect_cycle_row(.Down, "new")
+
+    for i in 0..rows.len() {
+        app.expect_cycle_row(.Up, rows[rows.len() - 1 - i])
+    }
+    app.expect_cycle_row(.Up, "new")
+}
+
+test "Sidebar arrows visit the first arriving workspace and its tabs before the only expanded archive" {
+    let s = State { navigation: Navigation { workspaces: [archive_row(1)] } }
+    toggle_section(mut s, "archived")
+    let app = panel_scene(move s)
+    app.expect_sidebar_cycle(["old-1"])
+
+    let reply = arrival_reply(1, "guide", "Docs")?
+    assert app.poll_arrivals(move reply)
+    app.expect_sidebar_cycle(["guide", "file:guide", "side-guide", "old-1"])
+
+    let nav = app.state.navigation
+    let order = workspace_order(nav)
+    assert order.len() == 2 && nav.workspaces[order[0]].id == "guide" && nav.workspaces[order[1]].id == "old-1"
+}
+
+test "Sidebar arrows follow pins, custom sections and the flat list before archives after an arrival" {
+    let s = grouping_example()
+    set_preference(mut s.settings, .Group { by: .Flat })
+    s.navigation.workspaces.swap(0, 2)
+    s.navigation.workspaces[3].pinnable = true
+    s.navigation.pinned = ["three", "one"]
+    toggle_section(mut s, "archived")
+    let app = panel_scene(move s)
+
+    let reply = arrival_reply(1, "guide", "Docs")?
+    reply.additions[0].tabs = []
+    assert app.poll_arrivals(move reply)
+    app.expect_sidebar_cycle(["three", "one", "child", "sibling", "custom", "two", "guide", "old"])
+}

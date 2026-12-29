@@ -17,7 +17,7 @@ priv fn SidebarTest.finish(mut app: SidebarTest, y: f32) {
 test "Sidebar drag leaves a small pointer move and keyboard activation as single clicks" {
     let app = sidebar_test()
     let list = workspace_list_id(app.state)
-    let heading = list.index(1)
+    let heading = list.child("heading:section:b")
     let y = app.middle(heading)
     app.input(.Down { x: 100.0, y })
     app.input(.Move { x: 100.0, y: y + 3.75 })
@@ -40,11 +40,12 @@ test "Sidebar drag leaves a small pointer move and keyboard activation as single
 test "Sidebar drag raises a header-sized ghost and commits only after crossing the next section block" {
     let app = sidebar_test()
     let list = workspace_list_id(app.state)
-    let first = app.rect(list.index(0))
-    let second = app.rect(list.index(1))
+    let source = list.child("heading:section:a")
+    let first = app.rect(source)
+    let second = app.rect(list.child("heading:section:b"))
     let end = app.rect(list.child("b")).bottom()
     let middle = (second.y + end) * 0.5
-    app.lift(list.index(0), middle)
+    app.lift(source, middle)
     assert app.state.lift is .Some(drag) && drag.indicator is .None
     app.input(.Move { x: 240.0, y: middle + 1.0 })
     let overlay = ui.key("root").child("sidebar-lift")
@@ -78,7 +79,7 @@ test "Sidebar drag raises a header-sized ghost and commits only after crossing t
 test "Sidebar drag chooses the hovered destination heading without selecting the workspace" {
     let app = sidebar_test()
     let list = workspace_list_id(app.state)
-    let header = list.index(0)
+    let header = list.child("heading:section:a")
     let y = app.middle(header)
     app.lift(list.child("c"), y)
     let target = ui.key("root").child("sidebar-lift").child("cue").child("target")
@@ -135,7 +136,7 @@ test "Sidebar drag cancels on a lost pointer, selection change, revision change 
     for reason in 0..4 {
         let app = sidebar_test()
         let list = workspace_list_id(app.state)
-        let y = app.middle(list.index(1))
+        let y = app.middle(list.child("heading:section:b"))
         app.lift(list.child("a"), y)
         if reason == 0 { app.input(.Cancel) }
         if reason == 1 { app.state.generation += 1 }
@@ -150,9 +151,10 @@ test "Sidebar drag cancels on a lost pointer, selection change, revision change 
 test "Sidebar drag handles a collapsed section and keeps the active child revealed" {
     let app = sidebar_test()
     let list = workspace_list_id(app.state)
-    app.input(.Activate { id: list.index(1) })
+    let heading = list.child("heading:section:b")
+    app.input(.Activate { id: heading })
     assert app.scene.rect_of(list.child("b")) is .None
-    let y = app.middle(list.index(1))
+    let y = app.middle(heading)
     app.lift(list.child("a"), y)
     app.finish(y)
     assert app.state.section.write is .Some(write) && write.key == "section:b" && write.action == "assign"
@@ -174,7 +176,8 @@ test "Sidebar drag pinning uses the dedicated pin request without changing the u
         app.scene.invalidate()
         app.redraw()
         let list = workspace_list_id(app.state)
-        let y = app.middle(list.index(if pinned { 0 } else { 3 }))
+        let section = if pinned { "pinned" } else { "section:a" }
+        let y = app.middle(list.child("heading:${section}"))
         app.lift(list.child(if pinned { "b" } else { "a" }), y)
         app.finish(y)
         assert app.state.pin is .Some(queued) && queued.change.pinned == pinned &&
@@ -280,7 +283,7 @@ test "Sidebar drag over another project cannot silently move a workspace within 
 test "Sidebar drag released on the current heading or beyond the list keeps its membership" {
     let app = sidebar_test()
     let list = workspace_list_id(app.state)
-    let header = app.rect(list.index(1))
+    let header = app.rect(list.child("heading:section:b"))
     for y in [header.y + 1.0, 718.0] {
         app.lift(list.child("b"), y)
         assert app.state.lift is .Some(lift) && lift.indicator is .None

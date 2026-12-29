@@ -121,6 +121,8 @@ namespace codevisor
     enabled: Option<bool> = .None
     revision: str = ""
     observed_ms: i64 = 0
+    through: u64 = 0
+    additions: Vec<Workspace> = []
     sidebar: Vec<WorkspaceMarks> = []
     unchanged: bool = false
     waiting: bool = false

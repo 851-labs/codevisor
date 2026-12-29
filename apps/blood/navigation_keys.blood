@@ -57,27 +57,33 @@ fn toggle_section(mut s: State, key: str) {
     }
 }
 
-@derive(Copy, Eq) enum HeaderPosition { First, Following, Bot }
+@derive(Copy, Eq) enum HeaderPosition { First, Following, Bot { index: u64 } }
 
-fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, position: HeaderPosition, width: f32, mut v: ui.View<Msg>) {
-    let hover = !section.is_empty() && sidebar_hover_at(s, mut v, workspace_list_id(s).index(i))
+fn sidebar_heading_key(section: str) -> str { "heading:${section}" }
+
+fn sidebar_heading(s: State, title: str, section: str, expanded: bool, position: HeaderPosition, width: f32, mut v: ui.View<Msg>) {
     let angle = disclosure_angle(s, mut v, section, expanded, SWIFT_INDICATOR)
     let top: f32 = if position == .Following { 12.0 } else { 11.0 }
-    let pad = ui.Insets { left: 12.0, right: 12.0, top, bottom: if position == .Bot { 5.0 } else { 4.0 } }
+    let pad = ui.Insets { left: 12.0, right: 12.0, top, bottom: if position is .Bot { 5.0 } else { 4.0 } }
     let opacity = drag_opacity(s, .Section, section, mut v)
     let style = v.style(ui.Style { opacity })
-    v.row_ix(i, ui.Box { h: .Fixed(top + 20.0), align: .Center, pad, style }) { mut v =>
-        if !section.is_empty() {
-            if s.bots { v.on_click(.Bot { action: .Toggle { section: section.clone() } }) }
-            else { v.on_click(.ToggleSection { key: section.clone() }) }
-            v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
-        }
-        sidebar_section_label(s.colors, title, width, mut v)
-        if hover {
-            v.spacer("gap", .Fill, .Fill)
-            disclosure_mark(mut v, "chevron", angle, 11.0, 16.0, s.colors.subtitle)
-        }
+    let box = ui.Box { h: .Fixed(top + 20.0), align: .Center, pad, style }
+    let row = if position is .Bot { index } { v.open_row_ix(index, box) }
+        else { v.open_row(sidebar_heading_key(section), box) }
+    let id = v.scope_id()
+    let hover = !section.is_empty() && sidebar_hover_at(s, mut v, id)
+    if !section.is_empty() {
+        if s.bots { v.on_click(.Bot { action: .Toggle { section: section.clone() } }) }
+        else { v.on_click(.ToggleSection { key: section.clone() }) }
+        v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
     }
+    sidebar_section_label(s.colors, title, width, mut v)
+    if hover {
+        v.spacer("gap", .Fill, .Fill)
+        disclosure_mark(mut v, "chevron", angle, 11.0, 16.0, s.colors.subtitle)
+    }
+    v.end(move row)
+
     if !s.bots && !s.navigation.section_revision.is_empty() && section.starts_with("section:") {
         let heading = section.clone()
         v.on_input(|move event| section_context(move event, heading, ""))
@@ -143,18 +149,20 @@ priv fn sidebar_step(s: State, next: bool) -> Stop {
     let current = Stop { workspace: s.workspace, tab: if is_archive(s) { .None } else { s.tab } }
     let last = Stop {}
     let found = s.workspace is .None
-    for i in sidebar_order(s) {
-        let rows = workspace_rows(s, i)
-        if !rows.visible { continue }
-        for seat in tab_seats(s, i, true) {
-            if !seat.home && seat.tab is .Some(j) && !rows.shows(j) { continue }
-            let tab = seat.tab
-            if next && found { return Stop { workspace: .Some(i), tab } }
-            if current.workspace == .Some(i) && current.tab == tab {
-                if !next { return last }
-                found = true
+    for bucket in sidebar_sections(s) {
+        for i in bucket.rows {
+            let rows = workspace_rows(s, i)
+            if !rows.visible { continue }
+            for seat in tab_seats(s, i, true) {
+                if !seat.home && seat.tab is .Some(j) && !rows.shows(j) { continue }
+                let tab = seat.tab
+                if next && found { return Stop { workspace: .Some(i), tab } }
+                if current.workspace == .Some(i) && current.tab == tab {
+                    if !next { return last }
+                    found = true
+                }
+                last = Stop { workspace: .Some(i), tab }
             }
-            last = Stop { workspace: .Some(i), tab }
         }
     }
     if next { Stop {} } else { last }

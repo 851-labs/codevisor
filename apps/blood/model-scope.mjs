@@ -56,6 +56,9 @@ async function inspect(source, choice) {
 export function modelScope(source) {
   let current
   return {
+    extend(navigation, projects) {
+      source = { ...source, navigation, projects }
+    },
     refresh() {
       current = undefined
     },

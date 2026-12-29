@@ -56,21 +56,24 @@ test "pinning the first in a group keeps the original header on the next workspa
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
     let list = workspace_list_id(s)
+    let pinned = list.child("heading:pinned")
+    let front = list.child("heading:section:x")
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert scene.rect_of(list.index(0)) is .Some && scene.rect_of(list.index(1)) is .Some
-    scene.input_with(mut s, .Activate { id: list.index(0) }, draw, on)
+    assert scene.rect_of(pinned) is .Some && scene.rect_of(front) is .Some
+    scene.input_with(mut s, .Activate { id: pinned }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(list.child("a")) is .None && scene.rect_of(list.child("b")) is .Some
-    scene.input_with(mut s, .Activate { id: list.index(1) }, draw, on)
+    scene.input_with(mut s, .Activate { id: front }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(list.child("b")) is .None && scene.rect_of(list.child("c")) is .Some
-    scene.input_with(mut s, .Activate { id: list.index(0) }, draw, on)
+    scene.input_with(mut s, .Activate { id: pinned }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(list.child("a")) is .Some && scene.rect_of(list.child("b")) is .None
     s.navigation.pinned = []
     scene.invalidate()
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert scene.rect_of(list.index(1)) is .None && scene.rect_of(list.child("a")) is .None
+    assert scene.rect_of(pinned) is .None && scene.rect_of(front) is .Some
+    assert scene.rect_of(list.child("a")) is .None
 }
 
 test "keyboard movement and palette destinations follow pinned order without reindexing tabs" {

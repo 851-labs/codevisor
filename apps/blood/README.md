@@ -207,7 +207,9 @@ In a connected chat with attachments enabled, use Command-V on macOS or Ctrl-V o
 
 In the attachment picker, Tab, Shift-Tab and the arrow keys move between choices. Press Return or Space to select the focused item. Escape returns to the composer. Closing the window with unsent drafts, pending submissions or unsaved file edits asks for confirmation.
 
-While the sidebar, command palette or Rename dialog is visible, Blood checks the worktree event cursor every three seconds. When it changes, Blood refreshes workspace names and activity for the same workspaces and tabs. Working time uses the server’s turn start. With Reduce Motion enabled the activity glyph stays still. Reading these indicators does not mark a conversation as read.
+Blood checks for local workspace changes every three seconds while you use the sidebar, command palette, Rename, the project picker or the Projects list in Settings. New projects, workspaces with a main chat and side chats can appear while you type. Blood keeps your current selection and drafts. Closing a tab in this window keeps it closed. Reopen the app to pick up external archive, restore and pane replacement changes.
+
+When the server reports changes, Blood refreshes names and activity for verified workspaces and chats. Working time uses the server’s turn start. With Reduce Motion enabled the activity glyph stays still. Reading these indicators does not mark a conversation as read.
 
 Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 

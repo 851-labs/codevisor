@@ -33,7 +33,7 @@ test "A four-point lift fades the source and ghost while the card follows vertic
         let app = lift_scene()
         let list = workspace_list_id(app.state)
         let source = match kind {
-            .Section => list.index(1)
+            .Section => list.child("heading:section:b")
             .Workspace => list.child("b")
             .Tab => list.child("side").child("tab")
         }
@@ -77,15 +77,16 @@ test "A drop commits the final pointer location before the fade and the departin
     let app = lift_scene()
     let list = workspace_list_id(app.state)
     let source = list.child("c")
-    let start = app.middle(list.index(0))
+    let first = list.child("heading:section:a")
+    let start = app.middle(first)
     app.drag_to(source, start)
     app.lift_tick(80)
     let cue = ui.key("root").child("sidebar-lift").child("cue").child("target")
-    assert app.rect(cue) == app.rect(list.index(0))
+    assert app.rect(cue) == app.rect(first)
     app.move_to(source)
     assert app.scene.slab.shown.find(cue) is .None
 
-    let target = list.index(1)
+    let target = list.child("heading:section:b")
     let y = app.middle(target)
     app.input(.Up { x: 120.0, y })
     assert app.state.section.write is .Some(write) && write.workspace == "c" && write.key == "section:b"
@@ -105,7 +106,7 @@ test "A drop commits the final pointer location before the fade and the departin
 test "A second unchanged drop restarts the toggle guard without blocking workspace selection" {
     let app = lift_scene(.Instant)
     let list = workspace_list_id(app.state)
-    let heading = list.index(1)
+    let heading = list.child("heading:section:b")
     let y = app.middle(heading)
     for ms in [0u64, 100u64] {
         app.lift_tick(ms)
@@ -135,6 +136,7 @@ test "Reduced motion snaps both sides of a lift and keeps the post-drop toggle g
     for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
         let app = lift_scene(pref, pref == .Full)
         let list = workspace_list_id(app.state)
+        let heading = list.child("heading:section:b")
         let source = list.child("b")
         let y = app.middle(source) + 5.0
         app.drag_to(source, y)
@@ -143,10 +145,10 @@ test "Reduced motion snaps both sides of a lift and keeps the post-drop toggle g
         assert app.lift_alpha(source) == 1.0 && app.scene.slab.shown.find(lift_card()) is .None
         assert app.scene.next_deadline_ns() == .Some(1_250_000_000)
         app.lift_tick(249)
-        app.input(.Activate { id: list.index(1) })
+        app.input(.Activate { id: heading })
         assert section_open(app.state, "section:b")
         app.lift_tick(250)
-        app.input(.Activate { id: list.index(1) })
+        app.input(.Activate { id: heading })
         assert !section_open(app.state, "section:b")
     }
 }
@@ -171,14 +173,14 @@ test "Project disclosure ignores activation during a lift while ordinary list di
     app.input(.Up { x: 120.0, y })
     app.input(.Activate { id: group })
     assert section_open(app.state, "project:atlas")
-    app.input(.Activate { id: list.index(2) })
+    app.input(.Activate { id: list.child("heading:list") })
     assert !section_open(app.state, "list")
 }
 
 test "Escape during the lift leaves no drop or toggle delay" {
     let app = lift_scene()
     let list = workspace_list_id(app.state)
-    let heading = list.index(1)
+    let heading = list.child("heading:section:b")
     let y = app.middle(heading)
     app.drag_to(list.child("c"), y)
     app.lift_tick(45)

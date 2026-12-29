@@ -37,8 +37,8 @@ fn clear_project_search(mut settings: SettingsState) {
     settings.project_query = ""
 }
 
-fn projects_changed(mut settings: SettingsState) {
-    clear_project_search(mut settings)
+fn projects_changed(mut settings: SettingsState, preserve_search: bool = false) {
+    if !preserve_search { clear_project_search(mut settings) }
     if settings.history.current != .Projects { return }
     retire_server_read(mut settings.server)
     if settings.visible { refresh_server(mut settings) }

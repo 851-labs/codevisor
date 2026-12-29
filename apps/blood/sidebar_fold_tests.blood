@@ -12,8 +12,8 @@ test "a mixed workspace and tab block clips from the bottom and reverses without
     s.navigation.workspaces[1].tabs = [Tab { id: "notes", title: "Notes" }, Tab { id: "tasks", title: "Tasks" }]
     let app = disclosure_scene(move s)
     let list = workspace_list_id(app.state)
-    let header = list.index(1)
-    let below = list.index(2)
+    let header = list.child("heading:section:b")
+    let below = list.child("heading:list")
     let root = list.child("b")
     let notes = list.child("notes")
     let tasks = list.child("tasks")
@@ -58,7 +58,8 @@ test "a selected workspace and tab split the folding rows and keyboard navigatio
     s.navigation.workspaces[0].tabs.push(Tab { id: "later", title: "Later" })
     let app = disclosure_scene(move s)
     let list = workspace_list_id(app.state)
-    let header = list.index(3)
+    let header = list.child("heading:section:a")
+    let below = list.child("heading:section:b")
     let root = list.child("a")
     let selected = list.child("side")
     let start = app.rect(header).bottom()
@@ -71,7 +72,7 @@ test "a selected workspace and tab split the folding rows and keyboard navigatio
     assert (retained.y - start - 1.0 - 29.0 * closing).abs() < 0.01
     assert app.exposed_row(root).h == 41.0 && app.exposed_row(selected).h == 28.0
     assert app.rect(selected).y == retained.bottom() + 1.0
-    assert (app.rect(list.index(1)).y - app.rect(selected).bottom() - 1.0 - 29.0 * closing).abs() < 0.01
+    assert (app.rect(below).y - app.rect(selected).bottom() - 1.0 - 29.0 * closing).abs() < 0.01
     assert app.scene.focused() == selected && activity_opacity(app.scene, selected) == 1.0
     assert app.scene.a11y.node(selected) is .Some(node) && node.flags & ui.SELECTED != 0
     assert app.scene.control(list.child("later")) is .None
@@ -81,7 +82,7 @@ test "a selected workspace and tab split the folding rows and keyboard navigatio
     assert app.rect(root) == retained && app.scene.control(selected) is .None
     app.disclosure_frame(600)
     assert app.scene.rect_of(root) is .None && app.scene.rect_of(selected) is .None
-    assert app.rect(list.index(1)).y == start + 1.0
+    assert app.rect(below).y == start + 1.0
 }
 
 test "a closing row refreshes live but its pin, drag and activation stop immediately" {
@@ -93,7 +94,7 @@ test "a closing row refreshes live but its pin, drag and activation stop immedia
     app.input(.Focus { id: row })
     assert app.scene.focused() == row && app.scene.control(pin) is .Some
     let y = app.middle(row)
-    app.input(.Activate { id: list.index(1) })
+    app.input(.Activate { id: list.child("heading:section:b") })
     assert app.scene.focused() != row && app.scene.control(pin) is .None
     app.input(.Activate { id: pin })
     app.input(.Activate { id: row })
@@ -117,15 +118,16 @@ test "a closing row refreshes live but its pin, drag and activation stop immedia
 test "a parent fold leaves a closing machine group on its own spring and reveals only the heading" {
     let app = disclosure_scene(grouping_example())
     let list = workspace_list_id(app.state)
-    let header = list.index(1)
+    let header = list.child("heading:list")
+    let archived = list.child("heading:archived")
     let group = list.child("machine:local")
     let first = list.child("one")
     let slot = app.rect(group)
     app.input(.Activate { id: group })
     app.disclosure_frame(40)
-    let before = app.rect(list.index(4))
+    let before = app.rect(archived)
     app.input(.Activate { id: header })
-    assert app.rect(list.index(4)) == before && app.scene.control(group) is .None
+    assert app.rect(archived) == before && app.scene.control(group) is .None
     app.disclosure_frame(80)
     let earlier = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.08).x
     let later = motion.sample(SIDEBAR_TEST_REFLOW, 1.0, 0.0, 0.0, 0.04).x
@@ -154,7 +156,7 @@ test "a parent fold leaves a closing machine group on its own spring and reveals
 test "archive pages reveal from the top and retire Show More without exposing archived tabs" {
     let app = disclosure_scene(with_archives(11))
     let list = workspace_list_id(app.state)
-    let header = list.index(1)
+    let header = list.child("heading:archived")
     let more = list.child("more-archives")
     let first = list.child("old-1")
     let last = list.child("old-11")
@@ -183,7 +185,8 @@ test "a pinned section folds on the first timed toggle after a clockless draw" {
     app.redraw()
     let list = workspace_list_id(app.state)
     let pinned = list.child("b")
-    let header = list.index(1)
+    let header = list.child("heading:pinned")
+    let below = list.child("heading:section:a")
     assert app.scene.a11y.speak(header).contains("Pinned")
     app.disclosure_frame(0)
     app.input(.Activate { id: header })
@@ -192,14 +195,15 @@ test "a pinned section folds on the first timed toggle after a clockless draw" {
     assert (app.exposed_row(pinned).h - (42.0 * closing - 1.0)).abs() < 0.01
     assert app.scene.control(pinned) is .None && app.scene.control(list.child("a")) is .Some
     app.disclosure_frame(600)
-    assert app.scene.rect_of(pinned) is .None && app.rect(list.index(0)).y == app.rect(header).bottom() + 1.0
+    assert app.scene.rect_of(pinned) is .None && app.rect(below).y == app.rect(header).bottom() + 1.0
 }
 
 test "reducing motion mid-fold clears the clip immediately and never replays it" {
     for pref in [ui.MotionPref.Full, ui.MotionPref.Reduced, ui.MotionPref.Instant] {
         let app = disclosure_scene(section_scene())
         let list = workspace_list_id(app.state)
-        let header = list.index(1)
+        let header = list.child("heading:section:b")
+        let below = list.child("heading:list")
         let row = list.child("b")
         let original = app.rect(row)
         app.input(.Activate { id: header })
@@ -210,7 +214,7 @@ test "reducing motion mid-fold clears the clip immediately and never replays it"
         app.scene.invalidate()
         app.redraw()
         assert app.scene.rect_of(row) is .None
-        assert app.rect(list.index(2)).y == app.rect(header).bottom() + 1.0
+        assert app.rect(below).y == app.rect(header).bottom() + 1.0
         app.input(.Activate { id: header })
         assert app.exposed_row(row) == original && app.scene.control(row) is .Some
         app.state.pulse.reduced = false

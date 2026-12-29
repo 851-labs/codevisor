@@ -1,0 +1,154 @@
+namespace codevisor
+
+priv fn SidebarTest.arrive_chat(mut app: SidebarTest, move chat: Tab) {
+    let marks = WorkspaceMarks { id: "workspace", added_tabs: [move chat] }
+    let reply = Reply { route: "@sidebar", ok: true, sidebar: [move marks] }
+    assert sidebar_arrivals(mut app.state, reply)
+    app.scene.invalidate()
+    app.redraw()
+}
+
+test "The first Open Chat option keeps the filtered File selection, card and search focus" {
+    let s = picker_workspace()
+    s.navigation.workspaces[0].tabs.clear()
+    let app = panel_scene(move s)
+    app.input(.Key { key: .Char { ch: 't' }, mods: ui.Mods { cmd: true } })
+    app.input(.Commit { text: "Op" })
+    let .Some(before) = app.state.reader.blank else { assert false; return }
+    assert before.visible.len() == 1 && before.choices[before.visible[0]].stage == .Files
+    let version = before.version
+    let generation = app.state.generation
+    let card = app.rect(tab_card())
+    let field = app.rect(tab_search())
+
+    app.arrive_chat(Tab { id: "new-discussion", title: "New discussion", folder: "tree:1" })
+    assert app.state.generation == generation && app.scene.focused() == tab_search()
+    assert app.rect(tab_card()) == card && app.rect(tab_search()) == field
+    let .Some(after) = app.state.reader.blank else { assert false; return }
+    assert after.stage == .Options && after.query == "Op" && after.version > version
+    assert after.visible.len() == 2 && after.choices[after.visible[0]].stage == .Chats
+    assert after.cursor == 1 && after.choices[after.visible[after.cursor]].stage == .Files
+
+    tab_input(mut app.state, .Hover { version, index: 0 })
+    tab_input(mut app.state, .Pick { version, index: 0 })
+    assert app.state.reader.blank is .Some(menu) && menu.stage == .Options && menu.cursor == 1
+    app.input(.Key { key: .Up })
+    app.input(.Key { key: .Enter })
+    assert app.state.reader.blank is .Some(chats) && chats.stage == .Chats && chats.visible.len() == 1
+    app.input(.Key { key: .Enter })
+    assert app.state.reader.wanted == "new-discussion" && app.state.navigation.workspaces[0].tabs.len() == 1
+}
+
+priv fn split_discussion_picker() -> SidebarTest {
+    let s = picker_workspace()
+    select_destination(mut s, "workspace", .Some("side"))
+    s.reader.reply = .Some(Reply { route: "side", ok: true, lines: [Line { user: true, text: "Original" }] })
+    s.navigation.workspaces[0].tabs.push(Tab { id: "other", title: "Other", folder: "tree:1" })
+    s.navigation.workspaces[0].tabs.push(Tab { id: "open", title: "Side discussion", folder: "tree:1" })
+    s.navigation.workspaces[0].closed.push(ClosedPane {
+        index: 0, tab: Tab { id: "saved", title: "Side discussion", folder: "tree:1" }
+    })
+    let app = panel_scene(move s)
+    app.input(.Key { key: .Char { ch: 'd' }, mods: ui.Mods { cmd: true } })
+    app.input(.Key { key: .Enter })
+    app.input(.Commit { text: "DiSc" })
+    app.input(.Key { key: .Down })
+    let .Some(page) = app.state.reader.blank else { assert false; return move app }
+    assert page.stage == .Chats && page.visible.len() == 2 && page.cursor == 1
+    assert page.choices[page.visible[1]].destination is .Some(tab) && tab.id == "saved"
+    let generation = app.state.generation
+    adjust_split(mut app.state, generation, 0.625)
+    app.scene.invalidate()
+    app.redraw()
+    move app
+}
+
+test "Active and passive Open Chat lists keep the selected route when a same-named chat arrives" {
+    for passive in [false, true] {
+        let app = split_discussion_picker()
+        let .Some(before) = app.state.reader.blank else { assert false; return }
+        let version = before.version
+        let mods = ui.Mods { cmd: true, opt: true }
+        if passive {
+            app.input(.Key { key: .Char { ch: ']' }, mods })
+            assert app.state.reader.wanted == "side" && app.scene.focused() == draft_id(app.state.active_draft)
+            app.input(.Commit { text: "Keep" })
+        }
+        let card = if passive { peer_id().child("new-tab").child("place").child("card") } else { tab_card() }
+        let frame = app.rect(card)
+        let generation = app.state.generation
+        let focus = app.scene.focused()
+        let route = app.state.reader.wanted.clone()
+        app.state.navigation.workspaces[0].tabs.push(Tab { id: "away", title: "Side discussion", folder: "tree:2" })
+        app.arrive_chat(Tab { id: "fresh", title: "Side discussion", folder: "tree:1" })
+
+        assert app.rect(card) == frame && app.scene.focused() == focus
+        assert app.state.reader.wanted == route && app.state.generation == generation
+        assert app.state.split is .Some(pair) && pair.fraction == 0.625 && pair.selected == route
+        if passive {
+            assert app.state.split is .Some(pair) && pair.peer.blank is .Some(page) && page.visible.len() == 3
+            app.input(.Commit { text: "!" })
+            assert app.state.active_draft is .Some(i) && app.state.drafts[i].field.value() == "Keep!"
+            app.input(.Key { key: .Char { ch: '[' }, mods })
+        }
+        assert app.scene.focused() == tab_search()
+        let .Some(after) = app.state.reader.blank else { assert false; return }
+        assert after.stage == .Chats && after.query == "DiSc" && after.version > version
+        assert after.visible.len() == 3 && after.cursor == 2
+        assert after.choices[after.visible[1]].destination is .Some(newcomer) && newcomer.id == "fresh"
+        assert after.choices[after.visible[2]].destination is .Some(selected) && selected.id == "saved"
+        tab_input(mut app.state, .Hover { version, index: 0 })
+        tab_input(mut app.state, .Pick { version, index: 1 })
+        assert app.state.reader.blank is .Some(menu) && menu.cursor == 2
+        app.input(.Key { key: .Enter })
+        assert app.state.reader.wanted == "saved" && app.state.navigation.workspaces[0].closed.is_empty()
+        assert app.state.split is .Some(pair) && pair.peer.wanted == "side" && pair.fraction == 0.625
+        assert app.state.split is .Some(pair) && pair.peer.reply is .Some(reply) && reply.lines[0].text == "Original"
+    }
+}
+
+test "Only an arrival in this workspace can fill an empty Open Chat search" {
+    let s = picker_workspace()
+    s.navigation.workspaces.push(Workspace { id: "second", name: "Other", project: "Project" })
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Open Chat")
+    tab_input(mut s, .Edit { text: "Review" })
+    let .Some(before) = s.reader.blank else { assert false; return }
+    assert before.visible.is_empty()
+    let version = before.version
+
+    s.navigation.workspaces[1].tabs.push(Tab { id: "away", title: "Review" })
+    refresh_arriving_chats(mut s, "second")
+    assert s.reader.blank is .Some(empty) && empty.version == version && empty.visible.is_empty()
+
+    s.navigation.workspaces[0].tabs.push(Tab { id: "here", title: "Review" })
+    refresh_arriving_chats(mut s, "workspace")
+    let .Some(after) = s.reader.blank else { assert false; return }
+    assert after.query == "Review" && after.visible.len() == 1 && after.cursor == 0
+    assert after.choices[after.visible[0]].destination is .Some(tab) && tab.id == "here"
+}
+
+test "A chat arrival leaves file requests and unrelated New Tab lists alone" {
+    for title in ["File", "Browser", "Terminal"] {
+        let s = picker_workspace()
+        assert add_new_tab(mut s, .Tab)
+        pick_visible(mut s, title)
+        tab_input(mut s, .Edit { text: "local" })
+        let .Some(before) = s.reader.blank else { assert false; return }
+        let version = before.version
+        let stage = before.stage
+        s.navigation.workspaces[0].tabs.push(Tab { id: "fresh", title: "Local", folder: "tree:1" })
+        refresh_arriving_chats(mut s, "workspace")
+        let .Some(after) = s.reader.blank else { assert false; return }
+        assert after.stage == stage && after.query == "local" && after.version == version
+        if title == "File" {
+            assert after.loading == "tree:1" && after.folders == ["tree:1"] && after.choices.is_empty()
+        }
+    }
+}
+
+test "An unavailable Open Chat option cannot open a picker with no destinations" {
+    let w = Workspace { id: "workspace", name: "Code", project: "Project" }
+    let s = State { workspace: .Some(0), navigation: Navigation { workspaces: [move w] } }
+    assert !add_new_tab(mut s, .Tab) && s.navigation.workspaces[0].tabs.is_empty()
+}

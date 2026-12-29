@@ -8,6 +8,7 @@ import { liveActions } from "./live.mjs"
 import { localProjects } from "./project-choices.mjs"
 import { opening } from "./reader.mjs"
 import { sideTargets } from "./side-targets.mjs"
+import { workspaceRegistry } from "./workspace-registry.mjs"
 import { readChat } from "./worktree-http.mjs"
 import { projectCatalog, projectNavigation, verifyTab } from "./worktree.mjs"
 
@@ -126,6 +127,7 @@ function connect(data, files) {
   const sides = sideTargets(serverId, (route) => get(data, route))
   for (const row of view.workspaces) sides.register(row, navigation)
   const live = liveActions({
+    registry: workspaceRegistry({ info, view, routes, inspector, sides }),
     sides,
     info,
     navigation,

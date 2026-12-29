@@ -7,6 +7,7 @@ namespace codevisor
     reduced: bool = false
     frame: u64 = 0
     last: u64 = 0
+    through: u64 = 0
     painted_ms: i64 = 0
     due: u64 = 0
 }
@@ -29,6 +30,7 @@ namespace codevisor
     attention: Option<AttentionChoice> = .None
     status: str = ""
     working_since_ms: i64 = 0
+    added_tabs: Vec<Tab> = []
     tabs: Vec<TabMark> = []
 }
 
@@ -101,7 +103,8 @@ priv fn refresh_marks(mut nav: Navigation, rows: Vec<WorkspaceMarks>) -> bool {
 }
 
 priv fn sidebar_in_use(s: State) -> bool {
-    !s.bots && (s.drawer == .Sidebar || (s.sidebar && !s.compact_sidebar))
+    (!s.bots && (s.drawer == .Sidebar || (s.sidebar && !s.compact_sidebar))) ||
+        s.menu == .Projects || (s.settings.visible && listing_projects(s))
 }
 
 priv fn terminal_open(s: State) -> bool {
@@ -160,6 +163,8 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                 s.pulse.due = now + 160
             } else {
                 s.pulse.due = now + 3000
+                if reply.through < s.pulse.through { return false }
+                s.pulse.through = reply.through
                 if reply.observed_ms > 0 {
                     corrected = true
                     s.navigation.observed_ms = reply.observed_ms
@@ -167,18 +172,18 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                 if !reply.unchanged {
                     changed = refresh_marks(mut s.navigation, reply.sidebar) || s.pulse.failed
                     s.pulse.failed = false
+                    let added = sidebar_arrivals(mut s, reply)
+                    changed = changed || added
                     if changed && s.menu == .Commands {
-                        for observed in reply.sidebar {
-                            if !observed.name.is_empty() {
-                                refresh_commands(mut s)
-                                break
-                            }
-                        }
+                        let renamed = for observed in reply.sidebar {
+                            if !observed.name.is_empty() { break true }
+                        } else { false }
+                        if added || renamed { refresh_commands(mut s) }
                     }
                 }
             }
         }
-    } else if now >= s.pulse.due && !s.navigation.workspaces.is_empty() &&
+    } else if now >= s.pulse.due &&
             (sidebar_in_use(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() && s.bot_link.pending is .None && s.bot_link.jobs.is_empty() {
         s.pulse.pending = requests.try_send("@sidebar") is .Ok
         if !s.pulse.pending { s.pulse.due = now + 1000 }

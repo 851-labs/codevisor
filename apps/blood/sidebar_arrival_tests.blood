@@ -1,0 +1,248 @@
+namespace codevisor
+
+fn arrival_reply(through: u64, id: str, project: str) -> Reply fails { std.json.Bad } {
+    let reply = std.json.decode<Reply>("{\"route\":\"@sidebar\",\"ok\":true,\"through\":${through}}")?
+    let row = history_workspace(id)
+    row.section = "list"
+    row.project = project.clone()
+    row.side_project = "p-${id}"
+    reply.project_page = .Some(ProjectPage { selected: "", projects: [Project { id: row.side_project.clone(), name: project.clone() }] })
+    reply.additions = [move row]
+    move reply
+}
+
+fn SidebarTest.poll_arrivals(mut app: SidebarTest, move reply: Reply) -> bool {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+
+    let due = app.state.pulse.due
+    if app.state.pulse.last == 0 {
+        let _ = sidebar_tick(mut app.state, requests, replies, 100)
+        let _ = sidebar_tick(mut app.state, requests, replies, 3099)
+        assert !app.state.pulse.pending && requests.try_recv() is .Err
+        due = 3100
+    }
+    let _ = sidebar_tick(mut app.state, requests, replies, due)
+    assert app.state.pulse.pending && requests.try_recv() is .Ok(route) && route == "@sidebar"
+    assert replies.try_send(move reply) is .Ok
+    let redraw = sidebar_tick(mut app.state, requests, replies, due + 1)
+    assert !app.state.pulse.pending && replies.try_recv() is .Err && requests.try_recv() is .Err
+    if redraw {
+        app.scene.invalidate()
+        app.redraw()
+    }
+    redraw
+}
+
+priv fn SidebarTest.edit_before_arrival(mut app: SidebarTest, text: str) {
+    let id = draft_id(app.state.active_draft)
+    app.input(.Focus { id })
+    app.input(.Commit { text: text.clone() })
+    app.scene.input_with(mut app.state, .Key { key: .Left, mods: ui.Mods { shift: true } }, draw, on)
+    let _ = retain_prompt_selection(mut app.state, mut app.scene)
+    app.redraw()
+    assert app.scene.focused() == id
+}
+
+test "An empty visible sidebar polls and opens an arriving workspace only on a pointer click" {
+    let app = panel_scene(State {})
+    let list = workspace_list_id(app.state)
+    let row = list.child("guide")
+    assert app.scene.rect_of(list.child("new")) is .Some && app.scene.rect_of(row) is .None
+    app.edit_before_arrival("Plan?")
+    assert app.state.draft.selected() == "?"
+
+    let reply = arrival_reply(11, "guide", "Docs")?
+    let notes = history_workspace("notes")
+    notes.section = "list"
+    notes.side_project = "p-guide"
+    reply.additions.push(move notes)
+    assert app.poll_arrivals(move reply)
+    assert app.state.navigation.workspaces.len() == 2 && app.state.navigation.projects.len() == 1
+    assert app.state.workspace is .None && app.state.tab is .None && app.state.project is .None
+    assert app.state.reader.wanted.is_empty() && app.state.visits.items.is_empty()
+    assert app.state.active_draft is .None && app.scene.focused() == draft_id(.None)
+    assert app.state.draft.value() == "Plan?" && app.state.draft.selected() == "?"
+    assert app.state.draft.selection.caret == "Plan".len()
+    assert app.scene.a11y.node(list.child("new")) is .Some(start) && start.flags & ui.SELECTED != 0
+    assert app.scene.a11y.node(row) is .Some(fresh) && fresh.flags & ui.SELECTED == 0
+    assert app.scene.a11y.speak(row).contains("guide")
+    assert app.scene.rect_of(list.child("notes")) is .Some
+    assert project_option(app.state.navigation, "p-guide") is .Some
+    app.input(.Commit { text: "!" })
+    assert app.state.draft.value() == "Plan!"
+
+    app.press(row)
+    assert app.state.workspace is .Some(i) && app.state.navigation.workspaces[i].id == "guide"
+    assert app.state.tab is .None && app.state.reader.wanted == "home-guide"
+    assert app.state.active_draft is .Some(d) && app.state.drafts[d].route == "home-guide"
+    assert app.scene.a11y.node(row) is .Some(current) && current.flags & ui.SELECTED != 0
+    assert app.state.draft.value() == "Plan!"
+}
+
+priv fn SidebarTest.expect_side_edit(app: SidebarTest, generation: u64, history: u64) {
+    let s = app.state
+    let .Some(i) = s.workspace else { assert false; return }
+    let .Some(j) = s.tab else { assert false; return }
+    let .Some(d) = s.active_draft else { assert false; return }
+    assert s.navigation.workspaces[i].id == "a" && s.navigation.workspaces[i].tabs[j].id == "side"
+    assert s.generation == generation && s.visits.through == history && !s.visits.away
+    assert s.reader.wanted == "side" && s.reader.reply is .Some(page) && page.route == "side" && page.ok
+    assert !s.reader.pending && !s.reader.refresh
+    assert s.drafts[d].workspace == "a" && s.drafts[d].route == "side"
+    assert s.drafts[d].field.value() == "Remember me?" && s.drafts[d].field.selected() == "?"
+    assert s.drafts[d].field.selection.caret == "Remember me".len()
+    assert app.scene.focused() == draft_id(.Some(d))
+    let side = workspace_list_id(s).child("side")
+    assert app.scene.a11y.node(side) is .Some(node) && node.flags & ui.SELECTED != 0
+    assert s.project is .Some(p) && s.navigation.projects[p].id == "beta"
+    assert s.draft.value() == "Next idea" && s.draft.selected() == "idea"
+}
+
+test "Repeated sidebar arrivals preserve the edited side chat and keep old and new projects selectable" {
+    let s = section_scene()
+    s.navigation.projects = [Project { id: "alpha", name: "Alpha" }, Project { id: "beta", name: "Beta" }]
+    s.project = .Some(1)
+    s.draft.insert("Next idea")
+    s.draft.select(9, 5)
+    let app = panel_scene(move s)
+    let list = workspace_list_id(app.state)
+    let generation = app.state.generation
+    let history = app.state.visits.through
+    app.edit_before_arrival("?")
+    app.expect_side_edit(generation, history)
+
+    let cursors = [20u64, 20u64, 21u64]
+    for i in 0..cursors.len() {
+        let reply = arrival_reply(cursors[i], "guide", "Docs")?
+        let .Some(projects) = std.mem.replace(mut reply.project_page, .None) else { assert false; return }
+        projects.projects.push(Project { id: "design", name: "Design" })
+        reply.project_page = .Some(move projects)
+        let redraw = app.poll_arrivals(move reply)
+        if i == 0 { assert redraw }
+        assert app.state.navigation.workspaces.len() == 4 && app.state.navigation.projects.len() == 4
+        for key in ["a", "b", "c", "guide", "side-guide"] {
+            assert app.scene.rect_of(list.child(key)) is .Some
+        }
+        app.expect_side_edit(generation, history)
+    }
+    app.input(.Commit { text: "!" })
+    assert app.state.active_draft is .Some(d) && app.state.drafts[d].field.value() == "Remember me!"
+
+    app.press(list.child("new"))
+    assert app.state.workspace is .None && app.state.draft.selected() == "idea"
+    app.input(.Activate { id: picker_anchor(.Projects) })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    let port = project_port("")
+    assert app.scene.a11y.speak(port.child("project:alpha")).contains("Alpha")
+    assert app.scene.a11y.speak(port.child("project:beta")).contains("Beta")
+    assert app.scene.a11y.speak(port.child("project:p-guide")).contains("Docs")
+    assert app.scene.a11y.speak(port.child("project:design")).contains("Design")
+    app.press(port.child("project:p-guide"))
+    assert app.state.menu == .Closed && app.state.project is .Some(p) && app.state.navigation.projects[p].id == "p-guide"
+}
+
+test "Sidebar replies with an older through value cannot add rows or roll back activity" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    let first = arrival_reply(40, "guide", "Docs")?
+    first.sidebar = [WorkspaceMarks { id: "a", status: "waiting", mark: "waiting" }]
+    assert app.poll_arrivals(move first)
+    assert app.scene.a11y.speak(list.child("a")).contains("Waiting")
+    assert app.scene.rect_of(list.child("guide")) is .Some
+
+    for through in [39u64, 41u64] {
+        let reply = arrival_reply(through, "build", "Tools")?
+        reply.sidebar = [WorkspaceMarks { id: "a", status: "failed", mark: "failed" }]
+        let redraw = app.poll_arrivals(move reply)
+        if through == 39 {
+            assert app.state.navigation.workspaces.len() == 4 && app.state.navigation.projects.len() == 1
+            assert app.scene.rect_of(list.child("build")) is .None
+            assert project_option(app.state.navigation, "p-build") is .None
+            assert app.state.workspace is .Some(i) && app.state.navigation.workspaces[i].status == "waiting"
+            assert app.scene.a11y.speak(list.child("a")).contains("Waiting")
+        } else {
+            assert redraw && app.scene.rect_of(list.child("build")) is .Some
+            assert project_option(app.state.navigation, "p-build") is .Some
+            assert app.scene.a11y.speak(list.child("a")).contains("Failed")
+        }
+        assert app.scene.rect_of(list.child("guide")) is .Some
+        assert project_option(app.state.navigation, "p-guide") is .Some
+    }
+}
+
+test "Sidebar arrivals add a side chat once without reopening locally closed panes or moving the caret" {
+    let s = section_scene()
+    s.navigation.workspaces[0].closed.push(ClosedPane { index: 1, tab: Tab { id: "closed", title: "Closed" } })
+    let app = panel_scene(move s)
+    let list = workspace_list_id(app.state)
+    app.edit_before_arrival("?")
+    let generation = app.state.generation
+    for through in [30u64, 31u64] {
+        let tabs: Vec<Tab> = [
+            Tab { id: "HOME", title: "Duplicate" },
+            Tab { id: "CLOSED", title: "Gone" },
+            Tab { id: "temp", title: "Unsaved", temporary: true },
+            Tab { id: "new-side", title: "Progress" },
+            Tab { id: "NEW-SIDE", title: "Copy" }
+        ]
+        let reply = Reply { route: "@sidebar", ok: true, through, sidebar: [WorkspaceMarks { id: "a", added_tabs: move tabs }] }
+        let changed = app.poll_arrivals(move reply)
+        if through == 30 { assert changed }
+        assert app.state.generation == generation && app.state.reader.wanted == "side"
+        assert app.state.navigation.workspaces[0].tabs.len() == 2
+        assert app.state.navigation.workspaces[0].tabs[1].id == "new-side"
+        assert app.state.navigation.workspaces[0].closed.len() == 1
+        assert app.scene.rect_of(list.child("new-side")) is .Some
+        assert app.scene.focused() == draft_id(app.state.active_draft)
+    }
+    app.input(.Commit { text: "!" })
+    assert app.state.drafts[0].field.value() == "Remember me!"
+    let y = app.middle(list.child("new-side"))
+    app.input(.Down { x: 150.0, y })
+    app.input(.Up { x: 150.0, y })
+    assert app.state.reader.wanted == "new-side" && app.state.drafts[0].field.value() == "Remember me!"
+}
+
+test "An arriving project does not replace the highlighted Manage projects action with the sidebar hidden" {
+    let app = panel_scene(State { sidebar: false })
+    app.input(.Activate { id: picker_anchor(.Projects) })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    app.input(.Commit { text: "doc" })
+    app.input(.Key { key: .Up })
+    assert app.state.menu == .Projects && app.state.picker.active == .Some(0)
+    let reply = arrival_reply(17, "guide", "Docs")?
+    assert app.poll_arrivals(move reply)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    assert app.state.query == "doc" && app.state.picker.active == .Some(1)
+    assert app.scene.focused() == project_search()
+    app.input(.Key { key: .Enter })
+    assert app.state.project is .None && app.state.settings.requested && listing_projects(app.state)
+}
+
+test "Sidebar project renames preserve draft ownership and moved checkouts never fall back to No project" {
+    let s = State {}
+    s.navigation.projects = [Project { id: "a", name: "Original" }]
+    s.project = .Some(0)
+    let app = panel_scene(move s)
+    app.edit_before_arrival("Review?")
+    let selected = app.scene.focused()
+    for disabled in [false, true] {
+        let page = ProjectPage { selected: "", projects: [
+            Project { id: "b", name: "Another" },
+            Project { id: "a", name: "New name", unavailable: disabled }
+        ] }
+        let reply = Reply { route: "@sidebar", ok: true, through: if disabled { 2 } else { 1 }, project_page: .Some(move page) }
+        assert app.poll_arrivals(move reply)
+        assert app.state.project == .Some(0) && app.state.navigation.projects.len() == 2
+        assert app.state.navigation.projects[0].name == "New name"
+        assert app.state.navigation.projects[0].unavailable == disabled
+        assert app.state.navigation.projects[1].id == "b"
+        assert app.scene.focused() == selected && app.state.draft.selected() == "?"
+    }
+    app.input(.Key { key: .Enter })
+    assert app.state.project == .Some(0) && app.state.opening is .None
+    assert app.state.draft.value() == "Review?"
+}

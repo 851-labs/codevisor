@@ -20,6 +20,7 @@ struct TabOption {
     alias: str = ""
     stage: TabStage = .Options
     destination: Option<Tab> = .None
+    available: bool = true
 }
 
 struct TabPage {
@@ -50,8 +51,36 @@ fn TabPage.filter(mut page: TabPage, move text: str) {
     let query = PickerSearch.new(std.text.trim(page.query))
     for i in 0..page.choices.len() {
         let row = page.choices[i]
+        if !row.available { continue }
         if query.matches(row.title) || query.matches(row.alias) { page.visible.push(i) }
     }
+}
+
+fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str) -> TabPage {
+    let next = TabPage { folder: page.folder.clone(), stage: page.stage, version: page.version }
+    if page.stage == .Options {
+        next.choices = tab_options(w, page.folder, companion)
+    } else {
+        next.choices = tab_targets(w, page.stage, page.folder, companion)
+    }
+    next.filter(page.query.clone())
+    if page.cursor >= page.visible.len() { return move next }
+
+    let selected = page.choices[page.visible[page.cursor]]
+    for i in 0..next.visible.len() {
+        if !next.choices[next.visible[i]].same_choice(selected) { continue }
+        next.cursor = i
+        next.reveal = page.reveal || i != page.cursor
+        break
+    }
+    move next
+}
+
+priv fn TabOption.same_choice(row: TabOption, selected: TabOption) -> bool {
+    if selected.destination is .Some(tab) {
+        return row.destination is .Some(target) && target.id == tab.id
+    }
+    row.destination is .None && row.stage == selected.stage
 }
 
 fn TabPage.request(mut page: TabPage) {
@@ -93,29 +122,28 @@ fn TabPage.step(mut page: TabPage, next: bool) {
 fn new_tab_page(w: Workspace, folder: str, companion: str) -> TabPage {
     let page = TabPage { folder: folder.clone() }
     if w.archived { return move page }
-    let side = side_available(w, folder)
-    if side {
-        page.choices.push(TabOption { stage: .Side, title: "Side Chat", glyph: "text.bubble", alias: "New Chat" })
-    }
-    for stage in [TabStage.Chats, TabStage.Browser, TabStage.Terminal, TabStage.Files] {
-        if stage == .Files {
-            if !folder.is_empty() {
-                page.choices.push(TabOption { stage, title: "File", glyph: "doc.text.magnifyingglass", alias: "Open File" })
-            }
-            continue
-        }
-        let choices = tab_targets(w, stage, folder, companion)
-        if choices.is_empty() { continue }
-        if stage == .Chats {
-            page.choices.push(TabOption { stage, title: "Open Chat", glyph: "text.bubble", alias: "Chat" })
-        } else if stage == .Browser {
-            page.choices.push(TabOption { stage, title: "Browser", glyph: "globe" })
-        } else {
-            page.choices.push(TabOption { stage, title: "Terminal", glyph: "terminal" })
-        }
-    }
+    page.choices = tab_options(w, folder, companion)
     page.filter("")
     move page
+}
+
+priv fn tab_options(w: Workspace, folder: str, companion: str) -> Vec<TabOption> {
+    let rows = Vec.new<TabOption>()
+    if side_available(w, folder) {
+        rows.push(TabOption { stage: .Side, title: "Side Chat", glyph: "text.bubble", alias: "New Chat" })
+    }
+    let chats = !tab_targets(w, .Chats, folder, companion).is_empty()
+    rows.push(TabOption { stage: .Chats, title: "Open Chat", glyph: "text.bubble", alias: "Chat", available: chats })
+    if !tab_targets(w, .Browser, folder, companion).is_empty() {
+        rows.push(TabOption { stage: .Browser, title: "Browser", glyph: "globe" })
+    }
+    if !tab_targets(w, .Terminal, folder, companion).is_empty() {
+        rows.push(TabOption { stage: .Terminal, title: "Terminal", glyph: "terminal" })
+    }
+    if !folder.is_empty() {
+        rows.push(TabOption { stage: .Files, title: "File", glyph: "doc.text.magnifyingglass", alias: "Open File" })
+    }
+    move rows
 }
 
 fn tab_targets(w: Workspace, stage: TabStage, folder: str, companion: str) -> Vec<TabOption> {

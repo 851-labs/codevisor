@@ -3,11 +3,14 @@ import { realpathSync, statSync } from "node:fs"
 import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
+import { builtInHarness } from "./built-in-harness.mjs"
 import { record } from "./capability-fields.mjs"
 import { settledTranscript } from "./delivery-turn.mjs"
 import { off } from "./initial-chat.mjs"
 import { availableParameters, selectFields } from "./model-catalog.mjs"
 import { validId } from "./records.mjs"
+
+export { builtInHarness }
 
 export function checkoutIdentity(path) {
   if (realpathSync.native(path) !== path) throw new Error("Checkout moved")
@@ -193,14 +196,18 @@ function readyChat(route, checkout, chat) {
   return activeChat(route, checkout, chat) && chat.latestBotMessage == null && idle(chat)
 }
 
-export function activeChat(route, checkout, chat) {
+export function directChat(route, checkout, chat) {
   if (!owned(route, chat) || chat.workspaceId !== route.workspaceId) return false
   if (chat.id !== route.id || chat.createdAt !== route.createdAt) return false
   if (chat.cwd !== route.root || chat.checkoutId !== checkout.id) return false
   if (chat.worktreeName !== checkout.worktreeName || chat.origin !== "codevisor") return false
   if (chat.createdBy != null && chat.createdBy !== "user") return false
   if (chat.createdByAgentId != null || chat.createdByAgentMachineId != null) return false
-  if (!off(chat.isDetached) || !unblocked(chat)) return false
+  return off(chat.isDetached)
+}
+
+export function activeChat(route, checkout, chat) {
+  if (!directChat(route, checkout, chat) || !unblocked(chat)) return false
   const unavailable = chat.unavailableConfigSelections
   return unavailable === undefined || (record(unavailable) && Object.keys(unavailable).length === 0)
 }
@@ -387,53 +394,6 @@ const categories = new Map([
   ["reasoning", "thought_level"]
 ])
 const knownCategories = new Set([...categories.values(), "model_config"])
-
-export function builtInHarness(id) {
-  return builtInHarnesses.has(id)
-}
-
-const builtInHarnesses = new Set([
-  "amp",
-  "antigravity",
-  "auggie",
-  "autohand",
-  "blackbox",
-  "claude-code",
-  "cline",
-  "codebuddy-code",
-  "codex",
-  "construct",
-  "cortex-code",
-  "cursor",
-  "devin",
-  "dimcode",
-  "dirac",
-  "factory-droid",
-  "gemini",
-  "github-copilot",
-  "github-copilot-cli",
-  "glm-acp-agent",
-  "goose",
-  "grok-build",
-  "harn",
-  "junie",
-  "kilo",
-  "kimchi",
-  "kimi",
-  "kiro",
-  "minimax-code",
-  "mistral-vibe",
-  "muse-code",
-  "nova",
-  "opencode",
-  "openhands",
-  "pi",
-  "poolside",
-  "qwen-code",
-  "sigit",
-  "stakpak",
-  "vtcode"
-])
 
 export function botDestination(owner, { bots, navigation }, detail) {
   if (owner.state !== "active") return undefined

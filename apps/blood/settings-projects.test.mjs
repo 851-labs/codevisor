@@ -43,6 +43,7 @@ function fixture(navigation, { frame, live, choices } = {}) {
     post: live ? (...args) => calls.push(["post", ...args]) : undefined
   })
   state.inspect = client.inspectProjects
+  state.client = client
   return state
 }
 
@@ -330,4 +331,29 @@ test("the UTF-8 budget keeps all 128 representative folders before extra locatio
   assert.equal(rows.at(-1).id, "p127-0")
   assert.ok(Buffer.byteLength(JSON.stringify(rows)) <= 768 * 1024)
   for (const row of rows) assert.equal(row.locations[0], "/work/" + directory + row.id)
+})
+
+test("new projects appear independently of renames and checkout changes", () => {
+  const { client, fresh, view } = fixture(snapshot([project("A"), project("B")]), { live: true })
+  fresh.projects[0].name = "Alpha"
+  fresh.projects[1].locations[0].folderPath = "/different"
+  fresh.projects.push(project("C"))
+  fresh.eventCursor++
+  const update = client.discover(fresh)
+  assert.ok(update)
+  assert.equal(client.folders.get("B").path, "/work/B")
+  assert.equal(client.folders.get("C"), undefined)
+  assert.equal(update.page.selected, "")
+  update.install()
+  assert.equal(client.folders.get("A").name, "Alpha")
+  assert.equal(client.folders.get("B"), undefined)
+  assert.equal(client.folders.get("C").path, "/work/C")
+  assert.equal(view.projects.find((p) => p.id === "A").name, "Alpha")
+  assert.equal(view.projects.find((p) => p.id === "B").unavailable, true)
+  assert.equal(client.discover(fresh), undefined)
+  fresh.projects.push(project("D"))
+  fresh.eventCursor++
+  client.discover(fresh).install()
+  assert.equal(client.folders.get("B"), undefined)
+  assert.equal(client.folders.get("D").path, "/work/D")
 })
