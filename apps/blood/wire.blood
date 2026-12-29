@@ -122,6 +122,7 @@ namespace codevisor
     portrait: str = ""
     peer_portrait: str = ""
     thread_title: str = ""
+    voice_clip: str = ""
     bot_scope: str = ""
     bot_activity: Option<BotRow> = .None
     enabled: Option<bool> = .None

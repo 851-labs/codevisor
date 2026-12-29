@@ -67,3 +67,8 @@ uint64_t codevisor_notice_post(const uint8_t *key, uint64_t length, const uint8_
 }
 void codevisor_notice_clear(const uint8_t *key, uint64_t length) { (void)key; (void)length; }
 uint64_t codevisor_notice_click(uint8_t *dst, uint64_t size) { (void)dst; (void)size; return 0; }
+
+uint64_t codevisor_voice_preview(uint64_t command, const uint8_t *bytes, uint64_t length) {
+    (void)command; (void)bytes; (void)length;
+    return 0;
+}

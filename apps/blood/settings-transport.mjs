@@ -17,6 +17,7 @@ import { sandboxesPanel } from "./settings-sandboxes.mjs"
 import { settingsService } from "./settings-service.mjs"
 import { skillsPanel } from "./settings-skills.mjs"
 import { updatesPanel } from "./settings-updates.mjs"
+import { voicePanel } from "./settings-voice.mjs"
 import { read, readJson } from "./worktree-http.mjs"
 
 export function worktreeHarnesses({
@@ -57,6 +58,7 @@ export function worktreeHarnesses({
 const reads = [
   "navigation",
   "feature-flags",
+  "voice/settings",
   "info",
   "cloud",
   "machines",
@@ -91,6 +93,7 @@ const managementReads = ["harnesses?include=lifecycle", "harnesses/codex/bundled
 
 const puts = [
   ...featureFlagPaths,
+  "voice/settings",
   "projects/clone-settings",
   "skills/:skill",
   "mcps/:id/machine-state",
@@ -156,6 +159,7 @@ export function settingsTransport(options) {
       get,
       info,
       refresh,
+      audioPlayback: process.platform === "darwin",
       secureFields: process.platform === "darwin",
       write: settingsWriter(options, management)
     }
@@ -172,6 +176,7 @@ export function settingsTransport(options) {
       updates: () => updatesPanel(manage),
       privacy: privacyPanel,
       developer: developerPanel,
+      voice: voicePanel,
       account: accountPanel
     },
     context
@@ -233,6 +238,9 @@ async function readSettings(port, path, stop) {
 
 function settingsWriter({ record, checkMachine, signal: stop, mode }, management) {
   function permitted(method, path, status) {
+    if (path === "voice/previews")
+      return method === "POST" && status === 201 && confirmationScope.getStore() === true
+    if (path === "voice/settings" && confirmationScope.getStore() !== true) return false
     if (method === "PUT") return status === 200 && settingsPutPath(path)
     const accepts = ([verb, pattern, code]) =>
       method === verb && status === code && matches(pattern, path)

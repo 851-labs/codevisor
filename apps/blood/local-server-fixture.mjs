@@ -37,6 +37,7 @@ export async function localServer(t, { rename, routes = {}, uploadKind } = {}) {
     [session, detail],
     [session + "/queue", []]
   ])
+  if (!routes["GET /v1/feature-flags"]) pages.set("/v1/feature-flags", { flags: [] })
   const files = []
   const prompts = []
   const unexpected = []

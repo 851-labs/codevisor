@@ -12,6 +12,7 @@ namespace codevisor
     Harnesses
     Plugins
     Skills
+    Voice
     Developer
 }
 
@@ -37,6 +38,7 @@ const SETTINGS_TOOLBAR_GAP: f32 = 13.0
 priv const SETTINGS_MIN_DETAIL_WIDTH: f32 = 368.0
 
 fn settings_available(s: State, tab: SettingsTab) -> bool {
+    if tab == .Voice { return s.settings.server.connected && s.settings.server.voice_enabled && !s.demonstration }
     if s.settings.server.connected && !settings_panel_name(tab).is_empty() { return true }
     if s.demonstration && demo_settings_tab(tab) { return true }
     match tab {
@@ -116,7 +118,11 @@ priv fn settings_sidebar_tabs(s: State, mut v: ui.View<Msg>) {
     v.scroll("tabs", ui.Box { h: .Fill, pad, gap: 14.0 }) { mut v =>
         settings_sidebar_group(s, "account", [SettingsTab.Account, .Machines, .Projects, .Sandboxes], mut v)
         settings_sidebar_group(s, "general", [SettingsTab.General, .Updates, .Notifications, .Shortcuts], mut v)
-        settings_sidebar_group(s, "extensions", [SettingsTab.Harnesses, .Plugins, .Skills], mut v)
+        if settings_available(s, .Voice) {
+            settings_sidebar_group(s, "extensions", [SettingsTab.Harnesses, .Plugins, .Skills, .Voice], mut v)
+        } else {
+            settings_sidebar_group(s, "extensions", [SettingsTab.Harnesses, .Plugins, .Skills], mut v)
+        }
         settings_sidebar_row(s, .Developer, mut v)
     }
 }
@@ -188,6 +194,7 @@ fn settings_section(tab: SettingsTab, colors: Palette) -> SettingsSection {
         .Harnesses => SettingsSection { title: "Harnesses", glyph: "brain.fill", tint: if dark { 0xff375f } else { 0xff2d55 } }
         .Plugins => SettingsSection { title: "Plugins", glyph: "puzzlepiece.fill", tint: if dark { 0xbf5af2 } else { 0xaf52de } }
         .Skills => SettingsSection { title: "Skills", glyph: "book.closed.fill", tint: if dark { 0xac8e68 } else { 0xa2845e } }
+        .Voice => SettingsSection { title: "Voice", glyph: "wave", tint: if dark { 0x64d2ff } else { 0x007aff } }
         .Developer => SettingsSection { title: "Developer", glyph: "hammer.fill", tint: 0x525252 }
     }
 }
