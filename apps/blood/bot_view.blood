@@ -122,7 +122,7 @@ priv fn bot_toolbar(s: State, sidebar: bool, tools: BotTools, mut v: ui.View<Msg
             v.spacer("inset", .Fixed(BOT_ACTION_GAP), .Fill)
             icon_button(mut v, "back", button, .Bot { action: .CloseThread })
         } else if can_open_bot_form(s) && !s.directory.rows.is_empty() {
-            let plate = toolbar_plate(s.colors, mut v, false, PANEL_BUTTON_SIZE, s.density)
+            let plate = toolbar_plate(s.colors, mut v, false, PANEL_BUTTON_SIZE - 2.0, s.density)
             let button = IconButton {
                 title: "New Bot", glyph: "mascot.badge.plus", size: PANEL_BUTTON_SIZE
                 face: 16.0, side: 19.0, color: s.colors.primary

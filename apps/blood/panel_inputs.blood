@@ -18,9 +18,7 @@ fn sidebar_mode(s: State, mut v: ui.View<Msg>) {
     let height = MODE_TRACK.h + 2.0
     let box = ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(1.0) }
     v.stack("mode", box) { mut v =>
-        let plate = selection_track(mut v, s.colors, s.density)
-        plate.button(mut v, width, height)
-        v.decorative()
+        selection_track(mut v, s.colors, s.density, MODE_TRACK)
         let prefs = LensPreferences { reduced: s.pulse.reduced, opaque: s.reduce_transparency }
         let lens = selection_lens(mut v, mode_center(s.bots), mode_pointer(s), prefs, s.mode_glide)
         let frame = lens.frame(MODE_TRACK, MODE_FACE)

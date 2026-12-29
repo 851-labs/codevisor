@@ -78,7 +78,7 @@ priv fn floating_header(s: State, tab: Tab, active: bool, native: bool, header: 
 priv fn float_button(s: State, key: str, title: str, glyph: str, action: TileAction, mut v: ui.View<Msg>) {
     let plate = toolbar_plate(s.colors, mut v, false, FLOAT_BUTTON.h, s.density)
     v.stack(key, ui.Box { w: .Fixed(FLOAT_BUTTON.w), h: .Fixed(FLOAT_BUTTON.h) }) { mut v =>
-        plate.button(mut v, FLOAT_BUTTON.w + 2.0, FLOAT_BUTTON.h + 2.0)
+        plate.button(mut v, FLOAT_BUTTON.w, FLOAT_BUTTON.h)
         let style = v.style(ui.Style {
             radius: FLOAT_BUTTON.h * 0.5, hover_bg: .Some(ui.Color.from_rgb(s.colors.primary, 0.08))
             pressed_bg: .Some(ui.Color.from_rgb(s.colors.primary, 0.16))

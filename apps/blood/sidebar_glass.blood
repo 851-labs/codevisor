@@ -12,6 +12,14 @@ fn WindowBackdrop.enabled(mode: WindowBackdrop) -> bool {
     mode == .Light || mode == .Dark
 }
 
+fn WindowBackdrop.tint(mode: WindowBackdrop, colors: Palette) -> ui.Color {
+    if !mode.enabled() { return ink(colors.panel) }
+    let alpha = if mode == .Dark { 0.50f32 } else { 0.60f32 }
+    let tint = if mode == .Dark { ink(0x0c0c30) } else { ink(0xdfe1e3) }
+    let encoded = ink(0).over_srgb(tint, alpha)
+    ui.Color { r: encoded.r / alpha, g: encoded.g / alpha, b: encoded.b / alpha, a: alpha }
+}
+
 fn WindowBackdrop.knobs(mode: WindowBackdrop) -> ui.GlassKnobs {
     if !mode.enabled() { return ui.GlassKnobs.off() }
     ui.GlassKnobs {

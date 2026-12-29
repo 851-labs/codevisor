@@ -101,7 +101,7 @@ fn StripIndicator.draw(indicator: StripIndicator, mut v: ui.View<Msg>, colors: P
     let inset = ui.Insets { top: SEGMENT_TOP - SLIDING_EDGE, left: frame.x - SLIDING_EDGE }
     v.stack("position", ui.Box { h: .Fill, pad: inset }) { mut v =>
         let plate = toolbar_plate(colors, mut v, true, SEGMENT_HEIGHT, density)
-        plate.draw(mut v, "indicator", frame.w, SEGMENT_HEIGHT)
+        plate.draw(mut v, "indicator", frame.w)
         if indicator.tint <= 0.0 { return }
 
         let tint = ui.Color.from_rgb(0xffffff, indicator.tint)

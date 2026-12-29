@@ -1,12 +1,12 @@
 namespace codevisor
 
-priv fn glass_fill(colors: Palette, panel: bool) -> ui.Color {
+fn glass_fill(colors: Palette, panel: bool) -> ui.Color {
     let base = ink(if panel { colors.panel } else { colors.surface })
     if colors.dark {
         let tint = ink(if panel { 0xc3ccff } else { 0xc3c8e8 })
         return base.over_srgb(tint, 0.18).scale_alpha(if panel { 0.965 } else { 0.90 })
     }
-    let fill = if panel { base.over_srgb(ink(0xffffff), 0.36) } else { ink(0xf8f8fa) }
+    let fill = if panel { base.over_srgb(ink(0xffffff), 0.46) } else { ink(0xf8f8fa) }
     fill.scale_alpha(if panel { 0.985 } else { 0.94 })
 }
 

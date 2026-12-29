@@ -1,18 +1,17 @@
 namespace codevisor
 
-@derive(Copy) priv struct LensSample { dark: bool, held: bool, x: f32 }
+@derive(Copy) priv struct LensSample { dark: bool, held: bool, x: f32, scale: f32 = 1.0 }
 
 priv fn draw_lens_sample(sample: LensSample, mut v: ui.View<Msg>) {
     let c = palette(sample.dark)
     let back = v.style(ui.Style { bg: .Some(ink(if sample.held { 0xff00ff } else { c.panel })) })
     v.stack("sample", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: back }) { mut v =>
         if !sample.held {
-            let track = selection_track(mut v, c, 1.0)
-            track.button(mut v, 114.0, 38.0)
+            selection_track(mut v, c, sample.scale, MODE_TRACK)
         }
         let lift: f32 = if sample.held { 1.0 } else { 0.0 }
         let lens = SelectionLens { center: sample.x, lift, stretch: 0.0, pressed: sample.held }
-        lens.draw(mut v, c, 1.0, MODE_TRACK, lens.frame(MODE_TRACK, MODE_FACE))
+        lens.draw(mut v, c, sample.scale, MODE_TRACK, lens.frame(MODE_TRACK, MODE_FACE))
     }
 }
 
@@ -23,23 +22,31 @@ priv fn sample_lens(mut window: ui.Window, sample: LensSample, mut pixels: [u8])
     assert window.read_pixels(mut pixels) == pixels.len
 }
 
-priv fn lens_green(pixels: [u8], x: u64, y: u64) -> u8 {
-    pixels[(y * 144 + x) * 4 + 1]
+priv fn lens_green(pixels: [u8], x: u64, y: u64, scale: u64 = 1) -> u8 {
+    pixels[(y * 144 * scale + x) * 4 * scale + 1]
 }
 
 test "mode pixels distinguish the settled selection in both appearances" {
     provide { ui.WindowHost } {
-        let window = ui.Window.open(144.0, 68.0, "Mode track", .Light, ui.SurfaceMode.Headless { scale: .Scale1x })
-        defer window.close()
-        assert window.is_open() && window.pixel_size().byte_len() == 144 * 68 * 4
-        let pixels = Vec.filled<u8>(144 * 68 * 4, 0)
-        for dark in [false, true] {
-            for bots in [false, true] {
-                let sample = LensSample { dark, held: false, x: mode_center(bots) }
-                sample_lens(mut window, sample, mut pixels)
-                let lit = lens_green(pixels, if bots { 44 } else { 99 }, 34).to_u64()
-                let dim = lens_green(pixels, if bots { 99 } else { 44 }, 34).to_u64()
-                if dark { assert lit >= dim + 24 } else { assert dim >= lit + 24 }
+        for density in [1u64, 2u64] {
+            let scale = if density == 1 { ui.BackingScale.Scale1x } else { ui.BackingScale.Retina2x }
+            let window = ui.Window.open(144.0, 68.0, "Mode track", .Light, ui.SurfaceMode.Headless { scale })
+            defer window.close()
+            let count = 144 * 68 * 4 * density * density
+            assert window.is_open() && window.pixel_size().byte_len() == count
+            let pixels = Vec.filled<u8>(count, 0)
+            for dark in [false, true] {
+                for bots in [false, true] {
+                    let sample = LensSample { dark, held: false, x: mode_center(bots), scale: density.to_f32() }
+                    sample_lens(mut window, sample, mut pixels)
+                    let lit = lens_green(pixels, if bots { 44 } else { 99 }, 34, density).to_u64()
+                    let dim = lens_green(pixels, if bots { 99 } else { 44 }, 34, density).to_u64()
+                    if dark { assert lit >= dim + 24 } else { assert dim >= lit + 24 }
+                    let edge = lens_green(pixels, 72, 16, density).to_u64()
+                    assert edge > dim
+                    let background = lens_green(pixels, 3, 3, density).to_u64()
+                    assert dim > background && edge > background + 10
+                }
             }
         }
     }

@@ -73,3 +73,27 @@ test "window glass keeps the sidebar opaque when the host refuses materials" {
     app.redraw()
     assert app.style(content_id().child("sidebar")).bg == .Some(ink(app.state.colors.panel))
 }
+
+test "window glass keeps the translucent Metal layer within its premultiplied sRGB budget" {
+    let light = palette(false)
+    let dark = palette(true)
+    let tint = WindowBackdrop.Light.tint(light)
+    let behind = (255.0f32 * (1.0 - tint.a) + 0.5).to_u8()
+    let target = ui.rgb_bytes(light.panel)
+    assert tint.a > 0.25 && tint.a < 0.65
+    assert ui.linear_to_srgb_u8(tint.r * tint.a) + behind == target[0]
+    assert ui.linear_to_srgb_u8(tint.g * tint.a) + behind == target[1]
+    assert ui.linear_to_srgb_u8(tint.b * tint.a) + behind == target[2]
+
+    let night = WindowBackdrop.Dark.tint(dark)
+    assert night.a == 0.5
+    let base = ui.rgb_bytes(dark.panel)
+    let behind_dark = ui.rgb_bytes(0x3c4248)
+    assert ui.linear_to_srgb_u8(night.r * night.a) + behind_dark[0] / 2 <= base[0] + 1
+    assert ui.linear_to_srgb_u8(night.g * night.a) + behind_dark[1] / 2 <= base[1] + 1
+    assert ui.linear_to_srgb_u8(night.b * night.a) + behind_dark[2] / 2 == base[2]
+    for mode in [WindowBackdrop.Off, WindowBackdrop.Unsupported] {
+        assert mode.tint(light) == ink(light.panel)
+        assert mode.tint(dark) == ink(dark.panel)
+    }
+}

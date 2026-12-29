@@ -72,8 +72,7 @@ fn theme_picker(s: State, card: ui.Box, mut v: ui.View<Msg>) {
         let frame = lens.frame(track, THEMES.face)
         v.col("visual", ui.Box.fixed(0.0, track.h)) { mut v =>
             v.stack("strip", ui.Box.fixed(track.w, track.h)) { mut v =>
-                let plate = selection_track(mut v, s.colors, s.density)
-                plate.button(mut v, track.w + 2.0, track.h + 2.0)
+                selection_track(mut v, s.colors, s.density, track)
                 lens.draw(mut v, s.colors, s.density, track, frame)
                 v.row("labels", ui.Box.fill()) { mut v =>
                     let face = THEMES.face

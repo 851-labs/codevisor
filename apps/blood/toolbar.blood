@@ -7,13 +7,14 @@ struct ToolbarPlate {
     rim: ui.StyleId
     surface: ui.StyleId
     panel: bool
+    height: f32
 }
 
 fn toolbar_plate(colors: Palette, mut v: ui.View<Msg>, panel: bool, height: f32, density: f32) -> ToolbarPlate {
     let scale = std.num.clamp(density, 1.0, 2.0)
     let dark = colors.dark
     let strength: f32 = if panel {
-        if dark { 0.62 } else { 0.34 }
+        if dark { 0.44 } else { 0.20 }
     } else if dark { 0.36 } else { 0.50 }
     let rim = v.style(ui.Style {
         corners: .Capsule, bg: .Some(ui.Color.from_rgb(0, strength / scale))
@@ -21,7 +22,7 @@ fn toolbar_plate(colors: Palette, mut v: ui.View<Msg>, panel: bool, height: f32,
         shadow_blur: height * 0.25, shadow_dy: height / 9.0
     })
     let surface = v.style(toolbar_glass(colors, panel, density))
-    ToolbarPlate { rim, surface, panel }
+    ToolbarPlate { rim, surface, panel, height }
 }
 
 fn lifted_plate(colors: Palette) -> ui.Style {
@@ -39,9 +40,9 @@ fn lifted_plate(colors: Palette) -> ui.Style {
     }
 }
 
-fn ToolbarPlate.draw(plate: ToolbarPlate, mut v: ui.View<Msg>, key: str, width: f32, height: f32) {
+fn ToolbarPlate.draw(plate: ToolbarPlate, mut v: ui.View<Msg>, key: str, width: f32) {
     let w = width + 2.0 * SLIDING_EDGE
-    let h = height + 2.0 * SLIDING_EDGE
+    let h = plate.height + 2.0 * SLIDING_EDGE
     let box = ui.Box { w: .Fixed(w), h: .Fixed(h), style: plate.rim, pad: ui.Insets.all(SLIDING_EDGE) }
     if plate.panel {
         v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
@@ -58,7 +59,8 @@ priv fn ToolbarPlate.face(plate: ToolbarPlate, mut v: ui.View<Msg>, key: str, bo
 }
 
 fn ToolbarPlate.button(plate: ToolbarPlate, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let inset = std.num.max(0.0f32, height - plate.height)
     v.col("chrome", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
-        plate.draw(mut v, "glass", width - 2.0, height - 2.0)
+        plate.draw(mut v, "glass", width - inset)
     }
 }
