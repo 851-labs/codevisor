@@ -14,7 +14,7 @@ fn bot_list(s: State, mut v: ui.View<Msg>) {
         for i in 0..s.directory.rows.len() {
             let row = s.directory.rows[i]
             if !row.heading.is_empty() {
-                sidebar_heading(s, i, row.heading, row.section, bot_expanded(s.directory, row.section), .Bot, width, mut v)
+                sidebar_heading(s, row.heading, row.section, bot_expanded(s.directory, row.section), .Bot { index: i }, width, mut v)
             }
             let frame = frames[i]
             if frame.height == 0.0 { continue }

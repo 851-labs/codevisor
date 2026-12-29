@@ -71,7 +71,7 @@ test "Tab reveals group compose from the heading and keeps it reachable until fo
     let group = list.child("project:repo")
     let button = group.child("new").child("button")
     assert app.scene.control(button) is .None && app.scene.a11y.node(button) is .None
-    app.group_input(.Focus { id: list.index(0) })
+    app.group_input(.Focus { id: list.child("heading:list") })
     app.group_input(.Key { key: .Tab })
     assert app.scene.focused() == group && app.scene.control(button) is .Some
     assert declared_text(app.scene, group.child("title")) == "Garden"

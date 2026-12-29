@@ -26,7 +26,10 @@ fn workspace_order(nav: Navigation) -> Vec<u64> {
     }
     for i in 0..nav.workspaces.len() {
         let w = nav.workspaces[i]
-        if w.archived || (!has_pin(nav.section_order, w.id) && (!w.pinnable || !has_pin(nav.pinned, w.id))) { order.push(i) }
+        if !w.archived && !has_pin(nav.section_order, w.id) && (!w.pinnable || !has_pin(nav.pinned, w.id)) { order.push(i) }
+    }
+    for i in 0..nav.workspaces.len() {
+        if nav.workspaces[i].archived { order.push(i) }
     }
     move order
 }

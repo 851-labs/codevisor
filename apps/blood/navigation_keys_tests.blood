@@ -70,8 +70,9 @@ test "section identities stay separate, collapsed rows keep only the active work
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
     let list = workspace_list_id(s)
+    let heading = list.child("heading:section:w")
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    scene.input_with(mut s, .Activate { id: list.index(0) }, draw, on)
+    scene.input_with(mut s, .Activate { id: heading }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(list.child("a")) is .Some && scene.rect_of(list.child("side")) is .Some
     assert scene.rect_of(list.child("b")) is .None && scene.rect_of(list.child("file:notes")) is .None
@@ -79,8 +80,8 @@ test "section identities stay separate, collapsed rows keep only the active work
     scene.input_with(mut s, .Key { key: .Char { ch: ']' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
     assert s.workspace == .Some(2) && s.tab is .None
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert scene.rect_of(list.child("a")) is .None && scene.rect_of(list.index(0)) is .Some
-    scene.input_with(mut s, .Activate { id: list.index(0) }, draw, on)
+    assert scene.rect_of(list.child("a")) is .None && scene.rect_of(heading) is .Some
+    scene.input_with(mut s, .Activate { id: heading }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(list.child("b")) is .Some && scene.rect_of(list.child("file:notes")) is .Some
     assert s.workspace == .Some(2)

@@ -129,6 +129,15 @@ export class Launcher {
     this.#api = api
   }
 
+  get reservation() {
+    const attempt = this.#current
+    if (!attempt) return undefined
+    return {
+      workspace: attempt.key.workspace ? undefined : attempt.workspace,
+      session: attempt.session
+    }
+  }
+
   get ticket() {
     return this.#ticket
   }

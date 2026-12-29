@@ -8,8 +8,6 @@ import { launchProjects } from "./launch-project.mjs"
 import { Launcher } from "./launch.mjs"
 import { questionActions } from "./question-actions.mjs"
 import { queueActions } from "./queue-actions.mjs"
-import { groupedWorkspaces } from "./sections.mjs"
-import { assignProjectGroups } from "./sidebar-groups.mjs"
 import { stopActions } from "./stop-actions.mjs"
 
 export function liveActions({
@@ -23,13 +21,10 @@ export function liveActions({
   view,
   routes,
   inspector,
-  groups,
-  preferences,
+  registry,
   projectNavigation,
   verifyTab,
   sidebar,
-  pins,
-  rename,
   retired,
   archiveOptions,
   catalog,
@@ -68,20 +63,10 @@ export function liveActions({
     post: (id, body, validate) => post("sessions/" + id + "/prompt", body, validate)
   })
   const server = info.id
-  const listed = new Set(view.workspaces.map((w) => w.id))
-  function activeOrder(fresh, id, listing) {
-    assignProjectGroups(fresh.workspaces, info, listing, preferences, view.projects)
-    const rows = fresh.workspaces.filter((w) => listed.has(w.id) || w.id === id)
-    return groups ? groups.project(rows, listing).workspaces : groupedWorkspaces(rows)
-  }
+  const { listed, order: activeOrder } = registry
   function registerActive(entry, listing) {
-    inspector.register([entry], routes)
-    sides?.register(entry, listing)
-    listed.add(entry.id)
+    registry.add(entry, listing)
     sidebar?.register(entry, listing)
-    pins?.register(entry, listing)
-    groups?.register(entry, listing)
-    rename?.register(entry, listing)
   }
   function replace(id, listing, archived) {
     const fresh = archived ? archiveViews(info, listing) : projectNavigation(info, listing)
@@ -111,14 +96,11 @@ export function liveActions({
       for (const [key, route] of table) if (route.workspaceId === id) table.delete(key)
     for (const [key, entry] of incoming) current.set(key, entry)
     if (archived) {
-      listed.delete(id)
-      sides?.remove(id)
+      registry.remove(id)
       sidebar?.remove(id)
-      pins?.remove(id)
-      groups?.remove(id)
       workspace.archive_rank = index + 1
     } else registerActive(workspace, listing)
-    const pinned = pins?.current?.()?.filter((key) => listed.has(key))
+    const pinned = registry.pinned()
     return { workspace, before: order[index + 1]?.id ?? "", pinned }
   }
   const archive = archiveOptions
@@ -178,10 +160,10 @@ export function liveActions({
       const entry = { ...workspace, tabs: [] }
       routes.set(route.id, route)
       registerActive(entry, listing)
-      archive?.register(entry, listing)
       return { route, workspace: entry, before: order[index + 1]?.id }
     }
   })
+  registry.bind(archive, launcher)
   view.launch = launcher.ticket
   const questions = questionActions({ routes, delivery, check, post })
   const queue = queueActions({ routes, delivery, check, verify, write, supportsSteering })

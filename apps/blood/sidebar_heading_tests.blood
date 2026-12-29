@@ -1,0 +1,63 @@
+namespace codevisor
+
+test "Space collapses the focused sidebar section after a workspace arrives before its first row" {
+    let app = sidebar_test()
+    let list = workspace_list_id(app.state)
+    let heading = list.child("heading:section:b")
+    app.input(.Focus { id: heading })
+    assert app.scene.focused() == heading
+
+    let row = Workspace {
+        id: "fresh", name: "Four", project: "Delta", section: "section:b", insert_before: "b"
+        home: .Some(Tab { id: "home-fresh", title: "Welcome" })
+    }
+    let reply = Reply { route: "@sidebar", ok: true, additions: [move row] }
+    assert sidebar_arrivals(mut app.state, reply)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.focused() == heading
+    assert app.rect(list.child("fresh")).y < app.rect(list.child("b")).y
+
+    app.input(.Key { key: .Space })
+    assert !section_open(app.state, "section:b") && app.scene.focused() == heading
+    assert section_open(app.state, "section:a") && section_open(app.state, "list")
+    assert app.scene.rect_of(list.child("fresh")) is .None && app.scene.rect_of(list.child("b")) is .None
+    assert app.scene.rect_of(list.child("c")) is .Some
+}
+
+test "An empty sidebar heading keeps focus through workspace insertion and assignment to that section" {
+    let s = section_scene()
+    s.navigation.sections.push(SidebarSection { key: "section:later", title: "Later" })
+    let app = panel_scene(move s)
+    let list = workspace_list_id(app.state)
+    let heading = list.child("heading:section:later")
+    let workspaces = list.child("heading:list")
+    let row = list.child("fresh")
+    app.input(.Focus { id: heading })
+    assert app.scene.focused() == heading
+
+    let fresh = Workspace { id: "fresh", name: "Four", project: "Delta", section: "list" }
+    let _ = insert_workspace(mut app.state, fresh, "c")
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.focused() == heading && app.rect(row).y > app.rect(workspaces).y
+
+    let layout = SectionLayout {
+        revision: "v2", sections: app.state.navigation.sections.clone()
+        rows: [
+            SectionRow { id: "a", section: "section:a" }
+            SectionRow { id: "b", section: "section:b" }
+            SectionRow { id: "fresh", section: "section:later" }
+            SectionRow { id: "c", section: "list" }
+        ]
+    }
+    assert apply_sections(mut app.state, layout)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.focused() == heading
+    assert app.rect(heading).y < app.rect(row).y && app.rect(row).y < app.rect(workspaces).y
+
+    app.input(.Key { key: .Space })
+    assert !section_open(app.state, "section:later") && section_open(app.state, "list")
+    assert app.scene.rect_of(row) is .None && app.scene.rect_of(list.child("c")) is .Some
+}

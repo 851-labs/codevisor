@@ -24,7 +24,7 @@ test "archive heading reveals ten rows at a time and never displays a tab subrow
     let list = content_id().child("sidebar").child("workspaces")
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     assert scene.rect_of(list.child("old-1")) is .None
-    scene.input_with(mut s, .Activate { id: list.index(1) }, draw, on)
+    scene.input_with(mut s, .Activate { id: list.child("heading:archived") }, draw, on)
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     assert s.archive_limit == 10 && scene.rect_of(list.child("old-10")) is .Some
     assert !workspace_rows(s, 11).visible && !workspace_rows(s, 1).shows(0)

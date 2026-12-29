@@ -25,12 +25,13 @@ test "Machines heading names the local machine and indents roots and tabs below 
     let list = workspace_list_id(s)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let heading = list.child("machine:local")
-    assert scene.a11y.speak(list.index(1)).contains("Machines")
+    let machines = list.child("heading:list")
+    assert scene.a11y.speak(machines).contains("Machines")
     if std.os.macos() { assert scene.a11y.speak(heading).contains("This Mac") }
     let group = scene.rect_of(heading) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     let first = scene.rect_of(list.child("one").child("row")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     assert group.x == 10.0 && group.h == 26.0 && first.x == 18.0
-    assert scene.rect_of(list.index(1)) is .Some(r) && r.h == 32.0 && group.y == r.bottom() + 1.0
+    assert scene.rect_of(machines) is .Some(r) && r.h == 32.0 && group.y == r.bottom() + 1.0
     assert first.y == group.bottom() + 1.0
     assert scene.rect_of(list.child("child").child("tab")) is .Some(r) && r.x == 26.0
     assert scene.rect_of(list.child("one").child("row").child("machine")) is .None
@@ -165,12 +166,13 @@ test "Pinning the last workspace leaves its section and the grouping heading vis
     let host = ui.FakeShell {}
     let list = workspace_list_id(s)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert scene.a11y.speak(list.index(1)).contains("Pinned")
-    assert scene.a11y.speak(list.index(5)).contains("Arrival")
-    assert scene.a11y.speak(list.index(6)).contains("Machines")
-    assert scene.a11y.speak(list.index(4)).contains("Archived")
+    let machines = list.child("heading:list")
+    assert scene.a11y.speak(list.child("heading:pinned")).contains("Pinned")
+    assert scene.a11y.speak(list.child("heading:section:a")).contains("Arrival")
+    assert scene.a11y.speak(machines).contains("Machines")
+    assert scene.a11y.speak(list.child("heading:archived")).contains("Archived")
     assert scene.rect_of(list.child("machine:local")) is .None
-    scene.input_with(mut s, .Activate { id: list.index(6) }, draw, on)
+    scene.input_with(mut s, .Activate { id: machines }, draw, on)
     assert !section_open(s, "list") && section_open(s, "pinned")
     assert workspace_rows(s, 1).visible
 }

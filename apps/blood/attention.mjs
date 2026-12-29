@@ -120,7 +120,7 @@ export function sidebarAttention({ info, routes, verifyTab, get, post, refresh }
     for (const [id, entry] of offers) if (entry.owner.workspaceId === workspace) offers.delete(id)
   }
 
-  function project(listing, rows, projected, register = false) {
+  function project(listing, rows, projected, register = false, append = false) {
     if (!nonnegative(listing.eventCursor) || listing.eventCursor < through) return
     through = listing.eventCursor
     const lookup = snapshot(listing, projected)
@@ -147,8 +147,10 @@ export function sidebarAttention({ info, routes, verifyTab, get, post, refresh }
       offer(row.id, row.home, true)
       for (const tab of row.tabs) offer(row.id, tab, false)
     }
-    if (register) for (const row of rows) remove(row.id)
-    else offers.clear()
+    if (!append) {
+      if (register) for (const row of rows) remove(row.id)
+      else offers.clear()
+    }
     for (const [id, entry] of fresh) offers.set(id, entry)
   }
 

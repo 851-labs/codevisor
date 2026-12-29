@@ -1,0 +1,98 @@
+namespace codevisor
+
+priv fn occupied_tab(nav: Navigation, id: str) -> bool {
+    if id.is_empty() { return true }
+    for w in nav.workspaces {
+        if w.home is .Some(home) && same_local_id(home.id, id) { return true }
+        for tab in w.tabs { if same_local_id(tab.id, id) { return true } }
+        for item in w.closed { if same_local_id(item.tab.id, id) { return true } }
+    }
+    false
+}
+
+priv fn new_workspace(nav: Navigation, row: Workspace) -> bool {
+    if row.id.is_empty() || row.archived || row.tabs.len() > 64 || !row.closed.is_empty() { return false }
+    let .Some(home) = row.home else { return false }
+    if home.kind != "chat" || occupied_tab(nav, home.id) { return false }
+    for w in nav.workspaces { if same_local_id(w.id, row.id) { return false } }
+    for i in 0..row.tabs.len() {
+        let id = row.tabs[i].id
+        if same_local_id(id, home.id) || occupied_tab(nav, id) { return false }
+        for j in 0..i { if same_local_id(id, row.tabs[j].id) { return false } }
+    }
+    true
+}
+
+priv fn arrive_projects(mut s: State, page: ProjectPage) -> bool {
+    if !page.selected.is_empty() || page.projects.is_empty() || page.projects.len() > 128 { return false }
+    let picker: Option<ProjectKeys> = if s.menu == .Projects && s.picker.active is .Some {
+        .Some(ordered_projects(s.navigation, s.query).keys(s))
+    } else { .None }
+    let changed = false
+    for project in page.projects {
+        if project.id.is_empty() || project.name.is_empty() { continue }
+        let index: Option<u64> = for i in 0..s.navigation.projects.len() {
+            if same_local_id(s.navigation.projects[i].id, project.id) { break .Some(i) }
+        } else { .None }
+        if index is .Some(i) {
+            if s.navigation.projects[i].id != project.id || s.navigation.projects[i] == project { continue }
+            s.navigation.projects[i] = project.clone()
+        } else {
+            if s.navigation.projects.len() >= 128 { continue }
+            s.navigation.projects.push(project.clone())
+        }
+        changed = true
+    }
+    if !changed { return false }
+    s.navigation.project_stars = page.project_stars.clone()
+    s.navigation.can_star_projects = page.can_star_projects
+    s.navigation.project_star_error = page.project_star_error
+    if picker is .Some(previous) {
+        let rows = ordered_projects(s.navigation, s.query)
+        if s.picker.active == .Some(previous.count) {
+            s.picker.active = .Some(rows.choices.len())
+        } else if previous.active is .Some(choice) {
+            s.picker.active = for i in 0..rows.choices.len() {
+                if rows.choices[i] == choice { break .Some(i) }
+            } else { .None }
+            s.picker.reveal = true
+        }
+        s.picker.speech = .Changed { count: true }
+    }
+    projects_changed(mut s.settings, true)
+    true
+}
+
+priv fn arrive_workspace(mut nav: Navigation, row: Workspace) {
+    if nav.section_order.is_empty() && !row.insert_before.is_empty() {
+        for w in nav.workspaces {
+            if !w.archived { nav.section_order.push(w.id.clone()) }
+        }
+    }
+    insert_section_row(mut nav, row.id, row.insert_before)
+    nav.workspaces.push(row.clone())
+}
+
+fn sidebar_arrivals(mut s: State, reply: Reply) -> bool {
+    let changed = false
+    if reply.project_page is .Some(page) { changed = arrive_projects(mut s, page) }
+    for entry in reply.sidebar {
+        if entry.added_tabs.is_empty() { continue }
+        let .Some(i) = active_workspace_index(s.navigation, entry.id) else { continue }
+        let start = s.navigation.workspaces[i].tabs.len()
+        for tab in entry.added_tabs {
+            if tab.kind != "chat" || tab.temporary || occupied_tab(s.navigation, tab.id) { continue }
+            s.navigation.workspaces[i].tabs.push(tab.clone())
+        }
+        if s.navigation.workspaces[i].tabs.len() > start {
+            refresh_arriving_chats(mut s, entry.id)
+            changed = true
+        }
+    }
+    for row in reply.additions {
+        if !new_workspace(s.navigation, row) { continue }
+        arrive_workspace(mut s.navigation, row)
+        changed = true
+    }
+    changed
+}

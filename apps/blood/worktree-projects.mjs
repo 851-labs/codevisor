@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+
 import { clonePanel } from "./clone-panel.mjs"
 import { cloneResult } from "./clone-project-check.mjs"
 import { launchProjects } from "./launch-project.mjs"
@@ -21,7 +23,10 @@ export function worktreeProjects({
   frame
 }) {
   function prepare(listing, projects) {
-    const folders = post ? launchProjects(projects, info.id, listing) : undefined
+    const folders = launchProjects(projects, info.id, listing)
+    for (const project of projects) {
+      if (project.unavailable) folders.delete(project.id)
+    }
     const page = { projects }
     const stars = projectStars({
       repo: profiles,
@@ -33,7 +38,15 @@ export function worktreeProjects({
     })
     const settings = modelScope({ sides, info, navigation: listing, projects, get })
     const verify = frame ? undefined : settingsProjects(info, listing, projects)
-    return { folders, page, stars, settings, verify, cursor: listing.eventCursor }
+    return {
+      folders,
+      installed: new Map(folders),
+      page,
+      stars,
+      settings,
+      verify,
+      cursor: listing.eventCursor
+    }
   }
 
   let current = prepare(navigation, view.projects)
@@ -72,11 +85,51 @@ export function worktreeProjects({
     if (!next.folders?.has(project)) throw new Error("Unavailable project")
     const page = { ...next.page, selected: project }
     if (Buffer.byteLength(JSON.stringify(page)) > 900000) throw new Error("Project list too large")
+    publish(next)
+    return page
+  }
+
+  function publish(next) {
     current = next
     delete view.can_star_projects
     delete view.project_star_error
     Object.assign(view, next.page)
-    return page
+  }
+
+  function discover(listing) {
+    const cursor = listing.eventCursor
+    if (frame || !Number.isSafeInteger(cursor) || cursor < latest || cursor < current.cursor)
+      return undefined
+    const previous = current.page.projects
+    const ids = new Set(previous.map((project) => project.id.toLowerCase()))
+    const available = localProjects(info, listing)
+    const choices = new Map(available.map((row) => [row.id, row]))
+    const folders = launchProjects(available, info.id, listing)
+    const projects = previous.map((row) => {
+      const bound = current.installed.get(row.id)
+      const next = folders.get(row.id)
+      if (!bound || !next || !isDeepStrictEqual({ ...bound, name: next.name }, next))
+        return { ...row, unavailable: true }
+      return choices.get(row.id)
+    })
+    for (const project of available) {
+      if (projects.length >= 128) break
+      if (!ids.has(project.id.toLowerCase())) projects.push(project)
+    }
+    const changed = projects.filter((row, i) => !isDeepStrictEqual(previous[i], row))
+    if (!changed.length) return undefined
+    const next = prepare(listing, projects)
+    for (const [id, binding] of current.installed) next.installed.set(id, binding)
+    return {
+      projects,
+      page: { ...next.page, selected: "", projects: changed },
+      install() {
+        next.settings = current.settings
+        next.settings.extend(listing, projects)
+        latest = cursor
+        publish(next)
+      }
+    }
   }
 
   const clones =
@@ -89,6 +142,7 @@ export function worktreeProjects({
       : undefined
 
   return {
+    discover,
     get settings() {
       return current.settings
     },

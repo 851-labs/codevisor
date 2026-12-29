@@ -103,14 +103,6 @@ priv fn valid_rename_owner(owner: str) -> bool {
     true
 }
 
-priv fn matches_rename_owner(id: str, owner: str) -> bool {
-    if id.len() != owner.len() { return false }
-    for i in 0..id.len() {
-        if std.text.ascii_lower(id.byte(i)) != std.text.ascii_lower(owner.byte(i)) { return false }
-    }
-    true
-}
-
 priv fn rename_index(s: State, owner: str) -> Option<u64> {
     if s.bots || s.opening is .Some || s.closing is .Some || s.settings.prompt != .None || showing_picture(s) { return .None }
     if s.lift is .Some || s.section.write is .Some || !s.sources.interaction.marked.is_empty() { return .None }
@@ -120,7 +112,7 @@ priv fn rename_index(s: State, owner: str) -> Option<u64> {
     let found: Option<u64> = .None
     for i in 0..s.navigation.workspaces.len() {
         let row = s.navigation.workspaces[i]
-        if !matches_rename_owner(row.id, owner) { continue }
+        if !same_local_id(row.id, owner) { continue }
         if found is .Some || row.id != owner || row.archived || !row.rename { return .None }
         if !valid_name(row.name) || row.name != std.text.trim(row.name) { return .None }
         if row.home is .Some(home) && home.id.is_empty() { return .None }
