@@ -1,0 +1,87 @@
+namespace codevisor
+
+test "model search ignores Return during composition and accepts the first Return in the poll that clears it" {
+    provide { ui.WindowHost } {
+        let s = return_after_preedit(.Models, "Two")
+        assert s.model == .Some(Choice { provider: 0, model: 1 })
+    }
+}
+
+test "parameter search ignores Return during composition and accepts the first Return in the poll that clears it" {
+    provide { ui.WindowHost } {
+        let s = return_after_preedit(.Parameters, "Low")
+        assert parameter_summary(s) == "Low"
+        assert s.preferences.len() == 1 && s.preferences[0].effort == "low"
+    }
+}
+
+test "choosing the checked effort preserves later changes to the model default" {
+    let s = picker_commit_sample()
+    let scene = ui.Scene.new<Msg>(720.0, 560.0)
+    let shell = ui.FakeShell {}
+    open_sample_parameters(mut s, mut scene, mut shell)
+    let .Some(high) = parameter_button(scene, "High") else { assert false; return }
+    parameter_click(mut s, mut scene, high)
+    check_parameter_draft(mut s, mut scene, mut shell)
+    assert s.effort == .Some(1) && parameter_summary(s) == "High"
+    assert s.preferences.is_empty() && s.parameter_picks.is_empty()
+
+    select_scope(mut s, 1)
+    select_scope(mut s, 0)
+    let updated = scoped_model(s, "one", "low")
+    resolve_scope(mut s, move updated)
+    assert s.effort == .Some(0) && parameter_summary(s) == "Low"
+}
+
+priv fn picker_commit_sample() -> State {
+    let s = staged_scope()
+    select_scope(mut s, 0)
+    let initial = scoped_model(s, "one", "high")
+    resolve_scope(mut s, move initial)
+    assert s.effort == .Some(1) && s.preferences.is_empty()
+    move s
+}
+
+priv fn return_after_preedit(menu: Menu, query: str) -> State needs { ui.WindowHost } {
+    let width: f32 = 720.0
+    let height: f32 = 560.0
+    let window = ui.Window.open(width, height, "Picker input", .Dark, .Headless { scale: .Scale1x })
+    assert window.is_open()
+    defer window.close()
+    let s = picker_commit_sample()
+    let scene = ui.Scene.new<Msg>(width, height)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let search = if menu == .Models { model_search() } else { parameter_search() }
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(menu) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == menu && scene.focused() == search
+    scene.input_with(mut s, .Commit { text: query.clone() }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.query == query && s.picker.active == .Some(0)
+
+    scene.input_with(mut s, .Preedit { text: "き", cursor_end: 3 }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.eph.preedit is .Some(mark) && mark.field == search
+    poll_picker_return(mut window, mut scene, mut s)
+    assert scene.eph.preedit is .Some && scene.focused() == search
+    assert s.menu == menu && s.query == query && s.picker.active == .Some(0)
+    assert s.model == .Some(Choice { provider: 0, model: 0 })
+    assert s.effort == .Some(1) && s.preferences.is_empty()
+
+    assert window.post_event(ui.engine.EV_PREEDIT, 0u32, 0, 0)
+    poll_picker_return(mut window, mut scene, mut s)
+    assert scene.eph.preedit is .None && s.menu == .Closed
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.focused() == draft_id(.None) && s.draft.value() == "Keep this" && s.opening is .None
+    move s
+}
+
+priv fn poll_picker_return(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) needs { ui.WindowHost } {
+    assert window.post_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ENTER, 0)
+    let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+    let events: [ui.engine.HostEvent; 8] = [empty; 8]
+    assert poll_editor_inputs(mut window, 0u64, mut events, mut scene, mut s, on)
+    assert std.slice.any(events, |event| event.kind == ui.engine.EV_KEY && event.a == ui.engine.HOST_KEY_ENTER)
+}

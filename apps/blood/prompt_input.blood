@@ -11,6 +11,7 @@ fn poll_editor_inputs(
 
 priv fn mark_prompt(mut s: State, marked: bool) {
     s.preediting = marked
+    if config_picker(s.menu) { s.picker.composing = marked }
 }
 
 fn poll_composer<A>(

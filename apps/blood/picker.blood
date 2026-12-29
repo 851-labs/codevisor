@@ -1,11 +1,23 @@
 namespace codevisor
 
-@derive(Copy) struct Picker {
+@derive(Copy, Eq) enum PickerSource { Opening, Keyboard, Pointer }
+
+struct Picker {
     sidebar: SidebarPage = .Root
     anchor: Option<ui.Rect> = .None
     active: Option<u64> = .None
     reveal: bool = false
     speech: PickerSpeech = .Quiet
+    source: PickerSource = .Opening
+    search: str = ""
+    composing: bool = false
+    row_focus: ui.Id = ui.Id.none()
+    hover: ui.Id = ui.Id.none()
+    repick: bool = false
+    pointer: ui.canvas.Pt = ui.canvas.Pt.new(-1.0, -1.0)
+    port: ui.Id = ui.Id.none()
+    port_height: f32 = 0.0
+    offset: f32 = 0.0
 }
 
 fn has_picker(menu: Menu) -> bool {
@@ -18,6 +30,10 @@ fn picker_id() -> ui.Id {
 
 fn model_search() -> ui.Id {
     picker_id().child("models").child("filter").child("search")
+}
+
+fn config_picker(menu: Menu) -> bool {
+    menu == .Models || menu == .Parameters
 }
 
 fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
@@ -35,14 +51,11 @@ fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
         s.query = ""
         cmds.focus(if menu == .Projects { project_search() } else { location_search() })
     }
-    if s.menu == .Parameters {
+    if config_picker(menu) {
         s.query = ""
-        cmds.focus(parameter_search())
-    }
-    if s.menu is .Models {
-        s.query = ""
-        check_models(mut s)
-        cmds.focus(model_search())
+        s.picker.reveal = true
+        if menu == .Models { check_models(mut s) }
+        cmds.focus(if menu == .Models { model_search() } else { parameter_search() })
     }
 }
 
@@ -95,23 +108,31 @@ fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     } else if s.menu == .Attach {
         scene.rect_of(attachment_trigger(s))
     } else { scene.rect_of(picker_anchor(s.menu, side_index(s))) }
-    if s.picker.anchor == anchor { return false }
+    let composing = config_picker(s.menu) && scene.eph.preedit is .Some(mark) && mark.field == scene.focused()
+    if s.picker.anchor == anchor && s.picker.composing == composing { return false }
     s.picker.anchor = anchor
-    s.picker.reveal = true
+    s.picker.composing = composing
+    if !config_picker(s.menu) || s.picker.port.is_none() { s.picker.reveal = true }
     scene.invalidate()
     true
 }
 
 fn picker_bounds(anchor: Option<ui.Rect>, size: ui.Size, desired: ui.Size, gap: f32) -> ui.Rect {
     let chip = if anchor is .Some(a) { a } else { ui.Rect { x: size.w * 0.5, y: size.h * 0.5, w: 0.0, h: 0.0 } }
-    let w = std.num.min(size.w - 16.0, desired.w)
-    let x = std.num.clamp(chip.x + (chip.w - w) * 0.5, 8.0, size.w - w - 8.0)
-    let below = size.h - chip.y - chip.h - gap - 8.0
-    let above = chip.y - gap - 8.0
+    let left = std.num.min(size.w * 0.5, 8.0)
+    let bottom = std.num.min(size.h * 0.5, 8.0)
+    let w = std.num.min(size.w - left * 2.0, desired.w)
+    let x = std.num.clamp(chip.x + (chip.w - w) * 0.5, left, std.num.max(left, size.w - w - left))
+    let top = if std.os.macos() && x < WINDOW_BUTTONS_WIDTH {
+        std.num.min(size.h - bottom, CHAT_TITLEBAR)
+    } else { bottom }
+    let below = size.h - chip.y - chip.h - gap - bottom
+    let above = chip.y - gap - top
     let up = below < std.num.min(desired.h, 340.0) && above > below
-    let h = std.num.min(desired.h, std.num.max(128.0, if up { above } else { below }))
+    let room = std.num.max(128.0, if up { above } else { below })
+    let h = std.num.min(size.h - top - bottom, std.num.min(desired.h, room))
     let origin = if up { chip.y - gap - h } else { chip.y + chip.h + gap }
-    let y = std.num.clamp(origin, 8.0, size.h - h - 8.0)
+    let y = std.num.clamp(origin, top, std.num.max(top, size.h - h - bottom))
     ui.Rect { x, y, w, h }
 }
 
@@ -142,6 +163,7 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
     let cover = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("picker", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
+        if config_picker(s.menu) && !s.picker.row_focus.is_none() { picker_row_keys(s, mut v) }
         v.rect("dismiss", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.Dismiss)
         v.decorative()
@@ -200,80 +222,4 @@ priv fn popover_panel(colors: Palette, mut v: ui.View<Msg>, radius: f32, tint: u
         border_w: 0.75
         border: .Some(ui.Color.from_rgb(colors.border, edge))
     })
-}
-
-fn highlight_picker(mut s: State, direction: Option<bool>) {
-    if s.menu == .Pane {
-        let count = pane_menu_items(s).len()
-        highlight_results(mut s, count, false, direction)
-    } else if s.menu == .Projects {
-        let count = ordered_projects(s.navigation, s.query).choices.len()
-        highlight_results(mut s, count, true, direction)
-    } else if s.menu == .Locations {
-        let count = available_locations(s.query).len()
-        highlight_results(mut s, count, true, direction)
-    } else if s.menu == .Parameters {
-        let count = parameter_rows(s, s.query).len()
-        highlight_results(mut s, count, false, direction)
-    } else { highlight_model(mut s, direction) }
-}
-
-fn highlight_model(mut s: State, direction: Option<bool>) {
-    if s.menu != .Models { return }
-    let results = filtered_models(s.navigation.catalog, s.query).len()
-    highlight_results(mut s, results, picker_has_footer(s), direction)
-}
-
-priv fn highlight_results(mut s: State, results: u64, footer: bool, direction: Option<bool>) {
-    let count = results + if footer { 1u64 } else { 0u64 }
-    let active = s.picker.active
-    s.picker.active = if count == 0 { .None }
-    else if direction is .Some(next) {
-        if active is .Some(i) && i < count {
-            if next { .Some(if i + 1 < count { i + 1 } else { i }) }
-            else { .Some(if i == 0 { 0 } else { i - 1 }) }
-        } else { .Some(if next { 0 } else { count - 1 }) }
-    } else if !s.query.is_empty() && results > 0 { .Some(0) } else { .None }
-    s.picker.reveal = true
-    if s.menu != .Pane && (direction is .None || s.picker.active != active) {
-        s.picker.speech = .Changed { count: direction is .None }
-    }
-}
-
-@derive(Copy) struct ModelKeys { active: Option<Choice>, count: u64 }
-
-fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelKeys) {
-    chooser_keys(mut v, false)
-    if rows.active is .Some(choice) {
-        v.on_key(.Enter, ui.Mods {}, .SelectModel { choice })
-        if s.navigation.can_favorite && s.favorite is .None {
-            let p = s.navigation.catalog[choice.provider]
-            let favorite = !is_favorite(s.navigation.favorites, p.id, p.models[choice.model].id)
-            v.on_key(.Tab, ui.Mods {}, .FocusFavorite)
-            v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, favorite_action(p, choice, favorite))
-        }
-    } else if picker_has_footer(s) && s.picker.active == .Some(rows.count) {
-        v.on_key(.Enter, ui.Mods {}, .ManageHarnesses)
-    }
-}
-
-fn follow_model(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
-    if s.menu == .Parameters { return follow_parameter(mut s, mut scene) }
-    if s.menu != .Models || !s.picker.reveal { return false }
-    s.picker.reveal = false
-    let rows = ordered_models(s.navigation, s.query)
-    let choices = rows.choices
-    let target = s.picker.active
-    if target is .None && s.model is .Some(current) {
-        for j in 0..choices.len() {
-            if choices[j] == current { target = .Some(j); break }
-        }
-    }
-    let .Some(i) = target else { return false }
-    if i >= choices.len() { return false }
-    let choice = choices[i]
-    let provider = s.navigation.catalog[choice.provider]
-    let port = picker_id().child("models").child("results:${s.query}")
-    let key = "${provider.id}:${provider.models[choice.model].id}"
-    reveal_row(port, key, 0.0, i == 0, mut scene) ?? false
 }

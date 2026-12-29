@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { once } from "node:events"
 import {
@@ -102,7 +102,10 @@ function sources(dir) {
 }
 
 function outputOf(executable, args) {
-  return execFileSync(executable, args, { encoding: "utf8", timeout: 5000 }).trim()
+  const probe = spawnSync(executable, args, { encoding: "utf8", timeout: 5000 })
+  if (probe.error) throw probe.error
+  if (probe.status !== 0) throw new Error(executable + " toolchain check failed")
+  return (probe.stdout + probe.stderr).trim()
 }
 
 function toolchain(tool, system) {
@@ -114,7 +117,7 @@ function toolchain(tool, system) {
     c: "cc",
     cpp: "c++",
     cFlags: flags,
-    cppFlags: flags,
+    cppFlags: [...flags, "-std=c++17", "-O1"],
     object: ".o",
     filename: (name) => "lib" + name + ".a",
     archive: (output, objects) => ["ar", ["rcs", output, ...objects]]
@@ -178,10 +181,10 @@ function syntaxLibrary({ native, vendor, root, syntaxHost, assets }, tools, meta
       join(vendor, "include/CodeHighlighterGrammars.h")
     ],
     compiler: tools.cpp,
+    version: tools.cppVersion,
+    objectArgs: tools.cppObject,
     flags: [
       ...tools.cppFlags,
-      "-std=c++17",
-      "-O1",
       "-I",
       join(vendor, "runtime/lib/include"),
       "-I",
@@ -200,7 +203,7 @@ async function compile(tool, args) {
   if (code !== 0) throw new Error(tool + " could not build the syntax library")
 }
 
-function revision({ system, tools }, { compiler, flags, files, metal }) {
+function revision({ system, tools }, { compiler, version, flags, files, metal }) {
   return stamp(
     [
       system.platform,
@@ -208,7 +211,7 @@ function revision({ system, tools }, { compiler, flags, files, metal }) {
       process.versions.unicode,
       tools.settings,
       compiler,
-      system.outputOf(compiler, ["--version"]),
+      system.outputOf(compiler, version ?? ["--version"]),
       flags
     ],
     [script, ...tools.scripts, ...files],
@@ -243,8 +246,10 @@ async function compileObjects(work, { system, tools }, spec) {
   async function worker() {
     while (index < inputs.length) {
       const i = index++
-      const args = [...spec.flags, "-I", work, "-c", inputs[i], "-o", objects[i]]
-      await system.compile(spec.compiler, args)
+      const args = spec.objectArgs
+        ? spec.objectArgs(work, inputs[i], objects[i])
+        : ["-I", work, "-c", inputs[i], "-o", objects[i]]
+      await system.compile(spec.compiler, [...spec.flags, ...args])
     }
   }
 

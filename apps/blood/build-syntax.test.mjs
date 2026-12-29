@@ -81,19 +81,19 @@ test("Windows compiles C grammars and C++ host separately and archives all objec
   const { build, commands, source } = fixture(t)
   const [syntax, grammars] = await build()
   const c = commands.filter(({ tool }) => tool === "clang")
-  const cpp = commands.filter(({ tool }) => tool === "clang++")
+  const cpp = commands.filter(({ tool }) => tool === "cl.exe")
   const archives = commands.filter(({ tool }) => tool === "lib.exe")
 
   assert.deepEqual(c.map(inputName), ["lib.c", "parser.c", "swift-scanner.c"])
   assert.deepEqual(cpp.map(inputName), ["query.cpp", "syntax_host.cpp"])
   for (const { args } of [...c, ...cpp]) {
-    assert.ok(args.includes("--target=x86_64-pc-windows-msvc"))
-    assert.ok(args.includes("-fms-runtime-lib=static"))
     assert.ok(args.includes(join(source.vendor, "runtime/lib/include")))
     assert.ok(!args.includes("-fPIC"))
     assert.match(args.at(-1), /\.obj$/)
   }
   for (const { args } of c) {
+    assert.ok(args.includes("--target=x86_64-pc-windows-msvc"))
+    assert.ok(args.includes("-fms-runtime-lib=static"))
     assert.ok(args.includes("-std=gnu11"))
     assert.ok(args.includes("-Dstatic_assert=_Static_assert"))
     assert.ok(args.includes("-DTREE_SITTER_HIDE_SYMBOLS"))
@@ -101,9 +101,12 @@ test("Windows compiles C grammars and C++ host separately and archives all objec
     assert.ok(args.includes(join(source.vendor, "typescript/typescript/src")))
   }
   for (const { args } of cpp) {
-    assert.ok(args.includes("-std=c++17"))
-    assert.ok(args.includes("-fexceptions"))
-    assert.ok(args.includes("-fcxx-exceptions"))
+    for (const flag of ["/std:c++17", "/EHsc", "/utf-8", "/MT", "/DNOMINMAX", "/c"]) {
+      assert.ok(args.includes(flag), flag)
+    }
+    assert.ok(args.at(-1).startsWith("/Fo"))
+    assert.ok(!args.includes("-o"))
+    assert.ok(!args.some((arg) => arg.includes("ALLOW_COMPILER_AND_STL_VERSION_MISMATCH")))
     assert.ok(!args.includes("-Dstatic_assert=_Static_assert"))
   }
   assert.equal(archives.length, 2)
@@ -113,7 +116,7 @@ test("Windows compiles C grammars and C++ host separately and archives all objec
   )
   assert.deepEqual(
     archives[1].args.slice(2),
-    cpp.map(({ args }) => args.at(-1))
+    cpp.map(({ args }) => args.at(-1).slice(3))
   )
   assert.equal(read(syntax, "codevisor_syntax.lib"), "query|host")
   assert.equal(
@@ -196,7 +199,7 @@ test("cache hits skip compilation and only affected archives change", async (t) 
   assert.notEqual(runtime[1], host[1])
 
   const originalVersion = system.outputOf
-  system.outputOf = (tool) => (tool === "clang++" ? "clang++ version 19" : originalVersion(tool))
+  system.outputOf = (tool) => (tool === "cl.exe" ? "MSVC version 19" : originalVersion(tool))
   const compiler = await build()
   assert.notEqual(compiler[0], runtime[0])
   assert.equal(compiler[1], runtime[1])
@@ -263,8 +266,8 @@ function fixture(t, platform = "win32") {
       commands.push({ tool, args })
       if (tool === "lib.exe") return archive(args[1].slice("/OUT:".length), args.slice(2))
       if (tool === "ar") return archive(args[1], args.slice(2))
-      const input = args[args.indexOf("-c") + 1]
-      const output = args[args.indexOf("-o") + 1]
+      const input = args[args.indexOf(tool === "cl.exe" ? "/c" : "-c") + 1]
+      const output = tool === "cl.exe" ? args.at(-1).slice(3) : args[args.indexOf("-o") + 1]
       writeFileSync(output, readFileSync(input))
     }
   }
@@ -306,8 +309,8 @@ function makeInput(dir, name, contents) {
   return path
 }
 
-function inputName({ args }) {
-  return basename(args[args.indexOf("-c") + 1])
+function inputName({ tool, args }) {
+  return basename(args[args.indexOf(tool === "cl.exe" ? "/c" : "-c") + 1])
 }
 
 function archive(output, objects) {

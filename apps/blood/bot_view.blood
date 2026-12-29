@@ -68,7 +68,7 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, h
 priv fn bot_toolbar(s: State, sidebar: bool, mut v: ui.View<Msg>) {
     v.row("tools", ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, pad: ui.Insets { right: 7.0 } }) { mut v =>
         if !sidebar {
-            v.spacer("traffic", .Fixed(95.0), .Fill)
+            v.spacer("traffic", .Fixed(WINDOW_BUTTONS_WIDTH), .Fill)
             panel_button(s, mut v, .ShowSidebar, "sidebar")
         }
         if !s.directory.thread.is_empty() {

@@ -18,29 +18,54 @@ priv fn expect_language(tag: str, filename: str, source: str) needs { SyntaxHost
     assert colored
 }
 
-test "native highlighting colors every public language in files and code fences" {
+test "native highlighting matches files and code fences for C and C++" {
     provide { SyntaxHost } {
-        expect_language("bash", "sample.sh", "echo \"hello\"")
         expect_language("c", "sample.c", "int count = 42;")
         expect_language("cpp", "sample.cpp", "auto count = 42;")
+    }
+}
+
+test "native highlighting matches files and code fences for Swift and Kotlin" {
+    provide { SyntaxHost } {
+        expect_language("swift", "Sample.swift", "let n = 42")
+        expect_language("kotlin", "Sample.kt", "val n = 42")
+    }
+}
+
+test "native highlighting matches files and code fences for JSX and typed JavaScript" {
+    provide { SyntaxHost } {
+        expect_language("javascript", "sample.js", "const n = 42;")
+        expect_language("jsx", "sample.jsx", "const p = <p>Hello</p>;")
+        expect_language("typescript", "sample.ts", "const n: number = 42;")
+        expect_language("tsx", "sample.tsx", "const p = <p>Hello</p>;")
+    }
+}
+
+test "native highlighting matches files and code fences for shell and scripting languages" {
+    provide { SyntaxHost } {
+        expect_language("bash", "sample.sh", "echo \"hello\"")
+        expect_language("ruby", "sample.rb", "n = 42")
+        expect_language("python", "sample.py", "print('hello')")
+    }
+}
+
+test "native highlighting matches files and code fences for Go, Rust and Java" {
+    provide { SyntaxHost } {
+        expect_language("go", "sample.go", "package main\nvar n = 42")
+        expect_language("rust", "sample.rs", "const SIZE: usize = 42;")
+        expect_language("java", "Sample.java", "class Sample { int number = 42; }")
+    }
+}
+
+test "native highlighting matches files and code fences for markup and data" {
+    provide { SyntaxHost } {
         expect_language("css", "sample.css", "body { color: #abcdef; }")
         expect_language("diff", "sample.diff", "@@ -1 +1 @@\n-old\n+new\n")
-        expect_language("go", "sample.go", "package main\nvar n = 42")
         expect_language("html", "sample.html", "<p class=\"tag\">Text</p>")
-        expect_language("java", "Sample.java", "class Sample { int number = 42; }")
-        expect_language("javascript", "sample.js", "const n = 42;")
         expect_language("json", "sample.json", "{\"count\": 42}")
-        expect_language("jsx", "sample.jsx", "const p = <p>Hello</p>;")
-        expect_language("kotlin", "Sample.kt", "val n = 42")
         expect_language("markdown", "sample.md", "# Title\n\nSee [this](file.md).")
-        expect_language("python", "sample.py", "print('hello')")
-        expect_language("ruby", "sample.rb", "n = 42")
-        expect_language("rust", "sample.rs", "const SIZE: usize = 42;")
         expect_language("sql", "sample.sql", "SELECT 42;")
-        expect_language("swift", "Sample.swift", "let n = 42")
         expect_language("toml", "sample.toml", "count = 42")
-        expect_language("tsx", "sample.tsx", "const p = <p>Hello</p>;")
-        expect_language("typescript", "sample.ts", "const n: number = 42;")
         expect_language("yaml", "sample.yml", "count: 42\n")
         assert SyntaxHost.prepare(1, std.bytes.of_str("markdown_inline")) == 0
     }

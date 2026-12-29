@@ -3,6 +3,10 @@ namespace codevisor
 fn main_allows(s: State, msg: Msg) -> bool {
     if msg is .CheckChat { return true }
     if s.preediting && composition_blocks(msg) { return false }
+    if config_picker(s.menu) && (s.preediting || s.picker.composing) {
+        if msg is .MovePicker || msg is .Dismiss || msg is .FocusFavorite || msg is .Favorite ||
+            msg is .SelectModel || msg is .SetParameter || msg is .ManageHarnesses { return false }
+    }
     if !s.sources.interaction.marked.is_empty() && source_composition_blocks(msg) { return false }
     if s.settings.prompt != .None {
         if msg is .Settings { action } { return action is .ConfirmExit }
