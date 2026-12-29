@@ -1,0 +1,123 @@
+namespace codevisor
+
+priv fn tile_scene(width: f32, height: f32, drawer: bool = false) -> SidebarTest {
+    let s = State { demonstration: true, compact_inspector: drawer, inspector_open: !drawer }
+    if drawer { s.drawer = .Inspector }
+    s.files_panel = FilesPanel { root: "tree:0", section: .Media, visible: true }
+    let keys: Vec<str> = ["demo-photo-7", "demo-photo-2", "demo-photo-3", "demo-photo-4", "demo-photo-5"]
+    let files = preview_files(keys) ?? []
+    for file in files {
+        let tile = Tab { id: file.id.clone(), kind: "image", title: file.name.clone(), detail: "image/png" }
+        s.files_panel.gallery.push(move tile)
+    }
+
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(width, height) }
+    app.scene.prefer(.Instant)
+    app.draw_tiles()
+    move app
+}
+
+priv fn draw_tile_inspector(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        if s.drawer == .Inspector {
+            v.stack("drawer", ui.Box.fill()) { mut v =>
+                v.row("place", ui.Box.fill()) { mut v => tile_inspector(s, mut v) }
+            }
+        } else {
+            v.row("content", ui.Box.fill()) { mut v => tile_inspector(s, mut v) }
+        }
+    }
+}
+
+priv fn tile_inspector(s: State, mut v: ui.View<Msg>) {
+    let width = v.width()
+    v.col("inspector", ui.Box.fill()) { mut v => preview_tiles(s, width, mut v) }
+}
+
+priv fn SidebarTest.draw_tiles(mut app: SidebarTest) {
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw_tile_inspector)
+}
+
+priv fn SidebarTest.tile_input(mut app: SidebarTest, move event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw_tile_inspector, on)
+    app.draw_tiles()
+}
+
+test "Media adds a third column at 244 points and keeps keyboard focus on the same photo across reflow" {
+    let app = tile_scene(243.0, 380.0)
+    let first = preview_tile_id(app.state, "demo-photo-7")
+    let second = preview_tile_id(app.state, "demo-photo-2")
+    let third = preview_tile_id(app.state, "demo-photo-3")
+    let fourth = preview_tile_id(app.state, "demo-photo-4")
+    assert app.rect(first) == ui.Rect.new(10.0, 10.0, 109.5, 109.5)
+    assert app.rect(second) == ui.Rect.new(123.5, 10.0, 109.5, 109.5)
+    assert app.rect(third) == ui.Rect.new(10.0, 123.5, 109.5, 109.5)
+    app.tile_input(.Focus { id: second })
+    app.tile_input(.Key { key: .Tab })
+    assert app.scene.focused() == third && app.scene.focus_visible()
+    assert app.scene.slab.shown.focus_anchor != ui.NO_NODE
+
+    app.tile_input(.Resize { width: 244.0, height: 380.0 })
+    assert app.rect(first) == ui.Rect.new(10.0, 10.0, 72.0, 72.0)
+    assert app.rect(third) == ui.Rect.new(162.0, 10.0, 72.0, 72.0)
+    assert app.rect(fourth) == ui.Rect.new(10.0, 86.0, 72.0, 72.0)
+    assert app.scene.focused() == third
+    app.tile_input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == second
+}
+
+test "Media centers both Alpine photos at their source aspect ratio and clips all four corners at 6 points" {
+    let app = tile_scene(320.0, 240.0)
+    let grid = tree_port("media:tree:0", false).child("tiles")
+    for i in 0..2 {
+        let entry = app.state.files_panel.gallery[i]
+        let item = GalleryItem { key: entry.id.clone(), name: entry.title.clone(), delivered: true }
+        let data = preview_photo_data(item)
+        assert valid_picture(data)
+
+        let button = preview_tile_id(app.state, entry.id)
+        let tile = app.rect(button)
+        let source = grid.child(entry.id).child("tile").child("crop").child("source")
+        let frame = app.rect(source)
+        assert frame.h == tile.h && frame.y == tile.y && frame.w > tile.w
+        assert (frame.w / frame.h - data.width.to_f32() / data.height.to_f32()).abs() < 0.001
+        assert ((tile.x - frame.x) - (frame.right() - tile.right())).abs() < 0.001
+
+        let shown = app.scene.slab.shown
+        let .Some(node) = shown.find(source) else { assert false; return }
+        assert shown.clip[node] == tile
+        for corner in 0..4 { assert shown.clip_radii_at(node)[corner] == 6.0 }
+        assert app.scene.a11y.node(source) is .None
+    }
+}
+
+test "the Media drawer gives each photo a filename button even when two photos share a name" {
+    let app = tile_scene(300.0, 300.0, true)
+    let first = preview_tile_id(app.state, "demo-photo-7")
+    let second = preview_tile_id(app.state, "demo-photo-2")
+    let third = preview_tile_id(app.state, "demo-photo-3")
+    assert app.scene.a11y.speak(first) == "Alpine Sunset.png, button"
+    assert app.scene.a11y.speak(second) == "Alpine Moonlight.png, button"
+    assert app.scene.a11y.speak(third) == "Alpine Sunset.png, button"
+    app.tile_input(.Focus { id: third })
+    assert app.scene.focused() == third && app.rect(third).x > app.rect(second).x
+    assert app.scene.pick(.Control, 12.0, 55.0) is .Some(hit) && hit.target.owner.key == first.bits
+    assert app.scene.pick(.Control, app.rect(first).right() + 2.0, 55.0) is .None
+
+    let middle = app.rect(second)
+    let entry = app.state.files_panel.gallery.remove(0)?
+    app.state.files_panel.gallery.push(move entry)
+    app.scene.invalidate()
+    app.draw_tiles()
+    assert app.scene.focused() == third && app.rect(third) == middle
+    assert app.scene.a11y.speak(third) == "Alpine Sunset.png, button"
+}
+
+test "scrolling over a Media tile reveals the last partial row with its bottom inset and hit target" {
+    let app = tile_scene(220.0, 136.0)
+    let last = preview_tile_id(app.state, "demo-photo-5")
+    assert app.rect(last) == ui.Rect.new(10.0, 214.0, 98.0, 98.0)
+    app.tile_input(.Wheel { x: 56.0, y: 56.0, dy: 500.0 })
+    assert app.rect(last) == ui.Rect.new(10.0, 28.0, 98.0, 98.0)
+    assert app.scene.pick(.Control, 56.0, 56.0) is .Some(hit) && hit.target.owner.key == last.bits
+}

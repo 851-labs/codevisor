@@ -1,0 +1,164 @@
+namespace codevisor
+
+test "preview Media refreshes an open inspector only after an accepted attachment" {
+    let room = PreviewRoom {}
+    let s = preview_state()
+    s.demonstration = true
+    show_section(mut s, .Media)
+    read_preview(mut room, mut s, 0)
+    let .Some(i) = s.active_draft else { assert false; return }
+    choose_sample(mut s, true)
+    choose_sample(mut s, false)
+    let commit = send_action(.Some(i), s.drafts[i].field, composer_ticket(s))
+    let _ = on(mut s, move commit, ui.Cmds.new<Msg>())
+    assert s.flight is .Some && s.files_panel.gallery.is_empty()
+    read_preview(mut room, mut s, 100)
+    assert s.files_panel.gallery.len() == 1
+    assert s.files_panel.gallery[0].title == "Alpine Sunset.png" && !s.files_panel.more
+    assert s.files_panel.read.wanted.is_empty()
+    assert s.files_panel.gallery[0].id == "demo-photo-1"
+    assert s.active_draft == .Some(i) && shown_section(s) == .Media
+}
+
+test "preview Media lists both confirmed photos and excludes the text file" {
+    let room = PreviewRoom {}
+    let s = outgoing_sample_gallery()
+    read_preview(mut room, mut s, 100)
+    show_section(mut s, .Media)
+    read_preview(mut room, mut s, 120)
+    assert s.files_panel.gallery.len() == 2
+    assert s.files_panel.gallery[0].title == "Alpine Sunset.png"
+    assert s.files_panel.gallery[1].title == "Alpine Moonlight.png"
+    show_section(mut s, .Links)
+    read_preview(mut room, mut s, 130)
+    assert s.files_panel.gallery.is_empty()
+}
+
+priv fn preview_media_scene(drawer: bool) -> SidebarTest {
+    let room = PreviewRoom {}
+    let s = outgoing_sample_gallery()
+    read_preview(mut room, mut s, 100)
+    preview_poll(mut room, mut s, 1000)
+    let side = sample_submission(room.chats[1].page(), "")
+    side.files = ["demo-photo-3"]
+    assert submit_preview(mut room, side, 1100).delivery == "accepted"
+    let width = if drawer { 620.0f32 } else { 1280.0f32 }
+    resize_panels(mut s, width)
+    show_section(mut s, .Media)
+    read_preview(mut room, mut s, 1200)
+    assert s.files_panel.gallery.len() == 3
+    assert s.files_panel.gallery[0].id == "demo-photo-3"
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(width, 640.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+test "preview Media opens workspace photos across chats and returns keyboard focus to the original tile" {
+    for drawer in [false, true] {
+        let app = preview_media_scene(drawer)
+        let tile = preview_tile_id(app.state, "demo-photo-3")
+        assert app.scene.control(tile) is .Some
+        app.input(.Focus { id: tile })
+        app.input(.Key { key: .Enter })
+        expect_sunset(app.state)
+        assert app.state.lightbox.index == 0 && app.state.lightbox.items.len() == 3
+        assert app.scene.focused() == lightbox_id().child("bar").child("close").child("button")
+        expect_no_photo_request(mut app.state)
+        app.input(.Key { key: .Left })
+        assert app.state.lightbox.index == 2
+        assert app.state.lightbox.data.pixels == selection_pixels(preview_file(true, 2))
+        app.input(.Key { key: .Right })
+        assert app.state.lightbox.index == 0
+        app.input(.Key { key: .Escape })
+        assert !showing_picture(app.state) && app.scene.focused() == tile
+        assert app.state.files_panel.visible && (app.state.drawer == .Inspector) == drawer
+        app.input(.Key { key: .Space })
+        expect_sunset(app.state)
+        app.input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+        assert !showing_picture(app.state) && app.scene.focused() == tile
+        assert app.state.files_panel.visible && shown_section(app.state) == .Media
+    }
+}
+
+test "preview Media rejects stale tile activation and never opens a real file from a sample" {
+    for stale in 0..10u64 {
+        let app = preview_media_scene(false)
+        let open = preview_tile_open(app.state, "demo-photo-3")
+        if stale == 0 { app.state.generation += 1 }
+        if stale == 1 { app.state.files_panel.root = "tree:2" }
+        if stale == 2 { app.state.reader.wanted = "chat-1" }
+        if stale == 3 { app.state.tab = .Some(0) }
+        if stale == 4 { app.state.demonstration = false }
+        if stale == 5 { app.state.files_panel.gallery[0].title = "other.png" }
+        if stale == 6 { app.state.files_panel.gallery[1].id = first_picture() }
+        if stale == 7 { app.state.navigation.workspaces[0].id = "other" }
+        if stale == 8 { app.state.files_panel.gallery.push(app.state.files_panel.gallery[0].clone()) }
+        if stale == 9 { toggle_files(mut app.state) }
+        let _ = on(mut app.state, move open, ui.Cmds.new<Msg>())
+        assert !showing_picture(app.state) && app.state.lightbox.items.is_empty()
+        assert app.state.lightbox.pending is .None && app.state.lightbox.data.pixels.is_empty()
+    }
+}
+
+test "preview Media drops a stale photo before paging and never offers export" {
+    let app = preview_media_scene(false)
+    let first = preview_tile_id(app.state, "demo-photo-3")
+    let frame = app.rect(first)
+    let x = frame.x + 4.0
+    let y = frame.y + 6.0
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    expect_sunset(app.state)
+    let revision = app.state.lightbox.revision
+    gallery_event(mut app.state, .Copy { revision })
+    gallery_event(mut app.state, .Save { revision })
+    assert app.state.lightbox.save is .None && app.state.lightbox.png.is_empty()
+    app.state.files_panel.gallery = []
+    gallery_event(mut app.state, .Page { next: true })
+    assert app.state.lightbox.items.is_empty() && app.state.lightbox.data.pixels.is_empty()
+    assert app.state.lightbox.tile is .None
+}
+
+test "preview Media shares two native textures independent of the viewer and clears both at shutdown" {
+    provide { ui.WindowHost } {
+        let app = preview_media_scene(false)
+        let window = ui.Window.open(540.0, 340.0, "Sample media", .Light, .Headless { scale: .Scale1x })
+        assert window.is_open()
+        defer window.close()
+        assert prepare_preview_textures(mut app.state, mut window)
+        assert !prepare_preview_textures(mut app.state, mut window)
+        let day = preview_tile_texture(app.state, "demo-photo-3")
+        let night = preview_tile_texture(app.state, "demo-photo-2")
+        assert !day.is_none() && !night.is_none() && day != night
+        assert day == preview_tile_texture(app.state, "demo-photo-1")
+        assert preview_tile_texture(app.state, "demo-notes-1").is_none()
+        let open = preview_tile_open(app.state, "demo-photo-2")
+        let _ = on(mut app.state, move open, ui.Cmds.new<Msg>())
+        update_picture(mut app.state, mut window)
+        let loaded = app.state.lightbox.image
+        assert !loaded.is_none() && loaded != night && loaded != day
+        gallery_event(mut app.state, .Close)
+        let _ = update_textures(mut app.state.attachments, mut window)
+        assert preview_tile_texture(app.state, "demo-photo-2") == night
+        release_preview_textures(mut app.state.section_icons.photos, mut window)
+        assert preview_tile_texture(app.state, "demo-photo-2").is_none()
+    }
+}
+
+test "preview Media preserves the picture by selection ID across reordering and revokes it on owner changes" {
+    let app = preview_media_scene(true)
+    let open = preview_tile_open(app.state, "demo-photo-3")
+    let _ = on(mut app.state, move open, ui.Cmds.new<Msg>())
+    expect_sunset(app.state)
+    let photo = app.state.files_panel.gallery.remove(0)?
+    app.state.files_panel.gallery.push(move photo)
+    let revision = app.state.lightbox.revision
+    check_picture(mut app.state)
+    assert app.state.lightbox.index == 2 && app.state.lightbox.revision == revision
+    assert app.state.lightbox.items[2].key == "demo-photo-3"
+    app.state.reader.wanted = "chat-1"
+    check_picture(mut app.state)
+    assert !showing_picture(app.state) && app.state.lightbox.items.is_empty()
+    assert app.state.lightbox.tile is .None
+}

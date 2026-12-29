@@ -439,4 +439,5 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         }
         if picker { restore_picker_focus(state, mut scene, source, generation) }
     }
+    release_preview_textures(mut state.section_icons.photos, mut window)
 }

@@ -28,6 +28,7 @@ fn finish_side(mut s: State, reply: Reply) -> bool {
         files: o.request.files.clone()
         retry: false
     }
+    if progress == .Accepted && preview_gallery_changed(s, reply.key, send.files) { reload_files(mut s.files_panel) }
     s.drafts[index].delivery = .Some(Outgoing { request: move send, progress })
     s.drafts[index].route = side.id.clone()
     s.drafts[index].side_model = .None
