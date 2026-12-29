@@ -129,6 +129,7 @@ namespace codevisor
     through: u64 = 0
     additions: Vec<Workspace> = []
     sidebar: Vec<WorkspaceMarks> = []
+    notices: Vec<ChatNotice> = []
     unchanged: bool = false
     waiting: bool = false
     entries: Vec<Tab> = []

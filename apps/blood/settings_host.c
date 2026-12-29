@@ -55,3 +55,15 @@ void codevisor_panel_help(uint64_t host, uint64_t slot, const float *area, uint6
     (void)data;
     (void)length;
 }
+
+uint64_t codevisor_notice_status(void) { return 0; }
+void codevisor_notice_authorize(void) {}
+uint64_t codevisor_notice_preview(uint64_t sound) { (void)sound; return 0; }
+uint64_t codevisor_notice_test(uint64_t sound) { (void)sound; return 0; }
+uint64_t codevisor_notice_post(const uint8_t *key, uint64_t length, const uint8_t *title,
+                               uint64_t size, uint64_t action, uint64_t sound) {
+    (void)key; (void)length; (void)title; (void)size; (void)action; (void)sound;
+    return 0;
+}
+void codevisor_notice_clear(const uint8_t *key, uint64_t length) { (void)key; (void)length; }
+uint64_t codevisor_notice_click(uint8_t *dst, uint64_t size) { (void)dst; (void)size; return 0; }

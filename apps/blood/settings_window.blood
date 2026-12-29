@@ -1,6 +1,13 @@
 namespace codevisor
 
 extern service SettingsHost {
+    fn notice_status() -> u64 = "codevisor_notice_status"
+    fn notice_authorize() = "codevisor_notice_authorize"
+    fn notice_preview(sound: u64) -> u64 = "codevisor_notice_preview"
+    fn notice_test(sound: u64) -> u64 = "codevisor_notice_test"
+    fn notice_post(key: [u8], title: [u8], action: u64, sound: u64) -> u64 = "codevisor_notice_post"
+    fn notice_clear(key: [u8]) = "codevisor_notice_clear"
+    fn notice_click(mut out: [u8]) -> u64 = "codevisor_notice_click"
     fn sidebar(host: u64, x: f32, y: f32, data: [u8]) -> u64 = "codevisor_blood_sidebar"
     fn panel_help(host: u64, index: u64, area: [f32], text: [u8]) = "codevisor_panel_help"
     fn configure(host: u64, path: [u8]) = "codevisor_configure_menu"

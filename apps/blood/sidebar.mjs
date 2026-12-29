@@ -1,4 +1,5 @@
 import { sidebarAttention } from "./attention.mjs"
+import { advanceNotice, noticeSnapshot } from "./chat-notices.mjs"
 import { pinPanel } from "./pin-panel.mjs"
 import { sectionPanel } from "./section-panel.mjs"
 import { completeListing, publishArrivals } from "./sidebar-arrivals.mjs"
@@ -82,6 +83,7 @@ function identities(navigation, workspaces, routes, info) {
         if (target && pane?.createdAt && checkout !== undefined)
           chats.set(tab.id, {
             route: target,
+            notice: noticeSnapshot(session),
             key: JSON.stringify([pane.createdAt, checkout, session?.cwd])
           })
       }
@@ -177,6 +179,7 @@ export function watchSidebar({
     const observed = identities(listing, fresh.workspaces, fresh.routes, info)
     attention?.project(listing, fresh.workspaces, fresh.routes)
     const sidebar = []
+    const updates = []
     for (const row of fresh.workspaces) {
       const old = known.get(row.id)
       const current = observed.get(row.id)
@@ -226,6 +229,11 @@ export function watchSidebar({
         if (matches && row.home && current.mainId === row.home.id)
           entry.main_session_id = row.home.id
       }
+      for (const [chat, next] of current.chats) {
+        if (chat === row.home?.id && !matches) continue
+        const previous = old.chats.get(chat)
+        if (sameChat(previous, next)) updates.push({ workspace: row.id, chat, previous, next })
+      }
       if (hasDetails(entry)) sidebar.push(entry)
     }
     const reply = { sidebar }
@@ -249,6 +257,12 @@ export function watchSidebar({
       }
       if (arrivals.length) attention?.project(listing, arrivals, routes, true, true)
     }
+    const notices = []
+    for (const { workspace, chat, previous, next } of updates) {
+      const change = advanceNotice(previous, next)
+      if (change && notices.length < 64) notices.push({ workspace, chat, ...change })
+    }
+    if (notices.length) reply.notices = notices
     return reply
   }
   async function read(revision) {

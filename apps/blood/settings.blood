@@ -1,6 +1,11 @@
 namespace codevisor
 
 @derive(std.Json) struct GeneralPreferences {
+    notifications: bool = false
+    notice_banners: bool = true
+    notice_sounds: bool = true
+    finished_tone: str = "Glass"
+    action_tone: str = "Ping"
     menu_bar: bool = false
     ask_quit: bool = true
     ask_working: bool = true
@@ -20,6 +25,8 @@ namespace codevisor
 
 @derive(Copy, Eq) enum PreferenceKey {
     MenuBar, Quit, Working, System, Light, Dark
+    Notifications, Banners, Sounds
+    Tone { action: bool, index: u64 }
     Group { by: SidebarGrouping }
     Property { item: SidebarProperty, shown: bool }
 }
@@ -35,6 +42,7 @@ namespace codevisor
     Theme { index: u64 }
     ThemeDrag { index: u64, sample: Option<SegmentSample> = .None }
     Permission { index: u64 }
+    Notice { command: NoticeCommand }
     ConfirmExit { confirmed: bool }
     ManageHarnesses
     RefreshServer
@@ -48,6 +56,7 @@ namespace codevisor
 }
 
 struct SettingsState {
+    notices: NoticeState = NoticeState {}
     sample: DemoSettings = DemoSettings {}
     history: SettingsHistory = SettingsHistory {}
     theme_grab: Option<SegmentGrab> = .None
@@ -102,7 +111,7 @@ priv fn valid_appearance(value: str) -> bool {
 }
 
 priv fn valid_preferences(p: GeneralPreferences) -> bool {
-    valid_appearance(p.appearance) && valid_column_widths(p)
+    valid_appearance(p.appearance) && valid_column_widths(p) && tone_index(p.action_tone) > 0 && tone_index(p.finished_tone) > 0
 }
 
 priv fn toggle_setting(key: str, value: bool) -> PreferenceWrite {
@@ -111,6 +120,10 @@ priv fn toggle_setting(key: str, value: bool) -> PreferenceWrite {
 
 priv fn preference_change(p: GeneralPreferences, key: PreferenceKey) -> PreferenceWrite {
     match key {
+        .Notifications => toggle_setting("notifications", p.notifications)
+        .Banners => toggle_setting("notice_banners", p.notice_banners)
+        .Sounds => toggle_setting("notice_sounds", p.notice_sounds)
+        .Tone { action, index } => PreferenceWrite { key: if action { "action_tone" } else { "finished_tone" }, value: tone_name(index) }
         .MenuBar => toggle_setting("menu_bar", p.menu_bar)
         .Quit => toggle_setting("ask_quit", p.ask_quit)
         .Working => toggle_setting("ask_working", p.ask_working)
@@ -128,8 +141,13 @@ priv fn value_matches(p: GeneralPreferences, change: PreferenceWrite) -> bool {
     if change.key == "inspector_width" { return p.inspector_width is .Some(width) && value == "${width}" }
     if change.key == "sidebar_grouping" { return p.sidebar_grouping == value && sidebar_choice(value).value() == value }
     if change.key == "appearance" { return valid_appearance(value) && p.appearance == value }
+    if change.key == "action_tone" { return p.action_tone == value && tone_index(value) > 0 }
+    if change.key == "finished_tone" { return p.finished_tone == value && tone_index(value) > 0 }
     if value != "true" && value != "false" { return false }
     let enabled = value == "true"
+    if change.key == "notifications" { return p.notifications == enabled }
+    if change.key == "notice_banners" { return p.notice_banners == enabled }
+    if change.key == "notice_sounds" { return p.notice_sounds == enabled }
     if change.key == "menu_bar" { return p.menu_bar == enabled }
     if change.key == "ask_quit" { return p.ask_quit == enabled }
     if change.key == "ask_working" { return p.ask_working == enabled }
@@ -141,6 +159,7 @@ priv fn value_matches(p: GeneralPreferences, change: PreferenceWrite) -> bool {
 
 fn set_preference(mut settings: SettingsState, key: PreferenceKey) {
     if settings.locked || settings.write is .Some || (key == .MenuBar && !std.os.macos()) { return }
+    if key is .Tone { index, .. } && (index == 0 || index > 4) { return }
     let write = preference_change(settings.prefs, key)
     if settings.override is .Some && write.key == "appearance" { return }
     if value_matches(settings.prefs, write) { return }
@@ -149,6 +168,13 @@ fn set_preference(mut settings: SettingsState, key: PreferenceKey) {
         settings.write = .Some(move write)
     } else {
         match key {
+            .Notifications => settings.prefs.notifications = !settings.prefs.notifications
+            .Banners => settings.prefs.notice_banners = !settings.prefs.notice_banners
+            .Sounds => settings.prefs.notice_sounds = !settings.prefs.notice_sounds
+            .Tone { action, .. } => {
+                if action { settings.prefs.action_tone = move write.value }
+                else { settings.prefs.finished_tone = move write.value }
+            }
             .MenuBar => settings.prefs.menu_bar = !settings.prefs.menu_bar
             .Quit => settings.prefs.ask_quit = !settings.prefs.ask_quit
             .Working => settings.prefs.ask_working = !settings.prefs.ask_working
@@ -279,8 +305,11 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         .Theme { index } => choose_theme(mut s.settings, index, mut cmds)
         .ThemeDrag { index, sample } => track_theme(mut s.settings, index, sample, mut cmds)
         .Set { key } => {
-            if s.settings.history.current == .General { set_preference(mut s.settings, key) }
+            if notice_key(key) {
+                if notice_page(s) { set_preference(mut s.settings, key) }
+            } else if s.settings.history.current == .General { set_preference(mut s.settings, key) }
         }
+        .Notice { command } => if notice_page(s) { s.settings.notices.command = command }
         .Permission { index } => {
             if settings_can_open_permissions(s) && index >= 1 && index <= 4 &&
                 (s.settings.history.current == .General || (s.settings.history.current == .Notifications && index == 4)) {

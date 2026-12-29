@@ -230,7 +230,7 @@ When the server reports changes, Blood refreshes names and activity for verified
 
 Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization, notification delivery and full Cloud account management are still missing.
+Image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization, bot notifications and full Cloud account management are still missing.
 
 ## Mac app with local workspaces
 
@@ -264,6 +264,7 @@ The theme and confirmation switches are local to Blood. On macOS you can also ru
 
 The Mac app and the worktree reader load Settings from the connected machine. Command-R refreshes the current page. Read-only connections can inspect stored settings. To make changes, use **Connect and Allow Changes** or run a development worktree with `--live`. The offline sample keeps simulated changes in memory until you quit.
 
+- **Notifications** on Mac offers separate sounds for finished workspace chats and requests for input. Turn notifications on in Blood and allow alerts in macOS for background banners. Alerts show the workspace name. Blood checks known chats even with the sidebar hidden, skips existing unread messages at launch and pauses notifications in menu bar mode.
 - **Developer** shows the synced Stable or Alpha channel and experimental flags. Changing either requires confirmation. Machine overrides and Blood’s own release channel are separate.
 - **Account** shows the machine’s Cloud connection and relay status. Use the main Codevisor app for sign-in and linked accounts.
 - **Machines** lists the local and remote machines. In interactive mode you can disconnect a remote machine or change local network access.

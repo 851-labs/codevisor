@@ -91,6 +91,7 @@ priv fn permission_section(s: State, width: f32, notifications: bool, mut v: ui.
 
 fn settings_notifications(s: State, width: f32, mut v: ui.View<Msg>) {
     if settings_can_open_permissions(s) {
+        notification_sections(s, width, mut v)
         permission_section(s, width, true, mut v)
         return
     }

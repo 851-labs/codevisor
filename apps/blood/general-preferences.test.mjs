@@ -349,3 +349,30 @@ test("invalid sidebar properties lock the profile without rewriting it", (t) => 
     assert.equal(readFileSync(path, "utf8"), raw)
   }
 })
+
+test("notification choices preserve older profiles and accept only supported tones and switches", (t) => {
+  const { store, seed, repo } = fixture(t)
+  seed(JSON.stringify(customized))
+  const expected = { ...customized }
+  for (const [key, value] of Object.entries({
+    notifications: true,
+    notice_banners: false,
+    notice_sounds: true,
+    finished_tone: "Glass",
+    action_tone: "Hero"
+  })) {
+    expected[key] = value
+    assert.deepEqual(store.change(request(key, String(value))), accepted(key, expected))
+  }
+  for (const [key, value] of [
+    ["notifications", "1"],
+    ["notice_banners", "yes"],
+    ["action_tone", "other"],
+    ["finished_tone", "/file"]
+  ])
+    assert.deepEqual(store.change(request(key, value)), rejected)
+  assert.deepEqual(generalPreferences(repo).load(), {
+    preferences: expected,
+    preferences_error: false
+  })
+})
