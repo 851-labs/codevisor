@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 
 import { timestamp } from "./records.mjs"
+import { pluginCatalog } from "./settings-plugin-catalog.mjs"
 import { listPage, pathId, pluginLists, visible } from "./settings-plugin-details.mjs"
 
 const builtIns = new Map([
@@ -21,7 +22,7 @@ const states = new Map([
 const order = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
 const stale = "The plugin changed. Reopen its details and try again."
 
-export async function pluginsPanel({ get, write, info, refresh }) {
+export async function pluginsPanel({ get, write, info, refresh, blockedPublishers }) {
   const { id, machineId, version } = info
   const local = () =>
     info.kind === "local" &&
@@ -41,11 +42,23 @@ export async function pluginsPanel({ get, write, info, refresh }) {
   async function home(offset = 0) {
     try {
       const { plugins, incomplete } = await inventory()
+      const back = () => home(offset)
+      const browse = () =>
+        pluginCatalog({
+          get,
+          local,
+          blockedPublishers,
+          inventory,
+          status,
+          details,
+          interactive,
+          back
+        })
       const group = (title, entries, empty) => {
         const rows = entries.map((plugin) => ({
           title: plugin.title,
           detail: status(plugin),
-          actions: [{ title: "Details", run: () => details(plugin, offset) }]
+          actions: [{ title: "Details", run: () => details(plugin, back) }]
         }))
         return { title, rows: rows.length ? rows : [{ title: empty }] }
       }
@@ -63,7 +76,7 @@ export async function pluginsPanel({ get, write, info, refresh }) {
       ]
       const page = listPage("Plugins", groups, offset, home)
       page.actions ??= []
-      page.actions.push({ title: "Refresh", run: () => home(offset) })
+      page.actions.push({ title: "Browse Plugins", run: browse }, { title: "Refresh", run: back })
       if (incomplete) page.note = "Some plugins couldn’t be identified safely."
       return page
     } catch {
@@ -71,26 +84,30 @@ export async function pluginsPanel({ get, write, info, refresh }) {
     }
   }
 
-  async function current(target) {
-    const { plugins, eventsLocal } = await inventory()
+  async function current(target, checkCatalog) {
+    checkCatalog?.()
+    const { plugins, eventsLocal, byCatalogId } = await inventory()
     const plugin = plugins.find((item) => item.id === target.id)
     if (!isDeepStrictEqual(plugin?.identity, target.identity)) throw new Error(stale)
+    if (checkCatalog && byCatalogId.get(target.identity.catalogId) !== plugin)
+      throw new Error(stale)
     if (plugin.hiddenHere === undefined) plugin.hiddenHere = await localOverride(plugin, get, id)
     const [scope, browser] = await Promise.all([
       availabilityScope(plugin, get, info),
       browserState(plugin, get)
     ])
     if (!local()) throw new Error(stale)
+    checkCatalog?.()
     return { ...plugin, scope, browser, eventsLocal }
   }
 
-  async function details(target, offset) {
-    const back = () => home(offset)
-    const reopen = () => details(target, offset)
+  async function details(target, back, checkCatalog) {
+    const reopen = () => details(target, back, checkCatalog)
     try {
-      const plugin = await current(target)
-      const change = (operation, next = reopen) => commit(plugin, operation, next)
-      const actions = { change, interactive, back, reopen, get, verify: () => verify(plugin) }
+      const plugin = await current(target, checkCatalog)
+      const verifyCurrent = () => verify(plugin, checkCatalog)
+      const change = (operation, next = reopen) => commit(verifyCurrent, operation, next)
+      const actions = { change, interactive, back, reopen, get, verify: verifyCurrent }
       const groups = [machineGroup(plugin, actions)]
       if (plugin.kind === "browserUse") groups.push(browserGroup(plugin.browser))
       if (!plugin.builtin) groups.push(connectionGroup(plugin, actions))
@@ -103,15 +120,15 @@ export async function pluginsPanel({ get, write, info, refresh }) {
         ...(!interactive && { note: "Plugin settings are read-only." })
       }
     } catch {
-      return unavailable(target.title, reopen, back)
+      return unavailable(checkCatalog ? "Plugin" : target.title, reopen, back)
     }
   }
 
-  async function commit(plugin, operation, next) {
+  async function commit(verifyCurrent, operation, next) {
     if (saving) throw new Error("A plugin change is already in progress.")
     saving = true
     try {
-      await verify(plugin)
+      await verifyCurrent()
       await persist(operation)
     } finally {
       saving = false
@@ -136,9 +153,9 @@ export async function pluginsPanel({ get, write, info, refresh }) {
     return result
   }
 
-  async function verify(plugin) {
+  async function verify(plugin, checkCatalog) {
     try {
-      const latest = await current(plugin)
+      const latest = await current(plugin, checkCatalog)
       if (isDeepStrictEqual(latest, plugin)) return
     } catch {
       throw new Error("Couldn’t verify the plugin. Reload its settings and try again.")
@@ -194,10 +211,14 @@ async function localOverride(plugin, get, serverId) {
 function installed(servers, disabled) {
   const ids = new Map()
   const names = new Map()
+  const catalogCounts = new Map()
   const candidates = []
   let eventsLocal = true
   for (const server of servers) {
     ids.set(server?.id, (ids.get(server?.id) ?? 0) + 1)
+    const catalogId = server?.catalogId
+    if (typeof catalogId === "string")
+      catalogCounts.set(catalogId, (catalogCounts.get(catalogId) ?? 0) + 1)
     const title = visible(server?.name, 120)
     const key = title.toLowerCase()
     names.set(key, (names.get(key) ?? 0) + 1)
@@ -208,7 +229,13 @@ function installed(servers, disabled) {
 
   const unique = (plugin) => ids.get(plugin.id) === 1 && names.get(plugin.title.toLowerCase()) === 1
   const plugins = candidates.filter(unique).toSorted((a, b) => order.compare(a.title, b.title))
-  return { plugins, eventsLocal, incomplete: plugins.length !== servers.length }
+  const byCatalogId = new Map()
+  for (const id of catalogCounts.keys()) byCatalogId.set(id, null)
+  for (const plugin of plugins) {
+    const id = plugin.identity.catalogId
+    if (!plugin.builtin && catalogCounts.get(id) === 1) byCatalogId.set(id, plugin)
+  }
+  return { plugins, byCatalogId, eventsLocal, incomplete: plugins.length !== servers.length }
 }
 
 function validServer(server) {
