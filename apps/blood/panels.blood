@@ -62,8 +62,7 @@ fn panel_glass(s: State, radius: f32, tint: ui.Color, covered: bool = false) -> 
 fn panel_surface(s: State, drawer: bool, mut v: ui.View<Msg>, backdrop: WindowBackdrop = .Off) -> ui.StyleId {
     let colors = s.colors
     if !drawer {
-        let opacity = if !backdrop.enabled() { 1.0f32 } else if colors.dark { 0.50f32 } else { 0.40f32 }
-        return v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors.panel, opacity)), clip_children: true })
+        return v.style(ui.Style { bg: .Some(backdrop.tint(colors)), clip_children: true })
     }
 
     let tint = ui.Color.from_rgb(colors.glass, if colors.dark { 0.90 } else { 0.80 })

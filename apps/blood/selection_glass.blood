@@ -56,21 +56,15 @@ fn SelectionLens.frame(lens: SelectionLens, track: ui.Size, face: ui.Size) -> ui
     ui.Rect.new(middle - w * 0.5, (track.h - h) * 0.5, w, h)
 }
 
-priv fn track_ink(c: Palette) -> ui.Color {
-    ink(c.panel).over_srgb(ink(c.label), if c.dark { 0.089 } else { 0.037 })
-}
-
 fn lens_fill(c: Palette) -> ui.Color {
-    track_ink(c).over_srgb(ink(c.label), if c.dark { 0.15 } else { 0.123 })
+    let selected = ink(c.segment)
+    if c.dark { selected.over_srgb(ink(c.label), 0.035) } else { selected }
 }
 
-fn selection_track(mut v: ui.View<Msg>, c: Palette, density: f32) -> ToolbarPlate {
-    let edge = v.style(ui.Style {
-        corners: .Capsule, bg: .Some(ui.Color.from_rgb(0, (if c.dark { 0.51 } else { 0.245 }) / std.num.max(1.0, density)))
-        shadow_alpha: if c.dark { 0.035 } else { 0.046 }, shadow_blur: 6.0, shadow_dy: 2.0
-    })
-    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(track_ink(c)) })
-    ToolbarPlate { rim: edge, surface: track, panel: true }
+fn selection_track(mut v: ui.View<Msg>, c: Palette, density: f32, size: ui.Size) {
+    let plate = toolbar_plate(c, mut v, true, size.h, density)
+    plate.button(mut v, size.w, size.h)
+    v.decorative()
 }
 
 priv fn SelectionLens.refract(lens: SelectionLens, mut v: ui.View<Msg>, c: Palette, track: ui.Size, frame: ui.Rect) {
@@ -81,7 +75,7 @@ priv fn SelectionLens.refract(lens: SelectionLens, mut v: ui.View<Msg>, c: Palet
     let h = track.h * magnify
     let center = frame.x + frame.w * 0.5
     let pad = ui.Insets { left: w - center * magnify }
-    let base = track_ink(c).over_srgb(ink(c.label), if c.dark { 0.032 } else { 0.016 })
+    let base = glass_fill(c, true).with_alpha(1.0).over_srgb(ink(c.label), if c.dark { 0.032 } else { 0.016 })
     let plate = v.style(ui.Style { bg: .Some(base.scale_alpha(lens.lift)), corners: .Capsule })
     let zone = ui.Box {
         w: .Fixed(frame.w), h: .Fixed(frame.h), align: .Center, justify: .Center, style: inside

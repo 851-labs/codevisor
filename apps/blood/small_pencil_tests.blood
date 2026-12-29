@@ -1,0 +1,61 @@
+namespace codevisor
+
+test "the compact pencil follows the tighter dimension and leaves the display pencil cap separate" {
+    assert !small_mark_art("square.and.pencil", 19.0, 15.4).is_empty()
+    assert small_mark_art("square.and.pencil", 19.0, 15.5).is_empty()
+    assert small_mark_art("square.and.pencil", 12.3, 18.0).is_empty()
+
+    let full = mark_probe("square.and.pencil")
+    assert full.covers(18.0, 6.0) && full.covers(20.6, 3.4)
+    assert !full.covers(19.3, 4.7)
+}
+
+test "the 12pt group pencil tapers to a point and clears both open ends of the square at every weight" {
+    let size = ui.Size { w: 16.0, h: 16.0 }
+    for dark in [false, true] {
+        for strength in SMALL_MARK_WEIGHTS {
+            let pencil = small_mark_probe("square.and.pencil", strength, 12.0, size, dark)
+            assert pencil.covers(5.75, 10.25) && pencil.covers(7.0, 9.0)
+            assert !pencil.covers(5.5, 10.0) && !pencil.covers(6.0, 10.5)
+            assert pencil.covers(7.5, 3.6) && pencil.covers(12.4, 8.5)
+            for x in [9.0f32, 9.5f32, 10.0f32] {
+                assert !pencil.covers(x, 3.6) && !pencil.covers(12.4, 16.0 - x)
+            }
+        }
+    }
+}
+
+test "the small pencil frame rounds all three corners without filling their outer pixels in bold" {
+    let pencil = small_mark_probe("square.and.pencil", 1.4, 12.0, ui.Size { w: 16.0, h: 16.0 })
+    assert pencil.covers(3.25, 4.25) && !pencil.covers(2.5, 3.5)
+    assert pencil.covers(3.25, 12.75) && !pencil.covers(2.5, 13.5)
+    assert pencil.covers(11.75, 12.75) && !pencil.covers(12.5, 13.5)
+}
+
+test "the 12.2pt sidebar canvas keeps a solid frame and an unbroken pencil at 1x and 2x" {
+    for dark in [false, true] {
+        let pencil = MarkProbe {}
+        mark_in(mut pencil.view, "compose", "square.and.pencil", 12.2, ui.Size { w: 18.0, h: 18.0 }, 0, ink(0x123456), dark)
+        assert pencil.view.decl.icons.is_empty()
+        assert pencil.view.decl.canvases.len() == 1 && pencil.view.decl.canvases[0].dropped == 0
+
+        for offset in [-0.55f32, 0.55f32] {
+            assert pencil.covers(3.5 + offset, 10.5) && pencil.covers(13.5 + offset, 10.5)
+            assert pencil.covers(7.5, 4.5 + offset) && pencil.covers(7.5, 14.5 + offset)
+        }
+
+        for density in [1u64, 2u64] {
+            let pixel = 1.0f32 / density.to_f32()
+            let first = density * 7
+            let end = density * 15
+            for column in first..end {
+                let x = (column.to_f32() + 0.5) * pixel
+                let y: f32 = 18.0 - x
+                assert pencil.covers(x, y)
+                if x >= 9.0 && x <= 14.0 {
+                    assert pencil.covers(x, y - pixel) && pencil.covers(x, y + pixel)
+                }
+            }
+        }
+    }
+}

@@ -79,3 +79,22 @@ test "an HTML file without Preview gives its title the space back until the togg
     app.click_float_edge(floating_control(center_id(), "close"))
     assert app.state.split is .None && app.state.reader.wanted == "file:beta"
 }
+
+test "floating file toolbar uses equal glass faces across Preview and both menus" {
+    for density in [1.0f32, 1.25f32, 1.5f32, 2.0f32] {
+        let s = twin_state(false)
+        s.density = density
+        let app = float_grip_scene(move s)
+        let title = center_id().child("floating").child("title")
+        for key in ["more", "preview", "menu"] {
+            let group = title.child(key)
+            let hit = if key == "more" { group.child("button") } else { group.child("actions").child("button") }
+            let face = group.child("chrome").child("glass").child("surface")
+            let button = app.rect(hit)
+            assert button.h == 28.0 && button.w == 32.0
+            assert app.rect(face) == button
+            assert app.style(face).corners == .Capsule
+            assert app.style(face).glass_rim is .Some(rim) && rim.width * density == 1.0
+        }
+    }
+}

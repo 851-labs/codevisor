@@ -38,9 +38,9 @@ fn file_menu_anchor(s: State) -> ui.Id {
 }
 
 fn floating_file_actions(s: State, mut v: ui.View<Msg>) {
-    let plate = toolbar_plate(s.colors, mut v, false, 28.0, s.density)
+    let plate = toolbar_plate(s.colors, mut v, false, FLOAT_BUTTON.h, s.density)
     let button = IconButton {
-        title: "File Actions", glyph: "ellipsis.circle", size: 28.0, width: 32.0
+        title: "File Actions", glyph: "ellipsis.circle", size: FLOAT_BUTTON.h, width: FLOAT_BUTTON.w
         face: 13.0, side: 18.0, weight: 2, color: s.colors.primary
         plate: .Some(plate), feedback: .Some(s.colors.primary)
     }

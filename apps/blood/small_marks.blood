@@ -1,11 +1,25 @@
 namespace codevisor
 
 priv const SMALL_MARK_UNIT: f32 = 12.0 / 19.0
+priv const SMALL_PANE_UNIT: f32 = 17.0 / 19.0
+priv const SMALL_PENCIL_UNIT: f32 = 12.2 / 19.0
 
 fn small_mark_art(name: str, points: f32, side: f32) -> str {
     if !std.f32.is_finite(points) || !std.f32.is_finite(side) { return "" }
     let unit = std.num.min(points / 19.0, side / 24.0)
-    if unit <= 0.0 || unit > SMALL_MARK_UNIT { return "" }
+    if unit <= 0.0 { return "" }
+    if unit <= SMALL_PANE_UNIT {
+        if name == "sidebar.leading" {
+            return "W 1.9 R 2.2 4.6 19.6 15.9 4.2 A W 1.6 M 9.1 4.6 L 9.1 20.5 D 5.6 9.1 1.1 D 5.6 12.6 1.1"
+        }
+        if name == "sidebar.trailing" {
+            return "W 1.9 R 2.2 4.6 19.6 15.9 4.2 A W 1.6 M 14.9 4.6 L 14.9 20.5 D 18.4 9.1 1.1 D 18.4 12.6 1.1"
+        }
+    }
+    if unit <= SMALL_PENCIL_UNIT && name == "square.and.pencil" {
+        return "W 2 M 11.2 5 L 7.6 5 Q 3.4 5 3.4 9.2 L 3.4 16.4 Q 3.4 20.6 7.6 20.6 L 14.8 20.6 Q 19 20.6 19 16.4 L 19 12.8 A W 2.6 M 10.4 13.6 L 20.5 3.5 T 8 16 9.4 13 11 14.6"
+    }
+    if unit > SMALL_MARK_UNIT { return "" }
 
     match name {
         "doc.text" | "text.document" => "W 1.8 M 4 6.5 Q 4 3 7.5 3 L 13 3 Q 14 3 14.8 3.8 L 19.2 8.2 Q 20 9 20 10 L 20 17.5 Q 20 21 16.5 21 L 7.5 21 Q 4 21 4 17.5 Z A M 8.5 11 L 15.5 11 M 8.5 16 L 13 16"
