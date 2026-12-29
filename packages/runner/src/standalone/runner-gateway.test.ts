@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { GATEWAY_CHANNEL_TYPE, type Project } from "@codevisor/api"
-import { codevisorToolNames } from "@codevisor/automation/code-execution"
+import { codevisorToolNames, makeCodevisorProvider } from "@codevisor/automation/code-execution"
 import type { ChannelPeer, IncomingChannel } from "@codevisor/cloud-client"
 import { HttpFailure } from "@codevisor/machine-routes"
 import { makeLocalCheckouts } from "@codevisor/worktrees"
@@ -264,12 +264,29 @@ it("finds enabled sandbox plugins over the paired channel using the local worksp
   expect(calls.at(-1)).toMatchObject({ chat: id, action: "plugins", body: { action: "catalog" } })
 })
 
-it("describes every Codevisor operation from the same registry as a normal machine", async () => {
+it("describes every operation in the default Codevisor provider", async () => {
   const { invoke } = setup()
   const origin = { machineId: "runner", machineName: "Sandbox", sessionId: id }
   const signal = new AbortController().signal
-  for (const path of codevisorToolNames()) {
-    expect(await invoke("describe.tool", { path }, origin, signal)).toMatchObject({ name: path })
+  const provider = makeCodevisorProvider(
+    () => "",
+    async () => ""
+  )
+  for (const tool of provider.tools) {
+    expect(await invoke("describe.tool", { path: tool.name }, origin, signal)).toEqual(tool)
+  }
+})
+
+it("does not advertise local iPhone distribution operations in a sandbox", async () => {
+  const { invoke } = setup()
+  const origin = { machineId: "runner", machineName: "Sandbox", sessionId: id }
+  const signal = new AbortController().signal
+  const local = codevisorToolNames().filter((path) => path.startsWith("ios."))
+  expect(local).toContain("ios.distribute")
+  for (const path of local) {
+    await expect(invoke("describe.tool", { path }, origin, signal)).rejects.toThrow(
+      "Use a plugin tool path"
+    )
   }
 })
 
