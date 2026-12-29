@@ -6,6 +6,7 @@ import { identifier } from "./question-fields.mjs"
 import { validId } from "./records.mjs"
 import { accountPanel } from "./settings-account.mjs"
 import { clonePanel } from "./settings-clone.mjs"
+import { developerPanel, featureFlagPaths } from "./settings-developer.mjs"
 import { harnessesPanel } from "./settings-harnesses.mjs"
 import { machinesPanel } from "./settings-machines.mjs"
 import { pluginsPanel } from "./settings-plugins.mjs"
@@ -52,6 +53,7 @@ export function worktreeHarnesses({
 }
 
 const reads = [
+  "feature-flags",
   "info",
   "cloud",
   "machines",
@@ -84,6 +86,7 @@ const interactiveReads = [
 const managementReads = ["harnesses?include=lifecycle", "harnesses/codex/bundled-app"]
 
 const puts = [
+  ...featureFlagPaths,
   "projects/clone-settings",
   "skills/:skill",
   "mcps/:id/machine-state",
@@ -147,6 +150,7 @@ export function settingsTransport(options) {
       harnesses: () => harnessesPanel(manage),
       updates: () => updatesPanel(manage),
       privacy: privacyPanel,
+      developer: developerPanel,
       account: accountPanel
     },
     context

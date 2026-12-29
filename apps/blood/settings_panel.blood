@@ -70,6 +70,7 @@ struct PanelFlow {
 
 fn settings_panel_name(tab: SettingsTab) -> str {
     match tab {
+        .Developer => "developer"
         .Account => "account"
         .Sandboxes => "sandboxes"
         .Plugins => "plugins"
