@@ -131,6 +131,10 @@ public final class AppEnvironment {
 
   private func configureServices() {
     machines.cloudProvider = cloud
+    sandboxSettings.onCatalogChanged = { [weak machines] in
+      machines?.sandboxAvailabilityRevision += 1
+      machines?.sandboxSettingsRevision += 1
+    }
     cloudArchives.connect(
       to: { [weak self] in self?.cloud },
       machineHolds: { [weak self] in self?.navigationStore.workspaceEntries.holds($0) ?? false },
@@ -146,6 +150,8 @@ public final class AppEnvironment {
       self?.machines.adoptLocalCloudIdentity(deviceId: deviceId)
     }
     cloud.onSignedOut = { [weak self] in
+      self?.sandboxSettings.reset()
+      self?.navigationStore.useCloudProjects([])
       self?.machines.handleCloudAccountSignedOut()
     }
     cloud.onHubConnectionChanged = { [weak self] isConnected in

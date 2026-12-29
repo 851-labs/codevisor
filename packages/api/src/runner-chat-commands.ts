@@ -10,6 +10,7 @@ export const ManagedRunnerSetup = Schema.Struct({
   createdAt: Schema.NonEmptyString,
   repoUrl: Schema.optionalKey(Schema.NonEmptyString),
   gitToken: Schema.optionalKey(Schema.NonEmptyString),
+  harnessId: Schema.optionalKey(Schema.Literals(["codex", "claude-code"])),
   accountId: Schema.NonEmptyString,
   credentialId: Schema.NonEmptyString
 })

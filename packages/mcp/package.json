@@ -11,6 +11,11 @@
       "types": "./dist/gateway-core.d.ts",
       "import": "./dist/gateway-core.js"
     },
+    "./plugin-accounts": {
+      "@codevisor/source": "./src/mcp-plugin-accounts.ts",
+      "types": "./dist/mcp-plugin-accounts.d.ts",
+      "import": "./dist/mcp-plugin-accounts.js"
+    },
     "./plugin-apps": {
       "@codevisor/source": "./src/mcp-plugin-apps.ts",
       "types": "./dist/mcp-plugin-apps.d.ts",

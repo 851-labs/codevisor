@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { ManagedRunnerSetup } from "@codevisor/api"
 import { Schema } from "effect"
+
+export const ManagedHarnessId = Schema.requiredKey(ManagedRunnerSetup.fields.harnessId)
 
 const ManagedProject = Schema.Struct({
   sandboxId: Schema.NonEmptyString,
@@ -10,6 +13,7 @@ const ManagedProject = Schema.Struct({
   createdAt: Schema.NonEmptyString,
   folderPath: Schema.NonEmptyString,
   repoUrl: Schema.optionalKey(Schema.NonEmptyString),
+  harnessId: ManagedRunnerSetup.fields.harnessId,
   accountId: Schema.NonEmptyString,
   credentialId: Schema.NonEmptyString
 })

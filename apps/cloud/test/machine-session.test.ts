@@ -1,39 +1,18 @@
 import { EventEnvelope, TranscriptPage } from "@codevisor/api"
 import { chatAddress, chatCipher, toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
-import {
-  cloudChat,
-  cloudChatItem,
-  runnerWorkspace,
-  sandboxRecord
-} from "@codevisor/cloud-db/schema"
+import { cloudChat, cloudChatItem } from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
 import { Schema } from "effect"
 import { it, expect, onTestFinished } from "vitest"
 
 import { finishTurn, nextCommand, sessionClient, rawKey } from "./chat-command-test-support.js"
-import { devLogin, connectApp, connectMachine } from "./cloud-test-support.js"
+import { devLogin, connectApp, connectMachine, type MachineSetup } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
+import { assignWorkspace } from "./runner-agent-test-support.js"
 
-const attachWorkspace = async (id: string, deviceId: string) => {
-  const [chat] = await testDb().select().from(cloudChat).where(eq(cloudChat.chatId, id))
-  const userId = chat!.userId
-  const sandboxId = crypto.randomUUID()
+const attachWorkspace = async (machine: MachineSetup, id: string, projectId: string) => {
   const workspaceId = crypto.randomUUID()
-  await testDb()
-    .insert(sandboxRecord)
-    .values({
-      userId,
-      id: sandboxId,
-      updatedAt: Date.now(),
-      record: JSON.stringify({ deviceId })
-    })
-  await testDb().insert(runnerWorkspace).values({
-    userId,
-    id: workspaceId,
-    sandboxId,
-    keyVersion: 1,
-    sealed: "unused"
-  })
+  await assignWorkspace(machine, workspaceId, projectId)
   await testDb().update(cloudChat).set({ workspaceId }).where(eq(cloudChat.chatId, id))
   return workspaceId
 }
@@ -46,7 +25,7 @@ it("lists only chats attached to the current runner workspace with its durable i
   const navigation = sessionClient(machine, project.id)
   await call("open", { session, project })
   expect(await navigation.call("navigation")).toEqual([])
-  const workspaceId = await attachWorkspace(id, machine.deviceId)
+  const workspaceId = await attachWorkspace(machine, id, project.id)
   expect(await navigation.call("navigation")).toMatchObject([
     {
       id,
@@ -80,7 +59,7 @@ it("renames only the assigned workspace's main chat and announces the committed 
   onTestFinished(() => machine.socket.close())
   const { id, call, project, session } = sessionClient(machine)
   await call("open", { session: { ...session, createdAt: "2026-01-01T00:00:00Z" }, project })
-  const workspaceId = await attachWorkspace(id, machine.deviceId)
+  const workspaceId = await attachWorkspace(machine, id, project.id)
 
   const navigation = sessionClient(machine, project.id)
   const rename = { workspaceId: workspaceId.toUpperCase(), name: " New Chat ", hasCustomName: true }
@@ -116,7 +95,7 @@ it("rejects workspace renames outside the signed-in machine's assignment", async
   onTestFinished(() => machine.socket.close())
   const { id, call, project, session } = sessionClient(machine)
   await call("open", { session, project })
-  const workspaceId = await attachWorkspace(id, machine.deviceId)
+  const workspaceId = await attachWorkspace(machine, id, project.id)
   const other = await connectMachine(token, "other")
   onTestFinished(() => other.socket.close())
 
@@ -136,7 +115,7 @@ it("keeps an automatic workspace name until the main chat gets a title", async (
   onTestFinished(() => machine.socket.close())
   const { id, call, project, session } = sessionClient(machine)
   await call("open", { session: { ...session, title: "New Chat" }, project })
-  const workspaceId = await attachWorkspace(id, machine.deviceId)
+  const workspaceId = await attachWorkspace(machine, id, project.id)
   const navigation = sessionClient(machine, project.id)
   const automatic = { name: "From the branch", hasCustomName: false }
   await navigation.call("rename-workspace", { workspaceId, ...automatic })

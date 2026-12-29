@@ -26,7 +26,7 @@ import { routeChatControls } from "./chat-control-routes.js"
 import { chatUploadClient, type UploadClientOptions } from "./chat-upload-client.js"
 import type { PostChatBatch } from "./chat-uploads.js"
 import type { ProjectRoutes } from "./managed-project.js"
-import { changeWorkspace, runnerNavigation } from "./runner-navigation.js"
+import { changeWorkspace, runnerNavigation, type ProjectNavigation } from "./runner-navigation.js"
 
 const eventPage = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -142,6 +142,7 @@ const attachEvents = (
 }
 
 interface SessionRoutes extends MachineSessionRoutes {
+  readonly refreshNavigation?: () => Promise<unknown>
   readonly agentRequest: ReturnType<typeof sessionRequest>
   readonly post: PostChatBatch
 }
@@ -188,12 +189,17 @@ export const sessionRoutes = (
   managed?: ProjectRoutes,
   deliver?: ChatCommands["deliver"],
   retire?: ChatCommands["retire"],
-  actions?: Pick<ChatCommands, "controls" | "fork">
+  actions?: Pick<ChatCommands, "controls" | "fork">,
+  projectNavigation?: ProjectNavigation
 ): SessionRoutes => {
   const request = sessionRequest(options)
   const navigation =
     managed &&
-    runnerNavigation(managed.project, () => request(managed.project.id, "navigation", ""))
+    runnerNavigation(
+      managed.project,
+      () => request(managed.project.id, "navigation", ""),
+      projectNavigation
+    )
   const post = chatUploadClient(options)
   const watchers: Watchers = new Map()
   const changed = (id: string) => {
@@ -245,7 +251,7 @@ export const sessionRoutes = (
   }
   return {
     agentRequest,
-    ...(navigation && { shellEvents: navigation.shellEvents }),
+    ...(navigation && { shellEvents: navigation.shellEvents, refreshNavigation: navigation.read }),
     async post(id, batch) {
       const result = await post(id, batch)
       if (result.kind === "committed") changed(id)

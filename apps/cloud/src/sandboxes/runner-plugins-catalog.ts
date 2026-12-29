@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto"
 
+import { PluginAccount, PluginAccountSpec } from "@codevisor/api"
+import { credentialPointer } from "@codevisor/harness-manager/sign-ins"
 import type { SyncEntryRecord } from "@codevisor/sync/entries"
+import { Schema } from "effect"
 import { z } from "zod"
 
 import bundled from "../generated/plugin-catalog.json"
 import type { MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
+import type { CredentialReference } from "./tokens.js"
 
 const definition = z.object({
   name: z.string().min(1),
@@ -21,11 +25,25 @@ const definition = z.object({
 
 type Definition = z.infer<typeof definition>
 
+export interface RunnerPluginAccount extends PluginAccount {
+  readonly credential: CredentialReference
+  readonly label: string
+}
+
+export interface BundledAccountPlugin {
+  readonly catalogId: string
+  readonly name: string
+  readonly enabled: boolean
+  readonly spec: PluginAccountSpec
+}
+
 export interface RunnerPlugin extends Definition {
   readonly id: string
   readonly description?: string | undefined
   readonly auth: "none" | "fields" | "oauth2" | "mcpOAuth"
-  readonly accounts: readonly string[]
+  readonly accountSpec: PluginAccountSpec | undefined
+  readonly accountUrl: string | undefined
+  readonly accounts: readonly RunnerPluginAccount[]
 }
 
 export const enabledPlugins = async (
@@ -39,17 +57,28 @@ export const enabledPlugins = async (
   ])
   const disabled = disabledNames(overlays, deviceId)
   const plugins = servers.flatMap((entry) => enabledServer(entry, disabled))
-  let accounts: readonly SyncEntryRecord[] = []
-  if (plugins.some((plugin) => accountSpec(plugin) !== undefined))
-    accounts = await environment.entries("plugin-accounts")
+  let accounts: readonly RunnerPluginAccount[] = []
+  if (plugins.some((plugin) => metadata(plugin)?.accountSpec))
+    accounts = pluginAccounts(await environment.entries("plugin-accounts")).filter(
+      (account) => account.status === "ok"
+    )
 
-  return plugins.map((plugin) => ({
-    ...plugin,
-    id: serverId(userId, plugin),
-    description: metadata(plugin)?.description,
-    auth: authentication(plugin),
-    accounts: labelsFor(plugin, accounts)
-  }))
+  return plugins.map((plugin) => {
+    const entry = metadata(plugin)
+    const accountSpec = entry?.accountSpec
+    const auth = authentication(plugin, accountSpec)
+    return {
+      ...plugin,
+      id: serverId(userId, plugin),
+      description: entry?.description,
+      auth,
+      accountSpec,
+      accountUrl: entry?.accountUrl,
+      accounts: accounts.filter(
+        (account) => accountSpec && account.plugin === plugin.catalogId && account.method === auth
+      )
+    }
+  })
 }
 
 export const pluginByName = (plugins: readonly RunnerPlugin[], name: string): RunnerPlugin => {
@@ -65,10 +94,52 @@ export const pluginByName = (plugins: readonly RunnerPlugin[], name: string): Ru
   return matches[0]
 }
 
+export const bundledAccountPlugin = async (
+  environment: MachineEnvironment,
+  name: string
+): Promise<BundledAccountPlugin> => {
+  const entry = (await environment.entries("mcps")).find(
+    (item) => item.key === name && !item.deleted
+  )
+  const parsed = bundledDefinition.safeParse(entry?.value)
+  if (!parsed.success || parsed.data.name !== name) throw missingBundle()
+  const { catalogId, enabled } = parsed.data
+  const spec = catalog.get(catalogId)?.accountSpec
+  if (!spec || !trustedBundle(parsed.data)) throw missingBundle()
+  return { name, catalogId, enabled, spec }
+}
+
+export const pluginAccounts = (entries: readonly SyncEntryRecord[]) =>
+  entries.flatMap(liveAccount).toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+
+const missingBundle = () => new SandboxFailure(404, "No such installed bundled plugin")
+
+const bundledDefinition = z.object({
+  name: z.string(),
+  catalogId: z.string(),
+  enabled: z.boolean(),
+  transport: z.literal("stdio"),
+  command: z.literal("codevisor-plugin"),
+  args: z.tuple([z.string()]),
+  authType: z.literal("none"),
+  env: z.strictObject({}).optional(),
+  headers: z.strictObject({}).optional(),
+  url: z.never().optional(),
+  bearerToken: z.never().optional(),
+  oauthCredential: z.null().optional()
+})
+
+const trustedBundle = ({ catalogId, args }: z.infer<typeof bundledDefinition>) =>
+  args[0] === catalogId && bundledIds.has(catalogId)
+
 const enabledServer = (entry: SyncEntryRecord, disabled: ReadonlySet<string>) => {
   if (entry.deleted || disabled.has(entry.key)) return []
   const parsed = definition.safeParse(entry.value)
   if (!parsed.success || parsed.data.name !== entry.key) return []
+  if (parsed.data.transport === "stdio" && metadata(parsed.data)?.accountSpec) {
+    const local = bundledDefinition.safeParse(entry.value)
+    if (!local.success || !trustedBundle(local.data)) return []
+  }
   return [parsed.data]
 }
 
@@ -100,56 +171,68 @@ const serverId = (userId: string, plugin: Definition) => {
   ].join("-")
 }
 
-const catalogEntry = z.object({
-  name: z.string(),
-  description: z.string().optional(),
-  _meta: z
-    .object({
-      "dev.codevisor/plugin": z
-        .object({
-          accounts: z.object({ oauth: z.unknown().optional() }).optional()
-        })
-        .optional()
-    })
-    .optional()
-})
+const catalogEntry = z
+  .object({
+    name: z.string(),
+    description: z.string().optional(),
+    remotes: z.array(z.object({ type: z.string(), url: z.string() })).optional(),
+    _meta: z
+      .object({
+        "dev.codevisor/plugin": z
+          .object({
+            bundled: z.string().optional(),
+            accounts: z.unknown().optional()
+          })
+          .optional()
+      })
+      .optional()
+  })
+  .transform((entry) => {
+    const meta = entry._meta?.["dev.codevisor/plugin"]
+    const remote = entry.remotes?.find(({ type }) => type === "streamable-http")
+    let accountUrl: string | undefined
+    if (meta?.bundled === undefined && remote) accountUrl = new URL(remote.url).href
+    let accountSpec: PluginAccountSpec | undefined
+    if (meta?.accounts !== undefined)
+      accountSpec = Schema.decodeUnknownSync(PluginAccountSpec)(meta.accounts)
+    return { name: entry.name, description: entry.description, accountSpec, accountUrl }
+  })
 
 const catalog = new Map(
-  [...bundled.firstParty, ...bundled.popular.servers.map(({ server }) => server)]
+  [...bundled.popular.servers.map(({ server }) => server), ...bundled.firstParty]
     .map((server) => catalogEntry.parse(server))
     .map((entry) => [entry.name, entry])
 )
 
+const bundledIds = new Set(
+  bundled.firstParty
+    .filter((server) => server._meta["dev.codevisor/plugin"].bundled)
+    .map(({ name }) => name)
+)
+
 const metadata = (plugin: Definition) => catalog.get(plugin.catalogId ?? "")
 
-const accountSpec = (plugin: Definition) =>
-  metadata(plugin)?._meta?.["dev.codevisor/plugin"]?.accounts
-
-const authentication = (plugin: Definition): RunnerPlugin["auth"] => {
-  const spec = accountSpec(plugin)
+const authentication = (
+  plugin: Definition,
+  spec: PluginAccountSpec | undefined
+): RunnerPlugin["auth"] => {
   if (spec) return spec.oauth ? "oauth2" : "fields"
   return plugin.authType === "oauth" ? "mcpOAuth" : "none"
 }
 
-const accountLabel = z.object({
-  plugin: z.string(),
-  id: z.string(),
-  label: z.string().optional(),
-  identity: z.string().optional(),
-  status: z.literal("ok"),
-  createdAt: z.string()
-})
+const decodeAccount = Schema.decodeUnknownOption(
+  Schema.Struct({ ...PluginAccount.fields, credential: Schema.Unknown })
+)
 
-const labelsFor = (plugin: Definition, entries: readonly SyncEntryRecord[]) => {
-  if (!accountSpec(plugin)) return []
-  return entries
-    .flatMap(({ key, value, deleted }) => {
-      if (deleted) return []
-      const account = accountLabel.safeParse(value)
-      if (!account.success || account.data.id !== key || account.data.plugin !== plugin.catalogId)
-        return []
-      return [account.data]
-    })
-    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .map(({ label, identity, id }) => label ?? identity ?? id)
+const liveAccount = ({ key, value, deleted }: SyncEntryRecord): RunnerPluginAccount[] => {
+  if (deleted) return []
+  const decoded = decodeAccount(value)
+  if (decoded._tag === "None") return []
+  const account = decoded.value
+  if (!key || account.id !== key) return []
+
+  const credential = credentialPointer(account.credential)
+  if (!credential || !("key" in credential)) return []
+  const label = account.label ?? account.identity ?? account.id
+  return [{ ...account, credential, label }]
 }

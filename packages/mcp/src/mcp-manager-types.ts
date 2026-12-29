@@ -131,7 +131,7 @@ export interface McpManager {
   readonly subscribeServersChanged: (listener: (id: string) => void) => () => void
   readonly subscribeServerLifecycle: (listener: McpServerLifecycleListener) => () => void
   readonly remove: (id: string) => Promise<void>
-  readonly tools: (id?: string) => Promise<ReadonlyArray<McpTool>>
+  readonly tools: (id?: string, audience?: "model") => Promise<ReadonlyArray<McpTool>>
   readonly iconSources: (id: string) => Promise<McpServerIconSources | undefined>
   readonly connect: (id: string) => Promise<McpServer>
   readonly setLocalSuppression: (names: ReadonlySet<string>) => Promise<void>

@@ -18,9 +18,8 @@ import { makeGitHosts } from "@codevisor/git-hosts"
 import { credentialFerrySources } from "@codevisor/harness-manager"
 import { makeHarnessLifecycleManager } from "@codevisor/harness-manager"
 import { makeHarnessAuthManager } from "@codevisor/harness-manager"
-import { makeMcpManager, type NativeMcpManager } from "@codevisor/mcp"
-import { pluginAuthoringSkill } from "@codevisor/plugins"
-import { attachingFilesSkill, makeSkillStore, migrateLegacySkills } from "@codevisor/skills"
+import type { NativeMcpManager } from "@codevisor/mcp"
+import { makeSkillStore, migrateLegacySkills } from "@codevisor/skills"
 import { makeBlobStore } from "@codevisor/sync"
 import { useGitEnvironment } from "@codevisor/worktrees"
 import { Effect } from "effect"
@@ -39,20 +38,17 @@ import { makeMachineStatsSampler } from "./infra/machine-stats.js"
 import { makeOpenCodeSetup, openCodeAccountContexts } from "./infra/opencode-setup.js"
 import { makeRemoteWorkServices } from "./infra/remote-work.js"
 import { acquireServerLease, type ServerLease } from "./infra/server-lease.js"
-import { mcpCredentialVault } from "./infra/shared-account-storage.js"
 import { makeSharedAccounts, type SharedAccounts } from "./infra/shared-accounts.js"
 import { processShutdown } from "./infra/shutdown-hooks.js"
 import { startServerTelemetry } from "./infra/telemetry/boot.js"
 import { systemAppIcons } from "./infra/tool-icon-apps.js"
 import { makeToolIconStore } from "./infra/tool-icons.js"
 import { makeUsageLimitsCache, makeUsageLimitsFileStore } from "./infra/usage-limits-cache.js"
+import { makeServerPlugins } from "./machine-plugins.js"
 import { pluginIconSources } from "./plugins/plugin-icon-sources.js"
-import { makePluginPlatform, managedOAuthClients } from "./plugins/plugin-platform.js"
 import { bootRunner } from "./runner-boot.js"
 import { startSandboxes } from "./sandbox-boot.js"
 import {
-  bootPluginCatalog,
-  bootPluginOAuth,
   exitOnSignals,
   screenSharingProvider,
   canReadFolder,
@@ -316,43 +312,20 @@ export const runServe = (
         env: process.env
       })
     )
-    const packagedSkills = [
-      initializeOptionalServerFeature("File delivery skill", attachingFilesSkill),
-      initializeOptionalServerFeature("Plugin skill", () => pluginAuthoringSkill())
-    ].filter((skill) => skill !== undefined)
-    const pluginCatalog = bootPluginCatalog(db, cloudControl)
-    const managed = managedOAuthClients({ cloud: cloudControl })
-    const credentialVault = mcpCredentialVault(dataDir, undefined, Date.now, {}, fromCloud, managed)
-    const pluginPlatform = makePluginPlatform({
+    const { mcp, pluginPlatform, pluginCatalog } = makeServerPlugins({
       db,
-      serverId,
-      vault: credentialVault,
-      catalog: pluginCatalog,
+      machine,
+      dataDir,
       cloud: cloudControl,
+      machines: machineLink,
       inbox: cloudInbox,
-      localBaseUrl: `http://127.0.0.1:${port}`,
-      ...bootPluginOAuth(dataDir)
+      skills,
+      fromCloud,
+      port,
+      serverKind: resolvedKind,
+      makeComputerProvider,
+      launchEnvironment: withDesktop
     })
-    const mcp = initializeOptionalServerFeature("MCP", () =>
-      makeMcpManager({
-        db,
-        makeComputerProvider,
-        dataDir,
-        baseUrl: `http://127.0.0.1:${port}`,
-        serverId,
-        machine,
-        remoteInvoker: machineLink.invoke,
-        serverKind: resolvedKind,
-        launchEnvironment: withDesktop,
-        oauthVault: credentialVault,
-        accounts: pluginPlatform.accountSource,
-        ...pluginPlatform.mcpOAuth,
-        packagedSkills,
-        catalog: pluginCatalog.resolver,
-        ...(skills === undefined ? {} : { skillSource: skills })
-      })
-    )
-    if (mcp !== undefined) pluginPlatform.attachMcp(mcp)
     if (resolvedKind === "local" || worktreeNameStyle === "production") {
       initializeOptionalServerFeature("Browser native host", () =>
         installServerNativeHost(dataDir, {

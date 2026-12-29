@@ -5,25 +5,14 @@ import { pathToFileURL } from "node:url"
 
 import { build } from "esbuild"
 
-import { runtimePackages, workspaceResources } from "./runtime-bundle.mjs"
-
-const external = [
-  "@1password/sdk",
-  "@anthropic-ai/claude-agent-sdk",
-  "@jitl/quickjs-ng-wasmfile-release-sync",
-  "@napi-rs/canvas",
-  "better-sqlite3",
-  "cbor-x",
-  "ffmpeg-static",
-  "imapflow",
-  "jsonc-parser",
-  "node-pty",
-  "pdfjs-dist",
-  "playwright",
-  "quickjs-emscripten",
-  "sharp",
-  "ws"
-]
+import {
+  bundledPlugins,
+  bundledProviders,
+  runtimePackages,
+  serverExternals,
+  workerEntries,
+  workspaceResources
+} from "./runtime-bundle.mjs"
 
 const entryPoints = (root) => [
   "apps/server/dist/main.js",
@@ -32,45 +21,11 @@ const entryPoints = (root) => [
   "apps/server/dist/terminal-proxy.js",
   "apps/server/test/windows/main.mjs",
   "packages/runner/dist/main.js",
-  "packages/agent-runtime/dist/ndjson-worker.js",
-  "packages/files/dist/pdf-preview-worker.js",
-  "packages/automation/dist/browser-pdf-text-worker.js",
-  ...pluginEntries(root)
+  ...workerEntries,
+  ...bundledPlugins(root).map(({ entry }) => entry)
 ]
 
-const manifest = (path) => JSON.parse(readFileSync(path, "utf8"))
-
-const pluginEntries = (root) => {
-  const entries = []
-  for (const name of readdirSync(join(root, "plugins"))) {
-    const descriptor = join(root, "plugins", name, "server.json")
-    if (!existsSync(descriptor)) continue
-    const meta = manifest(descriptor)._meta?.["dev.codevisor/plugin"]
-    if (meta?.bundled && !meta.devOnly)
-      entries.push("plugins/" + name + "/" + (meta.entry ?? "dist/main.js"))
-  }
-  return entries
-}
-
 const forward = (path) => path.split(sep).join("/")
-
-const bundledProviders = (root) => ({
-  name: "bundled-providers",
-  setup(builder) {
-    builder.onResolve({ filter: /^@earendil-works\/pi-ai\/providers\/all$/ }, ({ namespace }) => {
-      if (namespace === "bundled-providers") return undefined
-      return { path: "providers", namespace: "bundled-providers" }
-    })
-    builder.onLoad({ filter: /.*/, namespace: "bundled-providers" }, () => ({
-      resolveDir: root,
-      contents: `
-        import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth"
-        export { builtinProviders } from "@earendil-works/pi-ai/providers/all"
-        registerBunOAuthFlows()
-      `
-    }))
-  }
-})
 
 const bundle = async (root) => {
   const outdir = join(root, "runtime", "modules")
@@ -83,7 +38,7 @@ const bundle = async (root) => {
     format: "esm",
     bundle: true,
     splitting: true,
-    external,
+    external: serverExternals,
     outdir,
     banner: {
       js: 'import {createRequire as _createRequire} from "node:module"; const require = _createRequire(import.meta.url);'
@@ -112,7 +67,7 @@ const neededPackageFile = (file) => {
 }
 
 const fileList = (root, entries) => {
-  const packages = runtimePackages(root, external)
+  const packages = runtimePackages(root, serverExternals)
   const files = []
   const notices = []
   const visit = (directory, included) => {

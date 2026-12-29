@@ -100,6 +100,14 @@ struct HomeView: View {
     machines.allMachines.contains { !$0.isLocal }
   }
 
+  var canUseCloudSandboxes: Bool {
+    environment.navigationRosterStatus == .verified && environment.cloud.sandboxClient != nil
+  }
+
+  private var needsMachineSetup: Bool {
+    !onboardingDismissed && !hasRemoteMachines && (!canUseCloudSandboxes || onboardingStart == .connect)
+  }
+
   var showsSampleSidebar: Bool {
     #if DEBUG
       HomeSidebarSampleData.isEnabled
@@ -114,14 +122,14 @@ struct HomeView: View {
         if let pendingDeviceApproval { return pendingDeviceApproval.presentsOverOnboarding }
         return readyForOnboarding && environment.navigationRosterStatus != .unverified
           && !showsSampleSidebar && presentedSettingsDestination == nil
-          && (!hasAIDataSharingConsent || needsLocalNetworkStep || (!onboardingDismissed && !hasRemoteMachines))
+          && (!hasAIDataSharingConsent || needsLocalNetworkStep || needsMachineSetup)
       },
       set: { if !$0 && hasAIDataSharingConsent { onboardingDismissed = true } }
     )
   }
 
   var needsLocalNetworkStep: Bool {
-    environment.cloud.state.isSignedIn && environment.needsLocalNetworkChoice
+    environment.cloud.state.isSignedIn && !machines.chatMachines.isEmpty && environment.needsLocalNetworkChoice
   }
 
   var hasAIDataSharingConsent: Bool {
@@ -131,15 +139,15 @@ struct HomeView: View {
   var showsNewChatButton: Bool {
     if showsSampleSidebar { return true }
     guard hasAIDataSharingConsent else { return false }
-    return hasRemoteMachines && launch != .loading
+    return canUseCloudSandboxes || (hasRemoteMachines && launch != .loading)
   }
 
   var showsNewChatToolbarButton: Bool {
-    showsNewChatButton && sidebarMode == .code
+    showsNewChatButton && (sidebarMode == .code || !hasRemoteMachines)
   }
 
   var showsNewBotToolbarButton: Bool {
-    showsNewChatButton && sidebarMode == .bots && !showsBotsEmptyState
+    hasRemoteMachines && showsNewChatButton && sidebarMode == .bots && !showsBotsEmptyState
   }
 
   var showsBotsEmptyState: Bool {

@@ -132,7 +132,7 @@ it("keeps setup and machine operations outside the plugin dispatcher and never r
   expect(request).toHaveBeenCalledOnce()
 })
 
-it("maps a synced stdio plugin to the paired installation and checks Cloud before each call", async () => {
+it("maps a synced stdio plugin to its installed worker tool and checks Cloud before each call", async () => {
   const remoteId = crypto.randomUUID()
   const local = {
     ...fal,
@@ -145,24 +145,21 @@ it("maps a synced stdio plugin to the paired installation and checks Cloud befor
   const request = vi.fn(async (_chat: string, _action: string, _query: string, body?: unknown) => {
     if (!enabled) throw new Error("Disabled")
     if (JSON.stringify(body) === JSON.stringify({ action: "catalog" })) return [local]
-    return { pairedPlugin: local.name }
+    return { localPlugin: local.name }
   })
-  const peer = vi.fn(async (tool: string, _args: unknown, _signal?: AbortSignal) => {
-    if (tool === "codevisor.plugins.describe")
-      return {
-        name: local.name,
-        enabled: true,
-        ready: true,
-        toolDetails: [{ ...model, serverId: remoteId, serverName: local.name }]
-      }
-    return { found: "ok" }
-  })
-  const installed = runnerPlugins(request, chatId, undefined, peer)
+  const call = vi.fn(async () => ({ found: "ok" }))
+  const resolve = vi.fn(async () => ({
+    tools: [{ ...model, serverId: remoteId, serverName: local.name }],
+    call
+  }))
+  const installed = runnerPlugins(request, chatId, undefined, resolve)
   expect(await installed.tools()).toMatchObject([{ server: { id, name: local.name }, tool: model }])
   const args = { query: "demo" }
   expect(await installed.invoke(path, args)).toEqual({ found: "ok" })
-  expect(peer).toHaveBeenLastCalledWith(remoteId + "." + model.name, args, undefined)
+  expect(resolve).toHaveBeenLastCalledWith(chatId, local.name, undefined)
+  expect(call).toHaveBeenLastCalledWith(model.name, args, undefined)
   enabled = false
   await expect(installed.invoke(path, args)).rejects.toThrow("Disabled")
-  expect(peer).toHaveBeenCalledTimes(3)
+  expect(call).toHaveBeenCalledOnce()
+  expect(resolve).toHaveBeenCalledTimes(2)
 })

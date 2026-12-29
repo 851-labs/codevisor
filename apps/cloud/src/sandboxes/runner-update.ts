@@ -48,14 +48,20 @@ const newer = (latest: string, current: string) => {
   return alpha === undefined || Number(alpha) > Number(prior)
 }
 
-const releaseFor = async (deps: ManagerDeps, channel: SandboxReleaseChannel) => {
+const releaseFor = async (
+  deps: ManagerDeps,
+  channel: SandboxReleaseChannel,
+  runner: NonNullable<StoredSandbox["runner"]>
+) => {
   const release = await resolveSandboxRelease(
     { ...deps.bootstrap, releaseChannel: channel },
     { runner: true }
   )
   const archiveBase = release.runnerArchiveBase
+  if (!release.managedServer && (runner.managedServer || runner.harnessId === "claude-code"))
+    throw new SandboxFailure(503, "This release does not include the managed server")
   if (!archiveBase) throw new SandboxFailure(503, "No compatible runner release is available")
-  return { archiveBase, version: versionOf(archiveBase) }
+  return { archiveBase, version: versionOf(archiveBase), managedServer: release.managedServer }
 }
 
 export const runnerUpdateInfo = async (
@@ -70,7 +76,7 @@ export const runnerUpdateInfo = async (
   const lastApply = report(deps, sandbox)
   let latestVersion = lastApply?.targetVersion
   if (lastApply?.state !== "draining" || !latestVersion) {
-    latestVersion = (await releaseFor(deps, channel)).version
+    latestVersion = (await releaseFor(deps, channel, runner)).version
   }
   return {
     currentVersion,
@@ -92,9 +98,9 @@ export const applyRunnerUpdate = async (
   channel: SandboxReleaseChannel,
   exclusively: Exclusive
 ) => {
-  const release = await releaseFor(deps, channel)
   const sandbox = await deps.records.existing(id)
   const { runner, machineId } = running(sandbox, deviceId)
+  const release = await releaseFor(deps, channel, runner)
   if (report(deps, sandbox)?.state === "draining")
     throw new SandboxFailure(409, "An update is already in progress")
   if (!newer(release.version, versionOf(runner.archiveBase))) return { accepted: false }
@@ -115,12 +121,17 @@ export const applyRunnerUpdate = async (
         const { live } = await deps.services.store.runnerActivity(deps.userId, deviceId)
         const result = await provider.exec(
           machineId,
-          updateRunnerRequest(release, deviceId, !live, deps.bootstrap.serverEnvironment)
+          updateRunnerRequest(
+            { ...release, harnessId: runner.harnessId },
+            deviceId,
+            !live,
+            deps.bootstrap.serverEnvironment
+          )
         )
         if (result.exitCode === 75)
           message = "This runner is busy. Try again when its chats finish."
         if (result.exitCode !== 0) throw new Error(message)
-        await complete(deps, queued, release.archiveBase)
+        await complete(deps, queued, release)
       } catch (cause) {
         await complete(deps, queued, undefined, message)
         throw cause
@@ -134,7 +145,7 @@ export const applyRunnerUpdate = async (
 const complete = async (
   deps: ManagerDeps,
   queued: StoredSandbox,
-  archiveBase?: string,
+  release?: Awaited<ReturnType<typeof releaseFor>>,
   message?: string
 ) => {
   const current = await deps.records.get(queued.id)
@@ -147,8 +158,12 @@ const complete = async (
   )
     return
   const { runnerUpdate, ...rest } = current
-  if (archiveBase) {
-    await deps.records.put({ ...rest, runner: { ...current.runner, archiveBase } })
+  if (release) {
+    const { archiveBase, managedServer } = release
+    await deps.records.put({
+      ...rest,
+      runner: { ...current.runner, archiveBase, ...(managedServer && { managedServer }) }
+    })
     return
   }
   await deps.records.put({

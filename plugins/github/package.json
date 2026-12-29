@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./release-events": {
+      "@codevisor/source": "./src/release-events.ts",
+      "types": "./dist/release-events.d.ts",
+      "import": "./dist/release-events.js"
+    },
     "./server.json": "./server.json",
     "./package.json": "./package.json"
   },

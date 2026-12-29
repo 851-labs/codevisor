@@ -4,7 +4,7 @@ import SwiftUI
 
 struct ComposerRunTargetBar: View {
   let machineName: String
-  let hasOtherMachines: Bool
+  let showsMachinePicker: Bool
   let machineIcon: Image
   let machines: [CodevisorMachine]
   let selectedServerId: String
@@ -31,7 +31,7 @@ struct ComposerRunTargetBar: View {
       minimumMachineWidth: minimumMachineWidth,
       minimumProjectWidth: minimumProjectWidth
     ) {
-      if hasOtherMachines || !sandboxes.choices.isEmpty {
+      if showsMachinePicker || !sandboxes.choices.isEmpty {
         chipLabel(machineName, icon: machineIcon, isBusy: sandboxes.isCheckingSelection)
           .accessibilityHidden(true)
           .overlay {

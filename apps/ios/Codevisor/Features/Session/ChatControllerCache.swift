@@ -112,7 +112,7 @@ final class ChatControllerCache {
       project: restoredProject,
       configCache: environment.configCache,
       composerDefaults: environment.composerDefaults,
-      serverClient: environment.machines.client(for: restoredProject.serverId),
+      serverClient: environment.machines.clientIfKnown(for: restoredProject.serverId),
       machines: environment.machines,
       attachmentFiles: environment.composerDrafts.attachmentFiles
     )

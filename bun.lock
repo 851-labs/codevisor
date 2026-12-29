@@ -32,6 +32,8 @@
         "@codevisor/cloud-realtime": "workspace:*",
         "@codevisor/harness-manager": "workspace:*",
         "@codevisor/mcp": "workspace:*",
+        "@codevisor/plugin-github": "workspace:*",
+        "@codevisor/plugins": "workspace:*",
         "@codevisor/realtime": "workspace:*",
         "@codevisor/sandboxes": "workspace:*",
         "@codevisor/sync": "workspace:*",

@@ -220,7 +220,7 @@ extension SessionController {
     await reconnect()
   }
 
-  func handOff(to project: Project, serverClient client: any CodevisorServerClienting) {
+  func handOff(to project: Project, serverClient client: (any CodevisorServerClienting)?) {
     retargetRevision &+= 1
     modelConfigurationResolutionRevision &+= 1
     isResolvingModelConfiguration = false

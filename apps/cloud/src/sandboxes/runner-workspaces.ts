@@ -5,6 +5,7 @@ import { Schema } from "effect"
 
 import { SandboxFailure } from "./errors.js"
 import { parseStoredSandbox, type StoredSandbox } from "./records.js"
+import { pinnedRunnerHarness, runnerHarness } from "./runner-setup.js"
 import type { SecretBox } from "./secret-box.js"
 
 const decode = Schema.decodeUnknownSync(
@@ -12,6 +13,7 @@ const decode = Schema.decodeUnknownSync(
     Schema.Struct({
       projectId: Schema.String,
       remoteProjectId: Schema.String,
+      harnessId: Schema.optionalKey(Schema.Literals(runnerHarness.options)),
       accountId: Schema.String,
       projectName: Schema.String,
       repoUrl: Schema.optionalKey(Schema.String),
@@ -53,7 +55,8 @@ export const runnerWorkspaces = (db: CloudDatabase, box: SecretBox) => {
     if (!row) return undefined
     if (row.sandboxId !== sandboxId) throw conflict()
     const value = await box.open(address(userId, id), row)
-    return decode(new TextDecoder().decode(value))
+    const source = decode(new TextDecoder().decode(value))
+    return { ...source, harnessId: source.harnessId ?? "codex" }
   }
 
   const attach = async (userId: string, sandbox: StoredSandbox, chatKey: string) => {
@@ -65,6 +68,7 @@ export const runnerWorkspaces = (db: CloudDatabase, box: SecretBox) => {
       projectId: sandbox.projectId,
       remoteProjectId: runner.projectId,
       projectName: sandbox.projectName || sandbox.name,
+      harnessId: pinnedRunnerHarness(sandbox),
       accountId: runner.accountId,
       createdAt: sandbox.createdAt,
       ...(sandbox.repoUrl ? { repoUrl: sandbox.repoUrl } : {}),

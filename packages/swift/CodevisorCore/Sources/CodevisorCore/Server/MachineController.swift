@@ -8,6 +8,7 @@ public final class MachineController {
   public var serverUpdateChannel: ServerUpdateChannel = .stable
   private var cloudProviderRevision: UInt64 = 0
   public let sandboxProfiles = SandboxProfileCatalog()
+  public let sandboxSignIns = SandboxSignIns()
   public let sandboxMachineProfiles = SandboxMachineProfiles()
   var sandboxAvailabilityRevision = 0
   var sandboxSettingsRevision = 0
@@ -222,6 +223,8 @@ public final class MachineController {
   }
 
   public func handleCloudAccountSignedOut() {
+    sandboxSignIns.reset()
+    sandboxProfiles.reset()
     updateDeviceOfflineNotice()
     guard selectedMachineId.hasPrefix(CodevisorMachine.cloudIdPrefix) else { return }
     registry.selectedMachineId = CodevisorMachine.local.id

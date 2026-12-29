@@ -1,17 +1,19 @@
 import type { SessionSummary } from "@codevisor/api"
 import type { CloudQueries } from "@codevisor/cloud-db"
-import { runnerWorkspace, sandboxRecord } from "@codevisor/cloud-db/schema"
-import { and, eq } from "drizzle-orm"
-import { z } from "zod"
 
 import { SandboxFailure } from "../sandboxes/errors.js"
-import { CLOUD_CREATOR } from "../sandboxes/manager.js"
-import { parseStoredSandbox } from "../sandboxes/records.js"
-import { loadSession, type LoadedSession, type SessionAccess } from "./machine-session.js"
+import { runnerHarness, type RunnerHarness } from "../sandboxes/runner-setup.js"
+import {
+  assignedWorkspace,
+  loadSession,
+  workspaceRunner,
+  type LoadedSession,
+  type SessionAccess,
+  type WorkspaceRunner
+} from "./machine-session.js"
 import { assignedForkSource } from "./runner-fork-assignment.js"
 
-export const runnerHarness = z.enum(["claude-code", "codex"])
-export type RunnerHarness = z.infer<typeof runnerHarness>
+export { runnerHarness, type RunnerHarness }
 
 interface Checkout {
   readonly rootCwd: string
@@ -31,9 +33,9 @@ export const assignedSession = async (
   access: SessionAccess
 ): Promise<AssignedSession> => {
   const loaded = await loadSession(tx, access, "share")
-  const workspaceId = await runningWorkspace(tx, loaded)
+  const { workspaceId, runner } = await runningWorkspace(tx, loaded)
   const harnessId = assignedHarness(loaded)
-  const checkout = await sessionCheckout(tx, access, loaded, new Set())
+  const checkout = await sessionCheckout(tx, access, loaded, runner, new Set())
   return { ...loaded, workspaceId, harnessId, checkout }
 }
 
@@ -73,30 +75,10 @@ const runningWorkspace = async (tx: CloudQueries, { chat, session }: LoadedSessi
   const { userId, workspaceId, deviceId } = chat
   if (!workspaceId) throw unassigned()
 
-  const [placement] = await tx
-    .select({ id: sandboxRecord.id, record: sandboxRecord.record })
-    .from(runnerWorkspace)
-    .innerJoin(
-      sandboxRecord,
-      and(eq(sandboxRecord.userId, userId), eq(sandboxRecord.id, runnerWorkspace.sandboxId))
-    )
-    .where(and(eq(runnerWorkspace.userId, userId), eq(runnerWorkspace.id, workspaceId)))
-    .for("share")
-  if (!placement) throw unassigned()
-
-  const sandbox = parseStoredSandbox(placement.record)
-  const running =
-    sandbox.runner &&
-    sandbox.id === placement.id &&
-    sandbox.deviceId === deviceId &&
-    sandbox.workspaceId === workspaceId &&
-    sandbox.createdOn === CLOUD_CREATOR &&
-    sandbox.state === "ready" &&
-    !sandbox.cancelled &&
-    (sandbox.remoteProjectId ?? sandbox.runner.projectId).toLowerCase() ===
-      session.projectId.toLowerCase()
-  if (!running) throw unassigned()
-  return workspaceId
+  const workspace = await assignedWorkspace(tx, userId, deviceId, workspaceId)
+  const runner = workspaceRunner(workspace, session.projectId)
+  if (!runner) throw unassigned()
+  return { workspaceId, runner }
 }
 
 const matchingSession = ({ chat, session, runnerStart }: LoadedSession) =>
@@ -122,18 +104,24 @@ const assignedHarness = (loaded: LoadedSession) => {
   return harness.data
 }
 
+const assignedRoot = (session: SessionSummary, runner: WorkspaceRunner) =>
+  session.createdBy !== "agent" &&
+  session.harnessId === runner.harnessId &&
+  (runner.harnessId === "codex" || session.harnessAccountId === runner.accountId)
+
 const sessionCheckout = async (
   tx: CloudQueries,
   access: SessionAccess,
   child: LoadedSession,
+  runner: WorkspaceRunner,
   seen: Set<string>
 ): Promise<Checkout> => {
   const source = await assignedForkSource(tx, access, child, seen)
-  if (source) return sessionCheckout(tx, access, source, seen)
+  if (source) return sessionCheckout(tx, access, source, runner, seen)
   const { session, runnerStart } = child
   const chatId = session.createdByAgentId
   if (!chatId) {
-    if (session.createdBy === "agent" || session.harnessId !== "codex") throw unassigned()
+    if (!assignedRoot(session, runner)) throw unassigned()
     return { rootCwd: runnerStart.cwd, cwd: runnerStart.cwd }
   }
 
@@ -143,7 +131,7 @@ const sessionCheckout = async (
   if (!linkedChild(parent, child)) throw unassigned()
   assignedHarness(parent)
 
-  const base = await sessionCheckout(tx, access, parent, seen)
+  const base = await sessionCheckout(tx, access, parent, runner, seen)
   const checkout = childCheckout(base, child)
   if (!checkout) throw unassigned()
   return checkout

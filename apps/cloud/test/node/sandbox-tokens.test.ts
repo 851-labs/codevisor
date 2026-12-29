@@ -2,6 +2,7 @@ import type { CredentialCommand, CredentialCoordinationResult } from "@codevisor
 import { isSharedTokenBundle } from "@codevisor/harness-manager/sign-ins"
 import { describe, expect, it } from "vitest"
 
+import { SandboxFailure } from "../../src/sandboxes/errors.ts"
 import { sandboxToken, type SignInBundle, type SignInCrypto } from "../../src/sandboxes/tokens.ts"
 
 const reference = { id: "credential-0123456789", key: "k".repeat(43) }
@@ -52,6 +53,10 @@ const managed = (accessToken: string, expiresAt: number): SignInBundle => ({
   expiresAt,
   ownership: "managed"
 })
+
+const requireAlice = (bundle: SignInBundle) => {
+  if (bundle.subject !== "alice") throw new SandboxFailure(403, "Different account")
+}
 
 describe("sign-ins for sandboxes", () => {
   it("hands a sandbox the current token without refreshing it, and never the refresh token", async () => {
@@ -111,6 +116,39 @@ describe("sign-ins for sandboxes", () => {
     )
 
     expect(token.accessToken).toBe("replacement")
+  })
+
+  it("refuses a different identity before refresh and before committing the result", async () => {
+    const bob = { ...managed("other", 0), subject: "bob" }
+    const signIns = signInCrypto(bob)
+    const request = (bundle: SignInBundle) => {
+      const shared = hub(bundle)
+      const result = sandboxToken(
+        signIns,
+        shared.coordinate,
+        clock,
+        () => "op",
+        reference,
+        undefined,
+        requireAlice
+      )
+      return { shared, result }
+    }
+    const initial = request(bob)
+    await expect(initial.result).rejects.toMatchObject({ status: 403 })
+    expect(signIns.refreshes).toBe(0)
+    expect(initial.shared.commands.map(({ action }) => action)).toEqual(["read"])
+
+    const rotated = request(managed("expired", 0))
+    await expect(rotated.result).rejects.toMatchObject({ status: 403 })
+    expect(signIns.refreshes).toBe(1)
+    expect(rotated.shared.commands.map(({ action }) => action)).toEqual([
+      "read",
+      "acquire",
+      "start",
+      "release"
+    ])
+    expect(rotated.shared.sealed()).not.toContain("bob")
   })
 
   it("won't refresh a sign-in it doesn't own, and asks for a new sign-in instead", async () => {

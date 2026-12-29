@@ -36,9 +36,14 @@ extension MachineController {
     Set(allMachines.filter { availability(for: $0.id) == .ready }.map(\.id))
   }
 
+  public var requiresCloudSandbox: Bool {
+    cloudProvider?.sandboxClient != nil && chatMachines.isEmpty
+  }
+
   public func sandboxProfilesLoadKey(composerId: String) -> SandboxProfilesLoadKey {
     SandboxProfilesLoadKey(
       composerId: composerId,
+      hasCloudClient: cloudProvider?.sandboxClient != nil,
       machineAvailabilities: Dictionary(uniqueKeysWithValues: allMachines.map { ($0.id, availability(for: $0.id)) }),
       machineServerIds: Dictionary(uniqueKeysWithValues: allMachines.map { ($0.id, reportedServerId(of: $0.id)) }),
       revision: sandboxAvailabilityRevision
@@ -47,6 +52,7 @@ extension MachineController {
 
   public var sandboxMachineProfilesLoadKey: SandboxMachineProfilesLoadKey {
     SandboxMachineProfilesLoadKey(
+      hasCloudClient: cloudProvider?.sandboxClient != nil,
       sandboxPresence: Dictionary(uniqueKeysWithValues: sandboxCloudMachines.map { ($0.deviceId, $0.online) }),
       pendingArchiveMachines: pendingSandboxArchives,
       ownerAvailabilities: sandboxOwnerMachineIds.mapValues { $0.map(availability(for:)) },
@@ -203,7 +209,7 @@ extension MachineController {
     connectionsById[machineId]?.status?.serverId
   }
 
-  func clientIfKnown(for machineId: String) -> (any CodevisorServerClienting)? {
+  public func clientIfKnown(for machineId: String) -> (any CodevisorServerClienting)? {
     guard machine(for: machineId) != nil else { return nil }
     return client(for: machineId)
   }

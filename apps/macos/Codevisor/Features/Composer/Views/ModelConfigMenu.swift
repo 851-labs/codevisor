@@ -18,7 +18,9 @@ struct ModelConfigMenu: View {
 
   var body: some View {
     let presentation = controller.modelPickerPresentation
-    if presentation.modelChip == .loading {
+    if controller.usesSandboxSignIns {
+      SandboxHarnessPicker(controller: controller)
+    } else if presentation.modelChip == .loading {
       ProgressView()
         .controlSize(.small)
         .frame(minWidth: 96)

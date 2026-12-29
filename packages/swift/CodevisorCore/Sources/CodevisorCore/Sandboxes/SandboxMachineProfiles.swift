@@ -20,6 +20,7 @@ public struct SandboxOwner: Sendable {
 }
 
 public struct SandboxMachineProfilesLoadKey: Equatable, Sendable {
+  let hasCloudClient: Bool
   let sandboxPresence: [String: Bool]
   let pendingArchiveMachines: Set<String>
   let ownerAvailabilities: [String: ServerAvailability?]
@@ -88,7 +89,9 @@ public final class SandboxMachineProfiles {
   }
 
   private func store(_ loaded: OwnerSandboxes, for ownerDeviceId: String) {
-    if profilesByOwner[ownerDeviceId] != loaded.profiles { profilesByOwner[ownerDeviceId] = loaded.profiles }
+    if let profiles = loaded.profiles, profilesByOwner[ownerDeviceId] != profiles {
+      profilesByOwner[ownerDeviceId] = profiles
+    }
     if powersByOwner[ownerDeviceId] != loaded.powers { powersByOwner[ownerDeviceId] = loaded.powers }
     if recordsByOwner[ownerDeviceId] != loaded.records { recordsByOwner[ownerDeviceId] = loaded.records }
     if restoringByOwner[ownerDeviceId] != loaded.restoring { restoringByOwner[ownerDeviceId] = loaded.restoring }
@@ -97,10 +100,11 @@ public final class SandboxMachineProfiles {
   private nonisolated static func sandboxes(on client: any SandboxClienting) async -> OwnerSandboxes? {
     async let sandboxes = try? client.sandboxes()
     async let profiles = try? client.sandboxProfiles()
-    guard let sandboxes = await sandboxes, let profiles = await profiles else { return nil }
+    guard let sandboxes = await sandboxes else { return nil }
+    let catalog = await profiles
     return OwnerSandboxes(
       sandboxes: sandboxes,
-      profiles: matching(sandboxes, to: profiles), powers: SandboxMachinePower.byDevice(sandboxes),
+      profiles: catalog.map { matching(sandboxes, to: $0) }, powers: SandboxMachinePower.byDevice(sandboxes),
       records: await records(sandboxes, on: client), restoring: RestoringWorkspace.byWorkspace(sandboxes))
   }
 
@@ -139,7 +143,7 @@ public final class SandboxMachineProfiles {
 
 private struct OwnerSandboxes: Sendable {
   let sandboxes: [ServerSandbox]
-  let profiles: [String: SandboxMachineProfile]
+  let profiles: [String: SandboxMachineProfile]?
   let powers: [String: SandboxMachinePower]
   let records: [String: SandboxMachineProfiles.Record]
   let restoring: [UUID: RestoringWorkspace]

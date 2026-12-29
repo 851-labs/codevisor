@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./events": {
+      "@codevisor/source": "./src/events/index.ts",
+      "types": "./dist/events/index.d.ts",
+      "import": "./dist/events/index.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

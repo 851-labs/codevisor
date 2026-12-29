@@ -1,5 +1,5 @@
-import type { Project } from "@codevisor/api"
-import { makeCodevisorProvider } from "@codevisor/automation/code-execution"
+import { remoteSessionKey, type Project } from "@codevisor/api"
+import { makeCodevisorProvider, codevisorToolScopes } from "@codevisor/automation/code-execution"
 import { HttpFailure } from "@codevisor/machine-routes"
 import {
   searchGatewayCatalog,
@@ -8,6 +8,7 @@ import {
   describeSkills,
   describeSkill
 } from "@codevisor/mcp/gateway-core"
+import { sandboxSuccessfulToolResult } from "@codevisor/mcp/sandbox-results"
 import type { CheckoutService } from "@codevisor/worktrees"
 import { z } from "zod"
 
@@ -15,30 +16,19 @@ import type { ChatBindings } from "./chat-bindings.js"
 import { childStart, waitForAgents } from "./runner-children.js"
 import { agentBranchDiff, readAgentItem, searchAgentTranscript } from "./runner-debug.js"
 import { invokeAgent } from "./runner-gateway.js"
-import { isRunnerPluginPath, runnerPluginTools } from "./runner-plugins.js"
+import { isRunnerPluginPath } from "./runner-plugins.js"
 import type { RunnerShell } from "./runner-shell.js"
 import { runnerGuides } from "./runner-skill-routes.js"
 import type { ToolHost } from "./runner-tools.js"
 import type { sessionRequest } from "./session-routes.js"
 
-const apiTools = new Set([
-  "server.info",
-  "server.health",
-  "projects.list",
-  "harnesses.list",
-  "files.read",
-  "workspaces.list",
-  "workspaces.panes_list",
-  "context.current",
-  "agents.debug.update",
-  "agents.debug.config_set",
-  "agents.debug.mode_set",
-  "agents.debug.goal_set",
-  "agents.debug.goal_clear",
-  "agents.debug.usage_limits"
+const childEvents = new Set([
+  "agents.detach",
+  "agents.subscribe",
+  "agents.subscriptions",
+  "agents.unsubscribe"
 ])
 const agentTools = new Set([
-  "agents.start",
   "agents.list",
   "agents.status",
   "agents.wait",
@@ -92,6 +82,20 @@ export const runnerMachineTools = ({
   savedSkills
 }: Options) => {
   const provider = makeCodevisorProvider(baseUrl, async () => "", {
+    agentApi: ({ sessionId, signal }, name) => {
+      if (!name.startsWith("events.")) return undefined
+      const action = name.slice("events.".length)
+      return async (_method, path, options) => {
+        const url = new URL(path, "http://127.0.0.1")
+        const body = z.record(z.string(), z.unknown()).parse(options?.body ?? {})
+        const id = decodeURIComponent(url.pathname.split("/").at(-1)!)
+        if (action === "get") body.eventId = id
+        if (action === "unsubscribe") body.subscriptionId = id
+        if (action === "topics" && url.searchParams.has("query"))
+          body.query = url.searchParams.get("query")
+        return request(sessionId, "plugin-events", "", { ...body, action }, signal)
+      }
+    },
     currentContext: async ({ sessionId }) => {
       const { session } = context.parse(await request(sessionId, "detail", "?limit=1"))
       const { workspaceId, worktreeName, createdByAgentId, createdByAgentMachineId } = session
@@ -105,23 +109,9 @@ export const runnerMachineTools = ({
     }
   })
   const server = { id: provider.id, name: "Codevisor" }
-  const supported = new Set([
-    ...apiTools,
-    ...agentTools,
-    ...runnerPluginTools,
-    "shell.exec",
-    "shell.task_get",
-    "shell.task_stop",
-    "shell.activity",
-    "machines.list",
-    "jobs.list",
-    "jobs.get",
-    "jobs.wait",
-    "jobs.cancel"
-  ])
-  const tools = provider.tools
-    .filter(({ name }) => supported.has(name))
-    .map((tool) => ({ server, tool }))
+  const tools = provider.tools.map((tool) => ({ server, tool }))
+  const names = new Set(provider.tools.map((tool) => tool.name))
+  const scopes = codevisorToolScopes([...names])
   const guides = runnerGuides()
   const entries = async () => [...(await guides), ...(await savedSkills())]
   const mainId = async () => {
@@ -144,7 +134,7 @@ export const runnerMachineTools = ({
   const invoke: MachineTool = async (path, args, origin, signal, callerPlugins) => {
     if (path === DESCRIBE_SKILLS_PATH) return describeSkills(await entries())
     if (path === DESCRIBE_SKILL_PATH) return describeSkill(await entries(), args)
-    if (path === "codevisor.agents.start") {
+    if (path === "codevisor.agents.start" && args.sandbox === undefined) {
       return request(await mainId(), "agents", "", { ...childStart.parse(args), action: "start" })
     }
     if (path === "codevisor.agents.wait")
@@ -181,13 +171,31 @@ export const runnerMachineTools = ({
     }
     const name = path.replace(/^codevisor\./, "")
     if (agentTools.has(name)) return invokeAgent(project, request, { path, args, origin })
-    if (!apiTools.has(name)) throw new HttpFailure(404, "Unknown machine operation")
-    const sessionId = origin.sessionId ?? ""
+    if (!names.has(name)) throw new HttpFailure(404, "Unknown machine operation")
+    const local = origin.machineId === machine.id
+    if (!local && scopes[name] === "chat")
+      throw new HttpFailure(403, "This operation requires a local chat")
+    const sessionId = local
+      ? (origin.sessionId ?? "")
+      : remoteSessionKey(origin.machineId, origin.sessionId)
+    if (childEvents.has(name)) {
+      if (!local || !origin.sessionId)
+        throw new HttpFailure(403, "This operation requires the parent chat")
+      return request(
+        sessionId,
+        "child-events",
+        "",
+        { ...args, action: name.slice("agents.".length) },
+        signal
+      )
+    }
     const result = await provider.invoke({ sessionId, projectId: project.id, signal }, name, args)
-    const first = result.content[0]
-    if (first?.type !== "text") throw new HttpFailure(502, "Unexpected machine answer")
-    if (result.isError) throw new HttpFailure(400, first.text)
-    return first.text ? JSON.parse(first.text) : null
+    const collector = callerPlugins?.artifacts ?? {
+      content: [],
+      maxItems: 4,
+      maxBytes: 10 * 1024 * 1024
+    }
+    return sandboxSuccessfulToolResult(result, collector, path)
   }
   return { invoke }
 }

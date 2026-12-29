@@ -10,7 +10,12 @@ import { museAuthPath, parseMuseAuth } from "./muse-credentials.js"
 import type { SharedOAuthHarness, SharedTokenBundle } from "./shared-credential-types.js"
 import { optionalString, parseCodexOAuth, sharedApiKey } from "./shared-oauth-refresh.js"
 
-export { parseCodexOAuth, refreshSharedOAuth, sharedApiKey } from "./shared-oauth-refresh.js"
+export {
+  parseCodexOAuth,
+  refreshSharedOAuth,
+  sharedApiKey,
+  sharedOAuthIdentity
+} from "./shared-oauth-refresh.js"
 
 const jsonFile = async (path: string): Promise<Record<string, unknown> | undefined> => {
   try {
@@ -20,14 +25,6 @@ const jsonFile = async (path: string): Promise<Record<string, unknown> | undefin
     throw new Error("Saved sign-in could not be read", { cause })
   }
 }
-
-export const sharedOAuthIdentity = (
-  bundle: Pick<SharedTokenBundle, "harnessId" | "subject" | "organizationId">
-): string =>
-  `shared-${createHash("sha256")
-    .update(JSON.stringify([bundle.harnessId, bundle.subject, bundle.organizationId ?? ""]))
-    .digest("hex")
-    .slice(0, 32)}`
 
 export const parseClaudeOAuth = (
   document: unknown,

@@ -1,4 +1,4 @@
-# Standalone Linux runner
+# Managed Linux runner
 
 The Linux builds produce `codevisor-runner-linux-<arch>` artifacts for x64 and arm64.
 
@@ -6,11 +6,13 @@ The Linux builds produce `codevisor-runner-linux-<arch>` artifacts for x64 and a
 
 The alpha release publishes the runner archives and checksums alongside the server. Stable promotion publishes the same bytes at the stable version's URL. Cloud requires a matching `runnerArchiveBaseURL` and `runnerProtocol: 1` in the requested channel's server manifest. Both Linux core archives must declare protocol 1, which includes the native client's info and health checks. Older releases use the full server. Cloud pins the download URL for recovery and advances it after a successful update.
 
-Updates groups running sandboxes by provider. Cloud stages and verifies a compatible release before stopping the runner. Active Codex chats and Claude Code subagents resume their interrupted turns on the same device, and queued prompts stay in Cloud. Older runners without pause support can update when idle. If the replacement fails to connect, the sandbox restarts the previous runner.
+Updates groups running sandboxes by provider. Cloud stages and verifies a compatible release before stopping the runner. Active Codex and Claude Code chats resume their interrupted turns on the same device, and queued prompts stay in Cloud. Older runners without pause support can update when idle. If the replacement fails to connect, the sandbox restarts the previous runner.
 
-Codevisor Cloud uses the same runner across Linux sandbox providers, including those that can't preinstall the full server. Start a new sandbox from the native composer with Codex selected, a synced Codex sign-in, and a GitHub HTTPS repository or scratch project. Other starts keep their existing setup. No app setting is needed.
+Managed Linux sandboxes run the Codevisor server with a Cloud-owned workspace. Cloud stores the machine assignment, encrypted conversation, pending prompts and renewable credentials. The worker runs the agent, bundled plugins, terminals and checkout services. A signed-in client can configure a sandbox and start a conversation without a personal server online.
 
-Cloud passes a single-use invite over standard input. After redemption, the joining machine receives its project, the sandbox chat key, a reference to the selected Codex account, and a GitHub token for cloning if one is available. The runner fetches Codex tokens on demand. Cloud keeps the chat key encrypted with the other sandbox secrets.
+Choose a Codex or Claude Code sign-in and a sandbox profile in the native app. Start with a GitHub HTTPS repository or a scratch project. Cloud pins the selected harness and account to the workspace. Existing installations default to Codex. A release advertises `managedServer: true` when both Linux core archives contain the managed server entry. Claude Code requires this capability.
+
+Cloud passes a single-use invite over standard input. After redemption, the joining machine receives its project, the sandbox chat key, a reference to the selected harness account, and a GitHub token for cloning if one is available. The runner fetches access tokens on demand. Cloud keeps the chat key encrypted with the other sandbox secrets.
 
 For later fetches and pushes, the runner configures a Git credential helper on the managed checkout. It asks Cloud for the synced GitHub sign-in when Git requests credentials for the assigned repository. Existing checkouts get the helper when the updated runner starts.
 
@@ -20,12 +22,12 @@ A replacement clones the repository and checks out the last reported branch from
 
 Extract the core archive into a clean directory. Use a single build and architecture for all archives. Check each archive against its adjacent SHA-256 file before extracting.
 
-| Archive                                      | When to extract it into the same directory                                   |
-| -------------------------------------------- | ---------------------------------------------------------------------------- |
-| `codevisor-runner-linux-<arch>.tar.gz`       | Always. Includes the chat runner, file and Git routes, and terminal support. |
-| `codevisor-runner-node-linux-<arch>.tar.gz`  | Unless the image already has Node 24 on PATH.                                |
-| `codevisor-runner-net-linux-<arch>.tar.gz`   | For connections from macOS and iOS over the native tunnel.                   |
-| `codevisor-runner-media-linux-<arch>.tar.gz` | For image, video and PDF previews.                                           |
+| Archive                                      | When to extract it into the same directory                             |
+| -------------------------------------------- | ---------------------------------------------------------------------- |
+| `codevisor-runner-linux-<arch>.tar.gz`       | Always. Includes the server, workspace migrations and bundled plugins. |
+| `codevisor-runner-node-linux-<arch>.tar.gz`  | Unless the image already has Node 24 on PATH.                          |
+| `codevisor-runner-net-linux-<arch>.tar.gz`   | For connections from macOS and iOS over the native tunnel.             |
+| `codevisor-runner-media-linux-<arch>.tar.gz` | For image, video and PDF previews.                                     |
 
 Use a glibc Linux image. Install the chosen agent CLI separately. Start `bin/codevisor-runner --data-dir "$data"` with the CLI on PATH and a private, writable data directory. Provision `runner.json` there at launch using [StandaloneConfig](src/standalone/standalone-config.ts). Keep credentials and chat keys out of the image.
 
@@ -33,7 +35,7 @@ Use a glibc Linux image. Install the chosen agent CLI separately. Start `bin/cod
 
 With the network archive installed, the Swift client can open a session, send text, stream and replay events, page through history, mark messages read, cancel and answer questions. Open a new session with a project whose folder is already on the sandbox. The first prompt launches the agent. Cloud stores the session metadata and transcript encrypted with the chat key.
 
-The managed runner starts new chats with Codex in one project. A live steering request or Send Now targets the active turn. Cloud keeps the message until the agent accepts it. If the agent declines, the turn changes, or the runner disconnects before delivery, the message remains queued. Older runners without steering support still use the queue.
+The managed runner starts new chats with the pinned harness in one project. A live steering request or Send Now targets the active turn. Cloud keeps the message until the agent accepts it. If the agent declines, the turn changes, or the runner disconnects before delivery, the message remains queued. Older runners without steering support still use the queue.
 
 Managed installs and updates include the media archive. The runner saves generated images, inline tool images, and supported files linked from the checkout, `/mnt/data`, or `/tmp`. It uploads encrypted originals and previews separately. Transcript pages contain file references. The native client loads and caches previews on demand. Agent prompts and explicit file requests can retrieve the originals. Older `sandbox:/mnt/data/` links need the source file on the machine.
 

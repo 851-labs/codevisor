@@ -2,6 +2,7 @@ import type { CloudQueries } from "@codevisor/cloud-db"
 import { sql } from "drizzle-orm"
 
 import { settleCloudChats } from "../chats/chat-settle.js"
+import { eventIntervalMs, runManagedEvents } from "../chats/events/event-schedule.js"
 import type { CloudEnv } from "../env.js"
 import { notifyPluginReports } from "../plugin-reports.js"
 import { forgetEndedWindows } from "../postgres-rate-limit.js"
@@ -22,6 +23,16 @@ export interface Schedule {
 export const REPORT_INTERVAL_MS = 15 * 60 * 1000
 
 export const startSchedule = (env: CloudEnv, intervalMs = REPORT_INTERVAL_MS): Schedule => {
+  const events = new AbortController()
+  let delivering: Promise<void> | undefined
+  const eventTimer = setInterval(() => {
+    delivering ??= runManagedEvents(env, events.signal)
+      .catch(logFailure)
+      .finally(() => {
+        delivering = undefined
+      })
+  }, eventIntervalMs)
+  eventTimer.unref()
   let running: Promise<void> = Promise.resolve()
   const tick = () => {
     running = running.then(() => runOnce(env)).catch(logFailure)
@@ -52,10 +63,12 @@ export const startSchedule = (env: CloudEnv, intervalMs = REPORT_INTERVAL_MS): S
   recoveryTimer.unref()
   return {
     stop: async () => {
+      clearInterval(eventTimer)
+      events.abort()
       clearInterval(recoveryTimer)
       clearInterval(timer)
       clearInterval(sandboxTimer)
-      await Promise.all([running, tending, recovering])
+      await Promise.all([running, tending, recovering, delivering])
     }
   }
 }

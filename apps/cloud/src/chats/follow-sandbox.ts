@@ -9,6 +9,7 @@ import { metadataDeviceId, metadataPublicKey } from "../machine-keys.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
 import { CLOUD_INVITER } from "../sandboxes/invites.js"
 import { transferChat } from "./chat-recovery.js"
+import { stagePrompt } from "./prompt-delivery.js"
 
 export const followSandbox = async (
   tx: CloudQueries,
@@ -71,5 +72,7 @@ export const followSandbox = async (
     sourceRemoved: true,
     resumePrompt: !!chat.workspaceId
   })
-  return { ...moved, sealedKey: JSON.stringify(sealedKey) }
+  const envelope = JSON.stringify(sealedKey)
+  if (moved.command) await stagePrompt(tx, cipher, chatId, moved.command, envelope)
+  return { ...moved, sealedKey: envelope }
 }

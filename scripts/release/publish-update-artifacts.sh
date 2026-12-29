@@ -58,13 +58,19 @@ for archive in "${archives[@]}"; do
   fi
 done
 
+managed_server=false
 runner_protocol=null
 if [[ "${LINUX_RUNNER:-false}" == true ]]; then
   runner_protocol=1
+  managed_server=true
   for arch in x64 arm64; do
     if ! protocol="$(tar -xOzf "$artifact_dir/codevisor-runner-linux-$arch.tar.gz" ./RUNNER_PROTOCOL 2>/dev/null)" || [[ "$protocol" != 1 ]]; then
+      managed_server=false
       runner_protocol=null
       break
+    fi
+    if ! tar -tzf "$artifact_dir/codevisor-runner-linux-$arch.tar.gz" | grep -Fx './modules/managed-server.js' >/dev/null; then
+      managed_server=false
     fi
   done
 fi
@@ -130,6 +136,7 @@ jq -n \
   --arg releasePageURL "https://github.com/$repository/releases/tag/$tag" \
   --arg origin "$origin/$prefix" \
   --argjson runner "${LINUX_RUNNER:-false}" \
+  --argjson managedServer "$managed_server" \
   --argjson runnerProtocol "$runner_protocol" \
   '{
     version: $version,
@@ -143,6 +150,7 @@ jq -n \
       }
     }) | from_entries)
   } + (if $runner then {runnerArchiveBaseURL: $origin} else {} end)
+    + (if $managedServer then {managedServer: true} else {} end)
     + (if $runnerProtocol then {runnerProtocol: $runnerProtocol} else {} end)' --args "${server_targets[@]}" > "$manifest"
 aws s3 cp "$manifest" "s3://$bucket/server/$channel.json" \
   --endpoint-url "$R2_S3_API_ENDPOINT" \

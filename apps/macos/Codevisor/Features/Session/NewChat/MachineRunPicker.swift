@@ -39,7 +39,7 @@ struct MachineRunPicker: View {
   @Environment(\.openSettings) private var openSettings
 
   var body: some View {
-    let chipText = sandbox?.profileName ?? selectedMachine?.name ?? "Machine"
+    let chipText = sandbox?.profileName ?? selectedMachine?.name ?? "Choose sandbox"
     return RunPickerMenu(
       chipText: chipText,
       chipIcon: sandbox.map { CodevisorSymbol.sandboxVendor($0.vendorId) }

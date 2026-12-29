@@ -43,7 +43,13 @@ public enum NavigationPresentation {
     machines: [Machine], roster: RosterStatus, hasVisibleContent: Bool
   ) -> Launch {
     if hasVisibleContent { return .content }
-    if machines.isEmpty { return roster == .unverified ? .loading : .onboarding }
+    if machines.isEmpty {
+      return switch roster {
+      case .none: .onboarding
+      case .unverified: .loading
+      case .verified: .empty
+      }
+    }
     let everyMachineAnswered = machines.allSatisfy { machine in
       machine.syncState == .current || (machine.isUnreachable && machine.hasCache)
     }

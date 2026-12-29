@@ -1,5 +1,5 @@
 import {
-  MACHINE_ENVIRONMENT_NAMESPACES,
+  SHARED_ACCOUNTS_NAMESPACE,
   type CredentialCommand,
   type CredentialCoordinationResult
 } from "@codevisor/api"
@@ -10,7 +10,7 @@ import {
 } from "@codevisor/harness-manager/sign-ins"
 
 import type { MachineEnvironment } from "./environment.js"
-import { messageOf, SandboxFailure } from "./errors.js"
+import { SandboxFailure } from "./errors.js"
 import type { SandboxClock } from "./services.js"
 
 export interface CredentialReference {
@@ -38,7 +38,7 @@ export const credentialReferenceFor = async (
   environment: MachineEnvironment,
   credentialId: string
 ): Promise<CredentialReference> => {
-  for (const namespace of MACHINE_ENVIRONMENT_NAMESPACES) {
+  for (const namespace of [SHARED_ACCOUNTS_NAMESPACE, "harness-accounts", "harness-credentials"]) {
     for (const entry of await environment.entries(namespace)) {
       if (entry.deleted === true) continue
       const found = sealedReferenceIn(entry.value, credentialId)
@@ -54,17 +54,19 @@ export const sandboxToken = async (
   clock: SandboxClock,
   newId: () => string,
   reference: CredentialReference,
-  rejected: string | undefined
+  rejected: string | undefined,
+  validate?: (bundle: SignInBundle) => void
 ): Promise<SandboxToken> => {
   let state = await coordinate({ action: "read" })
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
     const credential = usable(state)
     const bundle = crypto.open(reference, credential.sealed)
+    validate?.(bundle)
     if (bundle.expiresAt > clock.now() + FRESH_FOR_MS && bundle.accessToken !== rejected) {
       return tokenOf(bundle)
     }
     if (bundle.ownership !== "managed" || bundle.refreshToken === undefined) {
-      throw new SandboxFailure(409, "Sign in to this account again on one of your machines")
+      throw new SandboxFailure(409, "Sign in to this account again in Codevisor")
     }
     const operationId = newId()
     const acquired = await coordinate({
@@ -81,7 +83,7 @@ export const sandboxToken = async (
       state = await coordinate({ action: "read" })
       continue
     }
-    return refreshUnderLease(crypto, coordinate, reference, bundle, operationId)
+    return refreshUnderLease(crypto, coordinate, reference, bundle, operationId, validate)
   }
   throw new SandboxFailure(503, "Another machine is refreshing this sign-in; try again")
 }
@@ -91,7 +93,8 @@ const refreshUnderLease = async (
   coordinate: Coordinate,
   reference: CredentialReference,
   bundle: SignInBundle,
-  operationId: string
+  operationId: string,
+  validate?: (bundle: SignInBundle) => void
 ): Promise<SandboxToken> => {
   const started = await coordinate({ action: "start", operationId })
   if (started.status !== "acquired")
@@ -99,9 +102,11 @@ const refreshUnderLease = async (
   let rotated: SignInBundle
   try {
     rotated = await crypto.refresh(bundle)
+    validate?.(rotated)
   } catch (cause) {
     await coordinate({ action: "release", operationId }).catch(() => undefined)
-    throw new SandboxFailure(409, `Refreshing this sign-in failed: ${messageOf(cause)}`)
+    if (cause instanceof SandboxFailure) throw cause
+    throw new SandboxFailure(409, "Refreshing this sign-in failed. Reconnect it in Codevisor.")
   }
   const committed = await coordinate({
     action: "commit",

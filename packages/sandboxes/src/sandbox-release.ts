@@ -16,7 +16,12 @@ const linuxArtifacts = (manifest: unknown, version: string) => {
     manifest.runnerProtocol === 1 &&
     "runnerArchiveBaseURL" in manifest &&
     manifest.runnerArchiveBaseURL === base
-  return { linuxServerVersion: version, ...(includesRunner ? { runnerArchiveBase: base } : {}) }
+  const managed = includesRunner && "managedServer" in manifest && manifest.managedServer === true
+  return {
+    linuxServerVersion: version,
+    ...(includesRunner && { runnerArchiveBase: base }),
+    ...(managed && { managedServer: true as const })
+  }
 }
 
 export const stableImageRelease = async () => {

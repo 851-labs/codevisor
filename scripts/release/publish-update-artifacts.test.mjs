@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash, generateKeyPairSync } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import test from "node:test"
 
 import { releaseAssetNames } from "./alpha-release.mjs"
 
-const publishFixture = (t, { legacyArm = false } = {}) => {
+const publishFixture = (t, { legacyArm = false, managed = false } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "codevisor-publish-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = (...parts) => join(root, ...parts)
@@ -19,6 +19,8 @@ const publishFixture = (t, { legacyArm = false } = {}) => {
     linux_runner: true
   }).filter((name) => name.endsWith(".tar.gz"))
   writeFileSync(path("RUNNER_PROTOCOL"), "1\n")
+  mkdirSync(path("modules"))
+  writeFileSync(path("modules/managed-server.js"), "export {}")
   writeFileSync(path("VERSION"), "1.2.3\n")
   for (const name of sources) {
     if (name.startsWith("codevisor-runner-linux-")) {
@@ -28,7 +30,8 @@ const publishFixture = (t, { legacyArm = false } = {}) => {
         path(name),
         "-C",
         root,
-        legacy ? "./VERSION" : "./RUNNER_PROTOCOL"
+        legacy ? "./VERSION" : "./RUNNER_PROTOCOL",
+        ...(managed ? ["./modules/managed-server.js"] : [])
       ])
     } else writeFileSync(path(name), name)
     const sum = createHash("sha256")
@@ -94,6 +97,7 @@ test("only the published channel gets the runner and promotion keeps its bytes",
   publish("alpha", "1.2.3-alpha.42", true)
   assert.equal(feed("stable").runnerArchiveBaseURL, undefined)
   assert.equal(feed("alpha").runnerProtocol, 1)
+  assert.equal(feed("alpha").managedServer, undefined)
   assert.equal(
     feed("alpha").runnerArchiveBaseURL,
     "https://updates.codevisor.dev/updates/v1.2.3-alpha.42"
@@ -121,4 +125,11 @@ test("a bad runner checksum blocks publication before any upload", (t) => {
   writeFileSync(path("codevisor-runner-net-linux-x64.tar.gz"), "changed")
   assert.throws(() => publish("alpha", "1.2.3-alpha.42", true), /Checksum validation failed/)
   assert.equal(existsSync(uploaded()), false)
+})
+
+test("both Linux architectures must ship the managed server before Cloud selects it for Claude", (t) => {
+  const { publish, feed } = publishFixture(t, { managed: true })
+  publish("alpha", "1.2.3-alpha.42", true)
+  assert.equal(feed("alpha").managedServer, true)
+  assert.equal(feed("alpha").runnerProtocol, 1)
 })

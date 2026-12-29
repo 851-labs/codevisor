@@ -2,77 +2,41 @@ import { SANDBOX_STATEMENT_VERSION } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import { cloudChat } from "@codevisor/cloud-db/schema"
-import type { FakeProviderOptions } from "@codevisor/sandboxes/core"
-import { afterEach, expect, it, vi } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { runnerCredential, setupForRunner } from "../../src/sandboxes/runner-setup.ts"
 import { runnerUpdateInfo } from "../../src/sandboxes/runner-update.ts"
 import { recoverLiveRunners } from "../../src/sandboxes/schedule.ts"
-import { fakeSandboxWorld } from "./sandbox-test-support.ts"
+import { alpha, base, environment, managedFeed, stable } from "./sandbox-runner-test-support.ts"
 
-afterEach(() => vi.unstubAllGlobals())
-
-const alpha = "0.1.121-alpha.3140"
-const stable = "0.1.120"
-const base = (version: string) => "https://updates.codevisor.dev/updates/v" + version
-
-interface RunnerProvider extends Pick<FakeProviderOptions, "id" | "platform" | "pauses"> {
-  readonly images?: boolean
-}
-
-const environment = async ({
-  id: provider = "daytona",
-  platform = "linux",
-  pauses,
-  images = true
-}: RunnerProvider = {}) => {
-  const world = await fakeSandboxWorld(pauses, { id: provider, platform })
-  const { manager, deps } = world
-  if (images) Object.assign(world.provider, { supportsLinuxImage: () => true })
-  const feed = vi.fn(async (url: string) => {
-    if (url === "https://updates.codevisor.dev/server/alpha.json")
-      return Response.json({ version: alpha, runnerArchiveBaseURL: base(alpha), runnerProtocol: 1 })
-    if (url === "https://updates.codevisor.dev/server/stable.json")
-      return Response.json({ version: stable })
-    throw new Error("Unexpected manifest URL")
+it("pins the harness chosen during prewarm and rejects another harness's credential", async () => {
+  const { world, manager, deps, request, signIn, feed } = await environment()
+  await signIn()
+  const harnessId = "claude-code"
+  const accountId = "shared-claude"
+  const credentialId = "claude-credential-id"
+  await signIn(accountId, 2, credentialId, harnessId)
+  const id = crypto.randomUUID()
+  feed.mockImplementationOnce(async () => {
+    await manager.chooseHarness(id, harnessId)
+    return managedFeed(alpha)
   })
-  vi.stubGlobal("fetch", feed)
-  const account = await deps.catalog.createAccount({
-    provider,
-    values: { apiKey: "dtn_secret" }
+
+  await manager.create({ ...request, id })
+  await world.settled()
+  expect(await deps.records.existing(id)).toMatchObject({
+    state: "ready",
+    runner: { harnessId, accountId }
   })
-  const profile = await deps.catalog.createProfile({
-    name: "Test profile",
-    provider,
-    accountId: account.id,
-    values: { size: "small" }
+  await expect(manager.chooseHarness(id, harnessId)).resolves.toMatchObject({ harnessId })
+  await expect(manager.chooseHarness(id, "codex")).rejects.toThrow("Claude Code")
+  await expect(
+    runnerCredential(deps.environment, accountId, credentialId, harnessId)
+  ).resolves.toMatchObject({ id: credentialId })
+  await expect(runnerCredential(deps.environment, accountId, credentialId)).rejects.toMatchObject({
+    status: 403
   })
-  const request = {
-    releaseChannel: "alpha" as const,
-    profileId: profile.id,
-    projectId: "project-1",
-    defersWorkspace: true,
-    harnessId: "codex",
-    repoUrl: "https://github.com/octocat/Hello-World.git"
-  }
-  const signIn = async (id = "shared-test", createdAt = 1, credentialId = "test-credential-id") => {
-    await deps.environment.replaceGitSignIns([{ host: "github.com", token: "test-git-token" }])
-    await deps.environment.merge("harness-shared-accounts", [
-      {
-        key: id,
-        value: {
-          harnessId: "codex",
-          id,
-          label: id,
-          createdAt,
-          credential: { id: credentialId, key: "a".repeat(43) }
-        },
-        timestamp: { wallMs: 1, counter: 0, deviceId: "mac" }
-      }
-    ])
-  }
-  return { world, manager, deps, request, signIn, feed }
-}
+})
 
 it("uses the app's default Codex account, then honors explicit changes only for new runners", async () => {
   const { world, manager, deps, request, signIn } = await environment()
@@ -205,58 +169,82 @@ it("ignores old runner checkpoint requests and never asks a runner to package fi
   expect(await store.archiveInfo(deps.userId, id)).toBeUndefined()
 })
 
-it("moves an archived runner and its chat key to another profile without a file archive", async () => {
-  const { world, manager, deps, request, signIn } = await environment({ id: "e2b" })
-  await signIn()
-  const { id } = await manager.create(request)
-  await world.settled()
-  const ready = await manager.claimWorkspace(id, "workspace")
-  const store = deps.services.store
-  const key = await store.secret(deps.userId, "runner-key", id)
-  const profile = await deps.catalog.createProfile({
-    name: "New placement",
-    provider: "e2b",
-    accountId: ready.accountId!,
-    values: {}
-  })
-  const restore = { projectId: request.projectId, profileId: profile.id, restoreFrom: id }
-  const exec = world.provider.exec
-  const calls = vi.spyOn(world.provider, "exec").mockImplementation(async (machine, command) => {
-    if (command.script.includes("--provision"))
+it.each(["codex", "claude-code"] as const)(
+  "moves an archived %s runner and its chat key to another profile without a file archive",
+  async (harnessId) => {
+    const { world, manager, deps, request, signIn } = await environment({ id: "e2b" })
+    await signIn("shared-original", 2, "original-credential-id", harnessId)
+    const { id } = await manager.create({ ...request, harnessId })
+    await world.settled()
+    const ready = await manager.claimWorkspace(id, "workspace")
+    const store = deps.services.store
+    const key = await store.secret(deps.userId, "runner-key", id)
+    const profile = await deps.catalog.createProfile({
+      name: "New placement",
+      provider: "e2b",
+      accountId: ready.accountId!,
+      values: {}
+    })
+    const restore = {
+      projectId: request.projectId,
+      profileId: profile.id,
+      restoreFrom: id,
+      harnessId: "codex"
+    }
+    const setups: Array<Awaited<ReturnType<typeof setupForRunner>>> = []
+    const exec = world.provider.exec
+    const calls = vi.spyOn(world.provider, "exec").mockImplementation(async (machine, command) => {
+      const result = await exec(machine, command)
+      if (!command.script.includes("--provision")) return result
       await expect(manager.create(restore)).rejects.toMatchObject({ status: 409 })
-    return exec(machine, command)
-  })
-  const archive = (device = ready.deviceId!, workspace = "workspace") =>
-    manager.archiveRunnerWorkspace(id, device, workspace)
-  await expect(archive("stale")).rejects.toMatchObject({ status: 403 })
-  await expect(archive(ready.deviceId, "other")).rejects.toMatchObject({ status: 403 })
-  await archive()
-  await world.settled()
-  await expect(archive()).rejects.toMatchObject({ status: 403 })
-  expect(await deps.records.existing(id)).toMatchObject({
-    state: "archived",
-    cloudRecovery: true,
-    hasSavedWork: false
-  })
-  world.joiningDevice = "replacement"
-  const fresh = await manager.create(restore)
-  await world.settled()
-  expect(await deps.records.existing(fresh.id)).toMatchObject({
-    state: "ready",
-    remoteProjectId: ready.remoteProjectId,
-    previousDeviceIds: [ready.deviceId]
-  })
-  expect(calls.mock.calls.some(([, command]) => command.script.includes("--saved-work"))).toBe(
-    false
-  )
-  expect(await store.workspaces.get(deps.userId, "workspace", fresh.id)).toMatchObject({
-    remoteProjectId: ready.remoteProjectId,
-    chatKey: key
-  })
-  expect(await store.archiveInfo(deps.userId, fresh.id)).toBeUndefined()
-  expect(await store.secret(deps.userId, "runner-key", fresh.id)).toBe(key)
-  expect(await store.secret(deps.userId, "runner-key", id)).toBeUndefined()
-})
+      const target = (await deps.records.list()).find((item) => item.restoreFrom === id)
+      setups.push(await setupForRunner(deps, target!.id, world.joiningDevice))
+      return result
+    })
+    const archive = (device = ready.deviceId!, workspace = "workspace") =>
+      manager.archiveRunnerWorkspace(id, device, workspace)
+    await expect(archive("stale")).rejects.toMatchObject({ status: 403 })
+    await expect(archive(ready.deviceId, "other")).rejects.toMatchObject({ status: 403 })
+    await archive()
+    await world.settled()
+    await expect(archive()).rejects.toMatchObject({ status: 403 })
+    expect(await deps.records.existing(id)).toMatchObject({
+      state: "archived",
+      cloudRecovery: true,
+      hasSavedWork: false
+    })
+    world.joiningDevice = "replacement"
+    await signIn("shared-new", 1, "new-credential-id", harnessId)
+    const fresh = await manager.create(restore)
+    await world.settled()
+    expect(await deps.records.existing(fresh.id)).toMatchObject({
+      state: "ready",
+      runner: { harnessId, accountId: "shared-original" },
+      remoteProjectId: ready.remoteProjectId,
+      previousDeviceIds: [ready.deviceId]
+    })
+    expect(setups).toMatchObject([
+      {
+        harnessId,
+        accountId: "shared-original",
+        credentialId: "original-credential-id",
+        chatKey: key
+      }
+    ])
+    expect(calls.mock.calls.some(([, command]) => command.script.includes("--saved-work"))).toBe(
+      false
+    )
+    expect(await store.workspaces.get(deps.userId, "workspace", fresh.id)).toMatchObject({
+      harnessId,
+      accountId: "shared-original",
+      remoteProjectId: ready.remoteProjectId,
+      chatKey: key
+    })
+    expect(await store.archiveInfo(deps.userId, fresh.id)).toBeUndefined()
+    expect(await store.secret(deps.userId, "runner-key", fresh.id)).toBe(key)
+    expect(await store.secret(deps.userId, "runner-key", id)).toBeUndefined()
+  }
+)
 
 it("restores existing device-sealed archives once without making another file backup", async () => {
   const { world, manager, deps, request, signIn } = await environment()
@@ -374,9 +362,7 @@ it.each([
       provider.images ? stable : undefined
     )
     const promoted = "0.1.121"
-    feed.mockResolvedValueOnce(
-      Response.json({ version: promoted, runnerArchiveBaseURL: base(promoted), runnerProtocol: 1 })
-    )
+    feed.mockResolvedValueOnce(managedFeed(promoted))
     const next = await manager.create({ ...request, releaseChannel: "stable" })
     await world.settled()
     expect(feed).toHaveBeenLastCalledWith(
@@ -400,7 +386,12 @@ it("updates a running runner in place, pins recovery to the verified release and
   const device = before.deviceId!
   const version = "0.1.121-alpha.3141"
   feed.mockImplementation(async () =>
-    Response.json({ version, runnerArchiveBaseURL: base(version), runnerProtocol: 1 })
+    Response.json({
+      version,
+      runnerArchiveBaseURL: base(version),
+      runnerProtocol: 1,
+      managedServer: true
+    })
   )
   const exec = vi.spyOn(world.provider, "exec")
   await expect(manager.updateRunner(id, "another-device", "alpha")).rejects.toMatchObject({

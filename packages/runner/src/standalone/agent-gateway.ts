@@ -16,20 +16,14 @@ import { Schema } from "effect"
 
 import { ensureAgentCheckout } from "./agent-checkout.js"
 import type { ChatBinding } from "./chat-bindings.js"
-import { codexAccount } from "./managed-project.js"
+import { codexAccount, ManagedToken } from "./managed-project.js"
 import { runnerTools, type ToolHost } from "./runner-tools.js"
 import type { sessionRequest } from "./session-routes.js"
 
-const decode = Schema.decodeUnknownSync(
-  Schema.Struct({
-    accountId: Schema.NonEmptyString,
-    cwd: Schema.NonEmptyString,
-    authMethod: Schema.optionalKey(Schema.Literal("apiKey")),
-    accessToken: Schema.NonEmptyString
-  })
-)
-
-const secret = () => randomBytes(32).toString("base64url")
+export interface ClaudeProject {
+  readonly accountId: string
+  readonly token: (rejected?: string) => Promise<typeof ManagedToken.Type>
+}
 
 interface Options {
   readonly machine?: ToolHost["machine"]
@@ -43,6 +37,7 @@ interface Options {
   readonly root: string
   readonly dataDir: string
   readonly install: () => Promise<void>
+  readonly installCodex?: () => Promise<void>
 }
 
 export const agentGateway = async ({
@@ -50,6 +45,7 @@ export const agentGateway = async ({
   root,
   dataDir,
   install,
+  installCodex,
   machine,
   cloud,
   local,
@@ -76,10 +72,11 @@ export const agentGateway = async ({
     dataDir
   )
   const callers = new Map<string, string>()
+  const probes = new Map<string, ClaudeProject["token"]>()
   const token = async (chatId: string, rejected?: string) =>
-    decode(await request(chatId, "claude-token", "", { rejected }))
+    decodeClaude(await request(chatId, "claude-token", "", { rejected }))
   const claude = makeClaudeGateway({
-    token,
+    token: (id, rejected) => probes.get(id)?.(rejected) ?? token(id, rejected),
     isSignedOut: (error) => error instanceof HttpFailure && [401, 403, 409].includes(error.status)
   })
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
@@ -124,11 +121,7 @@ export const agentGateway = async ({
     callers.set("Bearer " + bearerToken, chatId)
     return { name: "codevisor", url: baseUrl + "/mcp", bearerToken }
   }
-  const prepareClaude = async (
-    current: ReturnType<typeof decode>,
-    cwd: string,
-    ownerId: string
-  ) => {
+  const prepareClaude = async (current: typeof ClaudeToken.Type, cwd: string, ownerId: string) => {
     if (current.cwd !== cwd || !/^shared-[a-zA-Z0-9-]+$/.test(current.accountId))
       throw new HttpFailure(403, "That Claude agent isn't assigned to this checkout.")
     await install()
@@ -153,7 +146,7 @@ export const agentGateway = async ({
   const account = async (
     chatId: string,
     cwd: string,
-    assigned?: ReturnType<typeof decode>,
+    assigned?: typeof ClaudeToken.Type,
     ownerId = chatId
   ) => {
     const { bearer, context } = await prepareClaude(assigned ?? (await token(chatId)), cwd, ownerId)
@@ -164,24 +157,20 @@ export const agentGateway = async ({
   const inspectClaude = async <T>(
     cwd: string,
     sessionId: string | null,
-    inspect: (account: HarnessAccountContext) => Promise<T>
+    inspect: (account: HarnessAccountContext) => Promise<T>,
+    primary?: ClaudeProject
   ) => {
     if (!project) return undefined
+    const projectProbe = primary && cwd === root && sessionId === null
+    if (projectProbe) {
+      const current = { ...(await primary.token()), accountId: primary.accountId, cwd }
+      const prepared = await prepareClaude(current, cwd, project.id)
+      return inspectWithBearer(secret(), prepared, inspect, primary.token)
+    }
+
     const sessions = decodeSessions(await request(project.id, "navigation", ""))
-    const candidates = sessions.filter(
-      (s) =>
-        s.harnessId === "claude-code" &&
-        s.cwd === cwd &&
-        !s.isArchived &&
-        s.createdByAgentId &&
-        (sessionId === null || s.id.toLowerCase() === sessionId.toLowerCase())
-    )
-    const chat = candidates[0]
-    if (
-      !chat?.harnessAccountId ||
-      candidates.some((s) => s.harnessAccountId !== chat.harnessAccountId)
-    )
-      return undefined
+    const chat = claudeSession(sessions, cwd, sessionId, cwd === root ? primary : undefined)
+    if (!chat) return undefined
 
     const current = decodeAssignment(await request(chat.id, "agent-access", "", {}))
     if (
@@ -190,16 +179,23 @@ export const agentGateway = async ({
       current.accountId !== chat.harnessAccountId
     )
       throw new HttpFailure(403, "This chat assignment changed")
-    const { bearer, context } = await prepareClaude(
-      decode(current),
-      cwd,
-      current.worktreeOwnerId ?? chat.id
-    )
-    claude.register(chat.id, bearer)
+
+    const prepared = await prepareClaude(current, cwd, current.worktreeOwnerId ?? chat.id)
+    return inspectWithBearer(chat.id, prepared, inspect)
+  }
+  const inspectWithBearer = async <T>(
+    id: string,
+    { bearer, context }: Awaited<ReturnType<typeof prepareClaude>>,
+    inspect: (account: HarnessAccountContext) => Promise<T>,
+    projectToken?: ClaudeProject["token"]
+  ) => {
+    if (projectToken) probes.set(id, projectToken)
+    claude.register(id, bearer)
     try {
       return await inspect(context)
     } finally {
       claude.revoke(bearer)
+      probes.delete(id)
     }
   }
   const assignedAccount = async (
@@ -221,12 +217,12 @@ export const agentGateway = async ({
     const current = await access()
     if (current.kind === "root") return rootAccount()
     const owner = current.worktreeOwnerId ?? chatId
-    if (current.harnessId === "claude-code")
-      return account(chatId, binding.cwd, decode(current), owner)
+    if (current.harnessId === "claude-code") return account(chatId, binding.cwd, current, owner)
     await ensureAgentCheckout(root, owner, binding.cwd)
     const { accountId } = current
     if (!/^shared-[a-zA-Z0-9-]+$/.test(accountId))
       throw new HttpFailure(403, "Invalid subagent account")
+    await installCodex?.()
     let first = true
     return codexAccount(join(dataDir, "codex-agents", accountId), accountId, async (rejected) => {
       let credential: Awaited<ReturnType<typeof access>> = current
@@ -250,6 +246,7 @@ export const agentGateway = async ({
     close: async () => {
       for (const id of callers.values()) gateway.forget(id)
       callers.clear()
+      probes.clear()
       claude.close()
       server.close()
       server.closeAllConnections()
@@ -258,25 +255,67 @@ export const agentGateway = async ({
   }
 }
 
+const claudeSession = (
+  sessions: readonly SessionSummary[],
+  cwd: string,
+  sessionId: string | null,
+  primary?: ClaudeProject
+) => {
+  const candidates = sessions.filter(
+    (s) =>
+      s.harnessId === "claude-code" &&
+      s.cwd === cwd &&
+      !s.isArchived &&
+      (s.createdByAgentId || (primary && s.harnessAccountId === primary.accountId)) &&
+      (sessionId === null || s.id.toLowerCase() === sessionId.toLowerCase())
+  )
+  const chat = candidates[0]
+  if (
+    !chat?.harnessAccountId ||
+    candidates.some((s) => s.harnessAccountId !== chat.harnessAccountId)
+  )
+    return undefined
+  return chat
+}
+
+const secret = () => randomBytes(32).toString("base64url")
+
+const credentialDecoder = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) => {
+  const decode = Schema.decodeUnknownOption(schema)
+  return (value: unknown): S["Type"] => {
+    const result = decode(value)
+    if (result._tag === "None") throw new HttpFailure(502, "Invalid chat sign-in from Cloud")
+    return result.value
+  }
+}
+
 const decodeSessions = Schema.decodeUnknownSync(Schema.Array(SessionSummary))
+
+const ClaudeToken = Schema.Struct({
+  authMethod: ManagedToken.fields.authMethod,
+  accessToken: ManagedToken.fields.accessToken,
+  accountId: Schema.NonEmptyString,
+  cwd: Schema.NonEmptyString
+})
+const decodeClaude = credentialDecoder(ClaudeToken)
 
 const assignment = {
   cwd: Schema.NonEmptyString,
-  assignmentId: Schema.NonEmptyString,
-  harnessId: Schema.Literals(["codex", "claude-code"])
+  assignmentId: Schema.NonEmptyString
 }
-const decodeAssignment = Schema.decodeUnknownSync(
+const decodeAssignment = credentialDecoder(
   Schema.Union([
-    Schema.Struct({ ...assignment, kind: Schema.Literal("root") }),
     Schema.Struct({
       ...assignment,
+      kind: Schema.Literal("root"),
+      harnessId: Schema.Literal("codex")
+    }),
+    Schema.Struct({
+      ...assignment,
+      ...ManagedToken.fields,
       kind: Schema.Literal("agent"),
       worktreeOwnerId: Schema.optionalKey(Schema.String),
-      accountId: Schema.NonEmptyString,
-      accessToken: Schema.NonEmptyString,
-      organizationId: Schema.optionalKey(Schema.NonEmptyString),
-      planType: Schema.optionalKey(Schema.NonEmptyString),
-      authMethod: Schema.optionalKey(Schema.String)
+      accountId: Schema.NonEmptyString
     })
   ])
 )

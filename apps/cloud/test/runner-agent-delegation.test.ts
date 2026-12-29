@@ -1,4 +1,6 @@
-import { cloudChat } from "@codevisor/cloud-db/schema"
+import { SANDBOX_CONSENT_NEEDED } from "@codevisor/api"
+import { cloudChat, sandboxConsent, sandboxRecord } from "@codevisor/cloud-db/schema"
+import { sharedApiKey, sharedOAuthIdentity } from "@codevisor/harness-manager/sign-ins"
 import { eq } from "drizzle-orm"
 import { expect, it } from "vitest"
 import { z } from "zod"
@@ -9,6 +11,94 @@ import { agent, setupRunnerAgents, start } from "./runner-agent-test-support.js"
 
 const codex = { harnessId: "codex", account: "shared-codex", accessToken: "codex-token" } as const
 const startCodex = { ...start, harness: "codex" }
+const claude = {
+  harnessId: "claude-code",
+  accountId: sharedOAuthIdentity({ harnessId: "claude-code", subject: "tester" })
+} as const
+
+it("uses the workspace's Cloud Claude key even when the caller and default select another account", async () => {
+  const accessToken = "pinned-test-key"
+  const accountId = sharedOAuthIdentity(sharedApiKey("claude-code", accessToken))
+  const otherKey = "other-test-key"
+  const other = sharedOAuthIdentity(sharedApiKey("claude-code", otherKey))
+  const { parent, machine, saveClaudeKey, assignment } = await setupRunnerAgents({
+    harnessId: "claude-code",
+    accountId
+  })
+  await saveClaudeKey(otherKey)
+  expect((await parent.request("agent-access", {})).status).toBe(409)
+  await saveClaudeKey(accessToken)
+  await saveClaudeKey(otherKey)
+
+  const chat = sessionClient(machine)
+  const project = parent.project
+  const session = { ...parent.session, id: chat.id, harnessAccountId: other }
+  const opened = await chat.call("open", { session, project })
+  expect(opened).toMatchObject({
+    session: { id: chat.id, harnessId: "claude-code", harnessAccountId: accountId }
+  })
+  expect(opened).not.toHaveProperty("session.createdByAgentId")
+  await chat.call("config", { configId: "model", value: "sonnet" })
+  await chat.call("prompt", { text: "Hello" })
+  const { command } = await nextCommand(machine)
+  const { assignmentId } = z
+    .object({ type: z.literal("prompt"), assignmentId: z.uuid() })
+    .parse(command)
+  expect(await chat.call("controls")).toMatchObject({
+    start: {
+      commandId: assignmentId,
+      harnessId: "claude-code",
+      configSelections: { model: "sonnet" }
+    }
+  })
+  const token = { cwd: project.folderPath, accountId, accessToken, authMethod: "apiKey" }
+  expect(await chat.call("agent-access", {})).toEqual({
+    ...token,
+    kind: "agent",
+    harnessId: "claude-code",
+    assignmentId
+  })
+  expect(await chat.call("claude-token", {})).toEqual(token)
+
+  await testDb().delete(sandboxConsent).where(eq(sandboxConsent.userId, assignment.userId))
+  for (const route of ["agent-access", "claude-token"]) {
+    const denied = await chat.request(route, {})
+    expect(denied.status).toBe(409)
+    expect(await denied.json()).toMatchObject({ code: SANDBOX_CONSENT_NEEDED })
+  }
+})
+
+it("refuses a Claude credential sealed for a different account on the same harness", async () => {
+  const accountId = sharedOAuthIdentity({ harnessId: "claude-code", subject: "another-user" })
+  const { parent, signIn } = await setupRunnerAgents({ ...claude, accountId })
+  await signIn({ account: accountId })
+  expect((await parent.request("claude-token", {})).status).toBe(403)
+})
+
+it("checks the Claude root assignment when issuing tokens for it and its Codex child", async () => {
+  const { parent, machine, signIn, assignment } = await setupRunnerAgents(claude)
+  await signIn({ account: claude.accountId })
+  await signIn(codex)
+  const unassigned = sessionClient(machine)
+  const session = { ...parent.session, id: unassigned.id, harnessId: "codex" }
+  expect((await unassigned.request("open", { session, project: parent.project })).status).toBe(404)
+  const { agentId } = agent.parse(await parent.call("agents", startCodex))
+  const child = sessionClient(machine, agentId)
+  expect(await child.call("agent-access", {})).toMatchObject({
+    harnessId: "codex",
+    accountId: codex.account,
+    accessToken: codex.accessToken
+  })
+
+  const { record } = assignment
+  const runner = { ...record.runner, accountId: "shared-replacement" }
+  await testDb()
+    .update(sandboxRecord)
+    .set({ record: JSON.stringify({ ...record, runner }) })
+    .where(eq(sandboxRecord.id, record.id))
+  expect((await parent.request("claude-token", {})).status).toBe(403)
+  expect((await child.request("agent-access", {})).status).toBe(403)
+})
 
 it("uses a pinned Codex sign-in even when the child shares the root chat's checkout", async () => {
   const { parent, machine, signIn, workspaceId } = await setupRunnerAgents()

@@ -51,9 +51,11 @@ struct ComposerProjectMenu<MenuLabel: View>: View {
 
   var body: some View {
     Menu {
-      Section {
-        Button("Manage projects…", systemImage: "gearshape") {
-          showsProjectManagement = true
+      if environment.machines.chatMachine(for: serverId) != nil {
+        Section {
+          Button("Manage projects…", systemImage: "gearshape") {
+            showsProjectManagement = true
+          }
         }
       }
 
@@ -90,6 +92,10 @@ struct ComposerProjectMenu<MenuLabel: View>: View {
   }
 
   private func load() async {
+    guard environment.machines.chatMachine(for: serverId) != nil else {
+      isLoading = false
+      return
+    }
     isLoading = true
     hasLoadError = false
     let result = await environment.projectList.refreshFromServer(

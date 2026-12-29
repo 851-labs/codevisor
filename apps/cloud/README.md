@@ -143,8 +143,10 @@ Tart and Apple containers over its realtime connection.
   so rotating is adding a version. Generate an entry with
   `bun run --cwd apps/cloud sandbox:keygen` (pass a higher version to rotate).
   It's required on Fly: the Node cloud refuses to start without a valid one,
-  and the deploy stops before migrating if the Fly app doesn't have it. Locally
-  it's optional, and sandbox storage answers 503 without it.
+  and the deploy stops before migrating if the Fly app doesn't have it. The dev
+  launcher generates a private key under the worktree's Wrangler data directory
+  when no key is configured. Keep that file with the development database.
+  Running Cloud directly without a key disables sandbox storage.
 - **Create** runs in the cloud: the provider's sandbox, Codevisor installed with
   a cloud-minted invite, the machine environment copied in, the repository
   cloned and the agent started, all through the provider's exec API. The guest
@@ -153,7 +155,7 @@ Tart and Apple containers over its realtime connection.
   `{id, cloud: true}`, and the sandbox asks
   `POST /api/machine/sandbox-credentials/:id/token` for the current token. The
   cloud refreshes it under the same hub lease machines use.
-- **Managed Codex workspaces** have an account-scoped ID and a replaceable
+- **Managed Codex and Claude Code workspaces** have an account-scoped ID and a replaceable
   sandbox assignment. Cloud encrypts project metadata, the last reported
   Git branch and the chat key in its sandbox secret store. Managed runners
   can read legacy archives with a device handoff. Cloud rejects new runner

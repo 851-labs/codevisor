@@ -17,11 +17,12 @@ import type { CloudEnv } from "../../src/env.ts"
 import { cloudRealtimeSigner } from "../../src/realtime.ts"
 import type { StoredSandbox } from "../../src/sandboxes/records.ts"
 import { runnerPlugins } from "../../src/sandboxes/runner-plugins.ts"
+import type { CredentialReference } from "../../src/sandboxes/tokens.ts"
 import { fakeSandboxWorld } from "./sandbox-test-support.ts"
 
 const reference = { id: "fal-credential-0001", key: Buffer.alloc(32, 3).toString("base64url") }
 const endpoint = "https://mcp.fal.example/mcp"
-const tokenServer = "https://signin.fal.example"
+export const tokenServer = "https://signin.fal.example"
 const deviceId = "assigned-runner"
 const workspaceId = "workspace"
 const projectId = "runner-project"
@@ -132,7 +133,19 @@ export const setupPlugins = async (grant: Partial<SharedTokenBundle> = {}) => {
     return { ...access, userId: id }
   }
   const upstream = remoteMcp()
-  return { send, describe, write, place, consent, access, otherAccess, vault, upstream }
+  return {
+    send,
+    describe,
+    write,
+    place,
+    consent,
+    access,
+    otherAccess,
+    vault,
+    upstream,
+    env,
+    environment
+  }
 }
 
 const credentialHub = (userId: string, now: number, overrides: Partial<SharedTokenBundle>) => {
@@ -151,26 +164,39 @@ const credentialHub = (userId: string, now: number, overrides: Partial<SharedTok
     },
     now
   )
-  let sealed = sealSharedCredential(reference, { ...bundle, ...overrides })
+  const credentials = new Map<string, string>()
+  const path = (ref: CredentialReference) => accountPath(userId, "/credentials/" + ref.id)
+  const seed = (
+    grant: SharedTokenBundle,
+    ref = {
+      id: "plugin-credential-" + credentials.size,
+      key: Buffer.alloc(32, credentials.size).toString("base64url")
+    }
+  ) => {
+    credentials.set(path(ref), sealSharedCredential(ref, grant))
+    return ref
+  }
+  seed({ ...bundle, ...overrides }, reference)
   const actions: string[] = []
   const client = new RealtimeClient({
     baseUrl: "https://realtime.example",
     token: async () => "internal",
     transport: async (request) => {
-      const path = accountPath(userId, "/credentials/" + reference.id)
-      if (new URL(request.url).pathname !== path) return new Response(null, { status: 403 })
+      const target = new URL(request.url).pathname
+      if (!credentials.has(target)) return new Response(null, { status: 403 })
       const command = Schema.decodeUnknownSync(CredentialCommand)(await request.json())
       actions.push(command.action)
       if (command.action === "acquire" || command.action === "start")
         return Response.json({ status: "acquired" })
-      if (command.action === "commit") sealed = command.sealed
+      if (command.action === "commit") credentials.set(target, command.sealed)
       return Response.json({
         status: "ready",
-        credential: { generation: 1, sealed, revoked: false }
+        credential: { generation: 1, sealed: credentials.get(target), revoked: false }
       })
     }
   })
-  return { client, actions, read: () => openSharedCredential(reference, sealed) }
+  const read = (ref = reference) => openSharedCredential(ref, credentials.get(path(ref))!)
+  return { client, actions, seed, read }
 }
 
 const rpc = z.object({
@@ -190,6 +216,7 @@ const tools = [
 
 const remoteMcp = () => {
   const calls: Array<{ auth: string | null; team: string | null; params: unknown }> = []
+  const requests: Array<{ method: string; params: unknown }> = []
   const refresh: URLSearchParams[] = []
   const settings = { text: "model returned", reject: false }
   const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
@@ -206,6 +233,7 @@ const remoteMcp = () => {
     }
     if (request.method !== "POST") return new Response(null, { status: 405 })
     const { method, id, params } = rpc.parse(await request.json())
+    requests.push({ method, params })
     const base = { jsonrpc: "2.0", id }
     const result = (value: unknown) => Response.json({ ...base, result: value })
     if (method === "initialize")
@@ -216,6 +244,7 @@ const remoteMcp = () => {
       })
     if (method.startsWith("notifications/")) return new Response(null, { status: 202 })
     if (method === "tools/list") return result({ tools })
+    if (method === "events/list") return result({ events: [{ name: "model.updated" }] })
     if (method === "tools/call") {
       const auth = request.headers.get("authorization")
       calls.push({ auth, team: request.headers.get("x-team"), params })
@@ -232,5 +261,5 @@ const remoteMcp = () => {
   onTestFinished(() => {
     vi.unstubAllGlobals()
   })
-  return { calls, refresh, settings, fetchImpl }
+  return { calls, requests, refresh, settings, fetchImpl }
 }

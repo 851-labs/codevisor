@@ -1,3 +1,4 @@
+import { SANDBOX_STATEMENT_VERSION } from "@codevisor/api"
 import { runnerWorkspace, sandboxRecord } from "@codevisor/cloud-db/schema"
 import { sealSharedCredential } from "@codevisor/harness-manager/sign-ins"
 import { SELF } from "cloudflare:test"
@@ -5,6 +6,7 @@ import { expect, onTestFinished } from "vitest"
 import { z } from "zod"
 
 import { verifyMachineKey } from "../src/machine-keys.js"
+import type { RunnerHarness } from "../src/sandboxes/runner-setup.js"
 import { sessionClient } from "./chat-command-test-support.js"
 import {
   authed,
@@ -25,29 +27,45 @@ export const start = {
 }
 
 interface SignIn {
-  readonly harnessId?: "codex" | "claude-code"
+  readonly harnessId?: RunnerHarness
   readonly account?: string
   readonly accessToken?: string
   readonly createdAt?: number
-  readonly credentialHarness?: "codex" | "claude-code"
+  readonly credentialHarness?: RunnerHarness
 }
 
-export const setupRunnerAgents = async () => {
+interface RunnerPin {
+  readonly harnessId?: RunnerHarness
+  readonly accountId: string
+}
+
+const legacyRunner = { accountId: "codex-account" }
+
+export const setupRunnerAgents = async (pin: RunnerPin = legacyRunner) => {
   const token = await signUpUser()
   const machine = await connectMachine(token, "runner")
   onTestFinished(() => disconnect(token, machine.socket, "finished"))
-  const parent = sessionClient(machine)
-  const { session, project } = parent
+  const client = sessionClient(machine)
+  const session = { ...client.session, harnessId: pin.harnessId ?? "codex" }
+  const parent = { ...client, session }
+  const { project } = parent
   const workspaceId = session.workspaceId
-  await assignWorkspace(machine, workspaceId, project.id)
+  const assignment = await assignWorkspace(machine, workspaceId, project.id, pin)
   await parent.call("open", { session, project })
-  await put("/api/sandbox-consent", { statementVersion: 1 }, authed(token))
+  await put("/api/sandbox-consent", { statementVersion: SANDBOX_STATEMENT_VERSION }, authed(token))
 
   const signIn = (options: SignIn = {}) => shareSignIn(token, options)
-  return { parent, machine, signIn, workspaceId, token }
+  const saveClaudeKey = (apiKey: string) =>
+    put("/api/sandbox-environment/sign-ins/claude-code", { apiKey }, authed(token))
+  return { parent, machine, signIn, saveClaudeKey, workspaceId, token, assignment }
 }
 
-const assignWorkspace = async (machine: MachineSetup, workspaceId: string, projectId: string) => {
+export const assignWorkspace = async (
+  machine: MachineSetup,
+  workspaceId: string,
+  projectId: string,
+  pin: RunnerPin = legacyRunner
+) => {
   const owner = await verifyMachineKey(testEnv(), machine.apiKey)
   const userId = owner!.userId
   const sandboxId = crypto.randomUUID()
@@ -58,10 +76,10 @@ const assignWorkspace = async (machine: MachineSetup, workspaceId: string, proje
     state: "ready",
     provider: "daytona",
     projectId: "source",
-    createdAt: new Date().toISOString(),
+    createdAt: "2026-01-01T00:00:00Z",
     createdOn: "codevisor-cloud",
     workspaceId,
-    runner: { projectId, accountId: "codex-account", archiveBase: "base" }
+    runner: { projectId, ...pin, archiveBase: "base" }
   }
   await testDb()
     .insert(sandboxRecord)
@@ -69,6 +87,7 @@ const assignWorkspace = async (machine: MachineSetup, workspaceId: string, proje
   await testDb()
     .insert(runnerWorkspace)
     .values({ userId, id: workspaceId, sandboxId, keyVersion: 1, sealed: "unused" })
+  return { userId, record }
 }
 
 const shareSignIn = async (

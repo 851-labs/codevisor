@@ -16,9 +16,6 @@ import {
 } from "@codevisor/api"
 import { pendingQuestionFromRaw } from "@codevisor/chat-store"
 import { chatAddress, chatCipher, ChatKeyRejected } from "@codevisor/cloud-crypto/chat-cipher"
-import type { CloudQueries } from "@codevisor/cloud-db"
-import { cloudChatItem, cloudChatPrompt } from "@codevisor/cloud-db/schema"
-import { and, eq } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -30,7 +27,7 @@ import { runnerPlugins } from "../sandboxes/runner-plugins.js"
 import { sessionBody } from "./chat-body.js"
 import { sendCommand } from "./chat-command-routes.js"
 import { sessionDetails } from "./chat-details.js"
-import { sendChatPrompt } from "./chat-prompt-routes.js"
+import { acceptChatPrompt } from "./chat-prompt-routes.js"
 import { promptQueue } from "./chat-prompts.js"
 import { afterCommit, decodedKey } from "./chat-routes.js"
 import { changeQueue } from "./machine-queue.js"
@@ -45,6 +42,7 @@ import {
   sessionTranscript,
   type SessionAccess
 } from "./machine-session.js"
+import { managedChildEvents } from "./managed-child-events.js"
 import { promptAttachments } from "./prompt-attachments.js"
 import { assertOpenAgent } from "./runner-agent-archive.js"
 import {
@@ -108,6 +106,12 @@ machineSessionRoutes.post(`${sessionPath}/archive`, (c) =>
 machineSessionRoutes.post(`${sessionPath}/agents`, (c) =>
   respond(c, async (access) =>
     runnerAgents(c.env, c.req.raw, access, await c.req.json().catch(() => undefined))
+  )
+)
+
+machineSessionRoutes.post(`${sessionPath}/child-events`, (c) =>
+  respond(c, async (access) =>
+    managedChildEvents(c.env, access, await c.req.json().catch(() => undefined))
   )
 )
 
@@ -239,15 +243,7 @@ machineSessionRoutes.post(`${sessionPath}/open`, (c) =>
     })
     const { moved, response } = result
     if (moved)
-      await afterCommit(
-        c.env,
-        c.req.raw,
-        access,
-        access.cipher,
-        moved.revision,
-        moved.command,
-        moved.sealedKey
-      )
+      await afterCommit(c.env, c.req.raw, access, access.cipher, moved.revision, moved.command)
     return response
   })
 )
@@ -309,10 +305,8 @@ machineSessionRoutes.post(`${sessionPath}/config`, (c) =>
     return c.env.DB.transaction(async (tx) => {
       const { values, runnerStart, session } = await loadSession(tx, access, "update")
       assertOpenAgent(session)
-      if (
-        runnerStart.harnessId !== "codex" &&
-        !(runnerStart.harnessId === "claude-code" && values.session?.createdByAgentId)
-      )
+      const managedClaude = runnerStart.harnessId === "claude-code" && session.harnessAccountId
+      if (runnerStart.harnessId !== "codex" && !managedClaude)
         throw new SandboxFailure(422, "This chat does not support runner settings")
       const configSelections = { ...runnerStart.configSelections, [configId]: value }
       const updated = { ...values, runnerStart: { ...runnerStart, configSelections } }
@@ -339,26 +333,6 @@ machineSessionRoutes.post(`${sessionPath}/clear-plan-approval`, (c) =>
   )
 )
 
-const previousDelivery = async (
-  tx: CloudQueries,
-  chatId: string,
-  promptId: string
-): Promise<"queued" | "sent" | undefined> => {
-  const prompt = cloudChatPrompt
-  const [pending] = await tx
-    .select({ state: prompt.state })
-    .from(prompt)
-    .where(and(eq(prompt.chatId, chatId), eq(prompt.promptId, promptId)))
-  if (pending) return pending.state === "sent" ? "sent" : "queued"
-  const item = cloudChatItem
-  const [sent] = await tx
-    .select({ id: item.itemId })
-    .from(item)
-    .where(and(eq(item.chatId, chatId), eq(item.role, "user"), eq(item.messageId, promptId)))
-    .limit(1)
-  return sent ? "sent" : undefined
-}
-
 machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
   respond(c, async (access): Promise<PromptAcceptedResponse> => {
     const body = await bodyOf(c, PromptRequest)
@@ -377,10 +351,8 @@ machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
     const result = await c.env.DB.transaction(async (tx) => {
       const { chat, session } = await loadSession(tx, access, "update")
       assertOpenAgent(session)
-      const previous = await previousDelivery(tx, chatId, promptId)
-      if (previous) return { delivered: previous }
       const sent = await Effect.runPromise(
-        sendChatPrompt(
+        acceptChatPrompt(
           tx,
           cipher,
           chat,
@@ -394,18 +366,25 @@ machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
           body.delivery === "steer" ? c.req.query("steerTurn") : undefined
         )
       )
-      const delivered: "sent" | "queued" = sent.command?.promptId === promptId ? "sent" : "queued"
-      return { delivered, sent, steer: sent.steer }
+      return sent
     })
-    if (result.sent)
-      await afterCommit(c.env, c.req.raw, access, cipher, result.sent.revision, result.sent.command)
+    const rejected = await afterCommit(
+      c.env,
+      c.req.raw,
+      access,
+      cipher,
+      result.revision,
+      result.command,
+      true
+    )
+    const delivered = rejected === promptId ? "queued" : result.delivered
     return {
       accepted: true,
       sessionId: chatId,
-      delivered: result.delivered,
-      ...(result.delivered === "queued" ? { queueItemId: promptId } : {}),
+      delivered,
+      ...(delivered === "queued" ? { queueItemId: promptId } : {}),
       ...(result.steer ? { steer: result.steer } : {}),
-      ...(body.delivery === "steer" && result.delivered === "queued" && !result.steer
+      ...(body.delivery === "steer" && delivered === "queued" && !result.steer
         ? { steerDeclined: true }
         : {})
     }

@@ -26,10 +26,17 @@ extension CloudAccountClient {
 extension CloudAccountController {
   public var sandboxClient: CloudSandboxClient? {
     guard state.isSignedIn, storedToken != nil else { return nil }
-    return CloudSandboxClient { [client, weak self] method, path, body in
-      guard let token = await self?.storedToken else { throw CloudAccountClientError.missingToken }
+    return CloudSandboxClient { [client, weak self, authenticationRevision] method, path, body in
+      guard let token = await self?.sandboxToken(for: authenticationRevision) else {
+        throw CloudAccountClientError.missingToken
+      }
       return try await client.sandboxRequest(path: path, method: method, body: body, token: token)
     }
+  }
+
+  private func sandboxToken(for revision: UInt64) -> String? {
+    guard state.isSignedIn, revision == authenticationRevision else { return nil }
+    return storedToken
   }
 
   public var appDeviceIdentity: CloudAppDeviceIdentity? {

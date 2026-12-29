@@ -6,12 +6,7 @@ import {
   type ChatBatchOutcome
 } from "@codevisor/chat-core"
 import { fromBase64Url } from "@codevisor/cloud-crypto"
-import {
-  chatAddress,
-  chatCipher,
-  ChatKeyRejected,
-  type ChatCipher
-} from "@codevisor/cloud-crypto/chat-cipher"
+import { chatCipher, ChatKeyRejected, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
@@ -29,7 +24,10 @@ import { dispatchNextPrompt, type PromptCommand, type TurnState } from "./chat-p
 import { recoverChat } from "./chat-recovery.js"
 import { renderTouchedItems } from "./chat-render.js"
 import { cloudChatStore } from "./cloud-chat-store.js"
+import type { SessionAccess } from "./machine-session.js"
+import { deliverManagedChildEvents, mayNotifyParent } from "./managed-child-delivery.js"
 import { postgresChatRows, type PostgresChatRows } from "./postgres-chat-rows.js"
+import { deliverPrompt } from "./prompt-delivery.js"
 
 const isEventKind = Schema.is(EventKind)
 
@@ -58,6 +56,12 @@ type BatchResult =
   | { readonly status: "notYours" }
 
 type ChatRecordRow = typeof schema.cloudChat.$inferSelect
+
+interface ChatChange {
+  readonly revision: number
+  readonly command: PromptCommand | undefined
+  readonly retry?: boolean
+}
 
 const lockedChat = async (tx: CloudQueries, chatId: string, machine: AuthenticatedMachine) => {
   await tx
@@ -98,18 +102,37 @@ export const afterCommit = async (
   cipher: ChatCipher,
   revision: number,
   command: PromptCommand | undefined,
-  sealedKey?: string
+  retry = false
+) => {
+  const access = { ...chat, cipher }
+  const rejected = await publishChange(env, request, access, { revision, command, retry })
+  if (command) await notifyParent(env, request, access, revision)
+  return rejected
+}
+
+const notifyParent = async (
+  env: CloudEnv,
+  request: Request | undefined,
+  access: SessionAccess,
+  revision: number
 ): Promise<void> => {
-  const account = accountRealtime(env, chat.userId, request)
-  if (command !== undefined) {
-    const sealed = await cipher.seal(chatAddress(chat.chatId, "command"), JSON.stringify(command))
-    await account.queueChatCommand(chat.deviceId, {
-      chatId: chat.chatId,
-      sealed,
-      ...(sealedKey ? { sealedKey } : {})
-    })
-  }
-  await account.chatChanged(chat.chatId, revision).catch(() => undefined)
+  const delivery = await deliverManagedChildEvents(env, access, revision)
+  if (delivery)
+    await publishChange(env, request, { ...delivery.chat, cipher: access.cipher }, delivery)
+}
+
+const publishChange = async (
+  env: CloudEnv,
+  request: Request | undefined,
+  chat: SessionAccess,
+  { revision, command, retry }: ChatChange
+) => {
+  let rejected: string | undefined
+  if (command || retry) rejected = await deliverPrompt(env, request, chat)
+  await accountRealtime(env, chat.userId, request)
+    .chatChanged(chat.chatId, revision)
+    .catch(() => undefined)
+  return rejected
 }
 
 export const chatRoutes = new Hono<MachineEnv>()
@@ -184,16 +207,11 @@ chatRoutes.post(
       if (result.outcome.kind === "resend") {
         return c.json({ resendAfter: result.outcome.after }, 409)
       }
-      if (result.outcome.applied.length > 0 || result.command !== undefined) {
-        await afterCommit(
-          c.env,
-          c.req.raw,
-          { chatId, userId: machine.userId, deviceId: machine.deviceId },
-          cipher,
-          result.revision,
-          result.command
-        )
-      }
+      const access = { ...machine, chatId, cipher }
+      if (result.outcome.applied.length > 0 || result.command !== undefined)
+        await publishChange(c.env, c.req.raw, access, result)
+      if (result.command || batch.events.some(mayNotifyParent))
+        await notifyParent(c.env, c.req.raw, access, result.revision)
       return c.json({ through: result.outcome.through })
     } catch (cause) {
       if (cause instanceof ChatKeyRejected) return c.json({ error: cause.message }, 403)

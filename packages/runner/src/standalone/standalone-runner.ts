@@ -2,7 +2,13 @@ import { hostname } from "node:os"
 import { join } from "node:path"
 
 import type { ProviderFactory } from "@codevisor/agent-runtime"
-import { GATEWAY_CHANNEL_TYPE, FLEET_EXEC_TASK_PATH } from "@codevisor/api"
+import {
+  GATEWAY_CHANNEL_TYPE,
+  FLEET_EXEC_TASK_PATH,
+  type Project,
+  type HubInboxItem,
+  type InboxOAuthResult
+} from "@codevisor/api"
 import { execTaskFinishedMessage, fromMachine } from "@codevisor/chat-core/session-event-messages"
 import {
   requestOverGatewayChannel,
@@ -17,13 +23,12 @@ import {
   loadPeerKeyPins,
   prepareMachineTunnel
 } from "@codevisor/cloud-client/node-tunnel"
-import { makeMachineStatsSampler, serveMachineRoutes } from "@codevisor/machine-routes"
-import { makeFleet, type FleetCloud } from "@codevisor/mcp/gateway-core"
-import { readWindowsGpu } from "@codevisor/processes"
+import type { MachineSessionRoutes, ServedMachineRoutes } from "@codevisor/machine-routes"
+import { makeFleet, type FleetCloud, type SkillEntry } from "@codevisor/mcp/gateway-core"
 
 import { openEventJournal } from "../event-journal.js"
 import { makeEventDelivery } from "../runner-events.js"
-import type { RunnerHost } from "../runner-host.js"
+import type { RunnerHost, RunnerServices } from "../runner-host.js"
 import { machineServices } from "../runner-process.js"
 import { retireUnusedCheckout } from "./agent-checkout.js"
 import { agentGateway } from "./agent-gateway.js"
@@ -33,15 +38,17 @@ import { makeChatCommands } from "./chat-commands.js"
 import { chatInbox, runnerKeys } from "./chat-inbox.js"
 import { chatRecoveryClient } from "./chat-recovery.js"
 import { uploadChatEvents, type ChatUploads } from "./chat-uploads.js"
-import { claudeInstaller } from "./claude-install.js"
+import { claudeInstaller, codexInstaller } from "./claude-install.js"
 import { startManagedGit } from "./managed-git.js"
 import { managedProject } from "./managed-project.js"
+import { managedRequest } from "./managed-request.js"
 import { withRunnerArtifacts } from "./runner-artifacts.js"
 import { makeRunnerFiles } from "./runner-files.js"
 import { runnerGateway } from "./runner-gateway.js"
 import { withGeneratedImages } from "./runner-generated-images.js"
 import { runnerMachineTools } from "./runner-machine-tools.js"
-import { runnerPlugins, type PairedPluginCall } from "./runner-plugins.js"
+import type { ProjectNavigation } from "./runner-navigation.js"
+import { runnerPlugins, type LocalPluginSource } from "./runner-plugins.js"
 import { runnerShell } from "./runner-shell.js"
 import { runnerSkillRoutes } from "./runner-skill-routes.js"
 import { makeRunnerSkills } from "./runner-skills.js"
@@ -52,7 +59,38 @@ import {
   STANDALONE_CONFIG_FILE
 } from "./standalone-config.js"
 
+export interface ManagedMachine {
+  readonly machine: { id: string; name: string }
+  readonly dataDir: string
+  readonly services: RunnerServices
+  readonly project?: Project | undefined
+  readonly sandboxId?: string | undefined
+  readonly sessions: MachineSessionRoutes
+  readonly cwd: (id: string) => string | undefined
+  readonly secretKey: string
+  readonly ack: (ids: readonly string[], results: readonly InboxOAuthResult[]) => void
+  readonly refresh: () => Promise<void>
+  readonly state: () => MachineConnectionState | undefined
+  readonly fleet: FleetCloud
+  readonly serverUrl: string
+  readonly request: (
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ) => Promise<unknown>
+}
+export interface ManagedRoutes extends ServedMachineRoutes {
+  readonly projectNavigation: ProjectNavigation
+  readonly localPlugin: LocalPluginSource
+  readonly skills: () => Promise<ReadonlyArray<SkillEntry>>
+  readonly connected: () => Promise<void>
+  readonly receive: (frame: HubInboxItem) => void
+}
+export type ServeManagedMachine = (options: ManagedMachine) => Promise<ManagedRoutes>
+
 export interface StandaloneOptions {
+  readonly serve: ServeManagedMachine
   readonly dataDir: string
   readonly waitForConnection?: boolean
   readonly providerFactories?: ReadonlyArray<ProviderFactory>
@@ -96,8 +134,14 @@ export const startStandaloneRunner = async (
   const branches = project?.repoUrl ? syncProjectBranch(project, cloud, log) : undefined
   let connection: CloudMachineConnection | undefined
   const machine = { id: config.deviceId, name: device.name }
-  const machineStats = makeMachineStatsSampler({ readWindowsGpu })
-  const savedSkills = project && makeRunnerSkills(cloud, project.sandboxId)
+  const cloudSkills = project && makeRunnerSkills(cloud, project.sandboxId)
+  const savedSkills =
+    cloudSkills &&
+    (async (): Promise<SkillEntry[]> => {
+      const [saved, local] = await Promise.all([cloudSkills(), routes.skills()])
+      const names = new Set(local.map((entry) => entry.name))
+      return [...local, ...saved.filter((entry) => !names.has(entry.name))]
+    })
   const skillRoutes = savedSkills && runnerSkillRoutes(savedSkills)
   const fleetCloud: FleetCloud = {
     machines: () => connection?.machines(),
@@ -142,8 +186,8 @@ export const startStandaloneRunner = async (
         })
     }
   })
-  const plugins = (chatId: string, paired?: PairedPluginCall) =>
-    runnerPlugins(sessions.agentRequest, chatId, files, paired)
+  const plugins = (chatId: string) =>
+    runnerPlugins(sessions.agentRequest, chatId, files, routes.localPlugin)
 
   const machineTools =
     managed &&
@@ -172,7 +216,8 @@ export const startStandaloneRunner = async (
       request: (...args) => sessions.agentRequest(...args),
       root: project.folderPath,
       dataDir: options.dataDir,
-      install: claudeInstaller(services.runtime)
+      install: claudeInstaller(services.runtime),
+      installCodex: codexInstaller(services.runtime)
     }))
   const commands = makeChatCommands({
     sessionRequest: managed ? (...args) => sessions.agentRequest(...args) : undefined,
@@ -211,7 +256,8 @@ export const startStandaloneRunner = async (
     },
     services.runtime.steer ? commands.deliver : undefined,
     commands.retire,
-    managed ? commands : undefined
+    managed ? commands : undefined,
+    (snapshot) => routes.projectNavigation(snapshot)
   )
   const uploads: ChatUploads = uploadChatEvents({
     journal,
@@ -224,25 +270,31 @@ export const startStandaloneRunner = async (
       : sessions.post,
     log
   })
-  const routes = await serveMachineRoutes(
-    {
-      machineStats,
-      files: services.files,
-      checkouts: services.checkouts,
-      terminal: services.terminals,
-      sessionCwd: async (sessionId) => bindings.cwdOf(sessionId),
-      ownedBranch: async () => undefined
+  let state: MachineConnectionState | undefined
+  const routes: ManagedRoutes = await options.serve({
+    machine,
+    dataDir: options.dataDir,
+    services,
+    project: managed?.project,
+    sandboxId: project?.sandboxId,
+    cwd: (id) => bindings.cwdOf(id),
+    secretKey: config.secretKey,
+    ack: (ids, results) => connection?.ackInboxItems(ids, results),
+    refresh: async () => {
+      await sessions.refreshNavigation?.()
     },
-    files
-      ? {
-          ...sessions,
-          request: async (req, res, url) =>
-            (await files.request(req, res, url)) ||
-            (await skillRoutes?.(req, res, url)) ||
-            sessions.request(req, res, url)
-        }
-      : sessions
-  )
+    state: () => state,
+    fleet: fleetCloud,
+    serverUrl: config.serverUrl,
+    request: managedRequest(endpoints.api, config.apiKey),
+    sessions: {
+      ...sessions,
+      request: async (req, res, url) =>
+        (await files?.request(req, res, url)) ||
+        (await skillRoutes?.(req, res, url)) ||
+        sessions.request(req, res, url)
+    }
+  })
   const credentialsPath = join(options.dataDir, STANDALONE_CONFIG_FILE)
   const peerKeyPins = await loadPeerKeyPins({ credentialsPath, log })
   const channelHandlers = machineChannelHandlers(routes.baseUrl, log)
@@ -301,12 +353,17 @@ export const startStandaloneRunner = async (
         }
       : {}),
     onInboxItem: (item) => {
+      if (item.kind !== "chat-command") return routes.receive(item)
       void recovered.then(() => inbox(item))
     },
-    onStateChange: (state) => {
+    onStateChange: (next) => {
+      state = next
       log(`Cloud connection: ${state}`)
       options.onState?.(state)
-      if (state === "connected") connected.resolve()
+      if (state === "connected") {
+        connected.resolve()
+        void routes.connected().catch(() => log("Could not refresh plugin configuration"))
+      }
     }
   })
   connection.start()

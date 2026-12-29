@@ -168,6 +168,8 @@ export interface CloudServerControl {
 }
 
 export interface CodevisorServerServices {
+  readonly cloudSessions?: import("@codevisor/machine-routes").MachineSessionRoutes
+  readonly sessionCwd?: (sessionId: string) => string | undefined
   readonly db: CodevisorDatabaseService
   readonly attachments: AttachmentStore
   readonly agents: AgentRuntimeService

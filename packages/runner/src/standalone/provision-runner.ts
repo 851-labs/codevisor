@@ -75,6 +75,7 @@ export const provisionRunner = async (
       name: setup.projectName,
       createdAt: setup.createdAt,
       folderPath,
+      harnessId: setup.harnessId ?? "codex",
       accountId: setup.accountId,
       credentialId: setup.credentialId,
       ...(setup.repoUrl ? { repoUrl: setup.repoUrl } : {})

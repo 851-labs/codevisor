@@ -28,6 +28,7 @@ extension NewChatView {
       if let plan = controller.sandboxSignInPlan { return holdsSandboxSend(plan, controller: controller) }
       guard controller.project.isRunTargetPlaceholder else { return false }
       controller.projectClone = nil
+      if controller.stageSandboxProject(pendingSetupGroup) { return false }
       guard let group = pendingSetupGroup else { return false }
       return interceptSetupSend(group, controller: controller)
     }

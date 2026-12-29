@@ -178,8 +178,14 @@ const failure = (cause: unknown): never => {
   throw cause
 }
 
-const cloudList = async (cloud: CloudExchange, path: string): Promise<unknown> =>
-  (await cloud.exchange("GET", path).catch(() => undefined))?.body
+const cloudList = async (cloud: CloudExchange, path: string): Promise<unknown> => {
+  try {
+    return (await cloud.exchange("GET", path)).body
+  } catch (cause) {
+    if (cause instanceof HttpFailure) throw cause
+    return undefined
+  }
+}
 
 const fieldOf = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 

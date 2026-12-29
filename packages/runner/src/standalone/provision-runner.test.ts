@@ -160,10 +160,12 @@ it("provisions a private project and gets Codex tokens on demand", async () => {
   const dataDir = join(home, "data")
   await provisionRunner(dataDir, enroll, cloud({ ...setup, gitToken: "temporary-token" }), home)
   const config = readStandaloneConfig(dataDir)
+  expect(config.project?.harnessId).toBe("codex")
   const path = join(dataDir, "runner.json")
   expect(statSync(path).mode & 0o777).toBe(0o600)
   expect(readFileSync(path, "utf8")).not.toMatch(/temporary-token|single-use-invitation/)
-  const project = { ...config.project!, repoUrl: "https://github.com/Acme/Hello-World.git" }
+  const { harnessId: _legacy, ...legacy } = config.project!
+  const project = { ...legacy, repoUrl: "https://github.com/Acme/Hello-World.git" }
   expect(statSync(project.folderPath).isDirectory()).toBe(true)
   const requested: Array<RequestInit["body"]> = []
   const managed = managedProject(
@@ -209,6 +211,21 @@ it("provisions a private project and gets Codex tokens on demand", async () => {
   await expect(managed.account({ cwd: project.folderPath, harnessId: "other" })).rejects.toThrow(
     "sandbox"
   )
+})
+
+it("keeps the primary Claude Code sign-in and rejects unknown harnesses before checkout", async () => {
+  const home = directory()
+  await expect(
+    provisionRunner(home, enroll, cloud({ ...setup, harnessId: "unknown" }), home)
+  ).rejects.toThrow("Invalid runner setup")
+
+  const harnessId = "claude-code"
+  await provisionRunner(home, enroll, cloud({ ...setup, harnessId }), home)
+  expect(readStandaloneConfig(home).project).toMatchObject({
+    harnessId,
+    accountId: setup.accountId,
+    credentialId: setup.credentialId
+  })
 })
 
 it("rejects malformed keys and Git remotes outside GitHub before checkout", async () => {

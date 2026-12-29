@@ -80,15 +80,18 @@ export const runnerAgents = async (
     if (input.action === "status") return { response: await runnerAgentStatus(tx, child) }
     return sendToChild(tx, access, child, input.prompt)
   })
-  if ("sent" in result)
-    await afterCommit(
+  if ("sent" in result) {
+    const rejected = await afterCommit(
       env,
       request,
       result.chat,
       access.cipher,
       result.sent.revision,
-      result.sent.command
+      result.sent.command,
+      true
     )
+    if (rejected) return { ...result.response, delivered: "queued" }
+  }
   return result.response
 }
 

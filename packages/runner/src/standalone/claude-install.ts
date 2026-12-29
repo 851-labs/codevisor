@@ -15,29 +15,37 @@ const install = async (command: string) => {
 
 type Runtime = Pick<AgentRuntimeService, "catalog" | "discoverHarnesses" | "refreshEnvironment">
 
-const ready = async (runtime: Runtime) =>
+type Harness = "claude-code" | "codex"
+
+const ready = async (runtime: Runtime, id: Harness) =>
   (await Effect.runPromise(runtime.discoverHarnesses)).some(
-    (harness) => harness.id === "claude-code" && harness.readiness.state === "ready"
+    (harness) => harness.id === id && harness.readiness.state === "ready"
   )
 
-const prepare = async (runtime: Runtime, run: typeof install) => {
-  if (await ready(runtime)) return
-  const definition = runtime.catalog.find((item) => item.id === "claude-code")
+const prepare = async (runtime: Runtime, run: typeof install, id: Harness) => {
+  if (await ready(runtime, id)) return
+  const definition = runtime.catalog.find((item) => item.id === id)
   const method = definition?.installMethods?.find((item) => item.kind === "curl")
-  if (!method?.command) throw new HttpFailure(422, "Claude Code isn't available on this runner.")
+  if (!method?.command) throw new HttpFailure(422, "Harness isn't available on this runner.")
   await run(method.command)
   await Effect.runPromise(runtime.refreshEnvironment)
-  if (!(await ready(runtime))) throw new Error("Claude Code isn't on PATH")
+  if (!(await ready(runtime, id))) throw new Error("Harness isn't on PATH")
 }
 
-export const claudeInstaller = (runtime: Runtime, run = install) => {
+export const claudeInstaller = (runtime: Runtime, run = install) =>
+  harnessInstaller(runtime, "claude-code", run)
+export const codexInstaller = (runtime: Runtime, run = install) =>
+  harnessInstaller(runtime, "codex", run)
+
+const harnessInstaller = (runtime: Runtime, id: Harness, run: typeof install) => {
+  const name = id === "codex" ? "Codex" : "Claude Code"
   let pending: Promise<void> | undefined
   return () => {
-    pending ??= prepare(runtime, run).catch(() => {
+    pending ??= prepare(runtime, run, id).catch(() => {
       pending = undefined
       throw new HttpFailure(
         503,
-        "Couldn't install Claude Code in this sandbox. Check its network connection and try again."
+        `Couldn't install ${name} in this sandbox. Check its network connection and try again.`
       )
     })
     return pending

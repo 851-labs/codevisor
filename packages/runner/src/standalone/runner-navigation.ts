@@ -111,7 +111,13 @@ const chatPanes = (
       updatedAt: session.updatedAt
     }))
 
-export const runnerNavigation = (project: Project, load: () => Promise<unknown>) => {
+export type ProjectNavigation = (snapshot: NavigationSnapshot) => Promise<NavigationSnapshot>
+
+export const runnerNavigation = (
+  project: Project,
+  load: () => Promise<unknown>,
+  projectNavigation?: ProjectNavigation
+) => {
   let current: NavigationSnapshot | undefined
   let lastEntries: string | undefined
   let reading: Promise<NavigationSnapshot> | undefined
@@ -133,11 +139,14 @@ export const runnerNavigation = (project: Project, load: () => Promise<unknown>)
   }
   const refresh = async () => {
     const sessions = decode(await load())
-    const entries = JSON.stringify(sessions)
+    const source = snapshotFor(project, sessions, 0)
+    let snapshot = source
+    if (projectNavigation) snapshot = await projectNavigation(source)
+    const entries = JSON.stringify(snapshot)
     if (current && entries === lastEntries) return current
     lastEntries = entries
     const previous = current
-    current = snapshotFor(project, sessions, Math.max(Date.now(), (previous?.eventCursor ?? 0) + 1))
+    current = { ...snapshot, eventCursor: Math.max(Date.now(), (previous?.eventCursor ?? 0) + 1) }
     if (!listeners.size) return current
     const deleted: Array<NavigationDelta["deleted"][number]> = []
     const remaining = new Set(sessions.map((session) => session.id))
@@ -228,5 +237,5 @@ export const runnerNavigation = (project: Project, load: () => Promise<unknown>)
         return undefined
     }
   }
-  return { changed, shellEvents, discover }
+  return { changed, shellEvents, discover, read }
 }
