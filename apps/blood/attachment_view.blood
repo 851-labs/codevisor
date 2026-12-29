@@ -23,11 +23,13 @@ fn minimum_strip(s: State, field: Prompt, target: Option<u64>) -> f32 {
     if attachment_height(s, field, target) > 0.0 { 24.0 } else { 0.0 }
 }
 
+fn attached_text_width(width: f32) -> f32 { width - 30.0 }
+
 fn attached_layout(s: State, mut v: ui.View<Msg>, target: Option<u64>, width: f32, room: f32) -> DraftLayout {
     let p = launch_field(s, target)
     let strip = std.num.min(attachment_height(s, p, target), std.num.max(20.0, room - 4.0))
     let needed = if strip > 0.0 { strip + 4.0 } else { 0.0 }
-    let result = draft_layout(mut v, p, width - 30.0, room - needed)
+    let result = draft_layout(mut v, p, attached_text_width(width), room - needed)
     result.target = target
     result.strip = strip
     result.width = width

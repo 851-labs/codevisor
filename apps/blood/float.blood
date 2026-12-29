@@ -74,17 +74,18 @@ fn float_action(mut s: State, action: TileAction, mut cmds: ui.Cmds<Msg>) {
             close_document(mut s, workspace, route, mut cmds)
             return
         }
+        if action != .FloatPreview && action != .Dock { return }
+        if !active && !focus_other(mut s, true) { return }
         if action == .FloatPreview {
-            if !active && !focus_other(mut s, true) { return }
             let route = s.reader.wanted.clone()
             toggle_preview(mut s, route)
-        } else if action == .Dock {
+        } else {
             let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
             pair.floating = .None
             pair.drag = .None
             s.split = .Some(move pair)
             record_split(mut s)
-        } else { return }
+        }
     }
     s.focus_launch = .Some(s.generation)
     focus_opened(mut s, mut cmds)

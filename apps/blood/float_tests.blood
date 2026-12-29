@@ -179,7 +179,7 @@ test "the primary chat stays docked and a floating companion retains the draft a
     assert s.reader.wanted == "main" && s.focus_launch is .None && s.reader.refresh
     let last = s.generation
     tile(mut s, last, .Dock, mut cmds)
-    assert s.split is .Some(restored) && restored.axis == .Down && !restored.second &&
+    assert s.split is .Some(restored) && restored.axis == .Down && restored.second &&
         restored.fraction == 0.41 && restored.floating is .None
     assert s.layouts.len() == 1 && s.layouts[0].floating is .None
 }

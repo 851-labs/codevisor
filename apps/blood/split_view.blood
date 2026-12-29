@@ -141,7 +141,7 @@ priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View
     }
     if glass {
         if active { shield_chat(mut v, generation) }
-        else { peer_wheels(mut v, generation, tab) }
+        else { glass_peer_input(mut v, generation, tab, false) }
     }
 }
 
@@ -176,7 +176,10 @@ fn peer_source(s: State, pair: PanePair, reply: Reply) -> Option<u64> {
 priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui.View<Msg>, glass: bool = false) {
     let generation = s.generation
     v.stack("body", ui.Box { h: .Fill }) { mut v =>
-        v.scope("display", |move _: Msg| -> Msg { .Tile { generation, action: .Switch } }) { mut v =>
+        v.scope("display", |move message: Msg| -> Msg {
+            if message is .PanFence { pan } { return .PanFence { pan } }
+            .Tile { generation, action: .Switch }
+        }) { mut v =>
             if pair.peer.blank is .Some(picker) {
                 tab_page(s, picker, width, true, mut v)
             } else if tab.kind == "side" && pane_draft(s, tab.id) is .Some(k) {
@@ -211,7 +214,13 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
             v.on_click(.Tile { generation, action: .Switch })
             v.describe_click_label("Focus ${tab.title}")
         }
-        if glass { peer_wheels(mut v, generation, tab) }
+        if glass { glass_peer_input(mut v, generation, tab, true) }
+        else if tab.kind == "chat" {
+            v.on_drag(|event| {
+                if event.kind != .Start { return .None }
+                .Some(.Tile { generation, action: .Press { x: event.x, y: event.y } })
+            })
+        }
     }
 }
 

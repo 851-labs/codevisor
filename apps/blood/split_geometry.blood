@@ -77,7 +77,8 @@ priv fn split_line(axis: SplitAxis, inset: f32, color: u32, edge: Option<f32>, m
 }
 
 priv fn SplitGrip.controls(grip: SplitGrip, mut v: ui.View<Msg>) {
-    let hit = grip.axis.band(SPLIT_HIT)
+    let style = v.style(ui.Style { overlay: true, blocks_input: false })
+    let hit = grip.axis.band(SPLIT_HIT).with_style(style)
     let length_key = std.f32.to_bits(grip.size.content).to_u64()
     if grip.axis == .Across {
         v.col_at("across", length_key, hit) { mut v =>

@@ -5,8 +5,20 @@ fn poll_editor_inputs(
     mut scene: ui.Scene<Msg>, mut state: State,
     on: |mut State, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
 ) -> bool needs { ui.WindowHost } {
-    let split_events = !scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some
-    poll_composer(mut window, wait_ms, mut events, mut scene, mut state, draw, on, retain_prompt_selection, split_events, mark_prompt)
+    let split_events = state.split is .Some || !scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some
+    poll_composer(mut window, wait_ms, mut events, mut scene, mut state, draw, on, after_prompt_input, split_events, mark_prompt)
+}
+
+priv fn after_prompt_input(mut s: State, mut scene: ui.Scene<Msg>, kind: u32) {
+    if kind == ui.engine.EV_DOWN {
+        if s.pane_press is .Some {
+            let content = draft_content(s.active_draft)
+            let _ = restore_pane_caret(mut s, mut scene, content)
+        }
+        return
+    }
+    let clicked = kind == ui.engine.EV_UP && over_focused_field(scene)
+    let _ = retain_prompt_selection(mut s, mut scene, clicked)
 }
 
 priv fn mark_prompt(mut s: State, marked: bool) {
@@ -19,7 +31,7 @@ fn poll_composer<A>(
     mut scene: ui.Scene<Msg>, mut app: A,
     draw: |A, mut ui.View<Msg>| -> () from { draw },
     dispatch: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, dispatch },
-    retain: |mut A, mut ui.Scene<Msg>, bool| -> bool, split_events: bool, mark: |mut A, bool| -> (),
+    after: |mut A, mut ui.Scene<Msg>, u32| -> (), split_events: bool, mark: |mut A, bool| -> (),
 ) -> bool needs { ui.WindowHost } {
     if !split_events {
         return window.poll_inputs_with(wait_ms, mut events, mut scene, mut app, ui.OutlineText {}, draw, dispatch)
@@ -34,9 +46,8 @@ fn poll_composer<A>(
         if !alive { return false }
         let kind = next[0].kind
         if kind == 0u32 { break }
-        if kind == ui.engine.EV_UP || kind == ui.engine.EV_KEY {
-            let clicked = kind == ui.engine.EV_UP && over_focused_field(scene)
-            let _ = retain(mut app, mut scene, clicked)
+        if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP || kind == ui.engine.EV_KEY {
+            after(mut app, mut scene, kind)
         }
     }
     true

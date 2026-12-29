@@ -1,0 +1,145 @@
+namespace codevisor
+
+priv fn layered_pair(axis: SplitAxis, lines: u64 = 1) -> ComposerSample {
+    let s = picker_workspace()
+    s.sidebar = false
+    s.reader.reply = .Some(grip_chat("home", lines))
+    let placement = if axis == .Across { TabPlacement.Right } else { TabPlacement.Below }
+    assert add_new_tab(mut s, placement)
+    pick_visible(mut s, "Open Chat")
+    pick_visible(mut s, "Side discussion")
+    s.reader.reply = .Some(grip_chat("side", lines))
+    assert chat_top(s) == PANE_HEADER
+    assert s.split is .Some(open) && tile_has_chat(s, open.peer)
+
+    let app = ComposerSample { state: move s, scene: ui.Scene.new<Msg>(1281.0, 821.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    move app
+}
+
+priv fn grip_chat(route: str, count: u64) -> Reply {
+    let lines = Vec.new<Line>()
+    for i in 0..count { lines.push(Line { user: true, text: "Question ${i}" }) }
+    Reply { route: route.clone(), ok: true, lines: move lines }
+}
+
+priv fn ComposerSample.divider(app: ComposerSample) -> ui.Rect {
+    let center = content_id().child("main").child("center")
+    let grip = center.child("split-grip").index(app.state.generation)
+    app.rect(grip.child("rule").child("line"))
+}
+
+priv fn ComposerSample.drag_divider(mut app: ComposerSample, axis: SplitAxis, offset: f32) {
+    let line = app.divider()
+    let across = axis == .Across
+    let x = line.x + line.w * 0.5 + (if across { offset } else { 0.0 })
+    let y = line.y + line.h * 0.5 + (if across { 0.0 } else { offset })
+    let generation = app.state.generation
+    let selected = app.state.reader.wanted.clone()
+    app.input(.Move { x, y })
+    let grip = app.scene.hovered()
+    assert app.scene.a11y.speak(grip).contains("Move divider")
+    assert app.scene.pick(.Control, x, y) is .Some(hit) && hit.target.owner.key == grip.bits
+    app.input(.Down { x, y })
+    assert app.scene.is_dragging() && app.scene.drag_id() == grip
+
+    let dx = if across { 32.0f32 } else { 0.0 }
+    let dy = if across { 0.0f32 } else { 32.0 }
+    app.input(.Move { x: x + dx, y: y + dy })
+    assert app.divider() == line.offset(dx, dy)
+    app.input(.Up { x, y })
+    assert !app.scene.is_dragging() && app.divider() == line
+    assert app.state.generation == generation && app.state.reader.wanted == selected
+}
+
+test "the 13pt divider captures drags between layered chats and leaves the next point to the pane" {
+    for axis in [SplitAxis.Down, .Across] {
+        let app = layered_pair(axis)
+        for offset in [0.0f32, -3.0, 3.0, -6.0, 6.0] {
+            app.drag_divider(axis, offset)
+        }
+
+        let line = app.divider()
+        let x = line.x + line.w * 0.5 - (if axis == .Across { 7.0 } else { 0.0 })
+        let y = line.y + line.h * 0.5 - (if axis == .Down { 7.0 } else { 0.0 })
+        app.input(.Down { x, y })
+        assert !app.scene.is_dragging()
+        app.input(.Up { x, y })
+        assert app.state.reader.wanted == "home"
+        app.drag_divider(axis, -3.0)
+        app.drag_divider(axis, 3.0)
+    }
+}
+
+test "the grip captures either side of a file and a layered chat without switching panes" {
+    for axis in [SplitAxis.Down, .Across] {
+        let app = tiled_chat(axis, true)
+        for offset in [0.0f32, -3.0, 3.0] { app.drag_divider(axis, offset) }
+    }
+}
+
+test "wheels within the horizontal grip scroll only the chat under the pointer" {
+    let app = layered_pair(.Down, 20)
+    let reading = Reading {}
+    app.follow_split(mut reading)
+    let peer = peer_id().child("chat").child("history-home")
+    let active = history_id("side")
+    let top = app.scene.scroll_of(peer)
+    let bottom = app.scene.scroll_of(active)
+    assert top > 48.0 && bottom > 48.0
+    let line = app.divider()
+    let x = line.x + line.w * 0.5
+    let y = line.y + 0.5
+    app.input(.Wheel { x, y: y - 3.0, dy: -48.0, precise: true })
+    app.follow_split(mut reading)
+    assert app.scene.scroll_of(peer) == top - 48.0 && app.scene.scroll_of(active) == bottom
+    app.input(.Wheel { x, y: y + 3.0, dy: -48.0, precise: true })
+    app.follow_split(mut reading)
+    assert app.scene.scroll_of(peer) == top - 48.0 && app.scene.scroll_of(active) == bottom - 48.0
+    assert app.divider() == line && app.state.reader.wanted == "side"
+}
+
+priv fn ComposerSample.press_covered_divider(mut app: ComposerSample, x: f32) {
+    let line = app.divider()
+    let y = line.y + 0.5
+    assert line.contains(x, y)
+    app.input(.Move { x, y })
+    assert !app.scene.a11y.speak(app.scene.hovered()).contains("Move divider")
+    app.input(.Down { x, y })
+    assert !app.scene.is_dragging()
+    app.input(.Up { x, y })
+    assert app.divider() == line
+}
+
+test "the modal sheet and floating menus take presses over the divider" {
+    let app = layered_pair(.Down)
+    app.state.menu = .Updates
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    app.press_covered_divider(40.0)
+    assert app.state.menu == .Updates
+    app.input(.Key { key: .Escape })
+
+    app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    assert app.state.menu == .Commands
+    app.press_covered_divider(40.0)
+    assert app.state.menu == .Closed
+
+    let actions = pane_menu_anchor(app.state)
+    app.click(actions)
+    assert app.state.menu == .Pane
+    app.press_covered_divider(40.0)
+    assert app.state.menu == .Closed
+}
+
+test "the sidebar drawer dismisses over the live grip without starting a resize" {
+    let app = layered_pair(.Down)
+    resize_panels(mut app.state, 620.0)
+    app.input(.Resize { width: 620.0, height: 821.0 })
+    app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } })
+    assert app.state.drawer == .Sidebar
+    app.press_covered_divider(500.0)
+    assert app.state.drawer == .Closed
+    app.drag_divider(.Down, 0.0)
+}

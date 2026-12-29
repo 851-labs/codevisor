@@ -1,0 +1,71 @@
+namespace codevisor
+
+test "panning a floating peer fence keeps the file selected and its editor focused" {
+    let app = peer_pan_scene(true)
+    let leaf = pane_group_id().child("peer").child("leaf")
+    assert app.scene.rect_of(leaf.child("floating")) is .Some
+
+    app.pan_peer_fence()
+    assert app.state.fence_offsets.len() == 1
+    assert app.state.fence_offsets[0].offset == 40.0
+}
+
+test "tiled peer chat glass absorbs horizontal motion over a fence without taking focus" {
+    let app = peer_pan_scene(false)
+    let tile = pane_group_id().child("peer")
+    assert app.rect(peer_pan_history()) == app.rect(tile)
+    assert app.rect(tile.child("leaf").child("bar")).h == PANE_HEADER
+
+    app.pan_peer_fence()
+    assert app.state.fence_offsets.is_empty() && app.state.peer_wheel is .None
+
+    app.pan_peer_fence(12.0)
+    assert app.state.fence_offsets.is_empty()
+    assert app.state.peer_wheel is .Some(wheel) && wheel.dy == 12.0
+}
+
+priv fn peer_pan_scene(floating: bool) -> ComposerSample {
+    let chat = Tab { id: "chat", title: "Review", folder: "tree:0" }
+    let file = Tab { id: "file:notes", kind: "file", title: "Notes", folder: "tree:0" }
+    let workspace = Workspace { id: "w", name: "Work", project: "Tests", tabs: [move chat, move file] }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move workspace] } }
+    let wide = std.text.repeat("output ", 40)
+    let answer = Line { user: false, text: "~~~\n${wide}\n~~~" }
+    let page = Reply { route: "chat", ok: true, ticket: "ready", lines: [move answer] }
+    assert place_page(mut s, page)
+    let frame = Frame { navigation: Navigation {}, page: .Some(move page) }
+    assert install_frame_split(mut s, frame, versioned_reply("Notes"))
+    if floating { assert float_selected(mut s) }
+    assert focus_other(mut s, false)
+
+    let app = ComposerSample { state: move s, scene: ui.Scene.new<Msg>(1100.0, 640.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    let editor = source_editor_id(app.state).child("input")
+    app.input(.Focus { id: editor })
+    move app
+}
+
+priv fn peer_pan_history() -> ui.Id {
+    peer_id().child("chat").child("history-chat")
+}
+
+priv fn ComposerSample.pan_peer_fence(mut app: ComposerSample, dy: f32 = 0.0) {
+    let history = peer_pan_history()
+    let body = history.index(0).child("answer").child("body")
+    let line = app.rect(body.index(0).child("code").child("source").index(0))
+    let x = line.x + line.w * 0.5
+    let y = line.y + line.h * 0.5
+    assert app.rect(history).contains(x, y)
+
+    let editor = source_editor_id(app.state).child("input")
+    let generation = app.state.generation
+    assert app.scene.focused() == editor && app.state.fence_offsets.is_empty()
+    assert app.state.split is .Some(pair) && pair.selected == "file:notes"
+
+    app.input(.Wheel { x, y, dx: 40.0, dy, precise: true })
+
+    assert app.scene.focused() == editor && app.state.generation == generation
+    assert app.state.split is .Some(after) && after.selected == "file:notes"
+    assert app.state.reader.wanted == "file:notes" && app.state.active_draft is .None
+}

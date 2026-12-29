@@ -1,0 +1,62 @@
+namespace codevisor
+
+@derive(Copy) struct PanePress {
+    generation: u64
+    draft: u64
+    revision: u64
+    x: f32
+    y: f32
+}
+
+fn remember_pane_press(mut s: State, x: f32, y: f32) {
+    let .Some(draft) = s.active_draft else { return }
+    if !std.f32.is_finite(x) || !std.f32.is_finite(y) || !editable(s, .Some(draft), .None) { return }
+    s.pane_press = .Some(PanePress { generation: s.generation, draft, revision: s.drafts[draft].field.doc.rev(), x, y })
+}
+
+fn restore_pane_caret(mut s: State, mut scene: ui.Scene<Msg>, content: ui.Id) -> bool {
+    let .Some(press) = std.mem.replace(mut s.pane_press, .None) else { return false }
+    if s.generation != press.generation || s.menu != .Closed || s.split is .None || showing_picture(s) ||
+        !editable(s, .Some(press.draft), .Some(press.revision)) { return false }
+    let passive = peer_id().child("chat").child("draft-${press.draft}").child("card").child("content")
+    let previous = scene.rect_of(passive) is .Some
+    let editor = if previous { passive } else { content }
+    let .Some(bounds) = scene.rect_of(editor) else { return false }
+    if !bounds.contains(press.x, press.y) { return false }
+    if !previous && scene.focused() != content.child("input") { return false }
+    let .Some(at) = press.caret(s.drafts[press.draft].field, editor, bounds.w, mut scene) else { return false }
+    s.drafts[press.draft].field.select(at, at)
+    scene.invalidate()
+    true
+}
+
+priv fn PanePress.caret(press: PanePress, draft: Prompt, content: ui.Id, width: f32, mut scene: ui.Scene<Msg>) -> Option<u64> {
+    let .Some(active) = scene.rect_of(content.child("input")) else { return .None }
+    let layout = draft_layout(mut scene.slab.v, draft, attached_text_width(width), 0.0)
+    let shift = std.f32.floor((press.y - active.y) / PROMPT_LINE_HEIGHT)
+    let index = layout.active.to_f32() + shift
+    if !std.f32.is_finite(index) || index < 0.0 || index >= layout.rows.len().to_f32() { return .None }
+    let row = index.to_u64()
+    let id = content.child(if row == layout.active { "input" } else { "draft-line-${row}" })
+    let .Some(rect) = scene.rect_of(id) else { return .None }
+    if !rect.contains(press.x, press.y) { return .None }
+    let run = layout.rows[row]
+    let text = draft.value()[run.start..run.end]
+    .Some(run.start + prompt_hit(mut scene.slab.v, text, press.x - rect.x))
+}
+
+priv fn prompt_hit(mut v: ui.View<Msg>, text: str, x: f32) -> u64 {
+    if x <= 0.0 || text.is_empty() { return 0 }
+    let font = prompt_font()
+    if x >= v.measure_text(text, font) { return text.len() }
+    let stops = source_stops(text)
+    let left = 0u64
+    let right = stops.len() - 1
+    while left + 1 < right {
+        let mid = (left + right) / 2
+        if v.measure_text(text[0..stops[mid]], font) <= x { left = mid } else { right = mid }
+    }
+    let a = v.measure_text(text[0..stops[left]], font)
+    let b = v.measure_text(text[0..stops[right]], font)
+    if x - a <= b - x { stops[left] } else { stops[right] }
+}

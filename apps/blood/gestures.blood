@@ -67,17 +67,24 @@ fn gesture_viewport(s: State, scene: ui.Scene<Msg>, revision: u64, scale: f32) -
     let file = !showing_picture(s)
     let id = if file { center_id().child("document").child("image") } else { lightbox_id().child("viewport") }
     let .Some(rect) = scene.rect_of(id) else { return .None }
-    let covered: Option<ui.Rect> = if file && s.split is .Some(pair) && pair.floating is .Some(card) && !card.active(pair) {
-        scene.rect_of(pane_group_id().child("peer").child("leaf"))
-    } else { .None }
+    let covered: Option<ui.Rect> = if file { file_gesture_cover(s, scene, rect) } else { .None }
     .Some(GestureViewport { rect, scale, file, covered })
+}
+
+priv fn file_gesture_cover(s: State, scene: ui.Scene<Msg>, rect: ui.Rect) -> Option<ui.Rect> {
+    let .Some(pair) = s.split else { return .None }
+    if split_frame(s, pair, scene.motion.pref).edge is .Some { return .Some(rect) }
+    if pair.floating is .Some(card) && !card.active(pair) {
+        return scene.rect_of(pane_group_id().child("peer").child("leaf"))
+    }
+    .None
 }
 
 fn apply_picture_gesture(mut s: State, mut scene: ui.Scene<Msg>, viewport: GestureViewport, x: f32, y: f32, action: PictureGesture) {
     let port = viewport.rect
     let px = x / viewport.scale
     let py = y / viewport.scale
-    if !port.contains(px, py) || (viewport.covered is .Some(card) && card.contains(px, py)) { return }
+    if !port.contains(px, py) || (viewport.covered is .Some(cover) && cover.contains(px, py)) { return }
 
     let view = ui.Size { w: port.w, h: port.h }
     let photo = if viewport.file { s.reader.photo.size } else { picture_size(s.lightbox) }

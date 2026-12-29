@@ -158,7 +158,7 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
             let style = v.style(command_surface(s, frame.h))
             let pad = ui.Insets { top: COMMAND_INSET, left: COMMAND_INSET, right: COMMAND_INSET }
             v.col("panel", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, style }) { mut v =>
-                chooser_search(s, s.commands.query, .Commands, mut v)
+                chooser_search(s, s.commands.query, .Commands { width: frame.w - 2.0 * COMMAND_INSET }, mut v)
                 if !s.commands.visible.is_empty() { v.spacer("gap", .Fill, .Fixed(COMMAND_LIST_INSET)) }
                 if !s.commands.note.is_empty() {
                     v.row("notice", ui.Box { h: .Fixed(COMMAND_NOTICE_HEIGHT), align: .Center, justify: .Center }) { mut v =>
@@ -166,6 +166,38 @@ fn command_panel(s: State, mut v: ui.View<Msg>) {
                     }
                 }
                 command_list(s, frame.w - 2.0 * COMMAND_INSET, mut v)
+            }
+        }
+    }
+}
+
+fn command_query(s: State, width: f32, field: ui.StyleId, text: ui.Style, mut v: ui.View<Msg>) {
+    let menu = s.commands
+    let clear = !menu.query.is_empty()
+    let size = 25.0f32
+    let pad = ui.Insets { left: 34.5, right: if clear { size } else { 1.0 }, top: 5.0, bottom: 7.0 }
+    let style = v.style(ui.Style { pad, ..text })
+    v.stack("filter", ui.Box { h: .Fixed(COMMAND_SEARCH_HEIGHT), style: field }) { mut v =>
+        let spec = ui.FieldSpec { h: .Fill, style }
+        v.field("search", "Search commands and workspaces…", menu.query, spec, |move text| .Commands { action: .Filter { query: move text } })
+        v.describe_pane_title("Command palette")
+        command_keys(menu, mut v)
+        v.on_key(.Tab, ui.Mods { shift: true }, wrap_commands(menu, true))
+        if menu.visible.is_empty() { v.on_key(.Tab, ui.Mods {}, wrap_commands(menu, true)) }
+
+        let leading = ui.Insets { top: 3.0, left: 10.0 }
+        v.col("prefix", ui.Box { pad: leading }) { mut v =>
+            symbol(mut v, "icon", "magnifyingglass", 13.0, 18.0, s.colors.search_hint)
+        }
+        v.decorative()
+        if clear {
+            let offset = ui.Insets { left: ui.nonneg_f32(width - size), top: (COMMAND_SEARCH_HEIGHT - size - 2.0) * 0.5 }
+            v.stack("clear", ui.Box { h: .Fixed(size + offset.top), pad: offset }) { mut v =>
+                let button = IconButton {
+                    title: "Clear search", glyph: "xmark.circle.fill", size
+                    face: 13.0, side: 17.0, color: s.colors.label
+                }
+                button.contents(mut v, size, .Commands { action: .Clear { version: menu.version } })
             }
         }
     }
