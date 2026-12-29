@@ -7,6 +7,7 @@ struct AnswerBlock {
     text: str = ""
     level: u64 = 0
     label: str = ""
+    marker: str = ""
 }
 
 fn AnswerBlock.spans(block: AnswerBlock) -> Vec<Run> {
@@ -59,6 +60,12 @@ fn list_mark(line: str) -> u64 {
     0
 }
 
+priv fn list_label(line: str, n: u64) -> str {
+    if n == 0 { return "" }
+    if n == 1 { return "•" }
+    line[0..n].clone()
+}
+
 fn prose(line: str) -> AnswerBlock {
     let hashes = leading(line, '#')
     if hashes > 0 && hashes <= 6 && hashes < line.len() && line.byte(hashes) == ' ' {
@@ -73,7 +80,7 @@ fn prose(line: str) -> AnswerBlock {
     }
     let count = list_mark(line)
     if count != 0 {
-        let label = if count == 1 { "•" } else { line[0..count].clone() }
+        let label = list_label(line, count)
         return AnswerBlock { kind: .List, label: move label, text: std.text.trim(line[count..line.len()]).clone() }
     }
     AnswerBlock { text: line.clone() }
@@ -92,18 +99,24 @@ fn answer_blocks(source: str) -> Vec<AnswerBlock> {
             join = false
             continue
         }
-        let ticks = fence_width(line)
+        let mark = list_mark(line)
+        let start = if mark > 0 { mark + leading(line[mark..], ' ') } else { 0u64 }
+        let opener = line[start..]
+        let ticks = fence_width(opener)
         if ticks > 0 {
+            let indent = if mark > 0 { leading(lines[i - 1], ' ') + start } else { 0u64 }
             let code = Vec.new<str>()
             while i < lines.len() {
                 let row = std.text.trim(lines[i])
                 i += 1
-                let end = leading(row, line.byte(0))
+                let end = leading(row, opener.byte(0))
                 if end >= ticks && end == row.len() { break }
-                code.push(lines[i - 1].clone())
+                let source_line = lines[i - 1]
+                let margin = if indent > 0 { std.num.min(indent, leading(source_line, ' ')) } else { 0u64 }
+                code.push(source_line[margin..].clone())
             }
-            let language = fence_label(line[ticks..line.len()])
-            blocks.push(AnswerBlock { kind: .Fence, label: move language, text: std.text.join(code, "\n") })
+            let language = fence_label(opener[ticks..opener.len()])
+            blocks.push(AnswerBlock { kind: .Fence, label: move language, marker: list_label(line, mark), text: std.text.join(code, "\n") })
             join = false
             continue
         }

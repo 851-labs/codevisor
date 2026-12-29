@@ -1,3 +1,5 @@
+import { closesFence, fenceStart, literalCalls } from "./markdown-links.mjs"
+
 const opening = "<codevisor-quote"
 const closing = "</codevisor-quote>"
 const hiddenTag = /(?:<|&(?:amp;)*lt;)\s*(?:\/\s*)?codevisor-/i
@@ -125,7 +127,7 @@ function renderedAnswer(text) {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim()
-    const fence = /^(`{3,}|~{3,})/u.exec(line)?.[0]
+    const fence = fenceStart(lines[i])
     const prose = proseBlock(line)
     if (!fence && prose === line && line) {
       paragraph.push(line)
@@ -137,7 +139,8 @@ function renderedAnswer(text) {
     if (fence) {
       const code = []
       while (++i < lines.length && !closesFence(lines[i].trim(), fence)) {
-        code.push(withoutDestinations(lines[i]))
+        const row = lines[i].replace(/^ +/u, (spaces) => spaces.slice(fence.indent))
+        code.push(literalCalls(row) ? row : withoutDestinations(row))
       }
       blocks.push(code.join("\n"))
     } else if (prose) blocks.push(renderedInline(prose))
@@ -146,23 +149,23 @@ function renderedAnswer(text) {
   return blocks.filter(Boolean).join("\n\n")
 }
 
-function closesFence(line, fence) {
-  return line.startsWith(fence) && /^(`+|~+)$/u.test(line)
-}
-
 function proseBlock(line) {
   if (/^(?:-{3,}|\*{3,}|_{3,})$/u.test(line)) return ""
   if (line.startsWith("> ")) return line.slice(2)
   return line.replace(/^(?:#{1,6}|[-*+]|\d{1,9}[.)]) /u, "").trimStart()
 }
 
-function withoutDestinations(text) {
+function withoutDestinations(text, literal) {
   let start = text.indexOf("](")
   if (start < 0) return text
 
   const visible = []
   let cursor = 0
   while (start >= 0) {
+    if (literal?.has(start)) {
+      start = text.indexOf("](", start + 2)
+      continue
+    }
     visible.push(text.slice(cursor, start), separator)
     cursor = destinationEnd(text, start + 2)
     start = text.indexOf("](", cursor)
@@ -185,6 +188,7 @@ function destinationEnd(text, start) {
 function renderedInline(text) {
   if (!/[[_*`~]/u.test(text)) return withoutDestinations(text)
   const scan = { parts: [], cursor: 0, remaining: inlineLimit }
+  const code = new Set()
   const tokens = /\\(?:\*+|_+|~+|`+|.)|\[|`+|\*+|_+|~+|\r/gsu
   const clusters = graphemes.segment(text)
   while (scan.remaining > 0) {
@@ -200,6 +204,8 @@ function renderedInline(text) {
       if (!span && token === "[") continue
       if (!span || scan.remaining < 2) break
       scan.parts.push(text.slice(scan.cursor, match.index), span.body)
+      if (token !== "[" && span.body.includes("](") && literalCalls(span.body))
+        code.add(scan.parts.length - 1)
       scan.cursor = span.end
       tokens.lastIndex = span.end
       scan.remaining -= 2
@@ -208,7 +214,17 @@ function renderedInline(text) {
     emphasis(scan, text, token, match.index)
   }
   scan.parts.push(text.slice(scan.cursor))
-  return withoutDestinations(scan.parts.join(""))
+  const visible = scan.parts.join("")
+  if (!code.size) return withoutDestinations(visible)
+  const literal = new Set()
+  let offset = 0
+  for (const [i, part] of scan.parts.entries()) {
+    if (code.has(i)) {
+      for (const match of part.matchAll(/\]\(/gu)) literal.add(offset + match.index)
+    }
+    offset += part.length
+  }
+  return withoutDestinations(visible, literal)
 }
 
 function atBoundary(clusters, index) {

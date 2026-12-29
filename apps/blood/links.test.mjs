@@ -59,3 +59,21 @@ test("cap available document targets independently of the rest of the chat", () 
   const body = Array.from({ length: 256 }, (_, n) => "[file](" + n + ".txt)").join(" ")
   assert.equal(fileLinks(root, [message(body)], (path) => ({ path })).length, 64)
 })
+
+test("file links never register subscript calls or example paths in code", () => {
+  const source = [
+    "`handlers[i](first)`",
+    "- ~~~",
+    "  handlers[j](SECOND)",
+    "  [demo](example.txt)",
+    "  ~~~",
+    "Open [actual](real.txt)"
+  ].join("\n")
+  const calls = []
+  const result = fileLinks(root, [message(source)], (path) => {
+    calls.push(path)
+    return { path }
+  })
+  assert.deepEqual(calls, [join(root, "real.txt")])
+  assert.equal(result.length, 1)
+})

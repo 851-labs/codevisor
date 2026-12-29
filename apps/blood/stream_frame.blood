@@ -109,6 +109,7 @@ priv fn block_stamp(block: AnswerBlock) -> u64 {
         .Rule => 5
     }
     let stamp = ui.stamp_mix(ui.Stamp.stamp(block.text), ui.Stamp.stamp(block.label))
+    if !block.marker.is_empty() { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(block.marker)) }
     ui.stamp_mix(stamp, ui.Stamp.stamp((kind, block.level)))
 }
 

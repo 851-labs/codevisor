@@ -2,7 +2,12 @@ import { createHash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { publicSource, textField } from "./conversation-visibility.mjs"
-import { publicSnapshot, readablePreview, verifiedSession } from "./conversation.mjs"
+import {
+  oversizeNotice,
+  publicSnapshot,
+  readablePreview,
+  verifiedSession
+} from "./conversation.mjs"
 import { isMessageUuid } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
 
@@ -25,14 +30,14 @@ function revision(value) {
   return Number.isSafeInteger(value) && value >= 0
 }
 
-function source(page, index) {
+function source(page, index, earlier) {
   const item = page.items[index]
   if (item?.role !== "assistant" || item.isGenerating !== false) return undefined
   if (typeof item.text !== "string" || item.text.length < previewSize - 1) return undefined
   const field = textField(item)
   if (!field || !Number.isSafeInteger(field.sizeBytes) || field.sizeBytes % 2) return undefined
   const units = field.sizeBytes / 2
-  if (units <= item.text.length || units > maxUnits || units < previewSize) return undefined
+  if (units <= item.text.length || units < previewSize) return undefined
   if (item.sessionId !== page.session.id || !isMessageUuid(item.id) || !revision(item.sequence))
     return undefined
   if (!revision(item.textRevision) || !revision(field.generation ?? field.revision))
@@ -56,7 +61,22 @@ function source(page, index) {
     (!revision(field.pageCount) || field.pageCount < min || field.pageCount > max)
   )
     return undefined
+  if (units > maxUnits) {
+    if (!earlier && page.conversation === undefined) return undefined
+    return oversizeSource(item, field)
+  }
   return { units, key, revision: field.generation ?? field.revision, count: field.pageCount, max }
+}
+
+function oversizeSource(item, field) {
+  if (item.text.length !== previewSize || !revision(item.revision)) return undefined
+  if (item.textPosition !== undefined && !revision(item.textPosition)) return undefined
+  if (item.textGeneration === null || field.generation === null) return undefined
+  if (item.textResource.entryKey.startsWith("message::") && !item.messageId?.trim())
+    return undefined
+
+  const notice = oversizeNotice(item.text)
+  return notice ? { notice } : undefined
 }
 
 function matches(chunk, info, position) {
@@ -116,7 +136,8 @@ export function visibleBodies(bodies, lines) {
   const answers = new Map()
   if (!bodies) return answers
   for (const [item, text] of bodies) {
-    if (!text || !revision(item.textGeneration) || !revision(item.revision)) continue
+    if (typeof text !== "string" || !text) continue
+    if (!revision(item.textGeneration) || !revision(item.revision)) continue
     if (!lines.some((line) => line.position === item.sequence && line.text === text)) continue
     answers.set(item.id, { stamp: fingerprint(item), text })
   }
@@ -129,9 +150,13 @@ export async function answerBodies(page, read, confirm, { earlier = false, recen
   const result = new Map()
   let budget
   for (let index = page.items.length - 1; index >= Math.max(0, page.items.length - 32); index--) {
-    const info = source(page, index)
+    const info = source(page, index, earlier)
     if (!info) continue
     const item = page.items[index]
+    if (info.notice) {
+      result.set(item, info.notice)
+      continue
+    }
     const known = recent?.get(item.id)
     if (known && known.stamp === fingerprint(item)) {
       result.set(item, known.text)
@@ -159,7 +184,8 @@ export async function answerBodies(page, read, confirm, { earlier = false, recen
   for (const [item, text] of result) {
     if (text === null) continue
     const index = latest.items.findIndex((row) => row.id === item.id)
-    if (index < 0 || !isDeepStrictEqual(latest.items[index], item) || !source(latest, index)) {
+    const unchanged = index >= 0 && isDeepStrictEqual(latest.items[index], item)
+    if (!unchanged || !source(latest, index, earlier)) {
       if (earlier) throw new Error("Earlier answer changed")
       result.delete(item)
     }

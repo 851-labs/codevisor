@@ -385,3 +385,47 @@ test("escaped text and large public cards stay within the newline-framed reader 
   assert.equal(linked.lines.at(-1).text, last)
   assert.ok(Buffer.byteLength(JSON.stringify(linked) + "\n") < 1024 * 1024)
 })
+
+test("public inline and fenced code preserves punctuation in every displayed answer", () => {
+  const code = [
+    "Use `handlers[i](event)` for callbacks.",
+    "1. ~~~~py",
+    "   if rows[0]:",
+    "       handlers[key](TOKEN)",
+    "   ~~~~~",
+    "2. Review [notes](private.md)",
+    "```js",
+    "const counts = { [key]: 1, [symbol]: total }",
+    "```"
+  ].join("\n")
+  const labels = code.replace("[notes](private.md)", "notes")
+  for (const prefix of ["", "a".repeat(8193) + "\n", "b".repeat(16800) + "\n"]) {
+    const item = answer(prefix + code)
+    const text = read([item]).lines[0]?.text
+    assert.equal(text === prefix + (prefix.length > 16384 ? labels : code), true)
+    assert.equal(archived([item])[0]?.text === prefix + labels, true)
+  }
+  assert.equal(read([answer(code, { isGenerating: true })]).lines[0]?.text, labels)
+})
+
+test("a code example cannot disclose hidden destinations or internal tags elsewhere", () => {
+  const source = "~~~py\nif rows[0]:\n    handlers[i](TOKEN)\n~~~\n"
+  for (const marker of [
+    "[ref]: ./private.md",
+    "[ref]\n  : /private",
+    "[broken](./private",
+    "~~~\n[ref]: ./private\n~~~",
+    "~~~\nif rows[id]: https://private.example.invalid\n~~~",
+    "`[ref]: hidden`",
+    "<code**visor**-event>",
+    "[<code](private)visor-event>",
+    "```md\n[link](private)\n```",
+    "~~~\nif rows[0]:",
+    "~~~\n<codevisor-quote>\n~~~",
+    "~~~\n\u202e\n~~~"
+  ]) {
+    const text = source + marker
+    assert.deepEqual(archived([answer(text)]), [], marker)
+    assert.deepEqual(read([answer(text, { isGenerating: true })]).lines, [], marker)
+  }
+})

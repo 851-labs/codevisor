@@ -94,3 +94,14 @@ test "Markdown preview and chat headings share title and subheadline typography"
     }
     assert run_font(.Heading, 3, .Strong).face == ui.FACE_BOLD
 }
+
+test "a fenced answer in a list strips only the list margin and ends before the next item" {
+    let code = "if rows[0]:\n    handlers[i](TOKEN)  "
+    let body = "2. ~~~~py\r\n   if rows[0]:\r\n       handlers[i](TOKEN)  \r\n   ~~~~\r\n3. Next"
+    let blocks = answer_blocks(body)
+    assert blocks.len() == 2
+    assert blocks[0].kind is .Fence && blocks[0].label == "PY" && blocks[0].marker == "2." && blocks[0].text == code
+    assert blocks[1].kind is .List && blocks[1].label == "3." && blocks[1].text == "Next"
+    let nested = answer_blocks("  -   ```sh\n      echo hi\n        tail\n      ```\n\nAfter")
+    assert nested.len() == 2 && nested[0].text == "echo hi\n  tail" && nested[1].text == "After"
+}
