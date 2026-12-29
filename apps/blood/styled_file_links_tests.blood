@@ -81,7 +81,7 @@ priv fn plant_chat(text: str, width: f32 = 820.0) -> SidebarTest {
     move app
 }
 
-priv fn SidebarTest.answer_labels(app: SidebarTest) -> Vec<ui.Id> {
+fn SidebarTest.answer_labels(app: SidebarTest) -> Vec<ui.Id> {
     let body = history_id("chat").index(0).child("answer").child("body")
     let decl = app.scene.slab.v.decl
     let .Some(root) = decl.find(body) else { assert false; return [] }

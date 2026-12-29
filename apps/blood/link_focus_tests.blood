@@ -1,0 +1,142 @@
+namespace codevisor
+
+test "one accessible Open Guide stop tabs directly to Next and back" {
+    let app = mixed_link_chat()
+    let stops = app.answer_link_stops()
+    assert stops.len() == 2
+    let guide = stops[0]
+    let next = stops[1]
+    assert guide != next
+    app.expect_link_name(guide, "Open Guide")
+    app.expect_link_name(next, "Next")
+
+    app.input(.Focus { id: guide })
+    assert app.scene.focused() == guide
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == next
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == guide
+    app.input(.Key { key: .Enter })
+    expect_plant_open(app.state)
+}
+
+test "Open, the intervening space and Guide each follow Plant while Next follows Notes" {
+    for fragment in ["Open", " ", "Guide", "Next"] {
+        let app = mixed_link_chat()
+        if fragment == " " {
+            let open = app.rect(app.link_fragment("Open"))
+            let guide = app.rect(app.link_fragment("Guide"))
+            let y = open.y + open.h * 0.5
+            assert open.right() < guide.x && y > guide.y && y < guide.bottom()
+            app.click_link_point((open.right() + guide.x) * 0.5, y)
+        } else {
+            let id = app.link_fragment(fragment)
+            app.press(id)
+        }
+        if fragment == "Next" {
+            assert app.state.reader.wanted == "chat" && app.state.tab is .None
+            assert app.state.link_target == "Notes.md#L4"
+        } else {
+            expect_plant_open(app.state)
+        }
+    }
+}
+
+test "a wrapped file link ignores empty space beside the last word but opens on that word" {
+    let first = full_link_row()
+    let app = plant_chat("[${first} seedlings](Plant.md#L3)", 360.0)
+    let labels = app.answer_labels()
+    assert !labels.is_empty()
+    let top = app.rect(labels[0])
+    let last = app.rect(labels[labels.len() - 1])
+    let font = app.style(labels[0]).font
+    let pitch = font.line_height
+    let top_center = top.y + top.h * 0.5
+    let last_center = last.y + last.h * 0.5
+    assert (last_center - top_center - pitch).abs() < 1.0
+    let first_width = app.scene.slab.v.measure_text(first, font)
+    let last_width = app.scene.slab.v.measure_text("seedlings", font)
+    let x = top.x + first_width * 0.75
+    let y = last_center
+    assert x > last.x + last_width && x < app.rect(history_id("chat").index(0)).right()
+
+    app.click_link_point(x, y)
+    assert app.state.reader.wanted == "chat" && app.state.tab is .None
+    assert app.state.link_target.is_empty()
+    app.click_link_point(last.x + last_width * 0.5, y)
+    expect_plant_open(app.state)
+}
+
+priv fn mixed_link_chat() -> SidebarTest {
+    plant_chat("[**Open** `Guide`](Plant.md#L3) [Next](Notes.md#L4)", 360.0)
+}
+
+priv fn SidebarTest.answer_link_stops(app: SidebarTest) -> Vec<ui.Id> {
+    let body = history_id("chat").index(0).child("answer").child("body")
+    let decl = app.scene.slab.v.decl
+    let .Some(root) = decl.find(body) else { assert false; return [] }
+    let stops = Vec.new<ui.Id>()
+    for i in root.to_u64()..decl.end[root.to_u64()].to_u64() {
+        let id = decl.id[i]
+        let .Some(node) = app.scene.a11y.node(id) else { continue }
+        if node.role == .Button { stops.push(id) }
+    }
+    move stops
+}
+
+priv fn SidebarTest.expect_link_name(app: SidebarTest, id: ui.Id, label: str) {
+    let .Some(node) = app.scene.a11y.node(id) else { assert false; return }
+    let start = node.label_at.to_u64()
+    let bytes = app.scene.a11y.curr.name_bytes()
+    assert (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == label
+}
+
+priv fn SidebarTest.link_fragment(app: SidebarTest, text: str) -> ui.Id {
+    for id in app.answer_labels() {
+        if declared_text(app.scene, id) == text { return id }
+    }
+    assert false
+    ui.Id.none()
+}
+
+priv fn SidebarTest.click_link_point(mut app: SidebarTest, x: f32, y: f32) {
+    app.input(.Move { x, y })
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn full_link_row() -> str {
+    let probe = plant_chat("[garden](Plant.md#L3)", 360.0)
+    let font = probe.style(probe.link_fragment("garden")).font
+    let width = probe.rect(history_id("chat").index(0)).w
+    for count in 1..32 {
+        let prefix = std.text.repeat("garden ", count)
+        let row = "${prefix}garden"
+        if probe.scene.slab.v.measure_text("${row} seedlings", font) > width + 1.0 {
+            assert probe.scene.slab.v.measure_text(row, font) < width
+            return move row
+        }
+    }
+    assert false
+    ""
+}
+
+test "wrapped file links preserve the full spoken phrase and one Tab stop across every line" {
+    let first = full_link_row()
+    let name = "${first} seedlings"
+    let app = plant_chat("[${name}](Plant.md#L3) [Next](Notes.md#L4)", 360.0)
+    let stops = app.answer_link_stops()
+    assert stops.len() == 2
+    let guide = stops[0]
+    let next = stops[1]
+    app.expect_link_name(guide, name)
+    app.expect_link_name(next, "Next")
+    assert app.rect(next).y > app.rect(guide).y
+    app.input(.Focus { id: guide })
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == next
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == guide
+    app.press(app.link_fragment("seedlings"))
+    expect_plant_open(app.state)
+}

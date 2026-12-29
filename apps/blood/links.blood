@@ -37,15 +37,32 @@ priv fn current_link(page: Reply, origin: LinkOrigin, href: str) -> bool {
     false
 }
 
-fn named_link(text: str, at: u64) -> Option<Run> {
+fn named_link(text: str, at: u64, code_ends: Vec<u64>) -> Option<Run> {
     if at > 0 && text.byte(at - 1) == '!' { return .None }
     let limit = std.num.min(text.len(), at + 1536)
     let end = at + 1
-    while end < limit && text.byte(end) != ']' {
+    let code_until = end
+    let first_bracket = true
+    let fallback: Option<Run> = .None
+    while end < limit {
         let ch = text.byte(end)
-        if ch == '[' || ch == 92u8 || ch == 10u8 || ch == 13u8 { return .None }
+        if ch == 92u8 || ch == 10u8 || ch == 13u8 { break }
+        if ch == 96u8 && end >= code_until { code_until = code_ends[end] }
+        if ch == '[' || ch == ']' {
+            if end >= code_until {
+                if ch == ']' && link_destination(text, at, end, limit) is .Some(span) { return .Some(span) }
+                break
+            }
+            if ch == '[' && fallback is .Some { break }
+            if ch == ']' && first_bracket { fallback = link_destination(text, at, end, limit) }
+            first_bracket = false
+        }
         end += 1
     }
+    fallback
+}
+
+priv fn link_destination(text: str, at: u64, end: u64, limit: u64) -> Option<Run> {
     if end == at + 1 || end + 2 >= limit || text.byte(end + 1) != '(' { return .None }
     let lo = end + 2
     let hi = lo
@@ -55,7 +72,14 @@ fn named_link(text: str, at: u64) -> Option<Run> {
         hi += 1
     }
     if hi == limit || hi == lo || hi - lo > 1024 { return .None }
+    if std.text.cluster_in(text, lo - 1, text.len()).end != lo || !link_boundary(text, lo, hi) { return .None }
     .Some(Run { start: at + 1, end, style: .Link { lo, hi } })
+}
+
+priv fn link_boundary(text: str, start: u64, end: u64) -> bool {
+    let edge = start
+    while edge < end { edge = std.text.cluster_in(text, edge, text.len()).end }
+    edge == end
 }
 
 fn follow(mut s: State, route: str, href: str, origin: LinkOrigin = LinkOrigin {}) {

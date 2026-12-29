@@ -15,6 +15,12 @@ priv fn inline_decoration(style: StyleRun) -> LinkText {
     }
 }
 
+priv fn styled_content(span: Run, outer: StyleRun) -> Run {
+    let .Link { lo, hi, label } = span.style else { return span }
+    if label != .Plain || outer is .Plain { return span }
+    Run { style: .Link { lo, hi, label: inline_decoration(outer) }, ..span }
+}
+
 priv fn styled_links(text: str, move spans: Vec<Run>, first: u64) -> Vec<Run> {
     let result = Vec.new<Run>()
     for i in 0..spans.len() {
@@ -23,20 +29,21 @@ priv fn styled_links(text: str, move spans: Vec<Run>, first: u64) -> Vec<Run> {
             result.push(span)
             continue
         }
-        let .Link { lo, hi, .. } = span.style else { continue }
+        let .Link { lo, hi, label: inherited } = span.style else { continue }
         let label = text[span.start..span.end]
         if !has_label_markup(label) {
             result.push(span)
             continue
         }
-        let parts = inline_spans(label)
+        let parts = inline_spans(label, false)
         let remaining = spans.len() - i - 1
         if parts.is_empty() || result.len() + parts.len() + remaining > INLINE_RUNS {
             result.push(span)
             continue
         }
         for part in parts {
-            let style = StyleRun.Link { lo, hi, label: inline_decoration(part.style) }
+            let decoration = if part.style is .Plain { inherited } else { inline_decoration(part.style) }
+            let style = StyleRun.Link { lo, hi, label: decoration }
             segment(mut result, span.start + part.start, span.start + part.end, style)
         }
     }

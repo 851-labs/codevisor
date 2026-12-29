@@ -18,11 +18,13 @@ priv struct InlineToken {
 priv struct InlineScan {
     tokens: Vec<InlineToken> = []
     opener: Option<u64> = .None
+    recovering: bool = false
     remaining: u64
 }
 
-priv fn inline_tokens(text: str) -> Vec<InlineToken> {
+priv fn inline_tokens(text: str, links: bool) -> Vec<InlineToken> {
     let scan = InlineScan { remaining: INLINE_RUNS - 1 }
+    let code_ends = inline_code_ends(text)
     let at = 0u64
     while at < text.len() && scan.remaining > 0 {
         let ch = text.byte(at)
@@ -33,7 +35,7 @@ priv fn inline_tokens(text: str) -> Vec<InlineToken> {
             at = escaped_end(text, next)
             continue
         }
-        if ch == '[' && named_link(text, at) is .Some(span) && span.style is .Link { hi, .. } {
+        if links && ch == '[' && named_link(text, at, code_ends) is .Some(span) && span.style is .Link { hi, .. } {
             if scan.remaining < 2 { break }
             at = scan.link(text, at, span, hi + 1)
             continue
@@ -45,10 +47,11 @@ priv fn inline_tokens(text: str) -> Vec<InlineToken> {
         if after != end { at = after; continue }
         if ch == 96u8 {
             if scan.remaining < 2 { break }
-            at = scan.code(text, at, end)
+            if !links && code_ends[at] == 0 { break }
+            at = scan.code(at, end, code_ends[at])
             continue
         }
-        scan.delimiter(text, at, end)
+        if !scan.recovering { scan.delimiter(text, at, end) }
         at = end
     }
     move scan.tokens
@@ -72,30 +75,51 @@ priv fn InlineScan.content(mut scan: InlineScan, start: u64, end: u64, span: Run
 }
 
 priv fn InlineScan.link(mut scan: InlineScan, text: str, at: u64, span: Run, end: u64) -> u64 {
-    let edge = span.start
-    while edge < span.end { edge = std.text.cluster_in(text, edge, text.len()).end }
     let after = std.text.cluster_in(text, end - 1, text.len()).end
-    if edge == span.end && after == end { scan.content(at, end, span) }
+    if after == end && link_boundary(text, span.start, span.end) {
+        scan.recovering = false
+        scan.content(at, end, span)
+    }
     after
 }
 
-priv fn InlineScan.code(mut scan: InlineScan, text: str, start: u64, body: u64) -> u64 {
-    let at = body
+priv fn inline_code_ends(text: str) -> Vec<u64> {
+    if !text.contains("`") { return [] }
+    let ends = Vec.filled<u64>(text.len(), 0)
+    let previous = Vec.new<Option<u64>>()
+    let at = 0u64
     while at < text.len() {
         if text.byte(at) != 96u8 {
             at = std.text.cluster_in(text, at, text.len()).end
             continue
         }
-        let count = leading(text[at..text.len()], 96u8)
-        let end = at + count
+        let width = leading(text[at..text.len()], 96u8)
+        let end = at + width
         let after = std.text.cluster_in(text, end - 1, text.len()).end
-        if after == end && count == body - start {
-            scan.content(start, end, Run { start: body, end: at, style: .InlineCode })
-            return end
+        if after == end && width <= text.len() / 2 {
+            if previous.len() <= width {
+                previous.reserve(width + 1 - previous.len())
+                while previous.len() <= width { previous.push(.None) }
+            }
+            if previous[width] is .Some(start) { ends[start] = end }
+            previous[width] = .Some(at)
         }
         at = after
     }
-    text.len()
+    move ends
+}
+
+priv fn InlineScan.code(mut scan: InlineScan, start: u64, body: u64, end: u64) -> u64 {
+    if end == 0 {
+        scan.opener = .None
+        scan.recovering = true
+        return body
+    }
+    if !scan.recovering {
+        let close = end - (body - start)
+        scan.content(start, end, Run { start: body, end: close, style: .InlineCode })
+    }
+    end
 }
 
 priv fn InlineScan.delimiter(mut scan: InlineScan, text: str, start: u64, end: u64) {

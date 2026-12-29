@@ -36,6 +36,7 @@ fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
     let align = if kind is .Heading { ui.Align.Start } else { ui.Align.Center }
     v.col("marked", ui.Box {}) { mut v =>
         let lower = 0u64
+        let prior: Option<u64> = .None
         for i in 0..rows.len() {
             let runs = rows[i].spans
             if runs.is_empty() { continue }
@@ -52,7 +53,8 @@ fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
                 x += v.measure_text(text[run.start..run.end], face)
             }
             if passage is .Some(range) { paint_spans(colors, mut v, text, runs, kind, level, range) }
-            render_runs(colors, mut v, text, runs, kind, level, route, passage, shades, origin)
+            render_runs(colors, mut v, text, runs, kind, level, route, passage, shades, origin, spans, prior)
+            prior = if runs[runs.len() - 1].style is .Link { lo, .. } { .Some(lo) } else { .None }
             v.end(move group)
         }
     }
