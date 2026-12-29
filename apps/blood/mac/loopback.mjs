@@ -1,8 +1,9 @@
 import { request } from "node:http"
+import { resolve as resolvePath } from "node:path/posix"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 
-const methods = new Set(["GET", "POST", "DELETE", "PATCH"])
+const generalMethods = new Set(["GET", "POST", "DELETE", "PATCH"])
 const headerNames = new Set(["accept", "content-type", "content-length"])
 
 export async function fetch(input, options = {}) {
@@ -19,8 +20,10 @@ export async function fetch(input, options = {}) {
     !url.hash &&
     url.pathname.startsWith("/v1/") &&
     !url.pathname.includes("//")
-  if (!local || !methods.has(method) || redirect !== "error" || !(signal instanceof AbortSignal))
-    throw new Error("Unsupported local request")
+  const allowedMethod =
+    generalMethods.has(method) || (method === "PUT" && canonicalDocumentTarget(input, url, exact))
+  const supported = local && allowedMethod && redirect === "error" && signal instanceof AbortSignal
+  if (!supported) throw new Error("Unsupported local request")
   if (Object.keys(headers).some((key) => !headerNames.has(key.toLowerCase())))
     throw new Error("Unsupported local header")
   signal.throwIfAborted()
@@ -69,4 +72,16 @@ export async function fetch(input, options = {}) {
     return reply
   }
   return response
+}
+
+function canonicalDocumentTarget(input, url, prefix) {
+  const path = url.searchParams.get("path")
+  if (!path?.startsWith("/")) return false
+
+  return (
+    path !== "/" &&
+    !/[\\\p{Cc}]/u.test(path) &&
+    resolvePath(path) === path &&
+    input === prefix + "fs/document?" + new URLSearchParams({ path })
+  )
 }

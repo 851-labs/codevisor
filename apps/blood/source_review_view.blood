@@ -1,0 +1,94 @@
+namespace codevisor
+
+fn review_file_sheet(s: State, mut v: ui.View<Msg>) {
+    let shade = sheet_backdrop(s.colors, mut v)
+    let height = if s.sources.review is .Some(r) { r.height } else { 400.0 }
+    let frame = sheet_bounds(s.windows_caption, 700.0, mut v).frame(height)
+    v.col("review-file", sheet_container(frame, shade)) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        v.key(.Enter, ui.Mods {}, .Dismiss)
+        v.key(.Home, ui.Mods {}, .ReviewFile { action: .Scroll { step: .Start } })
+        v.key(.End, ui.Mods {}, .ReviewFile { action: .Scroll { step: .End } })
+        v.key(.PageUp, ui.Mods {}, .ReviewFile { action: .Scroll { step: .PageUp } })
+        v.key(.PageDown, ui.Mods {}, .ReviewFile { action: .Scroll { step: .PageDown } })
+        let panel = sheet_panel(s.colors, mut v)
+        let pad = ui.Insets.all(if frame.w < 480.0 { 12.0 } else { 20.0 })
+        let width = frame.w - pad.left - pad.right
+        v.col("sheet", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, gap: 12.0, style: panel }) { mut v =>
+            v.describe_dialog()
+            v.describe_pane_title("Review Changes")
+            let .Some(i) = review_index(s) else {
+                label(mut v, "stale", "This file changed again. Reopen the review.", 13.0, ui.FACE_REGULAR, s.colors.primary)
+                v.space()
+                v.row("actions", ui.Box { h: .Fixed(28.0), justify: .End }) { mut v =>
+                    sheet_pill(s.colors, "cancel", "Cancel", 74.0, .Cancel, true, .Dismiss, mut v)
+                }
+                return
+            }
+            let doc = s.sources.docs[i]
+            let keep = may_keep_changes(s, doc)
+            v.col("header", ui.Box { gap: 4.0 }) { mut v =>
+                v.row("title", ui.Box { h: .Fixed(23.0), align: .Center, gap: 12.0 }) { mut v =>
+                    label(mut v, "heading", "Review Changes", 17.0, ui.FACE_BOLD, s.colors.primary)
+                    v.describe_heading()
+                    v.space()
+                    compact(mut v, "file", doc.name, 13.0, ui.FACE_REGULAR, width - 172.0, s.colors.muted)
+                }
+                compact(mut v, "reason", "The file changed on the machine while you were editing.", 13.0, ui.FACE_REGULAR, width, s.colors.muted)
+            }
+            let clip = v.style(ui.Style { radius: 10.0, clip_children: true })
+            v.scroll("versions", ui.Box { h: .Fill, style: clip }) { mut v =>
+                v.col("content", ui.Box { gap: 14.0 }) { mut v =>
+                    review_text(s.colors, "edits", "Your edits", doc.buffer.value(), mut v)
+                    review_text(s.colors, "machine", "On the machine", doc.base, mut v)
+                }
+            }
+            let note = if keep { "Keep your edits, then save again to update the file." } else { "Save a copy to keep your edits in a separate file." }
+            compact(mut v, "note", note, 12.0, ui.FACE_REGULAR, width, s.colors.muted)
+            review_buttons(s, doc, keep, mut v)
+        }
+    }
+}
+
+priv fn review_text(c: Palette, key: str, title: str, content: str, mut v: ui.View<Msg>) {
+    let box = v.style(ui.Style { bg: .Some(ink(c.surface)), radius: 10.0, clip_children: true })
+    v.col(key, ui.Box { style: box, pad: ui.Insets.all(12.0), gap: 8.0 }) { mut v =>
+        label(mut v, "heading", title, 13.0, ui.FACE_SEMIBOLD, c.primary)
+        v.describe_heading()
+        if content.is_empty() {
+            label(mut v, "empty", "Empty file", 12.0, ui.FACE_REGULAR, c.muted)
+        } else {
+            let style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(ink(c.body)) })
+            v.text_box("text", content, .Fill, .Hug, style)
+        }
+    }
+}
+
+priv fn review_buttons(s: State, doc: SourceFile, keep: bool, mut v: ui.View<Msg>) {
+    let stamp = doc.stamp(s.generation)
+    let ids = review_actions()
+    let cancel = ids.child("cancel")
+    let accept = ids.child("machine")
+    let mine = if keep { ids.child("keep") } else { cancel }
+    v.row("actions", ui.Box { gap: 8.0, h: .Fixed(28.0), align: .Center }) { mut v =>
+        sheet_pill(s.colors, "cancel", "Cancel", 68.0, .Cancel, true, .Dismiss, mut v)
+        review_tab(if keep { mine } else { accept }, accept, mut v)
+        v.space()
+        sheet_pill(s.colors, "machine", "Use Machine Version", 148.0, .Destructive, true, .ReviewFile {
+            action: .Resolve { stamp, version: doc.version.clone(), keep: false }
+        }, mut v)
+        review_tab(cancel, mine, mut v)
+        if keep {
+            sheet_pill(s.colors, "keep", "Keep My Edits", 116.0, .Primary, true, .ReviewFile {
+                action: .Resolve { stamp, version: doc.version.clone(), keep: true }
+            }, mut v)
+            review_tab(accept, cancel, mut v)
+        }
+    }
+}
+
+priv fn review_tab(before: ui.Id, after: ui.Id, mut v: ui.View<Msg>) {
+    v.on_key(.Tab, ui.Mods {}, .ReviewFile { action: .Focus { id: after } })
+    v.on_key(.Tab, ui.Mods { shift: true }, .ReviewFile { action: .Focus { id: before } })
+}

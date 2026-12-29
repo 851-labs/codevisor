@@ -45,6 +45,7 @@ export function readerSession(
       botForm: client.botForm,
       addProject: client.addProject,
       submit: client.submit,
+      saveDocument: browsing ? undefined : client.saveDocument,
       answer: client.answer,
       queue: client.queue,
       stop: client.stop,

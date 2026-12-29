@@ -2,9 +2,14 @@ import assert from "node:assert/strict"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { Readable } from "node:stream"
+import { text } from "node:stream/consumers"
 import { test } from "node:test"
 
 import { fetch } from "./loopback.mjs"
+
+const documentEndpoint = "/v1/fs/document"
+const pathQuery = "?path=%2Frepo%2Fnotes.md"
+const documentTarget = documentEndpoint + pathQuery
 
 function get(options = {}) {
   return { signal: new AbortController().signal, redirect: "error", ...options }
@@ -21,12 +26,23 @@ async function local(t, respond) {
   return "http://127.0.0.1:" + server.address().port
 }
 
-test("reader sends only to the literal loopback service with explicit cancellation", async (t) => {
-  let requests = 0
-  const origin = await local(t, (_, res) => {
-    requests++
+async function untouchedOrigin(t) {
+  const requests = []
+  const origin = await local(t, (req, res) => {
+    requests.push([req.method, req.url])
     res.end()
   })
+  t.after(() => assert.deepEqual(requests, []))
+  return origin
+}
+
+async function assertPutRejected(input) {
+  const request = fetch(input, get({ method: "PUT" }))
+  await assert.rejects(request, /Unsupported local request/, String(input))
+}
+
+test("reader sends only to the literal loopback service with explicit cancellation", async (t) => {
+  const origin = await untouchedOrigin(t)
   for (const url of [
     origin + "/",
     origin + "/v1//files",
@@ -46,20 +62,113 @@ test("reader sends only to the literal loopback service with explicit cancellati
       /Unsupported local header/
     )
   await assert.rejects(fetch(url, get({ signal: AbortSignal.abort() })), { name: "AbortError" })
-  assert.equal(requests, 0)
+})
+
+test("document PUT preserves the encoded filename and versioned UTF-8 body", async (t) => {
+  const requests = []
+  const origin = await local(t, async (req, res) => {
+    requests.push([req.method, req.url, req.headers["content-type"], await text(req)])
+    res.writeHead(200, { "Content-Type": "application/json" }).end('{"writable":true}')
+  })
+  const path = "/repo/Read #1 & λ+%.md"
+  const target = documentEndpoint + "?" + new URLSearchParams({ path })
+  const body = JSON.stringify({ content: "café\n", version: "a".repeat(64) })
+  const response = await fetch(
+    origin + target,
+    get({ method: "PUT", headers: { "Content-Type": "application/json" }, body })
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { writable: true })
+  const encoded = "/v1/fs/document?path=%2Frepo%2FRead+%231+%26+%CE%BB%2B%25.md"
+  assert.deepEqual(requests, [["PUT", encoded, "application/json", body]])
+})
+
+test("PUT rejects origin and route aliases before URL normalization", async (t) => {
+  const origin = await untouchedOrigin(t)
+  const url = origin + documentTarget
+  for (const input of [
+    new URL(url),
+    url.replace("127.0.0.1", "localhost"),
+    url.replace("127.0.0.1", "127.1"),
+    url.replace("127.0.0.1", "192.0.2.1"),
+    url.replace("http:", "https:"),
+    url.replace("//", "//name@"),
+    url.replace("127.0.0.1:", "127.0.0.1:0"),
+    url + "#",
+    url + "#part",
+    url + "\n",
+    origin + "/v1/sync/harnesses",
+    origin + "/v1/fs/file" + pathQuery,
+    origin + "/v1/fs/document/" + pathQuery,
+    origin + "/v1/fs/%64ocument" + pathQuery,
+    origin + "/v1/fs\\document" + pathQuery,
+    origin + "/v1/fs/./document" + pathQuery,
+    origin + "/v1/other/../fs/document" + pathQuery,
+    origin + "/v1/other/%2e%2e/fs/document" + pathQuery
+  ])
+    await assertPutRejected(input)
+})
+
+test("document PUT requires one canonically encoded absolute file path", async (t) => {
+  const origin = await untouchedOrigin(t)
+  for (const query of [
+    "",
+    "?path",
+    "?path=",
+    "?other=%2Frepo%2Fnotes.md",
+    "?%70ath=%2Frepo%2Fnotes.md",
+    pathQuery + "&path=%2Frepo%2Fother.md",
+    pathQuery + "&version=old",
+    pathQuery + "&",
+    "?path=/repo/notes.md",
+    "?path=%2frepo%2fnotes.md",
+    "?path=%2Frepo%2Ftwo%20words.md",
+    "?path=%2Frepo%2Fbad%.md",
+    "?path=%2Frepo%2Fbad%FF.md",
+    "?path=notes.md",
+    "?path=%2F",
+    "?path=%2Frepo%2F",
+    "?path=%2Frepo%2F%2Fnotes.md",
+    "?path=%2Frepo%2F.%2Fnotes.md",
+    "?path=%2Frepo%2F..%2Fnotes.md",
+    "?path=%2Frepo%5Cnotes.md",
+    "?path=%2Frepo%2Fbad%00.md",
+    "?path=%2Frepo%2Fbad%0A.md"
+  ])
+    await assertPutRejected(origin + documentEndpoint + query)
+})
+
+test("document requests retain method, redirect, header and signal checks", async (t) => {
+  const url = (await untouchedOrigin(t)) + documentTarget
+  for (const method of ["put", "HEAD", "OPTIONS"])
+    await assert.rejects(fetch(url, get({ method })), /Unsupported local request/, method)
+  for (const options of [{ redirect: "follow" }, { signal: undefined }]) {
+    const request = fetch(url, get({ method: "PUT", ...options }))
+    await assert.rejects(request, /Unsupported local request/)
+  }
+  await assert.rejects(
+    fetch(url, get({ method: "PUT", headers: { Host: "example" } })),
+    /Unsupported local header/
+  )
+  await assert.rejects(fetch(url, get({ method: "PUT", signal: AbortSignal.abort() })), {
+    name: "AbortError"
+  })
+})
+
+test("GET still accepts URL objects and PATCH still reaches queue items", async (t) => {
+  const origin = await local(t, (req, res) => res.end(req.method + " " + req.url))
+  const read = await fetch(new URL(origin + documentTarget), get())
+  assert.equal(await read.text(), "GET " + documentTarget)
+
+  const item = "/v1/sessions/example/queue/item"
+  const edit = await fetch(origin + item, get({ method: "PATCH" }))
+  assert.equal(await edit.text(), "PATCH " + item)
 })
 
 test("reader returns JSON and respects no content on deletion", async (t) => {
   const requests = []
   const origin = await local(t, async (req, res) => {
-    const chunks = []
-    for await (const b of req) chunks.push(b)
-    requests.push([
-      req.method,
-      req.url,
-      req.headers["content-type"],
-      Buffer.concat(chunks).toString()
-    ])
+    requests.push([req.method, req.url, req.headers["content-type"], await text(req)])
     if (req.method === "DELETE") res.writeHead(204).end()
     else res.writeHead(202, { "Content-Type": "application/json" }).end('{"accepted":true}')
   })
@@ -119,8 +228,9 @@ test("reader will not follow a redirect or switch the protocol of a local connec
     else res.writeHead(307, { Location: "/v1/elsewhere" }).end()
   })
   await assert.rejects(fetch(origin + "/v1/health", get()), /redirect/)
+  await assert.rejects(fetch(origin + documentTarget, get({ method: "PUT" })), /redirect/)
   await assert.rejects(fetch(origin + "/v1/upgrade", get()), /protocol/)
-  assert.deepEqual(paths, ["/v1/health", "/v1/upgrade"])
+  assert.deepEqual(paths, ["/v1/health", documentTarget, "/v1/upgrade"])
 })
 
 test("disconnect interrupts an in-progress event stream without waiting for another event", async (t) => {

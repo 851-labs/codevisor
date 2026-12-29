@@ -90,6 +90,11 @@ function fixture(t, local = false) {
   return session
 }
 
+function releaseNotes(job) {
+  const args = job.calls.find(([cmd, action]) => cmd === "release" && action === "create")
+  return args[args.indexOf("--notes") + 1]
+}
+
 test("local Mac releases have a dedicated tag, verified archive, checksums and connection instructions", (t) => {
   const job = fixture(t, true)
   const name = "Codevisor-Blood-Local-macOS-arm64.zip"
@@ -100,10 +105,12 @@ test("local Mac releases have a dedicated tag, verified archive, checksums and c
     [name, "SHA256SUMS"]
   )
   assert.equal(readFileSync(join(job.root, "SHA256SUMS"), "utf8"), `${hash(name)}  ${name}\n`)
-  const args = job.calls.find(([cmd, action]) => cmd === "release" && action === "create")
-  const text = args[args.indexOf("--notes") + 1]
-  assert.match(text, /Connect Read-Only/)
-  assert.match(text, /Allow Changes/)
+  const text = releaseNotes(job)
+  assert.match(text, /Connect Read-Only.*is the default/)
+  assert.match(text, /Connect and Allow Changes.*interactive mode/)
+  assert.match(text, /supported text files in interactive mode.*Save.*update the original/)
+  assert.match(text, /Save a Copy….*exports a separate file in either mode/)
+  assert.match(text, /never autosaves file edits/)
   assert.match(text, /server/)
   assert.doesNotMatch(text, /Windows/)
 })
@@ -133,6 +140,9 @@ test("the separate prerelease contains the verified archives and checksums for t
     `${hash(mac)}  ${mac}\n${hash(windows)}  ${windows}\n`
   )
   assert.equal(release.remote.draft, false)
+  const text = releaseNotes(release)
+  assert.match(text, /offline workspace/)
+  assert.doesNotMatch(text, /Connect Read-Only|Allow Changes|Save a Copy/)
 })
 
 test("forks, unprotected branches, pushes, malformed refs and substituted inputs never contact GitHub", (t) => {

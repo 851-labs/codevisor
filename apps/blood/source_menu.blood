@@ -36,3 +36,52 @@ fn source_toggles(s: State, index: Option<u64>) -> Vec<SourceToggle> {
         }
     ]
 }
+
+
+const SAVE_ORIGINAL_KEYS: str = "⌘S"
+const SAVE_COPY_KEYS: str = "⇧⌘S"
+
+@derive(Copy, Eq) enum FileOperation { Review, Save, Copy }
+
+struct FileOption {
+    stamp: SourceStamp
+    operation: FileOperation
+    title: str
+    glyph: str
+    keys: str
+}
+
+fn FileOperation.action(operation: FileOperation) -> SourceAction {
+    match operation {
+        .Review => .Review
+        .Save => .Save
+        .Copy => .SaveCopy
+    }
+}
+
+fn file_options(s: State, index: Option<u64>) -> Vec<FileOption> {
+    let .Some(i) = index else { return [] }
+    if s.sources.save is .Some || s.preediting || !s.sources.interaction.marked.is_empty() { return [] }
+    let doc = s.sources.docs[i]
+    let stamp = doc.stamp(s.generation)
+    if input_document(s, stamp) is .None { return [] }
+    let choices = Vec.new<FileOption>()
+    if doc.conflict {
+        choices.push(FileOption {
+            stamp, operation: .Review, title: "Review Changes…", glyph: "arrow.left.arrow.right"
+            keys: if doc.can_save { SAVE_ORIGINAL_KEYS } else { "" }
+        })
+    }
+    if may_save_original(s, doc) {
+        choices.push(FileOption {
+            stamp, operation: .Save, title: "Save", glyph: "square.and.arrow.down", keys: SAVE_ORIGINAL_KEYS
+        })
+    }
+    if doc.can_export() {
+        choices.push(FileOption {
+            stamp, operation: .Copy, title: "Save a Copy…", glyph: "square.and.arrow.down"
+            keys: if doc.can_save { SAVE_COPY_KEYS } else { SAVE_ORIGINAL_KEYS }
+        })
+    }
+    move choices
+}

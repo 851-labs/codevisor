@@ -3,10 +3,9 @@ import { lstatSync, realpathSync } from "node:fs"
 import { basename } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
-import { containingCheckout } from "./documents.mjs"
 import { validId } from "./records.mjs"
 import { imageFile, readWorkspaceImage } from "./workspace-image.mjs"
-import { projectNavigation, workspaceTabLimit } from "./workspaces.mjs"
+import { workspaceFileOwner, workspaceTabLimit } from "./workspaces.mjs"
 
 const prefix = "@workspace-picture:"
 const splitPanes = 2
@@ -51,7 +50,7 @@ export function inspectorImages(options) {
 
     async function verify() {
       const listing = await options.get("navigation")
-      const owner = imageOwner(options, listing, source, path)
+      const owner = workspaceFileOwner(options, listing, source, path)
       target.check(listing, owner)
     }
 
@@ -76,21 +75,6 @@ export function inspectorImages(options) {
   }
 
   return { open, original: originals?.original, verify: () => beforePublish?.() }
-}
-
-function imageOwner({ info, verifyTab }, listing, source, path) {
-  const fresh = projectNavigation(info, listing)
-  verifyTab(source, fresh.routes.get(source.id))
-  const workspace = listing.workspaces.find((item) => item.id === source.workspaceId)
-  const checkout = containingCheckout(path, workspace, listing.checkouts ?? [])
-  if (
-    !checkout ||
-    checkout.id !== source.checkout ||
-    checkout.path !== source.root ||
-    checkout.createdAt !== source.checkoutCreated
-  )
-    throw new Error("The selected checkout changed.")
-  return { workspace, checkout }
 }
 
 function frameImage(frame, source, path) {

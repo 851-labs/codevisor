@@ -126,6 +126,7 @@ test("changing the displayed home moves its indicators without changing route pr
   assert.equal(changed.mark, "input")
   assert.ok(!("working_since_ms" in changed))
 
+  expected.paneCreated = pane.createdAt
   const side = { ...expected, id: "side", pane: "first" }
   assert.deepEqual([...projected.routes.values()], [side, expected])
   assert.deepEqual([...next.routes.values()], [side, expected])

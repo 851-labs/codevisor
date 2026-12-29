@@ -1,0 +1,118 @@
+namespace codevisor
+
+struct SourceReview {
+    stamp: SourceStamp
+    version: str
+    origin: ui.Id
+    scroll: Option<SettingsScroll> = .Some(.Start)
+    height: f32 = 600.0
+}
+
+enum ReviewFileAction {
+    Resolve { stamp: SourceStamp, version: str, keep: bool }
+    Focus { id: ui.Id }
+    Scroll { step: SettingsScroll }
+}
+
+fn review_root() -> ui.Id {
+    ui.key("root").child("review-file").child("sheet")
+}
+
+fn review_actions() -> ui.Id { review_root().child("actions") }
+
+fn review_workspace_document(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if s.sources.save is .Some || s.sources.review is .Some { return }
+    let doc = s.sources.docs[i]
+    if !doc.changed || !doc.conflict || doc.version.is_empty() { return }
+    let origin = if s.menu == .File || previewing(s) { file_menu_anchor(s) } else { source_editor_id(s).child("input") }
+    s.sources.review = .Some(SourceReview {
+        stamp: doc.stamp(s.generation), version: doc.version.clone(), origin
+    })
+    s.picker = Picker {}
+    s.menu = .Conflict
+    cmds.focus(review_actions().child("cancel"))
+}
+
+fn dismiss_review(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Conflict { return }
+    s.menu = .Closed
+    if std.mem.replace(mut s.sources.review, .None) is .Some(dialog) {
+        if dialog.stamp.generation == s.generation { cmds.focus(dialog.origin) }
+    }
+}
+
+fn review_index(s: State) -> Option<u64> {
+    if s.menu != .Conflict || s.sources.save is .Some { return .None }
+    let .Some(review) = s.sources.review else { return .None }
+    let .Some(i) = input_document(s, review.stamp) else { return .None }
+    let doc = s.sources.docs[i]
+    if !doc.conflict || !doc.changed || doc.version != review.version { return .None }
+    .Some(i)
+}
+
+fn may_keep_changes(s: State, doc: SourceFile) -> bool {
+    doc.editable && doc.can_save && !browsing(s) && !s.demonstration &&
+        s.reader.reply is .Some(page) && page.document_save && page.document_writable && page.document_version == doc.version
+}
+
+fn review_file_action(mut s: State, move action: ReviewFileAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Conflict { return }
+    if action is .Scroll { step } {
+        if std.mem.replace(mut s.sources.review, .None) is .Some(review) {
+            review.scroll = .Some(step)
+            s.sources.review = .Some(move review)
+        }
+        return
+    }
+    let .Some(i) = review_index(s) else { return }
+    let doc = s.sources.docs[i]
+    if action is .Focus { id } {
+        let actions = review_actions()
+        if id == actions.child("cancel") || id == actions.child("machine") ||
+            id == actions.child("keep") && may_keep_changes(s, doc) { cmds.focus(id) }
+        return
+    }
+    let .Resolve { stamp, version, keep } = action else { return }
+    if stamp != doc.stamp(s.generation) || version != doc.version { return }
+    if keep {
+        if !may_keep_changes(s, doc) { return }
+        s.sources.docs[i].edit_version = version.clone()
+        s.sources.docs[i].conflict = false
+        s.sources.docs[i].save_status = ""
+    } else {
+        let text = doc.base.clone()
+        let selection = doc.buffer.selection
+        let range = ui.FieldSelection { anchor: 0, caret: doc.buffer.value().len() }
+        if !s.sources.docs[i].buffer.splice(range, move text) { return }
+        s.sources.docs[i].buffer.select(selection.anchor, selection.caret)
+        s.sources.interaction = SourceInteraction { reveal: true }
+        source_changed(mut s, i)
+    }
+    dismiss_review(mut s, mut cmds)
+}
+
+fn place_review(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let id = review_root().child("versions")
+    let .Some(sheet) = scene.rect_of(review_root()) else { return false }
+    let .Some(content) = scene.rect_of(id.child("content")) else { return false }
+    let .Some(port) = scene.rect_of(id) else { return false }
+    let .Some(limit) = scroll_end(scene, id, port) else { return false }
+    let .Some(review) = std.mem.replace(mut s.sources.review, .None) else { return false }
+    let height = std.num.clamp(std.f32.ceil(sheet.h - port.h + content.h), 400.0, 600.0)
+    let resized = std.f32.abs(review.height - height) >= 1.0
+    review.height = height
+    let step = std.mem.replace(mut review.scroll, .None)
+    s.sources.review = .Some(move review)
+    let y = scene.scroll_of(id)
+    let distance = std.num.max(1.0, port.h - 22.0)
+    let target = match step {
+        .Some(.Start) => 0.0
+        .Some(.End) => limit
+        .Some(.PageUp) => y - distance
+        .Some(.PageDown) => y + distance
+        _ => y
+    }
+    if !scene.eph.scroll_by(id, std.num.clamp(target, 0.0, limit) - y, limit, 0) && !resized { return false }
+    scene.invalidate()
+    true
+}

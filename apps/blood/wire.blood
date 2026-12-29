@@ -100,6 +100,7 @@ namespace codevisor
     document_id: str = ""
     document_version: str = ""
     document_writable: bool = false
+    document_save: bool = false
     catalog: Vec<Provider> = []
     favorites: Vec<Favorite> = []
     favorite: bool = false

@@ -176,3 +176,26 @@ function groupDetails(members) {
   const choice = { id, name, git, locations: members.length, worktree }
   return { choice, primary, members }
 }
+
+function sandboxId(id) {
+  return typeof id === "string" && /^[a-z0-9._-]+$/i.test(id) && id !== "." && id !== ".."
+}
+
+export function hasSandboxChoices(listing) {
+  if (!Array.isArray(listing?.profiles) || !listing.profiles.length) return false
+  const seen = new Set()
+  return listing.profiles.every((profile) => {
+    if (
+      !sandboxId(profile?.id) ||
+      !sandboxId(profile.provider) ||
+      typeof profile.name !== "string" ||
+      !profile.name.trim() ||
+      /\p{Cc}/u.test(profile.name)
+    )
+      return false
+    const id = profile.id.toLowerCase()
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+}

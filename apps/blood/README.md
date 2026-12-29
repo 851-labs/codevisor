@@ -187,9 +187,14 @@ Use the eye button to switch a Markdown file between source and a formatted prev
 
 In the macOS worktree app, use the eye button on an HTML or HTM file to preview your current draft in WebKit. Each file keeps its own page while you switch panes, float, resize or dock it. Static text, basic inline CSS, disclosures and jumps to headings within the page work. Scripts, forms, images, external links and other resources are disabled. Find returns to the editor. Other platforms and headless frames show HTML source.
 
-For verified writable files, Blood edits a local copy in memory. Typing keeps a temporary tab open. Tab inserts two spaces or indents the selected lines. Shift-Tab removes one indentation level. Use ⌘Z to undo and ⇧⌘Z to redo. Source, Markdown and HTML previews share the draft. You can keep up to 24 edited files open. Reopening a file checks the original version and flags changes while preserving your edits.
+For verified writable text files, Blood keeps your edits in memory. Typing keeps a temporary tab open. Tab inserts two spaces or indents the selected lines. Shift-Tab removes one indentation level. Use ⌘Z to undo and ⇧⌘Z to redo. Source, Markdown and HTML previews share the draft. You can keep up to 24 edited files open. Reopening a file checks the original version and flags changes while preserving your edits.
 
-Choose File Actions → Save a Copy… or press ⌘S to export UTF-8 text with LF line endings. Pick a new, visible text filename in an existing folder you own. On Unix, the folder must disallow writes by other users. Blood leaves the workspace file and existing copies untouched. Choose Discard Changes… to return to the last verified contents. Save your work before quitting. Unsaved edits have no disk backup.
+Blood never autosaves file edits. Unsaved edits have no disk backup.
+
+- For supported text files, choose **File Actions → Save** (⌘S) to update the original in your workspace. This requires interactive mode (**Connect and Allow Changes** on Mac or `--worktree --live` in development).
+- In either mode, **File Actions → Save a Copy…** (⇧⌘S) exports a new UTF-8 file with LF line endings and leaves the original untouched. In Read-Only, ⌘S also opens **Save a Copy…**. Pick a new, visible text filename in an existing folder you own. On Unix, the folder must disallow writes by other users.
+
+If Blood detects a conflict, it keeps your draft and blocks **Save**. Review your edits against the latest version. **Keep My Edits** leaves the original untouched. Choose **Save** again to replace the version you reviewed with your draft. **Discard Changes…** restores the last verified contents.
 
 Use Command-B for the sidebar and Command-N to return to your draft. Type to filter projects or models, then use the arrow keys, Control-N/J or Control-P/K to highlight a result. Return accepts the highlighted choice. Escape dismisses the menu and returns to the draft. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list.
 
@@ -215,14 +220,14 @@ When the server reports changes, Blood refreshes names and activity for verified
 
 Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Saving edits back to the workspace, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
+Image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
 ## Mac app with local workspaces
 
 The separate Apple silicon app runs on macOS 15 or later. Open Codevisor first so its local server is running. Blood checks its own signature and both bundled helpers before connecting. Choose a mode each time you open the app.
 
-- **Connect Read-Only** opens local workspaces and conversations. You can type drafts. Sending and attachments stay disabled.
-- **Connect and Allow Changes** enables real prompts and workspace changes. Use a test workspace for your first session.
+- **Connect Read-Only** is the default. You can browse local workspaces and conversations, type drafts and export copies. Sending, attachments and saving to originals stay disabled.
+- **Connect and Allow Changes** starts interactive mode. You can send real prompts, change local workspaces and use **Save** to update supported text files. Blood never autosaves file edits. Use a test workspace for your first session.
 - **Open Offline Sample** uses the same local example as the standalone preview. It requires no server.
 
 Cancel during connection to return to the choices. If the server is unavailable, start Codevisor and select Retry. A damaged or unsigned app can only open the sample. The two apps share your local Codevisor workspaces. Blood keeps its own preferences, and unsent drafts last until quit.
@@ -237,7 +242,7 @@ On Apple silicon, run `node apps/blood/mac/build-reader.mjs` with Xcode command 
 
 Run `node apps/blood/dev.mjs run --local=read-only` to browse workspaces on the server managed by Codevisor on this Mac. Start Codevisor first. Blood checks the local startup records, database owner and server identity. If that server restarts, reopen Blood.
 
-Choose `--local=interactive` to send prompts and make changes to real workspaces. Both modes store Blood preferences in `~/Library/Application Support/Codevisor Blood`. Drafts last until quit. Read-only mode allows local preferences and user-initiated exports but disables server changes, file staging and provider discovery.
+Choose `--local=interactive` to send prompts, change real workspaces and save edits to supported text files. Both modes store Blood preferences in `~/Library/Application Support/Codevisor Blood`. Drafts last until quit. Read-only mode allows local preferences and user-initiated exports but disables server changes, file staging and provider discovery.
 
 These choices are exclusive to the Mac development launcher. They cannot be combined with `--worktree`, `--live`, harness management, tab or model selection, or attachment arguments. The standalone preview stays offline.
 
@@ -267,7 +272,7 @@ The panel is read-only by default. Run `node apps/blood/dev.mjs run --worktree -
 
 ## Start or continue a development chat
 
-Run `node apps/blood/dev.mjs run --worktree --live` to permit changing a chat’s read status, renaming, archiving and restoring workspaces, and sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
+Run `node apps/blood/dev.mjs run --worktree --live` for interactive mode. You can save edits to supported text files, change a chat’s read status, rename, archive or restore workspaces, and send messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
 
 With `--live`, hover over an eligible workspace for **Archive** or **Restore**, or right-click its row. These actions leave an unrelated draft and its selection in place. Use Command-Shift-A or **Archive Workspace** in Command-K for the current workspace. Choose **Restore Workspace** from Command-K while viewing an archive. Both actions require review. Return and Escape cancel. Archiving closes terminals and may remove a managed worktree and its branch. Copy any Git-ignored files you need elsewhere first. Restore cannot recover those files.
 

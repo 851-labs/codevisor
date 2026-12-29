@@ -49,6 +49,7 @@ fn take_exit_choice(mut s: State, scene: ui.Scene<Msg>, source: ExitSource) -> O
     defer { s.settings.close_main = false }
     if s.settings.prompt == .Confirmed { return .Some(.Confirmed) }
     if s.settings.prompt != .None { return .None }
+    if source != .Hide && (saving_workspace(s) || s.menu == .Conflict) { return .None }
     if source != .Hide && active_preedit(s, scene) { return .None }
     .Some(exit_choice(s, source))
 }

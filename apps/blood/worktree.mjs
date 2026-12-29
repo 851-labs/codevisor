@@ -16,8 +16,9 @@ import { frameCapabilities } from "./launch-config.mjs"
 import { managedConnection, worktreeConnection } from "./local-connection.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { chatPictures } from "./picture-sources.mjs"
-import { localProjects } from "./project-choices.mjs"
+import { hasSandboxChoices, localProjects } from "./project-choices.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
+import { workspaceDocuments } from "./save-document.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
 import { safeProjectPath } from "./settings-projects.mjs"
 import { sideTargets } from "./side-targets.mjs"
@@ -30,34 +31,11 @@ import { projectNavigation } from "./workspaces.mjs"
 import { checkedData, read, readChat, readJson, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 
-export { projectCatalog, projectNavigation }
+export { hasSandboxChoices, projectCatalog, projectNavigation }
 
 export function verifyTab(expected, fresh) {
   if (!fresh || Object.keys(expected).some((key) => fresh[key] !== expected[key]))
     throw new Error("Workspace tab no longer available")
-}
-
-function sandboxId(id) {
-  return typeof id === "string" && /^[a-z0-9._-]+$/i.test(id) && id !== "." && id !== ".."
-}
-
-export function hasSandboxChoices(listing) {
-  if (!Array.isArray(listing?.profiles) || !listing.profiles.length) return false
-  const seen = new Set()
-  return listing.profiles.every((profile) => {
-    if (
-      !sandboxId(profile?.id) ||
-      !sandboxId(profile.provider) ||
-      typeof profile.name !== "string" ||
-      !profile.name.trim() ||
-      /\p{Cc}/u.test(profile.name)
-    )
-      return false
-    const id = profile.id.toLowerCase()
-    if (seen.has(id)) return false
-    seen.add(id)
-    return true
-  })
 }
 
 async function updateReport(port, signal) {
@@ -113,7 +91,17 @@ async function openClient(
     { repo: storage, info: after, navigation, view, get: frame ? undefined : checkedRead },
     { preferences, roster, sections }
   )
-  const inspector = new Inspector(view.workspaces, routes)
+  const documents = live
+    ? workspaceDocuments({
+        info: after,
+        record,
+        read: checkedRead,
+        signal: stop.signal,
+        links: (node, text) => inspector.documentLinks(node, text),
+        verifyTab
+      })
+    : undefined
+  const inspector = new Inspector(view.workspaces, routes, documents?.observe)
   if (frame?.["open-image"]) installImageTab(frame, inspector, view.workspaces, routes)
   const images = inspectorImages({
     inspector,
@@ -478,6 +466,7 @@ async function openClient(
     answer: actions?.questions.answer,
     queue: actions?.queue.apply,
     stop: actions?.stops.apply,
+    saveDocument: documents?.saveDocument,
     config: actions?.config.apply,
     start: actions?.start,
     archive: actions?.archive,

@@ -1,0 +1,118 @@
+namespace codevisor
+
+@derive(std.Json) struct DocumentSave {
+    ticket: str
+    key: str
+    route: str
+    version: str
+    text: str
+}
+
+fn saving_workspace(s: State) -> bool {
+    s.sources.save is .Some(save) && save.workspace
+}
+
+fn save_action(doc: SourceFile) -> SourceAction {
+    if doc.can_save && doc.conflict { return .Review }
+    if doc.can_save { return .Save }
+    .SaveCopy
+}
+
+fn may_save_original(s: State, doc: SourceFile) -> bool {
+    doc.can_save && doc.editable && doc.changed && !doc.conflict &&
+        !doc.edit_version.is_empty() && doc.edit_version == doc.version &&
+        !s.demonstration && !browsing(s) && s.sources.save is .None
+}
+
+fn save_workspace_document(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if source_index(s) != .Some(i) || s.preediting || !s.sources.interaction.marked.is_empty() { return }
+    let doc = s.sources.docs[i]
+    if !may_save_original(s, doc) { return }
+    let .Some(page) = s.reader.reply else { return }
+    if !page.document_save || !page.document_writable || page.document_version != doc.edit_version { return }
+    s.sources.saves += 1
+    s.sources.save = .Some(SourceSave {
+        workspace: true, ticket: "save-${s.sources.saves}", stamp: doc.stamp(s.generation)
+        key: doc.key.clone(), route: page.route.clone(), version: doc.edit_version.clone(), text: doc.buffer.doc.to_str()
+    })
+    s.sources.docs[i].failure = false
+    s.sources.docs[i].save_status = ""
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+priv fn store_save(mut r: Reader, doc: SourceFile, previous: str, links: Vec<FileLink>) {
+    let .Some(page) = std.mem.replace(mut r.reply, .None) else { return }
+    if page.ok && page.document_id == doc.key && page.document_version == previous && page.route == r.wanted {
+        page.document = .Some(doc.base.clone())
+        page.document_version = doc.version.clone()
+        page.document_writable = doc.editable
+        page.document_save = doc.can_save
+        page.links = links.clone()
+    }
+    r.reply = .Some(move page)
+}
+
+priv fn saved_document(mut doc: SourceFile, save: SourceSave, reply: Reply) -> bool {
+    let matches = reply.route == "@save-document" && reply.key == save.key && reply.ticket == save.ticket
+    let acknowledged = matches && !reply.document_version.is_empty() && reply.document_version != save.version
+    let conflict = matches && !reply.ok && reply.reason == "conflict" && !reply.document_version.is_empty() && reply.document is .Some
+    if !conflict && !(acknowledged && reply.ok) {
+        doc.save_status = if matches && reply.reason == "limit" { "File exceeds the save limit" }
+            else if matches && reply.reason == "rejected" { "Couldn’t save · Reopen or save a copy" }
+            else { "Save unconfirmed · Check the file" }
+        return false
+    }
+    if doc.version != save.version && doc.version != reply.document_version { return false }
+    doc.version = reply.document_version.clone()
+    doc.editable = reply.document_writable
+    doc.can_save = reply.document_save && doc.editable
+    doc.base = if conflict && reply.document is .Some(text) { text.clone() } else { save.text.clone() }
+    doc.changed = doc.buffer.value() != doc.base
+    doc.conflict = conflict && doc.changed
+    if !doc.conflict { doc.edit_version = doc.version.clone() }
+    doc.save_status = if doc.changed || conflict { "" } else { "Saved" }
+    true
+}
+
+priv fn finish_document_save(mut s: State, save: SourceSave, reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    for i in 0..s.sources.docs.len() {
+        if s.sources.docs[i].key != save.key { continue }
+        if saved_document(mut s.sources.docs[i], save, reply) {
+            store_save(mut s.reader, s.sources.docs[i], save.version, reply.links)
+            if std.mem.replace(mut s.split, .None) is .Some(pair) {
+                store_save(mut pair.peer, s.sources.docs[i], save.version, reply.links)
+                s.split = .Some(move pair)
+            }
+            if s.sources.docs[i].conflict && s.menu == .Closed && !s.preediting &&
+                s.sources.interaction.marked.is_empty() && s.reader.wanted == save.route &&
+                input_document(s, save.stamp) == .Some(i) {
+                review_workspace_document(mut s, i, mut cmds)
+            }
+        }
+        return
+    }
+}
+
+fn document_save_tick(mut s: State, move save: SourceSave, requests: std.sync.Channel<str>,
+                      replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if save.pending {
+        if tick && replies.try_recv() is .Ok(reply) {
+            finish_document_save(mut s, save, reply, mut cmds)
+            return false
+        }
+    } else {
+        let item = DocumentSave {
+            ticket: save.ticket.clone(), key: save.key.clone(), route: save.route.clone()
+            version: save.version.clone(), text: save.text.clone()
+        }
+        let json = std.json.encode<DocumentSave>(item)
+        if browsing(s) || s.demonstration || !(requests.try_send("@save-document:${json}") is .Ok) {
+            finish_document_save(mut s, save, Reply { route: "@save-document", ok: false }, mut cmds)
+            return false
+        }
+        save.pending = true
+    }
+    s.sources.save = .Some(move save)
+    cmds.after(std.time.millis(16), .Poll)
+    true
+}

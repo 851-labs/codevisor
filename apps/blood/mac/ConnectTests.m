@@ -24,8 +24,12 @@ static void TestLocalChoices(uint64_t issue) {
     assert(alert.buttons.count == 4);
     assert([alert.informativeText containsString:@"server"]);
     assert([alert.informativeText containsString:@"on this Mac"]);
+    assert([alert.informativeText containsString:@"Read-Only is the default"]);
+    assert([alert.informativeText containsString:@"Save a Copy… to export a separate file"]);
     assert([alert.informativeText containsString:@"Interactive mode can send prompts"]);
     assert([alert.informativeText containsString:@"change local workspaces"]);
+    assert([alert.informativeText containsString:@"supported text files, choose Save to update the original"]);
+    assert([alert.informativeText containsString:@"never autosaves file edits"]);
 
     ExpectAction(alert, issue, 0, @"Read-Only", @"\r", 1);
     ExpectAction(alert, issue, 1, @"Allow Changes", @"", 2);

@@ -72,6 +72,7 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu == .AddProject { dismiss_project_form(mut s, mut cmds); return }
     if s.menu == .BotEditor { dismiss_bot_form(mut s, mut cmds); return }
     if s.menu == .Pane { dismiss_pane_menu(mut s, mut cmds); return }
+    if s.menu == .Conflict { dismiss_review(mut s, mut cmds); return }
     if s.menu == .Updates { dismiss_updates(mut s, mut cmds); return }
     if s.menu == .Rename { dismiss_rename(mut s, mut cmds); return }
     if s.menu == .GoToLine { dismiss_line(mut s, mut cmds); return }
@@ -105,6 +106,7 @@ priv fn attachment_trigger(s: State) -> ui.Id {
 }
 
 fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu == .Conflict { return place_review(mut s, mut scene) }
     if s.menu == .File { return place_file_menu(mut s, mut scene) }
     if !has_picker(s.menu) { return false }
     let stale = s.picker.config is .Some(target) && !target.current(s)

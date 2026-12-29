@@ -4,8 +4,10 @@ struct SourceShelf {
     docs: Vec<SourceFile> = []
     fences: FenceCache = FenceCache {}
     serial: u64 = 0
+    saves: u64 = 0
     interaction: SourceInteraction = SourceInteraction {}
     save: Option<SourceSave> = .None
+    review: Option<SourceReview> = .None
 }
 
 struct SourceFile {
@@ -20,6 +22,9 @@ struct SourceFile {
     buffer: SourceBuffer
     syntax: SourceSyntax = SourceSyntax {}
     editable: bool
+    can_save: bool = false
+    edit_version: str = ""
+    save_status: str = ""
     conflict: bool = false
     changed: bool = false
     saved: Option<str> = .None
@@ -62,7 +67,8 @@ fn SourceFile.uses(doc: SourceFile, workspace: str, route: str) -> bool {
 
 fn unsaved_sources(s: State, workspace: str) -> bool {
     for doc in s.sources.docs {
-        if (workspace.is_empty() || workspace == doc.workspace) && doc.unsaved() { return true }
+        if !workspace.is_empty() && workspace != doc.workspace { continue }
+        if doc.unsaved() || s.sources.save is .Some(save) && save.workspace && save.key == doc.key { return true }
     }
     false
 }
@@ -120,10 +126,11 @@ priv fn record_source(mut shelf: SourceShelf, workspace: str, tab: Tab, page: Re
         doc.serial = shelf.serial
         if !doc.uses(workspace, tab.id) { doc.routes.push(tab.id.clone()) }
         doc.editable = page.document_writable
+        doc.can_save = page.document_save && doc.editable
         if doc.version != page.document_version || doc.base != text {
             doc.version = page.document_version.clone()
             doc.base = text.clone()
-            if !doc.changed {
+            if !doc.changed && !(shelf.save is .Some(save) && save.workspace && save.key == doc.key) {
                 let sel = doc.buffer.selection
                 doc.buffer = SourceBuffer.new(text.clone())
                 doc.buffer.select(sel.anchor, sel.caret)
@@ -133,6 +140,8 @@ priv fn record_source(mut shelf: SourceShelf, workspace: str, tab: Tab, page: Re
             }
             doc.changed = doc.buffer.value() != text
             doc.conflict = doc.changed
+            doc.save_status = ""
+            if !doc.changed { doc.edit_version = doc.version.clone() }
         }
         if reuse_syntax { doc.syntax.key = .Some(syntax_key(doc)) }
         else { doc.syntax = SourceSyntax {} }
@@ -142,14 +151,15 @@ priv fn record_source(mut shelf: SourceShelf, workspace: str, tab: Tab, page: Re
     }
     if shelf.docs.len() >= 24 {
         let index = for i in 0..shelf.docs.len() {
-            if !shelf.docs[i].changed { break i }
+            if !shelf.docs[i].changed && !(shelf.save is .Some(save) && save.key == shelf.docs[i].key) { break i }
         } else { return false }
         let _ = shelf.docs.remove(index) catch { NotFound {} => return false }
     }
     shelf.docs.push(SourceFile {
         workspace: workspace.clone(), folder: tab.folder.clone(), routes: [tab.id.clone()]
         name: tab.title.clone(), key: page.document_id.clone(), serial: shelf.serial
-        version: page.document_version.clone(), base: text.clone(), editable: page.document_writable
+        version: page.document_version.clone(), edit_version: page.document_version.clone(), base: text.clone()
+        editable: page.document_writable, can_save: page.document_save && page.document_writable
         buffer: SourceBuffer.new(text.clone())
     })
     false
@@ -159,7 +169,11 @@ fn source_changed(mut s: State, i: u64) {
     let changed = s.sources.docs[i].buffer.value() != s.sources.docs[i].base
     s.reader.line = 0
     s.sources.docs[i].changed = changed
-    if !changed { s.sources.docs[i].conflict = false }
+    if !changed {
+        s.sources.docs[i].conflict = false
+        s.sources.docs[i].edit_version = s.sources.docs[i].version.clone()
+    }
+    s.sources.docs[i].save_status = ""
     s.sources.docs[i].failure = false
     s.sources.docs[i].limited = false
     if changed && s.workspace is .Some(w) && s.tab is .Some(t) {
