@@ -1,0 +1,142 @@
+namespace codevisor
+
+priv fn stream_grapheme_alpha(shades: Vec<StreamShade>, mut cursor: u64, start: u64, end: u64) -> f32 {
+    if cursor == shades.len() || shades[cursor].start >= end { return 1.0 }
+    let shade = shades[cursor]
+    assert shade.start <= start && end <= shade.end
+    if end == shade.end {
+        if cursor > 0 { assert shades[cursor - 1].end <= shade.start }
+        cursor += 1
+    }
+    shade.alpha
+}
+
+priv fn expect_block_shades(reader: Reader, block: AnswerBlock, index: u64, t: u64, mut rendered_byte: u64) {
+    let shades = reader.stream.shades(index)
+    let cursor = 0u64
+    for run in inline_runs(block.text) {
+        let raw = run.start
+        while raw < run.end {
+            let end = std.text.next_grapheme(block.text, raw)
+            assert end <= run.end
+            let alpha = stream_grapheme_alpha(shades, mut cursor, raw, end)
+            let expected = reader.stream.timing.opacity(rendered_byte, t)
+            assert alpha == expected
+            rendered_byte += end - raw
+            raw = end
+        }
+    }
+    assert cursor == shades.len()
+}
+
+priv fn check_stream_frame(mut reader: Reader, full: str, t: u64) {
+    let _ = reader.advance_words(t, true)
+    if !reader.stream.playing { return }
+
+    let blocks = answer_blocks(full)
+    let rendered_byte = 0u64
+    for index in 0..blocks.len() {
+        let block = blocks[index]
+        if rendered_byte > 0 { rendered_byte += 1 }
+        if block.kind is .Fence || block.kind is .Rule {
+            assert reader.stream.shades(index).is_empty()
+            continue
+        }
+        expect_block_shades(reader, block, index, t, mut rendered_byte)
+    }
+    assert rendered_byte > 0
+}
+
+priv fn expect_stream_samples(mut reader: Reader, full: str, times: Vec<u64>) {
+    reader.reply = .Some(incoming_line(full))
+    for t in times {
+        check_stream_frame(mut reader, full, t)
+        assert reader.stream.playing
+    }
+}
+
+priv fn expect_stream_finish(mut reader: Reader, full: str, t: u64) {
+    reader.reply = .Some(incoming_line(full, true))
+    check_stream_frame(mut reader, full, t)
+    assert reader.stream.playing
+    let now = t
+    while reader.stream.playing {
+        now += 16
+        assert now <= t + 5000
+        check_stream_frame(mut reader, full, now)
+    }
+}
+
+test "stream shades follow visible words across headings, lists, code fences and rules" {
+    let reader = initial_page()
+    let full = "~~~csv\nname,city\nCafé du Port,Montréal\n~~~\n\n## Import the table"
+    full.push("\n1. Choose **Delimited text** and select `Comma separated values`.")
+    full.push("\n2. Use the [column preview](import.md#columns) to check the first row.")
+    full.push("\n~~~text\nname → Café du Port\ncity → Montréal\n~~~\n---")
+    full.push("\n> Keep the *original accents* when you save.\n- Export a UTF-8 copy.")
+    expect_stream_samples(mut reader, full, [100u64, 165u64, 220u64])
+    expect_stream_finish(mut reader, full, 220)
+}
+
+test "soft wraps leave grapheme offsets intact as a paragraph grows across lines" {
+    let reader = initial_page()
+    let start = "Turn left at the cafe"
+    expect_stream_samples(mut reader, start, [100u64, 150u64])
+    let first = "${start}\u{301} and follow the river path past the old stone bridge."
+    expect_stream_samples(mut reader, first, [150u64, 210u64])
+
+    let next = "Keep the water on your right until you reach the **footbridge** near the market."
+    let full = "${first} ${next}\n\nCross here for the *shorter route* to the station."
+    expect_stream_samples(mut reader, full, [210u64, 265u64])
+    let wrapped = std.text.replace(full, " the ", "\r\nthe ")
+    expect_stream_samples(mut reader, wrapped, [265u64, 310u64])
+    expect_stream_finish(mut reader, wrapped, 310)
+}
+
+test "an emoji growing by a modifier and joiner changes shade as one grapheme" {
+    let reader = initial_page()
+    expect_stream_samples(mut reader, "## 👩", [100u64])
+    expect_stream_samples(mut reader, "## 👩🏽", [110u64])
+    expect_stream_samples(mut reader, "## 👩🏽\u{200d}", [118u64])
+    let full = "## 👩🏽‍💻 Coding workshop\n- Bring a laptop.\n- Open the [starter project](start.md)."
+    expect_stream_samples(mut reader, full, [125u64, 174u64])
+    assert reader.stream.timing.opacity(0, 174) == 0.0
+    expect_stream_samples(mut reader, full, [175u64])
+    assert reader.stream.timing.opacity(0, 175) == 1.0
+    expect_stream_finish(mut reader, full, 175)
+}
+
+test "same-clock link completion, restyling and corrections remap the active words" {
+    let reader = initial_page()
+    let partial = "Use the [garden map](garden.md"
+    expect_stream_samples(mut reader, partial, [100u64, 165u64])
+    let linked = "${partial}) to find the **east gate**."
+    expect_stream_samples(mut reader, linked, [165u64, 225u64])
+
+    let restyled = "Use the **garden map** to find the [east gate](garden.md)."
+    expect_stream_samples(mut reader, restyled, [225u64, 280u64])
+    let gate = "Use the garden map to find the ".len()
+    let before = reader.stream.timing.opacity(gate, 280)
+    assert before > 0.0 && before < 1.0
+
+    let corrected = "Use the **garden map** to find the [west gate](garden.md)."
+    expect_stream_samples(mut reader, corrected, [280u64])
+    assert reader.stream.timing.opacity(gate, 280) == 0.0
+    let full = "${corrected}\n\nLook for **blue**berries beside the café."
+    expect_stream_samples(mut reader, full, [280u64, 330u64])
+    expect_stream_finish(mut reader, full, 330)
+}
+
+test "a same-clock accent correction can restart a word in an already opaque block" {
+    let reader = initial_page()
+    let title = "## Cafe\u{301} du Parc"
+    let details = "\n- Take the tram to the last stop.\n- Walk two blocks toward the lake."
+    expect_stream_samples(mut reader, title, [100u64, 165u64])
+    expect_stream_samples(mut reader, "${title}${details}", [450u64, 505u64])
+    assert reader.stream.timing.opacity(0, 505) == 1.0
+
+    let corrected = "## Café du Parc${details}"
+    expect_stream_samples(mut reader, corrected, [505u64])
+    assert reader.stream.timing.opacity(0, 505) == 0.0
+    expect_stream_finish(mut reader, corrected, 505)
+}

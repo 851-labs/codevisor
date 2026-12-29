@@ -64,16 +64,16 @@ test "streaming words map through Markdown, headings and fences without replayin
     reader.reply = .Some(incoming_line("## H\nRead **this** now.\n~~~txt\ncontents\n~~~\n- And `later`"))
     assert reader.advance_words(200, true)
     let raw = "Read **this** now."
-    let first = reader.stream.shades(1, raw, inline_runs(raw))
+    let first = reader.stream.shades(1)
     assert first.len() == 1 && first[0].alpha == 0.0
     assert raw[first[0].start..first[0].end] == "now."
     let last = "And `later`"
-    let more = reader.stream.shades(3, last, inline_runs(last))
+    let more = reader.stream.shades(3)
     assert more.len() == 2 && more[0].start == 0 && more[1].end == last.len() - 1
-    assert reader.stream.shades(0, "H", inline_runs("H")).is_empty()
+    assert reader.stream.shades(0).is_empty()
 }
 
-priv struct AnswerSample {
+struct AnswerSample {
     s: State = State {}
     scene: ui.Scene<Msg> = ui.Scene.new<Msg>(600.0, 300.0)
     shell: ui.FakeShell = ui.FakeShell {}
@@ -86,7 +86,7 @@ priv fn draw_answer_sample(s: State, mut v: ui.View<Msg>) {
     message_row(s, mut v, page.lines[1], w, page.route, 1)
 }
 
-priv fn AnswerSample.advance(mut app: AnswerSample, ms: u64) {
+fn AnswerSample.advance(mut app: AnswerSample, ms: u64) {
     begin_stream_frame(mut app.s, mut app.scene, ms)
     let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw_answer_sample)
     let slab = app.scene.slab
@@ -94,7 +94,7 @@ priv fn AnswerSample.advance(mut app: AnswerSample, ms: u64) {
     ui.engine.encode_gpu(slab.v.decl, slab.shown, if app.s.colors.dark { .Dark } else { .Light }, mut app.frame)
 }
 
-priv fn AnswerSample.expect_ink(app: AnswerSample, text: str, faces: u64) {
+fn AnswerSample.expect_ink(app: AnswerSample, text: str, faces: u64) {
     let previous = 256u64
     let found = 0u64
     let right: f32 = 0.0

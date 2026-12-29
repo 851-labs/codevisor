@@ -1,10 +1,5 @@
 namespace codevisor
 
-fn rich_line(colors: Palette, mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, quoted: Option<Passage> = .None, dx: f32 = 0.0, dy: f32 = 0.0, shades: Vec<StreamShade> = []) {
-    let spans = inline_runs(text)
-    styled_line(colors, mut v, text, spans, width, kind, level, route, marks, quoted, dx, dy, shades)
-}
-
 fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
     if kind is .Fence {
         return ui.Font { line_height: 15.0, ..ui.Font.sized(12.0, ui.FACE_MONO) }
@@ -63,13 +58,13 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
         return
     }
 
-    let needs_rows = !(kind is .Fence) && (spans.len() > 1 || spans[0].style is .Strikethrough)
+    let needs_rows = spans.len() > 1 || spans[0].style is .Strikethrough
     if !marks.is_empty() || needs_rows {
         marked_runs(colors, mut v, text, spans, width, kind, level, route, marks, length, quoted, shades)
         return
     }
 
-    let visible = visible_text(text, spans)
+    let visible = text[spans[0].start..spans[0].end]
     if quoted is .Some(range) {
         let face = run_font(kind, level, spans[0].style)
         let rows = quote_layout(mut v, visible, face, width)
@@ -78,7 +73,7 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
         }
     }
     let base = run_style(colors, kind, level, spans[0].style)
-    let fading = !shades.is_empty() && spans.len() == 1 && !v.rtl() && stream_forward(visible)
+    let fading = !shades.is_empty() && !v.rtl() && stream_forward(visible)
     v.stack("paragraph", ui.Box { align: .Start }) { mut v =>
         let style = if fading { v.style(ui.Style { color: .Some(ui.Color.from_rgb(0, 0.0)), ..base }) } else { v.style(base) }
         v.text_box("wrapped", visible, .Fill, .Hug, style)

@@ -55,6 +55,18 @@ fn StreamTiming.opacity(timing: StreamTiming, byte: u64, now_ms: u64) -> f32 {
     stream_fade((now - word.start_ms) / STREAM_FADE_MS)
 }
 
+fn StreamTiming.visible_prefix(timing: StreamTiming, now_ms: u64) -> u64 {
+    let now = timing.elapsed(now_ms)
+    if now >= timing.end_ms { return timing.source.len() }
+    let lo = 0u64
+    let hi = timing.words.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if timing.words[mid].start_ms + STREAM_FADE_MS <= now { lo = mid + 1 } else { hi = mid }
+    }
+    if lo > 0 { timing.words[lo - 1].end } else { 0 }
+}
+
 fn StreamTiming.active(timing: StreamTiming, now_ms: u64) -> bool {
     timing.elapsed(now_ms) < timing.end_ms
 }
@@ -199,7 +211,7 @@ priv fn stream_units(words: Vec<StreamWord>, count: u64) -> u64 {
     words[count - 1].utf16_end
 }
 
-priv struct StreamPace {
+@derive(Copy) priv struct StreamPace {
     lead: f64 = 100.0
     arrival_ms: Option<u64> = .None
     gap: Option<f64> = .None

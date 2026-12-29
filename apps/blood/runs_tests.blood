@@ -1,5 +1,10 @@
 namespace codevisor
 
+fn rich_line(colors: Palette, mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, quoted: Option<Passage> = .None, dx: f32 = 0.0, dy: f32 = 0.0, shades: Vec<StreamShade> = []) {
+    let spans = inline_runs(text)
+    styled_line(colors, mut v, text, spans, width, kind, level, route, marks, quoted, dx, dy, shades)
+}
+
 priv fn expect_literal_inline(text: str) {
     let spans = inline_runs(text)
     assert spans.len() == 1 && spans[0].style is .Plain
