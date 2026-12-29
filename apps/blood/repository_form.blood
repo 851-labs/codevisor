@@ -46,7 +46,7 @@ fn repository_name(url: str) -> str {
 fn can_clone(s: State) -> bool {
     let b = s.project_form
     let r = b.repository
-    if s.menu != .AddProject || !r.visible || !s.navigation.can_add_project || r.waiting ||
+    if browsing(s) || s.menu != .AddProject || !r.visible || !s.navigation.can_add_project || r.waiting ||
         b.loading || b.saving || b.uncertain || b.choosing || b.checking || b.key.is_empty() { return false }
     if r.phase == .Unconfirmed { return !r.ticket.is_empty() }
     r.phase == .Edit && r.url.marked_line.is_empty() && r.name.marked_line.is_empty() &&
@@ -54,7 +54,7 @@ fn can_clone(s: State) -> bool {
 }
 
 fn open_repository(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.navigation.can_add_project && s.project_form.key.is_empty() { return }
+    if browsing(s) || (s.navigation.can_add_project && s.project_form.key.is_empty()) { return }
     let visit = s.project_form.repository.visit + 1
     if s.project_form.repository.ticket.is_empty() {
         s.project_form.repository = RepositoryForm { visit, visible: true }
@@ -89,6 +89,13 @@ fn back_from_repository(mut s: State, mut cmds: ui.Cmds<Msg>) {
 fn repository_action(mut s: State, generation: u64, visit: u64, move action: RepositoryAction, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .AddProject || s.project_form.generation != generation || !s.project_form.repository.visible ||
         visit != s.project_form.repository.visit { return }
+    if browsing(s) {
+        if action is .Back {
+            s.project_form.repository = RepositoryForm { visit: visit + 1 }
+            cmds.focus(project_clone_id())
+        }
+        return
+    }
     match move action {
         .Edit { url, change } => {
             if s.project_form.repository.phase != .Edit { return }

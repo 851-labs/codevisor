@@ -42,16 +42,30 @@ priv fn settings_machine(s: State, width: f32, mut v: ui.View<Msg>) {
             form_note(s.colors, "No machine is connected. This offline preview simulates replies.", width, mut v)
             return
         }
-        if s.navigation.machine.is_empty() {
+        let connection = connection_caption(s)
+        let unnamed = s.navigation.machine.is_empty()
+        if unnamed && connection.is_empty() {
             form_note(s.colors, "No machine connected. Open Blood with --worktree to connect to the local development server.", width, mut v)
             return
         }
+        let host = if std.os.macos() { "This Mac" } else { "This computer" }
+        let limit = width - 220.0
         let card = form_box(s.colors, mut v)
+        if !connection.is_empty() { card.align = .Center }
         v.row("row", card) { mut v =>
             symbol(mut v, "machine", s.navigation.symbol, 16.0, 20.0, s.colors.title)
-            truncated(mut v, "name", s.navigation.machine, 13.0, ui.FACE_MEDIUM, width - 220.0, s.colors.primary)
+            if connection.is_empty() {
+                truncated(mut v, "name", s.navigation.machine, 13.0, ui.FACE_MEDIUM, limit, s.colors.primary)
+            } else {
+                let name = if unnamed { host.clone() } else { s.navigation.machine.clone() }
+                v.col("identity", ui.Box { w: .Hug, h: .Fixed(34.0), align: .Start, gap: 2.0 }) { mut v =>
+                    truncated(mut v, "name", name, 13.0, ui.FACE_MEDIUM, limit, s.colors.primary)
+                    if v.measure_text(name, ui.Font.sized(13.0, ui.FACE_MEDIUM)) > limit { v.describe(0u8, name) }
+                    connection_label(s.colors, connection, mut v)
+                }
+            }
             v.space()
-            label(mut v, "host", if std.os.macos() { "This Mac" } else { "This computer" }, 12.0, ui.FACE_REGULAR, s.colors.muted)
+            if !unnamed { label(mut v, "host", host, 12.0, ui.FACE_REGULAR, s.colors.muted) }
         }
     }
 }

@@ -24,7 +24,7 @@ struct Outgoing {
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
-    if busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
+    if browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     if page.ticket.is_empty() || s.reader.superseded { return false }
     if !s.bots && (page.following || s.reader.pending || s.reader.refresh) { return false }
@@ -104,6 +104,13 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
     let .Some(out) = s.drafts[i].delivery else { s.flight = .None; return }
     let ticket = out.request.ticket.clone()
     let result = Progress.Unknown
+    if browsing(s) && !flight.pending {
+        s.flight = .None
+        s.drafts[i].delivery = .Some(Outgoing {
+            request: out.request.clone(), progress: if out.request.retry { .Unknown } else { .Blocked }
+        })
+        return
+    }
     if !flight.pending {
         let json = std.json.encode<Submission>(out.request)
         if requests.try_send("@send:${json}") is .Ok {
@@ -186,7 +193,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
                 v.on_click(.KeepEdit { index, ticket: out.request.ticket.clone() })
                 v.describe_click_label("Keep edit")
             }
-            if !action.is_empty() {
+            if !browsing(s) && !action.is_empty() {
                 label(mut v, "action", action, 12.0, ui.FACE_MEDIUM, colors.accent)
                 if out.progress == .Blocked && !can_restore {
                     v.on_click(.CopyCode { text: out.request.text.clone() })

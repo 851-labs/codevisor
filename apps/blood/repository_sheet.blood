@@ -84,15 +84,23 @@ priv fn repository_field(s: State, c: Palette, url: bool, input: ui.TextField, m
     let title = if url { "Repository URL" } else { "Project Name" }
     let prompt = if url { "https://github.com/you/project.git" } else { "Optional" }
     let key = if url { "url" } else { "name" }
+    let locked = browsing(s)
     v.row(key, ui.Box { h: .Fixed(36.0), align: .Center, gap: 6.0 }) { mut v =>
         label(mut v, "title", title, 13.0, ui.FACE_REGULAR, c.primary)
         let empty = input.value.is_empty() && input.marked_line.is_empty()
         let hint: u32 = if c.dark { 0xd3d3d3 } else { 0x3e3e3e }
+        let color = if locked { c.disabled_label } else if empty { hint } else { c.primary }
         let style = v.style(ui.Style {
             font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Right), pad: ui.Insets.xy(0.0, 5.0)
-            color: .Some(ink(if empty { hint } else { c.primary }))
+            color: .Some(ink(color))
             caret_ink: .Some(ink(c.action)), bg: .Some(ui.Color.clear())
         })
+        if locked {
+            let value = if empty { prompt.clone() } else { input.value.clone() }
+            v.text_box("input", value, .Fill, .Fixed(26.0), style)
+            v.describe(ui.DISABLED, "")
+            return
+        }
         let field = ui.FieldSpec { h: .Fixed(26.0), style }
         v.text_field("input", prompt, input, field, |move change| .Repository {
             generation, visit, action: .Edit { url, change: move change }
@@ -103,9 +111,13 @@ priv fn repository_field(s: State, c: Palette, url: bool, input: ui.TextField, m
 
 priv fn repository_notice(s: State) -> str {
     let r = s.project_form.repository
+    if browsing(s) { return "You can’t clone repositories in read-only mode." }
     if r.percent >= 0 { return "${r.message} ${r.percent}%" }
     if !r.message.is_empty() { return r.message.clone() }
-    if !s.navigation.can_add_project && !r.url.value.is_empty() { return "Run with --live to clone repositories." }
+    if !s.navigation.can_add_project && !r.url.value.is_empty() {
+        if s.navigation.connection.is_empty() { return "Run with --live to clone repositories." }
+        return "Cloning repositories is unavailable."
+    }
     if r.url.value.len() > 4096 || r.name.value.len() > 255 { return "Shorten the repository URL or project name." }
     ""
 }
@@ -117,9 +129,10 @@ priv fn repository_buttons(s: State, c: Palette, mut v: ui.View<Msg>) {
     let cancel = if check && !r.waiting { if r.ticket.is_empty() { "Close" } else { "Back" } } else { "Cancel" }
     let title = if check { "Check Again" } else { "Clone" }
     let enabled = !r.stop && r.phase != .Cancelling
+    let ready = !browsing(s) && can_clone(s)
     v.row("buttons", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
         sheet_pill(c, "cancel", cancel, 70.0, .Cancel, enabled, b.clone_message(.Back), mut v, 28.0, 0.08)
         v.space()
-        sheet_pill(c, "submit", title, if check { 108.0 } else { 63.0 }, .Primary, can_clone(s), b.clone_message(.Submit), mut v)
+        sheet_pill(c, "submit", title, if check { 108.0 } else { 63.0 }, .Primary, ready, b.clone_message(.Submit), mut v)
     }
 }

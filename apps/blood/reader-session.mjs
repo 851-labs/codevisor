@@ -1,0 +1,60 @@
+import { generalPreferences } from "./general-preferences.mjs"
+import { modelFavorites } from "./model-favorites.mjs"
+import { pickerSettings } from "./picker-settings.mjs"
+
+export function readerSession(
+  client,
+  { profiles, palette, icons, pages, checkout, updates, interactive }
+) {
+  const snapshot = client?.snapshot ?? { workspaces: [] }
+  const browsing = snapshot.connection === "read-only"
+  const picker = client && pickerSettings(modelFavorites(profiles), interactive && !browsing)
+  const navigation = {
+    checkout,
+    ...snapshot,
+    updates,
+    ...picker?.load(),
+    ...icons,
+    files: palette.files,
+    dark_files: palette.darkFiles,
+    image_art: palette.imageArt,
+    pages
+  }
+  async function open(route) {
+    const reply = await client.open(route)
+    picker.models(reply)
+    if (reply.entries) palette.decorate(reply.entries)
+    if (reply.links) palette.decorate(reply.links.map((link) => link.tab))
+    return reply
+  }
+  if (!interactive) return { navigation, open }
+  const settings = generalPreferences(profiles)
+  const options = { navigation, ...settings.load() }
+  if (!client) return { options, callbacks: { preferences: settings.change, offline: true } }
+
+  return {
+    options,
+    open,
+    callbacks: {
+      files: browsing ? undefined : client.files,
+      picture: client.picture,
+      thumbnail: client.thumbnail,
+      original: client.original,
+      workspaceOriginal: client.workspaceOriginal,
+      close: client.close,
+      botForm: client.botForm,
+      addProject: client.addProject,
+      submit: client.submit,
+      start: client.start,
+      preferences: settings.change,
+      favorite: picker.change,
+      pin: client.pin,
+      section: client.section,
+      star: client.star,
+      rename: client.rename,
+      attention: client.attention,
+      archive: client.archive,
+      toggle: client.toggle
+    }
+  }
+}

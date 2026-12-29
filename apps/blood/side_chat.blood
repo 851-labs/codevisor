@@ -80,7 +80,7 @@ fn ready_side(s: State, i: u64) -> bool {
 }
 
 fn valid_side_draft(s: State, i: u64) -> bool {
-    if s.opening is .Some || s.flight is .Some ||
+    if browsing(s) || s.opening is .Some || s.flight is .Some ||
        s.drawer != .Closed || showing_picture(s) || !parameters_ready(s) || s.side_scope != .Some(i) ||
        side_index(s) != .Some(i) || preparing_files(s, .Some(i)) { return false }
     launchable_prompt(s.drafts[i].field)

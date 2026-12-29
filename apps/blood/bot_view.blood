@@ -41,7 +41,10 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
 priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, hover: Option<BotHeaderHover>, mut v: ui.View<Msg>) {
     let header = bot_header_motion(s, selected, sidebar, mut v)
     if header is .Some(frame) && hover is .Some(band) { frame.backdrop(s.colors, band, mut v) }
-    bot_toolbar(s, sidebar, mut v)
+    let connection = connection_caption(s)
+    let failed = s.directory.phase == .Failed || (s.reader.reply is .Some(reply) && !reply.ok)
+    let refresh = failed && can_refresh_bots(s)
+    bot_toolbar(s, sidebar, connection, refresh, mut v)
 
     if !s.directory.thread.is_empty() {
         thread_heading(s, sidebar, width, mut v)
@@ -51,8 +54,9 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, h
     if sidebar && frame.opacity == 0.0 { return }
 
     let bot = s.directory.rows[frame.index]
-    let leading = if sidebar { 58.0 } else { window_leading(s) + if s.navigation.bot_access { 91.0 } else { 49.0 } }
-    let layout = bot_heading_layout(width, leading)
+    let leading = if sidebar { 58.0 } else { window_leading(s) + if can_open_bot_form(s) { 91.0 } else { 49.0 } }
+    let extra = if refresh && !connection.is_empty() { connection_width(connection, mut v) } else { 0.0 }
+    let layout = bot_heading_layout(width, leading, extra)
     let style = frame.style(layout, width, mut v)
     let pad = layout.padding(BOT_AVATAR_TOP)
     v.col("portrait", ui.Box { h: .Fixed(BOT_HEADER_HEIGHT), align: .Center, pad, style }) { mut v =>
@@ -65,7 +69,7 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, h
     if sidebar { v.decorative() }
 }
 
-priv fn bot_toolbar(s: State, sidebar: bool, mut v: ui.View<Msg>) {
+priv fn bot_toolbar(s: State, sidebar: bool, connection: str, refresh: bool, mut v: ui.View<Msg>) {
     v.row("tools", ui.Box { h: .Fixed(CHAT_TITLEBAR), align: .Center, pad: ui.Insets { right: 7.0 } }) { mut v =>
         if !sidebar {
             v.spacer("leading", .Fixed(window_leading(s)), .Fill)
@@ -79,7 +83,7 @@ priv fn bot_toolbar(s: State, sidebar: bool, mut v: ui.View<Msg>) {
             }
             v.spacer("inset", .Fixed(11.0), .Fill)
             icon_button(mut v, "back", button, .Bot { action: .CloseThread })
-        } else if s.navigation.bot_access && !s.directory.rows.is_empty() {
+        } else if can_open_bot_form(s) && !s.directory.rows.is_empty() {
             let plate = toolbar_plate(s.colors, mut v, false, 38.0, s.density)
             let button = IconButton {
                 title: "New Bot", glyph: "mascot.badge.plus", size: 38.0
@@ -91,8 +95,11 @@ priv fn bot_toolbar(s: State, sidebar: bool, mut v: ui.View<Msg>) {
             icon_button(mut v, "new-bot", button, .NewBot { generation: s.generation })
         }
         v.space()
-        let failed = s.directory.phase == .Failed || (s.reader.reply is .Some(reply) && !reply.ok)
-        if failed && can_refresh_bots(s) {
+        if !connection.is_empty() {
+            connection_label(s.colors, connection, mut v)
+            if refresh { v.spacer("refresh-gap", .Fixed(8.0), .Fill) }
+        }
+        if refresh {
             let reload = IconButton {
                 title: "Refresh bots"
                 glyph: "arrow.clockwise"
@@ -105,7 +112,8 @@ priv fn bot_toolbar(s: State, sidebar: bool, mut v: ui.View<Msg>) {
             icon_button(mut v, "refresh", reload, .Bot { action: .Reload })
         }
         if !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector) {
-            v.spacer("panel-gap", .Fixed(11.0), .Fill)
+            let gap: f32 = if refresh || connection.is_empty() { 11.0 } else { 6.0 }
+            v.spacer("panel-gap", .Fixed(gap), .Fill)
             panel_button(s, mut v, .ShowInspector)
         }
     }
@@ -121,9 +129,10 @@ fn BotHeading.padding(area: BotHeading, top: f32) -> ui.Insets {
     ui.Insets { top, left: std.num.max(0.0, area.shift), right: std.num.max(0.0, -area.shift) }
 }
 
-fn bot_heading_layout(width: f32, leading: f32) -> BotHeading {
-    let area = std.num.max(1.0, width - leading - 102.0)
-    let centered = std.num.clamp(width - std.num.max(leading, 102.0) * 2.0, 152.0, 344.0)
+fn bot_heading_layout(width: f32, leading: f32, extra: f32 = 0.0) -> BotHeading {
+    let trailing = 102.0 + extra
+    let area = std.num.max(1.0, width - leading - trailing)
+    let centered = std.num.clamp(width - std.num.max(leading, trailing) * 2.0, 152.0, 344.0)
     let size = std.num.min(area, centered)
     let left = std.num.clamp((width - size) * 0.5, leading, leading + (area - size))
     BotHeading { width: size, shift: left * 2.0 + size - width }

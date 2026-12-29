@@ -69,13 +69,13 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         group: "General", title: "New Chat", glyph: "square.and.pencil"
         keys: NEW_CHAT_KEYS, target: .NewChat
     })
-    if s.navigation.bot_access {
+    if can_open_bot_form(s) {
         items.push(CommandChoice {
             group: "General", title: "New Bot…", glyph: "mascot.badge.plus"
             alias: "Create Bot", target: .NewBot
         })
     }
-    if s.navigation.project_access {
+    if s.navigation.project_access && !browsing(s) {
         items.push(CommandChoice {
             group: "General", title: "New Project…", glyph: "folder.badge.plus"
             alias: "Add Project Choose Folder", target: .NewProject

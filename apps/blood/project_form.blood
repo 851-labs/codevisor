@@ -48,14 +48,14 @@ fn ProjectForm.message(b: ProjectForm, action: ProjectFormAction) -> Msg {
 
 fn can_register_project(s: State) -> bool {
     let b = s.project_form
-    if s.menu != .AddProject || !s.navigation.can_add_project || b.loading || b.saving ||
+    if browsing(s) || s.menu != .AddProject || !s.navigation.can_add_project || b.loading || b.saving ||
         b.checking || b.choosing || b.repository.visible || b.key.is_empty() { return false }
     let .Some(i) = b.selected else { return false }
     i < b.folders.len() && !b.folders[i].key.is_empty()
 }
 
 fn begin_project_form(mut s: State, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || !s.navigation.project_access || s.opening is .Some || showing_picture(s) { return }
+    if browsing(s) || s.menu != .Closed || !s.navigation.project_access || s.opening is .Some || showing_picture(s) { return }
     dismiss_drawer(mut s)
     s.project_form = ProjectForm { generation: s.project_form.generation + 1, origin, loading: true }
     s.menu = .AddProject
@@ -83,7 +83,7 @@ priv fn close_project_form(mut s: State) {
 fn project_setup(mut s: State, generation: u64, action: ProjectFormAction, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .AddProject || generation != s.project_form.generation || s.project_form.saving || s.project_form.repository.visible { return }
     if action == .Cancel { dismiss_project_form(mut s, mut cmds); return }
-    if s.project_form.loading || s.project_form.checking || s.project_form.choosing { return }
+    if browsing(s) || s.project_form.loading || s.project_form.checking || s.project_form.choosing { return }
     let open = action is .OpenFolder { index } && !s.project_form.uncertain && s.project_form.selected == .Some(index)
     if action == .Add || open {
         if !can_register_project(s) { return }

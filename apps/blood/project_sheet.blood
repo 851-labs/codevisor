@@ -20,7 +20,7 @@ fn project_sheet(s: State, mut v: ui.View<Msg>) {
     if s.menu != .AddProject { return }
     let b = s.project_form
     if b.repository.visible { repository_sheet(s, mut v); return }
-    let ready = can_register_project(s)
+    let ready = !browsing(s) && can_register_project(s)
     let backdrop = sheet_backdrop(s.colors, mut v)
     let center = ui.Box { h: .Fill, align: .Center, justify: .Center, style: backdrop }
     v.col("project-form", center) { mut v =>
@@ -89,7 +89,7 @@ priv fn project_panel(s: State, ready: bool, mut v: ui.View<Msg>) {
     let style = setup_sheet_style(s.colors, mut v)
     let columns = project_columns(body)
     let b = s.project_form
-    let editable = !b.loading && !b.checking && !b.choosing && !b.saving && !b.uncertain
+    let editable = !browsing(s) && !b.loading && !b.checking && !b.choosing && !b.saving && !b.uncertain
     v.col("sheet", ui.Box { w: .Fixed(width), h: .Fixed(height), pad, gap: 12.0, style }) { mut v =>
         v.describe_dialog()
         v.describe_pane_title("Add Project")
@@ -131,6 +131,10 @@ priv fn project_header(s: State, width: f32, columns: u64, mut v: ui.View<Msg>) 
         label(mut v, "title", "Add Project", 13.0, ui.FACE_BOLD, s.colors.primary)
         v.describe_heading()
         v.space()
+        if browsing(s) {
+            label(mut v, "mode", "You can’t add or clone projects in read-only mode.", 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
+            return
+        }
         let hovering = for i in 0..s.project_form.folders.len() {
             let folder = s.project_form.folders[i]
             let row = i / columns
@@ -144,7 +148,8 @@ priv fn project_header(s: State, width: f32, columns: u64, mut v: ui.View<Msg>) 
             }
         } else { false }
         if !hovering && !s.navigation.can_add_project {
-            label(mut v, "mode", "Run with --live to add projects.", 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
+            let mode = if s.navigation.connection.is_empty() { "Run with --live to add projects." } else { "Adding projects is unavailable." }
+            label(mut v, "mode", mode, 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
         }
     }
 }

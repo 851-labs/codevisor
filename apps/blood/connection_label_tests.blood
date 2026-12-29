@@ -1,0 +1,151 @@
+namespace codevisor
+
+priv const LONG_CONNECTION_NAME: str = "Workspace with a long name that needs to leave room for the connection and all toolbar controls"
+
+priv fn connection_scene(move state: State, width: f32 = 420.0) -> SidebarTest {
+    resize_panels(mut state, width)
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(width, 560.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn expect_connection(scene: ui.Scene<Msg>, parent: ui.Id, caption: str) {
+    let id = parent.child("connection")
+    assert declared_text(scene, id) == caption
+    assert scene.a11y.speak(id).contains(caption) && scene.control(id) is .None
+    let .Some(bounds) = scene.rect_of(parent) else { assert false; return }
+    let .Some(text) = scene.rect_of(id) else { assert false; return }
+    assert text.w > 0.0 && text.h > 0.0
+    assert text.x >= bounds.x && text.right() <= bounds.right()
+    assert text.y >= bounds.y && text.bottom() <= bounds.bottom()
+}
+
+test "installed connection labels agree on New Chat and Machines while development keeps its original host row" {
+    let header = content_id().child("main").child("header")
+    let row = settings_detail().child("scroll").child("form").child("machine").child("row")
+    let identity = row.child("identity")
+    for mode in ["", "read-only", "interactive"] {
+        let s = State { navigation: Navigation { machine: LONG_CONNECTION_NAME, connection: mode.clone() } }
+        settings_navigate(mut s.settings.history, .Machines)
+        let settings = ui.Scene.new<Msg>(780.0, 560.0)
+        settings_nav_render(s, mut settings)
+        let app = connection_scene(move s)
+        assert declared_text(app.scene, header.child("heading").child("title")) == "New chat"
+        let .Some(host) = settings.rect_of(row.child("host")) else { assert false; return }
+        if mode.is_empty() {
+            assert app.scene.rect_of(header.child("connection")) is .None
+            assert settings.rect_of(identity) is .None
+            assert declared_text(settings, row.child("name")).ends_with("…")
+            continue
+        }
+        let caption = if mode == "read-only" { "Read-only" } else { "Local" }
+        expect_connection(app.scene, header, caption)
+        expect_connection(settings, identity, caption)
+        let name = identity.child("name")
+        assert declared_text(settings, name).ends_with("…")
+        assert settings.a11y.speak(name).contains(LONG_CONNECTION_NAME)
+        assert settings.rect_of(identity) is .Some(box) && box.right() < host.x
+    }
+}
+
+test "Machines keeps an unnamed installed connection visible without development instructions" {
+    let s = State { navigation: Navigation { connection: "read-only" } }
+    settings_navigate(mut s.settings.history, .Machines)
+    let settings = ui.Scene.new<Msg>(780.0, 560.0)
+    settings_nav_render(s, mut settings)
+    let machine = settings_detail().child("scroll").child("form").child("machine")
+    assert settings.rect_of(machine.child("note")) is .None
+    expect_connection(settings, machine.child("row").child("identity"), "Read-only")
+}
+
+test "a long chat title yields to secondary connection text and the inspector at minimum width" {
+    let s = find_chat_fixture("Hello")
+    s.navigation.workspaces[0].name = LONG_CONNECTION_NAME
+    s.navigation.connection = "read-only"
+    s.files_panel.root = "tree:0"
+    let app = connection_scene(move s)
+    let header = content_id().child("main").child("header")
+    let title = header.child("heading").child("title")
+    let connection = header.child("connection")
+    expect_connection(app.scene, header, "Read-only")
+    assert app.style(connection).color == .Some(ink(app.state.colors.secondary_label))
+    assert declared_text(app.scene, title).ends_with("…")
+    assert app.rect(title).right() < app.rect(connection).x
+    assert app.rect(connection).right() < app.rect(header.child("inspector")).x
+}
+
+test "an archived workspace retains its subtitle alongside the local connection" {
+    let s = with_archives(1)
+    s.navigation.connection = "interactive"
+    s.navigation.workspaces[1].name = LONG_CONNECTION_NAME
+    select_destination(mut s, "old-1", .None)
+    let app = connection_scene(move s)
+    let header = content_id().child("main").child("header")
+    let heading = header.child("heading")
+    expect_connection(app.scene, header, "Local")
+    assert declared_text(app.scene, heading.child("subtitle")) == "Archived"
+    assert app.rect(heading.child("title")).right() < app.rect(header.child("connection")).x
+}
+
+test "adding a connection leaves file actions, inspector and keyboard focus order intact" {
+    let s = source_fixture("# Title")
+    s.navigation.workspaces[0].tabs[0].title = "${LONG_CONNECTION_NAME}.md"
+    sync_files(mut s)
+    let app = connection_scene(move s)
+    let header = content_id().child("main").child("header")
+    let actions = header.child("actions")
+    let preview = actions.child("items").child("preview").child("button")
+    let inspector = header.child("inspector").child("toggle").child("button")
+    let sidebar = header.child("toggle").child("button")
+    let original = app.rect(actions)
+    let toggle = app.rect(inspector)
+    app.state.navigation.connection = "read-only"
+    app.scene.invalidate()
+    app.redraw()
+    expect_connection(app.scene, header, "Read-only")
+    let connection = app.rect(header.child("connection"))
+    assert app.rect(header.child("title")).right() < connection.x && connection.right() < original.x
+    assert app.rect(actions) == original && app.rect(inspector) == toggle
+    app.input(.Focus { id: sidebar })
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == preview && app.scene.focus_visible()
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == sidebar
+}
+
+test "Bots keeps the connection when docked and clears the portrait and refresh control at minimum width" {
+    let s = slim_test_state()
+    s.navigation.connection = "interactive"
+    s.directory.rows[0].name = LONG_CONNECTION_NAME
+    s.files_panel.root = "bot:a"
+    let app = connection_scene(move s, 960.0)
+    let bot = center_id().child("bot")
+    let tools = bot.child("tools")
+    assert app.scene.rect_of(bot.child("portrait")) is .None
+    expect_connection(app.scene, tools, "Local")
+
+    app.state.navigation.connection = "read-only"
+    app.state.reader.reply = .Some(Reply { route: "bot:a", ok: false })
+    resize_panels(mut app.state, 420.0)
+    app.input(.Resize { width: 420.0, height: 560.0 })
+    expect_connection(app.scene, tools, "Read-only")
+    let connection = app.rect(tools.child("connection"))
+    assert app.rect(bot.child("portrait").child("avatar")).right() < connection.x
+    assert connection.right() < app.rect(tools.child("refresh")).x
+    assert app.rect(tools.child("refresh")).right() < app.rect(tools.child("toggle")).x
+}
+
+test "the compact voice thread keeps the connection clear of its centered title and Back button" {
+    let s = thread_state()
+    s.navigation.connection = "read-only"
+    bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
+    s.reader.reply = .Some(Reply { route: "bot:a:room", ok: true, thread_title: "Voice chat" })
+    let app = connection_scene(move s)
+    let bot = center_id().child("bot")
+    let tools = bot.child("tools")
+    let title = app.rect(bot.child("heading").child("capsule"))
+    expect_connection(app.scene, tools, "Read-only")
+    assert app.rect(tools.child("back")).right() < title.x
+    assert title.right() < app.rect(tools.child("connection")).x
+}

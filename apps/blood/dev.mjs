@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -7,11 +8,10 @@ import { frameEnvironment } from "../desktop/dev-settings.mjs"
 import { filePalette, harnessArt, pageArt } from "./artwork.mjs"
 import { buildSyntax, nativeBuildEnv } from "./build-syntax.mjs"
 import { developmentBundleId, parseBuildArgs, testClient } from "./dev-build.mjs"
-import { generalPreferences } from "./general-preferences.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
-import { modelFavorites } from "./model-favorites.mjs"
-import { pickerSettings } from "./picker-settings.mjs"
+import { connectionChoice } from "./mac/choice.mjs"
 import { playgroundOptions, playgroundPlan, runPlayground } from "./playground.mjs"
+import { readerSession } from "./reader-session.mjs"
 import { launchPacket, macTypography } from "./typography.mjs"
 import { windowsCompile } from "./windows-build.mjs"
 
@@ -33,6 +33,7 @@ if (command === "playground") Object.assign(flags, playgroundOptions)
 if (command === "test") flags.filter = { type: "string", short: "k", multiple: true }
 if (command === "run")
   Object.assign(flags, {
+    local: { type: "string" },
     light: { type: "boolean" },
     dark: frameOptions.dark,
     live: { type: "boolean" },
@@ -44,6 +45,7 @@ if (command === "run")
     effort: frameOptions.effort
   })
 const { values, tokens, build } = parseBuildArgs(command, options, flags)
+const local = connectionChoice(command, options, values)
 const playground = command === "playground" && playgroundPlan(values, options)
 if (options.filter((arg) => /^--tab(?:=|$)/.test(arg)).length > 1)
   throw new Error("Choose one --tab.")
@@ -142,7 +144,10 @@ if (command === "test") {
     const started = performance.now()
     const typography = macTypography(tool, cwd)
     let client
-    if (values.worktree) {
+    if (local) {
+      const { managedClient } = await import("./worktree.mjs")
+      client = await managedClient(homedir(), local)
+    } else if (values.worktree) {
       const { worktree } = await import("./worktree.mjs")
       client = await worktree(repo, {
         ...frame,
@@ -153,7 +158,6 @@ if (command === "test") {
     }
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
-      const picker = client && pickerSettings(modelFavorites(repo), command === "run")
       const [icons, palette, pages, updates, metal] = await Promise.all([
         client ? harnessArt(repo) : {},
         client ? filePalette(repo, snapshot.workspaces) : { files: [] },
@@ -161,24 +165,20 @@ if (command === "test") {
         client?.initialUpdates,
         typography
       ])
-      const navigation = {
-        checkout: basename(repo),
-        ...snapshot,
+      const {
+        open,
+        navigation,
+        options: launchOptions,
+        callbacks
+      } = readerSession(client, {
+        profiles: client?.profiles ?? repo,
+        palette,
+        icons,
+        pages,
         updates,
-        ...picker?.load(),
-        ...icons,
-        files: palette.files,
-        dark_files: palette.darkFiles,
-        image_art: palette.imageArt,
-        pages
-      }
-      async function open(route) {
-        const reply = await client.open(route)
-        picker.models(reply)
-        if (reply.entries) palette.decorate(reply.entries)
-        if (reply.links) palette.decorate(reply.links.map((link) => link.tab))
-        return reply
-      }
+        checkout: local ? undefined : basename(repo),
+        interactive: command === "run"
+      })
       if (command === "frame") {
         if (values.timings)
           console.error("frame initialize %dms", Math.round(performance.now() - started))
@@ -195,8 +195,7 @@ if (command === "test") {
           if (tab.raster) page = { ok: true, route: tab.id }
           else page = await openTab(tab, open)
         }
-        const settings = generalPreferences(repo)
-        const launchOptions = { navigation, page, ...settings.load() }
+        if (page) launchOptions.page = page
         if (values.attachment) {
           launchOptions.assets = []
           for (const path of values.attachment)
@@ -206,33 +205,8 @@ if (command === "test") {
         await selectModel(values, launchOptions, open, { interactive: true })
         const { runReader } = await import("./reader.mjs")
         const input = launchPacket(launchOptions, metal)
-        if (client)
-          await runReader(binary, cwd, input, open, {
-            files: client.files,
-            picture: client.picture,
-            thumbnail: client.thumbnail,
-            original: client.original,
-            workspaceOriginal: client.workspaceOriginal,
-            close: () => client.close(),
-            botForm: client.botForm,
-            addProject: client.addProject,
-            submit: client.submit,
-            start: client.start,
-            preferences: settings.change,
-            favorite: picker.change,
-            pin: client.pin,
-            section: client.section,
-            star: client.star,
-            rename: client.rename,
-            attention: client.attention,
-            archive: client.archive,
-            toggle: client.toggle
-          })
-        else
-          await runReader(binary, cwd, input, undefined, {
-            preferences: settings.change,
-            offline: true
-          })
+        if (local) await client.verify()
+        await runReader(binary, cwd, input, open, callbacks)
       }
     } finally {
       await client?.close()

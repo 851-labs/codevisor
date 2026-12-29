@@ -1,0 +1,119 @@
+namespace codevisor
+
+priv fn browse_form_scene(move state: State) -> SidebarTest {
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(420.0, 320.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn browse_project_state(can_add: bool) -> State {
+    let form = ProjectForm {
+        key: "panel", selected: .Some(0)
+        folders: [FolderSuggestion { key: "garden", name: "Garden", path: "/sample/Garden" }]
+    }
+    State {
+        menu: .AddProject, project_form: move form
+        navigation: Navigation { connection: "read-only", project_access: true, can_add_project: can_add }
+    }
+}
+
+priv fn expect_browse_notice(scene: ui.Scene<Msg>, id: ui.Id, action: str) {
+    let text = scene.a11y.speak(id)
+    assert text.contains(action) && text.contains("read-only") && !text.contains("--")
+}
+
+test "read-only Add Project explains the restriction and blocks folder, clone and registration actions" {
+    let sheet = ui.key("root").child("project-form").child("sheet")
+    for can_add in [false, true] {
+        let app = browse_form_scene(browse_project_state(can_add))
+        expect_browse_notice(app.scene, sheet.child("header").child("mode"), "add")
+        for id in [project_choose_id(), project_clone_id(), project_add_id()] {
+            assert app.scene.a11y.node(id) is .Some(button) && button.flags & ui.DISABLED != 0
+            app.input(.Activate { id })
+        }
+        app.input(.Key { key: .Enter })
+        assert !app.state.project_form.choosing && !app.state.project_form.repository.visible
+        assert !app.state.project_form.saving && app.state.project_link.jobs.is_empty()
+        app.input(.Key { key: .Escape })
+        assert app.state.menu == .Closed
+    }
+}
+
+test "read-only Clone Repository explains the restriction before typing and rejects a populated submission" {
+    let s = browse_project_state(false)
+    s.project_form.repository.visible = true
+    let app = browse_form_scene(move s)
+    let notice = repository_sheet_id().child("status").child("notice")
+    expect_browse_notice(app.scene, notice, "clone")
+    for id in [repository_field_id(true), repository_field_id(false)] {
+        assert app.scene.field_route(id) is .None
+    }
+
+    let url = "https://example.org/garden.git"
+    app.state.project_form.repository.url.set(url)
+    for can_add in [false, true] {
+        app.state.navigation.can_add_project = can_add
+        app.scene.invalidate()
+        app.redraw()
+        expect_browse_notice(app.scene, notice, "clone")
+        assert app.scene.a11y.node(repository_button_id(true)) is .Some(button) && button.flags & ui.DISABLED != 0
+        app.input(.Focus { id: repository_field_id(true) })
+        app.input(.Commit { text: "ignored" })
+        app.input(.Key { key: .Enter })
+        app.input(.Activate { id: repository_button_id(true) })
+        assert app.state.project_form.repository.url.value == url
+        assert app.state.project_link.jobs.is_empty()
+    }
+    app.input(.Activate { id: repository_button_id(false) })
+    assert !app.state.project_form.repository.visible
+}
+
+test "interactive project setup offers Add and accepts a clone from the URL field" {
+    let s = browse_project_state(true)
+    s.navigation.connection = "interactive"
+    let app = browse_form_scene(move s)
+    assert app.scene.a11y.node(project_add_id()) is .Some(add) && add.flags & ui.DISABLED == 0
+    app.input(.Activate { id: project_clone_id() })
+    assert app.scene.focused() == repository_field_id(true)
+    app.input(.Commit { text: "https://example.org/garden.git" })
+    app.input(.Key { key: .Enter })
+    assert app.state.project_link.jobs.len() == 1 && app.state.project_link.jobs[0].kind == .Clone
+}
+
+test "read-only New Bot leaves the current conversation open and other bots selectable" {
+    let s = slim_test_state()
+    s.navigation.connection = "read-only"
+    let generation = s.generation
+    let _ = on(mut s, .NewBot { generation }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.bot_link.jobs.is_empty()
+    assert s.bots && s.reader.reply is .Some(page) && page.route == "bot:a" && !page.lines.is_empty()
+    let _ = on(mut s, .Bot { action: .Select { id: "b" } }, ui.Cmds.new<Msg>())
+    assert s.directory.selected == "b" && s.reader.wanted == "bot:b"
+}
+
+test "New Bot from Code leaves browsing untouched and opens with an interactive connection" {
+    let s = State { navigation: Navigation { connection: "read-only", bot_access: true } }
+    let cmds = ui.Cmds.new<Msg>()
+    begin_bot_form(mut s, mut cmds)
+    assert !s.bots && s.menu == .Closed && s.bot_link.jobs.is_empty() && cmds.is_empty()
+    s.navigation.connection = "interactive"
+    begin_bot_form(mut s, mut cmds)
+    assert s.bots && s.menu == .BotEditor
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].kind == .Open
+}
+
+test "a stale New Bot sheet in read-only mode allows dismissal without retrying setup" {
+    let s = State {
+        navigation: Navigation { connection: "read-only", bot_access: true }
+        menu: .BotEditor, bot_form: BotForm { generation: 3, failed: true }
+    }
+    let app = browse_form_scene(move s)
+    let sheet = ui.key("root").child("bot-form").child("sheet")
+    expect_browse_notice(app.scene, sheet.child("notice"), "create")
+    assert app.scene.rect_of(bot_name_field()) is .None
+    let _ = on(mut app.state, .BotSetup { generation: 3, action: .Retry }, ui.Cmds.new<Msg>())
+    assert app.state.bot_link.jobs.is_empty()
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .Closed
+}

@@ -2,6 +2,8 @@ namespace codevisor
 
 fn main_allows(s: State, msg: Msg) -> bool {
     if msg is .CheckChat { return true }
+    if browsing(s) && (msg is .SelectModel || msg is .SetParameter || msg is .RetryParameters ||
+        msg is .Favorite || msg is .Recover || msg is .Submit || msg is .ChooseFiles) { return false }
     if s.preediting && composition_blocks(msg) { return false }
     if config_picker(s.menu) && (s.preediting || s.picker.composing) {
         if msg is .MovePicker || msg is .Dismiss || msg is .FocusFavorite || msg is .Favorite ||

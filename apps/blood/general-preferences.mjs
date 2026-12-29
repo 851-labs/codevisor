@@ -8,8 +8,13 @@ const route = "@preferences"
 const prefix = route + ":"
 const maxRequestBytes = 256
 const requestFields = ["key", "value"]
-const defaults = { menu_bar: false, ask_quit: true, ask_working: true, appearance: "system" }
-const requiredKeys = Object.keys(defaults)
+export const generalDefaults = {
+  menu_bar: false,
+  ask_quit: true,
+  ask_working: true,
+  appearance: "system"
+}
+const requiredKeys = Object.keys(generalDefaults)
 const widthBounds = new Map([
   ["sidebar_width", [260, 360]],
   ["inspector_width", [220, 400]]
@@ -39,7 +44,7 @@ export function generalPreferences(repo) {
   function current() {
     const snapshot = readProfile()
     const { profile } = snapshot
-    if (missingProfile(repo, profile)) Object.assign(profile, defaults)
+    if (missingProfile(repo, profile)) Object.assign(profile, generalDefaults)
     decodePreferences(profile)
     return snapshot
   }
@@ -74,7 +79,7 @@ export function generalPreferences(repo) {
 }
 
 function unavailable() {
-  return { preferences: { ...defaults }, preferences_error: true }
+  return { preferences: { ...generalDefaults }, preferences_error: true }
 }
 
 function reject() {

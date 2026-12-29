@@ -28,7 +28,7 @@ fn listing_projects(s: State) -> bool {
 }
 
 fn settings_can_add_project(s: State) -> bool {
-    s.navigation.project_access && s.menu == .Closed && s.opening is .None &&
+    !browsing(s) && s.navigation.project_access && s.menu == .Closed && s.opening is .None &&
         s.settings.prompt == .None && !showing_picture(s) && s.sources.interaction.marked.is_empty()
 }
 

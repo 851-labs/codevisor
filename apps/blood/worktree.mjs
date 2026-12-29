@@ -12,10 +12,10 @@ import { readDetails } from "./info-panel.mjs"
 import { inspectorImages, installImageTab } from "./inspector-images.mjs"
 import { Inspector } from "./inspector.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
+import { managedConnection, worktreeConnection } from "./local-connection.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { localProjects } from "./project-choices.mjs"
-import { acceptsBoot, worktreeRecord } from "./records.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
 import { safeProjectPath } from "./settings-projects.mjs"
@@ -28,14 +28,6 @@ import { read, readJson, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 
 export { projectCatalog, projectNavigation }
-
-async function verify(record) {
-  process.kill(record.pid, 0)
-  const health = await read(record.port, "health")
-  const info = await read(record.port, "info")
-  if (!acceptsBoot(record, health, info)) throw new Error("The local server identity has changed")
-  return info
-}
 
 export function verifyTab(expected, fresh) {
   if (!fresh || Object.keys(expected).some((key) => fresh[key] !== expected[key]))
@@ -74,13 +66,23 @@ async function updateReport(port, signal) {
   return projectUpdates(catalog, run)
 }
 
-export async function worktree(
+export async function worktree(repo, options = {}) {
+  if (options.frame && (options.live || options.manageHarnesses))
+    throw new Error("Frames require a read-only worktree")
+  return openClient(repo, await worktreeConnection(repo), options)
+}
+
+export async function managedClient(home, mode) {
+  const connection = await managedConnection(home, mode)
+  return openClient(home, connection, { live: mode === "interactive" })
+}
+
+async function openClient(
   repo,
-  { live = false, manageHarnesses = false, reportUpdates = false, frame } = {}
+  { record, checkMachine, profiles: storage, mode },
+  { live = false, manageHarnesses = false, reportUpdates = false, frame }
 ) {
-  if (frame && (live || manageHarnesses)) throw new Error("Frames require a read-only worktree")
-  const record = worktreeRecord(repo)
-  const before = await verify(record)
+  const browsing = mode === "read-only"
   const stop = new AbortController()
   const initialUpdates = reportUpdates
     ? updateReport(record.port, AbortSignal.any([stop.signal, AbortSignal.timeout(3000)])).catch(
@@ -89,21 +91,22 @@ export async function worktree(
     : undefined
   const [{ navigation, sections, preferences, roster }, profiles] = await Promise.all([
     readSidebar(record.port, frame),
-    read(record.port, "sandbox-profiles", 1024 * 1024)
-      .then(hasSandboxChoices)
-      .catch(() => false)
+    mode
+      ? false
+      : read(record.port, "sandbox-profiles", 1024 * 1024)
+          .then(hasSandboxChoices)
+          .catch(() => false)
   ])
-  const after = await verify(record)
-  if (before.id !== after.id || before.machineId !== after.machineId)
-    throw new Error("Machine changed while loading workspaces")
+  const after = await checkMachine()
   const { routes, ...view } = projectNavigation(after, navigation)
   view.projects = localProjects(after, navigation)
   const selected = frameFolder(frame, after, navigation, view, checkedRead)
+  if (mode) view.connection = mode
   view.observed_ms = Date.now()
   view.has_sandbox_choices = profiles
   if (reportUpdates) view.has_updates = true
   const { pins, groups } = prepareSidebar(
-    { repo, info: after, navigation, view, get: frame ? undefined : checkedRead },
+    { repo: storage, info: after, navigation, view, get: frame ? undefined : checkedRead },
     { preferences, roster, sections }
   )
   const inspector = new Inspector(view.workspaces, routes)
@@ -120,20 +123,8 @@ export async function worktree(
     verifyTab
   })
   const sides = sideTargets(after.id, checkedRead)
-  if (!frame || frame["new-tab"] || frame["side-chat"]) {
+  if (!browsing && (!frame || frame["new-tab"] || frame["side-chat"])) {
     for (const row of view.workspaces) sides.register(row, navigation)
-  }
-  async function checkMachine() {
-    const observed = worktreeRecord(repo)
-    if (
-      record.pid !== observed.pid ||
-      record.port !== observed.port ||
-      record.bootId !== observed.bootId
-    )
-      throw new Error("Worktree server changed")
-    const current = await verify(record)
-    if (current.id !== after.id || current.machineId !== after.machineId)
-      throw new Error("Worktree machine changed")
   }
   const files = new Selections({
     maxBytes: after.maxUploadBytes,
@@ -232,6 +223,7 @@ export async function worktree(
   }
   const projects = worktreeProjects({
     repo,
+    profiles: storage,
     info: after,
     navigation,
     view,
@@ -270,9 +262,12 @@ export async function worktree(
     })
   }
   const delivery = actions?.delivery
-  const models = frame
-    ? undefined
-    : discoverModels(async () => projectCatalog(await checkedRead("capabilities")))
+  const models =
+    frame || browsing
+      ? undefined
+      : discoverModels(async () => projectCatalog(await checkedRead("capabilities")), {
+          eager: !mode
+        })
   function refresh() {
     catalog = undefined
     projects.settings.refresh()
@@ -303,7 +298,7 @@ export async function worktree(
     put: manageHarnesses ? saveHarness : undefined,
     refresh
   })
-  view.has_harnesses = true
+  view.has_harnesses = !mode
   const bots = botDirectory(after, checkedRead, delivery)
   view.bot_access = true
   const pictures = chatPictures(record.port, stop.signal, checkMachine, async (expected) => {
@@ -368,8 +363,8 @@ export async function worktree(
     if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
     if (id === "@sidebar" && sidebar) return sidebar.poll()
-    if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
-    if (!frame && id.startsWith("@parameters:")) {
+    if (!mode && (id === "@harnesses" || id === "@harness-refresh")) return harnesses.list(id)
+    if (models && id.startsWith("@parameters:")) {
       const reply = projects.settings.open(id, catalog)
       if (reply.ok && !reply.waiting) await checkMachine()
       return reply
@@ -379,7 +374,7 @@ export async function worktree(
       const result = await frameCapabilities(checkedRead, frame, selected?.path)
       return { route: id, ok: true, catalog: projectCatalog(result) }
     }
-    if (id === "@models") {
+    if (id === "@models" && models) {
       const reply = models()
       if (!reply.waiting && reply.ok) {
         await checkMachine()
@@ -444,6 +439,7 @@ export async function worktree(
     return read(record.port, "browser/state/favicons/" + reference, 192 * 1024)
   }
   return {
+    profiles: storage,
     snapshot: { ...view, workspaces: archiveRows },
     initialUpdates: initialUpdates && verifiedUpdates(initialUpdates).catch(() => undefined),
     files,
@@ -457,24 +453,25 @@ export async function worktree(
     original: pictures.original,
     ...(frame ? {} : { workspaceOriginal: images.original }),
     open,
-    favicon,
-    botForm: frame
-      ? undefined
-      : botSetup({
-          info: after,
-          get: checkedRead,
-          directory: bots,
-          post
-        }),
+    favicon: mode ? undefined : favicon,
+    botForm:
+      frame || browsing
+        ? undefined
+        : botSetup({
+            info: after,
+            get: checkedRead,
+            directory: bots,
+            post
+          }),
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
     archive: actions?.archive,
-    attention: sidebar?.attention,
+    attention: browsing ? undefined : sidebar?.attention,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : pins.change,
     section: frame ? undefined : groups.change,
     star: projects.star,
-    addProject: projects.addProject,
+    addProject: browsing ? undefined : projects.addProject,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {
       stop.abort()
