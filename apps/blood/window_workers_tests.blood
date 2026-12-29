@@ -1,0 +1,91 @@
+namespace codevisor
+
+const WINDOW_WORKER_TEST_TIMEOUT_NS: u64 = 30_000_000_000
+
+test "a denied reader releases both endpoints before the window opens" {
+    provide { std.sys.Stdio.Null, std.sys.Threads.Denied } {
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let reader = start_reader(requests, replies)
+        assert reader is .None
+        stop_worker(move reader, requests, replies)
+        assert requests.is_closed() && replies.is_closed()
+    }
+}
+
+test "denying the parser does not start a receive loop on the window thread" {
+    provide { SyntaxHost, std.sys.Threads.Denied } {
+        let jobs = std.sync.Channel.new<SyntaxRequest>(1)
+        let results = std.sync.Channel.new<SourceSyntax>(1)
+        defer std.sync.Channel.release(move jobs)
+        defer std.sync.Channel.release(move results)
+        let parser = start_parser(jobs, results)
+        assert parser is .None
+        stop_worker(move parser, jobs, results)
+        assert jobs.is_closed() && results.is_closed()
+    }
+}
+
+test "an idle reader can receive a request and finish after the input stream ends" {
+    provide { std.sys.Stdio.Null, std.sys.Threads.Live } {
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let reader = start_reader(requests, replies)
+        assert reader is .Some
+        assert requests.try_send("@models") is .Ok
+        let response = replies.recv_timeout(WINDOW_WORKER_TEST_TIMEOUT_NS)
+        stop_worker(move reader, requests, replies)
+        assert response is .Ok(reply) && !reply.ok && reply.route == "@models"
+        assert requests.is_closed() && replies.is_closed()
+    }
+}
+
+test "closing a window releases a reader blocked behind an unread reply" {
+    provide { std.sys.Stdio.Null, std.sys.Threads.Live } {
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        assert replies.try_send(Reply { route: "unread", ok: false }) is .Ok
+        let reader = start_reader(requests, replies)
+        assert reader is .Some
+        assert requests.send("first") is .Ok
+        assert requests.send("second") is .Ok
+        stop_worker(move reader, requests, replies)
+        assert requests.is_closed() && replies.is_closed()
+    }
+}
+
+test "an idle syntax worker stops without a first job" {
+    provide { SyntaxHost, std.sys.Threads.Live } {
+        let jobs = std.sync.Channel.new<SyntaxRequest>(1)
+        let results = std.sync.Channel.new<SourceSyntax>(1)
+        defer std.sync.Channel.release(move jobs)
+        defer std.sync.Channel.release(move results)
+        let parser = start_parser(jobs, results)
+        assert parser is .Some
+        stop_worker(move parser, jobs, results)
+        assert jobs.is_closed() && results.is_closed()
+    }
+}
+
+test "a preview launch never creates the development reader even with persistent preferences" {
+    for persist in [true, false] {
+        assert !ClientSession.Preview.uses_reader(persist)
+        assert ClientSession.Connected.uses_reader(persist)
+        assert ClientSession.Offline.uses_reader(persist) == persist
+    }
+}
+
+test "a connected window exits before polling when the reader cannot start" {
+    provide { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host.Memory, std.sys.Stdio.Null, std.sys.Threads.Denied } {
+        let window = ui.Window.headless_with(.Light, .Headless { scale: .Scale1x }, ui.Capabilities.none())
+        let scene = ui.Scene.new<Msg>(820.0, 620.0)
+        let s = live_chat()
+        assert serve(mut window, mut scene, mut s, .Connected, "") == 6u8
+    }
+}

@@ -492,7 +492,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             (std.json.decode<Launch>(input)?, args[0] == "--reader")
         } else { (Launch {}, false) }
     }
-    provide { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.tasks.PoolTasks, std.sys.Host } {
+    provide { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Threads.Live, std.sys.Host } {
         run_client(move launch, if live { .Connected } else { .Offline }, "")
     }
 }

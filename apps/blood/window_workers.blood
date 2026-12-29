@@ -1,0 +1,58 @@
+namespace codevisor
+
+linear struct WindowPort<Request, Response> {
+    incoming: std.sync.Receiver<Request>
+    outgoing: std.sync.Sink<Response>
+}
+
+fn window_port<Request: std.Portable, Response: std.Portable>(
+    requests: std.sync.Channel<Request>, replies: std.sync.Channel<Response>
+) -> WindowPort<Request, Response> {
+    let incoming = requests.with_receiver(|r| { r.share() })
+    WindowPort { incoming: move incoming, outgoing: replies.sink() }
+}
+
+fn WindowPort.close<Request: std.Portable, Response: std.Portable>(move port: WindowPort<Request, Response>) {
+    let WindowPort { incoming, outgoing } = move port
+    std.sync.Receiver.release(move incoming)
+    std.sync.Sink.release(move outgoing)
+}
+
+fn start_reader(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Stdio } {
+    let port = window_port(requests, replies)
+    let start = std.sys.Thread.spawn<WindowPort<str, Reply>, ()>(move port, std.sys.Thread.Options {}, |move io| {
+        defer WindowPort.close(move io)
+        receive(io.incoming, io.outgoing)
+    })
+    match move start {
+        .Ok(thread) => .Some(move thread)
+        .Err(error) => {
+            WindowPort.close(move error.arg)
+            .None
+        }
+    }
+}
+
+fn start_parser(jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, SyntaxHost } {
+    let port = window_port(jobs, results)
+    let start = std.sys.Thread.spawn<WindowPort<SyntaxRequest, SourceSyntax>, ()>(move port, std.sys.Thread.Options {}, |move io| {
+        defer WindowPort.close(move io)
+        receive_syntax(io.incoming, io.outgoing)
+    })
+    match move start {
+        .Ok(thread) => .Some(move thread)
+        .Err(error) => {
+            WindowPort.close(move error.arg)
+            .None
+        }
+    }
+}
+
+fn stop_worker<Request: std.Portable, Response: std.Portable>(
+    move pending: Option<std.sys.Thread<()>>,
+    requests: std.sync.Channel<Request>, replies: std.sync.Channel<Response>
+) {
+    requests.close()
+    replies.close()
+    if move pending is .Some(thread) { std.sys.Thread.join(move thread) }
+}

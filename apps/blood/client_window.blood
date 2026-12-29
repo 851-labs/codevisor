@@ -2,7 +2,15 @@ namespace codevisor
 
 @derive(Copy, Eq) enum ClientSession { Offline, Connected, Preview }
 
-fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host, std.tasks.Tasks, std.sys.Stdio, std.sys.Clock } {
+fn ClientSession.uses_reader(session: ClientSession, persist: bool) -> bool {
+    match session {
+        .Offline => persist
+        .Connected => true
+        .Preview => false
+    }
+}
+
+fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host, std.sys.Threads, std.sys.Stdio, std.sys.Clock } {
     let headless = !capture.is_empty()
     let mode = if headless { ui.SurfaceMode.Headless { scale: .Scale1x } } else { workspace_mode() }
     let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
@@ -44,6 +52,5 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str) -> u8 n
         return 0u8
     }
     let metal = if launch.metal.is_empty() { embedded_metal() } else { move launch.metal }
-    serve(mut window, mut scene, mut state, live, metal)
-    0u8
+    serve(mut window, mut scene, mut state, session, metal)
 }
