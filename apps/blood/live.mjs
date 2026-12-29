@@ -1,5 +1,6 @@
 import { workspaceArchive } from "./archive-change.mjs"
 import { archiveViews } from "./archives.mjs"
+import { projectSkills } from "./composer-skills.mjs"
 import { configActions } from "./config-actions.mjs"
 import { verifiedSession } from "./conversation.mjs"
 import { Delivery } from "./delivery.mjs"
@@ -56,6 +57,7 @@ export function liveActions({
       throw new Error("Chat moved")
   }
   const delivery = new Delivery({
+    skills: (route) => projectSkills(get, route),
     supportsSteering,
     files,
     check,

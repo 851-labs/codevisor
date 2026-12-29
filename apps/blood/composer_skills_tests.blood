@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn composer_skill_scene() -> DraftScene {
+fn composer_skill_scene() -> DraftScene {
     let skills: Vec<ComposerSkill> = [
         ComposerSkill { name: "app-build", invocation: "/app-build", source: "Project" },
         ComposerSkill { name: "build-app", invocation: "/build-app", source: "Personal" },

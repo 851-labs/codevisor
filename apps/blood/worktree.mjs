@@ -374,6 +374,7 @@ async function openClient(
     if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
     if (id === "@sidebar" && sidebar) return sidebar.poll()
+    if (id.startsWith("@skills:") && delivery) return delivery.discoverSkills(id)
     if (idle && id.startsWith("@idle:")) return idle(id)
     if (!mode && (id === "@harnesses" || id === "@harness-refresh")) return harnesses.list(id)
     if (id === "@models-refresh" && mode === "interactive" && models) {

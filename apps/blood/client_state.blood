@@ -50,6 +50,7 @@ struct State {
     generation: u64 = 0
     pulse: SidebarPulse = SidebarPulse {}
     idle: IdleChats = IdleChats {}
+    skill_request: Option<SkillRequest> = .None
     navigation: Navigation = Navigation {}
     visits: SidebarHistory = SidebarHistory {}
     icons: Vec<ui.ImageId> = []

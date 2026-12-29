@@ -1,0 +1,56 @@
+namespace codevisor
+
+struct SkillRequest {
+    route: str
+    draft: u64
+    generation: u64
+}
+
+fn request_skills(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.bots || s.demonstration || browsing(s) || !s.draft_focused || s.preediting || s.prompt_drag is .Some { return false }
+    let .Some(i) = s.active_draft else { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if page.skills_loaded || page.ticket.is_empty() || page.follow_up() || page.question is .Some ||
+        !editable(s, .Some(i), .None) || s.drafts[i].editing is .Some || s.drafts[i].delivery is .Some { return false }
+    let p = s.drafts[i].field
+    if !selection_empty(p.selection) || skill_start(p.value(), p.selection.caret) is .None || !background_read_idle(s) { return false }
+    let route = "@skills:${page.route}:${page.ticket}"
+    if !(requests.try_send(route.clone()) is .Ok) { return false }
+    s.skill_request = .Some(SkillRequest { route: move route, draft: i, generation: s.generation })
+    cmds.after(std.time.millis(32), .Poll)
+    true
+}
+
+fn drain_skills(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.skill_request is .None { return false }
+    if !tick { return true }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let .Some(job) = std.mem.replace(mut s.skill_request, .None) else { return false }
+    if s.generation != job.generation || s.bots || browsing(s) || s.reader.superseded || !editable(s, .Some(job.draft), .None) { return false }
+    let old = skill_menu(s, job.draft, 400.0)
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { return false }
+    if job.route == "@skills:${page.route}:${page.ticket}" {
+        page.skills_loaded = reply.ok && reply.route == job.route && reply.skills.len() <= 128
+        if page.skills_loaded {
+            if old is .Some(menu) {
+                let previous = page.skills[menu.matches[menu.cursor.selected]].invocation
+                let p = s.drafts[job.draft].field
+                let choices = skill_matches(reply.skills, p.value()[menu.start + 1..p.selection.caret])
+                for i in 0..choices.len() {
+                    if reply.skills[choices[i]].invocation == previous {
+                        s.drafts[job.draft].skills = .Some(SkillCursor { selected: i, ..menu.cursor })
+                        break
+                    }
+                }
+            }
+            page.skills = reply.skills.clone()
+        } else {
+            page.skills_loaded = true
+        }
+    }
+    s.reader.reply = .Some(move page)
+    false
+}

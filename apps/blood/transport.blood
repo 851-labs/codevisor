@@ -26,6 +26,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if tick { panel_poll(mut s.settings) }
     defer retire_thumbnails(mut s)
     defer sync_questions(mut s)
+    if drain_skills(mut s, replies, tick, mut cmds) { return }
     if drain_config(mut s, replies, tick, mut cmds) { return }
     if drain_live_stop(mut s, replies, tick, mut cmds) { return }
     if drain_queue(mut s, replies, tick, mut cmds) { return }
@@ -131,6 +132,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if start_live_stop(mut s, requests, mut cmds) { return }
         if start_queue(mut s, requests, mut cmds) { return }
         if start_answer(mut s, requests, mut cmds) { return }
+        if request_skills(mut s, requests, mut cmds) { return }
         follow_chat(mut s, mut cmds)
         check_picture(mut s)
         if showing_picture(s) && picture_tick(mut s, requests, replies, false, mut cmds) { return }
