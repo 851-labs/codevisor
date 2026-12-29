@@ -1,0 +1,205 @@
+namespace codevisor
+
+priv const PROMPT_DRAG_DISTANCE: f32 = 3.0
+
+@derive(Copy) priv enum PromptDragPhase {
+    Pressed { field: ui.Id }
+    Selecting { caret: u64 }
+}
+
+struct PromptDrag {
+    target: Option<u64>
+    generation: u64
+    revision: u64
+    owner: u64
+    length: u64
+    editor: ui.Rect
+    rows: Vec<Run>
+    x: f32
+    y: f32
+    anchor: u64
+    phase: PromptDragPhase
+}
+
+fn begin_prompt_drag(mut s: State, mut scene: ui.Scene<Msg>, extend: bool, host: u64) needs { ui.WindowHost } {
+    let target = s.active_draft
+    let field = scene.pressed()
+    if field.is_none() || scene.focused() != field || !prompt_drag_allowed(s, scene) { return }
+    let .Some(grip) = scene.eph.grip else { return }
+    let .Some(route) = scene.field_route(field) else { return }
+    if grip.target != route.target || !editable(s, target, .Some(route.text_rev)) { return }
+    let content = draft_content(target)
+    if !prompt_row(scene, content, field) { return }
+    let .Some(input) = scene.control(draft_id(target)) else { return }
+
+    let x = scene.eph.pointer_x
+    let y = scene.eph.pointer_y
+    let .Some(visible) = visible_draft(scene, content, route.text_rev) else { return }
+    if !visible.editor.contains(x, y) || (!extend && visible.fields.len() < 2) { return }
+    let draft = launch_field(s, target)
+    let .Some(start) = prompt_drag_start(mut scene, s, content, visible) else { return }
+    let .Some(rows) = visible.spans(scene.slab.v.decl, draft.value(), start) else { return }
+    let at = prompt_drag_hit(mut scene.slab.v, host, draft.value(), rows, visible.editor, x, y)
+    let drag = PromptDrag {
+        target, generation: s.generation, revision: route.text_rev, owner: input.target.owner.gen
+        length: draft.doc.len(), editor: visible.editor, rows: move rows, x, y
+        anchor: if extend { draft.selection.anchor } else { at }
+        phase: .Pressed { field }
+    }
+    if extend { select_prompt_drag(mut s, mut scene, move drag, at, false) }
+    else { s.prompt_drag = .Some(move drag) }
+}
+
+fn track_prompt_drag(mut s: State, mut scene: ui.Scene<Msg>, pressed: ui.Id, up: bool, host: u64) -> bool needs { ui.WindowHost } {
+    let .Some(drag) = std.mem.replace(mut s.prompt_drag, .None) else { return false }
+    let x = scene.eph.pointer_x
+    let y = scene.eph.pointer_y
+    if !drag.current(s, scene) || !std.f32.is_finite(x) || !std.f32.is_finite(y) {
+        drag.cancel(mut s, mut scene)
+        return true
+    }
+    if drag.phase is .Pressed { field } {
+        if field != pressed || (!up && scene.pressed() != field) {
+            drag.cancel(mut s, mut scene)
+            return true
+        }
+        if !drag.moved(x, y) {
+            if !up { s.prompt_drag = .Some(move drag) }
+            return false
+        }
+    }
+
+    let text = launch_field(s, drag.target).value()
+    let at = prompt_drag_hit(mut scene.slab.v, host, text, drag.rows, drag.editor, x, y)
+    select_prompt_drag(mut s, mut scene, move drag, at, up)
+    true
+}
+
+fn cancel_prompt_drag(mut s: State, mut scene: ui.Scene<Msg>) {
+    let .Some(drag) = std.mem.replace(mut s.prompt_drag, .None) else { return }
+    drag.cancel(mut s, mut scene)
+}
+
+fn keep_prompt_drag_rows(s: State, target: Option<u64>, mut layout: DraftLayout) {
+    let .Some(drag) = s.prompt_drag else { return }
+    let .Selecting { caret } = drag.phase else { return }
+    if drag.target != target || !drag.owns(s) || layout.count != drag.rows.len() { return }
+    if launch_field(s, target).selection.caret != caret { return }
+    let first = layout.active
+    while first > 0 && layout.rows[first].start > drag.rows[0].start { first -= 1 }
+    let end = first + layout.count
+    if end > layout.rows.len() || layout.active > end { return }
+    for i in 0..layout.count {
+        let row = layout.rows[first + i]
+        if row.start != drag.rows[i].start || row.end != drag.rows[i].end { return }
+    }
+    if layout.active == end {
+        if layout.rows[end - 1].end != caret || layout.rows[end].start != caret { return }
+        layout.active = end - 1
+    }
+    layout.first = first
+}
+
+priv fn prompt_drag_allowed(s: State, scene: ui.Scene<Msg>) -> bool {
+    s.menu == .Closed && s.drawer == .Closed && s.closing is .None && s.settings.prompt == .None &&
+        !showing_picture(s) && !s.preediting && !active_preedit(s, scene) &&
+        scene.eph.deferred_selection is .None && scene.eph.input_grip is .None && !scene.is_dragging()
+}
+
+priv fn PromptDrag.owns(drag: PromptDrag, s: State) -> bool {
+    s.generation == drag.generation && editable(s, drag.target, .Some(drag.revision)) &&
+        launch_field(s, drag.target).doc.len() == drag.length
+}
+
+priv fn PromptDrag.current(drag: PromptDrag, s: State, scene: ui.Scene<Msg>) -> bool {
+    if !drag.owns(s) || !prompt_drag_allowed(s, scene) { return false }
+    let id = draft_id(drag.target)
+    let .Some(input) = scene.control(id) else { return false }
+    if input.target.owner.gen != drag.owner { return false }
+    let focus = if drag.phase is .Pressed { field } { field } else { id }
+    let .Some(route) = scene.field_route(focus) else { return false }
+    let .Some(model) = scene.eph.declared_selection else { return false }
+    route.target.owner == model.owner && route.text_rev == drag.revision && model.text_rev == drag.revision
+}
+
+priv fn PromptDrag.cancel(drag: PromptDrag, mut s: State, mut scene: ui.Scene<Msg>) {
+    if !prompt_drag_allowed(s, scene) || s.active_draft != drag.target { return }
+    let .Pressed { field } = drag.phase else { scene.invalidate(); return }
+    if scene.focused() != field || !scene.eph.pointer_focus { return }
+    let id = draft_id(drag.target)
+    let .Some(input) = scene.control(id) else { return }
+    if input.target.owner.gen == drag.owner { scene.input_with(mut s, .Focus { id }, draw, on) }
+}
+
+priv fn PromptDrag.moved(drag: PromptDrag, x: f32, y: f32) -> bool {
+    let dx = x - drag.x
+    let dy = y - drag.y
+    dx * dx + dy * dy >= PROMPT_DRAG_DISTANCE * PROMPT_DRAG_DISTANCE
+}
+
+priv fn select_prompt_drag(mut s: State, mut scene: ui.Scene<Msg>, move drag: PromptDrag, caret: u64, up: bool) {
+    let target = drag.target
+    let selection = ui.FieldSelection { anchor: drag.anchor, caret }
+    let change = ui.FieldChange { operation: .Select, selection, basis: .Some(drag.revision) }
+    if !up {
+        let unchanged = drag.phase is .Selecting { caret: previous } && previous == caret
+        drag.phase = .Selecting { caret }
+        s.prompt_drag = .Some(move drag)
+        if unchanged { return }
+    }
+    s.draft_focused = true
+    ui.dispatch_with(mut scene, mut s, .Edit { target, change: move change }, draw, on)
+}
+
+priv fn prompt_drag_start(
+    mut scene: ui.Scene<Msg>, s: State, content: ui.Id, visible: VisibleDraft,
+) -> Option<u64> {
+    let fields = visible.fields
+    let active = visible.active
+    let draft = launch_field(s, s.active_draft)
+    if fields[0].value_len.to_u64() == draft.doc.len() { return .Some(0) }
+    if fields.len() > 1 {
+        let sample = if active == 0 { 1u64 } else { 0u64 }
+        let row = fields[sample].id
+        if row == content.child("draft-line-${sample}") { return .Some(0) }
+        if scene.staged {
+            return staged_prompt_start(mut scene, draft, s.bots, content, row, sample, fields.len())
+        }
+    }
+
+    visible.first_byte(draft.value(), draft.selection.caret)
+}
+
+priv fn staged_prompt_start(
+    mut scene: ui.Scene<Msg>, draft: Prompt, slim: bool, content: ui.Id, row: ui.Id, sample: u64, count: u64,
+) -> Option<u64> {
+    let .Some(bounds) = scene.rect_of(if slim { content.child("input") } else { content }) else { return .None }
+    let width = if slim { bounds.w } else { attached_text_width(bounds.w) }
+    let layout = draft_layout(mut scene.draft, draft, width, 0.0)
+    let low = if layout.active >= count { layout.active + 1 - count } else { 0 }
+    for first in low..layout.active + 1 {
+        let i = first + sample
+        if row == content.child("draft-line-${i}") { return .Some(layout.rows[first].start) }
+    }
+    .None
+}
+
+priv fn prompt_drag_hit(
+    mut v: ui.View<Msg>, host: u64, text: str, rows: Vec<Run>, editor: ui.Rect, x: f32, y: f32,
+) -> u64 needs { ui.WindowHost } {
+    let last = rows.len() - 1
+    if y < editor.y { return rows[0].start }
+    if y >= editor.bottom() { return rows[last].end }
+    let index = std.num.min(last, ((y - editor.y) / PROMPT_LINE_HEIGHT).to_u64())
+    let row = rows[index]
+    let line = text[row.start..row.end]
+    let local = x - editor.x
+    if host != 0 && !line.is_empty() {
+        let font = prompt_font()
+        let stops = source_stops(line)
+        let offsets = Vec.new<f32>()
+        let count = ui.host_field_offsets(host, std.bytes.of_str(line), font.effective_pt(), font.measure_key().to_u64(), stops, mut offsets)
+        if source_nearest(stops, offsets, count, local.to_f64()) is .Some(at) { return row.start + at }
+    }
+    row.start + prompt_hit(mut v, line, local)
+}

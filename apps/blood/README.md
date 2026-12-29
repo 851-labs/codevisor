@@ -197,7 +197,7 @@ When you choose a local Git project, use the adjacent menu to choose **Project d
 
 In the model picker, click the star beside a model or highlight it and press Command-Shift-F. Tab and Space also toggle the highlighted model’s star. Favorites appear first in saved order and keep the current selection unchanged. Blood stores up to 64 favorites per checkout in `tmp/blood/profile/model-picker.json`. Frames can display saved favorites. Only the interactive client can change them.
 
-Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Command-A selects the entire draft. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
+Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Drag across visible lines to select text or Shift-click to extend a selection. Command-A selects the entire draft. Option-Left and Option-Right move by word. Command-Up and Command-Down move to the beginning and end. Hold Shift while moving to extend the selection. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
 
 In the attachment picker, Tab, Shift-Tab and the arrow keys move between choices. Press Return or Space to select the focused item. Escape returns to the composer. Closing the window with unsent drafts, pending submissions or unsaved file edits asks for confirmation.
 

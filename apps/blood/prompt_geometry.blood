@@ -1,0 +1,105 @@
+namespace codevisor
+
+struct VisibleDraft {
+    fields: Vec<ui.engine.FieldBinding>
+    active: u64
+    editor: ui.Rect
+    width: f32
+}
+
+fn visible_draft(scene: ui.Scene<Msg>, content: ui.Id, revision: u64) -> Option<VisibleDraft> {
+    let decl = scene.slab.v.decl
+    let .Some(parent) = decl.find(content) else { return .None }
+    let input = content.child("input")
+    let fields = Vec.new<ui.engine.FieldBinding>()
+    let active = Option<u64>.None
+    let editor = ui.Rect.zero()
+    let width = 1.0f32
+
+    for field in scene.slab.v.fields {
+        let node = field.node.to_u64()
+        if node >= decl.parent.len() || decl.parent[node] != parent { continue }
+        if !prompt_field_matches(field, decl.id[node], revision) { return .None }
+        let .Some(line) = displayed_prompt_line(scene, field) else { return .None }
+        let rect = line.text_rect
+        if fields.is_empty() { editor = rect }
+        else if !aligned_prompt_line(editor, rect) { return .None }
+
+        if field.id == input { active = .Some(fields.len()) }
+        editor.h = rect.bottom() - editor.y
+        width = std.num.max(width, line.line_w)
+        fields.push(field)
+    }
+
+    let .Some(index) = active else { return .None }
+    .Some(VisibleDraft { fields: move fields, active: index, editor, width: std.num.min(editor.w, width) })
+}
+
+priv fn prompt_field_matches(field: ui.engine.FieldBinding, id: ui.Id, revision: u64) -> bool {
+    field.id == id && field.text_rev == revision && !field.read_only && field.kind is .SingleLine
+}
+
+priv fn displayed_prompt_line(scene: ui.Scene<Msg>, field: ui.engine.FieldBinding) -> Option<ui.engine.DisplayedField> {
+    let shown = scene.slab.shown
+    let node = field.node.to_u64()
+    if node >= shown.id.len() || node >= shown.presented.len() || shown.id[node] != field.id { return .None }
+    if shown.field_preedit_node == field.node { return .None }
+    let rect = shown.presented[node]
+    if rect.w <= 0.0 || rect.h <= 0.0 { return .None }
+
+    for line in scene.routing.displayed.fields {
+        if line.target.owner.key != field.id.bits { continue }
+        if line.value_len != field.value_len || line.text_rect != rect { return .None }
+        return .Some(line)
+    }
+    .None
+}
+
+priv fn aligned_prompt_line(editor: ui.Rect, rect: ui.Rect) -> bool {
+    rect.x == editor.x && rect.w == editor.w && std.f32.abs(rect.y - editor.bottom()) <= 0.5
+}
+
+fn VisibleDraft.spans(rows: VisibleDraft, decl: ui.engine.Decl, text: str, first: u64) -> Option<Vec<Run>> {
+    let start = first
+    let spans = Vec.new<Run>()
+    for field in rows.fields {
+        let end = start + field.value_len.to_u64()
+        if !matches_prompt_line(decl, field.node.to_u64(), text, start, end) { return .None }
+        spans.push(Run { start, end })
+        start = end
+        if prompt_gap(text, start) { start += 1 }
+    }
+    .Some(move spans)
+}
+
+fn VisibleDraft.first_byte(rows: VisibleDraft, text: str, caret: u64) -> Option<u64> {
+    let input = rows.fields[rows.active]
+    let local = input.selection.caret
+    if caret > text.len() || local > caret || local > input.value_len.to_u64() { return .None }
+    let start = caret - local
+    let i = rows.active
+    while i > 0 {
+        i -= 1
+        if start > 0 && prompt_gap(text, start - 1) { start -= 1 }
+        let length = rows.fields[i].value_len.to_u64()
+        if length > start { return .None }
+        start -= length
+    }
+    .Some(start)
+}
+
+priv fn prompt_gap(text: str, at: u64) -> bool {
+    if at >= text.len() { return false }
+    if text.byte(at) == '\n' { return true }
+    prompt_separator(text, Run { start: 0, end: text.len() }, at)
+}
+
+priv fn matches_prompt_line(decl: ui.engine.Decl, node: u64, text: str, start: u64, end: u64) -> bool {
+    if end > text.len() || decl.text_len[node].to_u64() != end - start { return false }
+    let offset = decl.text_at[node].to_u64()
+    if offset + (end - start) > decl.bytes.len() { return false }
+    for i in start..end {
+        if decl.bytes[offset + (i - start)] != text.byte(i) { return false }
+    }
+    true
+}

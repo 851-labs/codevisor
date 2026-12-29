@@ -1,0 +1,65 @@
+namespace codevisor
+
+test "dragging across a chat newline replaces just the selected text in the active draft" {
+    provide { ui.WindowHost } {
+        let app = render_composer(live_chat(), 820.0)
+        let first = app.prompt_point("draft-line-0", "a")
+        let second = app.prompt_point("input", "he")
+        app.drag_prompt(first, second)
+
+        assert app.state.drafts[0].field.selected() == "\nhe"
+        app.caret_input(.Commit { text: "!" })
+        assert app.state.drafts[0].field.value() == "a!llo 🌿"
+        assert app.state.drafts[0].field.selection.caret == 2
+        assert app.state.drafts[0].delivery is .None
+    }
+}
+
+test "a vertical drag across a soft wrap includes the original space in the replacement range" {
+    provide { ui.WindowHost } {
+        let word = std.text.repeat("W", 28)
+        let state = State { sidebar: false }
+        state.draft.insert("a${word} b${word}")
+        let app = render_composer(move state, 420.0)
+        let first = draft_content(.None).child("draft-line-0")
+        let second = draft_id(.None)
+        assert declared_text(app.scene, first) == "a${word}"
+        assert declared_text(app.scene, second) == "b${word}"
+
+        let start = app.prompt_point("draft-line-0", "a")
+        let end = app.prompt_point("input", "b")
+        app.drag_prompt(start, end)
+        assert app.state.draft.selected() == "${word} b"
+        app.caret_input(.Commit { text: "-" })
+        assert app.state.draft.value() == "a-${word}"
+    }
+}
+
+test "dragging backwards over a middle row keeps the later anchor until replacement" {
+    provide { ui.WindowHost } {
+        let state = State { sidebar: false }
+        state.draft.insert("A one\nmiddle\ntwo down")
+        let app = render_composer(move state)
+        let last = app.prompt_point("input", "two")
+        let first = app.prompt_point("draft-line-0", "A ")
+        app.drag_prompt(last, first)
+
+        assert app.state.draft.selection.anchor == "A one\nmiddle\ntwo".len()
+        assert app.state.draft.selection.caret == "A ".len()
+        assert app.state.draft.selected() == "one\nmiddle\ntwo"
+        app.caret_input(.Commit { text: "X" })
+        assert app.state.draft.value() == "A X down"
+        assert app.state.draft.selection.empty() && app.state.draft.selection.caret == 3
+    }
+}
+
+priv fn ComposerSample.drag_prompt(mut app: ComposerSample, start: ui.engine.HostEvent, end: ui.engine.HostEvent) needs { ui.WindowHost } {
+    app.prompt_event(ui.engine.EV_MOVE, start)
+    app.prompt_event(ui.engine.EV_DOWN, start)
+    app.prompt_frame()
+    app.prompt_event(ui.engine.EV_MOVE, end)
+    app.prompt_frame()
+    app.prompt_event(ui.engine.EV_UP, end)
+    app.prompt_frame()
+    assert app.scene.focused() == draft_id(app.state.active_draft)
+}

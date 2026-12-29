@@ -99,6 +99,7 @@ struct State {
     side_scope: Option<u64> = .None
     preediting: bool = false
     draft_focused: bool = false
+    prompt_drag: Option<PromptDrag> = .None
     home_model: DraftModel = DraftModel {}
     discovery: Discovery = .Offline
     query: str = ""

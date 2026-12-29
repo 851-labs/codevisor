@@ -30,6 +30,7 @@ fn attached_layout(s: State, mut v: ui.View<Msg>, target: Option<u64>, width: f3
     let strip = std.num.min(attachment_height(s, p, target), std.num.max(20.0, room - 4.0))
     let needed = if strip > 0.0 { strip + 4.0 } else { 0.0 }
     let result = draft_layout(mut v, p, attached_text_width(width), room - needed)
+    keep_prompt_drag_rows(s, target, mut result)
     result.target = target
     result.strip = strip
     result.width = width

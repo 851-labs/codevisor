@@ -1,0 +1,177 @@
+namespace codevisor
+
+fn prompt_drag_scene(move state: State, width: f32 = 820.0) -> ComposerSample {
+    let app = ComposerSample { state: move state, scene: ui.Scene.new<Msg>(width, 620.0) }
+    app.scene.prefer(.Instant)
+    app.prompt_frame()
+    let id = draft_id(app.state.active_draft)
+    app.scene.input_with(mut app.state, .Focus { id }, draw, on)
+    move app
+}
+
+fn prompt_drag_form(text: str, width: f32 = 820.0) -> ComposerSample {
+    let state = State { sidebar: false }
+    state.draft.insert(text)
+    prompt_drag_scene(move state, width)
+}
+
+fn ComposerSample.prompt_frame(mut app: ComposerSample) {
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    if retain_prompt_selection(mut app.state, mut app.scene) {
+        let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    }
+}
+
+fn ComposerSample.prompt_point(mut app: ComposerSample, key: str, prefix: str = "") -> ui.engine.HostEvent {
+    let field = draft_content(app.state.active_draft).child(key)
+    let rect = app.rect(field)
+    let font = appearance_node(app.scene, field).font
+    let x = rect.x + std.num.max(0.5, app.scene.slab.v.measure_text(prefix, font))
+    let y = rect.y + rect.h * 0.5
+    ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0u32, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0u64 }
+}
+
+fn ComposerSample.prompt_event(mut app: ComposerSample, kind: u32, point: ui.engine.HostEvent, mods: u32 = 0u32) needs { ui.WindowHost } {
+    let event = ui.engine.HostEvent { kind, mods, ..point }
+    let before = before_prompt_input(app.scene)
+    mark_prompt(mut app.state, before.marked)
+    assert ui.engine.dispatch_host_event_with(event, mut app.scene, mut app.state, draw, on)
+    mark_prompt(mut app.state, false)
+    after_prompt_input(mut app.state, mut app.scene, move event, move before, 0)
+}
+
+test "one poll replaces a dragged newline even though the final row projects an empty selection" {
+    provide { ui.WindowHost } {
+        let app = prompt_poll()
+        defer app.window.close()
+        let _ = app.scene.step_with(app.state, mut app.window, ui.OutlineText {}, draw)
+        let content = draft_content(.Some(0))
+        let first = work_rect(app.scene, content.child("draft-line-0"))
+        let last = work_rect(app.scene, content.child("input"))
+        let x = ((first.right() - 1.0) * 16.0).to_i32()
+        let y = ((first.y + first.h * 0.5) * 16.0).to_i32()
+        let left = ((last.x + 0.5) * 16.0).to_i32()
+        let bottom = ((last.y + last.h * 0.5) * 16.0).to_i32()
+        assert app.window.post_event(ui.engine.EV_DOWN, 0u32, x, y)
+        assert app.window.post_event(ui.engine.EV_MOVE, 0u32, left, bottom)
+        assert app.window.post_event(ui.engine.EV_UP, 0u32, left, bottom)
+        let ch: u32 = '!'
+        assert app.window.post_event(ui.engine.EV_TEXT, 0u32, 0, ch.to_i32())
+
+        let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+        let events: [ui.engine.HostEvent; 8] = [empty; 8]
+        assert poll_editor_inputs(mut app.window, 0u64, mut events, mut app.scene, mut app.state, on)
+        assert app.state.drafts[0].field.value() == "a!hello 🌿"
+        assert app.state.drafts[0].field.selection.caret == 2
+        assert app.state.drafts[0].delivery is .None
+        assert app.scene.focused() == draft_id(.Some(0))
+    }
+}
+
+test "backward drag crosses blank rows and leaves both grapheme endpoints intact through redraw and commit" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_form("A👩🏽‍💻top\n\nmid\né🌱tail")
+        let from = app.prompt_point("input", "é🌱")
+        let to = app.prompt_point("draft-line-0", "A👩🏽‍💻")
+        app.prompt_event(ui.engine.EV_DOWN, from)
+        app.prompt_frame()
+        app.prompt_event(ui.engine.EV_MOVE, to)
+        app.prompt_frame()
+        assert app.state.draft.selected() == "top\n\nmid\né🌱"
+        assert app.state.draft.selection.anchor == "A👩🏽‍💻top\n\nmid\né🌱".len()
+        assert app.state.draft.selection.caret == "A👩🏽‍💻".len()
+        assert app.scene.focused() == draft_id(.None)
+
+        app.prompt_event(ui.engine.EV_UP, to)
+        app.prompt_frame()
+        app.scene.input_with(mut app.state, .Commit { text: "!" }, draw, on)
+        assert app.state.draft.value() == "A👩🏽‍💻!tail"
+    }
+}
+
+test "the omitted space at a soft wrap belongs to the dragged range" {
+    provide { ui.WindowHost } {
+        let word = std.text.repeat("W", 28)
+        let app = prompt_drag_form("a${word} b${word}", 420.0)
+        let first = draft_content(.None).child("draft-line-0")
+        assert declared_text(app.scene, first) == "a${word}"
+        assert declared_text(app.scene, draft_id(.None)) == "b${word}"
+        let start = app.prompt_point("draft-line-0", "a")
+        let end = app.prompt_point("input", "b")
+        app.prompt_event(ui.engine.EV_DOWN, start)
+        app.prompt_event(ui.engine.EV_MOVE, end)
+        app.prompt_event(ui.engine.EV_UP, end)
+        assert app.state.draft.selected() == "${word} b"
+        app.scene.input_with(mut app.state, .Commit { text: "-" }, draw, on)
+        assert app.state.draft.value() == "a-${word}"
+    }
+}
+
+test "crossing the pressed row twice keeps the original anchor and samples the release position" {
+    provide { ui.WindowHost } {
+        let app = prompt_drag_form("one\ntwo\nthree")
+        let start = app.prompt_point("draft-line-1", "tw")
+        let last = app.prompt_point("input", "th")
+        let middle = app.prompt_point("draft-line-1", "t")
+        let first = app.prompt_point("draft-line-0", "o")
+        app.prompt_event(ui.engine.EV_DOWN, start)
+        app.prompt_event(ui.engine.EV_MOVE, last)
+        app.prompt_frame()
+        assert app.state.draft.selected() == "o\nth"
+        app.prompt_event(ui.engine.EV_MOVE, middle)
+        app.prompt_frame()
+        assert app.state.draft.selected() == "w"
+        app.prompt_event(ui.engine.EV_UP, first)
+        app.prompt_frame()
+        assert app.state.draft.selection.anchor == 6 && app.state.draft.selection.caret == 1
+        assert app.state.draft.selected() == "ne\ntw"
+        app.prompt_event(ui.engine.EV_MOVE, last)
+        assert app.state.draft.selected() == "ne\ntw"
+    }
+}
+
+test "dragging past the viewport includes only mounted rows and keeps them still during the gesture" {
+    provide { ui.WindowHost } {
+        let visible = "six\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\nlast"
+        let app = prompt_drag_form("0\n1\n2\n3\n4\n5\n${visible}")
+        let first = draft_content(.None).child("draft-line-6")
+        let top = app.rect(first)
+        let from = app.prompt_point("input", "last")
+        let edge = ui.engine.HostEvent { b: ((top.y - 12.0) * 16.0).to_i32(), ..from }
+        app.prompt_event(ui.engine.EV_DOWN, from)
+        app.prompt_event(ui.engine.EV_MOVE, edge)
+        app.prompt_frame()
+        assert app.state.draft.selected() == visible
+        assert app.rect(draft_id(.None)).y == top.y
+        assert declared_text(app.scene, draft_id(.None)) == "six"
+        app.prompt_event(ui.engine.EV_UP, edge)
+        app.scene.input_with(mut app.state, .Commit { text: "X" }, draw, on)
+        assert app.state.draft.value() == "0\n1\n2\n3\n4\n5\nX"
+    }
+}
+
+test "the right edge of the last visible word fragment keeps the caret on screen while held" {
+    provide { ui.WindowHost } {
+        let state = State { sidebar: false, draft: Prompt.new(std.text.repeat("W", 1200)) }
+        let app = prompt_drag_scene(move state, 420.0)
+        let content = draft_content(.None)
+        let start = app.prompt_point("input")
+        let last = app.rect(content.child("draft-line-13"))
+        let end = ui.engine.HostEvent {
+            a: ((last.right() + 2.0) * 16.0).to_i32()
+            b: ((last.y + last.h * 0.5) * 16.0).to_i32()
+            ..start
+        }
+        let visible = declared_text(app.scene, draft_id(.None)).len()
+        for i in 1..14 { visible += declared_text(app.scene, content.child("draft-line-${i}")).len() }
+        assert visible < app.state.draft.doc.len()
+
+        app.prompt_event(ui.engine.EV_DOWN, start)
+        app.prompt_event(ui.engine.EV_MOVE, end)
+        app.prompt_frame()
+        assert app.rect(draft_id(.None)).y == last.y
+        assert app.state.draft.selection.caret == visible
+        app.prompt_event(ui.engine.EV_UP, end)
+        assert app.state.draft.selected().len() == visible
+    }
+}
