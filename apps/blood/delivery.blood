@@ -37,12 +37,12 @@ fn Reply.send_ticket(page: Reply) -> str {
 fn ready_prompt(s: State, i: u64) -> bool {
     if s.stop_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
-    if s.reader.superseded || page.stopping { return false }
+    if s.reader.superseded || s.reader.history_cursor > 0 || page.stopping { return false }
     if page.follow_up() {
         if s.bots || s.demonstration { return false }
     } else {
         if page.ticket.is_empty() || !page.queue_ticket.is_empty() { return false }
-        if !s.bots && (page.updating() || s.reader.pending || s.reader.refresh) { return false }
+        if !s.bots && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
     }
     let draft = s.drafts[i]
     if draft.editing is .Some || draft.delivery is .Some || draft.field.doc.len() > 8192 || preparing_files(s, .Some(i)) { return false }
@@ -274,7 +274,7 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !can_follow_chat(s) { return }
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
-    let watching = page.updating()
+    let watching = page.updating() || s.reader.history_cursor > 0
     if !confirm_prompt(mut s.drafts[i], mut s.attachments, page) && s.drafts[i].delivery is .Some(out) {
         if out.progress == .Accepted || out.progress == .Unknown {
             watching = watching || s.reader.rechecks < 12

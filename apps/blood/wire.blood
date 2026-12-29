@@ -4,6 +4,7 @@ namespace codevisor
     user: bool
     notice: bool = false
     streaming: bool = false
+    position: u64 = std.u64.MAX
     seconds: i64 = -1
     text: str
     detail: str = ""
@@ -68,6 +69,11 @@ namespace codevisor
     ok: bool
     next: str = ""
     before: str = ""
+    history_key: str = ""
+    history_request: str = ""
+    history_floor: u64 = 0
+    history_first: u64 = 0
+    history_last: u64 = std.u64.MAX
     workspace: Option<Workspace> = .None
     reason: str = ""
     ticket: str = ""

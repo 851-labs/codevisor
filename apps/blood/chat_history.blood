@@ -1,0 +1,130 @@
+namespace codevisor
+
+fn Line.slot(line: Line, index: u64) -> u64 {
+    if line.position == std.u64.MAX { return index }
+    if line.message.is_empty() { return ui.key("legacy-row").index(line.position).bits }
+    ui.key(line.message).index(line.position).bits
+}
+
+fn Line.answer_owner(line: Line, route: str, index: u64) -> ui.Id {
+    ui.key("reply").child(route).child(line.message).index(line.slot(index))
+}
+
+fn first_visible_message(scene: ui.Scene<Msg>, id: ui.Id, top: f32, page: Reply) -> u64 {
+    if page.history_key.is_empty() { return first_visible(scene, id, top, 0) }
+    let first = 0u64
+    let end = page.lines.len()
+    while first < end {
+        let mid = first + (end - first) / 2
+        if scene.rect_of(id.index(page.lines[mid].slot(mid))) is .Some(row) && row.bottom() <= top {
+            first = mid + 1
+        } else { end = mid }
+    }
+    first
+}
+
+priv fn same_history(first: Reply, second: Reply) -> bool {
+    first.ok && second.ok && first.route == second.route && !first.history_key.is_empty() && first.history_key == second.history_key
+}
+
+priv fn valid_prepend(r: Reader, batch: Reply) -> bool {
+    let .Some(page) = r.reply else { return false }
+    if !same_history(page, batch) || batch.route != r.target() || batch.cursor < page.cursor { return false }
+    if batch.history_request != r.earlier || page.before != r.earlier || batch.before == r.earlier { return false }
+    if batch.history_first >= page.history_first || batch.lines.len() > 16 { return false }
+    if batch.history_last != std.u64.MAX && (batch.history_last >= page.history_first || batch.history_last < batch.history_first) { return false }
+    if !batch.before.is_empty() && batch.before != "${batch.history_first}" { return false }
+    for i in 0..batch.lines.len() {
+        let line = batch.lines[i]
+        if line.streaming || line.position < batch.history_first || line.position > batch.history_last || line.position >= page.history_first { return false }
+        if i > 0 && line.position <= batch.lines[i - 1].position { return false }
+    }
+    true
+}
+
+fn receive_earlier(mut r: Reader, move batch: Reply) {
+    r.earlier_error = !valid_prepend(r, batch)
+    r.earlier = ""
+    r.prepended = false
+    if r.earlier_error { return }
+    let .Some(page) = std.mem.replace(mut r.reply, .None) else { return }
+    r.prepended = !batch.lines.is_empty() || batch.before.is_empty()
+    if batch.cursor > page.cursor { r.history_cursor = batch.cursor }
+    prepend_history(mut page, move batch)
+    r.reply = .Some(move page)
+}
+
+priv fn prepend_history(mut page: Reply, move prefix: Reply) {
+    let boundary = page.history_first
+    for i in 0..page.links.len() {
+        page.links[i].first = std.num.max(page.links[i].first, boundary)
+    }
+    let i = prefix.links.len()
+    while i > 0 {
+        i -= 1
+        let first = std.num.max(prefix.links[i].first, prefix.history_first)
+        let until = std.num.min(prefix.links[i].until, boundary)
+        if first >= until || (prefix.links[i].until > boundary &&
+            !keep_history_link(prefix.lines, first, until, prefix.links[i].href)) {
+            let _ = prefix.links.remove(i) catch { NotFound {} => break }
+        } else {
+            prefix.links[i].first = first
+            prefix.links[i].until = until
+        }
+    }
+    page.links.append_move(move prefix.links)
+    page.history_first = prefix.history_first
+    page.before = move prefix.before
+    prefix.lines.append_move(std.mem.replace(mut page.lines, []))
+    page.lines = move prefix.lines
+    bind_history_quotes(mut page)
+}
+
+priv fn keep_history_link(lines: Vec<Line>, first: u64, until: u64, href: str) -> bool {
+    let target = "](${href})"
+    for line in lines {
+        if line.position >= until { break }
+        if line.position >= first && !line.user && line.text.contains(target) { return true }
+    }
+    false
+}
+
+fn replace_chat_page(mut r: Reader, move page: Reply) {
+    r.history_cursor = 0
+    if !page.history_key.is_empty() && std.mem.replace(mut r.reply, .None) is .Some(old) &&
+        same_history(old, page) && old.history_first < page.history_first && page.history_first <= old.history_last {
+        let n = old.lines.len()
+        while n > 0 && old.lines[n - 1].position >= page.history_first { n -= 1 }
+        old.lines.truncate(n)
+        prepend_history(mut page, move old)
+    }
+    r.reply = .Some(move page)
+}
+
+fn request_earlier_chat(mut s: State, generation: u64, route: str, key: str, before: str) {
+    if generation != s.generation || s.bots || s.demonstration || s.reader.wanted != route { return }
+    if !background_read_idle(s) || s.reader.history_cursor > 0 || before.is_empty() || key.is_empty() { return }
+    let .Some(page) = s.reader.reply else { return }
+    if !page.ok || page.route != route || page.history_key != key || page.before != before { return }
+    if !s.reader.earlier_error { s.reader.earlier = before.clone() }
+    s.reader.earlier_error = false
+    s.reader.refresh = true
+}
+
+fn earlier_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, visible: bool) {
+    if !visible || s.bots || s.demonstration || !selected_history(s) || !background_read_idle(s) { return }
+    if s.reader.earlier_error || s.reader.prepended || s.reader.history_cursor > 0 || s.sending is .Some { return }
+    let .Some(page) = s.reader.reply else { return }
+    if page.before.is_empty() || page.history_key.is_empty() { return }
+    let id = history_id(page.route)
+    let .Some(bounds) = scene.rect_of(id) else { return }
+    let port = chat_viewport(s, scene, bounds)
+    if port.h <= 0.0 || scene.scroll_of(id) > std.num.max(600.0f32, 1.5 * port.h) { return }
+    let msg = Msg.EarlierChat { route: page.route.clone(), key: page.history_key.clone(), before: page.before.clone(), generation: s.generation }
+    let focus = scene.focused()
+    ui.dispatch_with(mut scene, mut s, move msg, draw, |mut state, move input, move cmds| {
+        let next = on(mut state, move input, move cmds)
+        if !state.reader.earlier.is_empty() { read_views(mut state, requests, replies, false, mut next, focus) }
+        move next
+    })
+}

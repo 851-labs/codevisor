@@ -37,7 +37,7 @@ fn sync_questions(mut s: State) {
 fn inline_question(s: State, index: u64, offered: PromptQuestion, status: str, width: f32, mut v: ui.View<Msg>) {
     if browsing(s) || s.bots || is_archive(s) { return }
     let draft = s.drafts[index].question
-    let busy = s.answer is .Some(action) && action.ticket == offered.ticket
+    let busy = s.reader.history_cursor > 0 || (s.answer is .Some(action) && action.ticket == offered.ticket)
     if draft.request == offered && (status.is_empty() || draft.locked) {
         question_card(s, draft, width, busy || draft.locked, mut v)
     } else {
@@ -48,7 +48,7 @@ fn inline_question(s: State, index: u64, offered: PromptQuestion, status: str, w
 }
 
 priv fn current_question(s: State, i: u64, ticket: str) -> bool {
-    if s.bots || browsing(s) || s.reader.superseded || !editable(s, .Some(i), .None) { return false }
+    if s.bots || browsing(s) || s.reader.superseded || s.reader.history_cursor > 0 || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     let .Some(offered) = page.question else { return false }
     page.question_status.is_empty() && offered.ticket == ticket && offered == s.drafts[i].question.request

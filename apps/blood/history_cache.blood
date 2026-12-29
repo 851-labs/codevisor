@@ -1,0 +1,73 @@
+namespace codevisor
+
+priv const SAVED_HISTORY_LIMIT: u64 = 16
+priv const SAVED_HISTORY_BUDGET: u64 = 8 * 1024 * 1024
+
+struct HistoryCache {
+    entries: Vec<SavedHistory> = []
+    weight: u64 = 0
+}
+
+priv struct SavedHistory {
+    page: Reply
+    weight: u64
+}
+
+priv fn history_weight(page: Reply) -> u64 {
+    let weight = 512u64
+    for line in page.lines {
+        weight += 512 + line.text.len()
+        for file in line.files { weight += 192 + file.name.len() }
+        for quote in line.quotes { weight += 256 + quote.excerpt.len() + quote.label.len() }
+        for app in line.apps { weight += 64 + app.title.len() + app.tool.len() }
+    }
+    for link in page.links {
+        weight += 512 + link.href.len() + link.tab.title.len() + link.tab.detail.len() + link.tab.id.len()
+    }
+    weight
+}
+
+priv fn HistoryCache.take(mut cache: HistoryCache, route: str) -> Option<Reply> {
+    for i in 0..cache.entries.len() {
+        if cache.entries[i].page.route != route { continue }
+        let item = cache.entries.remove(i) ?? SavedHistory { page: Reply { route: "", ok: false }, weight: 0 }
+        cache.weight -= item.weight
+        return .Some(move item.page)
+    }
+    .None
+}
+
+fn HistoryCache.remember(mut cache: HistoryCache, mut reader: Reader) {
+    let .Some(page) = std.mem.replace(mut reader.reply, .None) else { return }
+    if !page.ok || page.history_key.is_empty() || page.route != reader.wanted || reader.superseded { return }
+    let _ = cache.take(page.route)
+    let weight = history_weight(page)
+    if weight > SAVED_HISTORY_BUDGET { return }
+    while !cache.entries.is_empty() && (cache.entries.len() >= SAVED_HISTORY_LIMIT || cache.weight + weight > SAVED_HISTORY_BUDGET) {
+        cache.weight -= cache.entries[0].weight
+        cache.entries.drop_front(1)
+    }
+    let saved = Reply {
+        route: move page.route, ok: true, history_key: move page.history_key, history_first: page.history_first, history_last: page.history_last
+        cursor: std.num.max(page.cursor, reader.history_cursor), before: move page.before
+        lines: move page.lines, links: move page.links
+    }
+    cache.entries.push(SavedHistory { page: move saved, weight })
+    cache.weight += weight
+}
+
+fn HistoryCache.restore(mut cache: HistoryCache, mut reader: Reader) {
+    if reader.pending || reader.superseded || cache.entries.is_empty() { return }
+    let .Some(fresh) = reader.reply else { return }
+    if !fresh.ok || fresh.route != reader.wanted { return }
+    let .Some(old) = cache.take(fresh.route) else { return }
+    if old.history_key != fresh.history_key { return }
+    if old.cursor > fresh.cursor {
+        reader.history_cursor = old.cursor
+        reader.reply = .Some(move old)
+        return
+    }
+    if old.history_first >= fresh.history_first { return }
+    let .Some(page) = std.mem.replace(mut reader.reply, .Some(move old)) else { return }
+    replace_chat_page(mut reader, move page)
+}

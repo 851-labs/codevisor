@@ -26,7 +26,7 @@ fn peer_refresh_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync
         cancel_peer_refresh(mut s)
         return
     }
-    if !peer_due(mut s, now_ms) || !peer_channel_idle(s) { return }
+    if !peer_due(mut s, now_ms) || !background_read_idle(s) { return }
     if !resolved_peer_chat(s) { cancel_peer_refresh(mut s); return }
 
     ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
@@ -49,7 +49,7 @@ fn finish_peer_refresh(mut s: State, move completed: Reader) {
         }
         watch.confirmed = page.confirmed.clone()
         let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
-        pair.peer.reply = .Some(move page)
+        replace_chat_page(mut pair.peer, move page)
         s.split = .Some(move pair)
         watch.stalled = 0
     } else { watch.stalled += 1 }
@@ -62,7 +62,7 @@ priv fn watching_peer(s: State) -> bool {
     let peer = pair.peer
     if peer.pending || peer.superseded || peer.raster || peer.blank is .Some || peer.wanted.starts_with("side-draft:") { return false }
     let .Some(page) = peer.reply else { return false }
-    peer_page(page, peer.wanted) && (page.updating() || peer_delivery(s) is .Some)
+    peer_page(page, peer.wanted) && (page.updating() || peer.history_cursor > 0 || peer_delivery(s) is .Some)
 }
 
 priv fn peer_delivery(s: State) -> Option<u64> {
@@ -109,9 +109,9 @@ priv fn PeerRefresh.owns(watch: PeerRefresh, s: State) -> bool {
 priv fn PeerRefresh.accepts(watch: PeerRefresh, s: State, page: Reply) -> bool {
     let .Some(pair) = s.split else { return false }
     let .Some(current) = pair.peer.reply else { return false }
-    if !peer_page(page, watch.route) || page.cursor < current.cursor { return false }
+    if !peer_page(page, watch.route) || page.cursor < std.num.max(current.cursor, pair.peer.history_cursor) { return false }
     if page.confirmed == watch.confirmed {
-        return page.cursor > current.cursor || (current.following && !page.following) ||
+        return page.cursor > current.cursor || page.history_key != current.history_key || (current.following && !page.following) ||
             page.prompts != current.prompts || page.receipts != current.receipts ||
             page.queue_more != current.queue_more || page.waiting_more != current.waiting_more ||
             (current.question is .Some && (page.question != current.question || page.question_status != current.question_status))
@@ -164,7 +164,7 @@ priv fn peer_watch(s: State) -> Option<PeerRefresh> {
     })
 }
 
-priv fn peer_channel_idle(s: State) -> bool {
+fn background_read_idle(s: State) -> bool {
     if !idle_reader(s) || s.sources.save is .Some || s.pulse.pending || s.command_bots.pending || !s.command_bots.wanted.is_empty() { return false }
     if s.bot_link.pending is .Some || !s.bot_link.jobs.is_empty() || !s.project_link.jobs.is_empty() { return false }
     if s.reader.refresh || s.reader.superseded || !s.reader.earlier.is_empty() || !ready_pane(s.reader) { return false }

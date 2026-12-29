@@ -1,12 +1,24 @@
 namespace codevisor
 
-@derive(std.Json) struct QuoteMark {
+@derive(std.Json, Eq) struct QuoteMark {
     start: u64
     end: u64
     label: str
     excerpt: str = ""
     truncated: bool = false
     source: str = ""
+    @std.Json(omit_empty) target: str = ""
+    @std.Json(omit_empty) role: str = ""
+}
+
+struct QuoteClick {
+    route: str
+    key: str
+    message: str
+    position: u64
+    row: u64
+    index: u64
+    mark: QuoteMark
 }
 
 struct Highlight {
@@ -29,6 +41,30 @@ fn quote_target(lines: Vec<Line>, source: str) -> Option<u64> {
     found
 }
 
+fn QuoteClick.new(route: str, key: str, line: Line, row: u64, index: u64) -> QuoteClick {
+    QuoteClick {
+        route: route.clone(), key: key.clone(), message: line.message.clone(), position: line.position
+        row, index, mark: line.quotes[index].clone()
+    }
+}
+
+fn show_quote_click(mut s: State, click: QuoteClick, mut cmds: ui.Cmds<Msg>) {
+    let .Some(row) = clicked_prompt(s.reader, click) else { return }
+    show_quote(mut s, click.route, row, click.mark.source, click.index, mut cmds)
+}
+
+priv fn clicked_prompt(reader: Reader, click: QuoteClick) -> Option<u64> {
+    let .Some(reply) = reader.reply else { return .None }
+    if reader.superseded || reply.route != click.route || reply.history_key != click.key { return .None }
+    if click.key.is_empty() { return .Some(click.row) }
+
+    let .Some(row) = quote_target(reply.lines, click.message) else { return .None }
+    let prompt = reply.lines[row]
+    if prompt.position != click.position || click.index >= prompt.quotes.len() { return .None }
+    if prompt.quotes[click.index] != click.mark { return .None }
+    .Some(row)
+}
+
 fn reveal_quote(mut s: State, route: str, row: u64, source: str, index: u64 = 0) -> bool {
     if source.is_empty() || route != s.reader.wanted || s.bots { return false }
     let .Some(reply) = s.reader.reply else { return false }
@@ -39,6 +75,9 @@ fn reveal_quote(mut s: State, route: str, row: u64, source: str, index: u64 = 0)
     if index >= prompt.quotes.len() || !valid_marks(prompt) { return false }
     let mark = prompt.quotes[index]
     if mark.source != source { return false }
+    if !reply.history_key.is_empty() {
+        if !current_history_quote(reply, row, index, target) { return false }
+    } else if !mark.target.is_empty() || !mark.role.is_empty() { return false }
     let line = reply.lines[target]
     let excerpt = if mark.excerpt.is_empty() { mark.label.clone() } else { mark.excerpt.clone() }
     let hits = if mark.truncated { Vec.new<FindHit>() } else { quote_fragments(line, excerpt) }
@@ -85,14 +124,15 @@ priv fn quote_lines(mut v: ui.View<Msg>, line: Line, width: f32) -> Vec<RowRuns>
     move layout.rows
 }
 
-priv fn quote_badge(colors: Palette, mut v: ui.View<Msg>, mark: QuoteMark, index: u64, route: str, row: u64, width: f32) {
+priv fn quote_badge(colors: Palette, mut v: ui.View<Msg>, line: Line, index: u64, route: str, row: u64, width: f32, key: str) {
+    let mark = line.quotes[index]
     let size = badge_size(mut v, mark.label, width)
     let badge = v.style(ui.Style { radius: 5.0, bg: .Some(ink(colors.quote)), clip_children: true })
     let side = std.num.min(BADGE_ICON, size)
     let pad = ui.Insets.xy(std.num.min(6.0, (size - side) * 0.5), 0.0)
     v.row("badge-${index}", ui.Box { w: .Fixed(size), h: .Fixed(16.0), pad, gap: 4.0, align: .Center, style: badge }) { mut v =>
         if !mark.source.is_empty() {
-            v.on_click(.RevealQuote { route: route.clone(), row, source: mark.source.clone(), index })
+            v.on_click(.RevealQuote { click: QuoteClick.new(route, key, line, row, index) })
             v.describe_click_label("Show quoted message: ${mark.label}")
         }
         weighted_symbol(mut v, "icon", "text.quote", std.num.min(10.2, side), side, 2, colors.quote_icon)
@@ -132,7 +172,7 @@ priv fn quote_descent(row: RowRuns) -> f32 {
     0.0
 }
 
-fn quoted_bubble(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64, quoted: Option<Highlight> = .None) {
+fn quoted_bubble(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64, quoted: Option<Highlight> = .None, history_key: str = "") {
     let room = std.num.max(1.0, width - 64.0)
     let rows = quote_lines(mut v, line, room)
     let font = quote_font()
@@ -150,7 +190,7 @@ fn quoted_bubble(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, r
                 for j in 0..rows[i].spans.len() {
                     let span = rows[i].spans[j]
                     if span.style is .Badge { index } {
-                        quote_badge(colors, mut v, line.quotes[index], index, route, row, content)
+                        quote_badge(colors, mut v, line, index, route, row, content, history_key)
                     } else if rows[i].spans.len() == 1 {
                         v.text_box("text-${j}", line.text[span.start..span.end], .Fill, .Fixed(16.0), text)
                     } else {

@@ -50,3 +50,28 @@ function userAudience(audience) {
     audience.every((role) => role === "user" || role === "assistant")
   )
 }
+
+export function completeResource(item) {
+  const resource = item.textResource
+  if (resource == null) return true
+  if (!publicSource(resource, item.role) || !isTextKey(resource.entryKey, item.messageId))
+    return false
+  if (typeof item.id !== "string" || !item.id || resource.itemId !== item.id) return false
+  if (!Array.isArray(resource.fields) || resource.fields.length !== 1) return false
+
+  const [field] = resource.fields
+  return (
+    publicSource(field, item.role) &&
+    field.name === "text" &&
+    field.encoding === "text" &&
+    field.sizeBytes === item.text.length * 2 &&
+    (item.textRevision == null || field.revision === item.textRevision) &&
+    (item.textGeneration == null || field.generation === item.textGeneration)
+  )
+}
+
+function isTextKey(key, messageId) {
+  if (typeof key !== "string" || !/^(?:message::.+|imported-text|text:\d+)$/.test(key)) return false
+  if (messageId == null || !key.startsWith("message::")) return true
+  return typeof messageId === "string" && key === "message::" + messageId
+}

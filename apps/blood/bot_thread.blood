@@ -91,12 +91,16 @@ fn thread_message(s: State, mut v: ui.View<Msg>, reply: Reply, width: f32, i: u6
 
 fn thread_earlier(s: State, page: Reply, mut v: ui.View<Msg>) {
     v.row("older", ui.Box { h: .Fixed(34.0), justify: .Center, align: .Center }) { mut v =>
-        if !s.reader.earlier.is_empty() {
+        if !s.reader.earlier.is_empty() && s.reader.wanted == page.route {
             label(mut v, "loading", "Loading earlier messages…", 12.0, ui.FACE_REGULAR, s.colors.secondary)
         } else {
-            let title = if s.reader.earlier_error { "Retry earlier messages" } else { "Load earlier messages" }
-            let action = BotAction.Earlier { route: page.route.clone(), cursor: page.before.clone() }
-            sheet_button(s.colors, "more", title, 184.0, false, .Bot { action: move action }, mut v)
+            let title = if s.reader.earlier_error && s.reader.wanted == page.route { "Retry earlier messages" } else { "Load earlier messages" }
+            let msg = if s.bots {
+                Msg.Bot { action: .Earlier { route: page.route.clone(), cursor: page.before.clone() } }
+            } else {
+                Msg.EarlierChat { route: page.route.clone(), key: page.history_key.clone(), before: page.before.clone(), generation: s.generation }
+            }
+            sheet_button(s.colors, "more", title, 184.0, false, move msg, mut v)
         }
     }
 }

@@ -1,0 +1,56 @@
+namespace codevisor
+
+struct HistoryAnchor {
+    priv history: ui.Id
+    priv generation: u64
+    priv key: str
+    priv message: str
+    priv offset: f32
+    priv scroll: f32
+}
+
+fn capture_history_anchor(s: State, scene: ui.Scene<Msg>, port: ui.Rect, target: f32) -> Option<HistoryAnchor> {
+    let .Some(page) = s.reader.reply else { return .None }
+    if !anchorable_history(s, page, port) { return .None }
+
+    let id = history_id(page.route)
+    let top = port.y + (target - scene.scroll_of(id))
+    let first = first_visible_message(scene, id, top, page)
+    for i in first..page.lines.len() {
+        let .Some(row) = scene.rect_of(id.index(page.lines[i].slot(i))) else { return .None }
+        let gap = turn_gap(page.lines, i)
+        if row.y + gap >= top + port.h { break }
+        if row.h <= gap || page.lines[i].message.is_empty() { continue }
+        return .Some(HistoryAnchor {
+            history: id, generation: s.generation, key: page.history_key.clone()
+            message: page.lines[i].message.clone(), offset: row.y + gap - top, scroll: target
+        })
+    }
+    .None
+}
+
+fn history_anchor_target(anchor: HistoryAnchor, s: State, scene: ui.Scene<Msg>, port: ui.Rect, bottom: f32) -> Option<f32> {
+    if !s.reader.prepended || anchor.generation != s.generation { return .None }
+    restore_history_anchor(anchor, s, scene, port, bottom, true)
+}
+
+fn restore_history_anchor(anchor: HistoryAnchor, s: State, scene: ui.Scene<Msg>, port: ui.Rect, bottom: f32, continuing: bool = false) -> Option<f32> {
+    let .Some(page) = s.reader.reply else { return .None }
+    if !anchorable_history(s, page, port) || anchor.key != page.history_key { return .None }
+    if anchor.history != history_id(page.route) { return .None }
+
+    let .Some(i) = quote_target(page.lines, anchor.message) else { return .None }
+    let .Some(row) = scene.rect_of(anchor.history.index(page.lines[i].slot(i))) else { return .None }
+    let gap = turn_gap(page.lines, i)
+    if row.h <= gap { return .None }
+
+    let y = scene.scroll_of(anchor.history)
+    let offset = row.y + gap - port.y
+    let pan = if continuing { y - anchor.scroll } else { 0.0 }
+    .Some(std.num.clamp(y + (offset - anchor.offset) + pan, 0.0, bottom))
+}
+
+priv fn anchorable_history(s: State, page: Reply, port: ui.Rect) -> bool {
+    !s.bots && !s.reader.superseded && page.ok && !page.history_key.is_empty() &&
+        page.route == s.reader.wanted && port.w > 0.0 && port.h > 0.0
+}

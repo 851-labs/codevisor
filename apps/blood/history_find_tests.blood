@@ -1,0 +1,78 @@
+namespace codevisor
+
+priv fn history_find_answer(id: u64, text: str) -> Line {
+    Line { user: false, message: "00000000-0000-4000-8000-00000000000${id}", text: text.clone() }
+}
+
+test "loading older matches keeps the selected occurrence offscreen where the reader left it" {
+    let context = std.text.repeat("Context\n\n", 36)
+    let answer = history_find_answer(2, "${context}needle\n\n> needle\n\nlast needle")
+    let page = Reply { route: "chat", ok: true, before: "older", lines: [answer.clone()] }
+    let app = ChromeTest { s: find_fixture(page) }
+    let id = history_id("chat")
+    app.scene.prefer(.Instant)
+    app.draw_page()
+    assert open_frame_find(mut app.s, mut app.scene, "needle")
+    app.draw_page()
+    app.scene.input_with(mut app.s, .Key { key: .Enter }, draw, on)
+    app.draw_page()
+    assert find_status(app.s.find) == "2 of 3"
+    expect_visible(app.s.find, app.scene, id)
+
+    app.scene.input_with(mut app.s, .Wheel { x: 300.0, y: 180.0, dy: -500.0 }, draw, on)
+    app.draw_page()
+    let .Some(selected) = app.s.find.anchor else { assert false; return }
+    let before = app.bounds(current_find_row(id, false, selected))
+    assert before.y > app.bounds(id).bottom()
+    let visit = app.s.find.visit
+    let offset = app.scene.scroll_of(id)
+
+    let older = history_find_answer(1, "needle\n\n> needle")
+    app.s.reader.reply = .Some(Reply { route: "chat", ok: true, lines: [move older, move answer] })
+    app.s.reader.prepended = true
+    refresh_find(mut app.s, false)
+    assert find_status(app.s.find) == "4 of 5"
+    assert !app.s.find.reveal && app.s.find.visit == visit
+    let .Some(retained) = app.s.find.anchor else { assert false; return }
+    assert retained.message == selected.message && retained.row == 1 && retained.role == .Quote
+
+    app.draw_page()
+    assert app.scene.scroll_of(id) > offset
+    let after = app.bounds(current_find_row(id, false, retained))
+    assert (after.y - before.y).abs() < 1.0
+    assert find_presented(app.s, app.scene, "needle")
+    let held = app.scene.scroll_of(id)
+    app.draw_page()
+    assert app.scene.scroll_of(id) == held
+
+    app.scene.input_with(mut app.s, .Key { key: .Enter }, draw, on)
+    app.draw_page()
+    assert find_status(app.s.find) == "5 of 5"
+    expect_visible(app.s.find, app.scene, id)
+}
+
+test "Next and Previous step once through a prepend before the next Find redraw" {
+    for next in [true, false] {
+        let answer = history_find_answer(2, "needle")
+        let s = find_fixture(Reply { route: "chat", ok: true, before: "older", lines: [answer.clone()] })
+        find_query(mut s, "needle")
+        let visit = s.find.visit
+
+        let older = history_find_answer(1, "needle needle")
+        s.reader.reply = .Some(Reply { route: "chat", ok: true, lines: [older.clone(), answer.clone()] })
+        s.reader.prepended = true
+        s.find.dirty = true
+        let generation = s.generation
+        let cmds = ui.Cmds.new<Msg>()
+        find_action(mut s, generation, .Step { next }, mut cmds)
+        let status = if next { "1 of 3" } else { "2 of 3" }
+        assert find_status(s.find) == status && s.find.reveal && s.find.visit == visit + 1
+
+        let latest = history_find_answer(3, "new needle")
+        s.reader.reply = .Some(Reply { route: "chat", ok: true, lines: [move older, move answer, move latest] })
+        s.reader.prepended = false
+        refresh_find(mut s, false)
+        let refreshed = if next { "1 of 4" } else { "2 of 4" }
+        assert find_status(s.find) == refreshed && !s.find.reveal && s.find.visit == visit + 1
+    }
+}

@@ -59,7 +59,7 @@ fn record_split(mut s: State) {
 }
 
 fn leave_split(mut s: State) {
-    s.split = .None
+    if std.mem.replace(mut s.split, .None) is .Some(pair) { s.histories.remember(mut pair.peer) }
     s.peer_refresh = .None
     let pending = s.peer_load.pending
     s.peer_load = Reader { pending, superseded: pending }
@@ -168,6 +168,7 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
                 break
             }
         }
+        s.histories.restore(mut completed)
         pair.peer = move completed
     }
     s.split = .Some(move pair)

@@ -1,0 +1,162 @@
+namespace codevisor
+
+fn paged_reader(mut s: State) {
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+    page.history_key = "history-a"
+    page.history_first = 50
+    page.before = "50"
+    page.cursor = 77
+    page.ticket = "ready"
+    for i in 0..page.lines.len() {
+        page.lines[i].message = "item-${50 + i}"
+        page.lines[i].position = 50 + i
+    }
+    s.reader.reply = .Some(move page)
+}
+
+fn history_response() -> Reply {
+    Reply {
+        route: "chat", ok: true, cursor: 77, history_key: "history-a", history_request: "50", history_first: 34, before: "34"
+        lines: [Line { position: 34, message: "item-34", user: false, text: "Earlier answer" }]
+    }
+}
+
+test "history prefetch waits for a visible near-top viewport and never starts twice" {
+    let app = ChromeTest { s: long_chat() }
+    paged_reader(mut app.s)
+    app.s.drafts[0].field.insert("Follow up")
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    app.draw_page()
+    let id = history_id("chat")
+    assert app.scene.scroll_of(id) > 700.0
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Err
+    app.scene.input_with(mut app.s, .Wheel { x: 420.0, y: 264.0, dy: -880.0 }, draw, on)
+    app.draw_page()
+    assert app.scene.scroll_of(id) < 600.0
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, false)
+    assert requests.try_recv() is .Err
+    app.s.pulse.pending = true
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Err
+    app.s.pulse.pending = false
+    let before = app.bounds(id.index(ui.key("item-59").index(59).bits))
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Ok(route) && route == "history:chat:50"
+    assert app.s.reader.pending && ready_prompt(app.s, 0)
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Err
+    let cmds = ui.Cmds.new<Msg>()
+    assert replies.try_send(history_response()) is .Ok
+    read_views(mut app.s, requests, replies, true, mut cmds)
+    assert app.s.reader.prepended && !app.s.reader.pending
+    app.draw_page()
+    assert app.bounds(id.index(ui.key("item-59").index(59).bits)).y == before.y && app.s.drafts[0].field.value() == "Follow up"
+}
+
+test "history prefetch remains paused after an error until an explicit same-owner retry" {
+    let app = ChromeTest { s: split_composer() }
+    paged_reader(mut app.s)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    app.draw_page()
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Ok(route) && route == "history:chat:50"
+    let cmds = ui.Cmds.new<Msg>()
+    assert replies.try_send(Reply { ok: false, route: "history:chat:50" }) is .Ok
+    read_views(mut app.s, requests, replies, true, mut cmds)
+    assert app.s.reader.earlier_error && ready_prompt(app.s, 0)
+    app.draw_page()
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Err
+    let generation = app.s.generation
+    request_earlier_chat(mut app.s, generation + 1, "chat", "history-a", "50")
+    request_earlier_chat(mut app.s, generation, "chat", "history-b", "50")
+    request_earlier_chat(mut app.s, generation, "chat", "history-a", "42")
+    assert app.s.reader.earlier.is_empty()
+    request_earlier_chat(mut app.s, generation, "chat", "history-a", "50")
+    read_views(mut app.s, requests, replies, false, mut cmds)
+    assert !app.s.reader.earlier_error && app.s.reader.pending
+    assert requests.try_recv() is .Ok(query) && query == "chat"
+    let fresh = Reply {
+        route: "chat", ok: true, history_key: "history-b", before: "72", history_first: 72, cursor: 84
+        lines: [Line { user: false, position: 72, message: "other", text: "Fresh" }]
+    }
+    assert replies.try_send(move fresh) is .Ok
+    read_views(mut app.s, requests, replies, true, mut cmds)
+    app.draw_page()
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Ok(retry) && retry == "history:chat:72"
+}
+
+test "history prefetch lets users switch split panes and drains the old response" {
+    let app = ChromeTest { s: split_composer() }
+    paged_reader(mut app.s)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    app.draw_page()
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Ok(route) && route == "history:chat:50"
+    assert focus_other(mut app.s, true)
+    assert app.s.reader.wanted == "file:notes" && source_index(app.s) is .Some
+    assert app.s.drafts[0].field.value() == "Keep this"
+    let cmds = ui.Cmds.new<Msg>()
+    assert replies.try_send(history_response()) is .Ok
+    read_views(mut app.s, requests, replies, true, mut cmds)
+    assert replies.try_recv() is .Err && requests.try_recv() is .Err
+    assert app.s.reader.wanted == "file:notes" && source_index(app.s) is .Some
+    assert focus_other(mut app.s, false)
+    assert app.s.reader.reply is .Some(chat) && chat.history_first == 50 && chat.lines.len() == 1
+    assert !app.s.reader.pending && app.s.reader.earlier.is_empty()
+    app.draw_page()
+    earlier_chat_frame(mut app.s, mut app.scene, requests, replies, true)
+    assert requests.try_recv() is .Ok(next) && next == "history:chat:50"
+}
+
+test "history prefetch refreshes Find while an overlapping tail request is still outstanding" {
+    let app = ChromeTest { s: long_chat() }
+    paged_reader(mut app.s)
+    app.s.drafts[0].field.insert("Follow up")
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    app.draw_page()
+    assert open_frame_find(mut app.s, mut app.scene, "Answer")
+    app.draw_page()
+    let .Some(was) = app.s.find.anchor else { assert false; return }
+    let .Some(index) = app.s.find.current else { assert false; return }
+    assert app.s.find.hits.len() == 12
+    let generation = app.s.generation
+    request_earlier_chat(mut app.s, generation, "chat", "history-a", "50")
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "history:chat:50"
+    app.s.reader.scheduled = true
+    let next = on(mut app.s, .CheckChat { generation }, move cmds)
+    let batch = history_response()
+    batch.cursor = 80
+    assert replies.try_send(move batch) is .Ok
+    read_views(mut app.s, requests, replies, true, mut next)
+    assert requests.try_recv() is .Ok(second) && second == "chat"
+    assert app.s.reader.pending && app.s.reader.prepended && !ready_prompt(app.s, 0)
+    assert app.s.find.dirty
+    refresh_find(mut app.s, false)
+    app.draw_page()
+    assert app.s.find.hits.len() == 13 && app.s.find.current == .Some(index + 1)
+    assert app.s.find.anchor is .Some(now) && now.message == was.message && now.row == was.row + 1
+    assert !app.s.find.reveal
+
+    let stale = Reply { route: "chat", ok: true, history_key: "history-a", cursor: 78, ticket: "stale", history_first: 52, before: "52" }
+    assert replies.try_send(move stale) is .Ok
+    read_views(mut app.s, requests, replies, true, mut next)
+    assert app.s.reader.reply is .Some(held) && held.lines.len() == 25
+    assert app.s.reader.scheduled && !ready_prompt(app.s, 0)
+}

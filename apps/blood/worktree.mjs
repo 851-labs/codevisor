@@ -1,10 +1,10 @@
-import { activityTarget, readActivity } from "./activity.mjs"
+import { activityTarget } from "./activity.mjs"
 import { archiveViews, readArchive } from "./archives.mjs"
 import { botSetup } from "./bot-setup.mjs"
 import { botDirectory } from "./bots.mjs"
-import { chatPage } from "./chat-page.mjs"
+import { ChatHistory, historyRoute } from "./chat-history.mjs"
+import { readChatPage } from "./chat-page.mjs"
 import { cloneHttp } from "./clone-http.mjs"
-import { conversation } from "./conversation.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
 import { frameFolder } from "./frame-locations.mjs"
@@ -320,11 +320,15 @@ async function openClient(
   view.has_harnesses = !mode
   const bots = botDirectory(after, checkedRead, delivery)
   view.bot_access = true
-  const pictures = chatPictures(record.port, stop.signal, checkMachine, async (expected) => {
-    const fresh = projectNavigation(after, await read(record.port, "navigation"))
-    verifyTab(expected, fresh.routes.get(expected.id))
-    return read(record.port, "sessions/" + expected.id)
-  })
+  async function inspectChat(expected) {
+    const latest = projectNavigation(after, await checkedRead("navigation"))
+    verifyTab(expected, latest.routes.get(expected.id))
+    return checkedRead("sessions/" + expected.id)
+  }
+  const history = new ChatHistory(checkedRead, inspectChat)
+  const pictures = chatPictures(record.port, stop.signal, checkMachine, (expected, locator) =>
+    history.picture(expected, locator, routes)
+  )
   async function verifiedUpdates(report) {
     const latest = await report
     stop.signal.throwIfAborted()
@@ -413,6 +417,8 @@ async function openClient(
       await checkMachine()
       return inspector.reply(id, result)
     }
+    const earlier = !frame && historyRoute(id)
+    if (earlier) id = earlier.id
     const detail = id.startsWith("work:") ? id : null
     if (detail) id = activityTarget(detail).chat
     const expected = routes.get(id)
@@ -422,29 +428,24 @@ async function openClient(
     const fresh = projectNavigation(after, listing).routes.get(id)
     verifyTab(expected, fresh)
     if (expected.path) {
+      if (earlier) throw new Error("Expected a chat")
       const file = await read(record.port, documentRequest(expected))
       await checkMachine()
       documentRequest(expected)
       return inspector.document(expected, file)
     }
     const page = await read(record.port, "sessions/" + id)
-    if (detail) {
-      await checkMachine()
-      const reply = conversation(expected, page)
-      const result = await readActivity(detail, reply, (path) =>
-        read(record.port, path, 4 * 1024 * 1024)
-      )
-      await checkMachine()
-      return result
-    }
-    const reply = await chatPage(expected, listing, page, {
+    return readChatPage(expected, listing, page, {
+      detail,
+      earlier,
+      history,
       actions,
       frame,
-      read: (path) => read(record.port, path),
+      pictures,
+      inspector,
+      read: (path, limit) => read(record.port, path, limit),
       checkMachine
     })
-    pictures.offer(expected, page, reply)
-    return { ...reply, links: inspector.links(expected, reply.lines) }
   }
   async function favicon(reference) {
     if (!/^[0-9a-f]{64}$/.test(reference)) throw new Error("Invalid favicon reference")

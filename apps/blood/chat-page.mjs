@@ -1,7 +1,13 @@
+import { readActivity } from "./activity.mjs"
 import { conversation, verifiedSession } from "./conversation.mjs"
 import { following, queueLimit, queueView, readQueue } from "./prompt-queue.mjs"
 
-export async function chatPage(route, listing, page, { actions, frame, read, checkMachine }) {
+export async function chatPage(
+  route,
+  listing,
+  page,
+  { actions, frame, read, checkMachine, positions = false }
+) {
   verifiedSession(route, page)
   let queue = []
   if (!frame) queue = await readQueue(route, page, read)
@@ -42,6 +48,34 @@ export async function chatPage(route, listing, page, { actions, frame, read, che
     current && (prompts.prompts || prompts.receipts)
       ? Buffer.byteLength(JSON.stringify(prompts))
       : 0
-  const reply = conversation(route, page, { streaming: !!delivery && current, reserved })
+  const reply = conversation(route, page, { streaming: !!delivery && current, reserved, positions })
   return Object.assign(reply, fields, current ? prompts : undefined)
+}
+
+export async function readChatPage(route, listing, page, options) {
+  const { detail, earlier, history, pictures, inspector, frame, read, checkMachine } = options
+  if (detail) {
+    await checkMachine()
+    let reply
+    if (frame) reply = conversation(route, page)
+    else reply = await history.activity(route, page, detail)
+    const result = await readActivity(detail, reply, (path) => read(path, 4 * 1024 * 1024))
+    await checkMachine()
+    return result
+  }
+  if (earlier) {
+    const { source, reply } = await history.earlier(route, page, earlier.before)
+    pictures.offer(route, source, reply)
+    return { ...reply, links: inspector.links(route, reply.lines) }
+  }
+  const floor = frame ? 0 : history.aheadOf(route, page)
+  if (floor) {
+    await checkMachine()
+    return { route: route.id, ok: false, history_floor: floor }
+  }
+  const positions = !frame && history.eligible(route, page)
+  const reply = await chatPage(route, listing, page, { ...options, positions })
+  if (!frame) history.latest(route, page, reply)
+  pictures.offer(route, page, reply)
+  return { ...reply, links: inspector.links(route, reply.lines) }
 }

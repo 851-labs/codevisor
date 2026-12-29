@@ -1,0 +1,112 @@
+namespace codevisor
+
+struct HistoryActions {
+    chat: ChromeTest
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+test "Enter closes the same Worked disclosure after a newer history prepend shifts its row" {
+    let turn = "work:chat:recent:3"
+    let app = history_actions(Line { user: false, text: "Ready", detail: turn.clone() })
+    defer close_history_actions(move app)
+    let answer = history_id("chat").index(ui.key("4b91b818-58bc-44fd-b2e4-bfc2e7600017").index(17).bits).child("answer")
+    let earlier = history_id("chat").index(ui.key("4b91b818-58bc-44fd-b2e4-bfc2e7600001").index(1).bits).child("answer")
+
+    app.input(.Focus { id: answer.child("worked") })
+    app.input(.Key { key: .Enter })
+    assert app.requests.try_recv() is .Ok(route) && route == turn
+    let step = WorkStep { kind: "read", text: "Read notes.txt" }
+    app.receive(Reply { route: turn.clone(), ok: true, steps: [move step] })
+    assert app.chat.scene.focused() == answer.child("worked")
+    assert app.chat.scene.rect_of(answer.child("timeline")) is .Some
+
+    app.start_prepend()
+    app.prepend(Line { user: false, text: "Earlier answer", detail: "work:chat:earlier:3" })
+    let heading = answer.child("timeline").index(0).child("heading")
+    assert declared_text(app.chat.scene, heading.child("step").child("label")) == "Read notes.txt"
+    assert app.chat.scene.a11y.node(earlier.child("worked")) is .Some(older) && older.flags & ui.EXPANDED == 0
+
+    app.input(.Key { key: .Enter })
+    assert app.chat.scene.a11y.node(answer.child("worked")) is .Some(closed) && closed.flags & ui.EXPANDED == 0
+    assert app.chat.scene.rect_of(answer.child("timeline")) is .None
+    assert app.requests.try_recv() is .Err
+}
+
+test "an open photo wraps within its own message after a newer history prepend" {
+    let first = thumbnail_file(0)
+    first.name = "before.png"
+    let second = thumbnail_file(1)
+    second.name = "after.png"
+    let selected_id = second.id.clone()
+    let app = history_actions(Line { user: true, text: "", files: [move first, move second] })
+    defer close_history_actions(move app)
+    let row = history_id("chat").index(ui.key("4b91b818-58bc-44fd-b2e4-bfc2e7600017").index(17).bits)
+    let title = lightbox_id().child("bar").child("title")
+
+    app.start_prepend()
+    app.input(.Activate { id: row.child("user").child(selected_id) })
+    assert declared_text(app.chat.scene, title) == "after.png"
+    assert app.requests.try_recv() is .Err
+
+    app.prepend(Line { user: true, text: "", files: [thumbnail_file(2)] })
+    assert app.chat.scene.rect_of(row.child("user").child(selected_id)) is .Some
+    assert declared_text(app.chat.scene, title) == "after.png"
+    assert app.requests.try_recv() is .Ok(selected) && selected.starts_with("@picture:chat:${thumbnail_key(1)}")
+
+    app.input(.Key { key: .Right })
+    assert declared_text(app.chat.scene, title) == "before.png"
+    app.receive(Reply { route: "@picture", ok: true, picture: thumbnail_pixels() })
+    assert app.requests.try_recv() is .Ok(next) && next.starts_with("@picture:chat:${thumbnail_key(0)}")
+}
+
+priv fn history_actions(move line: Line) -> HistoryActions {
+    line.position = 17
+    line.message = "4b91b818-58bc-44fd-b2e4-bfc2e7600017"
+    let page = Reply {
+        route: "chat", ok: true, history_key: "k", history_first: 17, before: "17", cursor: 50
+        lines: [move line]
+    }
+    let chat = ChromeTest { s: find_fixture(page) }
+    chat.scene.prefer(.Instant)
+    chat.draw_page()
+    HistoryActions { chat: move chat }
+}
+
+fn close_history_actions(move app: HistoryActions) {
+    std.sync.Channel.release(move app.requests)
+    std.sync.Channel.release(move app.replies)
+}
+
+fn HistoryActions.input(mut app: HistoryActions, event: ui.Input) {
+    walkthrough_input(mut app.chat.s, mut app.chat.scene, event, app.requests, app.replies)
+    app.chat.draw_page()
+}
+
+priv fn HistoryActions.start_prepend(mut app: HistoryActions) {
+    earlier_chat_frame(mut app.chat.s, mut app.chat.scene, app.requests, app.replies, true)
+    assert app.requests.try_recv() is .Ok(route) && route == "history:chat:17"
+    app.chat.draw_page()
+}
+
+priv fn HistoryActions.prepend(mut app: HistoryActions, move line: Line) {
+    line.position = 1
+    line.message = "4b91b818-58bc-44fd-b2e4-bfc2e7600001"
+    app.receive(Reply {
+        route: "chat", ok: true, history_key: "k", history_first: 1, history_request: "17", cursor: 51
+        lines: [move line]
+    })
+}
+
+fn HistoryActions.receive(mut app: HistoryActions, move reply: Reply) {
+    assert app.replies.try_send(move reply) is .Ok
+    let focused = app.chat.scene.focused()
+    let requests = app.requests
+    let replies = app.replies
+    ui.dispatch_with(mut app.chat.scene, mut app.chat.s, .Poll, draw, |mut s, move msg, move cmds| {
+        let next = on(mut s, move msg, move cmds)
+        read_views(mut s, requests, replies, true, mut next, focused)
+        move next
+    })
+    app.chat.draw_page()
+}

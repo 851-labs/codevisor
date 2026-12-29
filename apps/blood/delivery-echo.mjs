@@ -147,7 +147,7 @@ function sameConversationItem(copy, item, body) {
   )
 }
 
-function validHistory(page, session, cursor, before) {
+export function validHistory(page, session, cursor, before) {
   if (
     !Number.isSafeInteger(page?.eventCursor) ||
     page.eventCursor < cursor ||

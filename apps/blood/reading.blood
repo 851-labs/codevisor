@@ -5,6 +5,7 @@ struct Place {
     offset: f32 = 0.0
     bottom: f32 = 0.0
     sending: bool = false
+    anchor: Option<HistoryAnchor> = .None
 }
 
 struct Reading {
@@ -101,23 +102,32 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     let y = scene.scroll_of(id)
     let last = reading.pages.len()
     let current = last > 0 && reading.pages[last - 1].route == s.reader.wanted
-    let earlier = current && s.reader.prepended
+    let restoring = !current || !reading.visible
+    let earlier = !restoring && s.reader.prepended
     let previous = if earlier { reading.pages[last - 1].bottom } else { 0.0 }
     let held = current && reading.visible && s.activity.hold_scroll
     s.activity.hold_scroll = false
     let redirected = false
     let target = position(mut reading, s.reader.wanted, y, bottom)
+    let recent = reading.pages.len() - 1
+    if restoring && reading.pages[recent].anchor is .Some(anchor) {
+        target = restore_history_anchor(anchor, s, scene, port, bottom) ?? bottom
+    }
     if current && thumbnail is .Some(anchor) && target == y {
         target = std.num.clamp(y + thumbnail_shift(anchor, s, scene, id, port), 0.0, bottom)
     }
     if held { target = std.num.clamp(y, 0.0, bottom) }
-    if earlier { target = std.num.clamp(y + bottom - previous, 0.0, bottom) }
+    if earlier {
+        target = std.num.clamp(y + bottom - previous, 0.0, bottom)
+        if y < previous - 1.0 && reading.pages[recent].anchor is .Some(anchor) &&
+           history_anchor_target(anchor, s, scene, port, bottom) is .Some(aligned) { target = aligned }
+    }
     s.reader.prepended = false
     let panned = false
     if reading.revealed != s.reveal_generation && s.highlight is .Some(h) &&
        h.route == s.reader.wanted && s.reader.reply is .Some(page) &&
-       quote_target(page.lines, h.source) is .Some(i) && scene.rect_of(id.index(i)) is .Some(row) {
-        let range = quote_vertical_span(scene, id.index(i), h, page.lines[i])
+       quote_target(page.lines, h.source) is .Some(i) && scene.rect_of(id.index(page.lines[i].slot(i))) is .Some(row) {
+        let range = quote_vertical_span(scene, id.index(page.lines[i].slot(i)), h, page.lines[i])
         if quoted_fence_pan(s, mut scene, id, i, h, page.lines[i]) is .Some(pan) {
             remember_fence_pan(mut s.fence_offsets, pan)
             panned = true
@@ -132,7 +142,7 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         reading.revealed = s.reveal_generation
     }
     if wheel != 0.0 && chat_top(s) > 0.0 {
-        target = std.num.clamp(y + wheel, 0.0, bottom)
+        target = std.num.clamp(if earlier { target + wheel } else { y + wheel }, 0.0, bottom)
         redirected = true
     }
     let requested = s.jump_requested
@@ -140,10 +150,10 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         target = bottom
         s.jump_requested = false
     }
-    if s.find.open && !s.find.source && s.find.route == s.reader.wanted {
-        if s.find.anchor is .None { s.find.first = first_visible(scene, id, port.y, 0) }
+    if s.find.open && !s.find.source && s.find.route == s.reader.wanted && s.reader.reply is .Some(page) {
+        if s.find.anchor is .None { s.find.first = first_visible_message(scene, id, port.y, page) }
         let reveal = s.find.reveal
-        target = find_position(mut s.find, scene, id, port, y, target, bottom)
+        target = find_position(mut s.find, scene, id, port, y, target, bottom, page.lines)
         redirected = redirected || (reveal && !s.find.reveal)
     }
     let focused = scene.focused()
@@ -153,15 +163,17 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     }
     if s.sending is .Some { target = send_scroll(mut s, y, target, bottom, port, requested, redirected) }
     let moving = s.sending is .Some(send) && send.shift is .Some
-    let last_page = reading.pages.len() - 1
-    reading.pages[last_page].offset = target
-    reading.pages[last_page].sending = moving
+    reading.pages[recent].offset = target
+    reading.pages[recent].sending = moving
     let answering = s.reader.reply is .Some(page) && page.question is .Some &&
         scene.rect_of(id.child("question")) is .Some(card) && card.y + y - target < port.bottom()
     let visible = bottom - target > 1.0 && !moving && !answering
     let glass = titlebar_overlap(s, scene, id, bounds, y, target)
     let changed = focused != scene.focused() || visible != s.jump_visible || !glass.same_material(s.titlebar) || panned
     s.titlebar = glass
+    reading.pages[recent].anchor = if !moving && target < bottom - 1.0 {
+        capture_history_anchor(s, scene, port, target)
+    } else { .None }
     s.jump_visible = visible
     if (target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64)) && !changed { return false }
     scene.invalidate()
@@ -301,7 +313,10 @@ fn follow_companion(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>
 priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bottom: f32, dy: f32 = 0.0) -> f32 {
     if !restore {
         for i in 0..r.pages.len() {
-            if r.pages[i].route == route { return chat_position(mut r.pages[i], false, y + dy, bottom) }
+            if r.pages[i].route == route {
+                r.pages[i].anchor = .None
+                return chat_position(mut r.pages[i], false, y + dy, bottom)
+            }
         }
     }
     let n = r.pages.len()
@@ -311,6 +326,7 @@ priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bo
         r.pages.swap(index, index - 1)
         index -= 1
     }
+    r.pages[index].anchor = .None
     let target = chat_position(mut r.pages[index], true, y, bottom)
     if dy == 0.0 { return target }
     chat_position(mut r.pages[index], false, target + dy, bottom)

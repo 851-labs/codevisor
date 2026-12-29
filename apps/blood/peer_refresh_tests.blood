@@ -438,3 +438,35 @@ test "queue receipts transfer to the passive pane and settle independently witho
     assert app.state.drafts[0].field.value() == "Keep my draft" && app.scene.focused() == editor
     assert app.state.peer_refresh is .None
 }
+
+test "an earlier page observed a newer cursor before the user switched panes" {
+    let app = peer_fixture()
+    defer close_peer_fixture(move app)
+    let .Some(pair) = std.mem.replace(mut app.state.split, .None) else { assert false; return }
+    let current = peer_snapshot(7, false, "Idle")
+    current.history_key = "history"
+    current.history_first = 5
+    current.before = "5"
+    current.lines[0].position = 5
+    current.lines[0].message = "recent"
+    pair.peer.reply = .Some(move current)
+    pair.peer.earlier = "5"
+    receive_earlier(mut pair.peer, Reply {
+        route: "main", ok: true, cursor: 10, history_key: "history", history_request: "5"
+        history_first: 0, lines: [Line { position: 0, message: "old", user: true, text: "Older" }]
+    })
+    app.state.split = .Some(move pair)
+    app.frame(100)
+    app.frame(1200)
+    app.expect_read()
+    app.complete(peer_snapshot(9, false, "Not current"))
+    assert app.state.split is .Some(open) && open.peer.reply is .Some(held) && held.lines.len() == 2
+    app.frame(1200)
+    app.frame(2300)
+    app.expect_read()
+    app.complete(peer_snapshot(10, false, "Ready"))
+    app.expect_text("Ready")
+    app.frame(8000)
+    app.quiet()
+    assert app.scene.focused() == source_editor_id(app.state).child("input")
+}

@@ -1,6 +1,6 @@
 namespace codevisor
 
-fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, length: f32, quoted: Option<Passage>, shades: Vec<StreamShade>) {
+fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>, length: f32, quoted: Option<Passage>, shades: Vec<StreamShade>, origin: LinkOrigin = LinkOrigin {}) {
     let font = run_font(kind, level, spans[0].style)
     let pitch = font.line_height
     let rows = Vec.new<RowRuns>()
@@ -52,7 +52,7 @@ fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
                 x += v.measure_text(text[run.start..run.end], face)
             }
             if passage is .Some(range) { paint_spans(colors, mut v, text, runs, kind, level, range) }
-            render_runs(colors, mut v, text, runs, kind, level, route, passage, shades)
+            render_runs(colors, mut v, text, runs, kind, level, route, passage, shades, origin)
             v.end(move group)
         }
     }

@@ -71,7 +71,7 @@ priv fn ReplyMotion.advance(mut stream: ReplyMotion, page: Reply, now: u64, anim
     }
     let last = stream.now_ms
     let updated = changed || stream.source != line.text
-    stream.owner = ui.key("reply").child(page.route).child(line.message).index(index)
+    stream.owner = line.answer_owner(page.route, index)
     if updated {
         stream.blocks = answer_blocks(line.text)
         let source = project_stream(stream.blocks, mut stream.sections)
