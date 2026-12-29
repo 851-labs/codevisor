@@ -4,6 +4,7 @@ import { on, once } from "node:events"
 import { finished } from "node:stream"
 
 import { activityTarget } from "./activity.mjs"
+import { historyRoute } from "./chat-history.mjs"
 import { imageByteLimit } from "./image-input.mjs"
 import {
   copyResponse,
@@ -437,6 +438,7 @@ function openRoute(route) {
     route === "@server-preferences" ||
     route === "@settings-projects" ||
     route === "@harness-refresh" ||
+    historyRoute(route) !== undefined ||
     activityRoute(route) ||
     /^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) ||
     /^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)

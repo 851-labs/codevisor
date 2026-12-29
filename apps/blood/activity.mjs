@@ -1,5 +1,6 @@
 import { toolSummary, workedSteps } from "./activity-groups.mjs"
 import { toolResult } from "./activity-results.mjs"
+import { completeResource, publicSource } from "./conversation-visibility.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
 
@@ -110,8 +111,9 @@ function activityRows(entries, { id, chat }) {
 
     indexCall(calls, entry)
     let step
-    if (payload?.sessionUpdate === "agent_message_patch") step = commentary(payload, id)
-    else if (payload?.sessionUpdate === "tool_call") step = toolSummary(payload)
+    if (payload?.sessionUpdate === "agent_message_patch") {
+      if (publicSource(entry, "assistant")) step = commentary(entry, id)
+    } else if (payload?.sessionUpdate === "tool_call") step = toolSummary(payload)
     if (step) rows.push({ entry, step })
   }
   return { rows, calls }
@@ -131,7 +133,8 @@ function offersResult(steps, key) {
   )
 }
 
-function commentary(payload, id) {
+function commentary({ payload, key, revision }, id) {
+  const { detailResource, ...note } = payload
   if (
     payload.chatItemId !== id ||
     payload.phase !== "commentary" ||
@@ -139,8 +142,17 @@ function commentary(payload, id) {
     typeof payload.text !== "string" ||
     payload.totalLength !== payload.text.length ||
     payload.text.length > 4096 ||
-    payload.origin != null ||
-    payload.attribution != null ||
+    !publicSource(note, "assistant") ||
+    !completeResource({
+      id,
+      role: "assistant",
+      messageId: note.messageId,
+      text: note.text,
+      textRevision: revision,
+      textGeneration: note.generation,
+      textResource: detailResource
+    }) ||
+    (detailResource != null && detailResource.entryKey !== key) ||
     hasHiddenTag(payload.text)
   )
     return undefined

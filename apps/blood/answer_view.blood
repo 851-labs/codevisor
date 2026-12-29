@@ -6,11 +6,11 @@ priv const COPY_ICON_SIDE: f32 = 13.0
 priv const COPY_ICON_GAP: f32 = 4.0
 priv const COPIED_TITLE: str = "Copied"
 
-fn answer(s: State, mut v: ui.View<Msg>, source: str, width: f32, route: str, owner: ui.Id, row: Option<u64>) {
-    answer_body(s, mut v, answer_blocks(source), width, route, owner, row, .None)
+fn answer(s: State, mut v: ui.View<Msg>, source: str, width: f32, route: str, owner: ui.Id, row: Option<u64>, origin: LinkOrigin = LinkOrigin {}) {
+    answer_body(s, mut v, answer_blocks(source), width, route, owner, row, .None, origin)
 }
 
-fn answer_body(s: State, mut v: ui.View<Msg>, blocks: Vec<AnswerBlock>, width: f32, route: str, owner: ui.Id, row: Option<u64>, stream_stamp: Option<u64>) {
+fn answer_body(s: State, mut v: ui.View<Msg>, blocks: Vec<AnswerBlock>, width: f32, route: str, owner: ui.Id, row: Option<u64>, stream_stamp: Option<u64>, origin: LinkOrigin = LinkOrigin {}) {
     v.col("body", ui.Box {}) { mut v =>
         let list_index = 0u64
         let remainder = 0.0f32
@@ -28,21 +28,22 @@ fn answer_body(s: State, mut v: ui.View<Msg>, blocks: Vec<AnswerBlock>, width: f
                     let part = stream.sections[i]
                     if part.end <= stream.visible || part.runs.is_empty() {
                         let key = ui.stamp_mix(stamp, ui.stamp_mix(part.stamp, ui.Stamp.stamp(top)))
+                        if origin.position != std.u64.MAX && block.text.contains("](") { key = ui.stamp_mix(key, origin.stamp) }
                         let .Some(group) = v.begin_memo("settled", key) else { return }
-                        answer_block(s, mut v, block, width, route, owner, i, row, top, part.runs, [])
+                        answer_block(s, mut v, block, width, route, owner, i, row, top, part.runs, [], origin)
                         v.end_memo(move group)
                     } else {
-                        answer_block(s, mut v, block, width, route, owner, i, row, top, part.runs, stream.shades(i))
+                        answer_block(s, mut v, block, width, route, owner, i, row, top, part.runs, stream.shades(i), origin)
                     }
                 } else {
-                    answer_block(s, mut v, block, width, route, owner, i, row, top, block.spans(), [])
+                    answer_block(s, mut v, block, width, route, owner, i, row, top, block.spans(), [], origin)
                 }
             }
         }
     }
 }
 
-fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64, row: Option<u64>, inset: f32, runs: Vec<Run>, shades: Vec<StreamShade>) {
+fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64, row: Option<u64>, inset: f32, runs: Vec<Run>, shades: Vec<StreamShade>, origin: LinkOrigin = LinkOrigin {}) {
     let colors = s.colors
     let marks = if block.kind is .Fence { Vec.new<FindMark>() } else { find_marks(s.find, row, index, 0) }
     let quoted = answer_passage(s, owner, row, index, 0)
@@ -58,17 +59,17 @@ fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, r
             let column = std.num.max(18.0, v.measure_text(block.label, marker))
             v.row("item", ui.Box { gap: 6.0 }) { mut v =>
                 v.text_box("mark", block.label, .Fixed(column), .Fixed(20.0), style)
-                styled_line(colors, mut v, block.text, runs, width - column - 6.0, .Paragraph, 0, route, marks, quoted, column + 6.0, 0.0, shades)
+                styled_line(colors, mut v, block.text, runs, width - column - 6.0, .Paragraph, 0, route, marks, quoted, column + 6.0, 0.0, shades, origin)
             }
         }
         .Quote => {
             let rail = v.style(ui.Style { bg: .Some(ink(colors.quote_edge)) })
             v.row("quote", ui.Box { gap: 10.0 }) { mut v =>
                 v.rect("rail", ui.Box { w: .Fixed(2.0), h: .Fill, style: rail })
-                styled_line(colors, mut v, block.text, runs, width - 12.0, .Quote, 0, route, marks, quoted, 12.0, 0.0, shades)
+                styled_line(colors, mut v, block.text, runs, width - 12.0, .Quote, 0, route, marks, quoted, 12.0, 0.0, shades, origin)
             }
         }
-        _ => styled_line(colors, mut v, block.text, runs, width, block.kind, block.level, route, marks, quoted, 0.0, inset, shades)
+        _ => styled_line(colors, mut v, block.text, runs, width, block.kind, block.level, route, marks, quoted, 0.0, inset, shades, origin)
     }
 }
 

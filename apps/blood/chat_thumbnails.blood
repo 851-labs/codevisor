@@ -143,9 +143,9 @@ fn hold_thumbnail_row(mut r: Reading, s: State, scene: ui.Scene<Msg>) {
     let id = history_id(page.route)
     let .Some(bounds) = scene.rect_of(id) else { return }
     let port = chat_viewport(s, scene, bounds)
-    let row = first_visible(scene, id, port.y, 0)
+    let row = first_visible_message(scene, id, port.y, page)
     if row >= page.lines.len() || page.lines[row].message.is_empty() { return }
-    let .Some(rect) = scene.rect_of(id.index(row)) else { return }
+    let .Some(rect) = scene.rect_of(id.index(page.lines[row].slot(row))) else { return }
     r.thumbnail = .Some(ThumbnailAnchor {
         port: id, row, message: page.lines[row].message.clone(), offset: scene.scroll_of(id) + rect.y - port.y
     })
@@ -154,6 +154,6 @@ fn hold_thumbnail_row(mut r: Reading, s: State, scene: ui.Scene<Msg>) {
 fn thumbnail_shift(anchor: ThumbnailAnchor, s: State, scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> f32 {
     let .Some(page) = s.reader.reply else { return 0.0 }
     if anchor.port != id || anchor.row >= page.lines.len() || page.lines[anchor.row].message != anchor.message { return 0.0 }
-    let .Some(rect) = scene.rect_of(id.index(anchor.row)) else { return 0.0 }
+    let .Some(rect) = scene.rect_of(id.index(page.lines[anchor.row].slot(anchor.row))) else { return 0.0 }
     scene.scroll_of(id) + rect.y - port.y - anchor.offset
 }

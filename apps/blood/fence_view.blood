@@ -83,8 +83,8 @@ fn quoted_fence_pan(s: State, mut scene: ui.Scene<Msg>, id: ui.Id, row: u64, h: 
     if hit.part >= lines.len() { return .None }
     let text = lines[hit.part]
     if hit.span.start >= hit.span.end || hit.span.end > text.len() { return .None }
-    let .Some(bounds) = scene.rect_of(answer_location(id.index(row), hit)) else { return .None }
-    let owner = ui.key("reply").child(h.route).child(h.source).index(row)
+    let .Some(bounds) = scene.rect_of(answer_location(id.index(line.slot(row)), hit)) else { return .None }
+    let owner = line.answer_owner(h.route, row)
     let target = FenceTarget { owner, block: owner.index(hit.block).child(code) }
     let font = run_font(.Fence, 0, .Plain)
     let view = fence_viewport(s, mut scene.slab.v, lines, font, bounds.w, target, .Some(row), hit.block)

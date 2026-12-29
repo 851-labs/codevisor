@@ -1,0 +1,261 @@
+namespace codevisor
+
+priv fn exchange_history_page(mut r: Reader, expected: str, move reply: Reply) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+
+    r.refresh = true
+    pump(mut r, requests, replies, false, mut cmds)
+    assert r.pending
+    assert requests.try_recv() is .Ok(route) && route == expected
+    assert replies.try_send(move reply) is .Ok
+    pump(mut r, requests, replies, true, mut cmds)
+    assert !r.pending && r.earlier.is_empty()
+    assert requests.try_recv() is .Err
+}
+
+priv fn read_first_history_batch(move batch: Reply) -> Reader {
+    let guide = Tab { id: "preview:2", kind: "file", folder: "tree:0", title: "Usage.md" }
+    let question = Line {
+        position: 17, user: true, text: "How do I start the preview?"
+        message: "4b91b818-58bc-44fd-b2e4-bfc2e7600017", outgoing: "36ee2dff-5693-445e-af31-0e76e21657ca"
+    }
+    let answer = Line {
+        position: 19, user: false, text: "See [Preview](Usage.md#L8)."
+        message: "4b91b818-58bc-44fd-b2e4-bfc2e7600019"
+    }
+    let tail = Reply {
+        route: "chat", ok: true, history_key: "k", history_first: 17, before: "17", cursor: 50
+        ticket: "send-next", confirmed: "36ee2dff-5693-445e-af31-0e76e21657ca", model: "gpt-5", effort: "high"
+        lines: [move question, move answer]
+        links: [FileLink { href: "Usage.md#L8", tab: move guide, line: 8 }]
+    }
+    let r = Reader { wanted: "chat", reply: .Some(move tail) }
+    r.earlier = "17"
+    exchange_history_page(mut r, "history:chat:17", move batch)
+    move r
+}
+
+priv fn earlier_chat_batch() -> Reply {
+    let setup = Tab { id: "preview:1", kind: "file", folder: "tree:0", title: "Setup.md" }
+    let question = Line {
+        position: 10, user: true, text: "What should I install?"
+        message: "4b91b818-58bc-44fd-b2e4-bfc2e7600010"
+    }
+    let answer = Line {
+        position: 14, user: false, text: "Follow [Setup](Setup.md#L4)."
+        message: "4b91b818-58bc-44fd-b2e4-bfc2e7600014"
+    }
+    Reply {
+        route: "chat", ok: true, history_key: "k", history_request: "17", cursor: 50
+        history_first: 9, before: "9", lines: [move question, move answer]
+        links: [FileLink { href: "Setup.md#L4", tab: move setup, line: 4 }]
+    }
+}
+
+priv fn expect_history_link(page: Reply, href: str, id: str, line: u64) {
+    for link in page.links {
+        if link.href != href { continue }
+        assert link.tab.id == id && link.tab.folder == "tree:0" && link.line == line
+        return
+    }
+    assert false
+}
+
+priv fn expect_earlier_chat(page: Reply, at: u64) {
+    assert page.lines[at].position == 10 && page.lines[at].user
+    assert page.lines[at].text == "What should I install?"
+    assert page.lines[at + 1].position == 14 && !page.lines[at + 1].user
+    assert page.lines[at + 1].message == "4b91b818-58bc-44fd-b2e4-bfc2e7600014"
+    assert page.lines[at + 1].text == "Follow [Setup](Setup.md#L4)."
+    expect_history_link(page, "Setup.md#L4", "preview:1", 4)
+}
+
+priv fn expect_chat_tail(page: Reply, at: u64) {
+    assert page.ok && page.route == "chat" && page.history_key == "k"
+    assert page.ticket == "send-next" && page.send_ticket() == "send-next"
+    assert page.confirmed == "36ee2dff-5693-445e-af31-0e76e21657ca" && page.model == "gpt-5" && page.effort == "high"
+    assert page.lines[at].position == 17 && page.lines[at].user && page.lines[at].outgoing == page.confirmed
+    assert page.lines[at].text == "How do I start the preview?"
+    assert page.lines[at + 1].position == 19 && !page.lines[at + 1].user
+    assert page.lines[at + 1].message == "4b91b818-58bc-44fd-b2e4-bfc2e7600019"
+    assert page.lines[at + 1].text == "See [Preview](Usage.md#L8)."
+    expect_history_link(page, "Usage.md#L8", "preview:2", 8)
+}
+
+test "an independent earlier chat batch prepends settled rows and keeps both file links and Send" {
+    let r = read_first_history_batch(earlier_chat_batch())
+    assert r.prepended && !r.earlier_error
+    let .Some(page) = r.reply else { assert false; return }
+    assert page.cursor == 50 && page.history_first == 9 && page.before == "9"
+    assert page.lines.len() == 4 && page.links.len() == 2
+    expect_earlier_chat(page, 0)
+    expect_chat_tail(page, 2)
+}
+
+priv fn chat_with_loaded_history() -> Reader {
+    let r = read_first_history_batch(earlier_chat_batch())
+    assert r.prepended && !r.earlier_error
+    assert r.reply is .Some(loaded) && loaded.before == "9" && loaded.lines.len() == 4
+    r.prepended = false
+    move r
+}
+
+priv fn refreshed_chat_tail() -> Reply {
+    let answer = Line {
+        position: 19, user: false, text: "Open the preview from the toolbar."
+        message: "4b91b818-58bc-44fd-b2e4-bfc2e7600019"
+    }
+    let question = Line {
+        position: 21, user: true, text: "Can I pin it?"
+        message: "4b91b818-58bc-44fd-b2e4-bfc2e7600021"
+    }
+    let stream = Line {
+        position: 24, user: false, text: "Yes, open", streaming: true
+        message: "4b91b818-58bc-44fd-b2e4-bfc2e7600024"
+    }
+    Reply {
+        route: "chat", ok: true, history_key: "k", history_first: 19, before: "19", cursor: 56
+        following: true, queue_ticket: "queue-next", lines: [move answer, move question, move stream]
+    }
+}
+
+test "a live chat refresh keeps the loaded prefix and replaces the overlapping answer exactly once" {
+    let r = chat_with_loaded_history()
+    exchange_history_page(mut r, "chat", refreshed_chat_tail())
+
+    assert !r.prepended && !r.earlier_error
+    let .Some(page) = r.reply else { assert false; return }
+    assert page.history_first == 9 && page.before == "9" && page.cursor == 56
+    assert page.following && page.ticket.is_empty() && page.send_ticket() == "queue-next"
+    assert page.lines.len() == 6
+    expect_earlier_chat(page, 0)
+    assert page.lines[2].position == 17 && page.lines[2].text == "How do I start the preview?"
+    assert page.lines[3].position == 19 && page.lines[3].text == "Open the preview from the toolbar."
+    assert page.lines[4].position == 21 && page.lines[4].user
+    assert page.lines[5].position == 24 && page.lines[5].streaming
+}
+
+test "a filtered first item still cuts off old chat rows at the raw snapshot boundary" {
+    let r = chat_with_loaded_history()
+    let fresh = refreshed_chat_tail()
+    fresh.history_first = 17
+    fresh.before = "17"
+    exchange_history_page(mut r, "chat", move fresh)
+
+    let .Some(page) = r.reply else { assert false; return }
+    assert page.before == "9" && page.lines.len() == 5
+    expect_earlier_chat(page, 0)
+    assert page.lines[2].position == 19 && page.lines[2].text == "Open the preview from the toolbar."
+    assert page.lines[4].position == 24 && page.lines[4].streaming
+}
+
+test "a failed or mismatched history batch leaves the original chat and its send ticket ready for retry" {
+    for fault in ["failure", "route", "key", "cursor", "request", "missing", "repeated"] {
+        let batch = earlier_chat_batch()
+        if fault == "failure" { batch.ok = false }
+        if fault == "route" { batch.route = "other" }
+        if fault == "key" { batch.history_key = "different" }
+        if fault == "cursor" { batch.cursor = 49 }
+        if fault == "request" { batch.history_request = "18" }
+        if fault == "missing" { batch.history_request = "" }
+        if fault == "repeated" { batch.before = "17" }
+
+        let r = read_first_history_batch(move batch)
+        assert r.earlier_error && !r.prepended
+        let .Some(page) = r.reply else { assert false; return }
+        assert page.before == "17" && page.history_first == 17 && page.cursor == 50
+        assert page.lines.len() == 2 && page.links.len() == 1
+        expect_chat_tail(page, 0)
+    }
+}
+
+test "a new history key on the same chat discards the entire old window and its links" {
+    let r = chat_with_loaded_history()
+    let fresh = refreshed_chat_tail()
+    fresh.history_key = "replacement"
+    exchange_history_page(mut r, "chat", move fresh)
+
+    assert !r.prepended && !r.earlier_error
+    let .Some(page) = r.reply else { assert false; return }
+    assert page.history_key == "replacement" && page.history_first == 19 && page.before == "19"
+    assert page.cursor == 56 && page.links.is_empty() && page.confirmed.is_empty()
+    assert page.ticket.is_empty() && page.send_ticket() == "queue-next"
+    assert page.lines.len() == 3 && page.lines[0].position == 19
+    assert page.lines[0].text == "Open the preview from the toolbar."
+    assert page.lines[1].position == 21 && page.lines[2].position == 24
+}
+
+test "an empty filtered batch advances history without shifting rows and the next batch reaches the start" {
+    let r = chat_with_loaded_history()
+    r.earlier = "9"
+    exchange_history_page(mut r, "history:chat:9", Reply {
+        route: "chat", ok: true, history_key: "k", cursor: 50, history_request: "9"
+        history_first: 5, before: "5", lines: []
+    })
+    assert !r.prepended && !r.earlier_error
+    let .Some(filtered) = r.reply else { assert false; return }
+    assert filtered.history_first == 5 && filtered.before == "5" && filtered.lines.len() == 4
+    expect_earlier_chat(filtered, 0)
+    expect_chat_tail(filtered, 2)
+
+    r.earlier = "5"
+    exchange_history_page(mut r, "history:chat:5", Reply {
+        route: "chat", ok: true, history_key: "k", cursor: 51, history_request: "5"
+        history_first: 1, before: ""
+        lines: [
+            Line { position: 1, user: true, text: "Where do I begin?", message: "4b91b818-58bc-44fd-b2e4-bfc2e7600001" },
+            Line { position: 3, user: false, text: "Start with the guide.", message: "4b91b818-58bc-44fd-b2e4-bfc2e7600003" }
+        ]
+    })
+    assert r.prepended && !r.earlier_error
+    let .Some(page) = r.reply else { assert false; return }
+    assert page.before.is_empty() && page.history_first == 1 && page.lines.len() == 6
+    assert page.lines[0].position == 1 && page.lines[1].position == 3
+    expect_earlier_chat(page, 2)
+    expect_chat_tail(page, 4)
+}
+
+test "bot thread paging keeps its own route and accepts the complete thread without duplicating the tail" {
+    let latest = Line {
+        user: false, text: "The preview is ready.", author: "Builder", party: "peer"
+        message: "74ab516f-262a-45cd-97a3-160ac70ea010"
+    }
+    let tail = Reply { route: "bot:a:room", ok: true, before: "17", thread_title: "Pair", lines: [latest.clone()] }
+    let r = Reader { wanted: "bot:a:room", reply: .Some(move tail), earlier: "17" }
+    let first = Line {
+        user: false, text: "Please build it.", author: "Writer", party: "owner"
+        message: "74ab516f-262a-45cd-97a3-160ac70ea009"
+    }
+    exchange_history_page(mut r, "bot:a:room:17", Reply {
+        route: "bot:a:room", ok: true, thread_title: "Pair", lines: [move first, move latest]
+    })
+    assert r.prepended && !r.earlier_error
+    let .Some(page) = r.reply else { assert false; return }
+    assert page.before.is_empty() && page.thread_title == "Pair" && page.lines.len() == 2
+    assert page.lines[0].author == "Writer" && page.lines[1].author == "Builder"
+}
+
+test "a delayed history refresh retains the current messages but retires actions until catch-up" {
+    let page = refreshed_chat_tail()
+    page.stop_ticket = "old-stop"
+    page.queue_action = "old-reorder"
+    page.can_steer = true
+    let r = Reader { wanted: "chat", reply: .Some(move page) }
+    exchange_history_page(mut r, "chat", Reply { route: "chat", ok: false, history_floor: 57 })
+    let .Some(kept) = r.reply else { assert false; return }
+    assert kept.lines.len() == 3 && kept.cursor == 56 && kept.history_key == "k"
+    assert r.history_cursor == 57 && r.stale_reads == 1
+    assert kept.send_ticket().is_empty() && kept.stop_ticket.is_empty() && kept.queue_action.is_empty()
+    assert !kept.can_steer
+    exchange_history_page(mut r, "chat", refreshed_chat_tail())
+    assert r.history_cursor == 57 && r.reply is .Some(stale) && stale.send_ticket().is_empty()
+    let fresh = refreshed_chat_tail()
+    fresh.cursor = 57
+    exchange_history_page(mut r, "chat", move fresh)
+    assert r.history_cursor == 0 && r.stale_reads == 0
+    assert r.reply is .Some(ready) && ready.send_ticket() == "queue-next"
+}

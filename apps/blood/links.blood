@@ -4,6 +4,37 @@ namespace codevisor
     href: str
     tab: Tab
     line: u64 = 0
+    first: u64 = 0
+    until: u64 = std.u64.MAX
+}
+
+@derive(Copy) struct LinkOrigin {
+    position: u64 = std.u64.MAX
+    stamp: u64 = 0
+}
+
+fn FileLink.includes(link: FileLink, position: u64) -> bool {
+    position >= link.first && position < link.until
+}
+
+fn link_origin(page: Reply, line: Line) -> LinkOrigin {
+    if page.history_key.is_empty() || line.position == std.u64.MAX { return LinkOrigin {} }
+    let stamp = ui.key(page.history_key).child(line.message).index(line.position).bits
+    for link in page.links {
+        if !link.includes(line.position) { continue }
+        stamp = ui.stamp_mix(stamp, ui.key(link.href).child(link.tab.id).index(link.line).bits)
+        stamp = ui.stamp_mix(stamp, ui.key(link.tab.kind).child(link.tab.folder).bits)
+    }
+    LinkOrigin { position: line.position, stamp }
+}
+
+priv fn current_link(page: Reply, origin: LinkOrigin, href: str) -> bool {
+    if page.history_key.is_empty() { return origin.position == std.u64.MAX }
+    for line in page.lines {
+        if line.position != origin.position || line.user || line.position == std.u64.MAX { continue }
+        return line.text.contains("](${href})") && link_origin(page, line).stamp == origin.stamp
+    }
+    false
 }
 
 fn named_link(text: str, at: u64) -> Option<Run> {
@@ -27,14 +58,14 @@ fn named_link(text: str, at: u64) -> Option<Run> {
     .Some(Run { start: at + 1, end, style: .Link { lo, hi } })
 }
 
-fn follow(mut s: State, route: str, href: str) {
-    if s.reader.wanted != route || s.reader.superseded || s.reader.pending || s.bots { return }
+fn follow(mut s: State, route: str, href: str, origin: LinkOrigin = LinkOrigin {}) {
+    if s.reader.wanted != route || s.reader.superseded || (s.reader.pending && s.reader.earlier.is_empty()) || s.bots { return }
     let .Some(reply) = s.reader.reply else { return }
-    if !reply.ok || reply.route != route { return }
+    if !reply.ok || reply.route != route || !current_link(reply, origin, href) { return }
     if reply.document is .Some(_) && !previewing(s) { return }
     for i in 0..reply.links.len() {
         let dest = reply.links[i]
-        if dest.href != href { continue }
+        if dest.href != href || (!reply.history_key.is_empty() && !dest.includes(origin.position)) { continue }
         if dest.tab.kind != "file" || dest.tab.folder.is_empty() || dest.tab.folder != s.files_panel.root { return }
         let line = dest.line
         let file = dest.tab.clone()

@@ -1,0 +1,190 @@
+namespace codevisor
+
+priv const QUOTED_ANSWER: str = "ab08ef4e-18b3-408d-a387-ed158ddd3111"
+priv const QUOTED_USER: str = "9ecaf6e9-be88-45d6-b9d2-71c0bf7cab31"
+priv const QUOTING_PROMPT: str = "e65b3e9a-5362-49f7-8bc1-f700122ec761"
+
+priv fn history_quote_prompt() -> Line {
+    let mark = QuoteMark { start: 0, end: 13, label: "one two", target: QUOTED_ANSWER, role: "assistant" }
+    Line { user: true, message: QUOTING_PROMPT, position: 10, text: "“one two”", quotes: [move mark] }
+}
+
+priv fn history_quote_answer() -> Line {
+    Line { user: false, message: QUOTED_ANSWER, position: 4, text: "one two" }
+}
+
+priv fn history_quote_page() -> Reply {
+    Reply {
+        route: "chat", history_key: "history-A", ok: true
+        lines: [history_quote_answer(), history_quote_prompt()]
+    }
+}
+
+priv fn prepend_quote_line(mut page: Reply, move line: Line) {
+    let prefix: Vec<Line> = [move line]
+    prefix.append_move(std.mem.replace(mut page.lines, []))
+    page.lines = move prefix
+    bind_history_quotes(mut page)
+}
+
+test "a prepend and an overlapping refresh both restore the jump without highlighting the badge text" {
+    let tail = Reply {
+        route: "chat", history_key: "history-A", ok: true, history_first: 10, before: "10"
+        lines: [history_quote_prompt()]
+    }
+    let reader = Reader { wanted: "chat", earlier: "10", reply: .Some(tail.clone()) }
+    receive_earlier(mut reader, Reply {
+        route: "chat", history_key: "history-A", ok: true, history_request: "10", history_first: 4
+        lines: [history_quote_answer()]
+    })
+    assert reader.reply is .Some(merged) && merged.lines.len() == 2 && merged.lines[1].quotes[0].source == QUOTED_ANSWER
+
+    replace_chat_page(mut reader, move tail)
+    let .Some(page) = reader.reply else { assert false; return }
+    let mark = page.lines[1].quotes[0]
+    assert mark.source == QUOTED_ANSWER && mark.truncated && mark.excerpt.is_empty()
+
+    let s = find_fixture(page)
+    let scene = ui.Scene.new<Msg>(720.0, 460.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let badge = history_id("chat").index(page.lines[1].slot(1)).child("bubble").index(0).child("badge-0")
+    scene.input_with(mut s, .Activate { id: badge }, draw, on)
+    assert s.highlight is .Some(h) && h.source == QUOTED_ANSWER && h.hits.is_empty()
+}
+
+test "equal references can name an outgoing user prompt and an assistant message by role" {
+    let page = history_quote_page()
+    page.lines[0].text = "one\t two"
+    page.lines[1].text = "“one two” “one two”"
+    page.lines[1].quotes[0].source = QUOTED_ANSWER
+    page.lines[1].quotes[0].excerpt = "one\t two"
+    page.lines[1].quotes.push(QuoteMark {
+        start: 14, end: 27, label: "one two", target: QUOTED_ANSWER, role: "user"
+    })
+    prepend_quote_line(mut page, Line {
+        user: true, message: QUOTED_USER, outgoing: QUOTED_ANSWER, position: 0, text: "one two"
+    })
+    bind_history_quotes(mut page)
+    let quotes = page.lines[2].quotes
+    assert quotes[0].source == QUOTED_ANSWER && !quotes[0].truncated && quotes[0].excerpt == "one\t two"
+    assert quotes[1].source == QUOTED_USER && quotes[1].truncated && quotes[1].excerpt.is_empty()
+}
+
+test "legacy badges keep reader-verified sources but never resolve by label" {
+    let page = history_quote_page()
+    page.lines[1].text = "“one two” “one two”"
+    page.lines[1].quotes = [
+        QuoteMark { start: 0, end: 13, label: "one two", source: QUOTED_ANSWER },
+        QuoteMark { start: 14, end: 27, label: "one two" }
+    ]
+    bind_history_quotes(mut page)
+    assert page.lines[1].quotes[1].source.is_empty()
+    let s = find_fixture(page)
+    assert reveal_quote(mut s, "chat", 1, QUOTED_ANSWER)
+    assert s.highlight is .Some(h) && !h.hits.is_empty()
+}
+
+test "a conflicting earlier user identity revokes a verified binding and never reuses its excerpt" {
+    let page = history_quote_page()
+    page.lines[0].user = true
+    page.lines[0].outgoing = QUOTED_ANSWER
+    page.lines[0].text = "one\t two"
+    page.lines[1].quotes[0].role = "user"
+    page.lines[1].quotes[0].source = QUOTED_ANSWER
+    page.lines[1].quotes[0].excerpt = "one\t two"
+    bind_history_quotes(mut page)
+    assert page.lines[1].quotes[0].source == QUOTED_ANSWER
+
+    prepend_quote_line(mut page, Line {
+        user: true, message: QUOTED_USER, outgoing: QUOTED_ANSWER, position: 1, text: "Older"
+    })
+    assert page.lines[2].quotes[0].source.is_empty() && page.lines[2].quotes[0].excerpt.is_empty()
+
+    page.lines.drop_front(1)
+    bind_history_quotes(mut page)
+    let rebound = page.lines[1].quotes[0]
+    assert rebound.source == QUOTED_ANSWER && rebound.truncated && rebound.excerpt.is_empty()
+}
+
+test "a badge stays inert without a settled unique earlier row and valid prompt" {
+    for fault in [
+        "stream", "notice", "empty", "role", "unknown", "alias", "order", "tie", "later",
+        "duplicate", "prompt", "repeated", "span", "target"
+    ] {
+        let page = history_quote_page()
+        if fault == "stream" { page.lines[0].streaming = true }
+        if fault == "notice" { page.lines[0].notice = true }
+        if fault == "empty" { page.lines[0].text = "" }
+        if fault == "role" { page.lines[1].quotes[0].role = "user" }
+        if fault == "unknown" { page.lines[1].quotes[0].role = "tool" }
+        if fault == "alias" { page.lines[0].message = QUOTED_USER; page.lines[0].outgoing = QUOTED_ANSWER }
+        if fault == "order" { page.lines[0].position = 11 }
+        if fault == "tie" { page.lines[0].position = 10 }
+        if fault == "later" { page.lines[0].message = QUOTED_USER }
+        if fault == "later" || fault == "duplicate" {
+            page.lines.push(Line { user: false, message: QUOTED_ANSWER, position: 12, text: "one two" })
+        }
+        if fault == "prompt" { page.lines[1].message = "legacy" }
+        if fault == "repeated" {
+            page.lines.push(Line { user: true, message: QUOTING_PROMPT, position: 12, text: "Again" })
+        }
+        if fault == "span" { page.lines[1].quotes[0].start = 1 }
+        if fault == "target" {
+            page.lines[0].user = true
+            page.lines[0].outgoing = "legacy"
+            page.lines[1].quotes[0].role = "user"
+            page.lines[1].quotes[0].target = "legacy"
+        }
+        bind_history_quotes(mut page)
+        assert page.lines[1].quotes[0].source.is_empty()
+    }
+}
+
+test "only a successful paginated workspace chat can resolve a pending reference" {
+    for fault in ["failed", "unpaged", "archive", "bot", "scope", "empty"] {
+        let page = history_quote_page()
+        if fault == "failed" { page.ok = false }
+        if fault == "unpaged" { page.history_key = "" }
+        if fault == "archive" { page.archived = true }
+        if fault == "bot" { page.route = "bot:team" }
+        if fault == "scope" { page.bot_scope = "team" }
+        if fault == "empty" { page.route = "" }
+        bind_history_quotes(mut page)
+        assert page.lines[1].quotes[0].source.is_empty()
+    }
+}
+
+test "a delayed quote click follows its prompt after another prepend" {
+    let page = history_quote_page()
+    bind_history_quotes(mut page)
+    let click = QuoteClick.new(page.route, page.history_key, page.lines[1], 1, 0)
+    prepend_quote_line(mut page, Line { user: true, message: QUOTED_USER, position: 0, text: "Start" })
+    let s = find_fixture(page)
+    let _ = on(mut s, .RevealQuote { click: move click }, ui.Cmds.new<Msg>())
+    assert s.highlight is .Some(h) && h.source == QUOTED_ANSWER
+}
+
+test "stale quote clicks never use a replacement prompt, history or source" {
+    for fault in ["key", "route", "position", "message", "index", "badge", "source", "role", "stream", "superseded"] {
+        let page = history_quote_page()
+        bind_history_quotes(mut page)
+        let click = QuoteClick.new(page.route, page.history_key, page.lines[1], 1, 0)
+        if fault == "key" { page.history_key = "history-B" }
+        if fault == "route" { click.route = "other" }
+        if fault == "position" { page.lines[1].position = 11 }
+        if fault == "message" { page.lines[1].message = QUOTED_USER }
+        if fault == "index" { click.index = 1 }
+        if fault == "badge" {
+            page.lines[1].text = "“one six”"
+            page.lines[1].quotes[0].label = "one six"
+        }
+        if fault == "source" { page.lines[1].quotes[0].source = QUOTED_USER }
+        if fault == "role" { page.lines[0].user = true }
+        if fault == "stream" { page.lines[0].streaming = true }
+        let s = find_fixture(page)
+        s.reader.superseded = fault == "superseded"
+        let _ = on(mut s, .RevealQuote { click: move click }, ui.Cmds.new<Msg>())
+        assert s.highlight is .None && s.reveal_generation == 0
+    }
+}

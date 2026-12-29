@@ -64,9 +64,23 @@ fn split_peer(s: State) -> Option<Stop> {
     .Some(Stop { workspace: .Some(i), tab: other.tab })
 }
 
+priv fn movable_chat_read(s: State) -> bool {
+    !s.peer_load.pending && s.reader.pending && !s.bots && !viewing_file(s) &&
+        s.reader.reply is .Some(page) && !page.history_key.is_empty() && ready_pane(s.reader)
+}
+
+priv fn detach_chat_read(mut s: State) {
+    if !movable_chat_read(s) { return }
+    s.reader.pending = false
+    s.reader.earlier = ""
+    s.reader.refresh = false
+    s.reader.scheduled = false
+    s.peer_load = Reader { pending: true, superseded: true }
+}
+
 priv fn resting(s: State) -> bool {
     (!s.peer_load.pending || s.peer_load.superseded || reading_peer(s)) && !s.activity.read.pending && !s.reader.superseded &&
-        s.reader.earlier.is_empty() && s.flight is .None && s.sources.save is .None &&
+        (s.reader.earlier.is_empty() || movable_chat_read(s)) && s.flight is .None && s.sources.save is .None &&
         s.closing is .None && s.sources.interaction.marked.is_empty() && !showing_picture(s)
 }
 
@@ -100,6 +114,7 @@ fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis, animat
     if split_plan(s, w, route) is .Some { return false }
     let selected = w.tabs[j].id.clone()
     let anchor = s.reader.wanted.clone()
+    detach_chat_read(mut s)
     let pending = std.mem.replace(mut s.reader.pending, false)
     let peer = std.mem.replace(mut s.reader, Reader { pending })
     let activity = std.mem.replace(mut s.activity, Activity {})
@@ -115,10 +130,11 @@ fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis, animat
 }
 
 fn focus_other(mut s: State, refresh: bool) -> bool {
-    if !resting(s) || s.reader.pending || !(s.split is .Some(open) && ready_pane(open.peer)) { return false }
+    if !resting(s) || (s.reader.pending && !movable_chat_read(s)) || !(s.split is .Some(open) && ready_pane(open.peer)) { return false }
     let .Some(other) = split_peer(s) else { return false }
     let .Some(i) = other.workspace else { return false }
     let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
+    detach_chat_read(mut s)
     let previous = std.mem.replace(mut s.reader, Reader {})
     let activity = std.mem.replace(mut s.activity, Activity {})
     show_workspace(mut s, i, other.tab)
@@ -184,6 +200,7 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
     if std.mem.replace(mut s.split, .None) is .Some(pair) {
         if action == .Separate {
             forget_split(mut s.layouts, pair.workspace, pair.selected)
+            s.split = .Some(move pair)
             leave_split(mut s)
             return
         }

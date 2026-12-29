@@ -15,8 +15,9 @@ fn answer_location(row: ui.Id, hit: FindHit) -> ui.Id {
     }
 }
 
-fn current_find_row(port: ui.Id, source: bool, hit: FindHit) -> ui.Id {
-    let line = port.index(hit.row)
+fn current_find_row(port: ui.Id, source: bool, hit: FindHit, lines: Vec<Line> = []) -> ui.Id {
+    let slot = if !source && hit.row < lines.len() { lines[hit.row].slot(hit.row) } else { hit.row }
+    let line = port.index(slot)
     let row = if source { line } else { answer_location(line, hit) }
     row.child("marked").child("current")
 }
@@ -36,12 +37,12 @@ fn first_visible(scene: ui.Scene<Msg>, port: ui.Id, top: f32, initial: u64) -> u
     first
 }
 
-fn find_position(mut panel: FindPanel, scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect, y: f32, target: f32, bottom: f32) -> f32 {
+fn find_position(mut panel: FindPanel, scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect, y: f32, target: f32, bottom: f32, lines: Vec<Line> = []) -> f32 {
     if !panel.open || panel.dirty { return target }
     if !panel.reveal || panel.current is .None { return target }
     let .Some(index) = panel.current else { return target }
     if index >= panel.hits.len() { return target }
-    let key = current_find_row(id, panel.source, panel.hits[index])
+    let key = current_find_row(id, panel.source, panel.hits[index], lines)
     let .Some(row) = scene.rect_of(key) else { return target }
     panel.reveal = false
     let top = row.y - port.y

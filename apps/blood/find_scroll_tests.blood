@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn expect_visible(panel: FindPanel, scene: ui.Scene<Msg>, port: ui.Id) {
+fn expect_visible(panel: FindPanel, scene: ui.Scene<Msg>, port: ui.Id) {
     let .Some(index) = panel.current else { assert false; return }
     let key = current_find_row(port, panel.source, panel.hits[index])
     let .Some(found) = scene.rect_of(key) else { assert false; return }

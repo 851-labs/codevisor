@@ -20,9 +20,9 @@ fn passage(h: Highlight, block: u64, part: u64) -> Option<Passage> {
 fn answer_passage(s: State, owner: ui.Id, row: Option<u64>, block: u64, part: u64) -> Option<Passage> {
     let .Some(h) = s.highlight else { return .None }
     let .Some(i) = row else { return .None }
-    if h.user || owner != ui.key("reply").child(h.route).child(h.source).index(i) { return .None }
+    if h.user { return .None }
     let .Some(reply) = s.reader.reply else { return .None }
-    if i >= reply.lines.len() || !quoted_line(s, reply.lines[i], reply.route) { return .None }
+    if i >= reply.lines.len() || owner != reply.lines[i].answer_owner(h.route, i) || !quoted_line(s, reply.lines[i], reply.route) { return .None }
     passage(h, block, part)
 }
 

@@ -20,7 +20,7 @@ fn work_duration(seconds: i64) -> str {
     "${minutes}m ${seconds % 60}s"
 }
 
-fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {
+fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64, history_key: str = "") {
     let colors = s.colors
     if !line.user {
         let has_work = line.seconds >= 0 || !line.detail.is_empty()
@@ -43,10 +43,10 @@ fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
         return
     }
     if quoted_line(s, line, route) {
-        if valid_marks(line) { quoted_bubble(colors, mut v, line, width, route, row, s.highlight) }
+        if valid_marks(line) { quoted_bubble(colors, mut v, line, width, route, row, s.highlight, history_key) }
         else { user_bubble(colors, mut v, line.text, width, s.highlight) }
     } else if valid_marks(line) {
-        quoted_bubble(colors, mut v, line, width, route, row)
+        quoted_bubble(colors, mut v, line, width, route, row, .None, history_key)
     } else {
         v.memo2("prompt", line.text, (width, colors.dark), cached_user_bubble)
     }
@@ -58,11 +58,15 @@ fn cached_user_bubble(mut v: ui.View<Msg>, prompt: str, layout: (f32, bool)) {
 }
 
 fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {
-    let owner = ui.key("reply").child(route).child(line.message).index(row)
+    let owner = line.answer_owner(route, row)
     let stamp = ui.Stamp.stamp((width, s.colors.dark, owner))
     stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(s.density))
+    let origin = if line.position != std.u64.MAX && line.text.contains("](") &&
+        s.reader.reply is .Some(page) && page.route == route { link_origin(page, line) }
+        else { LinkOrigin {} }
     let stream = reply_motion(s, route)
     let playing = stream.matches(owner, line.text)
+    if !playing && origin.position != std.u64.MAX { stamp = ui.stamp_mix(stamp, origin.stamp) }
     if line.text.contains("```") || line.text.contains("~~~") {
         stamp = fence_view_stamp(s, owner, stamp)
     }
@@ -85,9 +89,9 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
     }
     if !playing || search is .Some { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(line.text)) }
     if playing {
-        answer_body(s, mut v, stream.blocks, width, route, owner, search, .Some(stamp))
+        answer_body(s, mut v, stream.blocks, width, route, owner, search, .Some(stamp), origin)
     } else if v.begin_memo("formatted", stamp) is .Some(group) {
-        answer(s, mut v, line.text, width, route, owner, search)
+        answer(s, mut v, line.text, width, route, owner, search, origin)
         v.end_memo(move group)
     }
 }
@@ -162,7 +166,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
     let clearance = history_clearance(reply, pending, s.bots)
     let padding = history_padding(s, reply.route, available, inset, clearance, v.height())
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(available), h: .Fill, pad: padding }) { mut v =>
-        if s.bots && !s.directory.thread.is_empty() && !reply.before.is_empty() {
+        if !reply.before.is_empty() && ((s.bots && !s.directory.thread.is_empty()) || !reply.history_key.is_empty()) {
             thread_earlier(s, reply, mut v)
         }
         let follower = 1.0f32
@@ -177,7 +181,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
                 follower = if reply.confirmed == ticket && reply.route == s.reader.wanted { send_follower(s, ticket) } else { 1.0 }
                 send_message_style(s, ticket, mut v)
             } else if follower < 1.0 { v.style(ui.Style { opacity: follower }) } else { ui.StyleId.none() }
-            v.row_ix(i, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
+            v.row_ix(reply.lines[i].slot(i), ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
                 let line = reply.lines[i]
                 if s.bots && !line.user && !line.party.is_empty() {
                     thread_message(s, mut v, reply, width, i)
@@ -185,9 +189,9 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
                 else if line.user && !line.files.is_empty() {
                     v.col("user", ui.Box { w: .Fixed(width), align: .End, gap: 8.0 }) { mut v =>
                         received_files(s, reply.route, line, width, mut v)
-                        if !line.text.is_empty() { message_row(s, mut v, line, width, reply.route, i) }
+                        if !line.text.is_empty() { message_row(s, mut v, line, width, reply.route, i, reply.history_key) }
                     }
-                } else { message_row(s, mut v, line, width, reply.route, i) }
+                } else { message_row(s, mut v, line, width, reply.route, i, reply.history_key) }
             }
         }
         waiting_prompts(s, reply, width, mut v)
@@ -222,7 +226,7 @@ fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str, bottom: f32 =
 }
 
 fn has_messages(s: State, reply: Reply) -> bool {
-    !reply.lines.is_empty() || reply.updating() || (s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()))
+    !reply.lines.is_empty() || (!reply.before.is_empty() && !reply.history_key.is_empty()) || reply.updating() || (s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()))
 }
 
 fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: HistoryInsets = HistoryInsets {}, tight: bool = false) {

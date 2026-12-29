@@ -1,0 +1,69 @@
+namespace codevisor
+
+priv fn saved_chat(route: str, first: u64, cursor: u64) -> Reader {
+    let page = Reply {
+        ok: true, route: route.clone(), history_key: "room", history_first: first, before: "${first}", cursor
+        ticket: "send-${cursor}", confirmed: "confirm-${cursor}", queue_ticket: "queue-${cursor}"
+        lines: [Line { user: true, text: "Question ${first}", position: first }]
+    }
+    Reader { wanted: route.clone(), reply: .Some(move page) }
+}
+
+test "history cache retains recent routes without extending old authorizations" {
+    let cache = HistoryCache {}
+    for i in 0..17 {
+        let reader = saved_chat("room-${i}", 5, 10)
+        cache.remember(mut reader)
+        assert reader.reply is .None
+    }
+    for i in 0..17 {
+        let reader = saved_chat("room-${i}", 6, 12)
+        cache.restore(mut reader)
+        let .Some(page) = reader.reply else { assert false; return }
+        assert page.before == (if i == 0 { "6" } else { "5" })
+        assert page.lines.len() == (if i == 0 { 1u64 } else { 2u64 })
+        assert page.ticket == "send-12" && page.confirmed == "confirm-12" && page.queue_ticket == "queue-12"
+    }
+    assert cache.weight == 0 && cache.entries.is_empty()
+}
+
+test "history cache replaces a saved route once and waits for a completed owned read" {
+    let cache = HistoryCache {}
+    for first in [8u64, 5u64] {
+        let r = saved_chat("chat", first, 10)
+        cache.remember(mut r)
+    }
+    assert cache.entries.len() == 1
+    let r = saved_chat("chat", 9, 15)
+    r.pending = true
+    cache.restore(mut r)
+    r.pending = false
+    r.superseded = true
+    cache.restore(mut r)
+    r.superseded = false
+    r.wanted = "other"
+    cache.restore(mut r)
+    assert cache.entries.len() == 1 && r.reply is .Some(page) && page.lines.len() == 1
+    r.wanted = "chat"
+    cache.restore(mut r)
+    assert cache.entries.is_empty() && r.reply is .Some(merged) && merged.before == "5"
+}
+
+test "history cache bounds inactive text even when fewer than sixteen chats were opened" {
+    let cache = HistoryCache {}
+    let text = "0123456789abcdef"
+    for i in 0..12 { text.push(text.clone()) }
+    assert text.len() == 65536
+    for i in 0..10 {
+        let r = saved_chat("room-${i}", 5, 10)
+        let .Some(page) = std.mem.replace(mut r.reply, .None) else { assert false; return }
+        for j in 0..16 { page.lines.push(Line { user: false, text: text.clone(), position: j + 6 }) }
+        r.reply = .Some(move page)
+        cache.remember(mut r)
+        assert cache.weight <= 8 * 1024 * 1024
+    }
+    assert cache.entries.len() == 7
+    let r = saved_chat("room-9", 21, 12)
+    cache.restore(mut r)
+    assert r.reply is .Some(page) && page.lines.len() == 17 && page.before == "5"
+}

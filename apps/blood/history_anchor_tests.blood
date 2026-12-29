@@ -1,0 +1,188 @@
+namespace codevisor
+
+priv fn anchor_slot(sequence: u64) -> u64 {
+    ui.key("f1489fba-6cc7-4124-8488-0000000000${sequence}").index(sequence * 3).bits
+}
+
+priv fn anchor_page(first: u64, answer: str = "Writing") -> Reply {
+    let page = Reply {
+        route: "chat", ok: true, following: true, cursor: 103
+        history_key: "opaque/history:A", history_first: first * 3 - 1, before: "${first * 3 - 1}"
+    }
+    for i in first..30u64 {
+        let user = i % 2 == 0
+        let streaming = i == 29
+        let text = if streaming { answer.clone() } else if user { "Question" } else { "Answer" }
+        page.lines.push(Line {
+            user, streaming, text: move text, position: i * 3
+            message: "f1489fba-6cc7-4124-8488-0000000000${i}"
+        })
+    }
+    move page
+}
+
+priv fn anchor_scene(page: Reply) -> ComposerSample {
+    let app = ComposerSample { state: find_fixture(page), scene: ui.Scene.new<Msg>(820.0, 620.0) }
+    app.scene.prefer(.Instant)
+    app.anchor_step()
+    move app
+}
+
+priv fn ComposerSample.anchor_step(mut app: ComposerSample) {
+    app.scene.invalidate()
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+}
+
+priv fn ComposerSample.anchor_port(app: ComposerSample) -> ui.Rect {
+    chat_viewport(app.state, app.scene, app.rect(history_id("chat")))
+}
+
+priv fn ComposerSample.anchor_bottom(app: ComposerSample) -> f32 {
+    let port = app.anchor_port()
+    let .Some(range) = app.scene.scroll_range(port.x + 8.0, port.y + port.h * 0.5) else { assert false; return 0.0 }
+    assert range.key == history_id("chat").bits
+    range.most
+}
+
+priv fn ComposerSample.anchor_scroll(mut app: ComposerSample, target: f32) {
+    let port = app.anchor_port()
+    let id = history_id("chat")
+    let dy = target - app.scene.scroll_of(id)
+    app.input(.Wheel { x: port.x + 8.0, y: port.y + port.h * 0.5, dy, precise: true })
+    assert std.f32.abs(app.scene.scroll_of(id) - target) < 0.01
+}
+
+priv fn ComposerSample.prepend_history(mut app: ComposerSample, move page: Reply) {
+    app.state.reader.reply = .Some(move page)
+    app.state.reader.prepended = true
+    app.anchor_step()
+}
+
+test "earlier rows keep the clipped first bubble fixed as the answer, queue and composer grow" {
+    let app = anchor_scene(anchor_page(14))
+    let id = history_id("chat")
+    let draft = center_id().child("draft-0")
+    let port = app.anchor_port()
+    let first = id.index(anchor_slot(14)).child("bubble")
+    let y = app.rect(first).y - port.y + 9.5
+    app.anchor_scroll(y)
+    let before = app.rect(first)
+    assert before.y < port.y && before.bottom() > port.y
+    let card = app.rect(draft.child("card"))
+    let tail = app.rect(id.index(anchor_slot(29)).child("answer"))
+    let .Some(anchor) = capture_history_anchor(app.state, app.scene, port, y) else { assert false; return }
+
+    let merged = anchor_page(10, "Writing\n\nMore details\n\nOne more paragraph")
+    merged.cursor += 1
+    merged.prompts = [QueuedPrompt { id: "next", text: "Check the result" }]
+    app.state.drafts[0].field.insert("First\nSecond\nThird")
+    app.prepend_history(move merged)
+    let next = app.anchor_port()
+    assert app.rect(id.index(anchor_slot(29)).child("answer")).h > tail.h
+    assert app.rect(draft.child("card")).h > card.h
+    assert next.bottom() == app.rect(draft.child("queue")).y && next.bottom() < port.bottom()
+
+    let bottom = app.anchor_bottom()
+    let .Some(target) = history_anchor_target(anchor, app.state, app.scene, next, bottom) else { assert false; return }
+    assert target > y
+    app.anchor_scroll(target)
+    assert app.rect(id.index(anchor_slot(14)).child("bubble")).y == before.y
+}
+
+test "a projected scroll anchors the answer below the titlebar and retains the next wheel movement" {
+    let page = anchor_page(14)
+    page.lines[0].text = std.text.repeat("This wraps at the narrower width. ", 7)
+    let app = anchor_scene(page)
+    let id = history_id("chat")
+    let port = app.anchor_port()
+    let answer = id.index(anchor_slot(15)).child("answer")
+    let target = app.rect(answer).y - port.y - 8.0
+    let .Some(anchor) = capture_history_anchor(app.state, app.scene, port, target) else { assert false; return }
+    app.anchor_scroll(target)
+    let covered = app.rect(id.index(anchor_slot(14)).child("bubble"))
+    assert covered.bottom() > app.rect(id).y && covered.bottom() <= port.y
+    app.anchor_scroll(target + 3.0)
+    let offset = app.rect(answer).y - port.y
+    assert offset > 0.0
+
+    let merged = anchor_page(10)
+    merged.lines[4].text = page.lines[0].text.clone()
+    app.prepend_history(move merged)
+    app.input(.Resize { width: 420.0, height: 620.0 })
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+    let next = app.anchor_port()
+    assert next.y > port.y && app.rect(id.index(anchor_slot(14)).child("bubble")).h > covered.h
+    let bottom = app.anchor_bottom()
+    let .Some(y) = history_anchor_target(anchor, app.state, app.scene, next, bottom) else { assert false; return }
+    app.anchor_scroll(y)
+    assert app.rect(id.index(anchor_slot(15)).child("answer")).y - next.y == offset
+}
+
+test "a message behind the dock cannot stand in for a visible row with no identity" {
+    let page = anchor_page(14)
+    for i in 0..6 {
+        page.lines[i].message = ""
+        page.prompts.push(QueuedPrompt { id: "queued-${i}", text: "Next" })
+    }
+    let app = anchor_scene(page)
+    let id = history_id("chat")
+    let port = app.anchor_port()
+    let bubble = app.rect(id.index(anchor_slot(20)).child("bubble"))
+    assert bubble.y >= port.bottom() && bubble.y < app.rect(id).bottom()
+    assert capture_history_anchor(app.state, app.scene, port, 0.0) is .None
+    let y = bubble.y - port.y - 16.0
+    app.anchor_scroll(y)
+    assert capture_history_anchor(app.state, app.scene, port, y) is .Some
+}
+
+test "the last earlier page clamps to the shorter scroll range when the queue clears" {
+    let page = anchor_page(14)
+    for i in 0..7 { page.prompts.push(QueuedPrompt { id: "queued-${i}", text: "Next" }) }
+    let app = anchor_scene(page)
+    let port = app.anchor_port()
+    let y = app.anchor_bottom() - 12.0
+    app.anchor_scroll(y)
+    let .Some(anchor) = capture_history_anchor(app.state, app.scene, port, y) else { assert false; return }
+
+    let merged = anchor_page(12)
+    merged.before = ""
+    app.prepend_history(move merged)
+    let next = app.anchor_port()
+    let bottom = app.anchor_bottom()
+    assert next.h > port.h && bottom > 0.0 && bottom < y
+    assert history_anchor_target(anchor, app.state, app.scene, next, bottom) == .Some(bottom)
+}
+
+test "only a prepend in the same chat history with a unique surviving message can restore a pixel" {
+    let app = anchor_scene(anchor_page(14))
+    let port = app.anchor_port()
+    let .Some(anchor) = capture_history_anchor(app.state, app.scene, port, 0.0) else { assert false; return }
+    let merged = anchor_page(10)
+    app.prepend_history(merged.clone())
+    let bottom = app.anchor_bottom()
+    assert history_anchor_target(anchor, app.state, app.scene, port, bottom) is .Some
+
+    app.state.reader.prepended = false
+    assert history_anchor_target(anchor, app.state, app.scene, port, bottom) is .None
+    app.state.reader.prepended = true
+    app.state.bots = true
+    assert capture_history_anchor(app.state, app.scene, port, 0.0) is .None
+    assert history_anchor_target(anchor, app.state, app.scene, port, bottom) is .None
+    app.state.bots = false
+    app.state.reader.wanted = "other"
+    assert history_anchor_target(anchor, app.state, app.scene, port, bottom) is .None
+    app.state.reader.wanted = "chat"
+
+    merged.history_key = "another history"
+    app.prepend_history(merged.clone())
+    assert history_anchor_target(anchor, app.state, app.scene, port, bottom) is .None
+    merged.history_key = "opaque/history:A"
+    let duplicate = merged.lines[4].message.clone()
+    merged.lines[1].message = move duplicate
+    app.prepend_history(merged.clone())
+    assert history_anchor_target(anchor, app.state, app.scene, port, bottom) is .None
+    merged.lines[1].message = ""
+    merged.lines[4].message = ""
+    app.prepend_history(move merged)
+    assert history_anchor_target(anchor, app.state, app.scene, port, bottom) is .None
+}

@@ -1,0 +1,127 @@
+namespace codevisor
+
+priv struct HistoryPeer {
+    s: State
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+    now: u64 = 0
+}
+
+test "a following peer replaces stale messages when the history key changes at the same cursor" {
+    let app = HistoryPeer { s: split_composer() }
+    defer close_history_peer(move app)
+    app.focus_file()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app.s, mut shell, ui.OutlineText {}, draw)
+
+    let replacement = peer_history_tail("history-b", "Replacement answer")
+    for reason in ["same key", "older cursor", "other turn"] {
+        let rejected = replacement.clone()
+        if reason == "same key" { rejected.history_key = "history-a" }
+        if reason == "older cursor" { rejected.cursor = 49 }
+        if reason == "other turn" { rejected.confirmed = "other" }
+        app.refresh(mut scene, move rejected)
+        app.expect_original()
+    }
+
+    app.refresh(mut scene, move replacement)
+    assert app.s.reader.wanted == "file:notes"
+    let .Some(pair) = app.s.split else { assert false; return }
+    let .Some(page) = pair.peer.reply else { assert false; return }
+    assert page.route == "chat" && page.cursor == 50 && page.following && page.confirmed == "turn"
+    assert page.history_key == "history-b" && page.history_first == 17 && page.before == "17"
+    assert page.lines.len() == 1 && page.lines[0].position == 17 && page.lines[0].text == "Replacement answer"
+}
+
+test "separating a split with the file active caches the passive chat and restores its prefix on return" {
+    let app = HistoryPeer { s: split_composer() }
+    defer close_history_peer(move app)
+    app.focus_file()
+    assert app.s.histories.entries.is_empty()
+
+    app.dispatch(.Tile { generation: app.s.generation, action: .Separate })
+    assert app.s.split is .None && app.s.layouts.is_empty()
+    assert viewing_file(app.s) && app.s.reader.wanted == "file:notes"
+    assert app.s.histories.entries.len() == 1
+
+    app.dispatch(.Workspace { id: "w", tab: .None })
+    assert app.s.reader.wanted == "chat" && app.s.reader.pending && app.s.reader.reply is .None
+    let fresh = peer_history_tail("history-a", "Finished answer")
+    fresh.cursor = 51
+    fresh.following = false
+    app.receive("chat", move fresh)
+
+    assert app.s.histories.entries.is_empty() && app.s.split is .None
+    let .Some(page) = app.s.reader.reply else { assert false; return }
+    assert page.history_key == "history-a" && page.cursor == 51 && !page.following
+    assert page.history_first == 16 && page.before == "16" && page.lines.len() == 2
+    assert page.lines[0].position == 16 && page.lines[0].text == "Earlier question"
+    assert page.lines[1].position == 17 && page.lines[1].text == "Finished answer"
+    assert app.requests.try_recv() is .Err
+}
+
+priv fn peer_history_tail(key: str, text: str) -> Reply {
+    Reply {
+        route: "chat", ok: true, cursor: 50, following: true, confirmed: "turn"
+        history_key: key.clone(), history_first: 17, before: "17"
+        lines: [Line { position: 17, message: "answer", user: false, text: text.clone() }]
+    }
+}
+
+priv fn HistoryPeer.focus_file(mut app: HistoryPeer) {
+    app.s.settings.server.connected = true
+    request(mut app.s)
+    app.dispatch(.Poll)
+    app.receive("chat", peer_history_tail("history-a", "Original answer"))
+    app.receive("file:notes", versioned_reply("Notes"))
+
+    let generation = app.s.generation
+    app.dispatch(.EarlierChat { generation, route: "chat", key: "history-a", before: "17" })
+    app.receive("history:chat:17", Reply {
+        route: "chat", ok: true, cursor: 50, history_key: "history-a", history_request: "17"
+        history_first: 16, before: "16"
+        lines: [Line { position: 16, message: "question", user: true, text: "Earlier question" }]
+    })
+
+    app.dispatch(.Tile { generation, action: .Switch })
+    assert viewing_file(app.s) && app.s.reader.wanted == "file:notes"
+    app.expect_original()
+}
+
+priv fn HistoryPeer.expect_original(app: HistoryPeer) {
+    let .Some(pair) = app.s.split else { assert false; return }
+    let .Some(page) = pair.peer.reply else { assert false; return }
+    assert page.route == "chat" && page.cursor == 50 && page.following && page.confirmed == "turn"
+    assert page.history_key == "history-a" && page.history_first == 16 && page.before == "16"
+    assert page.lines.len() == 2 && page.lines[0].text == "Earlier question" && page.lines[1].text == "Original answer"
+}
+
+priv fn HistoryPeer.refresh(mut app: HistoryPeer, mut scene: ui.Scene<Msg>, move page: Reply) {
+    peer_refresh_frame(mut app.s, mut scene, app.requests, app.replies, app.now)
+    let .Some(watch) = app.s.peer_refresh else { assert false; return }
+    let .Waiting { due } = watch.phase else { assert false; return }
+    app.now = due
+    peer_refresh_frame(mut app.s, mut scene, app.requests, app.replies, due)
+    assert reading_peer(app.s) && app.s.peer_load.pending
+    app.receive("chat", move page)
+    assert !app.s.peer_load.pending
+}
+
+priv fn HistoryPeer.dispatch(mut app: HistoryPeer, move msg: Msg) {
+    let tick = msg is .Poll
+    let cmds = on(mut app.s, move msg, ui.Cmds.new<Msg>())
+    read_views(mut app.s, app.requests, app.replies, tick, mut cmds)
+}
+
+priv fn HistoryPeer.receive(mut app: HistoryPeer, expected: str, move reply: Reply) {
+    assert app.requests.try_recv() is .Ok(query) && query == expected
+    assert app.replies.try_send(move reply) is .Ok
+    app.dispatch(.Poll)
+    assert app.replies.try_recv() is .Err
+}
+
+priv fn close_history_peer(move app: HistoryPeer) {
+    std.sync.Channel.release(move app.requests)
+    std.sync.Channel.release(move app.replies)
+}

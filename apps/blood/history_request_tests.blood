@@ -1,0 +1,125 @@
+namespace codevisor
+
+test "a chat link opens during history prefetch and the late reply leaves the file and returning chat intact" {
+    let app = guide_request_client()
+    defer close_history_actions(move app)
+    app.click_guide_during_prefetch()
+
+    app.receive(history_response())
+    assert app.replies.try_recv() is .Err
+    assert app.requests.try_recv() is .Ok(route) && route == "preview:1"
+    expect_guide_file(app.chat.s, "preview:1")
+    assert app.chat.s.reader.pending && app.chat.s.reader.reply is .None
+
+    let prefix = "One\nTwo\nThree\nFour\nFive\nSix\nSeven\n"
+    let file = versioned_reply("${prefix}Start here")
+    file.route = "preview:1"
+    app.receive(move file)
+    expect_guide_file(app.chat.s, "preview:1")
+    let .Some(i) = source_index(app.chat.s) else { assert false; return }
+    let buffer = app.chat.s.sources.docs[i].buffer
+    assert buffer.value() == "${prefix}Start here" && buffer.selection.caret == prefix.len()
+    assert app.requests.try_recv() is .Err
+
+    app.return_to_guide_chat()
+    app.receive_guide_tail()
+    app.start_guide_prefetch()
+    let earlier = history_response()
+    earlier.cursor = 78
+    earlier.lines[0].text = "Earlier guide"
+    app.receive(move earlier)
+    assert app.chat.s.reader.reply is .Some(page) && page.before == "34" && page.lines[0].text == "Earlier guide"
+    assert composer_ticket(app.chat.s) == "fresh-send"
+
+    let link = app.chat.guide_label(50, "Recent")
+    app.input(.Activate { id: link })
+    expect_guide_file(app.chat.s, "preview:1")
+    assert app.requests.try_recv() is .Ok(reopened) && reopened == "preview:1"
+}
+
+test "returning before the earlier reply arrives requires a fresh chat read and rejects the old Send action" {
+    let app = guide_request_client()
+    defer close_history_actions(move app)
+    let revision = app.chat.s.drafts[0].field.revision()
+    let old = send_action(.Some(0), app.chat.s.drafts[0].field, composer_ticket(app.chat.s), true)
+    app.click_guide_during_prefetch()
+    app.return_to_guide_chat()
+    assert app.requests.try_recv() is .Err
+
+    let late = history_response()
+    late.cursor = 80
+    late.ticket = "ready"
+    app.receive(move late)
+    assert app.replies.try_recv() is .Err
+    assert app.chat.s.reader.pending && app.chat.s.reader.reply is .None
+    expect_no_return_actions(app.chat.s)
+    app.receive_guide_tail()
+
+    assert app.chat.s.drafts[0].field.revision() == revision
+    let cmds = on(mut app.chat.s, move old, ui.Cmds.new<Msg>())
+    read_views(mut app.chat.s, app.requests, app.replies, false, mut cmds)
+    assert app.requests.try_recv() is .Err
+    assert app.chat.s.flight is .None && app.chat.s.drafts[0].delivery is .None
+    assert app.chat.s.drafts[0].field.value() == "Review the guide"
+
+    app.input(.Focus { id: draft_id(.Some(0)) })
+    app.input(.Key { key: .Enter })
+    let .Ok(line) = app.requests.try_recv() else { assert false; return }
+    let prefix = "@send:"
+    assert line.starts_with(prefix)
+    let .Ok(sent) = try std.json.decode<Submission>(line[prefix.len()..line.len()]) else { assert false; return }
+    assert sent.session == "chat" && sent.ticket == "fresh-send" && sent.text == "Review the guide"
+    assert !sent.retry && sent.delivery.is_empty() && app.requests.try_recv() is .Err
+}
+
+priv fn guide_request_client() -> HistoryActions {
+    let chat = history_link_chat("preview:1")
+    paged_reader(mut chat.s)
+    chat.s.drafts[0].field.insert("Review the guide")
+    chat.draw_page()
+    assert composer_ticket(chat.s) == "ready"
+    HistoryActions { chat: move chat }
+}
+
+priv fn HistoryActions.start_guide_prefetch(mut app: HistoryActions) {
+    earlier_chat_frame(mut app.chat.s, mut app.chat.scene, app.requests, app.replies, true)
+    assert app.requests.try_recv() is .Ok(route) && route == "history:chat:50"
+    app.chat.draw_page()
+    assert app.chat.s.reader.pending
+}
+
+priv fn HistoryActions.click_guide_during_prefetch(mut app: HistoryActions) {
+    let id = app.chat.guide_label(50, "Recent")
+    app.start_guide_prefetch()
+    assert composer_ticket(app.chat.s) == "ready"
+
+    let hit = app.chat.bounds(id)
+    let x = hit.x + hit.w * 0.5
+    let y = hit.y + hit.h * 0.5
+    app.input(.Down { x, y })
+    assert app.chat.scene.pressed() == id && app.chat.s.tab is .None
+    app.input(.Up { x, y })
+    expect_guide_file(app.chat.s, "preview:1")
+    assert app.chat.s.active_draft is .None && app.chat.s.drafts[0].field.value() == "Review the guide"
+    assert app.requests.try_recv() is .Err
+}
+
+priv fn HistoryActions.return_to_guide_chat(mut app: HistoryActions) {
+    app.input(.Key { key: .Char { ch: '1' }, mods: ui.Mods { cmd: true } })
+    assert app.chat.s.tab is .None && app.chat.s.reader.wanted == "chat"
+    assert app.chat.s.active_draft == .Some(0) && app.chat.s.drafts[0].field.value() == "Review the guide"
+    assert app.chat.s.reader.pending && app.chat.s.reader.line == 0
+    expect_no_return_actions(app.chat.s)
+}
+
+priv fn HistoryActions.receive_guide_tail(mut app: HistoryActions) {
+    assert app.requests.try_recv() is .Ok(route) && route == "chat"
+    app.receive(Reply {
+        route: "chat", ok: true, history_key: "history-a", history_first: 51, before: "51", cursor: 78
+        ticket: "fresh-send", lines: [Line { position: 51, message: "item-51", user: false, text: "Guide updated." }]
+    })
+    let .Some(page) = app.chat.s.reader.reply else { assert false; return }
+    assert page.before == "50" && page.lines.len() == 2 && page.lines[0].position == 50
+    assert page.lines[1].text == "Guide updated." && page.cursor == 78
+    assert composer_ticket(app.chat.s) == "fresh-send" && app.requests.try_recv() is .Err
+}

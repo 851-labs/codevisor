@@ -15,6 +15,7 @@ struct Reader {
     earlier: str = ""
     earlier_error: bool = false
     prepended: bool = false
+    history_cursor: u64 = 0
     rechecks: u64 = 0
     stale_reads: u64 = 0
     reply: Option<Reply> = .None
@@ -57,6 +58,8 @@ fn request(mut s: State) {
     s.reader.earlier = ""
     s.reader.earlier_error = false
     s.reader.prepended = false
+    s.histories.remember(mut s.reader)
+    s.reader.history_cursor = 0
     s.reader.refresh = false
     s.reader.rechecks = 0
     s.reader.stale_reads = 0
@@ -98,11 +101,18 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
                 r.superseded = false
                 return
             }
-            if !r.superseded {
+            if !r.superseded && !r.earlier.is_empty() && r.reply is .Some(loaded) && !loaded.history_key.is_empty() {
+                receive_earlier(mut r, move reply)
+            } else if !r.superseded {
                 if r.raster { r.photo = FileImage {} }
                 let keep = !r.raster && r.reply is .Some(old) && old.ok && old.route == r.target() &&
-                    (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor)
-                if keep && reply.ok && reply.route == r.target() { reconcile_ticket(mut r, reply) }
+                    (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor || r.history_cursor > reply.cursor)
+                if keep && reply.route == r.target() {
+                    if !reply.ok && reply.history_floor > 0 {
+                        r.history_cursor = std.num.max(r.history_cursor, reply.history_floor)
+                    }
+                    if reply.ok || reply.history_floor > 0 { reconcile_ticket(mut r, reply) }
+                }
                 if !r.earlier.is_empty() {
                     r.earlier_error = keep || !reply.ok || reply.route != r.target() || reply.before == r.earlier
                     r.prepended = !r.earlier_error
@@ -111,7 +121,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
                 }
                 r.stale_reads = if keep { std.num.min(160u64, r.stale_reads + 1) } else { 0u64 }
                 if !keep && reply.route == r.target() && (!r.raster || (reply.ok && valid_picture(reply.picture))) {
-                    r.reply = .Some(move reply)
+                    replace_chat_page(mut r, move reply)
                 } else if !keep {
                     r.reply = .Some(Reply { route: r.target().to_owned(), ok: false })
                 }
@@ -121,7 +131,9 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
     if !r.pending && !r.target().is_empty() && (r.reply is .None || r.refresh) {
         r.refresh = false
         let query = if r.raster { "@workspace-picture:${r.target()}" }
-            else if r.earlier.is_empty() { r.target().to_owned() } else { "${r.target()}:${r.earlier}" }
+            else if r.earlier.is_empty() { r.target().to_owned() }
+            else if r.reply is .Some(page) && !page.history_key.is_empty() { "history:${r.target()}:${r.earlier}" }
+            else { "${r.target()}:${r.earlier}" }
         r.pending = requests.try_send(move query) is .Ok
         if !r.pending && !r.earlier.is_empty() {
             r.earlier_error = true

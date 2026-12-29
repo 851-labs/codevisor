@@ -1,6 +1,6 @@
 import { detailKey } from "./activity.mjs"
 import { sessionOptions } from "./conversation-model.mjs"
-import { publicSource } from "./conversation-visibility.mjs"
+import { completeResource, publicSource } from "./conversation-visibility.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
@@ -20,17 +20,26 @@ const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 const sessionFields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
 const archiveFields = ["archivedAt", "agentSessionId", "harnessId", "harnessAccountId", "origin"]
 
-export function conversation(expected, page, { streaming = false, reserved = 0 } = {}) {
+export function conversation(
+  expected,
+  page,
+  { streaming = false, reserved = 0, positions = false } = {}
+) {
   const session = verifiedSession(expected, page)
   if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
 
   const answer = streamingAnswer(page, streaming)
-  const { rows, truncated } = settledRows(page, "live", answer, reserved)
+  const { rows, truncated, start } = settledRows(page, "live", answer, reserved, positions)
   bindQuotes(rows)
   const lines = rows.map(({ line }) => line)
   if (answer) lines.push(answer.line)
   const reply = { route: session.id, ok: true, lines, ...sessionOptions(page) }
   if (truncated) reply.truncated = true
+  if (positions) {
+    if (answer) answer.line.position = page.items.at(-1).sequence
+    reply.history_first = page.items[start].sequence
+    reply.before = start > 0 || page.hasMore ? String(reply.history_first) : ""
+  }
   return reply
 }
 
@@ -100,7 +109,7 @@ function hasHiddenPrefix(text, minimum = 0) {
   )
 }
 
-function settledRows(page, mode, answer, reserved = 0) {
+function settledRows(page, mode, answer, reserved = 0, positions = false) {
   const rows = []
   let truncated = false
   let budget = textBudget - (answer?.bytes ?? 0)
@@ -109,25 +118,32 @@ function settledRows(page, mode, answer, reserved = 0) {
   if (answer) available -= wireSize(answer.line)
 
   const first = Math.max(0, page.items.length - messageLimit)
+  let start = first
   for (let index = page.items.length - 1; index >= first; index--) {
     const item = page.items[index]
     if (item.isGenerating !== false) continue
-    const prompt = displayedMessage(page, index, mode, budget)
+    const prompt = displayedMessage(page, index, mode, budget, positions)
     if (!prompt) continue
     const row = messageRow(item, prompt, mode)
     if (!row) continue
 
+    if (positions) row.line.position = item.sequence
     budget -= Buffer.byteLength(row.line.text)
     available -= wireSize(row.line)
     if (!row.line.user && row.line.text.includes("](")) links = fileLinkReserve
-    if (budget < 0 || available < links) {
-      truncated = true
+    if (
+      budget < 0 ||
+      available < links ||
+      (positions && prompt.clipped && (rows.length || answer))
+    ) {
+      if (positions) start = index + 1
+      else truncated = true
       break
     }
     rows.push(row)
     if (prompt.clipped) truncated = true
   }
-  return { rows: rows.toReversed(), truncated }
+  return { rows: rows.toReversed(), truncated, start }
 }
 
 function wireSize(value) {
@@ -156,7 +172,7 @@ function addLiveFields(line, item, files) {
   if (detail) line.detail = detail
 }
 
-function displayedMessage(page, index, mode, budget = messageBytes) {
+function displayedMessage(page, index, mode, budget = messageBytes, positions = false) {
   const item = page.items[index]
   if (!readable(item)) return undefined
 
@@ -165,7 +181,8 @@ function displayedMessage(page, index, mode, budget = messageBytes) {
   if (extended && item.role !== "assistant") return undefined
   if (extended && item.isGenerating && !completeStream(page, item, bytes)) return undefined
   if (!publicSnapshot(page, index)) return undefined
-  if (item.role === "user") return userPrompt(item.text, mode === "archive")
+  if (item.role === "user")
+    return userPrompt(item.text, mode === "archive", positions && mode === "live")
 
   return displayedAnswer(item.text, bytes, mode, budget)
 }
@@ -206,9 +223,9 @@ export function queueText(row) {
   return item.text
 }
 
-function userPrompt(text, inert) {
+function userPrompt(text, inert, history = false) {
   if (inert && ambiguousLinks(text, true)) return undefined
-  const prompt = quotedPrompt(text, inert ? linkLabels : (value) => value)
+  const prompt = quotedPrompt(text, inert ? linkLabels : (value) => value, { history })
   if (!prompt || hiddenAnswer(prompt.text, settledPrefix)) return undefined
   if (inert && prompt.text.includes("](")) return undefined
   return prompt
@@ -300,7 +317,7 @@ function readable(item) {
   return completeResource(item)
 }
 
-function publicSnapshot(page, index) {
+export function publicSnapshot(page, index) {
   if (page.session.isBot || page.session.latestBotMessage != null || !publicSource(page))
     return false
   const copies = page.conversation
@@ -320,31 +337,6 @@ function sameSnapshot(item, copy) {
   if (copy.role !== item.role || copy.isGenerating !== item.isGenerating) return false
   if (copy.phase != null && copy.phase !== item.phase) return false
   return copy.text === item.text
-}
-
-function completeResource(item) {
-  const resource = item.textResource
-  if (resource == null) return true
-  if (!publicSource(resource, item.role) || !isTextKey(resource.entryKey, item.messageId))
-    return false
-  if (typeof item.id !== "string" || !item.id || resource.itemId !== item.id) return false
-  if (!Array.isArray(resource.fields) || resource.fields.length !== 1) return false
-
-  const [field] = resource.fields
-  return (
-    publicSource(field, item.role) &&
-    field.name === "text" &&
-    field.encoding === "text" &&
-    field.sizeBytes === item.text.length * 2 &&
-    (item.textRevision == null || field.revision === item.textRevision) &&
-    (item.textGeneration == null || field.generation === item.textGeneration)
-  )
-}
-
-function isTextKey(key, messageId) {
-  if (typeof key !== "string" || !/^(?:message::.+|imported-text|text:\d+)$/.test(key)) return false
-  if (messageId == null || !key.startsWith("message::")) return true
-  return typeof messageId === "string" && key === "message::" + messageId
 }
 
 function bindQuotes(rows) {

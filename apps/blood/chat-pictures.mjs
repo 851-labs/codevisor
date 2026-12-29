@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { conversation } from "./conversation.mjs"
+import { isMessageUuid } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
 import { decodeThumbnail } from "./staging.mjs"
 import { thumbnailTokens } from "./transcript-thumbnails.mjs"
@@ -9,11 +10,12 @@ import { thumbnailTokens } from "./transcript-thumbnails.mjs"
 const maxBytes = 32 * 1024 * 1024
 const thumbnailBytes = 4 * 1024 * 1024
 const thumbnailTimeoutMs = 1500
+const historyHandleLimit = 1024
 const types = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
 
 export class ChatPictures {
-  #handles = new Map()
-  #thumbnails = new Set()
+  #views = []
+  #recent = new Map()
   #inspect
   #download
   #verify
@@ -25,21 +27,39 @@ export class ChatPictures {
   }
 
   offer(expected, page, reply) {
-    const previous = new Map()
-    for (const handle of this.#handles.values()) previous.set(handle.key, handle)
-    this.#handles.clear()
-    this.#thumbnails.clear()
-    if (!displayedChat(expected, reply)) return
+    if (!displayedChat(expected, reply)) {
+      this.#recent.delete(expected?.id)
+      this.#views = this.#views.filter((view) => otherPane(view, expected))
+      return
+    }
 
     const tab = Object.freeze({ ...expected })
-    for (const [key, { file, identity }] of pictures(tab, page, reply)) {
-      let handle = previous.get(key)
-      if (!isDeepStrictEqual(handle?.identity, identity))
-        handle = { key, identity, token: randomUUID() }
-      this.#handles.set(handle.token, handle)
-      file.preview = handle.token
+    const history = historyRange(reply)
+    const active = this.#views.find((view) => isDeepStrictEqual(view.tab, tab))
+    const previous = active ?? this.#saved(tab, history)
+    if (staleHistory(previous, history)) return
+
+    const peer = this.#views.find((view) => otherPane(view, tab))
+    this.#views = peer ? [peer] : []
+    this.#recent.delete(tab.id)
+    if (history === null) return
+
+    const retained = previous?.history?.key === history?.key ? previous : undefined
+    const view = pictureView(tab, page, reply, history, retained)
+    this.#views.unshift(view)
+    if (history && view.handles.size) {
+      this.#recent.set(tab.id, view)
+      if (this.#recent.size > 16) this.#recent.delete(this.#recent.keys().next().value)
     }
-    this.#thumbnails = thumbnailTokens(reply)
+  }
+
+  #saved(tab, history) {
+    const saved = this.#recent.get(tab.id)
+    if (!history || saved?.history.key !== history.key || !isDeepStrictEqual(saved.tab, tab))
+      return undefined
+    const handles = new Map()
+    for (const [token, handle] of saved.handles) handles.set(token, { ...handle })
+    return { ...saved, handles }
   }
 
   read(token) {
@@ -50,28 +70,50 @@ export class ChatPictures {
     return this.#read(token, "thumbnail")
   }
 
+  async #revalidate(handle, requireCurrent) {
+    const { expected } = handle.identity
+    const { locator } = handle
+    requireCurrent(await this.#verify())
+    let page
+    if (locator) page = await this.#inspect(expected, locator)
+    else page = await this.#inspect(expected)
+    requireCurrent()
+    const view = requireCurrent(await this.#verify())
+
+    if (locator && !currentCursor(page, view.history.cursor)) throw unavailable()
+    try {
+      if (locator && !locatedItem(page, locator)) throw unavailable()
+      const reply = conversation(expected, page)
+      const fresh = pictures(expected, uniqueItems(page.items), reply).get(handle.key)
+      if (!isDeepStrictEqual(fresh?.identity, handle.identity)) throw unavailable()
+    } catch {
+      if (locator) {
+        view.handles.delete(handle.token)
+        view.thumbnails.delete(handle.token)
+      }
+      throw unavailable()
+    }
+  }
+
   async #read(token, kind) {
-    const handle = this.#handles.get(token)
+    const current = () => this.#views.find((view) => view.handles.has(token))
+    const handle = current()?.handles.get(token)
     if (!handle) throw unavailable()
-    const { expected, fileId, sizeBytes } = handle.identity
+    const { fileId, sizeBytes } = handle.identity
     const thumbnail = kind === "thumbnail"
     if (thumbnail && sizeBytes > thumbnailBytes) throw unavailable()
 
     const requireCurrent = (verified) => {
-      if (verified === false || this.#handles.get(token) !== handle) throw unavailable()
-      if (thumbnail && !this.#thumbnails.has(token)) throw unavailable()
+      const view = current()
+      if (verified === false || view?.handles.get(token) !== handle) throw unavailable()
+      if (thumbnail && !view.thumbnails.has(token)) throw unavailable()
+      return view
     }
 
     try {
       requireCurrent()
-      requireCurrent(await this.#verify())
-      const page = await this.#inspect(expected)
+      await this.#revalidate(handle, requireCurrent)
       requireCurrent()
-      requireCurrent(await this.#verify())
-
-      const reply = conversation(expected, page)
-      const fresh = pictures(expected, page, reply).get(handle.key)
-      if (!isDeepStrictEqual(fresh?.identity, handle.identity)) throw unavailable()
 
       let deadline
       if (thumbnail) deadline = AbortSignal.timeout(thumbnailTimeoutMs)
@@ -104,6 +146,108 @@ function displayedChat(expected, reply) {
   )
 }
 
+function staleHistory(previous, history) {
+  return history && previous?.history && history.cursor < previous.history.cursor
+}
+
+function otherPane(view, tab) {
+  if (!view.history || !validId(tab?.id) || view.tab.id === tab.id) return false
+  return view.tab.workspaceId === tab.workspaceId && view.tab.pane !== tab.pane
+}
+
+function historyRange(reply) {
+  const { history_key: key, history_first: first, history_request: request, cursor = 0 } = reply
+  if (typeof key !== "string") return undefined
+  if (!Number.isSafeInteger(first) || first < 0) return null
+  if (!Number.isSafeInteger(cursor) || cursor < 0) return null
+
+  let until = Number.MAX_SAFE_INTEGER
+  if (request !== undefined && request !== "") {
+    if (typeof request !== "string") return null
+    until = Number(request)
+    if (!Number.isSafeInteger(until) || String(until) !== request || until <= first) return null
+  }
+  return { key, first, until, cursor }
+}
+
+function currentCursor(page, cursor) {
+  if (page?.eventCursor === undefined) return true
+  return Number.isSafeInteger(page.eventCursor) && page.eventCursor >= cursor
+}
+
+function locatedItem(page, locator) {
+  if (page?.items?.length !== 1) return false
+  const [item] = page.items
+  return item?.id === locator.id && item.sequence === locator.sequence
+}
+
+function inRange(sequence, history) {
+  return sequence >= history.first && sequence < history.until
+}
+
+function pictureView(tab, page, reply, history, previous) {
+  const items = uniqueItems(page.items)
+  const offered = pictures(tab, items, reply, history)
+  const handles = mergeHandles(previous, items, history, offered, page)
+  if (!history) return { tab, handles, thumbnails: thumbnailTokens(reply) }
+
+  const thumbnails = historyThumbnails(reply, handles)
+  for (const token of handles.keys()) {
+    if (handles.size <= historyHandleLimit) break
+    if (!thumbnails.has(token)) handles.delete(token)
+  }
+  return { tab, history, handles, thumbnails }
+}
+
+function outsideWindow(handle, item, page) {
+  const { locator, identity, key } = handle
+  if (!item || item.sequence !== locator.sequence || item.revision !== identity.revision)
+    return false
+  const copy = { ...page, items: [item] }
+  if (page.conversation !== undefined) {
+    if (!Array.isArray(page.conversation) || page.conversation.length !== page.items.length)
+      return false
+    if (page.conversation.filter((row) => row?.id === locator.id).length !== 1) return false
+    copy.conversation = [page.conversation[page.items.indexOf(item)]]
+  }
+  const reply = conversation(identity.expected, copy)
+  const fresh = pictures(identity.expected, uniqueItems(copy.items), reply).get(key)
+  return isDeepStrictEqual(fresh?.identity, identity)
+}
+
+function mergeHandles(previous, items, history, offered, page) {
+  const handles = new Map()
+  const prior = new Map()
+  for (const handle of previous?.handles.values() ?? []) {
+    prior.set(handle.key, handle)
+    if (!history || inRange(handle.locator.sequence, history)) continue
+    const id = handle.locator.id
+    if (!items.has(id) || outsideWindow(handle, items.get(id), page))
+      handles.set(handle.token, handle)
+  }
+
+  for (const [key, { file, identity, locator }] of offered) {
+    let handle = prior.get(key)
+    if (!unchanged(handle, identity, locator))
+      handle = { key, identity, locator, token: randomUUID() }
+    handles.set(handle.token, handle)
+    file.preview = handle.token
+  }
+  return handles
+}
+
+function unchanged(handle, identity, locator) {
+  if (!handle || !isDeepStrictEqual(handle.locator, locator)) return false
+  return isDeepStrictEqual(handle.identity, identity)
+}
+
+function historyThumbnails(reply, handles) {
+  const files = Array.from(handles.values())
+    .toSorted((a, b) => a.locator.sequence - b.locator.sequence)
+    .map(({ token }) => ({ image: true, preview: token }))
+  return thumbnailTokens({ ...reply, lines: [{ user: true, files }] })
+}
+
 function uniqueItems(items) {
   const result = new Map()
   for (const item of items) {
@@ -114,14 +258,21 @@ function uniqueItems(items) {
   return result
 }
 
-function pictures(expected, page, reply) {
-  const items = uniqueItems(page.items)
+function pictures(expected, items, reply, history) {
   const result = new Map()
   for (const line of reply.lines) {
     if (!line.user || !line.message || !line.files?.length) continue
     const item = items.get(line.message)
     if (item?.id !== line.message) continue
     if (!Number.isSafeInteger(item.revision) || item.revision < 0) continue
+
+    let locator
+    if (history) {
+      if (!isMessageUuid(item.id)) continue
+      if (!Number.isSafeInteger(item.sequence) || item.sequence !== line.position) continue
+      if (!inRange(item.sequence, history)) continue
+      locator = Object.freeze({ id: item.id, sequence: item.sequence, historyKey: history.key })
+    }
 
     for (const [index, file] of line.files.entries()) {
       const ref = item.attachments?.[index]
@@ -136,7 +287,7 @@ function pictures(expected, page, reply) {
         sizeBytes,
         kind
       }
-      result.set(item.id + ":" + fileId, { identity, file })
+      result.set(item.id + ":" + fileId, { identity, file, locator })
     }
   }
   return result

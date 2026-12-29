@@ -157,7 +157,7 @@ priv fn Sending.destination(send: Sending, s: State) -> Option<LandingRow> {
         confirmed = .Some(j)
     }
     if confirmed is .Some(index) {
-        let row = port.index(index)
+        let row = port.index(reply.lines[index].slot(index))
         let id = if send.files.is_empty() { row } else { row.child("user") }
         return .Some(LandingRow { id, port, confirmed })
     }

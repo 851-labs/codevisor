@@ -1,0 +1,112 @@
+namespace codevisor
+
+fn bind_history_quotes(mut reply: Reply) {
+    if !supports_history_quotes(reply) || !reply.lines.any({ line => !line.quotes.is_empty() }) { return }
+
+    let sources = history_quote_index(reply)
+    for row in 0..reply.lines.len() {
+        if reply.lines[row].quotes.is_empty() { continue }
+        let eligible = sources.prompt(reply.lines, row)
+        for index in 0..reply.lines[row].quotes.len() {
+            let source = ""
+            if eligible && sources.resolve(reply.lines, row, reply.lines[row].quotes[index]) is .Some(i) {
+                source = reply.lines[i].message.clone()
+            }
+            bind_history_mark(mut reply.lines[row].quotes[index], move source)
+        }
+    }
+}
+
+fn current_history_quote(reply: Reply, row: u64, index: u64, target: u64) -> bool {
+    if !supports_history_quotes(reply) || row >= reply.lines.len() || index >= reply.lines[row].quotes.len() { return false }
+    let sources = history_quote_index(reply)
+    if !sources.prompt(reply.lines, row) { return false }
+    sources.resolve(reply.lines, row, reply.lines[row].quotes[index]) == .Some(target)
+}
+
+priv fn bind_history_mark(mut mark: QuoteMark, move source: str) {
+    if mark.source == source && (!source.is_empty() || mark.excerpt.is_empty()) { return }
+    mark.source = move source
+    mark.excerpt = ""
+    mark.truncated = true
+}
+
+priv fn supports_history_quotes(reply: Reply) -> bool {
+    if !reply.ok || reply.history_key.is_empty() || reply.archived || !reply.bot_scope.is_empty() { return false }
+    if reply.route.is_empty() || reply.route.len() > 128 { return false }
+    for i in 0..reply.route.len() {
+        let c = reply.route.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' { return false }
+    }
+    true
+}
+
+priv fn settled_quote_line(line: Line) -> bool {
+    if line.notice || line.streaming || !picture_key(line.message) { return false }
+    if !line.marker.is_empty() || !line.thread.is_empty() || !line.stamp.is_empty() { return false }
+    if !line.author.is_empty() || !line.party.is_empty() { return false }
+    !std.text.trim(line.text).is_empty() || (line.user && !line.files.is_empty()) || (!line.user && !line.apps.is_empty())
+}
+
+priv struct HistoryQuoteIndex {
+    buckets: Vec<Vec<u64>>
+    ordered: bool = true
+}
+
+priv fn history_quote_index(reply: Reply) -> HistoryQuoteIndex {
+    let n = reply.lines.len()
+    let buckets = Vec.with_capacity<Vec<u64>>(n)
+    for _ in 0..n { buckets.push([]) }
+    let index = HistoryQuoteIndex { buckets: move buckets }
+    for i in 0..n {
+        let line = reply.lines[i]
+        if line.position < reply.history_first || (i > 0 && line.position <= reply.lines[i - 1].position) {
+            index.ordered = false
+            break
+        }
+        let message = index.slot(line.message)
+        index.buckets[message].push(i)
+        if !line.user || line.outgoing.is_empty() { continue }
+        let outgoing = index.slot(line.outgoing)
+        if outgoing != message { index.buckets[outgoing].push(i) }
+    }
+    move index
+}
+
+priv fn HistoryQuoteIndex.slot(index: HistoryQuoteIndex, key: str) -> u64 {
+    ui.Stamp.stamp(key) % index.buckets.len()
+}
+
+priv fn HistoryQuoteIndex.unique(index: HistoryQuoteIndex, lines: Vec<Line>, row: u64) -> bool {
+    let id = lines[row].message
+    for i in index.buckets[index.slot(id)] {
+        if i != row && lines[i].message == id { return false }
+    }
+    true
+}
+
+priv fn HistoryQuoteIndex.prompt(index: HistoryQuoteIndex, lines: Vec<Line>, row: u64) -> bool {
+    let line = lines[row]
+    index.ordered && line.user && line.quotes.len() <= 16 && valid_marks(line) &&
+        settled_quote_line(line) && index.unique(lines, row)
+}
+
+priv fn HistoryQuoteIndex.resolve(index: HistoryQuoteIndex, lines: Vec<Line>, row: u64, mark: QuoteMark) -> Option<u64> {
+    let id = if mark.target.is_empty() { mark.source } else { mark.target }
+    if !picture_key(id) { return .None }
+
+    let found: Option<u64> = .None
+    for i in index.buckets[index.slot(id)] {
+        if i >= row { break }
+        if !quote_refers_to(mark, lines[i]) || !settled_quote_line(lines[i]) { continue }
+        if found is .Some || !index.unique(lines, i) { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+priv fn quote_refers_to(mark: QuoteMark, line: Line) -> bool {
+    if mark.target.is_empty() { return mark.role.is_empty() && mark.source == line.message }
+    if mark.role == "user" { return line.user && (line.message == mark.target || line.outgoing == mark.target) }
+    mark.role == "assistant" && !line.user && line.message == mark.target
+}

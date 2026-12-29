@@ -1,0 +1,253 @@
+import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+
+import { activityTarget } from "./activity.mjs"
+import { publicSource } from "./conversation-visibility.mjs"
+import { conversation, publicSnapshot, verifiedSession } from "./conversation.mjs"
+import { validHistory } from "./delivery-echo.mjs"
+import { isMessageUuid } from "./quote-tags.mjs"
+import { validId } from "./records.mjs"
+
+const pageSize = 16
+
+export function historyRoute(route) {
+  if (!route.startsWith("history:")) return undefined
+  const [, id, before, ...extra] = route.split(":")
+  if (extra.length || !validId(id) || !/^[1-9]\d{0,15}$/.test(before)) return undefined
+  if (!Number.isSafeInteger(Number(before))) return undefined
+  return { id, before }
+}
+
+function changed() {
+  return new Error("Earlier messages are no longer available")
+}
+
+function canonicalItem(id) {
+  return isMessageUuid(id) ? id.toLowerCase() : id
+}
+
+function validWindow(id, page, cursor, before) {
+  if (!validHistory(page, id, cursor, before ?? Infinity)) return false
+  if (!publicSource(page) || page.hasNewer !== (before !== undefined)) return false
+  if (page.items.length > pageSize) return false
+  if (page.nextAfter !== "after:" + page.items.at(-1).sequence) return false
+  if (page.hasMore === true) {
+    if (page.items[0].sequence <= 0 || page.nextBefore !== String(page.items[0].sequence))
+      return false
+  } else if (page.hasMore !== false || page.nextBefore !== undefined) return false
+  const ids = new Set()
+  for (const row of page.items) {
+    if (typeof row.id !== "string" || !row.id.trim() || row.id.length > 8192) return false
+    const key = canonicalItem(row.id)
+    if (ids.has(key) || typeof row.isGenerating !== "boolean") return false
+    ids.add(key)
+  }
+  return true
+}
+
+function agreesWithTail(item, detail) {
+  if (item.sequence < detail.items[0].sequence) return true
+  const index = detail.items.findIndex((entry) => entry.sequence === item.sequence)
+  return index >= 0 && isDeepStrictEqual(detail.items[index], item) && publicSnapshot(detail, index)
+}
+
+function owner(expected, page) {
+  const session = verifiedSession(expected, page)
+  if (session.archivedAt || session.isArchived || session.isBot || session.latestBotMessage != null)
+    throw changed()
+  return {
+    route: { ...expected },
+    agent: session.agentSessionId,
+    harness: session.harnessId,
+    account: session.harnessAccountId,
+    checkout: session.checkoutId,
+    folder: session.cwd
+  }
+}
+
+function stamp(item) {
+  return [item.id, item.role, item.createdAt]
+}
+
+function matches(state, identity, page, retained = 0) {
+  if (!state || !isDeepStrictEqual(state.owner, identity)) return false
+  let overlap = false
+  for (const item of page.items) {
+    const known = state.items.get(item.sequence)
+    if (known) {
+      if (!isDeepStrictEqual(known, stamp(item))) return false
+      if (item.sequence >= state.tail && item.sequence >= retained) overlap = true
+    }
+  }
+  return overlap
+}
+
+function record(state, source, reply) {
+  for (const item of source.items) {
+    if (item.sequence < reply.history_first) continue
+    const id = canonicalItem(item.id)
+    if (state.ids.has(id) && state.ids.get(id) !== item.sequence) throw changed()
+    const known = state.items.get(item.sequence)
+    if (known && !isDeepStrictEqual(known, stamp(item))) throw changed()
+  }
+  for (const item of source.items) {
+    if (item.sequence < reply.history_first) continue
+    state.ids.set(canonicalItem(item.id), item.sequence)
+    state.items.set(item.sequence, stamp(item))
+    state.activity.delete(item.id)
+  }
+  for (const line of reply.lines) {
+    if (!line.detail) continue
+    const { id, revision } = activityTarget(line.detail)
+    state.activity.set(id, { sequence: line.position, revision })
+  }
+  if (reply.before) state.cursors.add(reply.before)
+  state.cursor = source.eventCursor
+  reply.history_key = state.key
+  reply.history_last = source.items.at(-1).sequence
+}
+
+export class ChatHistory {
+  #read
+  #inspect
+  #sessions = new WeakMap()
+
+  constructor(read, inspect) {
+    this.#inspect = inspect
+    this.#read = read
+  }
+
+  aheadOf(route, page) {
+    const minimum = this.#sessions.get(route)?.cursor ?? 0
+    return !Number.isSafeInteger(page.eventCursor) || page.eventCursor < minimum ? minimum : 0
+  }
+
+  eligible(route, page) {
+    return validWindow(route.id, page, 0)
+  }
+
+  latest(route, page, reply) {
+    if (this.aheadOf(route, page)) throw changed()
+    if (reply.history_first === undefined) {
+      this.#sessions.delete(route)
+      return
+    }
+    const identity = owner(route, page)
+    let state = this.#sessions.get(route)
+    if (!matches(state, identity, page, reply.history_first)) {
+      state = {
+        key: randomUUID(),
+        owner: identity,
+        ids: new Map(),
+        items: new Map(),
+        activity: new Map(),
+        cursors: new Set(),
+        cursor: page.eventCursor
+      }
+      this.#sessions.set(route, state)
+    }
+    record(state, page, reply)
+    state.tail = reply.history_first
+  }
+
+  #check(route, detail, state, cursor) {
+    if (
+      state !== this.#sessions.get(route) ||
+      !validWindow(route.id, detail, 0) ||
+      detail.eventCursor < Math.max(state.cursor, cursor) ||
+      !matches(state, owner(route, detail), detail)
+    )
+      throw changed()
+  }
+
+  async #older(route, state, detail, limit, before) {
+    this.#check(route, detail, state, 0)
+    const page = await this.#read(
+      "sessions/" + route.id + "/transcript?limit=" + limit + "&before=" + before
+    )
+    if (
+      !validWindow(route.id, page, Math.max(state.cursor, detail.eventCursor), before) ||
+      page.items.length > limit ||
+      page.session !== undefined ||
+      page.conversation !== undefined
+    )
+      throw changed()
+    const current = await this.#inspect(route)
+    this.#check(route, current, state, page.eventCursor)
+    const items = page.items.map((item) =>
+      agreesWithTail(item, detail) && agreesWithTail(item, current)
+        ? item
+        : { ...item, hidden: true }
+    )
+    return { ...page, items, session: current.session }
+  }
+
+  async locate(route, detail, { historyKey, sequence, id }) {
+    const state = this.#sessions.get(route)
+    if (!state || state.key !== historyKey || state.ids.get(canonicalItem(id)) !== sequence)
+      throw changed()
+    this.#check(route, detail, state, 0)
+    const known = state.items.get(sequence)
+    if (known?.[0] !== id) throw changed()
+    if (sequence >= detail.items[0].sequence) {
+      const index = detail.items.findIndex((item) => item.sequence === sequence)
+      const current = detail.items[index]
+      if (!current || !isDeepStrictEqual(stamp(current), known)) throw changed()
+      if (detail.conversation !== undefined) {
+        if (
+          !Array.isArray(detail.conversation) ||
+          detail.items.length !== detail.conversation.length ||
+          detail.conversation.filter((item) => item?.id === id).length !== 1
+        )
+          throw changed()
+        return { ...detail, items: [current], conversation: [detail.conversation[index]] }
+      }
+      return { ...detail, items: [current] }
+    }
+    const page = await this.#older(route, state, detail, 1, sequence + 1)
+    const item = page.items[0]
+    if (item.sequence !== sequence || !isDeepStrictEqual(stamp(item), known)) throw changed()
+    return page
+  }
+
+  async picture(expected, locator, routes) {
+    const page = await this.#inspect(expected)
+    if (!locator) return page
+    const route = routes.get(expected.id)
+    if (!isDeepStrictEqual(expected, route)) throw changed()
+    return this.locate(route, page, locator)
+  }
+
+  async activity(route, detail, key) {
+    const state = this.#sessions.get(route)
+    if (!state) return conversation(route, detail)
+    const { id, revision } = activityTarget(key)
+    const ref = state.activity.get(id)
+    if (!ref || ref.revision !== revision) throw changed()
+    const page = await this.locate(route, detail, {
+      historyKey: state.key,
+      id,
+      sequence: ref.sequence
+    })
+    return conversation(route, page)
+  }
+
+  async earlier(route, detail, before) {
+    const state = this.#sessions.get(route)
+    if (!state?.cursors.has(before)) throw changed()
+    const source = await this.#older(route, state, detail, pageSize, Number(before))
+    const view = conversation(route, source, { positions: true })
+    const reply = {
+      route: route.id,
+      ok: true,
+      cursor: source.eventCursor,
+      history_request: before,
+      history_first: view.history_first,
+      before: view.before,
+      lines: view.lines
+    }
+    if (view.truncated) reply.truncated = true
+    record(state, source, reply)
+    return { source, reply }
+  }
+}

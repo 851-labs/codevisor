@@ -1,13 +1,13 @@
 namespace codevisor
 
-priv struct ChromeTest {
+struct ChromeTest {
     s: State
     scene: ui.Scene<Msg> = ui.Scene.new<Msg>(820.0, 620.0)
     r: Reading = Reading {}
     host: ui.FakeShell = ui.FakeShell {}
 }
 
-priv fn ChromeTest.draw_page(mut app: ChromeTest) {
+fn ChromeTest.draw_page(mut app: ChromeTest) {
     app.scene.invalidate()
     let _ = app.scene.step_with(app.s, mut app.host, ui.OutlineText {}, draw)
     if follow_history(mut app.r, mut app.s, mut app.scene) {
@@ -15,7 +15,7 @@ priv fn ChromeTest.draw_page(mut app: ChromeTest) {
     }
 }
 
-priv fn ChromeTest.bounds(app: ChromeTest, id: ui.Id) -> ui.Rect {
+fn ChromeTest.bounds(app: ChromeTest, id: ui.Id) -> ui.Rect {
     let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
     rect
 }

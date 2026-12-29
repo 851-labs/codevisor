@@ -1,0 +1,379 @@
+namespace codevisor
+
+priv struct HistoryReturn {
+    chat: ChromeTest
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+@derive(Copy) priv struct QuestionPosition {
+    scroll: f32
+    top: f32
+}
+
+test "Back restores the earlier question at its reading position after a fresh split or unsplit chat load" {
+    for split in [false, true] {
+        let app = history_return_client(split)
+        defer close_history_return(move app)
+        app.load_history(preview_in_progress())
+        let position = app.read_earlier_question()
+        app.leave_and_return()
+
+        let fresh = return_window(52, 81)
+        fresh.ticket = "fresh-send"
+        fresh.lines[13].text = "The preview is ready."
+        fresh.lines[14].text = "Pin it."
+        fresh.lines[15].text = "I pinned it."
+        app.receive("chat", move fresh)
+        expect_returned_history(app.chat, position)
+
+        if split {
+            app.receive("file:notes", versioned_reply("Notes"))
+            assert app.chat.s.split is .Some(pair) && ready_pane(pair.peer)
+            expect_returned_position(app.chat, position)
+        }
+        assert app.requests.try_recv() is .Err
+    }
+}
+
+test "Back to a replaced chat on the same route drops the old history boundary and turn actions" {
+    let app = history_return_client(false)
+    defer close_history_return(move app)
+    app.load_history(preview_in_progress())
+    assert stop_action(app.chat.s) is .Some
+    assert app.chat.s.reader.reply is .Some(live) && queue_interactive(app.chat.s, live)
+    let _ = app.read_earlier_question()
+    app.leave_and_return()
+
+    let replacement = return_window(52, 81)
+    replacement.history_key = "history-b"
+    replacement.lines[0].text = "Review the new workspace."
+    app.receive("chat", move replacement)
+    let .Some(page) = app.chat.s.reader.reply else { assert false; return }
+    assert page.ok && page.route == "chat" && page.history_key == "history-b" && page.cursor == 81
+    assert page.before == "52" && page.history_first == 52 && page.lines.len() == 16
+    assert page.lines[0].position == 52 && page.lines[0].text == "Review the new workspace."
+    assert app.chat.scene.rect_of(earlier_question_id()) is .None
+    expect_no_return_actions(app.chat.s)
+
+    let generation = app.chat.s.generation
+    app.dispatch(.EarlierChat { generation, route: "chat", key: "history-a", before: "52" })
+    assert app.requests.try_recv() is .Err
+    app.dispatch(.EarlierChat { generation, route: "chat", key: "history-b", before: "34" })
+    assert app.requests.try_recv() is .Err
+    app.dispatch(.EarlierChat { generation, route: "chat", key: "history-b", before: "52" })
+    let earlier = return_window(36, 81)
+    earlier.history_key = "history-b"
+    earlier.history_request = "52"
+    app.receive("history:chat:52", move earlier)
+    assert app.chat.s.reader.reply is .Some(loaded) && loaded.before == "36" && loaded.lines.len() == 32
+}
+
+test "Back cannot authorize Send from a reply behind the original chat or its accepted earlier page" {
+    for cursor in [77u64, 80u64] {
+        let app = history_return_client(false)
+        defer close_history_return(move app)
+        let original = return_window(50, 77)
+        original.ticket = "old-send"
+        app.load_history(move original, cursor)
+        assert ready_prompt(app.chat.s, 0) == (cursor == 77)
+        app.leave_and_return()
+
+        let stale = return_window(52, cursor - 1)
+        stale.ticket = "stale-send"
+        app.receive("chat", move stale)
+        expect_no_return_actions(app.chat.s)
+        assert app.chat.s.reader.history_cursor == cursor
+        assert app.chat.s.reader.scheduled
+        app.dispatch(.CheckChat { generation: app.chat.s.generation })
+        let caught_up = return_window(52, cursor)
+        caught_up.ticket = "current-send"
+        app.receive("chat", move caught_up)
+        assert app.chat.s.reader.history_cursor == 0 && ready_prompt(app.chat.s, 0)
+        assert app.chat.s.reader.reply is .Some(page) && page.before == "34" && page.ticket == "current-send"
+    }
+}
+
+test "Back keeps the first visible message fixed when earlier answers reflow at a new window width" {
+    let app = history_return_client(false)
+    defer close_history_return(move app)
+    app.load_history(preview_in_progress(), 77, true)
+    let position = app.read_earlier_question()
+    app.leave_and_return()
+    app.chat.scene.input_with(mut app.chat.s, .Resize { width: 420.0, height: 620.0 }, draw, on)
+    app.receive("chat", return_window(52, 81))
+
+    let bubble = app.chat.bounds(earlier_question_id())
+    let port = return_viewport(app.chat)
+    assert std.f32.abs(bubble.y - port.y - position.top) < 0.01
+    assert app.chat.scene.scroll_of(history_id("chat")) > position.scroll + 10.0
+}
+
+priv fn history_return_client(split: bool) -> HistoryReturn {
+    let s = if split { split_composer() } else { long_chat() }
+    s.sidebar = false
+    s.drafts[0].field = Prompt.new("Can we share the preview?")
+    let other = Tab { id: "review", title: "Review" }
+    s.navigation.workspaces.push(Workspace { id: "docs", name: "Docs", project: "Garden", home: .Some(move other) })
+    request(mut s)
+    assert (split_peer(s) is .Some) == split
+    let app = HistoryReturn { chat: ChromeTest { s: move s } }
+    app.chat.scene.prefer(.Instant)
+    move app
+}
+
+priv fn close_history_return(move app: HistoryReturn) {
+    std.sync.Channel.release(move app.requests)
+    std.sync.Channel.release(move app.replies)
+}
+
+priv fn return_window(first: u64, cursor: u64) -> Reply {
+    let page = Reply {
+        route: "chat", ok: true, history_key: "history-a", cursor
+        history_first: first, before: "${first}"
+    }
+    for i in 0..16 {
+        let position = first + i
+        let user = position % 2 == 0
+        let text = if user { "Check step ${position}." } else { "Step ${position - 1} passed." }
+        page.lines.push(Line {
+            position, user, text: move text, message: "4b91b818-58bc-44fd-b2e4-bfc2e76000${position}"
+        })
+    }
+    move page
+}
+
+priv fn preview_in_progress() -> Reply {
+    let live = return_window(50, 77)
+    live.following = true
+    live.stop_ticket = "old-stop"
+    live.queue_ticket = "old-queue"
+    live.queue_action = "old-edit"
+    live.can_steer = true
+    live.queue_steering = true
+    live.prompts = [QueuedPrompt { id: "pin", text: "Pin it." }]
+    live.lines[15].text = "Starting the preview"
+    live.lines[15].streaming = true
+    move live
+}
+
+priv fn HistoryReturn.load_history(mut app: HistoryReturn, move initial: Reply, cursor: u64 = 77, wrap: bool = false) {
+    app.read(false)
+    app.receive("chat", move initial)
+    if app.chat.s.split is .Some { app.receive("file:notes", versioned_reply("Notes")) }
+    assert ready_prompt(app.chat.s, 0)
+
+    let bottom = app.chat.scene.scroll_of(history_id("chat"))
+    assert bottom > 0.0
+    app.wheel(-bottom)
+    earlier_chat_frame(mut app.chat.s, mut app.chat.scene, app.requests, app.replies, true)
+    let earlier = return_window(34, cursor)
+    earlier.history_request = "50"
+    if wrap {
+        earlier.lines[9].text = "Select the preview in the file toolbar and then wait for the page to finish loading before you change the inspector."
+    }
+    earlier.lines[14].text = "How do I open the preview?"
+    earlier.lines[15].text = "Use the toolbar."
+    app.receive("history:chat:50", move earlier)
+    assert app.chat.s.reader.reply is .Some(page) && page.before == "34" && page.lines.len() == 32
+}
+
+priv fn HistoryReturn.read(mut app: HistoryReturn, tick: bool) {
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.chat.s, app.requests, app.replies, tick, mut cmds, app.chat.scene.focused())
+    app.chat.draw_page()
+}
+
+priv fn HistoryReturn.receive(mut app: HistoryReturn, expected: str, move reply: Reply) {
+    assert app.requests.try_recv() is .Ok(query) && query == expected
+    assert app.replies.try_send(move reply) is .Ok
+    app.read(true)
+    assert app.replies.try_recv() is .Err
+}
+
+priv fn HistoryReturn.dispatch(mut app: HistoryReturn, move msg: Msg) {
+    ui.dispatch_with(mut app.chat.scene, mut app.chat.s, move msg, draw, on)
+    app.read(false)
+}
+
+priv fn HistoryReturn.press(mut app: HistoryReturn, key: ui.KeyIn, mods: ui.Mods) {
+    app.chat.scene.input_with(mut app.chat.s, .Key { key, mods }, draw, on)
+    app.read(false)
+}
+
+priv fn HistoryReturn.leave_and_return(mut app: HistoryReturn) {
+    let generation = app.chat.s.generation
+    app.press(.Down, ui.Mods { cmd: true, opt: true })
+    app.receive("review", Reply {
+        route: "review", ok: true, lines: [Line { user: false, text: "The docs are ready." }]
+    })
+    assert app.chat.s.split is .None && app.chat.s.reader.wanted == "review"
+    assert app.chat.scene.rect_of(history_id("review")) is .Some
+    assert app.chat.scene.rect_of(history_id("chat")) is .None
+
+    app.press(.Char { ch: '[' }, ui.Mods { cmd: true })
+    assert app.chat.s.generation > generation && app.chat.s.reader.wanted == "chat"
+    assert app.chat.s.reader.pending && app.chat.s.active_draft == .Some(0)
+    assert app.chat.s.drafts[0].field.value() == "Can we share the preview?"
+    expect_no_return_actions(app.chat.s)
+}
+
+priv fn earlier_question_id() -> ui.Id {
+    let slot = ui.key("4b91b818-58bc-44fd-b2e4-bfc2e7600048").index(48).bits
+    history_id("chat").index(slot).child("bubble")
+}
+
+priv fn return_viewport(chat: ChromeTest) -> ui.Rect {
+    chat_viewport(chat.s, chat.scene, chat.bounds(history_id("chat")))
+}
+
+priv fn HistoryReturn.wheel(mut app: HistoryReturn, dy: f32) {
+    let port = return_viewport(app.chat)
+    let event = ui.Input.Wheel { x: port.x + 8.0, y: port.y + port.h * 0.5, dy, precise: true }
+    app.chat.scene.input_with(mut app.chat.s, event, draw, on)
+    app.chat.draw_page()
+}
+
+priv fn HistoryReturn.read_earlier_question(mut app: HistoryReturn) -> QuestionPosition {
+    let dy = app.chat.bounds(earlier_question_id()).y - return_viewport(app.chat).y + 7.5
+    app.wheel(dy)
+    let scroll = app.chat.scene.scroll_of(history_id("chat"))
+    let bubble = app.chat.bounds(earlier_question_id())
+    let port = return_viewport(app.chat)
+    assert scroll > 0.0 && app.chat.s.jump_visible
+    assert bubble.y < port.y && bubble.bottom() > port.y
+    QuestionPosition { scroll, top: bubble.y - port.y }
+}
+
+priv fn expect_returned_position(chat: ChromeTest, position: QuestionPosition) {
+    let bubble = chat.bounds(earlier_question_id())
+    let port = return_viewport(chat)
+    assert chat.s.jump_visible && bubble.bottom() > port.y
+    assert std.f32.abs(bubble.y - port.y - position.top) < 0.01
+    assert std.f32.abs(chat.scene.scroll_of(history_id("chat")) - position.scroll) < 0.01
+}
+
+priv fn expect_returned_history(chat: ChromeTest, position: QuestionPosition) {
+    let .Some(page) = chat.s.reader.reply else { assert false; return }
+    assert page.ok && page.route == "chat" && page.history_key == "history-a" && page.cursor == 81
+    assert page.before == "34" && page.history_first == 34 && page.lines.len() == 34
+    for i in 0..page.lines.len() { assert page.lines[i].position == 34 + i }
+    assert page.lines[14].text == "How do I open the preview?" && page.lines[15].text == "Use the toolbar."
+    assert page.lines[31].text == "The preview is ready." && !page.lines[31].streaming
+    assert page.lines[32].text == "Pin it." && page.lines[33].text == "I pinned it."
+    assert page.send_ticket() == "fresh-send" && ready_prompt(chat.s, 0)
+    assert page.stop_ticket.is_empty() && page.queue_ticket.is_empty() && page.queue_action.is_empty()
+    assert !page.can_steer && !page.queue_steering && page.prompts.is_empty()
+    expect_returned_position(chat, position)
+}
+
+fn expect_no_return_actions(s: State) {
+    assert !ready_prompt(s, 0) && stop_action(s) is .None
+    if s.reader.reply is .Some(page) {
+        assert page.ticket.is_empty() && page.stop_ticket.is_empty() && page.queue_ticket.is_empty()
+        assert page.queue_action.is_empty() && !page.can_steer && !page.queue_steering
+        assert !queue_interactive(s, page)
+    }
+}
+
+test "Back after a superseded chat refresh pages before 58 to recover messages 54 through 57" {
+    let app = history_return_client(false)
+    defer close_history_return(move app)
+    app.start_gap_refresh()
+    app.supersede_gap_refresh()
+    app.receive("chat", gap_window(58, 65, 112))
+    expect_dense_history(app.chat.s.reader, "history-a", 58, 65)
+
+    let scroll = app.chat.scene.scroll_of(history_id("chat"))
+    if scroll > 0.0 { app.wheel(-scroll) }
+    earlier_chat_frame(mut app.chat.s, mut app.chat.scene, app.requests, app.replies, true)
+    let earlier = gap_window(42, 57, 112)
+    earlier.history_request = "58"
+    for position in 54..58 { earlier.lines[position - 42].text = "Recovered message ${position}." }
+    app.receive("history:chat:58", move earlier)
+
+    expect_dense_history(app.chat.s.reader, "history-a", 42, 65)
+    let .Some(page) = app.chat.s.reader.reply else { assert false; return }
+    for position in 54..58 { assert page.lines[position - 42].text == "Recovered message ${position}." }
+}
+
+test "Back keeps an accepted raw overlap when both pages filter the shared rows out of the text" {
+    let app = history_return_client(false)
+    defer close_history_return(move app)
+    app.start_gap_refresh()
+    let middle = gap_window(52, 59, 106)
+    middle.lines.truncate(4)
+    app.receive("chat", move middle)
+    assert app.chat.s.reader.reply is .Some(accepted) && accepted.history_last == 59
+
+    app.leave_and_return()
+    app.receive("chat", Reply {
+        route: "chat", ok: true, history_key: "history-a", cursor: 112
+        history_first: 58, history_last: 85, before: "58"
+        lines: [
+            Line { position: 62, user: true, text: "Can I open the preview?" },
+            Line { position: 85, user: false, text: "Open it from the toolbar." }
+        ]
+    })
+
+    let .Some(page) = app.chat.s.reader.reply else { assert false; return }
+    assert page.history_key == "history-a" && page.history_first == 46 && page.before == "46" && page.history_last == 85
+    assert page.lines.len() == 12
+    for i in 0..10 { assert page.lines[i].position == 46 + i }
+    assert page.lines[10].position == 62 && page.lines[11].position == 85
+}
+
+test "Back replaces the shared edge once and keeps the prefix only under the same history key" {
+    for key in ["history-a", "history-b"] {
+        let app = history_return_client(false)
+        defer close_history_return(move app)
+        app.start_gap_refresh()
+        app.supersede_gap_refresh()
+        let fresh = gap_window(53, 65, 112)
+        fresh.history_key = key.clone()
+        fresh.lines[0].text = "The preview is ready."
+        app.receive("chat", move fresh)
+
+        let first = if key == "history-a" { 46u64 } else { 53u64 }
+        expect_dense_history(app.chat.s.reader, key, first, 65)
+        let .Some(page) = app.chat.s.reader.reply else { assert false; return }
+        assert page.lines[53 - first].text == "The preview is ready."
+    }
+}
+
+priv fn gap_window(first: u64, last: u64, cursor: u64) -> Reply {
+    let page = return_window(first, cursor)
+    page.lines.truncate(last - first + 1)
+    page.history_last = last
+    move page
+}
+
+priv fn HistoryReturn.start_gap_refresh(mut app: HistoryReturn) {
+    let initial = gap_window(46, 53, 100)
+    initial.following = true
+    app.read(false)
+    app.receive("chat", move initial)
+    expect_dense_history(app.chat.s.reader, "history-a", 46, 53)
+    app.dispatch(.CheckChat { generation: app.chat.s.generation })
+    assert app.chat.s.reader.pending && !app.chat.s.reader.superseded
+}
+
+priv fn HistoryReturn.supersede_gap_refresh(mut app: HistoryReturn) {
+    assert app.requests.try_recv() is .Ok(query) && query == "chat"
+    app.dispatch(.Workspace { id: "docs", tab: .None })
+    assert app.chat.s.reader.wanted == "review" && app.chat.s.reader.superseded
+    app.dispatch(.Navigate { step: .History { next: false } })
+    assert app.chat.s.reader.wanted == "chat" && app.chat.s.reader.superseded
+
+    assert app.replies.try_send(gap_window(52, 59, 106)) is .Ok
+    app.read(true)
+    assert app.chat.s.reader.pending && app.chat.s.reader.reply is .None
+}
+
+priv fn expect_dense_history(reader: Reader, key: str, first: u64, last: u64) {
+    let .Some(page) = reader.reply else { assert false; return }
+    assert page.ok && page.route == "chat" && page.history_key == key
+    assert page.before == "${first}" && page.history_first == first && page.history_last == last
+    assert page.lines.len() == last - first + 1
+    for i in 0..page.lines.len() { assert page.lines[i].position == first + i }
+}

@@ -1,0 +1,255 @@
+namespace codevisor
+
+priv const HISTORY_GUIDE: str = "docs/Guide.md#L8"
+
+test "prepending a registered file cannot turn a copy-only chat link into a file action" {
+    let app = history_link_chat("")
+    app.prepend_guide("preview:1")
+    app.activate_guide(21, "Recent")
+    expect_guide_copy(app.s)
+}
+
+test "an earlier copy-only answer cannot borrow the current chat's file registration" {
+    let app = history_link_chat("preview:1")
+    app.prepend_guide("")
+    app.activate_guide(11, "Earlier")
+    expect_guide_copy(app.s)
+}
+
+test "an overlapping refresh cannot revive a missing registration from retained history" {
+    let app = history_link_chat("preview:1")
+    app.prepend_guide("preview:1")
+    app.refresh_guides(guide_page(20, "Recent", ""))
+    app.activate_guide(21, "Recent")
+    expect_guide_copy(app.s)
+}
+
+test "removing the only registered answer leaves no file action on earlier matching text" {
+    let app = history_link_chat("preview:1")
+    app.prepend_guide("")
+    let fresh = Reply {
+        route: "chat", ok: true, history_key: "guides", history_first: 20, before: "20"
+        lines: [guide_message(21, "Done")]
+    }
+    app.refresh_guides(move fresh)
+    app.activate_guide(11, "Earlier")
+    expect_guide_copy(app.s)
+}
+
+test "prepending a different tab for the same href cannot redirect either chat label" {
+    for earlier in [false, true] {
+        let app = history_link_chat("preview:1")
+        app.prepend_guide("file:guide")
+        if earlier { app.expect_guide_or_copy(11, "Earlier", "file:guide") }
+        else { app.expect_guide_or_copy(21, "Recent", "preview:1") }
+    }
+}
+
+test "a changed tab on refresh cannot redirect either answer with the same href" {
+    for earlier in [false, true] {
+        let app = history_link_chat("preview:1")
+        app.prepend_guide("preview:1")
+        app.refresh_guides(guide_page(20, "Recent", "file:guide"))
+        if earlier { app.expect_guide_or_copy(11, "Earlier", "preview:1") }
+        else { app.expect_guide_or_copy(21, "Recent", "file:guide") }
+    }
+}
+
+test "releasing a chat link after its tab changes cancels the press until a fresh activation" {
+    let app = history_link_chat("preview:1")
+    let batch = Reply {
+        route: "chat", ok: true, history_key: "guides", history_first: 10, before: "10", cursor: 50
+        lines: [guide_message(11, "Which guide should I read?", true)]
+    }
+    app.prepend_guide_page(move batch)
+
+    let id = app.guide_label(21, "Recent")
+    let hit = app.bounds(id)
+    let x = hit.x + hit.w * 0.5
+    let y = hit.y + hit.h * 0.5
+    app.scene.input_with(mut app.s, .Down { x, y }, draw, on)
+    assert app.scene.pressed() == id && app.s.tab is .None
+
+    replace_guide_tail(mut app.s.reader, guide_page(20, "Recent", "file:guide"))
+    app.scene.input_with(mut app.s, .Up { x, y }, draw, on)
+    assert app.s.reader.wanted == "chat" && app.s.tab is .None && app.s.link_target.is_empty()
+
+    app.draw_page()
+    app.activate_guide(21, "Recent")
+    expect_guide_file(app.s, "file:guide")
+}
+
+test "matching registrations keep both chat labels opening the verified file and line" {
+    for earlier in [true, false] {
+        let app = history_link_chat("preview:1")
+        app.prepend_guide("preview:1")
+        app.refresh_guides(guide_page(20, "Recent", "preview:1"))
+        if earlier { app.activate_guide(11, "Earlier") }
+        else { app.activate_guide(21, "Recent") }
+        expect_guide_file(app.s, "preview:1")
+    }
+}
+
+fn history_link_chat(target: str) -> ChromeTest {
+    let home = Tab { id: "chat", title: "Chat", folder: "tree:0" }
+    let workspace = Workspace { id: "w", name: "Work", project: "Docs", home: .Some(move home) }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move workspace] } }
+    assert place_page(mut s, guide_page(20, "Recent", target))
+    let app = ChromeTest { s: move s }
+    app.scene.prefer(.Instant)
+    app.draw_page()
+    move app
+}
+
+priv fn guide_page(first: u64, label: str, target: str) -> Reply {
+    let page = Reply {
+        route: "chat", ok: true, history_key: "guides", history_first: first, before: "${first}", cursor: 50
+    }
+    if target.is_empty() {
+        fill_guide_link_limit(mut page)
+    } else {
+        let tab = Tab { id: target.clone(), kind: "file", folder: "tree:0", title: "Guide.md" }
+        page.links.push(FileLink { href: HISTORY_GUIDE, tab: move tab, line: 8 })
+    }
+    page.lines.push(guide_message(first + 1, "[${label}](${HISTORY_GUIDE})"))
+    move page
+}
+
+priv fn fill_guide_link_limit(mut page: Reply) {
+    let text = ""
+    for i in 0..64 {
+        let line = i + 1
+        let href = "docs/Index.md#L${line}"
+        text.push("[x](${href}) ")
+        let tab = Tab { id: "preview:2", kind: "file", folder: "tree:0", title: "Index.md" }
+        page.links.push(FileLink { href: move href, tab: move tab, line })
+    }
+    page.lines.push(guide_message(page.history_first, text))
+}
+
+priv fn guide_message(position: u64, text: str, user: bool = false) -> Line {
+    Line {
+        user, position, text: text.clone()
+        message: "df4bd844-ce3a-47d2-8466-6500f91a27${position}"
+    }
+}
+
+priv fn ChromeTest.prepend_guide(mut app: ChromeTest, target: str) {
+    app.prepend_guide_page(guide_page(10, "Earlier", target))
+}
+
+priv fn ChromeTest.prepend_guide_page(mut app: ChromeTest, move batch: Reply) {
+    batch.history_request = "20"
+    app.s.reader.earlier = "20"
+    receive_earlier(mut app.s.reader, move batch)
+    assert app.s.reader.prepended && !app.s.reader.earlier_error
+    app.draw_page()
+}
+
+priv fn ChromeTest.refresh_guides(mut app: ChromeTest, move fresh: Reply) {
+    replace_guide_tail(mut app.s.reader, move fresh)
+    app.draw_page()
+}
+
+priv fn replace_guide_tail(mut reader: Reader, move fresh: Reply) {
+    fresh.cursor = 51
+    replace_chat_page(mut reader, move fresh)
+    assert reader.reply is .Some(page) && page.history_first == 10 && page.cursor == 51
+}
+
+fn ChromeTest.guide_label(app: ChromeTest, position: u64, label: str) -> ui.Id {
+    let .Some(page) = app.s.reader.reply else { assert false; return ui.Id.none() }
+    let slot = for i in 0..page.lines.len() {
+        if page.lines[i].position == position { break page.lines[i].slot(i) }
+    } else { assert false; return ui.Id.none() }
+    let body = history_id("chat").index(slot).child("answer").child("body")
+    assert app.s.files_panel.root == "tree:0" && !app.s.reader.pending && app.s.link_target.is_empty()
+    let nodes = app.scene.slab.v.decl
+    let .Some(row) = nodes.find(body) else { assert false; return ui.Id.none() }
+    for i in row.to_u64()..nodes.end[row.to_u64()].to_u64() {
+        let id = nodes.id[i]
+        if app.scene.control(id) is .Some && declared_text(app.scene, id) == label { return id }
+    }
+    assert false
+    ui.Id.none()
+}
+
+priv fn ChromeTest.activate_guide(mut app: ChromeTest, position: u64, label: str) {
+    let id = app.guide_label(position, label)
+    app.scene.input_with(mut app.s, .Activate { id }, draw, on)
+}
+
+priv fn expect_guide_copy(s: State) {
+    assert s.reader.wanted == "chat" && s.tab is .None && s.navigation.workspaces[0].tabs.is_empty()
+    assert s.reader.line == 0 && s.link_target == HISTORY_GUIDE
+}
+
+priv fn ChromeTest.expect_guide_or_copy(mut app: ChromeTest, position: u64, label: str, registered: str) {
+    app.activate_guide(position, label)
+    if app.s.tab is .None { expect_guide_copy(app.s); return }
+    expect_guide_file(app.s, registered)
+}
+
+fn expect_guide_file(s: State, registered: str) {
+    assert viewing_file(s) && s.reader.wanted == registered && s.reader.line == 8
+    assert s.navigation.workspaces[0].tabs.len() == 1 && s.link_target.is_empty()
+}
+
+
+test "a held history link cannot open a replacement file after redraw until a fresh click" {
+    let app = guide_press_chat()
+    app.click_across_refresh("file:guide")
+    expect_guide_idle(app.s)
+
+    app.draw_page()
+    let point = app.press_recent_guide()
+    app.release_recent_guide(point)
+    expect_guide_file(app.s, "file:guide")
+}
+
+test "a held history link still opens on release after an unchanged overlapping refresh" {
+    let app = guide_press_chat()
+    app.click_across_refresh("preview:1")
+    expect_guide_file(app.s, "preview:1")
+}
+
+priv fn guide_press_chat() -> ChromeTest {
+    let app = history_link_chat("preview:1")
+    app.prepend_guide_page(Reply {
+        route: "chat", ok: true, history_key: "guides", history_first: 10, before: "10", cursor: 50
+        lines: [guide_message(11, "Which guide should I read?", true)]
+    })
+    move app
+}
+
+priv fn ChromeTest.click_across_refresh(mut app: ChromeTest, target: str) {
+    let point = app.press_recent_guide()
+    app.refresh_guides(guide_page(20, "Recent", target))
+    app.draw_page()
+    app.release_recent_guide(point)
+}
+
+priv fn ChromeTest.press_recent_guide(mut app: ChromeTest) -> (f32, f32) {
+    let id = app.guide_label(21, "Recent")
+    let bounds = app.bounds(id)
+    let x = bounds.x + bounds.w * 0.5
+    let y = bounds.y + bounds.h * 0.5
+    app.scene.input_with(mut app.s, .Down { x, y }, draw, on)
+    assert app.scene.pressed() == id
+    (x, y)
+}
+
+priv fn ChromeTest.release_recent_guide(mut app: ChromeTest, point: (f32, f32)) {
+    let (x, y) = point
+    let id = app.guide_label(21, "Recent")
+    assert app.scene.pick(.Control, x, y) is .Some(hit) && hit.target.owner.key == id.bits
+    expect_guide_idle(app.s)
+    app.scene.input_with(mut app.s, .Up { x, y }, draw, on)
+    assert app.scene.pressed().is_none()
+}
+
+priv fn expect_guide_idle(s: State) {
+    assert s.reader.wanted == "chat" && s.tab is .None && s.navigation.workspaces[0].tabs.is_empty()
+    assert s.reader.line == 0 && s.link_target.is_empty()
+    assert !s.reader.pending && s.files_panel.root == "tree:0"
+}

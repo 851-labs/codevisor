@@ -19,7 +19,7 @@ export function isMessageUuid(value) {
   return typeof value === "string" && messageUuid.test(value)
 }
 
-export function quotedPrompt(source, display) {
+export function quotedPrompt(source, display, options = {}) {
   if (!hasHiddenTag(source)) return { text: display(source), quotes: [] }
   if (source.includes(separator)) return undefined
 
@@ -43,7 +43,7 @@ export function quotedPrompt(source, display) {
     if (quote.legacy) cursor = joinBlock(parts, source, cursor)
   }
   parts.push(source.slice(cursor))
-  return project(display(parts.join("")), quotes)
+  return project(display(parts.join("")), quotes, options.history === true)
 }
 
 export function createQuoteBinder() {
@@ -342,12 +342,12 @@ function joinBlock(parts, source, cursor) {
   return cursor
 }
 
-function project(text, quotes) {
+function project(text, quotes, history) {
   const prompt = { parts: [], bytes: 0, quotes: [] }
   const parts = text.split(separator)
   for (const [index, part] of parts.entries()) {
     if (index % 2 === 0) append(prompt, part)
-    else appendQuote(prompt, quotes[Number(part)])
+    else appendQuote(prompt, quotes[Number(part)], history)
   }
   return { text: prompt.parts.join(""), quotes: prompt.quotes }
 }
@@ -357,10 +357,14 @@ function append(prompt, text) {
   prompt.bytes += Buffer.byteLength(text)
 }
 
-function appendQuote(prompt, { words, exact, role, message }) {
+function appendQuote(prompt, { words, exact, role, message }, history) {
   const label = title(words)
   const start = prompt.bytes
   append(prompt, "“" + label + "”")
   const mark = { start, end: prompt.bytes, label }
+  if (history && isMessageUuid(message)) {
+    mark.target = message.toLowerCase()
+    mark.role = role
+  }
   prompt.quotes.push({ mark, role, message, exact })
 }
