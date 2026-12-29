@@ -81,11 +81,11 @@ priv fn spoken_choice(s: State) -> SpokenChoice {
         }
         return move row
     }
-    if s.menu == .Parameters && s.model is .Some(choice) {
+    if s.menu == .Parameters {
         let rows = parameter_rows(s, s.query)
         let row = SpokenChoice { results: rows.len() }
-        if s.picker.active is .Some(i) && i < row.results {
-            row.title = parameter_title(s.navigation.catalog[choice.provider], rows[i])
+        if s.picker.active is .Some(i) && i < row.results && parameter_entry(s, rows[i]) is .Some(entry) {
+            row.title = move entry.title
             row.checked = rows[i].checked
         }
         return move row

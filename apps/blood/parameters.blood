@@ -20,6 +20,12 @@ namespace codevisor
     checked: bool
 }
 
+struct ParameterEntry {
+    heading: str
+    title: str
+    action: Msg
+}
+
 fn has_parameters(s: State) -> bool {
     let .Some(choice) = s.model else { return false }
     if choice.provider >= s.navigation.catalog.len() { return false }
@@ -71,10 +77,17 @@ priv fn include_parameter(mut rows: Vec<ParameterRow>, options: Vec<OptionItem>,
 
 fn parameter_rows(s: State, search: str) -> Vec<ParameterRow> {
     let rows = Vec.new<ParameterRow>()
+    let query = PickerSearch.new(std.text.trim(search))
+    if s.picker.config is .Some(target) {
+        if s.reader.reply is .Some(page) && page.config is .Some(config) && current_parameter_config(s, target, page, config) {
+            include_config(mut rows, config, target.model, query)
+        }
+        return move rows
+    }
+
     let .Some(choice) = s.model else { return move rows }
     if !has_parameters(s) { return move rows }
     let provider = s.navigation.catalog[choice.provider]
-    let query = PickerSearch.new(std.text.trim(search))
     let current = if s.effort is .Some(i) && i < provider.efforts.len() { provider.efforts[i].id.clone() } else { "" }
     include_parameter(mut rows, provider.efforts, current, 0, provider.effort_title, query)
     for i in 0..provider.parameters.len() {
@@ -84,20 +97,84 @@ fn parameter_rows(s: State, search: str) -> Vec<ParameterRow> {
     move rows
 }
 
+priv fn current_parameter_config(s: State, target: ConfigTarget, page: Reply, config: ChatConfig) -> bool {
+    page.ok && !s.reader.superseded && target.generation == s.generation &&
+        !target.session.is_empty() && target.session == s.reader.wanted && target.session == page.route &&
+        !target.ticket.is_empty() && target.ticket == config.ticket
+}
+
+priv fn include_config(mut rows: Vec<ParameterRow>, config: ChatConfig, model: bool, query: PickerSearch) {
+    if model {
+        if config.model is .Some(field) {
+            include_parameter(mut rows, field.options, field.current, 0, field.name, query)
+        }
+        return
+    }
+    for i in 0..config.parameters.len() {
+        let field = config.parameters[i]
+        include_parameter(mut rows, field.options, field.current, i, field.name, query)
+    }
+}
+
+fn parameter_key(row: ParameterRow) -> str {
+    "option-${row.group}-${row.index}"
+}
+
 fn parameter_targets(s: State, port: ui.Id) -> Vec<ui.Id> {
     let targets = Vec.new<ui.Id>()
     for row in parameter_rows(s, s.query) {
-        targets.push(port.child("option-${row.group}-${row.index}"))
+        targets.push(port.child(parameter_key(row)))
     }
     move targets
 }
 
 fn active_parameter(s: State) -> Option<Msg> {
-    let .Some(choice) = s.model else { return .None }
     let .Some(i) = s.picker.active else { return .None }
     let rows = parameter_rows(s, s.query)
     if i >= rows.len() { return .None }
-    .Some(parameter_action(s.navigation.catalog[choice.provider], choice.model, rows[i]))
+    let .Some(entry) = parameter_entry(s, rows[i]) else { return .None }
+    .Some(move entry.action)
+}
+
+fn parameter_entry(s: State, row: ParameterRow) -> Option<ParameterEntry> {
+    if s.picker.config is .Some(target) {
+        let .Some(page) = s.reader.reply else { return .None }
+        let .Some(config) = page.config else { return .None }
+        if !current_parameter_config(s, target, page, config) { return .None }
+        if target.model {
+            if row.group != 0 { return .None }
+            let .Some(field) = config.model else { return .None }
+            return config_entry(target, field, row)
+        }
+        if row.group >= config.parameters.len() { return .None }
+        return config_entry(target, config.parameters[row.group], row)
+    }
+
+    let .Some(choice) = s.model else { return .None }
+    let provider = s.navigation.catalog[choice.provider]
+    let heading = if !row.heading { "" } else if row.group == 0 { provider.effort_title.clone() }
+        else { provider.parameters[row.group - 1].name.clone() }
+    .Some(ParameterEntry {
+        heading: move heading, title: parameter_title(provider, row)
+        action: parameter_action(provider, choice.model, row)
+    })
+}
+
+priv fn config_entry(target: ConfigTarget, field: ModelParameter, row: ParameterRow) -> Option<ParameterEntry> {
+    if row.index >= field.options.len() { return .None }
+    let item = field.options[row.index]
+    let pick = ParameterPick { field: field.field.clone(), value: item.id.clone() }
+    .Some(ParameterEntry {
+        heading: if row.heading { field.name.clone() } else { "" }
+        title: item.name.clone()
+        action: .PickConfig { target: target.duplicate(), pick: move pick }
+    })
+}
+
+fn parameter_title(provider: Provider, row: ParameterRow) -> str {
+    if row.group == 0 { provider.efforts[row.index].name.clone() } else {
+        provider.parameters[row.group - 1].options[row.index].name.clone()
+    }
 }
 
 fn parameter_action(provider: Provider, model: u64, row: ParameterRow) -> Msg {
@@ -112,7 +189,7 @@ fn parameter_action(provider: Provider, model: u64, row: ParameterRow) -> Msg {
 }
 
 fn choose_parameter(mut s: State, harness: str, model: str, pick: ParameterPick, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Parameters || s.opening is .Some { return }
+    if s.menu != .Parameters || s.picker.config is .Some || s.opening is .Some { return }
     if !parameters_ready(s) || !has_parameters(s) { return }
     let .Some(choice) = s.model else { return }
     let provider = s.navigation.catalog[choice.provider]

@@ -26,7 +26,7 @@ fn stopping_turn(s: State) -> bool {
 }
 
 fn live_stop_action(s: State) -> Option<Msg> {
-    if s.reader.history_cursor > 0 || s.stop_job is .Some || !verified_stop(s) || s.queue_job is .Some || s.answer is .Some || s.flight is .Some { return .None }
+    if s.reader.history_cursor > 0 || s.config_job is .Some || s.stop_job is .Some || !verified_stop(s) || s.queue_job is .Some || s.answer is .Some || s.flight is .Some { return .None }
     let .Some(page) = s.reader.reply else { return .None }
     if page.stop_ticket.is_empty() || page.stopping { return .None }
     .Some(.StopTurn { route: page.route.clone(), ticket: page.stop_ticket.clone(), generation: s.generation })

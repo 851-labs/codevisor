@@ -4,6 +4,7 @@ import { on, once } from "node:events"
 import { finished } from "node:stream"
 
 import { activityTarget } from "./activity.mjs"
+import { fieldId, parameterText } from "./capability-fields.mjs"
 import { historyRoute } from "./chat-history.mjs"
 import { imageByteLimit } from "./image-input.mjs"
 import {
@@ -319,7 +320,10 @@ async function responseParts(route, open, callbacks) {
   if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
   if (key === "@stage") return jsonReply(await selection(route, files), failure)
 
-  if (key === "@stop") return jsonReply(await stopReply(route, callbacks.stop), failure)
+  if (key === "@stop" || key === "@config") {
+    const apply = key === "@stop" ? callbacks.stop : callbacks.config
+    return jsonReply(await sessionActionReply(route, key, apply), failure)
+  }
   if (key === "@queue") return jsonReply(await queueReply(route, callbacks.queue), failure)
   if (key === "@answer") return jsonReply(await answerQuestion(route, callbacks.answer), failure)
   if (key === "@send") return jsonReply(await submission(route, callbacks.submit), failure)
@@ -334,18 +338,25 @@ async function responseParts(route, open, callbacks) {
   return jsonReply(reply, { route, ok: false })
 }
 
-async function stopReply(line, apply) {
-  const failure = { route: "@stop", ok: false }
-  if (!apply || Buffer.byteLength(line) > 1024) return failure
+async function sessionActionReply(line, key, apply) {
+  const failure = { route: key, ok: false }
+  const config = key === "@config"
+  if (!apply || Buffer.byteLength(line) > (config ? 4096 : 1024)) return failure
   try {
-    const request = JSON.parse(line.slice(6))
-    if (!validId(request?.ticket) || !validId(request.session) || Object.keys(request).length !== 2)
+    const request = JSON.parse(line.slice(key.length + 1))
+    if (config && (!fieldId(request?.field) || !parameterText(request?.value))) return failure
+    if (
+      !validId(request?.ticket) ||
+      !validId(request.session) ||
+      Object.keys(request).length !== (config ? 4 : 2)
+    )
       return failure
     const response = await apply(request)
-    if (response?.route !== "@stop") return failure
+    if (response?.route !== key) return failure
     if (response.ok === true && response.ticket === request.ticket)
-      return { route: "@stop", ok: true, ticket: request.ticket }
-    if (response.ok === false && ["changed", "unconfirmed"].includes(response.reason))
+      return { route: key, ok: true, ticket: request.ticket }
+    const reasons = config ? ["changed", "unknown", "rejected"] : ["changed", "unconfirmed"]
+    if (response.ok === false && reasons.includes(response.reason))
       return { ...failure, reason: response.reason }
   } catch {}
   return failure

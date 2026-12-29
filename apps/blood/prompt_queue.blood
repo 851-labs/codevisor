@@ -133,7 +133,7 @@ priv fn queued_row(s: State, page: Reply, item: QueuedPrompt, width: f32, active
 
 priv fn queue_buttons(s: State, page: Reply, item: QueuedPrompt, hovered: bool, mut v: ui.View<Msg>) {
     let target = queue_target(s, page, item.id)
-    let enabled = !page.queue_action.is_empty() && s.queue_job is .None && s.flight is .None && !unsaved_queue_edit(s, item.id)
+    let enabled = !page.queue_action.is_empty() && s.config_job is .None && s.queue_job is .None && s.flight is .None && !unsaved_queue_edit(s, item.id)
     let color = if enabled && hovered { s.colors.secondary } else { s.colors.muted }
     let button = IconButton {
         title: "Remove", glyph: "trash", face: 11.0, side: 14.0, weight: 1

@@ -41,6 +41,7 @@ export async function chatPage(
   if (current && delivery) {
     Object.assign(fields, actions.queue.offer(route, listing, page, queue, prompts))
     Object.assign(fields, actions.stops.offer(route, listing, page, queue))
+    Object.assign(fields, actions.config.offer(route, listing, page, queue))
     if (queue && queue.length < queueLimit && queue.length === (prompts.prompts?.length ?? 0)) {
       Object.assign(fields, delivery.offers(route, listing, page, queue))
     }
@@ -53,7 +54,7 @@ export async function chatPage(
       : 0
   const reply = conversation(route, page, {
     streaming: !!delivery && current,
-    reserved,
+    reserved: reserved + (fields.config ? Buffer.byteLength(JSON.stringify(fields.config)) : 0),
     positions,
     bodies
   })

@@ -262,3 +262,109 @@ async function connect(t) {
   const writer = (live) => worktreeWriter(record, live, stop, checkMachine)
   return { write: writer(true), writer, server, dispatches }
 }
+
+const config = session + "/config"
+const changes = { ...body, configId: "engine", value: "opus[1m]" }
+
+const configLine = (payload) => "@config:" + JSON.stringify(payload)
+
+test("only complete config picks cross the reader pipe, with minimal matching receipts", async (t) => {
+  const pick = { ...request, field: changes.configId, value: changes.value }
+  const failure = { route: "@config", ok: false }
+  const success = { route: "@config", ok: true, ticket: pick.ticket }
+  const invalid = [
+    null,
+    request,
+    { ...pick, ticket: "" },
+    { ...pick, value: " " },
+    { ...pick, field: "__proto__" },
+    { ...pick, value: 42 },
+    { ...pick, field: "effort\n" },
+    { ...pick, name: "private label" }
+  ]
+  const full = configLine(pick).padEnd(4096)
+  const chunks = [
+    invalid.map(configLine).join("\n") + "\n" + full + " \n",
+    full.slice(0, 3),
+    full.slice(3) + "\n"
+  ]
+  const apply = t.mock.fn(async () => ({ ...success, configOptions: ["private"] }))
+  assert.deepEqual(await exchange(t, chunks, { config: apply }), [
+    ...invalid.map(() => failure),
+    failure,
+    success
+  ])
+  assert.deepEqual(
+    apply.mock.calls.map((call) => call.arguments),
+    [[pick]]
+  )
+  const input = [configLine(pick) + "\n"]
+  assert.deepEqual(await exchange(t, input), [failure])
+  for (const result of [
+    receipt,
+    { ...success, ticket: "different" },
+    { ...failure, reason: "unconfirmed" }
+  ]) {
+    assert.deepEqual(await exchange(t, input, { config: async () => result }), [failure])
+  }
+  for (const reason of ["unknown", "changed", "rejected"]) {
+    const result = { ...failure, reason, detail: "private" }
+    assert.deepEqual(await exchange(t, input, { config: async () => result }), [
+      { ...failure, reason }
+    ])
+  }
+})
+
+test(
+  "config actions require an interactive writer, a guarded route and a fresh check",
+  posixOnly,
+  async (t) => {
+    const { write, writer, server } = await connect(t)
+    await assert.rejects(writer(false)("POST", config, changes, assert.fail), /Read-only worktree/)
+    await assert.rejects(write("POST", config, changes), /check required/)
+    const check = t.mock.fn()
+    for (const [method, path, payload] of [
+      ["DELETE", config, changes],
+      ["POST", session + "/./config", changes],
+      ["POST", config + "?option=value", changes],
+      ["POST", config, { ...changes, ticket: "extra" }],
+      ["POST", config, { ...changes, configId: "prototype" }],
+      ["POST", config, { ...changes, value: "new\nline" }],
+      ["POST", config, { ...changes, clientActionId: "bad" }]
+    ])
+      await assert.rejects(write(method, path, payload, check))
+    assert.equal(check.mock.callCount(), 0)
+    assert.deepEqual(server.requests, [])
+    await assert.rejects(
+      write("POST", config, changes, () => {
+        throw new Error("stale")
+      }),
+      /stale/
+    )
+    assert.deepEqual(server.writes(), [])
+  }
+)
+
+test("config requires 202 and sends only the validated body", posixOnly, async (t) => {
+  const { write, server, dispatches } = await connect(t)
+  const target = "POST /v1/" + config
+  const selected = { configId: changes.configId, configOptions: [] }
+  server.routes[target] = () => ({ status: 200, body: selected })
+  await assert.rejects(
+    write("POST", config, changes, () => {}),
+    { status: 200 }
+  )
+  server.routes[target] = () => ({ status: 202, body: selected })
+  const draft = { ...changes }
+  const result = write("POST", config, draft, (page, fresh) => {
+    assert.equal(page.session.id, sessionId)
+    assert.deepEqual(fresh.queue, server.queue)
+  })
+  draft.value = "changed"
+  assert.deepEqual(await result, selected)
+  assert.deepEqual(server.writes(), [target, target])
+  assert.deepEqual(
+    dispatches.map((dispatch) => JSON.parse(dispatch.body)),
+    [changes, changes]
+  )
+})

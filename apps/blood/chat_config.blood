@@ -1,0 +1,159 @@
+namespace codevisor
+
+@derive(std.Json) struct ChatConfig {
+    ticket: str
+    model: Option<ModelParameter> = .None
+    parameters: Vec<ModelParameter> = []
+}
+
+@derive(Eq) struct ConfigTarget {
+    session: str
+    ticket: str
+    generation: u64
+    model: bool
+}
+
+fn ConfigTarget.duplicate(target: ConfigTarget) -> ConfigTarget {
+    ConfigTarget { session: target.session.clone(), ticket: target.ticket.clone(), generation: target.generation, model: target.model }
+}
+
+@derive(std.Json) struct ConfigRequest {
+    session: str
+    ticket: str
+    field: str
+    value: str
+}
+
+struct ConfigJob {
+    generation: u64
+    model: bool
+    request: ConfigRequest
+    pending: bool = false
+}
+
+fn config_target(s: State, model: bool) -> Option<ConfigTarget> {
+    if s.demonstration || s.bots || browsing(s) || s.reader.superseded || s.reader.history_cursor > 0 { return .None }
+    if s.stop_job is .Some || s.queue_job is .Some || s.config_job is .Some || s.answer is .Some || s.flight is .Some || busy_start(s) { return .None }
+    let .Some(i) = s.active_draft else { return .None }
+    if !editable(s, .Some(i), .None) || s.drafts[i].editing is .Some || s.drafts[i].delivery is .Some { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.ok || page.route != s.reader.wanted || page.stopping || page.question is .Some || !page.question_status.is_empty() { return .None }
+    let .Some(config) = page.config else { return .None }
+    if config.ticket.is_empty() || (model && config.model is .None) || (!model && config.parameters.is_empty()) { return .None }
+    .Some(ConfigTarget { session: page.route.clone(), ticket: config.ticket.clone(), generation: s.generation, model })
+}
+
+fn ConfigTarget.current(target: ConfigTarget, s: State) -> bool {
+    if target.generation != s.generation || target.session != s.reader.wanted { return false }
+    config_target(s, target.model) is .Some(check) && check == target
+}
+
+fn open_config(mut s: State, move target: ConfigTarget, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.preediting || s.drawer != .Closed || showing_picture(s) || !target.current(s) { return }
+    s.menu = .Parameters
+    s.picker = Picker { config: .Some(move target), reveal: true }
+    s.query = ""
+    cmds.focus(parameter_search())
+}
+
+priv fn ModelParameter.contains_choice(option: ModelParameter, pick: ParameterPick) -> bool {
+    if pick.field != option.field { return false }
+    for row in option.options {
+        if row.id == pick.value { return true }
+    }
+    false
+}
+
+priv fn selected_config(s: State, model: bool, pick: ParameterPick) -> Option<bool> {
+    if s.reader.reply is .Some(page) && page.config is .Some(config) {
+        if model {
+            if config.model is .Some(field) && field.contains_choice(pick) { return .Some(field.current == pick.value) }
+        } else {
+            for field in config.parameters {
+                if field.contains_choice(pick) { return .Some(field.current == pick.value) }
+            }
+        }
+    }
+    .None
+}
+
+fn pick_config(mut s: State, move target: ConfigTarget, move pick: ParameterPick, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Parameters || s.preediting || s.picker.composing || s.drawer != .Closed || showing_picture(s) { return }
+    if !(s.picker.config is .Some(active) && active == target) || !target.current(s) { return }
+    let .Some(selected) = selected_config(s, target.model, pick) else { return }
+    dismiss_menu(mut s, mut cmds)
+    if selected { return }
+    let request = ConfigRequest { session: move target.session, ticket: move target.ticket, field: move pick.field, value: move pick.value }
+    s.config_job = .Some(ConfigJob { generation: target.generation, model: target.model, request: move request })
+}
+
+priv fn ConfigJob.current(job: ConfigJob, s: State) -> bool {
+    if job.generation != s.generation || job.request.session != s.reader.wanted { return false }
+    config_target(s, job.model) is .Some(target) && target.ticket == job.request.ticket
+}
+
+priv fn config_notice(mut s: State, message: str) {
+    if s.active_draft is .Some(i) && i < s.drafts.len() && s.drafts[i].route == s.reader.wanted {
+        s.drafts[i].queue_notice = message.clone()
+    }
+}
+
+fn start_config(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(job) = std.mem.replace(mut s.config_job, .None) else { return false }
+    if !job.current(s) {
+        if job.generation == s.generation && job.request.session == s.reader.wanted { config_notice(mut s, "Chat changed. Check the model settings.") }
+        return false
+    }
+    let json = std.json.encode<ConfigRequest>(job.request)
+    if requests.try_send("@config:${json}") is .Ok {
+        job.pending = true
+        s.config_job = .Some(move job)
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    config_notice(mut s, "Couldn’t update model settings.")
+    false
+}
+
+fn drain_config(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !(s.config_job is .Some(job) && job.pending) { return false }
+    if !tick { return true }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let .Some(job) = std.mem.replace(mut s.config_job, .None) else { return false }
+    if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
+    if !reply.ok || reply.route != "@config" || reply.ticket != job.request.ticket {
+        let message = if reply.route == "@config" && reply.reason == "changed" { "Chat changed. Check the model settings." }
+            else if reply.route == "@config" && reply.reason == "rejected" { "Couldn’t update model settings." }
+            else { "Couldn’t confirm model settings. Check the selection." }
+        config_notice(mut s, message)
+    }
+    if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
+        page.config = .None
+        page.ticket = ""
+        page.queue_ticket = ""
+        page.queue_action = ""
+        page.stop_ticket = ""
+        s.reader.reply = .Some(move page)
+    }
+    s.reader.refresh = true
+    s.reader.scheduled = false
+    s.reader.rechecks = 0
+    false
+}
+
+fn chat_parameter_summary(reply: Reply) -> str {
+    let .Some(config) = reply.config else { return reply.effort.clone() }
+    if config.parameters.is_empty() { return reply.effort.clone() }
+    let summary = Vec.new<str>()
+    for option in config.parameters {
+        if option.speed && option.current == "standard" { continue }
+        for item in option.options {
+            if option.current == item.id { summary.push(item.name.clone()); break }
+        }
+    }
+    if summary.is_empty() { return "Options" }
+    std.text.join(summary, " · ")
+}

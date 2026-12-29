@@ -1,0 +1,319 @@
+namespace codevisor
+
+priv fn config_picker_choices() -> ChatConfig {
+    let model = ModelParameter {
+        field: "engine", name: "Model", current: "large"
+        options: [
+            OptionItem { id: "nova", name: "Nova" },
+            OptionItem { id: "large", name: "Atlas Pro" },
+            OptionItem { id: "small", name: "Atlas Mini" }
+        ]
+    }
+    let effort = ModelParameter {
+        field: "budget", name: "Reasoning", current: "high"
+        options: [OptionItem { id: "low", name: "Low" }, OptionItem { id: "high", name: "High" }]
+    }
+    let style = ModelParameter {
+        field: "style", name: "Response style", current: "full"
+        options: [OptionItem { id: "full", name: "Detailed" }, OptionItem { id: "brief", name: "Concise" }]
+    }
+    ChatConfig { ticket: "config-ticket", model: .Some(move model), parameters: [move effort, sample_speed(), move style] }
+}
+
+priv fn config_picker_page(move config: ChatConfig) -> Reply {
+    Reply {
+        route: "chat", ok: true, ticket: "send-ticket", cursor: 7
+        harness: "a", model: "Atlas Pro", effort: "High", config: .Some(move config)
+        lines: [Line { user: false, text: "Ready" }]
+    }
+}
+
+priv fn config_picker_state() -> State {
+    let s = mixed_parameters()
+    s.navigation.launch = "launch-ticket"
+    s.navigation.connection = "interactive"
+    s.discovery = .Ready
+    s.attachments.enabled = true
+    s.inspection = ParameterInspection { enabled: true, status: .Ready }
+    s.parameter_picks = [ParameterPick { field: "service_tier", value: "priority" }]
+    s.preferences = [ModelPreferences { harness: "a", model: "one", effort: "medium", picks: s.parameter_picks.clone() }]
+
+    let home = Tab { id: "chat", title: "Conversation" }
+    s.navigation.workspaces = [Workspace { id: "w", project: "Tests", name: "Work", home: .Some(move home) }]
+    assert place_page(mut s, config_picker_page(config_picker_choices()))
+    s.drafts[0].field.insert("Keep drafting")
+    s.drafts[0].field.select(0, 4)
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "notes", name: "Notes.txt" })
+    move s
+}
+
+priv fn config_picker_scene() -> ComposerSample {
+    prompt_drag_scene(config_picker_state(), 1024.0)
+}
+
+priv fn ComposerSample.open_config_chip(mut app: ComposerSample, menu: Menu) {
+    let chip = picker_anchor(menu, app.state.active_draft)
+    let anchor = app.rect(chip)
+    let .Some(node) = app.scene.a11y.node(chip) else { assert false; return }
+    assert node.role == .Button && node.flags & ui.DISABLED == 0
+    if menu == .Models { assert declared_text(app.scene, chip.child("label")) == "Atlas Pro" }
+    else { assert declared_text(app.scene, chip.child("effort")).contains("High") }
+    app.click(chip)
+
+    assert app.state.menu == .Parameters && app.scene.focused() == parameter_search()
+    assert app.state.picker.anchor == .Some(anchor)
+    let panel = app.rect(picker_id().child("parameters"))
+    assert panel.bottom() <= anchor.y || panel.y >= anchor.bottom()
+    let .Some(target) = app.state.picker.config else { assert false; return }
+    assert target.session == app.state.reader.wanted && target.ticket == "config-ticket"
+    assert target.generation == app.state.generation && target.model == (menu == .Models)
+    assert app.state.config_job is .None
+}
+
+priv fn ComposerSample.config_choice(app: ComposerSample, title: str, selected: bool) -> ui.Id {
+    let .Some(row) = parameter_button(app.scene, title) else { assert false; return ui.Id.none() }
+    let hit = app.scene.pick(.Control, row.x + row.w * 0.5, row.y + row.h * 0.5)
+    let .Some(button) = hit else { assert false; return ui.Id.none() }
+    let id = ui.Id { bits: button.target.owner.key }
+    let .Some(node) = app.scene.a11y.node(id) else { assert false; return ui.Id.none() }
+    assert node.role == .Button && (node.flags & ui.SELECTED != 0) == selected
+    assert app.scene.a11y.speak(id).contains(title)
+    id
+}
+
+priv fn expect_config_launcher(s: State) {
+    assert s.draft.value() == "Keep this" && s.opening is .None
+    assert s.model == .Some(Choice { provider: 0, model: 0 }) && s.effort == .Some(3)
+    assert s.parameter_picks.len() == 1 && has_parameter_pick(s.parameter_picks, "service_tier", "priority")
+    assert s.preferences.len() == 1 && s.preferences[0].effort == "medium"
+    assert s.preferences[0].harness == "a" && s.preferences[0].model == "one"
+    assert s.preferences[0].picks.len() == 1 && has_parameter_pick(s.preferences[0].picks, "service_tier", "priority")
+}
+
+priv fn ComposerSample.expect_config_draft(app: ComposerSample) {
+    assert app.state.active_draft == .Some(0) && app.state.flight is .None
+    let draft = app.state.drafts[0]
+    assert draft.delivery is .None && draft.field.files == ["notes"]
+    assert draft.field.value() == "Keep drafting" && draft.field.selected() == "Keep"
+    expect_config_launcher(app.state)
+}
+
+priv fn ComposerSample.expect_config_closed(app: ComposerSample) {
+    assert app.state.menu == .Closed && app.state.picker.config is .None
+    assert app.scene.rect_of(picker_id().child("parameters")) is .None
+    assert app.scene.focused() == draft_id(app.state.active_draft)
+    app.expect_config_draft()
+}
+
+priv fn ComposerSample.expect_config_job(app: ComposerSample, field: str, value: str) {
+    let .Some(job) = app.state.config_job else { assert false; return }
+    assert !job.pending && job.request.session == "chat" && job.request.ticket == "config-ticket"
+    assert job.request.field == field && job.request.value == value
+    app.expect_config_closed()
+}
+
+test "the session model chip searches live models and Return picks the highlighted provider ID" {
+    let app = config_picker_scene()
+    app.open_config_chip(.Models)
+    let _ = app.config_choice("Atlas Pro", true)
+    assert parameter_button(app.scene, "Nova") is .Some
+    assert parameter_button(app.scene, "High") is .None && parameter_button(app.scene, "One") is .None
+
+    app.input(.Commit { text: "atlas" })
+    assert app.state.picker.active == .Some(0) && parameter_button(app.scene, "Nova") is .None
+    let _ = app.config_choice("Atlas Mini", false)
+    app.input(.Key { key: .Down })
+    assert app.state.picker.active == .Some(1) && app.state.config_job is .None
+    app.input(.Key { key: .Enter })
+    app.expect_config_job("engine", "small")
+}
+
+test "the session speed group uses its own checked value even when the launcher prefers Fast" {
+    let app = config_picker_scene()
+    app.open_config_chip(.Parameters)
+    let _ = app.config_choice("High", true)
+    assert parameter_button(app.scene, "Atlas Mini") is .None
+    app.input(.Commit { text: "speed" })
+    assert parameter_button(app.scene, "High") is .None && parameter_button(app.scene, "Concise") is .None
+    let _ = app.config_choice("Regular", true)
+    let _ = app.config_choice("Fast", false)
+    app.input(.Key { key: .Down })
+    assert app.state.config_job is .None
+    app.input(.Key { key: .Enter })
+    app.expect_config_job("service_tier", "priority")
+}
+
+priv fn click_config_parameter(title: str, field: str, value: str) {
+    let app = config_picker_scene()
+    app.open_config_chip(.Parameters)
+    let row = app.config_choice(title, false)
+    app.click(row)
+    app.expect_config_job(field, value)
+}
+
+test "clicking effort or another model setting submits the actual session field and value" {
+    click_config_parameter("Low", "budget", "low")
+    click_config_parameter("Concise", "style", "brief")
+}
+
+test "Escape discards session search and restores the selected draft text and attachment" {
+    let app = config_picker_scene()
+    for menu in [Menu.Models, .Parameters] {
+        app.open_config_chip(menu)
+        assert app.state.query.is_empty()
+        let query = if menu == .Models { "Mini" } else { "brief" }
+        app.input(.Commit { text: move query })
+        assert app.state.picker.active == .Some(0)
+        app.input(.Key { key: .Escape })
+        assert app.state.config_job is .None
+        app.expect_config_closed()
+    }
+    app.input(.Commit { text: "Still" })
+    assert app.state.drafts[0].field.value() == "Still drafting"
+}
+
+test "a replacement session ticket cancels an option press before release" {
+    let app = config_picker_scene()
+    app.open_config_chip(.Models)
+    let id = app.config_choice("Atlas Mini", false)
+    let row = app.rect(id)
+    let x = row.x + row.w * 0.5
+    let y = row.y + row.h * 0.5
+    app.input(.Down { x, y })
+    assert app.scene.pressed() == id && app.state.config_job is .None
+    let updated = config_picker_choices()
+    updated.ticket = "replacement"
+    app.state.reader.reply = .Some(config_picker_page(move updated))
+    app.input(.Up { x, y })
+    assert app.state.config_job is .None
+    app.expect_config_draft()
+}
+
+test "a session can offer either chip independently without a launcher model" {
+    for menu in [Menu.Models, .Parameters] {
+        let s = picker_workspace()
+        s.navigation.connection = "interactive"
+        s.discovery = .Idle
+        s.inspection.enabled = true
+        let config = config_picker_choices()
+        if menu == .Models { config.parameters.clear() } else { config.model = .None }
+        let page = config_picker_page(move config)
+        page.route = "side"
+        assert place_page(mut s, page)
+        assert s.active_draft == .Some(1) && s.model is .None
+        let app = prompt_drag_scene(move s, 1024.0)
+        let inactive = if menu == .Models { Menu.Parameters } else { Menu.Models }
+        let chip = picker_anchor(inactive, app.state.active_draft)
+        assert app.scene.control(chip) is .None
+        app.open_config_chip(menu)
+        let title = if menu == .Models { "Atlas Mini" } else { "Low" }
+        let id = app.config_choice(title, false)
+        app.click(id)
+        assert app.state.config_job is .Some(job) && job.request.session == "side"
+        assert app.state.model is .None && app.state.drafts[0].field.value() == "Unsent draft"
+    }
+}
+
+priv fn expect_inert_config_chips(move s: State) {
+    let app = prompt_drag_scene(move s, 1024.0)
+    for menu in [Menu.Models, .Parameters] {
+        let chip = picker_anchor(menu, app.state.active_draft)
+        assert app.scene.a11y.node(chip) is .Some(node) && node.role == .Group
+        app.click(chip)
+        assert app.state.menu == .Closed && app.state.picker.config is .None && app.state.config_job is .None
+    }
+    app.expect_config_draft()
+}
+
+test "read-only session chips stay inert with cached choices and a ticket" {
+    let s = config_picker_state()
+    s.navigation.connection = "read-only"
+    expect_inert_config_chips(move s)
+}
+
+test "a send ticket and launcher choices alone cannot enable session chips" {
+    let s = config_picker_state()
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+    page.config = .None
+    s.reader.reply = .Some(move page)
+    expect_inert_config_chips(move s)
+}
+
+test "clicking either session chip in a passive split only focuses its chat" {
+    for key in ["model", "reasoning"] {
+        let s = split_composer()
+        s.navigation.connection = "interactive"
+        s.reader.reply = .Some(config_picker_page(config_picker_choices()))
+        assert focus_other(mut s, false)
+        let app = render_composer(move s, 1280.0)
+        let chip = peer_card().child("content").child("tools").child(key)
+        assert app.scene.a11y.node(chip) is .Some(node) && node.role == .Group
+        app.click(chip)
+        assert app.state.reader.wanted == "chat" && app.state.active_draft == .Some(0)
+        assert app.state.menu == .Closed && app.state.picker.config is .None && app.state.config_job is .None
+        assert app.state.drafts[0].field.value() == "Keep this" && app.state.drafts[0].delivery is .None
+    }
+}
+
+test "the session model update drains once and preserves typing until a fresh page enables Send" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let app = config_picker_scene()
+    let cmds = ui.Cmds.new<Msg>()
+    app.open_config_chip(.Models)
+    let chosen = app.config_choice("Atlas Mini", false)
+    app.click(chosen)
+    app.expect_config_job("engine", "small")
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    let .Ok(sent) = requests.try_recv() else { assert false; return }
+    assert sent.starts_with("@config:")
+    let .Ok(req) = try std.json.decode<ConfigRequest>(sent[8..sent.len()]) else { assert false; return }
+    assert req.field == "engine" && req.value == "small" && req.session == "chat" && req.ticket == "config-ticket"
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert app.state.config_job is .Some(job) && job.pending && requests.try_recv() is .Err
+    app.input(.Commit { text: "Continue" })
+    assert !ready_prompt(app.state, 0)
+    assert app.state.drafts[0].field.value() == "Continue drafting"
+    assert replies.try_send(Reply { ok: true, route: "@config", ticket: "config-ticket" }) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(refresh) && refresh == "chat"
+    assert app.state.config_job is .None && !ready_prompt(app.state, 0)
+    assert config_target(app.state, true) is .None
+    let page = config_picker_page(config_picker_choices())
+    page.model = "Atlas Mini"
+    page.ticket = "new-ticket"
+    page.cursor = 8
+    assert replies.try_send(move page) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert app.state.reader.reply is .Some(fresh) && fresh.ticket == "new-ticket" && fresh.model == "Atlas Mini"
+    assert app.state.drafts[0].field.value() == "Continue drafting"
+    assert app.state.drafts[0].field.files == ["notes"] && app.state.drafts[0].delivery is .None
+    assert ready_prompt(app.state, 0)
+    assert requests.try_recv() is .Err
+    expect_config_launcher(app.state)
+}
+
+test "placing a session menu covers only the overlap with the composer and leaves real controls on top" {
+    for reduce in [false, true] {
+        let app = config_picker_scene()
+        app.state.reduce_transparency = reduce
+        app.open_config_chip(.Parameters)
+        let .Some(card) = app.scene.rect_of(draft_card(app.state.active_draft)) else { assert false; return }
+        let panel = app.rect(picker_id().child("parameters"))
+        let backing = picker_id().child("backing").child("overlap")
+        if !std.os.macos() || reduce {
+            assert app.scene.rect_of(backing) is .None
+        } else {
+            let rect = app.rect(backing)
+            assert rect.x == std.num.max(card.x, panel.x)
+            assert rect.y == std.num.max(card.y, panel.y)
+            assert rect.bottom() == std.num.min(card.bottom(), panel.bottom())
+            assert rect.right() == std.num.min(card.right(), panel.right())
+        }
+        let item = app.config_choice("Fast", false)
+        app.click(item)
+        app.expect_config_job("service_tier", "priority")
+    }
+}

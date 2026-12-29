@@ -115,8 +115,9 @@ fn chat_dock(s: State, route: str, dock: Option<ChatDock>, mut v: ui.View<Msg>) 
     }
 }
 
-fn session_options(s: State, reply: Reply, tools: ComposerTools, mut v: ui.View<Msg>) {
-    tools.chips(s, reply.harness, reply.model, reply.effort, .Session, mut v)
+fn session_options(s: State, reply: Reply, tools: ComposerTools, mut v: ui.View<Msg>, passive: bool = false) {
+    let mode = if !passive && reply.config is .Some && !reply.model.is_empty() { ModelControls.Live } else { ModelControls.Session }
+    tools.chips(s, reply.harness, reply.model, chat_parameter_summary(reply), mode, mut v)
 }
 
 fn update_bot_draft(mut s: State, focused: ui.Id, mut cmds: ui.Cmds<Msg>) {

@@ -9,7 +9,7 @@ priv const HARNESS_GAP: f32 = 5.0
 priv const PARAMETER_SPINNER: f32 = 12.0
 priv const WARNING_LIMIT: f32 = 220.0
 
-@derive(Copy, Eq) enum ModelControls { Session, Model, Parameters, Loading, Retry }
+@derive(Copy, Eq) enum ModelControls { Session, Live, Model, Parameters, Loading, Retry }
 
 @derive(Copy) struct ComposerTools {
     room: f32
@@ -59,7 +59,7 @@ priv fn ComposerTools.leading_controls(tools: ComposerTools, s: State, passive: 
     if passive && s.split is .Some(side) && side.peer.wanted.starts_with("side-draft:") {
         passive_side_model(s, tools, mut v)
     } else if passive && s.split is .Some(pair) && pair.peer.reply is .Some(other) {
-        session_options(s, other, tools, mut v)
+        session_options(s, other, tools, mut v, true)
     } else if s.active_draft is .Some && s.reader.reply is .Some(reply) {
         session_options(s, reply, tools, mut v)
     } else if !passive && accepted_launch(s) is .Some(i) && s.drafts[i].delivery is .Some(out) && out.opened is .Some(display) {
@@ -92,7 +92,7 @@ fn ComposerTools.chips(tools: ComposerTools, s: State, harness: str, name: str, 
     let effort = if mode == .Parameters && summary.is_empty() { "Options" } else { summary.clone() }
     let icon = if harness.is_empty() { Option<u64>.None } else { harness_index(s, harness) }
     let layout = tools.layout(s, icon is .Some, name, effort, mode, mut v)
-    let folded = mode == .Session && !summary.is_empty() && layout.parameter.width == 0.0
+    let folded = (mode == .Session || mode == .Live) && !summary.is_empty() && layout.parameter.width == 0.0
     let description = if folded { "Model, ${name}, Model parameters, ${summary}" } else { "Model, ${name}" }
 
     v.spacer("after-attach", .Fixed(layout.gap), .Fill)
@@ -115,11 +115,13 @@ priv fn ChipSlot.box(slot: ChipSlot, c: Palette, key: str, enabled: bool, mut v:
 }
 
 priv fn ChipSlot.model_chip(slot: ChipSlot, s: State, icon: Option<u64>, name: str, description: str, chosen: bool, mode: ModelControls, mut v: ui.View<Msg>) {
-    let selectable = mode != .Session && (s.discovery != .Offline || !s.navigation.catalog.is_empty())
+    let live: Option<ConfigTarget> = if mode == .Live { config_target(s, true) } else { .None }
+    let selectable = live is .Some || (mode != .Session && mode != .Live && (s.discovery != .Offline || !s.navigation.catalog.is_empty()))
     let box = slot.box(s.colors, "model", selectable, mut v)
     v.row("model", box) { mut v =>
         if selectable {
-            v.on_click(.Open { menu: .Models })
+            if live is .Some(target) { v.on_click(.OpenConfig { target: target.duplicate() }) }
+            else { v.on_click(.Open { menu: .Models }) }
             v.describe_click_label("Model")
         }
         v.describe(0u8, description)
@@ -145,9 +147,13 @@ priv fn ChipSlot.settings_chip(slot: ChipSlot, s: State, summary: str, mode: Mod
     } else if mode == .Loading {
         ui.kit.spinner(mut v, "loading-parameters", slot.width, ink(s.colors.subtitle))
     } else {
-        let box = slot.box(s.colors, "reasoning", mode == .Parameters, mut v)
+        let live: Option<ConfigTarget> = if mode == .Live { config_target(s, false) } else { .None }
+        let box = slot.box(s.colors, "reasoning", mode == .Parameters || live is .Some, mut v)
         v.row("reasoning", box) { mut v =>
-            if mode == .Parameters {
+            if live is .Some(target) {
+                v.on_click(.OpenConfig { target: target.duplicate() })
+                v.describe_click_label("Model parameters")
+            } else if mode == .Parameters {
                 v.on_click(.Open { menu: .Parameters })
                 v.describe_click_label("Model parameters")
             }
@@ -198,7 +204,7 @@ priv fn ComposerTools.layout(tools: ComposerTools, s: State, icon: bool, name: s
     let compact = tools.compact_status_width(mut v)
     let required = tools.cancellable || tools.notice is .Warning
     let reserved = if required { compact } else { 0.0f32 }
-    if mode == .Session && widths.minimum() > tools.room - reserved { widths.parameter = 0.0 }
+    if (mode == .Session || mode == .Live) && widths.minimum() > tools.room - reserved { widths.parameter = 0.0 }
 
     let available = tools.room - widths.minimum()
     let limit = std.num.max(compact, tools.room - widths.preferred())

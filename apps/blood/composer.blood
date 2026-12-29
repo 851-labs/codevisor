@@ -133,7 +133,7 @@ fn composer_warning(s: State) -> view str from { s } {
 
 fn composer_notice(s: State, field: Prompt, send: str) -> ComposerNotice {
     if !composer_warning(s).is_empty() { return .Warning }
-    if !send.is_empty() || s.opening is .Some { return .Hidden }
+    if !send.is_empty() || s.opening is .Some || s.config_job is .Some || s.picker.config is .Some { return .Hidden }
     if field.files.is_empty() && std.text.trim(field.value()).is_empty() { return .Hidden }
     let limited = s.active_draft is .Some || !s.navigation.launch.is_empty()
     if limited && field.doc.len() > 8192 { .OverLimit } else { .DraftOnly }
