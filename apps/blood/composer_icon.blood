@@ -1,0 +1,114 @@
+namespace codevisor
+
+struct ComposerIcons {
+    first: ComposerTexture = ComposerTexture {}
+    second: ComposerTexture = ComposerTexture {}
+}
+
+@derive(Copy) struct ComposerTexture {
+    mark: Option<ComposerMark> = .None
+    image: ui.ImageId = ui.ImageId.none()
+}
+
+@derive(Copy, Eq) struct ComposerMark {
+    index: u64
+    dark: bool
+    card: u32
+    tint: u32
+}
+
+fn prepare_composer_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let prior = s.section_icons.composer
+    let active = active_composer_mark(s)
+    let peer = peer_composer_mark(s)
+    if peer == active { peer = .None }
+
+    let swap = prior.first.mark == peer || prior.second.mark == active
+    let first = if swap { peer } else { active }
+    let second = if swap { active } else { peer }
+    if prior.first.mark == first && prior.second.mark == second { return false }
+
+    let coverage: Vec<u8> = []
+    s.section_icons.composer = ComposerIcons {
+        first: prior.first.update(first, s.navigation, mut coverage, mut window)
+        second: prior.second.update(second, s.navigation, mut coverage, mut window)
+    }
+    true
+}
+
+fn composer_icon(s: State, index: u64) -> ui.ImageId {
+    if index >= s.icons.len() { return ui.ImageId.none() }
+    let original = s.icons[index]
+    if original.is_none() || !harness_template(s, index) { return original }
+
+    let mark = ComposerMark.new(index, s.colors)
+    let icons = s.section_icons.composer
+    for slot in [icons.first, icons.second] {
+        if slot.mark == .Some(mark) && !slot.image.is_none() { return slot.image }
+    }
+    original
+}
+
+priv fn active_composer_mark(s: State) -> Option<ComposerMark> {
+    if s.bots || s.reader.blank is .Some { return .None }
+    if s.workspace is .None { return launch_composer_mark(s) }
+    if s.active_draft is .None || is_archive(s) || viewing_file(s) { return .None }
+    if s.reader.reply is .None && side_index(s) is .Some { return launch_composer_mark(s) }
+    if accepted_launch(s) is .Some(i) && s.drafts[i].delivery is .Some(out) && out.opened is .Some(display) {
+        return composer_mark(s, display.harness)
+    }
+    session_composer_mark(s, s.reader)
+}
+
+priv fn peer_composer_mark(s: State) -> Option<ComposerMark> {
+    let .Some(pair) = s.split else { return .None }
+    let peer = pair.peer
+    if peer.blank is .Some || peer.raster || peer.wanted == s.reader.wanted { return .None }
+    if !peer.wanted.starts_with("side-draft:") { return session_composer_mark(s, peer) }
+
+    let .Some(i) = pane_draft(s, peer.wanted) else { return .None }
+    let .Some(saved) = s.drafts[i].side_model else { return .None }
+    let .Some(choice) = saved.choice else { return .None }
+    if saved.name.is_empty() { return .None }
+    composer_mark(s, choice.harness)
+}
+
+priv fn launch_composer_mark(s: State) -> Option<ComposerMark> {
+    let .Some(choice) = s.model else { return .None }
+    if choice.provider >= s.navigation.catalog.len() { return .None }
+    let provider = s.navigation.catalog[choice.provider]
+    if choice.model >= provider.models.len() { return .None }
+    composer_mark(s, provider.id)
+}
+
+priv fn session_composer_mark(s: State, reader: Reader) -> Option<ComposerMark> {
+    let .Some(page) = reader.reply else { return .None }
+    if !page.ok || page.route != reader.wanted || page.model.is_empty() { return .None }
+    if pane_draft(s, page.route) is .None { return .None }
+    composer_mark(s, page.harness)
+}
+
+priv fn composer_mark(s: State, harness: str) -> Option<ComposerMark> {
+    if harness.is_empty() { return .None }
+    let .Some(index) = harness_index(s, harness) else { return .None }
+    if !harness_template(s, index) { return .None }
+    .Some(ComposerMark.new(index, s.colors))
+}
+
+priv fn ComposerMark.new(index: u64, colors: Palette) -> ComposerMark {
+    ComposerMark { index, dark: colors.dark, card: colors.card, tint: colors.composer_icon }
+}
+
+priv fn ComposerTexture.update(slot: ComposerTexture, mark: Option<ComposerMark>, nav: Navigation,
+                               mut coverage: Vec<u8>, mut window: ui.Window) -> ComposerTexture needs { ui.WindowHost } {
+    if slot.mark == mark { return slot }
+    let .Some(key) = mark else {
+        if !slot.image.is_none() { window.release_image(slot.image) }
+        return ComposerTexture {}
+    }
+
+    if coverage.is_empty() { coverage = template_coverage(ink(key.card), ink(key.tint)) }
+    let image = tinted_mask_image(mut window, nav.artwork[key.index], 32, key.tint, coverage, slot.image)
+    if image.is_none() && !slot.image.is_none() { window.release_image(slot.image) }
+    ComposerTexture { mark, image }
+}

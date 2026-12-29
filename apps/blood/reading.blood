@@ -89,8 +89,7 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         return follow_opening(mut reading, mut scene)
     }
     reading.opening_bottom = .None
-    if !(s.reader.reply is .Some(reply) && reply.ok && !reply.route.is_empty() && reply.route == s.reader.wanted &&
-        has_messages(s, reply)) {
+    if !selected_history(s) {
         reading.visible = false
         return false
     }

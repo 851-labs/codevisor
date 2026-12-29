@@ -56,7 +56,7 @@ test "Return converts a New Tab to a focused standalone or split Side Chat with 
         let box = center_id().child("draft-1")
         assert scene.rect_of(box.child("options")) is .None && scene.rect_of(box.child("heading")) is .Some
         let .Some(card) = scene.rect_of(box.child("card")) else { assert false; return }
-        assert card.h == 90.0 && card.w == (if key == 'd' { 472.5 } else { 720.0 })
+        assert card.h == 88.0 && card.w == (if key == 'd' { 472.5 } else { 720.0 })
         scene.input_with(mut s, .Commit { text: "Owned by side" }, draw, on)
         assert s.drafts[1].field.value() == "Owned by side" && s.drafts[0].field.value() == "Unsent draft"
         assert composer_ticket(s).is_empty() && !ready_start(s) && s.flight is .None

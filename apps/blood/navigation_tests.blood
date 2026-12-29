@@ -87,7 +87,7 @@ test "desktop composer stays centered with and without the sidebar" {
     let card = center_id().child("form").child("card")
     let .Some(open) = scene.rect_of(card) else { assert false; return }
     assert open.x == 415.0 && open.w == 720.0
-    assert open.h == 90.0 && open.y >= 342.0 && open.y < 345.0
+    assert open.h == 88.0 && std.f32.abs(open.y - 344.0) < 0.01
     scene.input_with(mut state, .Key { key: .Char {ch: 'b'}, mods: ui.Mods {cmd:true} }, draw, on)
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
     let .Some(closed) = scene.rect_of(card) else { assert false; return }

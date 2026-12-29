@@ -8,6 +8,7 @@ struct Sending {
     generation: u64
     target: Option<u64>
     launch: bool
+    promoted: bool = false
     snapshot: SendSnapshot
     motion: SendMotion = SendMotion {}
     pieces: SendPieces = SendPieces {}
@@ -141,6 +142,10 @@ priv fn Sending.destination(send: Sending, s: State) -> Option<LandingRow> {
         return .Some(LandingRow { id: port.child("prompt"), port })
     }
     let .Some(i) = send.target else { return .None }
+    if accepted_launch(s) == send.target && s.drafts[i].delivery is .Some(out) && out.request.ticket == send.ticket {
+        let port = history_id(send.route)
+        return .Some(LandingRow { id: port.child("outgoing"), port })
+    }
     let .Some(reply) = s.reader.reply else { return .None }
     if !reply.ok || reply.route != send.route || i >= s.drafts.len() { return .None }
     let port = history_id(send.route)
@@ -177,7 +182,9 @@ priv fn Sending.align(mut send: Sending, s: State, scene: ui.Scene<Msg>) -> bool
     let .Some(bounds) = scene.rect_of(node.port) else { return false }
     let port = chat_viewport(s, scene, bounds)
     let .Some(area) = scene.rect_of(center_id()) else { return false }
-    if send.pane.w > 0.0 && (send.pane.w != area.w || send.pane.h != area.h) { return false }
+    let extends = send.promoted && overlays_chat(s) && send.pane.y == area.y + CHAT_TITLEBAR &&
+        send.pane.h + CHAT_TITLEBAR == area.h
+    if send.pane.w > 0.0 && (send.pane.w != area.w || (send.pane.h != area.h && !extends)) { return false }
     send.pane = area
 
     let .Some(target) = send.landing(node, s, scene, port.bottom()) else { return false }
@@ -198,13 +205,14 @@ fn settle_send(mut s: State, scene: ui.Scene<Msg>) -> bool {
         return false
     }
     let phase = send.motion.phase
+    let pane = send.pane
     let x = send.motion.dx
     let y = send.motion.dy
     if !send.current(s) || !send.align(s, scene) {
         let _ = send.motion.interrupt()
         return true
     }
-    let redraw = phase is .Waiting || x != send.motion.dx || y != send.motion.dy
+    let redraw = phase is .Waiting || pane != send.pane || x != send.motion.dx || y != send.motion.dy
     s.sending = .Some(move send)
     redraw
 }

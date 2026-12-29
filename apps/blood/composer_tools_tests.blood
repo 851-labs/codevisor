@@ -151,7 +151,7 @@ test "a passive split shows the peer settings and clicking its send button only 
     assert app.state.drafts[0].field.value() == "Keep this"
 }
 
-priv fn ComposerSample.expect_truncation(app: ComposerSample, tools: ui.Id) {
+priv fn ComposerSample.expect_truncation(app: ComposerSample, tools: ui.Id, full_effort: bool = false) {
     let model = tools.child("model")
     let settings = tools.child("reasoning")
     let label = model.child("label")
@@ -159,7 +159,8 @@ priv fn ComposerSample.expect_truncation(app: ComposerSample, tools: ui.Id) {
     let title = declared_text(app.scene, label)
     let summary = declared_text(app.scene, effort)
     assert title.starts_with("m") && title.ends_with("…")
-    assert summary.starts_with("E") && summary.ends_with("…")
+    if full_effort { assert summary == SAMPLE_EFFORT }
+    else { assert summary.starts_with("E") && summary.ends_with("…") }
     assert app.rect(label).h <= 16.0 && app.rect(label).right() <= app.rect(model).right()
     assert app.rect(effort).h <= 16.0 && app.rect(effort).right() <= app.rect(settings).right()
     assert app.scene.a11y.speak(model).contains(SAMPLE_MODEL)
@@ -193,11 +194,11 @@ test "a missing provider image gives its space to the model and an absent effort
     assert declared_text(alone.scene, model.child("label")).starts_with("muse")
 }
 
-test "truncated launcher chips still open the anchored menus and preserve the draft" {
+test "the truncated launcher model and complete effort open anchored menus and preserve the draft" {
     let app = render_composer(launcher_composer())
     let tools = center_id().child("form").child("card").child("content").child("tools")
     app.expect_row(tools, ["model", "reasoning", "notice"])
-    app.expect_truncation(tools)
+    app.expect_truncation(tools, true)
     for menu in [Menu.Models, .Parameters] {
         let id = picker_anchor(menu)
         let anchor = app.rect(id)

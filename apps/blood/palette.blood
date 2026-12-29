@@ -38,7 +38,6 @@ struct Palette {
     card_top: u32 = 0xf8f8f8
     placeholder: u32 = 0xb2b2b2
     input: u32 = 0x4c4c4c
-    send: u32 = 0x1987ff
     disabled: u32 = 0xf4f4f4
     disabled_label: u32 = 0xc6c6c6
     search: u32 = 0xe2e2e2
@@ -125,7 +124,6 @@ fn palette(dark: bool) -> Palette {
         card_top: 0x3b3d4c
         placeholder: 0x6e717f
         input: 0xe5e5e7
-        send: 0x0a84ff
         disabled: 0x454755
         disabled_label: 0x6b6d78
         search: 0x41424d

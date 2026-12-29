@@ -1,0 +1,131 @@
+namespace codevisor
+
+priv fn composer_icon_window(mut s: State) -> ui.Window needs { ui.WindowHost } {
+    let window = ui.Window.open(420.0, 320.0, "Composer icons", .Light, .Headless { scale: .Scale1x })
+    assert window.is_open()
+    let mask = icon_bytes(1024)
+    mask[0] = 0u8
+    mask[1] = 128u8
+    s.navigation.harnesses = ["unused", "b", "a"]
+    s.navigation.artwork = [icon_bytes(1024), move mask, icon_bytes(1024)]
+    s.icons = load_icons(mut window, s.navigation.artwork, [], false, [])
+    move window
+}
+
+test "New Chat tints only the chosen provider and keeps its texture across model changes" {
+    provide { ui.WindowHost } {
+        let s = picker_sample()
+        let window = composer_icon_window(mut s)
+        defer window.close()
+        assert !prepare_composer_icons(mut s, mut window)
+
+        let original = s.icons[2]
+        select_model(mut s, Choice { provider: 0, model: 0 })
+        assert prepare_composer_icons(mut s, mut window)
+        let tinted = composer_icon(s, 2)
+        assert !tinted.is_none() && tinted != original && s.icons[2] == original
+        assert composer_icon(s, 0) == s.icons[0] && composer_icon(s, 1) == s.icons[1]
+
+        select_model(mut s, Choice { provider: 0, model: 1 })
+        assert !prepare_composer_icons(mut s, mut window)
+        let app = render_composer(move s, 820.0)
+        let tools = center_id().child("form").child("card").child("content").child("tools")
+        assert command_image(app.scene, tools.child("model").child("harness").child("glyph")) == tinted
+    }
+}
+
+test "a changed appearance falls back to the normal icon until the composer mask is refreshed" {
+    provide { ui.WindowHost } {
+        let s = picker_sample()
+        let window = composer_icon_window(mut s)
+        defer window.close()
+        let scene = ui.Scene.new<Msg>(420.0, 320.0)
+        select_model(mut s, Choice { provider: 1, model: 0 })
+        assert prepare_composer_icons(mut s, mut window)
+
+        apply_appearance(mut s, mut scene, mut window, true)
+        assert composer_icon(s, 1) == s.icons[1]
+        assert prepare_composer_icons(mut s, mut window)
+        assert !composer_icon(s, 1).is_none() && composer_icon(s, 1) != s.icons[1]
+        assert !prepare_composer_icons(mut s, mut window)
+
+        s.colors.composer_icon = 0x909090
+        assert composer_icon(s, 1) == s.icons[1]
+        assert prepare_composer_icons(mut s, mut window)
+        s.colors.card = 0x303030
+        assert composer_icon(s, 1) == s.icons[1]
+        assert prepare_composer_icons(mut s, mut window)
+        assert composer_icon(s, 1) != s.icons[1]
+    }
+}
+
+test "color artwork, invalid masks and unavailable originals never need a composer texture" {
+    provide { ui.WindowHost } {
+        let s = picker_sample()
+        let window = ui.Window.headless(.Light)
+        let original = ui.ImageId { raw: 7u32 }
+        s.navigation.harnesses = ["a"]
+        s.icons = [original]
+        select_model(mut s, Choice { provider: 0, model: 0 })
+        for size in [4096u64, 1023u64, 0u64] {
+            s.navigation.artwork = [icon_bytes(size)]
+            assert !prepare_composer_icons(mut s, mut window)
+            assert composer_icon(s, 0) == original
+        }
+
+        s.navigation.artwork = [icon_bytes(1024)]
+        s.icons[0] = ui.ImageId.none()
+        assert !prepare_composer_icons(mut s, mut window)
+        assert composer_icon(s, 0).is_none() && composer_icon(s, 1).is_none()
+    }
+}
+
+test "a split keeps both marks across focus changes and shares one when the side picks the chat harness" {
+    provide { ui.WindowHost } {
+        let s = side_sample(.Right)
+        let window = composer_icon_window(mut s)
+        defer window.close()
+        select_model(mut s, Choice { provider: 0, model: 0 })
+        assert focus_other(mut s, false)
+        s.reader.reply = .Some(Reply { route: "home", ok: true, harness: "b", model: "Three" })
+        assert prepare_composer_icons(mut s, mut window)
+        let chat = composer_icon(s, 1)
+        let side = composer_icon(s, 2)
+        assert !chat.is_none() && !side.is_none() && chat != side
+        assert chat != s.icons[1] && side != s.icons[2] && composer_icon(s, 0) == s.icons[0]
+
+        assert focus_other(mut s, false)
+        assert !prepare_composer_icons(mut s, mut window)
+        assert composer_icon(s, 1) == chat && composer_icon(s, 2) == side
+
+        select_model(mut s, Choice { provider: 1, model: 0 })
+        assert prepare_composer_icons(mut s, mut window)
+        assert composer_icon(s, 1) == chat && composer_icon(s, 2) == s.icons[2]
+        assert focus_other(mut s, false)
+        s.reader.reply = .Some(Reply { route: "home", ok: true, harness: "b" })
+        assert !prepare_composer_icons(mut s, mut window)
+        assert composer_icon(s, 1) == chat
+    }
+}
+
+test "an inline chat uses the displayed reply and never substitutes a hidden launcher selection" {
+    provide { ui.WindowHost } {
+        let s = picker_workspace()
+        let window = composer_icon_window(mut s)
+        defer window.close()
+        let options = picker_sample()
+        s.navigation.catalog = move options.navigation.catalog
+        select_model(mut s, Choice { provider: 0, model: 0 })
+        s.reader.reply = .Some(Reply { route: "home", ok: true, harness: "b", model: "Three" })
+        assert prepare_composer_icons(mut s, mut window)
+        assert composer_icon(s, 1) != s.icons[1] && composer_icon(s, 2) == s.icons[2]
+
+        s.reader.reply = .Some(Reply { route: "home", ok: true, harness: "b" })
+        assert prepare_composer_icons(mut s, mut window)
+        assert composer_icon(s, 1) == s.icons[1]
+        s.reader.reply = .Some(Reply { route: "side", ok: true, harness: "b", model: "Three" })
+        assert !prepare_composer_icons(mut s, mut window)
+        show_workspace(mut s, 0, .Some(0))
+        assert !prepare_composer_icons(mut s, mut window)
+    }
+}

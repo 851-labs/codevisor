@@ -1,0 +1,55 @@
+namespace codevisor
+
+struct LaunchDisplay {
+    generation: u64 = 0
+    harness: str
+    model: str
+    summary: str
+}
+
+fn launch_display(s: State, start: StartRequest) -> LaunchDisplay {
+    let display = LaunchDisplay {
+        harness: start.harness.clone(), model: start.model.clone(), summary: start.effort.clone()
+    }
+    let .Some(choice) = s.model else { return move display }
+    if choice.provider >= s.navigation.catalog.len() { return move display }
+    let provider = s.navigation.catalog[choice.provider]
+    if provider.id == start.harness && choice.model < provider.models.len() && provider.models[choice.model].id == start.model {
+        display.model = provider.models[choice.model].name.clone()
+        display.summary = parameter_summary(s)
+    }
+    move display
+}
+
+fn enter_launched_chat(mut s: State, target: Option<u64>, index: u64, move display: LaunchDisplay) {
+    let flight = std.mem.replace(mut s.sending, .None)
+    let current = flight is .Some(send) && send.launch && send.target == target && send.current(s)
+    request(mut s)
+    s.focus_launch = .Some(s.generation)
+    if s.active_draft != .Some(index) || index >= s.drafts.len() || s.reader.superseded { return }
+    let .Some(out) = std.mem.replace(mut s.drafts[index].delivery, .None) else { return }
+    defer { s.drafts[index].delivery = .Some(move out) }
+    if out.progress != .Accepted || out.request.session != s.reader.wanted { return }
+    display.generation = s.generation
+    out.opened = .Some(move display)
+    let .Some(send) = move flight else { return }
+    if !current || send.started is .None || send.ticket != out.request.ticket ||
+        send.text != out.request.text || send.files != out.request.files { return }
+    send.launch = false
+    send.promoted = true
+    send.route = s.reader.wanted.clone()
+    send.generation = s.generation
+    send.target = .Some(index)
+    send.pieces.promote(send.route, send.ticket)
+    s.sending = .Some(move send)
+}
+
+fn accepted_launch(s: State) -> Option<u64> {
+    if s.reader.reply is .Some || s.reader.superseded || s.bots || s.workspace is .None { return .None }
+    let .Some(i) = s.active_draft else { return .None }
+    if i >= s.drafts.len() || s.drafts[i].route != s.reader.wanted { return .None }
+    let .Some(out) = s.drafts[i].delivery else { return .None }
+    let .Some(display) = out.opened else { return .None }
+    if display.generation != s.generation || out.progress != .Accepted || out.request.session != s.reader.wanted { return .None }
+    .Some(i)
+}

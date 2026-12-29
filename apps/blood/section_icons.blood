@@ -15,6 +15,7 @@ fn Section.symbol_size(section: Section, active: bool) -> u64 {
 }
 
 struct SectionIcons {
+    composer: ComposerIcons = ComposerIcons {}
     photos: PreviewTextures = PreviewTextures {}
     dark: bool = false
     panel: u32 = 0
@@ -27,8 +28,9 @@ fn prepare_panel_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.W
     let sidebar = sidebar_in_use(s) && prepare_list_icons(mut s, mut window)
     let form = prepare_bot_form_images(mut s, mut window)
     let bots = prepare_bot_images(mut s, mut window)
+    let composer = prepare_composer_icons(mut s, mut window)
     let photos = prepare_preview_textures(mut s, mut window)
-    prepare_section_icons(mut s, mut window) || sidebar || form || bots || photos
+    prepare_section_icons(mut s, mut window) || sidebar || form || bots || photos || composer
 }
 
 fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {

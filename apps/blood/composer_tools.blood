@@ -1,51 +1,55 @@
 namespace codevisor
 
+priv const CHIP_FONT: f32 = 12.0
+priv const CHIP_GAP: f32 = 5.0
+priv const CHIP_EDGE: f32 = 1.0
+priv const CHIP_PAD: f32 = CHIP_GAP + CHIP_EDGE
+priv const HARNESS_WIDTH: f32 = 16.0
+priv const HARNESS_GAP: f32 = 5.0
+priv const PARAMETER_SPINNER: f32 = 12.0
+priv const WARNING_LIMIT: f32 = 220.0
+
 @derive(Copy, Eq) enum ModelControls { Session, Model, Parameters, Loading, Retry }
 
 @derive(Copy) struct ComposerTools {
     room: f32
     cancellable: bool
     notice: ComposerNotice
-    warning_limit: f32
+}
+
+@derive(Copy) priv struct ChipSlot {
+    width: f32 = 0.0
+    text: f32 = 0.0
+    truncated: bool = false
+    icon: bool = false
 }
 
 @derive(Copy) priv struct ChipLayout {
-    pad: f32
-    model: f32
-    parameter: f32
+    model: ChipSlot
+    parameter: ChipSlot
+    gap: f32
     status: f32
 }
 
-priv const CHIP_PAD: f32 = 5.0
-priv const CHIP_FONT: f32 = 12.0
-priv const ONE_CHIP_EDGES: f32 = 4.0
-priv const TWO_CHIP_EDGES: f32 = 6.0
-priv const HARNESS_WIDTH: f32 = 16.0
-priv const HARNESS_GAP: f32 = 6.0
-priv const PARAMETER_LEAD: f32 = 2.0
-priv const PARAMETER_MIN: f32 = 30.0
-priv const PARAMETER_SHARE: f32 = 0.4
-priv const PARAMETER_SPINNER: f32 = 12.0
-
 fn composer_tools(s: State, field: Prompt, width: f32, inset: f32, send: str, mut v: ui.View<Msg>, passive: bool) {
     let actions = composer_actions(s, field, passive)
+    let covered = !passive && picker_covers_send(s)
     let available = width - actions.extra_width()
     let tools = ComposerTools {
         room: ui.nonneg_f32(available - inset * 2.0 - TOOL_BUTTON * 2.0)
         cancellable: !(actions is .Send)
-        notice: if passive { .Hidden } else { actions.notice(s, field, send) }
-        warning_limit: std.num.clamp(available - 360.0, 50.0, 220.0)
+        notice: if passive { .Hidden } else { actions.notice(s, field, send, covered) }
     }
     v.row("tools", ui.Box { h: .Fixed(TOOL_BUTTON), align: .Center }) { mut v =>
         tools.leading_controls(s, passive, mut v)
-        draw_composer_actions(s, field, send, move actions, mut v)
+        draw_composer_actions(s, field, send, covered, move actions, mut v)
     }
 }
 
 priv fn ComposerTools.leading_controls(tools: ComposerTools, s: State, passive: bool, mut v: ui.View<Msg>) {
-    if tools.cancellable {
+    if tools.cancellable || tools.notice is .FileWarning {
         let status = tools.compact_status_width(mut v)
-        if tools.room < HARNESS_WIDTH + ONE_CHIP_EDGES + status {
+        if tools.room < HARNESS_WIDTH + 2.0 * CHIP_EDGE + status {
             tools.tight_controls(s, status, mut v)
             return
         }
@@ -58,6 +62,8 @@ priv fn ComposerTools.leading_controls(tools: ComposerTools, s: State, passive: 
         session_options(s, other, tools, mut v)
     } else if s.active_draft is .Some && s.reader.reply is .Some(reply) {
         session_options(s, reply, tools, mut v)
+    } else if !passive && accepted_launch(s) is .Some(i) && s.drafts[i].delivery is .Some(out) && out.opened is .Some(display) {
+        tools.chips(s, display.harness, display.model, display.summary, .Session, mut v)
     } else {
         model_controls(s, tools, mut v)
     }
@@ -76,76 +82,142 @@ priv fn ComposerTools.tight_controls(tools: ComposerTools, s: State, status: f32
 }
 
 fn ComposerTools.chips(tools: ComposerTools, s: State, harness: str, name: str, summary: str, mode: ModelControls, mut v: ui.View<Msg>) {
-    let visible = mode != .Session || !name.is_empty()
+    if mode == .Session && name.is_empty() {
+        let status = tools.status_width(s, tools.room, mut v)
+        v.space()
+        tools.show_status(s, status, mut v)
+        return
+    }
+
+    let effort = if mode == .Parameters && summary.is_empty() { "Options" } else { summary.clone() }
     let icon = if harness.is_empty() { Option<u64>.None } else { harness_index(s, harness) }
-    let layout = tools.layout(s, visible, icon is .Some, summary, mode, mut v)
-    v.spacer("after-attach", .Fixed(layout.pad), .Fill)
-    if visible {
-        let folded = tools.cancellable && mode == .Session && !summary.is_empty() && layout.parameter == 0.0
-        let description = if folded { "Model, ${name}, Model parameters, ${summary}" } else { "Model, ${name}" }
-        layout.model_chip(s, icon, name, description, !harness.is_empty(), mode, mut v)
-        if !folded { layout.settings_chip(s, summary, mode, mut v) }
-    }
+    let layout = tools.layout(s, icon is .Some, name, effort, mode, mut v)
+    let folded = mode == .Session && !summary.is_empty() && layout.parameter.width == 0.0
+    let description = if folded { "Model, ${name}, Model parameters, ${summary}" } else { "Model, ${name}" }
+
+    v.spacer("after-attach", .Fixed(layout.gap), .Fill)
+    layout.model.model_chip(s, icon, name, description, !harness.is_empty(), mode, mut v)
+    if layout.parameter.width > 0.0 { layout.parameter.settings_chip(s, effort, mode, mut v) }
     v.space()
-    show_composer_notice(s, tools.notice, layout.status, mut v)
-    if layout.pad < CHIP_PAD { v.spacer("before-send", .Fixed(layout.pad), .Fill) }
+    tools.show_status(s, layout.status, mut v)
+    v.spacer("before-send", .Fixed(layout.gap), .Fill)
 }
 
-priv fn ComposerTools.layout(tools: ComposerTools, s: State, visible: bool, icon: bool, summary: str, mode: ModelControls, mut v: ui.View<Msg>) -> ChipLayout {
-    let font = ui.Font.sized(CHIP_FONT, ui.FACE_REGULAR)
-    let ellipsis = std.num.max(CHIP_FONT, v.measure_text("…", font))
-    let model_min = if icon { HARNESS_WIDTH } else { ellipsis }
-    let wanted = if visible { parameter_width(mode, summary, font, mut v) } else { 0.0f32 }
-    let minimum = if mode == .Retry { wanted } else { std.num.min(wanted, PARAMETER_MIN) }
-
-    let room = tools.room
-    if tools.cancellable && mode == .Session && wanted > 0.0 {
-        let budget = room - model_min - TWO_CHIP_EDGES - tools.compact_status_width(mut v)
-        if !icon && wanted <= budget && wanted <= minimum + ellipsis { minimum = wanted }
-        if budget < minimum {
-            wanted = 0.0
-            minimum = 0.0
-        }
-    }
-    let spare = if visible { room - model_min - minimum } else { room }
-    let edges = if wanted > 0.0 { TWO_CHIP_EDGES } else { ONE_CHIP_EDGES }
-    let status = tools.status_width(s, ui.nonneg_f32(spare - edges), mut v)
-    let pad = std.num.clamp((spare - status) / edges, 1.0, CHIP_PAD)
-
-    let available = ui.nonneg_f32(room - pad * edges - status)
-    let parameter = std.num.min(wanted, std.num.max(minimum, available * PARAMETER_SHARE))
-    let model = available - parameter
-    let text = if icon { model - HARNESS_WIDTH - HARNESS_GAP } else { model }
-    if icon && text < ellipsis {
-        let remaining = room - status - HARNESS_WIDTH
-        if wanted <= remaining - edges {
-            let inset = std.num.min(pad, (remaining - wanted) / edges)
-            return ChipLayout { pad: inset, model: 0.0, parameter: ui.nonneg_f32(wanted - PARAMETER_LEAD), status }
-        }
-        return ChipLayout { pad, model: 0.0, parameter: ui.nonneg_f32(parameter - PARAMETER_LEAD), status }
-    }
-    ChipLayout { pad, model: std.num.min(148.0, text), parameter: ui.nonneg_f32(parameter - PARAMETER_LEAD), status }
+priv fn ComposerTools.show_status(tools: ComposerTools, s: State, width: f32, mut v: ui.View<Msg>) {
+    if tools.notice is .Hidden { return }
+    if width > 0.0 { show_composer_notice(s, tools.notice, width, mut v) }
+    else { v.describe(0u8, notice_caption(tools.notice)) }
 }
 
-priv fn parameter_width(mode: ModelControls, summary: str, font: ui.Font, mut v: ui.View<Msg>) -> f32 {
-    if mode == .Loading { return PARAMETER_SPINNER }
-    if mode == .Retry { return v.measure_text("Retry", font) }
-    if summary.is_empty() { return 0.0 }
-    let limit = if mode == .Session { 70.0f32 } else { 124.0f32 }
-    PARAMETER_LEAD + std.num.min(limit, v.measure_text(summary, font))
+priv fn ChipSlot.box(slot: ChipSlot, c: Palette, key: str, enabled: bool, mut v: ui.View<Msg>) -> ui.Box {
+    let style = if enabled { chip_feedback(c, key, mut v) } else { ui.StyleId.none() }
+    ui.Box { h: .Fill, w: .Fixed(slot.width), gap: HARNESS_GAP, align: .Center, justify: .Center, style }
+}
+
+priv fn ChipSlot.model_chip(slot: ChipSlot, s: State, icon: Option<u64>, name: str, description: str, chosen: bool, mode: ModelControls, mut v: ui.View<Msg>) {
+    let selectable = mode != .Session && (s.discovery != .Offline || !s.navigation.catalog.is_empty())
+    let box = slot.box(s.colors, "model", selectable, mut v)
+    v.row("model", box) { mut v =>
+        if selectable {
+            v.on_click(.Open { menu: .Models })
+            v.describe_click_label("Model")
+        }
+        v.describe(0u8, description)
+        if icon is .Some(i) && slot.icon {
+            v.row("harness", ui.Box { w: .Fixed(HARNESS_WIDTH), h: .Fixed(HARNESS_WIDTH), align: .Center, justify: .End }) { mut v =>
+                v.decorative()
+                v.image("glyph", ui.Size { w: 15.0, h: 15.0 }, composer_icon(s, i))
+            }
+        }
+        let tint = if chosen { s.colors.label } else { s.colors.composer_icon }
+        slot.label(mut v, "label", name, tint)
+    }
+}
+
+priv fn ChipSlot.settings_chip(slot: ChipSlot, s: State, summary: str, mode: ModelControls, mut v: ui.View<Msg>) {
+    if mode == .Retry {
+        let box = slot.box(s.colors, "retry", true, mut v)
+        v.row("retry", box) { mut v =>
+            v.on_click(.RetryParameters)
+            v.describe_click_label("Retry loading model parameters")
+            slot.label(mut v, "label", "Retry", s.colors.accent)
+        }
+    } else if mode == .Loading {
+        ui.kit.spinner(mut v, "loading-parameters", slot.width, ink(s.colors.subtitle))
+    } else {
+        let box = slot.box(s.colors, "reasoning", mode == .Parameters, mut v)
+        v.row("reasoning", box) { mut v =>
+            if mode == .Parameters {
+                v.on_click(.Open { menu: .Parameters })
+                v.describe_click_label("Model parameters")
+            }
+            v.describe(0u8, "Model parameters, ${summary}")
+            slot.label(mut v, "effort", summary, s.colors.composer_icon)
+        }
+    }
+}
+
+priv fn ChipSlot.label(slot: ChipSlot, mut v: ui.View<Msg>, key: str, text: str, color: u32) {
+    if slot.text <= 0.0 { return }
+    let font = chip_font()
+    let style = v.style(ui.Style { font, color: .Some(ink(color)) })
+    if slot.truncated {
+        let title = chip_tail(mut v, text, font, slot.text)
+        v.text_box(key, title, .Fixed(slot.text), .Hug, style)
+    } else {
+        v.text_box(key, text, .Fixed(slot.text), .Hug, style)
+    }
+    v.decorative()
+}
+
+priv fn chip_tail(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    let stops = source_stops(text)
+    let low = 0u64
+    let high = stops.len() - 1
+    while low < high {
+        let mid = (low + high + 1) / 2
+        let prefix = text[0..stops[mid]]
+        if v.measure_text("${prefix}…", font) <= width { low = mid }
+        else { high = mid - 1 }
+    }
+    let prefix = text[0..stops[low]]
+    "${prefix}…"
+}
+
+priv fn ComposerTools.layout(tools: ComposerTools, s: State, icon: bool, name: str, summary: str, mode: ModelControls, mut v: ui.View<Msg>) -> ChipLayout {
+    let font = chip_font()
+    let widths = ToolWidth {
+        model: v.measure_text(name, font)
+        prefix: if name.is_empty() { 0.0 } else { v.measure_text("${name[0..std.text.next_grapheme(name, 0)]}…", font) }
+        parameter: parameter_width(mode, summary, font, mut v)
+        icon
+        loading: mode == .Loading
+        ellipsis: v.measure_text("…", font)
+    }
+
+    let compact = tools.compact_status_width(mut v)
+    let required = tools.cancellable || tools.notice is .FileWarning
+    let reserved = if required { compact } else { 0.0f32 }
+    if mode == .Session && widths.minimum() > tools.room - reserved { widths.parameter = 0.0 }
+
+    let available = tools.room - widths.minimum()
+    let limit = std.num.max(compact, tools.room - widths.preferred())
+    let status = if available >= compact || required { tools.status_width(s, limit, mut v) } else { 0.0f32 }
+    widths.fit(ui.nonneg_f32(tools.room - status), status)
 }
 
 priv fn ComposerTools.status_width(tools: ComposerTools, s: State, limit: f32, mut v: ui.View<Msg>) -> f32 {
     if tools.notice is .Hidden { return 0.0 }
     let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
     if tools.notice is .FileWarning {
-        let wanted = std.num.min(tools.warning_limit, v.measure_text(s.attachments.warning, font))
+        let wanted = std.num.min(WARNING_LIMIT, v.measure_text(s.attachments.warning, font))
         if limit < wanted && limit < 50.0 { return TOOL_BUTTON }
         return std.num.min(wanted, limit)
     }
     let full = v.measure_text(notice_caption(tools.notice), font)
     if full <= limit { return full }
-    std.num.min(limit, tools.compact_status_width(mut v))
+    let short = tools.compact_status_width(mut v)
+    if short <= limit { short } else { 0.0 }
 }
 
 priv fn ComposerTools.compact_status_width(tools: ComposerTools, mut v: ui.View<Msg>) -> f32 {
@@ -155,54 +227,100 @@ priv fn ComposerTools.compact_status_width(tools: ComposerTools, mut v: ui.View<
     v.measure_text(short, ui.Font.sized(10.0, ui.FACE_REGULAR))
 }
 
-priv fn ChipLayout.box(layout: ChipLayout, scale: f32, lead: f32 = 0.0) -> ui.Box {
-    let full = layout.pad == CHIP_PAD && layout.model > 0.0
-    let shift = if full && lead > 0.0 { 1.0 - 1.0 / std.num.max(1.0, scale) } else { 0.0f32 }
-    let right = if full { layout.pad + 1.0 + shift } else { layout.pad }
-    let pad = ui.Insets { left: layout.pad + lead - shift, right }
-    ui.Box { h: .Fill, w: .Hug, gap: HARNESS_GAP, pad, align: .Center }
+@derive(Copy) priv struct ToolWidth {
+    model: f32
+    prefix: f32
+    parameter: f32
+    icon: bool
+    loading: bool
+    ellipsis: f32
 }
 
-priv fn ChipLayout.model_chip(layout: ChipLayout, s: State, icon: Option<u64>, name: str, description: str, chosen: bool, mode: ModelControls, mut v: ui.View<Msg>) {
-    v.row("model", layout.box(s.density)) { mut v =>
-        let selectable = s.discovery != .Offline || !s.navigation.catalog.is_empty()
-        if mode != .Session && selectable {
-            v.on_click(.Open { menu: .Models })
-            v.describe_click_label("Model")
-        }
-        v.describe(0u8, description)
-        if icon is .Some(i) {
-            v.row("harness", ui.Box { w: .Fixed(HARNESS_WIDTH), h: .Fixed(16.0), align: .Center, justify: .End }) { mut v =>
-                v.decorative()
-                v.image("glyph", ui.Size { w: 15.0, h: 15.0 }, s.icons[i])
-            }
-        }
-        if layout.model > 0.0 {
-            let tint = if chosen { s.colors.label } else { s.colors.composer_icon }
-            compact(mut v, "label", name, CHIP_FONT, ui.FACE_REGULAR, layout.model, tint)
-            v.decorative()
-        }
-    }
+priv fn chip_font() -> ui.Font {
+    ui.Font.sized(CHIP_FONT, ui.FACE_REGULAR)
 }
 
-priv fn ChipLayout.settings_chip(layout: ChipLayout, s: State, summary: str, mode: ModelControls, mut v: ui.View<Msg>) {
-    if mode == .Retry {
-        v.row("retry", layout.box(s.density)) { mut v =>
-            v.on_click(.RetryParameters)
-            v.describe_click_label("Retry loading model parameters")
-            label(mut v, "label", "Retry", CHIP_FONT, ui.FACE_REGULAR, s.colors.accent)
-        }
-    } else if mode == .Loading {
-        ui.kit.spinner(mut v, "loading-parameters", PARAMETER_SPINNER, ink(s.colors.subtitle))
-    } else if mode == .Parameters || !summary.is_empty() {
-        v.row("reasoning", layout.box(s.density, PARAMETER_LEAD)) { mut v =>
-            if mode == .Parameters {
-                v.on_click(.Open { menu: .Parameters })
-                v.describe_click_label("Model parameters")
-            }
-            v.describe(0u8, "Model parameters, ${summary}")
-            compact(mut v, "effort", summary, CHIP_FONT, ui.FACE_REGULAR, layout.parameter, s.colors.composer_icon)
-            v.decorative()
-        }
-    }
+priv fn parameter_width(mode: ModelControls, summary: str, font: ui.Font, mut v: ui.View<Msg>) -> f32 {
+    if mode == .Loading { return PARAMETER_SPINNER }
+    if mode == .Retry { return v.measure_text("Retry", font) }
+    if summary.is_empty() { return 0.0 }
+    v.measure_text(summary, font)
+}
+
+priv fn ToolWidth.minimum(widths: ToolWidth) -> f32 {
+    let first = if widths.icon { HARNESS_WIDTH } else { widths.model_floor() }
+    let model = first + 2.0 * CHIP_EDGE
+    if widths.parameter == 0.0 { return model }
+    if widths.loading { return model + widths.parameter }
+    model + std.num.min(widths.parameter, std.num.max(CHIP_FONT, widths.ellipsis)) + 2.0 * CHIP_EDGE
+}
+
+priv fn ToolWidth.model_floor(widths: ToolWidth) -> f32 {
+    std.num.min(widths.model, std.num.max(CHIP_FONT, widths.ellipsis))
+}
+
+priv fn ToolWidth.preferred(widths: ToolWidth) -> f32 {
+    widths.model_target() + widths.parameter_target() + 2.0 * CHIP_GAP
+}
+
+priv fn ToolWidth.model_target(widths: ToolWidth) -> f32 {
+    let lead = if widths.icon { HARNESS_WIDTH + HARNESS_GAP } else { 0.0f32 }
+    std.num.max(TOOL_BUTTON, lead + widths.model_floor() + 2.0 * CHIP_PAD)
+}
+
+priv fn ToolWidth.parameter_target(widths: ToolWidth) -> f32 {
+    if widths.parameter == 0.0 || widths.loading { return widths.parameter }
+    std.num.max(TOOL_BUTTON, widths.parameter + 2.0 * CHIP_PAD)
+}
+
+priv fn ToolWidth.fit(widths: ToolWidth, room: f32, status: f32) -> ChipLayout {
+    let available = room - 2.0 * CHIP_GAP
+    let minimum = widths.model_target()
+    let preferred = widths.parameter_target()
+    let usable = std.num.min(preferred, TOOL_BUTTON * 2.0)
+    if available < minimum + usable { return widths.compact(room, status, usable) }
+
+    let lead = if widths.icon { HARNESS_WIDTH + HARNESS_GAP } else { 0.0f32 }
+    let inset = lead + 2.0 * CHIP_PAD
+    let readable = inset + std.num.min(widths.prefix, widths.model)
+    let reserve = if preferred > usable { std.num.clamp(readable, minimum, available - usable) } else { minimum }
+    let second = std.num.min(preferred, available - reserve)
+    let first = std.num.min(available - second, std.num.max(TOOL_BUTTON, widths.model + inset))
+    let model = chip_slot(first, widths.model, inset, widths.ellipsis, widths.icon)
+    let parameter = widths.settings_slot(second, CHIP_PAD)
+    ChipLayout { model, parameter, gap: CHIP_GAP, status }
+}
+
+priv fn ToolWidth.compact(widths: ToolWidth, room: f32, status: f32, target: f32) -> ChipLayout {
+    let second_min = if widths.loading { widths.parameter } else { std.num.min(widths.parameter, widths.ellipsis) }
+    let icon = widths.icon && room >= HARNESS_WIDTH + second_min
+    let first_min = if icon { HARNESS_WIDTH } else { std.num.min(widths.model_floor(), ui.nonneg_f32(room - second_min)) }
+    let paired = widths.parameter > 0.0 && !widths.loading
+    let edges: f32 = if paired { 4.0 } else { 2.0 }
+    let wanted = if paired { std.num.min(widths.parameter, target - 2.0 * CHIP_PAD) } else { widths.parameter }
+    let spare = ui.nonneg_f32(room - first_min - wanted)
+    let max_pad = ui.nonneg_f32(room - first_min - second_min) / edges
+    let pad = std.num.min(max_pad, std.num.clamp(spare / edges, CHIP_EDGE, CHIP_PAD))
+    let gap = std.num.clamp((spare - edges * pad) * 0.5, 0.0, CHIP_GAP)
+    let available = room - gap * 2.0
+    let hit = std.num.clamp(available - wanted - 2.0 * CHIP_EDGE, 0.0, TOOL_BUTTON)
+    let first = std.num.min(available, std.num.max(hit, first_min + pad * 2.0))
+    let second = std.num.min(available - first, target)
+    let inset = std.num.clamp((second - wanted) * 0.5, std.num.min(pad, CHIP_EDGE), pad)
+    let parameter = widths.settings_slot(second, inset)
+    let model = if icon { ChipSlot { width: first, icon: true } }
+        else { chip_slot(available - second, widths.model, pad * 2.0, widths.ellipsis, false) }
+    ChipLayout { model, parameter, gap, status }
+}
+
+priv fn ToolWidth.settings_slot(widths: ToolWidth, width: f32, pad: f32) -> ChipSlot {
+    if widths.loading { return ChipSlot { width } }
+    chip_slot(width, widths.parameter, pad * 2.0, widths.ellipsis, false)
+}
+
+priv fn chip_slot(width: f32, natural: f32, inset: f32, ellipsis: f32, icon: bool) -> ChipSlot {
+    if natural + inset <= width { return ChipSlot { width, text: natural, icon } }
+    let limit = ui.nonneg_f32(width - inset)
+    let text = if limit >= ellipsis { limit } else { 0.0f32 }
+    ChipSlot { width, text, truncated: true, icon }
 }

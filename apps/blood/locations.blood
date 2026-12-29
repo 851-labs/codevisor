@@ -119,16 +119,14 @@ priv fn location_item(s: State, project: str, worktree: bool, active: bool, mut 
     }
 }
 
-fn location_button(s: State, mut v: ui.View<Msg>) {
+fn location_button(s: State, width: f32, mut v: ui.View<Msg>) {
     let worktree = wants_worktree(s)
     let title = location_title(worktree)
-    let rule = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
-    v.rect("location-rule", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: rule })
-    let pad = ui.Insets { left: 5.0, right: 6.0 }
-    v.row("location", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 5.0, align: .Center, pad }) { mut v =>
+    let chip = run_box(width, chip_feedback(s.colors, "location", mut v))
+    v.row("location", chip) { mut v =>
         v.on_click(.Open { menu: .Locations })
         v.describe_click_label("Run location, ${title}")
-        symbol(mut v, "place", location_symbol(worktree), 12.0, 16.0, s.colors.subtitle)
-        label(mut v, "name", title, 12.0, ui.FACE_REGULAR, s.colors.label)
+        symbol(mut v, "place", location_symbol(worktree), 12.0, RUN_ICON, s.colors.composer_icon)
+        truncated(mut v, "name", title, 12.0, ui.FACE_REGULAR, width, s.colors.label)
     }
 }
