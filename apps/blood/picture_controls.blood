@@ -36,7 +36,7 @@ fn picture_menu(s: State, mut v: ui.View<Msg>) {
     let revision = s.lightbox.revision
     let cancel = PictureAction.More { revision }
     let dismiss = v.style(ui.Style { overlay: true, blocks_input: true })
-    let style = picker_panel(s.colors, mut v, 12.0)
+    let style = picker_panel(s, mut v, 12.0)
     v.stack("choices", ui.Box { w: .Fill, h: .Fill, style: dismiss }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Picture { action: cancel.clone() })
         v.rect("outside", ui.Box { w: .Fill, h: .Fill })
@@ -72,11 +72,12 @@ fn picture_notice(s: State, mut v: ui.View<Msg>) {
     let failed = s.lightbox.saved == .Some("")
     if !failed && s.lightbox.copied is .None { return }
     let line = if failed { "Couldn’t save. Choose a new filename." } else if s.lightbox.copied == .Some(true) { "Copied" } else { "Couldn’t copy this image" }
-    image_notice(s.colors, line, mut v)
+    image_notice(s, line, mut v)
 }
 
-fn image_notice(colors: Palette, line: str, mut v: ui.View<Msg>) {
-    let style = picker_panel(colors, mut v, 12.0)
+fn image_notice(s: State, line: str, mut v: ui.View<Msg>) {
+    let colors = s.colors
+    let style = picker_panel(s, mut v, 12.0)
     v.col("notice", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 16.0 } }) { mut v =>
         v.row("surface", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
             label(mut v, "message", line, 12.0, ui.FACE_MEDIUM, colors.primary)

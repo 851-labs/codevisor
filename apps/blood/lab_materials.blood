@@ -32,7 +32,7 @@ fn lab_materials(lab: Lab, w: f32, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { radius: 16.0, clip_children: true, gradient: .Some(art.sky()) })
     v.stack("landscape", ui.Box { h: .Fixed(height), style }) { mut v =>
         art.landscape(w, height, lab.app.colors.dark, mut v)
-        glass_lens(lab.materials, lab.app.colors, w, height, mut v)
+        glass_lens(lab.materials, lab.app, w, height, mut v)
         material_controls(lab, w, mut v)
     }
     if w < 640.0 {
@@ -173,7 +173,8 @@ priv const LENS_HEIGHT: f32 = 76.0
 priv const LENS_MARGIN: f32 = 18.0
 priv const MATERIAL_BAR: f32 = 96.0
 
-priv fn glass_lens(m: LabMaterials, c: Palette, w: f32, h: f32, mut v: ui.View<Msg>) {
+priv fn glass_lens(m: LabMaterials, s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
     let room = ui.Size { w: w - LENS_WIDTH - LENS_MARGIN * 2.0, h: h - LENS_HEIGHT - MATERIAL_BAR - LENS_MARGIN * 2.0 }
     let pad = ui.Insets { left: LENS_MARGIN + m.position.x * room.w, top: LENS_MARGIN + m.position.y * room.h }
     v.stack("position", ui.Box { h: .Fill, pad }) { mut v =>
@@ -181,7 +182,8 @@ priv fn glass_lens(m: LabMaterials, c: Palette, w: f32, h: f32, mut v: ui.View<M
         let shadow = v.style(ui.Style { corners: .Capsule, shadow_alpha: 0.19, shadow_dy: 7.0, shadow_blur: 14.0 })
         v.rect("shadow", box.with_style(shadow))
         let frost = v.spring("frost", if m.frosted { 1.0 } else { 0.0 }, motion.SWIFT)
-        let style = v.style(lens_surface(c, std.num.clamp(frost, 0.0, 1.0)))
+        let surface = lens_surface(c, std.num.clamp(frost, 0.0, 1.0))
+        let style = v.style(if s.reduce_transparency { solid_glass(surface) } else { surface })
         let body = ui.Box { align: .Center, justify: .Center, gap: 13.0, style, ..box }
         v.row("lens", body) { mut v =>
             let title = if std.text.trim(m.label).is_empty() { "Liquid Glass" } else { m.label }
@@ -301,14 +303,15 @@ priv fn material_sample(lab: Lab, width: f32, menu: bool, mut v: ui.View<Msg>) {
             let x = if menu { w * 0.12 } else { w * 0.88 }
             material_disc(mut v, x, -24.0, w * 0.45, ui.Color.from_rgb(art.east, 0.86), 0.35)
             material_disc(mut v, w - x, 210.0, w * 0.50, ui.Color.from_rgb(art.near, 0.84), 0.25)
-            if menu { material_menu(c, lab.materials.backdrop, mut v) }
+            if menu { material_menu(lab.app, lab.materials.backdrop, mut v) }
             else { material_composer(lab, std.num.min(w - 36.0, 430.0), mut v) }
         }
     }
 }
 
-priv fn material_menu(c: Palette, current: LabBackdrop, mut v: ui.View<Msg>) {
-    let panel = picker_panel(c, mut v, 14.0)
+priv fn material_menu(s: State, current: LabBackdrop, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let panel = picker_panel(s, mut v, 14.0)
     let base = v.lookup_style(panel)
     let style = v.style(ui.Style {
         blocks_input: false, shadow_alpha: 0.14, shadow_blur: 13.0, shadow_dy: 5.0, ..base

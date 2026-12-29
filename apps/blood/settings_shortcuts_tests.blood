@@ -1,7 +1,7 @@
 namespace codevisor
 
-priv fn expected_keys(standard: str, windows: str) -> str {
-    if std.os.windows() { windows.clone() } else { standard.clone() }
+priv fn expected_keys(mac: str, desktop: str) -> str {
+    if std.os.macos() { mac.clone() } else { desktop.clone() }
 }
 
 priv fn shortcuts_scene(mut s: State, width: f32 = 900.0, height: f32 = 612.0) -> ui.Scene<Msg> {

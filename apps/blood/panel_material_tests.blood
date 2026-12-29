@@ -21,6 +21,25 @@ test "the command palette samples the backdrop inside its shadow at full and fil
     }
 }
 
+test "reduced transparency keeps both drawers and the palette opaque while preserving their rims" {
+    for dark in [false, true] {
+        for inspector in [false, true] {
+            let s = picker_workspace()
+            s.reduce_transparency = true
+            let app = panel_material_scene(move s, dark, 620.0)
+            app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: inspector } })
+            let panel = ui.key("root").child("drawer").child("place").child(if inspector { "inspector" } else { "sidebar" })
+            let style = app.style(panel)
+            assert style.frost == 0.0 && style.glass is .Surface && style.glass_rim is .Some
+            assert style.bg is .Some(fill) && fill.a == 1.0
+            app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: inspector } })
+            app.input(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+            let menu = app.style(command_id())
+            assert menu.frost == 0.0 && menu.bg is .Some(tint) && tint.a == 1.0
+        }
+    }
+}
+
 test "the palette keeps contrasting text over a native preview that cannot be blurred" {
     for dark in [false, true] {
         let s = source_fixture("<p>Preview</p>", false)
@@ -33,7 +52,7 @@ test "the palette keeps contrasting text over a native preview that cannot be bl
         assert app.scene.surface(HTML_SLOT) is .Some(slot) && slot.visible
 
         let paint = panel_paint(app, command_id(), 18.0, 46.0, 8.0)
-        assert paint.tint > 0.95
+        assert paint.tint == 1.0 && paint.frost == 0.0
         if dark { assert paint.light + (1.0 - paint.tint) < 0.13 }
         else { assert paint.light > 0.85 }
     }
@@ -49,13 +68,17 @@ test "both drawer shadows track the clipped glass and fade with it during travel
             app.input(.Tick { now_ns: 1_070_000_000 })
             let panel = place.child(if trailing { "inspector" } else { "sidebar" })
             let moving = panel_paint(app, panel, 12.0, 36.0, 6.0)
-            assert moving.frost > 0.0 && moving.frost < 1.0
+            let .Some(index) = app.scene.slab.shown.find(panel) else { assert false; return }
+            let progress = app.scene.slab.shown.alpha[index]
+            assert progress > 0.0 && progress < 1.0
+            if std.os.macos() { assert (moving.frost - progress).abs() < 0.001 }
+            else { assert moving.frost == 0.0 }
 
             app.input(.Tick { now_ns: 1_600_000_000 })
             let open = panel_paint(app, panel, 12.0, 36.0, 6.0)
             expect_panel_tint(open, dark)
-            assert (moving.shadow - open.shadow * moving.frost).abs() < 0.001
-            assert (moving.tint - open.tint * moving.frost).abs() < 0.001
+            assert (moving.shadow - open.shadow * progress).abs() < 0.001
+            assert (moving.tint - open.tint * progress).abs() < 0.001
         }
     }
 }
@@ -83,11 +106,11 @@ priv fn panel_material_scene(move s: State, dark: bool, width: f32, pref: ui.Mot
 }
 
 priv fn expect_panel_tint(paint: PanelPaint, dark: bool) {
-    assert paint.frost == 1.0
+    assert paint.frost == (if std.os.macos() { 1.0 } else { 0.0 })
     if dark { assert paint.light < 0.1 && paint.tint > 0.6 }
     else { assert paint.light > 0.7 && paint.tint > 0.75 }
     if std.os.macos() { assert paint.tint < 0.95 }
-    else { assert paint.tint > 0.95 }
+    else { assert paint.tint == 1.0 }
 }
 
 priv fn panel_paint(app: SidebarTest, id: ui.Id, radius: f32, blur: f32, dy: f32) -> PanelPaint {
@@ -117,14 +140,15 @@ priv fn panel_paint(app: SidebarTest, id: ui.Id, radius: f32, blur: f32, dy: f32
             paint.shadow = shadow[3].to_f32()
             continue
         }
-        assert paint.shadow > 0.0 && paint.frost == 0.0
-        assert frosted && quad.kind == ui.engine.QUAD_GLASS
+        assert paint.shadow > 0.0 && paint.tint == 0.0
+        assert frosted == (style.frost > 0.0) && quad.kind == ui.engine.QUAD_GLASS
         let rim = std.simd.f16x4.to_array(quad.border)
         assert rim[0].to_f32() > 0.0 && std.simd.f16x4.to_array(quad.second_ink)[3].to_f32() > 0.0
-        paint.frost = rim[3].to_f32()
+        if frosted { paint.frost = rim[3].to_f32() }
         paint.tint = fill[3].to_f32()
         paint.light = luminance(ui.Color { r: fill[0].to_f32(), g: fill[1].to_f32(), b: fill[2].to_f32(), a: paint.tint })
     }
-    assert paint.frost > 0.004 && paint.tint > 0.0 && paint.tint < 0.996
+    assert paint.tint > 0.0 && paint.tint <= 1.0
+    if style.frost > 0.0 { assert paint.frost > 0.004 && paint.tint < 0.996 }
     paint
 }

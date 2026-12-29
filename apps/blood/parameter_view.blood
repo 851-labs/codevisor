@@ -20,7 +20,7 @@ fn parameter_size(s: State) -> ui.Size {
 
 fn parameter_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
     let .Some(choice) = s.model else { return }
-    let panel = choice_panel(s.colors, mut v)
+    let panel = choice_panel(s, mut v)
     let rows = parameter_rows(s, s.query)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
     v.col("parameters", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>

@@ -217,22 +217,24 @@ fn popover_arrow(colors: Palette, anchor: ui.Rect, rect: ui.Rect, mut v: ui.View
     v.decorative()
 }
 
-fn choice_panel(colors: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+fn choice_panel(s: State, mut v: ui.View<Msg>) -> ui.StyleId {
+    let colors = s.colors
     let tint = ui.Color.from_rgb(colors.choice_surface, if colors.dark { 0.65 } else { 0.93 })
-    popover_panel(colors, mut v, 18.0, tint, if colors.dark { 0.27 } else { 0.26 })
+    popover_panel(s, mut v, 18.0, tint, if colors.dark { 0.27 } else { 0.26 })
 }
 
-fn picker_panel(colors: Palette, mut v: ui.View<Msg>, radius: f32) -> ui.StyleId {
+fn picker_panel(s: State, mut v: ui.View<Msg>, radius: f32) -> ui.StyleId {
+    let colors = s.colors
     let tint = ui.Color.from_rgb(colors.popover, 0.93)
-    popover_panel(colors, mut v, radius, tint, if colors.dark { 0.82 } else { 0.26 })
+    popover_panel(s, mut v, radius, tint, if colors.dark { 0.82 } else { 0.26 })
 }
 
-priv fn popover_panel(colors: Palette, mut v: ui.View<Msg>, radius: f32, tint: ui.Color, edge: f32) -> ui.StyleId {
-    v.style(ui.Style {
+priv fn popover_panel(s: State, mut v: ui.View<Msg>, radius: f32, tint: ui.Color, edge: f32) -> ui.StyleId {
+    v.style(s.glass_surface(ui.Style {
         radius, overlay: true, blocks_input: true, clip_children: true
         bg: .Some(tint)
         frost: 1.0
         border_w: 0.75
-        border: .Some(ui.Color.from_rgb(colors.border, edge))
-    })
+        border: .Some(ui.Color.from_rgb(s.colors.border, edge))
+    }))
 }

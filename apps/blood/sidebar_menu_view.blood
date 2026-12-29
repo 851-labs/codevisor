@@ -100,7 +100,7 @@ priv fn sidebar_panel(s: State, mut v: ui.View<Msg>, page: SidebarPage, rect: ui
         let shadow = v.style(ui.Style { radius: 12.0, shadow_blur: 14.0, shadow_dy: 5.0, shadow_alpha: 0.15 })
         let body = ui.Box { h: .Fixed(rect.h), w: .Fixed(rect.w) }
         v.rect("shadow", ui.Box { style: shadow, ..body })
-        let style = picker_panel(s.colors, mut v, 12.0)
+        let style = picker_panel(s, mut v, 12.0)
         v.col("menu", ui.Box { style, pad: ui.Insets.all(SIDEBAR_MENU_PAD), ..body }) { mut v =>
             match page {
                 .Root => {

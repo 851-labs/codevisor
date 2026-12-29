@@ -34,7 +34,7 @@ fn bot_menu_view(s: State, mut v: ui.View<Msg>) {
         v.stack("place", ui.Box { h: .Fill, pad: ui.Insets { top: rect.y, left: rect.x } }) { mut v =>
             let shadow = v.style(ui.Style { radius: 16.0, shadow_blur: 22.0, shadow_dy: 5.0, shadow_alpha: 0.23 })
             v.rect("shadow", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), style: shadow })
-            let menu = choice_panel(s.colors, mut v)
+            let menu = choice_panel(s, mut v)
             let pad = ui.Insets { left: 5.0, top: 5.0, right: 5.0, bottom: 4.0 }
             v.col("menu", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: menu }) { mut v =>
                 chooser_search(s, b.query, .BotOptions, mut v)

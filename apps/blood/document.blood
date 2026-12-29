@@ -86,7 +86,7 @@ fn document_body(s: State, tab: Tab, source: str, available: f32, mut v: ui.View
             source_view(s, tab.id, source, markdown_file(tab), s.reader.line, available, mut v, passive)
         }
     }
-    if passive is .None && !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, available - 48.0) }
+    if passive is .None && !s.link_target.is_empty() { link_actions(s, mut v, s.link_target, available - 48.0) }
 }
 
 fn reveal_start(line: u64, count: u64) -> u64 {

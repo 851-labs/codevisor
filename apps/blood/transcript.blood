@@ -247,7 +247,7 @@ fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
         s.load_delay.chat_status(s, mut v)
     }
     if !is_archive(s) && (accepted_launch(s) is .Some || (s.reader.reply is .Some(reply) && reply.ok)) {
-        if !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, width) }
+        if !s.link_target.is_empty() { link_actions(s, mut v, s.link_target, width) }
         chat_dock(s, s.reader.wanted, width, mut v)
     }
 }

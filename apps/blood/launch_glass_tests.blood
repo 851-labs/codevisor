@@ -23,11 +23,12 @@ test "launch glass keeps the composer and run picker in two distinct frosted sur
                     continue
                 }
                 assert (quad.flags & ui.engine.QUAD_OVERLAY) != 0u32
-                assert (quad.flags & ui.engine.QUAD_FROST) != 0u32
+                assert ((quad.flags & ui.engine.QUAD_FROST) != 0u32) == std.os.macos()
                 let rim = std.simd.f16x4.to_array(quad.border)
                 assert rim[0].to_f32() * size.density == 1.0
                 let opacity = std.simd.f16x4.to_array(quad.fill)[3].to_f32()
-                assert opacity > 0.0 && opacity < 0.996
+                if std.os.macos() { assert opacity > 0.0 && opacity < 0.996 }
+                else { assert opacity == 1.0 }
                 if at == card {
                     assert shadow && quad.kind == ui.engine.QUAD_GLASS && panels == 0
                 } else {

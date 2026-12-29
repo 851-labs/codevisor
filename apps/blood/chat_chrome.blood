@@ -62,6 +62,7 @@ fn ChatGlass.include(mut glass: ChatGlass, band: ui.Rect, image: ui.Rect) {
 fn titlebar_overlap(s: State, scene: ui.Scene<Msg>, id: ui.Id, bounds: ui.Rect, y: f32, target: f32) -> ChatGlass {
     if !overlays_chat(s) || target <= 0.5 { return ChatGlass {} }
     let result = ChatGlass { scrolled: true }
+    if !s.samples_backdrop() { return result }
     let shown = scene.slab.shown
     let nodes = scene.slab.v.decl
     if nodes.images.is_empty() { return result }
@@ -90,7 +91,6 @@ fn ChatGlass.same_material(glass: ChatGlass, other: ChatGlass) -> bool {
 }
 
 fn titlebar_tint(dark: bool, media: f32) -> f32 {
-    if !std.os.macos() { return 0.95 }
     if dark { 0.90 - 0.12 * media } else { 0.78 - 0.44 * media }
 }
 
@@ -106,7 +106,7 @@ fn chat_titlebar(s: State) -> ui.Style {
         overlay: true, blocks_input: true, frost: 1.0
         bg: .Some(ui.Color.from_rgb(surface, tint))
     }
-    if std.os.macos() && !s.colors.dark {
+    if s.samples_backdrop() && !s.colors.dark {
         let edge = 0.17 * (1.0 - media)
         style.gradient = .Some(ui.Gradient {
             from: ui.Color.from_rgb(surface, tint - edge)
@@ -114,12 +114,12 @@ fn chat_titlebar(s: State) -> ui.Style {
             vertical: true
         })
     }
-    style
+    s.glass_surface(style)
 }
 
 fn titlebar_sides(s: State, width: f32, mut v: ui.View<Msg>) {
     let glass = s.titlebar
-    if !std.os.macos() || glass.coverage <= 0.0 || glass.right <= glass.left { return }
+    if !s.samples_backdrop() || glass.coverage <= 0.0 || glass.right <= glass.left { return }
     let base = titlebar_tint(s.colors.dark, glass.media())
     let alpha = (titlebar_tint(s.colors.dark, 0.0) - base) / (1.0 - base)
     let color = ui.Color.from_rgb(glass.backdrop(s.colors), alpha)
@@ -146,7 +146,7 @@ priv fn titlebar_side(mut v: ui.View<Msg>, origin: f32, width: f32, trailing: bo
 
 fn glass_composer(c: Palette) -> ui.Style {
     let fill = if c.dark { c.card } else if std.os.macos() { c.glass } else { 0xffffff }
-    let opacity = if !std.os.macos() { 0.97 } else if c.dark { 0.965 } else { 0.50 }
+    let opacity = if c.dark { 0.965 } else { 0.50 }
     ui.Style {
         overlay: true, blocks_input: false, frost: 1.0, glass: .Surface
         bg: .Some(ui.Color.from_rgb(fill, opacity))
@@ -231,7 +231,7 @@ fn glass_dock(s: State, route: str, available: f32, top: f32, mut v: ui.View<Msg
     let height = if dock is .Some(d) { composer_height(d.layout) + d.bottom } else { 0.0 }
     if link > 0.0 {
         v.col("links", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: height } }) { mut v =>
-            link_actions(s.colors, mut v, s.link_target, width, .Some(s.generation))
+            link_actions(s, mut v, s.link_target, width, .Some(s.generation))
         }
     }
     if dock is .Some(d) {

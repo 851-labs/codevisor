@@ -55,12 +55,12 @@ fn chat_find_bar(s: State, available: f32, mut v: ui.View<Msg>, top: f32 = 0.0, 
     let height = if tight { PANE_HEADER - 2.0 } else { 36.0f32 }
     let offset = ui.Insets { top: if tight { 0.5 } else { top + 12.0 - lift }, right: trailing }
     let pad = ui.Insets { left: std.num.min(10.0, width * 0.2), right: std.num.min(4.0, width * 0.1) }
-    let style = v.style(ui.Style {
+    let style = v.style(s.glass_surface(ui.Style {
         overlay: true, blocks_input: frame.active, frost: 1.0
         bg: .Some(if s.colors.dark { ui.Color.from_rgb(0x515464, 0.50) } else { ui.Color.from_rgb(s.colors.toolbar, 0.68) })
         border: .Some(ui.Color.from_rgb(s.colors.label, if s.colors.dark { 0.064 } else { 0.16 }))
         ..toolbar_surface(s.colors, 18.0)
-    })
+    }))
 
     let root = v.node_count()
     v.col("find", ui.Box { w: .Fixed(available), align: .End, pad: offset }) { mut v =>

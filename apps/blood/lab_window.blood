@@ -95,6 +95,11 @@ fn Lab.poll_status(mut lab: Lab, alive: bool, events: [ui.engine.HostEvent], own
 
 fn LabWindow.present_lab(mut panel: LabWindow, density: f32, now: u64) needs { ui.WindowHost, SystemAppearance } {
     update_caption(mut panel.lab.app.windows_caption, mut panel.scene, panel.window)
+    let opaque = SystemAppearance.reduce_transparency() == 1
+    if panel.lab.app.reduce_transparency != opaque {
+        panel.lab.app.reduce_transparency = opaque
+        panel.scene.invalidate()
+    }
     if panel.lab.app.density != density {
         panel.lab.app.density = density
         panel.scene.invalidate()

@@ -148,7 +148,7 @@ priv fn model_hint_text(s: State) -> str {
 }
 
 fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
-    let panel = choice_panel(s.colors, mut v)
+    let panel = choice_panel(s, mut v)
     let rows = ordered_models(s.navigation, s.query)
     let results = rows.choices
     v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets { left: 5.0, right: 5.0, top: 6.0, bottom: 4.0 }, style: panel }) { mut v =>
