@@ -45,19 +45,25 @@ export function recordedPrompt(entry, page, first) {
     item.sequence <= (entry.tail?.sequence ?? -1) ||
     typeof item.text !== "string" ||
     item.isGenerating !== false ||
-    !item.id ||
-    !sameAction(item, entry.body) ||
-    (item.text === entry.body.text && sameAttachments(item.attachments, entry.body.attachments))
+    !item.id
   )
     return echo
-  if (!item.text.trim() && !item.attachments?.length) return echo
-  if (item.attachments != null && !Array.isArray(item.attachments)) return echo
-  for (const ref of item.attachments ?? []) {
+  const body = editedBody(entry, item)
+  return body && transcriptEcho({ ...entry, body }, page, first) === "confirmed" ? "edited" : echo
+}
+
+export function editedBody(entry, item) {
+  const { text, attachments } = item
+  if (typeof text !== "string" || (!text.trim() && !attachments?.length)) return undefined
+  if (!sameAction(item, entry.body) || (attachments != null && !Array.isArray(attachments)))
+    return undefined
+  if (text === entry.body.text && sameAttachments(attachments, entry.body.attachments))
+    return undefined
+  for (const ref of attachments ?? []) {
     const previous = entry.body.attachments?.find((file) => file.fileId === ref?.fileId)
-    if (previous && !sameAttachments([previous], [ref])) return echo
+    if (previous && !sameAttachments([previous], [ref])) return undefined
   }
-  const body = { ...entry.body, text: item.text, attachments: item.attachments }
-  return transcriptEcho({ ...entry, body }, page, first) === "confirmed" ? "edited" : echo
+  return { ...entry.body, text, attachments }
 }
 
 export async function priorEcho(entry, detail, older) {

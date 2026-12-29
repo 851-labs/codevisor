@@ -14,6 +14,19 @@ struct PromptHistory {
     run: PromptRun = .Separate
 }
 
+fn Prompt.prepend(mut p: Prompt, text: str) {
+    if p.doc.len() == 0 { p.insert(text); return }
+    let prefix = clean_insertion(text)
+    if prefix.is_empty() || prefix.len() + 1 + p.doc.len() > 65536 { return }
+    prefix.push("\n")
+    let edit = ui.doc.Edit.Replace { selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: move prefix }
+    let before = p.selection
+    let rev = p.doc.rev()
+    let .Some(delta) = p.doc.apply(rev, edit) else { return }
+    p.select(before.anchor + delta.inserted_len, before.caret + delta.inserted_len)
+    p.history.record(before, p.selection, .Separate, p.doc.undo_len())
+}
+
 fn Prompt.apply(mut p: Prompt, edit: ui.doc.Edit, run: PromptRun = .Separate) {
     if edit is .Undo || edit is .Redo { p.replay(edit); return }
     let rev = p.doc.rev()

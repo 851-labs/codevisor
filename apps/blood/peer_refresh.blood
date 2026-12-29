@@ -44,11 +44,10 @@ fn finish_peer_refresh(mut s: State, move completed: Reader) {
 
     watch.phase = .Cooldown
     if std.mem.replace(mut completed.reply, .None) is .Some(page) && watch.accepts(s, page) {
-        if page.confirmed != watch.confirmed {
-            let .Some(index) = peer_delivery(s) else { return }
-            if !confirm_prompt(mut s.drafts[index], mut s.attachments, page) { return }
-            watch.confirmed = page.confirmed.clone()
+        if peer_delivery(s) is .Some(index) {
+            let _ = confirm_prompt(mut s.drafts[index], mut s.attachments, page)
         }
+        watch.confirmed = page.confirmed.clone()
         let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
         pair.peer.reply = .Some(move page)
         s.split = .Some(move pair)
@@ -71,6 +70,7 @@ priv fn peer_delivery(s: State) -> Option<u64> {
     for i in 0..s.drafts.len() {
         let draft = s.drafts[i]
         if draft.workspace != pair.workspace || draft.route != pair.peer.wanted || !draft.bot_scope.is_empty() { continue }
+        if draft.awaiting_queue() { return .Some(i) }
         let .Some(out) = draft.delivery else { return .None }
         if out.progress == .Accepted || out.progress == .Unknown { return .Some(i) }
     }
@@ -112,11 +112,22 @@ priv fn PeerRefresh.accepts(watch: PeerRefresh, s: State, page: Reply) -> bool {
     if !peer_page(page, watch.route) || page.cursor < current.cursor { return false }
     if page.confirmed == watch.confirmed {
         return page.cursor > current.cursor || (current.following && !page.following) ||
-            page.prompts != current.prompts || page.queue_more != current.queue_more || page.waiting_more != current.waiting_more ||
+            page.prompts != current.prompts || page.receipts != current.receipts ||
+            page.queue_more != current.queue_more || page.waiting_more != current.waiting_more ||
             (current.question is .Some && (page.question != current.question || page.question_status != current.question_status))
     }
     let .Some(index) = peer_delivery(s) else { return false }
-    s.drafts[index].delivery is .Some(out) && echoed_in(page, out.request)
+    let draft = s.drafts[index]
+    if !page.confirmed.is_empty() {
+        return page.confirms(page.confirmed) && draft.owns_delivery(page.confirmed)
+    }
+    draft.owns_delivery(page.edited) || draft.owns_delivery(page.withdrawn)
+}
+
+priv fn ChatDraft.owns_delivery(draft: ChatDraft, ticket: str) -> bool {
+    if ticket.is_empty() { return false }
+    draft.queued_index(ticket) is .Some ||
+        (draft.delivery is .Some(out) && out.request.ticket == ticket && out.request.session == draft.route)
 }
 
 priv fn cancel_peer_refresh(mut s: State) {

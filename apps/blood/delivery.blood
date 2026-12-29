@@ -77,6 +77,7 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
 
 fn keep_edit(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
     if busy_start(s) || s.flight is .Some || !editable(s, .Some(i), .None) { return }
+    if s.drafts[i].queued_index(ticket) is .Some(slot) { recover_queued(mut s, i, slot, true, mut cmds); return }
     let .Some(out) = s.drafts[i].delivery else { return }
     if (out.progress != .Edited && out.progress != .Withdrawn) || out.request.ticket != ticket || out.request.session != s.reader.wanted { return }
     let files = out.request.files.clone()
@@ -88,6 +89,7 @@ fn keep_edit(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
 
 fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
     if busy_start(s) || s.flight is .Some || !editable(s, .Some(i), .None) { return }
+    if s.drafts[i].queued_index(ticket) is .Some(slot) { recover_queued(mut s, i, slot, false, mut cmds); return }
     let .Some(out) = s.drafts[i].delivery else { return }
     if out.request.ticket != ticket || out.request.session != s.reader.wanted { return }
     if out.progress == .Blocked || out.progress == .Edited || out.progress == .Withdrawn {
@@ -171,7 +173,7 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
 
 fn echoed_in(page: Reply, request: Submission) -> bool {
     if request.ticket.is_empty() || request.session != page.route { return false }
-    page.confirmed == request.ticket
+    page.confirms(request.ticket)
 }
 
 fn pending_progress(s: State, index: u64, progress: Progress) -> bool {
@@ -250,8 +252,19 @@ priv fn can_follow_chat(s: State) -> bool {
 }
 
 fn confirm_prompt(mut draft: ChatDraft, mut tray: Attachments, page: Reply) -> bool {
+    if !page.ok || page.route != draft.route { return false }
+    if !draft.queued.is_empty() { settle_queue(mut draft, mut tray, page) }
+    if admit_prompt(mut draft, page) { return true }
     let .Some(out) = draft.delivery else { return false }
-    if !page.ok || page.route != draft.route || !echoed_in(page, out.request) { return false }
+    if !echoed_in(page, out.request) {
+        if out.request.session != page.route { return false }
+        if page.withdrawn == out.request.ticket && !out.request.delivery.is_empty() && out.progress != .Withdrawn {
+            draft.delivery = .Some(Outgoing { request: out.request.clone(), progress: .Withdrawn })
+        } else if page.edited == out.request.ticket && out.progress != .Edited {
+            draft.delivery = .Some(Outgoing { request: out.request.clone(), progress: .Edited })
+        }
+        return false
+    }
     finish_attachments(mut tray, page, out.request.ticket, out.request.files)
     draft.delivery = .None
     true
@@ -263,14 +276,11 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(page) = s.reader.reply else { return }
     let watching = page.updating()
     if !confirm_prompt(mut s.drafts[i], mut s.attachments, page) && s.drafts[i].delivery is .Some(out) {
-        if page.withdrawn == out.request.ticket && !out.request.delivery.is_empty() && out.progress != .Withdrawn {
-            s.drafts[i].delivery = .Some(Outgoing { request: out.request.clone(), progress: .Withdrawn })
-        } else if page.edited == out.request.ticket && out.progress != .Edited {
-            s.drafts[i].delivery = .Some(Outgoing { request: out.request.clone(), progress: .Edited })
-        } else if out.progress == .Accepted || out.progress == .Unknown {
+        if out.progress == .Accepted || out.progress == .Unknown {
             watching = watching || s.reader.rechecks < 12
         }
     }
+    if !watching && s.reader.rechecks < 12 { watching = s.drafts[i].awaiting_queue() }
     if !watching || !can_schedule_chat(s.reader) { return }
     s.reader.scheduled = true
     let ms: i64 = if s.reader.rechecks < 4 { 450 } else if s.reader.rechecks < 12 { 1100 } else { 3000 }

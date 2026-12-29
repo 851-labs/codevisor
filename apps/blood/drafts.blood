@@ -7,6 +7,7 @@ struct ChatDraft {
     bot_scope: str = ""
     field: Prompt = Prompt.new("")
     delivery: Option<Outgoing> = .None
+    queued: Vec<Outgoing> = []
     side_model: Option<DraftModel> = .None
 }
 

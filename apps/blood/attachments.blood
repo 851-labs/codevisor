@@ -137,11 +137,7 @@ fn restorable(field: Prompt, text: str, files: Vec<str>) -> bool {
 }
 
 fn restore_attachments(mut field: Prompt, text: str, files: Vec<str>) {
-    if !text.is_empty() {
-        let body = if field.doc.len() == 0 { text.clone() } else { "${text}\n" }
-        field.select(0, 0)
-        field.insert(body)
-    }
+    if !text.is_empty() { field.prepend(text) }
     let all = files.clone()
     for id in field.files { all.push(id.clone()) }
     field.files = move all

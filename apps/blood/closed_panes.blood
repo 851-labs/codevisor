@@ -66,7 +66,7 @@ fn can_close_tab(s: State, i: u64, j: u64) -> bool {
     for k in 0..s.drafts.len() {
         let draft = s.drafts[k]
         if draft.route != tab.id || !draft.bot_scope.is_empty() { continue }
-        if draft.delivery is .Some || preparing_files(s, .Some(k)) { return false }
+        if draft.delivery is .Some || !draft.queued.is_empty() || preparing_files(s, .Some(k)) { return false }
         if s.flight is .Some(flight) && flight.index == k { return false }
         if s.opening is .Some(opening) && opening.target == .Some(k) { return false }
     }

@@ -3,7 +3,6 @@ import { test } from "node:test"
 import { setImmediate } from "node:timers/promises"
 
 import {
-  createdAt,
   later,
   messageId as otherMessageId,
   mirrorTranscript,
@@ -13,6 +12,7 @@ import {
 } from "./delivery-fixture.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { managedServer } from "./mac/managed-fixture.mjs"
+import { startTurn } from "./queue-fixture.mjs"
 import { submission } from "./reader.mjs"
 import { managedClient, worktree } from "./worktree.mjs"
 
@@ -238,33 +238,6 @@ async function busyServer(t, start = localServer) {
   return { ...server, navigation, respond, writes }
 }
 
-function startTurn({ navigation, detail }) {
-  setSession(
-    { navigation, detail },
-    {
-      createdBy: "user",
-      sidebarState: "inProgress",
-      sidebarStateChangedAt: createdAt,
-      workingStartedAt: createdAt
-    }
-  )
-  const [prompt, answer] = detail.items
-  prompt.id = "e7592013-5bb7-41ab-b364-cff24950c8a4"
-  prompt.messageId = "3a787d72-1068-47a7-8b99-638b773c6b00"
-  prompt.text = "Review the changes."
-  Object.assign(answer, {
-    id: "1a53c958-5294-4bd1-a112-7854b6929154",
-    turnId: "provider-turn-main",
-    messageId: "msg-final",
-    startedAt: createdAt,
-    isGenerating: true,
-    text: "I found"
-  })
-  detail.eventCursor = navigation.eventCursor
-  detail.nextAfter = "after:" + answer.sequence
-  mirrorTranscript(detail)
-}
-
 test("only an advertised send mode can use a running turn and modes cannot leak to idle chats", async (t) => {
   const server = await liveChat(t)
   const { client, request } = server
@@ -437,3 +410,36 @@ test("a queued follow-up removed by another client releases the chat only after 
   assert.equal(await client.submit({ ...request, retry: true }), "blocked")
   onePrompt(server)
 })
+
+test(
+  "an observed steer can be recovered after withdrawal and a fully drained turn",
+  posixOnly,
+  async (t) => {
+    const server = await busyServer(t, managedServer)
+    const { detail, pages } = server
+    const client = await connect(t, managedClient(server.home, "interactive"))
+    const { queue_ticket: ticket } = await discover(server, client)
+    const item = { sessionId, id: ticket, text, steered: true, createdAt: later, updatedAt: later }
+    server.respond(() => ({ disconnect: true }))
+    const request = { ticket, text, session: sessionId, delivery: "steer", retry: false }
+    assert.equal(await client.submit(request), "unknown")
+    pages.set(sessionPath + "/queue", [item])
+    const waiting = await client.open(sessionId)
+    assert.deepEqual(waiting.receipts, [{ ticket, result: "steered" }])
+    pages.set(sessionPath + "/queue", [])
+    growAnswer(detail, "Still checking")
+    assert.equal((await client.open(sessionId)).withdrawn, undefined)
+    setSession(server, { sidebarState: "idle", workingStartedAt: undefined })
+    Object.assign(detail.items.at(-1), {
+      isGenerating: false,
+      stopReason: "end_turn",
+      endedAt: later
+    })
+    growAnswer(detail, "Complete.")
+    const settled = await client.open(sessionId)
+    assert.deepEqual(settled.receipts, [{ ticket, result: "withdrawn" }])
+    assert.ok(settled.ticket && settled.ticket !== ticket)
+    assert.equal(await client.submit({ ...request, retry: true }), "blocked")
+    assert.equal(server.prompts.length, 1)
+  }
+)

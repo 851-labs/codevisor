@@ -1,0 +1,100 @@
+namespace codevisor
+
+fn Reply.outcome(page: Reply, ticket: str) -> str {
+    let result: str = ""
+    for receipt in page.receipts {
+        if receipt.ticket != ticket { continue }
+        if !result.is_empty() || receipt.result.is_empty() { return "conflict" }
+        result = receipt.result.clone()
+    }
+    result
+}
+
+fn Reply.confirms(page: Reply, ticket: str) -> bool {
+    if ticket.is_empty() { return false }
+    let result = page.outcome(ticket)
+    if result.is_empty() { return page.confirmed == ticket }
+    if result != "confirmed" { return false }
+    for item in page.prompts { if item.id == ticket { return false } }
+    true
+}
+
+fn ChatDraft.queued_index(draft: ChatDraft, ticket: str) -> Option<u64> {
+    for i in 0..draft.queued.len() {
+        let request = draft.queued[i].request
+        if request.session == draft.route && request.ticket == ticket { return .Some(i) }
+    }
+    .None
+}
+
+fn ChatDraft.awaiting_queue(draft: ChatDraft) -> bool {
+    for item in draft.queued { if item.progress == .Accepted { return true } }
+    false
+}
+
+fn settle_queue(mut draft: ChatDraft, mut tray: Attachments, page: Reply) {
+    let i = draft.queued.len()
+    while i > 0 {
+        i -= 1
+        let request = draft.queued[i].request
+        if request.session != page.route || request.ticket.is_empty() { continue }
+        if page.confirms(request.ticket) {
+            finish_attachments(mut tray, page, request.ticket, request.files)
+            let _ = draft.queued.remove(i) catch { NotFound {} => return }
+            continue
+        }
+        let result = page.outcome(request.ticket)
+        if result == "withdrawn" { draft.queued[i].progress = .Withdrawn }
+        if result == "edited" { draft.queued[i].progress = .Edited }
+        if result == "steered" { draft.queued[i].delivered = "steered" }
+    }
+}
+
+fn admit_prompt(mut draft: ChatDraft, page: Reply) -> bool {
+    let .Some(out) = draft.delivery else { return false }
+    if out.progress != .Accepted && out.progress != .Unknown { return false }
+    let ticket = out.request.ticket
+    if out.request.session != page.route || ticket.is_empty() || out.request.delivery.is_empty() { return false }
+    let result = page.outcome(ticket)
+    if result != "queued" && result != "steered" { return false }
+    if draft.queued_index(ticket) is .Some { return false }
+    for row in page.prompts {
+        if row.id != ticket { continue }
+        if row.steered != (result == "steered") { return false }
+        let .Some(accepted) = std.mem.replace(mut draft.delivery, .None) else { return false }
+        accepted.progress = .Accepted
+        accepted.delivered = move result
+        draft.queued.push(move accepted)
+        return true
+    }
+    false
+}
+
+fn recover_queued(mut s: State, index: u64, slot: u64, dismiss: bool, mut cmds: ui.Cmds<Msg>) {
+    let pending = s.drafts[index].queued[slot]
+    if pending.request.session != s.reader.wanted { return }
+    if pending.progress == .Accepted && !dismiss {
+        s.reader.refresh = true
+        return
+    }
+    if pending.progress != .Edited && pending.progress != .Withdrawn { return }
+    let request = pending.request
+    if !dismiss && (!restorable(s.drafts[index].field, request.text, request.files) || preparing_files(s, .Some(index))) { return }
+    let restored = s.drafts[index].queued.remove(slot) catch { NotFound {} => return }
+    if dismiss {
+        for id in restored.request.files { free_attachment(mut s.attachments, id) }
+    } else {
+        restore_attachments(mut s.drafts[index].field, restored.request.text, restored.request.files)
+    }
+    s.reader.refresh = true
+    cmds.focus(draft_id(.Some(index)))
+}
+
+fn queue_recovery(s: State, index: u64, page: Reply, width: f32, mut v: ui.View<Msg>) {
+    for out in s.drafts[index].queued {
+        if out.request.session != page.route || page.confirms(out.request.ticket) || queued_echo(page, out) { continue }
+        v.col("queued-out-${out.request.ticket}", ui.Box { w: .Fixed(width) }) { mut v =>
+            outgoing_row(s, mut v, out, index, width, false)
+        }
+    }
+}

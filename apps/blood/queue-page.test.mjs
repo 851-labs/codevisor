@@ -38,7 +38,8 @@ for (const mode of ["read-only", "interactive"]) {
         { id: firstId, text, files: 2, steered: false },
         { id: lastId, text: "Summarize the results.", files: 0, steered: false }
       ])
-      assert.equal(reply.queue_ticket, undefined)
+      if (mode === "interactive") assert.match(reply.queue_ticket, /^\S+$/)
+      else assert.equal(reply.queue_ticket, undefined)
       const wire = JSON.stringify(reply)
       assert.equal(wire.includes(clientId), false)
       for (const file of attachments) {
@@ -71,7 +72,8 @@ for (const mode of ["read-only", "interactive"]) {
 
     const reply = await chat.open()
     assert.deepEqual(reply.prompts, [{ id: steerId, text, files: 0, steered: true }])
-    assert.equal(reply.queue_ticket, undefined)
+    if (mode === "interactive") assert.match(reply.queue_ticket, /^\S+$/)
+    else assert.equal(reply.queue_ticket, undefined)
   })
 
   test(`the ${mode} page drops a visible queue when the checkout changes`, posixOnly, async (t) => {

@@ -6,7 +6,7 @@ import { timestamp, validId } from "./records.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
 const maxBytes = 48 * 1024
-const maxCards = 64
+export const queueLimit = 64
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 
 export function following(detail) {
@@ -79,7 +79,7 @@ export function queueView(rows) {
     const row = card(item)
     if (!row) continue
     bytes += Buffer.byteLength(JSON.stringify(row)) + 1
-    if (bytes > maxBytes || prompts.length === maxCards) {
+    if (bytes > maxBytes || prompts.length === queueLimit) {
       if (row.steered) waiting++
       else more++
     } else prompts.push(row)
