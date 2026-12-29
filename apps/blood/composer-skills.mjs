@@ -11,8 +11,24 @@ const sources = new Map([
 const commands = new Set(["plan", "fork", "goal", "persistent", "compact", "clear", "help", "exit"])
 const skillName = /^[a-z0-9][a-z0-9_-]*(?:[.:][a-z0-9][a-z0-9_-]*)*$/i
 
-export function sessionSkills(page) {
-  const catalog = page?.skills
+export async function projectSkills(get, route) {
+  const query = new URLSearchParams({ projectId: route.projectId, sessionId: route.id })
+  const response = await get("composer-skills?" + query, AbortSignal.timeout(1800))
+  if (!publicSource(response) || !Array.isArray(response.skills) || response.skills.length > 2048)
+    throw new Error("Skills unavailable")
+  return response.skills.flatMap((entry) => {
+    if (
+      !publicSource(entry) ||
+      typeof entry.builtin !== "boolean" ||
+      typeof entry.name !== "string"
+    )
+      return []
+    return [{ name: entry.name, description: entry.description, source: "codevisor" }]
+  })
+}
+
+export function sessionSkills(page, extra = []) {
+  const catalog = page?.skills === undefined ? { skills: [], invocationPrefix: "/" } : page.skills
   if (!publicSource(catalog) || !publicSource(page) || !page.session) return []
   const { origin, ...session } = page.session
   if (origin !== "codevisor" || !publicSource(session)) return []
@@ -28,7 +44,13 @@ export function sessionSkills(page) {
     }
   }
   const choices = new Map()
-  for (const skill of skills) {
+  const native = new Set(
+    skills.flatMap((skill) => (typeof skill?.name === "string" ? [skill.name.toLowerCase()] : []))
+  )
+  const additional = extra
+    .filter((skill) => !native.has(skill.name.toLowerCase()))
+    .map((skill) => ({ ...skill, invocation: prefix + skill.name }))
+  for (const skill of [...skills, ...additional]) {
     if (!publicSource(skill)) continue
     const { name, invocation, description, source } = skill
     if (typeof name !== "string" || name.length > 96 || !skillName.test(name)) continue

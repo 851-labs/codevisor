@@ -82,8 +82,10 @@ export class Delivery {
   #supportsSteering
   #post
   #files
+  #skills
 
-  constructor({ check, inspect, post, files, supportsSteering = () => false }) {
+  constructor({ check, inspect, post, files, skills, supportsSteering = () => false }) {
+    this.#skills = skills
     this.#supportsSteering = supportsSteering
     this.#read = check
     this.#inspect = inspect
@@ -291,6 +293,22 @@ export class Delivery {
     return { confirmed, ticket: entry?.ticket }
   }
 
+  async discoverSkills(route) {
+    const [, id, ticket] = route.split(":")
+    const entry = this.#latest.get(id)
+    const failed = { route, ok: false }
+    if (!entry?.target || entry.body || entry.working || entry.ticket !== ticket) return failed
+    const { navigation, page, queue } = await this.#read(entry.route)
+    this.#requireCurrent(entry, page)
+    if (queue.length || !unchangedOffer(entry, entry.route, navigation, page)) return failed
+    const extra = await this.#skills(entry.route)
+    if (this.#latest.get(id) !== entry || entry.working || entry.body) return failed
+    this.#requireCurrent(entry, page)
+    entry.extra = extra
+    entry.skills = sessionSkills(page, extra)
+    return { route, ok: true, skills: structuredClone(entry.skills) }
+  }
+
   async submit(request) {
     const { session, ticket, retry } = request ?? {}
     const entry = this.#latest.get(session)
@@ -364,6 +382,12 @@ export class Delivery {
         return { sent: pending?.steered === true ? "steered" : "queued" }
       }
       if (entry.deferred) await this.#inspect(page.session)
+      const skill = leadingSkill(entry.input.text, entry.skills)
+      if (skill && entry.extra && !leadingSkill(entry.input.text, sessionSkills(page))) {
+        const fresh = await this.#skills(entry.route)
+        if (!isDeepStrictEqual(skill, leadingSkill(entry.input.text, sessionSkills(page, fresh))))
+          throw new Error("Project skill changed")
+      }
       return {
         sent: false,
         validate: (latest, ownership = { navigation, queue }) => {
@@ -416,7 +440,10 @@ export class Delivery {
     if (echo !== "missing") return echo
 
     const skill = leadingSkill(entry.input.text, entry.skills)
-    if (skill && !isDeepStrictEqual(skill, leadingSkill(entry.input.text, sessionSkills(page))))
+    if (
+      skill &&
+      !isDeepStrictEqual(skill, leadingSkill(entry.input.text, sessionSkills(page, entry.extra)))
+    )
       throw new Error("Skill changed")
 
     if (entry.turn) {

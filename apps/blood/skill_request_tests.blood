@@ -1,0 +1,48 @@
+namespace codevisor
+
+test "project skills read only after a trigger and preserve the highlighted native command" {
+    let app = composer_skill_scene()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert !request_skills(mut app.state, requests, mut cmds)
+    app.input(.Commit { text: "/" })
+    app.step()
+    app.input(.Key { key: .Down })
+    app.step()
+    assert request_skills(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(req) && req == "@skills:chat:send"
+    assert !idle_reader(app.state)
+    assert drain_skills(mut app.state, replies, true, mut cmds)
+    let result = Reply { route: "@skills:chat:send", ok: true, skills: [
+        ComposerSkill { name: "alpha", invocation: "/alpha" },
+        ComposerSkill { name: "app-build", invocation: "/app-build" },
+        ComposerSkill { name: "build-app", invocation: "/build-app" }
+    ] }
+    assert replies.try_send(move result) is .Ok
+    assert !drain_skills(mut app.state, replies, true, mut cmds)
+    assert !request_skills(mut app.state, requests, mut cmds)
+    app.step()
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.drafts[0].field.value() == "/build-app "
+}
+
+test "project skills ignore late replies after a route change" {
+    let app = composer_skill_scene()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    app.input(.Commit { text: "/" })
+    app.step()
+    assert request_skills(mut app.state, requests, mut cmds)
+    app.state.generation += 1
+    assert replies.try_send(Reply { route: "@skills:chat:send", ok: true }) is .Ok
+    assert !drain_skills(mut app.state, replies, true, mut cmds)
+    assert app.state.reader.reply is .Some(page) && !page.skills_loaded && page.skills.len() == 3
+    assert app.state.drafts[0].field.value() == "/"
+}
