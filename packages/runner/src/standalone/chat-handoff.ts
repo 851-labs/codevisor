@@ -1,4 +1,5 @@
 import type { AgentRuntimeService, RuntimeEvent, RuntimeEventSink } from "@codevisor/agent-runtime"
+import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect } from "effect"
 
 import type { ChatBindings } from "./chat-bindings.js"
@@ -95,11 +96,14 @@ export const chatHandoff = (
     resume: async (chatId: string, load: Resume) => {
       const current = bindings.get(chatId)
       if (!current?.resumeForUpdate || !current.agentSessionId) return false
-      const { resumeForUpdate: _resume, ...binding } = current
-      bindings.set(chatId, binding)
       resuming.add(chatId)
       try {
         await load(chatId)
+        const loaded = bindings.get(chatId)
+        if (loaded?.resumeForUpdate && loaded.promptId === current.promptId) {
+          const { resumeForUpdate: _resume, ...binding } = loaded
+          bindings.set(chatId, binding)
+        }
         return true
       } catch {
         resuming.delete(chatId)
@@ -107,4 +111,26 @@ export const chatHandoff = (
       }
     }
   }
+}
+
+export const resumeLookup = async <T>(resume: boolean | undefined, read: () => Promise<T>) => {
+  if (!resume) return read()
+  let delay = 1000
+  for (;;) {
+    try {
+      return await read()
+    } catch (cause) {
+      if (!temporaryFailure(cause)) throw cause
+      await new Promise<void>((resolve) => setTimeout(resolve, delay))
+      delay = Math.min(delay * 2, maxResumeDelayMs)
+    }
+  }
+}
+
+const maxResumeDelayMs = 30_000
+
+const temporaryFailure = (cause: unknown) => {
+  if (cause instanceof HttpFailure) return cause.status >= 500 || cause.status === 429
+  if (cause instanceof TypeError) return cause.message === "fetch failed"
+  return cause instanceof Error && cause.name === "TimeoutError"
 }

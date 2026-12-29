@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 
 import { restoreLegacyWork } from "./managed-work.js"
 import { provisionRunner } from "./provision-runner.js"
+import { activationHandshake } from "./runner-activation.js"
 import { activateRunner, listenForUpdate } from "./runner-update.js"
 import { readStandaloneConfig } from "./standalone-config.js"
 import { startStandaloneRunner, type ServeManagedMachine } from "./standalone-runner.js"
@@ -28,13 +29,12 @@ export const runManagedMachine = async (serve: ServeManagedMachine) => {
     const installed = await activateRunner(dataDir, stage, deviceId, idle === "idle", version)
     process.exit(installed ? 0 : 75)
   }
+  const activation = process.argv.includes("--verify-update") ? activationHandshake() : undefined
   const runner = await startStandaloneRunner({
     serve,
     dataDir,
-    waitForConnection: process.connected,
-    onState: (state) => {
-      if (state === "connected" && process.connected) process.send?.("connected")
-    }
+    waitForConnection: true,
+    ...(activation && { onState: activation.onState, committed: activation.committed })
   })
   if (readStandaloneConfig(dataDir).project) {
     await listenForUpdate(dataDir, async () => {

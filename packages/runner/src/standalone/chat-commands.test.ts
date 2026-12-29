@@ -5,7 +5,6 @@ import { join } from "node:path"
 import {
   AgentRuntimeError,
   type AgentRuntimeService,
-  type RuntimeEvent,
   type RuntimeEventSink
 } from "@codevisor/agent-runtime"
 import { Effect } from "effect"
@@ -13,36 +12,13 @@ import { describe, expect, it, onTestFinished } from "vitest"
 
 import { idleRuntime } from "../test-support.js"
 import { openChatBindings } from "./chat-bindings.js"
-import { makeChatCommands, type ChatCommandsOptions } from "./chat-commands.js"
-import { recordingRuntime } from "./recording-runtime.test-support.js"
+import { makeChatCommands } from "./chat-commands.js"
+import { commandsFor, recordingRuntime } from "./recording-runtime.test-support.js"
 
 const dataDir = () => {
   const directory = mkdtempSync(join(tmpdir(), "runner-chats-"))
   onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
   return directory
-}
-
-const commandsFor = (
-  directory: string,
-  runtime: AgentRuntimeService,
-  recover: ChatCommandsOptions["recover"] = async () => undefined,
-  attachments?: ChatCommandsOptions["attachments"]
-) => {
-  const events: Array<readonly [string, RuntimeEvent]> = []
-  const activity: Array<boolean> = []
-  const bindings = openChatBindings(directory)
-  const commands = makeChatCommands({
-    runtime,
-    bindings,
-    recover,
-    attachments,
-    activity: (running) => activity.push(running),
-    sink: (chatId) => (event) => {
-      events.push([chatId, event])
-    },
-    log: () => undefined
-  })
-  return { commands, bindings, events, activity }
 }
 
 const start = { type: "start", commandId: "s1", harnessId: "claude", cwd: "/work" } as const
@@ -285,15 +261,27 @@ it.each(["codex", "claude-code"])(
     expect(first.activity).toEqual([true, false])
     const after = recordingRuntime()
     const resumed: string[] = []
+    const loading = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
     const next = commandsFor(dir, {
       ...after.runtime,
       loadAgentSession: (harness, id, cwd, sink, account, gateway, options) => {
         if (options?.resumeInterruptedTurn) resumed.push(id)
         emit = sink
-        return after.runtime.loadAgentSession(harness, id, cwd, sink, account, gateway, options)
+        loading.resolve()
+        return Effect.andThen(
+          Effect.promise(() => release.promise),
+          after.runtime.loadAgentSession(harness, id, cwd, sink, account, gateway, options)
+        )
       }
     })
-    await next.commands.settleLostTurns()
+    const recovering = next.commands.settleLostTurns()
+    await loading.promise
+    const duringLoad = openChatBindings(dir).get("chat")
+    release.resolve()
+    await recovering
+    expect(duringLoad).toMatchObject({ promptId: prompt.promptId, resumeForUpdate: true })
+    expect(openChatBindings(dir).get("chat")?.resumeForUpdate).toBeUndefined()
     await next.commands.run("chat", prompt)
     expect(after.calls).toEqual(["load agent-1"])
     await emit({ kind: "session.updated", subjectId: "agent-1", payload: { turnState: "started" } })

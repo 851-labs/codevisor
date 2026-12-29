@@ -5,6 +5,7 @@ import { messageOf } from "./errors.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
 import { startSandbox, stopSandbox } from "./power.js"
 import type { StoredSandbox } from "./records.js"
+import { ensureRunner } from "./runner-recovery.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 import { checkpointSandbox, destroySandbox, recordBackupFailure } from "./teardown.js"
 import { linkedWorkspaceArchived } from "./workspace-archive.js"
@@ -122,6 +123,11 @@ export const tendSandbox = async (
   if (limit !== undefined && now - lastActive >= limit) {
     await stopSandbox(deps, noted)
     return undefined
+  }
+  if (status.state === "running") {
+    await ensureRunner(deps, noted, provider).catch((cause: unknown) =>
+      deps.log(noted.id, [`Checking the runner failed: ${messageOf(cause)}`])
+    )
   }
   const keepAlive = provider.pausing?.keepAlive
   const expiresAt = timeOf(noted.expiresAt)

@@ -18,7 +18,7 @@ import { Effect } from "effect"
 import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
 import { assignedChat, observeControls, restoreSettings } from "./chat-control-state.js"
 import { applyChatMode, chatControls, type ChatControls } from "./chat-controls.js"
-import { chatHandoff } from "./chat-handoff.js"
+import { chatHandoff, resumeLookup } from "./chat-handoff.js"
 import { liveDelivery, type LiveDelivery } from "./live-delivery.js"
 import { recordTurnStart } from "./managed-work.js"
 import { runnerFork, type RunnerFork } from "./runner-fork.js"
@@ -109,7 +109,7 @@ export const makeChatCommands = ({
       binding.configSelections === undefined
         ? undefined
         : { configSelections: binding.configSelections }
-    const context = await account?.(binding, chatId)
+    const context = await resumeLookup(resume, async () => account?.(binding, chatId))
     const gateway = tools?.(chatId)
     const emit = handoff.sink(chatId)
     if (binding.agentSessionId === undefined) {
@@ -150,11 +150,13 @@ export const makeChatCommands = ({
     const id = current.agentSessionId
     if (id && runtime.loadedAgentSessionIds().includes(id)) return id
 
-    const binding = selected ?? (await assigned(chatId))
+    const binding = selected ?? (await resumeLookup(options.resume, () => assigned(chatId)))
     if (current.assignmentId && current.assignmentId !== binding.assignmentId)
       throw new HttpFailure(409, "This chat moved to a different runner")
 
     const agentSessionId = await connect(chatId, binding, options.resume === true)
+    const latest = bindings.get(chatId)
+    if (options.resume && latest?.promptId !== binding.promptId) return agentSessionId
     const opened = { ...binding, agentSessionId }
     try {
       bindings.set(chatId, opened)
@@ -391,13 +393,21 @@ export const makeChatCommands = ({
       }
     },
     settleLostTurns: async () => {
+      const restoring: Promise<void>[] = []
       for (const [chatId, binding] of bindings.all()) {
         if (binding.promptId === undefined) continue
-        await serialize(chatId, async () => {
-          if (bindings.get(chatId)?.promptId === binding.promptId)
-            await recoverTurn(chatId, binding)
-        })
+        restoring.push(
+          serialize(chatId, async () => {
+            const current = bindings.get(chatId)
+            if (
+              current?.promptId === binding.promptId &&
+              current?.resumeForUpdate === binding.resumeForUpdate
+            )
+              await recoverTurn(chatId, binding)
+          })
+        )
       }
+      await Promise.all(restoring)
     },
     idle: async () => {
       await Promise.all(turns)

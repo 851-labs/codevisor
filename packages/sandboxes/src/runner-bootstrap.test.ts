@@ -105,3 +105,39 @@ it("verifies the media archive with core and network packages for installs and u
     expect(request.script).toContain('for pid in "$core" "$net" "$media"')
   }
 })
+
+it("restores the last working runner when an updater disappears during the swap", async () => {
+  const home = await mkdtemp(join(tmpdir(), "restore-runner-"))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const root = join(home, ".codevisor")
+  const data = join(root, "runner-data")
+  await mkdir(data, { recursive: true })
+  await writeFile(join(data, "runner.json"), "{}")
+  for (const [dir, version] of [
+    ["runner.pending", "verified"],
+    ["runner", "unverified"]
+  ] as const) {
+    const bin = join(root, dir, "bin")
+    await mkdir(bin, { recursive: true })
+    await writeFile(
+      join(bin, "codevisor-runner"),
+      `#!/bin/sh
+rm "$2/runner.json"
+echo ${version} >&3
+`,
+      { mode: 0o700 }
+    )
+  }
+  if (process.platform === "darwin") {
+    await writeFile(
+      join(home, "flock"),
+      '#!/bin/sh\nif [ "$2" = "-o" ]; then shift 3; exec "$@"; fi\nexit 0\n',
+      { mode: 0o700 }
+    )
+  }
+  const script = "id() { echo 1; }\nexec 3>&1\n" + startRunnerRequest().script
+  const { stdout } = await promisify(execFile)("sh", ["-ec", script], {
+    env: { ...process.env, HOME: home, PATH: home + ":" + process.env.PATH }
+  })
+  expect(stdout.trim().split("\n")).toEqual(["stopped", "verified"])
+})

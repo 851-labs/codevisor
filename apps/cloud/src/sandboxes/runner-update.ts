@@ -1,5 +1,6 @@
 import {
   resolveSandboxRelease,
+  serverArchiveBase,
   updateRunnerRequest,
   type SandboxReleaseChannel
 } from "@codevisor/sandboxes/core"
@@ -64,13 +65,41 @@ const releaseFor = async (
   return { archiveBase, version: versionOf(archiveBase), managedServer: release.managedServer }
 }
 
+const observedRunner = async (deps: ManagerDeps, id: string, deviceId: string) => {
+  const sandbox = await deps.records.existing(id)
+  const { runner } = running(sandbox, deviceId)
+  if (report(deps, sandbox)?.state === "draining") return sandbox
+  const machines = await deps.account.presences("connected")
+  const version = machines.find((item) => item.deviceId === deviceId && item.online)?.appVersion
+  if (!version || !/^\d+\.\d+\.\d+(?:-alpha\.\d+)?$/.test(version)) return sandbox
+  const archiveBase = serverArchiveBase(version)
+  const completed = sandbox.runnerUpdate?.targetVersion === version
+  if (runner.archiveBase === archiveBase && !completed) return sandbox
+
+  const current = await deps.records.existing(id)
+  if (
+    current.deviceId !== deviceId ||
+    current.runnerUpdate?.at !== sandbox.runnerUpdate?.at ||
+    current.runner?.archiveBase !== runner.archiveBase
+  )
+    return current
+  const { runnerUpdate, ...rest } = current
+  const reconciled = {
+    ...rest,
+    runner: { ...runner, archiveBase },
+    ...(!completed && runnerUpdate && { runnerUpdate })
+  }
+  await deps.records.put(reconciled)
+  return reconciled
+}
+
 export const runnerUpdateInfo = async (
   deps: ManagerDeps,
   id: string,
   deviceId: string,
   channel: SandboxReleaseChannel
 ) => {
-  const sandbox = await deps.records.existing(id)
+  const sandbox = await observedRunner(deps, id, deviceId)
   const { runner } = running(sandbox, deviceId)
   const currentVersion = versionOf(runner.archiveBase)
   const lastApply = report(deps, sandbox)
@@ -98,7 +127,7 @@ export const applyRunnerUpdate = async (
   channel: SandboxReleaseChannel,
   exclusively: Exclusive
 ) => {
-  const sandbox = await deps.records.existing(id)
+  const sandbox = await observedRunner(deps, id, deviceId)
   const { runner, machineId } = running(sandbox, deviceId)
   const release = await releaseFor(deps, channel, runner)
   if (report(deps, sandbox)?.state === "draining")
@@ -113,7 +142,7 @@ export const applyRunnerUpdate = async (
       let message = "Couldn’t update the runner. Try again."
       try {
         const { provider } = await connectFor(deps, sandbox)
-        const online = (await deps.account.presences()).some(
+        const online = (await deps.account.presences("connected")).some(
           (item) => item.deviceId === deviceId && item.online
         )
         if (!online || (await provider.status(machineId)).state !== "running")

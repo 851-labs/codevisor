@@ -40,7 +40,7 @@ import { chatRecoveryClient } from "./chat-recovery.js"
 import { uploadChatEvents, type ChatUploads } from "./chat-uploads.js"
 import { claudeInstaller, codexInstaller } from "./claude-install.js"
 import { startManagedGit } from "./managed-git.js"
-import { managedProject } from "./managed-project.js"
+import { managedProject, runnerVersion } from "./managed-project.js"
 import { managedRequest } from "./managed-request.js"
 import { withRunnerArtifacts } from "./runner-artifacts.js"
 import { makeRunnerFiles } from "./runner-files.js"
@@ -93,6 +93,7 @@ export interface StandaloneOptions {
   readonly serve: ServeManagedMachine
   readonly dataDir: string
   readonly waitForConnection?: boolean
+  readonly committed?: Promise<void>
   readonly providerFactories?: ReadonlyArray<ProviderFactory>
   readonly log?: (line: string) => void
   readonly onState?: (state: MachineConnectionState) => void
@@ -325,7 +326,9 @@ export const startStandaloneRunner = async (
     log
   })
   const connected = Promise.withResolvers<void>()
-  const recovered = connected.promise.then(() => commands.settleLostTurns())
+  const ready = Promise.all([connected.promise, options.committed])
+  const recovered = ready.then(() => commands.settleLostTurns())
+  const appVersion = await runnerVersion(options.dataDir).catch(() => undefined)
   connection = new CloudMachineConnection({
     credentials: {
       serverUrl: config.serverUrl,
@@ -338,7 +341,7 @@ export const startStandaloneRunner = async (
     device: {
       name: device.name,
       os: process.platform,
-      ...(managed ? { serverId: config.deviceId } : {})
+      ...(managed ? { serverId: config.deviceId, ...(appVersion && { appVersion }) } : {})
     },
     socketFactory: nodeSocketFactory,
     channelHandlers,
@@ -354,7 +357,7 @@ export const startStandaloneRunner = async (
       : {}),
     onInboxItem: (item) => {
       if (item.kind !== "chat-command") return routes.receive(item)
-      void recovered.then(() => inbox(item))
+      void ready.then(() => inbox(item))
     },
     onStateChange: (next) => {
       state = next
