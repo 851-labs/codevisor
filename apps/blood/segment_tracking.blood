@@ -1,0 +1,100 @@
+namespace codevisor
+
+@derive(Copy, Eq) struct SegmentSample {
+    owner: ui.Id
+    event: ui.DragEvent
+    now_ns: u64
+}
+
+@derive(Copy) struct SegmentLayout {
+    count: u64
+    track: ui.Size
+    face: ui.Size
+}
+
+struct SegmentGrab {
+    context: ui.Id
+    index: u64
+    last: SegmentSample
+    sliding: bool = false
+    hand: SegmentHand
+}
+
+@derive(Copy) struct SegmentHand {
+    x: f32
+    time_ns: u64
+    velocity: f32 = 0.0
+}
+
+priv const SEGMENT_SAMPLE_NS: u64 = 3_000_000
+priv const SEGMENT_REST_NS: u64 = 50_000_000
+
+fn SegmentHand.sample(mut hand: SegmentHand, x: f32, now_ns: u64) {
+    if now_ns == 0 || now_ns <= hand.time_ns || now_ns - hand.time_ns < SEGMENT_SAMPLE_NS { return }
+    let elapsed = now_ns - hand.time_ns
+    let v = (x - hand.x) * (1_000_000_000.0 / elapsed.to_f32())
+    hand.velocity = if elapsed > SEGMENT_REST_NS { v } else { hand.velocity + (v - hand.velocity) * 0.6 }
+    hand.x = x
+    hand.time_ns = now_ns
+}
+
+fn SegmentHand.release(hand: SegmentHand, now_ns: u64) -> ui.motion.Track {
+    let glide = ui.motion.Track.rest(0.0)
+    if now_ns == 0 || now_ns < hand.time_ns || now_ns - hand.time_ns > SEGMENT_REST_NS { return glide }
+    if hand.velocity != 0.0 {
+        glide.start_from(motion.Pose { x: 0.0, v: hand.velocity }, 0.0, .Spring(LENS_SETTLE), now_ns)
+    }
+    glide
+}
+
+fn SegmentLayout.center(layout: SegmentLayout, index: u64) -> f32 {
+    let edge = (layout.track.h - layout.face.h + layout.face.w) * 0.5
+    if index == 0 { edge }
+    else if index + 1 == layout.count { layout.track.w - edge }
+    else { (index.to_f32() + 0.5) * layout.track.w / layout.count.to_f32() }
+}
+
+fn SegmentGrab.captured(grab: SegmentGrab, context: ui.Id, scene: ui.Scene<Msg>) -> bool {
+    let id = grab.last.owner
+    context == grab.context && scene.drag_id() == id && scene.rect_of(id) == .Some(grab.last.event.rect)
+}
+
+fn SegmentGrab.pointer(grab: SegmentGrab, layout: SegmentLayout) -> SelectionGrab {
+    let origin = layout.center(grab.index)
+    let distance = if grab.sliding { grab.last.event.dx } else { 0.0f32 }
+    let center = std.num.clamp(origin + distance, layout.center(0), layout.center(layout.count - 1))
+    SelectionGrab { origin, center }
+}
+
+fn SegmentLayout.track_drag(layout: SegmentLayout, mut current: Option<SegmentGrab>, mut glide: ui.motion.Track,
+                            context: ui.Id, index: u64, sample: Option<SegmentSample>) -> Option<u64> {
+    let prior = std.mem.replace(mut current, .None)
+    let .Some(input) = sample else { return .None }
+    let e = input.event
+    if index >= layout.count || e.kind == .Cancel || input.owner.is_none() || !e.rect.contains(e.start_x, e.start_y) {
+        return .None
+    }
+    if e.kind == .Start {
+        let hand = SegmentHand { x: layout.center(index), time_ns: input.now_ns }
+        current = .Some(SegmentGrab { context, index, last: input, hand })
+        glide = ui.motion.Track.rest(0.0)
+        return .None
+    }
+    let .Some(grab) = move prior else { return .None }
+    let start = grab.last.event
+    if grab.context != context || grab.index != index || grab.last.owner != input.owner ||
+        start.rect != e.rect || start.start_x != e.start_x || start.start_y != e.start_y { return .None }
+    if e.kind == .Move {
+        grab.last = input
+        grab.sliding = grab.sliding || e.dx * e.dx + e.dy * e.dy >= 9.0
+        let x = grab.pointer(layout).center
+        grab.hand.sample(x, input.now_ns)
+        current = .Some(move grab)
+        return .None
+    }
+    let left = e.rect.x - e.rect.w * index.to_f32()
+    let bounds = ui.Rect.new(left, e.rect.y, e.rect.w * layout.count.to_f32(), e.rect.h)
+    if !bounds.contains(e.x, e.y) { return .None }
+    glide = grab.hand.release(input.now_ns)
+    .Some(std.num.min(layout.count - 1, ((e.x - left) / e.rect.w).to_u64()))
+}

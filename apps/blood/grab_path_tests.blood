@@ -1,0 +1,135 @@
+namespace codevisor
+
+priv const GRAB_BOTS_CENTER: f32 = 28.5
+priv const GRAB_CODE_CENTER: f32 = 83.5
+
+priv fn SidebarTest.press_mode_at(mut app: SidebarTest, id: ui.Id, x: f32, y: f32) {
+    app.input(.Move { x, y })
+    app.input(.Down { x, y })
+    assert app.scene.drag_id() == id
+}
+
+priv fn SidebarTest.expect_grab_center(app: SidebarTest, x: f32) {
+    let lens = app.rect(mode_lens_surface(app.state.drawer == .Sidebar))
+    assert (lens.x + lens.w * 0.5 - x).abs() < 0.01
+}
+
+test "mode grab moves by the same few points from either edge and releases on the pointer side" {
+    for near_seam in [false, true] {
+        let state = picker_workspace()
+        state.navigation.bot_access = true
+        let app = mode_drag_scene(move state)
+        let generation = app.state.generation
+        let code = sidebar_mode_button(.Closed, false)
+        let origin = app.rect(sidebar_mode_button(.Closed, true)).x + GRAB_CODE_CENTER
+        let face = app.rect(mode_lens_surface())
+        let x = if near_seam { face.x + 1.0 } else { face.right() - 1.0 }
+        let y = app.middle(code)
+
+        app.press_mode_at(code, x, y)
+        app.expect_grab_center(origin)
+        app.input(.Move { x: x - 2.0, y })
+        app.expect_grab_center(origin)
+        for travel in [3.0f32, 4.0f32, 5.0f32] {
+            app.input(.Move { x: x - travel, y })
+            app.expect_grab_center(origin - travel)
+        }
+        app.strip_tick(80)
+        app.expect_grab_center(origin - 5.0)
+        app.expect_committed_mode(false, generation)
+
+        let release = x - 5.0
+        assert (release < app.rect(code).x) == near_seam
+        app.release_mode(release, y)
+        let changes = if near_seam { 1u64 } else { 0u64 }
+        app.expect_committed_mode(near_seam, generation + changes)
+    }
+}
+
+test "mode grab in the drawer retraces both directions through the stops and back below threshold" {
+    for bots in [false, true] {
+        let state = if bots { garden_state() } else { picker_workspace() }
+        let app = mode_drag_scene(move state, true)
+        let generation = app.state.generation
+        let button = sidebar_mode_button(.Sidebar, bots)
+        let left = app.rect(sidebar_mode_button(.Sidebar, true)).x
+        let first = left + GRAB_BOTS_CENTER
+        let last = left + GRAB_CODE_CENTER
+        let span = last - first
+        let origin = if bots { first } else { last }
+        let direction = if bots { 1.0f32 } else { -1.0f32 }
+        let face = app.rect(mode_lens_surface(true))
+        let x = if bots { face.x + 1.0 } else { face.right() - 1.0 }
+        let y = app.middle(button)
+
+        app.press_mode_at(button, x, y)
+        app.strip_tick(80)
+        let distances = [
+            3.0f32, 8.0f32, 19.0f32, span * 0.5, span - 1.0, span, span + 8.0,
+            span, span - 1.0, span * 0.5, 19.0f32, 8.0f32, 3.0f32, 2.0f32, 0.0f32
+        ]
+        for distance in distances {
+            let dx = direction * distance
+            app.input(.Move { x: x + dx, y })
+            app.expect_grab_center(std.num.clamp(origin + dx, first, last))
+            assert app.scene.drag_id() == button
+            app.expect_committed_mode(bots, generation)
+        }
+        app.release_mode(x, y)
+        app.expect_committed_mode(bots, generation)
+    }
+}
+
+test "mode grab counts diagonal travel toward the threshold but slides only horizontally" {
+    let app = mode_drag_scene(picker_workspace())
+    app.scene.prefer(.Instant)
+    let generation = app.state.generation
+    let bots = sidebar_mode_button(.Closed, true)
+    let hit = app.rect(bots)
+    let x = hit.x + 5.0
+    let y = app.middle(bots)
+
+    app.press_mode_at(bots, x, y)
+    app.input(.Move { x: x + 2.0, y: y + 2.0 })
+    app.expect_grab_center(hit.x + GRAB_BOTS_CENTER)
+    app.input(.Move { x: x + 2.0, y: y + 2.5 })
+    app.expect_grab_center(hit.x + GRAB_BOTS_CENTER + 2.0)
+    app.expect_committed_mode(false, generation)
+    app.release_mode(x + 2.0, y + 2.5)
+    app.expect_committed_mode(true, generation + 1)
+}
+
+test "mode grab cancellation ignores the old release and resets travel for the next click" {
+    for escape in [false, true] {
+        let app = mode_drag_scene(picker_workspace())
+        app.scene.prefer(.Instant)
+        let generation = app.state.generation
+        let bots = sidebar_mode_button(.Closed, true)
+        let hit = app.rect(bots)
+        let x = hit.x + 5.0
+        let y = app.middle(bots)
+
+        app.press_mode_at(bots, x, y)
+        app.input(.Move { x: x + 5.0, y })
+        app.expect_grab_center(hit.x + GRAB_BOTS_CENTER + 5.0)
+        app.expect_committed_mode(false, generation)
+
+        if escape { app.input(.Key { key: .Escape }) }
+        else { app.input(.Cancel) }
+        assert app.state.mode_grab is .None
+        app.expect_grab_center(hit.x + GRAB_CODE_CENTER)
+        app.input(.Move { x: x + 6.0, y })
+        app.expect_grab_center(hit.x + GRAB_CODE_CENTER)
+        app.release_mode(x + 6.0, y)
+        app.expect_committed_mode(false, generation)
+
+        app.press_mode_at(bots, x, y)
+        let jitter = if escape { 0.0f32 } else { 2.0f32 }
+        if jitter > 0.0 { app.input(.Move { x: x + jitter, y }) }
+        app.expect_grab_center(hit.x + GRAB_BOTS_CENTER)
+        app.expect_committed_mode(false, generation)
+        app.release_mode(x + jitter, y)
+        app.expect_committed_mode(true, generation + 1)
+        assert app.state.mode_grab is .None
+    }
+}

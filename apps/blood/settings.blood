@@ -32,6 +32,8 @@ namespace codevisor
     Step { next: bool }
     Scroll { kind: SettingsScroll }
     Set { key: PreferenceKey }
+    Theme { index: u64 }
+    ThemeDrag { index: u64, sample: Option<SegmentSample> = .None }
     Permission { index: u64 }
     ConfirmExit { confirmed: bool }
     ManageHarnesses
@@ -43,6 +45,8 @@ namespace codevisor
 
 struct SettingsState {
     history: SettingsHistory = SettingsHistory {}
+    theme_grab: Option<SegmentGrab> = .None
+    theme_glide: ui.motion.Track = ui.motion.Track.rest(0.0)
     server: ServerRead = ServerRead {}
     prefs: GeneralPreferences = GeneralPreferences {}
     sidebar_width: Option<ColumnOverride> = .None
@@ -213,6 +217,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         return move cmds
     }
     let .Settings { action } = msg else { return move cmds }
+    if !(action is .ThemeDrag { .. }) { s.settings.theme_grab = .None }
     match action {
         .Close => s.settings.dismiss = true
         .Tab { tab } => if settings_available(s, tab) { settings_navigate(mut s.settings.history, tab) }
@@ -231,6 +236,8 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
             s.settings.add_project = true
             s.settings.dismiss = true
         }
+        .Theme { index } => choose_theme(mut s.settings, index, mut cmds)
+        .ThemeDrag { index, sample } => track_theme(mut s.settings, index, sample, mut cmds)
         .Set { key } => {
             if s.settings.history.current == .General { set_preference(mut s.settings, key) }
         }

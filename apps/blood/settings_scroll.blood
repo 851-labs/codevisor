@@ -18,9 +18,16 @@ fn settings_detail() -> ui.Id {
     ui.key("settings").child("layout").child("detail").child("content")
 }
 
+priv fn is_theme_button(themes: [ui.Id; 3], id: ui.Id) -> bool {
+    for button in themes { if button == id { return true } }
+    false
+}
+
 priv fn settings_focus_step(scene: ui.Scene<Msg>, next: bool) -> ui.Id {
     let first = ui.Id.none()
     let current = scene.focused()
+    let themes = theme_buttons()
+    let leaving_theme = is_theme_button(themes, current)
     let select = current.is_none()
     let n = scene.slab.v.decl.id.len()
     for i in 0..n {
@@ -29,6 +36,10 @@ priv fn settings_focus_step(scene: ui.Scene<Msg>, next: bool) -> ui.Id {
         let .Some(node) = scene.a11y.node(id) else { continue }
         if node.flags & ui.DISABLED != 0 { continue }
         if node.role != .Button && node.role != .Switch && node.role != .RadioButton { continue }
+        if is_theme_button(themes, id) && (leaving_theme || node.flags & (ui.CHECKED | ui.SELECTED) == 0) {
+            if current == id { select = true }
+            continue
+        }
         if select { return id }
         if first.is_none() { first = id }
         if current == id { select = true }
