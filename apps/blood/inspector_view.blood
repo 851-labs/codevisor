@@ -26,9 +26,8 @@ priv fn file_list(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
             file_row(s, i, fold.placement(i), width, drawer, secondary, mut v)
             if i >= fold.end {
                 fold = folder_fold(s, i, mut v)
-                if s.files_panel.motion.closing is .Some(exit) && exit.route == s.files_panel.rows[i].tab.id &&
-                   fold.first == i + 1 && fold.first == fold.end && fold.progress > 0.0 {
-                    departing_rows(s, exit, fold.progress, width, secondary, mut v)
+                if fold.exit is .Some(j) && fold.progress > 0.0 {
+                    departing_rows(s, s.files_panel.motion.closing[j], fold.progress, width, secondary, mut v)
                 }
             }
         }

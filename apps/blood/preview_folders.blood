@@ -1,0 +1,104 @@
+namespace codevisor
+
+@derive(Copy, Eq) priv enum PreviewFolder { Docs, Fixtures, Guides }
+
+priv struct PreviewSample {
+    folder: PreviewFolder
+    key: str
+    title: str
+    format: str
+    text: str
+}
+
+fn PreviewHome.root_entries(home: PreviewHome) -> Vec<Tab> {
+    let entries = home.files()
+    if home.example {
+        entries.push(home.folder_entry(.Docs))
+        entries.push(home.folder_entry(.Fixtures))
+    }
+    move entries
+}
+
+fn PreviewHome.read_example(home: PreviewHome, route: str) -> Option<Reply> {
+    if !home.example { return .None }
+    if route.starts_with("${home.folder()}:") { return home.read_folder(route) }
+    if !route.starts_with("preview:") { return .None }
+    for file in home.files() {
+        if route == file.id { return .Some(preview_document(route, preview_source(file.title))) }
+    }
+    home.read_sample(route)
+}
+
+priv fn preview_document(route: str, move text: str) -> Reply {
+    Reply {
+        route: route.clone(), ok: true, document: .Some(move text)
+        document_id: "document:${route}", document_version: "1"
+    }
+}
+
+priv fn PreviewHome.read_folder(home: PreviewHome, route: str) -> Option<Reply> {
+    for folder in [PreviewFolder.Docs, .Fixtures, .Guides] {
+        if route != home.folder_entry(folder).id { continue }
+        let entries = Vec.new<Tab>()
+        if folder == .Docs { entries.push(home.folder_entry(.Guides)) }
+        for sample in preview_samples() {
+            if sample.folder == folder { entries.push(sample.tab(home)) }
+        }
+        return .Some(Reply { route: route.clone(), ok: true, entries: move entries })
+    }
+    .None
+}
+
+priv fn PreviewHome.read_sample(home: PreviewHome, route: str) -> Option<Reply> {
+    if !route.starts_with("preview:${home.index}:") { return .None }
+    for sample in preview_samples() {
+        if route == sample.route(home) { return .Some(preview_document(route, sample.text.clone())) }
+    }
+    .None
+}
+
+priv fn PreviewHome.folder_entry(home: PreviewHome, folder: PreviewFolder) -> Tab {
+    let (key, title) = match folder {
+        .Docs => ("a", "Docs")
+        .Fixtures => ("b", "Fixtures")
+        .Guides => ("c", "Guides")
+    }
+    let root = home.folder()
+    Tab { id: "${root}:${key}", title: move title, kind: "folder", folder: move root }
+}
+
+priv fn PreviewSample.route(sample: PreviewSample, home: PreviewHome) -> str {
+    "preview:${home.index}:${sample.key}"
+}
+
+priv fn PreviewSample.tab(sample: PreviewSample, home: PreviewHome) -> Tab {
+    Tab {
+        id: sample.route(home), title: sample.title.clone(), kind: "file"
+        format: sample.format.clone(), folder: home.folder()
+    }
+}
+
+priv fn preview_samples() -> Vec<PreviewSample> {
+    [
+        PreviewSample {
+            folder: .Docs, key: "d", title: "appearance.md", format: "md"
+            text: "# Appearance\n\nThe switch starts on **System**. Each click advances one step.\n\n- System follows the device.\n- Light keeps a light background.\n- Dark keeps a dark background.\n"
+        },
+        PreviewSample {
+            folder: .Docs, key: "e", title: "labels.txt", format: "txt"
+            text: "Control label    Appearance\nDefault value    System\nButton help      Switch to the next theme\n"
+        },
+        PreviewSample {
+            folder: .Fixtures, key: "f", title: "cycle.txt", format: "txt"
+            text: "System -> Light\nLight -> Dark\nDark -> System\n"
+        },
+        PreviewSample {
+            folder: .Fixtures, key: "g", title: "README.md", format: "md"
+            text: "# Cycle fixtures\n\nEach row in `cycle.txt` describes one click.\nPass the theme on the left to `cycle` and expect the theme on the right.\n"
+        },
+        PreviewSample {
+            folder: .Guides, key: "h", title: "system-theme.md", format: "md"
+            text: "# Check the system theme\n\n1. Select **System** in the switcher.\n2. Change the system appearance from Light to Dark.\n3. Check that the window turns dark and the switch still reads **System**.\n"
+        }
+    ]
+}

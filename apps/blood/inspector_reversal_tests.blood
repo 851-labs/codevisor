@@ -1,0 +1,206 @@
+namespace codevisor
+
+priv fn SidebarTest.list_fresh_file(mut app: SidebarTest, route: str, ms: u64) {
+    assert app.state.files_panel.read.wanted == route
+    let file = Tab { id: "preview:10", title: "Fresh.txt", kind: "file" }
+    app.state.files_panel.read.reply = .Some(Reply { route: route.clone(), ok: true, entries: [move file] })
+    finish_files(mut app.state.files_panel)
+    app.scene.invalidate()
+    app.inspector_frame(ms)
+}
+
+priv fn expect_file_unavailable(app: SidebarTest, route: str) {
+    let id = tree_port("tree:1", false).child(route)
+    assert app.scene.control(id) is .None && app.scene.a11y.node(id) is .None
+    for row in app.state.files_panel.rows {
+        assert row.tab.id != route
+    }
+}
+
+priv fn expect_old_listing_unavailable(app: SidebarTest) {
+    for route in ["preview:6", "preview:7", "preview:8"] {
+        expect_file_unavailable(app, route)
+    }
+}
+
+priv fn SidebarTest.click_file_slot(mut app: SidebarTest, slot: ui.Rect) {
+    let x = slot.x + slot.w * 0.5
+    let y = slot.y + slot.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+test "reopening moves the next row back down while only the fresh listing can accept input" {
+    let app = disclosure_scene(tree_session())
+    let port = tree_port("tree:1", false)
+    let folder = port.child("tree:2")
+    let sibling = port.child("preview:3")
+    let fresh = port.child("preview:10")
+    let closed = app.rect(sibling)
+    app.open_folder(folder, 0)
+    app.list_folder("tree:2", 0)
+    app.inspector_frame(500)
+    let opened = app.rect(sibling)
+    let slot = app.rect(port.child("preview:6"))
+
+    app.input(.Key { key: .Left })
+    app.inspector_frame(560)
+    let turning = app.rect(sibling)
+    assert turning.y > closed.y && turning.y < opened.y
+    app.input(.Key { key: .Right })
+    app.inspector_frame(560)
+    assert app.rect(sibling) == turning && app.scene.focused() == folder
+    expect_old_listing_unavailable(app)
+
+    app.inspector_frame(650)
+    let waiting = app.rect(sibling)
+    assert waiting.y > turning.y && waiting.y < opened.y
+    assert waiting.y > slot.bottom() && app.scene.focused() == folder
+    expect_old_listing_unavailable(app)
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == sibling
+    app.click_file_slot(slot)
+    assert app.state.reader.wanted == "chat"
+
+    app.list_fresh_file("tree:2", 650)
+    expect_old_listing_unavailable(app)
+    app.inspector_frame(1150)
+    expect_old_listing_unavailable(app)
+    assert app.rect(fresh) == slot && app.rect(sibling).y == slot.bottom() + 1.0
+    assert app.scene.control(fresh) is .Some && app.scene.a11y.node(fresh) is .Some
+    app.click_file_slot(slot)
+    assert app.scene.focused() == fresh && app.state.reader.wanted == "preview:10"
+}
+
+test "collapsing the next folder keeps both folds moving and focus follows the surviving rows" {
+    let s = tree_session()
+    s.files_panel.rows[1].tab = Tab { id: "tree:9", title: "Tests", kind: "folder" }
+    let app = disclosure_scene(move s)
+    let port = tree_port("tree:1", false)
+    let first = port.child("tree:2")
+    let second = port.child("tree:9")
+    let next = port.child("preview:4")
+    let closed_second = app.rect(second)
+    let closed_next = app.rect(next)
+    app.open_folder(first, 0)
+    app.list_folder("tree:2", 0)
+    app.inspector_frame(500)
+    app.open_folder(second, 500)
+    app.list_fresh_file("tree:9", 500)
+    app.inspector_frame(1000)
+    let opened_second = app.rect(second)
+
+    app.input(.Focus { id: first })
+    app.input(.Key { key: .Left })
+    app.inspector_frame(1040)
+    let moving = app.rect(second)
+    let below = app.rect(next)
+    assert moving.y > closed_second.y && moving.y < opened_second.y
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == second
+    app.input(.Key { key: .Left })
+    app.inspector_frame(1040)
+    assert app.rect(second) == moving && app.rect(next) == below
+    assert app.scene.focused() == second
+    expect_old_listing_unavailable(app)
+    expect_file_unavailable(app, "preview:10")
+
+    app.inspector_frame(1080)
+    let continuing = app.rect(second)
+    let spacing = app.rect(next).y - continuing.y
+    assert continuing.y > closed_second.y && continuing.y < moving.y
+    assert spacing > closed_next.y - closed_second.y && spacing < below.y - moving.y
+    assert app.scene.focused() == second
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == next
+    app.inspector_frame(1550)
+    assert app.rect(second) == closed_second && app.rect(next) == closed_next
+    assert app.scene.focused() == next
+    app.input(.Key { key: .Up })
+    assert app.scene.focused() == second
+}
+
+test "a reversing folder keeps its visual rows until cancellation and never reactivates stale children" {
+    let app = disclosure_scene(tree_session())
+    let port = tree_port("tree:1", false)
+    let folder = port.child("tree:2")
+    let sibling = port.child("preview:3")
+    let resting = app.rect(sibling)
+    app.open_folder(folder, 0)
+    app.list_folder("tree:2", 0)
+    app.inspector_frame(500)
+    let open = app.rect(sibling)
+    app.input(.Key { key: .Left })
+    app.inspector_frame(550)
+    app.input(.Key { key: .Right })
+    app.inspector_frame(550)
+    app.inspector_frame(1350)
+    assert app.rect(sibling) == open && inspector_slow(app.state.files_panel, "tree:2")
+    expect_old_listing_unavailable(app)
+    app.input(.Key { key: .Left })
+    app.inspector_frame(1350)
+    assert app.rect(sibling) == open
+    app.inspector_frame(1400)
+    assert app.rect(sibling).y > resting.y && app.rect(sibling).y < open.y
+    expect_old_listing_unavailable(app)
+    app.inspector_frame(1750)
+    assert app.rect(sibling) == resting && app.state.files_panel.motion.closing.is_empty()
+    assert app.state.files_panel.read.wanted.is_empty() && app.scene.focused() == folder
+}
+
+test "Reduce Motion removes both sibling snapshots and leaves the tree available" {
+    let s = tree_session()
+    s.files_panel.rows[1].tab = Tab { id: "tree:9", title: "Tests", kind: "folder" }
+    let app = disclosure_scene(move s)
+    let port = tree_port("tree:1", false)
+    let first = port.child("tree:2")
+    let second = port.child("tree:9")
+    let next = port.child("preview:4")
+    let resting = app.rect(next)
+    app.open_folder(first, 0)
+    app.list_folder("tree:2", 0)
+    app.inspector_frame(500)
+    app.open_folder(second, 500)
+    app.list_fresh_file("tree:9", 500)
+    app.inspector_frame(1000)
+    app.input(.Key { key: .Left })
+    app.input(.Focus { id: first })
+    assert app.scene.focused() == first
+    app.input(.Key { key: .Left })
+    app.inspector_frame(1040)
+    assert app.state.files_panel.motion.closing.len() == 2
+    app.state.pulse.reduced = true
+    app.inspector_frame(1050)
+    assert app.rect(next) == resting && app.state.files_panel.motion.closing.is_empty()
+    expect_old_listing_unavailable(app)
+    expect_file_unavailable(app, "preview:10")
+    app.input(.Key { key: .Down })
+    assert app.scene.focused() == second && app.scene.control(next) is .Some
+}
+
+test "folder exits retain the most recent file rows within the tree budget" {
+    let s = tree_session()
+    for i in 0..5 {
+        s.files_panel.rows.push(FileRow { tab: Tab { id: "tree:large-${i}", title: "Folder ${i}", kind: "folder" }, depth: 0 })
+    }
+    for i in 0..5 {
+        let id = "tree:large-${i}"
+        let index = 4 + i
+        pick_entry(mut s, index, id, false)
+        let entries = Vec.new<Tab>()
+        for j in 0..256 {
+            entries.push(Tab { id: "file:${i}-${j}", title: "Entry ${j}", kind: "file" })
+        }
+        s.files_panel.read.reply = .Some(Reply { route: id.clone(), ok: true, entries: move entries })
+        finish_files(mut s.files_panel)
+        assert s.files_panel.rows.len() == 265 && !s.files_panel.truncated
+        pick_entry(mut s, index, id, false)
+        assert s.files_panel.rows.len() == 9
+    }
+    let exits = s.files_panel.motion.closing
+    assert exits.len() == 4
+    for i in 0..4 {
+        assert exits[i].route == "tree:large-${i + 1}"
+        assert exits[i].children.len() == 256
+    }
+}

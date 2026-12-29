@@ -1,5 +1,6 @@
 namespace codevisor
 
+const INSPECTOR_ROW_LIMIT: u64 = 1024
 const INSPECTOR_ROW_HEIGHT: f32 = 22.0
 const INSPECTOR_ROW_GAP: f32 = 1.0
 priv const FOLDER_SLOW_NS: u64 = 800_000_000
@@ -8,12 +9,13 @@ priv const FOLDER_CLEANUP_NS: u64 = 400_000_000
 struct InspectorReveal {
     reading: Option<FolderRead> = .None
     arrivals: Vec<FolderArrival> = []
-    closing: Option<FolderExit> = .None
+    closing: Vec<FolderExit> = []
 }
 
 struct FolderExit {
     route: str
     since: u64 = 0
+    reopening: bool = false
     children: Vec<FileRow> = []
 }
 
@@ -22,7 +24,17 @@ fn remember_fold(mut p: FilesPanel, index: u64, end: u64) {
     for i in (index + 1)..end {
         closing.children.push(p.rows[i].clone())
     }
-    p.motion.closing = .Some(move closing)
+    p.motion.closing.retain { old => old.route != closing.route }
+    let first = p.motion.closing.len()
+    let available = INSPECTOR_ROW_LIMIT - closing.children.len()
+    while first > 0 {
+        let size = p.motion.closing[first - 1].children.len()
+        if size > available { break }
+        available -= size
+        first -= 1
+    }
+    if first > 0 { p.motion.closing.drop_front(first) }
+    p.motion.closing.push(move closing)
 }
 
 priv struct FolderRead {
@@ -41,6 +53,7 @@ priv struct FolderArrival {
 }
 
 @derive(Copy) struct InspectorFold {
+    exit: Option<u64> = .None
     first: u64 = 0
     end: u64 = 0
     progress: f32 = 1.0
@@ -54,7 +67,7 @@ priv struct FolderArrival {
 }
 
 fn begin_inspector_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
-    let idle = s.files_panel.motion.reading is .None && s.files_panel.motion.arrivals.is_empty() && s.files_panel.motion.closing is .None
+    let idle = s.files_panel.motion.reading is .None && s.files_panel.motion.arrivals.is_empty() && s.files_panel.motion.closing.is_empty()
     if !s.files_panel.visible || shown_section(s) != .Files {
         if !idle { s.files_panel.motion = InspectorReveal {} }
         return
@@ -97,9 +110,12 @@ fn folder_fold(s: State, i: u64, mut v: ui.View<Msg>) -> InspectorFold {
     let ready = listed_folder(p.rows, i)
     let held = ready && p.motion.holds(row.tab.id)
     if ready && (held || p.reveal) && focus_in_folder(p, i) { return InspectorFold {} }
-    if !ready && p.motion.closing is .Some(exit) && exit.route == row.tab.id {
-        let progress = inspector_progress(s, mut v, row.tab.id, false)
-        return InspectorFold { first: i + 1, end: i + 1, progress }
+    if !ready {
+        for j in 0..p.motion.closing.len() {
+            if p.motion.closing[j].route != row.tab.id { continue }
+            let progress = inspector_progress(s, mut v, row.tab.id, p.read.wanted == row.tab.id)
+            return InspectorFold { first: i + 1, end: i + 1, progress, exit: .Some(j) }
+        }
     }
     let progress = inspector_arrival(s, mut v, row.tab.id, ready)
     if !ready || (!held && progress == 1.0) { return InspectorFold {} }
@@ -150,14 +166,24 @@ priv fn InspectorReveal.retire(mut reveal: InspectorReveal, p: FilesPanel, now: 
         animate && std.u64.saturating_sub(now, arrival.since) < FOLDER_CLEANUP_NS && listed_route(p, arrival.route)
     }
     let retired = count != reveal.arrivals.len()
-    if std.mem.replace(mut reveal.closing, .None) is .Some(exit) {
-        if exit.since == 0 { exit.since = now }
-        if !animate || std.u64.saturating_sub(now, exit.since) >= FOLDER_CLEANUP_NS { return true }
-        let .Some(i) = file_row_index(p.rows, exit.route) else { return true }
-        if p.rows[i].expanded || p.rows[i].tab.kind != "folder" { return true }
-        reveal.closing = .Some(move exit)
+    let active = reveal.closing.len()
+    for i in 0..active {
+        let waiting = p.read.wanted == reveal.closing[i].route
+        if reveal.closing[i].since == 0 || reveal.closing[i].reopening != waiting {
+            reveal.closing[i].since = now
+            reveal.closing[i].reopening = waiting
+        }
     }
-    retired
+    reveal.closing.retain { exit =>
+        animate && (exit.reopening || std.u64.saturating_sub(now, exit.since) < FOLDER_CLEANUP_NS) &&
+            folded_folder(p.rows, exit.route)
+    }
+    retired || reveal.closing.len() != active
+}
+
+priv fn folded_folder(rows: Vec<FileRow>, route: str) -> bool {
+    let .Some(i) = file_row_index(rows, route) else { return false }
+    !rows[i].expanded && rows[i].tab.kind == "folder"
 }
 
 priv fn InspectorReveal.holds(reveal: InspectorReveal, route: str) -> bool {

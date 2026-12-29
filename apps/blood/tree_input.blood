@@ -107,7 +107,7 @@ fn tree_action(mut s: State, row: TreeRow, move action: TreeAction, mut cmds: ui
     s.files_panel.focus = id.clone()
     if action is .Focus { return }
     let folder = s.files_panel.rows[i].tab.kind == "folder"
-    let expanded = s.files_panel.rows[i].expanded
+    let expanded = folder_expanded(s.files_panel, s.files_panel.rows[i])
     if action is .Preview || action is .Open {
         if folder || action is .Preview {
             pick_entry(mut s, i, id, row.compact)

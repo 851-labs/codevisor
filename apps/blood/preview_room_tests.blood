@@ -67,8 +67,16 @@ test "the offline home opens read-only Blood examples and returns to its draft" 
     let ticket = composer_ticket(s)
     assert !ticket.is_empty()
     let tree = preview_reply(mut room, s.files_panel.root, 0)
-    assert tree.ok && !tree.entries.is_empty()
-    for file in tree.entries {
+    let files = ["theme.blood", "theme_tests.blood", "Theme.swift"]
+    let folders = ["Docs", "Fixtures"]
+    assert tree.ok && !tree.truncated && tree.entries.len() == files.len() + folders.len()
+    let .Some(page) = s.reader.reply.clone() else { assert false; return }
+    assert page.links.len() == files.len()
+    for j in 0..files.len() {
+        let file = tree.entries[j]
+        assert file.kind == "file" && file.title == files[j]
+        let link = page.links[j]
+        assert link.tab.kind == "file" && link.tab.id == file.id && link.href == file.title
         follow(mut s, route, file.title)
         read_preview(mut room, mut s, 0)
         assert viewing_file(s) && s.reader.wanted == file.id
@@ -77,6 +85,11 @@ test "the offline home opens read-only Blood examples and returns to its draft" 
         show_workspace(mut s, 0, .None)
         read_preview(mut room, mut s, 0)
         assert composer_ticket(s) == ticket && s.drafts[i].field.value() == "Keep this draft"
+    }
+    for j in 0..folders.len() {
+        let folder = tree.entries[files.len() + j]
+        assert folder.kind == "folder" && folder.title == folders[j]
+        assert folder.id.starts_with("tree:") && folder.id != tree.route
     }
 }
 

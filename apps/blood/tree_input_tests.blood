@@ -231,3 +231,56 @@ test "closing from Files leaves subsequent key presses on the surviving file" {
     scene.input_with(mut s, .Key { key: .Down }, draw, on)
     assert s.files_panel.selection.cursor == "preview:4" && s.reader.wanted == "preview:3"
 }
+
+test "Pending folder collapse drains the old listing before requesting the same route again" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let app = disclosure_scene(tree_session())
+    let port = tree_port("tree:1", false)
+    let folder = port.child("tree:2")
+    app.open_folder(folder, 0)
+    pump(mut app.state.files_panel.read, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "tree:2"
+    app.inspector_frame(799)
+    app.input(.Key { key: .Right })
+    assert !app.state.files_panel.read.superseded
+    app.input(.Key { key: .Left })
+    assert app.state.files_panel.read.wanted.is_empty()
+    assert app.state.files_panel.read.superseded && app.scene.focused() == folder
+    app.input(.Key { key: .Right })
+    app.inspector_frame(800)
+    assert app.state.files_panel.read.wanted == "tree:2"
+    assert !inspector_slow(app.state.files_panel, "tree:2")
+    let stale = Tab { id: "old", title: "Old.txt", kind: "file" }
+    assert replies.try_send(Reply { route: "tree:2", ok: true, entries: [move stale] }) is .Ok
+    pump(mut app.state.files_panel.read, requests, replies, true, mut cmds)
+    finish_files(mut app.state.files_panel)
+    assert requests.try_recv() is .Ok(second) && second == "tree:2"
+    assert app.state.files_panel.rows.len() == 4
+    let fresh = Tab { id: "new", title: "New.txt", kind: "file" }
+    assert replies.try_send(Reply { route: "tree:2", ok: true, entries: [move fresh] }) is .Ok
+    pump(mut app.state.files_panel.read, requests, replies, true, mut cmds)
+    finish_files(mut app.state.files_panel)
+    app.inspector_frame(810)
+    app.inspector_frame(1300)
+    assert app.scene.control(port.child("old")) is .None
+    assert app.scene.control(port.child("new")) is .Some
+    assert app.state.files_panel.rows.len() == 5 && app.scene.focused() == folder
+}
+
+test "Pending folder collapse on a second click hides the spinner and preserves selection" {
+    let app = disclosure_scene(tree_session())
+    let folder = tree_port("tree:1", false).child("tree:2")
+    app.open_folder(folder, 0)
+    app.inspector_frame(800)
+    assert inspector_slow(app.state.files_panel, "tree:2")
+    tree_click(mut app.state, mut app.scene, folder, 2_000_000_000, ui.Mods {})
+    app.inspector_frame(1020)
+    assert app.state.files_panel.read.wanted.is_empty()
+    assert file_selected(app.state.files_panel.selection, "tree:2")
+    assert app.scene.focused() == folder
+    assert app.scene.rect_of(folder.child("disclosure").child("busy")) is .None
+}
