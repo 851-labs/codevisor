@@ -41,6 +41,7 @@ const retiredTables = new Set(["rate_limit", "d1_migrations", "sqlite_sequence"]
 
 const postgresOnlyTables = new Set([
   "auth_rate_limit",
+  "ios_release",
   "oauth_client",
   "oauth_refresh_token",
   "oauth_access_token",

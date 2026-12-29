@@ -97,6 +97,17 @@ describe("copying D1 into Postgres", () => {
     await expect(copySnapshot(client, exported)).rejects.toThrow(/already has user rows/)
   })
 
+  it("keeps Postgres-only release data outside the D1 snapshot", async () => {
+    await client.query(`
+      INSERT INTO ios_release (id, machine_id, digest, title, bundle_id, version, size, expires_at)
+      VALUES ('local', 'machine', 'digest', 'Example', 'dev.example', '1', 42, 1796000000000)
+    `)
+    await expect(copySnapshot(client, snapshot({ ios_release: [] }))).rejects.toThrow(/ios_release/)
+    await copySnapshot(client, exported)
+    expect((await verifyCopy(client, exported)).every(isIdentical)).toBe(true)
+    expect((await client.query("SELECT id FROM ios_release")).rows).toEqual([{ id: "local" }])
+  })
+
   it("fails loudly on tables or values Postgres cannot hold", async () => {
     await expect(copySnapshot(client, snapshot({ legacy_table: [{ id: 1 }] }))).rejects.toThrow(
       /legacy_table/
