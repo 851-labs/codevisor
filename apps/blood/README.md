@@ -234,7 +234,9 @@ Blood checks visible workspace chats and the open bot conversation for new repli
 
 When the server reports changes, Blood refreshes names and activity for verified workspaces and chats. Working time uses the server’s turn start. With Reduce Motion enabled the activity glyph stays still. Reading these indicators does not mark a conversation as read.
 
-Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
+Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages. Installer terminals stay hidden.
+
+In an interactive local connection or with `--worktree --live`, choose **View Terminal Output** on an existing terminal tab. Blood attaches only to an already running session and shows a plain text snapshot. It refreshes while visible and follows new output when scrolled to the bottom. Pause freezes the text, Copy copies the displayed snapshot, and Hide stops watching without closing the shell. The display keeps the most recent 500 lines within 64 KiB. Blood cannot create or resize a terminal, send keystrokes or display terminal colors. Read-Only mode keeps the activity summary because resolving the running terminal requires an attach request.
 
 Image markup, full Markdown and tool rendering, bot model changes, web browsing, terminal input, continuous synchronization, bot notifications and full Cloud account management are still missing.
 

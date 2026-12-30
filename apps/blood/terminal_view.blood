@@ -1,0 +1,143 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct TerminalScreen {
+    text: str
+    truncated: bool = false
+}
+
+@derive(Copy, Eq) enum TerminalAction { Open, Hide, Pause, Resume }
+
+struct TerminalView {
+    open: bool = false
+    paused: bool = false
+    failed: bool = false
+    due: u64 = 0
+    visit: Option<u64> = .None
+    pending: str = ""
+    screen: Option<TerminalScreen> = .None
+    bottom: Option<f32> = .None
+}
+
+fn TerminalView.dismiss(mut t: TerminalView) {
+    let pending = std.mem.replace(mut t.pending, "")
+    t = TerminalView { pending: move pending }
+}
+
+priv fn terminal_id(s: State) -> view str from { s } {
+    if s.bots || s.demonstration || browsing(s) || !s.settings.server.connected || s.split is .Some { return "" }
+    let .Some(i) = s.workspace else { return "" }
+    let .Some(j) = s.tab else { return "" }
+    if i >= s.navigation.workspaces.len() { return "" }
+    let w = s.navigation.workspaces[i]
+    if w.archived || j >= w.tabs.len() { return "" }
+    let tab = w.tabs[j]
+    if !tab.terminal_access || tab.kind != "terminal" || !tab.id.starts_with("terminal:") { return "" }
+    tab.id
+}
+
+fn terminal_action(mut s: State, generation: u64, tab: str, action: TerminalAction) {
+    if generation != s.generation || tab.is_empty() || tab != terminal_id(s) || s.menu != .Closed { return }
+    match action {
+        .Open => {
+            if s.terminal.open && !s.terminal.failed { return }
+            s.terminal.dismiss()
+            s.terminal.open = true
+        }
+        .Pause => if s.terminal.screen is .Some { s.terminal.paused = true }
+        .Resume => if s.terminal.paused {
+            s.terminal.paused = false
+            s.terminal.due = 0
+        }
+        .Hide => s.terminal.dismiss()
+    }
+}
+
+fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64, visible: bool) -> bool {
+    if !s.terminal.pending.is_empty() {
+        let .Ok(reply) = replies.try_recv() else { return false }
+        let expected = std.mem.replace(mut s.terminal.pending, "")
+        if !s.terminal.open || s.terminal.visit != .Some(s.generation) || s.terminal.paused || terminal_id(s).is_empty() { return false }
+        if !visible && s.terminal.due != 0 { return false }
+        if !reply.ok || reply.route != expected || reply.terminal is .None {
+            s.terminal.failed = true
+            s.terminal.screen = .None
+            return true
+        }
+        s.terminal.due = now + 2000
+        if s.terminal.screen == reply.terminal { return false }
+        s.terminal.screen = move reply.terminal
+        return true
+    }
+    if (!visible && s.terminal.due != 0) || !s.terminal.open || s.terminal.paused || s.terminal.failed || now < s.terminal.due { return false }
+    if !background_available(s) || !s.reader.wanted.is_empty() { return false }
+    let id = terminal_id(s)
+    if id.is_empty() { return false }
+    let route = if s.terminal.screen is .None { "@${id}" } else { "@terminal-refresh:${id[9..id.len()]}" }
+    if requests.try_send(route.clone()) is .Ok {
+        s.terminal.visit = .Some(s.generation)
+        s.terminal.pending = move route
+    }
+    false
+}
+
+fn follow_terminal(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.terminal.screen is .None || !s.terminal.open || s.terminal.paused { return false }
+    let id = center_id().child("output").child("screen")
+    let .Some(port) = scene.rect_of(id) else { return false }
+    let .Some(end) = scroll_end(scene, id, port) else { return false }
+    let y = scene.scroll_of(id)
+    let before = std.mem.replace(mut s.terminal.bottom, .Some(end))
+    if before is .Some(old) && (y < old - 1.0 || old == end) { return false }
+    if !scene.eph.scroll_by(id, end - y, end, 0u64) { return false }
+    scene.invalidate()
+    true
+}
+
+priv fn terminal_button(s: State, key: str, title: str, width: f32, action: TerminalAction, mut v: ui.View<Msg>) {
+    let msg = Msg.Terminal { generation: s.generation, tab: terminal_id(s).to_owned(), action }
+    sheet_pill(s.colors, key, title, width, .Cancel, true, move msg, mut v, 26.0)
+}
+
+fn terminal_entry(s: State, mut v: ui.View<Msg>) {
+    if terminal_id(s).is_empty() { return }
+    terminal_button(s, "open", "View Terminal Output", 172.0, .Open, mut v)
+}
+
+fn terminal_view(s: State, available: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    v.col("output", ui.Box { h: .Fill, pad: ui.Insets.xy(16.0, 10.0), gap: 12.0 }) { mut v =>
+        v.row("actions", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
+            if available >= 428.0 {
+                symbol(mut v, "icon", "terminal", 14.0, 16.0, c.secondary)
+                label(mut v, "title", "Terminal Output", 13.0, ui.FACE_SEMIBOLD, c.label)
+            }
+            v.space()
+            if s.terminal.screen is .Some(screen) {
+                if s.terminal.paused { terminal_button(s, "resume", "Resume", 72.0, .Resume, mut v) }
+                else { terminal_button(s, "pause", "Pause", 62.0, .Pause, mut v) }
+                sheet_pill(c, "copy", "Copy", 56.0, .Cancel, !screen.text.is_empty(), .CopyCode { text: screen.text.clone() }, mut v, 26.0)
+            }
+            terminal_button(s, "hide", "Hide", 54.0, .Hide, mut v)
+        }
+        if s.terminal.failed {
+            v.col("failed", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                label(mut v, "title", "Terminal unavailable", 14.0, ui.FACE_SEMIBOLD, c.label)
+                terminal_button(s, "retry", "Try Again", 88.0, .Open, mut v)
+            }
+            return
+        }
+        let .Some(screen) = s.terminal.screen else {
+            label(mut v, "loading", "Loading terminal output…", 13.0, ui.FACE_REGULAR, c.secondary)
+            return
+        }
+        let surface = v.style(ui.Style { bg: .Some(sheet_card_color(c)), radius: 10.0, clip_children: true })
+        v.scroll("screen", ui.Box { h: .Fill, style: surface, pad: ui.Insets.all(12.0) }) { mut v =>
+            let code = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(ink(c.body)) })
+            if screen.text.is_empty() { label(mut v, "empty", "No output yet", 13.0, ui.FACE_REGULAR, c.secondary) }
+            else { v.text_box("text", screen.text, .Fill, .Hug, code) }
+        }
+        let status = if s.terminal.paused { "Paused" } else { "Refreshes every 2 seconds" }
+        let note = if screen.truncated { " · Older output omitted" } else { "" }
+        compact(mut v, "status", "Output only · ${status}${note}", 11.0, ui.FACE_REGULAR, available - 32.0, c.secondary)
+    }
+}

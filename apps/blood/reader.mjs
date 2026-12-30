@@ -455,6 +455,7 @@ function openRoute(route) {
   return (
     route === "@sidebar" ||
     reviewRoute(route) ||
+    /^@terminal(?:-refresh)?:[a-zA-Z0-9_-]{1,128}$/.test(route) ||
     /^@skills:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
     idleTarget(route) !== undefined ||
     route === "@bots" ||

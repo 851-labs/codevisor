@@ -65,6 +65,7 @@ fn chat_icon(tab: Tab, s: State, mut v: ui.View<Msg>, selected: Option<bool>) {
 }
 
 fn pane_details(tab: Tab, s: State, available: f32, mut v: ui.View<Msg>) {
+    if tab.kind == "terminal" && s.terminal.open { terminal_view(s, available, mut v); return }
     v.col("details", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
         tab_icon(tab, s, mut v)
         compact(mut v, "title", tab.title, 15.0, ui.FACE_SEMIBOLD, available - 48.0, s.colors.body)
@@ -73,5 +74,6 @@ fn pane_details(tab: Tab, s: State, available: f32, mut v: ui.View<Msg>) {
         }
         let label = if tab.kind == "browser" { "Browser tab at launch" } else { "Terminal activity" }
         compact(mut v, "caption", label, 12.0, ui.FACE_REGULAR, available - 48.0, s.colors.secondary)
+        if tab.kind == "terminal" { terminal_entry(s, mut v) }
     }
 }

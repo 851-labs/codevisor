@@ -28,6 +28,7 @@ import { sideTargets } from "./side-targets.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
+import { terminalScreens } from "./terminal-screens.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { projectUpdates } from "./updates.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
@@ -292,14 +293,14 @@ async function openClient(
   }
   const harnesses = worktreeHarnesses(settings)
   const panel = frame ? undefined : settingsTransport({ ...settings, checkedRead, mode, live })
-  if (live && !browsing && !frame) view.settings_write = true
+  const interactive = live && !browsing && !frame
+  if (interactive) Object.assign(view, { settings_write: true, bot_edit: true, git_review: true })
   view.has_harnesses = !mode
   const bots = botDirectory(after, checkedRead, delivery)
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
-  const changes = live && !browsing && !frame ? gitReview(inspector, after, checkedRead) : undefined
-  if (changes) view.git_review = true
+  const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
+  const terminal = interactive && terminalScreens(after, navigation, view, checkedRead, post)
   view.bot_access = true
-  if (live && !browsing && !frame) view.bot_edit = true
   async function inspectChat(expected) {
     const latest = projectNavigation(after, await checkedRead("navigation"))
     verifyTab(expected, latest.routes.get(expected.id))
@@ -370,6 +371,7 @@ async function openClient(
       if (!expected) throw new Error("Archived tab unavailable")
       return readArchive(expected, after, checkedRead)
     }
+    if (terminal && id.startsWith("@terminal")) return terminal(id)
     if (changes && id.startsWith("review:")) return changes(id)
     if (id === "@bot-choices") return bots.choices()
     if (id === "@bot-portraits") return bots.portraits()
