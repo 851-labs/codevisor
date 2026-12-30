@@ -157,3 +157,68 @@ test("a conversation opened before a pending update is consumed supersedes the b
   const result = await poll()
   assert.equal(result.bots, undefined)
 })
+
+const river = (result) => result.bots.find((row) => row.id === "river").attention
+
+function attention(session) {
+  Object.assign(session, {
+    origin: "codevisor",
+    latestAttentionSequence: 3,
+    lastSeenAttentionSequence: 2,
+    unreadCount: 1,
+    sidebarState: "unread",
+    hasUnreadError: false,
+    actionRequired: false,
+    latestBotMessage: { text: "A private message", attachmentNames: [] }
+  })
+}
+
+test("bot alerts retain an opaque key across reloads only for the same verified home", async (t) => {
+  const { client, poll, other, session } = await fixture(t)
+  attention(other)
+  attention(session)
+  const initial = await client.open("@bots")
+  const { key } = river(initial)
+  assert.match(key, /^bot:[a-f0-9-]{36}$/)
+  assert.notEqual(key, initial.bots.find((row) => row.id === "fern").attention.key)
+  assert.deepEqual(river(initial), {
+    key,
+    through: 3,
+    seen: 2,
+    unread: true,
+    action: false,
+    error: false
+  })
+  other.pendingPlanApproval = true
+  other.hasUnreadError = true
+  assert.deepEqual(river(await poll()), {
+    key,
+    through: 3,
+    seen: 2,
+    unread: true,
+    action: true,
+    error: true
+  })
+  assert.equal(river(await client.open("@bots")).key, key)
+  other.createdAt = "replaced"
+  assert.notEqual(river(await client.open("@bots")).key, key)
+})
+
+test("only verified public attention is attached to a bot row", async (t) => {
+  const { client, poll, other } = await fixture(t)
+  attention(other)
+  for (const change of [
+    { metadata: { visible: false } },
+    { origin: "other" },
+    { lastSeenAttentionSequence: 5 },
+    { unreadCount: -1 },
+    { hasUnreadError: null }
+  ]) {
+    const before = structuredClone(other)
+    Object.assign(other, change)
+    for (const reply of [await client.open("@bots"), await poll()])
+      assert.equal(reply.bots.find((row) => row.id === "river").attention, undefined)
+    for (const key of Object.keys(change)) delete other[key]
+    Object.assign(other, before)
+  }
+})

@@ -147,3 +147,17 @@ test "Notification deletion waits for a matching receipt resetting the chosen ev
         assert settings.prefs.action_tone == "custom-999999999999999"
     }
 }
+
+test "Notification clicks from Bots start a workspace chat read without another keyboard or pointer event" {
+    let s = slim_test_state()
+    s.navigation.workspaces.push(notice_workspace())
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let _ = visit_notice(mut s, "removed", requests, replies, ui.Cmds.new<Msg>())
+    assert s.bots && requests.try_recv() is .Err
+    let _ = visit_notice(mut s, "side", requests, replies, ui.Cmds.new<Msg>())
+    assert !s.bots && s.reader.wanted == "side" && s.reader.pending
+    assert requests.try_recv() is .Ok("side")
+}

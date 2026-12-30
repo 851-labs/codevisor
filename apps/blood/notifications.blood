@@ -53,7 +53,7 @@ fn notification_sections(s: State, width: f32, mut v: ui.View<Msg>) {
             form_toggle(s, "sounds", "Play notification sounds", p.notice_sounds, .Some(.Sounds), mut v)
         }
         let note = if p.menu_bar { "Chat notifications are paused in menu bar mode." }
-            else { "Get notified when a workspace chat finishes or needs your input. Alerts use the workspace name." }
+            else { "Get alerts for finished chats and requests for input. Open Bots to include new bot messages. Alerts show only the workspace or bot name." }
         form_note(c, note, width, mut v)
     }
     v.col("authorization", ui.Box { gap: 8.0 }) { mut v =>
@@ -116,7 +116,8 @@ priv fn notify_chat(s: State, item: ChatNotice) needs { SettingsHost } {
     let key = std.bytes.of_str(item.chat)
     if item.clear { SettingsHost.notice_clear(key); return }
     if !notices_enabled(s) { return }
-    let .Some(target) = notice_target(s.navigation, item.chat) else { return }
+    let .Some(target) = if item.chat.starts_with("bot:") { bot_notice_target(s, item.chat) }
+        else { notice_target(s.navigation, item.chat) } else { return }
     if target.owner != item.workspace { return }
     let p = s.settings.prefs
     let sound = if p.notice_sounds { notice_tone(p, item.action) } else { 0u64 }
@@ -127,7 +128,8 @@ priv fn notify_chat(s: State, item: ChatNotice) needs { SettingsHost } {
     }
 }
 
-fn notices_tick(mut s: State, mut scene: ui.Scene<Msg>, now: u64) needs { SettingsHost } {
+fn notices_tick(mut s: State, mut scene: ui.Scene<Msg>, now: u64,
+    requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) needs { SettingsHost } {
     if !std.os.macos() || s.demonstration { return }
     notification_settings_tick(mut s, now)
     if !s.settings.notices.queued.is_empty() {
@@ -141,12 +143,22 @@ fn notices_tick(mut s: State, mut scene: ui.Scene<Msg>, now: u64) needs { Settin
     let count = SettingsHost.notice_click(mut out)
     if count == 0 || count > 1024 { return }
     let key = std.bytes.to_str(out[0..count]) ?? ""
-    let .Some(target) = notice_target(s.navigation, key) else { return }
-    if s.bots { ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
-        switch_mode(mut state, false, mut cmds)
-        move cmds
-    }) }
-    if !s.bots {
-        ui.dispatch_with(mut scene, mut s, .Workspace { id: target.owner.clone(), tab: target.tab.clone() }, draw, on)
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
+        visit_notice(mut state, key, requests, replies, move cmds)
+    })
+}
+
+fn visit_notice(mut s: State, key: str, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>,
+    move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let generation = s.generation
+    if key.starts_with("bot:") {
+        open_bot_notice(mut s, key, mut cmds)
+    } else {
+        let .Some(target) = notice_target(s.navigation, key) else { return move cmds }
+        if s.bots { switch_mode(mut s, false, mut cmds) }
+        if s.bots { return move cmds }
+        cmds = on(mut s, .Workspace { id: target.owner.clone(), tab: target.tab.clone() }, move cmds)
     }
+    if s.generation != generation { read_views(mut s, requests, replies, false, mut cmds) }
+    move cmds
 }

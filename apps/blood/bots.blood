@@ -13,6 +13,7 @@ fn can_browse_bots(s: State) -> bool { s.demonstration || s.navigation.bot_acces
     status: str = ""
     preview: str = ""
     unread: bool = false
+    attention: Option<BotAttention> = .None
     archived: bool = false
     section: str = ""
     heading: str = ""

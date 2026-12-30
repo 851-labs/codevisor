@@ -258,7 +258,7 @@ Choose **Type a Line…** to pause output and edit one line of plain text up to 
 
 Choose **Send Key…** to pause output and send a single arrow key, Tab, Space, Backspace, Esc, Ctrl-C, Ctrl-D or Return. Select the button for the key you want to send. Ctrl-C can interrupt the running command. Ctrl-D can end the shell. Pressing Escape on your keyboard cancels the picker. Sending a key resumes output. If the terminal changes during review, Blood cancels the key press.
 
-Image markup, full Markdown and tool rendering, bot model changes, continuous synchronization, bot notifications and full Cloud account management are still missing.
+Image markup, full Markdown and tool rendering, continuous synchronization and full Cloud account management are still missing.
 
 ## Mac app with local workspaces
 
@@ -294,7 +294,7 @@ The theme and confirmation switches are local to Blood. On macOS you can also ru
 
 The Mac app and the worktree reader load Settings from the connected machine. Command-R refreshes the current page. Read-only connections can inspect stored settings. To make changes, use **Connect and Allow Changes** or run a development worktree with `--live`. The offline sample keeps simulated changes in memory until you quit.
 
-- **Notifications** on Mac offers separate sounds for finished workspace chats and requests for input. Choose a built-in tone or use **Add Sound…** to import up to 64 mono or stereo clips of five seconds or less (32 MiB each). Blood converts the audio to a local copy in `~/Library/Sounds`. Choose the sound for either alert and use **Play** to preview it. **Remove…** deletes only Blood’s copy and resets affected alerts to Glass for finished chats and Ping for requests. Turn notifications on in Blood and allow alerts in macOS for background banners. Alerts show the workspace name. Blood checks known chats even with the sidebar hidden, skips existing unread messages at launch and pauses notifications in menu bar mode.
+- **Notifications** on Mac offers separate sounds for finished workspace chats and requests for input. Choose a built-in tone or use **Add Sound…** to import up to 64 mono or stereo clips of five seconds or less (32 MiB each). Blood converts the audio to a local copy in `~/Library/Sounds`. Choose the sound for either alert and use **Play** to preview it. **Remove…** deletes only Blood’s copy and resets affected alerts to Glass for finished chats and Ping for requests. Turn notifications on in Blood and allow alerts in macOS for background banners. Open Bots once per launch to include new bot replies and requests for input, even after returning to Code. Alerts show only the workspace or bot name. Clicking a bot alert opens its conversation while the same bot is available in this session. Blood skips existing unread messages on first load and pauses notifications in menu bar mode.
 - **Developer** shows the synced Stable or Alpha channel and experimental flags. Changing either requires confirmation. Machine overrides and Blood’s own release channel are separate.
 - **Voice** appears when enabled in Developer. Choose a voice, add or remove your synced OpenAI key and preview a voice on Mac. Previews require confirmation and can incur charges. Live bot calls still require the main Mac app.
 - **Account** shows the machine’s Cloud connection and relay status. Use the main Codevisor app for sign-in and linked accounts.

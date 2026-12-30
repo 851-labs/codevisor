@@ -1,0 +1,126 @@
+namespace codevisor
+
+priv fn bot_alert_page() -> Reply {
+    let first = BotAttention { key: "bot:river", through: 7, seen: 7, unread: false, action: false, error: false }
+    let row = BotRow { id: "b", name: "Helper", attention: .Some(move first), preview: "Chat text" }
+    Reply { route: "@sidebar", ok: true, through: 12, bot_list: "desk", bots: [move row] }
+}
+
+priv fn alert_fixture() -> State {
+    let s = slim_test_state()
+    s.directory.identity = "desk"
+    s.settings.prefs.notifications = true
+    s.settings.server.connected = true
+    s.settings.prefs.menu_bar = false
+    track_bot_notices(mut s, bot_alert_page())
+    assert s.settings.notices.queued.is_empty()
+    move s
+}
+
+priv fn bot_attention_page(through: u64, seen: u64, action: bool = false, error: bool = false) -> Reply {
+    let reply = bot_alert_page()
+    reply.bots[0].attention = .Some(BotAttention {
+        key: "bot:river", through, seen, unread: through > seen, action, error
+    })
+    move reply
+}
+
+test "bot notifications cover a first unread reply, actions, errors and clearing without repeat alerts" {
+    if !std.os.macos() { return }
+    let s = alert_fixture()
+    track_bot_notices(mut s, bot_attention_page(8, 7))
+    track_bot_notices(mut s, bot_attention_page(9, 7))
+    track_bot_notices(mut s, bot_attention_page(7, 7))
+    track_bot_notices(mut s, bot_attention_page(10, 7))
+    assert s.settings.notices.queued.len() == 1
+    let item = s.settings.notices.queued[0]
+    assert item.chat == "bot:river" && item.workspace == "b" && !item.action && !item.clear
+    assert bot_notice_target(s, item.chat) is .Some(target) && target.title == "Helper" && target.owner == "b"
+    track_bot_notices(mut s, bot_attention_page(10, 7, true))
+    track_bot_notices(mut s, bot_attention_page(10, 7, true, true))
+    track_bot_notices(mut s, bot_attention_page(10, 7, true, true))
+    assert s.settings.notices.queued.len() == 3
+    assert s.settings.notices.queued[1].action && s.settings.notices.queued[2].action
+    track_bot_notices(mut s, bot_attention_page(10, 10))
+    track_bot_notices(mut s, bot_attention_page(11, 7))
+    assert s.settings.notices.queued.len() == 4 && s.settings.notices.queued[3].clear
+}
+
+test "bot notifications skip already focused homes and disabled settings but clear an existing alert" {
+    for fault in 0..6 {
+        let s = alert_fixture()
+        s.pulse.active = true
+        if fault == 0 { s.directory.selected = "b" }
+        if fault == 1 { s.settings.prefs.notifications = false }
+        if fault == 2 { s.settings.prefs.menu_bar = true }
+        if fault == 3 { s.settings.server.connected = false }
+        if fault == 4 { s.demonstration = true }
+        if fault == 5 { s.directory.identity = "new" }
+        track_bot_notices(mut s, bot_attention_page(8, 7))
+        assert s.settings.notices.queued.is_empty()
+        track_bot_notices(mut s, bot_attention_page(8, 8))
+        assert s.settings.notices.queued.is_empty() == (fault != 0 || !std.os.macos())
+    }
+}
+
+test "bot notifications wake while in Code and keep workspace notices in the same refresh" {
+    if !std.os.macos() { return }
+    let s = alert_fixture()
+    s.bots = false
+    s.sidebar = false
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let _ = sidebar_tick(mut s, requests, replies, 1)
+    let _ = sidebar_tick(mut s, requests, replies, 3002)
+    assert requests.try_recv() is .Ok("@sidebar:bots")
+    let reply = bot_attention_page(8, 7)
+    reply.notices.push(ChatNotice { workspace: "project", chat: "home" })
+    assert replies.try_send(move reply) is .Ok
+    let _ = sidebar_tick(mut s, requests, replies, 3012)
+    assert s.settings.notices.queued.len() == 2 && s.settings.notices.queued[0].chat == "home"
+    assert s.settings.notices.queued[1].chat == "bot:river"
+    let _ = visit_notice(mut s, "bot:river", requests, replies, ui.Cmds.new<Msg>())
+    assert requests.try_recv() is .Ok("bot:b") && s.reader.pending
+    assert s.bots && s.directory.selected == "b" && s.reader.wanted == "bot:b"
+}
+
+test "bot notification clicks reject archived or ambiguous owners, stale keys and interrupted edits" {
+    for fault in 0..7 {
+        let s = alert_fixture()
+        if fault == 0 { s.directory.rows[1].archived = true }
+        if fault == 1 { s.directory.rows[2].attention = s.directory.rows[1].attention.clone() }
+        if fault == 2 { s.preediting = true }
+        if fault == 3 { s.menu = .Commands }
+        if fault == 4 { s.navigation.bot_access = false }
+        if fault == 5 { s.directory.phase = .Loading }
+        if fault == 6 { track_bot_notices(mut s, Reply { route: "@sidebar", ok: true, bot_list: "desk" }) }
+        let cmds = ui.Cmds.new<Msg>()
+        open_bot_notice(mut s, "bot:river", mut cmds)
+        assert s.directory.selected == "a" && s.reader.wanted == "bot:a"
+    }
+}
+
+test "bot notifications reopen the verified sidebar with its original mascot textures" {
+    if !std.os.macos() { return }
+    provide { ui.WindowHost } {
+        let window = ui.Window.open(160.0, 100.0, "Bot alerts", .Light, ui.SurfaceMode.Headless { scale: .Scale1x })
+        defer window.close()
+        let s = alert_fixture()
+        s.directory.images.dirty = true
+        s.directory.rows[1].side = 1
+        s.directory.rows[1].figure = "/wAA/w=="
+        assert prepare_bot_images(mut s, mut window)
+        assert !s.directory.images.figure(1).is_none() && s.directory.rows[1].figure.is_empty()
+        s.bots = false
+        let _ = prepare_bot_images(mut s, mut window)
+        let cmds = ui.Cmds.new<Msg>()
+        open_bot_notice(mut s, "bot:river", mut cmds)
+        let _ = prepare_bot_images(mut s, mut window)
+        assert s.bots && s.directory.selected == "b" && !s.directory.images.figure(1).is_none()
+        load_bots(mut s.directory, true)
+        let _ = prepare_bot_images(mut s, mut window)
+        assert s.directory.images.figures.is_empty()
+    }
+}

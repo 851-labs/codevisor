@@ -215,6 +215,7 @@ static NSString *identifierForKey(NSString *key) {
 static UNNotificationRequest *chatRequest(BloodChatNotice *notice) {
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     content.title = notice.actionRequired ? @"Action required" : @"Chat finished";
+    if (!notice.actionRequired && [notice.key hasPrefix:@"bot:"]) content.title = @"New bot message";
     content.body = notice.title;
     content.categoryIdentifier = ChatCategory;
     content.threadIdentifier = [@"chat." stringByAppendingString:notice.key];

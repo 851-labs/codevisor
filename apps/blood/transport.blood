@@ -286,7 +286,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         }
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
         login_tick(mut state, now / 1000000)
-        notices_tick(mut state, mut scene, now / 1000000)
+        notices_tick(mut state, mut scene, now / 1000000, requests, replies)
         voice_tick(mut state, now / 1000000)
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         if parsing && syntax.tick(mut state, jobs, results) { scene.invalidate() }

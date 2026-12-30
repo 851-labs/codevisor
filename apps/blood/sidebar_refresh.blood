@@ -104,7 +104,7 @@ priv fn refresh_marks(mut nav: Navigation, rows: Vec<WorkspaceMarks>) -> bool {
 }
 
 priv fn watching_bots(s: State) -> bool {
-    s.bots && sidebar_present(s) && s.directory.phase == .Ready && !s.directory.identity.is_empty() &&
+    ((s.bots && sidebar_present(s)) || notices_enabled(s)) && s.directory.phase == .Ready && !s.directory.identity.is_empty() &&
         !s.directory.rows.is_empty() && !s.demonstration && s.navigation.bot_access
 }
 
@@ -198,9 +198,12 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                         s.navigation.observed_ms = reply.observed_ms
                     }
                 }
-                if s.bots { changed = update_bot_rows(mut s.directory, reply) }
+                if !reply.unchanged && notices_enabled(s) { s.settings.notices.queued = reply.notices.clone() }
+                if s.bots || notices_enabled(s) {
+                    track_bot_notices(mut s, reply)
+                    changed = update_bot_rows(mut s.directory, reply)
+                }
                 if !reply.unchanged {
-                    if notices_enabled(s) { s.settings.notices.queued = reply.notices.clone() }
                     changed = refresh_marks(mut s.navigation, reply.sidebar) || s.pulse.failed || changed
                     s.pulse.failed = false
                     let added = sidebar_arrivals(mut s, reply)
