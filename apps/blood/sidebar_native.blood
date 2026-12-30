@@ -144,10 +144,22 @@ fn native_copy_menu() -> str {
     menu.encode()
 }
 
-fn native_bot_menu(choices: Vec<BotChoice>) -> str {
+fn native_bot_menu(choices: Vec<BotChoice>, layout: Option<SectionLayout> = .None) -> str {
+    let parent = 0u64
     let menu = NativeSidebarMenu { selection: 0 }
     for choice in choices {
         let row = match choice {
+            .Move => {
+                parent = menu.rows.len() + 1
+                NativeSidebarRow { title: "Move to Section", symbol: "folder", divider: true, parent: 0 }
+            }
+            .Ungroup { checked } => NativeSidebarRow { title: "No Section", symbol: "", checked, parent }
+            .Group { index, checked } => {
+                let .Some(data) = layout else { return "" }
+                if index >= data.sections.len() { return "" }
+                NativeSidebarRow { title: data.sections[index].title.clone(), symbol: "", checked, parent, divider: index == 0 }
+            }
+            .NewGroup => NativeSidebarRow { title: "New Section…", symbol: "folder.badge.plus", divider: true, parent }
             .Read => NativeSidebarRow { title: "Mark as Read", symbol: "message", parent: 0 }
             .Unread => NativeSidebarRow { title: "Mark as Unread", symbol: "message.badge", parent: 0 }
             .Edit => NativeSidebarRow { title: "Edit", symbol: "pencil", parent: 0, divider: !menu.rows.is_empty() }

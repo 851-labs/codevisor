@@ -279,3 +279,26 @@ test("pane PUT accepts only canonical workspace and newly generated pane IDs", a
     await assertPutRejected(origin + path)
   assert.deepEqual(calls, [["PUT", target]])
 })
+
+test("bot sections sync accepts only the exact namespace and preserves the merge body", async (t) => {
+  const requests = []
+  const origin = await local(t, async (req, res) => {
+    requests.push([req.method, req.url, await text(req)])
+    res.writeHead(200).end("{}")
+  })
+  const path = "/v1/sync/bot-sections"
+  const body = JSON.stringify({ entries: [{ key: "member:fern", value: null, deleted: true }] })
+  const response = await fetch(origin + path, get({ method: "PUT", body }))
+  assert.equal(response.status, 200)
+  await response.text()
+  for (const suffix of [
+    path + "/",
+    path + "?extra=yes",
+    path + "#",
+    "/v1/sync/workspace-sections",
+    "/v1/sync/%62ot-sections",
+    "/v1/sync/app/../bot-sections"
+  ])
+    await assertPutRejected(origin + suffix)
+  assert.deepEqual(requests, [["PUT", path, body]])
+})

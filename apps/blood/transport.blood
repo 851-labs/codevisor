@@ -378,7 +378,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         if alive && state.message_menu is .Some {
             present_message_menu(mut state, mut scene, host, window.ui_scale())
         }
-        if alive && state.menu == .SidebarOptions && !state.section.prompt && sidebar_serial != state.section.serial {
+        if alive && state.menu == .SidebarOptions && state.section.bot.is_empty() && !state.section.prompt && sidebar_serial != state.section.serial {
             sidebar_serial = state.section.serial
             let data = native_sidebar(state)
             if !data.is_empty() && state.picker.anchor is .Some(point) {

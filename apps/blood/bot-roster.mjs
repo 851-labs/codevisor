@@ -85,7 +85,7 @@ function conversation(info, homes, bot) {
   if (bot.serverId !== info.id) return undefined
   if (typeof bot.isArchived !== "boolean") return undefined
 
-  const name = label(bot.name)
+  const name = botLabel(bot.name)
   if (!name) return undefined
 
   const project = homes.projects.get(bot.projectId)
@@ -209,7 +209,7 @@ function activity(session) {
   return undefined
 }
 
-function label(value) {
+export function botLabel(value) {
   if (typeof value !== "string") return ""
   const text = value.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, " ").trim()
   const sensitive = privateMarkup.test(text) || absolutePath.test(text) || secret.test(text)
@@ -221,10 +221,10 @@ function messagePreview(message) {
   if (typeof message?.text !== "string") return undefined
   const previewOnly = Object.keys(message).every((key) => previewFields.has(key))
   if (!previewOnly) return undefined
-  if (message.text.trim()) return label(message.text)
+  if (message.text.trim()) return botLabel(message.text)
 
   if (!Array.isArray(message.attachmentNames)) return undefined
-  const name = label(message.attachmentNames[0])
+  const name = botLabel(message.attachmentNames[0])
   const safeName = name !== "" && !/[\\/:]/.test(name)
   return safeName ? display("Attachment: " + name) : undefined
 }
@@ -245,7 +245,7 @@ function activeRows(active, sections) {
   const document = { namespace: "workspace-sections", entries: sections.entries }
   const named = groupedWorkspaces(active, document).filter((row) => row.section !== "list")
   for (const row of named) {
-    if (row.heading) row.heading = label(row.heading) || "Bots"
+    if (row.heading) row.heading = botLabel(row.heading) || "Bots"
   }
   const members = new Set(named.map((row) => row.id))
   return [...active.filter((row) => !members.has(row.id)), ...named]

@@ -118,6 +118,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     else if (
       method === "PATCH" ||
       /^bots\/[a-z0-9_-]+\/projects(?:\/[a-z0-9_-]+)?$/i.test(path) ||
+      path === "sync/bot-sections" ||
       path === "sessions/wait" ||
       path.endsWith("/archive") ||
       /^sessions\/[a-z0-9_-]+\/(?:read|unread)$/i.test(path)

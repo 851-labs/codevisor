@@ -44,6 +44,11 @@ export function botSetup({ info, get, post, write, directory }) {
   }
 
   async function handle({ op, key, ...fields }) {
+    if (op === "section") {
+      exact(fields, ["request"])
+      if (editor || !write || !directory.section) fail()
+      return directory.section(key, fields.request, write)
+    }
     if (op === "archive") {
       exact(fields, ["id", "name", "archived"])
       if (!write || editor) fail()
