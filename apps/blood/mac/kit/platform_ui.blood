@@ -74,6 +74,10 @@ fn retain_tab_keys(mut scene: ui.Scene<Msg>, keep: |u64| -> bool) {
 
 fn focus_edit(mut cmds: ui.Cmds<Msg>, id: ui.Id) { cmds.focus_caret(id) }
 
+fn bind_pending_line(mut v: ui.View<Msg>, generation: u64, draft: u64) {
+    let _ = (v.scope_id(), generation, draft)
+}
+
 fn restore_draft_selection(mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
     if scene.eph.pointer_focus || scene.eph.preedit is .Some || scene.eph.deferred_selection is .Some { return false }
     let .Some(model) = scene.eph.declared_selection else { return false }
@@ -102,15 +106,4 @@ fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool, enabled:
     })
     v.skip_tab()
     v.keep_focus()
-}
-
-fn bind_bot_menu(mut v: ui.View<Msg>, id: str, list: str, generation: u64) {
-    v.on_input(|move event| {
-        let right = event.kind is .Down { button: .Right, .. }
-        let alternate = event.mods.ctrl && event.kind is .Down { button: .Left, .. }
-        if !right && !alternate { return .Pass }
-        let x = event.rect.x + event.x
-        let y = event.rect.y + event.y
-        .Send(.Bot { action: .Menu { x, y, id: id.clone(), list: list.clone(), generation } })
-    })
 }

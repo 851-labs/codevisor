@@ -268,11 +268,18 @@ test "terminal accepts typing before the input check without allowing an early s
     assert t.tick(10)
     let controls = t.start_typing()
     t.click(controls.child("confirm"))
+    assert t.app.scene.focused() == center_id().child("output").child("line")
+    for i in 0..t.app.scene.routing.displayed.tabs.len() {
+        let (id, _) = tab_info(t.app.scene, i)
+        assert id != controls && id != controls.child("confirm")
+    }
     assert !t.tick(20)
     assert t.requests.try_recv() is .Ok(check) && check == "@terminal-compose:sh"
     t.app.input(.Commit { text: "cho " })
+    assert t.app.state.terminal.entry.text == "echo "
     t.checked("ready")
     t.app.input(.Commit { text: "café" })
+    assert t.app.state.terminal.entry.text == "echo café"
     assert !t.tick(3001) && t.requests.try_recv() is .Err
     t.click(controls.child("confirm"))
     assert !t.tick(3002)

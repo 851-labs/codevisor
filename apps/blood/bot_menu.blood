@@ -90,3 +90,15 @@ fn present_bot_menu(mut s: State, mut scene: ui.Scene<Msg>, host: u64, scale: f3
         move cmds
     })
 }
+
+fn bind_bot_menu(mut v: ui.View<Msg>, id: str, list: str, generation: u64) {
+    if !std.os.macos() { return }
+    v.on_input(|move event| {
+        let right = event.kind is .Down { button: .Right, .. }
+        let alternate = event.mods.ctrl && event.kind is .Down { button: .Left, .. }
+        if !right && !alternate { return .Pass }
+        let x = event.rect.x + event.x
+        let y = event.rect.y + event.y
+        .Send(.Bot { action: .Menu { x, y, id: id.clone(), list: list.clone(), generation } })
+    })
+}

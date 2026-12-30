@@ -67,14 +67,19 @@ fn retain_tab_keys(mut scene: ui.Scene<Msg>, keep: |u64| -> bool) {
 
 fn focus_edit(mut cmds: ui.Cmds<Msg>, id: ui.Id) { cmds.focus(id) }
 
+fn bind_pending_line(mut v: ui.View<Msg>, generation: u64, draft: u64) {
+    v.on_input(|move ev| {
+        if ev.kind is .Down { button: .Left, .. } && ev.x >= ev.rect.w - TERMINAL_SEND_WIDTH {
+            return .Send(.FocusTerminal { generation, draft })
+        }
+        .Pass
+    })
+}
+
 fn restore_draft_selection(mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
     false
 }
 
 fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool, enabled: bool = true) {
     let _ = (v.scope_id(), source.len(), formatted, enabled)
-}
-
-fn bind_bot_menu(mut v: ui.View<Msg>, id: str, list: str, generation: u64) {
-    let _ = (v.scope_id(), id.len(), list.len(), generation)
 }

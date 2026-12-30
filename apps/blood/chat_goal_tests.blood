@@ -42,6 +42,7 @@ test "goal editing focuses the objective and isolates its text from the composer
     let app = goal_test()
     app.goal_click("edit")
     assert app.scene.focused() == goal_id().child("objective")
+    assert app.state.goal_form.objective.selected() == "Check the workspace"
     app.input(.Commit { text: "Review a file" })
     assert app.state.goal_form.objective.value == "Review a file"
     app.goal_click("save")
