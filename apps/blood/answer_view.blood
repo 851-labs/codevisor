@@ -21,10 +21,12 @@ fn answer_body(s: State, mut v: ui.View<Msg>, blocks: Vec<AnswerBlock>, width: f
             let top = std.f32.round((gap + remainder) * s.density) / s.density
             remainder += gap - top
             list_index = if blocks[i].kind is .List { list_index + 1 } else { 0 }
-            if !blocks[i].marker.is_empty() {
-                v.row_ix(i, ui.Box { pad: ui.Insets { top }, gap: 6.0 }) { mut v =>
-                    let margin = answer_marker(s.colors, mut v, blocks[i].marker, 27.0)
-                    answer_block(s, mut v, blocks[i], std.num.max(1.0, width - margin), route, owner, i, row, top, [], [], origin)
+            if !blocks[i].marker.is_empty() || blocks[i].quote_depth > 0 {
+                let distance = if blocks[i].quote_depth > 0 { 10.0f32 } else { 6.0f32 }
+                v.row_ix(i, ui.Box { pad: ui.Insets { top }, gap: distance }) { mut v =>
+                    let block = blocks[i]
+                    let margin = fence_margin(s.colors, mut v, block, width, distance)
+                    answer_block(s, mut v, block, std.num.max(1.0, width - margin), route, owner, i, row, top, [], [], origin)
                 }
                 continue
             }
@@ -56,6 +58,23 @@ priv fn answer_marker(colors: Palette, mut v: ui.View<Msg>, text: str, height: f
     let column = std.num.max(18.0, v.measure_text(text, font))
     v.text_box("mark", text, .Fixed(column), .Fixed(height), style)
     column + 6.0
+}
+
+priv fn fence_margin(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, gap: f32) -> f32 {
+    let margin = 0.0f32
+    let rails = std.num.min(block.quote_depth, 4u64)
+    let marker = std.num.min(block.marker_depth, rails)
+    for level in 0..(rails + 1) {
+        if level == marker && !block.marker.is_empty() {
+            margin += answer_marker(colors, mut v, block.marker, 27.0) + gap - 6.0
+        }
+        if level < rails && width - margin >= 112.0 {
+            let rail = v.style(ui.Style { bg: .Some(ink(colors.quote_edge)) })
+            v.rect("rail-${level}", ui.Box { w: .Fixed(2.0), h: .Fill, style: rail })
+            margin += gap + 2.0
+        }
+    }
+    margin
 }
 
 fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64, row: Option<u64>, inset: f32, runs: Vec<Run>, shades: Vec<StreamShade>, origin: LinkOrigin = LinkOrigin {}) {

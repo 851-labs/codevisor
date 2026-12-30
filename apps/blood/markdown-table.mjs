@@ -1,4 +1,4 @@
-import { closesFence, fenceStart } from "./markdown-fences.mjs"
+import { readFence } from "./markdown-fences.mjs"
 
 const maxColumns = 32
 export const maxCells = 2_048
@@ -150,9 +150,9 @@ export function projectTables(text, renderCell, renderText = (value) => value) {
   let start = 0
   let remaining = maxCells
   for (let i = 0; i < lines.length && remaining > 0; i++) {
-    const fence = fenceStart(lines[i])
+    const fence = readFence(lines, i)
     if (fence) {
-      while (++i < lines.length && !closesFence(lines[i].trim(), fence)) continue
+      i = fence.next - 1
       continue
     }
     const table = parseTable(lines, i, remaining)

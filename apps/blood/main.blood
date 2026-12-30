@@ -36,6 +36,7 @@ enum Msg {
     FocusAttachment { images: Option<bool> = .None }
     PageFiles { target: Option<u64>, next: bool }
     ChooseFiles { target: Option<u64>, images: Option<bool> = .None }
+    AttachPaths { target: Option<u64>, generation: u64, paths: Vec<str> }
     RemoveAttachment { target: Option<u64>, id: str }
     HideComposerWarning
     HideSidebarWarning
@@ -323,6 +324,12 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let images = images ?? (s.picker.active == .Some(1))
             s.picker.active = if images { .Some(0) } else { .Some(1) }
             cmds.focus(picker_id().child("attach").child(attachment_label(s, images)))
+        }
+        .AttachPaths { target, generation, paths } => {
+            if attach_drop(mut s, target, generation, paths.view_of()) {
+                focus_edit(mut cmds, draft_id(target))
+                cmds.after(std.time.millis(16), .Poll)
+            }
         }
         .ChooseFiles { target, images } => {
             if s.menu != .Attach || s.active_draft != target { return move cmds }

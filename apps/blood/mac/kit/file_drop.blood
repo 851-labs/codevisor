@@ -1,0 +1,35 @@
+namespace codevisor
+
+fn file_drop_target(s: State, mut v: ui.View<Msg>) {
+    let target = s.active_draft
+    if !accepts_drop(s, target) { return }
+    let generation = s.generation
+    let top = if s.bots { CHAT_TITLEBAR } else if s.split is .Some { PANE_HEADER } else { chat_top(s) }
+    v.on_file_drop { move e =>
+        let how: ui.DropHow = .Copy
+        if e.promised || e.paths.is_empty() || e.y < top { return (how, .Pass) }
+        match e.phase {
+            .Enter | .Move => (how, .Take)
+            .Leave => (how, .Pass)
+            .Land => (how, .Send(.AttachPaths { target, generation, paths: move e.paths }))
+        }
+    }
+    if v.drop_over(center_id()) { drop_to_attach(s, top, mut v) }
+}
+
+priv fn drop_to_attach(s: State, top: f32, mut v: ui.View<Msg>) {
+    let p = gift_surface_palette(s, v)
+    let surface = ink(s.colors.surface).scale_alpha(if p.reduce_transparency { 1.0 } else { 0.92 })
+    let layer = v.style(ui.Style { overlay: true, bg: .Some(surface), blocks_input: false })
+    let ring = v.style(ui.Style {
+        border: .Some(ink(s.colors.accent).scale_alpha(0.8)), border_w: 2.0, radius: 16.0
+        blocks_input: false
+    })
+    let pad = ui.Insets { top: top + 16.0, bottom: 16.0, left: 16.0, right: 16.0 }
+    v.col("drop", ui.Box { h: .Fill, pad, style: layer }) { mut v =>
+        v.col("target", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center, style: ring }) { mut v =>
+            mark_in(mut v, "clip", "paperclip", 30.0, ui.Size { w: 36.0, h: 36.0 }, 1, p.secondary)
+            label(mut v, "title", "Drop to attach", 17.0, ui.FACE_SEMIBOLD, s.colors.label)
+        }
+    }
+}

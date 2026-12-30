@@ -117,6 +117,7 @@ priv fn block_stamp(block: AnswerBlock) -> u64 {
         }
         for cell in table.cells { stamp = ui.stamp_mix(stamp, cell.len()) }
     }
+    if block.quote_depth > 0 { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp((block.quote_depth, block.marker_depth))) }
     if !block.marker.is_empty() { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(block.marker)) }
     ui.stamp_mix(stamp, ui.Stamp.stamp((kind, block.level)))
 }
