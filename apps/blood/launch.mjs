@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
+import { projectSkills } from "./composer-skills.mjs"
 import { checkoutIdentity } from "./delivery.mjs"
 import { resolveConfiguration } from "./launch-config.mjs"
 import { localFolder, verifyProject } from "./launch-project.mjs"
@@ -14,7 +15,8 @@ import {
 } from "./launch-workspace.mjs"
 import { WorktreeSetup } from "./launch-worktree.mjs"
 import { offeredParameters } from "./model-scope.mjs"
-import { promptInput, requireFiles } from "./prompt-input.mjs"
+import { launchOffer, verifyProjectSkill } from "./opening-skills.mjs"
+import { promptInput, requireFiles, slashToken } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 import { ChangedOwner } from "./side-targets.mjs"
 
@@ -40,8 +42,10 @@ function offered(request, catalog) {
   )
 }
 
-function requestKey(request) {
+function requestKey(request, offer) {
   const { ticket, project, harness, model, effort, parameters = [] } = request
+  const needsSkill =
+    (request.skill_ticket !== undefined && request.skill_ticket !== "") || slashToken(request.text)
   const location = request.run_location === undefined ? "projectDirectory" : request.run_location
   return {
     ticket,
@@ -52,7 +56,8 @@ function requestKey(request) {
     model,
     effort,
     parameters,
-    prompt: promptInput(request)
+    offer,
+    prompt: needsSkill && !offer ? undefined : promptInput(request, offer?.skill)
   }
 }
 
@@ -145,7 +150,8 @@ export class Launcher {
   async start(request) {
     const rejected = { route: "@launch", ok: false }
     if (typeof request?.retry !== "boolean" || !validId(request.ticket)) return rejected
-    const key = requestKey(request)
+    const previous = this.#last?.key.ticket === request.ticket ? this.#last.key : this.#current?.key
+    const key = requestKey(request, launchOffer(request, previous, this.#api.skill))
     if (isDeepStrictEqual(key, this.#last?.key)) return this.#last.reply
     if (key.ticket !== this.#ticket) return rejected
     if (this.#current) {
@@ -203,7 +209,7 @@ export class Launcher {
     const { matchesAccount } = this.#api
     if (matchesAccount && !matchesAccount(attempt.provider, selected.account))
       throw new WorkspaceConflict("The active harness account changed.")
-    return selected
+    return attempt.key.offer ? { ...selected, skill: attempt.key.offer.skill } : selected
   }
 
   async #plan(attempt) {
@@ -229,6 +235,7 @@ export class Launcher {
     }
     let folder = projects.get(project)
     if (!key.project) {
+      await verifyProjectSkill((route) => projectSkills(get, route), key.offer)
       attempt.awaitingScratch = true
       const created = await post("projects/scratch", { id: project })
       attempt.awaitingScratch = false
@@ -371,7 +378,8 @@ export class Launcher {
         if (page.session.harnessAccountId !== creation.identity.account)
           throw new Error("Opening account changed")
       },
-      key.prompt.files
+      key.prompt.files,
+      key.offer
     )
     if (plan.side) {
       if (status === "blocked" && !(await delivery.retainOpening(opened.route, key.ticket))) {

@@ -1,0 +1,188 @@
+namespace codevisor
+
+priv fn first_skill_draft(side: bool = false) -> DraftScene {
+    let s = if side { side_sample(.Tab) } else { picker_sample() }
+    s.navigation.connection = "interactive"
+    s.draft = Prompt {}
+    s.inspection.enabled = true
+    s.navigation.launch = "launch"
+    s.discovery = .Ready
+    let _ = on(mut s, .SelectModel { choice: Choice { provider: 0, model: 0 } }, ui.Cmds.new<Msg>())
+    inspect_parameters(mut s)
+    assert s.inspection.status == .Queued
+    request_parameters(mut s, false)
+    let route = s.reader.target().to_owned()
+    assert route.starts_with("@parameters:")
+    let provider = s.navigation.catalog[0].clone()
+    provider.configured = provider.models[0].id.clone()
+    s.reader.reply = .Some(Reply { route: move route, ok: true, catalog: [move provider], skill_ticket: "selected" })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+    assert s.inspection.status == .Ready && s.inspection.skill_ticket == "selected"
+    let app = draft_scene(move s)
+    app.step()
+    move app
+}
+
+priv fn DraftScene.load_first_skills(mut app: DraftScene, query: str, stale: bool = false) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert !request_skills(mut app.state, requests, mut cmds)
+    app.input(.Commit { text: query.clone() })
+    app.step()
+    assert request_skills(mut app.state, requests, mut cmds)
+    let .Ok(route) = requests.try_recv() else { assert false; return }
+    assert route == "@opening-skills:selected"
+    assert !request_skills(mut app.state, requests, mut cmds)
+    if stale {
+        let _ = on(mut app.state, .SelectModel { choice: Choice { provider: 0, model: 1 } }, ui.Cmds.new<Msg>())
+        assert app.state.inspection.status == .Queued
+    }
+    let skills: Vec<ComposerSkill> = []
+    for i in 0..180 {
+        skills.push(ComposerSkill { name: "check-${i}", invocation: "/check-${i}" })
+    }
+    skills.push(ComposerSkill { name: "Changes", invocation: "/review", source: "Plugin", hint: "Review changes." })
+    skills.push(ComposerSkill { name: "style", invocation: "$$style", source: "Codevisor" })
+    assert replies.try_send(Reply { route: move route, ok: true, skills: move skills }) is .Ok
+    let _ = drain_skills(mut app.state, replies, true, mut cmds)
+    assert app.state.skill_request is .None
+    app.scene.invalidate()
+    app.step()
+}
+
+test "New Chat finds a late skill by display name, inserts its alias and binds the first prompt" {
+    let app = first_skill_draft()
+    app.load_first_skills("/Cha")
+    assert !ready_start(app.state)
+    assert launch_skill_menu(app.state, .None, 300.0) is .Some
+    app.input(.Key { key: .Tab })
+    app.step()
+    assert app.state.draft.value() == "/review "
+    assert app.scene.focused() == draft_id(.None)
+    assert ready_start(app.state) && app.state.opening is .None
+    app.input(.Commit { text: "\"two words\"" })
+    app.step()
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.skill_ticket == "selected" && o.request.text == "/review \"two words\""
+}
+
+test "a side chat inserts a project skill without replacing the active workspace" {
+    let app = first_skill_draft(true)
+    let route = app.state.reader.wanted.clone()
+    app.load_first_skills("$$sty")
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.reader.wanted == route && app.state.opening is .None
+    let .Some(index) = side_index(app.state) else { assert false; return }
+    assert app.state.drafts[index].field.value() == "$$style "
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.run_location == "sideChat" &&
+        o.request.skill_ticket == "selected" && o.request.text == "$$style "
+}
+
+test "a late launch skills reply cannot authorize another model" {
+    let app = first_skill_draft()
+    app.load_first_skills("/review", true)
+    assert !app.state.inspection.skills_loaded
+    assert launch_skill_menu(app.state, .None, 300.0) is .None
+    assert !ready_start(app.state)
+    assert app.state.draft.value() == "/review"
+}
+
+test "an ordinary opening mention is undoable and does not turn into a leading command" {
+    let app = first_skill_draft()
+    app.load_first_skills("Review /rev")
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.draft.value() == "Review /review "
+    app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    app.step()
+    assert app.state.draft.value() == "Review /rev"
+    app.input(.Key { key: .Escape })
+    app.step()
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.skill_ticket.is_empty()
+}
+
+test "a read-only, offline or mismatched model never receives opening skills" {
+    for change in ["offline", "read-only", "model", "invalid", "workspace"] {
+        let app = first_skill_draft()
+        app.load_first_skills("/review")
+        assert ready_start(app.state)
+        let .Some(menu) = launch_skill_menu(app.state, .None, 300.0) else { assert false; return }
+        if change == "read-only" { app.state.navigation.connection = "read-only" }
+        if change == "offline" { app.state.demonstration = true }
+        if change == "model" { app.state.model = .Some(Choice { provider: 0, model: 1 }) }
+        if change == "invalid" { app.state.inspection.status = .Failed }
+        if change == "workspace" {
+            app.state.navigation.workspaces.push(Workspace { id: "other", name: "Other", project: "App", tabs: [] })
+            app.state.workspace = .Some(0)
+        }
+        let cmds = ui.Cmds.new<Msg>()
+        use_skill(mut app.state, menu.cursor.key, .Insert { invocation: "/review" }, mut cmds)
+        assert app.state.draft.value() == "/review"
+        assert !ready_start(app.state)
+    }
+}
+
+test "paths at the start of the first prompt are distinct from command names" {
+    let app = first_skill_draft()
+    let text = "/tmp/Ångström/notes.md compare it with /tmp/notes.md"
+    app.input(.Commit { text: text.clone() })
+    app.step()
+    assert ready_start(app.state)
+    for command in ["/", "/plan", "/compact /tmp/a", "/plugin:action", "/op\n/test"] {
+        assert slash_token(command)
+    }
+    for path in ["/tmp/file", "/dír/🌱", "/my/project", "/Users/person/test"] {
+        assert !slash_token(path)
+    }
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.text == text && o.request.skill_ticket.is_empty()
+}
+
+test "the opening skill picker stays above the stationary draft and the send button selects the highlighted row" {
+    let app = first_skill_draft()
+    let card = draft_card(.None)
+    let .Some(before) = app.scene.rect_of(card) else { assert false; return }
+    app.load_first_skills("/check")
+    app.input(.Key { key: .Down })
+    app.step()
+    let .Some(after) = app.scene.rect_of(card) else { assert false; return }
+    assert std.f32.abs(before.y - after.y) < 0.01 && before.w == after.w
+    let .Some(rect) = app.scene.rect_of(center_id().child("form").child("skills")) else { assert false; return }
+    assert std.f32.abs(rect.y + rect.h + 8.0 - after.y) < 0.01
+    let send = card.child("content").child("tools").child("send").child("button")
+    let .Some(button) = app.scene.rect_of(send) else { assert false; return }
+    let x = button.x + button.w * 0.5
+    let y = button.y + button.h * 0.5
+    app.input(.Down { x, y })
+    app.step()
+    app.input(.Up { x, y })
+    app.step()
+    assert app.state.draft.value() == "/check-1 "
+    assert app.state.opening is .None && app.state.flight is .None
+    assert app.scene.focused() == draft_id(.None)
+}
+
+test "New Chat waits for the model before treating a leading dollar sign as an ordinary draft" {
+    let app = first_skill_draft()
+    app.input(.Commit { text: "  $$style changes" })
+    app.step()
+    assert !ready_start(app.state)
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .None
+    assert app.state.draft.value() == "  $$style changes"
+}
+
+test "an ordinary dollar sign can be submitted once model discovery finishes" {
+    let app = first_skill_draft()
+    app.load_first_skills("$$10 for two")
+    assert ready_start(app.state)
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.skill_ticket.is_empty() && o.request.text == "$$10 for two"
+}

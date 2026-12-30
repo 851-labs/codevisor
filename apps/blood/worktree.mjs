@@ -215,6 +215,7 @@ async function openClient(
         get: checkedRead
       })
   const models = worktreeModels({
+    live,
     get: checkedRead,
     checkMachine,
     mode,
@@ -241,6 +242,7 @@ async function openClient(
       sidebar,
       folders: projects.folders,
       catalog: models.catalog,
+      skill: models.skill,
       matchesAccount: defaults?.matches,
       get: checkedRead,
       retired: archives.routes,
@@ -381,6 +383,7 @@ async function openClient(
     if (sidebar && (id === "@sidebar" || id === "@sidebar:bots"))
       return sidebar.poll(id === "@sidebar:bots" ? bots.watch : undefined)
     if (id.startsWith("@skills:") && delivery) return delivery.discoverSkills(id)
+    if (id.startsWith("@opening-skills:") && delivery) return models.open(id)
     if (idle && id.startsWith("@idle:")) return idle(id)
     if (!mode && (id === "@harnesses" || id === "@harness-refresh")) return harnesses.list(id)
     if (id === "@models-refresh" || id === "@models" || id.startsWith("@parameters:"))

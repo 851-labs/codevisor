@@ -9,23 +9,24 @@ priv fn compact_app() -> DraftScene {
     move app
 }
 
-test "compact command selection stages the exact command and the next Return sends it" {
+test "compact selection dispatches only once even when Return repeats" {
     let app = compact_app()
     app.input(.Commit { text: "/comp" })
     app.step()
     app.input(.Key { key: .Enter })
     app.step()
-    assert app.state.drafts[0].field.value() == "/compact"
-    assert app.state.flight is .None
-    assert ready_prompt(app.state, 0)
+    assert app.state.drafts[0].field.value().is_empty()
+    assert app.state.flight is .Some
+    assert !ready_prompt(app.state, 0)
+    assert app.state.drafts[0].delivery is .Some(out) && out.request.text == "/compact" && out.request.ticket == "send"
     assert skill_menu(app.state, 0, 360.0) is .None
     app.input(.Key { key: .Enter })
     assert app.state.drafts[0].delivery is .Some(out) && out.request.text == "/compact" && out.request.files.is_empty()
 }
 
-test "compact command never replaces surrounding text and rejects arguments or files" {
+test "compact arguments and files never become part of a command request" {
     let app = compact_app()
-    for value in ["$$comp", "ask /comp", "/omp", "/compact now", "/compact "] {
+    for value in ["$$comp", "/omp", "/compact now", "/compact "] {
         app.state.drafts[0].field = Prompt.new("")
         app.state.drafts[0].field.insert(value)
         assert skill_menu(app.state, 0, 360.0) is .None
@@ -34,6 +35,6 @@ test "compact command never replaces surrounding text and rejects arguments or f
     app.state.drafts[0].field = Prompt.new("")
     app.state.drafts[0].field.insert("/compact")
     app.state.drafts[0].field.files.push("pending")
-    assert skill_menu(app.state, 0, 360.0) is .None
+    assert skill_menu(app.state, 0, 360.0) is .Some
     assert !ready_prompt(app.state, 0)
 }

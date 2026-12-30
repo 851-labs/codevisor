@@ -87,7 +87,7 @@ test "composer skill clicks above the focused draft choose the clicked row" {
     let app = composer_skill_scene()
     app.input(.Commit { text: "Run /" })
     app.step()
-    let key = center_id().child("draft-0").child("skills").child("/build-app")
+    let key = center_id().child("draft-0").child("skills").child("results").child("/build-app")
     let .Some(row) = app.scene.rect_of(key) else { assert false; return }
     let x = row.x + 25.0
     let y = row.y + row.h * 0.5
@@ -96,6 +96,68 @@ test "composer skill clicks above the focused draft choose the clicked row" {
     app.input(.Up { x, y })
     app.step()
     assert app.state.drafts[0].field.value() == "Run /build-app "
+    assert app.scene.focused() == draft_id(.Some(0))
+    assert app.state.flight is .None
+}
+
+priv fn long_skill_menu() -> DraftScene {
+    let skills: Vec<ComposerSkill> = []
+    for i in 0..400 {
+        skills.push(ComposerSkill { name: "item-${i}", invocation: "/item-${i}", source: "Project" })
+    }
+    let app = draft_scene(find_fixture(Reply { route: "chat", ok: true, ticket: "send", skills: move skills }))
+    app.step()
+    app.input(.Commit { text: "/" })
+    app.step()
+    move app
+}
+
+priv fn DraftScene.scroll_skills(mut app: DraftScene, dy: f32) {
+    let key = center_id().child("draft-0").child("skills").child("results")
+    let .Some(r) = app.scene.rect_of(key) else { assert false; return }
+    let x = r.x + 24.0
+    let y = r.y + r.h * 0.5
+    app.input(.Wheel { x, y, dy, precise: true })
+    app.step()
+}
+
+test "a skill wheel reaches the last choice without changing the keyboard highlight" {
+    let app = long_skill_menu()
+    let port = center_id().child("draft-0").child("skills").child("results")
+    let first = port.child("/item-0")
+    let last = port.child("/item-399")
+    assert app.scene.rect_of(first) is .Some && app.scene.rect_of(last) is .None
+    app.scroll_skills(19.0)
+    let .Some(box) = app.scene.rect_of(port) else { assert false; return }
+    let .Some(a) = app.scene.rect_of(first) else { assert false; return }
+    assert std.f32.abs(a.y - (box.y - 19.0)) < 0.01
+    app.scroll_skills(30000.0)
+    assert app.scene.rect_of(first) is .None && app.scene.rect_of(last) is .Some
+    assert app.state.drafts[0].skills is .Some(cursor) && cursor.selected == 0
+    assert app.scene.focused() == draft_id(.Some(0))
+    app.input(.Key { key: .Down })
+    app.step()
+    assert app.scene.rect_of(port.child("/item-1")) is .Some && app.scene.rect_of(last) is .None
+    app.input(.Key { key: .Tab })
+    app.step()
+    assert app.state.drafts[0].field.value() == "/item-1 "
+}
+
+test "a scrolled skill remains clickable and the wheel stops at the first row" {
+    let app = long_skill_menu()
+    let port = center_id().child("draft-0").child("skills").child("results")
+    app.scroll_skills(30000.0)
+    app.scroll_skills(-40000.0)
+    assert app.scene.rect_of(port.child("/item-0")) is .Some
+    app.scroll_skills(30000.0)
+    let .Some(row) = app.scene.rect_of(port.child("/item-399")) else { assert false; return }
+    let x = row.x + 25.0
+    let y = row.y + row.h * 0.5
+    app.input(.Down { x, y })
+    app.step()
+    app.input(.Up { x, y })
+    app.step()
+    assert app.state.drafts[0].field.value() == "/item-399 "
     assert app.scene.focused() == draft_id(.Some(0))
     assert app.state.flight is .None
 }

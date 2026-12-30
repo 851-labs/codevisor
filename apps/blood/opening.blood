@@ -9,6 +9,7 @@ namespace codevisor
     model: str
     effort: str
     parameters: Vec<ParameterPick> = []
+    @std.Json(omit_empty) skill_ticket: str = ""
     text: str
     files: Vec<str> = []
     retry: bool = false
@@ -40,12 +41,12 @@ fn valid_opening_draft(s: State) -> bool {
     if s.opening is .Some || s.flight is .Some || !parameters_ready(s) { return false }
     if !editable(s, .None, .None) || preparing_files(s, .None) { return false }
     if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return false }
-    launchable_prompt(s.draft)
+    launch_prompt(s, .None, s.draft)
 }
 
-fn launchable_prompt(field: Prompt) -> bool {
+fn launchable_prompt(field: Prompt, skill: bool = false) -> bool {
     let text = std.text.trim(field.value())
-    field.doc.len() <= MAX_PROMPT_BYTES && (!text.is_empty() || !field.files.is_empty()) && !text.starts_with("/")
+    field.doc.len() <= MAX_PROMPT_BYTES && (!text.is_empty() || !field.files.is_empty()) && (skill || !slash_token(text))
 }
 
 fn send_action(target: Option<u64>, field: Prompt, ticket: str, queue: bool = false) -> Msg {
@@ -94,6 +95,7 @@ fn begin_opening(mut s: State, choice: Choice, ticket: str, target: Option<u64> 
         model: provider.models[choice.model].id.clone()
         effort: if s.effort is .Some(i) { provider.efforts[i].id.clone() } else { "" }
         parameters: s.parameter_picks.clone()
+        skill_ticket: if launch_skill(s, target, field) { s.inspection.skill_ticket.clone() } else { "" }
         text: field.submission()
         files: field.files.clone()
     }

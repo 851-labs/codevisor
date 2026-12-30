@@ -1,0 +1,165 @@
+namespace codevisor
+
+priv fn DraftScene.expect_skill_edit(app: DraftScene, text: str, caret: u64) {
+    let field = app.state.drafts[0].field
+    assert field.value() == text
+    assert selection_empty(field.selection) && field.selection.caret == caret
+    assert app.scene.focused() == draft_id(.Some(0))
+    assert app.state.flight is .None && app.state.drafts[0].delivery is .None
+}
+
+test "Shift Tab holds the highlighted skill and Tab accepts it without leaving the draft" {
+    let app = composer_skill_scene()
+    app.input(.Commit { text: "Run /build" })
+    app.step()
+    app.input(.Key { key: .Down })
+    app.step()
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    app.step()
+    app.expect_skill_edit("Run /build", "Run /build".len())
+    assert skill_menu(app.state, 0, 320.0) is .Some(menu) && menu.cursor.selected == 1
+
+    app.input(.Key { key: .Tab })
+    app.step()
+    app.expect_skill_edit("Run /build-app ", "Run /build-app ".len())
+    assert skill_menu(app.state, 0, 320.0) is .None
+}
+
+test "Command Enter replaces only the token through the caret in one undoable edit" {
+    for suffix in ["👩🏽‍💻 café", " 文e\u{301}"] {
+        let app = composer_skill_scene()
+        let before = "🪴 résumé $$BuIlD-a"
+        let after = "🪴 résumé /build-app "
+        app.input(.Commit { text: "${before}${suffix}" })
+        app.state.drafts[0].field.select(before.len(), before.len())
+        app.step()
+        assert ready_prompt(app.state, 0)
+        assert skill_menu(app.state, 0, 320.0) is .Some
+
+        app.input(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
+        app.step()
+        app.expect_skill_edit("${after}${suffix}", after.len())
+        app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+        app.step()
+        app.expect_skill_edit("${before}${suffix}", before.len())
+    }
+}
+
+test "Shift Return inserts a newline even when a sendable draft has a skill selected" {
+    let app = composer_skill_scene()
+    app.input(.Commit { text: "Run /bui" })
+    app.step()
+    assert ready_prompt(app.state, 0)
+    assert skill_menu(app.state, 0, 320.0) is .Some
+    app.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    app.step()
+    app.expect_skill_edit("Run /bui\n", "Run /bui\n".len())
+    assert skill_menu(app.state, 0, 320.0) is .None
+}
+
+priv fn expect_skill_order(query: str, expected: Vec<str>) {
+    let skills: Vec<ComposerSkill> = [
+        ComposerSkill { name: "auto-compact", invocation: "/auto-compact" },
+        ComposerSkill { name: "compactor", invocation: "/compactor" },
+        ComposerSkill { name: "compact", invocation: "$$compact" },
+        ComposerSkill { name: "compact-all", invocation: "/compact-all", command: true },
+        ComposerSkill { name: "compact", invocation: "/compact", command: true }
+    ]
+    let app = draft_scene(find_fixture(Reply { route: "chat", ok: true, ticket: "send", skills: move skills }))
+    app.step()
+    app.input(.Commit { text: query.clone() })
+    app.step()
+    let .Some(menu) = skill_menu(app.state, 0, 320.0) else { assert false; return }
+    let .Some(page) = app.state.reader.reply else { assert false; return }
+    assert menu.matches.len() == expected.len()
+    for i in 0..expected.len() {
+        assert page.skills[menu.matches[i]].invocation == expected[i]
+    }
+}
+
+test "slash ranks exact and prefix commands before skills and dollar matches only skills" {
+    expect_skill_order("/CoMpAcT", ["/compact", "/compact-all", "$$compact", "/compactor", "/auto-compact"])
+    expect_skill_order("$$CoMpAcT", ["$$compact", "/compactor", "/auto-compact"])
+    expect_skill_order("/ompact", ["/auto-compact", "/compactor", "$$compact"])
+}
+
+priv fn compact_edit_scene(before: str, suffix: str, files: bool) -> DraftScene {
+    let command = ComposerSkill { name: "compact", invocation: "/compact", source: "Command", command: true }
+    let state = find_fixture(Reply { route: "chat", ok: true, ticket: "send", skills: [move command] })
+    if files {
+        assert attach_card(mut state, .Some(0), SelectedFile { id: "notes", name: "notes.txt" })
+        assert attach_card(mut state, .Some(0), SelectedFile { id: "map", name: "map.pdf" })
+    }
+    state.drafts[0].field.insert("${before}${suffix}")
+    state.drafts[0].field.select(before.len(), before.len())
+    let app = draft_scene(move state)
+    app.step()
+    assert skill_menu(app.state, 0, 320.0) is .Some
+    move app
+}
+
+priv fn DraftScene.expect_compact_send(app: DraftScene, text: str, caret: u64) {
+    assert app.state.flight is .Some(flight) && flight.index == 0
+    let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
+    assert out.progress == .Sending && !out.request.retry && out.request.delivery.is_empty()
+    assert out.request.session == "chat" && out.request.ticket == "send"
+    assert out.request.text == "/compact" && out.request.files.is_empty() && out.request.quotes.is_empty()
+    let field = app.state.drafts[0].field
+    assert field.value() == text
+    assert selection_empty(field.selection) && field.selection.caret == caret
+}
+
+test "accepting compact in prose dispatches only the command and leaves the surrounding text and files" {
+    for files in [false, true] {
+        let app = compact_edit_scene("🪴 café /comp", " 继续🌿", files)
+        app.input(.Key { key: .Enter })
+        app.step()
+        app.expect_compact_send("🪴 café  继续🌿", "🪴 café ".len())
+        if files { app.expect_compact_files() }
+    }
+}
+
+priv fn DraftScene.expect_compact_files(app: DraftScene) {
+    let files = app.state.drafts[0].field.files
+    assert files.len() == 2 && files[0] == "notes" && files[1] == "map"
+    assert app.state.attachments.cards.len() == 2 && app.state.attachments.release.is_empty()
+}
+
+test "Tab dispatches compact with only attachments left in the draft" {
+    let app = compact_edit_scene("/compact", "", true)
+    assert !ready_prompt(app.state, 0)
+    app.input(.Key { key: .Tab })
+    app.step()
+    app.expect_compact_send("", 0)
+    app.expect_compact_files()
+}
+
+test "Shift Return keeps the compact token and inserts a newline before the suffix" {
+    let app = compact_edit_scene("Keep /comp", "🌿", true)
+    app.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    app.step()
+    app.expect_skill_edit("Keep /comp\n🌿", "Keep /comp\n".len())
+    app.expect_compact_files()
+}
+
+test "a compact choice cannot send after the session or turn changes" {
+    for change in ["session", "ticket", "stopping", "following", "turn job"] {
+        let app = compact_edit_scene("Keep /comp", "", true)
+        let .Some(menu) = skill_menu(app.state, 0, 320.0) else { assert false; return }
+        let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+        if change == "session" { page.route = "other" }
+        if change == "ticket" { page.ticket = "next" }
+        if change == "stopping" { page.stopping = true }
+        if change == "following" { page.following = true }
+        app.state.reader.reply = .Some(move page)
+        if change == "turn job" {
+            let request = TurnRequest { session: "chat", ticket: "stop" }
+            app.state.turn_job = .Some(TurnJob { generation: app.state.generation, request: move request })
+        }
+
+        let cmds = ui.Cmds.new<Msg>()
+        use_skill(mut app.state, menu.cursor.key, .Insert { invocation: "/compact" }, mut cmds)
+        app.expect_skill_edit("Keep /comp", "Keep /comp".len())
+        app.expect_compact_files()
+    }
+}

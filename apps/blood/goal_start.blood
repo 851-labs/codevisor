@@ -26,15 +26,13 @@ fn append_goal_command(mut skills: Vec<ComposerSkill>) {
     skills.push(ComposerSkill { name: "goal", invocation: "/goal", command: true, source: "Chat", hint: "Set a goal for this agent" })
 }
 
-fn choose_goal_command(mut s: State, index: u64, caret: u64, mut cmds: ui.Cmds<Msg>) {
+fn choose_goal_command(mut s: State, index: u64, selection: ui.doc.Selection, mut cmds: ui.Cmds<Msg>) {
     let .Some(page) = s.reader.reply else { return }
     if !can_start_goal(page) || showing_new_goal(s, page) || s.active_draft != .Some(index) { return }
-    if s.drafts[index].field.value().len() != caret || s.drafts[index].field.cards() > 0 { return }
     let ticket = page.goal_ticket.clone()
     let generation = s.generation
     goal_action(mut s, generation, ticket, .Edit, mut cmds)
     if s.goal_form.ticket != ticket { return }
-    let selection = ui.doc.Selection { anchor: 0, caret }
     s.drafts[index].field.apply(.Replace { selection, text: "" })
     s.drafts[index].skills = .None
 }

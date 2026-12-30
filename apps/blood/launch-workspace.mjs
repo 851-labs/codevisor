@@ -161,7 +161,8 @@ function verifyPlan(plan) {
   const local = typeof scratch === "boolean" && nonempty(name) && projectPath(path)
   if (!local) throw new Error("Invalid launch project")
   if (!selections(config, plan.modelField)) throw new Error("Invalid launch configuration")
-  if (!promptInput(plan)) throw new Error("Expected an ordinary prompt")
+  if (plan.skill?.command || !promptInput(plan, plan.skill))
+    throw new Error("Invalid opening prompt")
 }
 
 function verifyAccount(account) {

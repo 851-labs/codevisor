@@ -3,6 +3,7 @@ import { discoverModels } from "./discovery.mjs"
 import { checkedScope, frameCapabilities } from "./launch-config.mjs"
 import { localFolder, verifyProject } from "./launch-project.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
+import { openingSkills } from "./opening-skills.mjs"
 import { validId } from "./records.mjs"
 
 const prefix = "@parameters:"
@@ -33,7 +34,8 @@ function scopeFolder({ info, navigation, projects }, project) {
   return { ...folder, server: info.id, identity: checkoutIdentity(folder.path) }
 }
 
-async function inspect(source, choice, catalog) {
+async function inspect(source, inspection, catalog) {
+  const { choice } = inspection
   const { get, defaults } = source
   const folder = choice.workspace
     ? source.sides.lookup(choice)
@@ -46,8 +48,9 @@ async function inspect(source, choice, catalog) {
   }
   await verify()
   const result = await frameCapabilities(get, choice, folder?.path)
+  const scope = checkedScope(result, choice.harness)
   if (defaults) {
-    const { account } = checkedScope(result, choice.harness)
+    const { account } = scope
     if (
       !defaults.matches(
         catalog.find((p) => p.id === choice.harness),
@@ -61,6 +64,7 @@ async function inspect(source, choice, catalog) {
   if (selected.length !== 1 || selected[0].configured !== choice.model)
     throw new Error("The harness did not offer this model.")
   await verify()
+  inspection.skills = openingSkills({ choice, scope, verify, get })
   return selected
 }
 
@@ -76,7 +80,9 @@ export function modelScope(source) {
     open(route, catalog) {
       if (current?.route !== route) {
         const choice = modelQuery(route, catalog)
-        current = { route, choice, read: discoverModels(() => inspect(source, choice, catalog)) }
+        const inspection = { route, choice }
+        inspection.read = discoverModels(() => inspect(source, inspection, catalog))
+        current = inspection
       }
       const reply = current.read()
       if (!reply.ok) current = undefined
@@ -86,6 +92,17 @@ export function modelScope(source) {
         if (options) return { ...reply, route, preferred_options: options }
       }
       return { ...reply, route }
+    },
+    get skillTicket() {
+      return current?.selected && current.skills.ticket
+    },
+    loadSkills(route) {
+      const active = current
+      if (!active?.selected) return { route, ok: false }
+      return active.skills.load(route, () => current === active)
+    },
+    skill(request) {
+      return current?.selected && current.skills.select(request)
     },
     catalog(key, defaults) {
       if (!current || !key) return defaults
@@ -97,6 +114,7 @@ export function modelScope(source) {
         key.model !== choice.model
       )
         return defaults
+      if (!key.offer && current.skills?.needsTicket(key.prompt?.text)) return undefined
       return selected
     }
   }
