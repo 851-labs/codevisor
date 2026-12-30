@@ -1,7 +1,22 @@
 import { createEntries } from "./create-entry.mjs"
+import { canRecycle, recycle } from "./recycle.mjs"
 
-export function treeActions({ inspector, info, routes }, get, write, verifyTab) {
-  const edits = write && createEntries({ inspector, info, routes, get, write, verifyTab })
+export function treeActions(
+  { inspector, info, routes },
+  get,
+  write,
+  verifyTab,
+  moveToTrash = canRecycle ? recycle : undefined
+) {
+  const edits =
+    write && createEntries({ inspector, info, routes, get, write, verifyTab, recycle: moveToTrash })
+  const canTrash = Boolean(edits && info.kind === "local" && moveToTrash)
+  const operations = new Map([
+    ["@create-entry", edits?.create],
+    ["@rename-entry", edits?.rename],
+    ["@trash-entries", canTrash && edits.trash]
+  ])
+  let busy = false
 
   function reply(id, result) {
     const listing = inspector.reply(id, result)
@@ -10,14 +25,24 @@ export function treeActions({ inspector, info, routes }, get, write, verifyTab) 
   }
 
   async function edit(id) {
-    const rename = id.startsWith("@rename-entry:")
-    const route = rename ? "@rename-entry" : "@create-entry"
+    const route = id.slice(0, id.indexOf(":"))
+    const trash = route === "@trash-entries"
+    const operation = operations.get(route)
     const failure = { route, ok: false }
-    if (!edits || Buffer.byteLength(id) > 8192 || !id.startsWith(route + ":")) return failure
+    if (!operation || busy || !id.startsWith(route + ":")) return failure
+    if (Buffer.byteLength(id) > (trash ? 65536 : 8192)) return failure
+    busy = true
     try {
       const input = JSON.parse(id.slice(route.length + 1))
-      const operation = rename ? edits.rename : edits.create
       const result = await operation(input)
+      if (trash)
+        return {
+          route,
+          ok: result.ok,
+          create_ticket: result.ticket,
+          create_status: result.status,
+          trashed_routes: result.removed
+        }
       return {
         route,
         ok: result.ok,
@@ -29,8 +54,10 @@ export function treeActions({ inspector, info, routes }, get, write, verifyTab) 
       }
     } catch {
       return failure
+    } finally {
+      busy = false
     }
   }
 
-  return { reply, edit }
+  return { reply, edit, canTrash }
 }

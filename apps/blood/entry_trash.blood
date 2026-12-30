@@ -1,0 +1,185 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct TrashTarget { parent: str, key: str, id: str }
+@derive(std.Json) struct TrashRequest { ticket: u64, root: str, targets: Vec<TrashTarget> }
+
+@derive(Eq) struct TrashChoice {
+    workspace: str = ""
+    root: str = ""
+    generation: u64 = 0
+    compact: bool = false
+    cursor: str = ""
+    targets: Vec<TrashTarget> = []
+    names: Vec<str> = []
+}
+
+fn trash_choice(s: State, compact: bool) -> TrashChoice {
+    let p = s.files_panel
+    let size = p.selection.selected.len()
+    if !s.navigation.can_trash || size == 0 || size > 256 || !entry_visible(s) { return TrashChoice {} }
+    if p.failed || p.read.pending || !p.read.wanted.is_empty() || s.sources.save is .Some { return TrashChoice {} }
+    if s.preediting || !s.sources.interaction.marked.is_empty() { return TrashChoice {} }
+    let .Some(w) = s.workspace else { return TrashChoice {} }
+    if w >= s.navigation.workspaces.len() || s.navigation.workspaces[w].archived { return TrashChoice {} }
+    let workspace = s.navigation.workspaces[w].id
+    if workspace.is_empty() || unsaved_sources(s, workspace) { return TrashChoice {} }
+    let choice = TrashChoice {
+        workspace: workspace.clone(), root: p.root.clone(), generation: s.generation, compact,
+        cursor: p.selection.cursor.clone()
+    }
+    let parents = Vec.new<u64>()
+    let seen = std.Set.new<str>()
+    for i in 0..p.rows.len() {
+        let row = p.rows[i]
+        let id = row.tab.id
+        while parents.len() > row.depth { let _ = parents.pop() ?? 0u64 }
+        if row.depth != parents.len() { return TrashChoice {} }
+        if file_selected(p.selection, id) {
+            if id.is_empty() || id == p.root || seen.contains_str(id) || row.tab.title.is_empty() { return TrashChoice {} }
+            let _ = seen.insert_str_view(id)
+            let parent = p.root.clone()
+            let key = p.create_key.clone()
+            for index in parents {
+                let folder = p.rows[index]
+                if !folder.expanded || file_selected(p.selection, folder.tab.id) { return TrashChoice {} }
+                parent = folder.tab.id.clone()
+                key = folder.create_key.clone()
+            }
+            if key.is_empty() { return TrashChoice {} }
+            choice.targets.push(TrashTarget { parent: move parent, key: move key, id: id.clone() })
+            choice.names.push(row.tab.title.clone())
+        }
+        if row.tab.kind == "folder" { parents.push(i) }
+    }
+    if choice.targets.len() != size { return TrashChoice {} }
+    move choice
+}
+
+fn trash_current(s: State) -> bool {
+    let .Some(choice) = s.entry_editor.trash else { return false }
+    s.menu == .NewEntry && !choice.targets.is_empty() && choice == trash_choice(s, choice.compact)
+}
+
+fn begin_trash(mut s: State, move choice: TrashChoice, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || entry_queued(s) || choice.targets.is_empty() || choice != trash_choice(s, choice.compact) { return }
+    s.entry_editor = EntryEditor { trash: .Some(move choice) }
+    s.menu = .NewEntry
+    cmds.focus(trash_cancel())
+}
+
+fn confirm_trash(mut s: State) {
+    if s.entry_editor.phase != .Editing || !trash_current(s) { return }
+    s.entry_serial += 1
+    s.entry_editor.phase = .Queued
+}
+
+fn dismiss_trash(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(choice) = std.mem.replace(mut s.entry_editor.trash, .None) else { return }
+    let reset = s.entry_editor.phase != .Editing
+    s.entry_editor = EntryEditor {}
+    s.menu = .Closed
+    if s.files_panel.root != choice.root || s.generation != choice.generation { return }
+    let port = tree_port(choice.root, choice.compact)
+    if reset {
+        s.files_panel.selection = FileSelection {}
+        clear_tree_focus(mut s.files_panel)
+        reload_files(mut s.files_panel)
+        cmds.focus(port.child("blank"))
+    } else { focus_file(mut s.files_panel, port, mut cmds) }
+}
+
+priv fn trash_failure(mut s: State, status: str, mut cmds: ui.Cmds<Msg>) {
+    s.entry_editor.status = status.clone()
+    s.entry_editor.phase = .Failed
+    cmds.focus(trash_cancel())
+}
+
+priv fn trash_line(s: State) -> str {
+    let .Some(choice) = s.entry_editor.trash else { return "" }
+    let input = TrashRequest { ticket: s.entry_serial, root: choice.root.clone(), targets: choice.targets.clone() }
+    "@trash-entries:${std.json.encode<TrashRequest>(input)}"
+}
+
+priv fn trash_routes(choice: TrashChoice, routes: Vec<str>) -> bool {
+    if routes.len() > 4160 { return false }
+    let seen = std.Set.new<str>()
+    for id in routes {
+        if seen.contains_str(id) || !(id.starts_with("file:") || id.starts_with("preview:")) { return false }
+        let _ = seen.insert_str_view(id)
+    }
+    for target in choice.targets {
+        if !target.id.starts_with("tree:") && !seen.contains_str(target.id) { return false }
+    }
+    true
+}
+
+priv fn trash_updates(mut s: State, routes: Vec<str>, confirmed: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(w) = s.workspace else { return }
+    let workspace = s.navigation.workspaces[w].id.clone()
+    let affected = std.Set.new<str>()
+    for route in routes { let _ = affected.insert_str_view(route) }
+    if !confirmed && s.entry_editor.trash is .Some(choice) {
+        for target in choice.targets { let _ = affected.insert_str_view(target.id) }
+    }
+    for i in 0..s.sources.docs.len() {
+        if s.sources.docs[i].workspace != workspace { continue }
+        let removed = for id in s.sources.docs[i].routes {
+            if affected.contains_str(id) { break true }
+        } else { false }
+        if removed {
+            s.sources.docs[i].can_save = false
+            s.sources.docs[i].edit_version = ""
+        }
+    }
+    if !confirmed { return }
+    dismiss_trash(mut s, mut cmds)
+    let j = s.navigation.workspaces[w].tabs.len()
+    while j > 0 {
+        j -= 1
+        let tab = s.navigation.workspaces[w].tabs[j]
+        if tab.kind != "file" || !affected.contains_str(tab.id) { continue }
+        let route = tab.id.clone()
+        remove_document_tab(mut s, workspace, route, w, j, mut cmds, false)
+    }
+    let k = s.navigation.workspaces[w].closed.len()
+    while k > 0 {
+        k -= 1
+        let tab = s.navigation.workspaces[w].closed[k].tab
+        if tab.kind == "file" && affected.contains_str(tab.id) {
+            let _ = s.navigation.workspaces[w].closed.remove(k) catch { NotFound {} => return }
+        }
+    }
+}
+
+fn trash_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.entry_editor.phase == .Queued {
+        if trash_current(s) {
+            let line = trash_line(s)
+            if !line.is_empty() && line.len() <= 65536 && requests.try_send(move line) is .Ok {
+                s.entry_editor.phase = .Saving
+                cmds.after(std.time.millis(32), .Poll)
+                return
+            }
+        }
+        trash_failure(mut s, "changed", mut cmds)
+        return
+    }
+    if s.entry_editor.phase != .Saving || !tick { return }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return
+    }
+    s.pulse.due = 0
+    if reply.route == "@trash-entries" && reply.create_ticket == s.entry_serial && trash_current(s) {
+        if !reply.ok && (reply.create_status == "blocked" || reply.create_status == "changed") {
+            trash_failure(mut s, reply.create_status, mut cmds)
+            return
+        }
+        if reply.ok && reply.create_status == "trashed" && s.entry_editor.trash is .Some(choice) && trash_routes(choice, reply.trashed_routes) {
+            trash_updates(mut s, reply.trashed_routes, true, mut cmds)
+            return
+        }
+    }
+    if trash_current(s) { trash_updates(mut s, [], false, mut cmds) }
+    trash_failure(mut s, "unconfirmed", mut cmds)
+}

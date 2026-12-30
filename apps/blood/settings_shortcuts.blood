@@ -16,6 +16,14 @@ fn settings_shortcuts(s: State, mut v: ui.View<Msg>) {
     for group in shortcut_groups() {
         shortcut_group(s.colors, group, styles, mut v)
     }
+    if s.navigation.can_trash && !browsing(s) {
+        let files = ShortcutGroup { title: "Files", rows: [
+            Shortcut { title: "Keep Open", keys: "⌘O / ⌘↓", context: "Open the selected file in a tab" },
+            Shortcut { title: "Rename", keys: "↩", context: "Rename the selected file or folder" },
+            Shortcut { title: "Move to Trash", keys: "⌘⌫", context: "Review the selected items before moving them to the Trash" }
+        ] }
+        shortcut_group(s.colors, files, styles, mut v)
+    }
 }
 
 priv fn shortcut_groups() -> Vec<ShortcutGroup> {

@@ -35,9 +35,12 @@ async function link(repo, outfile) {
           context.onResolve({ filter: /\/bot-mascot\/dist\/index\.js$/ }, () => ({
             path: join(repo, "packages/bot-mascot/src/index.ts")
           }))
-          context.onResolve({ filter: /^\.\/(crew|raster|mascot-pixels)\.mjs$/ }, ({ path }) => ({
-            path: resolve(target, path)
-          }))
+          context.onResolve(
+            { filter: /^\.\/(crew|raster|mascot-pixels|recycle)\.mjs$/ },
+            ({ path }) => ({
+              path: resolve(target, path)
+            })
+          )
         }
       }
     ]

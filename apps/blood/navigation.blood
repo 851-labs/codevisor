@@ -72,6 +72,7 @@ namespace codevisor
     can_favorite: bool = false
     favorite_error: bool = false
     git_review: bool = false
+    can_trash: bool = false
     inspect_activity: bool = false
     draft_storage: bool = false
     browser_access: bool = false

@@ -4,15 +4,29 @@ fn entry_bar(s: State, width: f32, compact: bool, mut v: ui.View<Msg>) {
     if !entry_visible(s) { return }
     let target = entry_target(s, compact)
     let enabled = entry_ready(s)
-    let button = std.num.min(108.0, (width - 95.0) * 0.5)
-    v.row("create", ui.Box { h: .Fixed(42.0), pad: ui.Insets.xy(10.0, 6.0), gap: 7.0, align: .Center }) { mut v =>
-        small_button(s.colors, "file", "New File", button, .Entry { action: .Begin { target: target.clone(), folder: false } }, mut v, enabled)
-        small_button(s.colors, "folder", "New Folder", button, .Entry { action: .Begin { target: target.clone(), folder: true } }, mut v, enabled)
+    let tight = s.navigation.can_trash && width < 294.0
+    let pad: f32 = if tight { 5.0 } else { 10.0 }
+    let gap: f32 = if tight { 3.0 } else { 7.0 }
+    let icons: f32 = if s.navigation.can_trash { 3.0 } else { 2.0 }
+    let room = width - 2.0 * pad - icons * (26.0 + gap) - gap
+    let file = std.num.min(108.0, (room - 14.0) * 0.5)
+    let folder = std.num.min(108.0, room - file)
+    v.row("create", ui.Box { h: .Fixed(42.0), pad: ui.Insets.xy(pad, 6.0), gap, align: .Center }) { mut v =>
+        small_button(s.colors, "file", "New File", file, .Entry { action: .Begin { target: target.clone(), folder: false } }, mut v, enabled)
+        small_button(s.colors, "folder", "New Folder", folder, .Entry { action: .Begin { target: target.clone(), folder: true } }, mut v, enabled)
         let rename = IconButton {
             title: "Rename", glyph: "pencil", face: 13.0, side: 16.0, size: 26.0
             color: s.colors.muted, enabled: entry_ready(s, true)
         }
         icon_button(mut v, "rename", rename, .Entry { action: .Rename { target: rename_entry_target(s, compact) } })
+        if s.navigation.can_trash {
+            let choice = trash_choice(s, compact)
+            let trash = IconButton {
+                title: "Move to Trash", glyph: "trash", face: 13.0, side: 16.0, size: 26.0
+                color: s.colors.muted, enabled: !choice.targets.is_empty()
+            }
+            icon_button(mut v, "trash", trash, .Entry { action: .Trash { choice: move choice } })
+        }
         let b = IconButton {
             title: "Refresh Files", glyph: "arrow.clockwise", face: 13.0, side: 16.0, size: 26.0
             color: s.colors.muted, enabled: s.files_panel.read.wanted.is_empty()
@@ -50,6 +64,7 @@ priv fn entry_title(s: State) -> str {
 }
 
 fn entry_dialog(s: State, mut v: ui.View<Msg>) {
+    if s.entry_editor.trash is .Some(choice) { trash_dialog(s, choice, mut v); return }
     let busy = entry_queued(s)
     let rename = !s.entry_editor.target.item.is_empty()
     let action = if rename { "Rename" } else { "Create" }

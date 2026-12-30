@@ -7,6 +7,7 @@ NSData *BloodDecode(NSData *input, NSUInteger maxWidth, NSUInteger maxHeight,
 NSData *BloodResize(NSData *rgba, NSUInteger w, NSUInteger h, NSUInteger targetW, NSUInteger targetH);
 NSData *BloodClipboardPNG(NSData *input);
 NSData *BloodAvatar(NSData *svg, NSUInteger side, BOOL portrait);
+BOOL BloodRecycle(NSData *request);
 
 static const NSUInteger MaxRasterBytes = 32 * 1024 * 1024;
 static const NSUInteger MaxClipboardBytes = 64 * 1024 * 1024;
@@ -154,10 +155,17 @@ static napi_value Avatar(napi_env env, napi_value *args) {
     return CopyOutput(env, pixels);
 }
 
-typedef napi_value (*ImageOperation)(napi_env env, napi_value *args);
+static napi_value Recycle(napi_env env, napi_value *args) {
+    NSData *data = CopyInput(env, args[0], 2, 1024 * 1024);
+    if (!data) return NULL;
+    napi_value result;
+    return napi_get_boolean(env, BloodRecycle(data), &result) == napi_ok ? result : NULL;
+}
+
+typedef napi_value (*ReaderOperation)(napi_env env, napi_value *args);
 
 static napi_value Invoke(napi_env env, napi_callback_info info, size_t expected,
-                         ImageOperation operation, const char *failure) {
+                         ReaderOperation operation, const char *failure) {
     @autoreleasepool {
         @try {
             enum { MaxArguments = 5 };
@@ -165,7 +173,7 @@ static napi_value Invoke(napi_env env, napi_callback_info info, size_t expected,
             size_t count = sizeof(args) / sizeof(*args);
             if (napi_get_cb_info(env, info, &count, args, NULL, NULL) != napi_ok) return Fail(env, failure);
             if (count != expected) {
-                napi_throw_type_error(env, NULL, "Wrong number of imaging arguments");
+                napi_throw_type_error(env, NULL, "Wrong number of arguments");
                 return NULL;
             }
             napi_value result = operation(env, args);
@@ -193,12 +201,17 @@ static napi_value AvatarCallback(napi_env env, napi_callback_info info) {
     return Invoke(env, info, 3, Avatar, "Unable to render SVG avatar");
 }
 
+static napi_value RecycleCallback(napi_env env, napi_callback_info info) {
+    return Invoke(env, info, 1, Recycle, "Unable to move items to Trash");
+}
+
 NAPI_MODULE_INIT() {
     const napi_property_descriptor methods[] = {
         { .utf8name = "decode", .method = DecodeCallback, .attributes = napi_enumerable },
         { .utf8name = "resize", .method = ResizeCallback, .attributes = napi_enumerable },
         { .utf8name = "clipboard", .method = ClipboardCallback, .attributes = napi_enumerable },
-        { .utf8name = "avatar", .method = AvatarCallback, .attributes = napi_enumerable }
+        { .utf8name = "avatar", .method = AvatarCallback, .attributes = napi_enumerable },
+        { .utf8name = "recycle", .method = RecycleCallback, .attributes = napi_enumerable }
     };
     if (napi_define_properties(env, exports, sizeof(methods) / sizeof(*methods), methods) != napi_ok) {
         return Fail(env, "Unable to export imaging functions");

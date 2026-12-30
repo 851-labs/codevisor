@@ -3,6 +3,8 @@ namespace codevisor
 enum EntryAction {
     Begin { target: EntryTarget, folder: bool }
     Rename { target: EntryTarget }
+    Trash { choice: TrashChoice }
+    ConfirmTrash
     Refresh { root: str, generation: u64 }
     Edit { change: ui.FieldChange }
     Create
@@ -28,6 +30,7 @@ enum EntryAction {
 
 struct EntryEditor {
     target: EntryTarget = EntryTarget {}
+    trash: Option<TrashChoice> = .None
     folder: bool = false
     input: ui.TextField = ui.TextField {}
     request: Option<EntryRequest> = .None
@@ -95,7 +98,7 @@ fn entry_ready(s: State, renaming: bool = false) -> bool {
     p.rows.len() < INSPECTOR_ROW_LIMIT && !entry_parent(p).is_empty()
 }
 
-priv fn entry_key(p: FilesPanel, parent: str) -> view str from { p } {
+fn entry_key(p: FilesPanel, parent: str) -> view str from { p } {
     if p.root == parent { return p.create_key }
     for i in 0..p.rows.len() {
         if p.rows[i].expanded && p.rows[i].tab.id == parent { return p.rows[i].create_key }
@@ -104,6 +107,7 @@ priv fn entry_key(p: FilesPanel, parent: str) -> view str from { p } {
 }
 
 fn entry_current(s: State) -> bool {
+    if s.entry_editor.trash is .Some { return trash_current(s) }
     let target = s.entry_editor.target
     if s.menu != .NewEntry || !entry_visible(s) || target.parent.is_empty() { return false }
     if !target.item.is_empty() { return target == rename_entry_target(s, target.compact) }
@@ -120,6 +124,7 @@ fn valid_entry_name(value: str) -> bool {
 }
 
 fn entry_allowed(s: State) -> bool {
+    if s.entry_editor.trash is .Some { return false }
     let editor = s.entry_editor
     if !entry_current(s) || !entry_ready(s, !editor.target.item.is_empty()) || !editor.status.is_empty() ||
        !editor.input.marked_line.is_empty() { return false }
@@ -130,7 +135,10 @@ fn entry_allowed(s: State) -> bool {
 
 fn entry_action(mut s: State, move action: EntryAction, mut cmds: ui.Cmds<Msg>) {
     if entry_queued(s) || !entry_visible(s) { return }
+    if s.entry_editor.trash is .Some && !(action is .ConfirmTrash) { return }
     match move action {
+        .Trash { choice } => begin_trash(mut s, move choice, mut cmds)
+        .ConfirmTrash => confirm_trash(mut s)
         .Begin { target, folder } => {
             if s.menu != .Closed || !entry_ready(s) || target != entry_target(s, target.compact) { return }
             if entry_key(s.files_panel, target.parent).is_empty() { want(mut s.files_panel, target.parent) }
@@ -167,6 +175,7 @@ fn entry_action(mut s: State, move action: EntryAction, mut cmds: ui.Cmds<Msg>) 
 
 fn dismiss_entry(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .NewEntry || entry_queued(s) { return }
+    if s.entry_editor.trash is .Some { dismiss_trash(mut s, mut cmds); return }
     let same = entry_current(s)
     let target = s.entry_editor.target.clone()
     let refresh = s.entry_editor.input.read_only
@@ -198,6 +207,10 @@ priv fn entry_failed(mut s: State, status: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn entry_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.entry_editor.trash is .Some {
+        trash_tick(mut s, requests, replies, tick, mut cmds)
+        return
+    }
     if s.entry_editor.phase == .Queued {
         if s.entry_editor.request is .Some(request) && entry_matches(s, request) {
             let item = s.entry_editor.target.item
