@@ -313,7 +313,11 @@ In New Chat, choose a model. Open the adjacent parameter control to search the a
 
 In an interactive connection, eligible Codex and Claude Code questions appear in the chat. Select choices with the mouse, the number keys, or Up and Down followed by Space. Left and Right move between questions. Return accepts the highlighted single choice or the current set of checkboxes. Choose **Other** for a text answer. Escape leaves that field, then returns to your draft. **Cancel** dismisses the question for the agent. In a growing Codex group, **Dismiss all** and **Submit** resolve the whole group. Blood rechecks the questions immediately before sending. The service can still add questions while the request is in flight.
 
-Blood checks the turn and choices again before sending. If another client answers first, Blood refreshes the chat. If the response is lost, check the conversation before taking further action. Blood won’t automatically resend your answer. Return to the main Codevisor app for permissions, setup, paused sessions and requests Blood cannot verify.
+Blood checks the turn and choices again before sending. If another client answers first, Blood refreshes the chat. If the response is lost, check the conversation before taking further action. Blood won’t automatically resend your answer.
+
+For eligible Codex command requests in interactive chats, review the complete command and choose **Allow**, **Allow for session** or **Deny**. Pressing Return on a choice selects it. Confirm your choice separately using the button below it. Session approval can cover later commands. Blood checks that the command, choices and chat still match before sending your decision. Read-only mode hides the command.
+
+Use the main Codevisor app for other permissions, setup, paused sessions and requests Blood cannot verify. Blood leaves long, multiline, potentially sensitive or abbreviated command requests there.
 
 To continue a conversation, choose an idle local chat with an established session and a completed or cancelled response. If the workspace list is still catching up to the first reply, Blood keeps checking until both views agree on the connected agent. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, requires approval or cannot be verified. Remote machines and general slash commands are unavailable.
 

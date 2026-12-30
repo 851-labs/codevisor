@@ -2,6 +2,7 @@ import { isDeepStrictEqual, types } from "node:util"
 
 import { codexAsync } from "./question-async.mjs"
 import {
+  commandText,
   identifier,
   optionalText,
   questionText,
@@ -29,7 +30,7 @@ export function projectQuestion(detail) {
 function offer(source, cursor) {
   const { pending } = source
   const wire = Object.freeze({
-    message: "",
+    ...(source.command ? { command: true, message: pending.message } : { message: "" }),
     ...(codexAsync(pending) && { growing: true }),
     questions: Object.freeze(pending.questions.map(questionPage))
   })
@@ -40,7 +41,7 @@ function offer(source, cursor) {
 
   function answer(detail, action) {
     if (!matches(detail)) return undefined
-    const body = translate(pending.questions, action)
+    const body = source.command ? commandDecision(action) : translate(pending.questions, action)
     if (!body || !fits(body, maxAnswerBytes)) return undefined
     return { questionId: pending.questionId, body }
   }
@@ -123,12 +124,14 @@ function snapshot(detail) {
   if (!positive(detail.eventCursor)) return undefined
 
   const { session, pendingQuestion: pending } = detail
-  if (!providerRequest(pending, session)) return undefined
+  const command = session.actionRequiredKind === "approval"
+  if (command ? !commandRequest(pending, session) : !providerRequest(pending, session))
+    return undefined
   const owner = questionOwner(detail, pending)
   if (!owner) return undefined
 
   const identity = [...sessionKeys, ...providerKeys].map((key) => session[key])
-  return { identity, owner, pending }
+  return { identity, owner, pending, command }
 }
 
 function eligible(session) {
@@ -136,7 +139,11 @@ function eligible(session) {
   if (!off(session.isArchived) || !off(session.isBot) || !off(session.isDetached)) return false
   if (!off(session.pendingPlanApproval) || !off(session.hasUnreadError)) return false
   if (!off(session.talkingToAgent) || session.workingStartedAt !== undefined) return false
-  if (session.actionRequired !== true || session.actionRequiredKind !== "question") return false
+  if (
+    session.actionRequired !== true ||
+    !["question", "approval"].includes(session.actionRequiredKind)
+  )
+    return false
   if (session.sidebarState !== "waitingForUser") return false
   if (session.createdBy !== undefined && session.createdBy !== "user") return false
   if (!sessionKeys.every((key) => identifier(session[key]))) return false
@@ -155,7 +162,7 @@ function questionOwner({ items, conversation, session, eventCursor }, pending) {
   if (items.length !== conversation.length) return undefined
   const owner = items.at(-1)
   if (!publicTurn(owner, conversation.at(-1), eventCursor)) return undefined
-  if (session.harnessId === "claude-code" && !claudeUuid.test(owner.turnId)) return undefined
+  if (session.harnessId === "claude-code" && !uuidV4.test(owner.turnId)) return undefined
 
   const ids = new Set()
   let sequence = -1
@@ -219,6 +226,12 @@ function resolved(answer) {
 function sameQuestion(entry, pending) {
   if (!record(entry, interactionFields) || entry.id !== pending.questionId) return false
   const { payload } = entry
+  if (pending.message !== undefined)
+    return (
+      record(payload, commandPayload) &&
+      payload.message === pending.message &&
+      commandQuestions(payload.questions)
+    )
   if (!record(payload, payloadFields)) return false
   return (
     validQuestions(payload.questions) && isDeepStrictEqual(payload.questions, pending.questions)
@@ -297,6 +310,44 @@ function pageCount(text) {
   return pages + Number(text.length > 0)
 }
 
+const commandPayload = fields("message questions")
+const commandPending = fields("sessionUpdate serverId questionId questions message")
+const decisions = ["Allow", "Allow for session", "Deny"]
+const commandSpec = {
+  id: "approval",
+  header: "Command",
+  question: "Allow this command to run?",
+  allowsOther: false,
+  isApproval: true,
+  options: decisions.map((label) => ({ label }))
+}
+const decisionFields = fields("decision")
+
+function commandQuestions(questions) {
+  if (!list(questions, 1) || !record(questions[0])) return false
+  const { options } = questions[0]
+  if (!list(options, 3) || !options.every((option) => record(option, optionFields))) return false
+  return isDeepStrictEqual(questions[0], commandSpec)
+}
+
+function commandRequest(pending, session) {
+  return (
+    session.harnessId === "codex" &&
+    record(pending, commandPending) &&
+    pending.sessionUpdate === "question" &&
+    pending.serverId === session.serverId &&
+    identifier(pending.questionId) &&
+    uuidV4.test(pending.questionId) &&
+    commandText(pending.message) &&
+    commandQuestions(pending.questions)
+  )
+}
+
+function commandDecision(action) {
+  if (!record(action, decisionFields) || !decisions.includes(action.decision)) return undefined
+  return { outcome: "answered", answers: { approval: { answers: [action.decision] } } }
+}
+
 function providerRequest(pending, session) {
   if (!record(pending, pendingFields) || pending.sessionUpdate !== "question") return false
   if (pending.serverId !== session.serverId) return false
@@ -311,10 +362,10 @@ function providerRequest(pending, session) {
   )
 }
 
-const claudeUuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
+const uuidV4 = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
 
 function claudeRequest({ questionId, questions, autoResolutionMs }) {
-  if (autoResolutionMs !== undefined || !claudeUuid.test(questionId)) return false
+  if (autoResolutionMs !== undefined || !uuidV4.test(questionId)) return false
   const prompts = new Set()
   let previous = -1
   for (const spec of questions) {
