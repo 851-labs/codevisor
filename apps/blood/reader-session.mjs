@@ -48,6 +48,7 @@ export function readerSession(
       submit: client.submit,
       draft: browsing ? undefined : client.draft,
       selection: client.memory?.change,
+      defaults: browsing ? undefined : client.defaults,
       saveDocument: browsing ? undefined : client.saveDocument,
       answer: client.answer,
       queue: client.queue,

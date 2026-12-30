@@ -201,6 +201,7 @@ fn choose_parameter(mut s: State, harness: str, model: str, pick: ParameterPick,
         if row.group == 0 { s.effort = .Some(row.index) }
         else { update_parameter(mut s.parameter_picks, provider.parameters[row.group - 1], pick) }
         remember_parameters(mut s, harness, model, pick)
+        save_default_model(mut s, choice, .Some(pick.clone()))
         dismiss_menu(mut s, mut cmds)
         return
     }

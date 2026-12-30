@@ -123,6 +123,8 @@ namespace codevisor
     document_writable: bool = false
     document_save: bool = false
     catalog: Vec<Provider> = []
+    preferred_model: Option<SavedModel> = .None
+    preferred_options: Option<SavedOptions> = .None
     favorites: Vec<Favorite> = []
     favorite: bool = false
     pinned: Vec<str> = []

@@ -254,7 +254,7 @@ fn flush_drafts(mut s: State, scene: ui.Scene<Msg>, source: ExitSource, now: u64
     if source == .Hide || active_preedit(s, scene) || s.settings.prompt == .Confirmed { return false }
     if waiting && now >= s.draft_store.deadline { return false }
     let drafts = private_drafts(s) && (s.draft_store.pending is .Some || next_draft(s, now, true) is .Some)
-    if !drafts && !unsaved_place(s) { return false }
+    if !drafts && !unsaved_place(s) && !s.defaults.pending && s.defaults.queued.is_empty() { return false }
     if !waiting { s.draft_store.deadline = now + 1500 }
     s.draft_store.close = .Some(source)
     true

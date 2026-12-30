@@ -31,6 +31,8 @@ test("read-only New Chat refuses discovery and a forged launch", managed, async 
   const f = await connect(t, "read-only")
   assert.equal(f.navigation.launch, undefined)
   assert.equal(f.callbacks.start, undefined)
+  assert.equal(f.navigation.new_chat_defaults, undefined)
+  assert.equal(f.callbacks.defaults, undefined)
 
   await assert.rejects(f.open("@models-refresh"))
   await assert.rejects(f.open("@models"))
@@ -177,6 +179,13 @@ async function configured(t, onCreate) {
 }
 
 async function catalog(t, { open }, route) {
+  const reply = await readModel(t, { open }, route)
+  assert.equal(reply.ok, true)
+  assert.equal(reply.catalog.length, 1)
+  return reply.catalog[0]
+}
+
+async function readModel(t, { open }, route) {
   const start = route === "@models" ? "@models-refresh" : route
   let reply = await open(start)
   assert.equal(reply.route, start)
@@ -186,9 +195,7 @@ async function catalog(t, { open }, route) {
     reply = await open(route)
   }
   assert.equal(reply.route, route)
-  assert.equal(reply.ok, true)
-  assert.equal(reply.catalog.length, 1)
-  return reply.catalog[0]
+  return reply
 }
 
 async function connect(t, mode, onCreate) {
@@ -222,7 +229,12 @@ async function connect(t, mode, onCreate) {
     const request = { ...draft, ticket: navigation.launch, ...fields }
     return opening("@launch:" + JSON.stringify(request), callbacks.start)
   }
-  return { ...server, navigation, callbacks, open, launch, creations, confirmation }
+  async function reopen() {
+    const next = await localSession(server.home, mode, art)
+    t.after(() => next.callbacks.close())
+    return { ...next, navigation: JSON.parse(next.input).navigation }
+  }
+  return { ...server, navigation, callbacks, open, launch, creations, confirmation, routes, reopen }
 }
 
 function installCapabilities({ root, pages }, routes) {
@@ -283,3 +295,108 @@ function probes({ requests }) {
 function writes({ requests }) {
   return requests.filter((request) => !request.startsWith("GET "))
 }
+
+const modelChoice = {
+  kind: "model",
+  harness: choice.harness,
+  model: choice.model,
+  project: choice.project,
+  field: "",
+  value: ""
+}
+
+async function remember(f, selection, ok = true) {
+  const line = "@defaults:" + JSON.stringify(selection)
+  assert.deepEqual(await f.callbacks.defaults(line), { route: "@defaults", ok })
+}
+
+function replaceAccount(f, filter) {
+  for (const [route, handler] of Object.entries(f.routes)) {
+    if (!route.startsWith(discover) || !filter(route)) continue
+    f.routes[route] = () => {
+      const response = structuredClone(handler())
+      response.body.harnesses[0].harness.auth.activeAccountId = "alternate"
+      return response
+    }
+  }
+}
+
+test(
+  "New Chat defaults survive reopening and restore only after current discovery",
+  managed,
+  async (t) => {
+    const f = await connect(t, "interactive")
+    assert.deepEqual(f.navigation.new_chat_defaults, {
+      chosen: false,
+      project: "",
+      locations: [],
+      model: false
+    })
+    await remember(f, modelChoice, false)
+    await remember(f, { project: choice.project, location: "" })
+    await catalog(t, f, "@models")
+    await remember(f, modelChoice)
+    const speed = { ...modelChoice, kind: "parameter", field: "speed", value: "fast" }
+    await remember(f, speed, false)
+    await catalog(t, f, parameters)
+    await remember(f, speed)
+    await remember(f, { ...speed, field: "", value: "medium" })
+    await remember(f, { ...speed, field: "mode", value: "full" }, false)
+    const before = probes(f)
+    const next = await f.reopen()
+    assert.deepEqual(next.navigation.new_chat_defaults, {
+      chosen: true,
+      project: choice.project,
+      locations: [],
+      model: true
+    })
+    assert.deepEqual(probes(f), before)
+    assert.ok(!next.input.includes(account))
+    const list = await readModel(t, next, "@models")
+    assert.deepEqual(list.preferred_model, { harness: choice.harness, model: choice.model })
+    const selected = await readModel(t, next, parameters)
+    assert.deepEqual(selected.preferred_options, {
+      effort: "medium",
+      picks: [{ field: "speed", value: "fast" }]
+    })
+    await remember(next, { project: "", location: "" })
+    const reset = await f.reopen()
+    assert.equal(reset.navigation.new_chat_defaults.project, "")
+    assert.equal(reset.navigation.new_chat_defaults.chosen, true)
+    assert.deepEqual(writes(f), [])
+  }
+)
+
+test("New Chat defaults do not follow a replacement account", managed, async (t) => {
+  const f = await configured(t)
+  await remember(f, modelChoice)
+  await remember(f, { ...modelChoice, kind: "parameter", field: "speed", value: "fast" })
+  replaceAccount(f, () => true)
+  const next = await f.reopen()
+  const list = await readModel(t, next, "@models")
+  assert.equal(list.ok, true)
+  assert.equal(list.preferred_model, undefined)
+  const selected = await readModel(t, next, parameters)
+  assert.equal(selected.ok, true)
+  assert.equal(selected.preferred_options, undefined)
+  assert.deepEqual(writes(f), [])
+})
+
+test("a different project account cannot supply saved model options", managed, async (t) => {
+  const f = await connect(t, "interactive")
+  await catalog(t, f, "@models")
+  replaceAccount(f, (route) => route !== discover)
+  assert.equal((await readModel(t, f, parameters)).ok, false)
+  await remember(f, { ...modelChoice, kind: "parameter", field: "speed", value: "fast" }, false)
+  assert.deepEqual(writes(f), [])
+})
+
+test("a change of account after model selection blocks the original launch", managed, async (t) => {
+  const f = await configured(t)
+  await remember(f, modelChoice)
+  replaceAccount(f, () => true)
+  const reply = await f.launch()
+  assert.equal(reply.delivery, "blocked")
+  assert.deepEqual(f.creations, [])
+  assert.deepEqual(writes(f), [])
+})

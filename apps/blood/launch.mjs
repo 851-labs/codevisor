@@ -153,10 +153,11 @@ export class Launcher {
         return rejected
     } else {
       if (request.retry) return rejected
-      if (!offered(key, this.#api.catalog(key)))
-        return this.#finish(key, { delivery: "blocked", reason: "model" })
+      const catalog = this.#api.catalog(key)
+      if (!offered(key, catalog)) return this.#finish(key, { delivery: "blocked", reason: "model" })
       this.#current = {
         key,
+        provider: catalog.find((item) => item.id === key.harness),
         project: key.project || randomUUID(),
         workspace: key.workspace || randomUUID(),
         session: randomUUID()
@@ -197,6 +198,14 @@ export class Launcher {
     return this.#open(attempt, listing)
   }
 
+  async #settings(attempt, path) {
+    const selected = await resolveConfiguration(this.#api.get, path, attempt.key)
+    const { matchesAccount } = this.#api
+    if (matchesAccount && !matchesAccount(attempt.provider, selected.account))
+      throw new WorkspaceConflict("The active harness account changed.")
+    return selected
+  }
+
   async #plan(attempt) {
     const { server, get, post, projects } = this.#api
     const { key, workspace, session, project } = attempt
@@ -207,7 +216,7 @@ export class Launcher {
       if (!side) throw new WorkspaceConflict("Side chat unavailable")
       const worktree = await this.#api.sides.verify(side, await get("navigation"))
       attempt.stage = "model"
-      const settings = await resolveConfiguration(get, side.path, key)
+      const settings = await this.#settings(attempt, side.path)
       return Object.freeze({
         ...side,
         side,
@@ -242,7 +251,7 @@ export class Launcher {
       throw new WorkspaceConflict("This project cannot prepare a worktree")
     await this.#verifySource(source)
     attempt.stage = "model"
-    attempt.settings ??= await resolveConfiguration(get, source.path, key)
+    attempt.settings ??= await this.#settings(attempt, source.path)
     if (key.location === "projectDirectory")
       return Object.freeze({ ...source, ...attempt.settings })
     return this.#worktree(attempt)
@@ -258,7 +267,7 @@ export class Launcher {
   }
 
   async #worktree(attempt) {
-    const { source, key, settings } = attempt
+    const { source, settings } = attempt
     const { get, post } = this.#api
     attempt.setup ??= new WorktreeSetup({
       project: source.project,
@@ -286,7 +295,7 @@ export class Launcher {
       throw new WorkspaceConflict("The worktree reuses the project directory")
     await this.#verifySource(plan)
     attempt.stage = "model"
-    const ready = await resolveConfiguration(get, plan.path, key)
+    const ready = await this.#settings(attempt, plan.path)
     if (!isDeepStrictEqual(ready, settings)) throw new WorkspaceConflict("Configuration changed")
     return Object.freeze({ ...plan, ...ready })
   }

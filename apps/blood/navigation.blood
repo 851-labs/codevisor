@@ -75,6 +75,7 @@ namespace codevisor
     can_trash: bool = false
     inspect_activity: bool = false
     draft_storage: bool = false
+    new_chat_defaults: Option<NewChatDefaults> = .None
     browser_access: bool = false
     settings_write: bool = false
     has_harnesses: bool = false

@@ -1,0 +1,169 @@
+namespace codevisor
+
+@derive(std.Json) struct NewChatDefaults {
+    chosen: bool
+    project: str
+    locations: Vec<LocationChoice>
+    model: bool
+}
+
+@derive(std.Json) struct SavedModel { harness: str, model: str }
+@derive(std.Json) struct SavedOptions { effort: str, picks: Vec<ParameterPick> }
+@derive(std.Json) struct DefaultProject { project: str, location: str }
+@derive(std.Json) struct DefaultModel {
+    kind: str
+    harness: str
+    model: str
+    project: str
+    field: str
+    value: str
+}
+
+struct ComposerDefaults {
+    lookup: bool = false
+    waiting: bool = false
+    selected: Option<SavedModel> = .None
+    queued: Vec<str> = []
+    pending: bool = false
+    failed: bool = false
+}
+
+fn local_defaults(s: State) -> bool {
+    s.navigation.connection == "interactive" && s.navigation.new_chat_defaults is .Some && !s.demonstration
+}
+
+priv fn new_chat_owner(s: State) -> bool {
+    local_defaults(s) && !s.bots && s.workspace is .None && s.side_scope is .None && s.opening is .None
+}
+
+priv fn default_project_option(nav: Navigation, id: str) -> Option<ProjectOption> {
+    if id.is_empty() { return .Some(ProjectOption { index: .None }) }
+    let found: Option<u64> = .None
+    for i in 0..nav.projects.len() {
+        if nav.projects[i].id != id { continue }
+        if found is .Some || nav.projects[i].unavailable { return .None }
+        found = .Some(i)
+    }
+    if found is .None { return .None }
+    .Some(ProjectOption { index: found })
+}
+
+fn restore_new_chat(mut s: State) {
+    if !local_defaults(s) { return }
+    let .Some(saved) = s.navigation.new_chat_defaults else { return }
+    if saved.chosen && default_project_option(s.navigation, saved.project) is .Some(choice) {
+        s.project = choice.index
+    }
+    let seen = std.Set.new<str>()
+    for location in saved.locations {
+        if seen.contains_str(location.project) { continue }
+        let .Some(choice) = default_project_option(s.navigation, location.project) else { continue }
+        if choice.index is .Some(i) && s.navigation.projects[i].git {
+            let _ = seen.insert_str_view(location.project)
+            s.locations.push(location.clone())
+        }
+    }
+    s.defaults.lookup = saved.model && s.model is .None && s.model_hint is .None
+}
+
+fn lookup_default(s: State) -> bool {
+    s.defaults.lookup && new_chat_owner(s) && s.model is .None && s.model_hint is .None &&
+        s.inspection.enabled && (s.discovery == .Idle || s.discovery == .Loading) && !s.reader.pending &&
+        s.reader.target().is_empty() && s.reader.reply is .None
+}
+
+fn load_default_model(mut s: State) {
+    if !new_chat_owner(s) { return }
+    if s.discovery == .Ready {
+        let .Some(choice) = std.mem.replace(mut s.defaults.selected, .None) else { return }
+        if s.model is .Some || s.model_hint is .Some || choice.harness.is_empty() || choice.model.is_empty() { return }
+        s.model_hint = .Some(ModelHint { harness: choice.harness.clone(), model: choice.model.clone(), effort: "" })
+        restore_model(mut s)
+    } else if !s.defaults.waiting && s.menu == .Closed && lookup_default(s) {
+        check_models(mut s)
+    }
+}
+
+fn saved_parameters(s: State, reply: Reply, harness: str, model: str) -> ModelPreferences {
+    let pref = model_preferences(s, harness, model)
+    if !new_chat_owner(s) { return move pref }
+    for previous in s.preferences {
+        if previous.harness == harness && previous.model == model { return move pref }
+    }
+    let .Some(options) = reply.preferred_options else { return move pref }
+    let fields = std.Set.new<str>()
+    for pick in options.picks {
+        if pick.field.is_empty() || fields.contains_str(pick.field) || excluded_default(pick) { return move pref }
+        let _ = fields.insert_str_view(pick.field)
+    }
+    if options.effort != "persistent" { pref.effort = options.effort.clone() }
+    pref.picks = options.picks.clone()
+    move pref
+}
+
+priv fn default_project_id(s: State) -> str {
+    if s.project is .Some(i) && i < s.navigation.projects.len() { return s.navigation.projects[i].id.clone() }
+    ""
+}
+
+priv fn queue_default(mut state: ComposerDefaults, move payload: str) {
+    let line = "@defaults:${payload}"
+    if line.len() > 8192 { state.failed = true; return }
+    if state.queued.len() >= 64 { state.queued.drop_front(1) }
+    state.queued.push(move line)
+}
+
+fn save_default_project(mut s: State, location: str = "") {
+    if !new_chat_owner(s) { return }
+    if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return }
+    let entry = DefaultProject { project: default_project_id(s), location: location.clone() }
+    queue_default(mut s.defaults, std.json.encode<DefaultProject>(entry))
+}
+
+priv fn excluded_default(pick: ParameterPick) -> bool {
+    pick.field == "mode" || pick.field == "persistent" || pick.value == "persistent"
+}
+
+fn save_default_model(mut s: State, choice: Choice, parameter: Option<ParameterPick> = .None) {
+    if !new_chat_owner(s) || s.model != .Some(choice) || choice.provider >= s.navigation.catalog.len() { return }
+    let provider = s.navigation.catalog[choice.provider]
+    if choice.model >= provider.models.len() { return }
+    if parameter is .Some(pick) {
+        if excluded_default(pick) { return }
+        for field in provider.parameters {
+            if field.persistent && field.field == pick.field { return }
+        }
+    }
+    s.defaults.lookup = false
+    s.defaults.selected = .None
+    let entry = DefaultModel {
+        kind: if parameter is .Some { "parameter" } else { "model" }
+        harness: provider.id.clone(), model: provider.models[choice.model].id.clone(), project: default_project_id(s)
+        field: if parameter is .Some(p) { p.field.clone() } else { "" }
+        value: if parameter is .Some(p) { p.value.clone() } else { "" }
+    }
+    queue_default(mut s.defaults, std.json.encode<DefaultModel>(entry))
+}
+
+fn begin_default(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) {
+    if s.defaults.queued.is_empty() { return }
+    let line = s.defaults.queued[0]
+    if local_defaults(s) && requests.try_send(line.clone()) is .Ok {
+        s.defaults.pending = true
+        cmds.after(std.time.millis(16), .Poll)
+    } else {
+        s.defaults.failed = true
+    }
+    s.defaults.queued.drop_front(1)
+}
+
+fn finish_default(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !tick { return false }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(16), .Poll)
+        return false
+    }
+    s.defaults.pending = false
+    if reply.route != "@defaults" || !reply.ok { s.defaults.failed = true }
+    true
+}

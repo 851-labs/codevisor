@@ -1,6 +1,6 @@
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { discoverModels } from "./discovery.mjs"
-import { frameCapabilities } from "./launch-config.mjs"
+import { checkedScope, frameCapabilities } from "./launch-config.mjs"
 import { localFolder, verifyProject } from "./launch-project.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { validId } from "./records.mjs"
@@ -33,8 +33,8 @@ function scopeFolder({ info, navigation, projects }, project) {
   return { ...folder, server: info.id, identity: checkoutIdentity(folder.path) }
 }
 
-async function inspect(source, choice) {
-  const { get } = source
+async function inspect(source, choice, catalog) {
+  const { get, defaults } = source
   const folder = choice.workspace
     ? source.sides.lookup(choice)
     : scopeFolder(source, choice.project)
@@ -46,7 +46,18 @@ async function inspect(source, choice) {
   }
   await verify()
   const result = await frameCapabilities(get, choice, folder?.path)
-  const selected = projectCatalog(result).filter((p) => p.id === choice.harness)
+  if (defaults) {
+    const { account } = checkedScope(result, choice.harness)
+    if (
+      !defaults.matches(
+        catalog.find((p) => p.id === choice.harness),
+        account
+      )
+    )
+      throw new Error("The active harness account changed.")
+  }
+  const project = defaults?.project ?? projectCatalog
+  const selected = project(result).filter((p) => p.id === choice.harness)
   if (selected.length !== 1 || selected[0].configured !== choice.model)
     throw new Error("The harness did not offer this model.")
   await verify()
@@ -65,11 +76,15 @@ export function modelScope(source) {
     open(route, catalog) {
       if (current?.route !== route) {
         const choice = modelQuery(route, catalog)
-        current = { route, choice, read: discoverModels(() => inspect(source, choice)) }
+        current = { route, choice, read: discoverModels(() => inspect(source, choice, catalog)) }
       }
       const reply = current.read()
       if (!reply.ok) current = undefined
-      else if (!reply.waiting) current.selected = reply.catalog
+      else if (!reply.waiting) {
+        current.selected = reply.catalog
+        const options = !current.choice.workspace && source.defaults?.options(reply.catalog[0])
+        if (options) return { ...reply, route, preferred_options: options }
+      }
       return { ...reply, route }
     },
     catalog(key, defaults) {

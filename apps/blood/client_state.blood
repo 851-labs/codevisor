@@ -118,6 +118,7 @@ struct State {
     archive: ArchiveDialog = ArchiveDialog {}
     management: HarnessPanel = HarnessPanel {}
     model_hint: Option<ModelHint> = .None
+    defaults: ComposerDefaults = ComposerDefaults {}
     closing: Option<PendingClose> = .None
     side_scope: Option<u64> = .None
     preediting: bool = false

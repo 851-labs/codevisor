@@ -33,6 +33,7 @@ const disconnected = Symbol("disconnected")
 const disconnectCodes = new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_PREMATURE_CLOSE"])
 const changeCallbacks = {
   "@selection": "selection",
+  "@defaults": "defaults",
   "@draft": "draft",
   "@toggle": "toggle",
   "@pin": "pin",
