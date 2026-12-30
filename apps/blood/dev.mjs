@@ -33,7 +33,10 @@ if (preview || launch || command === "build") flags.dev = { type: "boolean" }
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
 if (command === "playground") Object.assign(flags, playgroundOptions)
-if (command === "test") flags.filter = { type: "string", short: "k", multiple: true }
+if (command === "test") {
+  flags.filter = { type: "string", short: "k", multiple: true }
+  flags.portable = { type: "boolean" }
+}
 if (command === "run")
   Object.assign(flags, {
     local: { type: "string" },
@@ -63,8 +66,9 @@ const frame = command === "frame" && frameWorktree(values, tokens)
 const repo = resolve(cwd, "../..")
 const output = join(repo, "tmp/blood", build.directory)
 
+const useKit = process.platform === "darwin" && !values.portable
 const terminal =
-  process.platform === "darwin" &&
+  useKit &&
   !preview &&
   !playground &&
   !values["no-build"] &&
@@ -74,7 +78,7 @@ const terminal =
 let stage
 function compile(args, libraries = []) {
   const env = nativeBuildEnv(terminal ? [...libraries, terminal.dir] : libraries)
-  if (process.platform === "darwin") {
+  if (useKit) {
     if (!stage) {
       stage = workspace(tool, command)
       appSources(cwd, stage, false, terminal)

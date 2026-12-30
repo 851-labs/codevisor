@@ -91,6 +91,7 @@ enum Msg {
     MovePicker { next: bool, edge: bool = false }
     Favorite { choice: Choice, harness: str, model: str, favorite: bool }
     FocusFavorite
+    FocusTerminal { generation: u64, draft: u64 }
     ManageHarnesses
     RefreshHarnesses
     FilterHarnesses { query: str }
@@ -217,6 +218,13 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ToggleFiles => toggle_files(mut s)
         .OpenBrowser { generation, tab } => open_browser(mut s, generation, tab)
         .Terminal { generation, tab, action } => terminal_action(mut s, generation, tab, move action)
+        .FocusTerminal { generation, draft } => {
+            let entry = s.terminal.entry
+            if generation == s.generation && s.menu == .Closed && s.drawer == .Closed && !s.preediting &&
+               !terminal_id(s).is_empty() && entry.draft == draft && entry.preparing && !entry.keys {
+                focus_edit(mut cmds, center_id().child("output").child("line"))
+            }
+        }
         .Changes { generation, root, action } => change_action(mut s, generation, root, move action, mut cmds)
         .ToggleDetails => {
             if s.files_panel.visible && shown_section(s) == .Info && s.menu == .Closed {

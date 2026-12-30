@@ -416,6 +416,8 @@ node --test apps/blood/*.test.mjs
 
 The test command checks the app once before building native libraries and running tests. Fix any compiler errors it reports before retrying. Use `node apps/blood/dev.mjs test -k "native folder selection"` to run tests matching part of a name. Repeat `-k` or `--filter` for more names. An unfiltered run checks the full Blood suite.
 
+On a Mac, check shared UI changes with both toolchains before shipping. Run the default suite with Blood 0.0.26 for Giftapfel. To exercise the portable UI used by Windows and Linux, set `BLOOD_BIN` to the absolute path of Blood 0.0.24, use its own cache, run `(cd apps/blood && "$BLOOD_BIN" pkg fetch)`, then run `node apps/blood/dev.mjs test --portable`. This uses the Mac host for the portable tests. The preview workflow also checks each platform’s native packaging and window behavior.
+
 ## Render a frame
 
 Use the same Blood layout and native renderer in an offscreen surface. This opens no visible window and needs no desktop recording permission. The PNG contains only client content. Native title bar buttons and text cursor state can differ from a live window.

@@ -1,5 +1,7 @@
 namespace codevisor
 
+const TERMINAL_SEND_WIDTH: f32 = 90.0
+
 @derive(std.Json) priv struct TerminalLine {
     ticket: str
     text: str
@@ -168,6 +170,7 @@ fn terminal_entry_bar(s: State, available: f32, status: str, mut v: ui.View<Msg>
         v.space()
         terminal_button(s, "cancel", "Cancel", 72.0, .Cancel { draft }, mut v)
         let msg = Msg.Terminal { generation, tab: tab.clone(), action: .Send { ticket: ticket.clone(), revision } }
-        sheet_pill(c, "confirm", "Send Line", 90.0, .Primary, entry.valid() && !s.preediting, move msg, mut v, 26.0)
+        sheet_pill(c, "confirm", "Send Line", TERMINAL_SEND_WIDTH, .Primary, entry.valid() && !s.preediting, move msg, mut v, 26.0)
     }
+    if entry.preparing { bind_pending_line(mut v, generation, draft) }
 }

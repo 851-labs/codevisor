@@ -44,10 +44,13 @@ fn link_row(colors: Palette, mut v: ui.View<Msg>, key: str, text: str, spans: Ve
     }
 }
 
-fn link_tab_stops(mut scene: ui.Scene<Msg>) {
+fn client_tab_stops(s: State, mut scene: ui.Scene<Msg>) {
     let .Some(block) = scene.routing.displayed.block else { return }
     let active = scene.bindings[block]
     let skip = std.Set.new<u64>()
+    if s.terminal.entry.preparing && !s.terminal.entry.keys {
+        let _ = skip.insert(center_id().child("output").child("send").bits)
+    }
     for action in active.actions {
         if active.msgs[action.msg.to_u64()] is .Follow { continuation, .. } && continuation {
             let _ = skip.insert(action.key)

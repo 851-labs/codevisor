@@ -67,6 +67,7 @@ fn goal_action(mut s: State, generation: u64, ticket: str, move action: GoalActi
             s.jump_requested = true
             cmds.focus(history_id(page.route).child("goal").child("objective"))
             s.goal_form = GoalForm { ticket: ticket.clone(), objective: ui.TextField { value: move original } }
+            s.goal_form.objective.select_all()
             return
         }
         .Change { change } => {
