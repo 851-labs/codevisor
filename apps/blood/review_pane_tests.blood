@@ -1,0 +1,172 @@
+namespace codevisor
+
+priv fn active_review() -> ui.Id { center_id().child("review-1") }
+
+priv fn review_preview() -> ui.Id { active_review().child("body").child("preview") }
+
+priv fn pane_comparison(batch: u64 = 7) -> GitReview {
+    GitReview {
+        mode: "branch", batch, base: "main", pages: 2
+        bases: [
+            ReviewBase { name: "main", remote: false }
+            ReviewBase { name: "origin/release", remote: true }
+        ]
+        files: [
+            ChangedFile { path: "Cards.swift", status: "modified", fingerprint: "a..b" }
+            ChangedFile { path: "Notes.md", status: "added", fingerprint: "c" }
+        ]
+        rows: [ChangeLine { kind: "added", after: 1, text: "First change" }]
+    }
+}
+
+priv fn review_pane_scene(placement: TabPlacement = .Tab) -> DraftScene {
+    let s = picker_workspace()
+    s.sidebar = false
+    s.navigation.git_review = true
+    assert add_new_tab(mut s, placement)
+    pick_visible(mut s, "Changes")
+    let app = DraftScene { state: move s, scene: ui.Scene.new<Msg>(1281.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.answer_review("review:tab:1:branch:tree:1", pane_comparison())
+    move app
+}
+
+priv fn DraftScene.answer_review(mut app: DraftScene, expected: str, move result: GitReview) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+
+    let _ = review_tick(mut app.state, requests, replies, 100, true)
+    let .Ok(route) = requests.try_recv() else { assert false; return }
+    assert route == expected
+    let reply = Reply { route: move route, ok: true, review: .Some(move result) }
+    assert replies.try_send(move reply) is .Ok
+    assert review_tick(mut app.state, requests, replies, 100, true)
+    app.scene.invalidate()
+    app.step()
+}
+
+priv fn DraftScene.activate_review(mut app: DraftScene, id: ui.Id) {
+    assert app.scene.rect_of(id) is .Some
+    app.input(.Activate { id })
+    app.step()
+}
+
+test "Mark Viewed collapses the active Changes tab diff and Unmark Viewed restores its lines" {
+    let app = review_pane_scene()
+    let preview = review_preview()
+    let mark = preview.child("heading").child("mark")
+    let status = active_review().child("body").child("files-7").child("file-0").child("status")
+    let lines = preview.child("lines-7-0-0")
+    let code = lines.child("line-0").child("code")
+    assert declared_text(app.scene, mark) == "Mark Viewed"
+    assert declared_text(app.scene, code) == "First change"
+
+    app.activate_review(mark)
+    assert declared_text(app.scene, mark) == "Unmark Viewed"
+    assert declared_text(app.scene, status) == "Modified · Viewed"
+    assert app.scene.rect_of(lines) is .None
+
+    app.activate_review(mark)
+    assert declared_text(app.scene, mark) == "Mark Viewed"
+    assert declared_text(app.scene, status) == "Modified"
+    assert app.scene.rect_of(lines) is .Some
+    assert declared_text(app.scene, code) == "First change"
+}
+
+test "Changes filters branches and refreshes the chosen remote by its new index" {
+    let app = review_pane_scene()
+    let pane = active_review()
+    let summary = pane.child("summary")
+    let refs = pane.child("refs")
+    app.activate_review(summary.child("choose"))
+    assert app.scene.focused() == pane.child("filter").child("text")
+    assert declared_text(app.scene, refs.child("ref-0").child("name")) == "main"
+
+    app.input(.Commit { text: "LEASE" })
+    app.step()
+    assert app.scene.rect_of(refs.child("ref-0")) is .None
+    assert declared_text(app.scene, refs.child("ref-1").child("name")) == "origin/release"
+    app.activate_review(refs.child("ref-1"))
+    assert app.scene.rect_of(refs) is .None
+
+    let selected = pane_comparison(8)
+    selected.base_override = true
+    selected.base = "origin/release"
+    selected.bases.swap(0, 1)
+    app.answer_review("review:tab:1:branch:tree:1:base:7:1", move selected)
+    assert declared_text(app.scene, summary.child("base")) == "origin/release"
+
+    app.activate_review(pane.child("heading").child("refresh"))
+    let refreshed = pane_comparison(9)
+    refreshed.base_override = true
+    refreshed.base = "origin/release"
+    refreshed.rows[0].text = "Updated change"
+    app.answer_review("review:tab:1:branch:tree:1:base:8:0", move refreshed)
+    assert declared_text(app.scene, summary.child("base")) == "origin/release"
+    let lines = review_preview().child("lines-9-0-0")
+    assert declared_text(app.scene, lines.child("line-0").child("code")) == "Updated change"
+}
+
+test "Changes pages forward and back and starts another file on its first page" {
+    let app = review_pane_scene()
+    let preview = review_preview()
+    let paging = preview.child("paging")
+    let first = preview.child("lines-7-0-0")
+    let second = preview.child("lines-7-0-1")
+    assert declared_text(app.scene, paging.child("page")) == "1 / 2"
+
+    app.activate_review(paging.child("next"))
+    let next = pane_comparison()
+    next.page = 1
+    next.rows = [ChangeLine { kind: "added", after: 161, text: "Later change" }]
+    app.answer_review("review:tab:1:branch:tree:1:7:0:1", move next)
+    assert app.scene.rect_of(first) is .None
+    assert declared_text(app.scene, paging.child("page")) == "2 / 2"
+    assert declared_text(app.scene, second.child("line-0").child("code")) == "Later change"
+
+    app.activate_review(paging.child("prev"))
+    app.answer_review("review:tab:1:branch:tree:1:7:0:0", pane_comparison())
+    assert app.scene.rect_of(second) is .None
+    assert declared_text(app.scene, first.child("line-0").child("code")) == "First change"
+
+    app.activate_review(active_review().child("body").child("files-7").child("file-1"))
+    let notes = pane_comparison()
+    notes.index = 1
+    notes.pages = 1
+    notes.rows[0].text = "Release notes"
+    app.answer_review("review:tab:1:branch:tree:1:7:1:0", move notes)
+    assert app.scene.rect_of(paging) is .None
+    assert declared_text(app.scene, preview.child("heading").child("path")) == "Notes.md"
+    let lines = preview.child("lines-7-1-0")
+    assert declared_text(app.scene, lines.child("line-0").child("code")) == "Release notes"
+}
+
+test "a narrow Changes split moves the mode picker below Refresh and switches comparisons in place" {
+    let app = review_pane_scene(.Right)
+    let pane = active_review()
+    let heading = pane.child("heading")
+    let wide = heading.child("review-modes")
+    let compact = pane.child("review-modes")
+    assert app.scene.rect_of(wide) is .Some
+    assert app.scene.rect_of(compact) is .None
+
+    app.input(.Resize { width: 901.0, height: 820.0 })
+    app.step()
+    assert app.scene.rect_of(wide) is .None
+    let .Some(refresh) = app.scene.rect_of(heading.child("refresh")) else { assert false; return }
+    assert app.scene.rect_of(compact) is .Some(row) && row.y >= refresh.bottom()
+    assert declared_text(app.scene, compact.child("current")) == "Branch"
+
+    app.activate_review(compact.child("next").child("button"))
+    app.answer_review("review:tab:1:uncommitted:tree:1", GitReview { mode: "uncommitted", batch: 8 })
+    assert declared_text(app.scene, compact.child("current")) == "Uncommitted"
+    assert declared_text(app.scene, pane.child("empty")) == "No changes"
+
+    app.activate_review(compact.child("previous").child("button"))
+    app.answer_review("review:tab:1:branch:tree:1", pane_comparison(9))
+    assert declared_text(app.scene, compact.child("current")) == "Branch"
+    assert app.scene.rect_of(review_preview().child("lines-9-0-0")) is .Some
+    assert app.state.split is .Some(pair) && pair.peer.wanted == "home"
+}

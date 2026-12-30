@@ -1,0 +1,73 @@
+namespace codevisor
+
+test "Changes matches review and diff searches and replaces the split picker in place" {
+    let s = picker_workspace()
+    s.navigation.git_review = true
+    assert add_new_tab(mut s, .Right)
+    pick_visible(mut s, "Open Chat")
+    tab_input(mut s, .Back)
+    for query in ["Review Changes", "git diff"] {
+        tab_input(mut s, .Edit { text: query.clone() })
+        let .Some(page) = s.reader.blank else { assert false; return }
+        assert page.visible.len() == 1
+        let choice = page.choices[page.visible[0]]
+        assert choice.title == "Changes" && choice.glyph == "plusminus"
+    }
+
+    refresh_tab_choices(mut s)
+    let route = "changes:${s.generation + 1}"
+    pick_visible(mut s, "Changes")
+    assert !choosing_tab(s) && s.reader.wanted == route && s.tab == .Some(4)
+    let w = s.navigation.workspaces[0]
+    assert w.tabs.len() == 5 && w.tabs[4].id == route && w.tabs[4].kind == "review"
+    assert w.tabs[4].title == "Changes" && w.tabs[4].folder == "tree:1" && !w.tabs[4].temporary
+    assert s.split is .Some(pair) && pair.selected == route && pair.peer.wanted == "home"
+    assert s.layouts.len() == 1 && s.layouts[0].companion == route
+}
+
+test "Changes requires a Git root and current review access even after the picker opens" {
+    let s = picker_workspace()
+    s.navigation.git_review = true
+    s.files_panel.root = "folder:1"
+    assert add_new_tab(mut s, .Tab)
+    tab_input(mut s, .Edit { text: "Changes" })
+    assert s.reader.blank is .Some(page) && page.folder == "folder:1" && page.visible.is_empty()
+
+    for restriction in ["disabled", "demo", "read-only", "bots"] {
+        let state = picker_workspace()
+        state.navigation.git_review = true
+        assert add_new_tab(mut state, .Tab)
+        tab_input(mut state, .Edit { text: "Changes" })
+        if restriction == "disabled" { state.navigation.git_review = false }
+        if restriction == "demo" { state.demonstration = true }
+        if restriction == "read-only" { state.navigation.connection = "read-only" }
+        if restriction == "bots" { state.bots = true }
+
+        pick_visible(mut state, "Changes")
+        assert choosing_tab(state) && state.navigation.workspaces[0].tabs[4].kind == "new-tab"
+        refresh_tab_choices(mut state)
+        assert state.reader.blank is .Some(filtered) && filtered.visible.is_empty()
+    }
+}
+
+test "a reordered Changes tab returns to its origin and reopens at its moved position" {
+    let s = picker_workspace()
+    s.navigation.git_review = true
+    select_destination(mut s, "workspace", .Some("side"))
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Changes")
+    let route = s.reader.wanted.clone()
+    let generation = s.generation
+    assert reorder_sidebar_tab(mut s, "workspace", route, "file:old", false)
+    assert s.tab == .Some(0) && s.reader.wanted == route && s.generation == generation
+    assert s.navigation.workspaces[0].tabs[0].return_to == "side"
+
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", route, mut cmds)
+    assert s.reader.wanted == "side" && reopen_target(s) == route
+    reopen_pane(mut s, "workspace", route, mut cmds)
+    assert s.reader.wanted == route && s.tab == .Some(0) && reopen_target(s).is_empty()
+    let w = s.navigation.workspaces[0]
+    assert w.tabs.len() == 5 && w.tabs[0].id == route && w.tabs[0].kind == "review"
+    assert w.tabs[0].folder == "tree:1" && w.tabs[0].return_to == "side" && w.tabs[1].id == "file:old"
+}

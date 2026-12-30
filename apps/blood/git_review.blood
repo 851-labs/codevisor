@@ -16,6 +16,8 @@ namespace codevisor
 
 @derive(std.Json) struct GitReview {
     mode: str
+    unchanged: bool = false
+    base_override: bool = false
     batch: u64
     files: Vec<ChangedFile> = []
     index: u64 = 0
@@ -33,6 +35,8 @@ namespace codevisor
 }
 
 struct ChangePanel {
+    slot: u64 = 0
+    root: str = ""
     origin: ui.Id = ui.Id.none()
     generation: u64 = 0
     mode: str = ""
@@ -78,89 +82,123 @@ fn change_title(mode: str) -> str {
     }
 }
 
-priv fn compare_files(mut p: FilesPanel, mode: str) {
-    if change_title(mode).is_empty() { return }
-    let viewed = std.mem.replace(mut p.changes.viewed, [])
-    p.changes = ChangePanel { origin: p.changes.origin, generation: p.changes.generation, mode: mode.clone(), viewed: move viewed }
-    let route = "review:${mode}:${p.root}"
-    want(mut p, route)
+fn ChangePanel.event(p: ChangePanel, s: State, move action: ChangeAction) -> Msg {
+    if p.slot == 0 { return change_message(s, move action) }
+    .Changes { generation: s.generation, slot: p.slot, root: p.root.clone(), action: move action }
 }
 
-fn change_action(mut s: State, generation: u64, root: str, move action: ChangeAction, mut cmds: ui.Cmds<Msg>) {
-    if generation != s.generation || root != s.files_panel.root || !can_review_changes(s) { return }
+fn ChangePanel.sheet(p: ChangePanel) -> ui.Id {
+    if p.slot > 0 { return center_id().child("review-${p.slot}") }
+    ui.key("root").child("changes").child("sheet")
+}
+
+fn ChangePanel.prefix(p: ChangePanel) -> str {
+    if p.slot == 0 { "review" } else { "review:tab:${p.slot}" }
+}
+
+fn ChangePanel.compare(mut p: ChangePanel, mode: str, base: str = "") -> str {
+    if change_title(mode).is_empty() { return "" }
+    let viewed = std.mem.replace(mut p.viewed, [])
+    let route = "${p.prefix()}:${mode}:${p.root}"
+    p = ChangePanel {
+        origin: p.origin, generation: p.generation, slot: p.slot, root: p.root.clone()
+        mode: mode.clone(), viewed: move viewed, requested: base.clone()
+    }
+    move route
+}
+
+fn change_action(mut s: State, generation: u64, root: str, move action: ChangeAction, mut cmds: ui.Cmds<Msg>, slot: u64 = 0) {
+    if generation != s.generation { return }
+    if slot != 0 { change_tab_action(mut s, slot, root, move action, mut cmds); return }
+    if root != s.files_panel.root || !can_review_changes(s) { return }
     if action is .Open { origin } {
         if s.menu != .Closed { return }
         s.menu = .Changes
-        s.files_panel.changes = ChangePanel { origin, generation }
-        compare_files(mut s.files_panel, "uncommitted")
-        cmds.focus(ui.key("root").child("changes").child("sheet").child("heading").child("done"))
+        s.files_panel.changes = ChangePanel { origin, generation, root: root.clone() }
+        let request = s.files_panel.changes.compare("uncommitted")
+        want(mut s.files_panel, request)
+        cmds.focus(s.files_panel.changes.sheet().child("heading").child("done"))
         return
     }
     if s.menu != .Changes || generation != s.files_panel.changes.generation { return }
+    let blocked = !s.files_panel.read.wanted.is_empty() || s.files_panel.failed
+    let request = s.files_panel.changes.apply(move action, blocked, mut cmds)
+    if !request.is_empty() { want(mut s.files_panel, request) }
+}
+
+fn ChangePanel.apply(mut p: ChangePanel, move action: ChangeAction, blocked: bool, mut cmds: ui.Cmds<Msg>) -> str {
     if action is .Compare { mode } {
-        if mode == "branch" && !s.files_panel.changes.requested.is_empty() && s.files_panel.changes.result is .Some(r) {
+        if mode == "branch" && !p.requested.is_empty() && p.result is .Some(r) {
             for i in 0..r.bases.len() {
-                if r.bases[i].name == s.files_panel.changes.requested {
-                    request_base(mut s.files_panel, r.batch, i)
-                    return
+                if r.bases[i].name == p.requested {
+                    let batch = r.batch
+                    return p.request_base(batch, i)
                 }
             }
         }
-        compare_files(mut s.files_panel, mode)
-        return
+        return p.compare(mode)
     }
-    let .Some(review) = s.files_panel.changes.result else { return }
+    let .Some(review) = p.result else { return "" }
     if action is .Filter { query } {
-        if s.files_panel.changes.picking && query.len() <= 512 { s.files_panel.changes.filter = query.clone() }
-        return
+        if p.picking && query.len() <= 512 { p.filter = query.clone() }
+        return ""
     }
     if action is .Bases { open } {
-        if review.mode != "branch" || review.bases.is_empty() { return }
-        s.files_panel.changes.picking = open
-        s.files_panel.changes.filter = ""
-        let sheet = ui.key("root").child("changes").child("sheet")
+        if review.mode != "branch" || review.bases.is_empty() { return "" }
+        p.picking = open
+        p.filter = ""
+        let sheet = p.sheet()
         cmds.focus(if open { sheet.child("filter").child("text") } else { sheet.child("summary").child("choose") })
-        return
+        return ""
     }
     if action is .Base { batch, index } {
-        if s.files_panel.changes.picking && batch == review.batch && index < review.bases.len() {
-            request_base(mut s.files_panel, batch, index)
-            cmds.focus(ui.key("root").child("changes").child("sheet").child("heading").child("done"))
+        if p.picking && batch == review.batch && index < review.bases.len() {
+            let focus = if p.slot == 0 { "done" } else { "refresh" }
+            cmds.focus(p.sheet().child("heading").child(focus))
+            return p.request_base(batch, index)
         }
-        return
+        return ""
     }
     if action is .Viewed { batch, index } {
-        if s.files_panel.read.wanted.is_empty() && !s.files_panel.failed {
-            mark_viewed(mut s.files_panel.changes, batch, index)
-        }
-        return
+        if !blocked { mark_viewed(mut p, batch, index) }
+        return ""
     }
-    if action is .List { s.files_panel.changes.list = true; return }
-    let .File { batch, index, page } = action else { return }
-    if batch != review.batch || index >= review.files.len() { return }
-    if page != 0 && (index != review.index || page >= review.pages) { return }
-    let route = "review:${review.mode}:${root}:${batch}:${index}:${page}"
-    s.files_panel.changes.list = false
-    s.files_panel.changes.batch = batch
-    s.files_panel.changes.index = index
-    s.files_panel.changes.page = page
-    want(mut s.files_panel, route)
+    if action is .List { p.list = true; return "" }
+    let .File { batch, index, page } = action else { return "" }
+    if batch != review.batch || index >= review.files.len() { return "" }
+    if page != 0 && (index != review.index || page >= review.pages) { return "" }
+    let route = "${p.prefix()}:${review.mode}:${p.root}:${batch}:${index}:${page}"
+    p.list = false
+    p.batch = batch
+    p.index = index
+    p.page = page
+    move route
+}
+
+fn ChangePanel.request_base(mut p: ChangePanel, batch: u64, index: u64) -> str {
+    let .Some(r) = p.result else { return "" }
+    let base = r.bases[index].name.clone()
+    let route = p.compare("branch", base)
+    "${route}:base:${batch}:${index}"
+}
+
+fn valid_change_page(review: GitReview) -> bool {
+    !review.unchanged && review.batch > 0 && review.index < std.num.max(review.files.len(), 1u64) &&
+        review.page < std.num.max(review.pages, 1u64) && review.rows.len() <= 160 && review.files.len() <= 300
+}
+
+fn ChangePanel.accepts(p: ChangePanel, review: GitReview) -> bool {
+    !p.mode.is_empty() && review.mode == p.mode && valid_change_page(review) &&
+        (p.batch == 0 || review.batch == p.batch) && review.index == p.index && review.page == p.page
 }
 
 fn finish_changes(mut p: FilesPanel, reply: Reply) {
-    let panel = p.changes
     let .Some(review) = reply.review else { p.failed = true; return }
-    if !reply.ok || active_section(p) != .Info || panel.mode.is_empty() || review.mode != panel.mode ||
-        review.batch == 0 || panel.batch != 0 && review.batch != panel.batch ||
-        review.index != panel.index || review.page != panel.page ||
-        review.index >= std.num.max(review.files.len(), 1u64) || review.page >= std.num.max(review.pages, 1u64) ||
-        review.rows.len() > 160 || review.files.len() > 300 {
+    if !reply.ok || active_section(p) != .Info || !p.changes.accepts(review) {
         p.failed = true
         return
     }
-    if panel.batch == 0 {
-        p.changes.viewed = retain_viewed(panel.viewed, review)
-    }
+    if p.changes.batch == 0 { p.changes.viewed = retain_viewed(p.changes.viewed, review) }
     p.changes.result = .Some(review.clone())
 }
 
@@ -172,16 +210,4 @@ fn dismiss_changes(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.files_panel.failed = false
     if s.files_panel.details is .None { reload_files(mut s.files_panel) }
     cmds.focus(panel.origin)
-}
-
-priv fn request_base(mut p: FilesPanel, batch: u64, index: u64) {
-    let .Some(r) = p.changes.result else { return }
-    let base = r.bases[index].name.clone()
-    let viewed = std.mem.replace(mut p.changes.viewed, [])
-    p.changes = ChangePanel {
-        origin: p.changes.origin, generation: p.changes.generation, mode: "branch"
-        requested: move base, viewed: move viewed
-    }
-    let route = "review:branch:${p.root}:base:${batch}:${index}"
-    want(mut p, route)
 }

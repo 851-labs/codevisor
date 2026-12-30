@@ -65,7 +65,7 @@ enum Msg {
     WorkspaceLink { generation: u64, token: str, intent: LinkIntent }
     MoreMedia { generation: u64, key: str }
     Terminal { generation: u64, tab: str, action: TerminalAction }
-    Changes { generation: u64, root: str, action: ChangeAction }
+    Changes { generation: u64, root: str, action: ChangeAction, slot: u64 = 0 }
     Inspect { action: StripAction }
     Tree { row: TreeRow, action: TreeAction }
     ReloadFiles
@@ -234,7 +234,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 focus_edit(mut cmds, center_id().child("output").child("line"))
             }
         }
-        .Changes { generation, root, action } => change_action(mut s, generation, root, move action, mut cmds)
+        .Changes { generation, root, action, slot } => change_action(mut s, generation, root, move action, mut cmds, slot)
         .Overview { generation, action } => overview_action(mut s, generation, move action, mut cmds)
         .ToggleDetails => {
             if s.files_panel.visible && shown_section(s) == .Info && s.menu == .Closed {

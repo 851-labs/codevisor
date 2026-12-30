@@ -181,7 +181,9 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
             if message is .PanFence { pan } { return .PanFence { pan } }
             .Tile { generation, action: .Switch }
         }) { mut v =>
-            if pair.peer.blank is .Some(picker) {
+            if tab.kind == "review" {
+                review_pane(s, tab, width, false, mut v)
+            } else if pair.peer.blank is .Some(picker) {
                 tab_page(s, picker, width, true, mut v)
             } else if tab.kind == "side" && pane_draft(s, tab.id) is .Some(k) {
                 v.col("side", ui.Box { h: .Fill, align: .Center }) { mut v =>

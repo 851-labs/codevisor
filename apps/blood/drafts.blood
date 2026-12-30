@@ -29,7 +29,7 @@ fn bot_scope(s: State) -> str {
 fn switch_draft(mut s: State) {
     defer switch_side_scope(mut s)
     s.active_draft = .None
-    if is_archive(s) || s.reader.wanted.is_empty() || viewing_file(s) || choosing_tab(s) { return }
+    if is_archive(s) || s.reader.wanted.is_empty() || viewing_file(s) || choosing_tab(s) || s.reader.wanted.starts_with("changes:") { return }
     let scope = bot_scope(s)
     if s.bots && scope.is_empty() { return }
     for i in 0..s.drafts.len() {

@@ -1,0 +1,58 @@
+namespace codevisor
+
+fn review_pane(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View<Msg>) {
+    let .Some(seat) = review_seat(s, active) else {
+        reader_status(s.colors, "This checkout is unavailable.", mut v)
+        return
+    }
+    let .Some(i) = s.reviews.index(seat) else {
+        reader_status(s.colors, "Comparing files…", mut v)
+        return
+    }
+    let state = s.reviews.tabs[i]
+    if !state.visible || tab.id != state.seat.route || state.checking {
+        reader_status(s.colors, "Checking for changes…", mut v)
+        return
+    }
+    let p = state.panel
+    let c = s.colors
+    let loading = !state.request.is_empty()
+    let pad = if width < 350.0 { 8.0f32 } else { 14.0f32 }
+    let room = std.num.max(0.0, width - pad * 2.0)
+    v.col("review-${p.slot}", ui.Box { h: .Fill, pad: ui.Insets.xy(pad, 12.0), gap: 10.0 }) { mut v =>
+        pane_name(mut v, "Changes")
+        let compact = room < 578.0
+        let refresh = p.event(s, .Compare { mode: p.mode.clone() })
+        if active && s.menu == .Closed {
+            if p.picking {
+                v.key(.Escape, ui.Mods {}, p.event(s, .Bases { open: false }))
+            } else {
+                v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, p.event(s, .Compare { mode: p.mode.clone() }))
+            }
+        }
+        v.row("heading", ui.Box { h: .Fixed(28.0), align: .Center, gap: 12.0 }) { mut v =>
+            if compact {
+                label(mut v, "title", "Changes", 15.0, ui.FACE_SEMIBOLD, c.primary)
+                section_heading(mut v)
+                v.space()
+            } else {
+                review_selector(s, p.slot, p.root, p.mode, room - 92.0, mut v)
+            }
+            sheet_pill(c, "refresh", "Refresh", 80.0, .Cancel, !loading, move refresh, mut v)
+        }
+        if compact { review_selector(s, p.slot, p.root, p.mode, room, mut v) }
+        if state.failed {
+            let message = match p.mode {
+                "lastTurn" => "Couldn’t load changes from the last turn. Try another comparison or refresh."
+                "branch" => "Couldn’t compare branches. Check the repository’s base branch and refresh."
+                _ => "Couldn’t load changes. Check the checkout and refresh."
+            }
+            let style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(c.secondary)) })
+            v.text_box("error", message, .Fill, .Hug, style)
+        } else if p.result is .Some(r) {
+            comparison(s, p, r, loading, room, mut v)
+        } else {
+            reader_status(c, "Comparing files…", mut v)
+        }
+    }
+}

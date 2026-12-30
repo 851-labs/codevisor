@@ -1,0 +1,280 @@
+namespace codevisor
+
+struct ReviewRead {
+    slot: u64
+    sequence: u64
+    route: str
+    poll: bool
+}
+
+struct ReviewSeat {
+    workspace: str
+    route: str
+    root: str
+}
+
+struct ReviewTab {
+    seat: ReviewSeat
+    panel: ChangePanel
+    request: str = ""
+    sequence: u64 = 0
+    touched: u64 = 0
+    due: u64 = 0
+    failed: bool = false
+    visible: bool = true
+    checking: bool = false
+    explicit: Option<ReviewBase> = .None
+    restoring: bool = false
+    after_poll: Option<ChangeAction> = .None
+}
+
+struct ReviewDeck {
+    tabs: Vec<ReviewTab> = []
+    saved: Vec<ReviewMemory> = []
+    serial: u64 = 0
+    pending: Option<ReviewRead> = .None
+    displaying: bool = false
+}
+
+fn review_work(s: State) -> bool {
+    s.reviews.pending is .Some || s.reviews.displaying || s.reader.wanted.starts_with("changes:") ||
+        (s.split is .Some(pair) && pair.peer.wanted.starts_with("changes:"))
+}
+
+fn review_folder(w: Workspace, root: str) -> bool {
+    if w.archived || !root.starts_with("tree:") { return false }
+    if w.home is .Some(home) && home.folder == root { return true }
+    for tab in w.tabs {
+        if tab.folder == root && !tab.temporary && !tab.unsupported && (tab.kind == "chat" || tab.kind == "file") { return true }
+    }
+    false
+}
+
+fn review_seat(s: State, active: bool) -> Option<ReviewSeat> {
+    if !can_offer_changes(s) { return .None }
+    let .Some(i) = s.workspace else { return .None }
+    if i >= s.navigation.workspaces.len() { return .None }
+    let w = s.navigation.workspaces[i]
+    if w.id.is_empty() || w.archived { return .None }
+    let index = s.tab
+    if !active {
+        let .Some(peer) = split_peer(s) else { return .None }
+        index = peer.tab
+    }
+    let .Some(j) = index else { return .None }
+    if j >= w.tabs.len() { return .None }
+    let tab = w.tabs[j]
+    if tab.kind != "review" || !tab.id.starts_with("changes:") || tab.unsupported || tab.temporary ||
+        !review_folder(w, tab.folder) || (active && tab.id != s.reader.wanted) { return .None }
+    .Some(ReviewSeat { workspace: w.id.clone(), route: tab.id.clone(), root: tab.folder.clone() })
+}
+
+fn ReviewSeat.matches(seat: ReviewSeat, other: ReviewSeat) -> bool {
+    seat.workspace == other.workspace && seat.route == other.route && seat.root == other.root
+}
+
+fn ReviewDeck.index(deck: ReviewDeck, seat: ReviewSeat) -> Option<u64> {
+    for i in 0..deck.tabs.len() {
+        if deck.tabs[i].seat.matches(seat) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn ReviewTab.load(mut tab: ReviewTab, move route: str) {
+    tab.request = move route
+    tab.sequence += 1
+    tab.failed = false
+    tab.checking = false
+    tab.after_poll = .None
+}
+
+priv fn ReviewTab.reload(mut tab: ReviewTab) {
+    let mode = tab.panel.mode.clone()
+    tab.restoring = mode == "branch" && tab.explicit is .Some
+    let route = tab.panel.compare(mode)
+    tab.load(move route)
+}
+
+priv fn ReviewDeck.open(mut deck: ReviewDeck, move seat: ReviewSeat, now: u64) -> bool {
+    if deck.index(seat) is .Some(i) {
+        deck.tabs[i].touched = now
+        if deck.tabs[i].visible { return false }
+        deck.tabs[i].visible = true
+        deck.tabs[i].due = 0
+        deck.tabs[i].checking = deck.tabs[i].panel.result is .Some
+        return true
+    }
+    if deck.tabs.len() >= 8 {
+        let oldest = 0u64
+        for i in 0..deck.tabs.len() {
+            if !deck.tabs[i].visible && (deck.tabs[oldest].visible || deck.tabs[i].touched < deck.tabs[oldest].touched) {
+                oldest = i
+            }
+        }
+        if (try deck.tabs.remove(oldest)) is .Ok(prior) { deck.save(move prior) }
+    }
+    deck.serial += 1
+    let panel = ChangePanel { root: seat.root.clone(), slot: deck.serial }
+    let tab = ReviewTab { seat: move seat, panel: move panel, touched: now }
+    tab.restore(mut deck.saved)
+    deck.tabs.push(move tab)
+    true
+}
+
+priv fn ReviewDeck.present(mut deck: ReviewDeck, move active: Option<ReviewSeat>, move peer: Option<ReviewSeat>, now: u64) -> bool {
+    deck.displaying = active is .Some || peer is .Some
+    for i in 0..deck.tabs.len() {
+        if !deck.tabs[i].visible { continue }
+        if active is .Some(a) && deck.tabs[i].seat.matches(a) { continue }
+        if peer is .Some(b) && deck.tabs[i].seat.matches(b) { continue }
+        deck.tabs[i].visible = false
+        deck.tabs[i].after_poll = .None
+        if deck.pending is .Some(read) && read.slot == deck.tabs[i].panel.slot {
+            deck.tabs[i].reload()
+        }
+    }
+    let changed = false
+    if active is .Some(a) { changed = deck.open(move a, now) }
+    if peer is .Some(b) && deck.open(move b, now) { changed = true }
+    changed
+}
+
+fn change_tab_action(mut s: State, slot: u64, root: str, move action: ChangeAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || s.closing is .Some { return }
+    let .Some(seat) = review_seat(s, true) else { return }
+    if root != seat.root { return }
+    let .Some(i) = s.reviews.index(seat) else { return }
+    if s.reviews.tabs[i].panel.slot != slot || !s.reviews.tabs[i].visible { return }
+    let polling = s.reviews.pending is .Some(r) && r.poll && r.slot == slot && r.sequence == s.reviews.tabs[i].sequence
+    s.reviews.tabs[i].handle(move action, polling, mut cmds)
+}
+
+priv fn ReviewTab.handle(mut tab: ReviewTab, move action: ChangeAction, polling: bool, mut cmds: ui.Cmds<Msg>) {
+    if !(action is .Compare) && (tab.failed || tab.checking) { return }
+    if polling && (action is .File | .Base) {
+        tab.after_poll = .Some(move action)
+        return
+    }
+    if tab.failed && action is .Compare { mode } && mode == tab.panel.mode {
+        tab.explicit = .None
+        tab.restoring = false
+        tab.reload()
+        return
+    }
+    if action is .Compare { mode } {
+        tab.restoring = mode == "branch" && tab.explicit is .Some && (tab.panel.mode != "branch" || tab.panel.result is .None)
+    }
+    let route = tab.panel.apply(move action, !tab.request.is_empty(), mut cmds)
+    if !route.is_empty() { tab.load(move route) }
+}
+
+priv fn ReviewTab.poll_route(tab: ReviewTab) -> str {
+    let .Some(r) = tab.panel.result else { return "" }
+    "${tab.panel.prefix()}:${r.mode}:${tab.seat.root}:poll:${r.batch}:${r.index}:${r.page}"
+}
+
+priv fn ReviewTab.needs(tab: ReviewTab, now: u64, foreground: bool) -> bool {
+    tab.visible && (!tab.request.is_empty() || (tab.panel.result is .Some &&
+        (now >= tab.due && (tab.checking || (foreground && !tab.panel.picking && !tab.failed)))))
+}
+
+priv fn ReviewDeck.send(mut deck: ReviewDeck, requests: std.sync.Channel<str>, now: u64, foreground: bool) {
+    for priority in [true, false] {
+        for i in 0..deck.tabs.len() {
+            let t = deck.tabs[i]
+            if !t.needs(now, foreground) || priority != (!t.request.is_empty() || t.checking) { continue }
+            let poll = t.request.is_empty()
+            let route = if poll { t.poll_route() } else { t.request.clone() }
+            if route.is_empty() { continue }
+            let read = ReviewRead { slot: t.panel.slot, sequence: t.sequence, poll, route: route.clone() }
+            if requests.try_send(move route) is .Ok { deck.pending = .Some(move read) }
+            return
+        }
+    }
+}
+
+priv fn current_poll(p: ChangePanel, r: GitReview) -> bool {
+    let .Some(before) = p.result else { return false }
+    if r.mode != before.mode { return false }
+    if !r.unchanged { return r.batch > before.batch && valid_change_page(r) }
+    r.batch == before.batch && r.index == before.index && r.page == before.page &&
+        r.rows.is_empty() && r.files.is_empty() && r.bases.is_empty()
+}
+
+priv fn remap_action(p: ChangePanel, r: GitReview, move action: ChangeAction) -> Option<ChangeAction> {
+    if r.unchanged { return .Some(move action) }
+    let .Some(old) = p.result else { return .None }
+    if action is .File { batch, index, page } && batch == old.batch && index < old.files.len() {
+        for i in 0..r.files.len() {
+            if r.files[i].path != old.files[index].path { continue }
+            let target = if i == r.index && page < r.pages { page } else { 0u64 }
+            return .Some(.File { batch: r.batch, index: i, page: target })
+        }
+    }
+    if action is .Base { batch, index } && batch == old.batch && index < old.bases.len() {
+        for i in 0..r.bases.len() {
+            if old.bases[index].name == r.bases[i].name && old.bases[index].remote == r.bases[i].remote {
+                return .Some(.Base { batch: r.batch, index: i })
+            }
+        }
+    }
+    .None
+}
+
+priv fn ReviewTab.finish(mut t: ReviewTab, read: ReviewRead, reply: Reply, now: u64) -> bool {
+    if !t.visible || read.sequence != t.sequence { return false }
+    let checking = t.checking
+    t.request = ""
+    t.checking = false
+    t.due = now + 2000
+    t.failed = true
+    let queued = std.mem.replace(mut t.after_poll, .None)
+    if !reply.ok || reply.route != read.route { return true }
+    let .Some(r) = reply.review else { return true }
+    if read.poll {
+        if !current_poll(t.panel, r) { return true }
+    } else if !t.panel.accepts(r) { return true }
+    if r.unchanged && r.unavailable && checking {
+        t.checking = true
+        t.due = now + 2000
+        return false
+    }
+    t.failed = false
+    let next: Option<ChangeAction> = if queued is .Some(a) { remap_action(t.panel, r, move a) } else { .None }
+    if !r.unchanged {
+        if t.restore_base(r) { return true }
+        if read.poll { t.panel.viewed = updated_fingerprints(t.panel.viewed, r) }
+        t.panel.batch = r.batch
+        t.panel.index = r.index
+        t.panel.page = r.page
+        if r.bases.is_empty() { t.panel.picking = false }
+        t.panel.result = .Some(r.clone())
+    }
+    if next is .Some(action) {
+        let cmds = ui.Cmds.new<Msg>()
+        t.handle(move action, false, mut cmds)
+        return true
+    }
+    checking || !r.unchanged
+}
+
+fn review_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64, visible: bool) -> bool {
+    let active = if visible { review_seat(s, true) } else { Option<ReviewSeat>.None }
+    let peer = if visible && s.split is .Some(pair) && pair.peer.wanted.starts_with("changes:") {
+        review_seat(s, false)
+    } else { Option<ReviewSeat>.None }
+    let changed = s.reviews.present(move active, move peer, now)
+    if s.reviews.pending is .Some {
+        let .Ok(reply) = replies.try_recv() else { return changed }
+        let .Some(read) = std.mem.replace(mut s.reviews.pending, .None) else { return changed }
+        for i in 0..s.reviews.tabs.len() {
+            if s.reviews.tabs[i].panel.slot != read.slot { continue }
+            if s.reviews.tabs[i].finish(read, reply, now) { changed = true }
+            break
+        }
+    }
+    if s.reviews.displaying && background_available(s) {
+        s.reviews.send(requests, now, s.pulse.active)
+    }
+    changed
+}

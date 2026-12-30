@@ -2,15 +2,185 @@ import { diff, isDeepStrictEqual } from "node:util"
 
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { projectDetails } from "./details.mjs"
-import { branchComparison, selectBase } from "./review-bases.mjs"
+import { branchComparison, verifyBase } from "./review-bases.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
+const tabLimit = 8
+const interrupted = Symbol("interrupted")
 const routePattern =
-  /^review:(uncommitted|unstaged|staged|branch|lastTurn):(tree:\d{1,4})(?::([1-9]\d{0,14}):(0|[1-9]\d{0,2}):(0|[1-9]\d{0,4}))?$/
+  /^review:(?:tab:([1-9]\d{0,14}):)?(uncommitted|unstaged|staged|branch|lastTurn):(tree:\d{1,4})(?::(poll:)?([1-9]\d{0,14}):(0|[1-9]\d{0,2}):(0|[1-9]\d{0,4}))?$/
+const selectBase =
+  /^review:(?:tab:([1-9]\d{0,14}):)?branch:(tree:\d{1,4}):base:([1-9]\d{0,14}):(0|[1-9]\d{0,3})$/
 const pair = /^(?:[0-9a-f]{40}\.\.[0-9a-f]{40}|[0-9a-f]{64}\.\.[0-9a-f]{64})$/
 
 export function reviewRoute(route) {
-  return routePattern.test(route) || selectBase.test(route)
+  return parseRoute(route) !== undefined
+}
+
+export function gitReview(inspector, info, get) {
+  const tabs = new Map()
+  const pending = new Map()
+  let panel
+  let batch = 0
+
+  return async (route) => {
+    const request = parseRoute(route)
+    check(request)
+    const { tab } = request
+    let saved = panel
+    if (tab) saved = tabs.get(tab)
+    validateRequest(request, saved)
+
+    pending.set(tab, request)
+    try {
+      const { snapshot, review } = await read(request, saved)
+      current(request)
+      if (tab) remember(tab, snapshot)
+      else panel = snapshot
+      return { route, ok: true, review }
+    } finally {
+      if (pending.get(tab) === request) pending.delete(tab)
+    }
+  }
+
+  function current(request) {
+    check(pending.get(request.tab) === request)
+  }
+
+  function remember(tab, snapshot) {
+    tabs.delete(tab)
+    tabs.set(tab, snapshot)
+    if (tabs.size <= tabLimit) return
+
+    const oldest = tabs.keys().next().value
+    tabs.delete(oldest)
+    pending.delete(oldest)
+  }
+
+  async function read(request, saved) {
+    const { kind, mode } = request
+    const start = await scope(request, kind === "page" ? saved.scope : undefined)
+    current(request)
+    if (kind === "page") return show(saved, request.index, request.page)
+    if (request.batch) check(sameCheckout(saved.scope, start))
+
+    const selected = selectedBase(request, saved, start)
+    const previous = kind === "poll" ? saved : undefined
+    const options = await branches(request, start, selected, previous)
+    current(request)
+    if (options === interrupted) return unavailable(request, start, previous)
+
+    const path = comparisonPath(start.path, mode, options, previous)
+    const result = await gitRequest(request, path)
+    await scope(request, start)
+    current(request)
+
+    if (result === interrupted) {
+      check(sameComparison(previous, start, options))
+      return unavailable(request, start, previous)
+    }
+
+    if (result) verifyBase(options, result, request.tab)
+    if (result?.unchanged === true) {
+      validateUnchanged(result, previous, mode)
+      if (sameComparison(previous, start, options)) return unchanged(previous, request)
+      const header = { ...previous.header, batch: ++batch, base: result.base ?? "" }
+      const refreshed = createSnapshot(header, start, selected, options, previous)
+      const { index, page, view } = previous
+      return show({ ...refreshed, index, view }, index, page)
+    }
+    const header = comparisonHeader(mode, ++batch, start, options, result)
+    const next = createSnapshot(header, start, selected, options, result)
+    return restoreSelection(next, previous)
+  }
+
+  async function unavailable(request, start, previous) {
+    check(isDeepStrictEqual(previous.scope, start))
+    const verified = await branches(request, start, previous.selected, previous)
+    check(verified !== interrupted && sameComparison(previous, start, verified))
+    return unchanged(previous, request, true)
+  }
+
+  async function branches(request, start, selected, previous) {
+    if (request.mode !== "branch") return undefined
+    const path = "fs/git/refs?" + new URLSearchParams({ path: start.path })
+    const refs = await gitRequest(request, path)
+    await scope(request, start)
+    current(request)
+    if (refs === interrupted) return interrupted
+    return branchComparison(refs, start, {
+      tab: request.tab,
+      choosing: request.kind === "base",
+      selected,
+      previous
+    })
+  }
+
+  async function gitRequest(request, path) {
+    let result
+    try {
+      result = await get(path)
+    } catch (error) {
+      if (error instanceof SyntaxError || error?.name === "AbortError") throw error
+      if (!request.tab && request.mode === "branch" && request.kind === "load") return undefined
+      if (request.kind === "poll" && transient(error)) return interrupted
+      throw error
+    }
+    check(result)
+    return result
+  }
+
+  async function scope(request, expected) {
+    current(request)
+    const listing = await get("navigation")
+    const { root } = request
+    const owner = inspector.owner(root, projectNavigation(info, listing).routes)
+    const checkout = unique(listing.checkouts).find((row) => row.id === owner.checkout)
+    const project = unique(listing.projects).find((row) => row.id === owner.project)
+    check(project && checkout && checkout.createdAt === owner.checkoutCreated)
+    check(typeof project.createdAt === "string")
+    projectDetails({ ...owner, projectCreated: project.createdAt }, listing)
+    const workspace = unique(listing.workspaces).find((row) => row.id === owner.workspace)
+    const path = checkout.path
+    const fallback = workspace.defaultCheckoutId === checkout.id ? workspace.git : undefined
+    const git = checkout.git ?? fallback
+    const location = project.locations?.find((row) => row.serverId === owner.server)
+    const observed = {
+      root,
+      path,
+      owner: {
+        ...owner,
+        projectCreated: project.createdAt,
+        location: location?.id,
+        locationCreated: location?.createdAt,
+        folder: location?.folderPath,
+        worktree: checkout.worktreeId,
+        defaultCheckout: workspace.defaultCheckoutId,
+        identity: checkoutIdentity(path)
+      },
+      head: [git?.branch, git?.detachedHead],
+      projectBase: structuredClone(project.worktreeBase)
+    }
+    if (expected) check(isDeepStrictEqual(observed, expected))
+    return observed
+  }
+}
+
+function parseRoute(route) {
+  if (typeof route !== "string") return undefined
+  const selection = selectBase.exec(route)
+  if (selection) {
+    const [, tab, root, batch, choice] = selection
+    return { tab, root, mode: "branch", kind: "base", batch: Number(batch), choice: Number(choice) }
+  }
+
+  const match = routePattern.exec(route)
+  if (!match) return undefined
+  const [, tab, mode, root, poll, batch, index, page] = match
+  if (!batch) return { tab, mode, root, kind: "load" }
+  if (poll && !tab) return undefined
+  const kind = poll ? "poll" : "page"
+  return { tab, mode, root, kind, batch: Number(batch), index: Number(index), page: Number(page) }
 }
 
 function check(ok) {
@@ -52,7 +222,8 @@ function validateFile(file, names) {
 function summary(result, mode, scope, batch) {
   check(result.mode === mode && result.repositoryRoot === scope.path)
   check(typeof result.revision === "string" && pair.test(result.revision))
-  check(!result.unchanged && typeof result.truncated === "boolean")
+  check(result.unchanged === undefined || result.unchanged === false)
+  check(typeof result.truncated === "boolean")
   check(Array.isArray(result.files) && result.files.length <= 300)
   const base = mode === "branch" ? filePath(result.base) : ""
   const names = new Set()
@@ -140,97 +311,115 @@ function render(file) {
   return { pages: paginate(rows), notice: "", added, removed }
 }
 
-export function gitReview(inspector, info, get) {
-  let latest
-  let batch = 0
+function validateRequest(request, saved) {
+  const { kind, batch, mode, root, index, page } = request
+  if (kind === "load") return
+  check(saved?.header.batch === batch && saved.header.mode === mode && saved.scope.root === root)
+  if (kind === "base") check(saved.header.bases?.[request.choice])
+  if (kind === "page") check(index < saved.files.length)
+  if (kind === "poll") check(saved.revision && index === saved.index && page === saved.page)
+}
 
-  async function scope(root) {
-    const listing = await get("navigation")
-    const owner = inspector.owner(root, projectNavigation(info, listing).routes)
-    projectDetails(owner, listing)
-    const checkout = unique(listing.checkouts).find((row) => row.id === owner.checkout)
-    const project = unique(listing.projects).find((row) => row.id === owner.project)
-    check(project && checkout && checkout.createdAt === owner.checkoutCreated)
-    const path = checkout.path
-    return {
-      root,
-      owner,
-      projectCreated: project.createdAt,
-      projectBase: project.worktreeBase,
-      path,
-      identity: checkoutIdentity(path)
-    }
-  }
+function selectedBase(request, saved, start) {
+  if (request.kind === "base") return saved.header.bases[request.choice]
+  if (!request.tab || !saved?.selected) return undefined
+  return sameCheckout(saved.scope, start) ? saved.selected : undefined
+}
 
-  return async (route) => {
-    const selection = selectBase.exec(route)
-    const match = selection ? [route, "branch", selection[1]] : routePattern.exec(route)
-    check(match)
-    const [, mode, root, token, file = "0", offset = "0"] = match
-    const index = Number(file)
-    const page = Number(offset)
-    if (!token) {
-      const old = latest
-      const selected = selection && old?.header.bases?.[Number(selection[3])]
-      if (selection)
-        check(selected && old.header.batch === Number(selection[2]) && old.scope.root === root)
-      latest = undefined
-      const serial = ++batch
-      const start = await scope(root)
-      if (selected) check(isDeepStrictEqual(old.scope, start))
-      const query = new URLSearchParams({ path: start.path, mode })
-      let choices
-      let result
-      if (mode === "branch") {
-        choices = await branchComparison(get, start, selected)
-        result = choices.result
-      } else {
-        result = await get("fs/git/diff?" + query)
-        check(result)
-      }
-      const header = result
-        ? summary(result, mode, start, serial)
-        : {
-            mode,
-            batch: serial,
-            files: [],
-            base: choices.base,
-            truncated: false,
-            unavailable: true
-          }
-      if (choices) {
-        header.bases = choices.choices
-        header.partial = choices.partial
-      }
-      const current = await scope(root)
-      check(serial === batch && isDeepStrictEqual(current, start))
-      latest = { header, scope: start, files: result?.files ?? [] }
-    } else {
-      const saved = latest
-      check(
-        saved?.header.batch === Number(token) &&
-          saved.header.mode === mode &&
-          saved.scope.root === root
-      )
-      check(index < saved.files.length && isDeepStrictEqual(await scope(root), saved.scope))
-      check(saved === latest)
-    }
-    if (latest.index !== index) {
-      latest.view = render(latest.files[index])
-      latest.index = index
-    }
-    const { pages, notice, added = 0, removed = 0 } = latest.view
-    check(page === 0 || page < pages.length)
-    const review = {
-      ...latest.header,
-      added,
-      removed,
-      index,
-      page,
-      pages: pages.length,
-      notice,
-      rows: pages[page] ?? []
-    }
-    return { route, ok: true, review }
+function sameCheckout(saved, start) {
+  return (
+    saved.root === start.root &&
+    saved.path === start.path &&
+    isDeepStrictEqual(saved.owner, start.owner)
+  )
+}
+
+function sameComparison(previous, scope, options) {
+  return (
+    isDeepStrictEqual(previous.scope, scope) &&
+    previous.currentBranch === options?.currentBranch &&
+    previous.defaultBase === options?.defaultBase
+  )
+}
+
+function transient(error) {
+  if (error?.status !== undefined) return [408, 429, 502, 503, 504].includes(error.status)
+  if (error?.name === "TimeoutError") return true
+  return [
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "EPIPE",
+    "UND_ERR_SOCKET",
+    "UND_ERR_CONNECT_TIMEOUT",
+    "UND_ERR_HEADERS_TIMEOUT",
+    "UND_ERR_BODY_TIMEOUT"
+  ].includes(error?.code ?? error?.cause?.code)
+}
+
+function comparisonPath(path, mode, options, previous) {
+  const query = new URLSearchParams({ path, mode })
+  if (options?.base) query.set("base", options.base)
+  if (previous) query.set("revision", previous.revision)
+  return "fs/git/diff?" + query
+}
+
+function validateUnchanged(result, previous, mode) {
+  check(previous && result.mode === mode && result.repositoryRoot === previous.scope.path)
+  check(result.revision === previous.revision && result.truncated === false)
+  check(Array.isArray(result.files) && result.files.length === 0)
+}
+
+function unchanged(previous, { mode, batch, index, page }, unavailable = false) {
+  const review = { mode, batch, index, page, unchanged: true }
+  if (unavailable) review.unavailable = true
+  return { snapshot: previous, review }
+}
+
+function comparisonHeader(mode, batch, scope, options, result) {
+  if (result) return summary(result, mode, scope, batch)
+  return { mode, batch, files: [], base: options.base, truncated: false, unavailable: true }
+}
+
+function createSnapshot(header, scope, selected, options, result) {
+  if (options) {
+    selected = options.override
+    header.base_override = Boolean(selected)
+    header.bases = options.choices
+    header.partial = options.partial
   }
+  return {
+    header,
+    scope,
+    selected,
+    files: result?.files ?? [],
+    revision: result?.revision,
+    currentBranch: options?.currentBranch,
+    defaultBase: options?.defaultBase
+  }
+}
+
+function restoreSelection(snapshot, previous) {
+  const path = previous?.files[previous.index]?.path
+  const index = snapshot.files.findIndex((file) => file.path === path)
+  if (index < 0) return show(snapshot, 0, 0)
+  return show(snapshot, index, previous.page, true)
+}
+
+function show(snapshot, index, page, restoring = false) {
+  let view = snapshot.view
+  if (snapshot.index !== index) view = render(snapshot.files[index])
+  const { pages, notice, added = 0, removed = 0 } = view
+  if (restoring && page >= pages.length) page = 0
+  check(page === 0 || page < pages.length)
+  const review = {
+    ...snapshot.header,
+    added,
+    removed,
+    index,
+    page,
+    pages: pages.length,
+    notice,
+    rows: pages[page] ?? []
+  }
+  return { snapshot: { ...snapshot, index, page, view }, review }
 }
