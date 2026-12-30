@@ -119,6 +119,7 @@ fn remove_document_tab(mut s: State, workspace: str, route: str, i: u64, j: u64,
     }
     forget_split(mut s.layouts, workspace, route)
     s.browser.forget(workspace, route)
+    forget_console(mut s, workspace, route)
     let closed = s.navigation.workspaces[i].tabs.remove(j) ?? Tab { id: "", title: "" }
     if remember { remember_pane(mut s.navigation.workspaces[i], closed, j, move beside) }
     if s.workspace != .Some(i) { return }

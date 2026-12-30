@@ -33,6 +33,7 @@ fn exit_choice(s: State, source: ExitSource) -> ExitChoice {
 priv fn hide_workspace(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) needs { ui.WindowHost, HtmlHost } {
     cancel_chat_preview(mut s)
     s.browser.reset()
+    s.consoles.suspend_at = 1
     HtmlHost.end_browser(window.host_handle())
     scene.invalidate()
     window.set_visible(false)

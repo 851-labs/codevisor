@@ -10,6 +10,8 @@ extern service HtmlHost {
     fn console_place(host: u64, visit: u64, geometry: [f32], mode: u64) -> u64 = "codevisor_console_place"
     fn console_take(host: u64, visit: u64, mut out: [u8]) -> u64 = "codevisor_console_take"
     fn console_feed(host: u64, visit: u64, data: [u8]) -> u64 = "codevisor_console_feed"
+    fn console_park(host: u64, visit: u64) = "codevisor_console_park"
+    fn console_drop(host: u64, visit: u64) = "codevisor_console_drop"
     fn console_stop(host: u64) = "codevisor_console_stop"
     fn browser(host: u64, visit: u64, launch: [u8], geometry: [f32], visible: u64) -> u64 = "codevisor_browser_place"
     fn closed_browser(host: u64) -> u64 = "codevisor_browser_closed"

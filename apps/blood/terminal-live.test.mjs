@@ -4,52 +4,19 @@ import { test } from "node:test"
 
 import { serveReader } from "./reader.mjs"
 import { worktreeRecord } from "./records.mjs"
-import { setup } from "./terminal-fixture.mjs"
-import { captureSocket } from "./terminal-socket-fixture.mjs"
-
-const route = "@terminal-live"
-const attach = "POST /v1/terminals"
-const initial = {
-  action: "open",
-  tab: "terminal:shell",
-  visit: 1,
-  serial: 1,
-  key: "",
-  cols: 80,
-  rows: 24,
-  focused: true,
-  input: ""
-}
-
-function poll(key, serial, changes = {}) {
-  return { ...initial, action: "poll", key, serial, ...changes }
-}
-
-function line(message) {
-  return route + ":" + JSON.stringify(message)
-}
-
-function base64(bytes) {
-  return Buffer.from(bytes).toString("base64")
-}
-
-function binary(seq, bytes, type = 1) {
-  const payload = Buffer.from(bytes)
-  const frame = new ArrayBuffer(9 + payload.length)
-  const header = new DataView(frame)
-  header.setUint8(0, type)
-  header.setBigUint64(1, BigInt(seq))
-  new Uint8Array(frame, 9).set(payload)
-  return frame
-}
-
-function frameTypes(frames) {
-  return frames.map((frame) => frame.type)
-}
-
-function inputs(frames) {
-  return frames.filter((frame) => frame.type === "input").map((frame) => frame.data)
-}
+import {
+  attach,
+  base64,
+  binary,
+  failure,
+  fixture,
+  frameTypes,
+  initial,
+  inputs,
+  line,
+  poll,
+  success
+} from "./terminal-live-fixture.mjs"
 
 async function exchange(client, ...messages) {
   const input = Readable.from(messages.map((message) => line(message) + "\n"))
@@ -67,52 +34,6 @@ async function exchange(client, ...messages) {
   assert.equal(lines.pop(), "")
   assert.equal(lines.length, messages.length)
   return lines.map((value) => JSON.parse(value))
-}
-
-function success(reply, request, { status = "ready", data = "", more = false } = {}) {
-  const { serial, visit } = request
-  const key = request.action === "open" ? reply.console?.key : request.key
-  assert.match(key, /\S/)
-  assert.deepEqual(reply, { route, ok: true, console: { serial, visit, key, status, more, data } })
-  return key
-}
-
-function failure(reply, request, status) {
-  if (reply.console === undefined) {
-    assert.deepEqual(reply, { route, ok: false })
-    return
-  }
-  const { serial, visit, key } = request
-  if (!status) assert.ok(["failed", "changed"].includes(reply.console.status))
-  assert.deepEqual(reply, {
-    route,
-    ok: false,
-    console: { serial, visit, key, status: status ?? reply.console.status, more: false, data: "" }
-  })
-}
-
-async function fixture(t, { before, onInput, ...options } = {}) {
-  const server = await setup(t, options)
-  const sockets = []
-  const frames = []
-  const capture = captureSocket(t, {
-    before(socket) {
-      sockets.push(socket)
-      before?.(socket, server)
-    },
-    sent(socket) {
-      const frame = capture.frames.at(-1)
-      if (frame.type === "ping") return socket.frame({ type: "pong", seq: 0, t: frame.t })
-      frames.push(frame)
-      if (frame.type === "input" && onInput) return onInput(socket, frame)
-      return socket.frame({ type: "ack", seq: 0, clientSeq: frame.clientSeq })
-    }
-  })
-  const send = (message) => server.client.open(line(message))
-  async function ready(message = initial) {
-    return success(await send(message), message)
-  }
-  return { ...server, send, ready, sockets, frames, urls: capture.urls, closed: capture.closed }
 }
 
 test("the reader attaches once and delivers replay, reset and raw output in wire order", async (t) => {

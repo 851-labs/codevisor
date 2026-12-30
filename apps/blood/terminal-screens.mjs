@@ -167,7 +167,9 @@ export function terminalScreens(context, get, write, connection) {
       await write("POST", "terminals", { sessionId, cwd, cols: 80, rows: 24, attachOnly: true })
     )
   }
-  const live = liveTerminal(connection, owners, verify, attach)
+  const live = liveTerminal(connection, owners, verify, attach, ({ action, tab, focused }) => {
+    if (focused || action === "open" || offer?.id === tab) offer = undefined
+  })
   const screen = (terminal) =>
     get("terminals/" + terminal + "/screen?format=text").then(terminalScreen)
 
@@ -195,10 +197,7 @@ export function terminalScreens(context, get, write, connection) {
     return { route, ok: reason === "sent", reason }
   }
   return async (route) => {
-    if (route.startsWith("@terminal-live:")) {
-      offer = undefined
-      return live(route)
-    }
+    if (route.startsWith("@terminal-live:")) return live(route)
     if (route.startsWith("@terminal-plan:") || route.startsWith("@terminal-create:")) {
       offer = undefined
       return start(route)

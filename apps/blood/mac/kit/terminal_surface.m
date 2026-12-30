@@ -92,10 +92,11 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (void)receiveBytes:(NSData *)data replay:(BOOL)replay {
-    [_terminal receiveBytes:data replay:replay];
+    [_terminal receiveBytes:data replay:replay || self.hiddenOrHasHiddenAncestor];
 }
 
 - (NSData *)takeInput:(NSUInteger)limit {
+    if (!self.acceptsFirstResponder) return [NSData data];
     return [_terminal takeInput:limit] ?: [NSData data];
 }
 
@@ -127,12 +128,12 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
     [self observeWindow:nil];
     [self updateVisibilityForResponder:NO];
     if (self.window.firstResponder == self) [self.window makeFirstResponder:nil];
-    [_keyboard reset];
+    [self resetInteraction];
     _keyboard = nil;
-    if (_tracking) [self removeTrackingArea:_tracking];
-    _tracking = nil;
+    [self stopTracking];
     [_terminal.canvas removeFromSuperview];
     [_terminal close];
+    _terminal = nil;
     [self.window invalidateCursorRectsForView:self];
 }
 
@@ -201,6 +202,27 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
     [self layoutTerminal];
 }
 
+- (void)setHidden:(BOOL)hidden {
+    if (self.hidden == hidden) return;
+    if (hidden) {
+        [super setHidden:YES];
+        [self resetInteraction];
+        [self stopTracking];
+        _lastInput = 0;
+        [_terminal takeInput:NSUIntegerMax];
+    } else {
+        [_terminal takeInput:NSUIntegerMax];
+        [super setHidden:NO];
+        [self updateTrackingAreas];
+    }
+    [self.window invalidateCursorRectsForView:self];
+}
+
+- (void)resetInteraction {
+    [self releaseButtons];
+    [_keyboard reset];
+}
+
 - (void)viewDidHide {
     [super viewDidHide];
     [self updateVisibilityForResponder:NO];
@@ -222,16 +244,18 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
     if (next == _visibility) return;
     BOOL lostFocus = _visibility == VisibilityFocused && !focused;
     _visibility = next;
-    if (lostFocus || !visible) {
-        [self releaseButtons];
-        [_keyboard reset];
-    }
+    if (lostFocus || !visible) [self resetInteraction];
     ghostty_surface_set_occlusion(_terminal.surface, visible);
     ghostty_surface_set_focus(_terminal.surface, focused);
 }
 
 - (BOOL)acceptsFirstResponder {
-    return !_closed && _terminal.surface != NULL;
+    return !_closed && _terminal.surface && self.window && !self.hiddenOrHasHiddenAncestor;
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+    if (!self.acceptsFirstResponder) return nil;
+    return [super hitTest:point];
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
@@ -253,42 +277,50 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    if (_tracking || !_terminal.surface || _closed) return;
+    if (_tracking || !self.acceptsFirstResponder) return;
     NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
         NSTrackingInVisibleRect | NSTrackingActiveAlways;
     _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil];
     [self addTrackingArea:_tracking];
 }
 
+- (void)stopTracking {
+    if (!_tracking) return;
+    [self removeTrackingArea:_tracking];
+    _tracking = nil;
+}
+
 - (void)resetCursorRects {
     [super resetCursorRects];
-    if (_terminal.surface) [self addCursorRect:self.visibleRect cursor:_terminal.cursor];
+    if (self.acceptsFirstResponder) [self addCursorRect:self.visibleRect cursor:_terminal.cursor];
 }
 
 - (void)mouseMoved:(NSEvent *)event {
-    if (!_terminal.surface) return;
+    if (!self.acceptsFirstResponder) return;
     NSPoint point = [_terminal.canvas convertPoint:event.locationInWindow fromView:nil];
     CGFloat y = NSMaxY(_terminal.canvas.bounds) - point.y;
     ghostty_surface_mouse_pos(_terminal.surface, point.x, y, BloodTerminalModifiers(event.modifierFlags));
 }
 
 - (void)mouseEntered:(NSEvent *)event {
+    if (!self.acceptsFirstResponder) return;
     _lastInput = NSProcessInfo.processInfo.systemUptime;
     [self mouseMoved:event];
 }
 
 - (void)mouseExited:(NSEvent *)event {
-    if (!_terminal.surface || _pressedButtons) return;
+    if (!self.acceptsFirstResponder || _pressedButtons) return;
     ghostty_surface_mouse_pos(_terminal.surface, -1, -1, BloodTerminalModifiers(event.modifierFlags));
 }
 
 - (void)button:(NSEvent *)event state:(ghostty_input_mouse_state_e)state {
+    if (!self.acceptsFirstResponder) return;
     NSInteger index = event.buttonNumber;
-    if (!_terminal.surface || index < 0 || index >= GHOSTTY_MOUSE_ELEVEN) return;
+    if (index < 0 || index >= GHOSTTY_MOUSE_ELEVEN) return;
     NSUInteger bit = 1UL << index;
     if (state == GHOSTTY_MOUSE_PRESS) {
         [self.window makeFirstResponder:self];
-        if (!_terminal.surface) return;
+        if (!self.acceptsFirstResponder) return;
         _pressedButtons |= bit;
     } else {
         if (!(_pressedButtons & bit)) return;
@@ -321,12 +353,13 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (void)mouseCancelled:(NSEvent *)event {
+    if (!self.acceptsFirstResponder) return;
     [self releaseButtons];
     [self mouseExited:event];
 }
 
 - (void)scrollWheel:(NSEvent *)event {
-    if (!_terminal.surface) return;
+    if (!self.acceptsFirstResponder) return;
     _lastInput = NSProcessInfo.processInfo.systemUptime;
     [self mouseMoved:event];
     BOOL precise = event.hasPreciseScrollingDeltas;
@@ -342,18 +375,18 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 
 - (BOOL)ownsKeyEvent:(NSEvent *)event {
     NSWindow *window = self.window;
-    return _terminal.surface && window.isKeyWindow && event.window == window &&
-        window.firstResponder == self && !self.hiddenOrHasHiddenAncestor;
+    return window.isKeyWindow && event.window == window && window.firstResponder == self;
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
-    if (event.type != NSEventTypeKeyDown || ![self ownsKeyEvent:event]) return NO;
+    if (!self.acceptsFirstResponder || event.type != NSEventTypeKeyDown || ![self ownsKeyEvent:event]) return NO;
     if (_host && !_keyboard.hasMarkedText && CodevisorPostPaneShortcut(_host, event)) return YES;
     _lastInput = NSProcessInfo.processInfo.systemUptime;
     return [_keyboard performKeyEquivalent:event];
 }
 
 - (void)keyDown:(NSEvent *)event {
+    if (!self.acceptsFirstResponder) return;
     if ([self ownsKeyEvent:event]) {
         if (_host && !_keyboard.hasMarkedText && CodevisorPostPaneShortcut(_host, event)) return;
         _lastInput = NSProcessInfo.processInfo.systemUptime;
@@ -363,11 +396,13 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (void)keyUp:(NSEvent *)event {
+    if (!self.acceptsFirstResponder) return;
     if ([self ownsKeyEvent:event]) [_keyboard keyUp:event];
     else [super keyUp:event];
 }
 
 - (void)flagsChanged:(NSEvent *)event {
+    if (!self.acceptsFirstResponder) return;
     if ([self ownsKeyEvent:event]) [_keyboard flagsChanged:event];
     [super flagsChanged:event];
 }
@@ -377,31 +412,38 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (void)insertText:(id)string replacementRange:(NSRange)range {
+    if (!self.acceptsFirstResponder) return;
     _lastInput = NSProcessInfo.processInfo.systemUptime;
     [_keyboard insertText:string replacementRange:range];
 }
 
 - (void)doCommandBySelector:(SEL)selector {
+    if (!self.acceptsFirstResponder) return;
     if (_keyboard.interpreting) [_keyboard doCommandBySelector:selector];
     else [super doCommandBySelector:selector];
 }
 
-- (void)setMarkedText:(id)string selectedRange:(NSRange)selection replacementRange:(NSRange)replacement {
-    [_keyboard setMarkedText:string selectedRange:selection replacementRange:replacement];
+- (BloodTerminalKeyboard *)inputKeyboard {
+    return self.acceptsFirstResponder ? _keyboard : nil;
 }
 
-- (void)unmarkText { [_keyboard unmarkText]; }
-- (BOOL)hasMarkedText { return _keyboard.hasMarkedText; }
-- (NSRange)markedRange { return _keyboard ? _keyboard.markedRange : NSMakeRange(NSNotFound, 0); }
-- (NSRange)selectedRange { return _keyboard ? _keyboard.selectedRange : NSMakeRange(NSNotFound, 0); }
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selection replacementRange:(NSRange)replacement {
+    [self.inputKeyboard setMarkedText:string selectedRange:selection replacementRange:replacement];
+}
+
+- (void)unmarkText { [self.inputKeyboard unmarkText]; }
+- (BOOL)hasMarkedText { return self.inputKeyboard.hasMarkedText; }
+- (NSRange)markedRange { return self.inputKeyboard ? _keyboard.markedRange : NSMakeRange(NSNotFound, 0); }
+- (NSRange)selectedRange { return self.inputKeyboard ? _keyboard.selectedRange : NSMakeRange(NSNotFound, 0); }
 - (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText { return @[]; }
 
 - (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actual {
-    return [_keyboard attributedSubstringForProposedRange:range actualRange:actual];
+    if (actual) *actual = NSMakeRange(NSNotFound, 0);
+    return [self.inputKeyboard attributedSubstringForProposedRange:range actualRange:actual];
 }
 
 - (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actual {
-    if (!_keyboard) {
+    if (!self.inputKeyboard) {
         if (actual) *actual = NSMakeRange(NSNotFound, 0);
         return NSZeroRect;
     }
@@ -409,6 +451,6 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (NSUInteger)characterIndexForPoint:(NSPoint)point {
-    return _keyboard ? [_keyboard characterIndexForPoint:point] : NSNotFound;
+    return self.inputKeyboard ? [_keyboard characterIndexForPoint:point] : NSNotFound;
 }
 @end

@@ -1,0 +1,190 @@
+namespace codevisor
+
+const MAX_CONSOLES: u64 = 8
+const CONSOLE_IDLE_MS: u64 = 10000
+const CONSOLE_FAIR_MS: u64 = 2000
+
+struct ConsoleSessions {
+    serial: u64 = 0
+    waiting: u64 = 0
+    suspend_at: u64 = 0
+    yield_to_front: bool = false
+    parked: Vec<ConsolePane> = []
+}
+
+priv fn ConsolePane.forget(mut p: ConsolePane, workspace: str, tab: str) {
+    if p.owner is .Some(owner) && workspace == owner.workspace && (tab.is_empty() || tab == p.tab) {
+        p.owner = .None
+        p.data = ""
+    }
+}
+
+fn forget_console(mut s: State, workspace: str, tab: str) {
+    s.console.forget(workspace, tab)
+    for i in 0..s.consoles.parked.len() { s.consoles.parked[i].forget(workspace, tab) }
+}
+
+fn console_authorized(s: State) -> bool {
+    s.console.enabled && !s.demonstration && !browsing(s) && s.settings.server.connected
+}
+
+fn ConsolePane.valid(p: ConsolePane, nav: Navigation) -> bool {
+    p.owner is .Some(owner) && owner.valid(nav)
+}
+
+fn ConsolePane.drop(mut pane: ConsolePane, host: u64) needs { HtmlHost } {
+    if !pane.attached { return }
+    HtmlHost.console_drop(host, pane.visit)
+    pane.attached = false
+    pane.focused = false
+}
+
+fn ConsolePane.feed(mut p: ConsolePane, host: u64) -> bool needs { HtmlHost } {
+    if p.data.is_empty() { return true }
+    let data = std.mem.replace(mut p.data, "")
+    if HtmlHost.console_feed(host, p.visit, std.bytes.of_str(data)) == 1 { return true }
+    p.drop(host)
+    let _ = p.fail()
+    false
+}
+
+fn park_console(mut s: State, host: u64) -> bool needs { HtmlHost } {
+    if !console_authorized(s) || !s.console.valid(s.navigation) || s.console.discarding || s.console.sending { return false }
+    if s.console.status == "unconfirmed" {
+        s.console.drop(host)
+    } else {
+        if !s.console.attached || (s.console.status != "ready" && s.console.status != "exited") { return false }
+        HtmlHost.console_park(host, s.console.visit)
+        s.console.focused = false
+        if !s.console.feed(host) { return false }
+        if s.console.sent_focus { s.console.due = 0 }
+    }
+    let previous = std.mem.replace(mut s.console, ConsolePane { enabled: true })
+    s.consoles.parked.push(move previous)
+    true
+}
+
+fn parked_console(s: State) -> Option<u64> {
+    let .Some(i) = s.workspace else { return .None }
+    if !console_wanted(s) { return .None }
+    let id = terminal_id(s)
+    for j in 0..s.consoles.parked.len() {
+        let page = s.consoles.parked[j]
+        if page.tab != id || (!page.attached && page.status != "unconfirmed") || !page.valid(s.navigation) { continue }
+        if page.owner is .Some(owner) && owner.workspace == s.navigation.workspaces[i].id { return .Some(j) }
+    }
+    .None
+}
+
+fn resume_console(mut s: State) -> bool {
+    if !s.console.tab.is_empty() { return false }
+    let .Some(j) = parked_console(s) else { return false }
+    let pane = s.consoles.parked.remove(j) catch { NotFound {} => return false }
+    pane.generation = s.generation
+    pane.due = 0
+    s.console = move pane
+    true
+}
+
+fn ConsoleSessions.full(pages: ConsoleSessions) -> bool {
+    let live = 0u64
+    for page in pages.parked {
+        if page.attached && page.status == "ready" && !page.discarding { live += 1 }
+    }
+    live >= MAX_CONSOLES
+}
+
+fn ConsoleSessions.make_room(mut pages: ConsoleSessions, host: u64) -> bool needs { HtmlHost } {
+    let used = 0u64
+    let oldest: Option<u64> = .None
+    for i in 0..pages.parked.len() {
+        let p = pages.parked[i]
+        if !p.attached { continue }
+        used += 1
+        if p.status == "exited" && oldest is .None { oldest = .Some(i) }
+    }
+    if used < MAX_CONSOLES { return true }
+    let .Some(i) = oldest else { return false }
+    pages.parked[i].drop(host)
+    let _ = pages.parked.remove(i) catch { NotFound {} => return false }
+    true
+}
+
+fn ConsoleSessions.suspended(mut pages: ConsoleSessions, now: u64, visible: bool) -> bool {
+    if visible { pages.suspend_at = 0; return false }
+    if pages.suspend_at == 0 { pages.suspend_at = now + CONSOLE_IDLE_MS }
+    if now < pages.suspend_at { return false }
+    for i in 0..pages.parked.len() {
+        if pages.parked[i].status == "ready" { pages.parked[i].discarding = true }
+    }
+    true
+}
+
+fn ConsoleSessions.poll(mut pages: ConsoleSessions, i: u64, requests: std.sync.Channel<str>, action: str) -> bool {
+    if !pages.parked[i].issue(requests, action, false, "") { return false }
+    pages.waiting = pages.parked[i].visit
+    true
+}
+
+fn retire_consoles(mut s: State, requests: std.sync.Channel<str>, host: u64) -> bool needs { HtmlHost } {
+    let i = s.consoles.parked.len()
+    if i == 0 { return false }
+    let allowed = console_authorized(s)
+    while i > 0 {
+        i -= 1
+        let p = s.consoles.parked[i]
+        if allowed && (p.attached || p.status == "unconfirmed") && p.valid(s.navigation) && !p.discarding { continue }
+        let close = p.status == "ready" || p.discarding
+        s.consoles.parked[i].drop(host)
+        if close {
+            if !can_background_read(s) { continue }
+            if s.consoles.poll(i, requests, "close") { s.terminal.pending = CONSOLE_ROUTE }
+            return true
+        }
+        let _ = s.consoles.parked.remove(i) catch { NotFound {} => return false }
+    }
+    false
+}
+
+fn poll_console(mut s: State, requests: std.sync.Channel<str>, now: u64) -> bool {
+    if s.consoles.parked.is_empty() || !can_background_read(s) { return false }
+    let next: Option<u64> = .None
+    let due = now
+    for i in 0..s.consoles.parked.len() {
+        let pane = s.consoles.parked[i]
+        if pane.attached && pane.status == "ready" && !pane.discarding && pane.due <= due {
+            next = .Some(i)
+            due = pane.due
+        }
+    }
+    let .Some(i) = next else { return false }
+    if !s.consoles.poll(i, requests, "poll") { return false }
+    s.consoles.yield_to_front = true
+    s.terminal.pending = CONSOLE_ROUTE
+    true
+}
+
+fn answer_parked(mut s: State, move reply: Reply, host: u64, now: u64) needs { HtmlHost } {
+    let visit = std.mem.replace(mut s.consoles.waiting, 0u64)
+    for i in 0..s.consoles.parked.len() {
+        if s.consoles.parked[i].visit != visit { continue }
+        if s.consoles.parked[i].status == "closing" {
+            let _ = s.consoles.parked.remove(i) catch { NotFound {} => return }
+            return
+        }
+        let _ = s.consoles.parked[i].accept(move reply, now)
+        if !console_authorized(s) || !s.consoles.parked[i].valid(s.navigation) {
+            s.consoles.parked[i].drop(host)
+            s.consoles.parked[i].data = ""
+            return
+        }
+        if s.consoles.parked[i].status == "failed" || s.consoles.parked[i].status == "unconfirmed" {
+            s.consoles.parked[i].drop(host)
+            return
+        }
+        if !s.consoles.parked[i].feed(host) { return }
+        let delay = if s.consoles.parked[i].due > now { 750u64 } else { 80u64 }
+        s.consoles.parked[i].due = now + delay
+        return
+    }
+}

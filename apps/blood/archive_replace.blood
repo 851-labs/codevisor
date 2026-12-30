@@ -37,6 +37,7 @@ fn replace_archived_workspace(mut s: State, reply: Reply) -> bool {
     let active = s.workspace == .Some(i)
     let selected: Option<u64> = if active { next_archive_tab(s, row) } else { .None }
     s.browser.forget(row.id, "")
+    forget_console(mut s, row.id, "")
     forget_split(mut s.layouts, row.id, "")
     if active { s.workspace = .None }
     else if s.workspace is .Some(current) && current > i { s.workspace = .Some(current - 1) }

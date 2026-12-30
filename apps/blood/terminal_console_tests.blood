@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn TerminalTest.console_tick(mut t: TerminalTest, now: u64 = 1, visible: bool = true) -> bool needs { HtmlHost } {
+fn TerminalTest.console_tick(mut t: TerminalTest, now: u64 = 1, visible: bool = true) -> bool needs { HtmlHost } {
     let buffer = std.buf.filled<u8>(64, 0u8)
     let out = std.buf.slice_mut<u8>(mut buffer, 0, 64)
     let changed = console_step(mut t.app.state, t.requests, t.replies, now, visible, 0, mut out)
@@ -8,7 +8,7 @@ priv fn TerminalTest.console_tick(mut t: TerminalTest, now: u64 = 1, visible: bo
     changed
 }
 
-priv fn TerminalTest.activate(mut t: TerminalTest) needs { HtmlHost } {
+fn TerminalTest.activate(mut t: TerminalTest) needs { HtmlHost } {
     t.app.state.console.enabled = true
     t.app.scene.invalidate()
     t.app.redraw()
@@ -22,7 +22,7 @@ priv fn TerminalTest.activate(mut t: TerminalTest) needs { HtmlHost } {
     assert t.requests.try_recv() is .Err
 }
 
-priv fn TerminalTest.answer_console(mut t: TerminalTest, serial: u64 = 1, status: str = "ready",
+fn TerminalTest.answer_console(mut t: TerminalTest, serial: u64 = 1, status: str = "ready",
     visit: u64 = 1, key: str = "unique", data: str = "", more: bool = false) {
     let frame = ConsoleReply { visit, serial, key: key.clone(), status: status.clone(), data: data.clone(), more }
     assert t.replies.try_send(Reply { route: CONSOLE_ROUTE, ok: true, console: .Some(move frame) }) is .Ok
