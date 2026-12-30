@@ -39,6 +39,7 @@ fn thumbnail_index(tray: Attachments, route: str, key: str) -> Option<u64> {
 
 fn next_thumbnail(s: State) -> str {
     if s.bots || s.reader.pending || s.attachments.thumbnail_request is .Some { return "" }
+    if media_visible(s) && picture_key(s.files_panel.media.ready) { return s.files_panel.media.ready.clone() }
     let .Some(page) = s.reader.reply else { return "" }
     let keys = thumbnail_keys(s.reader)
     for key in keys {
@@ -83,6 +84,7 @@ fn retire_thumbnails(mut s: State) {
     while n > 0 {
         n -= 1
         let entry = s.attachments.thumbnails[n]
+        if media_texture(s, entry.route, entry.key) { continue }
         if entry.route == s.reader.wanted && keys.contains(entry.key) { continue }
         if s.split is .Some(pair) && entry.route == pair.peer.wanted && other.contains(entry.key) { continue }
         let old = s.attachments.thumbnails.remove(n) ?? ChatThumbnail { key: "" }
@@ -106,7 +108,8 @@ fn upload_thumbnails(mut tray: Attachments, mut window: ui.Window) -> bool needs
 fn drain_thumbnail(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
     let .Some(pending) = s.attachments.thumbnail_request else { return false }
     if tick && replies.try_recv() is .Ok(reply) {
-        let valid = !s.bots && s.reader.wanted == pending.route && thumbnail_keys(s.reader).contains(pending.key)
+        let valid = media_texture(s, pending.route, pending.key) ||
+            (!s.bots && s.reader.wanted == pending.route && thumbnail_keys(s.reader).contains(pending.key))
         let answered = reply.route == "${THUMBNAIL_REQUEST}${pending.key}" && reply.ok && valid_thumbnail(reply.picture)
         let .Some(item) = std.mem.replace(mut s.attachments.thumbnail_request, .None) else { return false }
         if valid {
@@ -124,7 +127,10 @@ fn request_thumbnail(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui
     let key = next_thumbnail(s)
     if key.is_empty() { return }
     if requests.try_send("${THUMBNAIL_REQUEST}${key}") is .Ok {
-        s.attachments.thumbnail_request = .Some(ChatThumbnail { route: s.reader.wanted.clone(), key: move key })
+        let media = key == s.files_panel.media.ready
+        let route = if media { "media:${s.files_panel.root}" } else { s.reader.wanted.clone() }
+        if media { s.files_panel.media.ready = "" }
+        s.attachments.thumbnail_request = .Some(ChatThumbnail { route: move route, key: move key })
         cmds.after(std.time.millis(16), .Poll)
     }
 }

@@ -19,7 +19,7 @@ fn preview_tile_open(s: State, key: str) -> Msg {
 }
 
 priv fn PreviewTile.current(tile: PreviewTile, s: State) -> bool {
-    if !s.demonstration || s.bots || s.menu != .Closed || !s.files_panel.visible || shown_section(s) != .Media { return false }
+    if (!s.demonstration && !media_visible(s)) || s.bots || s.menu != .Closed || !s.files_panel.visible || shown_section(s) != .Media { return false }
     if s.drawer != .Closed && s.drawer != .Inspector { return false }
     let .Some(i) = s.workspace else { return false }
     if i >= s.navigation.workspaces.len() || tile.workspace.is_empty() || tile.workspace != s.navigation.workspaces[i].id { return false }
@@ -28,22 +28,36 @@ priv fn PreviewTile.current(tile: PreviewTile, s: State) -> bool {
 }
 
 fn PreviewTile.unchanged(tile: PreviewTile, s: State) -> bool {
-    if !tile.current(s) || s.files_panel.gallery.len() != s.lightbox.items.len() { return false }
-    for i in 0..s.files_panel.gallery.len() {
-        let entry = s.files_panel.gallery[i]
+    if !tile.current(s) { return false }
+    let i = 0u64
+    for entry in s.files_panel.gallery {
+        if s.demonstration {
+            if entry.kind != "image" || entry.detail != "image/png" { return false }
+        } else {
+            if !entry.media_tile { return false }
+            if entry.kind != "image" || !entry.media_full { continue }
+        }
+        if i >= s.lightbox.items.len() { return false }
         let photo = s.lightbox.items[i]
-        if entry.id != photo.key || entry.title != photo.name || entry.kind != "image" || entry.detail != "image/png" { return false }
+        if entry.id != photo.key || entry.title != photo.name { return false }
+        i += 1
     }
-    true
+    i == s.lightbox.items.len()
 }
 
 fn inspector_pictures(s: State, tile: PreviewTile) -> Vec<GalleryItem> {
-    if !tile.current(s) || s.files_panel.gallery.len() > PREVIEW_MEDIA_LIMIT { return [] }
+    let limit = if s.demonstration { PREVIEW_MEDIA_LIMIT } else { MEDIA_LIMIT }
+    if !tile.current(s) || s.files_panel.gallery.len() > limit { return [] }
     let photos = Vec.new<GalleryItem>()
     let found = false
     for entry in s.files_panel.gallery {
-        if entry.kind != "image" || entry.detail != "image/png" || !sample_photo_id(entry.id) ||
-            entry.title != demo_filename(entry.id) { return [] }
+        if s.demonstration {
+            if entry.kind != "image" || entry.detail != "image/png" || !sample_photo_id(entry.id) ||
+                entry.title != demo_filename(entry.id) { return [] }
+        } else {
+            if !entry.media_tile || !picture_key(entry.id) { return [] }
+            if entry.kind != "image" || !entry.media_full { continue }
+        }
         for other in photos { if entry.id == other.key { return [] } }
         if entry.id == tile.key { found = true }
         photos.push(GalleryItem { key: entry.id.clone(), name: entry.title.clone(), delivered: true })

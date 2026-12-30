@@ -20,13 +20,19 @@ fn overview_clock_changed(s: State, before: i64) -> bool {
 
 fn overview_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
     replies: std.sync.Channel<Reply>, now: u64, visible: bool) {
-    if machine_stats_visible(s) {
+    if media_visible(s) {
+        if !prepare_media(mut s, scene, now, visible) { return }
+    } else if machine_stats_visible(s) {
         if !prepare_machine_stats(mut s, now, visible) { return }
     } else if usage_visible(s) {
         if !prepare_usage(mut s, now, visible) { return }
     } else if !prepare_overview(mut s, now, visible) { return }
     ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
         if !(msg is .Poll) { return on(mut state, move msg, move cmds) }
+        if !state.files_panel.media.ready.is_empty() {
+            request_thumbnail(mut state, requests, mut cmds)
+            return move cmds
+        }
         pump(mut state.files_panel.read, requests, replies, false, mut cmds)
         finish_files(mut state.files_panel)
         move cmds

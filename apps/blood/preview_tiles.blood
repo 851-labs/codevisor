@@ -6,16 +6,25 @@ priv const TILE_INSET: f32 = 10.0
 priv const TILE_RADIUS: f32 = 6.0
 priv const ALPINE_ASPECT: f32 = 192.0 / 120.0
 
+@derive(Copy) struct TileGrid { columns: u64, stride: f32 }
+
+fn tile_grid(width: f32) -> TileGrid {
+    let available = std.num.max(0.0f32, width - 2.0 * TILE_INSET)
+    let columns = std.num.max(1u64, ((available + TILE_GAP) / (TILE_MINIMUM + TILE_GAP)).to_u64())
+    TileGrid { columns, stride: (available + TILE_GAP) / columns.to_f32() }
+}
+
 fn preview_tiles(s: State, width: f32, mut v: ui.View<Msg>) {
     let entries = s.files_panel.gallery
     let available = width - 2.0 * TILE_INSET
     if entries.is_empty() || available <= 0.0 { return }
 
-    let columns = std.num.max(1u64, ((available + TILE_GAP) / (TILE_MINIMUM + TILE_GAP)).to_u64())
-    let stride = (available + TILE_GAP) / columns.to_f32()
+    let grid = tile_grid(width)
+    let columns = grid.columns
+    let stride = grid.stride
     let rows = (entries.len() + columns - 1) / columns
     let height = rows.to_f32() * stride - TILE_GAP
-    let port = ui.Box { h: .Fill, pad: ui.Insets.all(TILE_INSET) }
+    let port = ui.Box { h: .Fill, pad: ui.Insets.all(TILE_INSET), gap: if s.demonstration { 0.0 } else { 10.0 } }
     v.scroll(preview_tiles_key(s), port) { mut v =>
         v.stack("tiles", ui.Box { h: .Fixed(height) }) { mut v =>
             for i in 0..entries.len() {
@@ -25,7 +34,8 @@ fn preview_tiles(s: State, width: f32, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if s.files_panel.more {
+        if !s.demonstration { media_footer(s, mut v) }
+        else if s.files_panel.more {
             label(mut v, "limit", "Showing the latest ${PREVIEW_MEDIA_LIMIT} photos", 12.0, ui.FACE_REGULAR, s.colors.secondary)
         }
     }
@@ -47,6 +57,10 @@ priv fn preview_tile(s: State, entry: Tab, side: f32, mut v: ui.View<Msg>) {
         focus_for: v.scope_id().child("tile").child("button")
     })
     v.stack("tile", ui.Box.fixed(side, side).with_style(face)) { mut v =>
+        if !s.demonstration {
+            media_thumbnail(s, entry, side, mut v)
+            return
+        }
         let image = preview_tile_texture(s, entry.id)
         preview_tile_photo(s.colors, image, side, mut v)
         button_target(mut v, entry.title, preview_tile_open(s, entry.id))

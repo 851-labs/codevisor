@@ -3,7 +3,7 @@ function label(text) {
   return text.trim().toWellFormed()
 }
 
-function mediaEntry(item) {
+export function mediaEntry(item) {
   const file = item?.attachment
   const title = label(file?.name)
   const detail = label(file?.mimeType)

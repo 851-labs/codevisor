@@ -205,7 +205,9 @@ Choose **Harness** to see the saved context count for the current chat. **Load U
 
 Open **Machine** to check CPU and GPU history, memory, disk space, connection latency and uptime. Stats refresh every three seconds while visible, including in Read-Only. Collapse **Stats** to pause. Some machines don’t report GPU or disk usage.
 
-Media shows up to 60 file descriptions. Select Info again to refresh the workspace summary. Active local bot conversations and threads also show summaries and previews of media and link origins. Files is available from regular chats and file tabs.
+Open **Media** to browse image and video thumbnails from workspace chats. Choose **Load More Media** for older items. Select a supported image to view the original, use the left and right arrow keys to move between images, and press Escape to return. The viewer supports PNG, JPEG, GIF and WebP files up to 32 MB. Blood checks that each attachment is still part of a visible chat before opening it. Some earlier attachments and unsupported formats may be unavailable.
+
+Select Info again to refresh the workspace summary. Active local bot conversations and threads also show summaries and previews of media and link origins. Files is available from regular chats and file tabs.
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
 

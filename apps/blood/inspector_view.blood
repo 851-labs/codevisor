@@ -14,7 +14,8 @@ fn files_panel(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>, travel: 
             .Files => file_list(s, width, drawer, mut v)
             .Info => workspace_details(s, width, mut v)
             .Media | .Links => {
-                if s.demonstration && !s.bots && s.files_panel.section == .Media && !s.files_panel.gallery.is_empty() {
+                if !s.bots && s.files_panel.section == .Media && !s.files_panel.gallery.is_empty() &&
+                    (s.demonstration || s.files_panel.gallery[0].media_tile) {
                     preview_tiles(s, width, mut v)
                 } else { gallery(s, width, mut v) }
             }

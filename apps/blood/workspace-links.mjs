@@ -1,11 +1,9 @@
 import { hash, randomUUID } from "node:crypto"
-import { isDeepStrictEqual } from "node:util"
 
-import { publicSource } from "./conversation-visibility.mjs"
 import { linkEntry } from "./gallery.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
-import { projectNavigation, unique } from "./workspaces.mjs"
+import { gallerySnapshot, publicRow } from "./workspace-gallery.mjs"
 
 const links = /^links:(tree:\d{1,4})$/
 const action =
@@ -35,45 +33,8 @@ export function workspaceLinks({ info, navigation, routes, inspector }, get) {
     return { rows, count: data.links.length, next: data.nextBefore }
   }
 
-  async function snapshot(list) {
-    const nav = await get("navigation")
-    if (
-      list !== sheet ||
-      nav.deleted !== undefined ||
-      !Number.isSafeInteger(nav.eventCursor) ||
-      nav.eventCursor < list.cursor ||
-      !publicRow(nav) ||
-      !local(info, nav)
-    )
-      throw new Error("Stale links")
-    const fresh = projectNavigation(info, nav)
-    for (const scope of [fresh.routes, routes]) {
-      if (!isDeepStrictEqual(inspector.owner(list.root, scope), list.owner))
-        throw new Error("Workspace changed")
-    }
-    const { workspace, project } = list.owner
-    const current = unique(nav.workspaces).find((row) => row.id === workspace)
-    if (
-      !publicRow(current) ||
-      !local(info, current) ||
-      current.projectId !== project ||
-      current.isArchived
-    )
-      throw new Error("Workspace unavailable")
-    list.cursor = nav.eventCursor
-    const sessions = new Map()
-    for (const row of unique(nav.sessions)) {
-      if (
-        row.workspaceId !== workspace ||
-        row.projectId !== project ||
-        !local(info, row) ||
-        row.isArchived
-      )
-        continue
-      const { origin: _origin, ...rest } = row
-      if (publicRow(rest) && timestamp(row.createdAt)) sessions.set(row.id, row.createdAt)
-    }
-    return sessions
+  function snapshot(list) {
+    return gallerySnapshot({ info, routes, inspector }, get, list, () => list === sheet)
   }
 
   async function read(route, list, cursor) {
@@ -161,30 +122,6 @@ export function workspaceLinks({ info, navigation, routes, inspector }, get) {
   }
 }
 
-function local(info, row) {
-  return (
-    (row.serverId === undefined || row.serverId === info.id) &&
-    (row.machineId === undefined || row.machineId === info.machineId)
-  )
-}
-
-function publicRow(row) {
-  return (
-    publicSource(row) &&
-    ![row, row.meta, row._meta, row.metadata].some(
-      (r) =>
-        r?.redacted ||
-        r?.isRedacted ||
-        r?.sensitive ||
-        r?.isSensitive ||
-        r?.stale ||
-        r?.isStale ||
-        r?.confidential ||
-        r?.isConfidential
-    )
-  )
-}
-
 function checkedLink(item, before, after) {
   if (
     !publicRow(item) ||
@@ -196,8 +133,8 @@ function checkedLink(item, before, after) {
     /[\p{Cc}\p{Cf}]/u.test(item.itemId)
   )
     return undefined
-  const created = before.get(item.sessionId)
-  if (!created || created !== after.get(item.sessionId)) return undefined
+  const created = before.get(item.sessionId)?.createdAt
+  if (!created || created !== after.get(item.sessionId)?.createdAt) return undefined
   const entry = linkEntry(item)
   if (
     !entry ||

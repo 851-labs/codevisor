@@ -1,0 +1,152 @@
+namespace codevisor
+
+const MEDIA_LIMIT: u64 = 2048
+const MEDIA_TEXTURES: u64 = 128
+
+struct MediaPanel {
+    next: str = ""
+    more: bool = false
+    retry: bool = false
+    poll: str = ""
+    tile: str = ""
+    ready: str = ""
+    failed: Vec<str> = []
+    due: u64 = 0
+    first: u64 = 0
+    last: u64 = 0
+}
+
+fn media_visible(s: State) -> bool {
+    let p = s.files_panel
+    if s.bots || s.demonstration || !s.settings.server.connected || !p.visible ||
+        p.section != .Media || !p.root.starts_with("tree:") || shown_section(s) != .Media { return false }
+    let .Some(i) = s.workspace else { return false }
+    i < s.navigation.workspaces.len() && !s.navigation.workspaces[i].archived && selected_root(s) == p.root
+}
+
+fn more_media(mut s: State, generation: u64, key: str) {
+    if !media_visible(s) || generation != s.generation || s.menu != .Closed || showing_picture(s) ||
+        s.drawer == .Sidebar || s.closing is .Some || !picture_key(key) || s.files_panel.media.next != key { return }
+    s.files_panel.media.more = true
+    s.files_panel.media.retry = false
+}
+
+fn media_footer(s: State, mut v: ui.View<Msg>) {
+    let p = s.files_panel
+    if !p.media.next.is_empty() {
+        let action = Msg.MoreMedia { generation: s.generation, key: p.media.next.clone() }
+        let title = if p.media.more { "Loading…" } else if p.media.retry { "Try Again" } else { "Load More Media" }
+        sheet_pill(s.colors, "next", title, 156.0, .Cancel, !p.media.more, move action, mut v)
+    }
+    if p.more { label(mut v, "notice", "Some media is unavailable", 11.0, ui.FACE_REGULAR, s.colors.secondary) }
+}
+
+priv fn valid_media(p: FilesPanel, reply: Reply) -> bool {
+    if !reply.ok || reply.entries.len() > 60 || reply.entries.len() + p.gallery.len() > MEDIA_LIMIT ||
+        (!reply.media_next.is_empty() && (!picture_key(reply.media_next) || reply.media_next == p.media.next)) { return false }
+    for i in 0..reply.entries.len() {
+        let row = reply.entries[i]
+        if !row.media_tile || !picture_key(row.id) || row.title.is_empty() || row.title.len() > 1024 { return false }
+        if row.kind == "image" {
+            if !row.detail.starts_with("image/") { return false }
+        } else if row.kind != "video" || !row.detail.starts_with("video/") || row.media_full ||
+            (row.media_duration is .Some(seconds) && seconds > 604800) { return false }
+        for j in 0..i { if row.id == reply.entries[j].id { return false } }
+        for previous in p.gallery { if row.id == previous.id { return false } }
+    }
+    true
+}
+
+fn receive_media(mut p: FilesPanel) {
+    let .Some(reply) = p.read.reply else { return }
+    if !p.visible || p.section != .Media || reply.route != p.read.wanted { return }
+    if reply.route.starts_with("@media-page:") && (p.media.poll.is_empty() || reply.route != "@media-page:${p.media.poll}") { return }
+    if reply.ok && reply.waiting && picture_key(reply.media_poll) &&
+        (p.media.poll.is_empty() || p.media.poll == reply.media_poll) {
+        p.media.poll = reply.media_poll.clone()
+        return
+    }
+    p.media.poll = ""
+    if !p.media.tile.is_empty() {
+        if reply.ok && !reply.waiting && reply.media_ready == p.media.tile {
+            p.media.ready = p.media.tile.clone()
+        } else if p.media.failed.len() < MEDIA_LIMIT {
+            p.media.failed.push(p.media.tile.clone())
+        }
+        p.media.tile = ""
+        return
+    }
+    if reply.waiting || !reply.media_ready.is_empty() || !valid_media(p, reply) {
+        p.failed = true
+        p.media.retry = p.media.more
+        p.media.more = false
+        return
+    }
+    for row in reply.entries { p.gallery.push(row.clone()) }
+    p.media.next = reply.media_next.clone()
+    p.media.more = false
+    p.media.retry = false
+    p.more = p.more || reply.truncated
+}
+
+fn media_texture(s: State, route: str, key: str) -> bool {
+    let p = s.files_panel
+    if !route.starts_with("media:") || route != "media:${p.root}" || !media_visible(s) { return false }
+    for i in p.media.first..std.num.min(p.media.last, p.gallery.len()) {
+        if p.gallery[i].media_tile && p.gallery[i].id == key { return true }
+    }
+    false
+}
+
+priv fn media_rows(mut s: State, scene: ui.Scene<Msg>) {
+    let id = tree_port("media:${s.files_panel.root}", s.drawer == .Inspector)
+    let .Some(port) = scene.rect_of(id) else { return }
+    let grid = tile_grid(port.w)
+    if port.h <= 0.0 || grid.stride <= 0.0 { return }
+    let offset = std.num.max(0.0f32, scene.scroll_of(id) - TILE_INSET)
+    let top = (offset / grid.stride).to_u64()
+    let first = if top == 0 { 0u64 } else { (top - 1) * grid.columns }
+    let count = std.num.min(MEDIA_TEXTURES, ((port.h / grid.stride).to_u64() + 4) * grid.columns)
+    let last = std.num.min(s.files_panel.gallery.len(), first + count)
+    if s.files_panel.media.first == first && s.files_panel.media.last == last { return }
+    s.files_panel.media.first = std.num.min(first, last)
+    s.files_panel.media.last = last
+    retire_thumbnails(mut s)
+}
+
+priv fn next_media_tile(s: State) -> str {
+    let p = s.files_panel
+    let route = "media:${p.root}"
+    for i in p.media.first..p.media.last {
+        let row = p.gallery[i]
+        if !row.media_tile || !picture_key(row.id) || p.media.failed.contains(row.id) { continue }
+        if thumbnail_index(s.attachments, route, row.id) is .None { return row.id.clone() }
+    }
+    ""
+}
+
+fn prepare_media(mut s: State, scene: ui.Scene<Msg>, now: u64, visible: bool) -> bool {
+    if !visible || !media_visible(s) || !idle_reader(s) || s.menu != .Closed || showing_picture(s) ||
+        !s.files_panel.read.wanted.is_empty() || !s.activity.read.wanted.is_empty() || s.reader.refresh ||
+        s.settings.server.dispatch || s.drawer == .Sidebar { return false }
+    media_rows(mut s, scene)
+    let p = s.files_panel.media
+    if !p.ready.is_empty() { return true }
+    if !p.poll.is_empty() {
+        if now < p.due { return false }
+        let request = "@media-page:${p.poll}"
+        s.files_panel.media.due = now + 32
+        want(mut s.files_panel, request)
+        return true
+    }
+    if p.more && picture_key(p.next) {
+        let request = "@media-more:${p.next}"
+        want(mut s.files_panel, request)
+        return true
+    }
+    let key = next_media_tile(s)
+    if key.is_empty() { return false }
+    s.files_panel.media.tile = key.clone()
+    want(mut s.files_panel, "@media-tile:${key}")
+    true
+}
