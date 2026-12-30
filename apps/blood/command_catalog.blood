@@ -8,6 +8,7 @@ namespace codevisor
     NewBot
     NewProject
     RefreshBots
+    BotArchive
     NewTab { placement: TabPlacement }
     Settings
     Updates
@@ -68,6 +69,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
     pin_command(s, mut items)
     rename_command(s, mut items)
     archive_command(s, mut items)
+    bot_archive_command(s, mut items)
     goal_command(s, mut items)
     mode_command(s, mut items)
     fork_command(s, mut items)

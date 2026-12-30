@@ -47,6 +47,7 @@ priv fn shortcut_groups() -> Vec<ShortcutGroup> {
             Shortcut { title: "Show/Hide Inspector", keys: INSPECTOR_KEYS, context: "In a local chat, file or active bot conversation" },
             Shortcut { title: "Command Palette…", keys: "⌘K", context: "Run commands and jump to workspaces, tabs or bots" },
             Shortcut { title: "Settings…", keys: SETTINGS_KEYS },
+            Shortcut { title: "Archive Bot", keys: "⇧⌘A", context: "Reviews archiving the selected bot and its agents in interactive mode" },
             Shortcut { title: "Reload Bots", keys: "⌘R", context: "Refreshes the bot list and the selected conversation" },
             Shortcut { title: "Close Bot Thread", keys: "⎋", context: "Returns to the main conversation in Bots" }
         ] },

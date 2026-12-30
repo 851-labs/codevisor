@@ -44,6 +44,11 @@ export function botSetup({ info, get, post, write, directory }) {
   }
 
   async function handle({ op, key, ...fields }) {
+    if (op === "archive") {
+      exact(fields, ["id", "name", "archived"])
+      if (!write || editor) fail()
+      return directory.archive({ key, ...fields }, write)
+    }
     if (op === "open") {
       exact(fields, [])
       if (key !== undefined || editor?.uncertain) fail()

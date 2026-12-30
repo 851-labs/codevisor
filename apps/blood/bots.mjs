@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
+import { validName } from "./bot-create.mjs"
 import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
 import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
@@ -138,6 +139,7 @@ export function botDirectory(info, get, delivery) {
       throw new Error("Unknown bot conversation")
     if (!isDeepStrictEqual(lastHistory?.owner, expected)) lastHistory = undefined
     const previous = lastHistory?.history
+    const prior = currentHome
     const home = { expected, threads: new Set() }
     currentHome = home
     await verify(expected)
@@ -164,6 +166,20 @@ export function botDirectory(info, get, delivery) {
       }
     }
     if (currentHome !== home) throw new Error("Superseded bot conversation")
+    const name = listing.bots.find((row) => row?.id === id)?.name
+    if (
+      delivery &&
+      validName(name) &&
+      listing.rows.some((row) => row.id === id && row.name === name)
+    ) {
+      const same =
+        prior?.verified &&
+        !prior.page &&
+        prior.expected === expected &&
+        prior.archive?.name === name
+      home.archive = same ? prior.archive : { name, key: randomUUID() }
+      reply.bot_archive = home.archive.key
+    }
     const history = latestBotPage(
       expected,
       rows,
@@ -175,6 +191,62 @@ export function botDirectory(info, get, delivery) {
     home.verified = true
     lastHistory = { owner: expected, history }
     return saveHistory(home, history)
+  }
+
+  async function archive({ key, id, name, archived }, write) {
+    const home = currentHome
+    if (
+      !home?.verified ||
+      home.page ||
+      !home.archive ||
+      home.expected.id !== id ||
+      home.archive.key !== key ||
+      home.archive.name !== name ||
+      archived !== (home.expected.state === "active")
+    )
+      throw new Error("Unavailable bot archive")
+    home.archive = undefined
+    const before = await verify(home.expected)
+    if (
+      currentHome !== home ||
+      home.page ||
+      before.bots.find((row) => row?.id === id)?.name !== name
+    )
+      throw new Error("Changed bot archive")
+    try {
+      const saved = await write("PATCH", "bots/" + encodeURIComponent(id), { isArchived: archived })
+      const expected = {
+        ...home.expected,
+        state: archived ? "archived" : "active",
+        archivedAt: saved.archivedAt ?? ""
+      }
+      if (
+        currentHome !== home ||
+        home.page ||
+        saved.id !== id ||
+        saved.name !== name ||
+        saved.isArchived !== archived ||
+        saved.serverId !== expected.server ||
+        saved.createdAt !== expected.botCreated ||
+        saved.projectId !== expected.project ||
+        saved.workspaceId !== expected.workspace ||
+        saved.sessionId !== expected.session ||
+        (archived ? !expected.archivedAt : saved.archivedAt != null)
+      )
+        throw new Error("Unexpected archive result")
+      const result = await created(expected, (fresh) => {
+        if (
+          currentHome !== home ||
+          home.page ||
+          fresh.bots.find((row) => row?.id === id)?.name !== name
+        )
+          throw new Error("Changed archived bot")
+        return fresh.routes.get(id)
+      })
+      return { key, archived, ...result }
+    } catch {
+      return { ok: false, reason: "unconfirmed" }
+    }
   }
 
   async function earlier(query) {
@@ -286,6 +358,7 @@ export function botDirectory(info, get, delivery) {
     load,
     choices,
     portraits,
+    archive,
     jump,
     created,
     conversation,

@@ -15,6 +15,7 @@ enum BotFormAction {
     Projects
     ReloadSession
     StartFork
+    ConfirmArchive
     TransferAgents { move_agents: bool }
     ConfirmFork { move_agents: bool }
     ReviewProject { token: str }
@@ -26,6 +27,7 @@ enum BotFormAction {
 }
 
 struct BotForm {
+    archive: Option<BotArchive> = .None
     editing: str = ""
     scope: str = ""
     original: Option<BotProfile> = .None
@@ -116,7 +118,9 @@ fn dismiss_bot_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
         close_bot_picker(mut s.bot_form, mut cmds)
         return
     }
+    let reload = s.bot_form.archive is .Some && s.bot_form.failed
     forget_bot_form(mut s)
+    if reload { bot_action(mut s, .Reload) }
     focus_survivor(mut s, mut cmds)
 }
 
@@ -189,6 +193,10 @@ fn bot_form_action(mut s: State, generation: u64, move action: BotFormAction, mu
     if s.menu != .BotEditor || generation != s.bot_form.generation || s.bot_form.saving { return }
     if action is .Cancel { dismiss_bot_form(mut s, mut cmds); return }
     if browsing(s) { return }
+    if s.bot_form.archive is .Some {
+        if action is .ConfirmArchive { confirm_bot_archive(mut s) }
+        return
+    }
     if s.bot_form.fork.review {
         bot_fork_action(mut s, action)
         return

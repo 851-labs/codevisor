@@ -15,6 +15,7 @@ fn bot_form_note(b: BotForm) -> str {
 
 fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     if browsing(s) { bot_form_unavailable(s, mut v); return }
+    if s.bot_form.archive is .Some(a) { bot_archive_view(s, a, mut v); return }
     if s.bot_form.projects.open { bot_project_view(s, mut v); return }
     if s.bot_form.fork.review { bot_fork_view(s, mut v); return }
     let b = s.bot_form
