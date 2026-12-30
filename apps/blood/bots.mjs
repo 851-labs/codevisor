@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { botEvents } from "./bot-events.mjs"
-import { botHistory } from "./bot-history.mjs"
+import { botRows } from "./bot-history.mjs"
+import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { readThread } from "./bot-thread.mjs"
 import { galleryPage } from "./gallery.mjs"
@@ -17,6 +18,7 @@ export function botDirectory(info, get, delivery) {
   let generation = 0
   let rosterDesigns = []
   let currentHome
+  let lastHistory
   let choiceGeneration = 0
   let offer
 
@@ -108,6 +110,8 @@ export function botDirectory(info, get, delivery) {
     routes = next.routes
     rosterDesigns = next.designs
     currentHome = undefined
+    if (lastHistory && !isDeepStrictEqual(lastHistory.owner, routes.get(lastHistory.owner.id)))
+      lastHistory = undefined
   }
 
   async function verify(expected) {
@@ -131,6 +135,8 @@ export function botDirectory(info, get, delivery) {
     const expected = routes.get(id)
     if (!validId(id) || !expected || !validId(expected.session))
       throw new Error("Unknown bot conversation")
+    if (!isDeepStrictEqual(lastHistory?.owner, expected)) lastHistory = undefined
+    const previous = lastHistory?.history
     const home = { expected, threads: new Set() }
     currentHome = home
     const fresh = await verify(expected)
@@ -141,7 +147,8 @@ export function botDirectory(info, get, delivery) {
       get(path + "/conversation?limit=32"),
       portrait(look).catch(() => undefined)
     ])
-    const reply = botHistory(expected, page, new Date(), botEvents(expected, context))
+    const rows = botRows(expected, page)
+    const reply = {}
     const listing = await verify(expected)
     const editor = editors.get(id)
     if (editor) {
@@ -157,10 +164,44 @@ export function botDirectory(info, get, delivery) {
       }
     }
     if (currentHome !== home) throw new Error("Superseded bot conversation")
-    for (const line of reply.lines) if (line.thread) home.threads.add(line.thread)
-    home.verified = true
     if (icon) reply.portrait = icon
-    return reply
+    const history = latestBotPage(
+      expected,
+      rows,
+      page,
+      botEvents(expected, context),
+      reply,
+      previous
+    )
+    home.verified = true
+    lastHistory = { owner: expected, history }
+    return saveHistory(home, history)
+  }
+
+  async function earlier(query) {
+    const parts = query.split(":")
+    const home = currentHome
+    const history = home?.history
+    if (
+      !history?.before ||
+      parts.length !== 4 ||
+      parts[0] !== "bot-history" ||
+      parts[1] !== "bot" ||
+      parts[2] !== home.expected.id ||
+      parts[3] !== history.before ||
+      home.page
+    )
+      throw new Error("Stale bot history")
+    const check = async () => {
+      await verify(home.expected)
+      if (currentHome !== home || home.history !== history || home.page)
+        throw new Error("Superseded bot history")
+    }
+    await check()
+    const result = await earlierBotPage(home.expected, history, get)
+    await check()
+    lastHistory = { owner: home.expected, history: result }
+    return saveHistory(home, result)
   }
 
   async function panel(route) {
@@ -249,6 +290,7 @@ export function botDirectory(info, get, delivery) {
     conversation,
     open,
     panel,
+    earlier,
     idleHome,
     editTarget
   }
@@ -273,4 +315,10 @@ function directoryEditors(routes, previous) {
     else editors.set(id, { route, token: randomUUID() })
   }
   return editors
+}
+
+function saveHistory(home, history) {
+  home.history = history
+  home.threads = new Set(history.reply.lines.flatMap((line) => (line.thread ? [line.thread] : [])))
+  return history.reply
 }

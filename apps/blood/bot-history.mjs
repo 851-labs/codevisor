@@ -3,27 +3,34 @@ import { projectTables } from "./markdown-table.mjs"
 import { validId } from "./records.mjs"
 
 export function botHistory(route, page, now = new Date(), events = []) {
-  verifyPage(route, page)
-  const messages = page.messages.toSorted((a, b) => a.sequence - b.sequence)
-  const projected = messages.map((message, index) => {
-    const row = projectLine(message)
-    const sent = new Date(message.createdAt)
-    if (!index || sent.getTime() - Date.parse(messages[index - 1].createdAt) > momentGap)
-      row.line.stamp = botStamp(sent, now)
-    return row
-  })
-  const lines = insertBotEvents(
-    events,
-    projected.map(({ line }) => line),
-    messages,
-    page.hasMore
-  )
-  const truncated = page.hasMore || projected.some((row) => row.clipped)
-
-  const reply = { route: "bot:" + route.id, ok: true, lines, following: page.working, truncated }
+  const rows = botRows(route, page)
+  const reply = botTimeline(route, rows, now, events, page.hasMore, page.working)
   if (Buffer.byteLength(JSON.stringify(reply)) + 1 >= readerLimit)
     throw new Error("Bot history exceeds the reader limit")
   return reply
+}
+
+export function botRows(route, page) {
+  verifyPage(route, page)
+  return page.messages
+    .toSorted((a, b) => a.sequence - b.sequence)
+    .map((message) => ({
+      sequence: message.sequence,
+      createdAt: message.createdAt,
+      ...projectLine(message)
+    }))
+}
+
+export function botTimeline(route, rows, now, events, hasMore, following) {
+  const messages = rows.map(({ line, createdAt }, index) => {
+    const sent = new Date(createdAt)
+    if (!index || sent.getTime() - Date.parse(rows[index - 1].createdAt) > momentGap)
+      return { ...line, stamp: botStamp(sent, now) }
+    return line
+  })
+  const lines = insertBotEvents(events, messages, rows, hasMore)
+  const truncated = hasMore || rows.some((row) => row.clipped)
+  return { route: "bot:" + route.id, ok: true, lines, following, truncated }
 }
 
 export const momentGap = 15 * 60 * 1000

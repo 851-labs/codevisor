@@ -382,3 +382,114 @@ test("archived conversations expose no active workspace details or media", async
     false
   )
 })
+
+function pagedBot() {
+  const state = fixture()
+  const { data } = state
+  const tail = data[route]
+  const row = tail.messages[0]
+  const message = (sequence, text = "Message " + sequence) => ({
+    ...row,
+    id: "msg-" + sequence,
+    sequence,
+    text
+  })
+  tail.messages = [message(5), message(4)]
+  tail.hasMore = true
+  const path = route + "&before=4"
+  const older = { messages: [message(3), message(2)], hasMore: true, working: false }
+  data[path] = older
+  data[route + "&before=2"] = { ...older, messages: [message(1)], hasMore: false }
+  data[events].eventCursor = 5
+  return { ...state, tail, older, path, message }
+}
+
+function earlier(page) {
+  return "bot-history:" + page.route + ":" + page.before
+}
+
+test("load earlier bot messages with single-use cursors and retain them when a reply arrives", async () => {
+  const { directory, tail, message, calls } = pagedBot()
+  await directory.load()
+  const newest = await directory.open("bot:echo")
+  const n = calls.length
+  assert.ok(newest.before)
+  await assert.rejects(directory.earlier(earlier(newest).replace("echo", "elsewhere")))
+  await assert.rejects(directory.earlier("bot-history:bot:echo:4"))
+  assert.equal(n, calls.length)
+  const middle = await directory.earlier(earlier(newest))
+  assert.equal(middle.history_request, newest.before)
+  assert.equal(middle.bot_scope, newest.bot_scope)
+  assert.equal(middle.cursor, 5)
+  assert.ok(middle.before && middle.before !== newest.before)
+  await assert.rejects(directory.earlier(earlier(newest)))
+  const all = await directory.earlier(earlier(middle))
+  assert.deepEqual(
+    all.lines.map((x) => x.text),
+    [1, 2, 3, 4, 5].map((x) => "Message " + x)
+  )
+  assert.equal(all.lines.filter((x) => x.stamp).length, 1)
+  assert.equal(all.truncated, false)
+  assert.equal(all.before, undefined)
+  tail.messages = [message(5), message(6)]
+  const refreshed = await directory.open("bot:echo")
+  assert.deepEqual(
+    refreshed.lines.map((x) => x.text),
+    [1, 2, 3, 4, 5, 6].map((x) => "Message " + x)
+  )
+  assert.equal(refreshed.before, undefined)
+  await directory.load()
+  await assert.rejects(directory.earlier(earlier(middle)))
+  const reopened = await directory.open("bot:echo")
+  assert.deepEqual(reopened.lines, refreshed.lines)
+  tail.messages = [message(10)]
+  const gap = await directory.open("bot:echo")
+  assert.deepEqual(
+    gap.lines.map((x) => x.text),
+    ["Message 10"]
+  )
+  assert.ok(gap.before)
+})
+
+test("earlier bot history refuses invalid boundaries and unverified messages without losing retry", async () => {
+  const { directory, older, message } = pagedBot()
+  await directory.load()
+  const newest = await directory.open("bot:echo")
+  for (const row of [
+    message(4),
+    message(1),
+    { ...message(2), sessionId: "other" },
+    { ...message(2), id: "MSG-5" },
+    message(2, "<codevisor-event secret>")
+  ]) {
+    older.messages = [row]
+    await assert.rejects(directory.earlier(earlier(newest)))
+  }
+  older.messages = [message(2, "Read [notes](private/file.md)")]
+  const result = await directory.earlier(earlier(newest))
+  assert.equal(result.lines[0].text, "Read notes")
+  assert.equal(result.lines.length, 3)
+  assert.equal(JSON.stringify(result).includes("private"), false)
+})
+
+test("earlier bot history checks the roster before and after paging", async () => {
+  for (const during of [false, true]) {
+    const { directory, navigation, calls, path, data, older } = pagedBot()
+    await directory.load()
+    const newest = await directory.open("bot:echo")
+    const replace = () => {
+      navigation.sessions[0].createdAt = "2026-05-01T00:00:00Z"
+    }
+    if (during)
+      data[path] = {
+        ...older,
+        get messages() {
+          replace()
+          return older.messages
+        }
+      }
+    else replace()
+    await assert.rejects(directory.earlier(earlier(newest)))
+    assert.equal(calls.includes(path), during)
+  }
+})

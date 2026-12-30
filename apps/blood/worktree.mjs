@@ -368,6 +368,7 @@ async function openClient(
     if (id === "@bot-portraits") return bots.portraits()
     if (id.startsWith("@bot-jump:")) return bots.jump(id.slice("@bot-jump:".length))
     if (id === "@bots") return bots.load()
+    if (id.startsWith("bot-history:")) return bots.earlier(id)
     if (id.startsWith("bot:")) return bots.open(id)
     if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)

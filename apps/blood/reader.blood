@@ -108,6 +108,8 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
             if !r.superseded && !r.raster && reply.route == r.target() &&
                 ((!reply.ok && reply.history_floor > 0) || (r.waiting_for_history() && (!reply.ok || reply.cursor < r.history_cursor))) {
                 r.wait_until_current(reply.history_floor)
+            } else if !r.superseded && !r.earlier.is_empty() && r.bot_home() {
+                r.receive_bot_page(move reply)
             } else if !r.superseded && !r.earlier.is_empty() && r.reply is .Some(loaded) && !loaded.history_key.is_empty() {
                 receive_earlier(mut r, move reply)
             } else if !r.superseded {
@@ -135,6 +137,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
         r.refresh = false
         let query = if r.raster { "@workspace-picture:${r.target()}" }
             else if r.earlier.is_empty() { r.target().to_owned() }
+            else if r.bot_home() { "bot-history:${r.target()}:${r.earlier}" }
             else if r.reply is .Some(page) && !page.history_key.is_empty() { "history:${r.target()}:${r.earlier}" }
             else { "${r.target()}:${r.earlier}" }
         r.pending = requests.try_send(move query) is .Ok
@@ -181,4 +184,26 @@ priv fn reconcile_ticket(mut r: Reader, reply: Reply) {
         page.can_steer = false
     }
     r.reply = .Some(move page)
+}
+
+priv fn Reader.bot_home(r: Reader) -> bool {
+    let route = r.target()
+    route.starts_with("bot:") && !route[4..].contains(":")
+}
+
+priv fn Reader.receive_bot_page(mut r: Reader, move reply: Reply) {
+    let cursor = std.mem.replace(mut r.earlier, "")
+    r.prepended = false
+    r.earlier_error = true
+    if !reply.ok || reply.route != r.target() || reply.history_request != cursor || reply.before == cursor { return }
+    let .Some(current) = r.reply else { return }
+    if !current.ok || current.route != reply.route || current.before != cursor || current.cursor != reply.cursor ||
+        current.bot_scope != reply.bot_scope || reply.lines.len() <= current.lines.len() { return }
+    let .Some(page) = std.mem.replace(mut r.reply, .None) else { return }
+    page.lines = move reply.lines
+    page.before = move reply.before
+    page.truncated = reply.truncated
+    r.reply = .Some(move page)
+    r.prepended = true
+    r.earlier_error = false
 }

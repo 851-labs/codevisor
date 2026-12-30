@@ -175,7 +175,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
     let clearance = history_clearance(reply, pending, s.bots)
     let padding = history_padding(s, reply.route, available, inset, clearance, v.height())
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(available), h: .Fill, pad: padding }) { mut v =>
-        if !reply.before.is_empty() && ((s.bots && !s.directory.thread.is_empty()) || !reply.history_key.is_empty()) {
+        if !reply.before.is_empty() && (s.bots || !reply.history_key.is_empty()) {
             thread_earlier(s, reply, mut v)
         }
         let follower = 1.0f32
