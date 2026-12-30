@@ -338,7 +338,7 @@ function workingSince(value) {
   return millis
 }
 
-function paneSummary(pane, server) {
+export function paneSummary(pane, server) {
   if (
     pane.providerId !== "codevisor" ||
     (pane.resourceServerId != null && pane.resourceServerId !== server)

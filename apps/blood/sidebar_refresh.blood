@@ -31,6 +31,8 @@ namespace codevisor
     attention: Option<AttentionChoice> = .None
     status: str = ""
     working_since_ms: i64 = 0
+    browser_disabled: bool = false
+    removed_browsers: Vec<str> = []
     added_tabs: Vec<Tab> = []
     tabs: Vec<TabMark> = []
 }
@@ -48,6 +50,7 @@ priv fn install_marks(mut w: Workspace, marks: WorkspaceMarks) -> bool {
         changed = true
     }
     if rename_projection(mut w, marks.name, marks.main_session_id) { changed = true }
+    if marks.browser_disabled && !w.browser_disabled { w.browser_disabled = true; changed = true }
     if w.home is .Some(home) && (home.mark != marks.home || home.attention != marks.attention) {
         let newest = home.clone()
         newest.mark = marks.home.clone()
@@ -56,12 +59,25 @@ priv fn install_marks(mut w: Workspace, marks: WorkspaceMarks) -> bool {
         changed = true
     }
     for i in 0..w.tabs.len() {
+        if disable_browser(mut w.tabs[i], marks.removed_browsers) { changed = true }
         if refresh_tab_mark(mut w.tabs[i], marks.tabs) { changed = true }
     }
     for i in 0..w.closed.len() {
+        let _ = disable_browser(mut w.closed[i].tab, marks.removed_browsers)
         let _ = refresh_tab_mark(mut w.closed[i].tab, marks.tabs)
     }
     changed
+}
+
+priv fn disable_browser(mut tab: Tab, removed: Vec<str>) -> bool {
+    if tab.kind != "browser" || tab.browser_disabled { return false }
+    for id in removed {
+        if tab.id == id {
+            tab.browser_disabled = true
+            return true
+        }
+    }
+    false
 }
 
 priv fn refresh_tab_mark(mut tab: Tab, marks: Vec<TabMark>) -> bool {
@@ -212,6 +228,10 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                 }
                 if !reply.unchanged {
                     changed = refresh_marks(mut s.navigation, reply.sidebar) || s.pulse.failed || changed
+                    if !s.browser.pages.is_empty() || s.browser.pending is .Some {
+                        let allowed = browser_access(s)
+                        s.browser.reconcile(s.navigation, allowed)
+                    }
                     s.pulse.failed = false
                     let added = sidebar_arrivals(mut s, reply)
                     changed = changed || added
@@ -225,7 +245,7 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             }
         }
     } else if now >= s.pulse.due &&
-            (sidebar_in_use(s) || watching_bots(s) || watching_attention(s) || notices_enabled(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) &&
+            (sidebar_in_use(s) || watching_bots(s) || watching_attention(s) || notices_enabled(s) || terminal_open(s) || !s.browser.pages.is_empty() || s.menu == .Rename || s.menu == .Commands) &&
             idle_reader(s) && s.command_bots.wanted.is_empty() && s.bot_link.jobs.is_empty() {
         s.pulse.requested_ms = s.navigation.observed_ms
         let route = if watching_bots(s) { "@sidebar:bots" } else { "@sidebar" }

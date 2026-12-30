@@ -17,6 +17,11 @@ priv fn browser_start(origin: str, link: str = "") -> str {
 }
 
 struct BrowserPane {
+    pages: Vec<BrowserVisit> = []
+    closing: Vec<u64> = []
+    pending: Option<PaneOwner> = .None
+    serial: u64 = 0
+    shown: u64 = 0
     visit: u64 = 0
     opening: str = ""
     link: str = ""
@@ -26,25 +31,31 @@ struct BrowserPane {
 }
 
 fn BrowserPane.dismiss(mut browser: BrowserPane) {
+    browser.attached = false
+    browser.pending = .None
     browser.opening = ""
     browser.link = ""
     browser.failed = false
 }
 
 fn can_start_browser(s: State) -> bool {
-    !s.bots && !s.demonstration && s.split is .None && !browsing(s) && s.navigation.browser_access &&
-        s.settings.server.connected && s.html.enabled
+    can_visit_browser(s) && s.browser.pages.len() < BROWSER_LIMIT
 }
 
-priv fn browser_id(s: State) -> view str from { s } {
-    if !can_start_browser(s) || !s.reader.wanted.is_empty() { return "" }
+priv fn can_visit_browser(s: State) -> bool {
+    if s.workspace is .Some(i) && (i >= s.navigation.workspaces.len() || s.navigation.workspaces[i].browser_disabled) { return false }
+    !s.bots && s.split is .None && browser_access(s)
+}
+
+fn browser_id(s: State) -> view str from { s } {
+    if !can_visit_browser(s) || !s.reader.wanted.is_empty() { return "" }
     let .Some(i) = s.workspace else { return "" }
     let .Some(j) = s.tab else { return "" }
     if i >= s.navigation.workspaces.len() { return "" }
     let w = s.navigation.workspaces[i]
     if w.archived || j >= w.tabs.len() { return "" }
     let tab = w.tabs[j]
-    if tab.kind != "browser" || tab.unsupported || !tab.id.starts_with("browser:") { return "" }
+    if tab.kind != "browser" || tab.browser_disabled || tab.unsupported || !tab.id.starts_with("browser:") { return "" }
     tab.id
 }
 
@@ -54,54 +65,84 @@ fn browser_open(s: State) -> bool {
 
 fn open_browser(mut s: State, generation: u64, tab: str) {
     if generation != s.generation || tab.is_empty() || tab != browser_id(s) || browser_open(s) || !html_preview_interactive(s) { return }
-    s.browser.visit += 1
+    resume_browser(mut s)
+    if browser_open(s) { return }
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    let owner = pane_owner(s.navigation, i, j)
+    if s.browser.pages.len() >= BROWSER_LIMIT || !owner.valid(s.navigation) {
+        s.browser.failed = true
+        return
+    }
+    s.browser.serial += 1
+    s.browser.visit = s.browser.serial
+    s.browser.pending = .Some(move owner)
     s.browser.opening = tab.clone()
     s.browser.generation = generation
     s.browser.failed = false
 }
 
 fn browser_entry(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) {
+    if tab.browser_disabled || (s.workspace is .Some(i) && i < s.navigation.workspaces.len() && s.navigation.workspaces[i].browser_disabled) {
+        question_text(mut v, "unavailable", "The saved browser or workspace has changed. Reconnect to see the latest tabs.", std.num.min(310.0, std.num.max(width - 40.0, 1.0)), 12.0, ui.FACE_REGULAR, s.colors.secondary)
+        return
+    }
     if tab.id != browser_id(s) { return }
-    let detail = if s.browser.failed { "The browser couldn’t open. Try again." }
+    let full = s.browser.pages.len() >= BROWSER_LIMIT
+    let detail = if full { "Close a browser tab to open another one." }
+        else if s.browser.failed { "The browser couldn’t open. Try again." }
         else if tab.detail.is_empty() { "Open a private browser and enter an address." }
         else { "Open the site’s home page in a private browser." }
     question_text(mut v, "privacy", detail, std.num.min(310.0, std.num.max(width - 40.0, 1.0)), 12.0, ui.FACE_REGULAR, s.colors.secondary)
     let msg = Msg.OpenBrowser { generation: s.generation, tab: tab.id.clone() }
-    sheet_pill(s.colors, "open", "Open Browser", 136.0, .Primary, true, move msg, mut v)
+    sheet_pill(s.colors, "open", "Open Browser", 136.0, .Primary, !full, move msg, mut v)
 }
 
 fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
-    if !s.browser.attached && s.browser.opening.is_empty() { return false }
+    if s.browser.pages.is_empty() && s.browser.closing.is_empty() && s.browser.opening.is_empty() { return false }
     let host = window.host_handle()
+    let opening = !s.browser.opening.is_empty()
+    let allowed = browser_access(s)
+    s.browser.reconcile(s.navigation, allowed)
+    s.browser.flush(host)
+    for _ in 0..BROWSER_LIMIT {
+        let closed = HtmlHost.closed_browser(host)
+        if closed == 0 { break }
+        s.browser.closed(closed)
+        s.browser.flush(host)
+    }
     if !browser_open(s) {
-        if s.browser.attached { HtmlHost.end_browser(host) }
-        s.browser.attached = false
-        s.browser.dismiss()
-        return false
+        s.browser.park(host)
+        return opening && s.browser.opening.is_empty()
     }
     let .Some(i) = s.workspace else { return false }
     let .Some(j) = s.tab else { return false }
     let .Some(slot) = scene.surface(BROWSER_SLOT) else {
-        HtmlHost.end_browser(host)
-        s.browser.attached = false
-        s.browser.dismiss()
-        return true
+        s.browser.park(host)
+        return false
+    }
+    if !slot.visible || !html_preview_interactive(s) {
+        s.browser.park(host)
+        return false
     }
     let r = slot.rect
     let c = ui.engine.clip_to(slot.clip, r)
     let k = window.ui_scale()
     let geometry: [f32; 8] = [r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, c.w * k, c.h * k]
-    let visible = if slot.visible && html_preview_interactive(s) { 1u64 } else { 0u64 }
     let launch = if s.browser.attached && s.browser.link.is_empty() { "" }
         else { browser_start(s.navigation.workspaces[i].tabs[j].detail, s.browser.link) }
     s.browser.link = ""
-    let status = HtmlHost.browser(host, s.browser.visit, std.bytes.of_str(launch), geometry, visible)
+    let status = HtmlHost.browser(host, s.browser.visit, std.bytes.of_str(launch), geometry, 1u64)
     if status == 1 {
-        s.browser.attached = true
+        s.browser.presented()
         return false
     }
-    HtmlHost.end_browser(host)
-    s.browser.attached = false
+    s.browser.park(host)
+    let visit = s.browser.visit
+    if s.browser.attached {
+        s.browser.forget(s.navigation.workspaces[i].id, s.navigation.workspaces[i].tabs[j].id)
+        s.browser.flush(host)
+    } else { HtmlHost.drop_browser(host, visit) }
     s.browser.dismiss()
     s.browser.failed = status != 2
     true

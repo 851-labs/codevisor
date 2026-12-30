@@ -12,6 +12,9 @@ extern service HtmlHost {
     fn console_feed(host: u64, visit: u64, data: [u8]) -> u64 = "codevisor_console_feed"
     fn console_stop(host: u64) = "codevisor_console_stop"
     fn browser(host: u64, visit: u64, launch: [u8], geometry: [f32], visible: u64) -> u64 = "codevisor_browser_place"
+    fn closed_browser(host: u64) -> u64 = "codevisor_browser_closed"
+    fn park_browser(host: u64, visit: u64) = "codevisor_browser_park"
+    fn drop_browser(host: u64, visit: u64) = "codevisor_browser_drop"
     fn end_browser(host: u64) = "codevisor_browser_stop"
     fn available() -> u64 = "codevisor_html_available"
     fn prepare(input: [u8], mut out: [u8]) -> u64 = "codevisor_prepare_html"
@@ -162,8 +165,8 @@ priv fn sync_html_page(mut page: HtmlPage, id: u32, sources: SourceShelf, source
 }
 
 fn sync_html(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
-    if !s.html.enabled { return false }
     let changed = sync_browser(mut s, window, scene)
+    if !s.html.enabled { return changed }
     if s.html.first.stamp is .None && s.html.second.stamp is .None && scene.surfaces().len() == 0 { return changed }
     let first = html_first(s, false)
     let mode = html_preview_mode(s)
