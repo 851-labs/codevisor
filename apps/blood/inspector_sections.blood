@@ -1,6 +1,14 @@
 namespace codevisor
 
 fn workspace_summary(s: State, width: f32, mut v: ui.View<Msg>) {
+    if machine_stats_visible(s) {
+        machine_stats_view(s, width, mut v)
+        return
+    }
+    if usage_visible(s) && s.reader.reply is .Some(chat) && (chat.token_usage is .Some || !chat.usage_key.is_empty()) {
+        usage_view(s, chat, width, mut v)
+        return
+    }
     v.col("overview", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
         if s.files_panel.section == .Machine {
             symbol(mut v, "symbol", s.navigation.symbol, 22.0, 26.0, s.colors.muted)

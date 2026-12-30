@@ -201,7 +201,11 @@ On an interactive Mac with Trash available, select files or folders in Files and
 
 Open Links in a connected workspace to see sites mentioned in its chats. Blood lists titles and origins without visiting the sites. Choose Load More Links for older results, up to 2,048 distinct addresses. Use Copy Link to copy a complete address, including any private query parameters. On an interactive Mac connection, select the title to open it in a private Blood tab, or choose the globe to use your default browser. Blood verifies the link again before each action. Returning to a private tab offers the site’s home page. Read-Only allows copying.
 
-Media shows up to 60 file descriptions. Use the arrow to reach Info, Harness and Machine for summaries of the workspace, active model and local machine. Select Info again to refresh its contents. Active local bot conversations and threads also show summaries and previews of media and link origins. Files is available from regular chats and file tabs.
+Choose **Harness** to see the saved context count for the current chat. **Load Usage** can contact your provider to check plan limits and show which parts of the chat use the most context. The markers on the meters show how much of each time window has elapsed. After a complete check, Blood refreshes every two minutes while the tab is visible. Switch tabs or close the inspector to stop. Read-Only uses saved counts only.
+
+Open **Machine** to check CPU and GPU history, memory, disk space, connection latency and uptime. Stats refresh every three seconds while visible, including in Read-Only. Collapse **Stats** to pause. Some machines don’t report GPU or disk usage.
+
+Media shows up to 60 file descriptions. Select Info again to refresh the workspace summary. Active local bot conversations and threads also show summaries and previews of media and link origins. Files is available from regular chats and file tabs.
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
 

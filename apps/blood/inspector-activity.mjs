@@ -1,16 +1,23 @@
 import { agentRelations } from "./inspector-agents.mjs"
+import { inspectorMetrics, usageRoute } from "./inspector-metrics.mjs"
 import { inspectorTasks } from "./inspector-tasks.mjs"
+import { machineSample } from "./machine-sample.mjs"
 
 const overview = /^@overview:([A-Za-z0-9_-]{1,128})$/
+const machine = /^@machine-stats:[1-9]\d{0,19}$/
 const action =
   /^@(task-output|end-task):([A-Za-z0-9_-]{1,128}):([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/
 
 export function inspectorRoute(line) {
-  return typeof line === "string" && (overview.test(line) || action.test(line))
+  return (
+    typeof line === "string" &&
+    (overview.test(line) || machine.test(line) || action.test(line) || !!usageRoute(line))
+  )
 }
 
 export function inspectorActivity({ info, routes }, get, post, verifyTab) {
   const tasks = inspectorTasks({ info, routes, get, post, verifyTab })
+  const metrics = inspectorMetrics({ info, routes, get, post, verifyTab })
   let inflight
 
   async function load(line, id) {
@@ -22,6 +29,17 @@ export function inspectorActivity({ info, routes }, get, post, verifyTab) {
   }
 
   async function request(line) {
+    if (machine.test(line)) {
+      let latency
+      const data = await get("machine/stats", AbortSignal.timeout(3000), undefined, (ms) => {
+        latency = ms
+      })
+      const sample = machineSample(data, latency)
+      if (!sample) return { route: line, ok: false }
+      return { route: line, ok: true, machine_stats: sample }
+    }
+    const usage = usageRoute(line)
+    if (usage) return metrics.load(line, usage)
     const chat = overview.exec(line)
     if (chat) return load(line, chat[1])
     const [, name, route, id] = action.exec(line)
@@ -32,9 +50,11 @@ export function inspectorActivity({ info, routes }, get, post, verifyTab) {
     return { route: line, ok: true, task_output: { output, status, truncated } }
   }
 
-  return function poll(route) {
+  function poll(route) {
     if (!inspectorRoute(route)) throw new Error("Invalid inspector request")
-    const owner = routes.get(overview.exec(route)?.[1] ?? action.exec(route)[2])
+    const owner = machine.test(route)
+      ? info
+      : routes.get(overview.exec(route)?.[1] ?? usageRoute(route)?.[1] ?? action.exec(route)[2])
     const pending = { route, ok: true, waiting: true }
     if (inflight) {
       if (!inflight.reply) return pending
@@ -58,4 +78,5 @@ export function inspectorActivity({ info, routes }, get, post, verifyTab) {
     )
     return pending
   }
+  return { poll, offer: metrics.offer }
 }

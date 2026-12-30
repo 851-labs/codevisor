@@ -1,0 +1,54 @@
+namespace codevisor
+
+@derive(Copy) struct UsagePace {
+    expected: f32
+    reserve: i64
+    lasts: bool
+    seconds: i64
+}
+
+fn usage_pace(window: UsageWindow, now: i64) -> Option<UsagePace> {
+    if now <= 0 || window.reset <= now || window.minutes <= 0.0 { return .None }
+    let duration = window.minutes * 60.0
+    let left = (window.reset - now).to_f32()
+    if left > duration { return .None }
+    let elapsed = duration - left
+    let expected = elapsed / duration * 100.0
+    if expected < 3.0 { return .None }
+    let used = std.num.clamp(window.percent, 0.0, 100.0)
+    let reserve = std.f32.round(expected - used).to_i64()
+    let lasts = used <= expected
+    let seconds = if lasts { 0i64 } else { ((100.0 - used) / (used / elapsed)).to_i64() }
+    .Some(UsagePace { expected, reserve, lasts, seconds })
+}
+
+priv fn usage_time(left: i64) -> str {
+    if left < 60 { return "in under a minute" }
+    if left < 3600 { return "in ${left / 60}m" }
+    if left < 86400 { return "in ${left / 3600}h ${left / 60 % 60}m" }
+    "in ${left / 86400}d ${left / 3600 % 24}h"
+}
+
+fn usage_caption(window: UsageWindow, now: i64) -> str {
+    if now <= 0 || window.reset == 0 { return "" }
+    if window.reset <= now { return "Resets soon" }
+    let reset = "Resets ${usage_time(window.reset - now)}"
+    let .Some(pace) = usage_pace(window, now) else { return move reset }
+    let amount = if pace.reserve > 0 { "${pace.reserve}% in reserve" }
+        else if pace.reserve < 0 { "${-pace.reserve}% in deficit" } else { "On pace" }
+    let duration = if pace.lasts { "Lasts until reset" } else if pace.seconds == 0 { "Runs out now" }
+        else { "Runs out ${usage_time(pace.seconds)}" }
+    "${amount} · ${duration}\n${reset}"
+}
+
+priv fn abbreviated_tokens(value: f32, unit: str) -> str {
+    let decimal = std.f32.round(value * 10.0).to_u64()
+    if decimal % 10 == 0 { return "${decimal / 10}${unit}" }
+    "${decimal / 10}.${decimal % 10}${unit}"
+}
+
+fn usage_tokens(value: f32) -> str {
+    if value >= 1000000.0 { return abbreviated_tokens(value / 1000000.0, "M") }
+    if value >= 1000.0 { return abbreviated_tokens(value / 1000.0, "k") }
+    abbreviated_tokens(std.num.max(value, 0.0), "")
+}

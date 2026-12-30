@@ -17,6 +17,8 @@ struct FilesPanel {
     harness: bool = false
     changes: ChangePanel = ChangePanel {}
     overview: OverviewPanel = OverviewPanel {}
+    usage: UsagePanel = UsagePanel {}
+    stats: MachineStatsPanel = MachineStatsPanel {}
     details: Option<WorkspaceDetails> = .None
     strip: Option<StripPosition> = .None
     press: Option<StripPress> = .None
@@ -60,6 +62,8 @@ fn want(mut p: FilesPanel, route: str) {
 
 fn sync_files(mut s: State) {
     clear_overview(mut s)
+    clear_usage(mut s.files_panel)
+    clear_machine_stats(mut s.files_panel)
     cancel_workspace_link(mut s.files_panel)
     let next = selected_root(s)
     let harness = inspector_chat(s) is .Some
@@ -82,7 +86,9 @@ fn sync_files(mut s: State) {
 }
 
 fn reload_files(mut p: FilesPanel) {
+    clear_machine_stats(mut p)
     if !p.visible || p.root.is_empty() { return }
+    clear_usage(mut p)
     p.links = WorkspaceLinkState {}
     if p.section == .Links { p.gallery = []; p.more = false }
     p.overview = OverviewPanel {}
@@ -100,6 +106,8 @@ fn reload_files(mut p: FilesPanel) {
 
 fn select_section(mut p: FilesPanel, section: Section) {
     if !p.visible { return }
+    clear_usage(mut p)
+    clear_machine_stats(mut p)
     p.overview = OverviewPanel {}
     p.section = section
     p.links = WorkspaceLinkState {}
@@ -120,6 +128,8 @@ fn sync_inspector(mut s: State) {
     s.files_panel.visible = visible
     if !visible {
         clear_overview(mut s)
+        clear_usage(mut s.files_panel)
+        clear_machine_stats(mut s.files_panel)
         s.files_panel.links = WorkspaceLinkState {}
         s.files_panel.press = .None
         s.files_panel.details = .None
@@ -179,6 +189,10 @@ fn finish_files(mut p: FilesPanel) {
     if p.visible {
         if overview_query(reply.route) {
             receive_overview(mut p.overview, reply)
+        } else if reply.route.starts_with("@usage:") {
+            receive_usage(mut p.usage, reply)
+        } else if reply.route.starts_with("@machine-stats:") {
+            receive_machine_stats(mut p.stats, reply)
         } else if reply.route.starts_with("@link-target:") || reply.route.starts_with("@links-more:") {
             receive_workspace_link(mut p)
         } else if reply.route.starts_with("review:") {

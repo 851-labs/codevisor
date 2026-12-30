@@ -1,0 +1,245 @@
+namespace codevisor
+
+priv const USAGE_OFFER: str = "3719ee95-79cf-43e8-800a-114ae0636595"
+
+priv fn usage_fixture(browse: bool = false) -> State {
+    let s = observed_chat()
+    s.navigation.connection = if browse { "read-only" } else { "interactive" }
+    s.navigation.observed_ms = 40000000
+    s.settings.server.connected = true
+    select_section(mut s.files_panel, .Harness)
+    let info = ContextUsage { total: 17900.0, limit: 200000.0 }
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, harness: "codex", model: "gpt-5.4", effort: "high",
+        usage_key: USAGE_OFFER, token_usage: .Some(move info) })
+    assert usage_visible(s)
+    move s
+}
+
+priv fn usage_example() -> HarnessMetrics {
+    let data = ContextUsage {
+        total: 24700.0, limit: 200000.0,
+        categories: [
+            ContextCount { name: "Messages", tokens: 24700.0 }
+            ContextCount { name: "Free space", tokens: 175300.0 }
+        ],
+        tools: [ContextTool { name: "mcp__codevisor__execute", server: "codevisor", tokens: 234.0, loaded: true }]
+    }
+    let account = UsageLimits {
+        plan: "pro", credits: "4.75",
+        windows: [
+            UsageWindow { name: "5-hour limit", percent: 78.0, minutes: 300.0, reset: 49000 }
+            UsageWindow { name: "Weekly limit", percent: 27.5 }
+        ]
+    }
+    HarnessMetrics { context: .Some(move data), limits: .Some(move account) }
+}
+
+priv fn usage_request(mut s: State) {
+    let action = overview_message(s, .Usage { key: USAGE_OFFER, command: .Load })
+    let _ = on(mut s, move action, ui.Cmds.new<Msg>())
+}
+
+priv fn usage_scene(browse: bool = false) -> SidebarTest {
+    let app = SidebarTest { state: usage_fixture(browse), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn usage_page_id() -> ui.Id {
+    content_id().child("inspector").child("harness:chat")
+}
+
+priv fn complete_usage(mut s: State) {
+    let route = s.files_panel.read.wanted.clone()
+    assert route.starts_with("@usage:chat:")
+    task_response(mut s, Reply { route, ok: true, metrics: .Some(usage_example()) })
+}
+
+test "inspector usage reads the provider only on an explicit click and preserves the active chat" {
+    let app = usage_scene()
+    assert !prepare_usage(mut app.state, 500, true)
+    let page = usage_page_id()
+    let summary = page.child("context").child("card").child("summary")
+    assert app.scene.rect_of(summary) is .Some
+    assert app.scene.rect_of(page.child("limits")) is .None
+    app.press(page.child("request").child("load"))
+    assert !prepare_usage(mut app.state, 500, false)
+    assert prepare_usage(mut app.state, 500, true)
+    let route = "@usage:chat:${USAGE_OFFER}:1"
+    assert app.state.files_panel.read.wanted == route
+    task_response(mut app.state, Reply { route, ok: true, waiting: true })
+    assert !prepare_usage(mut app.state, 549, true)
+    assert prepare_usage(mut app.state, 550, true)
+    complete_usage(mut app.state)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.state.reader.wanted == "chat" && app.state.files_panel.usage.query.is_empty()
+    let primary = page.child("limits").child("card").child("window:0")
+    let bar = app.rect(primary.child("bar").child("meter"))
+    let marker = app.rect(primary.child("bar").child("position").child("pace"))
+    assert bar.w > 200.0 && bar.h == 8.0 && marker.x + 1.0 == bar.x + bar.w * 0.5
+    assert app.rect(summary).y > bar.y
+    assert app.scene.rect_of(primary.child("reset")) is .Some
+}
+
+test "inspector usage disclosures leave the other card and selected chat intact" {
+    let app = usage_scene()
+    usage_request(mut app.state)
+    assert prepare_usage(mut app.state, 1, true)
+    complete_usage(mut app.state)
+    app.scene.invalidate()
+    app.redraw()
+    let limits = usage_page_id().child("limits")
+    let context = usage_page_id().child("context")
+    app.press(limits.child("header"))
+    assert app.scene.rect_of(limits.child("card")) is .None && app.scene.rect_of(context.child("card")) is .Some
+    app.press(context.child("card").child("header"))
+    assert app.scene.rect_of(context.child("card").child("tool:0")) is .Some
+    app.press(context.child("header"))
+    assert app.scene.rect_of(context.child("card")) is .None
+    app.press(limits.child("header"))
+    assert app.scene.rect_of(limits.child("card")) is .Some
+    assert app.state.reader.wanted == "chat" && app.state.files_panel.read.wanted.is_empty()
+}
+
+test "inspector usage shows recorded context without a provider action in read only mode" {
+    let app = usage_scene(true)
+    let page = usage_page_id()
+    assert app.scene.rect_of(page.child("context").child("card").child("meter")) is .Some
+    assert app.scene.rect_of(page.child("request")) is .None
+    usage_request(mut app.state)
+    assert app.state.usage_serial == 0 && !prepare_usage(mut app.state, 10, true)
+}
+
+test "inspector usage cancels queued reads on navigation, account changes and lost permission" {
+    for change in ["hide", "generation", "move", "switch", "read-only", "disconnect", "reload"] {
+        let s = usage_fixture()
+        usage_request(mut s)
+        assert !s.files_panel.usage.query.is_empty()
+        if change == "hide" { toggle_files(mut s) }
+        if change == "generation" { s.generation += 1 }
+        if change == "move" { request(mut s) }
+        if change == "switch" { s.reader.reply = .Some(Reply { ok: true, route: "chat", usage_key: "new" }) }
+        if change == "read-only" { s.navigation.connection = "read-only" }
+        if change == "disconnect" { s.settings.server.connected = false }
+        if change == "reload" { reload_files(mut s.files_panel) }
+        assert !prepare_usage(mut s, 10, true)
+        assert s.files_panel.usage.query.is_empty()
+    }
+}
+
+test "inspector usage coalesces repeated clicks, yields to a foreground read and ignores late replies" {
+    let s = usage_fixture()
+    usage_request(mut s)
+    usage_request(mut s)
+    assert s.usage_serial == 1
+    s.reader.pending = true
+    assert !prepare_usage(mut s, 100, true)
+    s.reader.pending = false
+    assert prepare_usage(mut s, 101, true)
+    let stale = s.files_panel.read.wanted.clone()
+    s.files_panel.read.pending = true
+    select_section(mut s.files_panel, .Links)
+    assert s.files_panel.read.superseded
+    assert s.files_panel.usage.query.is_empty()
+    s.files_panel.read.reply = .Some(Reply { route: move stale, ok: true, metrics: .Some(usage_example()) })
+    finish_files(mut s.files_panel)
+    assert s.files_panel.read.wanted == "links:tree:1" && s.files_panel.usage.metrics is .None
+}
+
+test "inspector usage handles unavailable results and retries with a fresh request" {
+    let s = usage_fixture()
+    usage_request(mut s)
+    assert prepare_usage(mut s, 500, true)
+    task_response(mut s, Reply { route: "@usage:chat:${USAGE_OFFER}:1", ok: false })
+    assert s.files_panel.usage.failed
+    usage_request(mut s)
+    assert prepare_usage(mut s, 700, true)
+    assert s.files_panel.read.wanted == "@usage:chat:${USAGE_OFFER}:2"
+    complete_usage(mut s)
+    assert !s.files_panel.usage.failed && s.files_panel.usage.metrics is .Some
+}
+
+test "inspector usage computes Swift pace and remaining allowance at the three percent boundary" {
+    let window = UsageWindow { name: "Window", minutes: 100.0, percent: 25.0, reset: 8000 }
+    assert usage_pace(window, 1999) is .None && usage_pace(window, 2179) is .None
+    assert usage_pace(window, 2180) is .Some(early) && early.reserve == -22
+    assert usage_pace(window, 3500) is .Some(on_pace) && on_pace.reserve == 0 && on_pace.lasts
+    assert usage_pace(window, 5000) is .Some(later) && later.reserve == 25 && later.lasts
+    window.percent = 75.0
+    assert usage_pace(window, 5000) is .Some(deficit) && deficit.reserve == -25 && deficit.seconds == 1000
+    assert usage_caption(window, 5000) == "25% in deficit · Runs out in 16m\nResets in 50m"
+    window.percent = 100.0
+    assert usage_caption(window, 5000).contains("Runs out now")
+    assert usage_caption(window, 8001) == "Resets soon" && usage_pace(window, 8000) is .None
+}
+
+test "inspector usage labels preserve decimal precision and match quota color thresholds" {
+    assert usage_tokens(0.0) == "0" && usage_tokens(912.0) == "912"
+    assert usage_tokens(12340.0) == "12.3k" && usage_tokens(1000000.0) == "1M"
+    let c = palette(false)
+    assert usage_tint(c, 74.9) == c.accent
+    assert usage_tint(c, 75.0) != c.accent && usage_tint(c, 89.9) != c.failure
+    assert usage_tint(c, 90.0) == c.failure
+}
+
+test "inspector usage keyboard controls retain focus and activate once" {
+    let app = usage_scene()
+    let id = usage_page_id().child("context").child("header")
+    app.input(.Focus { id })
+    app.input(.Key { key: .Enter })
+    assert app.scene.focused() == id && app.state.files_panel.usage.fold_context
+    app.input(.Key { key: .Enter })
+    assert app.scene.focused() == id && !app.state.files_panel.usage.fold_context
+    assert app.state.usage_serial == 0
+}
+
+test "inspector usage refreshes successful checks only when still visible and idle" {
+    let s = usage_fixture()
+    usage_request(mut s)
+    assert prepare_usage(mut s, 500, true)
+    complete_usage(mut s)
+    assert !prepare_usage(mut s, 120549, true)
+    assert !prepare_usage(mut s, 120550, false)
+    s.preediting = true
+    assert !prepare_usage(mut s, 120551, true)
+    s.preediting = false
+    s.reader.pending = true
+    assert !prepare_usage(mut s, 120552, true)
+    s.reader.pending = false
+    assert prepare_usage(mut s, 120553, true)
+    assert s.files_panel.usage.metrics is .Some
+    let route = "@usage:chat:${USAGE_OFFER}:2"
+    assert s.files_panel.read.wanted == route
+    task_response(mut s, Reply { route, ok: false })
+    assert s.files_panel.usage.failed && !prepare_usage(mut s, 500000, true)
+}
+
+test "inspector usage drops automatic checks when consent or identity changes" {
+    for change in ["reopen", "generation", "switch", "browse", "offline", "reload", "partial"] {
+        let s = usage_fixture()
+        usage_request(mut s)
+        assert prepare_usage(mut s, 500, true)
+        if change == "partial" {
+            let route = s.files_panel.read.wanted.clone()
+            let metrics = HarnessMetrics { context: usage_example().context.clone() }
+            task_response(mut s, Reply { route, ok: true, metrics: .Some(move metrics) })
+            assert s.files_panel.usage.metrics is .Some
+        } else { complete_usage(mut s) }
+        if change == "reopen" {
+            toggle_files(mut s)
+            toggle_files(mut s)
+        }
+        if change == "generation" { s.generation += 1 }
+        if change == "switch" {
+            select_section(mut s.files_panel, .Machine)
+            select_section(mut s.files_panel, .Harness)
+        }
+        if change == "browse" { s.navigation.connection = "read-only" }
+        if change == "offline" { s.settings.server.connected = false }
+        if change == "reload" { reload_files(mut s.files_panel) }
+        assert !prepare_usage(mut s, 125000, true)
+        assert s.usage_serial == 1 && s.files_panel.usage.refresh == 0
+    }
+}

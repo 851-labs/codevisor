@@ -457,7 +457,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             draft_frame(mut state, mut scene, requests, now / 1000000)
         }
         if live && state.memory.dirty { remember_sidebar(mut state, mut scene, requests) }
-        if live && overview_visible(state) {
+        if live && (overview_visible(state) || usage_visible(state) || machine_stats_visible(state)) {
             overview_frame(mut state, mut scene, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0)
         }
         if live && (state.console.enabled || state.terminal.open || !state.terminal.pending.is_empty()) {

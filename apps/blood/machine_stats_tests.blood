@@ -1,0 +1,153 @@
+namespace codevisor
+
+priv fn stats_state() -> State {
+    let s = observed_chat()
+    select_section(mut s.files_panel, .Machine)
+    assert machine_stats_visible(s)
+    move s
+}
+
+priv fn stats_example() -> MachineSample {
+    let cpu = MachineLoad { model: "Apple M4", cores: 10, percent: 37.0, history: [24.0, 37.0], span: 3000 }
+    let gpu = MachineLoad { model: "Apple M4", cores: 10, percent: 17.0, history: [17.0] }
+    let memory = MachineCapacity { used: 8589934592, total: 17179869184 }
+    let disk = MachineCapacity { used: 320000000000, total: 500000000000 }
+    MachineSample { sampled: 10000, cpu, gpu: .Some(move gpu), memory, disk: .Some(disk), uptime: 14322, latency: 0.7 }
+}
+
+priv fn stats_return(mut s: State, move sample: MachineSample) {
+    let route = s.files_panel.read.wanted.clone()
+    task_response(mut s, Reply { route, ok: true, machine_stats: .Some(move sample) })
+}
+
+priv fn stats_scene() -> SidebarTest {
+    let app = SidebarTest { state: stats_state(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn stats_id() -> ui.Id {
+    content_id().child("inspector").child("machine-stats").child("stats")
+}
+
+test "machine stats respect visibility, reader priority and a three second cadence" {
+    let s = stats_state()
+    s.navigation.connection = "read-only"
+    assert !prepare_machine_stats(mut s, 1500, false)
+    s.reader.pending = true
+    assert !prepare_machine_stats(mut s, 1600, true)
+    s.reader.pending = false
+    assert prepare_machine_stats(mut s, 2000, true)
+    assert !prepare_machine_stats(mut s, 2001, true)
+    task_response(mut s, Reply { route: "@machine-stats:1", ok: true, waiting: true })
+    assert !prepare_machine_stats(mut s, 2049, true)
+    assert prepare_machine_stats(mut s, 2050, true)
+    assert s.files_panel.read.wanted == "@machine-stats:1"
+    stats_return(mut s, stats_example())
+    assert s.files_panel.stats.sample is .Some && !s.files_panel.stats.failed
+    assert !prepare_machine_stats(mut s, 5049, true)
+    assert !prepare_machine_stats(mut s, 5050, false)
+    assert prepare_machine_stats(mut s, 5050, true)
+    assert s.files_panel.read.wanted == "@machine-stats:2"
+}
+
+test "machine stats show independent processor history and memory and disk meters" {
+    let app = stats_scene()
+    let card = stats_id().child("card")
+    assert app.scene.rect_of(card.child("status")) is .Some
+    assert prepare_machine_stats(mut app.state, 1, true)
+    stats_return(mut app.state, stats_example())
+    app.scene.invalidate()
+    app.redraw()
+    let cpu = app.rect(card.child("CPU").child("graph"))
+    let gpu = app.rect(card.child("GPU").child("graph"))
+    assert cpu.h == 28.0 && cpu.w > 200.0 && gpu.w == cpu.w
+    assert gpu.y > cpu.y + cpu.h
+    let memory = app.rect(card.child("Memory").child("meter"))
+    let disk = app.rect(card.child("Disk").child("meter"))
+    assert memory.y > gpu.y + gpu.h && disk.y > memory.y + memory.h
+    assert app.rect(card.child("latency")).y > app.rect(card.child("route")).y
+    assert app.rect(card.child("uptime")).y > disk.y
+}
+
+test "machine stats disclosure cancels pending reads and starts a fresh sample on reopen" {
+    let app = stats_scene()
+    assert prepare_machine_stats(mut app.state, 100, true)
+    let header = stats_id().child("header")
+    app.press(header)
+    assert app.state.files_panel.stats.closed && app.state.files_panel.read.wanted.is_empty()
+    assert app.scene.rect_of(stats_id().child("card")) is .None
+    assert !prepare_machine_stats(mut app.state, 5000, true)
+    app.press(header)
+    assert prepare_machine_stats(mut app.state, 5001, true)
+    assert app.state.files_panel.read.wanted == "@machine-stats:2"
+    let sample = stats_example()
+    receive_machine_stats(mut app.state.files_panel.stats, Reply { route: "@machine-stats:1", ok: true, machine_stats: .Some(move sample) })
+    assert app.state.files_panel.stats.sample is .None
+    assert app.state.reader.wanted == "chat"
+}
+
+test "machine stats give no history to an offline frame, hidden inspector or a new visit" {
+    let s = stats_state()
+    assert prepare_machine_stats(mut s, 100, true)
+    stats_return(mut s, stats_example())
+    toggle_files(mut s)
+    assert !machine_stats_visible(s) && s.files_panel.stats.sample is .None
+    toggle_files(mut s)
+    assert machine_stats_visible(s) && s.files_panel.stats.sample is .None
+    s.navigation.inspect_activity = false
+    assert !prepare_machine_stats(mut s, 5101, true)
+    s.navigation.inspect_activity = true
+    s.demonstration = true
+    assert !prepare_machine_stats(mut s, 5201, true)
+    s.demonstration = false
+    select_section(mut s.files_panel, .Harness)
+    assert !prepare_machine_stats(mut s, 5301, true)
+}
+
+test "machine stats hold a previous sample during errors and recover on a newer reading" {
+    let s = stats_state()
+    assert prepare_machine_stats(mut s, 0, true)
+    stats_return(mut s, stats_example())
+    assert prepare_machine_stats(mut s, 3000, true)
+    let older = stats_example()
+    older.sampled = 9000
+    stats_return(mut s, move older)
+    assert s.files_panel.stats.failed && s.files_panel.stats.sample is .Some(last) && last.sampled == 10000
+    assert prepare_machine_stats(mut s, 6000, true)
+    task_response(mut s, Reply { route: "@machine-stats:3", ok: false })
+    assert s.files_panel.stats.failed
+    assert prepare_machine_stats(mut s, 9000, true)
+    let next = stats_example()
+    next.sampled = 19000
+    next.gpu = .None
+    next.disk = .None
+    stats_return(mut s, move next)
+    assert !s.files_panel.stats.failed && s.files_panel.stats.sample is .Some(fresh) && fresh.sampled == 19000 && fresh.gpu is .None
+}
+
+test "machine stats discard invalid capacity and out of range usage" {
+    let s = stats_state()
+    assert prepare_machine_stats(mut s, 1, true)
+    let wrong = stats_example()
+    wrong.memory.total = 0
+    stats_return(mut s, move wrong)
+    assert s.files_panel.stats.sample is .None && s.files_panel.stats.failed
+    assert prepare_machine_stats(mut s, 3001, true)
+    let bad = stats_example()
+    bad.cpu.history = [101.0]
+    stats_return(mut s, move bad)
+    assert s.files_panel.stats.sample is .None && s.files_panel.stats.failed
+}
+
+test "machine stats distinguish binary memory, decimal storage, latency and unit counts" {
+    assert machine_bytes(8589934592, 1024) == "8 GB"
+    assert machine_bytes(3750000000000, 1000) == "3.8 TB"
+    assert machine_bytes(128000000, 1000) == "128 MB"
+    assert machine_latency(0.0) == "0.0 ms" && machine_latency(9.3) == "9.3 ms"
+    assert machine_latency(10.0) == "10 ms"
+    assert machine_uptime(9) == "0 minutes"
+    assert machine_uptime(3660) == "1 hour, 1 minute"
+    assert machine_uptime(183720) == "2 days, 3 hours"
+}

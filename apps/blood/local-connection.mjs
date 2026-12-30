@@ -26,18 +26,21 @@ async function verifyLocal(root, { lookup, accepts, managed = false }) {
       throw new Error(managed ? "Local server changed" : "Worktree server changed")
   }
 
-  async function verify() {
+  async function verify(observeHealth) {
     if (!managed) process.kill(record.pid, 0)
+    const start = observeHealth && performance.now()
     const health = await read(record.port, "health")
+    const elapsed = observeHealth && performance.now() - start
     const info = await read(record.port, "info")
     if (!accepts(record, health, info)) throw new Error("The local server identity has changed")
     if (managed) checkRecord()
+    if (observeHealth) observeHealth(elapsed)
     return info
   }
 
-  async function checkMachine() {
+  async function checkMachine(observeHealth) {
     checkRecord()
-    const info = await verify()
+    const info = await verify(observeHealth)
     if (
       info.id !== origin.id ||
       info.machineId !== origin.machineId ||

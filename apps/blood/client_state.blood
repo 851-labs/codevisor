@@ -35,6 +35,8 @@ struct State {
     inspector_open: bool = false
     details_collapsed: bool = false
     folded_overview: OverviewFolds = OverviewFolds {}
+    usage_serial: u64 = 0
+    machine_serial: u64 = 0
     sidebar: bool = true
     collapsed: Vec<str> = []
     archive_limit: u64 = 0

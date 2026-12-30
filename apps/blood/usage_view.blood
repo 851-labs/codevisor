@@ -1,0 +1,161 @@
+namespace codevisor
+
+priv fn usage_message(s: State, chat: Reply, command: UsageCommand) -> Msg {
+    overview_message(s, .Usage { key: chat.usage_key.clone(), command })
+}
+
+fn usage_view(s: State, chat: Reply, width: f32, mut v: ui.View<Msg>) {
+    let p = s.files_panel.usage
+    let c = s.colors
+    let current = p.key == chat.usage_key && may_read_usage(s, chat)
+    let busy = current && !p.query.is_empty()
+    let failed = current && p.failed
+    let inner = width - 20.0
+    let pad = ui.Insets { top: 12.0, left: 10.0, right: 10.0, bottom: 16.0 }
+    v.scroll("harness:${chat.route}", ui.Box { w: .Fixed(width), h: .Fill, pad, gap: 14.0 }) { mut v =>
+        v.row("identity", ui.Box { align: .Center, gap: 9.0, h: .Hug, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            if harness_index(s, chat.harness) is .Some(index) {
+                v.image("harness", ui.Size { w: 24.0, h: 24.0 }, s.icons[index])
+            }
+            v.col("label", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
+                let name = if chat.harness.is_empty() { "Harness" } else { chat.harness.clone() }
+                compact(mut v, "provider", name, 14.0, ui.FACE_SEMIBOLD, width - 70.0, c.body)
+                let model = if chat.effort.is_empty() { chat.model.clone() } else { "${chat.model} · ${chat.effort}" }
+                if !model.is_empty() { compact(mut v, "model", model, 12.0, ui.FACE_REGULAR, width - 70.0, c.secondary) }
+            }
+        }
+        if current && p.metrics is .Some(report) && report.limits is .Some(limits) {
+            limit_card(s, chat, limits, inner, mut v)
+        }
+        if current && p.metrics is .Some(report) && report.context is .Some(context) {
+            context_card(s, chat, context, inner, mut v)
+        } else if chat.token_usage is .Some(last) {
+            context_card(s, chat, last, inner, mut v)
+        }
+        if may_read_usage(s, chat) {
+            v.col("request", ui.Box { h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                let name = if busy { "Checking Usage…" } else if failed { "Try Again" }
+                    else if current && p.metrics is .Some { "Refresh Usage" } else { "Load Usage" }
+                let note = if failed { "Usage details aren’t available for this chat." }
+                    else if current && p.metrics is .Some(report) && report.limits is .None { "The provider didn’t return usage limits." }
+                    else if current && p.metrics is .Some(report) && report.context is .None { "Live context details are unavailable." }
+                    else if current && p.metrics is .Some { "Refreshes every 2 minutes while this tab is visible." }
+                    else { "Load Usage checks with your provider now and every 2 minutes while this tab is visible." }
+                sheet_pill(c, "load", name, 154.0, .Cancel, !busy, usage_message(s, chat, .Load), mut v)
+                if !note.is_empty() {
+                    question_text(mut v, "note", note, inner - 14.0, 11.0, ui.FACE_REGULAR, c.secondary)
+                }
+            }
+        }
+    }
+}
+
+priv fn usage_header(s: State, chat: Reply, title: str, closed: bool, command: UsageCommand, mut v: ui.View<Msg>) {
+    inspector_metric_header(s, title, closed, usage_message(s, chat, command), mut v)
+}
+
+fn inspector_metric_header(s: State, title: str, closed: bool, move message: Msg, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 9.0, right: 7.0 }
+    v.row("header", ui.Box { h: .Fixed(18.0), pad, align: .Center }) { mut v =>
+        v.on_click(move message)
+        v.describe(if closed { 0u8 } else { ui.EXPANDED }, "")
+        action_name(mut v, if closed { "Expand ${title}" } else { "Collapse ${title}" })
+        label(mut v, "title", title, 11.0, ui.FACE_SEMIBOLD, s.colors.secondary_label)
+        v.space()
+        let turn = disclosure_angle(s, mut v, title, !closed, SWIFT_INDICATOR)
+        disclosure_mark(mut v, "arrow", turn, 10.0, 16.0, s.colors.secondary_label)
+    }
+}
+
+fn usage_detail(c: Palette, key: str, title: str, value: str, width: f32, mut v: ui.View<Msg>) {
+    let room = std.num.min(width * 0.6, v.measure_text(value, ui.Font.sized(12.0, ui.FACE_REGULAR)))
+    v.row(key, ui.Box { h: .Fixed(16.0), align: .Center }) { mut v =>
+        compact(mut v, "name", title, 12.0, ui.FACE_REGULAR, width - room - 8.0, c.body)
+        v.space()
+        compact(mut v, "value", value, 12.0, ui.FACE_REGULAR, room + 1.0, c.secondary)
+    }
+}
+
+fn usage_tint(c: Palette, used: f32) -> u32 {
+    if used >= 90.0 { return c.failure }
+    if used >= 75.0 { return if c.dark { 0xff9f0au32 } else { 0xd57900u32 } }
+    c.accent
+}
+
+priv fn limit_card(s: State, chat: Reply, data: UsageLimits, width: f32, mut v: ui.View<Msg>) {
+    let closed = s.files_panel.usage.fold_limits
+    let c = s.colors
+    let room = width - 20.0
+    v.col("limits", ui.Box { h: .Hug, gap: 5.0 }) { mut v =>
+        usage_header(s, chat, "Usage", closed, .Limits, mut v)
+        if closed { return }
+        let style = inspector_card(c, 1.0, mut v)
+        v.col("card", ui.Box { w: .Fixed(width), h: .Hug, gap: 12.0, pad: ui.Insets.all(10.0), style }) { mut v =>
+            if !data.plan.is_empty() { usage_detail(c, "plan", "Plan", data.plan, room, mut v) }
+            for i in 0..data.windows.len() {
+                let window = data.windows[i]
+                let used = std.num.clamp(window.percent, 0.0, 100.0)
+                let now = s.navigation.observed_ms / 1000
+                v.col("window:${i}", ui.Box { h: .Hug, gap: 5.0 }) { mut v =>
+                    usage_detail(c, "title", window.name, "${std.f32.round(used).to_u64()}%", room, mut v)
+                    v.stack("bar", ui.Box { w: .Fixed(room), h: .Fixed(8.0) }) { mut v =>
+                        usage_meter(mut v, window.name, used / 100.0, room, usage_tint(c, used))
+                        if usage_pace(window, now) is .Some(pace) {
+                            let color = if pace.reserve >= 0 { 0x269856u32 } else { c.failure }
+                            let tick = v.style(ui.Style { bg: .Some(ink(color)) })
+                            let x = std.num.clamp(room * pace.expected / 100.0 - 1.0, 0.0, room - 2.0)
+                            v.row("position", ui.Box { h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
+                                v.rect("pace", ui.Box { w: .Fixed(2.0), h: .Fill, style: tick })
+                            }
+                        }
+                    }
+                    let text = usage_caption(window, now)
+                    if !text.is_empty() { question_text(mut v, "reset", text, room, 11.0, ui.FACE_REGULAR, c.secondary) }
+                }
+            }
+            if !data.credits.is_empty() { usage_detail(c, "credits", "Credits", data.credits, room, mut v) }
+        }
+    }
+}
+
+priv fn context_card(s: State, chat: Reply, data: ContextUsage, width: f32, mut v: ui.View<Msg>) {
+    if data.limit <= 0.0 || data.total < 0.0 { return }
+    let closed = s.files_panel.usage.fold_context
+    let c = s.colors
+    let room = width - 20.0
+    let used = std.num.clamp(data.total / data.limit, 0.0, 1.0)
+    let summary = "${std.f32.round(used * 100.0).to_u64()}% used"
+    let amounts = "${usage_tokens(data.total)} / ${usage_tokens(data.limit)}"
+    v.col("context", ui.Box { h: .Hug, gap: 5.0 }) { mut v =>
+        usage_header(s, chat, "Context", closed, .Context, mut v)
+        if closed { return }
+        let style = inspector_card(c, 1.0, mut v)
+        v.col("card", ui.Box { w: .Fixed(width), h: .Hug, gap: 8.0, pad: ui.Insets.all(10.0), style }) { mut v =>
+            usage_detail(c, "summary", summary, amounts, room, mut v)
+            usage_meter(mut v, "Context used", used, room, c.accent)
+            for i in 0..data.categories.len() {
+                let row = data.categories[i]
+                let amount = usage_tokens(row.tokens)
+                let detail = if row.deferred { "${amount} deferred" } else {
+                    let fraction = std.f32.round(row.tokens / data.limit * 1000.0).to_u64()
+                    "${amount} · ${fraction / 10}.${fraction % 10}%"
+                }
+                let name = if row.name == "MCP tools (deferred)" { "MCP tools" }
+                    else if row.name == "System tools (deferred)" { "System tools" } else { row.name.clone() }
+                usage_detail(c, "category:${i}", name, detail, room, mut v)
+            }
+            if !data.tools.is_empty() {
+                let expanded = s.files_panel.usage.show_tools
+                usage_header(s, chat, "Tools (${data.tools.len()})", !expanded, .Tools, mut v)
+                if expanded {
+                    for i in 0..data.tools.len() {
+                        let tool = data.tools[i]
+                        let count = usage_tokens(tool.tokens)
+                        let detail = if tool.loaded { count.clone() } else { "${count} deferred" }
+                        usage_detail(c, "tool:${i}", tool.name, detail, room, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
