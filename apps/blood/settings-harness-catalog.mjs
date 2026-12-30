@@ -83,6 +83,7 @@ export function harness(row) {
     id,
     name: name ?? "Unnamed harness",
     supported,
+    accounts: typeof row.auth?.supportsMultipleAccounts === "boolean",
     mutable,
     enabled,
     wanted,

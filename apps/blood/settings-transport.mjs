@@ -8,6 +8,7 @@ import { accountPanel } from "./settings-account.mjs"
 import { branchPanel } from "./settings-base-branch.mjs"
 import { clonePanel } from "./settings-clone.mjs"
 import { developerPanel, featureFlagPaths, voiceEnabled } from "./settings-developer.mjs"
+import { canSwitchHarness, localProfile } from "./settings-harness-accounts.mjs"
 import { harnessesPanel } from "./settings-harnesses.mjs"
 import { machinesPanel } from "./settings-machines.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
@@ -89,7 +90,13 @@ const interactiveReads = [
   "sandbox-profiles/availability",
   "sandbox-accounts/:id/maximums"
 ]
-const managementReads = ["harnesses?include=lifecycle", "harnesses/codex/bundled-app"]
+const managementReads = [
+  "harnesses?include=lifecycle",
+  "harnesses/codex/bundled-app",
+  "harnesses/:harness/accounts",
+  "harnesses/pi/providers",
+  "harnesses/opencode/accounts/:account/providers"
+]
 
 const puts = [
   ...featureFlagPaths,
@@ -122,6 +129,10 @@ const changes = [
 const managementChanges = [
   ["PATCH", "harnesses/:harness", 200],
   ["POST", "harnesses/rescan", 200],
+  ["POST", "harnesses/:multi/accounts/:account/activate", 200],
+  ["POST", "harnesses/opencode/accounts", 201],
+  ["PATCH", "harnesses/opencode/accounts/:localProfile", 200],
+  ["DELETE", "harnesses/opencode/accounts/:localProfile", 204],
   ["POST", "harnesses/check-updates", 200],
   ["POST", "harnesses/:harness/install", 202],
   ["POST", "harnesses/:harness/update", 202],
@@ -211,7 +222,9 @@ function matches(pattern, path) {
 
 function matchesPart(key, part) {
   if (!key.startsWith(":")) return key === part
-  if (key === ":harness") return validId(part)
+  if (key === ":harness" || key === ":account") return validId(part)
+  if (key === ":multi") return canSwitchHarness(part)
+  if (key === ":localProfile") return localProfile(part)
   let id
   try {
     id = decodeURIComponent(part)
