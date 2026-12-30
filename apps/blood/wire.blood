@@ -41,6 +41,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    bot_projects: Option<BotProjects> = .None
     terminal: Option<TerminalScreen> = .None
     skills: Vec<ComposerSkill> = []
     skills_loaded: bool = false

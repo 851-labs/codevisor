@@ -279,7 +279,8 @@ export function botDirectory(info, get, delivery) {
     if (!editor || editor.token !== scope || !idleHome(id)) throw new Error("No selected bot")
     const fresh = await verifyEditor(editor)
     if (!idleHome(id)) throw new Error("Bot selection changed")
-    return { expected: editor.route, bot: fresh.bots.find((row) => row?.id === id) }
+    const bot = fresh.bots.find((row) => row?.id === id)
+    return { expected: editor.route, bot, navigation: fresh.navigation }
   }
 
   return {

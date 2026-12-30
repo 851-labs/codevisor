@@ -467,9 +467,7 @@ async function openClient(
             info: after,
             get: checkedRead,
             directory: bots,
-            patch: live
-              ? (id, body) => write("PATCH", "bots/" + encodeURIComponent(id), body)
-              : undefined,
+            write: live ? write : undefined,
             post
           }),
     submit: delivery?.submit.bind(delivery),

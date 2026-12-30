@@ -15,6 +15,7 @@ fn bot_form_note(b: BotForm) -> str {
 
 fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     if browsing(s) { bot_form_unavailable(s, mut v); return }
+    if s.bot_form.projects.open { bot_project_view(s, mut v); return }
     let b = s.bot_form
     let bounds = sheet_bounds(s.windows_caption, 460.0, mut v)
     let width = bounds.width
@@ -24,7 +25,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     let side: f32 = if small { 48.0 } else { 72.0 }
     let note = bot_form_note(b)
     let rows = bot_form_rows(b)
-    let fields = if b.editing.is_empty() { 132.0 + rows.to_f32() * 38.0 } else { 136.0f32 }
+    let fields = if b.editing.is_empty() { 132.0 + rows.to_f32() * 38.0 } else { 172.0f32 }
     let message: f32 = if note.is_empty() { 0.0 } else { 40.0 }
     let frame = bounds.frame(2.0 * (margin + gap) + side + 29.0 + fields + message + 28.0, true)
     let style = setup_sheet_style(s.colors, mut v)
@@ -43,7 +44,11 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
             v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
                 v.col("fields", ui.Box { h: .Fixed(fields) }) { mut v =>
                     bot_identity(s, body, mut v)
-                    if !b.editing.is_empty() { bot_edit_note(b, s.colors, mut v); return }
+                    if !b.editing.is_empty() {
+                        bot_projects_button(s, mut v)
+                        bot_edit_note(b, s.colors, mut v)
+                        return
+                    }
                     v.spacer("section-gap", .Fill, .Fixed(30.0))
                     v.row("heading", ui.Box { h: .Fixed(16.0), align: .Center, pad: ui.Insets { left: 10.0 } }) { mut v =>
                         label(mut v, "title", "Model", 13.0, ui.FACE_BOLD, s.colors.primary)
