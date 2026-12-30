@@ -1,45 +1,79 @@
 namespace codevisor
 
 fn bind_skill_keys(s: State, menu: SkillMenu, mut v: ui.View<Msg>) {
-    let .Some(page) = s.reader.reply else { return }
     let key = menu.cursor.key
-    let active = page.skills[menu.matches[menu.cursor.selected]].invocation
+    let skills = skill_catalog(s, key.opening)
+    let active = skills[menu.matches[menu.cursor.selected]].invocation
     v.on_key(.Up, ui.Mods {}, .Skill { key, action: .Previous })
     v.on_key(.Down, ui.Mods {}, .Skill { key, action: .Next })
     v.on_key(.Escape, ui.Mods {}, .Skill { key, action: .Dismiss })
-    v.on_key(.Enter, ui.Mods {}, .Skill { key, action: .Insert { invocation: active.clone() } })
+    for mods in [ui.Mods {}, ui.Mods { cmd: true }, ui.Mods { ctrl: true }] {
+        v.on_key(.Enter, mods, .Skill { key, action: .Insert { invocation: active.clone() } })
+    }
+    v.on_key(.Tab, ui.Mods {}, .Skill { key, action: .Insert { invocation: active.clone() } })
+    v.on_key(.Tab, ui.Mods { shift: true }, .Skill { key, action: .Hold })
 }
 
 fn skill_choices(s: State, menu: SkillMenu, width: f32, mut v: ui.View<Msg>) {
-    let .Some(page) = s.reader.reply else { return }
     let key = menu.cursor.key
+    let skills = skill_catalog(s, key.opening)
     let selected = menu.cursor.selected
-    let first = if selected < menu.rows { 0u64 } else { selected + 1 - menu.rows }
     let style = v.style(queued_surface(s, menu.height(), v))
     let pad = ui.Insets.xy(6.0, 6.0)
     v.col("skills", ui.Box { h: .Fixed(menu.height()), pad, style }) { mut v =>
-        for i in first..first + menu.rows {
-            let skill = page.skills[menu.matches[i]]
-            let highlight = selection(s.colors, mut v, i == selected)
-            let inset = ui.Insets.xy(10.0, 0.0)
-            v.row(skill.invocation, ui.Box { h: .Fixed(SKILL_ROW), pad: inset, align: .Center, style: highlight }) { mut v =>
-                v.on_click(.Skill { key, action: .Insert { invocation: skill.invocation.clone() } })
-                let name = if skill.hint.is_empty() { skill.invocation.clone() } else { "${skill.invocation}. ${skill.hint}" }
-                describe_choice(mut v, name, i == selected)
-                let source = !skill.source.is_empty() && width >= 320.0
-                let available = width - if source { 112.0 } else { 32.0 }
-                v.col("words", ui.Box { w: .Fixed(available), h: .Fill, justify: .Center, gap: 2.0 }) { mut v =>
-                    truncated(mut v, "name", skill.invocation, 13.0, ui.FACE_SEMIBOLD, available, s.colors.primary)
-                    if !skill.hint.is_empty() {
-                        truncated(mut v, "hint", skill.hint, 12.0, ui.FACE_REGULAR, available, s.colors.secondary)
+        let at = menu.visible_rows()
+        let rows = menu.rows
+        v.list("results", ui.Box { h: .Fill }, at) { mut v =>
+            for i in at.first..at.end {
+                let skill = skills[menu.matches[i]]
+                let highlight = if i == selected { v.style(ui.Style { radius: 7.0, bg: .Some(ink(s.colors.focused_file)) }) }
+                    else { ui.StyleId.none() }
+                let inset = ui.Insets.xy(10.0, 0.0)
+                v.row(skill.invocation, ui.Box { h: .Fixed(SKILL_ROW), pad: inset, align: .Center, style: highlight }) { mut v =>
+                    v.on_click(.Skill { key, action: .Insert { invocation: skill.invocation.clone() } })
+                    let title = if skill.name == skill.invocation[1..skill.invocation.len()] { skill.invocation.clone() }
+                        else { "${skill.invocation} · ${skill.name}" }
+                    let name = if skill.hint.is_empty() { title.clone() } else { "${title}. ${skill.hint}" }
+                    describe_choice(mut v, name, i == selected)
+                    let source = !skill.source.is_empty() && width >= 320.0
+                    let available = width - if source { 112.0 } else { 32.0 }
+                    v.col("words", ui.Box { w: .Fixed(available), h: .Fill, justify: .Center, gap: 2.0 }) { mut v =>
+                        truncated(mut v, "name", title, 13.0, ui.FACE_SEMIBOLD, available, if i == selected { 0xffffff } else { s.colors.primary })
+                        if !skill.hint.is_empty() {
+                            truncated(mut v, "hint", skill.hint, 12.0, ui.FACE_REGULAR, available, if i == selected { 0xffffff } else { s.colors.secondary })
+                        }
                     }
-                }
-                if source {
-                    v.space()
-                    label(mut v, "source", skill.source, 11.0, ui.FACE_REGULAR, s.colors.muted)
+                    if source {
+                        v.space()
+                        label(mut v, "source", skill.source, 11.0, ui.FACE_REGULAR, if i == selected { 0xffffff } else { s.colors.muted })
+                    }
                 }
             }
         }
+        if rows < at.count {
+            v.on_input(|move event| {
+                let .Wheel { dy, .. } = event.kind else { return .Pass }
+                if event.mods.cmd || event.mods.ctrl || dy == 0.0 { return .Pass }
+                .Send(.Skill { key, action: .Scroll { dy, rows } })
+            })
+        }
     }
-    v.spacer("after-skills", .Fill, .Fixed(QUEUE_GAP))
+    if !key.opening { v.spacer("after-skills", .Fill, .Fixed(QUEUE_GAP)) }
+}
+
+fn SkillMenu.scroll_position(menu: SkillMenu, rows: u64) -> f32 {
+    let high = menu.cursor.selected.to_f32() * SKILL_ROW
+    let low = high - (rows - 1).to_f32() * SKILL_ROW
+    let position = if menu.cursor.manual { menu.cursor.offset }
+        else { std.num.clamp(menu.cursor.offset, low, high) }
+    std.num.clamp(position, 0.0, (menu.matches.len() - rows).to_f32() * SKILL_ROW)
+}
+
+priv fn SkillMenu.visible_rows(menu: SkillMenu) -> ui.ListAt {
+    let offset = menu.scroll_position(menu.rows)
+    let first = (offset / SKILL_ROW).to_u64()
+    let top = first.to_f32() * SKILL_ROW - offset
+    let count = menu.matches.len()
+    let end = std.num.min(count, first + menu.rows + if top < 0.0 { 1u64 } else { 0u64 })
+    ui.ListAt { first, end, anchor: first, top, sticky: .None, count }
 }

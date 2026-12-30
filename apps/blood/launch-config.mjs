@@ -8,6 +8,7 @@ import {
   selectable
 } from "./capability-fields.mjs"
 import { availableParameters } from "./model-catalog.mjs"
+import { verifyOpeningSkill } from "./opening-skills.mjs"
 
 export async function resolveConfiguration(get, path, choice) {
   const { harness, model, effort, parameters } = choice ?? {}
@@ -32,6 +33,7 @@ export async function resolveConfiguration(get, path, choice) {
   const ordered = orderedParameterIds(scope, requested)
   if (effort) await select("effort", effort)
   for (const id of ordered) await select("parameter", requested.get(id), id)
+  await verifyOpeningSkill(get, choice, scope)
 
   return {
     config: Object.fromEntries(picks.map(({ id, value }) => [id, value])),
@@ -75,9 +77,16 @@ export async function frameCapabilities(get, { harness, model, effort, models },
   if (effort !== undefined) offeredField(selected.options, "effort", effort)
   return {
     harnesses: catalog.harnesses.map((row) =>
-      row.harness.id === harness ? { ...row, configOptions: selected.options } : row
+      row.harness.id === harness ? confirmedRow(row, selected) : row
     )
   }
+}
+
+function confirmedRow(row, selected) {
+  const current = { ...row, configOptions: selected.options }
+  if (selected.skills === undefined) delete current.skills
+  else current.skills = selected.skills
+  return current
 }
 
 const maxParameters = 16
@@ -162,7 +171,9 @@ export function checkedScope(catalog, id) {
   if (!inspected) throw new Error("Could not inspect the selected harness.")
   if (!emptyRecord(unappliedConfigSelections)) throw new Error("The harness rejected the settings.")
 
-  return { account: activeAccount(harness.auth), options: configOptions }
+  const scope = { account: activeAccount(harness.auth), options: configOptions }
+  if (matches[0].skills !== undefined) scope.skills = matches[0].skills
+  return scope
 }
 
 function activeAccount(auth) {

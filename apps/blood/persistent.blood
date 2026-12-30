@@ -53,20 +53,18 @@ priv fn next_effort(draft: ChatDraft, harness: str, model: str, field: ModelPara
     "persistent"
 }
 
-fn choose_persistent(mut s: State, i: u64, caret: u64, mut cmds: ui.Cmds<Msg>) {
+fn choose_persistent(mut s: State, i: u64, selection: ui.doc.Selection, mut cmds: ui.Cmds<Msg>) {
     let .Some(target) = config_target(s, false) else { return }
     let .Some(page) = s.reader.reply else { return }
     let .Some(config) = page.config else { return }
     let .Some(model) = config.model else { return }
-    if s.active_draft != .Some(i) || page.ticket.is_empty() || page.follow_up() ||
-       s.drafts[i].field.value().len() != caret || s.drafts[i].field.cards() > 0 { return }
+    if s.active_draft != .Some(i) || page.ticket.is_empty() || page.follow_up() { return }
     for field in config.parameters {
         if !field.persistent { continue }
         let value = next_effort(s.drafts[i], page.harness, model.current, field)
         if value.is_empty() || value == field.current { return }
         let request = ConfigRequest { session: page.route.clone(), ticket: config.ticket.clone(), field: field.field.clone(), value: move value }
         s.config_job = .Some(ConfigJob { generation: target.generation, model: false, request: move request })
-        let selection = ui.doc.Selection { anchor: 0, caret }
         s.drafts[i].field.apply(.Replace { selection, text: "" })
         s.drafts[i].skills = .None
         focus_edit(mut cmds, draft_id(.Some(i)))

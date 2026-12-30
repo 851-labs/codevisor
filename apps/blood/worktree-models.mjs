@@ -4,7 +4,16 @@ import { projectCatalog } from "./model-catalog.mjs"
 
 const path = "@defaults"
 
-export function worktreeModels({ checkMachine, get, mode, frame, selected, projects, defaults }) {
+export function worktreeModels({
+  checkMachine,
+  get,
+  mode,
+  frame,
+  selected,
+  projects,
+  defaults,
+  live
+}) {
   let catalog
   const project = defaults?.project ?? projectCatalog
   const models =
@@ -25,10 +34,24 @@ export function worktreeModels({ checkMachine, get, mode, frame, selected, proje
       if (!models().waiting) refresh()
       return { route: id, ok: true, waiting: true }
     }
-    if (models && id.startsWith("@parameters:")) {
-      const reply = projects.settings.open(id, catalog)
-      if (reply.ok && !reply.waiting) await checkMachine()
+    if (models && live && id.startsWith("@opening-skills:")) {
+      const settings = projects.settings
+      const ticket = settings.skillTicket
+      const reply = await settings.loadSkills(id)
+      await checkMachine()
+      if (settings !== projects.settings || settings.skillTicket !== ticket)
+        return { route: id, ok: false }
       return reply
+    }
+    if (models && id.startsWith("@parameters:")) {
+      const settings = projects.settings
+      const reply = settings.open(id, catalog)
+      if (!reply.ok || reply.waiting) return reply
+      const ticket = settings.skillTicket
+      await checkMachine()
+      if (settings !== projects.settings || settings.skillTicket !== ticket)
+        return { route: id, ok: false }
+      return live ? { ...reply, skill_ticket: ticket } : reply
     }
     if (id === "@models" && frame) {
       await selected?.verify()
@@ -72,6 +95,7 @@ export function worktreeModels({ checkMachine, get, mode, frame, selected, proje
 
   return {
     catalog: (key) => projects.settings.catalog(key, catalog),
+    skill: (request) => projects.settings.skill(request),
     change: defaults ? change : undefined,
     refresh,
     open

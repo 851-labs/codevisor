@@ -83,7 +83,7 @@ fn valid_side_draft(s: State, i: u64) -> bool {
     if browsing(s) || s.opening is .Some || s.flight is .Some ||
        s.drawer != .Closed || showing_picture(s) || !parameters_ready(s) || s.side_scope != .Some(i) ||
        side_index(s) != .Some(i) || preparing_files(s, .Some(i)) { return false }
-    launchable_prompt(s.drafts[i].field)
+    launch_prompt(s, .Some(i), s.drafts[i].field)
 }
 
 fn start_side(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {

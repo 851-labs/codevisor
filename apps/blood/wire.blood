@@ -56,6 +56,7 @@ namespace codevisor
     terminal: Option<TerminalScreen> = .None
     skills: Vec<ComposerSkill> = []
     skills_loaded: bool = false
+    skill_ticket: str = ""
     queue_action: str = ""
     queue_steering: bool = false
     queue_edits: Vec<QueueRevision> = []

@@ -59,11 +59,16 @@ test "persistent falls back to the first nonpersistent choice after changing mod
     assert app.state.config_job is .Some(job) && job.request.value == "low"
 }
 
-test "persistent ignores stale configuration, read-only access and commands inside prose" {
+test "persistent keeps surrounding prose and ignores stale configuration or read-only access" {
     let app = persistent_scene()
     app.input(.Commit { text: "Please /persistent" })
     app.step()
-    assert skill_menu(app.state, 0, 300.0) is .None
+    assert skill_menu(app.state, 0, 300.0) is .Some
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.config_job is .Some(job) && job.request.value == "persistent"
+    assert app.state.drafts[0].field.value() == "Please "
+    assert app.state.flight is .None
     let second = persistent_scene()
     second.input(.Commit { text: "/persistent" })
     second.step()

@@ -31,18 +31,24 @@ priv const WARNING_LIMIT: f32 = 220.0
     status: f32
 }
 
-fn composer_tools(s: State, field: Prompt, width: f32, inset: f32, send: str, mut v: ui.View<Msg>, passive: bool) {
+fn composer_tools(s: State, field: Prompt, layout: DraftLayout, inset: f32, send: str, mut v: ui.View<Msg>, passive: bool) {
     let actions = composer_actions(s, field, passive)
     let covered = !passive && picker_covers_send(s)
-    let available = width - actions.extra_width()
+    let available = layout.width - actions.extra_width()
     let tools = ComposerTools {
         room: ui.nonneg_f32(available - inset * 2.0 - TOOL_BUTTON * 2.0)
         cancellable: !(actions is .Send)
-        notice: if passive { .Hidden } else { actions.notice(s, field, send, covered) }
+        notice: if passive || layout.skills is .Some { .Hidden } else { actions.notice(s, field, send, covered) }
     }
     v.row("tools", ui.Box { h: .Fixed(TOOL_BUTTON), align: .Center }) { mut v =>
         tools.leading_controls(s, passive, mut v)
-        draw_composer_actions(s, field, send, covered, move actions, mut v)
+        if layout.skills is .Some(menu) {
+            let key = menu.cursor.key
+            let skill = skill_catalog(s, key.opening)[menu.matches[menu.cursor.selected]]
+            let msg = Msg.Skill { key, action: .Insert { invocation: skill.invocation.clone() } }
+            let name = if skill.command { "Choose ${skill.invocation}" } else { "Insert ${skill.invocation}" }
+            composer_submit(s, "send", name, "arrow.up", .Enabled, move msg, mut v)
+        } else { draw_composer_actions(s, field, send, covered, move actions, mut v) }
     }
 }
 

@@ -390,3 +390,45 @@ function rejectChanges(read, changes) {
     assert.equal(offer(data), undefined, Object.keys(fields)[0])
   }
 }
+
+test("a removed opening skill cannot authorize a replacement first prompt on the failed ticket", async () => {
+  const data = deferred(realpathSync.native(import.meta.dirname))
+  const { expected, navigation, detail } = data
+  const sent = []
+  const skill = { name: "style", invocation: "/style", source: "Codevisor", hint: "" }
+  const choices = []
+  const delivery = new Delivery({
+    skills: async () => choices,
+    check: () => structuredClone({ navigation, page: detail, queue: [] }),
+    post(id, body, validate) {
+      validate(structuredClone(detail))
+      sent.push([id, body.text])
+      return { accepted: true, sessionId: id, queueItemId: body.messageId, delivered: "sent" }
+    }
+  })
+  const text = "/style original"
+  const checkout = checkoutIdentity(expected.root)
+  const advertised = { skill, local: true, projectId: "project" }
+  const result = await delivery.opening(
+    expected,
+    messageId,
+    text,
+    checkout,
+    offer(data),
+    [],
+    advertised
+  )
+  assert.equal(result, "blocked")
+  assert.equal(await delivery.retainOpening(expected, messageId), true)
+  choices.push({ name: "style", source: "codevisor" })
+  const action = { session: sessionId, ticket: messageId, retry: false }
+  for (const draft of [text, "/style altered", "new draft"]) {
+    assert.equal(await delivery.submit({ ...action, text: draft }), "blocked")
+  }
+  const ticket = delivery.offer(expected, navigation, detail)
+  assert.ok(ticket && ticket !== messageId)
+  assert.equal(await delivery.submit({ ...action, ticket, text }), "blocked")
+  assert.deepEqual(sent, [])
+  assert.equal(await delivery.submit({ ...action, ticket, text: "Ask again" }), "accepted")
+  assert.deepEqual(sent, [[sessionId, "Ask again"]])
+})

@@ -49,15 +49,13 @@ fn open_agent_modes(mut s: State, ticket: str) {
     s.config_job = .Some(ConfigJob { generation: s.generation, model: true, mode: true, request: move request })
 }
 
-fn plan_command(mut s: State, index: u64, caret: u64) {
+fn plan_command(mut s: State, index: u64, selection: ui.doc.Selection) {
     let .Some(page) = s.reader.reply else { return }
     let .Some(config) = page.config else { return }
-    if s.active_draft != .Some(index) || s.drafts[index].field.value().len() != caret ||
-        s.drafts[index].field.cards() > 0 || s.config_job is .Some { return }
+    if s.active_draft != .Some(index) || s.config_job is .Some { return }
     let ticket = config.ticket.clone()
     open_agent_modes(mut s, ticket)
     if s.config_job is .None { return }
-    let selection = ui.doc.Selection { anchor: 0, caret }
     s.drafts[index].field.apply(.Replace { selection, text: "" })
     s.drafts[index].skills = .None
 }

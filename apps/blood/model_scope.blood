@@ -13,6 +13,10 @@ struct ParameterInspection {
     enabled: bool = false
     status: ParameterStatus = .Idle
     route: str = ""
+    skill_ticket: str = ""
+    skills: Vec<ComposerSkill> = []
+    skills_loaded: bool = false
+    cursor: Option<SkillCursor> = .None
 }
 
 fn parameters_ready(s: State) -> bool {
@@ -21,17 +25,25 @@ fn parameters_ready(s: State) -> bool {
 
 fn inspect_parameters(mut s: State) {
     if browsing(s) || !s.inspection.enabled || (s.opening is .Some(o) && o.target == s.side_scope) { return }
-    let .Some(choice) = s.model else { return }
-    if choice.provider >= s.navigation.catalog.len() { return }
+    let route = inspection_route(s)
+    if route.is_empty() { return }
+    if s.inspection.route == route && s.inspection.status != .Failed { return }
+    s.inspection = ParameterInspection { enabled: true, status: .Queued, route: move route }
+}
+
+fn inspection_route(s: State) -> str {
+    let .Some(choice) = s.model else { return "" }
+    if choice.provider >= s.navigation.catalog.len() { return "" }
     let provider = s.navigation.catalog[choice.provider]
-    if choice.model >= provider.models.len() { return }
+    if choice.model >= provider.models.len() { return "" }
     let workspace = ""
     let project = if s.side_scope is .Some && s.workspace is .Some(w) {
+        if w >= s.navigation.workspaces.len() { return "" }
         let owner = s.navigation.workspaces[w]
         workspace = owner.id.clone()
         owner.side_project.clone()
     } else if s.project is .Some(i) {
-        if i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable { return }
+        if i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable { return "" }
         s.navigation.projects[i].id.clone()
     } else { "" }
     let json = std.json.encode<ModelQuery>(ModelQuery {
@@ -40,9 +52,7 @@ fn inspect_parameters(mut s: State) {
         project: move project
         workspace: move workspace
     })
-    let route = "@parameters:${json}"
-    if s.inspection.route == route && s.inspection.status != .Failed { return }
-    s.inspection = ParameterInspection { enabled: true, status: .Queued, route: move route }
+    "@parameters:${json}"
 }
 
 fn request_parameters(mut s: State, tick: bool) {
@@ -111,6 +121,10 @@ fn finish_parameters(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.parameter_picks = move picks
     s.effort = effort
     s.inspection.status = .Ready
+    s.inspection.skill_ticket = reply.skill_ticket.clone()
+    s.inspection.skills.clear()
+    s.inspection.skills_loaded = false
+    s.inspection.cursor = .None
     if reply.preferred_options is .Some && local_defaults(s) && s.workspace is .None {
         store_model_preferences(mut s, move saved)
     }

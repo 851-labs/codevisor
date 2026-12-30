@@ -5,6 +5,12 @@ export const maxPromptBytes = 24_000
 const maxFiles = 10
 const localId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/
 
+export function slashToken(text) {
+  if (typeof text !== "string") return false
+  const start = text.trimStart()
+  return start.startsWith("/") && !/^\/[^/\s]+\//u.test(start)
+}
+
 export function plainPrompt(text) {
   return acceptedText(text)
 }
@@ -15,9 +21,7 @@ function acceptedText(text, skill, bot = false) {
     text.isWellFormed() &&
     text.trim() !== "" &&
     Buffer.byteLength(text) <= maxPromptBytes &&
-    (bot ||
-      skill?.invocation === text.trimStart().split(/\s/, 1)[0] ||
-      !/^\s*\/[\w-]+(?:\s|$)/u.test(text)) &&
+    (bot || skill?.invocation === text.trimStart().split(/\s/, 1)[0] || !slashToken(text)) &&
     !/<\/?codevisor-(?:quote|event)/i.test(text) &&
     !/\p{Cc}/u.test(text.replaceAll("\n", "").replaceAll("\t", ""))
   )

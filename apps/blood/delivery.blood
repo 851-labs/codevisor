@@ -38,7 +38,7 @@ fn Reply.send_ticket(page: Reply) -> str {
     if page.follow_up() { page.queue_ticket.clone() } else { page.ticket.clone() }
 }
 
-fn ready_prompt(s: State, i: u64) -> bool {
+fn can_submit(s: State, i: u64) -> bool {
     if s.plan_job is .Some || s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     if s.flight is .Some(f) && (!f.series || !s.bots || f.index != i || page.bot_slots.is_empty()) { return false }
@@ -51,10 +51,16 @@ fn ready_prompt(s: State, i: u64) -> bool {
     }
     let draft = s.drafts[i]
     if !draft.saved.missing.is_empty() { return false }
-    if draft.editing is .Some || draft.delivery is .Some || draft.field.prompt_bytes() > prompt_limit(s.bots) || preparing_files(s, .Some(i)) { return false }
-    if !fresh_quotes(draft.field, page) { return false }
+    draft.editing is .None && draft.delivery is .None && !preparing_files(s, .Some(i))
+}
+
+fn ready_prompt(s: State, i: u64) -> bool {
+    if !can_submit(s, i) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    let draft = s.drafts[i]
+    if draft.field.prompt_bytes() > prompt_limit(s.bots) || !fresh_quotes(draft.field, page) { return false }
     let text = std.text.trim(draft.field.value())
-    if text.starts_with("/") { return draft.field.quotes.is_empty() && !page.follow_up() && (s.bots || leading_skill(page.skills, draft.field)) }
+    if slash_token(text) { return draft.field.quotes.is_empty() && !page.follow_up() && (s.bots || leading_skill(page.skills, draft.field)) }
     !text.is_empty() || draft.field.cards() > 0
 }
 

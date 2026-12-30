@@ -133,7 +133,8 @@ test("only portable public fields are exposed and descriptions are bounded", () 
     name: "tool-" + i,
     invocation: "$tool-" + i
   }))
-  assert.equal(sessionSkills(detail).length, 128)
+  assert.equal(sessionSkills(detail).length, 140)
+  assert.ok(sessionSkills(detail).some((entry) => entry.name === "tool-139"))
   detail.session.metadata = { private: true }
   assert.deepEqual(sessionSkills(detail), [])
 })

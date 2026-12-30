@@ -166,7 +166,7 @@ priv fn preview_send(mut room: PreviewRoom, route: str, now: u64) -> Reply fails
 priv fn preview_prompt(text: str, files: Vec<str>) -> Option<Vec<ChatFile>> {
     if text.len() > MAX_PROMPT_BYTES || clean_insertion(text) != text { return .None }
     let trimmed = std.text.trim(text)
-    if (trimmed.is_empty() && files.is_empty()) || trimmed.starts_with("/") { return .None }
+    if (trimmed.is_empty() && files.is_empty()) || slash_token(trimmed) { return .None }
     preview_files(files)
 }
 

@@ -36,9 +36,19 @@ fn launch_form(s: State, target: Option<u64>, available: f32, room: f32, passive
     let inset: f32 = 16.0
     let lift = std.num.clamp(spare * 0.4 + inset * 0.2, 0.0, ui.nonneg_f32(spare))
     let key = if target is .Some(i) { "draft-${i}" } else { "form" }
-    v.spacer("above", .Fill, .Fixed(lift))
+    let above = lift + if show_title { caption } else { 0.0f32 }
+    let below = spare - lift
+    let prefer_above = above >= 12.0 + SKILL_ROW + QUEUE_GAP || above >= below
+    if !passive && width >= 192.0 {
+        layout.skills = launch_skill_menu(s, target, if prefer_above { above } else { below })
+    }
+    let offset = if prefer_above && layout.skills is .Some(menu) { above - menu.height() - QUEUE_GAP } else { lift }
+    v.spacer("above", .Fill, .Fixed(ui.nonneg_f32(offset)))
     v.col(key, ui.Box { w: .Fixed(width) }) { mut v =>
-        if show_title {
+        if prefer_above && layout.skills is .Some(menu) {
+            skill_choices(s, menu, width, mut v)
+            v.spacer("skill-gap", .Fill, .Fixed(QUEUE_GAP))
+        } else if show_title {
             let style = v.style(ui.Style { font: heading, color: .Some(ink(s.colors.primary)) })
             for i in 0..lines.len() {
                 let line = lines[i]
@@ -48,9 +58,14 @@ fn launch_form(s: State, target: Option<u64>, available: f32, room: f32, passive
             v.spacer("before", .Fill, .Fixed(gap))
         }
         composer(s, field, layout, mut v, passive, .Launch)
-        if target is .Some { return }
-        v.spacer("after", .Fill, .Fixed(LAUNCH_CLUSTER_GAP))
-        project_bar(s, width, mut v)
+        if target is .None {
+            v.spacer("after", .Fill, .Fixed(LAUNCH_CLUSTER_GAP))
+            project_bar(s, width, mut v)
+        }
+        if !prefer_above && layout.skills is .Some(menu) {
+            v.spacer("before-skills", .Fill, .Fixed(QUEUE_GAP))
+            skill_choices(s, menu, width, mut v)
+        }
     }
 }
 
@@ -94,7 +109,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
             if form && passive && browsing(s) { return }
             if layout.target is .Some(i) && i < s.drafts.len() && s.drafts[i].editing is .Some(edit) {
                 queue_edit_controls(s, edit, i, layout.width - inset * 2.0, passive, mut v)
-            } else { composer_tools(s, field, layout.width, inset, send, mut v, passive) }
+            } else { composer_tools(s, field, layout, inset, send, mut v, passive) }
         }
     }
     if glass { shield_chat(mut v, s.generation) }

@@ -1,0 +1,55 @@
+namespace codevisor
+
+const MAX_SKILL_RESULTS: u64 = 4097
+
+priv fn opening_skill_scope(s: State, target: Option<u64>) -> bool {
+    if s.inspection.status != .Ready || !s.inspection.enabled || s.inspection.skill_ticket.is_empty() ||
+        s.navigation.launch.is_empty() || s.opening is .Some || s.demonstration || s.bots || browsing(s) ||
+        s.side_scope != target || !editable(s, target, .None) { return false }
+    if target is .Some && side_index(s) != target { return false }
+    !s.inspection.route.is_empty() && inspection_route(s) == s.inspection.route
+}
+
+fn launch_prompt(s: State, target: Option<u64>, field: Prompt) -> bool {
+    if !s.inspection.skills_loaded && std.text.trim_view(field.value()).starts_with("$$") &&
+        opening_skill_scope(s, target) { return false }
+    launchable_prompt(field, launch_skill(s, target, field))
+}
+
+fn launch_skill(s: State, target: Option<u64>, field: Prompt) -> bool {
+    if !s.inspection.skills_loaded || s.inspection.skills.is_empty() { return false }
+    let text = std.text.trim_view(field.value())
+    if !slash_token(text) && !text.starts_with("$$") { return false }
+    opening_skill_scope(s, target) && leading_skill(s.inspection.skills, field)
+}
+
+fn launch_skill_menu(s: State, target: Option<u64>, room: f32) -> Option<SkillMenu> {
+    if !s.inspection.skills_loaded || s.inspection.skills.is_empty() || !opening_skill_scope(s, target) { return .None }
+    skill_list(s, target, room, true, s.inspection.skill_ticket, ui.key(s.navigation.launch), s.inspection.cursor)
+}
+
+fn request_opening_skills(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let target = s.active_draft
+    if s.inspection.skills_loaded || !background_available(s) || !opening_skill_scope(s, target) { return false }
+    let p = launch_field(s, target)
+    if !selection_empty(p.selection) || skill_start(p.value(), p.selection.caret) is .None {
+        let text = std.text.trim_view(p.value())
+        if !slash_token(text) && !text.starts_with("$$") { return false }
+    }
+    let route = "@opening-skills:${s.inspection.skill_ticket}"
+    if !(requests.try_send(route.clone()) is .Ok) { return false }
+    s.skill_request = .Some(SkillRequest { route: move route, draft: target, generation: s.generation, opening: true })
+    cmds.after(std.time.millis(32), .Poll)
+    true
+}
+
+fn finish_opening_skills(mut s: State, job: SkillRequest, move reply: Reply) {
+    if !opening_skill_scope(s, job.draft) || job.route != "@opening-skills:${s.inspection.skill_ticket}" { return }
+    s.inspection.skills_loaded = true
+    if !reply.ok || reply.route != job.route || reply.skills.len() > MAX_SKILL_RESULTS { return }
+    for skill in reply.skills {
+        if skill.command || skill.invocation.len() < 2 || skill.invocation.len() > 97 { return }
+        if !skill.invocation.starts_with("/") && !skill.invocation.starts_with("$$") { return }
+    }
+    s.inspection.skills = std.mem.replace(mut reply.skills, [])
+}
