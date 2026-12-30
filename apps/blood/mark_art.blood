@@ -16,7 +16,7 @@ fn mark_catalog() -> Vec<MarkGroup> {
             "text.line.first.and.arrowtriangle.forward", "arrow.turn.right.up"
         ] }
         MarkGroup { title: "Controls", names: [
-            "plus", "minus", "plusminus", "xmark", "xmark.circle.fill",
+            "plus", "minus", "xmark", "xmark.circle.fill",
             "checkmark", "ellipsis", "ellipsis.circle", "pencil",
             "square.and.pencil", "pin", "pin.slash", "trash",
             "archivebox", "magnifyingglass", "eye", "star",
@@ -77,7 +77,7 @@ fn mark_catalog() -> Vec<MarkGroup> {
         MarkGroup { title: "Source control", names: [
             "arrow.triangle.branch", "arrow.trianglehead.branch", "arrow.triangle.merge", "git-branch",
             "git-merge", "git-pull-request", "git-pull-request-draft", "git-pull-request-closed",
-            "git-branch-check", "git-branch-x", "git-branch-dot"
+            "git-branch-check", "git-branch-x", "git-branch-dot", "plusminus"
         ] }
     ]
 }

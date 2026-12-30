@@ -8,7 +8,9 @@ struct ReviewMemory {
 }
 
 fn ReviewDeck.save(mut deck: ReviewDeck, move tab: ReviewTab) {
-    if deck.saved.len() >= 128 { let _ = try deck.saved.remove(0) }
+    if deck.saved.len() >= 128 {
+        let .Ok(_) = try deck.saved.remove(0) else { return }
+    }
     deck.saved.push(ReviewMemory {
         seat: move tab.seat, mode: move tab.panel.mode
         explicit: move tab.explicit, viewed: move tab.panel.viewed
