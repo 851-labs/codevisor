@@ -8,6 +8,8 @@ extern service SystemAppearance {
     fn file_panel_ended(host: u64) = "codevisor_file_panel_ended"
     fn clipboard_revision() -> u64 = "codevisor_clipboard_revision"
     fn share_image(host: u64, name: [u8], data: [u8]) -> u64 = "codevisor_share_image"
+    fn tree_download(paths: [u8]) -> u64 = "codevisor_tree_download"
+    fn tree_result(ticket: u64) -> u64 = "codevisor_tree_result"
     fn download_image(name: [u8], data: [u8]) -> u64 = "codevisor_download_image"
     fn supports_fit() -> u64 = "codevisor_image_fitting"
     fn fit(rgba: [u8], width: u64, height: u64, w: u64, h: u64, rgb: u64, mut out: [u8]) -> u64 = "codevisor_fit_image"

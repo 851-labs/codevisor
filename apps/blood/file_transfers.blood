@@ -21,6 +21,8 @@ struct FileTransfer {
 
 struct FileTransfers {
     native: bool = false
+    downloading: u64 = 0
+    lending: u64 = 0
     chat: ChatTransfer = ChatTransfer {}
     job: Option<FileTransfer> = .None
     notice: str = ""

@@ -4,6 +4,7 @@ fn process_file_transfers(mut s: State, host: u64, now: u64) -> bool needs { Cli
     if s.transfers.chat.busy() && !s.transfers.chat.save && SystemAppearance.can_present(host) == 0 {
         cancel_chat_preview(mut s)
     }
+    if s.transfers.downloading != 0 && finish_tree_download(mut s, now) { return true }
     if process_chat_file(mut s, host, now) { return true }
     if s.files_panel.clipboard is .Some && process_tree_copy(mut s, host, now) { return true }
     if !s.transfers.notice.is_empty() && now >= s.transfers.until {

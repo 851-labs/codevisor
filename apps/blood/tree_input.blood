@@ -23,6 +23,7 @@ enum TreeAction {
     Trash
     Copy { paths: bool }
     Context { x: f32, y: f32 }
+    Drag { event: ui.DragEvent }
     Preview
     Type { text: str, time: u64 }
 }
@@ -112,6 +113,10 @@ fn tree_action(mut s: State, row: TreeRow, move action: TreeAction, mut cmds: ui
     if i >= s.files_panel.rows.len() { return }
     let id = s.files_panel.rows[i].tab.id.clone()
     if row.key != row.port.child(id) { return }
+    if action is .Drag { event } {
+        track_tree_drag(mut s, row, event)
+        return
+    }
     if action is .Blur {
         if s.files_panel.focus == id { clear_tree_focus(mut s.files_panel) }
         return
@@ -122,7 +127,7 @@ fn tree_action(mut s: State, row: TreeRow, move action: TreeAction, mut cmds: ui
     if action is .Context { x, y } {
         if !file_selected(s.files_panel.selection, id) { select_file(mut s.files_panel.selection, id) }
         cmds.focus(row.key)
-        begin_tree_copy(mut s, .Menu, x, y, mut cmds)
+        begin_tree_copy(mut s, .Menu, x, y, mut cmds, row.compact)
         return
     }
     if action is .Copy { paths } {

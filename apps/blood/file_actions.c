@@ -7,6 +7,17 @@ uint64_t codevisor_file_actions(void) {
     return 0;
 }
 
+uint64_t codevisor_tree_download(const uint8_t *paths, uint64_t length) {
+    (void)paths;
+    (void)length;
+    return 0;
+}
+
+uint64_t codevisor_tree_result(uint64_t ticket) {
+    (void)ticket;
+    return 2;
+}
+
 uint64_t codevisor_download_image(const uint8_t *name, uint64_t nameLength,
                                  const uint8_t *data, uint64_t length) {
     (void)name;

@@ -11,6 +11,7 @@ struct FileRow {
 
 struct FilesPanel {
     clipboard: Option<TreeClipboard> = .None
+    drag: Option<TreeDrag> = .None
     spring: Option<ImportHover> = .None
     motion: InspectorReveal = InspectorReveal {}
     root: str = ""

@@ -206,3 +206,7 @@ fn chat_preview_supported() -> bool { false }
 fn chat_preview_show(_host: u64, _path: str) -> u64 { 0 }
 fn chat_preview_ended(_ticket: u64) -> bool { true }
 fn chat_preview_close(_host: u64, _ticket: u64) {}
+
+fn lend_tree_file(_host: u64, _scene: ui.Scene<Msg>, _id: ui.Id, _path: str) -> u64 needs { ui.WindowHost } { 0 }
+
+fn tree_lending(_host: u64, _ticket: u64) -> bool needs { ui.WindowHost } { false }

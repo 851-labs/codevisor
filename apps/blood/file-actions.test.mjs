@@ -99,3 +99,19 @@ test(
     assert.deepEqual(await readdir(directory), expected)
   }
 )
+
+test(
+  "Finder downloads copy selections to private files without changing existing entries",
+  {
+    skip: process.platform !== "darwin"
+  },
+  async (t) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "blood-tree-actions-")))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const target = join(root, "tree-tests")
+    const source = fileURLToPath(new URL("./mac/TreeDownloadTests.m", import.meta.url))
+    execFileSync("cc", ["-fobjc-arc", "-fblocks", "-framework", "Foundation", source, "-o", target])
+    execFileSync(target, [], { env: { ...process.env, TMPDIR: root } })
+    assert.deepEqual(await readdir(root), ["tree-tests"])
+  }
+)

@@ -127,6 +127,7 @@ priv fn file_row(s: State, i: u64, frame: InspectorPlacement, width: f32, drawer
     }
     if !frame.folding {
         v.on_input(|move ev| tree_input(move ev, target, directory))
+        if can_drag_entry(s) { v.on_drag(|event| .Some(.Tree { row: target, action: .Drag { event } })) }
         file_import_target(s, target, mut v)
     }
     if i + 1 < p.rows.len() { file_gap(i + 1, frame, look, s.colors, mut v) }
