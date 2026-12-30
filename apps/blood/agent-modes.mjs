@@ -73,15 +73,14 @@ function modeList(modes, harness, current) {
   return options
 }
 
-async function inspect(get, snapshot) {
-  const { harness, account, route } = snapshot.owner
+export async function inspectModes(get, { harness, account, route }, current) {
   const query = new URLSearchParams({ cwd: route.root, harnessId: harness })
   const catalog = await get("capabilities?" + query)
   const scope = checkedScope(catalog, harness)
   const row = catalog.harnesses.find((entry) => entry.harness?.id === harness)
   if (scope.account !== account || row.harness.readiness?.state !== "ready" || !publicSource(row))
     throw new Error("Agent unavailable")
-  return modeList(row.modes, harness, snapshot.fields.agent_mode)
+  return modeList(row.modes, harness, current)
 }
 
 const failure = (reason) => ({ route: "@mode", ok: false, reason })
@@ -117,7 +116,7 @@ export function modeActions({ offers, routes, changing, check, validate, write, 
     try {
       const fresh = await check(route)
       validate(route, entry, fresh.page, fresh)
-      const options = await inspect(get, entry.snapshot)
+      const options = await inspectModes(get, entry.snapshot.owner, current)
       if (offers.get(route) !== entry || routes.get(route.id) !== route) return failure("changed")
       if (inspecting) {
         const after = await check(route)

@@ -7,6 +7,7 @@ import {
   publicSource,
   userFork
 } from "./conversation-visibility.mjs"
+import { completedPlan } from "./delivery-turn.mjs"
 import { ambiguousLinks, answerLabels, linkLabels } from "./markdown-links.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
@@ -193,6 +194,21 @@ function settledRow(page, index, mode, budget, positions, body) {
 
   const prompt = displayedMessage(page, index, mode, budget, positions, body)
   if (!prompt) return undefined
+  if (
+    mode === "live" &&
+    page.session.harnessId === "codex" &&
+    item.planDocument &&
+    (index !== page.items.length - 1 || page.pendingPlanApproval === false) &&
+    completedPlan(item, page.eventCursor) &&
+    !prompt.clipped
+  ) {
+    const { origin, ...metadata } = page.session
+    const plan = origin === "codevisor" && publicSource(metadata) && progressText(item.planDocument)
+    if (plan && plan !== prompt.text) {
+      const combined = [prompt.text, "### Proposed plan", plan].filter(Boolean).join("\n\n")
+      if (Buffer.byteLength(combined) <= budget) prompt.text = combined
+    }
+  }
   const files = userFiles(item)
   const apps = pluginLabels(item)
   if (!prompt.text.trim() && !files.length && !apps.length) return undefined

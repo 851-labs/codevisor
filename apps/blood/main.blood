@@ -7,6 +7,7 @@ enum Msg {
     Queue { target: QueueTarget, operation: QueueOperation }
     Question { action: QuestionAction }
     TurnQuestion { ticket: str, page: u64, generation: u64, revision: u64 }
+    DecidePlan { generation: u64, ticket: str, token: str, action: PlanAction }
     ConfirmFork { ticket: str }
     AgentMode { generation: u64, token: str, action: AgentModeAction }
     Goal { generation: u64, ticket: str, action: GoalAction }
@@ -134,6 +135,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .TurnQuestion { ticket, page, generation, revision } => if generation == s.generation {
             turn_question(mut s, ticket, page, revision, mut cmds)
         }
+        .DecidePlan { generation, ticket, token, action } => plan_action(mut s, generation, ticket, token, move action, mut cmds)
         .ConfirmFork { ticket } => confirm_fork(mut s, ticket)
         .AgentMode { generation, token, action } => agent_mode_action(mut s, generation, token, move action, mut cmds)
         .Goal { generation, ticket, action } => goal_action(mut s, generation, ticket, move action, mut cmds)

@@ -1,6 +1,7 @@
 import { readActivity } from "./activity.mjs"
 import { conversation, verifiedSession } from "./conversation.mjs"
 import { displayedGoal } from "./goal-actions.mjs"
+import { displayedPlan } from "./plan-review.mjs"
 import { following, queueLimit, queueView, readQueue } from "./prompt-queue.mjs"
 
 export async function chatPage(
@@ -58,6 +59,15 @@ export async function chatPage(
     const receipts = delivery.receipts(route, page)
     if (receipts.length) prompts.receipts = receipts
   }
+  if (!frame && current) {
+    const proposal = delivery
+      ? actions.plans?.offer(route, listing, page, queue)
+      : displayedPlan(route, listing, page, queue)
+    if (proposal && !fields.question) {
+      fields.proposal = proposal
+      fields.question_status = "plan"
+    }
+  }
   if (!frame && current && !fields.goal && page.goal)
     Object.assign(fields, displayedGoal(route, listing, page))
   if (current && activity && fields.following && !fields.question && !fields.question_status)
@@ -66,6 +76,7 @@ export async function chatPage(
     current && (prompts.prompts || prompts.receipts)
       ? Buffer.byteLength(JSON.stringify(prompts))
       : 0
+  if (fields.proposal) reserved += Buffer.byteLength(JSON.stringify(fields.proposal))
   if (fields.goal) reserved += Buffer.byteLength(JSON.stringify(fields.goal))
   if (fields.progress) reserved += Buffer.byteLength(JSON.stringify(fields.progress))
   if (fields.skills) reserved += Buffer.byteLength(JSON.stringify(fields.skills))

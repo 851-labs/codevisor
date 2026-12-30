@@ -72,7 +72,8 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (requiresSnapshot(path)) {
       if (live !== true) throw new Error("Read-only worktree")
       if (typeof validate !== "function") throw new Error("Queue check required")
-      if (path.endsWith("/fork")) mutation = forkMutation(method, path, body)
+      if (path.endsWith("/plan-approval")) mutation = planMutation(method, path, body)
+      else if (path.endsWith("/fork")) mutation = forkMutation(method, path, body)
       else if (path.endsWith("/mode")) mutation = modeMutation(method, path, body)
       else if (path.endsWith("/goal")) mutation = goalMutation(method, path, body)
       else if (path.endsWith("/config")) mutation = configMutation(method, path, body)
@@ -150,11 +151,18 @@ function jsonPayload(body) {
 }
 
 function requiresSnapshot(path) {
-  const prefix = /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config|goal|mode|fork)(?:[/\\?#]|$)/i
+  const prefix =
+    /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config|goal|mode|fork|plan-approval)(?:[/\\?#]|$)/i
   const route = "/v1/" + path
   if (prefix.test(route)) return true
   const { pathname } = new URL(route, "http://127.0.0.1")
   return prefix.test(pathname.replace(/\/+/g, "/"))
+}
+
+function planMutation(method, path, body) {
+  const session = /^(sessions\/[a-z0-9_-]{1,128})\/plan-approval$/i.exec(path)?.[1]
+  if (!session || method !== "DELETE" || body !== undefined) throw new Error("Invalid plan action")
+  return { session, status: 204, payload: {} }
 }
 
 function forkMutation(method, path, body) {

@@ -257,7 +257,11 @@ export function agentStatus(summary, session, sessions) {
 }
 
 function settled(detail) {
-  if (!available(detail) || !unblocked(detail) || detail.hasNewer !== false) return false
+  return unblocked(detail) && settledWork(detail)
+}
+
+export function settledWork(detail) {
+  if (!available(detail) || detail.hasNewer !== false) return false
   if (!Array.isArray(detail.promptQueue) || detail.promptQueue.length) return false
   if (detail.goal != null && !finishedGoal(detail.goal)) return false
   if (!all(detail.backgroundTasks, finishedTask)) return false

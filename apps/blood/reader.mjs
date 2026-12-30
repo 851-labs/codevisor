@@ -16,6 +16,7 @@ import {
   pictureResponse,
   workspaceResponse
 } from "./picture-wire.mjs"
+import { planReply } from "./plan-review.mjs"
 import { queueCards } from "./queue-files.mjs"
 import { validId } from "./records.mjs"
 import { documentResponse } from "./save-document.mjs"
@@ -338,6 +339,7 @@ async function responseParts(route, open, callbacks) {
     const apply = callbacks[key.slice(1)]
     return jsonReply(await sessionActionReply(route, key, apply), failure)
   }
+  if (key === "@plan") return jsonReply(await planReply(route, callbacks.plan), failure)
   if (key === "@mode") return jsonReply(await modeReply(route, callbacks.mode), failure)
   if (key === "@queue") return jsonReply(await queueReply(route, callbacks.queue), failure)
   if (key === "@answer") return jsonReply(await answerQuestion(route, callbacks.answer), failure)

@@ -270,7 +270,7 @@ function completeText(item, cursor) {
   return textResource.entryKey === messageId && messageId === "text:" + textPosition
 }
 
-function completePlan({ id, planDocument, planResource }, cursor) {
+export function completePlan({ id, planDocument, planResource }, cursor) {
   if (planDocument === undefined) return planResource === undefined
   if (!completeResource(id, planResource, planDocument, cursor)) return false
   return planResource.entryKey === "plan"

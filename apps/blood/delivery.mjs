@@ -309,6 +309,22 @@ export class Delivery {
     return { route, ok: true, skills: structuredClone(entry.skills) }
   }
 
+  async implement(route, { navigation, page, queue }, validate) {
+    const { ticket } = this.offers(route, navigation, page, queue) ?? {}
+    const entry = this.#latest.get(route.id)
+    if (!ticket || !entry?.target || entry.body || entry.ticket !== ticket)
+      return { status: "blocked" }
+    entry.planCheck = validate
+    const status = await this.submit({
+      session: route.id,
+      ticket,
+      text: "Implement the plan.",
+      files: [],
+      retry: false
+    })
+    return { status, ticket }
+  }
+
   async submit(request) {
     const { session, ticket, retry } = request ?? {}
     const entry = this.#latest.get(session)
@@ -438,6 +454,7 @@ export class Delivery {
         throw new Error("No visible queued message")
     }
     if (echo !== "missing") return echo
+    entry.planCheck?.(page, { navigation, queue })
 
     const skill = leadingSkill(entry.input.text, entry.skills)
     if (
