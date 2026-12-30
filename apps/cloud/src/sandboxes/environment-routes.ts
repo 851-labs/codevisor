@@ -1,4 +1,8 @@
-import { ApplyGitSignInsRequest, UploadProjectsRequest } from "@codevisor/api"
+import {
+  ApplyGitSignInsRequest,
+  SHARED_ACCOUNTS_NAMESPACE,
+  UploadProjectsRequest
+} from "@codevisor/api"
 import { lockUser } from "@codevisor/cloud-db"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -39,7 +43,7 @@ type EnvironmentContext = Parameters<typeof openSandboxRequest>[0]
 const opened = async (c: EnvironmentContext) => {
   const { caller, services, context } = await openSandboxRequest(c)
   await requireConsent(services, caller.userId)
-  return { caller, services, environment: context.deps.environment }
+  return { caller, services, environment: context.deps.environment, manager: context.manager }
 }
 
 const machineWriting = async (c: EnvironmentContext) => {
@@ -103,7 +107,7 @@ sandboxEnvironmentRoutes.get("/api/sandbox-environment", (c) =>
 
 sandboxEnvironmentRoutes.put("/api/sandbox-environment/sign-ins/:harnessId", setupLimit, (c) =>
   settledSandboxRequest(c, async () => {
-    const { caller, services } = await personWriting(c)
+    const { caller, services, manager } = await personWriting(c)
     const now = services.runtime.clock.now()
     const raw: unknown = await c.req.json().catch(() => undefined)
     const signIn = clientSignIn(c.req.param("harnessId"), raw, now)
@@ -116,6 +120,7 @@ sandboxEnvironmentRoutes.put("/api/sandbox-environment/sign-ins/:harnessId", set
         now
       )
     )
+    services.runtime.detach(manager.refreshAccounts())
     return c.json(account)
   })
 )
@@ -136,14 +141,17 @@ sandboxEnvironmentRoutes.put(
   bodyLimit({ maxSize: MAX_NAMESPACE_BYTES }),
   (c) =>
     settledSandboxRequest(c, async () => {
-      const { caller } = await machineWriting(c)
+      const { caller, services, manager } = await machineWriting(c)
       const raw: unknown = await c.req.json().catch(() => undefined)
       const entries =
         typeof raw === "object" && raw !== null && "entries" in raw ? raw.entries : undefined
       const incoming = decodeSyncEntries(entries)
+      const namespace = c.req.param("namespace")
       const changed = await writeEnvironment(c.env, caller.userId, (environment) =>
-        environment.merge(c.req.param("namespace"), incoming)
+        environment.merge(namespace, incoming)
       )
+      if (changed > 0 && namespace === SHARED_ACCOUNTS_NAMESPACE)
+        services.runtime.detach(manager.refreshAccounts())
       return c.json({ changed })
     })
 )

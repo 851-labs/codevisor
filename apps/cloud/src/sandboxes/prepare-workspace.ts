@@ -74,7 +74,7 @@ const sync = async (setup: Setup, gitSignIns: number): Promise<void> => {
     `Copied ${pushed.entries} settings and sign-ins, ${pushed.skillBlobs} skills and ${pushed.gitSignIns + gitSignIns} git sign-ins`
   )
   for (const failed of pushed.failedSteps) await say(`Applying on the sandbox failed: ${failed}`)
-  await steps.end("sync")
+  await steps.end("sync", { sharedAccountsVersion: pushed.sharedAccountsVersion })
 }
 
 const clone = async (setup: Setup, signal?: AbortSignal): Promise<string | undefined> => {

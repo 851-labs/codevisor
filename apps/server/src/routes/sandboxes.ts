@@ -48,7 +48,7 @@ export interface SandboxesService {
   readonly catalog: SandboxCatalogDeps
   readonly cloud?: CloudSandboxes
   readonly bindEvents?: (publish: SandboxEventPublisher) => void
-  readonly projectsChanged?: () => void
+  readonly environmentChanged?: () => void
 }
 
 export const routeSandboxes = async (route: RouteContext): Promise<boolean> => {

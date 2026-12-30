@@ -1,6 +1,7 @@
 import {
   SANDBOX_ENVIRONMENT_APPLY_PATHS,
   MACHINE_ENVIRONMENT_NAMESPACES,
+  SHARED_ACCOUNTS_NAMESPACE,
   SKILLS_NAMESPACE,
   type MachineEnvironmentNamespace,
   type Sandbox
@@ -9,11 +10,13 @@ import { withCloudPointers } from "@codevisor/harness-manager/sign-ins"
 import type { SandboxBatchRequest, SandboxBatchResult } from "@codevisor/sandboxes/core"
 import type { SyncEntryRecord } from "@codevisor/sync/entries"
 
+import { sha256Hex } from "../tokens.js"
 import type { MachineEnvironment } from "./environment.js"
 import { messageOf } from "./errors.js"
 import { field, type SandboxReach } from "./sandbox-reach.js"
 
 export interface PushedEnvironment {
+  readonly sharedAccountsVersion: string
   readonly entries: number
   readonly skillBlobs: number
   readonly gitSignIns: number
@@ -22,6 +25,23 @@ export interface PushedEnvironment {
 
 const skillReconcile = { method: "POST", path: "/v1/sync/skills/reconcile" } as const
 const maxBatchBytes = 2 * 1024 * 1024
+const sharedAccountsPath = `/v1/sync/${SHARED_ACCOUNTS_NAMESPACE}`
+
+const accountsVersion = (entries: ReadonlyArray<SyncEntryRecord>) =>
+  sha256Hex(JSON.stringify(entries.map(({ key, timestamp }) => [key, timestamp])))
+
+export const pushSharedAccounts = async (
+  reach: SandboxReach,
+  environment: MachineEnvironment,
+  previous: string | undefined
+): Promise<string | undefined> => {
+  const entries = await environment.entries(SHARED_ACCOUNTS_NAMESPACE)
+  if (!entries.length) return previous
+  const version = await accountsVersion(entries)
+  if (version !== previous)
+    await reach.request("PUT", sharedAccountsPath, { entries: withoutSealingKeys(entries) })
+  return version
+}
 
 const preferences = new Set<MachineEnvironmentNamespace>([
   "client-preferences",
@@ -72,7 +92,9 @@ export const pushEnvironment = async (
     requests.push({ method: "PUT", path: "/v1/git/auth/sign-ins", body: { signIns } })
   const { failedSteps, lastReply } = await send(reach, [...requests, skillReconcile])
   const skillBlobs = await pushSkillBlobs(reach, environment, missingBlobs(lastReply))
+  const accounts = namespaces.find((request) => request.path === sharedAccountsPath)
   return {
+    sharedAccountsVersion: await accountsVersion(accounts?.body.entries ?? []),
     entries: namespaces.reduce((sum, request) => sum + request.body.entries.length, 0),
     skillBlobs,
     gitSignIns: signIns.length,

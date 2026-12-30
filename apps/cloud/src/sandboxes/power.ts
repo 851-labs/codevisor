@@ -8,6 +8,7 @@ import {
   type SandboxProvider
 } from "@codevisor/sandboxes/core"
 
+import { refreshSharedAccounts } from "./account-sync.js"
 import { messageOf, SandboxFailure } from "./errors.js"
 import {
   connectFor,
@@ -17,6 +18,7 @@ import {
   type ManagerDeps
 } from "./manager-deps.js"
 import type { StoredSandbox } from "./records.js"
+import { sandboxReach } from "./sandbox-reach.js"
 
 const ONLINE_TIMEOUT_MS = 3 * 60 * 1000
 const ONLINE_POLL_MS = 2000
@@ -68,14 +70,16 @@ export const startSandbox = async (
     } = clean
     await deps.log(sandbox.id, [`Woke ${sandbox.name}`])
     const kept = await discardSnapshots(deps, sandbox, snapshotsOf(sandbox))
-    return await record.replace({
+    const running: StoredSandbox = {
       ...rest,
       providerMachineId: awake.providerMachineId,
       ...(reason === "user" ? { archiveMigration: { state: "complete" as const } } : {}),
       lastActiveAt: isoNow(deps),
       ...(awake.expiresAt === undefined ? {} : { expiresAt: awake.expiresAt }),
       ...(kept.length === 0 ? {} : { leftoverSnapshots: kept })
-    })
+    }
+    const reach = sandboxReach(provider, running)
+    return await record.replace(await refreshSharedAccounts(deps, running, reach))
   } catch (cause) {
     await deps.log(sandbox.id, [`Waking ${sandbox.name} failed: ${messageOf(cause)}`])
     await record.replace({

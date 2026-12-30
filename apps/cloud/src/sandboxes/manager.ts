@@ -7,6 +7,7 @@ import type {
 } from "@codevisor/api"
 import { planProvision } from "@codevisor/sandboxes/core"
 
+import { acceptsSharedAccounts, syncRunningSandbox } from "./account-sync.js"
 import {
   migratePausedArchive,
   queueArchiveCheck,
@@ -47,6 +48,7 @@ export interface SandboxManager {
     channel: "stable" | "alpha"
   ) => ReturnType<typeof applyRunnerUpdate>
   readonly checkpoint: (deviceId: string) => Promise<void>
+  readonly refreshAccounts: () => Promise<void>
   readonly create: (request: CreateSandboxRequest) => Promise<Sandbox>
   readonly start: (id: string) => Promise<Sandbox>
   readonly stop: (id: string) => Promise<Sandbox>
@@ -244,6 +246,13 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     create,
     updateRunner: (id, deviceId, channel) =>
       applyRunnerUpdate(deps, id, deviceId, channel, exclusively),
+    refreshAccounts: async () => {
+      for (const sandbox of await deps.records.list()) {
+        if (sandbox.createdOn !== CLOUD_CREATOR || busy.has(key(sandbox.id))) continue
+        if (!acceptsSharedAccounts(sandbox)) continue
+        await exclusively(sandbox.id, () => syncRunningSandbox(deps, sandbox.id))
+      }
+    },
     checkpoint: async (deviceId) => {
       const sandbox = (await deps.records.list()).find(
         (item) => item.createdOn === CLOUD_CREATOR && item.deviceId === deviceId
