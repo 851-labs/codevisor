@@ -28,9 +28,13 @@ fn BrowserPane.dismiss(mut browser: BrowserPane) {
     browser.failed = false
 }
 
+fn can_start_browser(s: State) -> bool {
+    !s.bots && !s.demonstration && s.split is .None && !browsing(s) && s.navigation.browser_access &&
+        s.settings.server.connected && s.html.enabled
+}
+
 priv fn browser_id(s: State) -> view str from { s } {
-    if s.bots || s.demonstration || s.split is .Some || browsing(s) || !s.navigation.browser_access { return "" }
-    if !s.settings.server.connected || !s.html.enabled || !s.reader.wanted.is_empty() { return "" }
+    if !can_start_browser(s) || !s.reader.wanted.is_empty() { return "" }
     let .Some(i) = s.workspace else { return "" }
     let .Some(j) = s.tab else { return "" }
     if i >= s.navigation.workspaces.len() { return "" }
@@ -96,4 +100,25 @@ fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool n
     s.browser.dismiss()
     s.browser.failed = status != 2
     true
+}
+
+
+fn private_browser_tab(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !can_start_browser(s) || !choosing_tab(s) || !html_preview_interactive(s) { return }
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    let w = s.navigation.workspaces[i]
+    if w.archived || w.tabs[j].kind != "new-tab" || w.tabs[j].id != s.reader.wanted { return }
+    if (s.reader.pending && !s.reader.superseded) || s.peer_load.pending { return }
+    let route = "browser:private:${s.generation + 1}"
+    if w.home is .Some(home) && home.id == route { return }
+    for tab in w.tabs { if tab.id == route { return } }
+    for closed in w.closed { if closed.tab.id == route { return } }
+    let tab = Tab { id: route.clone(), kind: "browser", title: "Private Browser", return_to: w.tabs[j].return_to.clone() }
+    forget_split(mut s.layouts, w.id, s.reader.wanted)
+    s.navigation.workspaces[i].tabs[j] = move tab
+    request(mut s)
+    let generation = s.generation
+    open_browser(mut s, generation, route)
+    cmds.after(std.time.millis(0), .Poll)
 }

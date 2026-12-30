@@ -15,7 +15,7 @@ fn tab_available(s: State, placement: TabPlacement) -> bool {
     let .Some(i) = s.workspace else { return false }
     let w = s.navigation.workspaces[i]
     if s.bots || w.archived || w.id.is_empty() || w.tabs.len() >= 128 || s.opening is .Some { return false }
-    if placement == .Tab { return !tab_folder(s).is_empty() || !new_tab_page(w, "", "").visible.is_empty() }
+    if placement == .Tab { return can_start_browser(s) || !tab_folder(s).is_empty() || !new_tab_page(w, "", "").visible.is_empty() }
     can_split(s) && !choosing_tab(s)
 }
 
@@ -49,7 +49,7 @@ fn install_tab_page(mut s: State) {
     let tab = w.tabs[j]
     if w.archived || tab.kind != "new-tab" || tab.id != s.reader.wanted { return }
     let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
-    s.reader.blank = .Some(new_tab_page(w, tab.folder, other))
+    s.reader.blank = .Some(new_tab_page(w, tab.folder, other, can_start_browser(s)))
 }
 
 fn refresh_tab_choices(mut s: State) {
@@ -57,7 +57,7 @@ fn refresh_tab_choices(mut s: State) {
     let .Some(page) = s.reader.blank else { return }
     if page.stage == .Files { return }
     let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
-    let next = page.refreshed(s.navigation.workspaces[i], other)
+    let next = page.refreshed(s.navigation.workspaces[i], other, can_start_browser(s))
     s.reader.blank = .Some(move next)
 }
 

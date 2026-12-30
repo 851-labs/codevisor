@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum TabPlacement { Tab, Right, Below }
-@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, Terminal, Files }
+@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, Terminal, Files }
 
 enum TabAction {
     Open { placement: TabPlacement }
@@ -56,10 +56,10 @@ fn TabPage.filter(mut page: TabPage, move text: str) {
     }
 }
 
-fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str) -> TabPage {
+fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str, browser: bool = false) -> TabPage {
     let next = TabPage { folder: page.folder.clone(), stage: page.stage, version: page.version }
     if page.stage == .Options {
-        next.choices = tab_options(w, page.folder, companion)
+        next.choices = tab_options(w, page.folder, companion, browser)
     } else {
         next.choices = tab_targets(w, page.stage, page.folder, companion)
     }
@@ -119,21 +119,24 @@ fn TabPage.step(mut page: TabPage, next: bool) {
     page.reveal = true
 }
 
-fn new_tab_page(w: Workspace, folder: str, companion: str) -> TabPage {
+fn new_tab_page(w: Workspace, folder: str, companion: str, browser: bool = false) -> TabPage {
     let page = TabPage { folder: folder.clone() }
     if w.archived { return move page }
-    page.choices = tab_options(w, folder, companion)
+    page.choices = tab_options(w, folder, companion, browser)
     page.filter("")
     move page
 }
 
-priv fn tab_options(w: Workspace, folder: str, companion: str) -> Vec<TabOption> {
+priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool) -> Vec<TabOption> {
     let rows = Vec.new<TabOption>()
     if side_available(w, folder) {
         rows.push(TabOption { stage: .Side, title: "Side Chat", glyph: "text.bubble", alias: "New Chat" })
     }
     let chats = !tab_targets(w, .Chats, folder, companion).is_empty()
     rows.push(TabOption { stage: .Chats, title: "Open Chat", glyph: "text.bubble", alias: "Chat", available: chats })
+    if browser && companion.is_empty() {
+        rows.push(TabOption { stage: .PrivateBrowser, title: "New Private Browser", glyph: "globe", alias: "New Browser" })
+    }
     if !tab_targets(w, .Browser, folder, companion).is_empty() {
         rows.push(TabOption { stage: .Browser, title: "Browser", glyph: "globe" })
     }
@@ -212,6 +215,7 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
     let .Some(page) = std.mem.replace(mut s.reader.blank, .None) else { return }
     let peer = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
     let selection: Option<Tab> = .None
+    let start_browser = false
     match move action {
         .Open { .. } => {}
         .Edit { text } => page.filter(move text)
@@ -234,7 +238,7 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                 s.reader.superseded = s.reader.pending
             } else if page.stage != .Options {
                 let version = page.version + 1
-                page = new_tab_page(w, page.folder, peer)
+                page = new_tab_page(w, page.folder, peer, can_start_browser(s))
                 page.version = version
                 s.reader.superseded = s.reader.pending
             }
@@ -257,6 +261,8 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                         id: "side-draft:${s.generation + 1}", kind: "side", title: "New Chat"
                         folder: page.folder.clone(), return_to: w.tabs[j].return_to.clone()
                     })
+                } else if row.stage == .PrivateBrowser {
+                    start_browser = page.stage == .Options
                 } else if row.stage == .Files {
                     page.stage = .Files
                     page.folders.push(page.folder.clone())
@@ -271,5 +277,6 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
         }
     }
     s.reader.blank = .Some(move page)
+    if start_browser { private_browser_tab(mut s, mut cmds); return }
     if selection is .Some(target) { convert_tab(mut s, move target, mut cmds) }
 }
