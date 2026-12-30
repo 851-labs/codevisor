@@ -325,6 +325,8 @@ In an idle interactive chat with an established agent, choose **Set Chat Goal…
 
 For an existing chat goal, Blood shows its current objective, status, usage and elapsed time below the conversation. Read-Only connections can view this card. In interactive mode use **Pause**, **Resume**, **Edit** or **Clear**. Editing keeps the chat draft intact, and clearing requires confirmation. Blood verifies the current goal before sending a change and checks it again afterward. It never retries an uncertain change. Goal controls require an identified local agent, a current conversation and an empty queue. Only public plain text objectives up to 4 KiB are displayed.
 
+When the current model offers Persistent reasoning, select `/persistent` in an empty chat draft to turn it on or off. Blood restores the prior effort for this chat and model when available. The command changes one setting without sending a prompt.
+
 When the agent advertises compaction, type `/compact` in an empty draft without attachments. Select the command and choose Send. A **Context compacted** marker appears when the server confirms completion.
 
 In an interactive local chat, type a follow-up while the agent is working. Return and the send button steer the current turn when the selected harness has advertised support for the current account. Otherwise they queue the message. Press ⌘Return to queue explicitly. Blood uses the capabilities from model discovery without starting a probe when you open a conversation.

@@ -1,0 +1,82 @@
+namespace codevisor
+
+priv fn persistent_page(current: str, model: str = "atlas") -> Reply {
+    let field = ModelParameter {
+        field: "budget", name: "Reasoning", persistent: true, current: current.clone()
+        options: [OptionItem { id: "low", name: "Low" }, OptionItem { id: "high", name: "High" }, OptionItem { id: "persistent", name: "Persistent" }]
+    }
+    let selected = ModelParameter { field: "engine", name: "Model", current: model.clone(), options: [] }
+    let config = ChatConfig { ticket: "settings", model: .Some(move selected), parameters: [move field] }
+    Reply { ok: true, route: "chat", ticket: "send", harness: "studio", config: .Some(move config) }
+}
+
+priv fn persistent_scene() -> DraftScene {
+    let state = find_fixture(persistent_page("high"))
+    replace_chat_page(mut state.reader, persistent_page("high"))
+    state.navigation.connection = "interactive"
+    let app = draft_scene(move state)
+    app.step()
+    move app
+}
+
+priv fn DraftScene.toggle_persistent(mut app: DraftScene) {
+    app.input(.Commit { text: "/persistent" })
+    app.step()
+    assert !ready_prompt(app.state, 0)
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.flight is .None && app.state.drafts[0].field.value().is_empty()
+    assert app.scene.focused() == draft_id(.Some(0))
+}
+
+test "persistent switches the verified effort and restores the previous choice after confirmation" {
+    let app = persistent_scene()
+    app.toggle_persistent()
+    assert app.state.config_job is .Some(job) && job.request.value == "persistent" && job.request.field == "budget" && job.request.ticket == "settings"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert start_config(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(q) && q.starts_with("@config:") && q.contains("persistent")
+    assert replies.try_send(Reply { ok: true, route: "@config", ticket: "settings" }) is .Ok
+    assert !drain_config(mut app.state, replies, true, mut cmds)
+    assert app.state.drafts[0].efforts.len() == 1
+    app.state.reader.refresh = false
+    replace_chat_page(mut app.state.reader, persistent_page("persistent"))
+    app.step()
+    app.toggle_persistent()
+    assert app.state.config_job is .Some(job) && job.request.value == "high"
+}
+
+test "persistent falls back to the first nonpersistent choice after changing models" {
+    let app = persistent_scene()
+    app.state.drafts[0].efforts.push(ModelPreferences { harness: "studio", model: "atlas", effort: "high" })
+    replace_chat_page(mut app.state.reader, persistent_page("persistent", "nova"))
+    app.step()
+    app.toggle_persistent()
+    assert app.state.config_job is .Some(job) && job.request.value == "low"
+}
+
+test "persistent ignores stale configuration, read-only access and commands inside prose" {
+    let app = persistent_scene()
+    app.input(.Commit { text: "Please /persistent" })
+    app.step()
+    assert skill_menu(app.state, 0, 300.0) is .None
+    let second = persistent_scene()
+    second.input(.Commit { text: "/persistent" })
+    second.step()
+    let .Some(menu) = skill_menu(second.state, 0, 300.0) else { assert false; return }
+    second.state.navigation.connection = "read-only"
+    assert skill_menu(second.state, 0, 300.0) is .None
+    second.state.navigation.connection = "interactive"
+    let fresh = persistent_page("high")
+    let .Some(config) = std.mem.replace(mut fresh.config, .None) else { assert false; return }
+    config.ticket = "new"
+    fresh.config = .Some(move config)
+    replace_chat_page(mut second.state.reader, move fresh)
+    let cmds = ui.Cmds.new<Msg>()
+    use_skill(mut second.state, menu.cursor.key, .Insert { invocation: "/persistent" }, mut cmds)
+    assert second.state.config_job is .None && second.state.drafts[0].field.value() == "/persistent"
+}

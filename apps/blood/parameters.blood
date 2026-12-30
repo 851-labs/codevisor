@@ -5,6 +5,7 @@ namespace codevisor
     name: str
     current: str
     speed: bool = false
+    persistent: bool = false
     options: Vec<OptionItem>
 }
 

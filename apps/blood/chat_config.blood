@@ -129,7 +129,7 @@ fn drain_config(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
             else if reply.route == "@config" && reply.reason == "rejected" { "Couldn’t update model settings." }
             else { "Couldn’t confirm model settings. Check the selection." }
         config_notice(mut s, message)
-    }
+    } else { remember_effort_before_persistent(mut s, job.request) }
     if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
         page.config = .None
         page.ticket = ""

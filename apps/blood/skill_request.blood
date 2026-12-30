@@ -35,6 +35,7 @@ fn drain_skills(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
     if job.route == "@skills:${page.route}:${page.ticket}" {
         page.skills_loaded = reply.ok && reply.route == job.route && reply.skills.len() <= 128
         if page.skills_loaded {
+            append_persistent_command(page.config, mut reply.skills)
             if can_start_goal(page) { append_goal_command(mut reply.skills) }
             if old is .Some(menu) {
                 let previous = page.skills[menu.matches[menu.cursor.selected]].invocation

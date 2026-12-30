@@ -352,3 +352,23 @@ test("chat choices exclude hidden groups, ambiguous values and non-public labels
   model.options[0].disabled = true
   assert.equal(chatOptions(page), undefined)
 })
+
+test(
+  "Persistent mode follows verified thought levels and uses the model settings action",
+  posixOnly,
+  async (t) => {
+    const server = await connect(t, (chat) => {
+      const options = fields(chat)
+      options
+        .find((field) => field.id === "effort")
+        .options.push({ value: "persistent", name: "Persistent" })
+      options.push(option("style", "model_config", "auto", "persistent"))
+    })
+    const before = await snapshot(server.client)
+    assert.equal(parameter(before, "style").persistent, undefined)
+    assert.equal(parameter(before, "effort").persistent, true)
+    const after = await change(server, pick(before, "effort", "persistent"))
+    assert.equal(parameter(after, "effort").current, "persistent")
+    assert.equal(parameter(after, "effort").persistent, true)
+  }
+)

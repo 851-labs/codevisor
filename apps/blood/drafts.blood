@@ -2,6 +2,7 @@ namespace codevisor
 
 struct ChatDraft {
     skills: Option<SkillCursor> = .None
+    efforts: Vec<ModelPreferences> = []
     question: QuestionDraft = QuestionDraft {}
     route: str
     workspace: str = ""
