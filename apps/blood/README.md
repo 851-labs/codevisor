@@ -197,6 +197,8 @@ In interactive Files, select a file or folder and press Return or click the penc
 
 The server moves the entry and then updates each registered file tab. If verification fails, check Files and reopen the affected tabs before saving. Blood leaves edits in memory and never retries a move automatically.
 
+On an interactive Mac with Trash available, select files or folders in Files and press Command-Delete or click the trash can. Review the selection and choose **Move to Trash**. Return and Escape cancel. Save or discard workspace edits first. Select a folder on its own to include its contents. Blood uses the Mac Trash and never falls back to permanent deletion. If a move is interrupted, check the Trash and refresh Files before trying again.
+
 In connected workspaces, Media and Links show up to 60 items. They display file metadata and link origins without fetching attachments or visiting websites. Use the arrow to reach Info, Harness and Machine for summaries of the workspace, active model and local machine. Select Info again to refresh its contents. These panels also work in active local bot conversations and their threads. Files is available from regular chats and file tabs.
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.

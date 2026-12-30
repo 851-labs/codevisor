@@ -285,6 +285,7 @@ async function openClient(
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
   const tree = treeActions(context, checkedRead, interactive && write, verifyTab)
+  if (tree.canTrash) view.can_trash = true
   const overview = !frame && inspectorActivity(context, checkedRead, interactive && post, verifyTab)
   const terminal = interactive && terminalScreens(context, checkedRead, write, socket)
   view.bot_access = true
@@ -359,7 +360,7 @@ async function openClient(
       if (!expected) throw new Error("Archived tab unavailable")
       return readArchive(expected, after, checkedRead)
     }
-    if (id.startsWith("@create-entry:") || id.startsWith("@rename-entry:")) return tree.edit(id)
+    if (/^@(?:create-entry|rename-entry|trash-entries):/.test(id)) return tree.edit(id)
     if (terminal && id.startsWith("@terminal")) return terminal(id)
     if (changes && id.startsWith("review:")) return changes(id)
     if (id === "@bot-choices") return bots.choices()

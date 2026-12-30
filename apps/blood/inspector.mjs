@@ -277,7 +277,7 @@ export class Inspector {
       return { path, entry }
     }
     const move = (from, to) => this.#previewMove(source, routes, from, to)
-    return { root, source, current, target, move }
+    return { root, source, current, target, move, path: node.path }
   }
 
   #previewMove(source, routes, from, to) {

@@ -99,7 +99,7 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
     remove_document_tab(mut s, workspace, route, i, j, mut cmds)
 }
 
-fn remove_document_tab(mut s: State, workspace: str, route: str, i: u64, j: u64, mut cmds: ui.Cmds<Msg>) {
+fn remove_document_tab(mut s: State, workspace: str, route: str, i: u64, j: u64, mut cmds: ui.Cmds<Msg>, remember: bool = true) {
     let beside = if split_plan(s, s.navigation.workspaces[i], route) is .Some(k) {
         let plan = s.layouts[k]
         if plan.anchor == route { plan.companion.clone() } else { plan.anchor.clone() }
@@ -119,7 +119,7 @@ fn remove_document_tab(mut s: State, workspace: str, route: str, i: u64, j: u64,
     }
     forget_split(mut s.layouts, workspace, route)
     let closed = s.navigation.workspaces[i].tabs.remove(j) ?? Tab { id: "", title: "" }
-    remember_pane(mut s.navigation.workspaces[i], closed, j, move beside)
+    if remember { remember_pane(mut s.navigation.workspaces[i], closed, j, move beside) }
     if s.workspace != .Some(i) { return }
     let .Some(current) = s.tab else { return }
     if current != j {

@@ -40,11 +40,15 @@ export function compile(files, output, options = []) {
 function imageTests(scratch) {
   for (const [file, suite] of [
     ["Avatar.m", "AvatarTests"],
-    ["Pixels.m", "PixelTests"]
+    ["Pixels.m", "PixelTests"],
+    ["Recycle.m", "RecycleTests"]
   ]) {
     const path = join(scratch, suite)
     compile([file, suite + ".m"], path)
-    execFileSync(path, [], { stdio: "inherit", timeout: 90000 })
+    execFileSync(path, suite === "RecycleTests" ? [scratch] : [], {
+      stdio: "inherit",
+      timeout: 90000
+    })
   }
 }
 
@@ -58,13 +62,7 @@ export async function buildReader(contents, scratch) {
   const runtime = await installRuntime(sdk)
   imageTests(scratch)
   const addon = join(contents, "Frameworks", "BloodImaging.node")
-  compile(["Imaging.m", "Pixels.m", "Avatar.m"], addon, [
-    "-bundle",
-    "-undefined",
-    "dynamic_lookup",
-    "-I",
-    runtime.headers
-  ])
+  compileAddon(addon, runtime.headers)
 
   const output = join(contents, "Helpers", "CodevisorReader")
   const notices = await bundleReader({ runtime, repo, scratch: join(scratch, "sea"), output })
@@ -80,6 +78,16 @@ export async function buildReader(contents, scratch) {
   }
   await exerciseHelper(output)
   return notices
+}
+
+export function compileAddon(addon, headers) {
+  compile(["Imaging.m", "Pixels.m", "Avatar.m", "Recycle.m"], addon, [
+    "-bundle",
+    "-undefined",
+    "dynamic_lookup",
+    "-I",
+    headers
+  ])
 }
 
 export async function testReader() {

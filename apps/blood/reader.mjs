@@ -306,7 +306,7 @@ async function responseParts(route, open, callbacks) {
 
   const { files, picture, thumbnail, original, workspaceOriginal } = callbacks
   const failure = { route: key, ok: false }
-  const tree = key === "@create-entry" || key === "@rename-entry"
+  const tree = key === "@create-entry" || key === "@rename-entry" || key === "@trash-entries"
   if (tree || ["@settings-panel", "@terminal-input", "@terminal-live"].includes(key)) {
     try {
       const reply = await open(route)

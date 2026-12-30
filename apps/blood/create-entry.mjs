@@ -6,7 +6,8 @@ import { isDeepStrictEqual } from "node:util"
 import { projectDetails } from "./details.mjs"
 import { validId } from "./records.mjs"
 import { entryIdentity, listedChildren, renameEntry } from "./rename-entry.mjs"
-import { followPanes, registeredMoves } from "./rename-panes.mjs"
+import { activeOwner, followPanes, registeredMoves } from "./rename-panes.mjs"
+import { trashEntries } from "./trash-entries.mjs"
 import { workspaceFileOwner } from "./workspaces.mjs"
 
 const createEntry = {
@@ -21,11 +22,25 @@ const limit = 4096
 const maxNameBytes = 255
 const emptyVersion = hash("sha256", "")
 
-export function createEntries({ inspector, info, routes, get, write, verifyTab }) {
+export function createEntries({ inspector, info, routes, get, write, verifyTab, recycle }) {
   const offered = new Map()
+  const trash = trashEntries({ inspector, info, routes, get, verifyTab, recycle, offered })
   const dispatched = new Set()
   const active = new Set()
   const receipts = new WeakMap()
+
+  function register(id, parent, children) {
+    const key = randomBytes(18).toString("base64url")
+    const tabs = new Map()
+    if (recycle) {
+      for (const child of children.byId.keys()) {
+        if (child.startsWith("file:")) tabs.set(child, { ...routes.get(child) })
+      }
+    }
+    offered.set(id, { ...parent, key, children, tabs })
+    if (offered.size > limit) offered.delete(offered.keys().next().value)
+    return key
+  }
 
   function offer(id, reply) {
     try {
@@ -36,11 +51,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
       const parent = inspector.creationParent(id, reply, routes)
       if (!parent || !current(parent)) return
 
-      const children = listedChildren(parent, reply.entries)
-      const key = randomBytes(18).toString("base64url")
-      reply.create_key = key
-      offered.set(id, { ...parent, key, children })
-      if (offered.size > limit) offered.delete(offered.keys().next().value)
+      reply.create_key = register(id, parent, listedChildren(parent, reply.entries))
     } catch {}
   }
 
@@ -71,12 +82,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
       const identity = ownership(navigation, result, source, operation.paths)
       if (!identity || !current(parent)) return undefined
       if (operation.move && !following) {
-        const moves = registeredMoves(
-          { info, routes, activeOwner },
-          source,
-          navigation,
-          operation.paths
-        )
+        const moves = registeredMoves({ info, routes }, source, navigation, operation.paths)
         if (!moves) return undefined
         identity.moves = moves
       }
@@ -157,8 +163,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
             info,
             get,
             write,
-            currentOwner,
-            activeOwner
+            currentOwner
           }))
         )
           return uncertain
@@ -178,6 +183,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
 
   return {
     offer,
+    trash,
     grant(result) {
       const saved = receipts.get(result)
       if (!saved) return undefined
@@ -195,8 +201,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
       }
       names.add(title)
       byId.set(id, next)
-      parent.key = randomBytes(18).toString("base64url")
-      return parent.key
+      return register(request.parent, parent, parent.children)
     },
     async create(input) {
       return edit(input, createEntry)
@@ -298,25 +303,6 @@ function ownership(navigation, { workspace, checkout }, source, paths) {
     paneCheckout: pane.checkoutId,
     resourceServer: pane.resourceServerId
   }
-}
-
-function activeOwner(row, source) {
-  return (
-    row &&
-    (row.serverId === undefined || row.serverId === source.serverId) &&
-    (row.projectId === undefined || row.projectId === source.projectId) &&
-    (row.workspaceId === undefined || row.workspaceId === source.workspaceId) &&
-    (row.isArchived === undefined || row.isArchived === false) &&
-    row.archivedAt == null &&
-    row.deletedAt == null &&
-    row.retiredAt == null &&
-    !row.deleted &&
-    !row.isDeleted &&
-    !row.blocked &&
-    (row.isActive === undefined || row.isActive === true) &&
-    (row.enabled === undefined || row.enabled === true) &&
-    (row.disabled === undefined || row.disabled === false)
-  )
 }
 
 function creation(parent, { name, folder }) {

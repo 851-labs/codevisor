@@ -10,6 +10,8 @@ export function checkImaging(imaging) {
   checkAvatar(imaging, svg)
   checkBuffers(imaging, gif, svg)
   checkArguments(imaging, gif, svg)
+  assert.equal(imaging.recycle(Buffer.from("[]")), false)
+  assert.throws(() => imaging.recycle([]))
 }
 
 function greenMagentaGif() {

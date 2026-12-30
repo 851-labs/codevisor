@@ -16,6 +16,25 @@ function related(navigation, source, from, to) {
   })
 }
 
+export function activeOwner(row, source) {
+  return (
+    row &&
+    (row.serverId === undefined || row.serverId === source.serverId) &&
+    (row.projectId === undefined || row.projectId === source.projectId) &&
+    (row.workspaceId === undefined || row.workspaceId === source.workspaceId) &&
+    (row.isArchived === undefined || row.isArchived === false) &&
+    row.archivedAt == null &&
+    row.deletedAt == null &&
+    row.retiredAt == null &&
+    !row.deleted &&
+    !row.isDeleted &&
+    !row.blocked &&
+    (row.isActive === undefined || row.isActive === true) &&
+    (row.enabled === undefined || row.enabled === true) &&
+    (row.disabled === undefined || row.disabled === false)
+  )
+}
+
 function sameOwner(source, tab) {
   return (
     tab &&
@@ -29,7 +48,7 @@ function sameOwner(source, tab) {
   )
 }
 
-export function registeredMoves({ info, routes, activeOwner }, source, navigation, [from, to]) {
+export function registeredMoves({ info, routes }, source, navigation, [from, to]) {
   const rows = related(navigation, source, from, to)
   const expected = [...routes.values()].filter(
     (route) =>
@@ -58,7 +77,7 @@ export function registeredMoves({ info, routes, activeOwner }, source, navigatio
 }
 
 export async function followPanes(moves, operation, context) {
-  const { info, source, get, write, currentOwner, activeOwner } = context
+  const { info, source, get, write, currentOwner } = context
   const [from, to] = operation.paths
   const expected = new Map(moves.map(({ id, tab, title }) => [id, { tab, title }]))
   for (const { id, tab, path } of moves) {

@@ -1,0 +1,57 @@
+namespace codevisor
+
+fn trash_buttons() -> ui.Id {
+    ui.key("root").child("trash").child("sheet").child("actions")
+}
+
+fn trash_cancel() -> ui.Id { trash_buttons().child("cancel") }
+
+priv fn trash_prompt(s: State, choice: TrashChoice) -> (str, str) {
+    if entry_queued(s) { return ("Moving to Trash…", "Waiting for this Mac to finish.") }
+    if s.entry_editor.status == "unconfirmed" {
+        return ("Check the Trash", "Some items may have moved. Review the Trash and refresh Files before trying again.")
+    }
+    if s.entry_editor.status == "blocked" {
+        return ("Couldn’t move these items", "Check your selection and folder permissions, then try again.")
+    }
+    if !s.entry_editor.status.is_empty() || !trash_current(s) {
+        return ("Selection changed", "Review the files in this folder before trying again.")
+    }
+    let count = choice.names.len()
+    let target = if count == 1 { "“${choice.names[0]}”" } else { "the ${count} selected items" }
+    ("Move to Trash?", "Move ${target} to the Trash on this Mac? Folders include their contents.")
+}
+
+fn trash_dialog(s: State, choice: TrashChoice, mut v: ui.View<Msg>) {
+    let busy = entry_queued(s)
+    let review = s.entry_editor.phase == .Editing && trash_current(s)
+    let (title, body) = trash_prompt(s, choice)
+    let backdrop = alert_backdrop(s.colors, mut v)
+    let width = std.num.min(368.0, v.width() - 32.0)
+    let panel = alert_panel(s.colors, 0.0, mut v)
+    panel.w = .Fixed(width)
+    panel.h = .Hug
+    let font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+    let rows = prompt_rows(mut v, body, font, width - panel.pad.left - panel.pad.right - 8.0)
+    v.col("trash", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }) { mut v =>
+        if !busy {
+            v.key(.Escape, ui.Mods {}, .Dismiss)
+            v.key(.Enter, ui.Mods {}, .Dismiss)
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        }
+        v.col("sheet", panel) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, title)
+            alert_title(s.colors, title, mut v)
+            alert_explanation(s.colors, body, rows, font, mut v)
+            if !busy {
+                v.row("actions", ui.Box { h: .Fixed(ALERT_ACTION_HEIGHT), gap: 6.0, align: .Center }) { mut v =>
+                    alert_button(s.colors, "cancel", if review { "Cancel" } else { "Done" }, .Default, .Dismiss, mut v)
+                    if review {
+                        alert_button(s.colors, "confirm", "Move to Trash", .Cancel, .Entry { action: .ConfirmTrash }, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
