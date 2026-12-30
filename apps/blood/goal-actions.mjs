@@ -11,6 +11,8 @@ import {
   unblocked
 } from "./delivery-rules.mjs"
 import { checkedScope } from "./launch-config.mjs"
+import { goalMode, modeList } from "./mode-catalog.mjs"
+import { liveModes } from "./mode-runtime.mjs"
 import { promptSnapshot } from "./prompt-queue.mjs"
 import { timestamp } from "./records.mjs"
 import { publicStep } from "./working-plan.mjs"
@@ -88,18 +90,16 @@ function snapshot(route, navigation, page, queue) {
   if (page.goal === undefined) {
     const start = destination(route, navigation, page)
     if (!start) return undefined
-    const mode = page.stateUpdates.findLast(
-      (row) => row?.sessionUpdate === "current_mode_update"
-    )?.currentModeId
-    if (mode?.toLowerCase() === "plan") return undefined
-    return { owner, start, mode, cursor: page.eventCursor }
+    const selection = goalMode(page)
+    if (!selection) return undefined
+    return { owner, start, ...selection, cursor: page.eventCursor }
   }
   if (!validGoal(page.goal)) return undefined
   const { objective, createdAt, status, tokenBudget } = page.goal
   return { owner, objective, createdAt, status, tokenBudget }
 }
 
-async function canStart(get, target) {
+async function canStart(get, target, write, validate) {
   const { owner, mode } = target
   const query = new URLSearchParams({ cwd: owner.route.root, harnessId: owner.harness })
   const catalog = await get("capabilities?" + query)
@@ -107,8 +107,11 @@ async function canStart(get, target) {
   if (scope.account !== owner.account) return false
   const row = catalog.harnesses.find((x) => x.harness?.id === owner.harness)
   if (row.supportsGoals !== true || row.harness.readiness?.state !== "ready") return false
-  if (!row.modes) return true
-  const selected = mode ?? row.modes.currentModeId
+  if (!row.modes) return !target.lookup
+  let selected = mode
+  if (target.lookup)
+    selected = await liveModes(write, owner, validate, modeList(row.modes, owner.harness, "plan"))
+  if (typeof selected !== "string") return false
   const matching = row.modes.availableModes.filter((item) => item.id === selected)
   return (
     matching.length === 1 && selected.toLowerCase() !== "plan" && matching[0].canonicalId !== "plan"
@@ -250,7 +253,9 @@ export function goalActions({ routes, delivery, check, verify, write, get }) {
       const fresh = await check(route)
       validate(route, entry, fresh.page, fresh)
       if (entry.target.start) {
-        const supported = await canStart(get, entry.target).catch(() => false)
+        const supported = await canStart(get, entry.target, write, (page, state) =>
+          validate(route, entry, page, state)
+        ).catch(() => false)
         if (!supported) {
           if (routes.get(id) === route && !offers.has(route)) offers.set(route, entry)
           return failure("unsupported")

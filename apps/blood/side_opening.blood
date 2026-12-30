@@ -30,7 +30,7 @@ fn finish_side(mut s: State, reply: Reply) -> bool {
     }
     if progress == .Accepted && preview_gallery_changed(s, reply.key, send.files) { reload_files(mut s.files_panel) }
     let display = launch_display(s, o.request)
-    s.drafts[index].delivery = .Some(Outgoing { request: move send, progress })
+    s.drafts[index].delivery = .Some(Outgoing { request: move send, progress, planned: !o.request.plan_ticket.is_empty() })
     s.drafts[index].route = side.id.clone()
     s.drafts[index].side_model = .None
     s.navigation.workspaces[i].tabs[j] = side.clone()

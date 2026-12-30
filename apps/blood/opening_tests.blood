@@ -146,3 +146,27 @@ test "opening titles use the first line with no split graphemes and a file only 
     assert opening_title("${prefix}🧑‍💻 then") == "${prefix}🧑‍💻…"
     assert opening_title("${prefix}🧑‍💻\nnext") == "${prefix}🧑‍💻"
 }
+
+test "a refused Plan launch keeps its chat and warns before sending the restored text" {
+    for planned in [false, true] {
+        let s = starting()
+        let .Some(o) = std.mem.replace(mut s.opening, .None) else { assert false; return }
+        if planned { o.request.plan_ticket = "requested-plan" }
+        s.opening = .Some(move o)
+        let reply = start_result()
+        reply.delivery = "blocked"
+        finish_start(mut s, reply)
+        assert s.opening is .None && s.reader.wanted == "session" && s.active_draft == .Some(0)
+        assert s.drafts[0].delivery is .Some(out) && out.progress == .Blocked && out.planned == planned
+        let cmds = ui.Cmds.new<Msg>()
+        recover_draft(mut s, 0, "first", mut cmds)
+        assert s.drafts[0].delivery is .Some && s.drafts[0].field.value().is_empty()
+        s.reader.reply = .Some(Reply { route: "session", ok: true })
+        recover_draft(mut s, 0, "first", mut cmds)
+        assert s.drafts[0].delivery is .None && s.flight is .None
+        assert s.drafts[0].field.value() == "First 🌱\nline two"
+        assert s.drafts[0].queue_notice.contains("doesn’t enable Plan") == planned
+        let _ = on(mut s, .HideComposerWarning, move cmds)
+        assert s.drafts[0].queue_notice.is_empty()
+    }
+}

@@ -9,7 +9,7 @@ import {
   emptyTranscript,
   nonempty,
   off,
-  unstarted
+  initialSession
 } from "./initial-chat.mjs"
 import { promptInput } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
@@ -23,7 +23,7 @@ export function verifyWorkspace(plan, response) {
   verifyChat(plan, response, launchTarget(plan))
 }
 
-export function inspectWorkspace(plan, navigation, cursor = 0) {
+export function inspectWorkspace(plan, navigation, cursor = 0, agent = "") {
   const matches = openingMatches(plan, navigation)
   const observed = Object.values(matches).some((rows) => rows.length > 0)
   if (!completeNavigation(navigation) || navigation.eventCursor < cursor)
@@ -31,7 +31,7 @@ export function inspectWorkspace(plan, navigation, cursor = 0) {
 
   const target = launchTarget(plan)
   verifyProject(plan, navigation.projects, target.location)
-  if (plan.side) return inspectSide(plan, target, navigation, matches, observed)
+  if (plan.side) return inspectSide(plan, target, navigation, matches, observed, agent)
   if (!observed) return { kind: "absent", checkout: openingCheckout(target, navigation.checkouts) }
   if (matches.checkout.length) throw new Error("Launch identifier used by a checkout")
 
@@ -41,7 +41,7 @@ export function inspectWorkspace(plan, navigation, cursor = 0) {
     if (rows.length !== 1) throw new Error(`Expected one opening ${kind}`)
     chat[kind] = rows[0]
   }
-  verifyChat(plan, chat, target)
+  verifyChat(plan, chat, target, agent)
   const checkout = openingCheckout(target, navigation.checkouts, chat.session.checkoutId)
   return { kind: "existing", chat, checkout }
 }
@@ -56,7 +56,7 @@ export function verifySideReceipt(plan, session) {
   verifySession(session, expected.session, plan, plan.side.checkout)
 }
 
-function inspectSide(plan, target, navigation, matches, observed) {
+function inspectSide(plan, target, navigation, matches, observed, agent) {
   const workspace = only(navigation.workspaces, (w) => sameId(w.id, plan.workspace), "workspace")
   const checkout = workspace.defaultCheckoutId
   if (
@@ -75,16 +75,17 @@ function inspectSide(plan, target, navigation, matches, observed) {
     throw new Error("Side chat identity conflict")
   const [session] = matches.session
   const [pane] = matches.pane
-  verifySideReceipt(plan, session)
+  verifySession(session, expectedChat(plan, target).session, plan, checkout, agent)
   verifyPane(pane, expectedChat(plan, target).pane, plan, checkout, session.createdAt)
   return { kind: "existing", chat: { workspace, session, pane }, checkout }
 }
 
-export function verifyOpening(plan, navigation, page, queue, cursor = 0) {
-  const { chat } = inspectWorkspace(plan, navigation, cursor)
+export function verifyOpening(plan, navigation, page, queue, cursor = 0, agent = "") {
+  const { chat } = inspectWorkspace(plan, navigation, cursor, agent)
   if (!chat || !snapshot(page)) throw new Error("Invalid opening snapshot")
   if (!isDeepStrictEqual(page.session, chat.session)) throw new Error("Opening session changed")
-  if (!available(page) || !emptyTranscript(page)) throw new Error("Chat is blocked or has activity")
+  if (!available(page) || !emptyTranscript(page, !!agent))
+    throw new Error("Chat is blocked or has activity")
   if (!completedSetup(plan, page.setupActivities)) throw new Error("Unexpected setup activity")
   if (!emptyList(queue)) throw new Error("Opening prompt queue is not empty")
 }
@@ -191,14 +192,14 @@ function chatTitle(text) {
   return line
 }
 
-function verifyChat(plan, response, target) {
+function verifyChat(plan, response, target, agent) {
   const expected = expectedChat(plan, target)
   const checkoutId = response?.workspace?.defaultCheckoutId
   if (!validId(checkoutId)) throw new Error("Missing workspace checkout")
 
   verifyOwner(response.workspace, expected, plan.server)
   verifyBranch(response.workspace, target.branch)
-  verifySession(response.session, expected.session, plan, checkoutId)
+  verifySession(response.session, expected.session, plan, checkoutId, agent)
   verifyPane(response.pane, expected.pane, plan, checkoutId, response.session.createdAt)
 }
 
@@ -214,13 +215,13 @@ function verifyOwner(workspace, expected, serverId) {
   })
 }
 
-function verifySession(session, expected, plan, checkoutId) {
+function verifySession(session, expected, plan, checkoutId, agent = "") {
   verifyRow("session", session, {
     ...expected,
     serverId: plan.server,
     cwd: plan.path,
     checkoutId,
-    agentSessionId: "",
+    agentSessionId: agent,
     sidebarState: "idle",
     hasUnreadError: false,
     actionRequired: false,
@@ -230,7 +231,7 @@ function verifySession(session, expected, plan, checkoutId) {
   verifyAccount(session.harnessAccountId)
   if ((plan.side || session.createdBy !== undefined) && session.createdBy !== "user")
     throw new Error("Unexpected session creator")
-  if (!unstarted(session)) throw new Error("Session is not a new ordinary chat")
+  if (!initialSession(session, !!agent)) throw new Error("Session is not a new ordinary chat")
 }
 
 function verifyPane(pane, expected, plan, checkoutId, createdAt) {

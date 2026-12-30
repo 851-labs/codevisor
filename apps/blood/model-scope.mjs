@@ -2,6 +2,7 @@ import { checkoutIdentity } from "./delivery-rules.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { checkedScope, frameCapabilities } from "./launch-config.mjs"
 import { localFolder, verifyProject } from "./launch-project.mjs"
+import { inspectOpeningPlan } from "./mode-catalog.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { openingSkills } from "./opening-skills.mjs"
 import { validId } from "./records.mjs"
@@ -64,6 +65,7 @@ async function inspect(source, inspection, catalog) {
   if (selected.length !== 1 || selected[0].configured !== choice.model)
     throw new Error("The harness did not offer this model.")
   await verify()
+  inspection.plan = inspectOpeningPlan(choice, scope)
   inspection.skills = openingSkills({ choice, scope, verify, get })
   return selected
 }
@@ -92,6 +94,22 @@ export function modelScope(source) {
         if (options) return { ...reply, route, preferred_options: options }
       }
       return { ...reply, route }
+    },
+    get planTicket() {
+      return current?.selected && current.plan?.ticket
+    },
+    plan(request) {
+      const option = current?.selected && current.plan
+      if (
+        !option ||
+        request.plan_ticket !== option.ticket ||
+        request.harness !== current.choice.harness ||
+        request.model !== current.choice.model ||
+        request.project !== current.choice.project ||
+        (request.workspace ?? "") !== current.choice.workspace
+      )
+        return undefined
+      return option
     },
     get skillTicket() {
       return current?.selected && current.skills.ticket

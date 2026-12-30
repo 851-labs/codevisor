@@ -51,7 +51,9 @@ export function worktreeModels({
       await checkMachine()
       if (settings !== projects.settings || settings.skillTicket !== ticket)
         return { route: id, ok: false }
-      return live ? { ...reply, skill_ticket: ticket } : reply
+      if (!live) return reply
+      const plan = settings.planTicket
+      return { ...reply, skill_ticket: ticket, ...(plan && { plan_ticket: plan }) }
     }
     if (id === "@models" && frame) {
       await selected?.verify()
@@ -95,6 +97,7 @@ export function worktreeModels({
 
   return {
     catalog: (key) => projects.settings.catalog(key, catalog),
+    plan: (request) => projects.settings.plan(request),
     skill: (request) => projects.settings.skill(request),
     change: defaults ? change : undefined,
     refresh,

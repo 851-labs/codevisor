@@ -96,6 +96,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (typeof validate !== "function") throw new Error("Queue check required")
       if (path.endsWith("/plan-approval")) mutation = planMutation(method, path, body)
       else if (path.endsWith("/fork")) mutation = forkMutation(method, path, body)
+      else if (path.endsWith("/connect")) mutation = connectMutation(method, path, body)
       else if (path.endsWith("/mode")) mutation = modeMutation(method, path, body)
       else if (path.endsWith("/goal")) mutation = goalMutation(method, path, body)
       else if (path.endsWith("/config")) mutation = configMutation(method, path, body)
@@ -194,7 +195,7 @@ function jsonPayload(body) {
 
 function requiresSnapshot(path) {
   const prefix =
-    /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config|goal|mode|fork|plan-approval)(?:[/\\?#]|$)/i
+    /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config|connect|goal|mode|fork|plan-approval)(?:[/\\?#]|$)/i
   const route = "/v1/" + path
   if (prefix.test(route)) return true
   const { pathname } = new URL(route, "http://127.0.0.1")
@@ -211,6 +212,13 @@ function forkMutation(method, path, body) {
   const session = /^(sessions\/[a-z0-9_-]{1,128})\/fork$/i.exec(path)?.[1]
   if (!session || method !== "POST" || body !== undefined) throw new Error("Invalid fork request")
   return { session, status: 201, payload: {} }
+}
+
+function connectMutation(method, path, body) {
+  const session = /^(sessions\/[a-z0-9_-]{1,128})\/connect$/i.exec(path)?.[1]
+  if (!session || method !== "POST" || body !== undefined)
+    throw new Error("Invalid connection request")
+  return { session, status: 200, payload: {} }
 }
 
 function modeMutation(method, path, body) {

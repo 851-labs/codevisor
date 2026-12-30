@@ -35,6 +35,7 @@ export function liveActions({
   archiveOptions,
   catalog,
   skill,
+  plan: planMode,
   matchesAccount,
   files,
   get,
@@ -175,9 +176,11 @@ export function liveActions({
     post,
     catalog,
     skill,
+    plan: planMode,
     matchesAccount,
     files,
     delivery,
+    check,
     projects: folders ?? launchProjects(view.projects, server, navigation),
     register
   })

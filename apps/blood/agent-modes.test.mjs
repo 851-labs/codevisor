@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { modeReply } from "./agent-modes.mjs"
 import { sessionId, setSession } from "./delivery-fixture.mjs"
 import { managedServer } from "./mac/managed-fixture.mjs"
+import { connection, liveAgent } from "./mode-runtime-fixture.mjs"
 import { managedClient } from "./worktree.mjs"
 
 const endpoint = "POST /v1/sessions/" + sessionId + "/mode"
@@ -121,7 +122,7 @@ for (const claude of [false, true]) {
   )
 }
 
-test("read-only mode and chats missing current mode metadata cannot offer changes", async (t) => {
+test("read-only, malformed, unavailable and unrelated modes cannot offer changes", async (t) => {
   const read = await fixture(t, { access: "read-only" })
   assert.equal(read.client.mode, undefined)
   assert.equal(read.page.config, undefined)
@@ -137,7 +138,8 @@ test("read-only mode and chats missing current mode metadata cannot offer change
       p.goal = { status: "active" }
     }
   ]) {
-    const { page, send, inspect, writes } = await fixture(t, { prepare })
+    const { page, send, inspect, writes, routes } = await fixture(t, { prepare })
+    routes[connection] = () => ({ status: 404, body: {} })
     assert.equal(page.config?.agent_mode, undefined)
     assert.equal((await send(inspect)).ok, false)
     assert.deepEqual(writes, [])
@@ -247,3 +249,135 @@ for (const result of [
     }
   )
 }
+
+async function withoutMode(t, claude = false) {
+  const f = await fixture(t, { claude, prepare: (page) => page.stateUpdates.pop() })
+  const state = liveAgent(f, claude ? "default" : "agent")
+  f.provider.modes.currentModeId = "plan"
+  return { ...f, state }
+}
+
+for (const claude of [false, true]) {
+  test(
+    "the active " +
+      (claude ? "Claude" : "Codex") +
+      " session supplies the mode only when inspected",
+    async (t) => {
+      const f = await withoutMode(t, claude)
+      assert.equal(f.page.config.agent_mode, undefined)
+      assert.equal(f.page.config.inspect_modes, true)
+      assert.ok(f.page.ticket)
+      assert.equal(f.state.reads, 0)
+      assert.equal(
+        f.requests.some((r) => r.includes("capabilities")),
+        false
+      )
+      const response = await f.send(f.inspect)
+      assert.equal(response.ok, true)
+      assert.equal(response.agent_modes.current, claude ? "default" : "agent")
+      assert.equal(f.state.reads, 1)
+      assert.deepEqual(f.writes, [])
+      const action = { ...f.inspect, field: response.agent_modes.token, value: "plan" }
+      assert.equal((await f.send(action)).ok, true)
+      assert.equal((await f.send(action)).ok, false)
+      assert.equal(f.state.active.modes.currentModeId, "plan")
+      assert.deepEqual(
+        f.requests.filter((r) => r.startsWith("POST ")),
+        [connection, connection, endpoint, connection]
+      )
+      const updated = await f.open()
+      assert.equal(f.state.reads, 3)
+      assert.equal(
+        (await f.send({ ...f.inspect, ticket: updated.config.ticket })).agent_modes.current,
+        "plan"
+      )
+      assert.equal(f.writes.length, 1)
+    }
+  )
+}
+
+for (const [description, edit] of [
+  [
+    "different agent",
+    (r) => {
+      r.sessionId = "other"
+    }
+  ],
+  [
+    "unapplied configuration",
+    (r) => {
+      r.unappliedConfigSelections = { model: "other" }
+    }
+  ],
+  [
+    "missing model",
+    (r) => {
+      r.configOptions = []
+    }
+  ],
+  [
+    "hidden response",
+    (r) => {
+      r.hidden = true
+    }
+  ],
+  [
+    "hidden setting",
+    (r) => {
+      r.configOptions[0].hidden = true
+    }
+  ],
+  [
+    "secret mode",
+    (r) => {
+      r.modes.availableModes[0].private = true
+    }
+  ],
+  [
+    "missing modes",
+    (r) => {
+      delete r.modes
+    }
+  ],
+  [
+    "unknown current mode",
+    (r) => {
+      r.modes.currentModeId = "auto"
+    }
+  ],
+  [
+    "changed permission",
+    (r) => {
+      r.modes.availableModes[0].description = "Different permissions."
+    }
+  ]
+]) {
+  test("live mode inspection rejects " + description + " without a mode write", async (t) => {
+    const f = await withoutMode(t)
+    edit(f.state.active)
+    assert.equal((await f.send(f.inspect)).reason, "unavailable")
+    assert.equal(f.state.reads, 1)
+    assert.deepEqual(f.writes, [])
+  })
+}
+
+test("a changed live mode invalidates the open confirmation even at the same event cursor", async (t) => {
+  const f = await withoutMode(t)
+  const { agent_modes } = await f.send(f.inspect)
+  f.state.active.modes.currentModeId = "plan"
+  const apply = { ...f.inspect, field: agent_modes.token, value: "plan" }
+  assert.equal((await f.send(apply)).reason, "changed")
+  assert.equal(f.state.reads, 2)
+  assert.deepEqual(f.writes, [])
+})
+
+test("an accepted mode change without an effective change is unconfirmed and cannot be replayed", async (t) => {
+  const f = await withoutMode(t)
+  f.state.ignore = true
+  const { agent_modes } = await f.send(f.inspect)
+  const apply = { ...f.inspect, field: agent_modes.token, value: "plan" }
+  assert.equal((await f.send(apply)).reason, "unknown")
+  assert.equal((await f.send(apply)).reason, "changed")
+  assert.equal(f.state.reads, 3)
+  assert.equal(f.writes.length, 1)
+})

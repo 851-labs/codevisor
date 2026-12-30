@@ -13,7 +13,7 @@ import {
   destination,
   waitingForAgent
 } from "./delivery-rules.mjs"
-import { retireOpeningSkill, verifyProjectSkill } from "./opening-skills.mjs"
+import { renewOpeningTicket, verifyProjectSkill } from "./opening-skills.mjs"
 import { botPromptInput, promptBody, promptInput, requireFiles } from "./prompt-input.mjs"
 import { following, promptSnapshot, queueView } from "./prompt-queue.mjs"
 import { prepareQuotes } from "./prompt-quotes.mjs"
@@ -88,16 +88,10 @@ export class Delivery {
     this.#files = files
   }
 
-  async opening(route, ticket, text, checkout, verify, files, openingOffer) {
+  async opening(route, ticket, text, checkout, verify, files, openingOffer, prepare) {
     if (this.#latest.has(route.id)) throw new Error("Chat already open")
-    this.#latest.set(route.id, {
-      route,
-      owner: { ...route },
-      ticket,
-      checkout,
-      verify,
-      openingOffer
-    })
+    const owner = { ...route }
+    this.#latest.set(route.id, { route, owner, ticket, checkout, verify, openingOffer, prepare })
     return this.submit({ session: route.id, ticket, text, files, retry: false })
   }
 
@@ -254,7 +248,7 @@ export class Delivery {
       try {
         if (!sameOwner(current, route, page)) throw new Error("Chat moved")
         current.verify(navigation, page, page.promptQueue)
-        retireOpeningSkill(current)
+        renewOpeningTicket(current)
         return current.ticket
       } catch {
         this.#latest.delete(route.id)
@@ -337,7 +331,7 @@ export class Delivery {
     const input = { ...prompt, delivery }
     if (entry.input && !isDeepStrictEqual(entry.input, input)) return "blocked"
     if (entry.working) return "pending"
-    if (entry.openingOffer && entry.input && !entry.body) return "blocked"
+    if ((entry.openingOffer || entry.prepare) && entry.input && !entry.body) return "blocked"
     if (!entry.bot && this.edited(entry.route) === ticket) return "blocked"
     if (entry.accepted) return entry.accepted
     if (entry.body && retry !== true) return "unknown"
@@ -359,7 +353,7 @@ export class Delivery {
       }
       return entry.body ? "unknown" : "blocked"
     } finally {
-      if (!entry.body && !entry.openingOffer) entry.input = undefined
+      if (!entry.body && !entry.openingOffer && !entry.prepare) entry.input = undefined
       entry.working = false
     }
   }
@@ -397,6 +391,7 @@ export class Delivery {
         return { sent: pending?.steered === true ? "steered" : "queued" }
       }
       if (entry.deferred) await this.#inspect(page.session)
+      if (entry.prepare) await entry.prepare()
       if (entry.openingOffer) await verifyProjectSkill(this.#skills, entry.openingOffer)
       else if (entry.extra) await refreshPromptSkill(entry, page, this.#skills)
       const quoted = await prepareQuotes(entry, page, this.#quoteText)

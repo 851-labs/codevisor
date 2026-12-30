@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { createdAt, later, sessionId } from "./delivery-fixture.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { managedServer } from "./mac/managed-fixture.mjs"
+import { liveAgent } from "./mode-runtime-fixture.mjs"
 import { serveReader } from "./reader.mjs"
 import { managedClient, worktree } from "./worktree.mjs"
 
@@ -348,3 +349,43 @@ test("an uncertain start is never replayed and must match the persisted goal ide
   assert.deepEqual(await client.goal(request), failure)
   assert.deepEqual(changes(), [post])
 })
+
+for (const current of ["agent", "plan"]) {
+  test(
+    "goal creation checks the live " + current + " mode instead of a temporary session",
+    async (t) => {
+      const f = await idle(t)
+      f.detail.stateUpdates.pop()
+      f.provider.modes = {
+        currentModeId: current === "plan" ? "agent" : "plan",
+        availableModes: [
+          { id: "plan", canonicalId: "plan", name: "Plan", description: "Plans only." },
+          { id: "agent", canonicalId: "ask", name: "Agent", description: "Choose before changes." }
+        ]
+      }
+      const live = liveAgent(f, current)
+      const page = await f.open()
+      assert.equal(live.reads, 0)
+      assert.ok(page.goal_ticket)
+      const result = await f.client.goal({ ...f.request, ticket: page.goal_ticket })
+      assert.equal(live.reads, 1)
+      assert.equal(result.ok, current === "agent")
+      assert.equal(f.writes.length, current === "agent" ? 1 : 0)
+    }
+  )
+}
+
+for (const [kind, change] of Object.entries({
+  hidden: (rows) => (rows[1].private = true),
+  duplicate: (rows) => rows.push({ ...rows[1] }),
+  conflicting: (rows) => rows.unshift({ ...rows[1], currentModeId: "plan" }),
+  unknown: (rows) => (rows[1].currentModeId = "unrecognized")
+})) {
+  test("a " + kind + " mode cannot authorize a goal or runtime lookup", async (t) => {
+    const { detail, changes, open, client, request } = await idle(t)
+    change(detail.stateUpdates)
+    assert.deepEqual(await client.goal(request), failure)
+    assert.equal((await open()).goal_ticket, undefined)
+    assert.deepEqual(changes(), [])
+  })
+}

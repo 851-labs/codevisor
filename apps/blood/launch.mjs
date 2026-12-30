@@ -15,6 +15,7 @@ import {
 } from "./launch-workspace.mjs"
 import { WorktreeSetup } from "./launch-worktree.mjs"
 import { offeredParameters } from "./model-scope.mjs"
+import { retainPlanDraft, selectedPlan, startInPlan } from "./opening-plan.mjs"
 import { launchOffer, verifyProjectSkill } from "./opening-skills.mjs"
 import { promptInput, requireFiles, slashToken } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
@@ -42,7 +43,7 @@ function offered(request, catalog) {
   )
 }
 
-function requestKey(request, offer) {
+function requestKey(request, offer, plan) {
   const { ticket, project, harness, model, effort, parameters = [] } = request
   const needsSkill =
     (request.skill_ticket !== undefined && request.skill_ticket !== "") || slashToken(request.text)
@@ -57,6 +58,7 @@ function requestKey(request, offer) {
     effort,
     parameters,
     offer,
+    plan,
     prompt: needsSkill && !offer ? undefined : promptInput(request, offer?.skill)
   }
 }
@@ -151,7 +153,14 @@ export class Launcher {
     const rejected = { route: "@launch", ok: false }
     if (typeof request?.retry !== "boolean" || !validId(request.ticket)) return rejected
     const previous = this.#last?.key.ticket === request.ticket ? this.#last.key : this.#current?.key
-    const key = requestKey(request, launchOffer(request, previous, this.#api.skill))
+    let plan
+    try {
+      plan = selectedPlan(request, previous, this.#api.plan)
+    } catch {
+      if (request.ticket !== this.#ticket || this.#current || request.retry) return rejected
+      return this.#finish({ ticket: request.ticket }, { delivery: "blocked", reason: "model" })
+    }
+    const key = requestKey(request, launchOffer(request, previous, this.#api.skill), plan)
     if (isDeepStrictEqual(key, this.#last?.key)) return this.#last.reply
     if (key.ticket !== this.#ticket) return rejected
     if (this.#current) {
@@ -366,20 +375,44 @@ export class Launcher {
     const { key, plan, creation } = attempt
     attempt.stage = "open"
     const opened = register(plan, listing)
+    const validate = (navigation, page, queue, agent) => {
+      verifyProject(plan, navigation.projects)
+      verifyOpening(plan, navigation, page, queue, creation.cursor, agent)
+      const workspace = navigation.workspaces.find((row) => row.id === plan.workspace)
+      const pane = navigation.panes.find((row) => row.id === plan.session)
+      if (
+        !isDeepStrictEqual(
+          openingIdentity({ workspace, pane, session: page.session }),
+          creation.identity
+        )
+      )
+        throw new Error("Opening changed")
+      creation.cursor = navigation.eventCursor
+    }
+    let approval
+    if (key.plan) {
+      try {
+        approval = await startInPlan(this.#api, key, opened.route, validate)
+      } catch {
+        const failure = { delivery: "blocked", reason: "mode" }
+        if (!plan.side) return { ...failure, workspace: opened.workspace, before: opened.before }
+        if (await retainPlanDraft(this.#api.check, opened.route, validate)) {
+          opened.confirm()
+          return { ...failure, key: plan.workspace, side: opened.side }
+        }
+        opened.cancel()
+        return { delivery: "blocked", reason: "owner" }
+      }
+    }
     const status = await delivery.opening(
       opened.route,
       key.ticket,
       key.prompt.text,
       plan.identity,
-      (navigation, page, queue) => {
-        verifyProject(plan, navigation.projects)
-        verifyOpening(plan, navigation, page, queue, creation.cursor)
-        creation.cursor = navigation.eventCursor
-        if (page.session.harnessAccountId !== creation.identity.account)
-          throw new Error("Opening account changed")
-      },
+      approval?.verify ?? validate,
       key.prompt.files,
-      key.offer
+      key.offer,
+      approval?.prepare
     )
     if (plan.side) {
       if (status === "blocked" && !(await delivery.retainOpening(opened.route, key.ticket))) {

@@ -14,6 +14,8 @@ struct ParameterInspection {
     status: ParameterStatus = .Idle
     route: str = ""
     skill_ticket: str = ""
+    plan_ticket: str = ""
+    plan_launch: str = ""
     skills: Vec<ComposerSkill> = []
     skills_loaded: bool = false
     cursor: Option<SkillCursor> = .None
@@ -23,11 +25,15 @@ fn parameters_ready(s: State) -> bool {
     s.inspection.status == .Idle || s.inspection.status == .Ready
 }
 
-fn inspect_parameters(mut s: State) {
+fn inspect_parameters(mut s: State, refresh: bool = false) {
     if browsing(s) || !s.inspection.enabled || (s.opening is .Some(o) && o.target == s.side_scope) { return }
     let route = inspection_route(s)
     if route.is_empty() { return }
-    if s.inspection.route == route && s.inspection.status != .Failed { return }
+    if !refresh && s.inspection.route == route && s.inspection.status != .Failed { return }
+    if s.reader.pending && s.reader.target().starts_with("@parameters:") {
+        s.reader.superseded = true
+        s.reader.set_target("")
+    }
     s.inspection = ParameterInspection { enabled: true, status: .Queued, route: move route }
 }
 
@@ -46,12 +52,17 @@ fn inspection_route(s: State) -> str {
         if i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable { return "" }
         s.navigation.projects[i].id.clone()
     } else { "" }
-    let json = std.json.encode<ModelQuery>(ModelQuery {
+    let query = ModelQuery {
         harness: provider.id.clone()
         model: provider.models[choice.model].id.clone()
         project: move project
         workspace: move workspace
-    })
+    }
+    query.route()
+}
+
+fn ModelQuery.route(query: ModelQuery) -> str {
+    let json = std.json.encode<ModelQuery>(query)
     "@parameters:${json}"
 }
 
@@ -59,6 +70,9 @@ fn request_parameters(mut s: State, tick: bool) {
     if browsing(s) || !s.inspection.enabled || (s.workspace is .Some && side_index(s) is .None) || s.bots || s.opening is .Some { return }
     if s.reader.pending || !s.reader.target().is_empty() || s.reader.reply is .Some { return }
     if s.menu == .Harnesses || s.model is .None { return }
+    if !s.inspection.plan_launch.is_empty() && (s.reader.superseded || s.inspection.plan_launch != s.navigation.launch) {
+        inspect_parameters(mut s, true)
+    }
     if s.inspection.status == .Queued || (tick && s.inspection.status == .Checking) {
         s.reader.set_target(s.inspection.route.clone())
     }
@@ -67,11 +81,14 @@ fn request_parameters(mut s: State, tick: bool) {
 fn finish_parameters(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !s.reader.target().starts_with("@parameters:") { return }
     let .Some(reply) = std.mem.replace(mut s.reader.reply, .None) else { return }
-    let active = s.reader.target() == s.inspection.route
+    let active = s.reader.target() == s.inspection.route && !s.reader.superseded &&
+        (s.inspection.status == .Queued || s.inspection.status == .Checking)
     s.reader.set_target("")
     if browsing(s) || !active || s.bots || (s.workspace is .Some && side_index(s) is .None) || s.opening is .Some { return }
     s.inspection.status = .Failed
-    if !reply.ok || reply.route != s.inspection.route { return }
+    s.inspection.plan_ticket = ""
+    s.inspection.plan_launch = ""
+    if !reply.ok || reply.route != s.inspection.route || inspection_route(s) != reply.route { return }
     if reply.waiting {
         s.inspection.status = .Checking
         cmds.after(std.time.millis(160), .Poll)
@@ -125,6 +142,7 @@ fn finish_parameters(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.inspection.skills.clear()
     s.inspection.skills_loaded = false
     s.inspection.cursor = .None
+    offer_opening_plan(mut s, reply.plan_ticket)
     if reply.preferred_options is .Some && local_defaults(s) && s.workspace is .None {
         store_model_preferences(mut s, move saved)
     }

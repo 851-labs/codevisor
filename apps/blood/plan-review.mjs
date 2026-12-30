@@ -17,6 +17,8 @@ import {
 } from "./delivery-rules.mjs"
 import { completedPlan } from "./delivery-turn.mjs"
 import { emptyMap, off } from "./initial-chat.mjs"
+import { unreportedMode } from "./mode-catalog.mjs"
+import { liveModes } from "./mode-runtime.mjs"
 import { promptSnapshot } from "./prompt-queue.mjs"
 import { validId } from "./records.mjs"
 
@@ -79,7 +81,7 @@ function source(route, navigation, page, queue, mode, pending, local) {
   if (
     !count(navigation.eventCursor) ||
     !count(page.eventCursor) ||
-    agentMode(page) !== mode ||
+    (agentMode(page) !== mode && !unreportedMode(page)) ||
     page.pendingPlanApproval !== pending ||
     page.updateGate != null ||
     page.autoResume != null ||
@@ -119,6 +121,7 @@ function source(route, navigation, page, queue, mode, pending, local) {
   return {
     owner,
     document,
+    lookup: unreportedMode(page),
     turn: structuredClone(page.items.at(-1)),
     selections: structuredClone(session.configSelections),
     updates: structuredClone(
@@ -214,20 +217,30 @@ export function planActions({ routes, delivery, check, verify, write, get }) {
     try {
       const first = await check(route)
       current(first.page, first)
-      if (kind !== "keep") {
+      let modes
+      const { owner, lookup } = entry.target
+      if (kind !== "keep" || lookup) {
         stage = "unavailable"
-        const modes = await inspectModes(get, entry.target.owner, "plan")
+        modes = await inspectModes(get, owner, "plan")
+        if (lookup) {
+          const mode = await liveModes(write, owner, current, modes)
+          if (mode !== "plan") return failure("changed")
+        }
+      }
+      if (kind !== "keep") {
         const options = modes.filter((row) => ["agent", "agent-full-access"].includes(row.id))
         if (!options.length) return failure(stage)
         stage = "changed"
         if (kind === "inspect") {
           const after = await check(route)
           current(after.page, after)
+          entry.available = modes
           entry.modes = { token: randomUUID(), current: "plan", options }
           return { route: "@plan", ok: true, ticket: entry.ticket, agent_modes: entry.modes }
         }
-        if (!isDeepStrictEqual(entry.modes.options, options)) return failure("changed")
+        if (!isDeepStrictEqual(entry.available, modes)) return failure("changed")
       }
+      stage = "changed"
       await write("DELETE", path + "/plan-approval", undefined, (page, state) => {
         current(page, state)
         stage = "unconfirmed"
@@ -239,6 +252,8 @@ export function planActions({ routes, delivery, check, verify, write, get }) {
       const body = { modeId: request.value, clientActionId: randomUUID() }
       const result = await write("POST", path + "/mode", body, cleared)
       if (result?.modeId !== request.value) return failure(stage)
+      if (lookup && (await liveModes(write, owner, ready, modes)) !== request.value)
+        return failure(stage)
       const latest = await check(route)
       ready(latest.page, latest)
       stage = "unknown"

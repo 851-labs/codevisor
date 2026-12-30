@@ -9,7 +9,7 @@ import {
   emptyMap,
   emptyTranscript,
   off,
-  unstarted
+  initialSession
 } from "./initial-chat.mjs"
 import { validId } from "./records.mjs"
 
@@ -169,7 +169,7 @@ function newSession(session, checkout) {
   if (session.createdBy !== undefined && session.createdBy !== "user") return false
   if (session.sidebarStateChangedAt !== undefined && !token(session.sidebarStateChangedAt))
     return false
-  return unstarted(session) && savedSelections(session)
+  return initialSession(session) && savedSelections(session)
 }
 
 const effortIds = new Set(["effort", "thought_level", "reasoning", "reasoning_effort"])

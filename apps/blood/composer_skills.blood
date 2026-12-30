@@ -33,7 +33,7 @@ struct SkillMenu {
     rows: u64
 }
 
-enum SkillAction { Previous, Next, Dismiss, Hold, Scroll { dy: f32, rows: u64 }, Insert { invocation: str } }
+enum SkillAction { Previous, Next, Dismiss, Hold, Scroll { dy: f32, rows: u64 }, Insert { invocation: str }, RemovePlan }
 
 fn slash_token(text: str) -> bool {
     if !text.starts_with("/") { return false }
@@ -76,7 +76,7 @@ fn skill_start(text: str, caret: u64) -> Option<u64> {
     .None
 }
 
-fn skill_matches(skills: Vec<ComposerSkill>, p: Prompt, start: u64) -> Vec<u64> {
+fn skill_matches(skills: Vec<ComposerSkill>, p: Prompt, start: u64, commands_enabled: bool = true, skills_enabled: bool = true) -> Vec<u64> {
     let query = p.value()[start + 1..p.selection.caret]
     let slash = p.value().byte(start) == '/'
     let result = Vec.new<u64>()
@@ -89,11 +89,11 @@ fn skill_matches(skills: Vec<ComposerSkill>, p: Prompt, start: u64) -> Vec<u64> 
         let item = skills[i]
         let name = item.name
         if item.command {
-            if !slash || !name.starts_with(search.key) { continue }
+            if !commands_enabled || !slash || !name.starts_with(search.key) { continue }
             if name == search.key { result.push(i) } else { commands.push(i) }
             continue
         }
-        if item.invocation.len() < 2 { continue }
+        if !skills_enabled || item.invocation.len() < 2 { continue }
         let token = item.invocation[1..item.invocation.len()]
         let a = skill_rank(search, name)
         let b = skill_rank(search, token)
@@ -134,25 +134,31 @@ fn skill_menu(s: State, index: u64, room: f32) -> Option<SkillMenu> {
     if page.agent_modes is .Some || page.ticket.is_empty() || page.follow_up() || page.question is .Some ||
         draft.editing is .Some || draft.delivery is .Some { return .None }
     let config = if page.config is .Some(options) { ui.key(options.ticket) } else { ui.Id.none() }
-    skill_list(s, .Some(index), room, false, page.ticket, config, draft.skills)
+    let key = skill_key(s, .Some(index), false, page.ticket, config)
+    skill_list(s, room, key, draft.skills)
 }
 
-fn skill_list(s: State, target: Option<u64>, room: f32, opening: bool, ticket: str, config: ui.Id, saved: Option<SkillCursor>) -> Option<SkillMenu> {
+fn skill_key(s: State, target: Option<u64>, opening: bool, ticket: str, config: ui.Id) -> SkillKey {
+    let p = launch_field(s, target)
+    SkillKey { config, draft: target, opening, generation: s.generation, revision: p.revision(), caret: p.selection.caret, ticket: ui.key(ticket) }
+}
+
+fn skill_list(s: State, room: f32, key: SkillKey, saved: Option<SkillCursor>) -> Option<SkillMenu> {
     if room < 12.0 + SKILL_ROW + QUEUE_GAP || s.bots || s.preediting || s.prompt_drag is .Some ||
         s.menu != .Closed || s.drawer != .Closed || browsing(s) || s.reader.superseded || showing_picture(s) { return .None }
-    let entries = skill_catalog(s, opening)
+    let entries = skill_catalog(s, key.opening)
     if entries.is_empty() { return .None }
-    let p = launch_field(s, target)
+    let p = launch_field(s, key.draft)
     if !selection_empty(p.selection) { return .None }
-    let caret = p.selection.caret
-    let .Some(start) = skill_start(p.value(), caret) else { return .None }
-    let key = SkillKey { config, draft: target, opening, generation: s.generation, revision: p.revision(), caret, ticket: ui.key(ticket) }
+    let .Some(start) = skill_start(p.value(), key.caret) else { return .None }
     let cursor = SkillCursor { key, selected: 0 }
     if saved is .Some(prior) && prior.key == key {
         if prior.hidden { return .None }
         cursor = prior
     }
-    let matches = skill_matches(entries, p, start)
+    let commands = !key.opening || !s.inspection.plan_ticket.is_empty()
+    let skills = !key.opening || (s.inspection.skills_loaded && !s.inspection.skill_ticket.is_empty())
+    let matches = skill_matches(entries, p, start, commands, skills)
     if matches.is_empty() { return .None }
     let limit = ((room - 12.0 - QUEUE_GAP) / SKILL_ROW).to_u64()
     let rows = std.num.min(std.num.min(5u64, limit), matches.len())
@@ -161,6 +167,10 @@ fn skill_list(s: State, target: Option<u64>, room: f32, opening: bool, ticket: s
 }
 
 fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .RemovePlan {
+        remove_opening_plan(mut s, key, mut cmds)
+        return
+    }
     let current = if key.opening { launch_skill_menu(s, key.draft, 400.0) }
         else if key.draft is .Some(i) { skill_menu(s, i, 400.0) } else { Option<SkillMenu>.None }
     let .Some(menu) = current else { return }
@@ -171,7 +181,7 @@ fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds
         .Previous => cursor.selected = (cursor.selected + count - 1) % count
         .Next => cursor.selected = (cursor.selected + 1) % count
         .Dismiss => cursor.hidden = true
-        .Hold => return
+        .Hold | .RemovePlan => return
         .Scroll { dy, rows } => {
             if rows == 0 || rows >= count || !std.f32.is_finite(dy) { return }
             let bound = (count - rows).to_f32() * SKILL_ROW
@@ -184,7 +194,9 @@ fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds
                 if list[j].invocation != invocation { continue }
                 let token = ui.doc.Selection { anchor: menu.start, caret: key.caret }
                 if list[j].command {
-                    if !key.opening && key.draft is .Some(index) {
+                    if key.opening && invocation == "/plan" {
+                        toggle_opening_plan(mut s, key.draft, token, mut cmds)
+                    } else if !key.opening && key.draft is .Some(index) {
                         execute_skill_command(mut s, index, invocation, token, mut cmds)
                     }
                     return

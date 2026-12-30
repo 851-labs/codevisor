@@ -34,7 +34,7 @@ fn skill_choices(s: State, menu: SkillMenu, width: f32, mut v: ui.View<Msg>) {
                     let title = if skill.name == skill.invocation[1..skill.invocation.len()] { skill.invocation.clone() }
                         else { "${skill.invocation} · ${skill.name}" }
                     let name = if skill.hint.is_empty() { title.clone() } else { "${title}. ${skill.hint}" }
-                    describe_choice(mut v, name, i == selected)
+                    describe_skill(mut v, name, i == selected)
                     let source = !skill.source.is_empty() && width >= 320.0
                     let available = width - if source { 112.0 } else { 32.0 }
                     v.col("words", ui.Box { w: .Fixed(available), h: .Fill, justify: .Center, gap: 2.0 }) { mut v =>

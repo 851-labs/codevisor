@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { mirrorTranscript, sessionId, setSession } from "./delivery-fixture.mjs"
+import { connection, liveAgent } from "./mode-runtime-fixture.mjs"
 import { changeMode, implement, keepPlan, planServer } from "./plan-review-fixture.mjs"
 import { planReply } from "./plan-review.mjs"
 import { managedClient } from "./worktree.mjs"
@@ -225,4 +226,67 @@ test("an intervening closed review revokes the original choice at the same curso
   assert.equal(fresh.modes, undefined)
   assert.equal((await f.send(choices.token, "agent")).ok, false)
   assert.deepEqual(f.mutations(), [])
+})
+
+async function liveProposal(t, mode = "interactive") {
+  const f = await open(t, { mode, prepare: ({ detail }) => detail.stateUpdates.pop() })
+  return { ...f, live: liveAgent(f, "plan") }
+}
+
+test("a pending proposal is visible without starting the agent when its mode wasn't projected", async (t) => {
+  const f = await liveProposal(t, "read-only")
+  assert.equal(f.page.proposal.document, f.item.planDocument)
+  assert.equal(f.ticket, undefined)
+  assert.deepEqual(f.mutations(), [])
+})
+
+test("an unprojected proposal requires the live Plan mode before dismissal", async (t) => {
+  const f = await liveProposal(t)
+  assert.ok(f.ticket)
+  assert.equal(f.live.reads, 0)
+  assert.equal((await f.send("keep")).ok, true)
+  assert.deepEqual(f.mutations(), [connection, keepPlan])
+})
+
+test("plan implementation verifies the live mode while clearing approval and before sending", async (t) => {
+  const f = await liveProposal(t)
+  const result = await f.inspect()
+  assert.equal(result.current, "plan")
+  assert.deepEqual(f.mutations(), [connection])
+  const sent = await f.send(result.token, "agent")
+  assert.equal(sent.ok, true)
+  assert.deepEqual(f.mutations(), [
+    connection,
+    connection,
+    keepPlan,
+    changeMode,
+    connection,
+    implement
+  ])
+  assert.equal(f.prompts.length, 1)
+  assert.equal(f.prompts[0].text, "Implement the plan.")
+})
+
+for (const action of ["keep", "inspect", "apply"]) {
+  test("no approval is cleared if live Plan mode changes before " + action, async (t) => {
+    const f = await liveProposal(t)
+    let token = action
+    if (action === "apply") token = (await f.inspect()).token
+    f.live.active.modes.currentModeId = "agent-full-access"
+    const result = await f.send(token, action === "apply" ? "agent" : "")
+    assert.equal(result.ok, false)
+    assert.ok(f.mutations().every((s) => s === connection))
+    assert.equal(f.detail.pendingPlanApproval, true)
+    assert.equal(f.prompts.length, 0)
+  })
+}
+
+test("a declined live permission change cannot start implementation", async (t) => {
+  const f = await liveProposal(t)
+  const { token } = await f.inspect()
+  f.live.ignore = true
+  assert.equal((await f.send(token, "agent")).reason, "cleared")
+  assert.equal((await f.send(token, "agent")).ok, false)
+  assert.deepEqual(f.mutations(), [connection, connection, keepPlan, changeMode, connection])
+  assert.equal(f.prompts.length, 0)
 })

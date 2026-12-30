@@ -7,6 +7,8 @@ import {
   record,
   selectable
 } from "./capability-fields.mjs"
+import { publicSource } from "./conversation-visibility.mjs"
+import { verifyOpeningPlan } from "./mode-catalog.mjs"
 import { availableParameters } from "./model-catalog.mjs"
 import { verifyOpeningSkill } from "./opening-skills.mjs"
 
@@ -33,6 +35,7 @@ export async function resolveConfiguration(get, path, choice) {
   const ordered = orderedParameterIds(scope, requested)
   if (effort) await select("effort", effort)
   for (const id of ordered) await select("parameter", requested.get(id), id)
+  verifyOpeningPlan(choice, scope)
   await verifyOpeningSkill(get, choice, scope)
 
   return {
@@ -84,6 +87,8 @@ export async function frameCapabilities(get, { harness, model, effort, models },
 
 function confirmedRow(row, selected) {
   const current = { ...row, configOptions: selected.options }
+  if (selected.modes === undefined) delete current.modes
+  else current.modes = selected.modes
   if (selected.skills === undefined) delete current.skills
   else current.skills = selected.skills
   return current
@@ -172,6 +177,12 @@ export function checkedScope(catalog, id) {
   if (!emptyRecord(unappliedConfigSelections)) throw new Error("The harness rejected the settings.")
 
   const scope = { account: activeAccount(harness.auth), options: configOptions }
+  if (
+    matches[0].modes !== undefined &&
+    harness.readiness?.state === "ready" &&
+    publicSource(matches[0])
+  )
+    scope.modes = matches[0].modes
   if (matches[0].skills !== undefined) scope.skills = matches[0].skills
   return scope
 }

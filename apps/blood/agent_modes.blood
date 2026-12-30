@@ -16,9 +16,17 @@ namespace codevisor
 
 enum AgentModeAction { Choose { value: str }, Apply, Cancel }
 
+priv fn ChatConfig.offers_modes(config: ChatConfig) -> bool {
+    config.inspect_modes || !config.agent_mode.is_empty()
+}
+
+priv fn ChatConfig.matches_mode(config: ChatConfig, current: str) -> bool {
+    !current.is_empty() && (config.agent_mode == current || (config.inspect_modes && config.agent_mode.is_empty()))
+}
+
 fn append_mode_command(settings: Option<ChatConfig>, mut skills: Vec<ComposerSkill>) {
     let .Some(config) = settings else { return }
-    if config.agent_mode.is_empty() || config.ticket.is_empty() || config.model is .None { return }
+    if !config.offers_modes() || config.ticket.is_empty() || config.model is .None { return }
     for item in skills { if item.invocation == "/plan" { return } }
     let hint = if config.agent_mode == "plan" { "Review modes to leave Plan" } else { "Review Plan mode and permissions" }
     skills.push(ComposerSkill { name: "plan", invocation: "/plan", source: "Chat", command: true, hint })
@@ -27,7 +35,7 @@ fn append_mode_command(settings: Option<ChatConfig>, mut skills: Vec<ComposerSki
 priv fn mode_ready(s: State, ticket: str) -> bool {
     let .Some(page) = s.reader.reply else { return false }
     let .Some(config) = page.config else { return false }
-    !config.agent_mode.is_empty() && config.ticket == ticket && !page.ticket.is_empty() && !page.updating() &&
+    config.offers_modes() && config.ticket == ticket && !page.ticket.is_empty() && !page.updating() &&
         s.goal_form.ticket.is_empty() && page.goal is .None && config_target(s, true) is .Some
 }
 
@@ -67,14 +75,27 @@ fn receive_modes(mut s: State, request: ConfigRequest, move reply: Reply, mut cm
         return
     }
     let .Some(modes) = std.mem.replace(mut reply.agent_modes, .None) else { return }
+    if !modes.has_current() { return }
     let .Some(old) = s.reader.reply else { return }
-    if !(old.config is .Some(config) && config.agent_mode == modes.current) || modes.token.is_empty() ||
+    if !(old.config is .Some(config) && config.matches_mode(modes.current)) || modes.token.is_empty() ||
         !modes.selected.is_empty() || modes.options.len() < 2 || modes.options.len() > 4 { return }
     let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { return }
     page.agent_modes = .Some(move modes)
     s.jump_requested = true
     cmds.focus(history_id(page.route).child("modes").child("actions").child("cancel"))
     s.reader.reply = .Some(move page)
+}
+
+fn AgentModes.has_current(modes: AgentModes) -> bool {
+    if modes.current.is_empty() { return false }
+    let found = false
+    for row in modes.options {
+        if row.id == modes.current {
+            if found { return false }
+            found = true
+        }
+    }
+    found
 }
 
 priv fn can_choose_mode(options: AgentModes, value: str) -> bool {
@@ -88,7 +109,7 @@ fn agent_mode_action(mut s: State, generation: u64, token: str, move action: Age
     let .Some(current) = s.reader.reply else { return }
     let .Some(config) = current.config else { return }
     let .Some(form) = current.agent_modes else { return }
-    if token.is_empty() || form.token != token || form.current != config.agent_mode || !mode_ready(s, config.ticket) { return }
+    if token.is_empty() || form.token != token || !config.matches_mode(form.current) || !mode_ready(s, config.ticket) { return }
     match move action {
         .Cancel => {
             let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { return }

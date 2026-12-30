@@ -14,7 +14,7 @@ export const choice = { harness: "local-1", model: "lite", project: "project", w
 export const uuid = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/
 const capabilities = "GET /v1/capabilities"
 
-export async function skillFixture(t, { installed = true, onCreate } = {}) {
+export async function skillFixture(t, { installed = true, onCreate, harness, configure } = {}) {
   const routes = {}
   const serve = installed ? managedServer : localServer
   const server = await serve(t, { routes })
@@ -24,7 +24,7 @@ export async function skillFixture(t, { installed = true, onCreate } = {}) {
   pages.set("/v1/projects", navigation.projects)
   const extra = { skills: [{ name: "style", builtin: false, description: "Check formatting." }] }
   pages.set("/v1/composer-skills", extra)
-  const provider = installModels(server, routes)
+  const provider = installModels(server, routes, harness, configure)
   installLaunches(server, routes, onCreate)
 
   let client
@@ -63,6 +63,8 @@ export async function skillFixture(t, { installed = true, onCreate } = {}) {
 
   return {
     open,
+    submit: client.submit,
+    inspect: (query) => readCatalog(t, open, "@parameters:" + JSON.stringify(query)),
     select,
     launch,
     ticket,
@@ -108,9 +110,9 @@ function addProject(navigation, root) {
   })
 }
 
-function installModels({ root, pages }, routes) {
+function installModels({ root, pages }, routes, id, configure) {
   const harness = {
-    id: choice.harness,
+    id: id ?? choice.harness,
     name: "Local",
     enabled: true,
     readiness: { state: "ready" },
@@ -143,6 +145,7 @@ function installModels({ root, pages }, routes) {
     }
   }
 
+  configure?.(original, confirmed)
   pages.delete("/v1/capabilities")
   routes[capabilities] = () => capabilityReply(original)
   for (const cwd of [undefined, root, join(root, "other"), join(root, "scratch")]) {
@@ -186,13 +189,14 @@ function installLaunches(server, routes, onCreate) {
     response.workspace = { ...body.workspace, ...response.workspace }
     navigation.workspaces.push(response.workspace)
     publish(server, routes, page)
-    onCreate?.()
+    onCreate?.({ page, routes, response })
     return { status: 201, body: response }
   }
 
   routes["POST /v1/sessions"] = (body, { navigation }) => {
     const { response, page } = addSide(navigation, body)
     publish(server, routes, page)
+    onCreate?.({ page, routes, response })
     return { status: 201, body: response.session }
   }
 }

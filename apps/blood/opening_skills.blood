@@ -2,15 +2,26 @@ namespace codevisor
 
 const MAX_SKILL_RESULTS: u64 = 4097
 
-priv fn opening_skill_scope(s: State, target: Option<u64>) -> bool {
-    if s.inspection.status != .Ready || !s.inspection.enabled || s.inspection.skill_ticket.is_empty() ||
-        s.navigation.launch.is_empty() || s.opening is .Some || s.demonstration || s.bots || browsing(s) ||
+fn live_opening(s: State) -> bool {
+    let connected = s.navigation.connection.is_empty() || s.navigation.connection == "interactive"
+    s.inspection.enabled && s.discovery != .Offline && !s.navigation.launch.is_empty() &&
+        !s.demonstration && !s.bots && connected
+}
+
+fn current_opening_scope(s: State, target: Option<u64>) -> bool {
+    if !live_opening(s) || s.inspection.status != .Ready || s.opening is .Some || s.reader.superseded ||
         s.side_scope != target || !editable(s, target, .None) { return false }
+    if !s.inspection.plan_launch.is_empty() && s.inspection.plan_launch != s.navigation.launch { return false }
     if target is .Some && side_index(s) != target { return false }
     !s.inspection.route.is_empty() && inspection_route(s) == s.inspection.route
 }
 
+priv fn opening_skill_scope(s: State, target: Option<u64>) -> bool {
+    !s.inspection.skill_ticket.is_empty() && current_opening_scope(s, target)
+}
+
 fn launch_prompt(s: State, target: Option<u64>, field: Prompt) -> bool {
+    if !opening_plan_ready(s, target, field) { return false }
     if !s.inspection.skills_loaded && std.text.trim_view(field.value()).starts_with("$$") &&
         opening_skill_scope(s, target) { return false }
     launchable_prompt(field, launch_skill(s, target, field))
@@ -24,8 +35,13 @@ fn launch_skill(s: State, target: Option<u64>, field: Prompt) -> bool {
 }
 
 fn launch_skill_menu(s: State, target: Option<u64>, room: f32) -> Option<SkillMenu> {
-    if !s.inspection.skills_loaded || s.inspection.skills.is_empty() || !opening_skill_scope(s, target) { return .None }
-    skill_list(s, target, room, true, s.inspection.skill_ticket, ui.key(s.navigation.launch), s.inspection.cursor)
+    if s.inspection.skills.is_empty() || !current_opening_scope(s, target) { return .None }
+    skill_list(s, room, opening_skill_key(s, target), s.inspection.cursor)
+}
+
+fn opening_skill_key(s: State, target: Option<u64>) -> SkillKey {
+    let config = ui.key(s.navigation.launch).child(s.inspection.route).child(s.inspection.plan_ticket)
+    skill_key(s, target, true, s.inspection.skill_ticket, config)
 }
 
 fn request_opening_skills(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
@@ -51,5 +67,8 @@ fn finish_opening_skills(mut s: State, job: SkillRequest, move reply: Reply) {
         if skill.command || skill.invocation.len() < 2 || skill.invocation.len() > 97 { return }
         if !skill.invocation.starts_with("/") && !skill.invocation.starts_with("$$") { return }
     }
-    s.inspection.skills = std.mem.replace(mut reply.skills, [])
+    if !s.inspection.plan_ticket.is_empty() {
+        reply.skills.retain { skill => skill.invocation != "/plan" }
+    }
+    s.inspection.skills.append_move(move reply.skills)
 }
