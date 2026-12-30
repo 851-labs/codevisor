@@ -72,7 +72,8 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (requiresSnapshot(path)) {
       if (live !== true) throw new Error("Read-only worktree")
       if (typeof validate !== "function") throw new Error("Queue check required")
-      if (path.endsWith("/goal")) mutation = goalMutation(method, path, body)
+      if (path.endsWith("/mode")) mutation = modeMutation(method, path, body)
+      else if (path.endsWith("/goal")) mutation = goalMutation(method, path, body)
       else if (path.endsWith("/config")) mutation = configMutation(method, path, body)
       else if (path.endsWith("/cancel")) mutation = cancelMutation(method, path, body)
       else mutation = queueMutation(method, path, body)
@@ -148,11 +149,30 @@ function jsonPayload(body) {
 }
 
 function requiresSnapshot(path) {
-  const prefix = /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config|goal)(?:[/\\?#]|$)/i
+  const prefix = /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config|goal|mode)(?:[/\\?#]|$)/i
   const route = "/v1/" + path
   if (prefix.test(route)) return true
   const { pathname } = new URL(route, "http://127.0.0.1")
   return prefix.test(pathname.replace(/\/+/g, "/"))
+}
+
+function modeMutation(method, path, body) {
+  const session = /^(sessions\/[a-z0-9_-]{1,128})\/mode$/i.exec(path)?.[1]
+  if (
+    !session ||
+    method !== "POST" ||
+    !actionId(body?.clientActionId) ||
+    !validId(body.modeId) ||
+    !Object.hasOwn(body, "clientActionId") ||
+    !Object.hasOwn(body, "modeId") ||
+    Object.keys(body).length !== 2
+  )
+    throw new Error("Invalid mode action")
+  return {
+    session,
+    status: 202,
+    payload: jsonPayload({ modeId: body.modeId, clientActionId: body.clientActionId })
+  }
 }
 
 function goalMutation(method, path, body) {

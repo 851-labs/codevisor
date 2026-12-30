@@ -227,6 +227,9 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
             else if reply.progress is .Some(progress) { turn_progress(s, mut v, progress, width, follower) }
             else { working_label(s, mut v, follower) }
         }
+        if !s.bots && !browsing(s) && reply.route == s.reader.wanted && reply.agent_modes is .Some(form) {
+            agent_mode_card(s, form, width, mut v)
+        }
         if !s.bots && reply.goal is .Some(goal) { goal_card(s, reply.route, goal, width, mut v) }
         else if showing_new_goal(s, reply) {
             let goal = ChatGoal { ticket: reply.goal_ticket.clone(), objective: "", status: "new" }
@@ -248,7 +251,7 @@ fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str, bottom: f32 =
 }
 
 fn has_messages(s: State, reply: Reply) -> bool {
-    showing_new_goal(s, reply) || reply.goal is .Some || !reply.lines.is_empty() || (!reply.before.is_empty() && !reply.history_key.is_empty()) || reply.updating() || (s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()))
+    reply.agent_modes is .Some || showing_new_goal(s, reply) || reply.goal is .Some || !reply.lines.is_empty() || (!reply.before.is_empty() && !reply.history_key.is_empty()) || reply.updating() || (s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()))
 }
 
 fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: HistoryInsets = HistoryInsets {}, tight: bool = false) {

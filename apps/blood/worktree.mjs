@@ -476,6 +476,7 @@ async function openClient(
     stop: actions?.stops.apply,
     saveDocument: documents?.saveDocument,
     config: actions?.config.apply,
+    mode: actions?.config.mode,
     start: actions?.start,
     archive: actions?.archive,
     attention: browsing ? undefined : sidebar?.attention,

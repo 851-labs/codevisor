@@ -1,0 +1,126 @@
+namespace codevisor
+
+@derive(std.Json) struct AgentMode {
+    id: str
+    name: str
+    description: str
+    access: str
+}
+
+@derive(std.Json) struct AgentModes {
+    token: str
+    current: str
+    options: Vec<AgentMode>
+    selected: str = ""
+}
+
+enum AgentModeAction { Choose { value: str }, Apply, Cancel }
+
+fn append_mode_command(settings: Option<ChatConfig>, mut skills: Vec<ComposerSkill>) {
+    let .Some(config) = settings else { return }
+    if config.agent_mode.is_empty() || config.ticket.is_empty() || config.model is .None { return }
+    for item in skills { if item.invocation == "/plan" { return } }
+    let hint = if config.agent_mode == "plan" { "Review modes to leave Plan" } else { "Review Plan mode and permissions" }
+    skills.push(ComposerSkill { name: "plan", invocation: "/plan", source: "Chat", command: true, hint })
+}
+
+priv fn mode_ready(s: State, ticket: str) -> bool {
+    let .Some(page) = s.reader.reply else { return false }
+    let .Some(config) = page.config else { return false }
+    !config.agent_mode.is_empty() && config.ticket == ticket && !page.ticket.is_empty() && !page.updating() &&
+        s.goal_form.ticket.is_empty() && page.goal is .None && config_target(s, true) is .Some
+}
+
+fn mode_command(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(page) = s.reader.reply else { return }
+    let .Some(config) = page.config else { return }
+    if page.agent_modes is .Some || !mode_ready(s, config.ticket) { return }
+    items.push(CommandChoice {
+        group: "Chat", title: "Change Agent Mode…", alias: "Plan permissions /plan", glyph: "shield.lefthalf.filled"
+        target: .AgentModes, route: page.route.clone(), owner: config.ticket.clone()
+    })
+}
+
+fn open_agent_modes(mut s: State, ticket: str) {
+    if !mode_ready(s, ticket) || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || s.preediting { return }
+    let .Some(page) = s.reader.reply else { return }
+    if page.agent_modes is .Some { return }
+    let request = ConfigRequest { session: page.route.clone(), ticket: ticket.clone(), field: "inspect", value: "" }
+    s.config_job = .Some(ConfigJob { generation: s.generation, model: true, mode: true, request: move request })
+}
+
+fn plan_command(mut s: State, index: u64, caret: u64) {
+    let .Some(page) = s.reader.reply else { return }
+    let .Some(config) = page.config else { return }
+    if s.active_draft != .Some(index) || s.drafts[index].field.value().len() != caret ||
+        !s.drafts[index].field.files.is_empty() || s.config_job is .Some { return }
+    let ticket = config.ticket.clone()
+    open_agent_modes(mut s, ticket)
+    if s.config_job is .None { return }
+    let selection = ui.doc.Selection { anchor: 0, caret }
+    s.drafts[index].field.apply(.Replace { selection, text: "" })
+    s.drafts[index].skills = .None
+}
+
+fn receive_modes(mut s: State, request: ConfigRequest, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    if !mode_ready(s, request.ticket) { return }
+    if !reply.ok || reply.ticket != request.ticket || reply.route != "@mode" || reply.agent_modes is .None {
+        if s.active_draft is .Some(i) { s.drafts[i].queue_notice = "Couldn’t verify this agent’s modes. Check the chat and try again." }
+        return
+    }
+    let .Some(modes) = std.mem.replace(mut reply.agent_modes, .None) else { return }
+    let .Some(old) = s.reader.reply else { return }
+    if !(old.config is .Some(config) && config.agent_mode == modes.current) || modes.token.is_empty() ||
+        !modes.selected.is_empty() || modes.options.len() < 2 || modes.options.len() > 4 { return }
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { return }
+    page.agent_modes = .Some(move modes)
+    s.jump_requested = true
+    cmds.focus(history_id(page.route).child("modes").child("actions").child("cancel"))
+    s.reader.reply = .Some(move page)
+}
+
+priv fn can_choose_mode(options: AgentModes, value: str) -> bool {
+    if value.is_empty() || value == options.current { return false }
+    for row in options.options { if row.id == value { return true } }
+    false
+}
+
+fn agent_mode_action(mut s: State, generation: u64, token: str, move action: AgentModeAction, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || s.preediting { return }
+    let .Some(current) = s.reader.reply else { return }
+    let .Some(config) = current.config else { return }
+    let .Some(form) = current.agent_modes else { return }
+    if token.is_empty() || form.token != token || form.current != config.agent_mode || !mode_ready(s, config.ticket) { return }
+    match move action {
+        .Cancel => {
+            let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { return }
+            page.agent_modes = .None
+            s.reader.reply = .Some(move page)
+            focus_edit(mut cmds, draft_id(s.active_draft))
+        }
+        .Choose { value } => {
+            if !can_choose_mode(form, value) { return }
+            let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { return }
+            if std.mem.replace(mut page.agent_modes, .None) is .Some(modes) {
+                modes.selected = move value
+                page.agent_modes = .Some(move modes)
+            }
+            s.reader.reply = .Some(move page)
+        }
+        .Apply => {
+            if !can_choose_mode(form, form.selected) { return }
+            let request = ConfigRequest {
+                session: current.route.clone(), ticket: config.ticket.clone(), field: token.clone(), value: form.selected.clone()
+            }
+            s.config_job = .Some(ConfigJob { generation, model: true, mode: true, request: move request })
+        }
+    }
+}
+
+fn mode_job_current(job: ConfigJob, s: State) -> bool {
+    if !mode_ready(s, job.request.ticket) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if job.request.field == "inspect" { return page.agent_modes is .None }
+    page.agent_modes is .Some(modes) && modes.token == job.request.field && can_choose_mode(modes, job.request.value) &&
+        modes.selected == job.request.value
+}

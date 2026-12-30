@@ -89,7 +89,7 @@ fn skill_menu(s: State, index: u64, room: f32) -> Option<SkillMenu> {
     if room < 12.0 + SKILL_ROW + QUEUE_GAP || s.bots || s.preediting || s.prompt_drag is .Some ||
         s.menu != .Closed || s.drawer != .Closed || browsing(s) || s.reader.superseded || showing_picture(s) { return .None }
     let .Some(page) = s.reader.reply else { return .None }
-    if page.skills.is_empty() || page.ticket.is_empty() || page.follow_up() || page.question is .Some ||
+    if page.agent_modes is .Some || page.skills.is_empty() || page.ticket.is_empty() || page.follow_up() || page.question is .Some ||
         !editable(s, .Some(index), .None) || s.drafts[index].editing is .Some || s.drafts[index].delivery is .Some { return .None }
     let draft = s.drafts[index]
     let p = draft.field
@@ -127,6 +127,10 @@ fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds
             for j in menu.matches {
                 if page.skills[j].invocation == invocation {
                     if page.skills[j].command {
+                        if invocation == "/plan" {
+                            plan_command(mut s, i, key.caret)
+                            return
+                        }
                         if invocation == "/persistent" {
                             choose_persistent(mut s, i, key.caret, mut cmds)
                             return
