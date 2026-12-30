@@ -31,7 +31,9 @@ export const runRunnerProcess = async (
   dataDir: string
 ): Promise<void> => {
   const stopReporting = reportOwnedProcesses(transport.send)
-  const journal = openEventJournal(join(dataDir, "runner-events"))
+  const journal = openEventJournal(join(dataDir, "runner-events"), {
+    log: (line) => console.error(`[runner] ${line}`)
+  })
   const runner = hostRunner((host) => machineServices(host, dataDir), makeEventDelivery(journal))
   const ended = Promise.withResolvers<void>()
   const channels = acceptChannels((channel) => {

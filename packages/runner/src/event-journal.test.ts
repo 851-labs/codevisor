@@ -1,9 +1,11 @@
 import {
   appendFileSync,
+  fstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -180,6 +182,34 @@ describe("the runner's event journal", () => {
     attempts.shift()?.(null)
     await append
     expect(journal.durable()).toBe(1)
+  })
+
+  it("moves to a new file when the disk keeps refusing the current one", async () => {
+    const path = directory()
+    const refused = new Set<number>()
+    const lines: Array<string> = []
+    const journal = openEventJournal(path, {
+      sync: (fd, done) => done(refused.has(fstatSync(fd).ino) ? new Error("EIO") : null),
+      log: (line) => lines.push(line),
+      retryMs: 1
+    })
+    await journal.append("chat-1", event("a"))
+    const [current] = segmentFiles(path)
+    if (current === undefined) throw new Error("No segment was written")
+    refused.add(statSync(join(path, current)).ino)
+
+    await Promise.all([journal.append("chat-1", event("b")), journal.append("chat-1", event("c"))])
+    expect(texts(journal.read(0, 10))).toEqual(["a", "b", "c"])
+    expect(lines).toEqual([
+      "Chat updates can't be saved to disk, trying again: EIO",
+      "Chat updates are saving to disk again"
+    ])
+    journal.close()
+
+    const restarted = open(path)
+    expect(texts(restarted.read(0, 10))).toEqual(["a", "b", "c"])
+    await restarted.append("chat-1", event("d"))
+    expect(restarted.read(0, 10).map((record) => record.seq)).toEqual([1, 2, 3, 4])
   })
 
   it("takes events in order without waiting for the disk, and syncs them together", async () => {

@@ -47,6 +47,7 @@ export interface JournalOptions {
   readonly segmentBytes?: number
   readonly sync?: (fd: number, done: (error: Error | null) => void) => void
   readonly retryMs?: number
+  readonly log?: (line: string) => void
 }
 
 const DEFAULT_LIMIT_BYTES = 1024 * 1024 * 1024
@@ -76,6 +77,7 @@ export const openEventJournal = (directory: string, options: JournalOptions = {}
   const segmentBytes = options.segmentBytes ?? DEFAULT_SEGMENT_BYTES
   const sync = options.sync ?? fdatasync
   const retryMs = options.retryMs ?? 1_000
+  const log = options.log ?? (() => undefined)
   const id = journalIdentity(directory)
   let confirmed = readConfirmed(directory)
   const segments = recoverSegments(directory, confirmed)
@@ -83,6 +85,7 @@ export const openEventJournal = (directory: string, options: JournalOptions = {}
   let durable = appended
   let fd: number | undefined
   let flushing = false
+  let failing = false
   let closed = false
   let confirmedWrite: ReturnType<typeof setTimeout> | undefined
   const pending: Array<Pending> = []
@@ -101,56 +104,68 @@ export const openEventJournal = (directory: string, options: JournalOptions = {}
     if (last !== undefined && fd !== undefined && last.bytes < segmentBytes) {
       return { segment: last, fd }
     }
-    if (fd !== undefined) closeSync(fd)
+    closeActiveFile()
     const segment: Segment = {
       first,
       path: segmentPath(directory, first),
       last: first - 1,
       bytes: 0
     }
+    rmSync(segment.path, { force: true })
     fd = openSync(segment.path, "a")
     segments.push(segment)
     return { segment, fd }
+  }
+
+  const closeActiveFile = (): void => {
+    const open = fd
+    fd = undefined
+    if (open !== undefined) closeQuietly(open)
   }
 
   const flush = (): void => {
     if (flushing || closed || pending.length === 0) return
 
     flushing = true
-    const batch = pending.splice(0)
+    const batch = [...pending]
     let written: { readonly segment: Segment; readonly fd: number }
     try {
       written = activeSegment(batch[0]?.record.seq ?? appended)
-      writeSync(written.fd, Buffer.concat(batch.map((entry) => entry.frame)))
-    } catch {
-      retryLater(batch)
+      writeFully(written.fd, Buffer.concat(batch.map((entry) => entry.frame)))
+    } catch (cause) {
+      retryInNewSegment(cause)
       return
     }
-    written.segment.bytes += batch.reduce((total, entry) => total + entry.frame.length, 0)
-    written.segment.last = batch.at(-1)?.record.seq ?? written.segment.last
-    const settle = (error: Error | null): void => {
+    sync(written.fd, (error) => {
       if (closed) return
       if (error !== null) {
-        setTimeout(() => sync(written.fd, settle), retryMs).unref()
+        retryInNewSegment(error)
         return
       }
-      flushing = false
-      durable = written.segment.last
-      for (const entry of batch) recent.add(entry.record, entry.frame.length)
-      for (const entry of batch) entry.saved.resolve()
-      for (const listener of durableListeners) listener()
-      for (const waiter of savedWaiters.splice(0)) waiter()
+      markSaved(batch, written.segment)
       flush()
-    }
-    sync(written.fd, settle)
+    })
   }
 
-  const retryLater = (batch: ReadonlyArray<Pending>): void => {
-    pending.unshift(...batch)
-    if (fd !== undefined) {
-      const segment = segments.at(-1)
-      if (segment !== undefined) ftruncateSync(fd, segment.bytes)
-    }
+  const markSaved = (batch: ReadonlyArray<Pending>, segment: Segment): void => {
+    if (failing) log("Chat updates are saving to disk again")
+    failing = false
+    flushing = false
+    pending.splice(0, batch.length)
+    segment.bytes += batch.reduce((total, entry) => total + entry.frame.length, 0)
+    segment.last = batch.at(-1)?.record.seq ?? segment.last
+    durable = segment.last
+    for (const entry of batch) recent.add(entry.record, entry.frame.length)
+    for (const entry of batch) entry.saved.resolve()
+    for (const listener of durableListeners) listener()
+    for (const waiter of savedWaiters.splice(0)) waiter()
+  }
+
+  const retryInNewSegment = (cause: unknown): void => {
+    if (!failing) log(`Chat updates can't be saved to disk, trying again: ${messageOf(cause)}`)
+    failing = true
+    closeActiveFile()
+    if (segments.at(-1)?.bytes === 0) segments.pop()
     const retry = setTimeout(() => {
       flushing = false
       flush()
@@ -176,8 +191,8 @@ export const openEventJournal = (directory: string, options: JournalOptions = {}
       const [oldest] = segments
       if (oldest === undefined || oldest.last > confirmed) return
       if (oldest === segments.at(-1)) {
-        if (fd !== undefined) closeSync(fd)
-        fd = undefined
+        if (flushing) return
+        closeActiveFile()
       }
       rmSync(oldest.path, { force: true })
       segments.shift()
@@ -250,8 +265,7 @@ export const openEventJournal = (directory: string, options: JournalOptions = {}
       closed = true
       clearTimeout(confirmedWrite)
       writeConfirmed(directory, confirmed)
-      if (fd !== undefined) closeSync(fd)
-      fd = undefined
+      closeActiveFile()
       releaseSpace()
       for (const waiter of savedWaiters.splice(0)) waiter()
     }
@@ -316,7 +330,7 @@ interface ParsedSegment {
   readonly validBytes: number
 }
 
-const parseSegment = (bytes: Buffer, after = 0): ParsedSegment => {
+const parseSegment = (bytes: Buffer, before = Number.POSITIVE_INFINITY): ParsedSegment => {
   const records: Array<JournaledEvent> = []
   let offset = 0
   let previous = 0
@@ -327,9 +341,9 @@ const parseSegment = (bytes: Buffer, after = 0): ParsedSegment => {
     const payload = bytes.subarray(offset + RECORD_HEAD_BYTES, end)
     if (crc32(payload) !== bytes.readUInt32BE(offset + 4)) break
     const record = decodedRecord(payload)
-    if (record === undefined || record.seq <= previous) break
+    if (record === undefined || record.seq <= previous || record.seq >= before) break
     previous = record.seq
-    if (record.seq > after) records.push(record)
+    records.push(record)
     offset = end
   }
   return { records, validBytes: offset }
@@ -354,7 +368,7 @@ const recoverSegments = (directory: string, confirmed: number): Array<Segment> =
     const path = join(directory, entry.name)
     const next = found[index + 1]
     const bytes = readFileSync(path)
-    const parsed = parseSegment(bytes)
+    const parsed = parseSegment(bytes, next?.first)
     const last = parsed.records.at(-1)?.seq ?? entry.first - 1
     if (parsed.validBytes < bytes.length) truncateTo(path, parsed.validBytes)
     if (last <= confirmed || parsed.validBytes === 0) {
@@ -362,10 +376,30 @@ const recoverSegments = (directory: string, confirmed: number): Array<Segment> =
       continue
     }
     segments.push({ first: entry.first, path, last, bytes: parsed.validBytes })
-    if (next !== undefined && parsed.validBytes < bytes.length) break
+    if (next !== undefined && parsed.validBytes < bytes.length && last + 1 < next.first) break
   }
   return segments
 }
+
+const writeFully = (fd: number, bytes: Buffer): void => {
+  let offset = 0
+  while (offset < bytes.length) {
+    const written = writeSync(fd, bytes, offset)
+    if (written === 0) throw new Error("The disk accepted no data")
+    offset += written
+  }
+}
+
+const closeQuietly = (fd: number): void => {
+  try {
+    closeSync(fd)
+  } catch {
+    return
+  }
+}
+
+const messageOf = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause)
 
 const truncateTo = (path: string, bytes: number): void => {
   const fd = openSync(path, "r+")
