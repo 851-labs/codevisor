@@ -51,7 +51,10 @@ fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
         }
         return
     }
-    if quoted_line(s, line, route) {
+    if picked_line(s, line, route, row) {
+        if valid_marks(line) { quoted_bubble(colors, mut v, line, width, route, row, s.picked.mark, history_key) }
+        else { user_bubble(colors, mut v, line.text, width, s.picked.mark) }
+    } else if quoted_line(s, line, route) {
         if valid_marks(line) { quoted_bubble(colors, mut v, line, width, route, row, s.highlight, history_key) }
         else { user_bubble(colors, mut v, line.text, width, s.highlight) }
     } else if valid_marks(line) {
@@ -92,7 +95,10 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
             if active != 0 { stamp = ui.stamp_mix(stamp, ui.stamp_mix(s.generation, s.find.visit)) }
         }
     }
-    if s.highlight is .Some(h) && quoted_line(s, line, route) {
+    if picked_line(s, line, route, row) {
+        stamp = ui.stamp_mix(stamp, s.picked.stamp)
+        search = .Some(row)
+    } else if s.highlight is .Some(h) && quoted_line(s, line, route) {
         stamp = ui.stamp_mix(stamp, ui.stamp_mix(s.reveal_generation, ui.Stamp.stamp(quote_opacity(h))))
         search = .Some(row)
     }
@@ -122,14 +128,21 @@ fn user_bubble(colors: Palette, mut v: ui.View<Msg>, prompt: str, width: f32, qu
     let bubble = bubble_style(colors, mut v)
     let content = std.num.min(max_width, std.num.max(1.0, measured))
     v.col("bubble", ui.Box { w: .Fixed(content + 24.0), pad: ui.Insets.xy(12.0, 8.0), style: bubble }) { mut v =>
-        let top = 8.0f32
+        if quoted is .Some(h) {
+            let top = 8.0f32
+            for i in 0..parts.len() {
+                let rows = prompt_rows(mut v, parts[i], font, content)
+                if passage(h, 0, i) is .Some(range) {
+                    for j in 0..rows.len() {
+                        paint_passage(colors, mut v, parts[i], rows[j], range, font, 12.0, top + 16.0 * j.to_f32(), 16.0, colors.bubble)
+                    }
+                }
+                top += 16.0 * rows.len().to_f32()
+            }
+        }
         for i in 0..parts.len() {
             let rows = prompt_rows(mut v, parts[i], font, content)
             for j in 0..rows.len() {
-                if quoted is .Some(h) && passage(h, 0, i) is .Some(range) {
-                    paint_passage(colors, mut v, parts[i], rows[j], range, font, 12.0, top, 16.0, colors.bubble)
-                }
-                top += 16.0
                 let body = parts[i][rows[j].start..rows[j].end]
                 if body.is_empty() {
                     v.spacer("blank-${i}", .Fill, .Fixed(16.0))

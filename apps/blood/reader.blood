@@ -53,6 +53,7 @@ fn request(mut s: State) {
     s.link_target = ""
     s.copies.active.clear()
     s.highlight = .None
+    s.picked = MessageSelection {}
     s.titlebar = ChatGlass {}
     s.chrome_wheel = 0.0
     s.jump_visible = false

@@ -1,0 +1,172 @@
+namespace codevisor
+
+@derive(Copy) struct MessageArea {
+    root: ui.Id
+    body: ui.Id
+    owner: ui.Id
+    row: u64
+}
+
+fn message_area(page: Reply, row: u64, bots: bool) -> MessageArea {
+    let line = page.lines[row]
+    let item = history_id(page.route).index(line.slot(row))
+    let bubble = if bots { item.child("message").child("bubble") }
+        else if !line.files.is_empty() && line.user { item.child("user").child("bubble") }
+        else { item.child("bubble") }
+    let body = if line.user { bubble } else if bots { bubble.child("body") } else { item.child("answer").child("body") }
+    MessageArea { root: if bots { bubble } else { body }, body, row, owner: line.answer_owner(page.route, row) }
+}
+
+fn message_at(s: State, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<MessageArea> {
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.ok || s.reader.superseded || page.route != s.reader.wanted { return .None }
+    let port = history_id(page.route)
+    let .Some(rect) = scene.rect_of(port) else { return .None }
+    if !chat_viewport(s, scene, rect).contains(x, y) { return .None }
+    let .Some(hit) = scene.pick(.Control, x, y) else { return .None }
+    let decl = scene.slab.v.decl
+    let .Some(target) = decl.find(ui.Id { bits: hit.target.owner.key }) else { return .None }
+    for i in 0..page.lines.len() {
+        let line = page.lines[i]
+        if line.text.is_empty() || line.streaming || line.notice || !line.party.is_empty() { continue }
+        let area = message_area(page, i, s.bots)
+        let .Some(bounds) = scene.rect_of(area.root) else { continue }
+        if !bounds.contains(x, y) { continue }
+        let .Some(parent) = decl.find(area.root) else { continue }
+        if target < parent || target >= decl.end[parent.to_u64()] { return .None }
+        if target != parent && decl.msg[target.to_u64()] is .Some {
+            let .Some(block) = scene.routing.displayed.block else { return .None }
+            let active = scene.bindings[block]
+            let link = active.actions.any({ action => action.key == hit.target.owner.key && active.msgs[action.msg.to_u64()] is .Follow })
+            if !link { return .None }
+        }
+        return .Some(area)
+    }
+    .None
+}
+
+@derive(Copy) priv struct NearestText {
+    distance: f32 = 1.0e12
+    index: u64 = 0
+    found: bool = false
+}
+
+priv fn NearestText.consider(mut best: NearestText, index: u64, box: ui.Rect, x: f32, y: f32) {
+    let dy = std.num.max(0.0, std.num.max(box.y - y, y - box.bottom()))
+    let dx = std.num.max(0.0, std.num.max(box.x - x, x - box.right()))
+    let distance = dy * 4096.0 + dx
+    if distance < best.distance {
+        best.distance = distance
+        best.index = index
+        best.found = true
+    }
+}
+
+priv fn text_surface(area: MessageArea, surface: QuoteSurface, user: bool) -> ui.Id {
+    if user { return area.body }
+    let block = area.body.index(surface.block)
+    match surface.role {
+        .Table => block.child("table").child("track").index(surface.table_row.to_u64()).index(surface.part)
+        .List => block.child("item")
+        .Quote => block.child("quote")
+        .Fence => block.child("code").child("source")
+        _ => block
+    }
+}
+
+fn message_byte(s: State, mut scene: ui.Scene<Msg>, host: u64, area: MessageArea,
+                doc: QuoteDocument, x: f32, y: f32) -> Option<u64> needs { ui.WindowHost } {
+    let .Some(page) = s.reader.reply else { return .None }
+    let line = page.lines[area.row]
+    let best = NearestText {}
+    for i in 0..doc.surfaces.len() {
+        let id = text_surface(area, doc.surfaces[i], line.user)
+        if scene.rect_of(id) is .Some(box) { best.consider(i, box, x, y) }
+        if best.distance == 0.0 { break }
+    }
+    if !best.found { return .None }
+    let part = doc.surfaces[best.index]
+    let id = text_surface(area, part, line.user)
+    let text = doc.text[part.start..part.end]
+    let at = if part.role is .Fence {
+        code_byte(s, mut scene, host, area, id, text, part.block, x, y)
+    } else {
+        prose_byte(mut scene, host, id, text, x, y, line.user)
+    }
+    if at is .Some(offset) { return .Some(part.start + offset) }
+    .None
+}
+
+priv fn code_byte(s: State, mut scene: ui.Scene<Msg>, host: u64, area: MessageArea, id: ui.Id,
+                 text: str, block: u64, x: f32, y: f32) -> Option<u64> needs { ui.WindowHost } {
+    let .Some(first) = scene.rect_of(id.index(0)) else { return .None }
+    let font = run_font(.Fence, 0, .Plain)
+    let lines = text.split("\n")
+    let line = std.num.min(lines.len() - 1, (std.num.max(0.0, y - first.y) / font.line_height).to_u64())
+    let key = FenceTarget { owner: area.owner, block: area.owner.index(block).child(text) }
+    let viewport = fence_viewport(s, mut scene.slab.v, lines, font, first.w, key, .Some(area.row), block)
+    let start = 0u64
+    for i in 0..line { start += lines[i].len() + 1 }
+    let dx = x - first.x - FENCE_INSET + viewport.pan.offset
+    .Some(start + text_offset(mut scene.slab.v, host, lines[line], font, dx))
+}
+
+priv fn prose_byte(mut scene: ui.Scene<Msg>, host: u64, id: ui.Id, text: str, x: f32, y: f32, user: bool) -> Option<u64> needs { ui.WindowHost } {
+    let decl = scene.slab.v.decl
+    let .Some(root) = decl.find(id) else { return .None }
+    let best = NearestText {}
+    let cursor = 0u64
+    let start = 0u64
+    let end = 0u64
+    for i in (root.to_u64() + 1)..decl.end[root.to_u64()].to_u64() {
+        if !(decl.kind[i] is .Text) || decl.text_len[i] == 0 { continue }
+        let first = decl.text_at[i].to_u64()
+        let last = first + decl.text_len[i].to_u64()
+        let run = std.bytes.to_str(decl.bytes[first..last]) ?? ""
+        let offset = std.text.find_from(text, run, cursor) catch { NotFound {} => continue }
+        cursor = offset + run.len()
+        let .Some(rect) = scene.rect_of(decl.id[i]) else { continue }
+        best.consider(i, rect, x, y)
+        if best.index == i {
+            start = offset
+            end = cursor
+        }
+        if best.distance == 0.0 { break }
+    }
+    if !best.found { return .None }
+    let .Some(box) = scene.rect_of(decl.id[best.index]) else { return .None }
+    let font = decl.style_of(best.index).font
+    if !user && font.line_height > 0.0 && box.h > font.line_height * 1.5 {
+        let rows = quote_layout(mut scene.slab.v, text[start..end], font, box.w)
+        if rows.is_empty() { return .None }
+        let index = std.num.min(rows.len() - 1, (std.num.max(0.0, y - box.y) / font.line_height).to_u64())
+        end = start + rows[index].end
+        start += rows[index].start
+    }
+    let value = text[start..end]
+    let dx = x - box.x
+    if host == 0 && box.w > 0.0 {
+        let measured = scene.slab.v.measure_text(value, font)
+        if measured > box.w { dx *= measured / box.w }
+    }
+    .Some(start + text_offset(mut scene.slab.v, host, value, font, dx))
+}
+
+priv fn text_offset(mut v: ui.View<Msg>, host: u64, text: str, font: ui.Font, x: f32) -> u64 needs { ui.WindowHost } {
+    if text.is_empty() { return 0 }
+    let stops = source_stops(text)
+    if host != 0 {
+        let offsets = Vec.new<f32>()
+        let count = ui.host_field_offsets(host, std.bytes.of_str(text), font.effective_pt(), font.measure_key().to_u64(), stops, mut offsets)
+        if source_nearest(stops, offsets, count, x.to_f64()) is .Some(at) { return at }
+    }
+    let left = 0u64
+    let right = stops.len() - 1
+    while left + 1 < right {
+        let mid = (left + right) / 2
+        if v.measure_text(text[0..stops[mid]], font) <= x { left = mid } else { right = mid }
+    }
+    let a = v.measure_text(text[0..stops[left]], font)
+    let b = v.measure_text(text[0..stops[right]], font)
+    if x - a <= b - x { stops[left] } else { stops[right] }
+}

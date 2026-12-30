@@ -108,6 +108,7 @@ enum Msg {
     DraftKey { line: DraftLine, key: DraftKey }
     Recall { line: DraftLine, older: bool }
     Skill { key: SkillKey, action: SkillAction }
+    MessageSelection { action: SelectionAction }
     MessageMenu { x: f32, y: f32, text: str }
     CopyCode { text: str }
     PanFence { pan: FencePosition }
@@ -183,6 +184,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .PanFence { pan } => remember_fence_pan(mut s.fence_offsets, pan)
         .ClearFenceCopy { generation } => expire_copy(mut s.copies, generation)
+        .MessageSelection { action } => message_selection_action(mut s, action)
         .MessageMenu { x, y, text } => if message_menu_allowed(s) && !text.is_empty() {
             s.message_menu = .Some(MessageMenu { x, y, text: move text, generation: s.generation })
         }
@@ -361,6 +363,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
         content(s, mut v)
         file_transfer_controls(s, mut v)
+        message_selection_keys(s, mut v)
         if s.lift is .Some(lift) && lift.moving { sidebar_ghost(s, lift, mut v) }
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .File { file_menu(s, mut v) }

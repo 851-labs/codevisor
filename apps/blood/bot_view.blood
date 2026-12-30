@@ -243,7 +243,9 @@ fn bot_message(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
                 let note = v.style(ui.Style { font, color: .Some(ink(s.colors.secondary_label)) })
                 v.text_box("notice", line.text, .Hug, .Hug, note)
             } else if line.user {
-                v.memo2("outgoing", line.text, (width, s.colors.dark), outgoing_bot_text)
+                if picked_line(s, line, route, row) {
+                    user_bubble(bot_outgoing_palette(s.colors.dark), mut v, line.text, width, s.picked.mark)
+                } else { v.memo2("outgoing", line.text, (width, s.colors.dark), outgoing_bot_text) }
             } else {
                 let room = std.num.max(1.0, width - 64.0)
                 let w = bot_answer_width(mut v, line.text, room)
