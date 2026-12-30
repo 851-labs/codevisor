@@ -73,7 +73,7 @@ export const codevisorAgentTools: ReadonlyArray<AgentTool> = [
   ),
   agentTool(
     "agents.subscribe",
-    "Subscribe to events of an agent you didn't start (agents.start subscribes you already). Each event arrives as a hidden <codevisor-event> message: it wakes you when idle, or waits for the end of your turn. events picks from turn_ended (with the complete final reply), waiting_for_user (with the question), errored, and job_finished; it defaults to the first three. once: true removes the subscription after its first event.",
+    "Subscribe to events of an agent you didn't start (agents.start subscribes you already). Each event arrives as a hidden <codevisor-event> message: it wakes you when idle, or joins your running turn. events picks from turn_ended (with the complete final reply), waiting_for_user (with the question), errored, and job_finished; it defaults to the first three. once: true removes the subscription after its first event.",
     SubscribeArgs,
     (tool, args) => subscribe(tool, Schema.decodeUnknownSync(SubscribeArgs)(args))
   ),

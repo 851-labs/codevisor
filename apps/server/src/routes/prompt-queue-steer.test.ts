@@ -18,35 +18,57 @@ import {
 } from "../test-support.js"
 import { drainPromptQueue } from "./prompt-queue.js"
 
-const liveBotTurn = async () => {
+const liveTurn = async (sessionId: string) => {
   const { agents, services } = await makeServices("server-a")
   const folder = mkdtempSync(join(tmpdir(), "codevisor-prompt-steer-"))
   tempDirs.push(folder)
   const project = await run(services.db.createProject({ folderPath: folder }))
   await run(
     services.db.createWorkspaceWithSession({
-      workspace: { id: "ws-bot", projectId: project.id, name: "Bot", hasCustomName: false },
-      session: { id: "chat-bot", projectId: project.id, harnessId: "codex", title: "Bot" }
+      workspace: { id: "ws", projectId: project.id, name: "Chat", hasCustomName: false },
+      session: { id: sessionId, projectId: project.id, harnessId: "codex", title: "Chat" }
     })
   )
+  const state = idleRouteState()
+  markTurnLive(services, sessionId)
+  const fanout = await run(makeEventFanout)
+  const drain = () => drainPromptQueue(services, fanout, state, "server-a", sessionId)
+  const queueEvent = (text: string) =>
+    run(
+      services.db.createPromptQueueItem(sessionId, text, undefined, undefined, undefined, "system")
+    )
+  const queued = async () =>
+    (await run(services.db.listPromptQueue(sessionId))).map((item) => item.text)
+  return { agents, services, project, state, drain, queueEvent, queued }
+}
+
+const liveBotTurn = async () => {
+  const turn = await liveTurn("chat-bot")
   await run(
-    services.db.createBot({
+    turn.services.db.createBot({
       id: "bot-1",
       name: "Bot",
       symbolName: "sparkles",
       mascot: { color: "mint", hat: "none", eyewear: "none" },
       slug: "bot",
-      projectId: project.id,
+      projectId: turn.project.id,
       sessionId: "chat-bot",
-      workspaceId: "ws-bot",
+      workspaceId: "ws",
       projects: []
     })
   )
-  const state = idleRouteState()
-  markTurnLive(services, "chat-bot")
-  const fanout = await run(makeEventFanout)
-  const drain = () => drainPromptQueue(services, fanout, state, "server-a", "chat-bot")
-  return { agents, services, state, drain }
+  return turn
+}
+
+const acceptSteers = (agents: Awaited<ReturnType<typeof liveTurn>>["agents"]) => {
+  const steered: Array<unknown> = []
+  vi.spyOn(agents, "steer").mockImplementation((_sessionId, input) =>
+    Effect.sync(() => {
+      steered.push(input)
+      return true
+    })
+  )
+  return steered
 }
 
 describe("steering a bot's running turn", () => {
@@ -54,13 +76,7 @@ describe("steering a bot's running turn", () => {
     const { agents, services, drain } = await liveBotTurn()
     await run(services.db.createPromptQueueItem("chat-bot", "first event"))
     await run(services.db.createPromptQueueItem("chat-bot", "second event"))
-    const steered: Array<unknown> = []
-    vi.spyOn(agents, "steer").mockImplementation((_sessionId, input) =>
-      Effect.sync(() => {
-        steered.push(input)
-        return true
-      })
-    )
+    const steered = acceptSteers(agents)
 
     await drain()
 
@@ -98,5 +114,65 @@ describe("steering a bot's running turn", () => {
     expect(await run(services.db.listPromptQueue("chat-bot"))).toMatchObject([
       { text: "also this" }
     ])
+  })
+})
+
+describe("events for a working coding agent", () => {
+  it("go into the running turn, ahead of what the user queued for after it", async () => {
+    const { agents, services, drain, queueEvent, queued } = await liveTurn("chat")
+    await run(services.db.createPromptQueueItem("chat", "next task"))
+    await queueEvent("first event")
+    await queueEvent("second event")
+    const steered = acceptSteers(agents)
+
+    await drain()
+
+    expect(steered).toEqual(["first event", "second event"])
+    expect(await queued()).toEqual(["next task"])
+  })
+
+  it("all reach a harness that reads them at its next step, not only the first", async () => {
+    const { agents, services, drain, queueEvent } = await liveTurn("chat")
+    const load = agents.loadAgentSession.bind(agents)
+    vi.spyOn(agents, "loadAgentSession").mockImplementation((...args) =>
+      Effect.map(load(...args), (metadata) => ({ ...metadata, steersAtNextStep: true }))
+    )
+    await queueEvent("first event")
+    await queueEvent("second event")
+    const steered = acceptSteers(agents)
+
+    await drain()
+
+    expect(steered).toEqual(["first event", "second event"])
+    expect(await run(services.db.listVisiblePromptQueue("chat"))).toMatchObject([
+      { text: "first event", steered: true },
+      { text: "second event", steered: true }
+    ])
+  })
+})
+
+describe("events while a question waits for the user", () => {
+  it.each([
+    { agent: "a bot", start: liveBotTurn, sessionId: "chat-bot" },
+    { agent: "a coding agent", start: () => liveTurn("chat"), sessionId: "chat" }
+  ])("never answer it for $agent", async ({ start, sessionId }) => {
+    const { agents, services, drain, queueEvent, queued } = await start()
+    await run(
+      services.db.appendEvent("session.output", sessionId, {
+        sessionUpdate: "question",
+        questionId: "q",
+        questions: [{ id: "db", question: "Which database?", options: [], allowsOther: true }]
+      })
+    )
+    await queueEvent("child finished")
+    const steered = acceptSteers(agents)
+    const reply = vi.spyOn(agents, "replyToQuestion")
+
+    await drain()
+
+    expect(reply).not.toHaveBeenCalled()
+    expect(steered).toEqual([])
+    expect(await queued()).toEqual(["child finished"])
+    expect((await run(services.db.getSessionPendingQuestion(sessionId)))?.questionId).toBe("q")
   })
 })

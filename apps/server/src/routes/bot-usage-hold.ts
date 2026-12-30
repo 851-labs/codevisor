@@ -2,6 +2,7 @@ import type { PromptQueueItem } from "@codevisor/api"
 
 import { run, type CodevisorServerServices } from "../server-context.js"
 import { botForChat } from "./bot-turns.js"
+import { isQueuedEvent } from "./queued-events.js"
 
 export const heldForUsageLimit = async (
   services: CodevisorServerServices,
@@ -37,16 +38,14 @@ const userPromptQueued = async (
   services: CodevisorServerServices,
   sessionId: string
 ): Promise<boolean> =>
-  (await run(services.db.listPromptQueue(sessionId))).some((item) => item.origin !== "system")
+  (await run(services.db.listPromptQueue(sessionId))).some((item) => !isQueuedEvent(item))
 
 const leadingWakeUps = (queue: ReadonlyArray<PromptQueueItem>): ReadonlyArray<PromptQueueItem> => {
-  const end = queue.findIndex((item) => !isWakeUp(item))
+  const end = queue.findIndex((item) => !isQueuedEvent(item))
   if (end === -1) return queue
 
   return queue.slice(0, end)
 }
-
-const isWakeUp = (item: PromptQueueItem): boolean => item.origin === "system"
 
 const combined = (wakeUps: ReadonlyArray<PromptQueueItem>): string =>
   wakeUps.map((item) => item.text).join("\n\n")

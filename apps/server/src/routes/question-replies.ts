@@ -9,6 +9,7 @@ import {
   type EventFanout
 } from "../server-context.js"
 import { pendingAgentQuestion } from "./parked-questions.js"
+import { isQueuedEvent } from "./queued-events.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
 import { recordUserPrompt } from "./user-prompts.js"
 
@@ -24,6 +25,8 @@ export const answeredPendingQuestion = async (
   sessionId: string,
   item: PromptQueueItem
 ): Promise<boolean> => {
+  if (isQueuedEvent(item)) return false
+
   const question = await pendingAgentQuestion(services, sessionId)
   if (question === undefined) return false
 

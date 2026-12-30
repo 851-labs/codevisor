@@ -8,7 +8,8 @@ import {
   type RouteState
 } from "../server-context.js"
 import { botForChat } from "./bot-turns.js"
-import { hasLiveTurn, steerQueuedPrompt, steerQueuedPromptsThrough } from "./prompt-queue.js"
+import { steerQueuedPrompt, steerQueuedPromptsThrough } from "./prompt-queue-steering.js"
+import { hasLiveTurn } from "./prompt-queue.js"
 import { pausedForUpdate } from "./update-pause-gate.js"
 
 export const defaultPromptDelivery: PromptDelivery = "steer"
