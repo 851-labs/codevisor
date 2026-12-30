@@ -1,4 +1,5 @@
 #import "CloudRequests.h"
+#import "CloudAgent.h"
 #import "CloudDevice.h"
 #import <dispatch/dispatch.h>
 
@@ -12,7 +13,7 @@ enum {
     ResourceTimeout = 20
 };
 
-typedef enum { CloudGet, CloudPost, CloudExchange, CloudEmptyPost, CloudDevicePatch } CloudPayload;
+typedef enum { CloudGet, CloudPost, CloudExchange, CloudEmptyPost, CloudDevicePatch, CloudAgentDelete } CloudPayload;
 typedef enum { CloudAnonymous, CloudBearer, CloudIssuesToken } CloudAuth;
 
 typedef struct {
@@ -36,6 +37,8 @@ static const CloudRoute Routes[] = {
     {@"accounts", @"/api/auth/list-accounts", CloudGet, CloudBearer},
     {@"machines", @"/api/machines", CloudGet, CloudBearer},
     {@"updateMachine", @"/api/machines/", CloudDevicePatch, CloudBearer},
+    {@"connectedAgents", @"/api/connected-agents", CloudGet, CloudBearer},
+    {@"disconnectAgent", @"/api/connected-agents/", CloudAgentDelete, CloudBearer},
     {@"preferences", @"/api/plugins/preferences", CloudGet, CloudBearer},
     {@"consent", @"/api/plugins/consent", CloudPost, CloudBearer},
     {@"signOut", @"/api/auth/sign-out", CloudEmptyPost, CloudBearer},
@@ -122,6 +125,14 @@ static NSURLRequest *CloudRequest(const CloudRoute *route, NSDictionary *body, N
             !BloodDeviceID(body[@"deviceId"]) || !BloodMachinePatch(body[@"changes"])) return nil;
         path = [path stringByAppendingString:body[@"deviceId"]];
         body = body[@"changes"];
+    } else if (route->payload == CloudAgentDelete) {
+        if (![body isKindOfClass:NSDictionary.class] || body.count != 1 || !BloodAgentID(body[@"clientId"]))
+            return nil;
+        NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"];
+        NSString *component = [body[@"clientId"] stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+        if (!component.length) return nil;
+        path = [path stringByAppendingString:component];
     }
     NSURL *url = [NSURL URLWithString:[origin stringByAppendingString:path]];
     if (![url.scheme isEqual:@"https"] || url.user || url.password) return nil;
@@ -136,6 +147,8 @@ static NSURLRequest *CloudRequest(const CloudRoute *route, NSDictionary *body, N
     if (route->payload == CloudGet) {
         if (body) return nil;
         request.HTTPMethod = @"GET";
+    } else if (route->payload == CloudAgentDelete) {
+        request.HTTPMethod = @"DELETE";
     } else {
         NSData *data = EncodedBody(route->payload, body);
         if (!data) return nil;
@@ -260,6 +273,10 @@ static void ReadReply(const CloudRoute *route, NSHTTPURLResponse *response, NSDa
     if (data.length) json = [NSJSONSerialization JSONObjectWithData:data options:options error:NULL];
     if (status >= 400) {
         reply(status, ErrorCode(json), nil);
+        return;
+    }
+    if (route->payload == CloudAgentDelete) {
+        reply(status == 204 && !data.length ? 204 : 0, nil, nil);
         return;
     }
     if (!ValidReply(route, json, data.length)) {

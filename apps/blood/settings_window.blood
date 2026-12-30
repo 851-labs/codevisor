@@ -231,7 +231,7 @@ fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events:
     clear_events(mut events)
     let handle = panel.window.host_handle()
     let alive = panel.window.poll_inputs_with(0, mut events, mut panel.scene, mut s, ui.OutlineText {}, settings_draw, |mut state, move message, move cmds| {
-        if current_project_copy(state, message) {
+        if current_project_copy(state, message) || current_mcp_copy(state, message) {
             let written = ui.engine.host_clipboard_write(handle, copy_text(message))
             copy_result(mut state.settings.copies, message, written, mut cmds)
             return move cmds

@@ -5,6 +5,7 @@ import { localProfile } from "./local-profile.mjs"
 import { pluginConsent } from "./plugin-consent.mjs"
 import { identifier } from "./question-fields.mjs"
 import { accountPanel } from "./settings-account.mjs"
+import { agentAccess } from "./settings-connected-agents.mjs"
 import { machinesPanel } from "./settings-machines.mjs"
 import { pluginsPanel } from "./settings-plugins.mjs"
 
@@ -55,8 +56,10 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
 
   async function accountRequest(op, fields) {
     const result = await native(op, fields)
-    if (result?.user?.id) await flush(result.user.id).catch(() => undefined)
-    return result
+    if (!result?.user?.id) return result
+    await flush(result.user.id).catch(() => undefined)
+    const agents = await agentAccess(context.get, native, result.user.id)
+    return { ...result, agents }
   }
 
   async function preferences() {

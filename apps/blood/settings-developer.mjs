@@ -217,6 +217,11 @@ export async function voiceEnabled(get) {
   return flags.get("voice")?.enabled === true
 }
 
+export async function connectedAgentsEnabled(get) {
+  const flags = await readFlags(get)
+  return flags.get("connectedAgents")?.enabled === true
+}
+
 async function readFlags(get) {
   const response = await get(flagsPath)
   ensure(Array.isArray(response?.flags) && response.flags.length <= 256)

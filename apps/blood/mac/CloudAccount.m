@@ -1,4 +1,5 @@
 #import "CloudAccount.h"
+#import "CloudAgent.h"
 #import "CloudDevice.h"
 #import "CloudIdentity.h"
 #import "CloudRequests.h"
@@ -51,6 +52,62 @@ static NSArray *Providers(id payload) {
             [result addObject:provider];
     }
     return result;
+}
+
+static BOOL AgentText(id value, NSUInteger limit) {
+    if (!Text(value, limit)) return NO;
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    return [value isEqual:[value stringByTrimmingCharactersInSet:space]] &&
+        [value rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location == NSNotFound;
+}
+
+static BOOL AgentSelection(NSDictionary *fields) {
+    id time = fields[@"connectedAt"];
+    return fields.count == 4 && BloodAgentID(fields[@"clientId"]) && AgentText(fields[@"name"], 512) &&
+        ([time isEqual:@""] || AgentText(time, 128));
+}
+
+static NSDictionary *AgentListing(id payload, NSDictionary *record) {
+    if (![payload isKindOfClass:NSDictionary.class]) return nil;
+    NSArray *apps = payload[@"apps"];
+    if (![apps isKindOfClass:NSArray.class] || apps.count > 4096) return nil;
+    NSMutableArray *rows = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSDictionary *app in apps) {
+        if (![app isKindOfClass:NSDictionary.class]) return nil;
+        NSString *clientId = app[@"clientId"];
+        NSString *name = app[@"name"];
+        if (!BloodAgentID(clientId) || [seen containsObject:clientId] || !AgentText(name, 512)) return nil;
+        [seen addObject:clientId];
+        NSMutableDictionary *row = [@{@"clientId": clientId, @"name": name} mutableCopy];
+        id time = app[@"connectedAt"];
+        if (time && time != NSNull.null) {
+            if (!AgentText(time, 128)) return nil;
+            row[@"connectedAt"] = time;
+        }
+        for (NSString *value in row.allValues) {
+            if ([value containsString:record[@"token"]]) return nil;
+        }
+        [rows addObject:row];
+    }
+    NSMutableDictionary *result = [@{@"userId": record[@"userId"], @"apps": rows} mutableCopy];
+    id url = payload[@"mcpUrl"];
+    if (url && url != NSNull.null) {
+        if (![url isEqual:@"https://cloud.codevisor.dev/mcp"]) return nil;
+        result[@"mcpUrl"] = url;
+    }
+    return result;
+}
+
+static NSString *SelectedClient(NSArray *apps, NSDictionary *fields) {
+    for (NSDictionary *app in apps) {
+        if (![app[@"clientId"] isEqualToString:fields[@"clientId"]]) continue;
+        NSString *time = app[@"connectedAt"] ?: @"";
+        if (![app[@"name"] isEqualToString:fields[@"name"]] || ![time isEqualToString:fields[@"connectedAt"]])
+            return nil;
+        return app[@"clientId"];
+    }
+    return nil;
 }
 
 static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
@@ -276,6 +333,36 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return @{@"ok": @YES};
 }
 
+- (NSDictionary *)agents:(NSString *)operation fields:(NSDictionary *)fields record:(NSDictionary *)record {
+    NSString *userId = record[@"userId"];
+    NSString *token = record[@"token"];
+    if (!AgentText(userId, 256) || ![userId isEqual:fields[@"userId"]] || !SessionToken(token) ||
+        [userId isEqual:token]) return Failure();
+    BOOL disconnect = [operation isEqual:@"disconnectAgent"];
+    if (disconnect && !AgentSelection(fields)) return Failure();
+    if (!disconnect && fields.count != 1) return Failure();
+
+    BloodCloudReply *session = [self send:@"session" body:nil token:token];
+    if (session.status != 200 || ![User(session.payload)[@"id"] isEqual:userId] || ![self unchanged:record])
+        return Failure();
+
+    BloodCloudReply *reply = [self send:@"connectedAgents" body:nil token:token];
+    if (reply.status != 200) return Failure();
+    NSDictionary *listing = AgentListing(reply.payload, record);
+    if (!listing) return Failure();
+    if (!disconnect) {
+        if (![self unchanged:record]) return Failure();
+        return listing;
+    }
+
+    NSString *clientId = SelectedClient(listing[@"apps"], fields);
+    if (!clientId || ![self unchanged:record]) return Failure();
+    NSDictionary *body = @{@"clientId": clientId};
+    BloodCloudReply *deleted = [self send:@"disconnectAgent" body:body token:token];
+    if (deleted.status != 204 || deleted.payload || ![self unchanged:record]) return Failure();
+    return @{@"ok": @YES, @"userId": userId};
+}
+
 - (NSDictionary *)deleteAccount:(NSDictionary *)fields record:(NSDictionary *)record {
     if (fields.count != 1 || ![record[@"userId"] isEqual:fields[@"userId"]] || !SessionToken(record[@"token"]))
         return Failure();
@@ -304,6 +391,8 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
         if (error) return @{@"reason": @"storageFailed"};
         if ([operation isEqual:@"machines"]) return fields.count ? Failure() : [self devices:record];
         if ([operation isEqual:@"updateMachine"]) return [self updateDevice:fields record:record];
+        if ([operation isEqual:@"connectedAgents"] || [operation isEqual:@"disconnectAgent"])
+            return [self agents:operation fields:fields record:record];
         if ([operation isEqual:@"loginMethods"] || [operation isEqual:@"beginBrowser"] ||
             [operation isEqual:@"completeBrowser"]) return [self browser:operation fields:fields record:record];
         if ([operation isEqual:@"status"]) {

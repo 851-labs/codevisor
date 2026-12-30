@@ -16,6 +16,7 @@ namespace codevisor
 
 @derive(std.Json) struct PageRow {
     title: str
+    copy_mcp: bool = false
     value: str = ""
     detail: str = ""
     symbol: str

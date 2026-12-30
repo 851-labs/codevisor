@@ -147,6 +147,11 @@ function prepare(tab, page, editable, secureFields) {
         title: text(row.title, 512, true),
         value: text(row.value, 1024),
         detail: text(row.detail, 2048),
+        ...(row.copyMcp === true &&
+          tab === "account" &&
+          secureFields &&
+          editable &&
+          row.detail === "https://cloud.codevisor.dev/mcp" && { copy_mcp: true }),
         symbol: text(row.symbol, 128),
         ...(typeof row.checked === "boolean" && { checked: row.checked }),
         actions: actions(row.actions, 3)
