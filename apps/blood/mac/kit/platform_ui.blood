@@ -44,6 +44,10 @@ fn range_value(mut v: ui.View<Msg>, value: f32, low: f32, high: f32) {
     v.describe_role(.Slider)
 }
 
+fn refuse_client_quit() needs { ui.WindowHost } {
+    let _ = ui.WindowHost.refuse_quit()
+}
+
 fn sync_client_look(mut scene: ui.Scene<Msg>, window: ui.Window) needs { ui.WindowHost } {
     scene.set_look(window.look())
 }

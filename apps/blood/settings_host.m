@@ -25,6 +25,7 @@ enum {
 - (instancetype)initWithWindow:(NSWindow *)window host:(uint64_t)host;
 - (void)configureMenuWithIcon:(NSImage *)icon;
 - (BOOL)setMenuBarEnabled:(BOOL)enabled;
+- (void)showWindow:(id)sender;
 - (uint64_t)consumeSettingsIntent;
 - (void)detach;
 @end
@@ -75,6 +76,13 @@ void codevisor_release_menu(uint64_t host) {
     @autoreleasepool {
         codevisor_clear_panel_help(host);
         [menuForHost(host, NO) detach];
+    }
+}
+
+void codevisor_reopen_main(uint64_t host) {
+    @autoreleasepool {
+        if (!NSThread.isMainThread || NSApp.modalWindow) return;
+        [menuForHost(host, NO) showWindow:nil];
     }
 }
 
@@ -228,10 +236,13 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
 
 @implementation CodevisorMenuHost {
     NSMenuItem *_settingsItem;
+    NSMenuItem *_showItem;
+    NSMenuItem *_windowSeparator;
     NSMenuItem *_separator;
     NSStatusItem *_statusItem;
     NSImage *_statusIcon;
     BOOL _settingsRequested;
+    BOOL _dockScheduled;
 }
 
 - (instancetype)initWithWindow:(NSWindow *)window host:(uint64_t)host {
@@ -245,12 +256,52 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
 - (void)attach {
     if (menuOwner == self) return;
     menuOwner = self;
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowWillClose:)
-        name:NSWindowWillCloseNotification object:_window];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(windowWillClose:)
+        name:NSWindowWillCloseNotification object:nil];
+    for (NSNotificationName name in @[NSWindowDidChangeOcclusionStateNotification,
+                                      NSWindowDidBecomeKeyNotification,
+                                      NSWindowDidMiniaturizeNotification,
+                                      NSWindowDidDeminiaturizeNotification,
+                                      NSApplicationDidBecomeActiveNotification]) {
+        [center addObserver:self selector:@selector(scheduleDockUpdate:) name:name object:nil];
+    }
+}
+
+- (BOOL)updateDock {
+    BOOL visible = NO;
+    for (NSWindow *window in NSApp.windows) {
+        if (!(window.styleMask & NSWindowStyleMaskTitled) || [window isKindOfClass:NSPanel.class]) continue;
+        if (window.isVisible || window.isMiniaturized) {
+            visible = YES;
+            break;
+        }
+    }
+    NSApplicationActivationPolicy wanted = visible
+        ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory;
+    return NSApp.activationPolicy == wanted || setDockVisible(_host, visible);
+}
+
+- (void)scheduleDockUpdate:(NSNotification *)notification {
+    if (!_statusItem || _dockScheduled) return;
+    _dockScheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_dockScheduled = NO;
+        if (menuOwner == self && self->_statusItem) [self updateDock];
+    });
 }
 
 - (void)configureMenuWithIcon:(NSImage *)icon {
     [self attach];
+    NSMenu *windows = NSApp.windowsMenu;
+    if (windows && _showItem.menu != windows) {
+        [self removeWindowItem];
+        _showItem = [[NSMenuItem alloc] initWithTitle:@"Show Codevisor Blood" action:@selector(showWindow:) keyEquivalent:@""];
+        _showItem.target = self;
+        _windowSeparator = NSMenuItem.separatorItem;
+        [windows insertItem:_showItem atIndex:0];
+        [windows insertItem:_windowSeparator atIndex:1];
+    }
     if (icon) {
         icon.accessibilityDescription = @"Codevisor Blood";
         _statusIcon = icon;
@@ -269,6 +320,13 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
     _separator = NSMenuItem.separatorItem;
     [menu insertItem:_settingsItem atIndex:0];
     [menu insertItem:_separator atIndex:1];
+}
+
+- (void)removeWindowItem {
+    [_showItem.menu removeItem:_showItem];
+    [_windowSeparator.menu removeItem:_windowSeparator];
+    _showItem = nil;
+    _windowSeparator = nil;
 }
 
 - (void)removeSettingsItem {
@@ -316,7 +374,7 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
 
     if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular) return NO;
     if (![self installStatusItem]) return NO;
-    if (!setDockVisible(_host, NO)) {
+    if (![self updateDock]) {
         [self removeStatusItem];
         return NO;
     }
@@ -327,7 +385,7 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
 - (BOOL)disableMenuBar {
     if (!setDockVisible(_host, YES)) return NO;
     if (![self restoreHiddenWindow]) {
-        setDockVisible(_host, NO);
+        [self updateDock];
         return NO;
     }
     [self removeStatusItem];
@@ -367,10 +425,12 @@ static BOOL setDockVisible(uint64_t host, BOOL visible) {
 
 - (void)windowWillClose:(NSNotification *)notification {
     if (notification.object == _window) [self detach];
+    else [self scheduleDockUpdate:notification];
 }
 
 - (void)detach {
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self removeWindowItem];
     [self removeSettingsItem];
     if (_statusItem) {
         applyDockPolicy(_host, YES);

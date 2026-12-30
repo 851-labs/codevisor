@@ -51,8 +51,10 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
             form_divider(s.colors, "divider-quit", mut v)
             form_toggle(s, "working", "Ask before closing a working chat", p.ask_working, .Some(.Working), mut v)
         }
-        let quit = if std.os.macos() { "press ⌘Q" } else { "quit the app" }
-        form_note(s.colors, "Choose whether to confirm when you ${quit} or close a working chat. Closing a working chat tab stops its agent. Closing the window leaves it running.", width, mut v)
+    let note = if std.os.macos() {
+        "Closing a working chat tab stops its agent. Closing the window keeps chats and drafts open. Press ⌘Q to quit. Menu bar mode starts with the window closed."
+    } else { "Choose whether to confirm when you quit the app or close a working chat. Closing a working chat tab stops its agent. Closing the window leaves it running." }
+    form_note(s.colors, note, width, mut v)
     }
     if s.settings.server.inline_privacy {
         settings_panel(s, width, mut v)

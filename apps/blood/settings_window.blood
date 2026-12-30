@@ -15,6 +15,7 @@ extern service SettingsHost {
     fn panel_help(host: u64, index: u64, area: [f32], text: [u8]) = "codevisor_panel_help"
     fn configure(host: u64, path: [u8]) = "codevisor_configure_menu"
     fn release(host: u64) = "codevisor_release_menu"
+    fn reopen(host: u64) = "codevisor_reopen_main"
     fn menu_bar(host: u64, enabled: u64) -> u64 = "codevisor_menu_bar"
     fn intent(host: u64) -> u64 = "codevisor_settings_intent"
     fn permission(which: u64) -> u64 = "codevisor_open_permission"
@@ -103,6 +104,7 @@ fn settings_menu(mut panel: SettingsWindow, mut s: State, main: ui.Window) needs
         panel.menu_bar = enabled
     } else {
         panel.failed = true
+        if enabled { SettingsHost.reopen(host) }
         s.settings.error = "Couldn’t change menu bar mode."
         s.settings.revision += 1
     }
@@ -111,6 +113,9 @@ fn settings_menu(mut panel: SettingsWindow, mut s: State, main: ui.Window) needs
 fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, mut scene: ui.Scene<Msg>) needs { ui.WindowHost, SettingsHost, SystemAppearance } {
     let intent = SettingsHost.intent(main.host_handle())
     let opening = take_settings_open(mut s, mut scene, intent)
+    if !opening && intent == SETTINGS_OPEN && !s.settings.visible && SystemAppearance.visible(main.host_handle()) == 0 {
+        SettingsHost.reopen(main.host_handle())
+    }
     settings_menu(mut panel, mut s, main)
     let entering = (opening && !s.settings.visible) || panel.tab != s.settings.history.current
     if opening {
@@ -168,6 +173,17 @@ fn application_quit(events: [ui.engine.HostEvent]) -> bool {
     false
 }
 
+fn reopen_requested(events: [ui.engine.HostEvent]) -> bool {
+    for event in events {
+        if event.kind == ui.EV_REOPEN { return true }
+    }
+    false
+}
+
+fn reopen_main(host: u64, events: [ui.engine.HostEvent]) needs { SettingsHost } {
+    if std.os.macos() && reopen_requested(events) && !application_quit(events) { SettingsHost.reopen(host) }
+}
+
 fn clear_events(mut events: [ui.engine.HostEvent]) {
     for i in 0..events.len() { events[i].kind = 0u32 }
 }
@@ -217,6 +233,7 @@ fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events:
         settings_on(mut state, move message, move cmds)
     })
     client_events(mut panel.scene, panel.window, events)
+    reopen_main(host, events)
     if take_settings_permission(mut s) is .Some(index) {
         let opened = SettingsHost.permission(index)
         if opened != 1 {

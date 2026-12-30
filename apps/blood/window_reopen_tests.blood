@@ -1,0 +1,121 @@
+namespace codevisor
+
+priv fn reopen_event(kind: u32, mods: u32 = 0u32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods, a: 0, b: 0, t_ns: 900u64 }
+}
+
+test "window reopening distinguishes Dock requests from app quit, close and unrelated host input" {
+    let batch = std.buf.filled<ui.engine.HostEvent>(3, reopen_event(0u32))
+    let events = std.buf.slice_mut<ui.engine.HostEvent>(mut batch, 0, 3)
+    assert !reopen_requested(events) && !application_quit(events)
+    events[0] = reopen_event(ui.engine.EV_QUIT)
+    assert !reopen_requested(events) && !application_quit(events)
+    events[1] = reopen_event(ui.EV_REOPEN)
+    assert reopen_requested(events) && !application_quit(events)
+    clear_events(mut events)
+    events[2] = reopen_event(ui.EV_REOPEN, 1u32)
+    assert reopen_requested(events)
+    events[0] = reopen_event(ui.engine.EV_QUIT, ui.QUIT_APP)
+    assert application_quit(events)
+    clear_events(mut events)
+    assert !reopen_requested(events) && !application_quit(events)
+}
+
+test "window reopening leaves unsaved text and the working chat in memory on window close and asks at quit" {
+    let scene = ui.Scene.new<Msg>(960.0, 620.0)
+    for menu in [true, false] {
+        let s = find_chat_fixture("Ready")
+        s.settings.prefs.menu_bar = menu
+        s.settings.prefs.ask_quit = true
+        s.settings.prefs.ask_working = true
+        s.navigation.workspaces[0].tabs = []
+        s.navigation.workspaces[0].mark = "working"
+        s.drafts[0].field.insert("Keep while closed")
+        assert take_exit_choice(mut s, scene, .Hide) == .Some(ExitChoice.None)
+        assert s.active_draft == .Some(0) && s.reader.wanted == "chat"
+        assert s.drafts[0].field.value() == "Keep while closed"
+        assert take_exit_choice(mut s, scene, .Application) == .Some(ExitChoice.Unsaved)
+        assert s.drafts[0].field.value() == "Keep while closed"
+    }
+}
+
+test "window reopening confirms closing the last pane from Command W in both Dock modes" {
+    let scene = ui.Scene.new<Msg>(960.0, 620.0)
+    for menu in [false, true] {
+        let s = find_chat_fixture("Ready")
+        s.settings.prefs.menu_bar = menu
+        s.navigation.workspaces[0].tabs = []
+        let _ = on(mut s, .CloseWindow, ui.Cmds.new<Msg>())
+        assert take_exit_choice(mut s, scene, .Hide) == .Some(ExitChoice.LastPane)
+        assert !s.settings.close_main
+        assert take_exit_choice(mut s, scene, .Hide) == .Some(ExitChoice.None)
+    }
+}
+
+test "window reopening from Bots never closes a retained Code tab" {
+    let s = slim_test_state()
+    let row = Workspace { id: "north", name: "North", project: "Plants", tabs: [Tab { id: "side", title: "Plants" }] }
+    s.navigation.workspaces = [move row]
+    s.workspace = .Some(0)
+    s.tab = .Some(0)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(960.0, 620.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    app.input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+    assert app.state.settings.close_main == std.os.macos()
+    assert app.state.tab == .Some(0) && app.state.navigation.workspaces[0].tabs.len() == 1
+    assert app.state.bots && app.state.reader.wanted == "bot:a"
+}
+
+test "window reopening validates the notification before raising a dialog and defers the chat until dismissal" {
+    let s = find_chat_fixture("Ready")
+    let scene = ui.Scene.new<Msg>(960.0, 620.0)
+    s.menu = .Commands
+    assert !select_notice(mut s, "stale") && s.settings.notices.selected is .None
+    assert select_notice(mut s, "chat")
+    assert take_notice(mut s, scene).is_empty() && s.menu == .Commands
+    s.menu = .Closed
+    s.preediting = true
+    assert take_notice(mut s, scene).is_empty()
+    s.preediting = false
+    assert take_notice(mut s, scene) == "chat"
+    assert take_notice(mut s, scene).is_empty()
+    assert select_notice(mut s, "chat")
+    s.generation += 1
+    assert take_notice(mut s, scene).is_empty() && s.settings.notices.selected is .None
+    assert select_notice(mut s, "chat")
+    s.navigation.workspaces[0].id = "replacement"
+    assert take_notice(mut s, scene).is_empty() && s.settings.notices.selected is .None
+}
+
+test "window reopening processes Settings receipts when a hidden window has no display ticks" {
+    let scene = ui.Scene.new<Msg>(1024.0, 768.0)
+    let shell = ui.FakeShell {}
+    let s = State { settings: initial_settings(.Some(GeneralPreferences {}), false, .None) }
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    set_preference(mut s.settings, .Quit)
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
+        read_views(mut state, requests, replies, false, mut cmds)
+        move cmds
+    })
+    assert requests.try_recv() is .Ok(line) && line.starts_with("@preferences:")
+    assert s.settings.pending && s.settings.prefs.ask_quit
+    let saved = GeneralPreferences { ask_quit: false }
+    assert replies.try_send(Reply { route: "@preferences", ok: true, key: "ask_quit", preferences: .Some(move saved) }) is .Ok
+    let due = scene.now_ns + 32000000u64
+    dispatch_due(mut scene, mut s, due - 1, on)
+    assert s.settings.pending && s.settings.prefs.ask_quit
+    dispatch_due(mut scene, mut s, due, |mut state, move msg, move cmds| {
+        if msg is .Poll { read_views(mut state, requests, replies, true, mut cmds) }
+        move cmds
+    })
+    assert !s.settings.pending && !s.settings.prefs.ask_quit
+    assert replies.try_recv() is .Err && requests.try_recv() is .Err
+    let stamp = scene.now_ns
+    dispatch_due(mut scene, mut s, due + 1, on)
+    assert scene.now_ns == stamp
+}

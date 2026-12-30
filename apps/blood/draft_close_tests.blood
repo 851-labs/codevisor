@@ -47,6 +47,8 @@ test "only the last pane shortcut adds a clean window confirmation and it can be
     assert exit_choice(app.state, .Application) == .Confirmed
     app.input(close_shortcut())
     assert app.state.settings.close_main
+    assert take_exit_choice(mut app.state, app.scene, .Hide) == .Some(ExitChoice.LastPane)
+    assert !app.state.settings.close_main
     assert take_exit_choice(mut app.state, app.scene, .Hide) == .Some(ExitChoice.None)
     for confirm in [false, true] {
         app.input(close_shortcut())

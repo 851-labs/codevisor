@@ -398,19 +398,6 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if (![request.identifier isEqualToString:identifierForKey(key)]) return;
     if (_clicks.count == MaxClicks) [_clicks removeObjectAtIndex:0];
     [_clicks addObject:data];
-
-    if (NSApp.isHidden) [NSApp unhide:nil];
-    [NSApp activate];
-    NSWindow *window = NSApp.modalWindow ?: NSApp.mainWindow;
-    if (!window) {
-        for (NSWindow *candidate in NSApp.windows) {
-            if (!candidate.isMiniaturized || !candidate.canBecomeMainWindow) continue;
-            window = candidate;
-            break;
-        }
-    }
-    if (window.isMiniaturized) [window deminiaturize:nil];
-    [window makeKeyAndOrderFront:nil];
 }
 
 - (uint64_t)readClick:(uint8_t *)dst capacity:(uint64_t)capacity {

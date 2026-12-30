@@ -21,6 +21,7 @@ fn selected_working(s: State) -> bool {
 @derive(Copy, Eq) enum ExitSource { Application, Window, Hide }
 
 fn exit_choice(s: State, source: ExitSource) -> ExitChoice {
+    if source == .Hide && s.settings.close_main && last_workspace_pane(s) { return .LastPane }
     if source == .Hide { return .None }
     if unsaved_sources(s, "") || unsaved_drafts(s) { return .Unsaved }
     if source == .Application && s.settings.prefs.ask_quit { return .Quit }
@@ -30,7 +31,10 @@ fn exit_choice(s: State, source: ExitSource) -> ExitChoice {
 }
 
 fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, source: ExitSource) -> bool needs { ui.WindowHost, SettingsHost } {
-    let .Some(choice) = take_exit_choice(mut s, scene, source) else { return false }
+    let .Some(choice) = take_exit_choice(mut s, scene, source) else {
+        if source == .Application { refuse_client_quit() }
+        return false
+    }
     if choice == .Confirmed { return true }
     if choice == .None {
         window.set_visible(false)
@@ -38,7 +42,12 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
     }
     if std.os.macos() {
         let prompt = exit_prompt(s, choice)
-        return SettingsHost.confirm(window.host_handle(), prompt.reason) == 1
+        if SettingsHost.confirm(window.host_handle(), prompt.reason) != 1 {
+            if source == .Application { refuse_client_quit() }
+            return false
+        }
+        if source == .Hide { window.set_visible(false); return false }
+        return true
     }
     s.settings.prompt = choice
     scene.invalidate()

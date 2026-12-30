@@ -193,6 +193,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     state.settings.server.inline_privacy = live && state.navigation.settings_write && !browsing(state)
     state.transfers.native = live && SystemAppearance.file_actions() == 1
     let panel = settings_window()
+    settings_menu(mut panel, mut state, window)
     let caption = CaptionBoundary {}
     let syntax = SyntaxQueue {}
     let sidebar_serial = 0u64
@@ -297,7 +298,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         }
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
         login_tick(mut state, now / 1000000)
-        notices_tick(mut state, mut scene, now / 1000000, requests, replies)
+        notices_tick(mut state, mut scene, now / 1000000, requests, replies, host)
         voice_tick(mut state, now / 1000000)
         if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         if parsing && syntax.tick(mut state, jobs, results) { scene.invalidate() }
@@ -345,6 +346,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         let focused = scene.focused()
         if state.menu == .Closed { state.commands.origin = focused }
         let gestures = begin_gestures(window, state)
+        let covered = std.os.macos() && SystemAppearance.visible(host) == 0
         let alive = poll_editor_inputs(mut window, 16, mut events, mut scene, mut state, |mut s, move m, move cmds| {
             if composing && source_composition_blocks(m) { return move cmds }
             if !main_allows(s, m) { return move cmds }
@@ -374,11 +376,12 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             if reading_enabled { read_views(mut s, requests, replies, tick, mut next, focused) }
             else if s.settings.write is .Some { preferences_tick(mut s.settings, requests, replies, tick, mut next) }
             move next
-        })
+        }, covered)
         if focus_sidebar_rows(mut state.pulse, events) { scene.invalidate() }
+        if alive { reopen_main(host, events) }
         if !alive || state.settings.close_main || state.settings.prompt == .Confirmed || state.draft_store.close is .Some {
             let app = !alive && application_quit(events)
-            let source = if app { ExitSource.Application } else if panel.menu_bar { ExitSource.Hide } else { ExitSource.Window }
+            let source = if app { ExitSource.Application } else if std.os.macos() { ExitSource.Hide } else { ExitSource.Window }
             if state.draft_store.close is .Some(reason) { source = reason }
             if !flush_drafts(mut state, scene, source, now / 1000000) && close_or_hide(mut state, mut scene, mut window, source) { break }
         }
