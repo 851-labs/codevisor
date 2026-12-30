@@ -20,6 +20,9 @@ extension MachineController {
   }
 
   func refreshServerUpdates(for machineIds: [String], force: Bool) async {
+    if let cloud = cloudProvider?.sandboxClient, machineIds.contains(where: { needsCloudSandboxRecord($0) }) {
+      await sandboxMachineProfiles.load(from: [SandboxOwner(deviceId: CloudSandboxClient.ownerDeviceId, client: cloud)])
+    }
     await withTaskGroup(of: Void.self) { group in
       for id in machineIds {
         group.addTask { await self.refreshServerUpdate(for: id, force: force) }
@@ -27,14 +30,34 @@ extension MachineController {
     }
   }
 
+  private func needsCloudSandboxRecord(_ id: String) -> Bool {
+    guard let machine = cloudMachine(forMachineId: id),
+      machine.ephemeral?.ownerDeviceId == CloudSandboxClient.ownerDeviceId, isRunningSandbox(id)
+    else { return false }
+    return sandboxMachineProfiles.record(forDevice: machine.deviceId, ownedBy: CloudSandboxClient.ownerDeviceId) == nil
+  }
+
   private func refreshServerUpdate(for id: String, force: Bool) async {
-    guard let connection = connectionsById[id], connection.status?.isReachable == true,
+    guard !Task.isCancelled, let connection = connectionsById[id], connection.status?.isReachable == true,
       connection.updatePhase != .updating, !isSandbox(id) || isRunningSandbox(id)
     else { return }
 
-    let update = try? await serverUpdate(for: id, client: client(for: id)).info(force, serverUpdateChannel)
-    guard connection.updatePhase != .updating else { return }
-    if update != nil || isSandbox(id) { connection.updateInfo = update }
+    if cloudProvider?.sandboxClient != nil, needsCloudSandboxRecord(id) {
+      connection.serverUpdate.checkError = "Couldn’t load sandbox details."
+      return
+    }
+
+    let channel = serverUpdateChannel
+    do {
+      let update = try await serverUpdate(for: id, client: client(for: id)).info(force, channel)
+      guard !Task.isCancelled, connection.updatePhase != .updating, channel == serverUpdateChannel else { return }
+      connection.updateInfo = update
+    } catch {
+      guard !Task.isCancelled, connection.updatePhase != .updating, channel == serverUpdateChannel, isSandbox(id)
+      else { return }
+      connection.serverUpdate.checkError = humanServerErrorMessage(
+        error, fallback: "Couldn’t read the Codevisor version.")
+    }
   }
 
   public func updateServer(machineId: String, harnessIds: [String] = []) async {

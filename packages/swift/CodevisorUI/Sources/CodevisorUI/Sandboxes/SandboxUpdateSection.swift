@@ -3,7 +3,7 @@ import SwiftUI
 
 public struct SandboxUpdateSection: View {
   private let center: UpdateCenter
-  @State private var failure: SandboxUpdateGroup?
+  @State private var details: SandboxUpdateGroup?
   @State private var checking = true
 
   public init(center: UpdateCenter) {
@@ -21,18 +21,35 @@ public struct SandboxUpdateSection: View {
         Text("Sandboxes").textCase(nil)
       }
       .task(id: groups.flatMap(\.machineIds)) {
-        checking = true
-        await center.checkNewSandboxes()
-        if !Task.isCancelled { checking = false }
+        await checkVersions()
       }
-      .alert(item: $failure) { group in
-        Alert(
-          title: Text("Sandbox updates failed"),
-          message: Text(group.failures.map { "\($0.machineName) · \($0.detailText)" }.joined(separator: "\n\n")),
-          dismissButton: .default(Text("Done"))
-        )
-      }
+      .alert(item: $details) { detailsAlert($0) }
     }
+  }
+
+  private func checkVersions(in provider: SandboxUpdateGroup.ID? = nil) async {
+    checking = true
+    await center.checkNewSandboxes(in: provider)
+    if !Task.isCancelled { checking = false }
+  }
+
+  private func detailsAlert(_ group: SandboxUpdateGroup) -> Alert {
+    let failures = group.failures.map { "\($0.machineName) · \($0.detailText)" }
+    guard group.hasUncheckedServers else {
+      return Alert(
+        title: Text("Sandbox updates failed"),
+        message: Text(failures.joined(separator: "\n\n")),
+        dismissButton: .default(Text("Done")))
+    }
+    let checks = group.uncheckedServers.map { server in
+      let reason = server.versionCheckError ?? "No version received."
+      return "\(server.machineName) · \(reason)"
+    }
+    return Alert(
+      title: Text("Couldn’t check all versions"),
+      message: Text((failures + checks).joined(separator: "\n\n")),
+      primaryButton: .default(Text("Check Again")) { Task { await checkVersions(in: group.id) } },
+      secondaryButton: .cancel())
   }
 
   private func row(_ group: SandboxUpdateGroup) -> some View {
@@ -62,8 +79,8 @@ public struct SandboxUpdateSection: View {
     if group.isUpdating || isChecking(group) {
       ProgressView().controlSize(.small)
     } else {
-      if !group.failures.isEmpty {
-        Button("Details…") { failure = group }
+      if !group.failures.isEmpty || group.hasUncheckedServers {
+        Button("Details…") { details = group }
           .buttonStyle(.borderless)
       }
       if group.updateAvailable {
@@ -72,10 +89,7 @@ public struct SandboxUpdateSection: View {
         }
         .disabled(center.hasUpdateInFlight || center.isRefreshing)
         .accessibilityHint("Updates Codevisor on running \(group.title) sandboxes")
-      } else if group.hasUncheckedServers {
-        Image(systemName: "exclamationmark.triangle")
-          .foregroundStyle(.secondary)
-      } else if group.failures.isEmpty {
+      } else if group.failures.isEmpty && !group.hasUncheckedServers {
         Image(systemName: "checkmark.circle")
           .foregroundStyle(.secondary)
           .accessibilityLabel("Up to date")

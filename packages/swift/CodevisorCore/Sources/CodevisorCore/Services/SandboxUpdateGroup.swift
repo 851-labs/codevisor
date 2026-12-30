@@ -13,7 +13,10 @@ public struct SandboxUpdateGroup: Identifiable, Equatable, Sendable {
   public var machineIds: [String] { servers.map(\.machineId) }
   public var updateAvailable: Bool { servers.contains(where: \.updateAvailable) }
   public var isUpdating: Bool { servers.contains { $0.phase == .updating } }
-  public var hasUncheckedServers: Bool { servers.contains { $0.installedVersion == nil } }
+  public var hasUncheckedServers: Bool { !uncheckedServers.isEmpty }
+  public var uncheckedServers: [UpdateComponent] {
+    servers.filter { $0.installedVersion == nil || $0.versionCheckError != nil }
+  }
 
   public var failures: [UpdateComponent] { servers.filter(\.isFailed) }
 
@@ -25,8 +28,11 @@ public struct SandboxUpdateGroup: Identifiable, Equatable, Sendable {
       return failures.count == 1 ? "\(first.machineName) failed to update" : "\(failures.count) updates failed"
     }
     let running = "\(servers.count) running"
-    if hasUncheckedServers { return "\(running) · Couldn’t check all versions" }
     let pending = servers.filter(\.updateAvailable)
+    if hasUncheckedServers {
+      let updates = pending.isEmpty ? "" : " · \(pending.count) to update"
+      return "\(running)\(updates) · \(uncheckedServers.count) unchecked"
+    }
     if !pending.isEmpty {
       let versions = Set(pending.compactMap(\.latestVersion))
       if pending.count == servers.count, versions.count == 1, let version = versions.first {

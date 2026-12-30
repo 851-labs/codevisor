@@ -24,6 +24,7 @@ public struct UpdateComponent: Identifiable, Equatable, Sendable {
   public let updateAvailable: Bool
   public let phase: Phase
   public var statusMessage: String?
+  public var versionCheckError: String?
   public var progress: Double?
   public var notes: String?
   public var canCancel = false
@@ -51,9 +52,10 @@ public struct UpdateComponent: Identifiable, Equatable, Sendable {
         )
       },
       latestVersion: info?.latestVersion,
-      updateAvailable: info?.updateAvailable ?? false,
+      updateAvailable: connection.serverUpdate.checkError == nil && info?.updateAvailable == true,
       phase: phase,
       statusMessage: phase == .updating ? (migration?.name ?? connection.updateStatusMessage) : nil,
+      versionCheckError: connection.serverUpdate.checkError,
       progress: phase == .updating ? (migration?.fractionCompleted ?? connection.updateProgress) : nil,
       sandboxProvider: sandboxProvider
     )

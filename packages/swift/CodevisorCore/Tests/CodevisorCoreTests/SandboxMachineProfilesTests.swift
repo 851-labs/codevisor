@@ -209,7 +209,7 @@ struct SandboxMachineProfilesTests {
     #expect(controller.sandboxProfile(forMachineId: studioA.id)?.name == "Studio VM")
   }
 
-  @Test("Checking and updating a lightweight sandbox through Cloud targets the same device")
+  @Test("Checking before profiles load still checks and updates the same runner through Cloud")
   func cloudRunnerUpdates() async throws {
     let controller = MachineController(
       store: InMemoryStore(), projectList: ProjectListModel.fixture(), clientFactory: { [ownerFake] _ in ownerFake })
@@ -243,10 +243,9 @@ struct SandboxMachineProfilesTests {
       }
     }
     controller.serverUpdateChannel = .alpha
-    await controller.loadSandboxMachineProfiles()
     await controller.refreshStatus(for: studioA.id)
-    await controller.refreshServerUpdates(force: true)
     let center = UpdateCenter(machines: controller, appUpdate: AppUpdateModel(currentVersion: "1"))
+    await center.refresh()
     let group = try #require(center.sandboxGroups.first)
     #expect(group.updateAvailable)
     #expect(group.machineIds == [studioA.id])
