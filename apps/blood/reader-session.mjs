@@ -22,6 +22,7 @@ export function readerSession(
   }
   async function open(route) {
     const reply = await client.open(route)
+    if (route === "@bots") client.memory?.offer(reply)
     picker.models(reply)
     if (reply.entries) palette.decorate(reply.entries)
     if (reply.links) palette.decorate(reply.links.map((link) => link.tab))
@@ -46,6 +47,7 @@ export function readerSession(
       addProject: client.addProject,
       submit: client.submit,
       draft: browsing ? undefined : client.draft,
+      selection: client.memory?.change,
       saveDocument: browsing ? undefined : client.saveDocument,
       answer: client.answer,
       queue: client.queue,

@@ -63,6 +63,7 @@ struct State {
     skill_request: Option<SkillRequest> = .None
     navigation: Navigation = Navigation {}
     visits: SidebarHistory = SidebarHistory {}
+    memory: SidebarMemory = SidebarMemory {}
     icons: Vec<ui.ImageId> = []
     files: Vec<ui.ImageId> = []
     section_icons: SectionIcons = SectionIcons {}

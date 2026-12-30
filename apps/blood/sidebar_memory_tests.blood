@@ -1,0 +1,224 @@
+namespace codevisor
+
+priv fn remembered_place(place: SidebarPlace, connection: str = "interactive") -> State {
+    let w = Workspace {
+        id: "greenhouse", name: "Greenhouse", project: "Garden",
+        home: .Some(Tab { id: "home", title: "Main" }),
+        tabs: [
+            Tab { id: "seeds", title: "Seed order" },
+            Tab { id: "file:bed", kind: "file", title: "Bed.md" },
+            Tab { id: "terminal:a", kind: "terminal", title: "Shell" },
+            Tab { id: "browser:b", kind: "browser", title: "Web" }
+        ]
+    }
+    let nav = Navigation {
+        selected_place: .Some(place.clone()), connection: connection.clone(), bot_access: true,
+        workspaces: [move w]
+    }
+    State { navigation: move nav }
+}
+
+priv fn saved_seeds(bots: bool = false) -> SidebarPlace {
+    SidebarPlace { workspace: "greenhouse", tab: "seeds", bots }
+}
+
+test "remembered sidebar restores a selected conversation into the connected reader and keeps the sidebar history" {
+    let s = remembered_place(saved_seeds())
+    restore_sidebar(mut s)
+    assert s.workspace == .Some(0) && s.tab == .Some(0) && !s.bots
+    assert s.reader.wanted == "seeds" && initial_reader_poll(s)
+    assert s.active_draft == .Some(0) && s.visits.items.len() == 1
+    assert !s.memory.dirty && !s.memory.pending
+}
+
+test "remembered sidebar permits a verified text file and never starts a hidden shell or browser" {
+    for name in ["terminal:a", "browser:b", "file:bed"] {
+        let s = remembered_place(SidebarPlace { workspace: "greenhouse", tab: name.clone() }, "read-only")
+        restore_sidebar(mut s)
+        if name == "file:bed" {
+            assert s.reader.wanted == name && s.tab == .Some(1) && initial_reader_poll(s)
+            assert s.active_draft is .None && viewing_file(s)
+        } else {
+            assert s.reader.wanted.is_empty() && s.workspace is .None && !initial_reader_poll(s)
+        }
+    }
+}
+
+test "remembered sidebar never auto-opens a preview or image and refuses an ambiguous document" {
+    for i in 0..5 {
+        let s = remembered_place(SidebarPlace { workspace: "greenhouse", tab: "file:bed" })
+        if i == 0 { s.navigation.workspaces[0].tabs[1].raster = true }
+        if i == 1 { s.navigation.workspaces[0].tabs[1].temporary = true }
+        if i == 2 { s.navigation.workspaces[0].tabs[1].preview = true }
+        if i == 3 { s.navigation.workspaces[0].tabs[1].unsupported = true }
+        if i == 4 { s.navigation.workspaces[0].tabs[0].id = "file:BED" }
+        restore_sidebar(mut s)
+        assert s.reader.wanted.is_empty() && s.workspace is .None && !initial_reader_poll(s)
+    }
+}
+
+test "remembered sidebar recovers the parent when a child vanished but refuses a replaced workspace" {
+    for i in 0..4 {
+        let s = remembered_place(saved_seeds())
+        if i == 0 { s.navigation.workspaces[0].tabs.clear() }
+        if i == 1 { s.navigation.workspaces[0].archived = true }
+        if i == 2 { s.navigation.workspaces[0].id = "other" }
+        if i == 3 { s.navigation.workspaces.push(Workspace { id: "GREENHOUSE", name: "Duplicate", project: "Garden" }) }
+        restore_sidebar(mut s)
+        assert s.tab is .None && !s.memory.dirty
+        if i == 0 { assert s.reader.wanted == "home" && s.workspace == .Some(0) }
+        else { assert s.reader.wanted.is_empty() && s.workspace is .None }
+    }
+}
+
+test "remembered sidebar opens only an explicitly saved archive and reveals its page" {
+    let place = SidebarPlace { archived: true, workspace: "greenhouse", tab: "archive:seeds" }
+    let s = remembered_place(place)
+    s.navigation.workspaces[0].archived = true
+    s.navigation.workspaces[0].archive_rank = 54
+    s.navigation.workspaces[0].tabs[0].id = "archive:seeds"
+    restore_sidebar(mut s)
+    assert s.reader.wanted == "archive:seeds" && initial_reader_poll(s)
+    assert s.workspace == .Some(0) && s.tab == .Some(0) && is_archive(s) && s.archive_limit >= 54
+    assert s.active_draft is .None
+}
+
+priv fn remembered_bots() -> Reply {
+    Reply {
+        route: "@bots", ok: true, selected_bot: "fern",
+        bots: [BotRow { id: "seed", name: "Seed" }, BotRow { id: "fern", name: "Fern" }]
+    }
+}
+
+test "remembered sidebar loads only Bots on arrival and preserves the Code destination" {
+    let s = remembered_place(saved_seeds(true))
+    restore_sidebar(mut s)
+    assert s.bots && s.directory.phase == .Loading && s.reader.wanted == "@bots"
+    assert s.active_draft is .None && initial_reader_poll(s) && s.drafts.is_empty()
+    s.reader.reply = .Some(remembered_bots())
+    assert finish_bots(mut s)
+    assert s.directory.selected == "fern" && s.reader.wanted == "bot:fern"
+    let cmds = ui.Cmds.new<Msg>()
+    switch_mode(mut s, false, mut cmds)
+    assert !s.bots && s.tab == .Some(0) && s.reader.wanted == "seeds"
+    assert s.workspace == .Some(0) && s.active_draft == .Some(0)
+}
+
+test "remembered sidebar avoids restoring inactive bots and honors an intervening search choice" {
+    for i in 0..4 {
+        let s = remembered_place(saved_seeds(true))
+        restore_sidebar(mut s)
+        let reply = remembered_bots()
+        if i == 0 { reply.bots[1].archived = true }
+        if i == 1 { reply.selected_bot = "retired" }
+        if i == 2 { s.directory.selected = "seed" }
+        if i == 3 { reply.bots.push(BotRow { id: "FERN", name: "Duplicate" }) }
+        s.reader.reply = .Some(move reply)
+        assert finish_bots(mut s)
+        assert s.reader.wanted == "bot:seed"
+    }
+}
+
+test "remembered sidebar cannot start an automatic read in a worktree or offline demo" {
+    for mode in ["", "interactive", "sample"] {
+        let s = remembered_place(saved_seeds(true), mode)
+        s.demonstration = mode == "interactive"
+        restore_sidebar(mut s)
+        assert !s.bots && s.workspace is .None && !initial_reader_poll(s)
+        assert s.memory.recorded is .None && !s.memory.pending
+    }
+}
+
+test "remembered sidebar serializes selection changes and keeps the last choice while waiting" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = remembered_place(SidebarPlace {})
+    let cmds = ui.Cmds.new<Msg>()
+    restore_sidebar(mut s)
+    start_place_write(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Err
+    show_workspace(mut s, 0, .Some(0))
+    s.reader.pending = true
+    start_place_write(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Err && s.memory.dirty
+    s.reader.pending = false
+    start_place_write(mut s, requests, mut cmds)
+    assert s.memory.pending && profile_pending(s) && !idle_reader(s)
+    let encoded = std.json.encode<SidebarPlace>(saved_seeds())
+    assert requests.try_recv() is .Ok(line) && line == "@selection:${encoded}"
+    show_workspace(mut s, 0, .None)
+    show_composer(mut s, mut cmds)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert s.memory.pending && s.memory.dirty && requests.try_recv() is .Err
+    assert replies.try_send(Reply { ok: true, route: "@selection" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.workspace is .None && !s.memory.pending
+    start_place_write(mut s, requests, mut cmds)
+    let empty = std.json.encode<SidebarPlace>(SidebarPlace {})
+    assert requests.try_recv() is .Ok(line) && line == "@selection:${empty}"
+    assert replies.try_send(Reply { ok: false, route: "@selection" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !s.memory.pending && !s.memory.dirty && s.memory.recorded is .None
+    assert s.workspace is .None && s.reader.wanted.is_empty()
+}
+
+test "remembered sidebar supersedes an initial read if New Chat is chosen before completion" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = remembered_place(saved_seeds())
+    let cmds = ui.Cmds.new<Msg>()
+    restore_sidebar(mut s)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.reader.pending && requests.try_recv() is .Ok(id) && id == "seeds"
+    show_composer(mut s, mut cmds)
+    s.draft.insert("My new prompt")
+    assert replies.try_send(Reply { ok: true, route: "seeds", lines: [Line { user: false, text: "Later" }] }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !s.reader.pending && s.reader.reply is .None
+    assert s.workspace is .None && s.draft.value() == "My new prompt"
+}
+
+test "remembered sidebar waits for the final selection on immediate quit even in a read-only window" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let scene = ui.Scene.new<Msg>(1000.0, 740.0)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = remembered_place(SidebarPlace {}, "read-only")
+    restore_sidebar(mut s)
+    assert !flush_drafts(mut s, scene, .Application, 10)
+    show_workspace(mut s, 0, .Some(0))
+    assert !flush_drafts(mut s, scene, .Hide, 20)
+    assert flush_drafts(mut s, scene, .Application, 20)
+    assert s.draft_store.close == .Some(.Application)
+    start_place_write(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.starts_with("@selection:")
+    assert flush_drafts(mut s, scene, .Application, 30)
+    assert replies.try_send(Reply { route: "@selection", ok: true }) is .Ok
+    assert finish_place_write(mut s, replies, true, mut cmds)
+    assert !flush_drafts(mut s, scene, .Application, 40)
+    assert !unsaved_place(s)
+    show_composer(mut s, mut cmds)
+    assert flush_drafts(mut s, scene, .Window, 90)
+    assert !flush_drafts(mut s, scene, .Window, 1590)
+}
+
+test "remembered sidebar ignores transient panes with no restorable parent on quit" {
+    let s = remembered_place(SidebarPlace {})
+    restore_sidebar(mut s)
+    s.navigation.workspaces[0].home = .None
+    s.workspace = .Some(0)
+    s.tab = .Some(2)
+    s.memory.dirty = true
+    assert !unsaved_place(s)
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    let cmds = ui.Cmds.new<Msg>()
+    start_place_write(mut s, requests, mut cmds)
+    assert !s.memory.dirty && !s.memory.pending && requests.try_recv() is .Err
+}

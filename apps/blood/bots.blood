@@ -90,6 +90,7 @@ fn finish_bots(mut s: State) -> bool {
     if !s.bots || s.directory.phase != .Loading || s.reader.wanted != "@bots" || s.reader.pending { return false }
     let .Some(reply) = s.reader.reply else { return false }
     if reply.ok && reply.route == "@bots" {
+        if s.navigation.selected_place is .Some { restore_bot_selection(mut s.directory, reply) }
         adopt_bots(mut s.directory, reply.bots, reply.bot_list, reply.layout, reply.bot_sections)
         if reply.bots.is_empty() { s.directory.crew = reply.crew.clone() }
         s.directory.images.dirty = true

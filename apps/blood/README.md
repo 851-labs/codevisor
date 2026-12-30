@@ -302,6 +302,8 @@ Run `node apps/blood/dev.mjs run --local=read-only` to browse workspaces on the 
 
 Choose `--local=interactive` to send prompts, change real workspaces and save edits to supported text files. Both modes store Blood preferences in `~/Library/Application Support/Codevisor Blood`. Read-only keeps drafts in memory and never opens your interactive drafts. It allows local preferences and user-initiated exports but disables server changes, file staging and provider discovery.
 
+Each Mac connection mode reopens its last Code workspace or bot conversation. Switch between Code and Bots to return to the previous selection in each view. Blood stores identifiers as hashes in `sidebar-selection.json`. If the tab is gone, Blood tries the workspace’s main chat. If the workspace has changed identity, it opens New Chat. Active browser, terminal, image and temporary tabs fall back to the main chat.
+
 In **Connect and Allow Changes**, Blood remembers unsent text and attachments on this Mac for New Chat, local workspace chats and active bot conversations. It stores plain text in `composer-drafts.json` and private file copies in `Draft Attachments` in its preferences folder. Remove a file from the draft to drop its saved copy. Sending clears the saved draft. The original files stay untouched.
 
 Reopen a conversation to continue editing. If a file is missing, reattach it if needed, then choose **Continue without missing files** to keep the available files and resume editing. Blood never sends a restored draft automatically. It warns you if it can’t save changes. Quotes and edits to queued messages last for the current run.

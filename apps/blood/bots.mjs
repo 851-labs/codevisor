@@ -431,6 +431,7 @@ export function botDirectory(info, get, delivery, readPost) {
     panel,
     earlier,
     idleHome,
+    owner: (id) => routes.get(id),
     editTarget,
     section: readPost ? groups.change : undefined,
     read: receipt ? read : undefined

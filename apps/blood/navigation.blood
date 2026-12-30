@@ -57,6 +57,7 @@ namespace codevisor
     closed: Vec<ClosedPane> = []
 }
 @derive(std.Json) struct Navigation {
+    selected_place: Option<SidebarPlace> = .None
     observed_ms: i64 = 0
     artwork: Vec<Vec<u8>> = []
     harnesses: Vec<str> = []
