@@ -1,0 +1,59 @@
+namespace codevisor
+
+@derive(std.Json) struct PageWatch { watch: str }
+
+struct SettingsWatch {
+    due: u64 = 0
+    running: bool = false
+    retry: bool = false
+    pressed: Option<u64> = .None
+}
+
+fn settings_watch_allowed(settings: SettingsState) -> bool {
+    let server = settings.server
+    if !settings.visible || settings.dismiss || settings.prompt != .None || !server.connected ||
+        server.target != settings.history.current || server.discard || server.flow.watch.running ||
+        panel_locked(server) || server.flow.ask is .Some || server.flow.writing || !server.flow.request.is_empty() { return false }
+    let .Some(page) = server.flow.page else { return false }
+    if page.token.is_empty() || page.back || !page.fields.is_empty() || page.tab != panel_route(settings) { return false }
+    if page.tab == "updates" { return page.watch_ms == 2000 || page.watch_ms == 10000 }
+    page.tab == "machines" && page.watch_ms == 10000
+}
+
+fn watch_settings(mut s: State, now: u64, visible: bool) {
+    if s.demonstration || !settings_watch_allowed(s.settings) { return }
+    let watch = s.settings.server.flow.watch
+    if watch.pressed is .Some(id) {
+        let generation = s.settings.server.flow.generation
+        s.settings.server.flow.watch.pressed = .None
+        run_panel_button(mut s, generation, id, false)
+        return
+    }
+    let .Some(page) = s.settings.server.flow.page else { return }
+    if watch.due == 0 {
+        let delay = if watch.retry { 10000u64 } else { page.watch_ms }
+        s.settings.server.flow.watch.due = now + delay
+        return
+    }
+    if now < watch.due || !visible || !background_available(s) { return }
+    let data = std.json.encode<PageWatch>(PageWatch { watch: page.token.clone() })
+    s.settings.server.flow.watch.running = true
+    s.settings.server.flow.request = "@settings-panel:${data}"
+    s.settings.server.queued = true
+    s.settings.server.dispatch = true
+}
+
+fn finish_settings_watch(mut settings: SettingsState, ok: bool) {
+    let retry = !ok
+    let changed = settings.server.flow.watch.retry != retry
+    settings.server.flow.request = ""
+    settings.server.flow.task = ""
+    settings.server.flow.watch.due = 0
+    settings.server.flow.watch.running = false
+    settings.server.flow.watch.retry = retry
+    if !ok {
+        settings.server.flow.watch.pressed = .None
+        settings.server.flow.error = "Couldn’t refresh. Showing the last available status."
+    } else if changed { settings.server.flow.error = "" }
+    if changed { settings.revision += 1 }
+}

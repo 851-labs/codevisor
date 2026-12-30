@@ -35,6 +35,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct SettingsPanel {
+    watch_ms: u64 = 0
     voice_enabled: bool = false
     tab: str
     token: str
@@ -59,6 +60,7 @@ namespace codevisor
 @derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Branches }
 
 struct PanelFlow {
+    watch: SettingsWatch = SettingsWatch {}
     page: Option<SettingsPanel> = .None
     editors: Vec<PageEditor> = []
     ask: Option<PageButton> = .None
@@ -118,7 +120,8 @@ fn install_settings_panel(mut settings: SettingsState, move page: SettingsPanel)
     if page.tab == "developer" || (page.tab == "privacy" && !page.back) {
         set_voice_available(mut settings, page.voice_enabled)
     }
-    let stay = page.tab == "privacy" && !page.back && settings.server.flow.page is .Some(previous) && !previous.back
+    let stay = settings.server.flow.watch.running ||
+        (page.tab == "privacy" && !page.back && settings.server.flow.page is .Some(previous) && !previous.back)
     let editors: Vec<PageEditor> = []
     for field in page.fields { editors.push(page_editor(field)) }
     settings.server.flow = PanelFlow {
@@ -130,6 +133,7 @@ fn install_settings_panel(mut settings: SettingsState, move page: SettingsPanel)
 }
 
 fn panel_locked(server: ServerRead) -> bool {
+    if server.flow.watch.running { return false }
     server.pending || server.queued || server.flow.choosing || !server.flow.task.is_empty() || server.flow.failed
 }
 
@@ -159,6 +163,10 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
         if ask.id != id || item.confirm.is_empty() { return }
     } else if flow.ask is .Some { return }
     if !s.demonstration && (page.tab != panel_route(s.settings) || (item.writing && (browsing(s) || !s.navigation.settings_write))) { return }
+    if flow.watch.running {
+        if !confirmed && flow.watch.pressed is .None { s.settings.server.flow.watch.pressed = .Some(id) }
+        return
+    }
     let request = PageRequest { tab: page.tab.clone(), token: page.token.clone(), action: id, confirmed }
     let secrets: Vec<u64> = []
     if page.fields.len() != flow.editors.len() { return }
@@ -216,6 +224,7 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
 }
 
 fn panel_failure(mut settings: SettingsState) {
+    if settings.server.flow.watch.running { finish_settings_watch(mut settings, false); return }
     let message = if settings.server.flow.writing {
         "Couldn’t confirm the change. Refresh to check what was saved before trying again."
     } else { "Couldn’t load this page. Check the connection and try again." }
@@ -238,6 +247,10 @@ fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmd
     if reply.waiting {
         settings.server.flow.task = move reply.key
         cmds.after(std.time.millis(64), .Poll)
+        return
+    }
+    if !task.is_empty() && settings.server.flow.watch.running && reply.unchanged && reply.panel is .None {
+        finish_settings_watch(mut settings, true)
         return
     }
     if !task.is_empty() && reply.panel is .Some(page) && page.tab == panel_route(settings) &&

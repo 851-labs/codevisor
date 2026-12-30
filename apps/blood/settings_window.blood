@@ -130,6 +130,12 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, mu
     if panel.window.host_handle() == 0 { return }
     update_caption(mut s.settings.windows_caption, mut panel.scene, panel.window)
     if entering { enter_settings_page(mut s) }
+    if settings_watch_allowed(s.settings) {
+        let stamp = ui.WindowHost.now_ns() / 1000000
+        let due = s.settings.server.flow.watch.due
+        let visible = due != 0 && stamp >= due && SystemAppearance.visible(panel.window.host_handle()) != 0
+        watch_settings(mut s, stamp, visible)
+    }
     if panel.dark != s.colors.dark {
         panel.dark = s.colors.dark
         let _ = panel.window.set_theme(if panel.dark { .Dark } else { .Light })
