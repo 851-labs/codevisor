@@ -175,7 +175,7 @@ export function liveActions({
     questions,
     queue,
     archive: archive?.change,
-    goals: goalActions({ routes, delivery, check, verify, write }),
+    goals: goalActions({ routes, delivery, check, verify, write, get }),
     config: configActions({ routes, delivery, check, verify, write }),
     stops: stopActions({ routes, delivery, check, verify, write }),
     start: launcher.start.bind(launcher)

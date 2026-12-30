@@ -7,8 +7,10 @@ import {
   agentStatus,
   chatMembership,
   checkoutIdentity,
+  destination,
   unblocked
 } from "./delivery-rules.mjs"
+import { checkedScope } from "./launch-config.mjs"
 import { promptSnapshot } from "./prompt-queue.mjs"
 import { timestamp } from "./records.mjs"
 import { publicStep } from "./working-plan.mjs"
@@ -80,17 +82,43 @@ function identity(route, navigation, page, local = true) {
 }
 
 function snapshot(route, navigation, page, queue) {
-  if (!validGoal(page.goal) || !unblocked(page) || promptSnapshot(page, queue)?.length !== 0)
-    return undefined
+  if (!unblocked(page) || promptSnapshot(page, queue)?.length !== 0) return undefined
   const owner = identity(route, navigation, page)
   if (!owner) return undefined
+  if (page.goal === undefined) {
+    const start = destination(route, navigation, page)
+    if (!start) return undefined
+    const mode = page.stateUpdates.findLast(
+      (row) => row?.sessionUpdate === "current_mode_update"
+    )?.currentModeId
+    if (mode?.toLowerCase() === "plan") return undefined
+    return { owner, start, mode, cursor: page.eventCursor }
+  }
+  if (!validGoal(page.goal)) return undefined
   const { objective, createdAt, status, tokenBudget } = page.goal
   return { owner, objective, createdAt, status, tokenBudget }
 }
 
+async function canStart(get, target) {
+  const { owner, mode } = target
+  const query = new URLSearchParams({ cwd: owner.route.root, harnessId: owner.harness })
+  const catalog = await get("capabilities?" + query)
+  const scope = checkedScope(catalog, owner.harness)
+  if (scope.account !== owner.account) return false
+  const row = catalog.harnesses.find((x) => x.harness?.id === owner.harness)
+  if (row.supportsGoals !== true || row.harness.readiness?.state !== "ready") return false
+  if (!row.modes) return true
+  const selected = mode ?? row.modes.currentModeId
+  const matching = row.modes.availableModes.filter((item) => item.id === selected)
+  return (
+    matching.length === 1 && selected.toLowerCase() !== "plan" && matching[0].canonicalId !== "plan"
+  )
+}
+
 function allowed(request, goal) {
   if (Object.keys(request).length !== 4 || typeof request.objective !== "string") return false
-  if (request.action === "edit")
+  if (Boolean(goal.start) !== (request.action === "create")) return false
+  if (request.action === "edit" || request.action === "create")
     return (
       publicStep(request.objective) &&
       request.objective.trim() === request.objective &&
@@ -105,13 +133,16 @@ function allowed(request, goal) {
 function change(request) {
   if (request.action === "clear") return undefined
   const clientActionId = randomUUID()
-  if (request.action === "edit") return { objective: request.objective, clientActionId }
+  if (request.action === "edit" || request.action === "create")
+    return { objective: request.objective, clientActionId }
   return { status: request.action === "pause" ? "paused" : "active", clientActionId }
 }
 
 function confirms(entry, body, current) {
   const previous = entry.target
   if (!body) return current === undefined
+  if (previous.start)
+    return validGoal(current) && current.objective === body.objective && current.status === "active"
   if (
     !validGoal(current) ||
     current.createdAt !== previous.createdAt ||
@@ -143,14 +174,15 @@ function goalCard(page, ticket) {
   }
 }
 
-export function goalActions({ routes, delivery, check, verify, write }) {
+export function goalActions({ routes, delivery, check, verify, write, get }) {
   const offers = new WeakMap()
   const changing = new Set()
 
-  function offer(route, navigation, page, queue) {
+  function offer(route, navigation, page, queue, send) {
     const last = offers.get(route)
     offers.delete(route)
     if (
+      (!page.goal && !send) ||
       routes.get(route.id) !== route ||
       changing.has(route.id) ||
       !delivery.currentSnapshot(route, page)
@@ -163,7 +195,7 @@ export function goalActions({ routes, delivery, check, verify, write }) {
       return undefined
     }
     if (!target) return undefined
-    const updated = Date.parse(page.goal.updatedAt)
+    const updated = page.goal ? Date.parse(page.goal.updatedAt) : 0
     if (last && last.target.createdAt === target.createdAt && updated < last.updated)
       return undefined
     const ticket = last && isDeepStrictEqual(last.target, target) ? last.ticket : randomUUID()
@@ -174,6 +206,7 @@ export function goalActions({ routes, delivery, check, verify, write }) {
       cursor: page.eventCursor,
       nav: navigation.eventCursor
     })
+    if (target.start) return { goal_ticket: ticket }
     return goalCard(page, ticket)
   }
 
@@ -187,7 +220,7 @@ export function goalActions({ routes, delivery, check, verify, write }) {
       !isDeepStrictEqual(snapshot(route, navigation, page, queue), entry.target)
     )
       throw new Error("Goal changed")
-    entry.updated = Date.parse(page.goal.updatedAt)
+    entry.updated = page.goal ? Date.parse(page.goal.updatedAt) : 0
     entry.cursor = page.eventCursor
     entry.nav = navigation.eventCursor
   }
@@ -199,7 +232,7 @@ export function goalActions({ routes, delivery, check, verify, write }) {
     if (
       entry &&
       request.ticket === entry.ticket &&
-      request.action === "edit" &&
+      (request.action === "edit" || request.action === "create") &&
       !publicStep(request.objective)
     )
       return failure("invalid")
@@ -216,6 +249,13 @@ export function goalActions({ routes, delivery, check, verify, write }) {
     try {
       const fresh = await check(route)
       validate(route, entry, fresh.page, fresh)
+      if (entry.target.start) {
+        const supported = await canStart(get, entry.target).catch(() => false)
+        if (!supported) {
+          if (routes.get(id) === route && !offers.has(route)) offers.set(route, entry)
+          return failure("unsupported")
+        }
+      }
       const body = change(request)
       const result = await write(
         body ? "POST" : "DELETE",
@@ -232,6 +272,7 @@ export function goalActions({ routes, delivery, check, verify, write }) {
         page.eventCursor < entry.cursor ||
         navigation.eventCursor < entry.nav ||
         !isDeepStrictEqual(identity(route, navigation, page), entry.target.owner) ||
+        (entry.target.start && result.createdAt !== page.goal?.createdAt) ||
         !confirms(entry, body, page.goal)
       )
         return failure("unconfirmed")

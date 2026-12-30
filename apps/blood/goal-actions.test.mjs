@@ -247,3 +247,104 @@ test("the goal reader rejects malformed commands and strips excess receipt field
   ])
   assert.deepEqual(changes(), [post])
 })
+
+async function idle(t) {
+  const local = await fixture(t)
+  delete local.detail.goal
+  const provider = {
+    harness: {
+      id: "codex",
+      readiness: { state: "ready" },
+      enabled: true,
+      auth: { activeAccountId: "private-account" }
+    },
+    supportsGoals: true,
+    configOptions: []
+  }
+  local.pages.set("/v1/capabilities", { harnesses: [provider] })
+  const page = await local.open()
+  const request = {
+    action: "create",
+    objective: edited,
+    session: sessionId,
+    ticket: page.goal_ticket
+  }
+  local.routes[post] = (body) => {
+    local.writes.push(body)
+    local.detail.goal = { ...goal, objective: body.objective, tokenBudget: null }
+    local.detail.eventCursor++
+    return { status: 202, body: local.detail.goal }
+  }
+  return { ...local, provider, request, page }
+}
+
+test("a goal can start from a verified idle conversation without creating another chat or sending a prompt", async (t) => {
+  const { client, changes, page, writes, request, open } = await idle(t)
+  assert.ok(request.ticket)
+  assert.notEqual(request.ticket, page.ticket)
+  assert.deepEqual(changes(), [])
+  assert.deepEqual(await client.goal({ ...request, ticket: page.ticket }), failure)
+  assert.deepEqual(await client.goal({ ...request, action: "edit" }), failure)
+  assert.deepEqual(await client.goal(request), { route: "@goal", ok: true, ticket: request.ticket })
+  assert.deepEqual(await client.goal(request), failure)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].objective, edited)
+  assert.deepEqual(Object.keys(writes[0]).toSorted(), ["clientActionId", "objective"])
+  const active = await open()
+  assert.equal(active.goal.objective, edited)
+  assert.equal(active.goal_ticket, undefined)
+  assert.deepEqual(changes(), [post])
+})
+
+for (const [name, change] of Object.entries({
+  unsupported: (p) => (p.supportsGoals = false),
+  unknown: (p) => delete p.supportsGoals,
+  account: (p) => (p.harness.auth.activeAccountId = "different"),
+  readiness: (p) => (p.harness.readiness.state = "checking"),
+  disabled: (p) => (p.harness.enabled = false),
+  inspection: (p) => (p.inspectionFailed = true),
+  plan: (p) =>
+    (p.modes = { availableModes: [{ id: "agent", canonicalId: "plan" }], currentModeId: "agent" })
+}))
+  test("goal creation checks the connected provider for " + name + " before writing", async (t) => {
+    const { client, changes, provider, request } = await idle(t)
+    change(provider)
+    assert.deepEqual(await client.goal(request), { ...failure, reason: "unsupported" })
+    assert.deepEqual(changes(), [])
+  })
+
+test("a different objective arriving during a capability check prevents goal creation", async (t) => {
+  const { client, pages, detail, changes, provider, request, routes } = await idle(t)
+  pages.delete("/v1/capabilities")
+  const query = new URLSearchParams({
+    cwd: detail.session.cwd,
+    harnessId: detail.session.harnessId
+  })
+  routes["GET /v1/capabilities?" + query] = () => {
+    detail.goal = { ...goal }
+    return { status: 200, body: { harnesses: [provider] } }
+  }
+  assert.deepEqual(await client.goal(request), failure)
+  assert.equal(detail.goal.objective, objective)
+  assert.deepEqual(changes(), [])
+})
+
+test("the creation ticket is invalidated by new events or a switch to plan mode", async (t) => {
+  const { client, request, detail, changes, open } = await idle(t)
+  detail.eventCursor++
+  assert.deepEqual(await client.goal(request), failure)
+  detail.stateUpdates[1].currentModeId = "plan"
+  assert.equal((await open()).goal_ticket, undefined)
+  assert.deepEqual(changes(), [])
+})
+
+test("an uncertain start is never replayed and must match the persisted goal identity", async (t) => {
+  const { client, routes, request, detail, changes } = await idle(t)
+  routes[post] = () => {
+    detail.goal = { ...goal, objective: edited }
+    return { status: 202, body: { ...detail.goal, createdAt: later, updatedAt: later } }
+  }
+  assert.deepEqual(await client.goal(request), unknown)
+  assert.deepEqual(await client.goal(request), failure)
+  assert.deepEqual(changes(), [post])
+})
