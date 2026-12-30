@@ -36,7 +36,8 @@ extension SidebarView {
     for row in rows {
       switch row.kind {
       case let .workspace(item, .archived): archived.append(item)
-      case let .workspace(item, .pinned), let .workspace(item, .custom), let .workspace(item, .group):
+      case let .workspace(item, .pinned), let .workspace(item, .custom), let .workspace(item, .noProject),
+        let .workspace(item, .group):
         active.append(item)
       default: continue
       }

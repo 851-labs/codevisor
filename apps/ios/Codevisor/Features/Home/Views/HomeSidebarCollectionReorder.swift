@@ -6,7 +6,7 @@ final class HomeSidebarCollectionReorder: NSObject, UICollectionViewDragDelegate
 
   weak var controller: HomeSidebarCollectionController?
   private(set) var dragged: Row?
-  private(set) var collapsedSection: UUID?
+  private(set) var collapsedBlock: HomeSidebarOutline.Block?
 
   var isDragging: Bool { dragged != nil }
 
@@ -22,15 +22,15 @@ final class HomeSidebarCollectionReorder: NSObject, UICollectionViewDragDelegate
 
   func collectionView(_ collectionView: UICollectionView, dragSessionWillBegin session: UIDragSession) {
     dragged = (session.items.first?.localObject as? Row.ID).flatMap { controller?.row($0) }
-    guard let section = dragged?.draggedSection, hasVisibleMembers(of: section) else { return }
+    guard let block = dragged?.draggedBlock, hasVisibleRows(in: block) else { return }
 
-    collapsedSection = section
+    collapsedBlock = block
     controller?.apply(animated: true)
   }
 
   func collectionView(_ collectionView: UICollectionView, dragSessionDidEnd session: UIDragSession) {
     dragged = nil
-    collapsedSection = nil
+    collapsedBlock = nil
     controller?.finishDrag()
   }
 
@@ -73,7 +73,7 @@ final class HomeSidebarCollectionReorder: NSObject, UICollectionViewDragDelegate
     withDestinationIndexPath destinationIndexPath: IndexPath?
   ) -> UICollectionViewDropProposal {
     guard session.localDragSession != nil else { return UICollectionViewDropProposal(operation: .cancel) }
-    guard let dragged, dragged.draggedSection != nil else { return itemProposal(at: destinationIndexPath) }
+    guard let dragged, dragged.draggedBlock != nil else { return itemProposal(at: destinationIndexPath) }
 
     follow(dragged.id, to: session.location(in: collectionView).y, in: collectionView)
     return UICollectionViewDropProposal(operation: .move, intent: .unspecified)
@@ -81,7 +81,7 @@ final class HomeSidebarCollectionReorder: NSObject, UICollectionViewDragDelegate
 
   func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator)
   {
-    guard let dragged, dragged.draggedSection != nil, let item = coordinator.items.first,
+    guard let dragged, dragged.draggedBlock != nil, let item = coordinator.items.first,
       let source = item.sourceIndexPath, let order = controller?.outlineIDs(),
       let landing = order.firstIndex(of: dragged.id)
     else { return }
@@ -107,7 +107,7 @@ final class HomeSidebarCollectionReorder: NSObject, UICollectionViewDragDelegate
     guard let controller else { return }
 
     let order = controller.outlineIDs()
-    let drag = HomeSidebarSectionDrag(header: header, order: order, row: controller.row)
+    let drag = HomeSidebarBlockDrag(header: header, order: order, row: controller.row)
     guard let next = drag.order(at: midY, frames: frames(of: order, in: collectionView)) else { return }
     controller.showOutline(next)
   }
@@ -127,8 +127,8 @@ final class HomeSidebarCollectionReorder: NSObject, UICollectionViewDragDelegate
     return above.last.map { $0 + 1 } ?? 0
   }
 
-  private func hasVisibleMembers(of section: UUID) -> Bool {
-    controller?.outlineIDs().contains { controller?.row($0)?.member == section } ?? false
+  private func hasVisibleRows(in block: HomeSidebarOutline.Block) -> Bool {
+    controller?.outlineIDs().contains { $0 != dragged?.id && controller?.row($0)?.block == block } ?? false
   }
 
   private func isOutline(_ indexPath: IndexPath?) -> Bool {

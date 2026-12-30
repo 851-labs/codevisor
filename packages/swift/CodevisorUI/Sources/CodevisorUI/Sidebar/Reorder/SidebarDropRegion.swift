@@ -6,11 +6,15 @@ public struct SidebarDropRegion<RowID: Hashable>: Equatable {
   public let slots: [SidebarDropSlot<RowID>]
   public let movesSections: Bool
   public let firstInsertion: Int
+  public let arrangesList: Bool
 
-  public init(slots: [SidebarDropSlot<RowID>], movesSections: Bool, firstInsertion: Int = 0) {
+  public init(
+    slots: [SidebarDropSlot<RowID>], movesSections: Bool, firstInsertion: Int = 0, arrangesList: Bool = false
+  ) {
     self.slots = slots
     self.movesSections = movesSections
     self.firstInsertion = firstInsertion
+    self.arrangesList = arrangesList
   }
 
   public func slot(of id: UUID) -> SidebarDropSlot<RowID>? {
@@ -32,12 +36,19 @@ public struct SidebarDropRegion<RowID: Hashable>: Equatable {
   }
 
   public func placement(dropping id: UUID, below rowsAbove: [RowID]) -> SidebarPlacement? {
-    let slotRows = Set(slots.map(\.row))
-    let ownRow = slot(of: id)?.row
-    let index = max(firstInsertion, rowsAbove.filter { slotRows.contains($0) && $0 != ownRow }.count)
-    let dropped = placement(insertingAt: index, excluding: id)
-    let current = slots.firstIndex { $0.itemID == id }.map { placement(insertingAt: $0, excluding: id) }
-    return dropped == current ? nil : dropped
+    insertion(dropping: id, below: rowsAbove).map { placement(insertingAt: $0, excluding: id) }
+  }
+
+  public func drop(_ id: UUID, below rowsAbove: [RowID]) -> SidebarItemDrop? {
+    insertion(dropping: id, below: rowsAbove).map { drop(id, insertingAt: $0) }
+  }
+
+  public func drop(_ id: UUID, insertingAt index: Int) -> SidebarItemDrop {
+    let placement = placement(insertingAt: index, excluding: id)
+    guard arrangesList, placement.destination == .section(nil) else {
+      return .place(placement, siblings: siblings(placing: id, at: placement))
+    }
+    return arrangement(placing: id, insertingAt: index).map(SidebarItemDrop.arrange) ?? .move(.section(nil))
   }
 
   public func siblings(placing id: UUID, at placement: SidebarPlacement) -> [UUID] {
@@ -60,7 +71,23 @@ public struct SidebarDropRegion<RowID: Hashable>: Equatable {
   }
 
   public func measured(in frames: [RowID: CGRect]) -> Self {
-    Self(slots: slots.filter { frames[$0.row] != nil }, movesSections: movesSections, firstInsertion: firstInsertion)
+    Self(
+      slots: slots.filter { frames[$0.row] != nil }, movesSections: movesSections, firstInsertion: firstInsertion,
+      arrangesList: arrangesList)
+  }
+
+  private func insertion(dropping id: UUID, below rowsAbove: [RowID]) -> Int? {
+    let above = Set(rowsAbove)
+    let index = max(firstInsertion, others(excluding: id).filter { $0.isAbove(in: above) }.count)
+    return index == slots.firstIndex { $0.itemID == id } ? nil : index
+  }
+
+  private func arrangement(placing id: UUID, insertingAt index: Int) -> [String]? {
+    let others = others(excluding: id)
+    let above = others.prefix(index).compactMap(\.listGroupID)
+    let below = others.dropFirst(index).compactMap(\.listGroupID)
+    guard !above.isEmpty || !below.isEmpty else { return nil }
+    return above + [SidebarWorkspaceGroup.noProjectID(id)] + below
   }
 
   private func insertionIndex(dragging id: UUID, midY: CGFloat, frames: [RowID: CGRect]) -> Int {

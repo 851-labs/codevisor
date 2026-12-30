@@ -7,8 +7,8 @@ struct HomeSidebarCollectionSnapshots {
   let outline: Snapshot
   let archived: Snapshot
 
-  init(rows: [Row], appearance: HomeSidebarCollection.Appearance, collapsedSection: UUID?) {
-    let shown = rows.filter { collapsedSection == nil || $0.member != collapsedSection }
+  init(rows: [Row], appearance: HomeSidebarCollection.Appearance, collapsedBlock: HomeSidebarOutline.Block?) {
+    let shown = rows.filter { collapsedBlock == nil || $0.block != collapsedBlock || $0.draggedBlock != nil }
     outline = Self.flat(shown.filter { $0.section == .outline }.map(\.id))
     let archivedRows = shown.filter { $0.section == .archived }.map(\.id)
     archived = Self.flat(appearance.isConversation ? archivedRows.filter { $0 != .archivedHeader } : archivedRows)

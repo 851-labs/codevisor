@@ -16,7 +16,8 @@ public struct ProjectGroupIndex: Sendable {
   }
 
   public func name(ofProject projectId: UUID, onServer serverId: String) -> String? {
-    group(containing: serverId, projectId: projectId)?.name
+    guard let group = group(containing: serverId, projectId: projectId), !group.primary.isScratch else { return nil }
+    return group.name
   }
 
   private struct MemberKey: Hashable, Sendable {

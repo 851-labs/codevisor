@@ -9,6 +9,8 @@ struct HomeSidebarOutlineRows {
   let sections: [CustomSection]
   let sectionActions: HomeSidebarSectionActions
   let actions: HomeSidebarActionHandler
+  let listOrder: SidebarListOrder
+  let reflow: (() -> Void) -> Void
   let isSelectable: Bool
   let isConversation: Bool
   var selectedID: UUID? = nil
@@ -20,15 +22,16 @@ struct HomeSidebarOutlineRows {
   }
 
   func move(_ source: Int, to destination: Int) {
-    guard let move = HomeSidebarOutlineMove.resolve(moving: source, to: destination, in: outline.items) else { return }
+    guard let move = HomeSidebarOutlineMove.resolve(moving: source, to: destination, in: outline) else { return }
 
     switch move {
     case let .bot(bot, placement): actions.actions.placeBot(bot, placement)
-    case let .workspace(id, placement, siblings, movesSection):
-      actions.actions.placeWorkspace(id, placement, siblings, movesSection)
+    case let .workspace(id, drop, movesSections):
+      reflow { listOrder.commit(drop, of: id, movesSections: movesSections) }
     case let .nested(.workspace(id, target, among)): actions.actions.reorder(id, target, among)
     case let .nested(.tab(tabId, successor, workspace)): actions.actions.moveTab(tabId, successor, workspace)
     case let .section(id, index): sectionActions.reorder(id, index)
+    case let .list(groups): reflow { listOrder.arrange(groups) }
     }
   }
 
@@ -36,11 +39,22 @@ struct HomeSidebarOutlineRows {
     switch item.row {
     case let .header(header, _):
       [headerRow(header, item: item, at: index)]
-    case let .bot(bot, section):
-      botRows(bot, itemRow(item, at: index, member: section, content: AnyView(EmptyView())))
-    case let .entry(entry, area):
-      [entryRow(entry, item: item, at: index, member: area.section)]
+    case let .bot(bot, _):
+      botRows(bot, itemRow(item, at: index, content: AnyView(EmptyView())))
+    case let .entry(entry, _):
+      gapRows(above: item, at: index) + [entryRow(entry, item: item, at: index)]
     }
+  }
+
+  private func gapRows(above item: HomeSidebarOutline.Item, at index: Int) -> [Row] {
+    guard outline.needsGap(above: index) else { return [] }
+
+    let height = HomeSidebarHeaderMetrics(isConversation: isConversation).gap
+    return [
+      Row(
+        id: .gap(item.id), block: item.block, background: .clear, hiddenSeparators: .all,
+        content: AnyView(Color.clear.frame(height: height)))
+    ]
   }
 
   private func headerRow(_ header: HomeSidebarOutline.Header, item: HomeSidebarOutline.Item, at index: Int) -> Row {
@@ -50,31 +64,32 @@ struct HomeSidebarOutlineRows {
     let hiddenSeparators: VerticalEdge.Set = isConversation ? .bottom : .all
     guard !header.isGroup else {
       return Row(
-        id: .outline(item.id), outlineIndex: index, hiddenSeparators: hiddenSeparators,
-        menu: newChatMenu(for: header), content: AnyView(content))
+        id: .outline(item.id), outlineIndex: index, drag: .block, block: item.block, background: .clear,
+        hiddenSeparators: hiddenSeparators, previewTopInset: 0, menu: newChatMenu(for: header),
+        content: AnyView(content))
     }
 
     return Row(
-      id: .outline(item.id), outlineIndex: index, drag: header.customSection.map(Row.Drag.section),
-      startsBlock: header.startsBlock, margins: metrics.insets, background: .clear,
+      id: .outline(item.id), outlineIndex: index, drag: item.block.map { _ in .block }, block: item.block,
+      margins: metrics.insets, background: .clear,
       hiddenSeparators: hiddenSeparators, previewTopInset: metrics.gap, menu: sectionMenu(for: header),
       content: AnyView(content))
   }
 
-  private func itemRow(_ item: HomeSidebarOutline.Item, at index: Int, member: UUID?, content: AnyView) -> Row {
+  private func itemRow(_ item: HomeSidebarOutline.Item, at index: Int, content: AnyView) -> Row {
     Row(
-      id: .outline(item.id), outlineIndex: index, drag: .item, member: member,
+      id: .outline(item.id), outlineIndex: index, drag: .item, block: item.block,
       background: cardEdges(of: item, at: index).map(Row.Background.card) ?? .system,
       selectionID: item.id.itemID, content: content)
   }
 
   private func entryRow(
-    _ entry: HomeSidebarListEntry, item: HomeSidebarOutline.Item, at index: Int, member: UUID?
+    _ entry: HomeSidebarListEntry, item: HomeSidebarOutline.Item, at index: Int
   )
     -> Row
   {
     var row = itemRow(
-      item, at: index, member: member,
+      item, at: index,
       content: AnyView(HomeSidebarEntryRow(entry: entry, actions: actions, isSelectable: isSelectable)))
     row.menu = entryMenu(entry)
     return row
@@ -113,18 +128,6 @@ extension HomeSidebarOutline.Header {
   fileprivate var isGroup: Bool {
     guard case .group = self else { return false }
     return true
-  }
-
-  fileprivate var customSection: UUID? {
-    guard case let .section(section) = self else { return nil }
-    return section.id
-  }
-
-  fileprivate var startsBlock: Bool {
-    switch self {
-    case .section, .list: true
-    case .pinned, .group: false
-    }
   }
 }
 

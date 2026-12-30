@@ -33,6 +33,14 @@ public enum SidebarGrouping: String, CaseIterable, Codable, Sendable {
     case .machine: "Machines"
     }
   }
+
+  var orderPreferenceKey: String? {
+    switch self {
+    case .flat: nil
+    case .project: SidebarPreferenceKey.projectOrder
+    case .machine: SidebarPreferenceKey.machineOrder
+    }
+  }
 }
 
 public enum SidebarPreferenceKey {
@@ -93,20 +101,34 @@ public struct SidebarWorkspaceGroup: Identifiable, Equatable {
   }
 
   public static let pinnedID = "pinned"
+  public static let flatID = "all"
 
   public let id: String
   public let heading: Heading?
   public let items: [WorkspaceSidebarItem]
   public let customSection: CustomSection?
+  public let orderKey: String
 
-  public init(id: String, heading: Heading?, items: [WorkspaceSidebarItem], customSection: CustomSection? = nil) {
+  public init(
+    id: String, heading: Heading?, items: [WorkspaceSidebarItem], customSection: CustomSection? = nil,
+    orderKey: String? = nil
+  ) {
     self.id = id
     self.heading = heading
     self.items = items
     self.customSection = customSection
+    self.orderKey = orderKey ?? id
+  }
+
+  init(noProject item: WorkspaceSidebarItem) {
+    self.init(id: Self.noProjectID(item.id), heading: nil, items: [item])
   }
 
   public static func customSectionID(_ sectionID: UUID) -> String { "section:\(sectionID.uuidString)" }
+
+  public static func noProjectID(_ workspaceID: UUID) -> String { "no-project:\(workspaceID.uuidString)" }
+
+  public var isNoProject: Bool { items.first.map { id == Self.noProjectID($0.id) } ?? false }
 
   public static func groups(
     _ items: [WorkspaceSidebarItem],
@@ -129,13 +151,11 @@ public struct SidebarWorkspaceGroup: Identifiable, Equatable {
     let grouped: [SidebarWorkspaceGroup] =
       switch grouping {
       case .flat:
-        [SidebarWorkspaceGroup(id: "all", heading: nil, items: rest)]
+        [SidebarWorkspaceGroup(id: flatID, heading: nil, items: rest)]
       case .machine:
         machineGroups(rest, order: machineOrder, machineGroup: machineGroup)
       case .project:
-        Self.ordered(
-          projectGroups(rest, projects: projects, defaultServerId: defaultServerId), by: projectOrder,
-          key: projectKey)
+        projectList(rest, projects: projects, defaultServerId: defaultServerId, order: projectOrder)
       }
     guard !pinnedItems.isEmpty else { return custom + grouped }
     return [SidebarWorkspaceGroup(id: pinnedID, heading: nil, items: pinnedItems)] + custom + grouped
@@ -154,16 +174,26 @@ public struct SidebarWorkspaceGroup: Identifiable, Equatable {
   private static func machineGroups(
     _ items: [WorkspaceSidebarItem], order: [String], machineGroup: (String) -> SidebarMachineGroup
   ) -> [SidebarWorkspaceGroup] {
-    let groups = grouping(items, by: { "machine:\(machineGroup($0.serverId).key)" }) {
+    let groups = grouping(
+      items, by: { "machine:\(machineGroup($0.serverId).key)" }, orderKey: { machineGroup($0.serverId).orderKey }
+    ) {
       machineGroup($0.serverId).heading
     }
-    return ordered(groups.map(\.namingSharedMachine), by: order, key: { machineGroup($0.items[0].serverId).orderKey })
+    return ordered(groups.map(\.namingSharedMachine), by: order)
   }
 
   private var namingSharedMachine: SidebarWorkspaceGroup {
     guard var heading else { return self }
     heading.namesMachine = Set(items.map(\.serverId)).count == 1
-    return SidebarWorkspaceGroup(id: id, heading: heading, items: items)
+    return SidebarWorkspaceGroup(id: id, heading: heading, items: items, orderKey: orderKey)
+  }
+
+  private static func projectList(
+    _ items: [WorkspaceSidebarItem], projects: [Project], defaultServerId: String, order: [String]
+  ) -> [SidebarWorkspaceGroup] {
+    let loose = items.filter(\.hasNoProject).map(SidebarWorkspaceGroup.init(noProject:))
+    let filed = items.filter { !$0.hasNoProject }
+    return ordered(loose + projectGroups(filed, projects: projects, defaultServerId: defaultServerId), by: order)
   }
 
   private static func projectGroups(
@@ -177,7 +207,10 @@ public struct SidebarWorkspaceGroup: Identifiable, Equatable {
       records["\(item.serverId)/\(item.projectId)"].map(ProjectGroup.groupID(for:))
         ?? "project|\(item.serverId)|\(item.projectId.uuidString)"
     }
-    return grouping(items, by: { "project:\(groupID($0))" }) { item in
+    func orderKey(_ item: WorkspaceSidebarItem) -> String {
+      groups[groupID(item)]?.repoKey == nil ? item.projectId.uuidString : groupID(item)
+    }
+    return grouping(items, by: { "project:\(groupID($0))" }, orderKey: orderKey) { item in
       let group = groups[groupID(item)]
       let target =
         group?.member(on: defaultServerId).map(NewChatTarget.init)
@@ -190,26 +223,10 @@ public struct SidebarWorkspaceGroup: Identifiable, Equatable {
     }
   }
 
-  public static func projectKey(_ group: SidebarWorkspaceGroup) -> String {
-    let repoPrefix = "project:repo|"
-    guard group.id.hasPrefix(repoPrefix) else { return group.items.first?.projectId.uuidString ?? group.id }
-    return String(group.id.dropFirst("project:".count))
-  }
-
-  public static func savedOrder(
-    _ saved: [String], moving key: String, to index: Int, among shown: [String]
-  ) -> [String] {
-    var order: [String] = []
-    for entry in saved + shown where !order.contains(entry) { order.append(entry) }
-    return ListReorder.moving(key, to: index, within: shown, in: order)
-  }
-
-  static func ordered(
-    _ groups: [SidebarWorkspaceGroup], by order: [String], key: (SidebarWorkspaceGroup) -> String
-  ) -> [SidebarWorkspaceGroup] {
+  static func ordered(_ groups: [SidebarWorkspaceGroup], by order: [String]) -> [SidebarWorkspaceGroup] {
     guard !order.isEmpty else { return groups }
     let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-    let ranks: [Int] = groups.map { rank[key($0)] ?? .max }
+    let ranks: [Int] = groups.map { rank[$0.orderKey] ?? ($0.isNoProject ? -1 : .max) }
     let positions = groups.indices.sorted { ranks[$0] != ranks[$1] ? ranks[$0] < ranks[$1] : $0 < $1 }
     return positions.map { groups[$0] }
   }
@@ -217,6 +234,7 @@ public struct SidebarWorkspaceGroup: Identifiable, Equatable {
   static func grouping(
     _ items: [WorkspaceSidebarItem],
     by key: (WorkspaceSidebarItem) -> String,
+    orderKey: (WorkspaceSidebarItem) -> String,
     heading: (WorkspaceSidebarItem) -> Heading
   ) -> [SidebarWorkspaceGroup] {
     var order: [String] = []
@@ -228,7 +246,7 @@ public struct SidebarWorkspaceGroup: Identifiable, Equatable {
     }
     return order.compactMap { id in
       guard let items = members[id], let first = items.first else { return nil }
-      return SidebarWorkspaceGroup(id: id, heading: heading(first), items: items)
+      return SidebarWorkspaceGroup(id: id, heading: heading(first), items: items, orderKey: orderKey(first))
     }
   }
 }

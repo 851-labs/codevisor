@@ -57,6 +57,15 @@ struct ProjectGroupTests {
     #expect(index.name(ofProject: laptop.id, onServer: "desktop") == nil)
   }
 
+  @Test("A chat with no project has no project name, so its generated folder name never shows as one")
+  func noProjectHasNoName() {
+    let scratch = project("provolone", serverId: "laptop", isScratch: true)
+
+    let index = ProjectGroupIndex([scratch])
+
+    #expect(index.name(ofProject: scratch.id, onServer: "laptop") == nil)
+  }
+
   @Test("Projects with the same repo key on different machines form one group")
   func linksAcrossMachines() {
     let laptop = project("widget", serverId: "laptop", repoKey: "github.com/acme/widget", createdAt: 20)

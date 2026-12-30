@@ -16,8 +16,6 @@ struct HomeSidebarActions {
   var botSections = HomeSidebarSectionActions()
   var reorder: (UUID, Int, [UUID]) -> Void = { _, _, _ in }
   var placeBot: (Bot, SidebarPlacement) -> Void = { _, _ in }
-  var placeWorkspace: (_ id: UUID, SidebarPlacement, _ siblings: [UUID], _ movesSection: Bool) -> Void = { _, _, _, _ in
-  }
   var moveTab: (UUID, UUID?, HomeSidebarWorkspaceRef) -> Void = { _, _, _ in }
   var openInNewWindow: ((HomeSidebarTabRow, HomeSidebarWorkspaceRef) -> Void)?
   var openWorkspaceInNewWindow: ((HomeSidebarWorkspace) -> Void)?
@@ -227,7 +225,10 @@ struct HomeSidebarList: View {
     return HomeSidebarOutlineRows(
       outline: outline, sections: sections,
       sectionActions: isConversation ? actions.actions.botSections : actions.actions.workspaceSections,
-      actions: actions, isSelectable: true, isConversation: isConversation,
+      actions: actions,
+      listOrder: SidebarListOrder(environment: environment, grouping: content.grouping, orderKeys: content.orderKeys),
+      reflow: { withAnimation(Motion.listReflow(reduceMotion: reduceMotion), $0) },
+      isSelectable: true, isConversation: isConversation,
       selectedID: isSelectable ? selected?.rowID : nil, expansion: expansion
     ) { bot, template in
       botRows.rows(bot, template: template, sections: sections)

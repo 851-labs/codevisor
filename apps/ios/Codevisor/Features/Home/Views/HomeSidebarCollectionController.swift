@@ -59,7 +59,7 @@ final class HomeSidebarCollectionController: NSObject, UICollectionViewDelegate 
     guard let view, let dataSource else { return }
 
     let snapshots = HomeSidebarCollectionSnapshots(
-      rows: view.rows, appearance: view.appearance, collapsedSection: reorder.collapsedSection)
+      rows: view.rows, appearance: view.appearance, collapsedBlock: reorder.collapsedBlock)
     dataSource.apply(snapshots.outline, to: .outline, animatingDifferences: animated)
     applyArchived(snapshots.archived, animated: animated)
   }

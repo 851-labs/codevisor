@@ -14,11 +14,13 @@ struct HomeSidebarOutline {
     case list(String)
     case group(String, SidebarWorkspaceGroup.Heading)
 
+    static let listID = "list"
+
     var id: String {
       switch self {
       case .pinned: SidebarWorkspaceGroup.pinnedID
       case let .section(section): SidebarWorkspaceGroup.customSectionID(section.id)
-      case .list: "list"
+      case .list: Self.listID
       case let .group(id, _): id
       }
     }
@@ -28,11 +30,21 @@ struct HomeSidebarOutline {
     case pinned
     case section(UUID)
     case list(group: String)
+    case noProject(group: String)
+  }
 
-    var section: UUID? {
-      guard case let .section(id) = self else { return nil }
-      return id
+  struct Block: Hashable {
+    enum Level {
+      case section
+      case list
     }
+
+    let level: Level
+    let id: String
+
+    static func section(_ id: UUID) -> Self { Self(level: .section, id: id.uuidString) }
+
+    static func list(_ group: String) -> Self { Self(level: .list, id: group) }
   }
 
   enum Row {
@@ -47,6 +59,23 @@ struct HomeSidebarOutline {
     var isHeader: Bool {
       guard case .header = row else { return false }
       return true
+    }
+
+    var isNoProject: Bool {
+      guard case .entry(_, .noProject) = row else { return false }
+      return true
+    }
+
+    var block: Block? {
+      switch row {
+      case let .header(.section(section), _): .section(section.id)
+      case let .header(.group(id, _), _): .list(id)
+      case .header: nil
+      case let .bot(_, section): section.map(Block.section)
+      case .entry(_, .pinned): nil
+      case let .entry(_, .section(id)): .section(id)
+      case let .entry(_, .list(group)), let .entry(_, .noProject(group)): .list(group)
+      }
     }
 
     var id: RowID {
@@ -66,12 +95,16 @@ struct HomeSidebarOutline {
     func isExpanded(_ id: String) -> Bool { !collapsedIDs.contains(id) }
   }
 
+  var grouping = SidebarGrouping.flat
   var items: [Item] = []
 
   func cardEdges(at index: Int) -> HomeSidebarCardEdges {
-    HomeSidebarCardEdges(
-      top: !items.indices.contains(index - 1) || items[index - 1].isHeader,
-      bottom: !items.indices.contains(index + 1) || items[index + 1].isHeader)
+    HomeSidebarCardEdges(top: !sharesCard(index - 1, index), bottom: !sharesCard(index, index + 1))
+  }
+
+  func needsGap(above index: Int) -> Bool {
+    guard index > 0, items[index].isNoProject, !items[index - 1].isNoProject else { return false }
+    return items[index - 1].id != .header(Header.listID)
   }
 
   static func bots(_ content: HomeSidebarContent, expansion: Expansion) -> Self {
@@ -86,7 +119,7 @@ struct HomeSidebarOutline {
   }
 
   static func code(_ content: HomeSidebarContent, expansion: Expansion) -> Self {
-    var outline = Self()
+    var outline = Self(grouping: content.grouping)
     if !content.pinned.isEmpty {
       outline.appendSection(.pinned, isExpanded: expansion.pinned, content.pinned, area: .pinned)
     }
@@ -103,6 +136,12 @@ struct HomeSidebarOutline {
     return outline
   }
 
+  private func sharesCard(_ upper: Int, _ lower: Int) -> Bool {
+    guard items.indices.contains(upper), items.indices.contains(lower) else { return false }
+    guard !items[upper].isHeader, !items[lower].isHeader else { return false }
+    return items[upper].isNoProject == items[lower].isNoProject
+  }
+
   private mutating func append(_ rows: [Row]) {
     items += rows.map(Item.init(row:))
   }
@@ -116,8 +155,7 @@ struct HomeSidebarOutline {
 
   private mutating func appendGroup(_ group: HomeSidebarContent.Group, isExpanded: Bool) {
     if let heading = group.heading { append([.header(.group(group.id, heading), isExpanded: isExpanded)]) }
-    if isExpanded {
-      append(HomeSidebarListEntry.flatten(group.workspaces).map { .entry($0, area: .list(group: group.id)) })
-    }
+    let area: Area = group.isNoProject ? .noProject(group: group.id) : .list(group: group.id)
+    if isExpanded { append(HomeSidebarListEntry.flatten(group.workspaces).map { .entry($0, area: area) }) }
   }
 }

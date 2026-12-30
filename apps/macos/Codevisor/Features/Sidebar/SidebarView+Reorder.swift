@@ -7,7 +7,8 @@ extension SidebarView {
     SidebarReorderable(
       reorder: reorder, row: .workspace(id),
       lift: {
-        guard let region = SidebarWorkspaceDrops.region(dragging: id, in: sidebarRows) else { return }
+        guard let region = SidebarWorkspaceDrops.region(dragging: id, in: sidebarRows, grouping: grouping)
+        else { return }
         frameUnbuiltRows()
         reorder.liftItem(id, row: .workspace(id), in: region)
       },
@@ -48,14 +49,12 @@ extension SidebarView {
   private func commitWorkspaceDrop(_ drop: SidebarReorder<SidebarRowID>.Drop) {
     guard case let .item(id, region) = drop.lifted.lift, case let .item(target) = drop.target else { return }
 
-    switch target {
-    case let .header(destination):
-      environment.moveWorkspace(id, to: destination)
-    case let .insertion(index):
-      let placement = region.placement(insertingAt: index, excluding: id)
-      environment.placeWorkspace(
-        id, at: placement, among: region.siblings(placing: id, at: placement), movingSection: region.movesSections)
-    }
+    let drop: SidebarItemDrop =
+      switch target {
+      case let .header(destination): .move(destination)
+      case let .insertion(index): region.drop(id, insertingAt: index)
+      }
+    listOrder.commit(drop, of: id, movesSections: region.movesSections)
   }
 
   @ViewBuilder

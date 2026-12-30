@@ -28,8 +28,13 @@ public enum ListReorder {
 
   public static func moving<ID: Hashable>(_ id: ID, to index: Int, within subset: [ID], in order: [ID]) -> [ID] {
     let members = Set(subset)
-    var regrouped = moving(id, to: index, in: order.filter(members.contains)).makeIterator()
-    return order.map { members.contains($0) ? regrouped.next() ?? $0 : $0 }
+    return arranging(moving(id, to: index, in: order.filter(members.contains)), in: order)
+  }
+
+  public static func arranging<ID: Hashable>(_ arranged: [ID], in order: [ID]) -> [ID] {
+    let members = Set(arranged)
+    var next = arranged.makeIterator()
+    return order.map { members.contains($0) ? next.next() ?? $0 : $0 }
   }
 
   public static func placing<ID: Hashable>(_ id: ID, at index: Int, among siblings: [ID], in order: [ID]) -> [ID] {
