@@ -1,0 +1,84 @@
+namespace codevisor
+
+priv fn copy_sample(bots: bool, answer: str) -> SidebarTest {
+    let state = if bots { slim_test_state() } else { live_chat() }
+    let route = if bots { "bot:a" } else { "home" }
+    state.reader.reply = .Some(Reply {
+        route: route.clone(), ok: true, bot_scope: if bots { "scope" } else { "" }
+        lines: [Line { user: true, text: "One **literal** 🌿" }, Line { user: false, text: answer.clone() }]
+    })
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(1060.0, 660.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.open_copy(mut app: SidebarTest, id: ui.Id) -> MessageMenu {
+    let rect = app.rect(id)
+    let x = (rect.x + 5.0).to_i32()
+    let y = (rect.y + 6.0).to_i32()
+    right_click(mut app.state, mut app.scene, x, y)
+    app.redraw()
+    let .Some(menu) = std.mem.replace(mut app.state.message_menu, .None) else { assert false; return MessageMenu { text: "", x: 0.0, y: 0.0, generation: 0 } }
+    assert menu.generation == app.state.generation && menu.x == x.to_f32() && menu.y == y.to_f32()
+    move menu
+}
+
+test "message copy uses the literal prompt and the rendered answer without stealing focus or adding Tab targets" {
+    let app = copy_sample(false, "Review **these** [notes](private.md).")
+    let id = draft_id(app.state.active_draft)
+    app.input(.Focus { id })
+    if retain_prompt_selection(mut app.state, mut app.scene) { app.redraw() }
+    app.input(.Commit { text: "?" })
+    app.scene.input_with(mut app.state, .Key { key: .Left, mods: ui.Mods { shift: true } }, draw, on)
+    let _ = retain_prompt_selection(mut app.state, mut app.scene)
+    app.redraw()
+    assert app.state.drafts[0].field.selected() == "?"
+    let focus = app.scene.focused()
+    assert !focus.is_none()
+    let history = history_id("home")
+    let user = history.index(0).child("bubble")
+    let answer = history.index(1).child("answer").child("body")
+    for tab in app.scene.routing.displayed.tabs {
+        assert tab.target.owner.key != user.bits && tab.target.owner.key != answer.bits
+    }
+    let snapshot = app.state.drafts[0].field.value().to_owned()
+    assert app.open_copy(user).text == "One **literal** 🌿"
+    assert app.open_copy(answer).text == "Review these notes."
+    assert app.scene.focused() == focus && app.state.drafts[0].field.value() == snapshot
+    let _ = retain_prompt_selection(mut app.state, mut app.scene)
+    assert app.state.drafts[0].field.selected() == "?"
+    assert app.state.menu == .Closed && app.state.reader.wanted == "home"
+}
+
+test "message copy offers only visible bot bubble text and preserves standalone code whitespace" {
+    let app = copy_sample(true, "~~~swift\n  let x = 1\n~~~")
+    let history = history_id("bot:a")
+    let user = history.index(0).child("message").child("bubble")
+    let assistant = history.index(1).child("message").child("bubble")
+    assert app.open_copy(user).text == "One **literal** 🌿"
+    assert app.open_copy(assistant).text == "  let x = 1"
+    let rect = app.rect(assistant)
+    right_click(mut app.state, mut app.scene, (rect.right() + 10.0).to_i32(), rect.y.to_i32())
+    assert app.state.message_menu is .None
+}
+
+test "message copy skips discarded cells, link destinations and layout-only separators" {
+    let text = "## Data\n\nName|Value\n---|---\n[View](hidden)|**42**|Discarded\n\n---\n\nDone"
+    assert message_copy_text(text) == "Data\n\nName\tValue\nView\t42\n\nDone"
+    let menu = native_copy_menu()
+    assert menu.contains("Copy") && menu.contains("doc.on.doc") && !menu.contains("hidden")
+}
+
+test "message copy ignores left clicks and refuses to open through a command overlay" {
+    let app = copy_sample(false, "Answer")
+    let rect = app.rect(history_id("home").index(0).child("bubble"))
+    let x = rect.x + 4.0
+    let y = rect.y + 4.0
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.state.message_menu is .None
+    app.state.menu = .Commands
+    let _ = on(mut app.state, .MessageMenu { x, y, text: "old" }, ui.Cmds.new<Msg>())
+    assert app.state.message_menu is .None
+}

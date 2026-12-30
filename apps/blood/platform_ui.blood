@@ -70,3 +70,7 @@ fn focus_edit(mut cmds: ui.Cmds<Msg>, id: ui.Id) { cmds.focus(id) }
 fn restore_draft_selection(mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
     false
 }
+
+fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool) {
+    let _ = (v.scope_id(), source.len(), formatted)
+}

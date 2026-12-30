@@ -137,3 +137,9 @@ priv fn NativeSidebarMenu.properties(mut menu: NativeSidebarMenu, s: State, pare
         })
     }
 }
+
+fn native_copy_menu() -> str {
+    let copy = NativeSidebarRow { title: "Copy", symbol: "doc.on.doc", parent: 0 }
+    let menu = NativeSidebarMenu { rows: [move copy], selection: 0 }
+    menu.encode()
+}

@@ -1,0 +1,37 @@
+namespace codevisor
+
+struct MessageMenu {
+    x: f32
+    y: f32
+    text: str
+    generation: u64
+}
+
+fn message_copy_text(source: str) -> str {
+    let parts = Vec.new<str>()
+    for block in answer_blocks(source) {
+        if block.kind is .Rule { continue }
+        if block.table is .Some(table) { parts.push(table.tsv(true)) }
+        else if block.kind is .Fence { parts.push(block.text.clone()) }
+        else {
+            let text = visible_text(block.text, block.spans())
+            if block.marker.is_empty() { parts.push(move text) }
+            else { parts.push("${block.marker} ${text}") }
+        }
+    }
+    std.text.join(parts, "\n\n")
+}
+
+fn message_menu_allowed(s: State) -> bool {
+    s.menu == .Closed && s.drawer == .Closed && s.settings.prompt == .None && !s.preediting &&
+        s.closing is .None && s.sources.interaction.marked.is_empty() && !showing_picture(s)
+}
+
+fn present_message_menu(mut s: State, mut scene: ui.Scene<Msg>, host: u64, scale: f32) needs { SettingsHost, ui.WindowHost } {
+    let .Some(menu) = std.mem.replace(mut s.message_menu, .None) else { return }
+    if s.generation != menu.generation || !message_menu_allowed(s) { return }
+    let data = native_copy_menu()
+    let selection = SettingsHost.sidebar(host, menu.x * scale, menu.y * scale, std.bytes.of_str(data))
+    if selection > 0 { scene.input_with(mut s, .Cancel, draw, on) }
+    if selection == 2 { let _ = ui.engine.host_clipboard_write(host, menu.text) }
+}
