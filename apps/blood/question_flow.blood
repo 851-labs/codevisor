@@ -2,6 +2,7 @@ namespace codevisor
 
 struct AnswerTransfer {
     route: str
+    bot_scope: str = ""
     generation: u64
     ticket: str
     payload: str
@@ -22,11 +23,22 @@ priv fn QuestionDraft.acknowledge(mut draft: QuestionDraft, status: str) {
     }
 }
 
+priv fn question_surface(s: State, i: u64) -> bool {
+    if !s.bots { return !browsing(s) && !is_archive(s) && s.drafts[i].bot_scope.is_empty() }
+    let live = s.navigation.connection == "interactive" || (s.navigation.connection.is_empty() && s.navigation.bot_edit)
+    if !live || s.demonstration || s.reader.superseded { return false }
+    if s.active_draft != .Some(i) || !idle_bot_home(s) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    page.thread_title.is_empty() && !page.waiting && page.document is .None &&
+        !s.directory.selected.is_empty() && !s.directory.selected.contains(":")
+}
+
 fn sync_questions(mut s: State) {
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
     if !page.ok || page.route != s.reader.wanted || page.route != s.drafts[i].route { return }
-    if page.question is .Some(offered) && !browsing(s) && !s.bots && !is_archive(s) {
+    if page.bot_scope != s.drafts[i].bot_scope { return }
+    if page.question is .Some(offered) && question_surface(s, i) {
         s.drafts[i].question.sync(offered)
         s.drafts[i].question.acknowledge(page.question_status)
     } else if !s.drafts[i].question.request.ticket.is_empty() {
@@ -35,9 +47,9 @@ fn sync_questions(mut s: State) {
 }
 
 fn inline_question(s: State, index: u64, offered: PromptQuestion, status: str, width: f32, mut v: ui.View<Msg>) {
-    if browsing(s) || s.bots || is_archive(s) { return }
+    if !question_surface(s, index) { return }
     let draft = s.drafts[index].question
-    let busy = s.reader.history_cursor > 0 || (s.answer is .Some(action) && action.ticket == offered.ticket)
+    let busy = s.reader.history_cursor > 0 || (s.answer is .Some(action) && action.matches(s.drafts[index], offered.ticket))
     if draft.request == offered && (status.is_empty() || draft.locked) {
         question_card(s, draft, width, busy || draft.locked, mut v)
     } else {
@@ -48,10 +60,12 @@ fn inline_question(s: State, index: u64, offered: PromptQuestion, status: str, w
 }
 
 priv fn current_question(s: State, i: u64, ticket: str) -> bool {
-    if s.bots || browsing(s) || s.reader.superseded || s.reader.history_cursor > 0 || !editable(s, .Some(i), .None) { return false }
+    if s.reader.superseded || s.reader.history_cursor > 0 || !question_surface(s, i) { return false }
+    if !s.bots && !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     let .Some(offered) = page.question else { return false }
-    page.question_status.is_empty() && offered.ticket == ticket && offered == s.drafts[i].question.request
+    page.bot_scope == s.drafts[i].bot_scope && page.question_status.is_empty() &&
+        offered.ticket == ticket && offered == s.drafts[i].question.request
 }
 
 fn act_on_question(mut s: State, move action: QuestionAction, mut cmds: ui.Cmds<Msg>) {
@@ -155,15 +169,21 @@ fn turn_question(mut s: State, ticket: str, page: u64, revision: u64, mut cmds: 
 
 priv fn queue_answer(mut s: State, ticket: str, move payload: Option<str>, mut cmds: ui.Cmds<Msg>) {
     let .Some(encoded) = move payload else { return }
+    let .Some(i) = s.active_draft else { return }
     s.answer = .Some(AnswerTransfer {
-        route: s.reader.wanted.clone(), generation: s.generation, ticket: ticket.clone(), payload: move encoded
+        route: s.reader.wanted.clone(), bot_scope: s.drafts[i].bot_scope.clone()
+        generation: s.generation, ticket: ticket.clone(), payload: move encoded
     })
     cmds.after(std.time.millis(0), .Poll)
 }
 
+priv fn AnswerTransfer.matches(job: AnswerTransfer, draft: ChatDraft, ticket: str) -> bool {
+    job.route == draft.route && job.bot_scope == draft.bot_scope && job.ticket == ticket
+}
+
 priv fn AnswerTransfer.origin(job: AnswerTransfer, s: State) -> Option<u64> {
     for i in 0..s.drafts.len() {
-        if s.drafts[i].route == job.route && s.drafts[i].question.request.ticket == job.ticket { return .Some(i) }
+        if job.matches(s.drafts[i], s.drafts[i].question.request.ticket) { return .Some(i) }
     }
     .None
 }

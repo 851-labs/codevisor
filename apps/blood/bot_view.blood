@@ -21,7 +21,7 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
             } else if s.reader.reply is .Some(reply) {
                 if !reply.ok || reply.route != bot_target(s) {
                     reader_status(s.colors, "Conversation unavailable", mut v)
-                } else if reply.lines.is_empty() && !reply.following && !pending {
+                } else if reply.lines.is_empty() && !reply.updating() && !pending {
                     reader_status(s.colors, "No messages yet", mut v)
                 } else {
                     let top = bot_header_height(s, reply, v.width())

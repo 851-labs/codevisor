@@ -6,7 +6,7 @@ import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
 import { botMarks } from "./bot-marks.mjs"
 import { BotMedia } from "./bot-media.mjs"
-import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
+import { earlierBotPage, latestBotPage, saveHistory } from "./bot-pages.mjs"
 import { botReadHandler, offerBotRead } from "./bot-read.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { botSectionLabels, botSections } from "./bot-sections.mjs"
@@ -17,7 +17,7 @@ import { botArtwork, choicePortraits, conversationArtwork } from "./mascots.mjs"
 import { validId } from "./records.mjs"
 import { threadReply } from "./thread-reply.mjs"
 
-export function botDirectory(info, get, delivery, readPost, files = false) {
+export function botDirectory(info, get, delivery, readPost, files = false, questions) {
   const artwork = conversationArtwork()
   const media = files ? new BotMedia(get) : undefined
   let editors = new Map()
@@ -75,13 +75,17 @@ export function botDirectory(info, get, delivery, readPost, files = false) {
     return { ...directory, bots, navigation, sections }
   }
 
+  function leave() {
+    currentHome = undefined
+    media?.clear()
+  }
+
   async function load() {
     const current = ++generation
-    media?.clear()
+    leave()
     routes = new Map()
     roster = ""
     rosterDesigns = []
-    currentHome = undefined
     const next = await prepareDirectory(await list(true))
     install(current, next)
     return { route: "@bots", ...next.reply }
@@ -155,8 +159,7 @@ export function botDirectory(info, get, delivery, readPost, files = false) {
     }
     marks.project(next.reply.bots, editors, next.navigation, true)
     rosterDesigns = next.designs
-    currentHome = undefined
-    media?.clear()
+    leave()
     if (lastHistory && !isDeepStrictEqual(lastHistory.owner, routes.get(lastHistory.owner.id)))
       lastHistory = undefined
   }
@@ -212,6 +215,10 @@ export function botDirectory(info, get, delivery, readPost, files = false) {
           verifyEditor(editor)
         )
         Object.assign(reply, state)
+        if (questions) {
+          const active = () => currentHome === home && !home.page && editors.get(id) === editor
+          Object.assign(reply, await questions.offerBot(editor, listing, context, active))
+        }
       }
     }
     if (currentHome !== home) throw new Error("Superseded bot conversation")
@@ -439,6 +446,7 @@ export function botDirectory(info, get, delivery, readPost, files = false) {
 
   return {
     watch,
+    leave,
     media,
     load,
     choices,
@@ -484,10 +492,4 @@ function directoryEditors(routes, previous) {
     else editors.set(id, { route, token: randomUUID(), notice: "bot:" + randomUUID() })
   }
   return editors
-}
-
-function saveHistory(home, history) {
-  home.history = history
-  home.threads = new Set(history.reply.lines.flatMap((line) => (line.thread ? [line.thread] : [])))
-  return history.reply
 }

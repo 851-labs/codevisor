@@ -36,6 +36,19 @@ fn bot_archive_command(s: State, mut items: Vec<CommandChoice>) {
     })
 }
 
+priv fn bot_has_answer(s: State) -> bool {
+    let .Some(i) = s.active_draft else { return false }
+    let d = s.drafts[i]
+    if d.route != s.reader.wanted || d.bot_scope.is_empty() || d.bot_scope != bot_scope(s) { return false }
+    if s.answer is .Some(job) && job.route == d.route && job.bot_scope == d.bot_scope { return true }
+    if d.question.locked { return !d.question.delivered }
+    for choice in d.question.selections {
+        if choice.other || !choice.text.is_empty() { return true }
+        for selected in choice.options { if selected { return true } }
+    }
+    false
+}
+
 priv fn bot_has_draft(s: State) -> bool {
     for i in 0..s.drafts.len() {
         let d = s.drafts[i]
@@ -61,7 +74,8 @@ fn begin_bot_archive(mut s: State, id: str, key: str, mut cmds: ui.Cmds<Msg>) {
 
 fn current_bot_archive(s: State) -> bool {
     let .Some(a) = s.bot_form.archive else { return false }
-    s.menu == .BotEditor && !s.bot_form.failed && bot_archive_target(s) == .Some(a.clone()) && !bot_has_draft(s)
+    s.menu == .BotEditor && !s.bot_form.failed && bot_archive_target(s) == .Some(a.clone()) &&
+        !bot_has_answer(s) && !bot_has_draft(s)
 }
 
 fn confirm_bot_archive(mut s: State) {
@@ -112,7 +126,8 @@ fn bot_archive_view(s: State, a: BotArchive, mut v: ui.View<Msg>) {
                     if b.saving {
                         bot_sheet_text(mut v, "progress", "Updating Bots…", c.secondary_label)
                     } else if !ready {
-                        let text = if b.failed { b.note.clone() } else if bot_has_draft(s) { "Finish sending or clear the draft and attachments first." }
+                        let text = if b.failed { b.note.clone() } else if bot_has_answer(s) { "Finish answering the question first." }
+                            else if bot_has_draft(s) { "Finish sending or clear the draft and attachments first." }
                             else { "This conversation has changed. Refresh Bots to continue." }
                         bot_sheet_text(mut v, "warning", text, c.failure)
                     }

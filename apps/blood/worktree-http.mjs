@@ -51,19 +51,33 @@ export async function readJson(response, limit, exact = false) {
   )
 }
 
-export async function readChat(session, current) {
-  const [navigation, queue, page] = await Promise.all([
+export async function readChat(session, current, scope) {
+  const [navigation, queue, page, bots] = await Promise.all([
     current("navigation"),
     current(session + "/queue"),
-    current(session)
+    current(session),
+    scope === "bot" ? current("bots") : undefined
   ])
-  return { navigation, queue, page }
+  return { navigation, queue, page, ...(scope === "bot" && { bots }) }
 }
 
 export class UnsentPrompt extends Error {}
 
+export function chatReader(record, stop, checkMachine) {
+  return async function checkedChat(id, scope) {
+    stop.signal.throwIfAborted()
+    await checkMachine()
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
+    const get = (path) => read(record.port, path, undefined, signal)
+    const snapshot = await readChat("sessions/" + id, get, scope)
+    await checkMachine()
+    signal.throwIfAborted()
+    return snapshot
+  }
+}
+
 export function worktreeWriter(record, live, stop, checkMachine) {
-  return async function write(method, path, body, validate) {
+  return async function write(method, path, body, validate, scope) {
     if (!live) throw new Error("Read-only worktree")
     stop.signal.throwIfAborted()
     if (typeof path !== "string") throw new Error("Invalid chat action")
@@ -94,14 +108,14 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (validate) {
         if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        if (answer) validate(await read(record.port, answer[1], undefined, signal))
+        if (answer && scope !== "bot")
+          validate(await read(record.port, answer[1], undefined, signal))
         else {
-          const session = mutation?.session ?? path.slice(0, -"/prompt".length)
-          const { navigation, queue, page } = await readChat(session, (target) =>
-            read(record.port, target, undefined, signal)
-          )
-          const result = validate(page, { navigation, queue })
-          if (mutation) requireSyncCheck(result)
+          const session = answer?.[1] ?? mutation?.session ?? path.slice(0, -"/prompt".length)
+          const get = (target) => read(record.port, target, undefined, signal)
+          const { page, ...listing } = await readChat(session, get, scope)
+          const result = validate(page, listing)
+          if (mutation || answer) requireSyncCheck(result)
         }
         signal.throwIfAborted()
       }
