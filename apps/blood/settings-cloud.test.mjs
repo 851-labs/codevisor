@@ -68,6 +68,11 @@ async function fixture(t, mode = "interactive") {
         return { user, providers: ["credential", "github"] }
       case "preferences":
         return { userId: state.user?.id ?? null, blockedPublishers: state.publishers }
+      case "deleteAccount":
+        if (fields.userId !== state.user?.id) return { reason: "checkAccount" }
+        if (state.failure) return { reason: state.failure, private: "internal-user" }
+        state.user = null
+        return { deleted: true, user: null }
       case "signOut":
         if (fields.userId !== state.user?.id) return { ok: false }
         state.user = null
@@ -255,3 +260,78 @@ test(
     assert.deepEqual(mutations(f.server), [install])
   }
 )
+
+test(
+  "a confirmed personal deletion is identity-bound, single use and separate from the machine",
+  installed,
+  async (t) => {
+    const f = await fixture(t)
+    const signed = await f.signIn()
+    const button = signed.groups.at(-1).rows[0].actions[0]
+    assert.equal(button.title, "Delete Account")
+    assert.equal(button.destructive, true)
+    assert.match(button.confirm, /Permanently.*june@example.com/)
+    assert.match(button.confirm, /all your machines/)
+    assert.match(button.confirm, /Local files and chats/)
+    assert.match(button.confirm, /can’t be undone/)
+    const submit = action(signed, button.title)
+    assert.equal(submit.confirmed, true)
+    assert.equal((await f.open(line({ ...submit, confirmed: false }))).ok, false)
+    assert.equal(f.state.user, user)
+    assert.deepEqual(f.calls, ["status", "signIn"])
+    const result = await page(f.open, submit)
+    assert.equal(result.title, "Sign In")
+    assert.match(result.note, /deleted/)
+    assert.equal(result.fields[0].value, "")
+    assert.equal(f.state.user, null)
+    assert.equal((await f.open(line(submit))).ok, false)
+    assert.deepEqual(f.calls, ["status", "signIn", "deleteAccount"])
+    assert.deepEqual(mutations(f.server), [])
+  }
+)
+
+test("reviewing a different page expires the delete account confirmation", installed, async (t) => {
+  const f = await fixture(t)
+  const signed = await f.signIn()
+  const submit = action(signed, "Delete Account")
+  await f.press(signed, "Refresh")
+  assert.equal((await f.open(line(submit))).ok, false)
+  assert.equal(f.state.user, user)
+  assert.equal(f.calls.includes("deleteAccount"), false)
+})
+
+test("a changed account cannot inherit an earlier approval", installed, async (t) => {
+  const f = await fixture(t)
+  const signed = await f.signIn()
+  f.state.user = { id: "other-account" }
+  const result = await f.press(signed, "Delete Account")
+  assert.match(result.note, /No deletion request/)
+  assert.equal(f.state.user.id, "other-account")
+  assert.deepEqual(mutations(f.server), [])
+})
+
+for (const [failure, note] of [
+  ["signInAgain", /Sign out and sign in again/],
+  ["unconfirmed", /couldn’t confirm/],
+  ["cleanupFailed", /deleted.*Keychain/],
+  ["rateLimited", /Too many requests/]
+]) {
+  test(
+    "deletion reports " + failure + " without automatically trying again",
+    installed,
+    async (t) => {
+      const f = await fixture(t)
+      const signed = await f.signIn()
+      f.state.failure = failure
+      const result = await f.press(signed, "Delete Account")
+      assert.match(result.note, note)
+      assert.deepEqual(
+        result.actions.map((button) => button.title),
+        ["Refresh"]
+      )
+      await f.press(result, "Refresh")
+      assert.deepEqual(f.calls, ["status", "signIn", "deleteAccount", "status"])
+      assert.deepEqual(mutations(f.server), [])
+    }
+  )
+}

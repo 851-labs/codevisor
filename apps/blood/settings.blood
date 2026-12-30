@@ -286,7 +286,10 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
     if s.settings.server.flow.writing && !(action is .Close) { return move cmds }
     let previous = s.settings.history.current
     match action {
-        .PanelAction { generation, id, confirmed } => run_panel_button(mut s, generation, id, confirmed)
+        .PanelAction { generation, id, confirmed } => {
+            run_panel_button(mut s, generation, id, confirmed)
+            if s.settings.server.flow.ask is .Some { cmds.focus(panel_confirm_target("cancel")) }
+        }
         .ToggleSubpage { tab, branches } => if tab == previous && tab == .Projects &&
             s.settings.server.connected && !s.settings.server.pending &&
             (s.settings.server.flow.subpage != .Root ||

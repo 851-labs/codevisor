@@ -276,6 +276,26 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return @{@"ok": @YES};
 }
 
+- (NSDictionary *)deleteAccount:(NSDictionary *)fields record:(NSDictionary *)record {
+    if (fields.count != 1 || ![record[@"userId"] isEqual:fields[@"userId"]] || !SessionToken(record[@"token"]))
+        return Failure();
+    NSString *token = record[@"token"];
+    BloodCloudReply *session = [self send:@"session" body:nil token:token];
+    if (session.status == 429) return @{@"reason": @"rateLimited"};
+    if (session.status != 200 || ![User(session.payload)[@"id"] isEqual:record[@"userId"]] ||
+        ![self unchanged:record]) return @{@"reason": @"checkAccount"};
+    BloodCloudReply *reply = [self send:@"deleteAccount" body:@{} token:token];
+    if (![self unchanged:record]) return @{@"reason": @"unconfirmed"};
+    if (reply.status == 429) return @{@"reason": @"rateLimited"};
+    NSDictionary *body = [reply.payload isKindOfClass:NSDictionary.class] ? reply.payload : nil;
+    if (reply.status == 401 || (reply.status == 400 && [body[@"code"] isEqual:@"SESSION_EXPIRED"]))
+        return @{@"reason": @"signInAgain"};
+    if (!(reply.status == 204 || (Success(reply.status) && body[@"success"] == (__bridge id)kCFBooleanTrue &&
+          [body[@"message"] isEqual:@"User deleted"]))) return @{@"reason": @"unconfirmed"};
+    if (![_identity clear:NULL]) return @{@"reason": @"cleanupFailed"};
+    return @{@"deleted": @YES, @"user": NSNull.null};
+}
+
 - (NSDictionary *)perform:(NSString *)operation fields:(NSDictionary *)fields {
     if (!Text(operation, 32) || ![fields isKindOfClass:NSDictionary.class]) return Failure();
     @synchronized (BloodCloudAccount.class) {
@@ -294,6 +314,7 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
             return @{@"userId": NSNull.null, @"blockedPublishers": @[]};
         if ([operation isEqual:@"preferences"] || [operation isEqual:@"consent"])
             return [self pluginRequest:operation fields:fields record:record];
+        if ([operation isEqual:@"deleteAccount"]) return [self deleteAccount:fields record:record];
         if ([operation isEqual:@"signOut"]) {
             if (!record) return SignedOut();
             if (fields.count != 1 || ![record[@"userId"] isEqual:fields[@"userId"]]) return Failure();

@@ -1,5 +1,12 @@
 namespace codevisor
 
+fn form_target(id: ui.Id) -> ui.Id { id }
+
+fn destructive_button(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, mut v: ui.View<Msg>) {
+    let palette = Palette { label: colors.failure, ..colors }
+    form_button(palette, key, title, width, action, mut v)
+}
+
 priv fn preference_status(settings: SettingsState, fixed: bool, mut v: ui.View<Msg>) {
     if settings.locked || fixed { v.describe(ui.DISABLED, "") }
     else if settings.write is .Some { v.describe(ui.READ_ONLY, "Saving…") }

@@ -59,6 +59,7 @@ function cloudTests(scratch) {
     ["CloudRequestsTests", ["CloudRequests.m", "CloudRequestsTests.m"]],
     ["CloudProviderTests", ["CloudAccount.m", "CloudProviderTests.m"]],
     ["CloudDeviceTests", ["CloudAccount.m", "CloudDeviceTests.m"]],
+    ["CloudDeletionTests", ["CloudAccount.m", "CloudDeletionTests.m"]],
     ["CloudBrowserTests", ["CloudBrowserTests.m"]],
     ["CloudAccountTests", ["CloudAccount.m", "CloudAccountTests.m"]]
   ]) {

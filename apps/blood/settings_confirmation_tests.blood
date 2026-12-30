@@ -1,0 +1,54 @@
+namespace codevisor
+
+priv fn cloud_deletion() -> State {
+    let s = State {}
+    s.settings.history.current = .Account
+    s.settings.server.connected = true
+    s.settings.server.target = .Account
+    s.navigation.settings_write = true
+    let action = PageButton { id: 45, title: "Delete Account", confirm: "Delete all Cloud data?", writing: true, destructive: true }
+    let page = SettingsPanel { tab: "account", title: "Codevisor Cloud", token: "owned", actions: [action] }
+    install_settings_panel(mut s.settings, page)
+    move s
+}
+
+priv fn open_deletion(mut s: State, mut scene: ui.Scene<Msg>) {
+    settings_nav_render(s, mut scene)
+    let generation = s.settings.server.flow.generation
+    let page = settings_detail().child("scroll").child("form").child("panel-${generation}")
+    let id = form_target(page.child("actions").child("item-45"))
+    assert scene.a11y.speak(id).contains("Delete Account")
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    assert s.settings.server.flow.ask is .Some
+    assert scene.focused() == panel_confirm_target("cancel")
+    assert !profile_queued(s)
+}
+
+test "Destructive settings confirmation starts on Cancel and Return cannot approve by default" {
+    let s = cloud_deletion()
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    open_deletion(mut s, mut scene)
+    settings_nav_input(mut s, mut scene, .Key { key: .Enter })
+    assert s.settings.server.flow.ask is .None && !profile_queued(s)
+    open_deletion(mut s, mut scene)
+    settings_nav_input(mut s, mut scene, .Key { key: .Escape })
+    assert s.settings.server.flow.ask is .None && !profile_queued(s)
+}
+
+test "Destructive settings confirmation requires a deliberate tab and exactly one activation" {
+    let s = cloud_deletion()
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    open_deletion(mut s, mut scene)
+    settings_nav_input(mut s, mut scene, .Key { key: .Tab })
+    let id = panel_confirm_target("continue")
+    assert scene.focused() == id
+    assert scene.a11y.speak(id).contains("Delete Account")
+    settings_nav_input(mut s, mut scene, .Key { key: .Enter })
+    assert s.settings.server.flow.writing && profile_queued(s)
+    let request = s.settings.server.flow.request.clone()
+    assert request.contains("owned")
+    settings_nav_input(mut s, mut scene, .Activate { id })
+    let _ = settings_on(mut s, .Settings { action: .Tab { tab: .Skills } }, ui.Cmds.new<Msg>())
+    assert s.settings.history.current == .Account
+    assert s.settings.server.flow.request == request
+}

@@ -70,7 +70,11 @@ function account(flow, { user, providers: linked }) {
       : []
   return {
     title: "Codevisor Cloud",
-    groups: [{ title: "Signed In", rows: [identity] }, connections(linked)],
+    groups: [
+      { title: "Signed In", rows: [identity] },
+      connections(linked),
+      deletion(flow, user, email || name)
+    ],
     actions: [
       { title: "Refresh", run: flow.reload },
       ...more,
@@ -82,6 +86,58 @@ function account(flow, { user, providers: linked }) {
         change: () => signOut(flow, user.id)
       }
     ],
+    back: flow.back
+  }
+}
+
+function deletion(flow, user, label) {
+  const target = label ? "the Cloud account for " + label : "this Cloud account"
+  return {
+    title: "Delete Account",
+    rows: [
+      {
+        title: "Delete Cloud Account",
+        detail: "Local files and chats will stay on your machines.",
+        actions: [
+          {
+            title: "Delete Account",
+            destructive: true,
+            confirm:
+              "Permanently delete " +
+              target +
+              "? This disconnects all your machines and deletes your Cloud data. Local files and chats stay on your machines. This can’t be undone.",
+            change: () => removeAccount(flow, user.id)
+          }
+        ]
+      }
+    ]
+  }
+}
+
+async function removeAccount(flow, userId) {
+  const result = await flow.send("deleteAccount", { userId })
+  const deleted = result?.deleted === true && result.user === null
+  if (deleted) return signIn(flow, "", "Your Cloud account has been deleted.")
+  let note =
+    "Blood couldn’t confirm whether your account was deleted. Check your account before trying again."
+  switch (result?.reason) {
+    case "signInAgain":
+      note = "Sign out and sign in again before deleting your Cloud account."
+      break
+    case "checkAccount":
+      note = "Blood couldn’t verify the signed-in account. No deletion request was sent."
+      break
+    case "cleanupFailed":
+      note =
+        "Your Cloud account was deleted, but Blood couldn’t remove the old sign-in from Keychain. Check Keychain access and refresh."
+      break
+    default:
+      note = issue(result, note)
+  }
+  return {
+    title: "Codevisor Cloud",
+    note,
+    actions: [{ title: "Refresh", run: flow.reload }],
     back: flow.back
   }
 }
