@@ -1,0 +1,149 @@
+namespace codevisor
+
+priv fn TerminalTest.console_tick(mut t: TerminalTest, now: u64 = 1, visible: bool = true) -> bool needs { HtmlHost } {
+    let buffer = std.buf.filled<u8>(64, 0u8)
+    let out = std.buf.slice_mut<u8>(mut buffer, 0, 64)
+    let changed = console_step(mut t.app.state, t.requests, t.replies, now, visible, 0, mut out)
+    if changed { t.app.scene.invalidate(); t.app.redraw() }
+    changed
+}
+
+priv fn TerminalTest.activate(mut t: TerminalTest) needs { HtmlHost } {
+    t.app.state.console.enabled = true
+    t.app.scene.invalidate()
+    t.app.redraw()
+    assert !t.console_tick(0, false)
+    assert t.requests.try_recv() is .Err
+    assert !t.console_tick()
+    assert t.requests.try_recv() is .Ok(q) && q == "@terminal-live:{\"action\":\"open\",\"tab\":\"terminal:sh\",\"visit\":1,\"serial\":1,\"key\":\"\",\"cols\":80,\"rows\":24,\"focused\":false,\"input\":\"\"}"
+    assert t.app.state.terminal.pending == CONSOLE_ROUTE
+    assert !idle_reader(t.app.state)
+    assert !t.console_tick()
+    assert t.requests.try_recv() is .Err
+}
+
+priv fn TerminalTest.answer_console(mut t: TerminalTest, serial: u64 = 1, status: str = "ready",
+    visit: u64 = 1, key: str = "unique", data: str = "", more: bool = false) {
+    let frame = ConsoleReply { visit, serial, key: key.clone(), status: status.clone(), data: data.clone(), more }
+    assert t.replies.try_send(Reply { route: CONSOLE_ROUTE, ok: true, console: .Some(move frame) }) is .Ok
+}
+
+test "terminal console opens only for an authorized selected terminal" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.activate()
+        assert t.app.scene.surface(CONSOLE_SLOT) is .None
+        t.answer_console()
+        assert t.console_tick()
+        assert idle_reader(t.app.state)
+        assert t.app.scene.surface(CONSOLE_SLOT) is .Some(slot) && slot.visible && slot.rect.w > 300.0 && slot.rect.h > 300.0
+        assert console_current(t.app.state)
+        t.app.state.console.attached = true
+        assert !t.console_tick(120)
+        assert t.requests.try_recv() is .Err
+        assert !t.console_tick(121)
+        assert t.requests.try_recv() is .Ok(q) && q.contains("\"action\":\"poll\"") && q.contains("\"key\":\"unique\"") && q.contains("\"serial\":2")
+        t.answer_console(2, "exited")
+        assert t.console_tick(124)
+        assert t.app.scene.surface(CONSOLE_SLOT) is .Some
+        assert !t.console_tick(9999)
+        assert t.requests.try_recv() is .Err
+    }
+}
+
+test "terminal console never connects during read-only and unverified visits" {
+    provide { HtmlHost } {
+        let t = terminal_scene("read-only")
+        defer close_terminal_test(move t)
+        t.app.state.console.enabled = true
+        assert !console_wanted(t.app.state) && !t.console_tick()
+        t.app.state.navigation.connection = "interactive"
+        t.app.state.navigation.workspaces[0].tabs[0].terminal_access = false
+        assert !console_wanted(t.app.state) && !t.console_tick()
+        t.app.state.navigation.workspaces[0].tabs[0].terminal_access = true
+        t.app.state.navigation.workspaces[0].archived = true
+        assert !console_wanted(t.app.state) && !t.console_tick()
+        assert t.requests.try_recv() is .Err
+    }
+}
+
+test "terminal console closes a late stream before another visit to the same pane" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.activate()
+        request(mut t.app.state)
+        assert !console_current(t.app.state)
+        t.answer_console(1, "ready", 1, "unique", "AQAAAAF4")
+        assert t.console_tick()
+        assert t.app.scene.surface(CONSOLE_SLOT) is .None
+        assert !t.console_tick()
+        assert t.requests.try_recv() is .Ok(id) && id.contains("\"action\":\"close\"") && id.contains("\"visit\":1")
+        t.answer_console(2, "closed")
+        assert t.console_tick()
+        assert t.app.state.console.data.is_empty() && t.app.state.console.key.is_empty()
+        assert !t.console_tick()
+        assert t.requests.try_recv() is .Ok(next) && next.contains("\"action\":\"open\"") && next.contains("\"visit\":2")
+        t.answer_console(1, "ready", 1)
+        assert t.console_tick()
+        assert t.app.state.console.status == "failed"
+        assert t.app.scene.surface(CONSOLE_SLOT) is .None
+    }
+}
+
+test "terminal console holds output until presentation and rejects a foreign key" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.activate()
+        t.answer_console(1, "ready", 1, "unique", "AQAAAAF4", true)
+        assert t.console_tick()
+        t.app.state.console.attached = true
+        assert !t.console_tick(300)
+        assert t.requests.try_recv() is .Err
+        assert t.app.state.console.data == "AQAAAAF4"
+        t.app.state.console.data = ""
+        assert !t.console_tick(301)
+        assert t.requests.try_recv() is .Ok(q) && q.contains("\"action\":\"poll\"")
+        t.answer_console(2, "ready", 1, "foreign", "AQAAAAF5")
+        assert t.console_tick(302)
+        assert t.app.state.console.data.is_empty()
+        assert t.app.state.console.status == "failed"
+        assert t.app.scene.surface(CONSOLE_SLOT) is .None
+    }
+}
+
+test "terminal console never repeats input after a lost receipt and allows explicit reconnect" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.activate()
+        t.answer_console()
+        assert t.console_tick()
+        assert !console_dispatch(mut t.app.state, t.requests, "poll", true, "YWJj")
+        assert t.app.state.terminal.pending == CONSOLE_ROUTE
+        assert t.requests.try_recv() is .Ok(id) && id.contains("\"input\":\"YWJj\"") && id.contains("\"focused\":true")
+        assert t.replies.try_send(Reply { route: CONSOLE_ROUTE, ok: false }) is .Ok
+        assert t.console_tick()
+        assert t.app.state.console.status == "unconfirmed"
+        assert !t.console_tick(10000) && t.requests.try_recv() is .Err
+        t.click(center_id().child("console").child("status").child("reconnect"))
+        assert !t.console_tick(10001)
+        assert t.requests.try_recv() is .Ok(q) && q.contains("\"visit\":2") && q.contains("\"input\":\"\"") && !q.contains("unique")
+    }
+}
+
+test "terminal console offers the text viewer after an attach failure" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.activate()
+        assert t.replies.try_send(Reply { route: CONSOLE_ROUTE, ok: false }) is .Ok
+        assert t.console_tick()
+        t.click(center_id().child("console").child("status").child("open"))
+        assert t.app.state.terminal.open && !console_wanted(t.app.state)
+        assert !t.console_tick()
+        assert t.requests.try_recv() is .Ok(q) && q == "@terminal:sh"
+    }
+}

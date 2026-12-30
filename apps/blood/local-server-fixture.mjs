@@ -122,5 +122,5 @@ export async function localServer(t, { rename, routes = {}, uploadKind } = {}) {
   const record = JSON.stringify({ port: server.address().port, pid: process.pid, bootId })
   for (const name of ["server-port.json", "server-startup.json"])
     await writeFile(join(folder, name), record)
-  return { root, files, prompts, detail, pages, requests }
+  return { root, files, prompts, detail, pages, requests, listener: server }
 }

@@ -95,3 +95,18 @@ function canonicalPutTarget(input, url, prefix) {
     input === prefix + "fs/document?" + new URLSearchParams({ path })
   )
 }
+
+const socketPath =
+  /^ws:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/v1\/terminals\/[A-Za-z0-9_-]{1,128}\/socket\?protocol=2&lastOutputSeq=(0|[1-9]\d{0,15})$/
+
+export function terminalEndpoint(url) {
+  const exact = typeof url === "string" && socketPath.exec(url)
+  if (
+    !exact ||
+    Number(exact[1]) > 65535 ||
+    !Number.isSafeInteger(Number(exact[2])) ||
+    new URL(url).href !== url
+  )
+    throw new Error("Unsupported terminal endpoint")
+  return url
+}

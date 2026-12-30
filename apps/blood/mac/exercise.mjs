@@ -8,6 +8,7 @@ import { crc32, deflateSync } from "node:zlib"
 import { mirrorTranscript, sessionId } from "../delivery-fixture.mjs"
 import { documentServer } from "../save-document-fixture.mjs"
 import { exerciseSettings } from "./exercise-settings.mjs"
+import { terminalProbe } from "./exercise-terminal.mjs"
 
 const text = "Check the color palette."
 const name = "Color palette.png"
@@ -36,7 +37,7 @@ export async function exerciseHelper(path) {
     checkSmoke(helper, env, requests)
 
     const photo = await createPhoto(root)
-    const fixture = { ...server, routes, photo }
+    const fixture = { ...server, routes, photo, terminal: terminalProbe(server, routes, after) }
     await run(helper, env, "read-only", fixture)
     checkNoWrites(fixture)
     await run(helper, env, "interactive", fixture)
@@ -174,6 +175,7 @@ async function exerciseSession(stdin, reader, mode, fixture) {
   await exerciseDocument(request, mode, fixture)
   assert.equal(navigation.settings_write === true, mode === "interactive")
   await exerciseSettings(request, mode, fixture)
+  await fixture.terminal(request, mode)
 }
 
 async function exerciseDocument(request, mode, { path, tab, puts }) {
@@ -375,7 +377,8 @@ function checkRequests({ files, prompts, requests, path }) {
       "POST /v1/files?name=" + encodeURIComponent(name),
       "POST /v1/sessions/" + sessionId + "/prompt",
       "PUT /v1/fs/document?" + new URLSearchParams({ path }),
-      "PUT /v1/skills/review"
+      "PUT /v1/skills/review",
+      "POST /v1/terminals"
     ]
   )
   assert.deepEqual(

@@ -21,6 +21,26 @@ static NSWindow *previewWindow(uint64_t host) {
     return (__bridge NSWindow *)blood_mac_nswindow(host);
 }
 
+BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event) {
+    NSEventModifierFlags flags = event.modifierFlags;
+    unsigned mods = ((flags & NSEventModifierFlagCommand) ? 1 : 0) |
+        ((flags & NSEventModifierFlagShift) ? 2 : 0) |
+        ((flags & NSEventModifierFlagOption) ? 4 : 0) |
+        ((flags & NSEventModifierFlagControl) ? 8 : 0);
+    if (!mods) return NO;
+    NSString *text = [event charactersByApplyingModifiers:0].lowercaseString;
+    if (text.length != 1) return NO;
+    unichar key = [text characterAtIndex:0];
+    BOOL arrow = key >= NSUpArrowFunctionKey && key <= NSRightArrowFunctionKey;
+    BOOL forward = (mods == 1 && [@"wfkgbtn123456789[]d,s" containsString:text]) ||
+        (mods == 3 && [@"ag[]dst" containsString:text]) ||
+        (mods == 5 && (arrow || [@"bf[]" containsString:text])) ||
+        (mods == 8 && key == 'g') || ((mods == 8 || mods == 10) && key == '\t');
+    if (!forward) return NO;
+    blood_ui_post_event(host, 7, mods, key, event.keyCode);
+    return YES;
+}
+
 @interface CodevisorPreviewView : WKWebView
 @property(nonatomic) uint64_t host;
 @property(nonatomic, weak) NSResponder *previous;
@@ -38,23 +58,8 @@ static NSWindow *previewWindow(uint64_t host) {
 
 - (BOOL)forwardShortcut:(NSEvent *)event {
     if (!self.host || self.hiddenOrHasHiddenAncestor || event.window != self.window) return NO;
-    NSEventModifierFlags flags = event.modifierFlags;
-    unsigned mods = ((flags & NSEventModifierFlagCommand) ? 1 : 0) |
-        ((flags & NSEventModifierFlagShift) ? 2 : 0) |
-        ((flags & NSEventModifierFlagOption) ? 4 : 0) |
-        ((flags & NSEventModifierFlagControl) ? 8 : 0);
-    if (!mods) return NO;
-    NSString *text = [event charactersByApplyingModifiers:0].lowercaseString;
-    if (text.length != 1) return NO;
-    unichar key = [text characterAtIndex:0];
-    BOOL arrow = key >= NSUpArrowFunctionKey && key <= NSRightArrowFunctionKey;
-    BOOL forward = (mods == 1 && [@"wfkgbtn123456789[]d,s" containsString:text]) ||
-        (mods == 3 && [@"ag[]ds" containsString:text]) ||
-        (mods == 5 && (arrow || [@"bf[]" containsString:text])) ||
-        (mods == 8 && key == 'g') || ((mods == 8 || mods == 10) && key == '\t');
-    if (!forward) return NO;
+    if (!CodevisorPostPaneShortcut(self.host, event)) return NO;
     [self relinquishFocus];
-    blood_ui_post_event(self.host, 7, mods, key, event.keyCode);
     return YES;
 }
 

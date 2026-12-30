@@ -26,14 +26,15 @@ const maxBytes = 256 * 1024
 const unsafeMode = 0o7133
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
-export function standaloneNotices({ repo, license, modules }) {
+export function standaloneNotices({ repo, license, modules, terminal = false }) {
   const root = absolutePath(repo)
-  const clipper = linkedClipper(root, modules)
+  const { clipper, ws } = linkedModules(root, modules, terminal)
   const sections = [
     "Additional notices for Codevisor Blood on macOS",
     `Node.js ${nodeVersion} (darwin-arm64)`,
     nodeLicense(license),
     ...clipperNotices(clipper),
+    ...ws,
     ...artworkNotices(realpathSync(root))
   ]
   return "\n\n" + sections.join("\n\n") + "\n"
@@ -49,16 +50,49 @@ function nodeLicense(license) {
   return pinnedText(path, nodeDigest)
 }
 
-function linkedClipper(root, modules) {
+const wsDir = "node_modules/.bun/ws@8.18.3/node_modules/ws"
+const wsSources = "b1bc65f099902c6bf3191763c622b42038ef1ecdb4637affa222f1a36364e80b"
+const wsLicense = "2b29dcfe0d6471f7e8c92c5fb38c9f93edee10330937055440192f1832b1ecef"
+
+function socketNotices(root, files) {
+  const base = join(realpathSync(root), wsDir)
+  if (
+    files.length !== 10 ||
+    realpathSync(base) !== base ||
+    realpathSync(join(base, "lib")) !== join(base, "lib")
+  )
+    throw new Error("Unexpected WebSocket dependencies")
+  const signature = crypto.createHash("sha256")
+  for (const name of files.toSorted()) {
+    const file = basename(name)
+    signature
+      .update(file)
+      .update("\0")
+      .update(readText(join(base, "lib", file)))
+      .update("\0")
+  }
+  if (signature.digest("hex") !== wsSources) throw new Error("Unexpected WebSocket source")
+  return [
+    "ws 8.18.3 (https://github.com/websockets/ws)",
+    pinnedText(join(base, "LICENSE"), wsLicense)
+  ]
+}
+
+function linkedModules(root, modules, terminal) {
   const list = Array.isArray(modules) || modules instanceof Set
   if (!list) throw new Error("Expected linked esbuild input paths")
 
   const client = relative(root, dirname(import.meta.dirname))
   const packages = new Set()
+  const sockets = []
   for (const input of modules) {
     const name = inputName(root, input)
     if (firstParty(name, client)) continue
     const folder = dirname(name)
+    if (terminal && folder === wsDir + "/lib") {
+      sockets.push(name)
+      continue
+    }
     const known = clipperFolders.has(folder) && basename(name) === "clipper.js"
     if (!known) throw new Error(`Unreviewed linked module: ${name}`)
     packages.add(realpathSync(join(root, folder)))
@@ -68,7 +102,7 @@ function linkedClipper(root, modules) {
   const [folder] = packages
   if (!clipperFolders.has(relative(realpathSync(root), folder)))
     throw new Error("Unexpected clipper-lib destination")
-  return folder
+  return { clipper: folder, ws: terminal ? socketNotices(root, sockets) : [] }
 }
 
 function firstParty(name, client) {

@@ -23,7 +23,13 @@ export function verifyLocalApp(contents, env, root = process.cwd()) {
   const notices = readFileSync(join(resources, "ThirdPartyNotices.txt"), "utf8")
   if (
     !notices.includes("Additional notices for Codevisor Blood on macOS") ||
-    !notices.includes("Node.js v26.15.1 (darwin-arm64)")
+    !notices.includes("Node.js v26.15.1 (darwin-arm64)") ||
+    !notices.includes("ws 8.18.3 (https://github.com/websockets/ws)") ||
+    !notices.includes("GhosttyKit (Ghostty b40acce58dcf") ||
+    !notices.includes("Copyright (c) 2026 @Lakr233") ||
+    !notices.includes("JetBrains Mono Project Authors") ||
+    !notices.includes("Nerd Fonts Symbols") ||
+    !notices.includes("Oniguruma LICENSE")
   )
     throw new Error("Missing local reader notices")
   for (const [name, kind] of images) verifyMacCode(readFileSync(join(contents, name)), kind)

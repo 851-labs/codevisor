@@ -5,6 +5,7 @@ import { checkoutIdentity } from "./delivery-rules.mjs"
 import { localCheckout } from "./documents.mjs"
 import { validId } from "./records.mjs"
 import { parseTerminalInput, sendTerminalInput } from "./terminal-line.mjs"
+import { liveTerminal } from "./terminal-live.mjs"
 import { terminalStart } from "./terminal-start.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
@@ -54,7 +55,7 @@ function terminalOwners(info, navigation, workspaces, target) {
       if (tab.kind !== "terminal" || (target && tab.id !== target)) continue
       const pane = panes.get(tab.id.slice("terminal:".length))
       if (!pane?.createdAt || pane.workspaceId !== root.id || pane.paneType !== "terminal") continue
-      const sessionId = pane.resourceId ?? pane.id
+      const sessionId = pane.resourceId ?? (uuid.test(pane.id) ? pane.id.toUpperCase() : pane.id)
       if (!terminalKey(sessionId) || sessions.get(sessionId.toLowerCase()) !== pane) continue
       if (pane.serverId != null && pane.serverId !== info.id) continue
       const paired = sessionId.includes(":")
@@ -166,6 +167,7 @@ export function terminalScreens(context, get, write, connection) {
       await write("POST", "terminals", { sessionId, cwd, cols: 80, rows: 24, attachOnly: true })
     )
   }
+  const live = liveTerminal(connection, owners, verify, attach)
   const screen = (terminal) =>
     get("terminals/" + terminal + "/screen?format=text").then(terminalScreen)
 
@@ -193,6 +195,10 @@ export function terminalScreens(context, get, write, connection) {
     return { route, ok: reason === "sent", reason }
   }
   return async (route) => {
+    if (route.startsWith("@terminal-live:")) {
+      offer = undefined
+      return live(route)
+    }
     if (route.startsWith("@terminal-plan:") || route.startsWith("@terminal-create:")) {
       offer = undefined
       return start(route)

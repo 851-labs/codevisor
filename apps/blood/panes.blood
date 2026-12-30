@@ -66,6 +66,7 @@ fn chat_icon(tab: Tab, s: State, mut v: ui.View<Msg>, selected: Option<bool>) {
 
 fn pane_details(tab: Tab, s: State, available: f32, mut v: ui.View<Msg>) {
     if tab.kind == "browser" && browser_open(s) { v.surface("browser", BROWSER_SLOT, .Fill, .Fill); return }
+    if tab.kind == "terminal" && console_wanted(s) && tab.id == terminal_id(s) { console_view(s, mut v); return }
     if tab.kind == "terminal" && s.terminal.open { terminal_view(s, available, mut v); return }
     v.col("details", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
         tab_icon(tab, s, mut v)

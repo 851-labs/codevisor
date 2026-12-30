@@ -110,3 +110,30 @@ test("Mac preview and installed app share Giftapfel controls and isolate the loc
   )
   assert.match(data(installed, "package.blood"), /codevisor\.installed\.main/)
 })
+
+test("only Ghostty-enabled Mac stages link the live terminal", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "blood-terminal-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const header = join(root, "mac/kit/terminal_surface.h")
+  for (const installed of [false, true]) {
+    const output = join(dir, installed ? "installed" : "development")
+    appSources(root, output, installed, { header })
+    const text = data(output, "package.blood")
+    const mac = text.split("macos: Link {")[1].split("linux: Link {")[0]
+    assert.match(mac, /"codevisor_ghostty"/)
+    assert.equal(mac.split('"Security"').length, 2)
+    assert.ok(!mac.includes('"terminal_stub.c"'))
+    assert.equal(data(output, "ghostty.h"), readFileSync(header, "utf8"))
+    assert.equal(text.split("linux: Link {")[1], source.split("linux: Link {")[1])
+    for (const part of ["host", "keyboard", "ghostty", "surface"]) {
+      const file = "terminal_" + part + ".m"
+      assert.match(mac, new RegExp(file))
+      assert.equal(data(output, file), data(join(root, "mac/kit"), file))
+    }
+    appSources(root, output, installed)
+    assert.ok(!existsSync(join(output, "ghostty.h")))
+    assert.ok(!existsSync(join(output, "terminal_host.m")))
+    assert.ok(!data(output, "package.blood").includes("codevisor_ghostty"))
+    assert.equal(data(output, "terminal_stub.c"), data(root, "terminal_stub.c"))
+  }
+})

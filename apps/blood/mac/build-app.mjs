@@ -9,6 +9,7 @@ import { buildPlan } from "../dev-build.mjs"
 import { syntaxNotices } from "../syntax/grammars.mjs"
 import { appSources } from "./app-source.mjs"
 import { buildReader } from "./build-reader.mjs"
+import { ghosttyKit, ghosttyNotices } from "./ghostty.mjs"
 import { workspace, fetchKit, kitNotices } from "./giftapfel.mjs"
 import { testHost } from "./host-tests.mjs"
 
@@ -18,10 +19,11 @@ const product = "Codevisor Blood"
 
 async function compile(tool, binary, dev) {
   const cwd = workspace(tool, "installed")
-  appSources(root, cwd)
+  const terminal = ghosttyKit(repo)
+  appSources(root, cwd, true, terminal)
   fetchKit(tool, cwd)
   const libraries = await buildSyntax(join(repo, "tmp/blood/app"), tool)
-  const env = nativeBuildEnv(libraries, {
+  const env = nativeBuildEnv([...libraries, terminal.dir], {
     ...process.env,
     BLOOD_TOOLCHAIN: "local",
     MACOSX_DEPLOYMENT_TARGET: "15.0"
@@ -43,7 +45,8 @@ function resources(contents, sdk, reader, kit) {
       syntaxNotices(),
       readFileSync(join(root, "syntax-credits.txt")),
       Buffer.from("\n" + reader),
-      kit
+      kit,
+      ghosttyNotices()
     ])
   }
   for (const [file, bytes] of Object.entries(files))
