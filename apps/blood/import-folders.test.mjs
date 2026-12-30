@@ -8,6 +8,7 @@ import { test } from "node:test"
 import { canImportFolders, listImportFolder, recycle } from "./recycle.mjs"
 
 const native = { skip: process.platform !== "darwin" || !canImportFolders }
+const compare = (left, right) => Buffer.compare(left, right)
 
 async function fixture(t) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "blood-folders-"))
@@ -38,10 +39,10 @@ test(
     await rename(path, join(root, "moved"))
     await symlink(root, path)
 
-    const expected = names.map((name) => Buffer.from(name)).toSorted(Buffer.compare)
+    const expected = names.map((name) => Buffer.from(name)).toSorted(compare)
     for (let i = 0; i < 2; i++) {
       const bytes = await listImportFolder(folder.fd)
-      assert.deepEqual(bytes.toSorted(Buffer.compare), expected)
+      assert.deepEqual(bytes.toSorted(compare), expected)
     }
     assert.ok((await folder.stat()).isDirectory())
   }
