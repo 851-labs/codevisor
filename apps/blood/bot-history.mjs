@@ -15,6 +15,7 @@ export function botRows(route, page) {
   return page.messages
     .toSorted((a, b) => a.sequence - b.sequence)
     .map((message) => ({
+      source: message,
       sequence: message.sequence,
       createdAt: message.createdAt,
       ...botRowContent(message)

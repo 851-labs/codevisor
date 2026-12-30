@@ -7,6 +7,7 @@ struct ChatTransfer {
     phase: ChatStage = .Idle
     key: str = ""
     generation: u64 = 0
+    bot_scope: str = ""
     name: str = ""
     save: bool = false
     path: str = ""
@@ -29,17 +30,23 @@ fn ChatTransfer.busy(job: ChatTransfer) -> bool {
 }
 
 fn live_document(s: State, generation: u64, key: str) -> Option<ChatFile> {
-    if s.bots || s.demonstration || s.generation != generation || !picture_key(key) { return .None }
-    let reader = s.reader
-    if reader.superseded || reader.wanted.is_empty() { return .None }
-    let .Some(page) = reader.reply else { return .None }
-    if !page.ok || page.route != reader.wanted || page.archived || !page.bot_scope.is_empty() { return .None }
+    if s.demonstration || s.generation != generation || !picture_key(key) { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if !current_chat_media(s, page) { return .None }
+    let job = s.transfers.chat
+    if job.generation == generation && job.key == key && job.bot_scope != page.bot_scope { return .None }
+
     let found = Option<ChatFile>.None
     for line in page.lines {
-        if !picture_key(line.message) || line.notice || line.streaming || (!line.user && !answer_files(line)) { continue }
-        for file in line.files {
+        if line.notice || line.streaming || !chat_media_line(line, s.bots) { continue }
+        if !s.bots && !picture_key(line.message) { continue }
+        for i in 0..line.files.len() {
+            let file = line.files[i]
             if file.transfer != key { continue }
-            if found is .Some || file.image || file.name.is_empty() || !picture_key(file.id) { return .None }
+            if found is .Some || file.image || file.name.is_empty() { return .None }
+            if s.bots {
+                if !bot_media_slot(file, i) { return .None }
+            } else if !picture_key(file.id) { return .None }
             found = .Some(file.clone())
         }
     }
@@ -62,7 +69,8 @@ fn chat_file_command(mut s: State, generation: u64, move key: str, action: ChatF
         if current.busy() || (!save && (!file.quick_look || !chat_preview_supported())) { return }
         s.transfers.notice = ""
         let phase: ChatStage = if save { .Choose } else { .Start }
-        s.transfers.chat = ChatTransfer { phase, key: move key, generation, save, name: file.name.clone() }
+        let scope = bot_media_scope(s).to_owned()
+        s.transfers.chat = ChatTransfer { phase, key: move key, generation, bot_scope: move scope, save, name: file.name.clone() }
     }
     cmds.after(std.time.millis(16), .Poll)
 }

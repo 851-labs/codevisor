@@ -1,0 +1,457 @@
+namespace codevisor
+
+priv const BOT_PHOTO: str = "69a7f294-2b45-4c66-b9cd-4010b7186327"
+priv const BOT_CLIP: str = "015711ba-aca4-4238-822e-0875b495aae5"
+priv const BOT_DOC: str = "b7e201bb-02ca-4016-a879-59d0a78f6148"
+priv const BOT_ZIP: str = "3698a757-d2f8-43ac-b93f-5803fd90d098"
+priv const BOT_RECEIPT: str = "d50835f3-cc76-4800-84b2-410efe4b1956"
+
+priv fn bot_media_reply(user: bool, scope: str = "scope") -> Reply {
+    let files: Vec<ChatFile> = [
+        ChatFile { id: "file-0", name: "Garden.png", image: true, preview: BOT_PHOTO },
+        ChatFile { id: "file-1", name: "Walk.mp4", image: false, preview: BOT_CLIP, transfer: BOT_CLIP,
+            video_format: 1, video_size: 3 },
+        ChatFile { id: "file-2", name: "Plan.csv", image: false, transfer: BOT_DOC, quick_look: true },
+        ChatFile { id: "file-3", name: "Maps.zip", image: false, transfer: BOT_ZIP }
+    ]
+    let line = Line { user, text: "", message: "message-17", bot_sequence: 17, files: move files }
+    Reply { route: "bot:a", ok: true, bot_scope: scope.clone(), lines: [move line] }
+}
+
+priv fn bot_media_state(user: bool, browse: bool = false) -> State {
+    let s = slim_test_state()
+    s.navigation.connection = if browse { "read-only" } else { "interactive" }
+    s.navigation.can_markup = true
+    s.reader.reply = .Some(bot_media_reply(user))
+    s.lightbox.video_enabled = true
+    move s
+}
+
+priv fn bot_media_app(move s: State) -> SidebarTest {
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn bot_file_id(slot: u64) -> ui.Id {
+    history_id("bot:a").index(0).child("message").child("file-${slot}")
+}
+
+priv fn bot_pixels_sample() -> PictureData {
+    PictureData { width: 1, height: 1, pixels: [21u8, 39u8, 81u8, 255u8] }
+}
+
+test "bot home thumbnails and video open by keyboard for either sender in both modes" {
+    for user in [false, true] {
+        for browse in [false, true] {
+            let s = bot_media_state(user, browse)
+            let tile = ChatThumbnail { key: BOT_PHOTO, data: bot_pixels_sample(), image: ui.ImageId { raw: 7u32 } }
+            assert install_thumbnails(mut s, [move tile])
+            assert next_thumbnail(s).is_empty()
+            let app = bot_media_app(move s)
+            let photo = bot_file_id(0)
+            let video = bot_file_id(1).child("file")
+            assert app.scene.rect_of(photo.child("picture")) is .Some
+            expect_action_name(app.scene, photo, "Preview Garden.png")
+            expect_action_name(app.scene, video, "Preview Walk.mp4")
+
+            app.input(.Focus { id: photo })
+            app.input(.Key { key: .Enter })
+            assert showing_picture(app.state) && app.state.lightbox.items.len() == 2
+            assert app.state.lightbox.items[0].delivered && app.state.lightbox.items[0].key == BOT_PHOTO
+            app.input(.Key { key: .Right })
+            assert showing_movie(app.state) && app.state.lightbox.index == 1
+            assert app.state.lightbox.items[1].key == BOT_CLIP && app.state.lightbox.items[1].video_size == 3
+            app.input(.Key { key: .Left })
+            assert app.state.lightbox.index == 0 && !showing_movie(app.state)
+            app.input(.Key { key: .Escape })
+            assert !showing_picture(app.state)
+            app.press(video)
+            assert showing_movie(app.state) && app.state.lightbox.index == 1
+            app.input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+            assert !showing_picture(app.state)
+        }
+    }
+}
+
+test "bot home documents use Quick Look where available and downloads use Save As in both modes" {
+    for user in [false, true] {
+        for browse in [false, true] {
+            let app = bot_media_app(bot_media_state(user, browse))
+            let doc = bot_file_id(2)
+            let can_preview = chat_preview_supported()
+            assert (app.scene.rect_of(doc.child("save")) is .Some) == can_preview
+            app.input(.Focus { id: doc.child("file") })
+            app.input(.Key { key: .Enter })
+            let job = app.state.transfers.chat
+            assert job.key == BOT_DOC && job.name == "Plan.csv"
+            if can_preview {
+                assert job.phase == .Start && !job.save
+                app.press(doc.child("cancel"))
+                assert app.state.transfers.chat.cancel
+            } else { assert job.phase == .Choose && job.save }
+
+            let download = bot_media_app(bot_media_state(user, browse))
+            let archive = bot_file_id(3).child("file")
+            expect_action_name(download.scene, archive, "Save Maps.zip As…")
+            download.press(archive)
+            assert download.state.transfers.chat.phase == .Choose && download.state.transfers.chat.key == BOT_ZIP
+        }
+    }
+}
+
+test "bot history keeps older unnamed slots and files without permits as inert filename chips" {
+    for user in [false, true] {
+        let s = bot_media_state(user)
+        let page = bot_media_reply(user)
+        page.lines[0].files = [
+            ChatFile { id: "", name: "Older.png", image: false },
+            ChatFile { id: "", name: "Older.csv", image: false },
+            ChatFile { id: "file-2", name: "Unverified.mp4", image: false },
+            ChatFile { id: "file-3", name: "Gone.png", image: true }
+        ]
+        s.reader.reply = .Some(move page)
+        let app = bot_media_app(move s)
+        for i in 0..4u64 {
+            let id = bot_file_id(i)
+            assert app.scene.rect_of(id.child("name")) is .Some && app.scene.control(id) is .None
+            assert app.scene.rect_of(id.child("save")) is .None
+            app.press(id)
+            assert !showing_picture(app.state) && app.state.transfers.chat.phase == .Idle
+        }
+        assert thumbnail_keys(app.state.reader).is_empty()
+    }
+}
+
+priv fn expect_inert_bot_media(mut s: State) {
+    assert next_thumbnail(s).is_empty()
+    for key in [BOT_PHOTO, BOT_CLIP] {
+        gallery_event(mut s, .Open { key: key.clone(), delivered: true })
+        assert !showing_picture(s)
+    }
+    let msg = Msg.ChatFileRequest { generation: s.generation, key: BOT_DOC, action: .Save }
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+    assert s.transfers.chat.phase == .Idle
+}
+
+test "bot media permits require settled home history with matching slots and a positive sequence" {
+    for fault in ["sequence", "message", "notice", "marker", "thread", "party", "stream", "slot", "name", "keys"] {
+        let s = bot_media_state(false)
+        let page = bot_media_reply(false)
+        if fault == "sequence" { page.lines[0].bot_sequence = 0 }
+        if fault == "message" { page.lines[0].message = "" }
+        if fault == "notice" { page.lines[0].notice = true }
+        if fault == "marker" { page.lines[0].marker = "created" }
+        if fault == "thread" { page.lines[0].thread = "room" }
+        if fault == "party" { page.lines[0].party = "owner" }
+        if fault == "stream" { page.lines[0].streaming = true }
+        for i in 0..page.lines[0].files.len() {
+            if fault == "slot" { page.lines[0].files[i].id = BOT_RECEIPT }
+            if fault == "name" { page.lines[0].files[i].name = "" }
+            if fault == "keys" {
+                page.lines[0].files[i].preview = "file-${i}"
+                page.lines[0].files[i].transfer = "file-${i}"
+            }
+        }
+        s.reader.reply = .Some(move page)
+        assert thumbnail_keys(s.reader).is_empty()
+        expect_inert_bot_media(mut s)
+    }
+}
+
+test "bot media ignores archives, threads, demo and stale or uneditable homes" {
+    for fault in ["archive", "failed", "scope", "route", "thread", "thread title", "superseded",
+                  "archived bot", "selected", "draft", "no draft", "demo", "mode"] {
+        let s = bot_media_state(true)
+        let page = bot_media_reply(true)
+        if fault == "archive" { page.archived = true }
+        if fault == "failed" { page.ok = false }
+        if fault == "scope" { page.bot_scope = "" }
+        if fault == "route" { page.route = "bot:b" }
+        if fault == "thread" {
+            s.directory.thread = "room"
+            s.reader.wanted = "bot:a:room"
+            page.route = "bot:a:room"
+        }
+        if fault == "thread title" { page.thread_title = "Voice chat" }
+        if fault == "superseded" { s.reader.superseded = true }
+        if fault == "archived bot" { s.directory.rows[0].archived = true }
+        if fault == "selected" { s.directory.selected = "b" }
+        if fault == "draft" { s.drafts[0].bot_scope = "other" }
+        if fault == "no draft" { s.active_draft = .None }
+        if fault == "demo" { s.demonstration = true }
+        if fault == "mode" { s.bots = false }
+        s.reader.reply = .Some(move page)
+        expect_inert_bot_media(mut s)
+        assert !install_thumbnails(mut s, [ChatThumbnail { key: BOT_PHOTO, data: bot_pixels_sample() }])
+    }
+}
+
+test "bot media never substitutes a slot, draft key or duplicate document for a delivered permit" {
+    let s = bot_media_state(true)
+    gallery_event(mut s, .Open { key: "file-0", delivered: true })
+    gallery_event(mut s, .Open { key: BOT_PHOTO, delivered: false })
+    assert !showing_picture(s)
+    assert live_document(s, s.generation, "file-2") is .None
+    assert live_document(s, s.generation, BOT_PHOTO) is .None
+    assert live_document(s, s.generation + 1, BOT_DOC) is .None
+    let page = bot_media_reply(true)
+    page.lines[0].files[3].transfer = BOT_DOC
+    page.lines[0].files[1].video_size = MOVIE_LIMIT + 1
+    s.reader.reply = .Some(move page)
+    assert live_document(s, s.generation, BOT_DOC) is .None
+    gallery_event(mut s, .Open { key: BOT_CLIP, delivered: true })
+    assert !showing_picture(s)
+    gallery_event(mut s, .Open { key: BOT_PHOTO, delivered: true })
+    assert showing_picture(s) && s.lightbox.items.len() == 1
+}
+
+priv struct BotMediaWire {
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+priv fn close_bot_media_wire(move wire: BotMediaWire) {
+    std.sync.Channel.release(move wire.requests)
+    std.sync.Channel.release(move wire.replies)
+}
+
+priv fn BotMediaWire.take(wire: BotMediaWire) -> str {
+    let .Ok(line) = wire.requests.try_recv() else { assert false; return "" }
+    move line
+}
+
+priv fn replace_bot_home(mut s: State, user: bool) {
+    s.reader.reply = .Some(bot_media_reply(user, "replacement"))
+    switch_draft(mut s)
+    assert editable(s, s.active_draft, .None)
+}
+
+test "bot thumbnails share the newest eight verified images across senders and skip inactive names" {
+    let page = bot_media_reply(false)
+    for i in 0..9u64 {
+        let key = "7619b81e-2ce3-49f7-a61f-40a74f971cf${i}"
+        let photo = ChatFile { id: "file-0", name: "Photo.png", image: true, preview: move key }
+        page.lines.push(Line { user: i % 2 == 0, message: "next-${i}", bot_sequence: 18 + i, text: "", files: [move photo] })
+    }
+    let label = ChatFile { id: "", name: "Map.png", image: false }
+    page.lines.push(Line { user: false, message: "later", bot_sequence: 27, text: "", files: [move label] })
+    let s = bot_media_state(false)
+    s.reader.reply = .Some(move page)
+    let keys = thumbnail_keys(s.reader)
+    assert keys.len() == 8 && keys[0] == "7619b81e-2ce3-49f7-a61f-40a74f971cf8"
+    assert keys[7] == "7619b81e-2ce3-49f7-a61f-40a74f971cf1" && !keys.contains(BOT_PHOTO)
+    assert next_thumbnail(s) == keys[0]
+}
+
+test "bot thumbnails discard stale scopes, reject mismatched or malformed pixels and retire old textures" {
+    for result in ["current", "scope", "route", "pixels"] {
+        let wire = BotMediaWire {}
+        defer close_bot_media_wire(move wire)
+        let s = bot_media_state(false, true)
+        let cmds = ui.Cmds.new<Msg>()
+        request_thumbnail(mut s, wire.requests, mut cmds)
+        let route = wire.take()
+        assert route == "@picture:thumbnail:${BOT_PHOTO}"
+        let reply = Reply { route: move route, ok: true, picture: bot_pixels_sample() }
+        if result == "scope" { replace_bot_home(mut s, false) }
+        if result == "route" { reply.route = "@picture:thumbnail:${BOT_DOC}" }
+        if result == "pixels" { reply.picture.width = 2 }
+        assert wire.replies.try_send(move reply) is .Ok
+        assert !drain_thumbnail(mut s, wire.replies, true, mut cmds)
+        if result == "scope" {
+            assert s.attachments.thumbnails.is_empty() && next_thumbnail(s) == BOT_PHOTO
+            continue
+        }
+        assert s.attachments.thumbnails.len() == 1 && next_thumbnail(s).is_empty()
+        if result != "current" {
+            assert s.attachments.thumbnails[0].data.pixels.is_empty()
+            continue
+        }
+        assert valid_picture(s.attachments.thumbnails[0].data)
+        s.attachments.thumbnails[0].image = ui.ImageId { raw: 41u32 }
+        replace_bot_home(mut s, false)
+        assert next_thumbnail(s) == BOT_PHOTO
+        retire_thumbnails(mut s)
+        assert s.attachments.thumbnails.is_empty() && s.attachments.textures[0].raw == 41u32
+    }
+}
+
+test "bot photo replies belong to the current home even when the next scope repeats a token" {
+    for result in ["current", "scope", "invalid"] {
+        let wire = BotMediaWire {}
+        defer close_bot_media_wire(move wire)
+        let s = bot_media_state(true)
+        let cmds = ui.Cmds.new<Msg>()
+        gallery_event(mut s, .Open { key: BOT_PHOTO, delivered: true })
+        assert picture_tick(mut s, wire.requests, wire.replies, false, mut cmds)
+        assert wire.take() == "@picture:chat:${BOT_PHOTO}"
+        if result == "scope" { replace_bot_home(mut s, true) }
+        let reply = Reply { route: "@picture", ok: true, picture: bot_pixels_sample() }
+        if result == "invalid" { reply.picture.pixels = [] }
+        assert wire.replies.try_send(move reply) is .Ok
+        assert !picture_tick(mut s, wire.requests, wire.replies, true, mut cmds)
+        assert valid_picture(s.lightbox.data) == (result == "current")
+        assert s.lightbox.failed == (result == "invalid")
+        check_picture(mut s)
+        assert showing_picture(s) == (result != "scope")
+    }
+}
+
+test "bot videos reject short chunks and close when a refresh replaces the clip" {
+    let wire = BotMediaWire {}
+    defer close_bot_media_wire(move wire)
+    let s = bot_media_state(false)
+    let cmds = ui.Cmds.new<Msg>()
+    gallery_event(mut s, .Open { key: BOT_CLIP, delivered: true })
+    assert picture_tick(mut s, wire.requests, wire.replies, false, mut cmds)
+    assert wire.take() == "@media-video:${BOT_CLIP}:0"
+    assert wire.replies.try_send(Reply { route: "@media-video", ok: true, original: [1u8] }) is .Ok
+    assert picture_tick(mut s, wire.requests, wire.replies, true, mut cmds)
+    assert s.lightbox.failed && s.lightbox.movie.part.is_empty()
+    assert wire.take() == "@media-video:cancel"
+    let page = bot_media_reply(false)
+    page.lines[0].files[1].video_size = 4
+    s.reader.reply = .Some(move page)
+    check_picture(mut s)
+    assert !showing_picture(s)
+}
+
+priv fn loaded_bot_photo(user: bool, browse: bool) -> SidebarTest {
+    let s = bot_media_state(user, browse)
+    gallery_event(mut s, .Open { key: BOT_PHOTO, delivered: true })
+    assert showing_picture(s)
+    s.lightbox.image = ui.ImageId { raw: 8u32 }
+    s.lightbox.data = bot_pixels_sample()
+    bot_media_app(move s)
+}
+
+test "bot photo Download and Save As send the delivered preview key and require a matching reply" {
+    provide { ui.desktop.Host.Memory } {
+        for browse in [false, true] {
+            for menu in [false, true] {
+                let wire = BotMediaWire {}
+                defer close_bot_media_wire(move wire)
+                let cmds = ui.Cmds.new<Msg>()
+                let app = loaded_bot_photo(menu, browse)
+                let bar = lightbox_id().child("bar")
+                if menu {
+                    app.input(.Activate { id: bar.child("more").child("button") })
+                    assert app.state.lightbox.more && app.state.lightbox.choose_save
+                    app.input(.Key { key: .Enter })
+                } else { app.press(bar.child("save")) }
+                assert app.state.lightbox.save is .Some(save) && !save.copy && save.path.is_empty()
+                let path = "/Documents/Garden copy.png"
+                ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(path.clone()))
+                choose_picture_path(mut app.state)
+                assert export_tick(mut app.state, wire.requests, wire.replies, false, mut cmds)
+                let line = wire.take()
+                let prefix = "@save-picture:"
+                assert line.starts_with(prefix)
+                let .Ok(sent) = try std.json.decode<PictureSave>(line[prefix.len()..]) else { assert false; return }
+                assert sent.key == BOT_PHOTO && sent.delivered && sent.path == path
+                let key = if menu { BOT_PHOTO } else { BOT_CLIP }
+                assert wire.replies.try_send(Reply { route: "@save-picture", ok: true, key }) is .Ok
+                assert !export_tick(mut app.state, wire.requests, wire.replies, true, mut cmds)
+                if menu { assert app.state.lightbox.saved == .Some(path) }
+                else { assert app.state.lightbox.saved == .Some("") }
+            }
+        }
+    }
+}
+
+priv fn BotMediaWire.expect_clip_request(wire: BotMediaWire, action: str, path: str = "") {
+    let line = wire.take()
+    let prefix = "@chat-file:"
+    assert line.starts_with(prefix)
+    let .Ok(sent) = try std.json.decode<FileRequest>(line[prefix.len()..]) else { assert false; return }
+    assert sent.key == BOT_CLIP && sent.path == path && sent.action == action
+    if action == "save" { assert sent.ticket.is_empty() }
+    else { assert sent.ticket == BOT_RECEIPT }
+}
+
+test "bot video Save As releases a transfer when its scope changes before commit" {
+    provide { ClientHost, ui.desktop.Host.Memory } {
+        for result in ["saved", "scope", "ticket"] {
+            let app = bot_media_app(bot_media_state(false, true))
+            let wire = BotMediaWire {}
+            defer close_bot_media_wire(move wire)
+            let cmds = ui.Cmds.new<Msg>()
+            app.press(bot_file_id(1).child("save"))
+            assert app.state.transfers.chat.phase == .Choose && app.state.transfers.chat.save
+            let path = "/Documents/Walk copy.mp4"
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(path.clone()))
+            assert process_chat_file(mut app.state, 0, 1)
+            assert file_transfer_tick(mut app.state, wire.requests, wire.replies, false, mut cmds)
+            wire.expect_clip_request("save", path)
+            let reply = Reply { route: "@chat-file", ok: true, key: BOT_CLIP, ticket: BOT_RECEIPT, waiting: true }
+            assert wire.replies.try_send(reply.clone()) is .Ok
+            assert !file_transfer_tick(mut app.state, wire.requests, wire.replies, true, mut cmds)
+            read_views(mut app.state, wire.requests, wire.replies, true, mut cmds)
+            wire.expect_clip_request("poll")
+            reply.file_ready = true
+            assert wire.replies.try_send(reply.clone()) is .Ok
+            assert !file_transfer_tick(mut app.state, wire.requests, wire.replies, true, mut cmds)
+            if result == "scope" { replace_bot_home(mut app.state, false) }
+            assert file_transfer_tick(mut app.state, wire.requests, wire.replies, false, mut cmds)
+            wire.expect_clip_request(if result == "scope" { "release" } else { "commit" })
+            reply.file_ready = false
+            reply.waiting = false
+            if result == "ticket" { reply.ticket = BOT_DOC }
+            assert wire.replies.try_send(move reply) is .Ok
+            assert !file_transfer_tick(mut app.state, wire.requests, wire.replies, true, mut cmds)
+            if result == "scope" {
+                assert app.state.transfers.chat.phase == .Idle && app.state.transfers.notice.is_empty()
+                continue
+            }
+            assert process_chat_file(mut app.state, 0, 2)
+            if result == "ticket" { assert app.state.transfers.chat.phase == .Idle }
+            else {
+                assert app.state.transfers.chat.phase == .Done && app.state.transfers.chat.path == path
+                app.scene.invalidate()
+                app.redraw()
+                app.press(bot_file_id(1).child("reveal"))
+                assert app.state.transfers.chat.phase == .Reveal
+            }
+        }
+    }
+}
+
+test "bot photo markup requires an editable connection and stages a copy only for the original home" {
+    for mode in ["interactive", "read-only", "scope"] {
+        let app = loaded_bot_photo(false, mode == "read-only")
+        let button = lightbox_id().child("bar").child("markup").child("button")
+        if mode == "read-only" {
+            assert app.scene.rect_of(button) is .None
+            let revision = app.state.lightbox.revision
+            gallery_event(mut app.state, .Mark { revision, command: .Begin })
+            assert !app.state.lightbox.markup.active
+            continue
+        }
+        app.press(button)
+        assert app.state.lightbox.markup.active
+        let revision = app.state.lightbox.revision
+        let point = MarkupPoint { x: 0.3, y: 0.4 }
+        gallery_event(mut app.state, .Mark { revision, command: .Start { point, side: 100.0 } })
+        gallery_event(mut app.state, .Mark { revision, command: .Finish { point } })
+        gallery_event(mut app.state, .Mark { revision, command: .Attach })
+        let wire = BotMediaWire {}
+        defer close_bot_media_wire(move wire)
+        let cmds = ui.Cmds.new<Msg>()
+        stage_tick(mut app.state, wire.requests, wire.replies, false, mut cmds)
+        let line = wire.take()
+        let prefix = "@markup:"
+        assert line.starts_with(prefix)
+        let .Ok(packet) = try std.json.decode<MarkupPacket>(line[prefix.len()..]) else { assert false; return }
+        assert packet.key == BOT_PHOTO && packet.delivered && packet.strokes.len() == 1
+        if mode == "scope" { replace_bot_home(mut app.state, false) }
+        let copy = SelectedFile { id: first_picture(), name: "Garden annotated.png", width: 1, height: 1, rgba: "/wAA/w==" }
+        assert wire.replies.try_send(Reply { route: "@stage", ok: true, asset: .Some(move copy) }) is .Ok
+        stage_tick(mut app.state, wire.requests, wire.replies, true, mut cmds)
+        assert !showing_picture(app.state)
+        if mode == "scope" {
+            assert app.state.attachments.cards.is_empty() && wire.take().contains(first_picture())
+        } else { assert app.state.drafts[0].field.files == [first_picture()] }
+    }
+}

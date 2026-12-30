@@ -276,7 +276,8 @@ async function openClient(
   if (interactive) view.browser_access = true
   view.has_harnesses = !mode
   const managedEditing = mode === "interactive" && interactive
-  const bots = botDirectory(after, checkedRead, delivery, managedEditing ? post : undefined)
+  const botWriter = managedEditing ? post : undefined
+  const bots = botDirectory(after, checkedRead, delivery, botWriter, !frame)
   const drafts = managedEditing && draftService(storage, after, routes, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
   const memory = sidebarMemory(
@@ -317,7 +318,7 @@ async function openClient(
     stop.signal,
     checkMachine,
     (expected, locator) => history.picture(expected, locator, routes),
-    frame ? undefined : { context, get: checkedRead }
+    frame ? undefined : { context, get: checkedRead, botMedia: bots.media }
   )
   async function verifiedUpdates(report) {
     const latest = await report
@@ -406,6 +407,7 @@ async function openClient(
     if (detail) id = activityTarget(detail).chat
     const expected = routes.get(id)
     if (!expected) throw new Error("Unknown workspace tab")
+    bots.media?.clear()
     await checkMachine()
     const listing = await read(record.port, "navigation")
     const fresh = projectNavigation(after, listing).routes.get(id)
