@@ -2,11 +2,22 @@ import { read } from "./worktree-http.mjs"
 
 export async function updateReport(port, signal) {
   const [catalog, run] = await Promise.all([
-    read(port, "harnesses?include=lifecycle", 2 * 1024 * 1024, signal),
-    read(port, "updates/run", 128 * 1024, signal).catch(() => null)
+    read(port, "harnesses?include=lifecycle", 2 * 1024 * 1024, signal, true),
+    coordination(port, signal)
   ])
   signal.throwIfAborted()
   return projectUpdates(catalog, run)
+}
+
+async function coordination(port, signal) {
+  try {
+    const state = await read(port, "updates/run", 128 * 1024, signal, true)
+    ensure(record(state))
+    return state
+  } catch (error) {
+    if (error?.status === 404) return null
+    throw error
+  }
 }
 
 const maxHarnesses = 256

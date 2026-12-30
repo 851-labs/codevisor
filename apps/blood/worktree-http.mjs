@@ -31,7 +31,7 @@ export async function read(
   if (!response.ok || ((exact || setup) && response.status !== 200)) {
     await response.body?.cancel()
     const error = new Error("Worktree request failed")
-    if (setup) error.status = response.status
+    if (setup || route === "updates/run") error.status = response.status
     throw error
   }
   return readJson(response, limit, exact)

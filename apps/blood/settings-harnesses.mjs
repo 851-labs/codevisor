@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from "node:util"
 
 import { validId } from "./records.mjs"
+import { harnessAccounts } from "./settings-harness-accounts.mjs"
 import { bundleDetails, catalog, harness, reports } from "./settings-harness-catalog.mjs"
+import { harnessProviders } from "./settings-harness-providers.mjs"
 
 const catalogPath = "harnesses?include=lifecycle"
 const pageSize = 200
@@ -82,7 +84,18 @@ export async function harnessesPanel({ get, write, info, refresh }) {
     }
   }
 
-  const client = { interactive, load, change, send, bundle, refresh }
+  async function access(h, back) {
+    verify()
+    const active = find(await load(), h)
+    if (!checkable(active) || active.path !== h.path || active.version !== h.version)
+      throw new Error("The harness changed. Reopen Harnesses.")
+    const context = { get, write, info, refresh, id: active.id, title: active.name, back }
+    if (h.id === "pi") return harnessProviders(context)
+    if (!active.accounts) throw new Error("Accounts are unavailable on this machine.")
+    return harnessAccounts({ ...context, providers: harnessProviders })
+  }
+
+  const client = { interactive, load, change, send, bundle, refresh, access }
   return list(client, await load())
 }
 
@@ -202,6 +215,13 @@ async function details(client, h, offset, note) {
 
   const change = (request) => client.change(() => apply(client, h, offset, request))
   rows.push(...lifecycleRows(h))
+  if (checkable(h) && (h.id === "pi" || h.accounts)) {
+    const title = { pi: "Providers", opencode: "Profiles" }[h.id] ?? "Accounts"
+    rows.push({
+      title,
+      actions: [{ title: "Manage " + title, run: () => client.access(h, reload) }]
+    })
+  }
   groups.push(preferences(h, change))
   if (!h.ready && h.mutable) groups.push(installation(h, change))
   if (checkable(h)) actions.push(checkUpdates(client, [h], offset, h))

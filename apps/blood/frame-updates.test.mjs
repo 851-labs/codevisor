@@ -144,3 +144,28 @@ test("update frames show the launch report and decline refresh or conflicting ac
     await assert.rejects(frameData({ ...values, ...conflict }, client.snapshot, client.open))
   }
 })
+
+test("missing coordination is distinct from a rejected, interrupted or invalid updates response", async (t) => {
+  let result = { status: 403, body: {} }
+  const fixture = await localServer(t, {
+    routes: { "GET /v1/updates/run": () => result }
+  })
+  fixture.pages.set("/v1/harnesses", catalog())
+  const client = await verified(t, fixture)
+  assert.ok(client.snapshot.workspaces.length)
+  assert.equal(client.snapshot.updates, undefined)
+  for (const reply of [
+    { status: 403, body: {} },
+    { status: 500, body: {} },
+    { status: 201, body: idle },
+    { status: 200, body: null },
+    { status: 200, bytes: Buffer.from("{") },
+    { status: 200, body: { ...idle, metadata: "z".repeat(128 * 1024) } },
+    { disconnect: true }
+  ]) {
+    result = reply
+    await assert.rejects(client.open("@updates"))
+  }
+  result = { status: 200, body: idle }
+  assert.deepEqual((await client.open("@updates")).updates, report)
+})
