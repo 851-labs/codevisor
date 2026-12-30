@@ -1,0 +1,124 @@
+namespace codevisor
+
+fn SidebarTest.select_event(mut app: SidebarTest, kind: u32, x: f32, y: f32, clock: u64 = 0, mods: u32 = 0u32) needs { ui.WindowHost } {
+    let event = ui.engine.HostEvent { kind, mods, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: clock }
+    let before = before_prompt_input(app.scene)
+    assert ui.engine.dispatch_host_event_with(event, mut app.scene, mut app.state, draw, on)
+    after_prompt_input(mut app.state, mut app.scene, event, move before, 0)
+    app.redraw()
+}
+
+fn SidebarTest.select_span(mut app: SidebarTest, x: f32, y: f32, to_x: f32, to_y: f32) needs { ui.WindowHost } {
+    app.select_event(ui.engine.EV_DOWN, x, y)
+    app.select_event(ui.engine.EV_MOVE, to_x, to_y)
+    app.select_event(ui.engine.EV_UP, to_x, to_y)
+}
+
+test "message selection drags from a link across styles and paragraphs and leaves the draft alone" {
+    provide { ui.WindowHost } {
+        let app = plant_chat("[Guide](Plant.md#L3) and **plants**.\n\nGrow them.")
+        let guide = app.rect(app.link_fragment("Guide"))
+        let last = app.rect(app.link_fragment("Grow them."))
+        app.select_span(guide.x + 0.2, guide.y + 5.0, last.right() - 0.2, last.y + 5.0)
+        assert app.state.reader.wanted == "chat" && app.state.tab is .None
+        assert selected_message(app.state) == "Guide and plants.\n\nGrow them."
+        assert app.state.picked.mark is .Some(mark) && mark.hits.len() == 2
+        assert app.scene.slab.v.decl.paints.any({ p => is_passage_mark(p.mark) })
+        app.input(.Key { key: .Escape })
+        assert selected_message(app.state).is_empty()
+        app.select_event(ui.engine.EV_DOWN, guide.x + 1.0, guide.y + 3.0, 9999999999)
+        app.select_event(ui.engine.EV_UP, guide.x + 1.0, guide.y + 3.0, 9999999999)
+        expect_plant_open(app.state)
+    }
+}
+
+test "message selection across a table and fence copies visible cells and literal indentation in reverse" {
+    provide { ui.WindowHost } {
+        let app = plant_chat("First|Second\n---|---\n[View](private)|**42**|discard\n\n~~~js\n  let x = 42\n~~~")
+        let first = app.rect(app.link_fragment("First"))
+        let root = history_id("chat").index(0).child("answer").child("body")
+        let code = app.rect(root.index(1).child("code").child("source").index(0))
+        app.select_span(code.right() - 5.0, code.y + 6.0, first.x + 0.2, first.y + 4.0)
+        assert selected_message(app.state) == "First\tSecond\nView\t42\n\n  let x = 42"
+        assert app.state.picked.mark is .Some(mark) && mark.hits.len() == 5
+    }
+}
+
+test "message selection picks a word and paragraph on repeated clicks and invalidates replaced text" {
+    provide { ui.WindowHost } {
+        let app = plant_chat("Green plants\n\nWater.")
+        let first = app.rect(app.link_fragment("Green plants"))
+        for i in 0..3 {
+            let now = 10000000u64 * i
+            app.select_event(ui.engine.EV_DOWN, first.x + 5.0, first.y + 4.0, now)
+            app.select_event(ui.engine.EV_UP, first.x + 5.0, first.y + 4.0, now)
+            let wanted = if i == 0 { "" } else if i == 1 { "Green" } else { "Green plants" }
+            assert std.text.trim(selected_message(app.state)) == wanted
+        }
+        app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+        assert selected_message(app.state) == "Green plants\n\nWater."
+        let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+        page.lines[0].text = "Replacement"
+        app.state.reader.reply = .Some(move page)
+        assert selected_message(app.state).is_empty()
+    }
+}
+
+test "message selection in literal prompts includes whole graphemes and context Copy respects the clicked range" {
+    provide { ui.WindowHost } {
+        for bots in [true, false] {
+            let app = copy_sample(bots, "A reply")
+            let parent = if bots { history_id("bot:a").index(0).child("message") } else { history_id("home").index(0) }
+            let body = parent.child("bubble").child("body-0-0")
+            let frame = app.rect(body)
+            let font = app.style(body).font
+            let start = frame.x + app.scene.slab.v.measure_text("One ", font)
+            let y = frame.y + 8.0
+            app.select_span(frame.right() - 0.25, y, start, y)
+            assert selected_message(app.state) == "**literal** 🌿"
+            let menu = MessageMenu { x: start + 8.0, y, generation: app.state.generation, text: "One **literal** 🌿" }
+            assert context_excerpt(app.state, mut app.scene, 0, menu) == "**literal** 🌿"
+            menu.x = frame.x + 2.0
+            assert context_excerpt(app.state, mut app.scene, 0, menu) == menu.text
+            app.state.generation += 1
+            assert selected_message(app.state).is_empty()
+        }
+    }
+}
+
+test "message selection keeps a link drag that ends over the same destination and cancels navigation" {
+    provide { ui.WindowHost } {
+        let app = plant_chat("[Guide](Plant.md#L3)")
+        let label = app.rect(app.link_fragment("Guide"))
+        app.select_span(label.x + 0.2, label.y + 6.0, label.right() - 0.2, label.y + 6.0)
+        assert app.state.reader.wanted == "chat" && app.state.tab is .None
+        assert selected_message(app.state) == "Guide"
+    }
+}
+
+test "message selection autoscroll extends a drag over a tall reply until release" {
+    provide { ui.WindowHost } {
+        let words = std.text.repeat("Leaf in a garden.\n\n", 80)
+        let app = plant_chat(words)
+        let port = history_id("chat")
+        let viewport = chat_viewport(app.state, app.scene, app.rect(port))
+        let x = app.rect(port.index(0)).x + 28.0
+        let y = viewport.y + 45.0
+        let edge = viewport.bottom() - 1.0
+        app.select_event(ui.engine.EV_DOWN, x, y)
+        app.select_event(ui.engine.EV_MOVE, x, edge)
+        let old = selected_message(app.state).len()
+        assert old > 0
+        let start = app.scene.scroll_of(port)
+        for i in 1..12 {
+            selection_frame(mut app.state, mut app.scene, 0, i * 16000000)
+            app.redraw()
+        }
+        let scrolled = app.scene.scroll_of(port)
+        assert scrolled > start + 20.0
+        assert selected_message(app.state).len() > old
+        app.select_event(ui.engine.EV_UP, x, edge)
+        selection_frame(mut app.state, mut app.scene, 0, 220000000)
+        assert app.scene.scroll_of(port) == scrolled
+    }
+}

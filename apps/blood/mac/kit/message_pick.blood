@@ -1,0 +1,208 @@
+namespace codevisor
+
+struct MessageSelection {
+    last_scroll: u64 = 0
+    clicks: ui.engine.InputClickTracker = ui.engine.InputClickTracker {}
+    range: Option<MessageRange> = .None
+    mark: Option<Highlight> = .None
+    stamp: u64 = 0
+}
+
+struct MessageRange {
+    area: MessageArea
+    generation: u64
+    route: str
+    history: str
+    scope: str
+    text: str
+    user: bool
+    doc: QuoteDocument
+    selection: kit.markdown.Selection
+    down: bool = true
+    moved: bool = false
+    x: f32
+    y: f32
+}
+
+fn MessageRange.current(r: MessageRange, s: State) -> Option<u64> {
+    if r.generation != s.generation || s.reader.wanted != r.route || s.reader.superseded { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.ok || page.route != r.route || page.history_key != r.history || page.bot_scope != r.scope { return .None }
+    let i = r.area.row
+    if i >= page.lines.len() || page.lines[i].answer_owner(r.route, i) != r.area.owner {
+        i = 0
+        while i < page.lines.len() && page.lines[i].answer_owner(r.route, i) != r.area.owner { i += 1 }
+    }
+    if i < page.lines.len() {
+        let line = page.lines[i]
+        if line.user != r.user || line.text != r.text || line.streaming || line.notice || !line.party.is_empty() { return .None }
+        return .Some(i)
+    }
+    .None
+}
+
+fn picked_line(s: State, line: Line, route: str, row: u64) -> bool {
+    let .Some(r) = s.picked.range else { return false }
+    r.generation == s.generation && r.route == route && r.area.owner == line.answer_owner(route, row) &&
+        r.text == line.text && r.user == line.user && s.picked.mark is .Some && r.current(s) == .Some(row)
+}
+
+fn MessageRange.bounds(r: MessageRange) -> FindRange {
+    let (a, b) = r.selection.ends()
+    FindRange { start: a.at.to_u64(), end: b.at.to_u64() }
+}
+
+fn selected_message(s: State) -> view str from { s } {
+    let .Some(r) = s.picked.range else { return "" }
+    if r.current(s) is .None { return "" }
+    let span = r.bounds()
+    r.doc.text[span.start..span.end]
+}
+
+priv fn MessageSelection.update(mut p: MessageSelection, move r: MessageRange) {
+    p.stamp += 1
+    let hits = r.doc.fragments(r.bounds(), r.area.owner)
+    p.mark = if hits.is_empty() { .None } else { .Some(Highlight {
+        source: "", route: r.route.clone(), user: r.user, text: r.text.clone(), hits: move hits
+    }) }
+    p.range = .Some(move r)
+}
+
+fn message_selection_keys(s: State, mut v: ui.View<Msg>) {
+    if !message_menu_allowed(s) { return }
+    let .Some(r) = s.picked.range else { return }
+    if r.down || r.selection.is_empty() || r.current(s) is .None { return }
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'c' }, cmd, .MessageSelection { action: .Copy })
+    v.key(.Escape, ui.Mods {}, .MessageSelection { action: .Clear })
+    v.key(.Char { ch: 'a' }, cmd, .MessageSelection { action: .All })
+}
+
+fn message_selection_action(mut s: State, action: SelectionAction) {
+    if action is .Copy { return }
+    let .Some(r) = std.mem.replace(mut s.picked.range, .None) else { return }
+    s.picked.mark = .None
+    if !(action is .All) || !message_menu_allowed(s) || r.current(s) is .None { return }
+    r.selection = kit.markdown.Selection.all(kit.markdown.Pos { row: 0, at: r.doc.text.len().to_u32() })
+    r.down = false
+    s.picked.update(move r)
+}
+
+fn message_pointer(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.HostEvent, host: u64) needs { ui.WindowHost } {
+    let kind = event.kind
+    if kind == ui.engine.EV_DOWN {
+        if ui.engine.mac_mods(event.mods).ctrl { return }
+        let prior = std.mem.replace(mut s.picked.range, .None)
+        if s.picked.mark is .Some { scene.invalidate() }
+        s.picked.mark = .None
+        if !message_menu_allowed(s) || scene.eph.preedit is .Some || s.pane_press is .Some { return }
+        begin_message_selection(mut s, mut scene, event, host, prior)
+        return
+    }
+    let .Some(active) = s.picked.range else { return }
+    if kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE {
+        if active.down { s.picked = MessageSelection {}; scene.invalidate() }
+        return
+    }
+    if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT || kind == ui.engine.EV_COMMIT || kind == ui.engine.EV_PREEDIT {
+        if !ui.engine.mac_mods(event.mods).cmd {
+            s.picked = MessageSelection {}
+            scene.invalidate()
+        }
+        return
+    }
+    if !active.down || (kind != ui.engine.EV_MOVE && kind != ui.engine.EV_UP) { return }
+    let x = scene.eph.pointer_x
+    let y = scene.eph.pointer_y
+    let moved = active.moved || (x - active.x).abs() >= 3.0 || (y - active.y).abs() >= 3.0
+    let .Some(r) = std.mem.replace(mut s.picked.range, .None) else { return }
+    let .Some(i) = r.current(s) else { s.picked = MessageSelection {}; scene.invalidate(); return }
+    r.area.row = i
+    r.down = kind != ui.engine.EV_UP
+    if moved {
+        if !r.moved { claim_message(mut s, mut scene, r.area) }
+        r.moved = true
+        if message_byte(s, mut scene, host, r.area, r.doc, x, y) is .Some(at) {
+            r.selection = r.selection.drag(r.doc.text, kit.markdown.Pos { row: 0, at: at.to_u32() })
+        }
+    }
+    if moved || !r.down { scene.invalidate() }
+    s.picked.update(move r)
+}
+
+priv fn claim_message(mut s: State, mut scene: ui.Scene<Msg>, area: MessageArea) {
+    if !scene.pressed().is_none() { scene.input_with(mut s, .Cancel, draw, on) }
+    if scene.focused() != area.root { scene.input_with(mut s, .Focus { id: area.root }, draw, on) }
+}
+
+priv fn begin_message_selection(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.HostEvent,
+                                host: u64, prior: Option<MessageRange>) needs { ui.WindowHost } {
+    let x = scene.eph.pointer_x
+    let y = scene.eph.pointer_y
+    let .Some(area) = message_at(s, scene, x, y) else { s.picked.clicks.reset(); return }
+    let .Some(control) = scene.control(area.root) else { return }
+    let .Some(page) = s.reader.reply else { return }
+    let line = page.lines[area.row]
+    let doc = quote_document(line)
+    if doc.text.is_empty() { return }
+    let .Some(at) = message_byte(s, mut scene, host, area, doc, x, y) else { return }
+    s.picked.clicks.within_ns = scene.slab.v.look().double_click_ns
+    let count = s.picked.clicks.record(control.target.owner, control.target.epoch, .Left, x, y, event.t_ns)
+    let pos = kit.markdown.Pos { row: 0, at: at.to_u32() }
+    let selection = if ui.engine.mac_mods(event.mods).shift && prior is .Some(old) && old.current(s) == .Some(area.row) {
+        old.selection.drag(doc.text, pos)
+    } else { kit.markdown.Selection.press(doc.text, pos, count) }
+    let r = MessageRange {
+        area, generation: s.generation, route: page.route.clone(), history: page.history_key.clone(), scope: page.bot_scope.clone()
+        text: line.text.clone(), user: line.user, doc: move doc, selection, x, y
+    }
+    if !selection.is_empty() { claim_message(mut s, mut scene, area) }
+    s.highlight = .None
+    s.picked.update(move r)
+    scene.invalidate()
+}
+
+fn context_excerpt(s: State, mut scene: ui.Scene<Msg>, host: u64, menu: MessageMenu) -> view str from { s, menu } needs { ui.WindowHost } {
+    let .Some(r) = s.picked.range else { return menu.text }
+    if r.selection.is_empty() || r.current(s) is .None { return menu.text }
+    let .Some(area) = message_at(s, scene, menu.x, menu.y) else { return menu.text }
+    if area.owner != r.area.owner { return menu.text }
+    let .Some(at) = message_byte(s, mut scene, host, area, r.doc, menu.x, menu.y) else { return menu.text }
+    let span = r.bounds()
+    if at >= span.start && at <= span.end { selected_message(s) } else { menu.text }
+}
+
+fn selection_frame(mut s: State, mut scene: ui.Scene<Msg>, host: u64, now: u64) needs { ui.WindowHost } {
+    let .Some(active) = s.picked.range else { return }
+    let .Some(i) = active.current(s) else { s.picked = MessageSelection {}; scene.invalidate(); return }
+    if !message_menu_allowed(s) || !active.down || !active.moved {
+        s.picked.last_scroll = 0
+        return
+    }
+    let id = history_id(active.route)
+    let .Some(rect) = scene.rect_of(id) else { return }
+    let port = chat_viewport(s, scene, rect)
+    let .Some(bottom) = scroll_end(scene, id, port) else { return }
+    let x = scene.eph.pointer_x
+    let y = scene.eph.pointer_y
+    let edge = std.num.min(24.0, port.h * 0.25)
+    let extent = y - std.num.clamp(y, port.y + edge, port.bottom() - edge)
+    let elapsed = if s.picked.last_scroll == 0 { 16000000u64 } else { std.u64.saturating_sub(now, s.picked.last_scroll) }
+    s.picked.last_scroll = now
+    if extent == 0.0 { return }
+    let velocity = std.num.clamp(extent * 18.0, -840.0, 840.0)
+    let delta = velocity * std.num.min(elapsed, 50000000u64).to_f32() / 1000000000.0
+    let offset = scene.scroll_of(id)
+    let .Some(body) = scene.rect_of(active.area.body) else { return }
+    let low = std.num.max(-offset, std.num.min(0.0, body.y - port.y - edge))
+    let high = std.num.min(bottom - offset, std.num.max(0.0, body.bottom() - port.bottom() + edge))
+    let step = std.num.clamp(delta, low, high)
+    if step == 0.0 || !scene.eph.scroll_by(id, step, bottom, 0u64) { return }
+    let .Some(r) = std.mem.replace(mut s.picked.range, .None) else { return }
+    r.area.row = i
+    if message_byte(s, mut scene, host, r.area, r.doc, x, y + step) is .Some(at) {
+        r.selection = r.selection.drag(r.doc.text, kit.markdown.Pos { row: 0, at: at.to_u32() })
+    }
+    s.picked.update(move r)
+    scene.invalidate()
+}

@@ -1,5 +1,7 @@
 namespace codevisor
 
+@derive(Copy) enum SelectionAction { All, Clear, Copy }
+
 struct MessageMenu {
     x: f32
     y: f32
@@ -30,8 +32,9 @@ fn message_menu_allowed(s: State) -> bool {
 fn present_message_menu(mut s: State, mut scene: ui.Scene<Msg>, host: u64, scale: f32) needs { SettingsHost, ui.WindowHost } {
     let .Some(menu) = std.mem.replace(mut s.message_menu, .None) else { return }
     if s.generation != menu.generation || !message_menu_allowed(s) { return }
+    let payload = context_excerpt(s, mut scene, host, menu).to_owned()
     let data = native_copy_menu()
     let selection = SettingsHost.sidebar(host, menu.x * scale, menu.y * scale, std.bytes.of_str(data))
     if selection > 0 { scene.input_with(mut s, .Cancel, draw, on) }
-    if selection == 2 { let _ = ui.engine.host_clipboard_write(host, menu.text) }
+    if selection == 2 { let _ = ui.engine.host_clipboard_write(host, payload) }
 }

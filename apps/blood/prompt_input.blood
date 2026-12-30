@@ -5,7 +5,7 @@ fn poll_editor_inputs(
     mut scene: ui.Scene<Msg>, mut state: State,
     on: |mut State, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
 ) -> bool needs { ui.WindowHost } {
-    let split_events = state.split is .Some || state.prompt_drag is .Some || !scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some
+    let split_events = (std.os.macos() && state.reader.reply is .Some) || state.split is .Some || state.prompt_drag is .Some || !scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some
     let alive = poll_composer_events(mut window, wait_ms, mut events, mut scene, mut state, draw, on, after_prompt_input, split_events, mark_prompt)
     if !alive { state.prompt_drag = .None }
     alive
@@ -30,6 +30,7 @@ priv fn after_prompt_input(
 ) needs { ui.WindowHost } {
     let kind = event.kind
     if (kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP) && !(ui.engine.button_from_mods(event.mods) is .Left) { return }
+    message_pointer(mut s, mut scene, event, host)
     if kind == ui.engine.EV_DOWN {
         s.prompt_drag = .None
         if s.pane_press is .Some {

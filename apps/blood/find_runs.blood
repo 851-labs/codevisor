@@ -20,7 +20,6 @@ fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
             let b = ui.Box { h: .Fixed(pitch), align }
             let group = if active { v.open_row("current", b) } else if anchored { v.open_row("passage", b) } else { v.open_row_ix(i, b) }
             let shift = table_indent(mut v, text, runs, kind, level, width, alignment)
-            if shift > 0.0 { v.spacer("before", .Fixed(shift), .Fixed(pitch)) }
             let x = shift
             for run in runs {
                 let face = run_font(kind, level, run.style)
@@ -28,6 +27,7 @@ fn marked_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
                 x += v.measure_text(text[run.start..run.end], face)
             }
             if passage is .Some(range) { paint_spans(colors, mut v, text, runs, kind, level, range, shift) }
+            if shift > 0.0 { v.spacer("before", .Fixed(shift), .Fixed(pitch)) }
             render_runs(colors, mut v, text, runs, kind, level, route, passage, shades, origin, spans, prior)
             prior = if runs[runs.len() - 1].style is .Link { lo, .. } { .Some(lo) } else { .None }
             v.end(move group)

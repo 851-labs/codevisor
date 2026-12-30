@@ -85,6 +85,7 @@ fn HistoryWindow.distant(window: HistoryWindow, s: State, page: Reply, i: u64, o
     if !line.user && (line.text.contains("#") || line.text.contains("](") || line.text.contains("```") || line.text.contains("~~~")) { return 0.0 }
     if s.find.open && s.find.current is .Some(hit) && hit < s.find.hits.len() && s.find.hits[hit].row == i { return 0.0 }
     if s.highlight is .Some(h) && h.source == line.message { return 0.0 }
+    if picked_line(s, line, page.route, i) { return 0.0 }
     if message_layout(line) != measured.stamp { return 0.0 }
     measured.height
 }

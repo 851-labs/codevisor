@@ -12,8 +12,11 @@ fn quote_fragments(line: Line, excerpt: str) -> Vec<FindHit> {
             if badge.start < range.end && range.start < badge.end { return [] }
         }
     }
+    document.fragments(range, message_key(line))
+}
+
+fn QuoteDocument.fragments(document: QuoteDocument, range: FindRange, message: ui.Id) -> Vec<FindHit> {
     let hits = Vec.new<FindHit>()
-    let message = message_key(line)
     for surface in document.surfaces {
         if surface.start >= range.end { break }
         if surface.end <= range.start { continue }
@@ -22,12 +25,12 @@ fn quote_fragments(line: Line, excerpt: str) -> Vec<FindHit> {
     move hits
 }
 
-priv struct QuoteDocument {
+struct QuoteDocument {
     text: str
     surfaces: Vec<QuoteSurface> = []
 }
 
-@derive(Copy) priv struct QuoteSurface {
+@derive(Copy) struct QuoteSurface {
     block: u64
     part: u64
     table_row: u32
@@ -36,7 +39,7 @@ priv struct QuoteDocument {
     end: u64
 }
 
-priv fn quote_document(line: Line) -> QuoteDocument {
+fn quote_document(line: Line) -> QuoteDocument {
     let document = QuoteDocument { text: std.text.with_capacity(line.text.len()) }
     if line.user {
         document.append(line.text, 0, .Paragraph)

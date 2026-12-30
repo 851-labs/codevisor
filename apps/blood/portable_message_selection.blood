@@ -1,0 +1,26 @@
+namespace codevisor
+
+struct MessageSelection {
+    mark: Option<Highlight> = .None
+    stamp: u64 = 0
+}
+
+fn picked_line(s: State, line: Line, route: str, row: u64) -> bool { false }
+
+fn selected_message(s: State) -> view str from { s } { "" }
+
+fn message_selection_keys(s: State, mut v: ui.View<Msg>) { let _ = v.scope_id() }
+
+fn message_selection_action(mut s: State, action: SelectionAction) { s.picked = MessageSelection {} }
+
+fn message_pointer(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.HostEvent, host: u64) needs { ui.WindowHost } {
+    let _ = (s.generation, scene.focused(), event.kind, host)
+}
+
+fn context_excerpt(s: State, mut scene: ui.Scene<Msg>, host: u64, menu: MessageMenu) -> view str from { s, menu } needs { ui.WindowHost } {
+    menu.text
+}
+
+fn selection_frame(mut s: State, mut scene: ui.Scene<Msg>, host: u64, now: u64) needs { ui.WindowHost } {
+    let _ = (s.generation, scene.focused(), host, now)
+}

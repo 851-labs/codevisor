@@ -299,6 +299,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         state.load_delay = state.load_delay.frame(state, mut scene, now)
         begin_inspector_frame(mut state, mut scene, now)
         begin_quote_frame(mut state, mut scene, now)
+        selection_frame(mut state, mut scene, host, now)
         begin_working_frame(state, mut scene, now, mut last_bot_frame)
         begin_split_frame(mut state, mut scene, now)
         begin_stream_frame(mut state, mut scene, now / 1000000)
@@ -340,7 +341,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             if composing && source_composition_blocks(m) { return move cmds }
             if !main_allows(s, m) { return move cmds }
             let m = source_dispatch(s, host, move m)
-            let payload = copy_text(m)
+            let payload = if m is .MessageSelection { action: .Copy } { selected_message(s) } else { copy_text(m) }
             if !payload.is_empty() {
                 let written = ui.engine.host_clipboard_write(host, payload)
                 copy_result(mut s.copies, m, written, mut cmds)

@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn copy_sample(bots: bool, answer: str) -> SidebarTest {
+fn copy_sample(bots: bool, answer: str) -> SidebarTest {
     let state = if bots { slim_test_state() } else { live_chat() }
     let route = if bots { "bot:a" } else { "home" }
     state.reader.reply = .Some(Reply {
