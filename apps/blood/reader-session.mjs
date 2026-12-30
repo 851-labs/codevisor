@@ -33,11 +33,14 @@ export function readerSession(
   const options = { navigation, ...settings.load() }
   if (!client) return { options, callbacks: { preferences: settings.change, offline: true } }
 
+  const markup = browsing ? undefined : client.markup
+  if (markup && client.files) navigation.can_markup = true
   return {
     options,
     open,
     callbacks: {
       files: browsing ? undefined : client.files,
+      markup,
       picture: client.picture,
       thumbnail: client.thumbnail,
       video: client.video,

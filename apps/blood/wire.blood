@@ -18,6 +18,7 @@ namespace codevisor
     party: str = ""
     outgoing: str = ""
     files: Vec<ChatFile> = []
+    assistant_files: bool = false
     quotes: Vec<QuoteMark> = []
     apps: Vec<PluginLabel> = []
 }

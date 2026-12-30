@@ -122,6 +122,11 @@ fn take_workspace_link(mut s: State) -> Option<ResolvedWorkspaceLink> {
 
 fn open_workspace_link(mut s: State, link: ResolvedWorkspaceLink) -> bool {
     if link.intent != .InApp || !workspace_link_available(s, .InApp) || !same_site(link.origin, link.address) { return false }
+    visit_private_tab(mut s, link)
+}
+
+fn visit_private_tab(mut s: State, link: ResolvedWorkspaceLink) -> bool {
+    if link.intent != .InApp || !can_start_browser(s) || !tab_available(s, .Tab) || !same_site(link.origin, link.address) { return false }
     let .Some(i) = s.workspace else { return false }
     let w = s.navigation.workspaces[i]
     let route = "browser:private:${s.generation + 1}"
@@ -144,6 +149,7 @@ fn open_workspace_link(mut s: State, link: ResolvedWorkspaceLink) -> bool {
 }
 
 fn finish_workspace_link(mut s: State, host: u64) -> bool needs { ui.WindowHost, ui.desktop.Host } {
+    if s.web.pending is .Some { return finish_answer_link(mut s) }
     if s.files_panel.links.address.is_empty() { return false }
     let .Some(link) = take_workspace_link(mut s) else { return true }
     let ok = match link.intent {

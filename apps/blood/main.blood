@@ -125,6 +125,7 @@ enum Msg {
     ClearFenceCopy { generation: u64 }
     Follow { route: str, href: str, origin: LinkOrigin = LinkOrigin {}, continuation: bool = false }
     DismissLink
+    VisitLink { serial: u64, intent: LinkIntent }
     EntireFile { route: str }
     PreviewFile { route: str }
     ToggleWorked { key: str }
@@ -199,12 +200,11 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .MessageMenu { x, y, text } => if message_menu_allowed(s) && !text.is_empty() {
             s.message_menu = .Some(MessageMenu { x, y, text: move text, generation: s.generation })
         }
-        .CopyCode { .. } | .CopyFence { .. } => {
-            if s.menu is .File { dismiss_menu(mut s, mut cmds) }
-        }
+        .CopyCode { .. } | .CopyFence { .. } => if s.menu is .File { dismiss_menu(mut s, mut cmds) }
         .PreviewFile { route } => preview_action(mut s, route, mut cmds)
         .Follow { route, href, origin, .. } => follow(mut s, route, href, origin)
-        .DismissLink => s.link_target = ""
+        .DismissLink => dismiss_answer_link(mut s)
+        .VisitLink { serial, intent } => choose_answer_link(mut s, serial, intent)
         .EntireFile { route } => {
             if viewing_file(s) && s.reader.wanted == route { s.reader.line = 0 }
         }

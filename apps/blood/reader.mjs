@@ -332,6 +332,16 @@ async function responseParts(route, open, callbacks) {
   if (key === "@picture") return pictureResponse(route, files, picture, thumbnail)
   if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
   if (key === "@stage") return jsonReply(await selection(route, files), failure)
+  if (key === "@markup") {
+    const blocked = { route: "@stage", ok: false }
+    try {
+      if (files && callbacks.markup) {
+        const asset = await callbacks.markup(route.slice(8), files)
+        if (asset) return jsonReply({ route: "@stage", ok: true, asset }, blocked)
+      }
+    } catch {}
+    return jsonReply(blocked, blocked)
+  }
 
   if (key === "@fork" || key === "@stop" || key === "@config" || key === "@goal") {
     const apply = callbacks[key.slice(1)]

@@ -1,0 +1,194 @@
+namespace codevisor
+
+struct AnswerWeb {
+    serial: u64 = 0
+    generation: u64 = 0
+    origin: LinkOrigin = LinkOrigin {}
+    site: str = ""
+    host: str = ""
+    address: str = ""
+    route: str = ""
+    target: str = ""
+    history: str = ""
+    message: str = ""
+    text: str = ""
+    source: Option<SourceStamp> = .None
+    pending: Option<LinkIntent> = .None
+    failed: bool = false
+}
+
+fn dismiss_answer_link(mut s: State) {
+    s.link_target = ""
+    s.web = AnswerWeb { serial: s.web.serial + 1 }
+}
+
+priv fn web_host(host: str) -> bool {
+    if host.is_empty() || host.len() > 253 { return false }
+    let part = 0u64
+    let hyphen = false
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c == '.' {
+            if hyphen || part == 0 { return false }
+            part = 0
+        } else {
+            hyphen = c == '-'
+            if hyphen && part == 0 { return false }
+            if !hyphen && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') { return false }
+            part += 1
+            if part > 63 { return false }
+        }
+    }
+    !hyphen && part > 0
+}
+
+priv fn web_port(port: str) -> bool {
+    if port.is_empty() || port.len() > 5 { return false }
+    let value = 0u64
+    for i in 0..port.len() {
+        let c = port.byte(i)
+        if c < '0' || c > '9' { return false }
+        value = value * 10 + c.to_u64() - 48
+    }
+    value > 0 && value <= 65535
+}
+
+priv fn hex_digit(c: u8) -> bool {
+    (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f') || (c >= '0' && c <= '9')
+}
+
+fn web_destination(href: str) -> Option<AnswerWeb> {
+    if href.len() > 8192 { return .None }
+    let start = if href.starts_with("https://") { 8u64 } else if href.starts_with("http://") { 7u64 } else { return .None }
+    let end = start
+    while end < href.len() && href.byte(end) != '/' && href.byte(end) != '?' && href.byte(end) != '#' { end += 1 }
+    let split = start
+    while split < end && href.byte(split) != ':' { split += 1 }
+    let host = href[start..split]
+    if !web_host(host) || std.text.lower(host) == "attachments.codevisor.invalid" { return .None }
+    if split < end && !web_port(href[split + 1..end]) { return .None }
+    for i in end..href.len() {
+        let c = href.byte(i)
+        if c <= 32 || c > 126 || c == 92u8 || c == '"' || c == '<' || c == '>' { return .None }
+        if c == '%' && (i + 2 >= href.len() || !hex_digit(href.byte(i + 1)) || !hex_digit(href.byte(i + 2))) { return .None }
+    }
+    let site = href[0..end].clone()
+    let address = if end < href.len() && href.byte(end) == '/' { href.clone() } else { "${site}/${href[end..href.len()]}" }
+    if address.len() > 8192 { return .None }
+    .Some(AnswerWeb { host: href[start..end].clone(), site: move site, address: move address })
+}
+
+priv fn web_enabled(s: State) -> bool {
+    if s.bots || s.demonstration || browsing(s) || !s.settings.server.connected || !s.navigation.browser_access { return false }
+    let .Some(i) = s.workspace else { return false }
+    i < s.navigation.workspaces.len() && !s.navigation.workspaces[i].archived
+}
+
+fn offer_answer_link(mut s: State, href: str, origin: LinkOrigin) {
+    dismiss_answer_link(mut s)
+    s.link_target = href.clone()
+    if !web_enabled(s) || !platform_web_page(href) { return }
+    let .Some(web) = web_destination(href) else { return }
+    let .Some(page) = s.reader.reply else { return }
+    web.serial = s.web.serial
+    web.target = href.clone()
+    web.generation = s.generation
+    web.route = page.route.clone()
+    web.origin = origin
+    web.history = page.history_key.clone()
+    if page.document is .Some(raw) {
+        if !previewing(s) { return }
+        if source_index(s) is .Some(i) {
+            web.source = .Some(s.sources.docs[i].stamp(s.generation))
+            if !s.sources.docs[i].buffer.doc.to_str().contains("](${href})") { return }
+        } else {
+            if !raw.contains("](${href})") { return }
+            web.text = raw.clone()
+        }
+    } else {
+        for line in page.lines {
+            if !answer_carries(line, page, origin, href) { continue }
+            web.message = line.message.clone()
+            web.text = line.text.clone()
+            break
+        }
+        if web.text.is_empty() { return }
+    }
+    s.web = move web
+}
+
+priv fn answer_carries(line: Line, page: Reply, origin: LinkOrigin, href: str) -> bool {
+    if line.user || line.notice || !line.text.contains("](${href})") { return false }
+    let now = link_origin(page, line)
+    now.position == origin.position && now.stamp == origin.stamp
+}
+
+fn can_offer_private(s: State) -> bool {
+    web_enabled(s) && can_start_browser(s) && tab_available(s, .Tab)
+}
+
+priv fn current_web(s: State, intent: LinkIntent) -> bool {
+    let web = s.web
+    if web.site.is_empty() || s.link_target != web.target || web.generation != s.generation || !web_enabled(s) { return false }
+    if intent == .InApp {
+        if !can_start_browser(s) || !tab_available(s, .Tab) || s.peer_load.pending { return false }
+    } else if intent != .External { return false }
+    if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || s.closing is .Some || s.settings.prompt != .None ||
+        s.draft_store.close is .Some || s.reader.wanted != web.route || s.reader.pending || s.reader.superseded { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if !page.ok || page.route != web.route || page.history_key != web.history { return false }
+    if page.document is .Some(raw) {
+        if !previewing(s) { return false }
+        if source_index(s) is .Some(i) {
+            return web.source is .Some(stamp) && stamp == s.sources.docs[i].stamp(s.generation)
+        }
+        return web.source is .None && raw == web.text
+    }
+    for line in page.lines {
+        if line.message == web.message && line.text == web.text && answer_carries(line, page, web.origin, s.link_target) { return true }
+    }
+    false
+}
+
+fn choose_answer_link(mut s: State, serial: u64, intent: LinkIntent) {
+    if s.web.serial != serial || s.web.pending is .Some || !current_web(s, intent) { return }
+    s.web.pending = .Some(intent)
+}
+
+fn answer_link_button(s: State, intent: LinkIntent, mut v: ui.View<Msg>) {
+    let tab = intent == .InApp
+    let button = IconButton {
+        title: if tab { "Open in New Private Tab" } else { "Open in Default Browser" }
+        glyph: if tab { "plus.square.on.square" } else { "globe" }
+        size: 26.0, face: 15.0, side: 18.0, color: s.colors.action, feedback: .Some(s.colors.label)
+        enabled: s.web.pending is .None && current_web(s, intent)
+    }
+    let key = if tab { "private" } else { "external" }
+    icon_button(mut v, key, button, .VisitLink { serial: s.web.serial, intent })
+}
+
+fn take_answer_link(mut s: State) -> Option<ResolvedWorkspaceLink> {
+    let .Some(intent) = s.web.pending else { return .None }
+    s.web.pending = .None
+    if !current_web(s, intent) { return .None }
+    let web = s.web
+    .Some(ResolvedWorkspaceLink {
+        intent, token: "", title: web.host.clone(), origin: web.site.clone(), address: web.address.clone()
+    })
+}
+
+fn finish_answer_link(mut s: State) -> bool needs { ui.desktop.Host } {
+    let .Some(link) = take_answer_link(mut s) else { return true }
+    if link.intent == .External {
+        if system_web_link(link.address) { dismiss_answer_link(mut s) } else { s.web.failed = true }
+    } else if link.intent == .InApp {
+        let prior = s.link_target.clone()
+        s.link_target = ""
+        if visit_private_tab(mut s, link) { dismiss_answer_link(mut s) }
+        else {
+            s.link_target = move prior
+            s.web.failed = true
+        }
+    }
+    true
+}

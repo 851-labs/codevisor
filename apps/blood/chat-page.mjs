@@ -12,6 +12,8 @@ export async function chatPage(
   { actions, frame, history, progress, read, checkMachine, positions = false, focused }
 ) {
   verifiedSession(route, page)
+  const delivery = actions?.delivery
+  const streaming = !!delivery && !frame
   let bodies
   if (positions) bodies = await history.newestAnswers(route, page)
   else bodies = await history.answers(route, page)
@@ -20,12 +22,11 @@ export async function chatPage(
   if (!frame) {
     const results = await Promise.all([
       readQueue(route, page, read),
-      progress?.latest(route, listing, page)
+      progress?.latest(route, listing, page, { streaming })
     ])
     ;[queue, activity] = results
   }
   await checkMachine()
-  const delivery = actions?.delivery
   const prompts = queueView(queue)
   const fields = {}
   if (delivery) {
@@ -71,8 +72,10 @@ export async function chatPage(
   }
   if (!frame && current && !fields.goal && page.goal)
     Object.assign(fields, displayedGoal(route, listing, page))
-  if (current && activity && fields.following && !fields.question && !fields.question_status)
-    fields.progress = activity
+  const followingTurn = current && fields.following && !fields.question && !fields.question_status
+  let provisional
+  if (streaming && followingTurn) provisional = progress?.provisional?.(route, listing, page)
+  if (followingTurn && activity) fields.progress = activity
   let reserved =
     current && (prompts.prompts || prompts.receipts)
       ? Buffer.byteLength(JSON.stringify(prompts))
@@ -82,7 +85,8 @@ export async function chatPage(
   if (fields.progress) reserved += Buffer.byteLength(JSON.stringify(fields.progress))
   if (fields.skills) reserved += Buffer.byteLength(JSON.stringify(fields.skills))
   const reply = conversation(route, page, {
-    streaming: !!delivery && current,
+    streaming: streaming && current,
+    provisional,
     reserved: reserved + (fields.config ? Buffer.byteLength(JSON.stringify(fields.config)) : 0),
     positions,
     bodies

@@ -51,7 +51,7 @@ fn toggle_preview(mut s: State, route: str) {
     let current = s.navigation.workspaces[i].tabs[j].preview
     s.navigation.workspaces[i].tabs[j].preview = !current
     s.sources.interaction = SourceInteraction {}
-    s.link_target = ""
+    dismiss_answer_link(mut s)
     s.menu = .Closed
 }
 

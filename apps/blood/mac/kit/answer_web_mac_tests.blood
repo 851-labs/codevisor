@@ -1,0 +1,87 @@
+namespace codevisor
+
+priv fn web_button(app: SidebarTest, title: str) -> ui.Id {
+    for id in app.scene.slab.v.decl.id {
+        let .Some(node) = app.scene.a11y.node(id) else { continue }
+        if node.role == .Button && app.scene.a11y.speak(id).contains(title) { return id }
+    }
+    assert false
+    ui.Id.none()
+}
+
+test "Web links open the selected answer in a private tab without persisting query or fragment" {
+    let app = web_link_chat()
+    assert app.state.web.address == "https://docs.example/page?mode=one#info"
+    let id = web_button(app, "Open in New Private Tab")
+    app.press(id)
+    let .Some(link) = take_answer_link(mut app.state) else { assert false; return }
+    assert link.intent == .InApp
+    assert take_answer_link(mut app.state) is .None
+    let address = link.address.clone()
+    dismiss_answer_link(mut app.state)
+    assert visit_private_tab(mut app.state, link)
+    assert browser_open(app.state) && app.state.browser.link == address
+    let .Some(index) = app.state.tab else { assert false; return }
+    let tab = app.state.navigation.workspaces[0].tabs[index]
+    assert tab.title == "docs.example" && tab.detail == "https://docs.example"
+    assert app.state.drafts[0].field.value() == "Keep this"
+}
+
+test "Web links hand a keyboard-selected destination to the default browser exactly once" {
+    let app = web_link_chat()
+    let id = web_button(app, "Open in Default Browser")
+    app.input(.Focus { id })
+    app.input(.Key { key: .Enter })
+    app.input(.Key { key: .Enter })
+    let .Some(link) = take_answer_link(mut app.state) else { assert false; return }
+    assert link.intent == .External && link.address == "https://docs.example/page?mode=one#info"
+    assert take_answer_link(mut app.state) is .None
+}
+
+test "Web links expire on changed message, generation, pending navigation, dismissal and new link selection" {
+    for reason in ["text", "message", "generation", "pending", "dismissed", "target", "asking", "history", "permission"] {
+        let app = web_link_chat()
+        let serial = app.state.web.serial
+        choose_answer_link(mut app.state, serial, .External)
+        assert app.state.web.pending is .Some
+        if reason == "text" || reason == "message" || reason == "history" {
+            let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+            if reason == "message" { page.lines[0].message = "changed" }
+            if reason == "history" { page.history_key = "replaced" }
+            if reason == "text" { page.lines[0].text = "changed" }
+            app.state.reader.reply = .Some(move page)
+        }
+        if reason == "generation" { app.state.generation += 1 }
+        if reason == "pending" { app.state.reader.pending = true }
+        if reason == "asking" { app.state.menu = .Commands }
+        if reason == "dismissed" { dismiss_answer_link(mut app.state) }
+        if reason == "target" { app.state.link_target = "https://other.example" }
+        if reason == "permission" { app.state.navigation.browser_access = false }
+        assert take_answer_link(mut app.state) is .None
+    }
+}
+
+test "Web links opened in a document require the same rendered preview until dispatch" {
+    let file = Tab { id: "file:guide", title: "Readme.md", kind: "file", format: "md", preview: true }
+    let w = Workspace { id: "docs", project: "Test", name: "Guide", tabs: [move file] }
+    let nav = Navigation { connection: "interactive", workspaces: [move w], browser_access: true }
+    let s = State { navigation: move nav, workspace: .Some(0), tab: .Some(0) }
+    s.settings.server.connected = true
+    request(mut s)
+    let address = "https://docs.example"
+    let original = Reply { ok: true, route: "file:guide", document: .Some("[Guide](https://docs.example)") }
+    s.reader.reply = .Some(original.clone())
+    assert previewing(s)
+    follow(mut s, "file:guide", address)
+    let serial = s.web.serial
+    choose_answer_link(mut s, serial, .External)
+    assert s.web.pending is .Some
+    s.reader.reply = .Some(Reply { ok: true, route: "file:guide", document: .Some("Changed") })
+    assert take_answer_link(mut s) is .None
+    s.reader.reply = .Some(move original)
+    follow(mut s, "file:guide", address)
+    choose_answer_link(mut s, serial, .External)
+    assert s.web.pending is .None
+    toggle_preview(mut s, "file:guide")
+    assert s.link_target.is_empty() && s.web.address.is_empty()
+}

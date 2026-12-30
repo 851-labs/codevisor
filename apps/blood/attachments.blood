@@ -18,6 +18,8 @@ struct Attachment {
 }
 
 struct FileBatch {
+    markup: str = ""
+    markup_revision: u64 = 0
     target: Option<u64>
     paths: Vec<str> = []
     index: u64 = 0

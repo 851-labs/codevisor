@@ -46,6 +46,18 @@ const reply = {
   attachments: [image]
 }
 
+test("a completed assistant image and a regular upload can share a Media row source", () => {
+  const generated = { ...image, fileId: "generated-" + "def430ac".repeat(8) }
+  const item = { ...reply, attachments: [generated, image] }
+  for (const file of item.attachments) {
+    assert.equal(messageMedia(item, source(item, file), conversation(item)), true)
+    const forged = { ...file, name: "other.png" }
+    assert.equal(messageMedia(item, source(item, forged), conversation(item)), false)
+  }
+  const invalid = { ...prompt, attachments: [generated] }
+  assert.equal(messageMedia(invalid, source(invalid, generated), conversation(invalid)), false)
+})
+
 function source(item, attachment = image) {
   return {
     source: "message",

@@ -1,0 +1,145 @@
+namespace codevisor
+
+priv fn markup_event(revision: u64, move command: MarkupAction) -> Msg {
+    .Picture { action: .Mark { revision, command: move command } }
+}
+
+fn markup_keys(box: Lightbox, mut v: ui.View<Msg>) {
+    let r = box.revision
+    v.key(.Escape, ui.Mods {}, markup_event(r, .Cancel))
+    v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, markup_event(r, .Cancel))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, markup_event(r, .Undo))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, markup_event(r, .Redo))
+}
+
+fn markup_bar(s: State, width: f32, mut v: ui.View<Msg>) {
+    let r = s.lightbox.revision
+    let m = s.lightbox.markup
+    let ready = !m.busy && m.current.is_empty()
+    v.row("bar", ui.Box { h: .Fixed(46.0), w: .Fill, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+        small_button(s.colors, "cancel", "Cancel", 64.0, markup_event(r, .Cancel), mut v, !m.busy)
+        v.spacer("gap", .Fixed(8.0), .Fill)
+        markup_draw_button(s, mut v, "undo", "Undo", ready && !m.strokes.is_empty(), false, .Undo)
+        markup_draw_button(s, mut v, "redo", "Redo", ready && !m.undone.is_empty(), false, .Redo)
+        v.spacer("space", .Fill, .Fill)
+        if width >= 430.0 {
+            file_title(mut v, s.lightbox.items[s.lightbox.index].name, ui.FACE_SEMIBOLD, width - 308.0, s.colors.primary)
+            v.spacer("right", .Fill, .Fill)
+        }
+        let enabled = ready && !m.strokes.is_empty() && markup_available(s)
+        let title = if m.busy { "Adding…" } else { "Add to Chat" }
+        small_button(s.colors, "attach", title, 102.0, markup_event(r, .Attach), mut v, enabled)
+    }
+}
+
+priv fn markup_path(name: str) -> str {
+    match name {
+        "pen" => mark_path("pencil")
+        "rectangle" => "M 5 4 L 19 4 Q 21 4 21 6 L 21 18 Q 21 20 19 20 L 5 20 Q 3 20 3 18 L 3 6 Q 3 4 5 4 Z"
+        "ellipse" => "O 12 12 9"
+        "arrow" => "M 4 20 L 19 5 M 8 5 L 19 5 L 19 16"
+        "undo" | "redo" => mark_path("arrow.uturn.backward")
+        _ => ""
+    }
+}
+
+priv fn markup_draw_button(s: State, mut v: ui.View<Msg>, key: str, name: str, enabled: bool, selected: bool, move action: MarkupAction) {
+    let c = s.colors
+    let foreground = if enabled { c.primary } else { c.inactive }
+    let bg = if selected { ink(c.segmented) } else { ui.Color.clear() }
+    let surface = v.style(ui.Style { radius: 7.0, bg: .Some(bg) })
+    v.stack(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: surface }) { mut v =>
+        let path = markup_path(key)
+        let glyph = MarkStyle { points: 15.0, primary: ink(foreground), strength: 1.12, mirror: key == "redo" }
+        v.canvas_static("mark", ui.Size { w: 28.0, h: 28.0 }) { mut ctx =>
+            let _ = draw_mark(mut ctx, path, glyph)
+        }
+        v.decorative()
+        button_target(mut v, name, markup_event(s.lightbox.revision, move action), .Some(c.primary))
+        if markup_tool(key) { describe_choice(mut v, name, selected) }
+        if !enabled { v.describe(ui.DISABLED, "") }
+    }
+}
+
+priv fn markup_swatch(s: State, mut v: ui.View<Msg>, color: str, label: str, side: f32) {
+    let selected = s.lightbox.markup.ink == color
+    let face = v.style(ui.Style { radius: 9.0, bg: .Some(markup_ink(color)), border: .Some(ink(s.colors.border)), border_w: 0.5 })
+    let outline = v.style(ui.Style { radius: 11.0, border: .Some(ink(s.colors.primary)), border_w: 1.5 })
+    v.stack(color, ui.Box { w: .Fixed(side), h: .Fixed(28.0) }) { mut v =>
+        v.row("align", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let style = if selected { outline } else { ui.StyleId.none() }
+            v.row("selection", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style, align: .Center, justify: .Center }) { mut v =>
+                v.rect("ink", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: face })
+            }
+        }
+        v.decorative()
+        button_target(mut v, label, markup_event(s.lightbox.revision, .Ink { name: color.clone() }))
+        describe_choice(mut v, label, selected)
+        if s.lightbox.markup.busy { v.describe(ui.DISABLED, "") }
+    }
+}
+
+priv fn markup_tools(s: State, width: f32, mut v: ui.View<Msg>) {
+    let m = s.lightbox.markup
+    let ready = !m.busy && m.current.is_empty()
+    let side = std.num.clamp((width - 136.0) / 6.0, 22.0, 28.0)
+    v.row("markup", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        v.row("tools", ui.Box { w: .Fixed(112.0), h: .Fixed(28.0) }) { mut v =>
+            let titles: Vec<str> = ["Draw", "Arrow", "Rectangle", "Oval"]
+            let tools: Vec<str> = ["pen", "arrow", "rectangle", "ellipse"]
+            for i in 0..tools.len() {
+                let name = tools[i]
+                markup_draw_button(s, mut v, name, titles[i], ready, m.tool == name, .Tool { name: name.clone() })
+            }
+        }
+        let rule = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
+        v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fixed(20.0), style: rule })
+        v.row("colors", ui.Box { w: .Fixed(side * 6.0), h: .Fixed(28.0) }) { mut v =>
+            let titles: Vec<str> = ["Red", "Yellow", "Green", "Blue", "White", "Black"]
+            let names: Vec<str> = ["red", "yellow", "green", "blue", "white", "black"]
+            for i in 0..names.len() { markup_swatch(s, mut v, names[i], titles[i], side) }
+        }
+    }
+}
+
+fn markup_view(s: State, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let g = s.lightbox
+    let m = g.markup
+    markup_tools(s, width, mut v)
+    let notice: f32 = if m.feedback.is_empty() { 0.0 } else { 26.0 }
+    if notice > 0.0 {
+        v.row("feedback", ui.Box { w: .Fill, h: .Fixed(notice), align: .Center, justify: .Center }) { mut v =>
+            compact(mut v, "message", m.feedback, 12.0, ui.FACE_REGULAR, width - 20.0, s.colors.failure)
+        }
+    }
+    let view = ui.Size { w: width, h: height - 87.0 - notice }
+    let frame = zoom_frame(ImageZoom {}, view, picture_size(g))
+    let fit = frame.fit
+    if !(fit.w > 0.0 && fit.h > 0.0) { return }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("viewport", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: clip }) { mut v =>
+        v.stack("canvas", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), style: clip }) { mut v =>
+            v.image("picture", fit, picture_texture(s, frame))
+            v.decorative()
+            let current: Option<MarkupStroke> = if m.current.is_empty() { .None } else {
+                .Some(MarkupStroke { tool: m.tool.clone(), ink: m.ink.clone(), width: m.width, points: m.current.clone() })
+            }
+            markup_paint(m.strokes, current, fit, mut v)
+        }
+        let revision = g.revision
+        v.on_input(|move event| markup_pointer(move event, fit, revision))
+        v.describe(0u8, "Draw on image")
+    }
+}
+
+priv fn markup_pointer(move event: ui.InputEvent, fit: ui.Size, revision: u64) -> ui.Reply<Msg> {
+    let point = MarkupPoint { x: event.x / fit.w, y: event.y / fit.h }
+    let command: MarkupAction = match event.kind {
+        .Down { button: .Left, .. } => .Start { point, side: std.num.min(fit.w, fit.h) }
+        .Move => .Extend { point }
+        .Up { button: .Left } => .Finish { point }
+        .Cancel | .Blur => .Interrupt
+        _ => return .Pass
+    }
+    .Send(markup_event(revision, move command))
+}

@@ -1,5 +1,15 @@
 import { createRequire } from "node:module"
 
+import { canLoadBridge, loadBridge } from "./dev-imaging.mjs"
+
+export const canMarkup = canLoadBridge
+
+export async function renderMarkup(original, instructions) {
+  if (!canLoadBridge) throw new Error("Markup is unavailable")
+  const addon = await loadBridge()
+  return addon.markup(original, instructions)
+}
+
 const imagePixelLimit = 48_000_000
 const requireFromServer = createRequire(new URL("../server/package.json", import.meta.url))
 

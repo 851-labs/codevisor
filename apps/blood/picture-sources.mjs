@@ -1,4 +1,5 @@
 import { ChatPictures } from "./chat-pictures.mjs"
+import { markupWriter } from "./markup.mjs"
 import { decodePicture } from "./staging.mjs"
 import { workspaceMedia } from "./workspace-media.mjs"
 
@@ -19,16 +20,18 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
     }
   })
   const original = (token) => (media?.has(token) ? media.original(token) : pictures.read(token))
+  const thumbnail = (token) =>
+    media?.has(token) ? media.thumbnail(token) : pictures.thumbnail(token)
+  async function picture(token) {
+    const data = await original(token)
+    const result = await decodePicture(data)
+    await verify()
+    return result
+  }
   return {
     media,
+    markup: markupWriter((token) => pictures.markupSource(token), verify),
     offer: pictures.offer.bind(pictures),
-    thumbnail: (token) => (media?.has(token) ? media.thumbnail(token) : pictures.thumbnail(token)),
-    original,
-    load: async (token) => {
-      const data = await original(token)
-      const result = await decodePicture(data)
-      await verify()
-      return result
-    }
+    callbacks: { picture, video: media?.video, thumbnail, original }
   }
 }

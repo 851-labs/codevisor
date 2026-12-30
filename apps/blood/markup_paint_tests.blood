@@ -1,0 +1,225 @@
+namespace codevisor
+
+priv fn paint_point(x: f32, y: f32) -> MarkupPoint {
+    MarkupPoint { x, y }
+}
+
+priv fn paint_sample(tool: str, move points: Vec<MarkupPoint>, ink: str = "red", width: f32 = 0.04) -> MarkupStroke {
+    MarkupStroke { tool: tool.clone(), ink: ink.clone(), width, points: move points }
+}
+
+priv fn paint_view(strokes: Vec<MarkupStroke>, current: Option<MarkupStroke> = .None,
+    fit: ui.Size = ui.Size { w: 200.0, h: 100.0 }) -> ui.View<Msg> {
+    let v = ui.View.new<Msg>(8, fit.w, fit.h)
+    markup_paint(strokes, current, fit, mut v)
+    let next = 0u32
+    for canvas in v.decl.canvases {
+        assert canvas.dropped == 0 && canvas.from == next
+        assert (canvas.to - canvas.from).to_u64() <= ui.canvas.CTX_STROKES
+        let node = canvas.node.to_u64()
+        assert v.decl.w[node] is .Fixed { pt } && pt == fit.w
+        assert v.decl.h[node] is .Fixed { pt } && pt == fit.h
+        next = canvas.to
+    }
+    assert next.to_u64() == v.decl.strokes.len()
+    move v
+}
+
+priv fn expect_paint_line(line: ui.engine.StrokeInst, x: f32, y: f32, x2: f32, y2: f32, width: f32 = 4.0) {
+    let start = std.simd.f32x4.to_array(line.ctrl)
+    let end = std.simd.f32x4.to_array(line.end_w)
+    let meta = std.simd.u32x4.to_array(line.meta)
+    assert meta[3] == ui.engine.STROKE_LINE && (meta[2] & ui.CAP_ROUND) != 0
+    assert (start[0] - x).abs() < 0.001 && (start[1] - y).abs() < 0.001
+    assert (end[0] - x2).abs() < 0.001 && (end[1] - y2).abs() < 0.001
+    assert (end[2] * 2.0 - width).abs() < 0.001
+}
+
+priv fn expect_paint_color(name: str, r: f32, g: f32, b: f32) {
+    let color = markup_ink(name)
+    assert (color.r - r).abs() < 0.00001
+    assert (color.g - g).abs() < 0.00001
+    assert (color.b - b).abs() < 0.00001
+    assert color.a == 1.0
+}
+
+test "markup inks preserve the six sRGB colors in the linear canvas" {
+    expect_paint_color("red", 1.0, 0.02721178, 0.03630648)
+    expect_paint_color("yellow", 1.0, 0.60382734, 0.0)
+    expect_paint_color("green", 0.01960665, 0.62091586, 0.10048151)
+    expect_paint_color("blue", 0.0, 0.19599418, 1.0)
+    expect_paint_color("white", 1.0, 1.0, 1.0)
+    expect_paint_color("black", 0.0, 0.0, 0.0)
+    assert markup_ink("unknown") == ui.Color.clear()
+}
+
+test "markup pen follows top left coordinates and scales by the shorter portrait side" {
+    let a = paint_point(0.0, 0.0)
+    let b = paint_point(0.25, 0.75)
+    let c = paint_point(1.0, 1.0)
+    let pen = paint_sample("pen", [a, a, b, b, c], "green", 0.025)
+    let view = paint_view([move pen], .None, ui.Size { w: 80.0, h: 200.0 })
+    assert view.decl.strokes.len() == 2
+    expect_paint_line(view.decl.strokes[0], 0.0, 0.0, 20.0, 150.0, 2.0)
+    expect_paint_line(view.decl.strokes[1], 20.0, 150.0, 80.0, 200.0, 2.0)
+}
+
+test "markup paints a single current point above the saved dot for every tool" {
+    let p = paint_point(0.25, 0.75)
+    for tool in ["pen", "arrow", "ellipse", "rectangle"] {
+        let saved = paint_sample("pen", [p, p], "black")
+        let current = paint_sample(tool, [p], "white")
+        let view = paint_view([move saved], .Some(move current))
+        assert view.decl.strokes.len() == 2
+        for dot in view.decl.strokes {
+            let center = std.simd.f32x4.to_array(dot.ctrl)
+            let end = std.simd.f32x4.to_array(dot.end_w)
+            assert std.simd.u32x4.to_array(dot.meta)[3] == ui.engine.STROKE_ARC
+            assert center[0] == 50.0 && center[1] == 75.0
+            assert center[3] - center[2] >= 2.0 * std.f32.PI
+            assert end[0] == 0.0 && end[2] == 2.0
+        }
+        assert std.simd.f16x4.to_array(view.decl.strokes[0].ink)[0].to_f32() == 0.0
+        assert std.simd.f16x4.to_array(view.decl.strokes[1].ink)[0].to_f32() == 1.0
+    }
+}
+
+test "markup arrow wings use thirty degrees and the smaller of five widths and half the shaft" {
+    let long = paint_sample("arrow", [paint_point(0.25, 0.5), paint_point(0.75, 0.5)])
+    let short = paint_sample("arrow", [paint_point(0.5, 0.75), paint_point(0.5, 0.5)])
+    let view = paint_view([move long], .Some(move short))
+    assert view.decl.strokes.len() == 6
+    expect_paint_line(view.decl.strokes[0], 50.0, 50.0, 150.0, 50.0)
+    expect_paint_line(view.decl.strokes[1], 150.0, 50.0, 132.67949, 60.0)
+    expect_paint_line(view.decl.strokes[2], 150.0, 50.0, 132.67949, 40.0)
+    expect_paint_line(view.decl.strokes[3], 100.0, 75.0, 100.0, 50.0)
+    expect_paint_line(view.decl.strokes[4], 100.0, 50.0, 106.25, 60.82532)
+    expect_paint_line(view.decl.strokes[5], 100.0, 50.0, 93.75, 60.82532)
+}
+
+test "markup rectangles close on the original corners when dragged up and left" {
+    let rect = paint_sample("rectangle", [paint_point(0.75, 0.75), paint_point(0.25, 0.25)])
+    let view = paint_view([move rect])
+    assert view.decl.strokes.len() == 4 && view.decl.tris.is_empty()
+    expect_paint_line(view.decl.strokes[0], 150.0, 75.0, 50.0, 75.0)
+    expect_paint_line(view.decl.strokes[1], 50.0, 75.0, 50.0, 25.0)
+    expect_paint_line(view.decl.strokes[2], 50.0, 25.0, 150.0, 25.0)
+    expect_paint_line(view.decl.strokes[3], 150.0, 25.0, 150.0, 75.0)
+}
+
+test "markup ellipses form a continuous outline through all four extrema" {
+    let oval = paint_sample("ellipse", [paint_point(0.75, 0.25), paint_point(0.25, 0.75)])
+    let view = paint_view([move oval])
+    let previous = ui.canvas.Pt.new(150.0, 50.0)
+    let quarters = 0u64
+    assert view.decl.tris.is_empty()
+    for curve in view.decl.strokes {
+        let start = std.simd.f32x4.to_array(curve.ctrl)
+        let end = std.simd.f32x4.to_array(curve.end_w)
+        assert std.simd.u32x4.to_array(curve.meta)[3] == ui.engine.STROKE_BEZIER
+        assert start[0] == previous.x && start[1] == previous.y && end[2] == 2.0
+        let x = (end[0] - 100.0) / 50.0
+        let y = (end[1] - 50.0) / 25.0
+        assert (x * x + y * y - 1.0).abs() < 0.025
+        if x.abs() == 1.0 || y.abs() == 1.0 { quarters += 1 }
+        previous = ui.canvas.Pt.new(end[0], end[1])
+    }
+    assert quarters == 4 && previous == ui.canvas.Pt.new(150.0, 50.0)
+}
+
+priv fn paint_path(count: u64) -> MarkupStroke {
+    let points = Vec.with_capacity<MarkupPoint>(count)
+    for i in 0..count {
+        points.push(paint_point(i.to_f32() / 8192.0, (i % 2).to_f32()))
+    }
+    paint_sample("pen", move points)
+}
+
+test "markup preserves every segment across full canvases for saved and current paths" {
+    let fit = ui.Size { w: 8192.0, h: 100.0 }
+    for active in [false, true] {
+        let view = if active {
+            paint_view([], .Some(paint_path(8192)), fit)
+        } else {
+            paint_view([paint_path(8192)], .None, fit)
+        }
+        assert view.decl.canvases.len() == 32 && view.decl.strokes.len() == 8191
+        for i in 0..view.decl.strokes.len() {
+            let y = (i % 2).to_f32() * 100.0
+            expect_paint_line(view.decl.strokes[i], i.to_f32(), y, i.to_f32() + 1.0, 100.0 - y)
+        }
+    }
+}
+
+test "markup reserves room for all cubic subdivisions of 128 large ellipses" {
+    let strokes: Vec<MarkupStroke> = []
+    for _ in 0..128 {
+        strokes.push(paint_sample("ellipse", [paint_point(0.0, 0.0), paint_point(1.0, 1.0)]))
+    }
+    let view = paint_view(strokes, .None, ui.Size { w: 8192.0, h: 4096.0 })
+    assert view.decl.canvases.len() == 32
+    assert view.decl.strokes.len() == 8192
+}
+
+test "markup keeps the surrounding rectangles when a pen takes the rest of the 8192 point budget" {
+    let before = 63u64
+    let rectangles = 127u64
+    let points = 8192u64 - 2 * rectangles
+    let strokes: Vec<MarkupStroke> = []
+    for i in 0..(rectangles + 1) {
+        if i == before {
+            strokes.push(paint_path(points))
+        } else {
+            strokes.push(paint_sample("rectangle", [paint_point(0.0, 0.0), paint_point(1.0, 1.0)]))
+        }
+    }
+    let view = paint_view(strokes, .None, ui.Size { w: 8192.0, h: 100.0 })
+    let first = before * 4
+    let after = first + points - 1
+    let total = rectangles * 4 + points - 1
+    assert view.decl.strokes.len() == total
+    expect_paint_line(view.decl.strokes[first - 1], 0.0, 100.0, 0.0, 0.0)
+    expect_paint_line(view.decl.strokes[first], 0.0, 0.0, 1.0, 100.0)
+    expect_paint_line(view.decl.strokes[after - 1], 7936.0, 0.0, 7937.0, 100.0)
+    expect_paint_line(view.decl.strokes[after], 0.0, 0.0, 8192.0, 0.0)
+    expect_paint_line(view.decl.strokes[total - 1], 0.0, 100.0, 0.0, 0.0)
+}
+
+test "markup uses fitted radii for circles and a single line while a box has no height" {
+    let a = paint_point(0.25, 0.0)
+    let circle = paint_sample("ellipse", [a, paint_point(0.75, 1.0)])
+    let box = paint_sample("rectangle", [a, paint_point(0.75, 0.0)])
+    let view = paint_view([move circle], .Some(move box))
+    assert view.decl.strokes.len() == 2
+    let ring = view.decl.strokes[0]
+    assert std.simd.u32x4.to_array(ring.meta)[3] == ui.engine.STROKE_ARC
+    let center = std.simd.f32x4.to_array(ring.ctrl)
+    let end = std.simd.f32x4.to_array(ring.end_w)
+    assert center[0] == 100.0 && center[1] == 50.0
+    assert end[0] == 50.0 && end[2] == 2.0
+    expect_paint_line(view.decl.strokes[1], 50.0, 0.0, 150.0, 0.0)
+}
+
+priv fn paint_hit_sample(fit: ui.Size, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { overlay: true, clip_children: true })
+    v.stack("photo", ui.Box.fixed(fit.w, fit.h).with_style(clip)) { mut v =>
+        v.rect("image", ui.Box.fill())
+        v.on_click(.Dismiss)
+        markup_paint([], .Some(paint_sample("pen", [paint_point(0.5, 0.5)])), fit, mut v)
+    }
+}
+
+test "markup covers exactly the clipped photo and lets presses on the ink reach the image" {
+    let fit = ui.Size { w: 200.0, h: 100.0 }
+    let scene = ui.Scene.new<Msg>(fit.w, fit.h)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(fit, mut shell, ui.OutlineText {}, paint_hit_sample)
+    let photo = ui.key("photo")
+    let image = photo.child("image")
+    assert scene.rect_of(image) is .Some(bounds) && bounds == ui.Rect.new(0.0, 0.0, fit.w, fit.h)
+    let layer = photo.child("markup-paint")
+    assert scene.rect_of(layer) == scene.rect_of(image)
+    assert scene.a11y.node(layer) is .None && scene.control(layer) is .None
+    assert scene.pick(.Control, 100.0, 50.0) is .Some(hit) && hit.target.owner.key == image.bits
+}

@@ -1,0 +1,193 @@
+namespace codevisor
+
+priv fn markup_state() -> State {
+    let s = picker_sample()
+    s.navigation.can_markup = true
+    s.attachments.enabled = true
+    let base = SelectedFile { id: first_picture(), name: "Coast.png", width: 1, height: 1, rgba: "/////w==" }
+    assert attach_card(mut s, .None, move base)
+    gallery_event(mut s, .Open { key: first_picture(), delivered: false })
+    assert showing_picture(s)
+    s.lightbox.image = ui.ImageId { raw: 77u32 }
+    s.lightbox.data = PictureData { width: 2, height: 1, pixels: [1u8, 2u8, 3u8, 255u8, 7u8, 8u8, 9u8, 255u8] }
+    move s
+}
+
+priv fn markup_click(mut s: State, move cmd: MarkupAction) {
+    let revision = s.lightbox.revision
+    gallery_event(mut s, .Mark { revision, command: move cmd })
+}
+
+priv fn markup_sample_line(mut s: State) {
+    markup_click(mut s, .Start { point: MarkupPoint { x: 0.1, y: 0.25 }, side: 300.0 })
+    markup_click(mut s, .Extend { point: MarkupPoint { x: 0.2, y: 0.25 } })
+    markup_click(mut s, .Finish { point: MarkupPoint { x: 0.3, y: 0.5 } })
+}
+
+test "image markup uses the visible page and leaves the original picture and draft intact on Cancel" {
+    let s = markup_state()
+    let old = s.lightbox.revision
+    markup_click(mut s, .Begin)
+    assert s.lightbox.markup.active && s.lightbox.revision != old
+    gallery_event(mut s, .Mark { revision: old, command: .Cancel })
+    assert s.lightbox.markup.active
+    markup_sample_line(mut s)
+    gallery_event(mut s, .Page { next: true })
+    gallery_event(mut s, .Close)
+    assert showing_picture(s) && s.lightbox.markup.strokes.len() == 1
+    let line = s.lightbox.markup.strokes[0]
+    assert line.tool == "pen" && line.ink == "red" && line.width == 0.01 && line.points.len() == 3
+    markup_click(mut s, .Cancel)
+    assert !s.lightbox.markup.active && s.lightbox.markup.strokes.is_empty() && showing_picture(s)
+    assert s.lightbox.image.raw == 77u32 && s.attachments.batch is .None
+    assert s.draft.value() == "Keep this" && s.draft.files.len() == 1 && s.draft.files[0] == first_picture()
+}
+
+test "image markup keeps tools separate from undo history and discards redo on a new stroke" {
+    let s = markup_state()
+    markup_click(mut s, .Begin)
+    for tool in ["pen", "arrow", "rectangle", "ellipse"] {
+        markup_click(mut s, .Tool { name: tool.clone() })
+        markup_click(mut s, .Ink { name: "blue" })
+        markup_sample_line(mut s)
+        let strokes = s.lightbox.markup.strokes
+        let last = strokes[strokes.len() - 1]
+        assert last.tool == tool && last.ink == "blue"
+        assert last.points.len() == (if tool == "pen" { 3u64 } else { 2u64 })
+        assert last.points[last.points.len() - 1].x == 0.3
+    }
+    markup_click(mut s, .Undo)
+    assert s.lightbox.markup.strokes.len() == 3 && s.lightbox.markup.undone.len() == 1
+    markup_click(mut s, .Redo)
+    assert s.lightbox.markup.strokes[3].tool == "ellipse"
+    markup_click(mut s, .Undo)
+    markup_click(mut s, .Ink { name: "green" })
+    markup_sample_line(mut s)
+    assert s.lightbox.markup.undone.is_empty() && s.lightbox.markup.strokes[3].ink == "green"
+}
+
+test "image markup cancels incomplete gestures, ignores empty shapes and clamps pointer overshoot" {
+    let s = markup_state()
+    markup_click(mut s, .Begin)
+    markup_click(mut s, .Tool { name: "rectangle" })
+    let p = MarkupPoint { x: 0.1, y: 0.2 }
+    markup_click(mut s, .Start { point: p, side: 125.0 })
+    markup_click(mut s, .Finish { point: p })
+    markup_click(mut s, .Start { point: p, side: 125.0 })
+    markup_click(mut s, .Interrupt)
+    markup_click(mut s, .Finish { point: MarkupPoint { x: 1.0, y: 1.0 } })
+    assert s.lightbox.markup.strokes.is_empty()
+    markup_click(mut s, .Attach)
+    assert !s.lightbox.markup.busy && s.attachments.batch is .None
+    markup_click(mut s, .Start { point: p, side: 125.0 })
+    markup_click(mut s, .Finish { point: MarkupPoint { x: 1.25, y: -0.3 } })
+    let end = s.lightbox.markup.strokes[0].points[1]
+    assert end.x == 1.0 && end.y == 0.0
+}
+
+test "image markup caps strokes and allows drawing again after undo" {
+    let s = markup_state()
+    markup_click(mut s, .Begin)
+    for i in 0..129u64 { markup_sample_line(mut s) }
+    assert s.lightbox.markup.strokes.len() == 128 && !s.lightbox.markup.feedback.is_empty()
+    markup_click(mut s, .Undo)
+    markup_sample_line(mut s)
+    assert s.lightbox.markup.strokes.len() == 128 && s.lightbox.markup.feedback.is_empty()
+}
+
+test "image markup is not offered to readers, unavailable drafts or unsupported hosts" {
+    for mode in 0..6u64 {
+        let s = markup_state()
+        if mode == 0 { s.navigation.connection = "read-only" }
+        if mode == 1 { s.navigation.can_markup = false }
+        if mode == 2 { s.attachments.enabled = false }
+        if mode == 3 { s.lightbox.image = ui.ImageId.none() }
+        if mode == 4 { s.attachments.batch = .Some(FileBatch { target: .None }) }
+        if mode == 5 { s.demonstration = true }
+        markup_click(mut s, .Begin)
+        assert !s.lightbox.markup.active && !markup_available(s)
+    }
+}
+
+test "image markup stages one annotated copy and only attaches it to the original draft" {
+    for mode in 0..4u64 {
+        let s = markup_state()
+        markup_click(mut s, .Begin)
+        markup_sample_line(mut s)
+        markup_click(mut s, .Attach)
+        markup_click(mut s, .Attach)
+        assert s.lightbox.markup.busy
+        let requests = std.sync.Channel.new<str>(2)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        stage_tick(mut s, requests, replies, false, mut cmds)
+        let .Ok(raw) = requests.try_recv() else { assert false; return }
+        assert raw.starts_with("@markup:") && raw.contains(first_picture()) && raw.contains("pen")
+        assert !raw.contains("Keep this")
+        stage_tick(mut s, requests, replies, false, mut cmds)
+        assert !(requests.try_recv() is .Ok)
+        let key = "4240bc6c-f4cc-4644-9eba-2714e318a13b"
+        let asset = SelectedFile { id: key.clone(), name: "Coast annotated.png", width: 1, height: 1, rgba: "/wAA/w==" }
+        let reply = Reply { route: "@stage", ok: true, asset: .Some(move asset) }
+        if mode == 1 { s.generation += 1 }
+        if mode == 2 { reply.ok = false; reply.asset = .None }
+        if mode == 3 { s.navigation.connection = "read-only" }
+        assert replies.try_send(move reply) is .Ok
+        stage_tick(mut s, requests, replies, true, mut cmds)
+        assert s.draft.value() == "Keep this" && s.draft.files[0] == first_picture()
+        if mode == 0 {
+            assert !showing_picture(s) && s.draft.files.len() == 2 && s.draft.files[1] == key
+        } else {
+            assert s.draft.files.len() == 1
+            if mode == 2 {
+                assert showing_picture(s) && !s.lightbox.markup.busy && s.lightbox.markup.active
+                assert !s.lightbox.markup.feedback.is_empty() && s.lightbox.markup.strokes.len() == 1
+            } else {
+                assert requests.try_recv() is .Ok(release) && release.contains(key)
+            }
+        }
+    }
+}
+
+test "image markup draws a captured stroke inside the fitted image and Escape returns to the viewer" {
+    for width in [420.0f32, 1150.0] {
+        let s = markup_state()
+        let scene = ui.Scene.new<Msg>(width, 580.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        picker_step(mut s, mut scene, mut host)
+        let base = lightbox_id()
+        let controls = base.child("bar")
+        let trigger = controls.child("markup").child("button")
+        let .Some(entry) = scene.rect_of(trigger) else { assert false; return }
+        scene.input_with(mut s, .Down { x: entry.x + 12.0, y: entry.y + 12.0 }, draw, on)
+        scene.input_with(mut s, .Up { x: entry.x + 12.0, y: entry.y + 12.0 }, draw, on)
+        assert s.lightbox.markup.active
+        picker_step(mut s, mut scene, mut host)
+        let .Some(canvas) = scene.rect_of(base.child("viewport").child("canvas")) else { assert false; return }
+        let .Some(panel) = scene.rect_of(base) else { assert false; return }
+        let .Some(add) = scene.rect_of(form_target(controls.child("attach"))) else { assert false; return }
+        assert add.right() <= panel.right() && canvas.bottom() <= panel.bottom() + 0.01
+        assert (canvas.w / canvas.h - 2.0).abs() < 0.01
+        let x = canvas.x + canvas.w * 0.25
+        let y = canvas.y + canvas.h * 0.5
+        scene.input_with(mut s, .Down { x, y }, draw, on)
+        scene.input_with(mut s, .Move { x: x + 24.0, y: y + 10.0 }, draw, on)
+        picker_step(mut s, mut scene, mut host)
+        assert s.lightbox.markup.current.len() == 2
+        scene.input_with(mut s, .Up { x: canvas.right() + 22.0, y }, draw, on)
+        assert s.lightbox.markup.strokes.len() == 1
+        let points = s.lightbox.markup.strokes[0].points
+        assert (points[0].x - 0.25).abs() < 0.01 && (points[0].y - 0.5).abs() < 0.01
+        assert points[points.len() - 1].x == 1.0
+        picker_step(mut s, mut scene, mut host)
+        scene.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, draw, on)
+        assert s.lightbox.markup.strokes.is_empty()
+        scene.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
+        assert s.lightbox.markup.strokes.len() == 1
+        scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+        assert !s.lightbox.markup.active && showing_picture(s)
+    }
+}

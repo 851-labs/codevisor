@@ -13,6 +13,7 @@ NSData *BloodDecode(NSData *input, NSUInteger maxWidth, NSUInteger maxHeight,
                     NSUInteger *width, NSUInteger *height);
 NSData *BloodResize(NSData *rgba, NSUInteger w, NSUInteger h, NSUInteger targetW, NSUInteger targetH);
 NSData *BloodClipboardPNG(NSData *input);
+NSData *BloodMarkup(NSData *original, NSData *instructions);
 NSData *BloodAvatar(NSData *svg, NSUInteger side, BOOL portrait);
 BOOL BloodRecycle(NSData *request);
 napi_value BloodAccount(napi_env env, napi_callback_info info);
@@ -148,6 +149,16 @@ static napi_value Clipboard(napi_env env, napi_value *args) {
     return CopyOutput(env, png);
 }
 
+static napi_value Markup(napi_env env, napi_value *args) {
+    NSData *input = CopyInput(env, args[0], 1, MaxRasterBytes);
+    if (!input) return NULL;
+    NSData *instructions = CopyInput(env, args[1], 1, 512 * 1024);
+    if (!instructions) return NULL;
+    NSData *png = BloodMarkup(input, instructions);
+    if (!png.length || png.length > MaxRasterBytes) return NULL;
+    return CopyOutput(env, png);
+}
+
 static napi_value Avatar(napi_env env, napi_value *args) {
     NSUInteger side;
     if (!Dimension(env, args[1], MaxAvatarSide, &side)) return NULL;
@@ -271,6 +282,10 @@ static napi_value ClipboardCallback(napi_env env, napi_callback_info info) {
     return Invoke(env, info, 1, Clipboard, "Unable to convert image to PNG");
 }
 
+static napi_value MarkupCallback(napi_env env, napi_callback_info info) {
+    return Invoke(env, info, 2, Markup, "Unable to annotate image");
+}
+
 static napi_value AvatarCallback(napi_env env, napi_callback_info info) {
     return Invoke(env, info, 3, Avatar, "Unable to render SVG avatar");
 }
@@ -289,6 +304,7 @@ NAPI_MODULE_INIT() {
         { .utf8name = "decode", .method = DecodeCallback, .attributes = napi_enumerable },
         { .utf8name = "resize", .method = ResizeCallback, .attributes = napi_enumerable },
         { .utf8name = "clipboard", .method = ClipboardCallback, .attributes = napi_enumerable },
+        { .utf8name = "markup", .method = MarkupCallback, .attributes = napi_enumerable },
         { .utf8name = "avatar", .method = AvatarCallback, .attributes = napi_enumerable },
         { .utf8name = "listImportFolder", .method = ListImportFolderCallback, .attributes = napi_enumerable },
         { .utf8name = "recycle", .method = RecycleCallback, .attributes = napi_enumerable }

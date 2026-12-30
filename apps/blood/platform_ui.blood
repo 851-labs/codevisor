@@ -1,5 +1,7 @@
 namespace codevisor
 
+fn platform_web_page(_link: str) -> bool { false }
+
 fn platform_tree_copy() -> bool { false }
 
 fn write_tree_files(_paths: Vec<str>) -> bool needs { ui.desktop.Host } { false }

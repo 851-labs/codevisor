@@ -1,0 +1,219 @@
+namespace codevisor
+
+@derive(Copy, std.Json) struct MarkupPoint {
+    x: f32
+    y: f32
+}
+
+@derive(std.Json) struct MarkupStroke {
+    tool: str
+    ink: str
+    width: f32
+    points: Vec<MarkupPoint>
+}
+
+@derive(std.Json) struct MarkupPacket {
+    key: str
+    delivered: bool
+    strokes: Vec<MarkupStroke>
+}
+
+struct PhotoMarkup {
+    active: bool = false
+    busy: bool = false
+    tool: str = "pen"
+    ink: str = "red"
+    strokes: Vec<MarkupStroke> = []
+    undone: Vec<MarkupStroke> = []
+    current: Vec<MarkupPoint> = []
+    width: f32 = 0.0
+    feedback: str = ""
+}
+
+enum MarkupAction {
+    Begin
+    Cancel
+    Tool { name: str }
+    Ink { name: str }
+    Undo
+    Redo
+    Start { point: MarkupPoint, side: f32 }
+    Extend { point: MarkupPoint }
+    Finish { point: MarkupPoint }
+    Interrupt
+    Attach
+}
+
+fn markup_available(s: State) -> bool {
+    let g = s.lightbox
+    s.navigation.can_markup && !s.demonstration && showing_picture(s) && !showing_movie(s) &&
+        g.tile is .None && g.preview_send is .None && g.pending is .None && g.save is .None &&
+        !g.image.is_none() && picture_key(g.items[g.index].key) && can_pick(s, s.active_draft)
+}
+
+fn markup_tool(name: str) -> bool {
+    name == "pen" || name == "arrow" || name == "rectangle" || name == "ellipse"
+}
+
+fn markup_color(name: str) -> bool {
+    name == "red" || name == "yellow" || name == "green" || name == "blue" || name == "white" || name == "black"
+}
+
+fn mark_picture(mut s: State, revision: u64, move command: MarkupAction, mut cmds: ui.Cmds<Msg>) {
+    if !showing_picture(s) || revision != s.lightbox.revision || s.lightbox.markup.busy { return }
+    if command is .Begin {
+        if s.lightbox.markup.active || !markup_available(s) || s.lightbox.more { return }
+        check_picture(mut s)
+        if !showing_picture(s) || revision != s.lightbox.revision { return }
+        s.lightbox.revision += 1
+        s.lightbox.markup = PhotoMarkup { active: true }
+        s.lightbox.zoom = ImageZoom {}
+        s.lightbox.copied = .None
+        cmds.focus(lightbox_id().child("markup").child("tools").child("pen").child("button"))
+        return
+    }
+    if !s.lightbox.markup.active { return }
+    if command is .Cancel {
+        s.lightbox.revision += 1
+        s.lightbox.markup = PhotoMarkup {}
+        cmds.focus(lightbox_id().child("bar").child("markup").child("button"))
+        return
+    }
+    if command is .Attach {
+        attach_markup(mut s)
+        return
+    }
+    change_markup(mut s.lightbox.markup, move command)
+}
+
+fn change_markup(mut m: PhotoMarkup, move command: MarkupAction) {
+    if !m.active || m.busy { return }
+    if command is .Interrupt {
+        m.current = []
+        return
+    }
+    if command is .Extend { point } { markup_line(mut m, point); return }
+    if command is .Finish { point } {
+        markup_line(mut m, point)
+        if usable_stroke(m) {
+            let points = std.mem.replace(mut m.current, [])
+            m.strokes.push(MarkupStroke { tool: m.tool.clone(), ink: m.ink.clone(), width: m.width, points: move points })
+            m.undone = []
+            m.feedback = ""
+        }
+        m.current = []
+        return
+    }
+    if !m.current.is_empty() { return }
+    m.feedback = ""
+    match move command {
+        .Tool { name } => if markup_tool(name) { m.tool = move name }
+        .Ink { name } => if markup_color(name) { m.ink = move name }
+        .Undo => move_stroke(mut m.strokes, mut m.undone)
+        .Redo => move_stroke(mut m.undone, mut m.strokes)
+        .Start { point, side } => {
+            if !std.f32.is_finite(side) || side <= 0.0 || !finite_markup(point) { return }
+            let minimum: u64 = if m.tool == "pen" { 1 } else { 2 }
+            if m.strokes.len() >= 128 || markup_count(m) + minimum > 8192 {
+                m.feedback = "Drawing full. Undo a stroke to continue."
+                return
+            }
+            m.width = std.num.min(1.0, 3.0 / side)
+            m.current.push(normalized_markup(point))
+        }
+        _ => {}
+    }
+}
+
+priv fn move_stroke(mut source: Vec<MarkupStroke>, mut destination: Vec<MarkupStroke>) {
+    let stroke = source.pop() catch { NotFound {} => return }
+    destination.push(move stroke)
+}
+
+priv fn markup_count(m: PhotoMarkup) -> u64 {
+    let count = m.current.len()
+    for line in m.strokes { count += line.points.len() }
+    count
+}
+
+priv fn finite_markup(p: MarkupPoint) -> bool {
+    std.f32.is_finite(p.x) && std.f32.is_finite(p.y)
+}
+
+priv fn normalized_markup(p: MarkupPoint) -> MarkupPoint {
+    MarkupPoint { x: std.num.clamp(p.x, 0.0, 1.0), y: std.num.clamp(p.y, 0.0, 1.0) }
+}
+
+priv fn markup_line(mut m: PhotoMarkup, p: MarkupPoint) {
+    if m.current.is_empty() { return }
+    if !finite_markup(p) { m.current = []; return }
+    let point = normalized_markup(p)
+    if m.tool != "pen" && m.current.len() == 2 {
+        m.current[1] = point
+        return
+    }
+    let last = m.current[m.current.len() - 1]
+    if point.x == last.x && point.y == last.y { return }
+    if markup_count(m) >= 8192 {
+        m.current = []
+        m.feedback = "Stroke too long. Try a shorter stroke."
+        return
+    }
+    m.current.push(point)
+}
+
+priv fn usable_stroke(m: PhotoMarkup) -> bool {
+    if m.current.is_empty() { return false }
+    if m.tool == "pen" { return true }
+    if m.current.len() != 2 { return false }
+    let dx = m.current[0].x != m.current[1].x
+    let dy = m.current[0].y != m.current[1].y
+    if m.tool == "arrow" { return dx || dy }
+    dx && dy
+}
+
+priv fn attach_markup(mut s: State) {
+    check_picture(mut s)
+    if !markup_available(s) {
+        s.lightbox.markup.feedback = "Check the draft and available attachment slots."
+        return
+    }
+    let box = s.lightbox
+    if box.markup.strokes.is_empty() || !box.markup.current.is_empty() { return }
+    let item = box.items[box.index]
+    let packet = MarkupPacket { key: item.key.clone(), delivered: item.delivered, strokes: box.markup.strokes.clone() }
+    let json = std.json.encode<MarkupPacket>(packet)
+    if json.len() > 524288 {
+        s.lightbox.markup.feedback = "Drawing too large. Undo a stroke to continue."
+        return
+    }
+    s.attachments.owner = s.active_draft
+    s.attachments.warning = ""
+    s.attachments.batch = .Some(FileBatch {
+        choose: false, target: s.active_draft, markup: "@markup:${json}", markup_revision: box.revision
+    })
+    s.lightbox.markup.busy = true
+    s.lightbox.markup.feedback = ""
+}
+
+fn finish_markup(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let .Some(batch) = std.mem.replace(mut s.attachments.batch, .None) else { return }
+    s.attachments.pending = false
+    check_picture(mut s)
+    let same = showing_picture(s) && s.lightbox.markup.busy && s.lightbox.revision == batch.markup_revision
+    let ready = same && batch.target == s.active_draft && markup_available(s)
+    if reply.asset is .Some(asset) {
+        let fresh = picture_key(asset.id) && card_index(s.attachments, asset.id) is .None
+        if fresh && ready && reply.route == "@stage" && reply.ok && asset.name.ends_with(" annotated.png") &&
+            asset.width > 0 && asset.height > 0 && !asset.rgba.is_empty() && attach_card(mut s, batch.target, asset.clone()) {
+            close_picture(mut s)
+            focus_edit(mut cmds, draft_id(batch.target))
+            return
+        }
+        if fresh { s.attachments.release.push(asset.id.clone()) }
+    }
+    if same {
+        s.lightbox.markup.busy = false
+        s.lightbox.markup.feedback = "Couldn’t attach this copy. Your edits are still here."
+    }
+}

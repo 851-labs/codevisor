@@ -8,6 +8,7 @@ import { crc32, deflateSync } from "node:zlib"
 import { mirrorTranscript, sessionId } from "../delivery-fixture.mjs"
 import { documentServer } from "../save-document-fixture.mjs"
 import { exerciseImport, importWrites } from "./exercise-import.mjs"
+import { exerciseMarkup } from "./exercise-markup.mjs"
 import { exerciseSettings } from "./exercise-settings.mjs"
 import { terminalProbe } from "./exercise-terminal.mjs"
 
@@ -157,6 +158,7 @@ async function exerciseSession(stdin, reader, mode, fixture) {
   write("@stage-png:" + fixture.photo.bytes.length)
   stdin.write(fixture.photo.bytes)
   const pasted = await reader.json("clipboard image")
+  await exerciseMarkup(request, navigation, pasted.asset)
   if (mode === "read-only") {
     assert.deepEqual(pasted, { route: "@stage", ok: false })
   } else {

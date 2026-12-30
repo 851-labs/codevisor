@@ -453,10 +453,8 @@ async function openClient(
       else await checkMachine()
       await images.verify()
     },
-    picture: pictures.load,
-    video: pictures.media?.video,
-    thumbnail: pictures.thumbnail,
-    original: pictures.original,
+    ...pictures.callbacks,
+    markup: interactive ? pictures.markup : undefined,
     ...(frame ? {} : { workspaceOriginal: images.original }),
     open: drafts ? drafts.conversations(open) : open,
     draft: drafts ? drafts.request : undefined,
