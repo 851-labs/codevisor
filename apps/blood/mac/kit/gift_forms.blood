@@ -1,10 +1,20 @@
 namespace codevisor
 
 fn form_toggle(s: State, key: str, title: str, checked: bool, setting: Option<PreferenceKey>, mut v: ui.View<Msg>) {
+    let action: Option<SettingsAction> = if !s.settings.locked && setting is .Some(k) { .Some(.Set { key: k }) } else { .None }
+    let saving = action is .Some && (s.settings.write is .Some || s.settings.pending)
+    gift_switch(s, key, title, checked, action, saving, mut v)
+}
+
+fn login_switch(s: State, mut v: ui.View<Msg>) {
+    let checked = s.settings.login.status == LOGIN_ON
+    let action = SettingsAction.Login { target: if checked { LOGIN_OFF } else { LOGIN_ON } }
+    gift_switch(s, "login", "Open at login", checked, .Some(action), s.settings.login.changing != 0, mut v)
+}
+
+priv fn gift_switch(s: State, key: str, title: str, checked: bool, command: Option<SettingsAction>, saving: bool, mut v: ui.View<Msg>) {
     let p = gift_palette(s.colors)
-    let editable = setting is .Some && !s.settings.locked
-    let saving = editable && (s.settings.write is .Some || s.settings.pending)
-    let enabled = editable && !saving
+    let enabled = command is .Some && !saving
     let look = kit.Switch { size: .Mini, use: kit.Use { enabled } }
     v.row(key, ui.Box { h: .Fixed(p.height(look.size)), align: .Center }) { mut v =>
         v.text("label", title, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
@@ -14,7 +24,7 @@ fn form_toggle(s: State, key: str, title: str, checked: bool, setting: Option<Pr
         let pref = v.springs.pref
         if v.now_ns == 0 || s.pulse.reduced { v.springs.pref = .Instant }
         kit.switch(mut v, "switch", title, checked, look, p) { next =>
-            if enabled && next != checked && setting is .Some(k) { Msg.Settings { action: .Set { key: k } } }
+            if enabled && next != checked && command is .Some(action) { Msg.Settings { action } }
             else { Msg.Poll }
         }
         v.springs.pref = pref

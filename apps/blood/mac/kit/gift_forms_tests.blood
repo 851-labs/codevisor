@@ -128,3 +128,56 @@ test "Manage Harnesses becomes keyboard actionable only when the main window can
     gift_form_input(mut s, mut scene, .Key { key: .Space })
     assert s.settings.manage_harnesses && s.settings.dismiss
 }
+
+test "General settings use the installed login switch independently of saved preferences" {
+    let s = State { settings: SettingsState { visible: true, locked: true } }
+    let id = gift_switch_id("general", "login")
+    let scene = gift_form_scene(s)
+    assert scene.rect_of(id) is .None
+    login_update(mut s.settings.login, LOGIN_OFF, 1)
+    scene.invalidate()
+    gift_form_render(s, mut scene)
+    assert scene.a11y.node(id) is .Some(off) && off.flags & (ui.CHECKED | ui.DISABLED) == 0
+    gift_form_input(mut s, mut scene, .Focus { id })
+    gift_form_input(mut s, mut scene, .Key { key: .Space })
+    assert s.settings.login.requested == LOGIN_ON && s.settings.write is .None
+    login_update(mut s.settings.login, LOGIN_WAITING, 2)
+    scene.invalidate()
+    gift_form_render(s, mut scene)
+    assert scene.spoken(.Switch, "Open at login") == .Some("Saving…")
+    gift_form_input(mut s, mut scene, .Activate { id })
+    assert s.settings.login.requested == 0
+    login_update(mut s.settings.login, LOGIN_ON, 3)
+    scene.invalidate()
+    gift_form_render(s, mut scene)
+    assert scene.a11y.node(id) is .Some(on_node) && on_node.flags & ui.CHECKED != 0
+    gift_form_input(mut s, mut scene, .Activate { id })
+    assert s.settings.login.requested == LOGIN_OFF
+    login_update(mut s.settings.login, LOGIN_ON, 4)
+    assert s.settings.login.failed && s.settings.login.status == LOGIN_ON
+    login_update(mut s.settings.login, LOGIN_OFF, 1004)
+    assert !s.settings.login.failed && s.settings.login.status == LOGIN_OFF
+}
+
+test "General settings route login approval to System Settings only after a click" {
+    let s = State { settings: SettingsState { visible: true } }
+    login_update(mut s.settings.login, LOGIN_APPROVAL, 1)
+    let scene = gift_form_scene(s)
+    let id = kit.touch_id(gift_form_root().child("general").child("choices").child("approval").child("review"))
+    assert scene.rect_of(gift_switch_id("general", "login")) is .None
+    assert s.settings.login.requested == 0 && scene.rect_of(id) is .Some
+    queue_login_item(mut s, LOGIN_ON)
+    assert s.settings.login.requested == 0
+    gift_form_input(mut s, mut scene, .Activate { id })
+    assert s.settings.login.requested == LOGIN_APPROVAL
+    login_update(mut s.settings.login, LOGIN_APPROVAL, 10)
+    s.settings.history.current = .Projects
+    queue_login_item(mut s, LOGIN_APPROVAL)
+    assert s.settings.login.requested == 0
+    s.settings.history.current = .General
+    s.demonstration = true
+    queue_login_item(mut s, LOGIN_APPROVAL)
+    scene.invalidate()
+    gift_form_render(s, mut scene)
+    assert scene.rect_of(id) is .None && s.settings.login.requested == 0
+}

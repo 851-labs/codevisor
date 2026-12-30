@@ -22,7 +22,14 @@ test("installed application binds only the Mac link to its local reader and sele
     assert.ok(!source.includes('"' + name + '"'))
     assert.equal(manifest.split('"' + name + '"').length, 2)
   }
-  for (const part of ["Security", "-DCODEVISOR_INSTALLED=1", "mac/Trust.m", "mac/Worker.m"]) {
+  for (const part of [
+    "Security",
+    "ServiceManagement",
+    "mac/LoginItem.m",
+    "-DCODEVISOR_INSTALLED=1",
+    "mac/Trust.m",
+    "mac/Worker.m"
+  ]) {
     assert.ok(manifest.includes('"' + part + '"'))
     assert.ok(!source.includes('"' + part + '"'))
   }
@@ -87,7 +94,8 @@ test("Mac preview and installed app share Giftapfel controls and isolate the loc
     "portable_theme.blood",
     "toolbar.blood",
     "mac/installed.blood",
-    "mac/Host.m"
+    "mac/Host.m",
+    "mac/LoginItem.m"
   ]) {
     assert.equal(existsSync(join(preview, file)), false)
   }

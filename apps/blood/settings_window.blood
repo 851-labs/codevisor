@@ -1,6 +1,7 @@
 namespace codevisor
 
 extern service SettingsHost {
+    fn login_item(requested: u64) -> u64 = "codevisor_login_item"
     fn voice_preview(command: u64, data: [u8]) -> u64 = "codevisor_voice_preview"
     fn notice_sounds(operation: u64, index: u64, mut out: [u8]) -> u64 = "codevisor_notice_sounds"
     fn notice_status() -> u64 = "codevisor_notice_status"

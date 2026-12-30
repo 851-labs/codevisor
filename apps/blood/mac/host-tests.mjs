@@ -4,6 +4,15 @@ import { join } from "node:path"
 import { compile } from "./build-reader.mjs"
 
 export function testHost(scratch) {
+  const login = join(scratch, "LoginItemTests")
+  compile(["LoginItem.m", "LoginItemTests.m"], login, [
+    "-framework",
+    "ServiceManagement",
+    "-Wall",
+    "-Wextra",
+    "-Werror"
+  ])
+  execFileSync(login, [], { stdio: "inherit", timeout: 30000 })
   const sounds = join(scratch, "SoundsTests")
   compile(["../notification_sounds.m", "SoundsTests.m"], sounds, [
     "-framework",

@@ -280,6 +280,8 @@ These choices are exclusive to the Mac development launcher. They cannot be comb
 
 Use Command-comma or select Settings in the command palette. The separate window remembers its page and history for the session. Use Command-[ and Command-] to go back and forward. Command-W closes Settings. In General, Tab and Shift-Tab follow controls below the fold. Page Up, Page Down, Home and End scroll the form.
 
+In the installed Mac app, **Open at login** opens Blood’s connection chooser when you sign in to macOS. It never chooses a connection mode for you. If macOS requires approval, select **Open Login Items…**. Development builds and the offline sample omit this setting.
+
 The theme and confirmation switches are local to Blood. On macOS you can also run in menu bar mode and open the relevant System Settings panes. Saved preferences live in `tmp/blood/profile/general-preferences.json` under this checkout. The client applies a change after the local writer confirms it.
 
 The Mac app and the worktree reader load Settings from the connected machine. Command-R refreshes the current page. Read-only connections can inspect stored settings. To make changes, use **Connect and Allow Changes** or run a development worktree with `--live`. The offline sample keeps simulated changes in memory until you quit.

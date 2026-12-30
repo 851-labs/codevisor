@@ -43,6 +43,7 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
         let card = form_box(s.colors, mut v)
         v.col("choices", card) { mut v =>
             if std.os.macos() {
+                login_row(s, width, mut v)
                 form_toggle(s, "menu", "Menu bar mode", p.menu_bar, .Some(.MenuBar), mut v)
                 form_divider(s.colors, "divider-menu", mut v)
             }

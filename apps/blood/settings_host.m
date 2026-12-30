@@ -42,6 +42,13 @@ static BOOL settingsBlocked(NSWindow *window) {
     return [responder respondsToSelector:@selector(hasMarkedText)] && [responder hasMarkedText];
 }
 
+#ifndef CODEVISOR_INSTALLED
+uint64_t codevisor_login_item(uint64_t requested) {
+    (void)requested;
+    return 0;
+}
+#endif
+
 uint64_t codevisor_menu_bar(uint64_t host, uint64_t enabled) {
     @autoreleasepool {
         if (enabled > 1 || !NSThread.isMainThread) return 0;

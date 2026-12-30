@@ -38,6 +38,13 @@ fn form_button(colors: Palette, key: str, title: str, width: f32, action: Settin
     if !name.is_empty() { v.describe(0u8, name) }
 }
 
+fn login_switch(s: State, mut v: ui.View<Msg>) {
+    let checked = s.settings.login.status == LOGIN_ON
+    let title = if checked { "Disable Open at login" } else { "Enable Open at login" }
+    let action = SettingsAction.Login { target: if checked { LOGIN_OFF } else { LOGIN_ON } }
+    form_button(s.colors, "login", title, 180.0, action, mut v, s.settings.login.changing == 0)
+}
+
 fn bot_transfer_switch(s: State, mut v: ui.View<Msg>) {
     let size = FORM_SWITCH_SIZE
     let checked = s.bot_form.fork.transfer

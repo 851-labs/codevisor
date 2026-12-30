@@ -8,7 +8,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
-const sources = ["Connect.m", "Handshake.m", "Host.m", "Trust.m", "Worker.m"].map(
+const sources = ["Connect.m", "Handshake.m", "Host.m", "LoginItem.m", "Trust.m", "Worker.m"].map(
   (name) => "mac/" + name
 )
 const hostFunctions = [
@@ -40,7 +40,7 @@ export function appManifest(source) {
   const [mac, other] = rest.split(end)
   let link = insert(mac, "c_sources", sources)
   link = insert(link, "c_flags", ["-DCODEVISOR_INSTALLED=1"])
-  link = insert(link, "frameworks", ["Security"])
+  link = insert(link, "frameworks", ["Security", "ServiceManagement"])
   return before + boundary + link + end + other
 }
 

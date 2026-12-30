@@ -1,0 +1,84 @@
+namespace codevisor
+
+const LOGIN_OFF: u64 = 1
+const LOGIN_ON: u64 = 2
+const LOGIN_APPROVAL: u64 = 3
+const LOGIN_MISSING: u64 = 4
+const LOGIN_WAITING: u64 = 5
+
+struct LoginItem {
+    status: u64 = 0
+    requested: u64 = 0
+    changing: u64 = 0
+    failed: bool = false
+    next: u64 = 0
+}
+
+fn login_page(s: State) -> bool {
+    std.os.macos() && !s.demonstration && s.settings.visible && !s.settings.dismiss &&
+        s.settings.history.current == .General && !showing_settings_panel(s)
+}
+
+fn queue_login_item(mut s: State, target: u64) {
+    if !login_page(s) { return }
+    let item = s.settings.login
+    if item.changing != 0 || item.requested != 0 { return }
+    if (target == LOGIN_ON && item.status == LOGIN_OFF) || (target == LOGIN_OFF && item.status == LOGIN_ON) ||
+        (target == LOGIN_APPROVAL && item.status == LOGIN_APPROVAL) {
+        s.settings.login.requested = target
+    }
+}
+
+fn login_update(mut item: LoginItem, result: u64, now: u64) {
+    let request = std.mem.replace(mut item.requested, 0u64)
+    if request == LOGIN_ON || request == LOGIN_OFF {
+        item.changing = request
+        item.failed = false
+    }
+    if result == LOGIN_WAITING {
+        item.next = now + 80
+        return
+    }
+    item.next = now + 1000
+    if item.changing != 0 {
+        item.failed = result != item.changing && result != LOGIN_APPROVAL
+    } else if item.status != result { item.failed = false }
+    item.changing = 0
+    item.status = result
+}
+
+fn login_tick(mut s: State, now: u64) needs { SettingsHost } {
+    if !login_page(s) {
+        s.settings.login.requested = 0
+        s.settings.login.next = 0
+        return
+    }
+    let item = s.settings.login
+    if item.requested == 0 && now < item.next { return }
+    let result = SettingsHost.login_item(item.requested)
+    let changed = item.requested != 0 || (result != LOGIN_WAITING && (item.status != result || item.changing != 0))
+    login_update(mut s.settings.login, result, now)
+    if changed { s.settings.revision += 1 }
+}
+
+fn login_row(s: State, width: f32, mut v: ui.View<Msg>) {
+    let item = s.settings.login
+    if item.status == 0 || !login_page(s) { return }
+    if item.status == LOGIN_APPROVAL {
+        v.row("approval", ui.Box { align: .Center }) { mut v =>
+            label(mut v, "label", "Open at login", 13.0, ui.FACE_REGULAR, s.colors.primary)
+            v.space()
+            form_button(s.colors, "review", "Open Login Items…", 158.0, .Login { target: LOGIN_APPROVAL }, mut v)
+        }
+        form_note(s.colors, "Allow Codevisor Blood in System Settings to finish turning this on.", width, mut v)
+    } else if item.status == LOGIN_MISSING {
+        form_note(s.colors, "Open at login is unavailable for this copy of Codevisor Blood.", width, mut v)
+    } else {
+        login_switch(s, mut v)
+        if item.failed {
+            form_note(s.colors, "macOS didn’t change Open at login. Try again or check Login Items in System Settings.", width, mut v)
+            announce_change(mut v)
+        }
+    }
+    form_divider(s.colors, "divider-login", mut v)
+}

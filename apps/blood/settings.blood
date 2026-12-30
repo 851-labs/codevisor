@@ -41,6 +41,7 @@ namespace codevisor
     Set { key: PreferenceKey }
     Theme { index: u64 }
     ThemeDrag { index: u64, sample: Option<SegmentSample> = .None }
+    Login { target: u64 }
     Permission { index: u64 }
     StopSample
     Notice { command: NoticeCommand }
@@ -57,6 +58,7 @@ namespace codevisor
 }
 
 struct SettingsState {
+    login: LoginItem = LoginItem {}
     voice: VoiceSample = VoiceSample {}
     copies: FenceCopies = FenceCopies {}
     notices: NoticeState = NoticeState {}
@@ -327,6 +329,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         }
         .StopSample => if s.settings.voice.playing { s.settings.voice.stop = true }
         .Notice { command } => if notice_page(s) { queue_notice(mut s.settings, command) }
+        .Login { target } => queue_login_item(mut s, target)
         .Permission { index } => {
             if settings_can_open_permissions(s) && index >= 1 && index <= 4 &&
                 (s.settings.history.current == .General || (s.settings.history.current == .Notifications && index == 4)) {
