@@ -1,0 +1,325 @@
+namespace codevisor
+
+priv fn installed_picker_state(side: bool = false) -> State {
+    let s = if side { side_sample(.Tab) } else { picker_sample() }
+    s.sidebar = false
+    s.navigation.connection = "interactive"
+    s.navigation.launch = "launch"
+    s.discovery = .Ready
+    s.inspection.enabled = true
+    move s
+}
+
+priv fn ContinuityPicker.refresh_shortcut(mut app: ContinuityPicker) {
+    app.input(.Key { key: .Char { ch: 'r' }, mods: ui.Mods { cmd: true } })
+    assert app.state.reader.target() == "@models-refresh" && app.state.discovery == .Loading
+}
+
+priv fn ContinuityPicker.poll_catalog(mut app: ContinuityPicker) {
+    app.models_reply(Reply { route: "@models-refresh", ok: true, waiting: true })
+    request_parameters(mut app.state, true)
+    assert app.state.reader.target().is_empty()
+    let _ = on(mut app.state, .CheckModels, ui.Cmds.new<Msg>())
+    assert app.state.reader.target() == "@models"
+}
+
+priv fn refreshed_scope(mut s: State, move provider: Provider, ticket: str) {
+    request_parameters(mut s, false)
+    let route = s.reader.target().to_owned()
+    assert route.starts_with("@parameters:") && route == inspection_route(s)
+    s.reader.reply = .Some(Reply {
+        route: move route, ok: true, catalog: [move provider]
+        skill_ticket: "skills-${ticket}", plan_ticket: "plan-${ticket}"
+    })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+    assert s.inspection.status == .Ready
+}
+
+priv fn inspected_picker_state(side: bool = false) -> State {
+    let s = installed_picker_state(side)
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    let provider = s.navigation.catalog[0].clone()
+    provider.configured = "one"
+    provider.efforts = [OptionItem { id: "low", name: "Low" }, OptionItem { id: "high", name: "High" }]
+    provider.effort = "low"
+    provider.parameters = [ModelParameter {
+        field: "speed", name: "Speed", current: "standard", speed: true
+        options: [OptionItem { id: "standard", name: "Normal" }, OptionItem { id: "quick", name: "Fast" }]
+    }]
+    refreshed_scope(mut s, move provider, "old")
+    move s
+}
+
+priv fn pick_refresh_option(mut s: State, field: str, value: str) {
+    let cmds = ui.Cmds.new<Msg>()
+    open_menu(mut s, .Parameters, mut cmds)
+    choose_parameter(mut s, "a", "one", ParameterPick { field: field.clone(), value: value.clone() }, mut cmds)
+    assert s.menu == .Closed
+}
+
+test "an installed populated picker waits for explicit refresh and keeps the highlighted match across a reorder" {
+    let s = installed_picker_state()
+    s.discovery = .Idle
+    let app = open_continuity_picker(move s)
+    let refresh = picker_id().child("models").child("refresh")
+    assert app.scene.a11y.speak(refresh).contains("Refresh Models")
+    app.input(.Commit { text: "e" })
+    app.input(.Key { key: .Down })
+    assert app.state.reader.target().is_empty() && app.state.picker.active == .Some(1)
+    app.refresh_shortcut()
+    assert app.state.picker.active == .Some(1) && app.scene.focused() == model_search()
+    app.poll_catalog()
+    let catalog = app.state.navigation.catalog.clone()
+    catalog.swap(0, 1)
+    app.models_reply(Reply { route: "@models", ok: true, catalog: move catalog })
+    assert app.state.picker.active == .Some(0) && app.state.query == "e"
+    assert app.state.model is .None && app.state.reader.target().is_empty()
+    app.input(.Key { key: .Enter })
+    assert app.state.model == .Some(Choice { provider: 0, model: 0 })
+    assert app.state.inspection.route.contains("\"model\":\"three\"")
+    assert app.state.draft.value() == "Keep this" && app.state.opening is .None
+}
+
+test "refresh follows the selected raw IDs independently of the focused star and revalidates options" {
+    let s = inspected_picker_state()
+    s.navigation.can_favorite = true
+    pick_refresh_option(mut s, "", "high")
+    pick_refresh_option(mut s, "speed", "quick")
+    assert parameter_summary(s) == "High · Fast"
+    let route = s.inspection.route.clone()
+    let app = open_continuity_picker(move s)
+    let star = favorite_button(picker_id().child("models").child("results:").child("a:two"))
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == star && app.state.reader.target().is_empty()
+    app.refresh_shortcut()
+    assert app.scene.focused() == star && !parameters_ready(app.state)
+    app.poll_catalog()
+    let catalog = app.state.navigation.catalog.clone()
+    catalog.swap(0, 1)
+    catalog[0].models.push(OptionItem { id: "two", name: "Two" })
+    catalog[1].models.swap(0, 1)
+    catalog[1].models[1].name = "Renamed"
+    catalog[1].efforts.swap(0, 1)
+    catalog[1].parameters[0].options.swap(0, 1)
+    let scoped = catalog[1].clone()
+    catalog[1].efforts = []
+    catalog[1].parameters = []
+    app.models_reply(Reply { route: "@models", ok: true, catalog: move catalog })
+    assert app.scene.focused() == star && app.state.picker.active == .Some(2)
+    assert app.state.model == .Some(Choice { provider: 1, model: 1 })
+    assert app.state.inspection.route == route && !parameters_ready(app.state)
+    refreshed_scope(mut app.state, move scoped, "new")
+    assert app.state.effort == .Some(0) && parameter_summary(app.state) == "High · Fast"
+    app.input(.Key { key: .Enter })
+    assert app.state.favorite is .Some(write) && write.change.harness == "a" && write.change.model == "two"
+    assert app.state.draft.value() == "Keep this"
+}
+
+test "the refresh footer retries a failed catalog without sending a Plan draft or trusting old tickets" {
+    let s = inspected_picker_state()
+    s.draft = Prompt.new("/plan")
+    let cmds = ui.Cmds.new<Msg>()
+    toggle_opening_plan(mut s, .None, ui.doc.Selection { anchor: 0, caret: 5 }, mut cmds)
+    s.draft.insert("Design this")
+    s.draft.select(2, 6)
+    assert opening_plan_ready(s, .None, s.draft) && s.draft.plan is .Some
+    let app = open_continuity_picker(move s)
+    let refresh = picker_id().child("models").child("refresh")
+    app.input(.Key { key: .Up })
+    assert app.state.picker.active == .Some(2)
+    app.input(.Key { key: .Down })
+    assert app.state.picker.active == .Some(2)
+    app.input(.Activate { id: refresh })
+    assert app.state.reader.target() == "@models-refresh" && app.scene.focused() == model_search()
+    assert app.state.inspection.skills.is_empty() && app.state.inspection.skill_ticket.is_empty()
+    assert app.state.inspection.plan_ticket.is_empty() && !opening_plan_ready(app.state, .None, app.state.draft)
+    app.poll_catalog()
+    app.models_reply(Reply { route: "@models", ok: false })
+    assert declared_text(app.scene, refresh.child("error")) == "Couldn’t refresh models"
+    assert app.state.model == .Some(Choice { provider: 0, model: 0 })
+    app.input(.Key { key: .Escape })
+    assert !ready_start(app.state) && !parameters_ready(app.state)
+    app.input(.Activate { id: picker_anchor(.Models) })
+    assert app.state.reader.target().is_empty()
+    app.input(.Activate { id: refresh })
+    app.poll_catalog()
+    app.input(.Key { key: .Escape })
+    let catalog = app.state.navigation.catalog.clone()
+    app.models_reply(Reply { route: "@models", ok: true, catalog: catalog.clone() })
+    assert !ready_start(app.state) && app.state.draft.plan is .Some
+    refreshed_scope(mut app.state, catalog[0].clone(), "new")
+    assert app.state.draft.plan is .Some(plan) && plan.ticket == "plan-new"
+    assert app.state.inspection.skill_ticket == "skills-new" && !app.state.inspection.skills_loaded
+    assert app.state.draft.value() == "Design this" && ready_start(app.state)
+    assert app.state.draft.selection.anchor == 2 && app.state.draft.selection.caret == 6
+    assert app.state.opening is .None && app.scene.focused() == draft_id(.None)
+}
+
+test "a missing model clears the checkmark and restores search focus without adopting another provider's matching ID" {
+    for empty in [false, true] {
+        let s = inspected_picker_state()
+        pick_refresh_option(mut s, "speed", "quick")
+        let app = open_continuity_picker(move s)
+        let one = picker_id().child("models").child("results:").child("a:one")
+        app.input(.Focus { id: one })
+        assert app.scene.focused() == one
+        app.refresh_shortcut()
+        app.poll_catalog()
+        let other = app.state.navigation.catalog[1].clone()
+        other.models.push(OptionItem { id: "one", name: "One" })
+        let catalog = Vec.new<Provider>()
+        if !empty { catalog.push(move other) }
+        app.models_reply(Reply { route: "@models", ok: true, catalog: move catalog })
+        assert app.state.model is .None && app.state.model_hint is .None
+        assert app.state.parameter_picks.is_empty() && app.state.effort is .None
+        assert app.state.inspection.route.is_empty() && app.state.inspection.plan_ticket.is_empty()
+        assert app.scene.focused() == model_search() && app.state.picker.active is .None
+        app.input(.Key { key: .Enter })
+        assert app.state.menu == .Models && app.state.model is .None
+        assert app.state.reader.target().is_empty() && app.state.draft.value() == "Keep this"
+    }
+}
+
+test "a side refresh rechecks only the side workspace and drops retired settings" {
+    let s = inspected_picker_state(true)
+    s.drafts[1].field.insert("Side notes")
+    pick_refresh_option(mut s, "", "high")
+    pick_refresh_option(mut s, "speed", "quick")
+    let draft = s.reader.wanted.clone()
+    let route = s.inspection.route.clone()
+    let app = open_continuity_picker(move s)
+    app.refresh_shortcut()
+    assert app.state.reader.wanted == draft
+    app.models_reply(Reply { route: "@models-refresh", ok: true, waiting: true })
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == draft_id(.Some(1)) && !ready_side(app.state, 1)
+    let _ = on(mut app.state, .CheckModels, ui.Cmds.new<Msg>())
+    let catalog = app.state.navigation.catalog.clone()
+    let scoped = catalog[0].clone()
+    scoped.efforts = [OptionItem { id: "low", name: "Low" }]
+    scoped.parameters = []
+    app.models_reply(Reply { route: "@models", ok: true, catalog: move catalog })
+    assert app.state.parameter_picks.len() == 1 && app.state.parameter_picks[0].value == "quick"
+    assert app.state.inspection.route == route && route.contains("\"workspace\":\"workspace\"")
+    assert route.contains("\"project\":\"project\"") && !ready_side(app.state, 1)
+    refreshed_scope(mut app.state, move scoped, "side")
+    assert app.state.reader.wanted == draft && app.state.reader.target().is_empty()
+    assert side_index(app.state) == .Some(1) && ready_side(app.state, 1)
+    assert parameter_summary(app.state) == "Low" && app.state.parameter_picks.is_empty()
+    assert app.state.drafts[1].field.value() == "Side notes" && app.state.draft.value() == "Keep this"
+    assert app.state.drafts[0].field.value() == "Unsent draft" && app.state.opening is .None
+}
+
+test "an obsolete catalog cannot replace the selected provider or reauthorize a failed refresh" {
+    for superseded in [false, true] {
+        let s = inspected_picker_state()
+        let cmds = ui.Cmds.new<Msg>()
+        open_menu(mut s, .Models, mut cmds)
+        refresh_models(mut s, mut cmds)
+        assert s.reader.target() == "@models-refresh"
+        s.reader.superseded = superseded
+        let route = if superseded { "@models-refresh" } else { "@models" }
+        s.reader.reply = .Some(Reply { route, ok: true })
+        finish_catalog(mut s, mut cmds)
+        assert s.discovery == .Failed && s.reader.target().is_empty()
+        assert s.model == .Some(Choice { provider: 0, model: 0 }) && s.navigation.catalog.len() == 2
+        assert s.inspection.plan_ticket.is_empty() && s.inspection.skill_ticket.is_empty()
+        dismiss_menu(mut s, mut cmds)
+        assert !ready_start(s) && s.draft.value() == "Keep this"
+    }
+}
+
+test "selecting another row during a refresh inspects the latest selection after the catalog settles" {
+    let app = open_continuity_picker(inspected_picker_state())
+    app.refresh_shortcut()
+    app.models_reply(Reply { route: "@models-refresh", ok: true, waiting: true })
+    app.input(.Commit { text: "Two" })
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Closed && app.state.model == .Some(Choice { provider: 0, model: 1 })
+    request_parameters(mut app.state, true)
+    assert app.state.reader.target().is_empty() && !ready_start(app.state)
+    let _ = on(mut app.state, .CheckModels, ui.Cmds.new<Msg>())
+    let catalog = app.state.navigation.catalog.clone()
+    catalog[0].models.swap(0, 1)
+    app.models_reply(Reply { route: "@models", ok: true, catalog: move catalog })
+    assert app.state.model == .Some(Choice { provider: 0, model: 0 })
+    request_parameters(mut app.state, false)
+    let route = app.state.reader.target().to_owned()
+    assert route.contains("\"model\":\"two\"")
+    app.state.reader.reply = .Some(Reply { route: move route, ok: false })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut app.state, mut cmds)
+    assert !ready_start(app.state) && app.state.inspection.skills.is_empty()
+    assert app.state.inspection.plan_ticket.is_empty() && app.state.inspection.skill_ticket.is_empty()
+    let _ = on(mut app.state, .RetryParameters, ui.Cmds.new<Msg>())
+    let scoped = app.state.navigation.catalog[0].clone()
+    scoped.configured = "two"
+    refreshed_scope(mut app.state, move scoped, "two")
+    assert ready_start(app.state) && app.state.draft.value() == "Keep this"
+}
+
+test "refresh messages leave other sessions and occupied readers alone" {
+    for reason in ["worktree", "read-only", "preview", "offline", "busy", "pending", "bots", "workspace", "closed", "marked"] {
+        let s = inspected_picker_state()
+        s.menu = .Models
+        if reason == "worktree" { s.navigation.connection = ""; s.navigation.has_harnesses = true }
+        if reason == "read-only" { s.navigation.connection = "read-only" }
+        if reason == "preview" { s.demonstration = true }
+        if reason == "offline" { s.discovery = .Offline }
+        if reason == "busy" { s.reader.wanted = "existing" }
+        if reason == "pending" { s.reader.pending = true }
+        if reason == "bots" { s.bots = true }
+        if reason == "workspace" { s.workspace = .Some(0) }
+        if reason == "closed" { s.menu = .Closed }
+        if reason == "marked" { s.picker.composing = true }
+        let before = s.reader.target().to_owned()
+        let _ = on(mut s, .RefreshModels, ui.Cmds.new<Msg>())
+        assert s.reader.target() == before && s.discovery != .Loading
+        assert s.inspection.plan_ticket == "plan-old" && s.inspection.skill_ticket == "skills-old"
+        if reason == "worktree" { assert model_footer(s) == .Some(.Manage) }
+    }
+}
+
+test "the reader drains a late skill reply and obtains fresh authorization for the same model and prompt" {
+    let s = inspected_picker_state()
+    s.draft = Prompt {}
+    s.draft.insert("/review")
+    s.draft_focused = true
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(old) && old == "@opening-skills:skills-old"
+    open_menu(mut s, .Models, mut cmds)
+    refresh_models(mut s, mut cmds)
+    dismiss_menu(mut s, mut cmds)
+    let skill = ComposerSkill { name: "Review", invocation: "/review" }
+    assert replies.try_send(Reply { route: "@opening-skills:skills-old", ok: true, skills: [skill.clone()] }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !ready_start(s) && !s.inspection.skills_loaded && s.inspection.skills.is_empty()
+    assert requests.try_recv() is .Ok(refresh) && refresh == "@models-refresh"
+    assert replies.try_send(Reply { route: "@models-refresh", ok: true, waiting: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Err
+    let _ = on(mut s, .CheckModels, ui.Cmds.new<Msg>())
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(models) && models == "@models"
+    let catalog = s.navigation.catalog.clone()
+    assert replies.try_send(Reply { route: "@models", ok: true, catalog: catalog.clone() }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    let .Ok(route) = requests.try_recv() else { assert false; return }
+    assert route == inspection_route(s) && !ready_start(s)
+    let reply = Reply { route: move route, ok: true, catalog: [catalog[0].clone()], skill_ticket: "fresh" }
+    assert replies.try_send(move reply) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !ready_start(s) && requests.try_recv() is .Ok(next) && next == "@opening-skills:fresh"
+    assert replies.try_send(Reply { route: "@opening-skills:fresh", ok: true, skills: [move skill] }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert ready_start(s) && launch_skill(s, .None, s.draft)
+    assert s.draft.value() == "/review" && s.opening is .None && requests.try_recv() is .Err
+}

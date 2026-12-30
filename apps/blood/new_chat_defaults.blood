@@ -20,6 +20,7 @@ namespace codevisor
 }
 
 struct ComposerDefaults {
+    unavailable: bool = false
     lookup: bool = false
     waiting: bool = false
     selected: Option<SavedModel> = .None

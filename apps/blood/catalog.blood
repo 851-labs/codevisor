@@ -18,17 +18,18 @@ namespace codevisor
 @derive(Copy, Eq) enum Discovery { Offline, Idle, Loading, Ready, Failed }
 
 priv fn model_source_available(s: State) -> bool {
-    !browsing(s) && !s.bots && s.discovery != .Offline && s.reader.target().is_empty() &&
-        (s.workspace is .None || side_index(s) is .Some)
+    if browsing(s) || s.bots || s.discovery == .Offline || !s.reader.target().is_empty() { return false }
+    if s.workspace is .None { return s.side_scope is .None && s.reader.wanted.is_empty() }
+    side_index(s) is .Some(i) && s.side_scope == .Some(i)
 }
 
 fn can_refresh_models(s: State) -> bool {
-    if s.navigation.connection != "interactive" || s.menu != .Models || !model_source_available(s) { return false }
-    if s.discovery == .Loading || s.opening is .Some || s.model is .Some { return false }
-    catalog_empty(s)
+    if s.navigation.connection != "interactive" || s.demonstration || s.menu != .Models || s.picker.config is .Some { return false }
+    if s.discovery == .Loading || s.opening is .Some || s.reader.pending || s.reader.reply is .Some { return false }
+    model_source_available(s)
 }
 
-priv fn catalog_empty(s: State) -> bool {
+fn catalog_empty(s: State) -> bool {
     for provider in s.navigation.catalog {
         if !provider.models.is_empty() { return false }
     }
@@ -37,47 +38,115 @@ priv fn catalog_empty(s: State) -> bool {
 
 fn refresh_models(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !can_refresh_models(s) { return }
-    s.picker.active = .None
-    s.picker.row_focus = ui.Id.none()
+    if ordered_models(s.navigation, s.query).active(s) is .None { s.picker.active = .None }
+    let footer = picker_id().child("models").child(ModelFooter.Refresh.key())
+    if s.picker.row_focus.is_none() || s.picker.row_focus == footer {
+        s.picker.row_focus = ui.Id.none()
+        focus_edit(mut cmds, model_search())
+    }
+    remember_refresh_options(mut s)
+    invalidate_model_inspection(mut s, .Queued)
+    start_catalog(mut s, true)
+}
+
+priv fn remember_refresh_options(mut s: State) {
+    if s.inspection.status != .Ready { return }
+    let .Some(saved) = chosen_model(s) else { return }
+    if !saved.effort.is_empty() {
+        remember_parameters(mut s, saved.harness, saved.model, ParameterPick { field: "", value: saved.effort.clone() })
+    }
+    if !s.parameter_picks.is_empty() {
+        let pick = s.parameter_picks[0].clone()
+        remember_parameters(mut s, saved.harness, saved.model, pick)
+    }
+}
+
+priv fn invalidate_model_inspection(mut s: State, status: ParameterStatus) {
+    let enabled = s.inspection.enabled
+    let waiting = enabled && s.model is .Some
+    s.inspection = ParameterInspection { enabled, status: if waiting { status } else { .Idle } }
+}
+
+priv fn start_catalog(mut s: State, refresh: bool) {
     s.discovery = .Loading
-    s.reader.set_target("@models-refresh")
+    s.reader.set_target(if refresh { "@models-refresh" } else { "@models" })
     s.reader.reply = .None
-    focus_edit(mut cmds, model_search())
+}
+
+fn reload_changed_models(mut s: State) {
+    if !s.settings.server.models_changed || s.navigation.connection != "interactive" || s.demonstration { return }
+    if s.menu != .Closed && s.menu != .Models { return }
+    if s.discovery == .Loading || s.opening is .Some || s.reader.pending || s.reader.reply is .Some { return }
+    if !model_source_available(s) { return }
+    s.settings.server.models_changed = false
+    remember_refresh_options(mut s)
+    invalidate_model_inspection(mut s, .Queued)
+    start_catalog(mut s, false)
 }
 
 fn check_models(mut s: State) {
     s.defaults.waiting = false
     if !model_source_available(s) || s.discovery == .Ready { return }
     let restore = lookup_default(s)
-    if s.menu != .Models && s.model_hint is .None && !restore { return }
-    let initial = s.discovery == .Idle && (restore || can_refresh_models(s))
-    if s.navigation.connection == "interactive" && !initial && s.discovery != .Loading { return }
-    s.discovery = .Loading
-    s.reader.set_target(if initial { "@models-refresh" } else { "@models" })
-    s.reader.reply = .None
+    let interactive = s.navigation.connection == "interactive"
+    let polling = interactive && s.discovery == .Loading
+    if s.menu != .Models && s.model_hint is .None && !restore && !polling { return }
+    let initial = s.discovery == .Idle && s.model is .None && catalog_empty(s) && (restore || can_refresh_models(s))
+    if interactive && (s.demonstration || (!initial && !polling)) { return }
+    start_catalog(mut s, initial)
 }
 
 fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.reader.target() != "@models" && s.reader.target() != "@models-refresh" { return }
-    let .Some(reply) = s.reader.reply else { return }
-    if browsing(s) {
-        s.discovery = .Offline
-    } else if !reply.ok || reply.route != s.reader.target() {
+    let .Some(reply) = std.mem.replace(mut s.reader.reply, .None) else { return }
+    let matched = reply.route == s.reader.target()
+    s.reader.set_target("")
+    if browsing(s) { s.discovery = .Offline; return }
+    let interactive = s.navigation.connection == "interactive"
+    if s.discovery == .Offline || (interactive && s.demonstration) { return }
+    if interactive && s.discovery != .Loading && !lookup_default(s) { return }
+    if !model_source_available(s) || s.reader.superseded || !reply.ok || !matched {
         s.discovery = .Failed
-    } else if reply.waiting {
+        if interactive { invalidate_model_inspection(mut s, .Failed) }
+        return
+    }
+    if reply.waiting {
         s.defaults.waiting = s.defaults.lookup
         cmds.after(std.time.millis(160), .CheckModels)
-    } else {
-        if s.defaults.lookup && local_defaults(s) {
-            s.defaults.selected = reply.preferred_model.clone()
-            s.defaults.lookup = false
-        }
-        refresh_model_choices(mut s, reply.catalog)
-        s.discovery = .Ready
-        load_default_model(mut s)
+        return
     }
-    s.reader.set_target("")
-    s.reader.reply = .None
+    apply_catalog(mut s, reply)
+    if interactive { restore_search_focus(mut s, mut cmds) }
+}
+
+priv fn apply_catalog(mut s: State, reply: Reply) {
+    let local = local_defaults(s) && s.workspace is .None && !s.bots
+    let restore = local && s.model is .None && (s.defaults.lookup || s.defaults.unavailable)
+    if restore {
+        s.defaults.selected = reply.preferred_model.clone()
+        s.defaults.lookup = false
+    }
+    let previous = s.model is .Some
+    s.discovery = .Ready
+    refresh_model_choices(mut s, reply.catalog, reply.model_help)
+    if local && (restore || previous) { s.defaults.unavailable = s.model is .None }
+    if s.navigation.connection == "interactive" && s.model is .Some && s.inspection.enabled {
+        inspect_parameters(mut s, true)
+        if s.inspection.route.is_empty() { s.inspection.status = .Failed }
+    }
+    load_default_model(mut s)
+}
+
+priv fn restore_search_focus(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Models || s.picker.row_focus.is_none() { return }
+    let focus = s.picker.row_focus
+    for choice in ordered_models(s.navigation, s.query).choices {
+        let provider = s.navigation.catalog[choice.provider]
+        let row = s.picker.port.child(model_item_key(provider, choice.model))
+        if focus == row || focus == favorite_button(row) { return }
+    }
+    s.picker.row_focus = ui.Id.none()
+    focus_edit(mut cmds, model_search())
 }
 
 fn harness_index(s: State, id: str) -> Option<u64> {
@@ -93,12 +162,18 @@ fn select_model(mut s: State, choice: Choice) {
     if browsing(s) { return }
     if choice.provider >= s.navigation.catalog.len() { return }
     if choice.model >= s.navigation.catalog[choice.provider].models.len() { return }
-    if s.model is .Some(old) && old.provider == choice.provider {
-        s.model = .Some(choice)
-        inspect_parameters(mut s)
+    let same = s.model is .Some(old) && old.provider == choice.provider
+    s.model = .Some(choice)
+    if s.workspace is .None { s.defaults.unavailable = false }
+    if !same { reset_model_options(mut s, choice) }
+    if s.discovery == .Loading && s.navigation.connection == "interactive" {
+        invalidate_model_inspection(mut s, .Queued)
         return
     }
-    s.model = .Some(choice)
+    inspect_parameters(mut s)
+}
+
+priv fn reset_model_options(mut s: State, choice: Choice) {
     s.parameter_picks.clear()
     s.effort = .None
     for i in 0..s.navigation.catalog[choice.provider].efforts.len() {
@@ -106,7 +181,6 @@ fn select_model(mut s: State, choice: Choice) {
             s.effort = .Some(i)
         }
     }
-    inspect_parameters(mut s)
 }
 
 fn model_controls(s: State, tools: ComposerTools, mut v: ui.View<Msg>) {
@@ -151,7 +225,7 @@ priv fn model_hint_text(s: State) -> str {
         if s.navigation.connection == "interactive" { return "Couldn’t load models" }
         return "Reopen to retry loading models"
     }
-    if s.discovery == .Idle && can_refresh_models(s) { return "Refresh to load available models" }
+    if s.discovery == .Idle && catalog_empty(s) && can_refresh_models(s) { return "Refresh to load available models" }
     if catalog_empty(s) { "No models available" } else { "No matching models" }
 }
 
@@ -159,6 +233,7 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
     let panel = choice_panel(s, mut v)
     let rows = ordered_models(s.navigation, s.query)
     let results = rows.choices
+    let help = model_settings(s, s.query)
     v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets { left: 5.0, right: 5.0, top: 6.0, bottom: 4.0 }, style: panel }) { mut v =>
         chooser_search(s, s.query, .Models { rows: ModelKeys { active: rows.active(s), count: results.len() } }, mut v)
         v.spacer("before", .Fill, .Fixed(4.0))
@@ -167,12 +242,17 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
                 label(mut v, "label", "Couldn’t access favorite models", 12.0, ui.FACE_REGULAR, s.colors.body)
             }
         }
-        if results.is_empty() {
+        if results.is_empty() && help.is_empty() {
             v.row("empty", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
                 label(mut v, "label", model_hint_text(s), 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
             }
         } else {
             v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
+                if results.is_empty() && help.len() == 1 && help[0].reason == "manage" {
+                    v.row("status", ui.Box { h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
+                        label(mut v, "hint", model_hint_text(s), 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+                    }
+                }
                 for i in 0..results.len() {
                     let choice = results[i]
                     let section = rows.heading(i)
@@ -181,10 +261,15 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
                     }
                     model_item(s, choice, section, s.picker.active == .Some(i), i < rows.favorites, width, mut v)
                 }
+                draw_model_settings(s, help, results.len(), width, mut v)
             }
         }
-        if model_footer(s) is .Some(footer) { footer.draw(s, rows.choices.len(), mut v) }
+        draw_model_footer(s, results.len() + help.len(), mut v)
     }
+}
+
+priv fn model_item_key(provider: Provider, index: u64) -> str {
+    "${provider.id}:${provider.models[index].id}"
 }
 
 priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favorite: bool, width: f32, mut v: ui.View<Msg>) {
@@ -198,7 +283,7 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
     }
     let style = selection(colors, mut v, active)
     let i = choice.model
-    v.row("${provider.id}:${provider.models[i].id}", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 11.0 }, style }) { mut v =>
+    v.row(model_item_key(provider, i), ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 11.0 }, style }) { mut v =>
         v.on_click(.SelectModel { choice })
         let checked = s.model == .Some(choice)
         describe_choice(mut v, provider.models[i].name, checked)

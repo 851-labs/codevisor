@@ -21,7 +21,7 @@ const failures = new Map([
   ["uninstalling", "Removal failed"]
 ])
 
-export async function harnessesPanel({ get, write, info, refresh, authAvailable }) {
+export async function harnessesPanel({ get, write, info, refresh, authAvailable }, target) {
   const { id, machineId, kind } = info ?? {}
   const interactive = typeof write === "function"
   let saving = false
@@ -36,7 +36,11 @@ export async function harnessesPanel({ get, write, info, refresh, authAvailable 
   async function load() {
     verify()
     try {
-      if (interactive) return catalog(await get(catalogPath))
+      if (interactive) {
+        const items = catalog(await get(catalogPath))
+        verify()
+        return items
+      }
       return await reports(get, id)
     } catch {
       throw new Error("Couldn’t load harnesses on this machine. Try again.")
@@ -86,9 +90,7 @@ export async function harnessesPanel({ get, write, info, refresh, authAvailable 
 
   async function access(h, back) {
     verify()
-    const active = find(await load(), h)
-    if (!checkable(active) || active.path !== h.path || active.version !== h.version)
-      throw new Error("The harness changed. Reopen Harnesses.")
+    const active = verifyAccess(await load(), h)
     const context = {
       get,
       write,
@@ -101,14 +103,80 @@ export async function harnessesPanel({ get, write, info, refresh, authAvailable 
     }
     if (h.id === "pi") return harnessProviders(context)
     if (!active.accounts) throw new Error("Accounts are unavailable on this machine.")
-    return harnessAccounts({
-      ...context,
-      providers: (input) => harnessProviders({ ...input, authAvailable })
-    })
+
+    let opening = true
+    async function read(path) {
+      if (!opening) return get(path)
+      const data = await get(path)
+      verify()
+      if (path === catalogPath) verifyAccess(catalog(data), active)
+      return data
+    }
+
+    try {
+      return await harnessAccounts({
+        ...context,
+        get: read,
+        providers: (input) => harnessProviders({ ...input, authAvailable })
+      })
+    } finally {
+      opening = false
+    }
   }
 
   const client = { interactive, load, change, send, bundle, refresh, access }
-  return list(client, await load())
+  if (!interactive || target === undefined) return list(client, await load())
+  try {
+    return await openTarget(client, await load(), target)
+  } catch {
+    return {
+      title: "Harnesses",
+      note: "Couldn’t verify the harnesses on this machine. Refresh to try again.",
+      actions: [refreshAction(client, async () => list(client, await load()))]
+    }
+  }
+}
+
+function verifyAccess(items, h) {
+  const active = find(items, h)
+  const same = active.path === h.path && active.version === h.version && active.launch === h.launch
+  if (!checkable(active) || !same) throw new Error("The harness changed. Reopen Harnesses.")
+  return active
+}
+
+function missingTarget(client, items) {
+  return {
+    ...list(client, items),
+    note: "This harness is no longer available. Choose a harness on this machine."
+  }
+}
+
+async function openTarget(client, items, target) {
+  const h = items.find((item) => item.id === target)
+  if (!h?.supported) return missingTarget(client, items)
+
+  async function back(note) {
+    const latest = await client.load()
+    const current = latest.find((item) => item.id === h.id)
+    if (!current?.supported || current.name !== h.name) return missingTarget(client, latest)
+    return details(client, current, 0, note)
+  }
+
+  if (checkable(h) && h.id === "pi")
+    return details(client, h, 0, "Choose Manage Providers to view Pi accounts on this machine.")
+  if (!checkable(h) || !h.accounts)
+    return details(
+      client,
+      h,
+      0,
+      "Accounts are unavailable on this machine. Refresh to check again."
+    )
+
+  try {
+    return await client.access(h, () => back())
+  } catch {
+    return back("Couldn’t verify accounts on this machine. Refresh and try again.")
+  }
 }
 
 function base(h) {

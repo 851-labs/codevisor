@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv struct ContinuityPicker {
+struct ContinuityPicker {
     state: State
     scene: ui.Scene<Msg>
     shell: ui.FakeShell = ui.FakeShell {}
@@ -11,25 +11,31 @@ priv fn continuity_picker(discovery: Discovery) -> ContinuityPicker {
     s.discovery = discovery
     s.navigation.can_favorite = true
     s.navigation.has_harnesses = true
+    open_continuity_picker(move s)
+}
+
+fn open_continuity_picker(move s: State) -> ContinuityPicker {
     let app = ContinuityPicker { state: move s, scene: ui.Scene.new<Msg>(720.0, 560.0) }
     app.scene.prefer(.Instant)
     picker_step(mut app.state, mut app.scene, mut app.shell)
-    app.input(.Activate { id: picker_anchor(.Models) })
+    let target = app.state.active_draft
+    app.input(.Activate { id: picker_anchor(.Models, target) })
     assert app.scene.focused() == model_search()
     move app
 }
 
-priv fn ContinuityPicker.input(mut app: ContinuityPicker, event: ui.Input) {
+fn ContinuityPicker.input(mut app: ContinuityPicker, event: ui.Input) {
     app.scene.input_with(mut app.state, event, draw, on)
     picker_step(mut app.state, mut app.scene, mut app.shell)
 }
 
-priv fn ContinuityPicker.models_reply(mut app: ContinuityPicker, move reply: Reply) {
+fn ContinuityPicker.models_reply(mut app: ContinuityPicker, move reply: Reply) {
     assert app.state.reader.target() == reply.route
     app.state.reader.reply = .Some(move reply)
-    let cmds = ui.Cmds.new<Msg>()
-    finish_catalog(mut app.state, mut cmds)
-    app.scene.invalidate()
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move _, move cmds| {
+        finish_catalog(mut s, mut cmds)
+        move cmds
+    })
     picker_step(mut app.state, mut app.scene, mut app.shell)
 }
 
@@ -39,10 +45,7 @@ test "managed model refresh keeps the typed search focused through empty results
     s.navigation.connection = "interactive"
     s.navigation.launch = "ticket"
     s.discovery = .Idle
-    let app = ContinuityPicker { state: move s, scene: ui.Scene.new<Msg>(720.0, 560.0) }
-    app.scene.prefer(.Instant)
-    picker_step(mut app.state, mut app.scene, mut app.shell)
-    app.input(.Activate { id: picker_anchor(.Models) })
+    let app = open_continuity_picker(move s)
     assert app.state.reader.target() == "@models-refresh"
     app.input(.Commit { text: "Thr" })
     app.input(.Key { key: .Enter })
@@ -70,9 +73,11 @@ test "managed model refresh keeps the typed search focused through empty results
     assert app.state.model is .None && app.state.opening is .None
     assert app.state.draft.value() == "Keep this"
     app.input(.Commit { text: "x" })
-    assert app.scene.rect_of(refresh) is .None
-    app.input(.Key { key: .Char { ch: 'r' }, mods: ui.Mods { cmd: true } })
+    assert app.scene.rect_of(refresh) is .Some && app.state.picker.active is .None
+    app.input(.Key { key: .Enter })
     assert app.state.reader.target().is_empty()
+    app.input(.Key { key: .Char { ch: 'r' }, mods: ui.Mods { cmd: true } })
+    assert app.state.reader.target() == "@models-refresh" && app.state.query == "Threex"
     app.input(.Key { key: .Escape })
     assert app.scene.focused() == draft_id(.None)
 }

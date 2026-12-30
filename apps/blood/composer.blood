@@ -150,6 +150,8 @@ fn composer_warning(s: State) -> view str from { s } {
         return "Draft changes won’t be saved."
     } else if s.defaults.failed && s.workspace is .None && !s.bots {
         return "Couldn’t save New Chat preferences."
+    } else if s.defaults.unavailable && s.model is .None && s.workspace is .None && !s.bots {
+        return "Your previous model is unavailable. Choose another model."
     }
     ""
 }

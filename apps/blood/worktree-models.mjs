@@ -1,6 +1,7 @@
 import { discoverModels } from "./discovery.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
+import { modelHelp } from "./model-help.mjs"
 
 const path = "@defaults"
 
@@ -15,13 +16,38 @@ export function worktreeModels({
   live
 }) {
   let catalog
+  let changed = false
   const project = defaults?.project ?? projectCatalog
+  const recovery = new WeakMap()
+  async function load() {
+    const capabilities = await get("capabilities")
+    const items = project(capabilities)
+    if (mode === "interactive") recovery.set(items, modelHelp(capabilities, items))
+    return items
+  }
   const models =
     frame || mode === "read-only"
       ? undefined
-      : discoverModels(async () => project(await get("capabilities")), {
+      : discoverModels(load, {
           manual: mode === "interactive"
         })
+
+  function panel(read) {
+    if (mode !== "interactive") return read
+    return async (line) => {
+      const reply = await read(line)
+      if (
+        !changed ||
+        !reply.ok ||
+        reply.waiting ||
+        reply.panel?.tab !== "harnesses" ||
+        reply.panel.auth_pending
+      )
+        return reply
+      changed = false
+      return { ...reply, models_changed: true }
+    }
+  }
 
   function refresh() {
     catalog = undefined
@@ -66,7 +92,14 @@ export function worktreeModels({
         await checkMachine()
         catalog = reply.catalog
         const preferred = defaults?.preferred(catalog)
-        if (preferred) return { ...reply, preferred_model: preferred }
+        const help = recovery.get(catalog)
+        if (preferred || help?.length) {
+          return {
+            ...reply,
+            ...(preferred && { preferred_model: preferred }),
+            ...(help?.length && { model_help: help })
+          }
+        }
       }
       return reply
     }
@@ -100,7 +133,11 @@ export function worktreeModels({
     plan: (request) => projects.settings.plan(request),
     skill: (request) => projects.settings.skill(request),
     change: defaults ? change : undefined,
-    refresh,
+    refresh: () => {
+      changed = true
+      refresh()
+    },
+    panel,
     open
   }
 }
