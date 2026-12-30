@@ -108,6 +108,8 @@ struct State {
     pin: Option<PinWrite> = .None
     attention: SidebarAttention = SidebarAttention {}
     line_prompt: LinePrompt = LinePrompt {}
+    entry_editor: EntryEditor = EntryEditor {}
+    entry_serial: u64 = 0
     rename: RenameEditor = RenameEditor {}
     archive: ArchiveDialog = ArchiveDialog {}
     management: HarnessPanel = HarnessPanel {}

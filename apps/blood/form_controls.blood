@@ -26,6 +26,10 @@ fn form_toggle(s: State, key: str, title: str, checked: bool, setting: Option<Pr
 }
 
 fn form_button(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, mut v: ui.View<Msg>, enabled: bool = true, name: str = "") {
+    small_button(colors, key, title, width, .Settings { action }, mut v, enabled, name)
+}
+
+fn small_button(colors: Palette, key: str, title: str, width: f32, move msg: Msg, mut v: ui.View<Msg>, enabled: bool = true, name: str = "") {
     let bg = if colors.dark { 0x58585bu32 } else { 0xffffffu32 }
     let face = v.style(ui.Style {
         color: .Some(ink(colors.label)), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
@@ -33,7 +37,7 @@ fn form_button(colors: Palette, key: str, title: str, width: f32, action: Settin
         border: .Some(ink(colors.border)), border_w: 1.0
         pad: ui.Insets { top: 1.0, bottom: 3.0 }
     })
-    v.button_box(key, title, .Fixed(width), .Fixed(20.0), face, .Settings { action })
+    v.button_box(key, title, .Fixed(width), .Fixed(20.0), face, move msg)
     if !enabled { v.describe(ui.DISABLED, "") }
     if !name.is_empty() { v.describe(0u8, name) }
 }

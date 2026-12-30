@@ -6,6 +6,8 @@ import { documentReply, documentRequest, documentTab, localCheckout } from "./do
 import { galleryPage } from "./gallery.mjs"
 import { fileLinks } from "./links.mjs"
 
+const nodeLimit = 4096
+
 export function chatCheckout(pane, session, workspace, checkouts) {
   const id = pane.checkoutId ?? session.checkoutId ?? workspace.defaultCheckoutId
   if (session.checkoutId != null && id !== session.checkoutId) return undefined
@@ -36,29 +38,44 @@ function scope(route) {
   ])
 }
 
-function visible(entry, parent) {
-  const name = entry?.name
+function visibleName(name) {
   return (
     typeof name === "string" &&
     name.length > 0 &&
     name.length <= 255 &&
     !name.startsWith(".") &&
-    !/[\\/:\p{Cc}]/u.test(name) &&
-    entry.path === join(parent, name) &&
+    !/[\\/:\p{Cc}]/u.test(name)
+  )
+}
+
+function visible(entry, parent) {
+  return (
+    visibleName(entry?.name) &&
+    entry.path === join(parent, entry.name) &&
     typeof entry.isDirectory === "boolean" &&
     !entry.isSymbolicLink
   )
 }
 
 function verifyFolder(path) {
-  if (realpathSync.native(path) !== path || !lstatSync(path).isDirectory())
+  const folder = lstatSync(path, { bigint: true })
+  if (!folder.isDirectory() || realpathSync.native(path) !== path)
     throw new Error("The folder moved")
+  return [folder.dev, folder.ino, folder.birthtimeNs].join(":")
+}
+
+function folderIdentity(node) {
+  const root = verifyFolder(node.root)
+  if (node.path === node.root) return root
+  return root + "/" + verifyFolder(node.path)
 }
 
 export class Inspector {
   #nodes = new Map()
   #ids = new Map()
   #documentKey = randomUUID()
+  #pending = new Map()
+  #listings = new WeakMap()
 
   #observe
 
@@ -88,7 +105,7 @@ export class Inspector {
     const key = this.#key(route, path, folder)
     const previous = this.#ids.get(key)
     if (previous) return previous
-    if (this.#nodes.size >= 4096) return undefined
+    if (this.#nodes.size >= nodeLimit) return undefined
     const id = (folder ? "tree:" : "preview:") + this.#nodes.size
     this.#nodes.set(id, { id, path, folder, source: route, root: route.root })
     this.#ids.set(key, id)
@@ -181,9 +198,11 @@ export class Inspector {
         "workspaces/" + encodeURIComponent(node.source.workspaceId) + "/" + gallery[1] + "?limit=60"
       )
     }
-    verifyFolder(node.root)
-    if (!node.folder) return documentRequest(node)
-    verifyFolder(node.path)
+    if (!node.folder) {
+      verifyFolder(node.root)
+      return documentRequest(node)
+    }
+    this.#pending.set(id, folderIdentity(node))
     return "fs/entries?" + new URLSearchParams({ path: node.path })
   }
 
@@ -195,7 +214,9 @@ export class Inspector {
       documentRequest(node)
       return this.document(node, value)
     }
-    verifyFolder(node.path)
+    const identity = folderIdentity(node)
+    const expected = this.#pending.get(id)
+    this.#pending.delete(id)
     const visibleRows = value.entries.filter((entry) => visible(entry, node.path))
     visibleRows.sort((a, b) =>
       a.isDirectory === b.isDirectory
@@ -208,19 +229,43 @@ export class Inspector {
       if (entries.length >= 256) break
       if (seen.has(item.path)) continue
       seen.add(item.path)
-      const child = this.#node(node.source, item.path, item.isDirectory)
-      if (!child) break
-      entries.push(
-        item.isDirectory
-          ? { id: child, title: item.name, kind: "folder" }
-          : { ...documentTab({ path: item.path }), id: child }
-      )
+      const entry = this.#entry(node.source, item)
+      if (!entry) break
+      entries.push(entry)
     }
-    return {
+    const reply = {
       route: id,
       ok: true,
       entries,
       truncated: !!value.truncated || entries.length < visibleRows.length
     }
+    if (expected === undefined || expected === identity) this.#listings.set(reply, { id, identity })
+    return reply
+  }
+
+  #entry(source, item) {
+    const id = this.#node(source, item.path, item.isDirectory)
+    if (!id) return undefined
+    if (item.isDirectory) return { id, title: item.name, kind: "folder" }
+    return documentTab({ id, path: item.path })
+  }
+
+  creationParent(id, reply, routes) {
+    const listing = this.#listings.get(reply)
+    if (!listing || listing.id !== id || this.#nodes.size >= nodeLimit) return undefined
+    this.#listings.delete(reply)
+    const node = this.#resolve(id, routes)
+    const source = { ...node.source }
+    const root = this.#ids.get(this.#key(source, node.root, true))
+    if (!root || node.root !== source.root || !node.path.isWellFormed()) return undefined
+
+    const current = () => this.#nodes.size < nodeLimit && folderIdentity(node) === listing.identity
+    const target = (name, folder) => {
+      if (!visibleName(name)) return undefined
+      const path = join(node.path, name)
+      const entry = () => this.#entry(source, { path, name, isDirectory: folder })
+      return { path, entry }
+    }
+    return { root, source, current, target }
   }
 }

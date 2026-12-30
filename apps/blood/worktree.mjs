@@ -29,6 +29,7 @@ import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { terminalScreens } from "./terminal-screens.mjs"
+import { treeActions } from "./tree-actions.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { updateReport } from "./updates.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
@@ -289,6 +290,7 @@ async function openClient(
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
+  const tree = treeActions(context, checkedRead, interactive && write, verifyTab)
   const terminal = interactive && terminalScreens(context, checkedRead, write, socket)
   view.bot_access = true
   async function inspectChat(expected) {
@@ -361,6 +363,7 @@ async function openClient(
       if (!expected) throw new Error("Archived tab unavailable")
       return readArchive(expected, after, checkedRead)
     }
+    if (id.startsWith("@create-entry:")) return tree.create(id)
     if (terminal && id.startsWith("@terminal")) return terminal(id)
     if (changes && id.startsWith("review:")) return changes(id)
     if (id === "@bot-choices") return bots.choices()
@@ -404,7 +407,7 @@ async function openClient(
       const route = inspector.request(id, fresh.routes)
       const result = await read(record.port, route)
       await checkMachine()
-      return inspector.reply(id, result)
+      return tree.reply(id, result)
     }
     const earlier = !frame && historyRoute(id)
     if (earlier) id = earlier.id

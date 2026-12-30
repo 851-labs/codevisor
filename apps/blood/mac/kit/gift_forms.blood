@@ -33,8 +33,12 @@ priv fn gift_switch(s: State, key: str, title: str, checked: bool, command: Opti
 }
 
 fn form_button(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, mut v: ui.View<Msg>, enabled: bool = true, name: str = "") {
+    small_button(colors, key, title, width, .Settings { action }, mut v, enabled, name)
+}
+
+fn small_button(colors: Palette, key: str, title: str, width: f32, move msg: Msg, mut v: ui.View<Msg>, enabled: bool = true, name: str = "") {
     let button = kit.Button { size: .Small, w: width, name: name.clone(), use: kit.Use { enabled } }
-    kit.button(mut v, key, title, button, gift_palette(colors), .Settings { action })
+    kit.button(mut v, key, title, button, gift_palette(colors), move msg)
 }
 
 priv fn saving_switch(id: ui.Id, mut v: ui.View<Msg>) {

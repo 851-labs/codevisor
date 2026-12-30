@@ -42,6 +42,7 @@ enum Msg {
     Commands { action: CommandAction }
     Find { generation: u64, action: FindAction }
     GoToLine { generation: u64, action: LineAction }
+    Entry { action: EntryAction }
     Rename { action: RenameAction }
     ConfirmArchive
     ShowUpdates
@@ -204,6 +205,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ShowUpdates => show_updates(mut s, s.commands.origin, mut cmds)
         .RefreshUpdates => refresh_updates(mut s)
         .GoToLine { generation, action } => line_action(mut s, generation, move action, mut cmds)
+        .Entry { action } => entry_action(mut s, move action, mut cmds)
         .Rename { action } => rename_action(mut s, move action)
         .ConfirmArchive => confirm_archive(mut s, mut cmds)
         .ArchiveWorkspace { id, generation } => {
@@ -375,6 +377,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .SidebarOptions { sidebar_menu(s, mut v) }
         if s.menu == .BotEditor { bot_form_view(s, mut v) }
         if s.menu == .AddProject { project_sheet(s, mut v) }
+        if s.menu == .NewEntry { entry_dialog(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
         if s.menu == .GoToLine { line_dialog(s, mut v) }
         if s.menu == .Fork { fork_alert(s, mut v) }
