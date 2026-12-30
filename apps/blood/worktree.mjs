@@ -299,6 +299,7 @@ async function openClient(
   const changes = live && !browsing && !frame ? gitReview(inspector, after, checkedRead) : undefined
   if (changes) view.git_review = true
   view.bot_access = true
+  if (live && !browsing && !frame) view.bot_edit = true
   async function inspectChat(expected) {
     const latest = projectNavigation(after, await checkedRead("navigation"))
     verifyTab(expected, latest.routes.get(expected.id))
@@ -469,6 +470,9 @@ async function openClient(
             info: after,
             get: checkedRead,
             directory: bots,
+            patch: live
+              ? (id, body) => write("PATCH", "bots/" + encodeURIComponent(id), body)
+              : undefined,
             post
           }),
     submit: delivery?.submit.bind(delivery),

@@ -75,6 +75,7 @@ priv const BOT_ACTION_LEADING: f32 = 2.0 * PANEL_BUTTON_SIZE + BOT_ACTION_GAP + 
 
 priv struct BotTools {
     connection: str
+    edit: bool
     refresh: bool
     inspector: bool
     panel_gap: f32
@@ -85,23 +86,24 @@ priv fn bot_tools(s: State, viewport: f32) -> BotTools {
     let connection = connection_caption(s)
     let failed = s.directory.phase == .Failed || (s.reader.reply is .Some(reply) && !reply.ok)
     let refresh = failed && can_refresh_bots(s)
-    let panel_gap: f32 = if refresh || connection.is_empty() { 11.0 } else { 6.0 }
+    let edit = !refresh && can_edit_bot(s)
+    let panel_gap: f32 = if refresh || edit || connection.is_empty() { 11.0 } else { 6.0 }
     let reserve = workspace_caption_width(s, viewport)
-    BotTools { connection: move connection, refresh, inspector: show_inspector_button(s), panel_gap, reserve }
+    BotTools { connection: move connection, edit, refresh, inspector: show_inspector_button(s), panel_gap, reserve }
 }
 
 priv fn BotTools.trailing(tools: BotTools, mut v: ui.View<Msg>) -> f32 {
     let connected = !tools.connection.is_empty()
     if tools.reserve == 0.0 {
-        if tools.refresh && connected { return 102.0 + connection_width(tools.connection, mut v) }
+        if (tools.refresh || tools.edit) && connected { return 102.0 + connection_width(tools.connection, mut v) }
         return 102.0
     }
     let width = tools.reserve + TITLEBAR_EDGE + 6.0
     if tools.inspector { width += PANEL_BUTTON_SIZE + tools.panel_gap }
-    if tools.refresh { width += BOT_REFRESH_SIZE }
+    if tools.refresh || tools.edit { width += BOT_REFRESH_SIZE }
     if connected {
         width += connection_width(tools.connection, mut v)
-        if tools.refresh { width += BOT_REFRESH_GAP }
+        if tools.refresh || tools.edit { width += BOT_REFRESH_GAP }
     }
     width
 }
@@ -135,7 +137,14 @@ priv fn bot_toolbar(s: State, sidebar: bool, tools: BotTools, mut v: ui.View<Msg
         v.space()
         if !tools.connection.is_empty() {
             connection_label(s.colors, tools.connection, mut v)
-            if tools.refresh { v.spacer("refresh-gap", .Fixed(BOT_REFRESH_GAP), .Fill) }
+            if tools.refresh || tools.edit { v.spacer("refresh-gap", .Fixed(BOT_REFRESH_GAP), .Fill) }
+        }
+        if tools.edit {
+            let edit = IconButton {
+                title: "Edit Bot", glyph: "pencil", size: BOT_REFRESH_SIZE, color: s.colors.primary
+                face: 14.0, side: 17.0, surface: v.style(toolbar_surface(s.colors, 16.0))
+            }
+            icon_button(mut v, "edit", edit, .EditBot { generation: s.generation, scope: bot_scope(s) })
         }
         if tools.refresh {
             let reload = IconButton {

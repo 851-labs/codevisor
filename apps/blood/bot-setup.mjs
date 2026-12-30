@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto"
 
 import { botConfig } from "./bot-config.mjs"
 import { botCreation } from "./bot-create.mjs"
+import { botEdit } from "./bot-edit.mjs"
 import { botLooks } from "./bot-looks.mjs"
 
 const route = "@bot-form"
 const prefix = route + ":"
 
-export function botSetup({ info, get, post, directory }) {
+export function botSetup({ info, get, post, patch, directory }) {
   let editor
   let busy = false
 
@@ -44,6 +45,21 @@ export function botSetup({ info, get, post, directory }) {
       if (key !== undefined || editor?.uncertain) fail()
       return open()
     }
+    if (op === "edit") {
+      exact(fields, ["id", "scope"])
+      if (key !== undefined || editor?.uncertain || !patch) fail()
+      editor = undefined
+      const edit = await botEdit({ ...fields, directory, patch, get })
+      const picture = await artwork(edit.looks, edit.look, "portrait")
+      editor = { key: randomUUID(), edit, looks: edit.looks }
+      return {
+        key: editor.key,
+        enabled: true,
+        name: edit.name,
+        selected_bot: fields.id,
+        ...picture
+      }
+    }
     const current = editor
     if (!current || key !== current.key) fail()
     if (op === "close") {
@@ -51,6 +67,19 @@ export function botSetup({ info, get, post, directory }) {
       editor = undefined
       return { key }
     }
+    if (current.edit && op === "update") {
+      exact(fields, ["request"])
+      exact(fields.request, ["name", "look"])
+      try {
+        const result = await current.edit.save(fields.request.name, mascot(fields.request.look))
+        current.uncertain = true
+        return { key, ...result }
+      } catch {
+        current.uncertain = current.edit.pending()
+        fail()
+      }
+    }
+    if (current.edit && op !== "look") fail()
     if (op === "create") {
       exact(fields, ["request"])
       try {

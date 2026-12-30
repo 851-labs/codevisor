@@ -56,6 +56,7 @@ fn queue_bot_step(mut s: State, kind: BotWork, op: str) {
 
 fn submit_bot(mut s: State) {
     if !can_create_bot(s.bot_form) { return }
+    if !s.bot_form.editing.is_empty() { submit_bot_edit(mut s); return }
     let .Some(provider) = s.bot_form.selected else { return }
     let request = BotRequest {
         name: std.text.trim(s.bot_form.name.value).clone()
@@ -92,10 +93,14 @@ fn finish_bot_work(mut s: State, job: BotJob, move reply: Reply, mut cmds: ui.Cm
                 s.bot_form.failed = true
                 return
             }
+            if !s.bot_form.editing.is_empty() && !load_bot_edit(mut s, reply, mut cmds) {
+                s.bot_form.failed = true
+                return
+            }
             s.bot_form.key = reply.key.clone()
             s.bot_form.live = reply.enabled ?? false
             s.bot_form.artwork = move reply.artwork
-            queue_bot_step(mut s, .Poll, "poll")
+            if s.bot_form.editing.is_empty() { queue_bot_step(mut s, .Poll, "poll") }
         }
         .Artwork => {
             if !ok || reply.artwork is .None {
@@ -107,6 +112,7 @@ fn finish_bot_work(mut s: State, job: BotJob, move reply: Reply, mut cmds: ui.Cm
         }
         .Create => {
             s.bot_form.saving = false
+            if !s.bot_form.editing.is_empty() { finish_bot_edit(mut s, reply, ok, mut cmds); return }
             if ok && reply.selected_bot == s.bot_form.key && open_chosen_bot(mut s, reply, mut cmds) {
                 forget_bot_form(mut s)
                 s.focus_launch = .Some(s.generation)

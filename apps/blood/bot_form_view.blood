@@ -24,7 +24,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     let side: f32 = if small { 48.0 } else { 72.0 }
     let note = bot_form_note(b)
     let rows = bot_form_rows(b)
-    let fields = 132.0 + rows.to_f32() * 38.0
+    let fields = if b.editing.is_empty() { 132.0 + rows.to_f32() * 38.0 } else { 136.0f32 }
     let message: f32 = if note.is_empty() { 0.0 } else { 40.0 }
     let frame = bounds.frame(2.0 * (margin + gap) + side + 29.0 + fields + message + 28.0, true)
     let style = setup_sheet_style(s.colors, mut v)
@@ -38,11 +38,12 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
         }
         v.col("sheet", sheet) { mut v =>
             v.describe_dialog()
-            pane_name(mut v, "New Bot")
+            pane_name(mut v, if b.editing.is_empty() { "New Bot" } else { "Edit Bot" })
             bot_form_header(b, s.colors, side, mut v)
             v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
                 v.col("fields", ui.Box { h: .Fixed(fields) }) { mut v =>
                     bot_identity(s, body, mut v)
+                    if !b.editing.is_empty() { bot_edit_note(b, s.colors, mut v); return }
                     v.spacer("section-gap", .Fill, .Fixed(30.0))
                     v.row("heading", ui.Box { h: .Fixed(16.0), align: .Center, pad: ui.Insets { left: 10.0 } }) { mut v =>
                         label(mut v, "title", "Model", 13.0, ui.FACE_BOLD, s.colors.primary)
@@ -126,7 +127,7 @@ priv fn bot_form_header(b: BotForm, c: Palette, side: f32, mut v: ui.View<Msg>) 
         let title = v.style(ui.Style {
             font: ui.Font.aligned(15.0, ui.FACE_BOLD, .Center), color: .Some(ink(c.primary))
         })
-        v.text_box("title", "New Bot", .Fill, .Fixed(19.0), title)
+        v.text_box("title", if b.editing.is_empty() { "New Bot" } else { "Edit Bot" }, .Fill, .Fixed(19.0), title)
         section_heading(mut v)
     }
 }
@@ -229,12 +230,12 @@ priv fn bot_option_row(b: BotForm, c: Palette, picker: BotPicker, title: str, va
 }
 
 priv fn bot_form_buttons(b: BotForm, c: Palette, mut v: ui.View<Msg>) {
-    let title = if b.uncertain { "Check Again" } else { "Create" }
+    let title = if b.uncertain { "Check Again" } else if b.editing.is_empty() { "Create" } else { "Save" }
     let ready = can_create_bot(b)
     v.row("buttons", ui.Box { h: .Fixed(28.0), align: .Center, justify: .SpaceBetween }) { mut v =>
         sheet_pill(c, "cancel", "Cancel", 70.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
         if b.saving {
-            label(mut v, "progress", if b.uncertain { "Checking…" } else { "Creating…" }, 12.0, ui.FACE_REGULAR, c.secondary_label)
+            label(mut v, "progress", if b.uncertain { "Checking…" } else if b.editing.is_empty() { "Creating…" } else { "Saving…" }, 12.0, ui.FACE_REGULAR, c.secondary_label)
             announce_change(mut v)
         } else if !b.key.is_empty() && !b.live {
             label(mut v, "draft", "Draft only", 12.0, ui.FACE_REGULAR, c.secondary_label)

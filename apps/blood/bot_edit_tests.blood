@@ -1,0 +1,110 @@
+namespace codevisor
+
+priv fn bot_edit_state() -> State {
+    let s = slim_test_state()
+    s.navigation.bot_edit = true
+    s.drafts[0].field.insert("Please keep this draft.")
+    let generation = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    begin_bot_edit(mut s, generation, "scope", mut cmds)
+    assert s.menu == .BotEditor && s.bot_form.name.read_only && s.bot_form.editing == "a"
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].payload.contains("\"edit\"")
+    let job = s.bot_link.jobs.remove(0) ?? BotJob { kind: .Open, generation: 0, visit: 0, payload: "" }
+    let art = BotArtworkPage { look: BotLook { color: "sky" }, portrait: "image" }
+    let reply = Reply {
+        ok: true, route: "@bot-form", key: "editor", name: "Fern", selected_bot: "a"
+        enabled: .Some(true), artwork: .Some(move art)
+    }
+    finish_bot_work(mut s, job, move reply, mut cmds)
+    assert !s.bot_form.failed && s.bot_form.name.value == "Fern"
+    assert s.bot_link.jobs.is_empty() && !s.bot_form.name.read_only
+    s.bot_form.look = BotLook { color: "sky" }
+    move s
+}
+
+test "bot edit is limited to a verified active home in interactive mode" {
+    let s = slim_test_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = s.generation
+    begin_bot_edit(mut s, generation, "scope", mut cmds)
+    assert s.menu == .Closed
+    s.navigation.bot_edit = true
+    s.navigation.connection = "read-only"
+    begin_bot_edit(mut s, generation, "scope", mut cmds)
+    assert s.menu == .Closed
+    s.navigation.connection = "interactive"
+    begin_bot_edit(mut s, generation + 1, "scope", mut cmds)
+    begin_bot_edit(mut s, generation, "changed", mut cmds)
+    assert s.menu == .Closed && can_edit_bot(s)
+    s.directory.thread = "nested"
+    assert !can_edit_bot(s)
+    s.directory.thread = ""
+    s.directory.rows[0].archived = true
+    assert !can_edit_bot(s)
+}
+
+test "bot edit only enables Save after a name or mascot change and preserves local text on cancel" {
+    let s = bot_edit_state()
+    assert !can_create_bot(s.bot_form)
+    s.bot_form.name.set("Juniper")
+    assert can_create_bot(s.bot_form)
+    s.bot_form.name.marked_line = "j"
+    assert !can_create_bot(s.bot_form)
+    s.bot_form.name.marked_line = ""
+    s.bot_form.name.set("Fern")
+    s.bot_form.look.hat = "beret"
+    assert can_create_bot(s.bot_form)
+    let cmds = ui.Cmds.new<Msg>()
+    dismiss_bot_form(mut s, mut cmds)
+    assert s.menu == .Closed && s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].kind == .Close
+    assert s.drafts[0].field.value() == "Please keep this draft."
+}
+
+test "bot edit submission freezes the name and enqueues a single profile update without model choices" {
+    let s = bot_edit_state()
+    s.bot_form.name.set("Juniper")
+    let generation = s.bot_form.generation
+    let cmds = ui.Cmds.new<Msg>()
+    bot_form_action(mut s, generation, .Create, mut cmds)
+    bot_form_action(mut s, generation, .Create, mut cmds)
+    bot_form_action(mut s, generation, .Cancel, mut cmds)
+    assert s.bot_link.jobs.len() == 1 && s.bot_form.saving && s.bot_form.name.read_only
+    let payload = s.bot_link.jobs[0].payload
+    assert payload.contains("\"update\"") && payload.contains("Juniper") && payload.contains("sky")
+    assert !payload.contains("model") && !payload.contains("harness")
+    let reply = Reply { route: "@bot-form", ok: false, reason: "unconfirmed" }
+    let job = s.bot_link.jobs.remove(0) ?? BotJob { kind: .Close, generation: 0, visit: 0, payload: "" }
+    finish_bot_work(mut s, job, move reply, mut cmds)
+    assert s.bot_form.uncertain && s.bot_form.name.read_only && !s.bot_form.saving
+    assert can_create_bot(s.bot_form)
+    assert s.bot_form.note.contains("only reads")
+}
+
+test "bot edit rejects a lost scope and stays clear of new bot discovery" {
+    let s = bot_edit_state()
+    s.bot_form.name.set("Juniper")
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "different" })
+    let generation = s.bot_form.generation
+    let cmds = ui.Cmds.new<Msg>()
+    bot_form_action(mut s, generation, .Poll, mut cmds)
+    bot_form_action(mut s, generation, .Retry, mut cmds)
+    bot_form_action(mut s, generation, .Create, mut cmds)
+    assert s.bot_link.jobs.is_empty() && !s.bot_form.saving
+}
+
+test "bot edit refreshes the selected bot and restores the original scoped draft" {
+    let s = bot_edit_state()
+    s.bot_form.name.set("Juniper")
+    let cmds = ui.Cmds.new<Msg>()
+    submit_bot(mut s)
+    let job = s.bot_link.jobs.remove(0) ?? BotJob { kind: .Close, generation: 0, visit: 0, payload: "" }
+    let rows = s.directory.rows.clone()
+    rows[0].name = "Juniper"
+    let reply = Reply { route: "@bot-form", key: "editor", ok: true, selected_bot: "a", bots: move rows }
+    finish_bot_work(mut s, job, move reply, mut cmds)
+    assert s.menu == .Closed && s.directory.selected == "a" && s.directory.images.dirty
+    assert s.directory.rows[0].name == "Juniper" && s.reader.wanted == "bot:a"
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "scope" })
+    switch_draft(mut s)
+    assert s.active_draft is .Some(0) && s.drafts[0].field.value() == "Please keep this draft."
+}
