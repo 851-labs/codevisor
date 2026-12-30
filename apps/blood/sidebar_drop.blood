@@ -8,10 +8,32 @@ struct SidebarDrop {
     frame: ui.Rect
 }
 
+fn SidebarDrop.action(drop: SidebarDrop) -> str {
+    if drop.anchor.is_empty() { "assign" } else if drop.after { "after" } else { "before" }
+}
+
 @derive(Eq) struct SidebarSlot {
     section: str
     id: str = ""
     frame: ui.Rect
+    owner: Option<WorkspaceDropOwner> = .None
+}
+
+@derive(Eq) struct WorkspaceDropOwner {
+    id: str
+    name: str
+    project: str
+    home: str
+    section: str
+    project_group: str
+}
+
+fn workspace_drop_owner(s: State, i: u64) -> WorkspaceDropOwner {
+    let w = s.navigation.workspaces[i]
+    WorkspaceDropOwner {
+        id: w.id.clone(), name: w.name.clone(), project: w.project.clone(), section: w.section.clone()
+        project_group: w.project_group.clone(), home: if w.home is .Some(home) { home.id.clone() } else { "" }
+    }
 }
 
 fn sidebar_frame(scene: ui.Scene<Msg>, list: ui.Id, id: str, kind: SidebarKind) -> Option<ui.Rect> {
@@ -33,13 +55,18 @@ fn sidebar_spans(s: State, item: SidebarItem, scene: ui.Scene<Msg>) -> Vec<Sideb
         let key = bucket.key
         if key == "archived" || (item.kind == .Section && !key.starts_with("section:")) { continue }
         let heading: Option<ui.Rect> = if bucket.title.is_empty() { .None } else { scene.rect_of(list.child(sidebar_heading_key(key))) }
-        if item.kind == .Workspace && heading is .Some(frame) {
+        if item.kind == .Workspace {
+            let .Some(frame) = heading else { continue }
+            if key != "pinned" && !workspace_drop_section(s.navigation, key) { continue }
             slots.push(SidebarSlot { section: key.clone(), frame })
         }
         for i in bucket.rows {
             let w = s.navigation.workspaces[i]
             if item.kind == .Tab && item.workspace != w.id { continue }
-            if item.kind == .Workspace && (!w.pinnable || (key == "list" && sidebar_group(s, i) != group)) { continue }
+            if item.kind == .Workspace {
+                if !w.pinnable || !sidebar_identifier(w.id) { continue }
+                if key == "list" && sidebar_group(s, i) != group { continue }
+            }
             let rows = workspace_rows(s, i)
             if !rows.visible { continue }
             let .Some(frame) = sidebar_frame(scene, list, w.id, .Workspace) else { continue }
@@ -56,7 +83,8 @@ fn sidebar_spans(s: State, item: SidebarItem, scene: ui.Scene<Msg>) -> Vec<Sideb
                 }
             }
             if item.kind == .Workspace {
-                slots.push(SidebarSlot { section: key.clone(), id: w.id.clone(), frame })
+                let owner = workspace_drop_owner(s, i)
+                slots.push(SidebarSlot { section: key.clone(), id: w.id.clone(), frame, owner: .Some(move owner) })
             } else if item.kind == .Section && heading is .Some(label) {
                 heading = .Some(ui.Rect.new(label.x, label.y, label.w, frame.bottom() - label.y))
             }
@@ -85,35 +113,44 @@ fn sidebar_placement(move slots: Vec<SidebarSlot>, item: SidebarItem, x: f32, y:
     }
     let .Some(current) = index else { return .None }
     let within = for slot in slots {
-        if y >= slot.frame.y - 1.0 && y <= slot.frame.bottom() + 1.0 { break true }
+        if y > slot.frame.y - 1.0 && y < slot.frame.bottom() + 1.0 { break true }
     } else { false }
     if !within { return .None }
-    let source = slots.remove(current) ?? SidebarSlot { section: "", frame: ui.Rect.zero() }
+    let source = slots.remove(current) catch { std.NotFound {} => return .None }
     if slots.is_empty() { return .None }
     let at = 0u64
     for target in slots {
         let frame = target.frame
         if target.id.is_empty() && frame.contains(x, y) {
-            if source.section == target.section { return .None }
-            return .Some(SidebarDrop { section: target.section.clone(), header: true, frame })
+            if source.section != target.section {
+                return .Some(SidebarDrop { section: target.section.clone(), header: true, frame })
+            }
+            if source.section != "pinned" { return .None }
         }
         if frame.y + frame.h * 0.5 < y { at += 1 }
     }
     if item.kind == .Workspace && at == 0 { at = 1 }
     if current == at { return .None }
     let frame = insertion_frame(slots, at)
-    if item.kind == .Workspace {
-        let prior = slots[at - 1]
-        if prior.section == "pinned" || source.section == "pinned" { return .None }
-        if prior.id.is_empty() && (at == slots.len() || slots[at].id.is_empty()) {
-            if prior.section == source.section { return .None }
-            return .Some(SidebarDrop { section: prior.section.clone(), frame })
-        }
-    }
-    let after = at == slots.len() || (item.kind != .Tab && at > 0 && !slots[at - 1].id.is_empty())
+    if item.kind == .Workspace { return workspace_insertion(slots, at, source.section, frame) }
+    let after = at == slots.len() || (item.kind == .Section && at > 0)
     let target = slots[if after { at - 1 } else { at }]
     if target.id.is_empty() { return .None }
     .Some(SidebarDrop { section: target.section.clone(), anchor: target.id.clone(), after, frame })
+}
+
+priv fn workspace_insertion(slots: Vec<SidebarSlot>, at: u64, source: str, frame: ui.Rect) -> Option<SidebarDrop> {
+    let prior = slots[at - 1]
+    if !prior.id.is_empty() {
+        return .Some(SidebarDrop { section: prior.section.clone(), anchor: prior.id.clone(), after: true, frame })
+    }
+    if at < slots.len() && !slots[at].id.is_empty() {
+        let next = slots[at]
+        if next.section != prior.section { return .None }
+        return .Some(SidebarDrop { section: prior.section.clone(), anchor: next.id.clone(), frame })
+    }
+    if prior.section == source { return .None }
+    .Some(SidebarDrop { section: prior.section.clone(), frame })
 }
 
 fn sidebar_destination(s: State, lift: SidebarLift, move slots: Vec<SidebarSlot>) -> Option<SidebarDrop> {
@@ -122,9 +159,34 @@ fn sidebar_destination(s: State, lift: SidebarLift, move slots: Vec<SidebarSlot>
     let x = frame.x + frame.w * 0.5
     let y = frame.y + frame.h * 0.5 + lift.event.dy
     let .Some(target) = sidebar_placement(move slots, lift.item, x, y) else { return .None }
-    if lift.item.kind == .Workspace && has_pin(s.navigation.pinned, lift.item.id) {
-        let .Some(i) = active_workspace_index(s.navigation, lift.item.id) else { return .None }
-        if s.navigation.workspaces[i].section != target.section { return .None }
-    }
+    if lift.item.kind == .Workspace && !valid_workspace_drop(s, lift.item.id, target) { return .None }
     .Some(move target)
+}
+
+fn valid_workspace_drop(s: State, id: str, drop: SidebarDrop) -> bool {
+    if !can_change_sidebar(s) || browsing(s) || s.demonstration || !sidebar_present(s) { return false }
+    let nav = s.navigation
+    if nav.section_revision.is_empty() { return false }
+    let .Some(i) = pinnable_index(nav, id) else { return false }
+    if !workspace_rows(s, i).visible || !workspace_drop_section(nav, nav.workspaces[i].section) { return false }
+    let source = workspace_section(nav, i)
+    if drop.section == "pinned" && nav.pinned.is_empty() { return false }
+    if drop.section != "pinned" && !workspace_drop_section(nav, drop.section) { return false }
+    if drop.anchor.is_empty() { return !drop.after && source != drop.section }
+    if drop.header || drop.anchor == id { return false }
+    let .Some(j) = pinnable_index(nav, drop.anchor) else { return false }
+    if !workspace_drop_section(nav, nav.workspaces[j].section) { return false }
+    if !workspace_rows(s, j).visible || workspace_section(nav, j) != drop.section { return false }
+    drop.section != "list" || sidebar_group(s, i) == sidebar_group(s, j)
+}
+
+priv fn workspace_drop_section(nav: Navigation, key: str) -> bool {
+    if key == "list" { return true }
+    let prefix = "section:"
+    if !key.starts_with(prefix) || !sidebar_identifier(key[prefix.len()..key.len()], true) { return false }
+    let .Some(index) = custom_index(nav.sections, key) else { return false }
+    for i in 0..nav.sections.len() {
+        if i != index && nav.sections[i].key == key { return false }
+    }
+    valid_section_title(nav.sections[index].title)
 }

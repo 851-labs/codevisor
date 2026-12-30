@@ -96,7 +96,9 @@ fn finish_bots(mut s: State) -> bool {
         s.directory.images.dirty = true
     } else { s.directory.phase = .Failed }
     let searching = s.menu == .Commands && s.commands.generation == s.generation
+    let focus = s.focus_launch == .Some(s.generation) && s.menu == .Closed && s.drawer == .Closed
     request(mut s)
+    if focus && !s.reader.wanted.is_empty() { s.focus_launch = .Some(s.generation) }
     if searching {
         s.commands.generation = s.generation
         request_command_bots(mut s)
@@ -237,6 +239,7 @@ fn bot_action(mut s: State, move action: BotAction) {
         if s.directory.thread.is_empty() { return }
         s.directory.thread = ""
         request(mut s)
+        s.focus_launch = .Some(s.generation)
         return
     }
     if action is .Toggle { section } {
@@ -259,6 +262,7 @@ fn choose_bot_home(mut s: State, i: u64) {
     s.directory.thread = ""
     s.directory.selected = s.directory.rows[i].id.clone()
     request(mut s)
+    s.focus_launch = .Some(s.generation)
 }
 
 fn bot_keys(s: State, mut v: ui.View<Msg>) {
@@ -278,7 +282,7 @@ fn bot_keys(s: State, mut v: ui.View<Msg>) {
 }
 
 fn bot_frame(mut s: State, list: Reply, page: Option<Reply>) -> bool {
-    let _ = on(mut s, .Mode { bots: true }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Mode { bots: true, focus: .Picker }, ui.Cmds.new<Msg>())
     if s.reader.wanted != "@bots" { return false }
     s.reader.reply = .Some(list.clone())
     let selected = finish_bots(mut s)

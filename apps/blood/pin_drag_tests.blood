@@ -1,0 +1,349 @@
+namespace codevisor
+
+priv fn pin_drag_scene(move pins: Vec<str>) -> SidebarTest {
+    let app = sidebar_test()
+    app.state.navigation.connection = "interactive"
+    app.state.navigation.pinned = move pins
+    app.scene.invalidate()
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.drag_pin(mut app: SidebarTest, id: str, y: f32) {
+    let start = app.middle(workspace_list_id(app.state).child(id))
+    app.input(.Down { x: 120.0, y: start })
+    assert app.scene.is_dragging() && app.state.lift is .Some(press) && !press.moving
+    app.input(.Move { x: 120.0, y })
+    assert app.state.lift is .Some(drag) && drag.moving
+    assert app.state.pin is .None && app.state.section.write is .None
+}
+
+priv fn SidebarTest.release_pin(mut app: SidebarTest, y: f32, x: f32 = 120.0) {
+    app.input(.Up { x, y })
+    assert app.state.lift is .None && !app.scene.is_dragging()
+    assert app.state.section.write is .None && app.state.menu == .Closed
+}
+
+priv fn SidebarTest.pin_receipt(mut app: SidebarTest, id: str, key: str, action: str, anchor: str, move reply: Reply) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let previous = app.state.navigation.pinned.clone()
+    assert app.state.pin is .Some(write) && !write.pending
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    assert line.starts_with("@pin:")
+    let .Ok(sent) = try std.json.decode<PinDropRequest>(line[5..line.len()]) else { assert false; return }
+    assert sent.id == id && sent.pinned == (key == "pinned") && sent.key == key
+    assert sent.action == action && sent.anchor == anchor && sent.revision == "v1"
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err && profile_pending(app.state)
+    assert app.state.navigation.pinned == previous && app.state.navigation.section_revision == "v1"
+    assert replies.try_send(move reply) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert app.state.pin is .None && app.state.section.write is .None && requests.try_recv() is .Err
+    app.scene.invalidate()
+    app.redraw()
+}
+
+priv fn pinned_reply(id: str, move pins: Vec<str>) -> Reply {
+    Reply { route: "@pin", ok: true, key: id.clone(), enabled: .Some(true), pinned: move pins }
+}
+
+priv fn unpin_b(s: State, key: str, action: str) -> Reply {
+    let rows: Vec<SectionRow> = [
+        SectionRow { id: "a", section: "section:a" }
+        SectionRow { id: "b", section: key.clone() }
+        SectionRow { id: "c", section: "list" }
+    ]
+    if key == "section:a" && action == "before" { rows.swap(0, 1) }
+    if key == "list" && action == "after" { rows.swap(1, 2) }
+    let layout = SectionLayout { revision: "v2", sections: s.navigation.sections.clone(), rows: move rows }
+    Reply { route: "@pin", ok: true, key: "b", enabled: .Some(false), layout: .Some(move layout) }
+}
+
+test "Pin drag moves to either end among pins only and the keyboard follows the confirmed order" {
+    for top in [true, false] {
+        let app = pin_drag_scene(["a", "b"])
+        let list = workspace_list_id(app.state)
+        let generation = app.state.generation
+        let visits = app.state.visits.through
+        let id = if top { "b" } else { "a" }
+        let anchor = if top { "a" } else { "b" }
+        let row = app.rect(list.child(anchor))
+        let y = if top { row.y + 2.0 } else { row.bottom() - 2.0 }
+        app.drag_pin(id, y)
+        let cue = ui.key("root").child("sidebar-lift").child("cue").child("insertion")
+        assert app.scene.rect_of(cue) is .Some
+        assert app.state.lift is .Some(lift) && lift.indicator is .Some(drop) &&
+            drop.section == "pinned" && drop.anchor == anchor && drop.after != top
+        app.release_pin(y)
+        assert app.state.navigation.pinned == ["a", "b"]
+        let action = if top { "before" } else { "after" }
+        app.pin_receipt(id, "pinned", action, anchor, pinned_reply(id, ["b", "a"]))
+        assert !app.state.navigation.pin_error && app.state.navigation.pinned == ["b", "a"]
+        assert app.state.navigation.section_order.is_empty() && app.state.navigation.section_revision == "v1"
+        assert app.state.navigation.workspaces[0].section == "section:a" && app.state.navigation.workspaces[1].section == "section:b"
+        assert app.middle(list.child("b")) < app.middle(list.child("a")) && app.middle(list.child("side")) < app.middle(list.child("c"))
+        assert app.state.workspace == .Some(0) && app.state.tab == .Some(0) && app.state.generation == generation
+        assert app.state.visits.through == visits && app.state.drafts[0].field.value() == "Remember me"
+        let arrows = ui.Mods { cmd: true, opt: true }
+        app.input(.Key { key: .Up, mods: arrows })
+        assert app.state.workspace == .Some(0) && app.state.tab is .None
+        app.input(.Key { key: .Up, mods: arrows })
+        assert app.state.workspace == .Some(1)
+    }
+}
+
+test "Pin drag from the list uses the final pointer position below a pinned workspace and its child tab" {
+    let app = pin_drag_scene(["a", "b"])
+    let list = workspace_list_id(app.state)
+    let first = app.rect(list.child("a"))
+    app.drag_pin("c", first.y + 1.0)
+    assert app.state.lift is .Some(lift) && lift.indicator is .Some(drop) && drop.anchor == "a" && !drop.after
+    app.release_pin(app.rect(list.child("side")).bottom() - 2.0)
+    assert app.state.navigation.pinned == ["a", "b"] && app.state.navigation.workspaces[2].section == "list"
+    app.pin_receipt("c", "pinned", "after", "a", pinned_reply("c", ["a", "c", "b"]))
+    assert !app.state.navigation.pin_error && app.state.navigation.pinned == ["a", "c", "b"]
+    assert app.state.navigation.workspaces[2].section == "list" && app.state.workspace == .Some(0)
+}
+
+test "Pin drag confirmation preserves a keyboard selection made while the request was pending" {
+    let app = pin_drag_scene(["a", "b"])
+    let list = workspace_list_id(app.state)
+    let y = app.rect(list.child("a")).y + 2.0
+    app.drag_pin("b", y)
+    app.release_pin(y)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    profile_tick(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.starts_with("@pin:")
+    app.input(.Key { key: .Down, mods: ui.Mods { cmd: true, opt: true } })
+    assert app.state.workspace == .Some(1) && app.state.tab is .None
+    let generation = app.state.generation
+    assert replies.try_send(pinned_reply("b", ["b", "a"])) is .Ok
+    profile_tick(mut app.state, requests, replies, true, mut cmds)
+    assert !app.state.navigation.pin_error && app.state.navigation.pinned == ["b", "a"]
+    assert app.state.workspace == .Some(1) && app.state.tab is .None && app.state.generation == generation
+    assert app.state.drafts[0].field.value() == "Remember me"
+}
+
+test "Pin drag onto a collapsed Pinned heading appends without changing custom membership or disclosure" {
+    let app = pin_drag_scene(["c"])
+    let list = workspace_list_id(app.state)
+    let header = list.child("heading:pinned")
+    app.input(.Activate { id: header })
+    assert app.scene.rect_of(list.child("c")) is .None
+    let y = app.middle(header)
+    app.drag_pin("b", y)
+    assert app.state.lift is .Some(lift) && lift.indicator is .Some(drop) && drop.header && drop.section == "pinned"
+    app.release_pin(y)
+    app.pin_receipt("b", "pinned", "assign", "", pinned_reply("b", ["c", "b"]))
+    assert !app.state.navigation.pin_error && app.state.navigation.pinned == ["c", "b"]
+    assert !section_open(app.state, "pinned") && app.scene.rect_of(list.child("b")) is .None
+    assert app.state.navigation.workspaces[1].section == "section:b"
+}
+
+test "Pin drag into a custom section or the main list commits unpin and placement together" {
+    for key in ["section:a", "list"] {
+        for action in ["before", "after", "assign"] {
+            let app = pin_drag_scene(["b"])
+            let list = workspace_list_id(app.state)
+            let row = if key == "section:a" { "a" } else { "c" }
+            let end = if key == "section:a" { "side" } else { "c" }
+            let y = if action == "assign" { app.middle(list.child("heading:${key}")) }
+                else if action == "before" { app.rect(list.child(row)).y + 2.0 }
+                else { app.rect(list.child(end)).bottom() - 2.0 }
+            app.drag_pin("b", y)
+            app.release_pin(y)
+            assert app.state.navigation.pinned == ["b"] && app.state.navigation.workspaces[1].section == "section:b"
+            let anchor = if action == "assign" { "" } else { row }
+            let receipt = unpin_b(app.state, key, action)
+            app.pin_receipt("b", key, action, anchor, move receipt)
+            assert !app.state.navigation.pin_error && app.state.navigation.pinned.is_empty()
+            assert app.state.navigation.section_revision == "v2" && app.state.navigation.workspaces[1].section == key
+            assert app.scene.rect_of(list.child("heading:pinned")) is .None
+            if action != "assign" {
+                assert (app.middle(list.child("b")) < app.middle(list.child(row))) == (action == "before")
+            }
+            assert app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+            assert app.state.drafts[0].field.value() == "Remember me"
+        }
+    }
+}
+
+test "Pin drag can unpin into an already adjacent list slot without a section revision change" {
+    let app = pin_drag_scene(["a", "b"])
+    app.state.navigation.workspaces[1].section = "list"
+    app.scene.invalidate()
+    app.redraw()
+    let list = workspace_list_id(app.state)
+    let y = app.rect(list.child("c")).y + 2.0
+    app.drag_pin("b", y)
+    app.release_pin(y)
+    let layout = SectionLayout {
+        revision: "v1", sections: app.state.navigation.sections.clone()
+        rows: [
+            SectionRow { id: "a", section: "section:a" }
+            SectionRow { id: "b", section: "list" }
+            SectionRow { id: "c", section: "list" }
+        ]
+    }
+    let receipt = Reply { route: "@pin", ok: true, key: "b", enabled: .Some(false), pinned: ["a"], layout: .Some(move layout) }
+    app.pin_receipt("b", "list", "before", "c", move receipt)
+    assert !app.state.navigation.pin_error && app.state.navigation.pinned == ["a"]
+    assert app.state.navigation.section_revision == "v1" && app.middle(list.child("b")) < app.middle(list.child("c"))
+}
+
+test "Pin drag cancellation, leaving the sidebar and returning to the original gap never queue a write" {
+    for reason in ["cancel", "escape", "outside", "unchanged"] {
+        let app = pin_drag_scene(["a", "b"])
+        let list = workspace_list_id(app.state)
+        let y = app.rect(list.child("a")).y + 2.0
+        app.drag_pin("b", y)
+        assert app.state.lift is .Some(lift) && lift.indicator is .Some
+        if reason == "cancel" { app.input(.Cancel) }
+        if reason == "escape" { app.input(.Key { key: .Escape }) }
+        let x: f32 = if reason == "outside" { 600.0 } else { 120.0 }
+        let end = if reason == "unchanged" { app.middle(list.child("b")) } else { y }
+        app.release_pin(end, x)
+        assert app.state.pin is .None && app.state.navigation.pinned == ["a", "b"]
+        assert app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+        assert app.state.drafts[0].field.value() == "Remember me"
+    }
+}
+
+test "Pin drag stays disabled in read-only mode while keyboard activation still works" {
+    let app = pin_drag_scene(["a", "b"])
+    app.state.navigation.connection = "read-only"
+    app.scene.invalidate()
+    app.redraw()
+    let list = workspace_list_id(app.state)
+    let y = app.rect(list.child("a")).y + 2.0
+    for id in ["b", "c"] {
+        let start = app.middle(list.child(id))
+        app.input(.Down { x: 120.0, y: start })
+        app.input(.Move { x: 120.0, y })
+        assert app.state.lift is .None
+        app.release_pin(y)
+        assert !profile_queued(app.state) && app.state.navigation.pinned == ["a", "b"]
+        assert app.state.navigation.section_revision == "v1" && app.state.navigation.section_order.is_empty()
+    }
+    app.input(.Activate { id: list.child("b") })
+    assert app.state.workspace == .Some(1) && app.state.tab is .None && app.state.pin is .None
+}
+
+test "Pin drag cannot fall back to a neighboring slot over an invalid destination" {
+    for reason in ["unknown", "standalone", "fixed", "group"] {
+        let app = pin_drag_scene(["b"])
+        if reason == "unknown" { app.state.navigation.workspaces[2].section = "section:missing" }
+        if reason == "standalone" {
+            app.state.navigation.workspaces[2].section = ""
+            app.state.navigation.workspaces.push(Workspace { id: "d", name: "Four", project: "Delta", section: "list", pinnable: true })
+        }
+        if reason == "fixed" { app.state.navigation.workspaces[2].pinnable = false }
+        if reason == "group" {
+            app.state.navigation.grouping = "project"
+            app.state.navigation.workspaces[2].project_group = "team"
+            app.state.navigation.workspaces[2].project_title = "Team"
+        }
+        app.scene.invalidate()
+        app.redraw()
+        let list = workspace_list_id(app.state)
+        let y = app.rect(list.child("c")).y + 2.0
+        app.drag_pin("b", y)
+        assert app.state.lift is .Some(lift) && lift.indicator is .None
+        app.release_pin(y)
+        assert app.state.pin is .None && app.state.navigation.pinned == ["b"]
+        assert app.state.navigation.workspaces[1].section == "section:b"
+    }
+}
+
+test "Pin drag cannot retarget a replaced owner or use a stale set of pins on release" {
+    for reason in ["anchor", "source", "membership", "order", "permission", "revision", "alias"] {
+        let app = pin_drag_scene(["a", "b"])
+        let list = workspace_list_id(app.state)
+        let y = app.rect(list.child("a")).y + 2.0
+        app.drag_pin("b", y)
+        assert app.state.lift is .Some(lift) && lift.indicator is .Some
+        if reason == "anchor" { app.state.navigation.workspaces[0].project = "Replacement" }
+        if reason == "source" { app.state.navigation.workspaces[1].pinnable = false }
+        if reason == "membership" { app.state.navigation.workspaces[0].section = "list" }
+        if reason == "order" { app.state.navigation.pinned = ["a", "b", "c"] }
+        if reason == "permission" { app.state.navigation.connection = "read-only" }
+        if reason == "revision" { app.state.navigation.section_revision = "v2" }
+        if reason == "alias" { app.state.navigation.workspaces[2].id = "A" }
+        let pins = app.state.navigation.pinned.clone()
+        app.release_pin(y)
+        assert app.state.pin is .None && app.state.navigation.pinned == pins
+        assert app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+    }
+}
+
+test "Pin drag checks the anchor and write access again before sending and before accepting a receipt" {
+    for sent in [false, true] {
+        for reason in ["anchor", "permission"] {
+            let app = pin_drag_scene(["a", "b"])
+            let list = workspace_list_id(app.state)
+            let y = app.rect(list.child("a")).y + 2.0
+            app.drag_pin("b", y)
+            app.release_pin(y)
+            assert app.state.pin is .Some
+            let requests = std.sync.Channel.new<str>(1)
+            let replies = std.sync.Channel.new<Reply>(1)
+            defer std.sync.Channel.release(move requests)
+            defer std.sync.Channel.release(move replies)
+            let cmds = ui.Cmds.new<Msg>()
+            if sent {
+                profile_tick(mut app.state, requests, replies, false, mut cmds)
+                assert requests.try_recv() is .Ok(line) && line.starts_with("@pin:")
+                assert replies.try_send(pinned_reply("b", ["b", "a"])) is .Ok
+            }
+            if reason == "anchor" { app.state.navigation.workspaces[0].pinnable = false }
+            if reason == "permission" { app.state.navigation.connection = "read-only" }
+            profile_tick(mut app.state, requests, replies, true, mut cmds)
+            assert requests.try_recv() is .Err && replies.try_recv() is .Err && !profile_queued(app.state)
+            assert app.state.navigation.pin_error && app.state.navigation.pinned == ["a", "b"]
+        }
+    }
+}
+
+test "Pin drag rejects a toggle receipt with the old order or an unrelated extra pin" {
+    for extra in [true, false] {
+        let app = pin_drag_scene(["a", "b"])
+        let list = workspace_list_id(app.state)
+        let y = app.middle(list.child("heading:pinned"))
+        app.drag_pin("b", y)
+        app.release_pin(y)
+        let pins: Vec<str> = if extra { ["b", "a", "c"] } else { ["a", "b"] }
+        app.pin_receipt("b", "pinned", "before", "a", pinned_reply("b", move pins))
+        assert app.state.navigation.pin_error && app.state.navigation.pinned == ["a", "b"]
+        assert app.state.navigation.section_order.is_empty()
+    }
+}
+
+test "Pin drag leaves both models intact on a missing, stale or inconsistent section receipt" {
+    for reason in ["missing", "order", "revision", "fixed", "other", "partial"] {
+        let app = pin_drag_scene(["b"])
+        let list = workspace_list_id(app.state)
+        let y = app.rect(list.child("c")).y + 2.0
+        app.drag_pin("b", y)
+        app.release_pin(y)
+        let reply = unpin_b(app.state, "list", if reason == "order" { "after" } else { "before" })
+        let .Some(layout) = std.mem.replace(mut reply.layout, .None) else { assert false; return }
+        if reason == "revision" { layout.revision = "v1" }
+        if reason == "fixed" { layout.rows[2].fixed = true }
+        if reason == "other" { layout.rows[0].section = "section:b" }
+        if reason == "partial" { let _ = layout.rows.remove(0)? }
+        if reason != "missing" { reply.layout = .Some(move layout) }
+        app.pin_receipt("b", "list", "before", "c", move reply)
+        assert app.state.navigation.pin_error && app.state.navigation.pinned == ["b"]
+        assert app.state.navigation.section_revision == "v1" && app.state.navigation.section_order.is_empty()
+        assert app.state.navigation.workspaces[1].section == "section:b" && app.state.navigation.workspaces[0].section == "section:a"
+    }
+}

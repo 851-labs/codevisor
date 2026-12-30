@@ -180,3 +180,12 @@ test("newly registered workspaces join the existing order and do not replace pri
   register(entry, navigation)
   assert.equal((await change(request("z"))).ok, false)
 })
+
+test("restored inherited pins resume their navigation rank before another change", () => {
+  const { navigation, open } = sample()
+  const { register, current, remove } = open()
+  remove("a")
+  assert.deepEqual(current(), ["b"])
+  register({ id: "a" }, navigation)
+  assert.deepEqual(current(), ["a", "b"])
+})

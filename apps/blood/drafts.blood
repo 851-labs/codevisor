@@ -126,10 +126,26 @@ fn session_options(s: State, reply: Reply, tools: ComposerTools, mut v: ui.View<
     tools.chips(s, reply.harness, reply.model, chat_parameter_summary(reply), mode, mut v)
 }
 
+fn bot_input(mut s: State, move action: BotAction, mut cmds: ui.Cmds<Msg>) {
+    let current = action is .Select { id } && s.bots && can_browse_bots(s) && s.directory.phase == .Ready &&
+        s.directory.selected == id && s.directory.thread.is_empty() && s.menu == .Closed
+    bot_action(mut s, move action)
+    if current { focus_bot_field(s, mut cmds) }
+}
+
 fn update_bot_draft(mut s: State, focused: ui.Id, mut cmds: ui.Cmds<Msg>) {
     let old = s.active_draft
     switch_draft(mut s)
-    if old == s.active_draft || s.drawer != .Closed || s.menu != .Closed || showing_picture(s) { return }
-    if focused == sidebar_mode_button(s.drawer, true) || focused == sidebar_mode_button(s.drawer, false) { return }
-    if s.active_draft is .Some(i) { focus_edit(mut cmds, draft_id(.Some(i))) }
+    if old == s.active_draft { return }
+    let requested = s.focus_launch == .Some(s.generation)
+    if requested { s.focus_launch = .None }
+    let mode = focused == sidebar_mode_button(s.drawer, true) || focused == sidebar_mode_button(s.drawer, false)
+    if mode && !requested { return }
+    focus_bot_field(s, mut cmds)
+}
+
+priv fn focus_bot_field(s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.drawer != .Closed || s.menu != .Closed || showing_picture(s) { return }
+    if s.preediting || s.closing is .Some || s.settings.prompt != .None || find_open(s) { return }
+    if s.active_draft is .Some(i) && editable(s, .Some(i), .None) { focus_edit(mut cmds, draft_id(.Some(i))) }
 }

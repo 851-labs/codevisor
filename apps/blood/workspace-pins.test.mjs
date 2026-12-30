@@ -141,6 +141,15 @@ test("malformed or ambiguous profiles block reads and writes without losing byte
   rejectContents(JSON.stringify({ pins: [first, duplicate] }), /Duplicate workspace pin/)
 })
 
+test("invalid pin ranks cannot be silently dropped by a legacy toggle", (t) => {
+  const { rejectContents } = fixture(t)
+  for (const order of [null, {}, [null], ["id"], [first.key.toUpperCase()]])
+    rejectContents(JSON.stringify({ pins: [second], order }), /Invalid workspace pin order/)
+  rejectContents(JSON.stringify({ order: [first.key, first.key] }), /Duplicate/)
+  const order = Array.from({ length: 513 }, (_, index) => index.toString(16).padStart(64, "0"))
+  rejectContents(JSON.stringify({ order }), /Too many/)
+})
+
 test("512 overrides fit and can be changed without evicting another workspace", (t) => {
   const { store, seed, rejectContents } = fixture(t)
   const pins = Array.from({ length: 512 }, (_, i) => ({
@@ -190,6 +199,31 @@ test("stale saves reject a new file or a same-size replacement and clean up", (t
   assert.throws(stale.save, /profile changed/)
   assert.deepEqual(store.load(), [replacement])
   assert.deepEqual(readdirSync(directory), ["workspace-pins.json"])
+})
+
+test("order writes keep unknown fields and cannot overwrite a newer local profile", (t) => {
+  const { store, path, seed } = fixture(t)
+  const saved = { ...first, label: "keep" }
+  seed('{"version":9007199254740993,"pins":' + JSON.stringify([saved, second]) + "}")
+  const stale = store.snapshot()
+  const change = { pin: { ...first, pinned: true }, order: [second.key, first.key] }
+  const receipt = store.snapshot().commit(change, (verify) => verify())
+  assert.deepEqual(receipt, { pins: [second, change.pin], order: change.order })
+  const updated = readFileSync(path, "utf8")
+  assert.match(updated, /"version":9007199254740993/)
+  assert.deepEqual(JSON.parse(updated).pins, [second, { ...saved, pinned: true }])
+  assert.throws(() => stale.commit({ order: [second.key] }, assert.fail), /profile changed/)
+  assert.equal(readFileSync(path, "utf8"), updated)
+})
+
+test("adding ranks past the profile byte limit leaves no partial membership change", (t) => {
+  const { store, seed, path } = fixture(t)
+  const base = JSON.stringify({ pins: [first], note: "" })
+  const full = base.replace('""', '"' + "x".repeat(maxBytes - base.length - 1) + '"')
+  seed(full)
+  const change = { pin: { ...first, pinned: true }, order: [first.key] }
+  assert.throws(() => store.snapshot().commit(change, assert.fail), /too large/)
+  assert.equal(readFileSync(path, "utf8"), full)
 })
 
 test("a replaced worktree cannot supply or receive overrides", (t) => {
