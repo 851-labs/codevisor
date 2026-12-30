@@ -126,3 +126,70 @@ test "Focused chat waits while the reader is scrolled away from the latest messa
     driver.seen_frame(mut app)
     driver.expect_seen("unread")
 }
+
+priv fn focused_bot_sample() -> ComposerSample {
+    let s = slim_test_state()
+    s.navigation.connection = "interactive"
+    s.settings.server.connected = true
+    s.drafts[0].field.insert("Keep this")
+    let row = s.directory.rows[0].clone()
+    s.reader.reply = .Some(Reply {
+        ok: true, route: "bot:a", bot_scope: "scope", bot_activity: .Some(move row)
+        read_sequence: .Some(7), bot_read: "receipt", lines: [Line { user: false, text: "Build ready." }]
+    })
+    queue_dock_scene(move s)
+}
+
+test "Focused bot clears the unread dot only after a matching acknowledgement and keeps the draft" {
+    let app = focused_bot_sample()
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    let focus = app.scene.focused()
+    driver.seen_frame(mut app)
+    assert driver.requests.try_recv() is .Ok("@bot-read:receipt")
+    assert attention_pending(app.state) && app.state.directory.rows[0].unread
+    driver.seen_frame(mut app)
+    assert driver.requests.try_recv() is .Err
+    driver.reply(mut app, Reply { route: "@bot-read", ok: true, key: "receipt" })
+    assert !attention_pending(app.state) && !app.state.attention.failed
+    assert !app.state.directory.rows[0].unread && app.scene.focused() == focus
+    refresh_bot_activity(mut app.state)
+    assert !app.state.directory.rows[0].unread && app.state.drafts[0].field.value() == "Keep this"
+}
+
+test "Focused bot cannot acknowledge an invisible, archived, unavailable or read-only conversation" {
+    for reason in ["hidden", "blurred", "read-only", "worktree", "waiting", "thread", "archived", "unrendered", "refresh", "modal", "busy", "different"] {
+        let app = focused_bot_sample()
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
+        if reason == "blurred" { app.state.pulse.active = false }
+        if reason == "read-only" { app.state.navigation.connection = "read-only" }
+        if reason == "worktree" { app.state.navigation.connection = "" }
+        if reason == "waiting" { app.state.directory.rows[0].status = "waiting" }
+        if reason == "thread" { app.state.directory.thread = "room" }
+        if reason == "archived" { app.state.directory.rows[0].archived = true }
+        if reason == "unrendered" { app.scene = ui.Scene.new<Msg>(1280.0, 820.0) }
+        if reason == "refresh" { app.state.reader.refresh = true }
+        if reason == "modal" { app.state.menu = .Commands }
+        if reason == "busy" { app.state.pulse.pending = true }
+        if reason == "different" { app.state.drafts[0].bot_scope = "new" }
+        driver.seen_frame(mut app, reason != "hidden")
+        assert driver.requests.try_recv() is .Err && app.state.attention.write is .None
+    }
+}
+
+test "Focused bot ignores a lost or late read receipt without resending" {
+    for fault in 0..3 {
+        let app = focused_bot_sample()
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
+        driver.seen_frame(mut app)
+        assert driver.requests.try_recv() is .Ok("@bot-read:receipt")
+        if fault == 1 { app.state.directory.selected = "b" }
+        let key = if fault == 2 { "old" } else { "receipt" }
+        driver.reply(mut app, Reply { route: "@bot-read", ok: fault != 0, key })
+        assert !attention_pending(app.state) && app.state.directory.rows[0].unread
+        driver.seen_frame(mut app)
+        assert driver.requests.try_recv() is .Err
+    }
+}

@@ -18,12 +18,34 @@ priv fn unread_target(s: State, scene: ui.Scene<Msg>) -> Option<SidebarTarget> {
     if s.tab is .Some(j) {
         if j >= row.tabs.len() || !matches_unread(row.tabs[j], page) { return .None }
     } else if !(row.home is .Some(home) && matches_unread(home, page)) { return .None }
-    if !background_read_idle(s) || !selected_history(s) || !editable(s, s.active_draft, .None) { return .None }
-    let id = history_id(page.route)
-    let .Some(bounds) = scene.rect_of(id) else { return .None }
-    let .Some(bottom) = scroll_end(scene, id, chat_viewport(s, scene, bounds)) else { return .None }
-    if scene.scroll_of(id) + 1.0 < bottom || scene.eph.scroll_at(id, scene.now_ns).x + 1.0 < bottom { return .None }
+    if !viewing_latest(s, scene, page) { return .None }
     .Some(sidebar_target(s, i, s.tab))
+}
+
+priv fn viewing_latest(s: State, scene: ui.Scene<Msg>, page: Reply) -> bool {
+    if !background_read_idle(s, s.bots) || !selected_history(s) || !editable(s, s.active_draft, .None) { return false }
+    let id = history_id(page.route)
+    let .Some(bounds) = scene.rect_of(id) else { return false }
+    let port = if s.bots { bounds } else { chat_viewport(s, scene, bounds) }
+    let .Some(bottom) = scroll_end(scene, id, port) else { return false }
+    scene.scroll_of(id) + 1.0 >= bottom && scene.eph.scroll_at(id, scene.now_ns).x + 1.0 >= bottom
+}
+
+priv fn begin_bot_read(mut s: State, scene: ui.Scene<Msg>) -> bool {
+    if s.navigation.connection != "interactive" || !s.settings.server.connected || s.demonstration ||
+        !s.pulse.active || s.pulse.failed || s.reader.history_cursor > 0 || !idle_bot_home(s) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    let .Some(sequence) = page.read_sequence else { return false }
+    if s.attention.hold is .Some(hold) && hold.chat == page.route && sequence <= hold.sequence { return false }
+    if page.bot_read.is_empty() || page.following || !viewing_latest(s, scene, page) { return false }
+    let .Some(i) = bot_index(s.directory, s.directory.selected) else { return false }
+    if !s.directory.rows[i].unread || s.directory.rows[i].status == "failed" || s.directory.rows[i].status == "waiting" { return false }
+    let request = AttentionRequest { ticket: page.bot_read.clone(), action: "read" }
+    s.attention.hold = .Some(ReadHold { chat: page.route.clone(), sequence })
+    s.attention.write = .Some(AttentionWrite {
+        owner: s.directory.selected.clone(), route: page.route.clone(), bot_scope: page.bot_scope.clone(), request: move request
+    })
+    true
 }
 
 priv fn matches_unread(tab: Tab, page: Reply) -> bool {
@@ -34,12 +56,16 @@ priv fn matches_unread(tab: Tab, page: Reply) -> bool {
 
 fn focused_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
                       replies: std.sync.Channel<Reply>, visible: bool) {
-    if s.attention.hold is .Some(hold) && (s.bots || hold.chat != s.reader.wanted) {
+    if s.attention.hold is .Some(hold) && hold.chat != s.reader.wanted {
         s.attention.hold = .None
     }
     if !visible { return }
-    let .Some(target) = unread_target(s, scene) else { return }
-    change_attention(mut s, target, .MarkRead)
+    if s.bots {
+        if !begin_bot_read(mut s, scene) { return }
+    } else {
+        let .Some(target) = unread_target(s, scene) else { return }
+        change_attention(mut s, target, .MarkRead)
+    }
     ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
         if !(msg is .Poll) { return on(mut state, move msg, move cmds) }
         attention_write_tick(mut state, requests, replies, false, mut cmds)

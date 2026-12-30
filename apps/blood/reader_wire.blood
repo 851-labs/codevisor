@@ -53,6 +53,7 @@ fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>, imag
             else if route.starts_with("@project-star:") { "@project-star" }
             else if route.starts_with("@preferences:") { "@preferences" }
             else if route.starts_with("@pin:") { "@pin" }
+            else if route.starts_with("@bot-read:") { "@bot-read" }
             else if route.starts_with("@attention:") { "@attention" }
             else if route.starts_with("@add-project:") { "@add-project" }
             else if route.starts_with("@bot-form:") { "@bot-form" }

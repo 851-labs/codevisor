@@ -5,6 +5,7 @@ import { validName } from "./bot-create.mjs"
 import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
 import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
+import { botReadHandler, offerBotRead } from "./bot-read.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { readThread } from "./bot-thread.mjs"
 import { galleryPage } from "./gallery.mjs"
@@ -13,7 +14,7 @@ import { botArtwork, choicePortraits, conversationArtwork } from "./mascots.mjs"
 import { validId } from "./records.mjs"
 import { threadReply } from "./thread-reply.mjs"
 
-export function botDirectory(info, get, delivery) {
+export function botDirectory(info, get, delivery, readPost) {
   const artwork = conversationArtwork()
   let editors = new Map()
   let routes = new Map()
@@ -142,7 +143,7 @@ export function botDirectory(info, get, delivery) {
     const prior = currentHome
     const home = { expected, threads: new Set() }
     currentHome = home
-    await verify(expected)
+    const initial = await verify(expected)
     const path = "sessions/" + expected.session
     const context = await get(path + "/transcript?limit=32").catch(() => undefined)
     const page = await get(path + "/conversation?limit=32")
@@ -155,6 +156,8 @@ export function botDirectory(info, get, delivery) {
     const editor = editors.get(id)
     if (editor) {
       reply.bot_scope = editor.token
+      if (readPost)
+        Object.assign(reply, offerBotRead(home, initial.navigation, listing.navigation, page, rows))
       if (Number.isSafeInteger(context?.eventCursor) && context.eventCursor >= 0)
         reply.cursor = context.eventCursor
       reply.bot_activity = listing.rows.find((row) => row.id === id)
@@ -366,7 +369,8 @@ export function botDirectory(info, get, delivery) {
     panel,
     earlier,
     idleHome,
-    editTarget
+    editTarget,
+    read: botReadHandler(readPost, () => currentHome, verify)
   }
 }
 

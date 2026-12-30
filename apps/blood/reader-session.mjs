@@ -62,6 +62,7 @@ export function readerSession(
       star: client.star,
       rename: client.rename,
       attention: client.attention,
+      botRead: client.botRead,
       archive: client.archive,
       toggle: client.toggle
     }

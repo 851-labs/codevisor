@@ -15,6 +15,7 @@ struct AttentionWrite {
     owner: str
     route: str
     request: AttentionRequest
+    bot_scope: str = ""
     pending: bool = false
 }
 
@@ -87,6 +88,24 @@ priv fn consume_attention(mut nav: Navigation, write: AttentionWrite) -> bool {
     false
 }
 
+priv fn bot_read_current(s: State, write: AttentionWrite) -> bool {
+    if s.navigation.connection != "interactive" || write.owner != s.directory.selected ||
+        write.bot_scope.is_empty() || write.bot_scope != bot_scope(s) || !idle_bot_home(s) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    write.route == page.route && write.request.action == "read" && !page.bot_read.is_empty() &&
+        page.bot_read == write.request.ticket
+}
+
+priv fn attention_line(mut s: State, write: AttentionWrite) -> str {
+    if !write.bot_scope.is_empty() {
+        if bot_read_current(s, write) { return "@bot-read:${write.request.ticket}" }
+        return ""
+    }
+    if !consume_attention(mut s.navigation, write) { return "" }
+    let data = std.json.encode<AttentionRequest>(write.request)
+    "@attention:${data}"
+}
+
 fn attention_pending(s: State) -> bool {
     s.attention.write is .Some(write) && write.pending
 }
@@ -94,15 +113,14 @@ fn attention_pending(s: State) -> bool {
 fn attention_write_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(write) = s.attention.write else { return }
     if !write.pending {
-        if consume_attention(mut s.navigation, write) {
-            let data = std.json.encode<AttentionRequest>(write.request)
-            if requests.try_send("@attention:${data}") is .Ok {
-                let pending = write.clone()
-                pending.pending = true
-                s.attention.write = .Some(move pending)
-                cmds.after(std.time.millis(32), .Poll)
-                return
-            }
+        let candidate = write.clone()
+        let data = attention_line(mut s, candidate)
+        if !data.is_empty() && requests.try_send(move data) is .Ok {
+            let pending = candidate.clone()
+            pending.pending = true
+            s.attention.write = .Some(move pending)
+            cmds.after(std.time.millis(32), .Poll)
+            return
         }
         s.attention.failed = true
     } else {
@@ -111,7 +129,20 @@ fn attention_write_tick(mut s: State, requests: std.sync.Channel<str>, replies: 
             cmds.after(std.time.millis(32), .Poll)
             return
         }
-        s.attention.failed = !reply.ok || reply.route != "@attention" || reply.key != write.request.ticket
+        let bot = !write.bot_scope.is_empty()
+        let route = if bot { "@bot-read" } else { "@attention" }
+        s.attention.failed = !reply.ok || reply.route != route || reply.key != write.request.ticket
+        if bot && !s.attention.failed && bot_read_current(s, write) {
+            if bot_index(s.directory, write.owner) is .Some(i) { s.directory.rows[i].unread = false }
+            if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
+                page.bot_read = ""
+                if std.mem.replace(mut page.bot_activity, .None) is .Some(row) {
+                    row.unread = false
+                    page.bot_activity = .Some(move row)
+                }
+                s.reader.reply = .Some(move page)
+            }
+        }
     }
     s.attention.write = .None
     s.pulse.due = 0
