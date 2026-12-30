@@ -334,7 +334,7 @@ async function responseParts(route, open, callbacks) {
   if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
   if (key === "@stage") return jsonReply(await selection(route, files), failure)
 
-  if (key === "@stop" || key === "@config" || key === "@goal") {
+  if (key === "@fork" || key === "@stop" || key === "@config" || key === "@goal") {
     const apply = callbacks[key.slice(1)]
     return jsonReply(await sessionActionReply(route, key, apply), failure)
   }
@@ -357,7 +357,7 @@ async function sessionActionReply(line, key, apply) {
   const failure = { route: key, ok: false }
   const config = key === "@config"
   const goal = key === "@goal"
-  const limit = { "@stop": 1024, "@config": 4096, "@goal": 24576 }[key]
+  const limit = { "@fork": 1024, "@stop": 1024, "@config": 4096, "@goal": 24576 }[key]
   if (!apply || Buffer.byteLength(line) > limit) return failure
   try {
     const request = JSON.parse(line.slice(key.length + 1))
@@ -376,8 +376,12 @@ async function sessionActionReply(line, key, apply) {
       return failure
     const response = await apply(request)
     if (response?.route !== key) return failure
-    if (response.ok === true && response.ticket === request.ticket)
-      return { route: key, ok: true, ticket: request.ticket }
+    if (response.ok === true && response.ticket === request.ticket) {
+      const result = { route: key, ok: true, ticket: request.ticket }
+      if (key === "@fork")
+        return { ...result, workspace: response.workspace, before: response.before }
+      return result
+    }
     if (goal && response.ok === false && ["invalid", "unsupported"].includes(response.reason))
       return { ...failure, reason: response.reason }
     const reasons = config ? ["changed", "unknown", "rejected"] : ["changed", "unconfirmed"]

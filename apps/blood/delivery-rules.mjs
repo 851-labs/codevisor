@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { builtInHarness } from "./built-in-harness.mjs"
 import { record } from "./capability-fields.mjs"
+import { userFork } from "./conversation-visibility.mjs"
 import { settledTranscript } from "./delivery-turn.mjs"
 import { off } from "./initial-chat.mjs"
 import { availableParameters, selectFields } from "./model-catalog.mjs"
@@ -50,6 +51,7 @@ export function destination(expected, navigation, detail) {
   const { session } = detail
   return {
     sessionId: session.id,
+    ...(session.forkedFromAgentId && { forkedFrom: session.forkedFromAgentId }),
     projectCreated: project.createdAt,
     paneCreated: pane.createdAt,
     worktreeId: checkout.worktreeId ?? null,
@@ -69,7 +71,16 @@ export function waitingForAgent(expected, membership, navigation, detail) {
 function settledConfiguration(expected, { checkout, summary }, detail) {
   if (!record(detail) || !readyChat(expected, checkout, summary)) return undefined
   if (!readyChat(expected, checkout, detail.session) || !settled(detail)) return undefined
+  if (!consistentFork(summary, detail.session)) return undefined
+  if (detail.items.at(-1).origin === "fork" && !userFork(summary)) return undefined
   return currentConfiguration(summary, detail.session, detail.stateUpdates)
+}
+
+export function consistentFork(summary, session) {
+  const { forkedFromAgentId: parent, forkedFromAgentMachineId: machine } = session
+  if (summary.forkedFromAgentId !== parent || summary.forkedFromAgentMachineId !== machine)
+    return false
+  return (parent == null && machine == null) || (userFork(session) && userFork(summary))
 }
 
 export function accepted(receipt, sessionId, messageId) {

@@ -115,18 +115,8 @@ priv fn archive_sheet(s: State, notice: ArchiveNotice, width: f32, top: f32, mut
         pane_name(mut v, notice.title)
         alert_title(s.colors, notice.title, mut v)
         if show_archive_identity(s.archive) { archive_identity(s, inner, room, mut v) }
-        if !notice.body.is_empty() { archive_explanation(s.colors, notice.body, rows, font, mut v) }
+        if !notice.body.is_empty() { alert_explanation(s.colors, notice.body, rows, font, mut v) }
         if !notice.dismiss.is_empty() { archive_actions(s, notice, mut v) }
-    }
-}
-
-priv fn archive_explanation(colors: Palette, text: str, rows: Vec<Run>, font: ui.Font, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { font, color: .Some(ink(colors.body)) })
-    v.col("message", ui.Box {}) { mut v =>
-        for i in 0..rows.len() {
-            let line = text[rows[i].start..rows[i].end]
-            v.text_box("line-${i}", line, .Fill, .Fixed(ARCHIVE_LINE), style)
-        }
     }
 }
 

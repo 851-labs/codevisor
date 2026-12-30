@@ -127,6 +127,10 @@ fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds
             for j in menu.matches {
                 if page.skills[j].invocation == invocation {
                     if page.skills[j].command {
+                        if invocation == "/fork" {
+                            choose_fork(mut s, i, key.caret, mut cmds)
+                            return
+                        }
                         if invocation == "/plan" {
                             plan_command(mut s, i, key.caret)
                             return
