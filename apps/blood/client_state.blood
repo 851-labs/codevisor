@@ -99,6 +99,7 @@ struct State {
     jump_visible: bool = false
     jump_requested: bool = false
     link_target: str = ""
+    web: AnswerWeb = AnswerWeb {}
     project: Option<u64> = .None
     locations: Vec<LocationChoice> = []
     project_star: Option<ProjectWrite> = .None

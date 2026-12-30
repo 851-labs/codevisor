@@ -1,0 +1,52 @@
+namespace codevisor
+
+test "Web links keep exact queries and fragments separate from the private tab origin" {
+    let .Some(url) = web_destination("https://guide.example:8443?x=1&sort=a%20b#details") else { assert false; return }
+    assert url.host == "guide.example:8443"
+    assert url.site == "https://guide.example:8443"
+    assert url.address == "https://guide.example:8443/?x=1&sort=a%20b#details"
+    let .Some(path) = web_destination("http://localhost:8081/docs/help#top") else { assert false; return }
+    assert path.site == "http://localhost:8081"
+    assert path.address == "http://localhost:8081/docs/help#top"
+}
+
+test "Web links reject non-web schemes, ambiguous names, credentials and malformed escapes" {
+    for bad in ["", "file:///tmp/x", "javascript:alert()", "data:text/html,ok", "ftp://example.com",
+        "mailto:a@example.com", "docs/index.html", "//site", "https://", "https:///path", "https://:70",
+        "http://example:0", "http://example:", "http://example:65536", "https://test:42:23",
+        "http://a:b@host", "http://me@host", "http://me%40host", "http://a..b", "https://a.-x", "http://a-.b",
+        "https://x/%", "https://x/%f", "https://x/%ff%gg", "https://x/has space", "https://x/\\abc",
+        "https://site/🙂", "https://attachments.codevisor.invalid/item", "https://ATTACHMENTS.codevisor.invalid/"] {
+        assert web_destination(bad) is .None
+    }
+}
+
+fn web_link_chat() -> SidebarTest {
+    let app = plant_chat("[Garden](https://docs.example/page?mode=one#info)", 920.0)
+    app.state.settings.server.connected = true
+    app.state.html.enabled = true
+    app.state.navigation.connection = "interactive"
+    app.state.navigation.browser_access = true
+    app.redraw()
+    let id = app.answer_labels()[0]
+    app.press(id)
+    assert app.state.link_target == "https://docs.example/page?mode=one#info"
+    move app
+}
+
+test "Web links remain copyable without browser support or in read-only and preview windows" {
+    let app = web_link_chat()
+    if !platform_web_page("https://docs.example") { assert app.state.web.address.is_empty() }
+    for mode in ["preview", "read-only", "offline", "restricted"] {
+        let another = web_link_chat()
+        if mode == "preview" { another.state.demonstration = true }
+        if mode == "read-only" { another.state.navigation.connection = "read-only" }
+        if mode == "offline" { another.state.settings.server.connected = false }
+        if mode == "restricted" { another.state.navigation.browser_access = false }
+        let serial = another.state.web.serial
+        choose_answer_link(mut another.state, serial, .External)
+        choose_answer_link(mut another.state, serial, .InApp)
+        assert take_answer_link(mut another.state) is .None
+        assert !another.state.link_target.is_empty()
+    }
+}

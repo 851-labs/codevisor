@@ -1,5 +1,9 @@
 namespace codevisor
 
+fn platform_web_page(link: str) -> bool {
+    kit.is_web_page(link) && (try ui.desktop.validate_open_url(link)) is .Ok
+}
+
 fn platform_tree_copy() -> bool { true }
 
 fn write_tree_files(paths: Vec<str>) -> bool needs { ui.desktop.Host } {

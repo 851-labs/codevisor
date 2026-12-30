@@ -123,6 +123,8 @@ Select a quote badge to reveal its source when that message is loaded. The jump 
 
 Click a relative Markdown link in a chat to preview a text file in the same verified checkout. Line links such as `Guide.md#L42` start with four lines of context when available. Scroll up to see earlier lines in the editor. In a plain preview, choose Show previous lines. Other links let you copy their target. The reader makes no automatic requests for linked documents or websites.
 
+On an interactive Mac, click an HTTP or HTTPS link in a reply or Markdown preview to check its address. The globe opens your default browser. The new tab button opens a private tab in the current workspace when space and layout allow. Blood saves only the site origin in the tab details. You can still copy a link without visiting it, including in read-only mode.
+
 The docked Mac sidebar draws over a native glass view. Metal premultiplies in linear light and encodes to sRGB. The window compositor expects premultiplied sRGB, so `WindowBackdrop.tint` accounts for the order of those steps. Check both appearances in a real window when changing this tint. Headless captures, compact drawers, and windows with Reduce Transparency use a different background.
 
 On macOS, development builds, packaged apps, and offscreen captures use the Metal renderer supplied by Giftapfel’s `ui` package. Preview CI renders both the workspace and Playground before signing.

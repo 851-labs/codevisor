@@ -102,7 +102,7 @@ fn follow(mut s: State, route: str, href: str, origin: LinkOrigin = LinkOrigin {
         }
         return
     }
-    s.link_target = href.clone()
+    offer_answer_link(mut s, href, origin)
 }
 
 const LINK_HEIGHT: f32 = 32.0
@@ -112,10 +112,18 @@ fn link_actions(s: State, mut v: ui.View<Msg>, target: str, width: f32, glass: O
     let style = if glass is .Some {
         v.style(s.glass_surface(ui.Style { overlay: true, blocks_input: false, frost: 1.0, bg: .Some(ui.Color.from_rgb(colors.surface, 0.86)) }))
     } else { ui.StyleId.none() }
+    let external = width >= 212.0 && !s.web.site.is_empty()
+    let private_tab = external && width >= 252.0 && can_offer_private(s)
+    let extra: f32 = if private_tab { 76.0 } else if external { 38.0 } else { 0.0 }
     v.row("link", ui.Box { w: .Fixed(width), style, h: .Fixed(height), align: .Center, gap: 12.0 }) { mut v =>
         symbol(mut v, "icon", "link", 12.0, 14.0, colors.secondary)
-        single_line(mut v, "destination", target, 12.0, width - 152.0, colors.secondary)
+        let room = std.num.max(1.0, width - 152.0 - extra)
+        if s.web.failed {
+            single_line(mut v, "destination", "Couldn’t open link", 12.0, room, colors.failure)
+        } else { single_line(mut v, "destination", target, 12.0, room, colors.secondary) }
         v.spacer("space", .Fill, .Fill)
+        if private_tab { answer_link_button(s, .InApp, mut v) }
+        if external { answer_link_button(s, .External, mut v) }
         label(mut v, "copy", "Copy link", 12.0, ui.FACE_MEDIUM, colors.action)
         v.on_click(.CopyCode { text: target.clone() })
         action_name(mut v, "Copy link")
