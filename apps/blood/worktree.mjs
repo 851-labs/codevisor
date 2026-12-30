@@ -288,7 +288,8 @@ async function openClient(
   if (interactive) Object.assign(view, { settings_write: true, bot_edit: true, git_review: true })
   if (interactive) view.browser_access = true
   view.has_harnesses = !mode
-  const bots = botDirectory(after, checkedRead, delivery)
+  const receipt = mode === "interactive" && interactive ? post : undefined
+  const bots = botDirectory(after, checkedRead, delivery, receipt)
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
@@ -483,6 +484,7 @@ async function openClient(
     start: actions?.start,
     archive: actions?.archive,
     attention: browsing ? undefined : sidebar?.attention,
+    botRead: bots.read,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : pins.change,
     section: frame ? undefined : groups.change,

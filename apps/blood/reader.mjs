@@ -37,6 +37,7 @@ const changeCallbacks = {
   "@project-star": "star",
   "@rename": "rename",
   "@attention": "attention",
+  "@bot-read": "botRead",
   "@archive": "archive",
   "@favorite": "favorite"
 }

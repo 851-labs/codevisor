@@ -36,7 +36,7 @@ static void AddLocalChoices(NSAlert *alert, BOOL retry) {
         : @"To open your workspaces, the Codevisor server must be running on this Mac.";
     alert.informativeText = [instruction stringByAppendingString:
         @"\n\nRead-Only is the default. In either mode, you can browse and use Save a Copy… to export a separate file."
-         "\n\nInteractive mode can send prompts and change local workspaces. It marks chats as read when you view the latest messages. Some changes in Settings sync to other machines. "
+         "\n\nInteractive mode can send prompts and change local workspaces. It marks chats and bot conversations as read when you view the latest messages. Some changes in Settings sync to other machines. "
          "For supported text files, choose Save to update the original. Blood never autosaves file edits."];
 
     [alert addButtonWithTitle:retry ? @"Retry Read-Only" : @"Connect Read-Only"];

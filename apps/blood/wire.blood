@@ -137,6 +137,7 @@ namespace codevisor
     working_figure: str = ""
     bot_typing: bool = false
     bot_archive: str = ""
+    bot_read: str = ""
     thread_title: str = ""
     voice_clip: str = ""
     bot_scope: str = ""
