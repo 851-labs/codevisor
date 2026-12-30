@@ -10,7 +10,10 @@ public enum ServerUpdatePhase: Equatable, Sendable {
 @MainActor
 @Observable
 final class ServerUpdateState {
-  var info: ServerUpdateInfo?
+  var info: ServerUpdateInfo? {
+    didSet { checkError = nil }
+  }
+  var checkError: String?
   var restartDrain: ServerRestartDrainState?
   var updateRun: ServerUpdateRunState?
   var phase: ServerUpdatePhase = .idle

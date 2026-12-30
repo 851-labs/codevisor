@@ -40,9 +40,7 @@ struct UpdatesSettingsScreen: View {
       guard !center.hasUpdateInFlight else { return }
       await center.refresh(force: true)
     }
-    .task {
-      if !hasLoaded { await center.refresh() }
-    }
+    .task { await center.backgroundRefresh() }
   }
 
   private var machineSections: some View {

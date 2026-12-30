@@ -272,11 +272,12 @@ public final class UpdateCenter {
     updateScope != nil || components.contains { $0.phase == .updating }
   }
 
-  public func checkNewSandboxes() async {
+  public func checkNewSandboxes(in provider: SandboxUpdateGroup.ID? = nil) async {
     while case let .running(running, _) = refreshState { await running.value }
     guard !Task.isCancelled, !hasUpdateInFlight else { return }
-    let unchecked = sandboxGroups.flatMap(\.servers).filter { $0.installedVersion == nil }
-    await machines.refreshServerUpdates(for: unchecked.map(\.machineId), force: false)
+    let groups = sandboxGroups.filter { provider == nil || $0.id == provider }
+    let unchecked = groups.flatMap(\.uncheckedServers)
+    await machines.refreshServerUpdates(for: unchecked.map(\.machineId), force: true)
   }
 
   public func backgroundRefresh() async {

@@ -5,6 +5,40 @@ import Testing
 @testable import CodevisorCore
 
 extension UpdateCenterTests {
+  @Test("A failed Runpod check keeps the last version, shows pending updates and recovers on retry")
+  func partialSandboxCheck() async throws {
+    let servers = ["first", "second", "third"].map(makeRemote)
+    let clients = servers.map { _ in SyncFakeServerClient(projects: [], sessions: []) }
+    let controller = try makeController(
+      fakes: Dictionary(uniqueKeysWithValues: zip(servers.map(\.id), clients)), remotes: [])
+    defer { controller.stopEventSync() }
+    let provider = signIn(controller, machines: servers)
+    for index in servers.indices {
+      provider.cloudMachines[index].ephemeral = CloudEphemeralOrigin(
+        provider: "runpod", ownerDeviceId: "codevisor-cloud")
+      clients[index].configureUpdate(current: index == 0 ? "1" : "2", latest: "2")
+      await controller.refreshStatus(for: servers[index].id)
+    }
+    let center = UpdateCenter(machines: controller, appUpdate: AppUpdateModel(currentVersion: "1"))
+    await center.refresh()
+
+    clients[2].configureMigration(reports: [], failure: "Migrating", immediately: true)
+    await center.backgroundRefresh()
+    let group = try #require(center.sandboxGroups.first)
+    #expect(controller.serverUpdateInfo(for: servers[2].id)?.currentVersion == "2")
+    #expect(group.detailText == "3 running · 1 to update · 1 unchecked")
+    #expect(group.uncheckedServers.map(\.machineId) == [servers[2].id])
+    #expect(group.uncheckedServers.first?.versionCheckError == "Server is updating its data")
+    #expect(group.failures.isEmpty)
+    #expect(center.availableCount == 1)
+
+    clients[2].configureMigration(reports: [])
+    clients[2].configureUpdate(current: "2", latest: "3")
+    await center.checkNewSandboxes(in: group.id)
+    #expect(center.sandboxGroups.first?.detailText == "3 running · 2 to update")
+    #expect(controller.serverUpdateInfo(for: servers[2].id)?.latestVersion == "3")
+  }
+
   @Test("A provider updates only its outdated running servers, including one that needs to pause chats")
   func sandboxProviderUpdates() async throws {
     let servers = ["a", "b", "c", "d"].map(makeRemote)
