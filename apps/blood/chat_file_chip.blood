@@ -1,0 +1,37 @@
+namespace codevisor
+
+fn document_chip(s: State, file: ChatFile, width: f32, mut v: ui.View<Msg>) {
+    let movie = movie_chip(s, file)
+    let preview = movie || (chat_preview_supported() && file.quick_look)
+    let job = s.transfers.chat
+    let same = job.generation == s.generation && job.key == file.transfer
+    let cancel = same && (job.phase == .Start || job.phase == .Poll) && !job.cancel
+    let reveal = same && job.phase == .Done && !job.path.is_empty()
+    let extra: f32 = if reveal && preview { 56.0 } else if cancel || reveal || preview { 28.0 } else { 0.0 }
+    v.row(file.id, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 2.0, align: .Center }) { mut v =>
+        user_chip(s.colors, "file", file.name, width - extra, mut v, if movie { "video" } else { "doc" })
+        if movie {
+            image_action(s, file.preview, file.name, true, mut v)
+        } else if !job.busy() {
+            let action: ChatFileAction = if preview { .Preview } else { .Save }
+            let title = if preview { "Preview ${file.name}" } else { "Save ${file.name} As…" }
+            v.on_click(.ChatFileRequest { generation: s.generation, key: file.transfer.clone(), action })
+            v.describe(0u8, title)
+            action_name(mut v, title)
+        }
+        if cancel {
+            chat_file_button(s, file, "cancel", "Cancel transfer of ${file.name}", "xmark", .Cancel, mut v)
+        } else if !job.busy() {
+            if preview { chat_file_button(s, file, "save", "Save ${file.name} As…", "square.and.arrow.down", .Save, mut v) }
+            if reveal { chat_file_button(s, file, "reveal", "Show ${file.name} in Finder", "folder", .Reveal, mut v) }
+        }
+    }
+}
+
+priv fn chat_file_button(s: State, file: ChatFile, id: str, title: str, glyph: str, action: ChatFileAction, mut v: ui.View<Msg>) {
+    let button = IconButton {
+        title: title.clone(), glyph: glyph.clone(), face: 13.0, side: 16.0,
+        color: s.colors.subtitle, feedback: .Some(s.colors.label)
+    }
+    icon_button(mut v, id, button, .ChatFileRequest { generation: s.generation, key: file.transfer.clone(), action })
+}

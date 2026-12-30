@@ -215,3 +215,10 @@ priv fn Reader.receive_bot_page(mut r: Reader, move reply: Reply) {
     r.prepended = true
     r.earlier_error = false
 }
+
+fn initial_reader_poll(s: State) -> bool {
+    if lookup_default(s) { return true }
+    if s.navigation.selected_place is .Some && !s.reader.wanted.is_empty() && s.reader.reply is .None && !s.reader.pending { return true }
+    initial_chat_poll(s) || !next_thumbnail(s).is_empty() || s.inspection.status == .Queued ||
+        (s.reader.raster && !s.reader.pending && !s.reader.wanted.is_empty() && s.reader.reply is .None)
+}

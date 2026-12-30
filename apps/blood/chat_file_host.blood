@@ -1,0 +1,98 @@
+namespace codevisor
+
+fn cancel_chat_preview(mut s: State) {
+    let job = s.transfers.chat
+    if !job.save && job.busy() && job.phase != .Release { s.transfers.chat.cancel = true }
+}
+
+fn process_chat_file(mut s: State, host: u64, now: u64) -> bool needs { ClientHost, ui.desktop.Host } {
+    let job = s.transfers.chat
+    if job.phase == .Idle || job.phase == .Release { return false }
+    if job.phase == .Done {
+        if s.generation == job.generation { return false }
+        s.transfers.chat = ChatTransfer {}
+        return true
+    }
+    let current = live_document(s, job.generation, job.key) is .Some
+    if job.pending {
+        if !current { s.transfers.chat.cancel = true }
+        return false
+    }
+    if job.phase == .Failed {
+        if current && !job.cancel {
+            s.transfers.notice = if job.save { "Couldn’t save. Choose a new filename." } else { "Couldn’t open the preview" }
+            s.transfers.until = now + 4500000000u64
+        }
+        s.transfers.chat = ChatTransfer {}
+        return true
+    }
+    if job.phase == .Saved {
+        if current {
+            s.transfers.notice = "Saved"
+            s.transfers.until = now + 1600000000u64
+            s.transfers.chat.phase = .Done
+        } else { s.transfers.chat = ChatTransfer {} }
+        return true
+    }
+    if !current || job.cancel {
+        chat_preview_close(host, job.panel)
+        retire_chat_file(mut s.transfers.chat)
+        return true
+    }
+    match job.phase {
+        .Choose => {
+            choose_chat_file(mut s.transfers.chat)
+            SystemAppearance.file_panel_ended(host)
+        }
+        .Present => {
+            let ticket = chat_preview_show(host, job.path)
+            if ticket == 0 {
+                retire_chat_file(mut s.transfers.chat)
+                s.transfers.notice = "Couldn’t open the preview"
+                s.transfers.until = now + 4500000000u64
+            } else {
+                s.transfers.chat.phase = .Showing
+                s.transfers.chat.panel = ticket
+            }
+        }
+        .Showing => {
+            if !chat_preview_ended(job.panel) { return false }
+            retire_chat_file(mut s.transfers.chat)
+        }
+        .Reveal => {
+            if !(show_saved_file(job.path) ?? false) {
+                s.transfers.notice = "Couldn’t reveal the file"
+                s.transfers.until = now + 4500000000u64
+            }
+            s.transfers.chat.phase = .Done
+        }
+        _ => return false
+    }
+    true
+}
+
+fn retire_chat_file(mut job: ChatTransfer) {
+    if job.ticket.is_empty() {
+        job = ChatTransfer {}
+        return
+    }
+    job.phase = .Release
+    job.panel = 0
+    job.cancel = false
+    job.path = ""
+}
+
+priv fn choose_chat_file(mut job: ChatTransfer) needs { ui.desktop.Host } {
+    let parts = job.name.split(".")
+    let extensions = Vec.new<str>()
+    if parts.len() > 1 { extensions.push(parts[parts.len() - 1].clone()) }
+    let result = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+        prompt: .Some("Save"), default_name: .Some(job.name.clone()), allowed_extensions: move extensions
+    }) ?? .Some("")
+    let .Some(path) = result else {
+        job = ChatTransfer {}
+        return
+    }
+    job.phase = if path.is_empty() { .Failed } else { .Start }
+    job.path = move path
+}

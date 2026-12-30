@@ -1,6 +1,10 @@
 namespace codevisor
 
-fn process_file_transfers(mut s: State, host: u64, now: u64) -> bool needs { SystemAppearance, ui.desktop.Host, ui.WindowHost } {
+fn process_file_transfers(mut s: State, host: u64, now: u64) -> bool needs { ClientHost, ui.desktop.Host, ui.WindowHost } {
+    if s.transfers.chat.busy() && !s.transfers.chat.save && SystemAppearance.can_present(host) == 0 {
+        cancel_chat_preview(mut s)
+    }
+    if process_chat_file(mut s, host, now) { return true }
     if s.files_panel.clipboard is .Some && process_tree_copy(mut s, host, now) { return true }
     if !s.transfers.notice.is_empty() && now >= s.transfers.until {
         s.transfers.notice = ""
@@ -87,6 +91,8 @@ fn file_transfer_controls(s: State, mut v: ui.View<Msg>) {
             .Save => "Saving…"
             .Share => "Preparing to share…"
         }
+    } else if s.transfers.chat.phase == .Poll || s.transfers.chat.phase == .Commit {
+        if s.transfers.chat.save { "Saving…" } else { "Loading preview…" }
     } else { s.transfers.notice }
     if !line.is_empty() { image_notice(s, line, mut v) }
 }

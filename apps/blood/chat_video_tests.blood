@@ -1,0 +1,228 @@
+namespace codevisor
+
+priv const CLIP_ID: str = "a64cd502-8e0d-4ab8-b337-a0a9ed622c98"
+priv const CLIP_PREVIEW: str = "ef47be7d-8c26-4e7a-90f3-24a3570b7175"
+priv const AFTER_CLIP: str = "74e03b77-952e-4952-8336-8aab5e4b1d3e"
+
+priv fn chat_clip(format: u64 = 1, size: u64 = 42) -> ChatFile {
+    ChatFile {
+        id: CLIP_ID, name: "Walk.mp4", image: false, preview: CLIP_PREVIEW
+        video_format: format, video_size: size
+    }
+}
+
+priv fn clip_page(user: bool, move files: Vec<ChatFile>) -> Reply {
+    let line = Line {
+        user, assistant_files: !user, text: "", message: "2a34d552-75f7-4db6-85b7-6075e12c00f7"
+        files: move files
+    }
+    Reply { route: "chat", ok: true, lines: [move line] }
+}
+
+priv fn mixed_clip_page(user: bool) -> Reply {
+    let page = clip_page(user, [
+        ChatFile { id: "before", name: "Start.png", image: true, preview: first_picture() },
+        chat_clip(),
+        ChatFile { id: "after", name: "End.png", image: true, preview: AFTER_CLIP },
+        ChatFile { id: "notes", name: "Notes.txt", image: false }
+    ])
+    let other = chat_clip()
+    other.id = "another"
+    other.preview = "5432bbee-ff20-4db2-a926-7a8bb9fa013a"
+    page.lines.push(Line {
+        user, assistant_files: !user, text: "", message: "7b86ed65-b0dc-49f9-a7b9-4e32a8587f4d", files: [move other]
+    })
+    move page
+}
+
+priv fn clip_scene(page: Reply, browse: bool = false, enabled: bool = true) -> SidebarTest {
+    let s = find_fixture(page)
+    s.navigation.connection = if browse { "read-only" } else { "interactive" }
+    s.lightbox.video_enabled = enabled
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn clip_files(user: bool) -> ui.Id {
+    let row = history_id("chat").index(0)
+    if user { return row.child("user") }
+    row.child("answer").child("files")
+}
+
+priv fn expect_clip(s: State, format: u64, size: u64) {
+    assert showing_movie(s) && s.lightbox.tile is .None
+    let item = s.lightbox.items[s.lightbox.index]
+    assert item.delivered && item.key == CLIP_PREVIEW && item.name == "Walk.mp4"
+    assert item.video_format == format && item.video_size == size
+}
+
+test "chat video chips retain the file id and open the delivered preview UUID in both connection modes" {
+    for browse in [false, true] {
+        for user in [true, false] {
+            let app = clip_scene(clip_page(user, [chat_clip()]), browse)
+            assert browsing(app.state) == browse
+            assert thumbnail_keys(app.state.reader).is_empty()
+            gallery_event(mut app.state, .Open { key: CLIP_ID, delivered: true })
+            assert !showing_picture(app.state)
+            gallery_event(mut app.state, .Open { key: CLIP_PREVIEW, delivered: false })
+            assert !showing_picture(app.state)
+
+            app.press(clip_files(user).child(CLIP_ID))
+            expect_clip(app.state, 1, 42)
+            assert app.state.lightbox.items.len() == 1
+            assert app.scene.rect_of(lightbox_id()) is .Some
+            app.input(.Key { key: .Escape })
+            assert !showing_picture(app.state)
+        }
+    }
+}
+
+test "Enter and arrows page between a chat video and its neighboring images within one message" {
+    for user in [true, false] {
+        let app = clip_scene(mixed_clip_page(user), true)
+        let files = clip_files(user)
+        app.input(.Focus { id: files.child(CLIP_ID) })
+        app.input(.Key { key: .Enter })
+        expect_clip(app.state, 1, 42)
+        assert app.state.lightbox.items.len() == 3 && app.state.lightbox.index == 1
+
+        app.input(.Key { key: .Right })
+        assert showing_picture(app.state) && !showing_movie(app.state)
+        assert app.state.lightbox.index == 2 && app.state.lightbox.items[2].key == AFTER_CLIP
+        app.input(.Key { key: .Right })
+        assert app.state.lightbox.index == 0 && app.state.lightbox.items[0].key == first_picture()
+        app.input(.Key { key: .Escape })
+        assert !showing_picture(app.state)
+
+        app.press(files.child("after"))
+        assert showing_picture(app.state) && !showing_movie(app.state)
+        app.input(.Key { key: .Left })
+        expect_clip(app.state, 1, 42)
+    }
+}
+
+test "chat video accepts all three formats and inclusive size limits" {
+    for format in [1u64, 2u64, 3u64] {
+        for size in [1u64, MOVIE_LIMIT] {
+            let app = clip_scene(clip_page(true, [chat_clip(format, size)]))
+            app.press(clip_files(true).child(CLIP_ID))
+            expect_clip(app.state, format, size)
+        }
+    }
+}
+
+priv fn expect_inert_clip(move clip: ChatFile, enabled: bool = true) {
+    let key = clip.preview.clone()
+    let page = mixed_clip_page(true)
+    page.lines[0].files[1] = move clip
+    let app = clip_scene(page, false, enabled)
+    let files = clip_files(true)
+    app.press(files.child(CLIP_ID))
+    assert !showing_picture(app.state)
+    gallery_event(mut app.state, .Open { key: move key, delivered: true })
+    assert !showing_picture(app.state)
+
+    app.press(files.child("before"))
+    assert showing_picture(app.state) && app.state.lightbox.items.len() == 2
+    app.input(.Key { key: .Right })
+    assert app.state.lightbox.index == 1 && app.state.lightbox.items[1].key == AFTER_CLIP
+}
+
+test "unavailable chat videos stay as chips and are skipped when paging images" {
+    expect_inert_clip(chat_clip(), false)
+    expect_inert_clip(chat_clip(0, 42))
+    expect_inert_clip(chat_clip(4, 42))
+    expect_inert_clip(chat_clip(1, 0))
+    expect_inert_clip(chat_clip(1, MOVIE_LIMIT + 1))
+    expect_inert_clip(ChatFile { id: CLIP_ID, name: "Walk.mp4", image: false, preview: CLIP_PREVIEW })
+    for key in ["", "Walk.mp4"] {
+        let clip = chat_clip()
+        clip.preview = key.clone()
+        expect_inert_clip(move clip)
+    }
+}
+
+test "image attachments cannot become movies through video metadata" {
+    let file = chat_clip()
+    file.image = true
+    let app = clip_scene(clip_page(true, [move file]))
+    app.press(clip_files(true).child(CLIP_ID))
+    assert !showing_movie(app.state)
+    gallery_event(mut app.state, .Open { key: CLIP_PREVIEW, delivered: true })
+    assert !showing_movie(app.state)
+}
+
+test "only settled assistant messages expose a delivered video" {
+    for reason in ["unmarked", "missing", "streaming", "notice", "outgoing"] {
+        let page = clip_page(false, [chat_clip()])
+        if reason == "unmarked" { page.lines[0].assistant_files = false }
+        if reason == "missing" { page.lines[0].message = "" }
+        if reason == "streaming" { page.lines[0].streaming = true }
+        if reason == "notice" { page.lines[0].notice = true }
+        if reason == "outgoing" { page.lines[0].outgoing = first_picture() }
+        let app = clip_scene(page)
+        assert app.scene.rect_of(clip_files(false).child(CLIP_ID)) is .None
+        gallery_event(mut app.state, .Open { key: CLIP_PREVIEW, delivered: true })
+        assert !showing_picture(app.state)
+    }
+}
+
+test "an editable bot conversation rejects delivered videos from either speaker" {
+    for user in [true, false] {
+        let app = editable_bot_header()
+        let page = clip_page(user, [chat_clip()])
+        page.route = "bot:a"
+        page.bot_scope = "scope"
+        app.state.reader.reply = .Some(move page)
+        app.state.lightbox.video_enabled = true
+        app.scene.invalidate()
+        app.redraw()
+        assert app.state.bots && editable(app.state, app.state.active_draft, .None)
+        app.press(history_id("bot:a").index(0).child("message").child("file-0"))
+        assert !showing_picture(app.state)
+        gallery_event(mut app.state, .Open { key: CLIP_PREVIEW, delivered: true })
+        assert !showing_picture(app.state)
+    }
+}
+
+test "refresh keeps an unchanged chat video and closes a retired or replaced selection" {
+    for change in ["key", "size", "format", "image", "removed", "unsettled", "disabled"] {
+        let page = clip_page(false, [chat_clip()])
+        let app = clip_scene(page)
+        app.press(clip_files(false).child(CLIP_ID))
+        check_picture(mut app.state)
+        expect_clip(app.state, 1, 42)
+
+        if change == "key" { page.lines[0].files[0].preview = AFTER_CLIP }
+        if change == "size" { page.lines[0].files[0].video_size += 1 }
+        if change == "format" { page.lines[0].files[0].video_format = 2 }
+        if change == "image" {
+            page.lines[0].files[0] = ChatFile { id: CLIP_ID, name: "Walk.png", image: true, preview: CLIP_PREVIEW }
+        }
+        if change == "removed" { page.lines[0].files = [] }
+        if change == "unsettled" { page.lines[0].streaming = true }
+        if change == "disabled" { app.state.lightbox.video_enabled = false }
+        app.state.reader.reply = .Some(move page)
+        check_picture(mut app.state)
+        assert !showing_picture(app.state) && app.state.lightbox.items.is_empty()
+    }
+}
+
+test "a retired user video disappears from paging while the adjacent image stays selected" {
+    let page = mixed_clip_page(true)
+    let app = clip_scene(page)
+    app.press(clip_files(true).child("after"))
+    assert showing_picture(app.state) && app.state.lightbox.index == 2
+
+    page.lines[0].files[1].preview = ""
+    app.state.reader.reply = .Some(move page)
+    check_picture(mut app.state)
+    assert showing_picture(app.state) && app.state.lightbox.items.len() == 2
+    assert app.state.lightbox.index == 1 && app.state.lightbox.items[1].key == AFTER_CLIP
+    app.scene.invalidate()
+    app.redraw()
+    app.input(.Key { key: .Left })
+    assert app.state.lightbox.index == 0 && app.state.lightbox.items[0].key == first_picture()
+}

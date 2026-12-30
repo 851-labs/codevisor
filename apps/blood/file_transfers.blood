@@ -21,6 +21,7 @@ struct FileTransfer {
 
 struct FileTransfers {
     native: bool = false
+    chat: ChatTransfer = ChatTransfer {}
     job: Option<FileTransfer> = .None
     notice: str = ""
     until: u64 = 0
@@ -45,6 +46,7 @@ fn current_transfer(s: State, generation: u64, key: str) -> bool {
 }
 
 fn start_file_transfer(mut s: State, generation: u64, move key: str, action: FileTransferAction, mut cmds: ui.Cmds<Msg>) {
+    if s.transfers.chat.busy() { return }
     if s.transfers.job is .Some || (s.menu != .File && s.menu != .Closed) || !current_transfer(s, generation, key) { return }
     if !s.transfers.native && (action == .Share || action == .Download) { return }
     let .Some(i) = s.workspace else { return }
@@ -57,10 +59,18 @@ fn start_file_transfer(mut s: State, generation: u64, move key: str, action: Fil
 }
 
 fn waiting_transfer(s: State) -> bool {
+    if s.transfers.chat.pending { return true }
     s.transfers.job is .Some(j) && j.stage == .Waiting
 }
 
 fn file_transfer_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.transfers.chat.busy() {
+        let job = s.transfers.chat
+        if !job.pending && (job.phase == .Start || job.phase == .Commit) && live_document(s, job.generation, job.key) is .None {
+            retire_chat_file(mut s.transfers.chat)
+        }
+        return chat_file_tick(mut s.transfers.chat, requests, replies, tick, mut cmds)
+    }
     let .Some(job) = std.mem.replace(mut s.transfers.job, .None) else { return false }
     if job.stage == .Waiting {
         if tick && replies.try_recv() is .Ok(reply) {

@@ -66,6 +66,7 @@ fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>, imag
             else if route.starts_with("@archive:") { "@archive" }
             else if route.starts_with("@save-document:") { "@save-document" }
             else if route.starts_with("@save-source:") { "@save-source" }
+            else if route.starts_with("@chat-file:") { "@chat-file" }
             else if route.starts_with("@save-workspace-picture:") { "@save-workspace-picture" }
             else if route.starts_with("@save-picture:") { "@save-picture" }
             else if route.starts_with("@stage:") || route.starts_with("@markup:") { "@stage" }

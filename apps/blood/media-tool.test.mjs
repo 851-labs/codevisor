@@ -473,3 +473,21 @@ test("rejects malformed inputs and incomplete or inconsistent snapshot counters"
     call: [{ files: [null] }, { machine: "hidden\nline" }]
   })
 })
+
+test("a captured image in the reply and the tool must match both sources and the mirror", () => {
+  const sample = inline()
+  const { item, source, details, cursor } = sample
+  item.attachments = [{ ...image }]
+  const mirror = structuredClone(item)
+  assert.equal(allowed(sample), true)
+  assert.equal(toolMedia(item, source, details, cursor, mirror), true)
+  mirror.attachments[0].sizeBytes++
+  assert.equal(toolMedia(item, source, details, cursor, mirror), false)
+  item.attachments[0].name = "Different.png"
+  assert.equal(allowed(sample), false)
+  item.attachments = [{ ...image }, { ...image }]
+  assert.equal(allowed(sample), false)
+  item.attachments = [{ ...image }]
+  sample.payload.status = "failed"
+  assert.equal(allowed(sample), false)
+})

@@ -215,7 +215,9 @@ Open **Machine** to check CPU and GPU history, memory, disk space, connection la
 
 Open **Media** to browse image and video thumbnails from workspace chats. Choose **Load More Media** for older items. Select an image or video to view it, use the left and right arrow keys to switch items, and press Escape to return. Images include PNG, JPEG, GIF and WebP files up to 32 MB. Blood checks that each attachment still belongs to a visible chat before opening it.
 
-On Mac, select a supported MP4, MOV or M4V video up to 500 MB for playback with native controls. Blood downloads a temporary local copy, checks it again before playing, and removes it when you leave the video. Some earlier attachments, external media references and unsupported formats may be unavailable.
+On Mac, select an MP4, MOV or M4V video up to 500 MB in Media or directly in a workspace conversation. In chat, use the left and right arrow keys to move between the images and videos in that message. Blood downloads a temporary local copy, checks it again before playing, and removes it when you leave the video. Some earlier attachments, external media references and unsupported formats may be unavailable.
+
+The timeline shows when an agent is generating an image. Once the answer is ready, open an attached screenshot or generated image from the message. Verified screenshots returned by a tool also appear in Media.
 
 Select Info again to refresh the workspace summary. Active local bot conversations and threads also show summaries and previews of media and link origins. Files is available from regular chats and file tabs.
 
@@ -446,6 +448,8 @@ Use `--attachment <path>` on a worktree run or frame to open with a file already
 When you select or capture a local worktree chat, Blood automatically requests thumbnails for up to eight recent images on its current page. It reads files up to 4 MiB from the verified local server and fits each thumbnail within 640×560 pixels. Larger or unavailable images keep their file labels. Click an image to load it in the full viewer. Use the arrow keys to browse other pictures in the same message. An image embedded using its verified attachment link appears only once.
 
 Open an attached image to view it. Left and Right move through images in that message or draft. Double-click to zoom, then drag or scroll to pan. On macOS you can also pinch to zoom. Escape or ⌘W returns to the composer.
+
+Click a supported text or PDF attachment in a workspace conversation on Mac to open Quick Look. Close the preview to remove its temporary copy. Use **Save As…** beside the filename to save a separate copy, then choose the folder button to reveal it in Finder. Select an archive, audio file or Office document to save it directly. Choose a new name with the same extension. Blood never overwrites an existing file. Both connection modes support these local exports up to 500 MiB.
 
 On Mac, open a chat image or draft photo and choose **Mark Up**. Draw freehand or add arrows, rectangles and ovals. Use ⌘Z and ⇧⌘Z to undo and redo. Choose **Add to Chat** to attach a separate PNG to the active draft. The original stays unchanged. The copy remains local until you send the draft or submit a queue edit. Cancel discards the drawing. Markup requires an available attachment slot and a connection that allows changes.
 

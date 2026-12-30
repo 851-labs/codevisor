@@ -1,11 +1,19 @@
 import { toolSummary } from "./activity-groups.mjs"
-import { completeResource, publicSource } from "./conversation-visibility.mjs"
-import { hasHiddenTag } from "./quote-tags.mjs"
+import { completeResource } from "./conversation-visibility.mjs"
+import { messageAttachment } from "./media-message.mjs"
+import {
+  attachment,
+  attachmentFields,
+  collectImages,
+  label,
+  publicRecord,
+  safeName,
+  safeText
+} from "./media-tool-parts.mjs"
 import { timestamp, validId } from "./records.mjs"
-import { validName } from "./upload-rules.mjs"
 
-export function toolMedia(item, source, details, eventCursor) {
-  if (!mediaSource(source) || !settledItem(item, source)) return false
+export function toolMedia(item, source, details, eventCursor, mirror) {
+  if (!mediaSource(source) || !settledItem(item, source, mirror)) return false
   if (!currentDetails(details, item, eventCursor)) return false
 
   const files = verifiedFiles(details.entries, item, eventCursor)
@@ -14,20 +22,10 @@ export function toolMedia(item, source, details, eventCursor) {
   return file !== undefined && matches(file, target)
 }
 
-const visibility = new Set(["visibility", "annotations", "audience", "visible", "isVisible"])
 const identity = ["sessionId", "chatItemId"]
-const attachmentFields = ["fileId", "name", "mimeType", "kind", "sizeBytes"]
 const detailLimit = 32
 const callLimit = 50
 const executionFileLimit = 12
-const imageLimit = 8
-
-function publicRecord(value, fields) {
-  if (!publicSource(value, "assistant")) return false
-  const prototype = Object.getPrototypeOf(value)
-  if (prototype !== Object.prototype && prototype !== null) return false
-  return Object.keys(value).every((key) => fields.includes(key) || visibility.has(key))
-}
 
 function mediaSource(source) {
   const fields = ["source", "sessionId", "itemId", "createdAt", "attachment", "durationSeconds"]
@@ -40,29 +38,6 @@ function mediaSource(source) {
     source.attachment.kind === "file" &&
     Number.isFinite(source.durationSeconds) &&
     source.durationSeconds >= 0
-  )
-}
-
-function attachment(file) {
-  if (!publicRecord(file, attachmentFields) || !validId(file.fileId) || !safeName(file.name))
-    return false
-  if (!Number.isSafeInteger(file.sizeBytes) || file.sizeBytes <= 0) return false
-  if (typeof file.mimeType !== "string") return false
-  if (file.kind === "image") return /^image\/[a-z0-9][a-z0-9.+-]{0,126}$/.test(file.mimeType)
-  return file.kind === "file" && /^video\/[a-z0-9][a-z0-9.+-]{0,126}$/.test(file.mimeType)
-}
-
-function safeName(name) {
-  return label(name) && validName(name) && Buffer.byteLength(name) <= 255
-}
-
-function label(value) {
-  return (
-    typeof value === "string" &&
-    value.trim() === value &&
-    /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u.test(value) &&
-    !/[\p{Cc}\p{Cs}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value) &&
-    !hidden(value)
   )
 }
 
@@ -102,7 +77,7 @@ const itemFields = [
   "initiatedBy"
 ]
 
-function settledItem(item, source) {
+function settledItem(item, source, mirror) {
   if (!publicRecord(item, itemFields) || item.role !== "assistant") return false
   if (item.id !== source.itemId || item.sessionId !== source.sessionId) return false
   if (!counter(item.sequence) || (item.initiatedBy !== undefined && item.initiatedBy !== "user"))
@@ -115,7 +90,7 @@ function settledItem(item, source) {
     return false
   if (item.phase !== undefined && item.phase !== "final") return false
   if (!safeText(item.text) || !completeText(item)) return false
-  if (!distinctAttachments(item.attachments, source.attachment.fileId)) return false
+  if (!consistentAttachments(item, source.attachment, mirror)) return false
   return withinTurn(item, source.createdAt)
 }
 
@@ -149,10 +124,11 @@ function withinTurn(item, createdAt) {
   )
 }
 
-function distinctAttachments(files, id) {
+function consistentAttachments(item, target, mirror) {
+  const files = item.attachments
   if (files === undefined) return true
   if (!Array.isArray(files)) return false
-  const seen = new Set([id])
+  const seen = new Set()
   for (const file of files) {
     if (!publicRecord(file, attachmentFields) || !validId(file.fileId) || seen.has(file.fileId))
       return false
@@ -160,19 +136,8 @@ function distinctAttachments(files, id) {
     if (file.kind !== "image" && file.kind !== "file") return false
     seen.add(file.fileId)
   }
-  return true
-}
-
-function hidden(text) {
-  return hasHiddenTag(text.replace(/[*_~\x60\p{Default_Ignorable_Code_Point}]/gu, ""))
-}
-
-function safeText(text) {
-  return (
-    typeof text === "string" &&
-    !hidden(text) &&
-    !/(?!\r\n|[\n\t])[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(text)
-  )
+  if (!seen.has(target.fileId)) return true
+  return target.fileId.startsWith("tool-image-") && messageAttachment(item, target, mirror)
 }
 
 function counter(value) {
@@ -321,7 +286,8 @@ function completedTool({ key, payload }) {
   if (!publicRecord(payload, toolFields) || payload.sessionUpdate !== "tool_call") return false
   if (payload.isSnapshot !== true || payload.status !== "completed") return false
   if (!validId(payload.toolCallId) || key !== "tool:" + payload.toolCallId) return false
-  if (!label(payload.title) || (payload.name !== undefined && !label(payload.name))) return false
+  if (payload.title !== undefined && !label(payload.title)) return false
+  if (payload.name !== undefined && !label(payload.name)) return false
   if (payload.serverId !== undefined && !validId(payload.serverId)) return false
   if (payload.exitCode !== undefined && payload.exitCode !== 0) return false
   if (payload._meta !== undefined && !publicRecord(payload._meta, ["codevisorExecution"]))
@@ -345,6 +311,8 @@ function completedTool({ key, payload }) {
 
 function collectFiles(payload, files) {
   const { title, kind, _meta } = payload
+  if (title === undefined) return imageOnlyTool(payload) && collectImages(payload, files)
+
   const step = toolSummary({ title, kind, _meta })
   if (!step || (step.integration && step.integration !== "execute")) return false
   if (!collectImages(payload, files)) return false
@@ -360,39 +328,14 @@ function collectFiles(payload, files) {
   return collectExecution(execution, files)
 }
 
-function collectImages({ content = [], toolImages = [] }, files) {
-  if (!Array.isArray(content) || !Array.isArray(toolImages) || toolImages.length > imageLimit)
-    return false
-  const indexed = new Map()
-  for (const image of toolImages) {
-    if (!attachment(image) || image.kind !== "image" || indexed.has(image.fileId)) return false
-    indexed.set(image.fileId, image)
-  }
-  for (const block of content) {
-    if (!publicRecord(block, ["type", "content"]) || block.type !== "content") return false
-    const part = block.content
-    if (part?.type === "text") {
-      if (!publicRecord(part, ["type", "text"]) || !safeText(part.text)) return false
-      continue
-    }
-    if (!publicImage(part, indexed) || files.has(part.attachment.fileId)) return false
-    files.set(part.attachment.fileId, part.attachment)
-    indexed.delete(part.attachment.fileId)
-  }
-  return indexed.size === 0
-}
-
-function publicImage(part, indexed) {
-  if (!publicRecord(part, ["type", "data", "mimeType", "attachment"]) || part.type !== "image")
-    return false
-  if (
-    part.data !== "" ||
-    !attachment(part.attachment) ||
-    part.mimeType !== part.attachment.mimeType
+function imageOnlyTool({ name, kind, _meta, toolImages }) {
+  return (
+    name === undefined &&
+    _meta === undefined &&
+    [undefined, "read", "other"].includes(kind) &&
+    Array.isArray(toolImages) &&
+    toolImages.length > 0
   )
-    return false
-  const image = indexed.get(part.attachment.fileId)
-  return image !== undefined && matches(image, part.attachment)
 }
 
 const executionFields = ["state", "description", "status", "calls", "apps", "icon", "activeIcon"]

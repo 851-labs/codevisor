@@ -102,7 +102,7 @@ async function authorized(source, page, index, get) {
     encodeURIComponent(item.id) +
     "/details?after=latest"
   const details = await get(path)
-  return toolMedia(item, source, details, page.eventCursor)
+  return toolMedia(item, source, details, page.eventCursor, copy)
 }
 
 export async function locateMedia(session, sources, get, previous) {

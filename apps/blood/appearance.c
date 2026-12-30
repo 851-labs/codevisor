@@ -30,6 +30,10 @@ uint64_t codevisor_chat_focused(uint64_t host) {
     return 0;
 }
 
+uint64_t codevisor_window_can_present(uint64_t host) {
+    return host != 0;
+}
+
 uint64_t codevisor_window_visible(uint64_t host) {
     return host != 0;
 }

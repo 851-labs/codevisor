@@ -37,6 +37,7 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
     }
     if choice == .Confirmed { return true }
     if choice == .None {
+        cancel_chat_preview(mut s)
         window.set_visible(false)
         return false
     }
@@ -46,7 +47,7 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
             if source == .Application { refuse_client_quit() }
             return false
         }
-        if source == .Hide { window.set_visible(false); return false }
+        if source == .Hide { cancel_chat_preview(mut s); window.set_visible(false); return false }
         return true
     }
     s.settings.prompt = choice

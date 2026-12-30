@@ -106,7 +106,7 @@ fn export_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.
     true
 }
 
-priv fn show_saved_image(path: str) -> bool needs { ui.desktop.Host } fails { ui.desktop.Error } {
+fn show_saved_file(path: str) -> bool needs { ui.desktop.Host } fails { ui.desktop.Error } {
     ui.desktop.reveal_file(path)?
     true
 }
@@ -115,6 +115,6 @@ fn reveal_picture(mut s: State) needs { ui.desktop.Host } {
     if !s.lightbox.reveal { return }
     s.lightbox.reveal = false
     if showing_picture(s) && s.lightbox.saved is .Some(path) && !path.is_empty() {
-        if !(show_saved_image(path) ?? false) { s.lightbox.saved = .Some("") }
+        if !(show_saved_file(path) ?? false) { s.lightbox.saved = .Some("") }
     }
 }

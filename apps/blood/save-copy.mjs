@@ -23,6 +23,15 @@ export function copyRequest(line, route, fields, limit) {
 }
 
 export function prepareCopy(path, policy) {
+  const stream = prepareStreamCopy(path, policy)
+  if (!stream) return undefined
+
+  return async (bytes) => {
+    await stream({ length: bytes.byteLength, write: (file) => file.writeFile(bytes) })
+  }
+}
+
+export function prepareStreamCopy(path, policy) {
   if (!localPath(path)) return undefined
   if (!basename(path, extname(path)).trim()) return undefined
 
@@ -34,7 +43,7 @@ export function prepareCopy(path, policy) {
     if (!sameEntry(identity, directory(folder, policy))) throw new Error("Save directory changed")
   }
 
-  return (bytes) => publish(path, folder, verifyDirectory, bytes)
+  return (options) => publish(path, folder, verifyDirectory, options)
 }
 
 function validLine(line, prefix, limit) {
@@ -77,12 +86,14 @@ function verifyTemporary(path, created, length) {
   const ready = lstatSync(path, { bigint: true })
   if (!ready.isFile() || ready.nlink !== 1n || !sameEntry(created, ready))
     throw new Error("Temporary file changed")
+  if (ready.mtimeNs !== created.mtimeNs || ready.ctimeNs !== created.ctimeNs)
+    throw new Error("Temporary file modified")
   if (ready.size !== BigInt(length)) throw new Error("Incomplete copy")
   if (process.platform !== "win32" && (ready.mode & modeMask) !== BigInt(privateMode))
     throw new Error("Copy is not private")
 }
 
-async function publish(path, folder, verifyDirectory, bytes) {
+async function publish(path, folder, verifyDirectory, { length, write, verify, signal }) {
   verifyDirectory()
   const temporary = join(folder, ".codevisor-blood-" + randomUUID() + ".partial")
   const file = await open(temporary, "wx", privateMode)
@@ -92,17 +103,21 @@ async function publish(path, folder, verifyDirectory, bytes) {
       created = fstatSync(file.fd, { bigint: true })
       verifyDirectory()
       await file.chmod(privateMode)
-      await file.writeFile(bytes)
+      await write(file)
       await file.sync()
+      created = fstatSync(file.fd, { bigint: true })
     } finally {
       await file.close()
     }
 
+    if (verify) await verify()
+    signal?.throwIfAborted()
     verifyDirectory()
-    verifyTemporary(temporary, created, bytes.byteLength)
+    verifyTemporary(temporary, created, length)
     linkSync(temporary, path)
+    return created
   } finally {
     const entry = lstatSync(temporary, { bigint: true, throwIfNoEntry: false })
-    if (entry && (!created || sameEntry(created, entry))) unlinkSync(temporary)
+    if (created && entry && sameEntry(created, entry)) unlinkSync(temporary)
   }
 }

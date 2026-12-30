@@ -42,6 +42,8 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    preview_file: str = ""
+    file_ready: bool = false
     copy_paths: Vec<str> = []
     overview: Option<ChatOverview> = .None
     task_output: Option<TaskOutput> = .None

@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { assistantMedia } from "./assistant-media.mjs"
+import { chatFileType } from "./chat-file-type.mjs"
+import { publicSource } from "./conversation-visibility.mjs"
 import { conversation, verifiedSession } from "./conversation.mjs"
 import { rasterType } from "./image-input.mjs"
+import { videoFormat } from "./media-video.mjs"
 import { isMessageUuid } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
 import { decodeThumbnail } from "./staging.mjs"
@@ -23,11 +26,13 @@ export class ChatPictures {
   #inspect
   #download
   #verify
+  #documents
 
-  constructor({ inspect, download, verify }) {
+  constructor({ inspect, download, verify, documents = false }) {
     this.#inspect = inspect
     this.#download = download
     this.#verify = verify
+    this.#documents = documents
   }
 
   offer(expected, page, reply) {
@@ -49,7 +54,7 @@ export class ChatPictures {
     if (history === null) return
 
     const retained = previous?.history?.key === history?.key ? previous : undefined
-    const view = pictureView(tab, page, reply, history, retained)
+    const view = pictureView(tab, page, reply, history, retained, this.#documents)
     this.#views.unshift(view)
     if (history && view.handles.size) {
       this.#recent.set(tab.id, view)
@@ -78,6 +83,33 @@ export class ChatPictures {
     return this.#read(token, "thumbnail")
   }
 
+  async video(token) {
+    const { handle, requireCurrent } = this.#lookup(token)
+    if (!videoFormat(handle.identity)) throw unavailable()
+    await this.#revalidate(handle, requireCurrent)
+    requireCurrent()
+    const { fileId, name, mimeType, sizeBytes, kind } = handle.identity
+    return { fileId, name, mimeType, sizeBytes, kind }
+  }
+
+  document(token) {
+    if (!this.#documents) throw unavailable()
+    const { handle, requireCurrent } = this.#lookup(token)
+    const { fileId, name, mimeType, sizeBytes, kind } = handle.identity
+    const file = Object.freeze({ fileId, name, mimeType, sizeBytes, kind })
+    const type = chatFileType(file)
+    if (!type) throw unavailable()
+    return {
+      file,
+      type,
+      verify: async () => {
+        await this.#revalidate(handle, requireCurrent)
+        requireCurrent()
+        return true
+      }
+    }
+  }
+
   async #revalidate(handle, requireCurrent) {
     const { expected } = handle.identity
     const { locator } = handle
@@ -101,13 +133,10 @@ export class ChatPictures {
     }
   }
 
-  async #read(token, kind) {
+  #lookup(token, thumbnail = false) {
     const current = () => this.#views.find((view) => view.handles.has(token))
     const handle = current()?.handles.get(token)
     if (!handle) throw unavailable()
-    const { fileId, sizeBytes } = handle.identity
-    const thumbnail = kind === "thumbnail"
-    if (thumbnail && sizeBytes > thumbnailBytes) throw unavailable()
 
     const requireCurrent = (verified) => {
       const view = current()
@@ -115,6 +144,15 @@ export class ChatPictures {
       if (thumbnail && !view.thumbnails.has(token)) throw unavailable()
       return view
     }
+    return { handle, requireCurrent }
+  }
+
+  async #read(token, kind) {
+    const thumbnail = kind === "thumbnail"
+    const { handle, requireCurrent } = this.#lookup(token, thumbnail)
+    const { fileId, sizeBytes } = handle.identity
+    if (handle.identity.kind !== "image" || (thumbnail && sizeBytes > thumbnailBytes))
+      throw unavailable()
 
     try {
       requireCurrent()
@@ -192,9 +230,9 @@ function inRange(sequence, history) {
   return sequence >= history.first && sequence < history.until
 }
 
-function pictureView(tab, page, reply, history, previous) {
+function pictureView(tab, page, reply, history, previous, documents) {
   const { items, offered } = pictures(tab, page, reply, history)
-  const handles = mergeHandles(previous, items, history, offered, page)
+  const handles = mergeHandles(previous, items, history, offered, page, documents)
   if (!history) return { tab, handles, thumbnails: thumbnailTokens(reply) }
 
   const thumbnails = historyThumbnails(reply, handles)
@@ -225,7 +263,7 @@ function samePicture({ key, identity }, page) {
   return isDeepStrictEqual(offered.get(key)?.identity, identity)
 }
 
-function mergeHandles(previous, items, history, offered, page) {
+function mergeHandles(previous, items, history, offered, page, documents) {
   const handles = new Map()
   const prior = new Map()
   for (const handle of previous?.handles.values() ?? []) {
@@ -236,12 +274,22 @@ function mergeHandles(previous, items, history, offered, page) {
       handles.set(handle.token, handle)
   }
 
-  for (const [key, { file, identity, locator }] of offered) {
+  for (const [key, { file, identity, locator, document }] of offered) {
+    const format = videoFormat(identity)
+    if (!file.image && !format && !(document && documents)) continue
     let handle = prior.get(key)
     if (!unchanged(handle, identity, locator))
       handle = { key, identity, locator, token: randomUUID() }
     handles.set(handle.token, handle)
-    file.preview = handle.token
+    if (document && documents) {
+      file.transfer = handle.token
+      if (document === "preview") file.quick_look = true
+    }
+    if (file.image || format) file.preview = handle.token
+    if (format) {
+      file.video_format = format
+      file.video_size = identity.sizeBytes
+    }
   }
   return handles
 }
@@ -253,6 +301,7 @@ function unchanged(handle, identity, locator) {
 
 function historyThumbnails(reply, handles) {
   const files = Array.from(handles.values())
+    .filter(({ identity }) => identity.kind === "image")
     .toSorted((a, b) => a.locator.sequence - b.locator.sequence)
     .map(({ token }) => ({ image: true, preview: token }))
   return thumbnailTokens({ ...reply, lines: [{ user: true, files }] })
@@ -290,9 +339,14 @@ function pictures(expected, page, reply, history) {
 
     for (const [index, file] of line.files.entries()) {
       const ref = refs[index]
-      if (!eligible(file, ref)) continue
+      const document = ref?.kind === "file" && chatFileType(ref)
+      if (
+        !eligible(file, ref) &&
+        !((document || videoFormat(ref)) && eligibleFile(expected, page, item, file, ref))
+      )
+        continue
       const identity = pictureIdentity(expected, item, ref)
-      offered.set(item.id + ":" + ref.fileId, { identity, file, locator })
+      offered.set(item.id + ":" + ref.fileId, { identity, file, locator, document })
     }
   }
   return { items, offered }
@@ -332,6 +386,18 @@ function displayedFile(file, ref) {
     file.image === (ref.kind === "image") &&
     Object.keys(file).every((key) => displayFields.has(key))
   )
+}
+
+function eligibleFile(expected, page, item, file, ref) {
+  if (!displayedFile(file, ref) || !activeSession(expected, page)) return false
+  if (!publicSource(page) || item.sessionId !== expected.id || item.isGenerating !== false)
+    return false
+  const { origin, ...session } = page.session
+  if (origin != null && !["codevisor", "imported", "herdman"].includes(origin)) return false
+  if (!publicSource(session) || session.latestBotMessage != null) return false
+  if (page.conversation === undefined) return true
+  const mirror = page.conversation?.[page.items.indexOf(item)]
+  return isDeepStrictEqual(mirror?.attachments, item.attachments)
 }
 
 function eligible(file, ref) {

@@ -135,7 +135,7 @@ function changed() {
   return new Error("Media unavailable")
 }
 
-export function workspaceMedia(context, get, download) {
+export function workspaceMedia(context, get, download, chatVideo) {
   let sheet
   let work
   let ready
@@ -144,6 +144,7 @@ export function workspaceMedia(context, get, download) {
     async verify(key) {
       const list = sheet
       const handle = list?.keys.get(key)
+      if (!handle && chatVideo) return chatVideo(key)
       if (!handle || !videoFormat(handle.source.attachment)) throw changed()
       await verify(list, handle)
       current(list)

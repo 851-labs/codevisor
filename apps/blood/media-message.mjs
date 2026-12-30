@@ -8,8 +8,12 @@ import { validAttachments } from "./upload-rules.mjs"
 
 export function messageMedia(item, source, mirror) {
   if (!sameItemSource(item, source)) return false
+  return messageAttachment(item, source.attachment, mirror)
+}
+
+export function messageAttachment(item, attachment, mirror) {
   if (!settledMessage(item) || !completeText(item)) return false
-  if (!ownsAttachment(item, source.attachment)) return false
+  if (!ownsAttachment(item, attachment)) return false
   return mirror === undefined || sameConversation(item, mirror)
 }
 

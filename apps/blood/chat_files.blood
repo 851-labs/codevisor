@@ -10,6 +10,20 @@ fn answer_files(line: Line) -> bool {
     name: str
     image: bool
     preview: str = ""
+    transfer: str = ""
+    quick_look: bool = false
+    video_format: u64 = 0
+    video_size: u64 = 0
+}
+
+fn movie_chip(s: State, file: ChatFile) -> bool {
+    !s.bots && !s.demonstration && s.lightbox.video_enabled && !file.image && picture_key(file.preview) &&
+        file.video_format >= 1 && file.video_format <= 3 && file.video_size > 0 && file.video_size <= MOVIE_LIMIT
+}
+
+fn preview_chat_file(s: State, file: ChatFile) -> bool {
+    if !file.image { return movie_chip(s, file) }
+    file.video_format == 0 && file.video_size == 0 && inline_picture_key(s, file.preview)
 }
 
 struct SentPicture {
@@ -76,9 +90,13 @@ fn received_files(s: State, route: str, line: Line, width: f32, mut v: ui.View<M
             let item = s.attachments.thumbnails[j]
             let size = attachment_size(item.data.width.to_f32(), item.data.height.to_f32(), width - 40.0)
             user_image(file.id, file.name, item.image, size, mut v)
+        } else if !s.bots && !s.demonstration && !file.image && picture_key(file.transfer) {
+            document_chip(s, file, width, mut v)
+            continue
         } else {
-            user_chip(s.colors, file.id, file.name, width, mut v)
+            let icon = if movie_chip(s, file) { "video" } else { "doc" }
+            user_chip(s.colors, file.id, file.name, width, mut v, icon)
         }
-        if file.image { image_action(s, file.preview, file.name, true, mut v) }
+        if preview_chat_file(s, file) { image_action(s, file.preview, file.name, true, mut v) }
     }
 }

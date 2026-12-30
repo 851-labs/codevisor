@@ -10,7 +10,7 @@ fn ClientSession.uses_reader(session: ClientSession, persist: bool) -> bool {
     }
 }
 
-fn run_client(move launch: Launch, session: ClientSession, capture: str, move existing: Option<ui.Window> = .None) -> u8 needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host, std.sys.Threads, std.sys.Stdio } {
+fn run_client(move launch: Launch, session: ClientSession, capture: str, move existing: Option<ui.Window> = .None) -> u8 needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, ClientHost, ui.desktop.Host, std.sys.Threads, std.sys.Stdio } {
     let headless = !capture.is_empty()
     let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
     let hidden = std.os.macos() && settings.prefs.menu_bar

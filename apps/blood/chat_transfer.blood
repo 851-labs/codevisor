@@ -1,0 +1,142 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum ChatFileAction { Preview, Save, Cancel, Reveal }
+@derive(Copy, Eq) enum ChatStage { Idle, Choose, Start, Poll, Commit, Present, Showing, Release, Saved, Done, Reveal, Failed }
+
+struct ChatTransfer {
+    phase: ChatStage = .Idle
+    key: str = ""
+    generation: u64 = 0
+    name: str = ""
+    save: bool = false
+    path: str = ""
+    ticket: str = ""
+    pending: bool = false
+    due: bool = false
+    cancel: bool = false
+    panel: u64 = 0
+}
+
+@derive(std.Json) struct FileRequest {
+    key: str
+    ticket: str
+    path: str
+    action: str
+}
+
+fn ChatTransfer.busy(job: ChatTransfer) -> bool {
+    job.phase != .Idle && job.phase != .Done && job.phase != .Failed
+}
+
+fn live_document(s: State, generation: u64, key: str) -> Option<ChatFile> {
+    if s.bots || s.demonstration || s.generation != generation || !picture_key(key) { return .None }
+    let reader = s.reader
+    if reader.superseded || reader.wanted.is_empty() { return .None }
+    let .Some(page) = reader.reply else { return .None }
+    if !page.ok || page.route != reader.wanted || page.archived || !page.bot_scope.is_empty() { return .None }
+    let found = Option<ChatFile>.None
+    for line in page.lines {
+        if !picture_key(line.message) || line.notice || line.streaming || (!line.user && !answer_files(line)) { continue }
+        for file in line.files {
+            if file.transfer != key { continue }
+            if found is .Some || file.image || file.name.is_empty() || !picture_key(file.id) { return .None }
+            found = .Some(file.clone())
+        }
+    }
+    move found
+}
+
+fn chat_file_command(mut s: State, generation: u64, move key: str, action: ChatFileAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.drawer != .Closed || s.closing is .Some || s.settings.prompt != .None ||
+        s.transfers.job is .Some || s.preediting || showing_picture(s) { return }
+    let .Some(file) = live_document(s, generation, key) else { return }
+    let current = s.transfers.chat
+    if action == .Cancel {
+        if current.key != key || (current.phase != .Start && current.phase != .Poll) { return }
+        s.transfers.chat.cancel = true
+    } else if action == .Reveal {
+        if current.key != key || current.phase != .Done || current.path.is_empty() { return }
+        s.transfers.chat.phase = .Reveal
+    } else {
+        let save = action == .Save
+        if current.busy() || (!save && (!file.quick_look || !chat_preview_supported())) { return }
+        s.transfers.notice = ""
+        let phase: ChatStage = if save { .Choose } else { .Start }
+        s.transfers.chat = ChatTransfer { phase, key: move key, generation, save, name: file.name.clone() }
+    }
+    cmds.after(std.time.millis(16), .Poll)
+}
+
+fn chat_file_line(job: ChatTransfer) -> str {
+    let operation = match job.phase {
+        .Start => if job.save { "save" } else { "preview" }
+        .Poll => "poll"
+        .Commit => "commit"
+        .Release => "release"
+        _ => ""
+    }
+    if operation.is_empty() || !picture_key(job.key) { return "" }
+    if job.phase == .Start {
+        if !job.ticket.is_empty() || job.save == job.path.is_empty() { return "" }
+    } else if !picture_key(job.ticket) { return "" }
+    let path = if job.phase == .Start && job.save { job.path.clone() } else { "" }
+    let request = FileRequest { key: job.key.clone(), ticket: job.ticket.clone(), path: move path, action: operation.clone() }
+    let body = std.json.encode<FileRequest>(request)
+    if body.len() > 65524 { return "" }
+    "@chat-file:${body}"
+}
+
+priv fn settle_chat_file(mut job: ChatTransfer, move reply: Reply) {
+    job.pending = false
+    let phase = job.phase
+    job.phase = .Failed
+    if reply.route != "@chat-file" || !reply.ok || reply.key != job.key || !picture_key(reply.ticket) { return }
+    if phase == .Start {
+        if !reply.waiting || !reply.preview_file.is_empty() || reply.file_ready { return }
+        job.ticket = move reply.ticket
+        job.phase = .Poll
+        return
+    }
+    if reply.ticket != job.ticket { return }
+    if reply.file_ready {
+        if phase == .Poll && job.save && reply.waiting && reply.preview_file.is_empty() { job.phase = .Commit }
+        return
+    }
+    if phase == .Release {
+        if !reply.waiting && reply.preview_file.is_empty() { job = ChatTransfer {} }
+        return
+    }
+    if phase == .Commit {
+        if job.save && !reply.waiting && reply.preview_file.is_empty() && !job.path.is_empty() { job.phase = .Saved }
+        return
+    }
+    if phase != .Poll { return }
+    if reply.waiting {
+        if reply.preview_file.is_empty() { job.phase = .Poll }
+        return
+    }
+    if !job.save && valid_panel_path(reply.preview_file, job.name) {
+        job.path = move reply.preview_file
+        job.phase = .Present
+    }
+}
+
+fn valid_panel_path(path: str, name: str) -> bool {
+    if !path.starts_with("/") || path.contains("//") || path.contains("/../") || path.contains("/./") { return false }
+    let parts = path.split("/")
+    parts.len() > 3 && parts[parts.len() - 2].starts_with("codevisor-chat-") && parts[parts.len() - 1] == name
+}
+
+fn chat_file_tick(mut job: ChatTransfer, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>,
+                  tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if job.pending {
+        if tick && replies.try_recv() is .Ok(reply) { settle_chat_file(mut job, move reply) }
+    } else if !job.cancel && (job.phase == .Start || job.phase == .Commit || (job.phase == .Poll && job.due) || job.phase == .Release) {
+        job.due = false
+        let line = chat_file_line(job)
+        if line.is_empty() { job.phase = .Failed }
+        else { job.pending = requests.try_send(move line) is .Ok }
+    }
+    if job.busy() { cmds.after(std.time.millis(if job.phase == .Showing { 180 } else { 32 }), .Poll) }
+    job.pending
+}

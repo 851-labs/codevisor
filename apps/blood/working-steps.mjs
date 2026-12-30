@@ -3,6 +3,7 @@ import { publicSource } from "./conversation-visibility.mjs"
 import { progressText } from "./conversation.mjs"
 import { safeDraft, unrestricted } from "./provisional-answer.mjs"
 
+const imageKind = "image_generation"
 const descriptions = new Map([
   ["read", ["Reading a file", "Read a file"]],
   ["search", ["Searching code", "Searched code"]],
@@ -13,6 +14,7 @@ const descriptions = new Map([
   ["delete", ["Deleting a file", "Deleted a file"]],
   ["move", ["Moving a file", "Moved a file"]],
   ["agent", ["Running an agent", "Ran an agent"]],
+  [imageKind, ["Generating image…", "Generated image"]],
   ["other", ["Using a tool", "Used a tool"]]
 ])
 
@@ -39,13 +41,7 @@ export function workingSteps(data, target) {
     const row = liveRow(entry, target)
     if (!row) continue
     const prior = groups.at(-1)
-    if (
-      prior &&
-      prior.active === row.active &&
-      row.active !== undefined &&
-      !row.failed &&
-      !prior.failed
-    ) {
+    if (canGroup(prior, row)) {
       prior.count++
       if (prior.kind !== row.kind) prior.kind = "other"
     } else groups.push(row)
@@ -163,14 +159,23 @@ function toolRow(payload, key, id) {
   const active = status === "pending" || status === "in_progress"
   if (!active && !["completed", "failed", "cancelled"].includes(status)) return undefined
   const kind = descriptions.has(payload.kind) ? payload.kind : "other"
+  const subject = kind === imageKind ? "Image generation" : "Tool"
   const execution = payload._meta?.codevisorExecution ?? payload.meta?.codevisorExecution
   if (status === "failed" || execution?.state === "failed")
-    return { kind, text: "Tool failed", failed: true }
-  if (status === "cancelled") return { kind, text: "Tool cancelled" }
+    return { kind, text: subject + " failed", failed: true }
+  if (status === "cancelled") return { kind, text: subject + " cancelled" }
   return { kind, active, count: 1, text: descriptions.get(kind)[active ? 0 : 1] }
 }
 
+function canGroup(prior, row) {
+  if (row.active === undefined || prior?.active !== row.active) return false
+  if (prior.kind === row.kind) return true
+  return prior.kind !== imageKind && row.kind !== imageKind
+}
+
 function summarize({ kind, active, count }) {
+  if (kind === imageKind)
+    return { kind, text: active ? `Generating ${count} images…` : `Generated ${count} images` }
   if (kind === "read") return { kind, text: (active ? "Reading " : "Read ") + count + " files" }
   if (kind === "edit") return { kind, text: (active ? "Editing " : "Edited ") + count + " files" }
   if (kind === "execute")
