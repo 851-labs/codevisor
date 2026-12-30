@@ -109,9 +109,9 @@ fn free_attachment(mut tray: Attachments, id: str) {
 }
 
 fn page_files(mut field: Prompt, next: bool) {
-    if field.files.is_empty() { field.lead = 0; return }
-    field.lead = std.num.min(field.lead, field.files.len() - 1)
-    if next && field.lead + 1 < field.files.len() { field.lead += 1 }
+    if field.cards() == 0 { field.lead = 0; return }
+    field.lead = std.num.min(field.lead, field.cards() - 1)
+    if next && field.lead + 1 < field.cards() { field.lead += 1 }
     if !next && field.lead > 0 { field.lead -= 1 }
 }
 
@@ -119,7 +119,7 @@ fn take_attachment(mut field: Prompt, id: str) -> bool {
     for i in 0..field.files.len() {
         if field.files[i] == id {
             let _ = field.files.remove(i) ?? ""
-            if field.lead > 0 && (i < field.lead || field.lead >= field.files.len()) { field.lead -= 1 }
+            if field.lead > 0 && (i + field.quotes.len() < field.lead || field.lead >= field.cards()) { field.lead -= 1 }
             return true
         }
     }

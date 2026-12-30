@@ -16,5 +16,5 @@ fn unsaved_drafts(s: State) -> bool {
 }
 
 priv fn unsent_prompt(field: Prompt) -> bool {
-    field.doc.len() > 0 || !field.files.is_empty()
+    field.doc.len() > 0 || field.cards() > 0
 }

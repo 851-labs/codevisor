@@ -6,6 +6,7 @@ struct MessageSelection {
     range: Option<MessageRange> = .None
     mark: Option<Highlight> = .None
     stamp: u64 = 0
+    popup: bool = false
 }
 
 struct MessageRange {
@@ -72,6 +73,7 @@ fn message_selection_keys(s: State, mut v: ui.View<Msg>) {
     if !message_menu_allowed(s) { return }
     let .Some(r) = s.picked.range else { return }
     if r.down || r.selection.is_empty() || r.current(s) is .None { return }
+    if s.picked.popup { add_quote_action(s, mut v, r.x, r.y) }
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: 'c' }, cmd, .MessageSelection { action: .Copy })
     v.key(.Escape, ui.Mods {}, .MessageSelection { action: .Clear })
@@ -92,6 +94,8 @@ fn message_pointer(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.Host
     let kind = event.kind
     if kind == ui.engine.EV_DOWN {
         if ui.engine.mac_mods(event.mods).ctrl { return }
+        let add = kit.touch_id(ui.key("root").child("quote-action").child("add"))
+        if scene.pressed() == add { return }
         let prior = std.mem.replace(mut s.picked.range, .None)
         if s.picked.mark is .Some { scene.invalidate() }
         s.picked.mark = .None
@@ -100,7 +104,9 @@ fn message_pointer(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.Host
         return
     }
     let .Some(active) = s.picked.range else { return }
-    if kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE {
+    if kind == ui.engine.EV_SCROLL || kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE {
+        if s.picked.popup { s.picked.popup = false; scene.invalidate() }
+        if kind == ui.engine.EV_SCROLL { return }
         if active.down { s.picked = MessageSelection {}; scene.invalidate() }
         return
     }
@@ -125,6 +131,11 @@ fn message_pointer(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.Host
         if message_byte(s, mut scene, host, r.area, r.doc, x, y) is .Some(at) {
             r.selection = r.selection.drag(r.doc.text, kit.markdown.Pos { row: 0, at: at.to_u32() })
         }
+    }
+    if !r.down {
+        r.x = x
+        r.y = y
+        s.picked.popup = true
     }
     if moved || !r.down { scene.invalidate() }
     s.picked.update(move r)
@@ -162,14 +173,14 @@ priv fn begin_message_selection(mut s: State, mut scene: ui.Scene<Msg>, event: u
     scene.invalidate()
 }
 
-fn context_excerpt(s: State, mut scene: ui.Scene<Msg>, host: u64, menu: MessageMenu) -> view str from { s, menu } needs { ui.WindowHost } {
-    let .Some(r) = s.picked.range else { return menu.text }
-    if r.selection.is_empty() || r.current(s) is .None { return menu.text }
-    let .Some(area) = message_at(s, scene, menu.x, menu.y) else { return menu.text }
-    if area.owner != r.area.owner { return menu.text }
-    let .Some(at) = message_byte(s, mut scene, host, area, r.doc, menu.x, menu.y) else { return menu.text }
+fn context_selected(s: State, mut scene: ui.Scene<Msg>, host: u64, menu: MessageMenu) -> bool needs { ui.WindowHost } {
+    let .Some(r) = s.picked.range else { return false }
+    if r.selection.is_empty() || r.current(s) is .None { return false }
+    let .Some(area) = message_at(s, scene, menu.x, menu.y) else { return false }
+    if area.owner != r.area.owner { return false }
+    let .Some(at) = message_byte(s, mut scene, host, area, r.doc, menu.x, menu.y) else { return false }
     let span = r.bounds()
-    if at >= span.start && at <= span.end { selected_message(s) } else { menu.text }
+    at >= span.start && at <= span.end
 }
 
 fn selection_frame(mut s: State, mut scene: ui.Scene<Msg>, host: u64, now: u64) needs { ui.WindowHost } {

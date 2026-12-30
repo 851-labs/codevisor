@@ -63,7 +63,7 @@ fn begin_fork(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
 fn choose_fork(mut s: State, index: u64, caret: u64, mut cmds: ui.Cmds<Msg>) {
     let .Some(page) = s.reader.reply else { return }
     if s.active_draft != .Some(index) || s.drafts[index].field.value().len() != caret ||
-        !s.drafts[index].field.files.is_empty() { return }
+        s.drafts[index].field.cards() > 0 { return }
     let ticket = page.fork_ticket.clone()
     begin_fork(mut s, ticket, mut cmds)
     if s.menu != .Fork { return }

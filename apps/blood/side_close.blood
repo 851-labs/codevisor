@@ -10,7 +10,7 @@ fn keep_side(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) -
         let d = s.drafts[i]
         if d.route != route || d.workspace != workspace { continue }
         if side_busy(s, i) { return true }
-        if d.field.doc.len() == 0 && d.field.files.is_empty() {
+        if d.field.doc.len() == 0 && d.field.cards() == 0 {
             s.drafts[i] = ChatDraft { route: "" }
             return false
         }

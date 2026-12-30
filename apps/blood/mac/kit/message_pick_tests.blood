@@ -77,9 +77,9 @@ test "message selection in literal prompts includes whole graphemes and context 
             app.select_span(frame.right() - 0.25, y, start, y)
             assert selected_message(app.state) == "**literal** 🌿"
             let menu = MessageMenu { x: start + 8.0, y, generation: app.state.generation, text: "One **literal** 🌿" }
-            assert context_excerpt(app.state, mut app.scene, 0, menu) == "**literal** 🌿"
+            assert context_selected(app.state, mut app.scene, 0, menu)
             menu.x = frame.x + 2.0
-            assert context_excerpt(app.state, mut app.scene, 0, menu) == menu.text
+            assert !context_selected(app.state, mut app.scene, 0, menu)
             app.state.generation += 1
             assert selected_message(app.state).is_empty()
         }

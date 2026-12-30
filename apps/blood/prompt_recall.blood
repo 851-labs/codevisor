@@ -23,7 +23,7 @@ priv fn can_recall(s: State, i: u64) -> bool {
     if s.prompt_drag is .Some || s.menu != .Closed || s.drawer != .Closed || s.reader.superseded || s.bots { return false }
     if !editable(s, .Some(i), .None) || preparing_files(s, .Some(i)) { return false }
     let d = s.drafts[i]
-    d.editing is .None && d.field.files.is_empty() && selection_empty(d.field.selection)
+    d.editing is .None && d.field.cards() == 0 && selection_empty(d.field.selection)
 }
 
 priv fn add_prompt(mut entries: Vec<str>, text: str) {
@@ -60,7 +60,7 @@ priv fn recall_entries(page: Reply, draft: ChatDraft) -> Vec<str> {
     }
     if draft.delivery is .Some(out) && out.request.session == page.route && out.request.delivery != "queue" && out.delivered != "queued" &&
         (out.progress == .Sending || out.progress == .Accepted) && !echoed_in(page, out.request) {
-        add_prompt(mut entries, out.request.text)
+        add_prompt(mut entries, quoted_preview(out.request))
     }
     move entries
 }

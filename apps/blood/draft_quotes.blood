@@ -1,0 +1,102 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct DraftQuote {
+    history: str
+    position: u64
+    message: str
+    user: bool
+    excerpt: str
+}
+
+fn Prompt.cards(p: Prompt) -> u64 { p.files.len() + p.quotes.len() }
+
+fn Prompt.quoted_bytes(p: Prompt) -> u64 {
+    let size = 0u64
+    for quote in p.quotes { size += quote.excerpt.len() }
+    size
+}
+
+fn Prompt.prompt_bytes(p: Prompt) -> u64 {
+    if p.quotes.is_empty() { return p.doc.len() }
+    let size = p.quoted_bytes() + p.quotes.len() - 1
+    if !std.text.trim(p.value()).is_empty() { size += p.doc.len() + 2 }
+    for quote in p.quotes { size += if quote.user { 94u64 } else { 99u64 } }
+    size
+}
+
+fn fresh_quotes(field: Prompt, page: Reply) -> bool {
+    if field.quotes.is_empty() { return true }
+    if page.history_key.is_empty() || page.follow_up() { return false }
+    for quote in field.quotes {
+        if page.history_key != quote.history { return false }
+        let matches = false
+        for line in page.lines {
+            if line.position != quote.position { continue }
+            matches = line.user == quote.user && line.message == quote.message && !line.streaming && !line.notice
+            break
+        }
+        if !matches { return false }
+    }
+    true
+}
+
+fn remove_draft_quote(mut s: State, index: u64, revision: u64, slot: u64, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.preediting || index >= s.drafts.len() || !editable(s, .Some(index), .Some(revision)) { return }
+    if s.drafts[index].editing is .Some || slot >= s.drafts[index].field.quotes.len() { return }
+    let _ = s.drafts[index].field.quotes.remove(slot) catch { NotFound {} => return }
+    s.drafts[index].field.epoch += 1
+    s.drafts[index].field.lead = std.num.min(slot, std.u64.saturating_sub(s.drafts[index].field.cards(), 1))
+    focus_edit(mut cmds, draft_id(.Some(index)))
+}
+
+fn quote_caption(quote: DraftQuote) -> str {
+    let text = std.text.join(std.text.split_whitespace(quote.excerpt), " ")
+    let at = 0u64
+    for i in 0..80 {
+        if at == text.len() { return move text }
+        at = std.text.next_grapheme(text, at)
+    }
+    if at == text.len() { return move text }
+    let prefix = text[0..at]
+    "${prefix}…"
+}
+
+fn quoted_preview(request: Submission) -> str {
+    if request.quotes.is_empty() { return request.text.clone() }
+    let text = ""
+    for quote in request.quotes {
+        let caption = quote_caption(quote)
+        if !text.is_empty() { text.push("\n") }
+        text.push("“${caption}”")
+    }
+    if !request.text.is_empty() {
+        text.push("\n\n")
+        text.push(request.text)
+    }
+    move text
+}
+
+fn draft_quote_tile(s: State, field: Prompt, index: u64, slot: u64, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let quote = field.quotes[slot]
+    let caption = quote_caption(quote)
+    let face = v.style(ui.Style { bg: .Some(ink(s.colors.bubble)), radius: 9.0, clip_children: true })
+    let h = std.num.min(48.0, height)
+    let box = ui.Box { h: .Fixed(h), w: .Fixed(width), align: .Center, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0), style: face }
+    v.row("quote-${slot}", box) { mut v =>
+        let marker = v.style(ui.Style { bg: .Some(ink(s.colors.accent)), radius: 1.5 })
+        v.stack("line", ui.Box { w: .Fixed(3.0), h: .Fixed(h - 12.0), style: marker }) { mut v => v.decorative() }
+        let room = std.num.max(0.0, width - 49.0)
+        v.col("label", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
+            if h >= 38.0 {
+                let role = if quote.user { "You" } else { "Assistant" }
+                truncated(mut v, "author", role, 11.0, ui.FACE_SEMIBOLD, room, s.colors.subtitle)
+            }
+            truncated(mut v, "excerpt", caption, 12.0, ui.FACE_REGULAR, room, s.colors.body)
+        }
+        let button = IconButton {
+            title: "Remove quote ${caption}", glyph: "xmark", face: 10.0, weight: 2
+            size: 20.0, side: 12.0, color: s.colors.subtitle
+        }
+        icon_button(mut v, "remove", button, .RemoveQuote { index, slot, revision: field.revision() })
+    }
+}

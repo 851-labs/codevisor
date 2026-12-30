@@ -19,17 +19,24 @@ function acceptedText(text, skill) {
   )
 }
 
-export function promptInput({ text, files = [], attachments }, skill) {
+export function promptInput({ text, files = [], attachments, quotes }, skill, allowQuotes = false) {
   if (attachments !== undefined || !Array.isArray(files) || files.length > maxFiles)
     return undefined
   if (skill?.command && (text !== "/compact" || files.length !== 0)) return undefined
-  const fileOnly = text === "" && files.length > 0
-  if (!fileOnly && !acceptedText(text, skill)) return undefined
+  if (
+    quotes !== undefined &&
+    (!allowQuotes || skill || !Array.isArray(quotes) || !quotes.length || quotes.length > 8)
+  )
+    return undefined
+  const contentOnly = text === "" && (files.length > 0 || quotes !== undefined)
+  if (!contentOnly && !acceptedText(text, skill)) return undefined
 
   const ids = [...files]
   if (!ids.every((id) => typeof id === "string" && localId.test(id))) return undefined
   if (new Set(ids).size !== ids.length) return undefined
-  return Object.freeze({ text, files: Object.freeze(ids) })
+  const input = { text, files: Object.freeze(ids) }
+  if (quotes) input.quotes = structuredClone(quotes)
+  return Object.freeze(input)
 }
 
 export function requireFiles(files, ids) {

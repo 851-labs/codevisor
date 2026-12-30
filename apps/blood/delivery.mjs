@@ -13,6 +13,7 @@ import {
 } from "./delivery-rules.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { following, promptSnapshot, queueView } from "./prompt-queue.mjs"
+import { prepareQuotes } from "./prompt-quotes.mjs"
 import { QueuedDeliveries, receiptOwner, receiptReader, sameOwner } from "./queued-deliveries.mjs"
 import { validId } from "./records.mjs"
 import { runningTurn } from "./running-turn.mjs"
@@ -61,9 +62,9 @@ function newOffer(route, navigation, page, follow, queue) {
   }
 }
 
-function promptBody({ input, ticket, bot }, attachments) {
+function promptBody({ input, ticket, bot }, attachments, quoted) {
   const body = {
-    text: input.text,
+    text: quoted?.wire ?? input.text,
     messageId: ticket,
     clientActionId: bot ? ticket : randomUUID()
   }
@@ -83,8 +84,10 @@ export class Delivery {
   #post
   #files
   #skills
+  #quoteText
 
-  constructor({ check, inspect, post, files, skills, supportsSteering = () => false }) {
+  constructor({ check, inspect, post, files, skills, quoteText, supportsSteering = () => false }) {
+    this.#quoteText = quoteText
     this.#skills = skills
     this.#supportsSteering = supportsSteering
     this.#read = check
@@ -330,7 +333,8 @@ export class Delivery {
     const entry = this.#latest.get(session)
     if (!entry || (!entry.bot && !validId(session)) || ticket !== entry.ticket) return "blocked"
     const skill = leadingSkill(request.text, entry.skills)
-    const prompt = promptInput(request, skill)
+    const allowQuotes = !!entry.target && !entry.bot && typeof this.#quoteText === "function"
+    const prompt = promptInput(request, skill, allowQuotes)
     if (!prompt) return "blocked"
     const { delivery = "" } = request
     if (entry.turn) {
@@ -379,7 +383,7 @@ export class Delivery {
       check = await this.#prepare(entry)
       if (check.sent) return check.sent
     }
-    entry.body ??= promptBody(entry, attachments)
+    entry.body ??= promptBody(entry, attachments, check.quoted)
     const session = entry.bot ? route.session : route.id
     const receipt = await this.#post(session, entry.body, check.validate)
     if (!validReceipt(receipt, { ...entry, route: { id: session } })) return undefined
@@ -404,9 +408,12 @@ export class Delivery {
         if (!isDeepStrictEqual(skill, leadingSkill(entry.input.text, sessionSkills(page, fresh))))
           throw new Error("Project skill changed")
       }
+      const quoted = await prepareQuotes(entry, page, this.#quoteText)
       return {
         sent: false,
+        quoted,
         validate: (latest, ownership = { navigation, queue }) => {
+          quoted?.validate(latest)
           if (this.#check(entry, { ...ownership, page: latest }) !== "missing")
             throw new Error("Message already present")
         }
