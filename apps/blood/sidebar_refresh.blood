@@ -223,6 +223,7 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                 }
                 if !reply.unchanged && notices_enabled(s) { s.settings.notices.queued = reply.notices.clone() }
                 if s.bots || notices_enabled(s) {
+                    watch_bot_notices(mut s, reply)
                     track_bot_notices(mut s, reply)
                     changed = update_bot_rows(mut s.directory, reply)
                 }
@@ -249,7 +250,8 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             (sidebar_in_use(s) || watching_bots(s) || watching_attention(s) || notices_enabled(s) || terminal_open(s) || !s.browser.pages.is_empty() || s.menu == .Rename || s.menu == .Commands) &&
             idle_reader(s) && s.command_bots.wanted.is_empty() && s.bot_link.jobs.is_empty() {
         s.pulse.requested_ms = s.navigation.observed_ms
-        let route = if watching_bots(s) { "@sidebar:bots" } else { "@sidebar" }
+        let route = if watching_bots(s) { "@sidebar:bots" }
+            else if observing_bots(s) { "@sidebar:alerts" } else { "@sidebar" }
         s.pulse.pending = requests.try_send(move route) is .Ok
         if !s.pulse.pending { s.pulse.due = now + 1000 }
     }

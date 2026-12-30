@@ -157,7 +157,11 @@ static NSString *permissionPane(uint64_t which) {
             return @"x-apple.systempreferences:com.apple.preference.security";
         case PermissionNotifications:
             if (@available(macOS 13.0, *)) {
-                return @"x-apple.systempreferences:com.apple.Notifications-Settings.extension";
+                NSString *base = @"x-apple.systempreferences:com.apple.Notifications-Settings.extension";
+                NSString *identifier = NSBundle.mainBundle.bundleIdentifier;
+                if (!identifier.length) return base;
+                NSString *encoded = [identifier stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
+                return [base stringByAppendingFormat:@"?id=%@", encoded];
             }
             return @"x-apple.systempreferences:com.apple.preference.notifications";
         default:

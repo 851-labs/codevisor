@@ -1,4 +1,6 @@
 #import "notification_sounds.h"
+#import "notice_feedback.h"
+#import "sound_catalog.h"
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 #include <stdint.h>
@@ -13,6 +15,7 @@ enum {
 };
 
 enum { MaxKeyBytes = 1024, MaxTitleBytes = 4096, MaxClicks = 64 };
+static BloodNoticeFeedback feedback;
 static const NSTimeInterval SettingsLifetime = 2;
 static NSString *const ChatCategory = @"CODEVISOR_CHAT_ATTENTION";
 
@@ -43,12 +46,24 @@ static BOOL playSound(uint64_t sound);
 uint64_t codevisor_notice_sounds(uint64_t operation, uint64_t index, uint8_t *out, uint64_t length) {
     @autoreleasepool {
         if (!bloodBundle()) return 0;
+        if (operation == 5 && out) {
+            NSArray *installed = BloodInstalledSounds();
+            if (!installed) return 0;
+            NSData *data = [NSJSONSerialization dataWithJSONObject:installed options:0 error:NULL];
+            if (!data.length || data.length > length) return 0;
+            [data getBytes:out length:data.length];
+            return data.length;
+        }
         return BloodSoundPanel(operation, index, out, length);
     }
 }
 
+static BOOL installedSound(uint64_t sound) {
+    return sound >= 1000000000000000ULL && sound <= 1999999999999999ULL;
+}
+
 static BOOL soundIndex(uint64_t sound) {
-    return sound <= 14 || (sound >= 100000000000000ULL && sound <= 999999999999999ULL);
+    return sound <= 14 || installedSound(sound) || (sound >= 100000000000000ULL && sound <= 999999999999999ULL);
 }
 
 uint64_t codevisor_notice_status(void) {
@@ -179,7 +194,7 @@ static BOOL playSound(uint64_t sound) {
     playing = nil;
     if (!sound) return YES;
     NSString *file = soundFile(sound);
-    NSURL *url = file ? systemSound(file) : [BloodSoundLibrary.current file:sound];
+    NSURL *url = file ? systemSound(file) : (installedSound(sound) ? BloodInstalledFile(sound) : [BloodSoundLibrary.current file:sound]);
     if (!url) return NO;
     playing = [[NSSound alloc] initWithContentsOfURL:url byReference:YES];
     if (!playing) NSBeep();
@@ -190,7 +205,7 @@ static UNNotificationSound *notificationSound(uint64_t sound) {
     NSString *file = soundFile(sound);
     if (!file) {
         if (!sound) return nil;
-        NSString *name = [BloodSoundLibrary.current file:sound].lastPathComponent;
+        NSString *name = installedSound(sound) ? BloodInstalledName(sound) : [BloodSoundLibrary.current file:sound].lastPathComponent;
         return name ? [UNNotificationSound soundNamed:name] : UNNotificationSound.defaultSound;
     }
     NSFileManager *manager = NSFileManager.defaultManager;
@@ -341,10 +356,16 @@ static uint64_t authorization(UNNotificationSettings *settings) {
         [self finish:notice];
         return;
     }
+    __weak BloodNoticeCenter *target = self;
     [_center addNotificationRequest:request withCompletionHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (error) self->_refreshAfter = 0;
-            [self finish:notice];
+            BloodNoticeCenter *owner = target;
+            if (!owner) return;
+            if (error) {
+                owner->_refreshAfter = 0;
+                if (owner->_pending[notice.key] == notice) feedback.failed = true;
+            }
+            [owner finish:notice];
         });
     }];
 }
@@ -410,9 +431,18 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 
 @end
 
+uint64_t codevisor_notice_result(void) {
+    @autoreleasepool {
+        if (!noticeCenter()) return 0;
+        return BloodNoticeResult(&feedback, NSProcessInfo.processInfo.systemUptime);
+    }
+}
+
 uint64_t codevisor_notice_test(uint64_t sound) {
     @autoreleasepool {
         if (!soundIndex(sound) || [noticeCenter() status] != NoticeAllowed) return 0;
+        uint64_t revision = BloodTestStart(&feedback, NSProcessInfo.processInfo.systemUptime);
+        if (!revision) return 0;
         UNMutableNotificationContent *content = [UNMutableNotificationContent new];
         content.title = @"Codevisor Blood";
         content.body = @"This is a test notification.";
@@ -420,7 +450,11 @@ uint64_t codevisor_notice_test(uint64_t sound) {
         UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"codevisor.test"
                                                                              content:content
                                                                              trigger:nil];
-        [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:request withCompletionHandler:nil];
+        [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:request withCompletionHandler:^(NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                BloodTestEnd(&feedback, revision, !error);
+            });
+        }];
         return 1;
     }
 }

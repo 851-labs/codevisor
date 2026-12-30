@@ -63,7 +63,11 @@ function customTone(value) {
 }
 
 function validTone(value) {
-  return tones.has(value) || customTone(value)
+  return (
+    tones.has(value) ||
+    customTone(value) ||
+    (typeof value === "string" && /^system-1[0-9]{15}$/u.test(value))
+  )
 }
 
 export function generalPreferences(repo) {

@@ -92,6 +92,7 @@ uint64_t codevisor_notice_sounds(uint64_t operation, uint64_t index, uint8_t *ou
     return 0;
 }
 uint64_t codevisor_notice_preview(uint64_t sound) { (void)sound; return 0; }
+uint64_t codevisor_notice_result(void) { return 0; }
 uint64_t codevisor_notice_test(uint64_t sound) { (void)sound; return 0; }
 uint64_t codevisor_notice_post(const uint8_t *key, uint64_t length, const uint8_t *title,
                                uint64_t size, uint64_t action, uint64_t sound) {

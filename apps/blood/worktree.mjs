@@ -385,6 +385,7 @@ async function openClient(
     if (id.startsWith("bot:")) return bots.open(id)
     if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
+    if (sidebar && id === "@sidebar:alerts") return sidebar.poll(bots.alerts)
     if (sidebar && (id === "@sidebar" || id === "@sidebar:bots"))
       return sidebar.poll(id === "@sidebar:bots" ? bots.watch : undefined)
     if (id.startsWith("@skills:") && delivery) return delivery.discoverSkills(id)

@@ -24,7 +24,6 @@ export function directoryEditors(routes, previous) {
       editors.set(id, {
         route,
         token: randomUUID(),
-        notice: "bot:" + randomUUID(),
         quotes: new BotQuotes()
       })
   }

@@ -1,0 +1,122 @@
+namespace codevisor
+
+priv fn notice_sample() -> State {
+    let row = Workspace {
+        id: "w", name: "Garden", project: "Trees"
+        home: .Some(Tab { id: "main", title: "Private discussion" })
+        tabs: [Tab { id: "other", title: "Private request" }]
+    }
+    let s = State { navigation: Navigation { connection: "read-only", workspaces: [move row] } }
+    s.settings.server.connected = true
+    s.settings.prefs.notifications = true
+    s.settings.prefs.action_tone = "Hero"
+    show_workspace(mut s, 0, .None)
+    move s
+}
+
+test "Workspace alerts follow the selected chat without requiring a read receipt" {
+    let s = notice_sample()
+    let home = ChatNotice { workspace: "w", chat: "main" }
+    let other = ChatNotice { workspace: "w", chat: "other", action: true }
+    assert notice_delivery(s, home, true) is .Skip
+    assert notice_delivery(s, other, true) is .Post { title, sound: 4 } && title == "Garden"
+
+    show_workspace(mut s, 0, .Some(0))
+    assert notice_delivery(s, other, true) is .Skip
+    assert notice_delivery(s, home, true) is .Post { title, sound: 1 } && title == "Garden"
+    assert s.attention.write is .None
+}
+
+test "Sound-only alerts require both an active app and a focused main window to be muted" {
+    let s = notice_sample()
+    s.settings.prefs.notice_banners = false
+    let item = ChatNotice { workspace: "w", chat: "main", action: true }
+    assert notice_delivery(s, item, true) is .Skip
+    assert notice_delivery(s, item, false) is .Preview { sound: 4 }
+    s.pulse.active = false
+    assert notice_delivery(s, item, true) is .Preview { sound: 4 }
+    s.settings.prefs.notice_sounds = false
+    assert notice_delivery(s, item, false) is .Skip
+    s.settings.prefs.notice_banners = true
+    assert notice_delivery(s, item, false) is .Post { sound: 0, .. }
+}
+
+test "A cached reader cannot mute a chat after the visible workspace or tab changes" {
+    let s = notice_sample()
+    let item = ChatNotice { workspace: "w", chat: "main" }
+    s.reader.wanted = "other"
+    assert notice_delivery(s, item, true) is .Post
+    s.reader.wanted = "main"
+    s.tab = .Some(0)
+    assert notice_delivery(s, item, true) is .Post
+    s.tab = .Some(99)
+    assert notice_delivery(s, item, true) is .Post
+    s.tab = .None
+    s.bots = true
+    assert notice_delivery(s, item, true) is .Post
+    s.bots = false
+    s.navigation.workspaces.push(Workspace { id: "second", name: "Forest", project: "Trees" })
+    s.workspace = .Some(1)
+    assert notice_delivery(s, item, true) is .Post
+    s.workspace = .None
+    assert notice_delivery(s, item, true) is .Post
+}
+
+test "A tab picker or unsupported tab cannot claim focus for the selected route" {
+    let s = notice_sample()
+    let item = ChatNotice { workspace: "w", chat: "other" }
+    show_workspace(mut s, 0, .Some(0))
+    s.reader.blank = .Some(TabPage { folder: "tree" })
+    assert notice_delivery(s, item, true) is .Post
+    s.reader.blank = .None
+    s.navigation.workspaces[0].tabs[0].unsupported = true
+    assert notice_delivery(s, item, true) is .Post
+}
+
+test "Split controls mute only the active chat and leave visible peers eligible" {
+    let s = three_panes()
+    s.settings.server.connected = true
+    s.settings.prefs.notifications = true
+    let home = ChatNotice { workspace: "w", chat: "main" }
+    let other = ChatNotice { workspace: "w", chat: "other" }
+    assert notice_delivery(s, other, true) is .Skip
+    assert notice_delivery(s, home, true) is .Post
+
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = s.generation
+    tile(mut s, generation, .Switch, mut cmds)
+    assert viewing_file(s)
+    assert notice_delivery(s, home, true) is .Post
+    assert notice_delivery(s, other, true) is .Post
+
+    assert cycle_panes(mut s, false)
+    assert notice_delivery(s, home, true) is .Skip
+    assert notice_delivery(s, other, true) is .Post
+}
+
+test "Workspace focus leaves a bot alert with the same owner scoped to the bot name" {
+    let s = notice_sample()
+    s.navigation.bot_access = true
+    s.directory.phase = .Ready
+    s.directory.identity = "directory"
+    let attention = BotAttention { key: "bot:river", through: 2, seen: 1, unread: true, action: false, error: false }
+    s.directory.rows.push(BotRow { id: "w", name: "River", preview: "Private reply", attention: .Some(move attention) })
+    let item = ChatNotice { workspace: "w", chat: "bot:river" }
+    assert notice_delivery(s, item, true) is .Post { title, .. } && title == "River"
+    s.directory.rows[0].archived = true
+    assert notice_delivery(s, item, true) is .Skip
+}
+
+test "Clears bypass focus, preferences and stale routes while delivery requires the current owner" {
+    let s = notice_sample()
+    let clear = ChatNotice { workspace: "w", chat: "main", clear: true }
+    let item = ChatNotice { workspace: "w", chat: "main" }
+    let wrong = ChatNotice { workspace: "old", chat: "main" }
+    assert notice_delivery(s, item, false) is .Post
+    assert notice_delivery(s, wrong, false) is .Skip
+    assert notice_delivery(s, clear, true) is .Clear
+    s.settings.prefs.notifications = false
+    assert notice_delivery(s, item, false) is .Skip
+    s.navigation.workspaces.clear()
+    assert notice_delivery(s, clear, false) is .Clear
+}

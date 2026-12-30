@@ -10,7 +10,7 @@ namespace codevisor
     error: bool
 }
 
-priv fn bot_notice_change(old: BotAttention, next: BotAttention, id: str) -> Option<ChatNotice> {
+fn bot_notice_change(old: BotAttention, next: BotAttention, id: str) -> Option<ChatNotice> {
     if old.key != next.key || !next.key.starts_with("bot:") { return .None }
     let action = (next.action && !old.action) || (next.error && !old.error)
     let finished = next.unread && !old.unread && next.through > old.through
@@ -41,10 +41,16 @@ fn track_bot_notices(mut s: State, reply: Reply) {
 }
 
 fn bot_notice_target(s: State, key: str) -> Option<NoticeTarget> {
-    if !s.navigation.bot_access || s.directory.phase != .Ready || s.directory.identity.is_empty() { return .None }
+    if !s.navigation.bot_access { return .None }
+    if observing_bots(s) && s.settings.notices.background is .Some(rows) { return alert_target(rows, key) }
+    if s.directory.phase != .Ready || s.directory.identity.is_empty() { return .None }
+    alert_target(s.directory.rows, key)
+}
+
+fn alert_target(rows: Vec<BotRow>, key: str) -> Option<NoticeTarget> {
     if !key.starts_with("bot:") || key.len() <= 4 { return .None }
     let result: Option<NoticeTarget> = .None
-    for row in s.directory.rows {
+    for row in rows {
         let .Some(attention) = row.attention else { continue }
         if row.archived || attention.key != key { continue }
         if result is .Some { return .None }
@@ -60,8 +66,15 @@ fn open_bot_notice(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
     dismiss_drawer(mut s)
     s.bots = true
     s.mode_grab = .None
+    let reload = observing_bots(s)
+    if reload { load_bots(mut s.directory, true) }
     s.directory.selected = target.owner.clone()
     s.directory.thread = ""
     cmds.focus(ui.Id.none())
     request(mut s)
+    if reload {
+        s.settings.notices.opening_bot = .Some(NoticeClick {
+            key: key.clone(), owner: target.owner.clone(), generation: s.generation, tab: .None
+        })
+    }
 }

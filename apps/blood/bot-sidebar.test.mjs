@@ -4,6 +4,7 @@ import { setImmediate } from "node:timers/promises"
 
 import { botSetup } from "./bot-home-fixture.mjs"
 import { localServer } from "./local-server-fixture.mjs"
+import { openRoute } from "./reader-routes.mjs"
 import { worktree } from "./worktree.mjs"
 
 const clone = (value) => JSON.parse(JSON.stringify(value).replaceAll("fern", "river"))
@@ -179,7 +180,7 @@ test("bot alerts retain an opaque key across reloads only for the same verified 
   attention(session)
   const initial = await client.open("@bots")
   const { key } = river(initial)
-  assert.match(key, /^bot:[a-f0-9-]{36}$/)
+  assert.match(key, /^bot:[a-f0-9]{64}$/)
   assert.notEqual(key, initial.bots.find((row) => row.id === "fern").attention.key)
   assert.deepEqual(river(initial), {
     key,
@@ -221,4 +222,93 @@ test("only verified public attention is attached to a bot row", async (t) => {
     for (const key of Object.keys(change)) delete other[key]
     Object.assign(other, before)
   }
+})
+
+async function unopened(t) {
+  const { routes, session, register, bot } = botSetup()
+  const server = await localServer(t, { routes })
+  register(server.pages)
+  attention(session)
+  const navigation = server.pages.get("/v1/navigation")
+  routes["GET /v1/events/cursor"] = () => ({
+    status: 200,
+    body: { cursor: navigation.eventCursor }
+  })
+  const connect = async () => {
+    const client = await worktree(server.root)
+    t.after(() => client.close())
+    server.requests.length = 0
+    async function observe() {
+      assert.equal(openRoute("@sidebar:alerts"), true)
+      assert.equal(openRoute("@sidebar:alerts:bot"), false)
+      const signal = AbortSignal.timeout(10000)
+      let reply
+      do {
+        reply = await client.open("@sidebar:alerts")
+        if (reply.waiting) await setImmediate(undefined, { signal })
+      } while (reply.waiting)
+      assert.equal(reply.route, "@sidebar")
+      assert.equal(reply.ok, true)
+      assert.equal(reply.bot_list, undefined)
+      assert.equal(reply.bots, undefined)
+      assert.equal(reply.through, navigation.eventCursor)
+      return reply.bot_alerts
+    }
+    return { observe, open: client.open }
+  }
+  return { ...server, routes, session, navigation, bot, connect, ...(await connect()) }
+}
+
+test("bot notifications can start in Code before any conversation or directory reads", async (t) => {
+  const { requests, observe, session, open } = await unopened(t)
+  const baseline = await observe()
+  assert.equal(baseline.length, 1)
+  const key = baseline[0].attention.key
+  assert.match(key, /^bot:[a-f0-9]{64}$/)
+  const first = { key, through: 3, seen: 2, unread: true, action: false, error: false }
+  assert.deepEqual(baseline, [{ id: "fern", name: "Fern", attention: first }])
+  session.actionRequired = true
+  assert.deepEqual((await observe())[0].attention, { ...first, action: true })
+  assert.equal(requests.filter((path) => path === "GET /v1/bots").length, 2)
+  assert.ok(
+    requests.every((path) => path.startsWith("GET ") && !/sessions|bot-sections/u.test(path))
+  )
+  await assert.rejects(open("bot:fern"))
+  assert.equal((await open("@bots")).bots[0].attention.key, key)
+})
+
+test("a bot notification key survives reconnect only for the original owner", async (t) => {
+  const { observe, connect, session, bot, navigation } = await unopened(t)
+  const key = (await observe())[0].attention.key
+  const fresh = await connect()
+  for (const [target, field] of [
+    [bot, "createdAt"],
+    [session, "createdAt"],
+    [navigation.projects.find((row) => row.id === session.projectId), "createdAt"],
+    [navigation.workspaces.find((row) => row.id === session.workspaceId), "createdAt"]
+  ]) {
+    assert.equal((await fresh.observe())[0].attention.key, key)
+    const old = target[field]
+    target[field] = "2026-09-09T00:00:00.000Z"
+    assert.notEqual((await fresh.observe())[0].attention.key, key)
+    target[field] = old
+  }
+  bot.name = "Bright Fern"
+  assert.equal((await fresh.observe())[0].attention.key, key)
+})
+
+test("a background bot check filters hidden activity and ambiguous homes and issues no mark tickets", async (t) => {
+  const { observe, navigation, bot, session } = await unopened(t)
+  session.metadata = { hidden: true }
+  assert.deepEqual(await observe(), [])
+  delete session.metadata
+  session.latestAttentionSequence = 1
+  assert.deepEqual(await observe(), [])
+  session.latestAttentionSequence = 3
+  navigation.sessions.push(structuredClone(session))
+  assert.deepEqual(await observe(), [])
+  navigation.sessions.pop()
+  assert.equal((await observe())[0].attention.ticket, undefined)
+  bot.isArchived = true
+  assert.deepEqual(await observe(), [])
 })

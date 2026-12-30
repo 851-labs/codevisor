@@ -6,12 +6,21 @@ test "Notification sound choices stay inside the settings card with one selectio
         settings_navigate(mut s.settings.history, .Notifications)
         s.settings.notices.sounds.items = [ImportedTone { index: 123_456_789_123_456, name: "Campfire" }]
         s.settings.notices.sounds.choosing = .Some(true)
-        let scene = ui.Scene.new<Msg>(w, 1200.0)
+        s.settings.notices.sounds.installed = [ImportedTone { index: 1_234_567_891_234_567, name: "Welcome" }]
+        let scene = ui.Scene.new<Msg>(w, 1600.0)
         scene.prefer(.Instant)
         settings_nav_render(s, mut scene)
         let tones = settings_detail().child("scroll").child("form").child("tones").child("options")
         let .Some(card) = scene.rect_of(tones) else { assert false; return }
         let choice = kit.touch_id(tones.child("choices").child("group-0-0").child("tone-123456789123456"))
+        assert scene.control(choice) is .None
+        s.settings.prefs.notifications = true
+        scene.invalidate()
+        settings_nav_render(s, mut scene)
+        let installed = kit.touch_id(tones.child("choices").child("group-2-0").child("tone-1234567891234567"))
+        assert scene.a11y.speak(installed).contains("Welcome")
+        let .Some(item) = scene.rect_of(installed) else { assert false; return }
+        assert item.x >= card.x && item.right() <= card.right()
         assert scene.a11y.speak(choice).contains("Campfire")
         let .Some(rect) = scene.rect_of(choice) else { assert false; return }
         assert rect.x >= card.x && rect.right() <= card.right()

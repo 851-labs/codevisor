@@ -1,6 +1,10 @@
 namespace codevisor
 
 fn sound_label(sounds: NoticeSounds, index: u64) -> str {
+    if installed_tone(index) {
+        for row in sounds.installed { if row.index == index { return row.name.clone() } }
+        return "Unavailable"
+    }
     if !custom_tone(index) { return tone_name(index) }
     for row in sounds.items { if row.index == index { return row.name.clone() } }
     "Unavailable"
@@ -10,6 +14,7 @@ fn sound_options(s: State, width: f32, mut v: ui.View<Msg>) {
     let c = s.colors
     let enabled = sound_editable(s.settings)
     let sounds = s.settings.notices.sounds
+    let selectable = enabled && tone_selection(s.settings)
     v.col("tones", ui.Box { gap: 9.0 }) { mut v =>
         form_title(c, "Sounds", mut v)
         v.col("options", form_box(c, mut v)) { mut v =>
@@ -18,7 +23,7 @@ fn sound_options(s: State, width: f32, mut v: ui.View<Msg>) {
                 let title = if action { "Action required" } else { "Chat finished" }
                 let current = notice_tone(s.settings.prefs, action)
                 let name = sound_label(sounds, current)
-                let expanded = sounds.choosing == .Some(action)
+                let expanded = tone_selection(s.settings) && sounds.choosing == .Some(action)
                 if action { form_divider(c, "divider", mut v) }
                 v.row("alert-${i}", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     label(mut v, "title", title, 13.0, ui.FACE_REGULAR, c.primary)
@@ -26,9 +31,9 @@ fn sound_options(s: State, width: f32, mut v: ui.View<Msg>) {
                     let room = std.num.clamp(width - 215.0, 108.0, 240.0)
                     let button = if expanded { "Done" } else { name.clone() }
                     let prompt = if expanded { "Close ${title} sounds" } else { "Choose ${title} sound, ${name}" }
-                    form_button(c, "choose", button, room, .Notice { command: .Choose { action } }, mut v, enabled, prompt)
+                    form_button(c, "choose", button, room, .Notice { command: .Choose { action } }, mut v, selectable, prompt)
                     let play = SettingsAction.Notice { command: .Preview { action } }
-                    form_button(c, "play", "Play", 54.0, play, mut v, available_sound(sounds, current), "Play ${title} sound")
+                    form_button(c, "play", "Play", 54.0, play, mut v, selectable && available_sound(sounds, current), "Play ${title} sound")
                 }
                 if expanded { tone_choices(s, action, current, width, mut v) }
             }
@@ -63,17 +68,22 @@ priv fn tone_choices(s: State, action: bool, current: u64, width: f32, mut v: ui
     let size = (width - 20.0 - 6.0 * (columns - 1).to_f32()) / columns.to_f32()
     let system = [5u64, 6, 7, 8, 9, 1, 4, 10, 2, 3, 11, 12, 13, 14]
     v.col("choices", ui.Box { gap: 6.0 }) { mut v =>
-        for group in 0..2 {
-            let count = if group == 0 { sounds.items.len() } else { TONE_COUNT }
+        let add = NoticeCommand.Import { action }
+        let title = if action { "Add action required sound" } else { "Add chat finished sound" }
+        form_button(c, "add", "Add Sound…", 112.0, .Notice { command: add }, mut v, enabled, title)
+        for group in 0..3 {
+            let count = if group == 0 { sounds.items.len() }
+                else if group == 1 { TONE_COUNT } else { sounds.installed.len() }
             if count == 0 { continue }
-            let title = if group == 0 { "Custom" } else { "System" }
+            let title = if group == 0 { "Custom" } else if group == 1 { "System" } else { "Installed" }
             label(mut v, title, title, 11.0, ui.FACE_SEMIBOLD, c.secondary_label)
             for row in 0..((count + columns - 1) / columns) {
                 v.row("group-${group}-${row}", ui.Box { gap: 6.0 }) { mut v =>
                     for col in 0..columns {
                         let i = row * columns + col
                         if i >= count { break }
-                        let index = if group == 0 { sounds.items[i].index } else { system[i] }
+                        let index = if group == 0 { sounds.items[i].index }
+                            else if group == 1 { system[i] } else { sounds.installed[i].index }
                         let name = sound_label(sounds, index)
                         let text = if index == current { "✓ ${name}" } else { name.clone() }
                         let select = SettingsAction.Set { key: .Tone { action, index } }

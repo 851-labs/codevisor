@@ -1,0 +1,79 @@
+namespace codevisor
+
+fn observing_bots(s: State) -> bool {
+    notices_enabled(s) && s.navigation.bot_access && s.directory.phase != .Loading &&
+        (s.directory.phase != .Ready || s.directory.rows.is_empty())
+}
+
+fn watch_bot_notices(mut s: State, reply: Reply) {
+    if !observing_bots(s) {
+        s.settings.notices.background = .None
+        return
+    }
+    let .Some(rows) = reply.bot_alerts else { return }
+    if !valid_bot_rows(rows) { return }
+    for i in 0..rows.len() {
+        let .Some(next) = rows[i].attention else { return }
+        if rows[i].archived || next.seen > next.through || !next.ticket.is_empty() ||
+            !next.key.starts_with("bot:") || next.key.len() <= 4 { return }
+        for j in 0..i {
+            if rows[j].attention is .Some(other) && other.key == next.key { return }
+        }
+    }
+    let fresh = rows.clone()
+    if s.settings.notices.background is .Some(before) {
+        for i in 0..rows.len() {
+            let row = rows[i]
+            let .Some(next) = row.attention else { continue }
+            for old in before {
+                if old.id != row.id { continue }
+                let .Some(first) = old.attention else { continue }
+                if first.key != next.key { continue }
+                if next.through < first.through || next.seen < first.seen {
+                    fresh[i].attention = old.attention.clone()
+                } else if bot_notice_change(first, next, row.id) is .Some(item) {
+                    s.settings.notices.queued.push(item.clone())
+                }
+                break
+            }
+        }
+    }
+    s.settings.notices.background = .Some(move fresh)
+}
+
+fn offer_notice(mut s: State, key: str, now: u64) -> bool {
+    s.settings.notices.pending_bot = .None
+    if select_notice(mut s, key) { return true }
+    if key.starts_with("bot:") && s.navigation.bot_access && notices_enabled(s) &&
+        s.settings.notices.background is .None && s.directory.rows.is_empty() {
+        s.settings.notices.pending_bot = .Some(NoticeClick {
+            key: key.clone(), owner: "", tab: .None, generation: s.generation
+        })
+        s.settings.notices.expiry = now + 15000
+        if !s.pulse.pending { s.pulse.due = now }
+    }
+    false
+}
+
+fn retry_bot_click(mut s: State, now: u64) -> bool {
+    let .Some(click) = s.settings.notices.pending_bot else { return false }
+    if click.generation != s.generation || !notices_enabled(s) || !s.navigation.bot_access ||
+        now >= s.settings.notices.expiry {
+        s.settings.notices.pending_bot = .None
+        return false
+    }
+    if s.settings.notices.background is .None && s.directory.rows.is_empty() { return false }
+    let key = click.key.clone()
+    s.settings.notices.pending_bot = .None
+    select_notice(mut s, key)
+}
+
+fn check_opening_alert(mut s: State) {
+    s.settings.notices.background = .None
+    let .Some(click) = std.mem.replace(mut s.settings.notices.opening_bot, .None) else { return }
+    if click.generation != s.generation { return }
+    s.directory.selected = ""
+    if !notices_enabled(s) { return }
+    let .Some(target) = bot_notice_target(s, click.key) else { return }
+    if target.owner == click.owner { s.directory.selected = target.owner.clone() }
+}

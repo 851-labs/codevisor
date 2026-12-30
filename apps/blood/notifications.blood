@@ -2,17 +2,24 @@ namespace codevisor
 
 @derive(Copy, Eq) enum NoticeCommand {
     None, Authorize, Test, Preview { action: bool }
-    Choose { action: bool }, Add, Sample { index: u64 }, Remove { index: u64 }, Confirm { index: u64 }, Cancel
+    Choose { action: bool }, Import { action: bool }, Add, Sample { index: u64 }, Remove { index: u64 }, Confirm { index: u64 }, Cancel
 }
 @derive(std.Json) struct ChatNotice { workspace: str, chat: str, action: bool = false, clear: bool = false }
 struct NoticeState {
     sounds: NoticeSounds = NoticeSounds {}
     command: NoticeCommand = .None
     status: u64 = 4
+    testing: bool = false
+    result: str = ""
+    failure: bool = false
     check: u64 = 0
     clicks: u64 = 0
     selected: Option<NoticeClick> = .None
     queued: Vec<ChatNotice> = []
+    background: Option<Vec<BotRow>> = .None
+    expiry: u64 = 0
+    pending_bot: Option<NoticeClick> = .None
+    opening_bot: Option<NoticeClick> = .None
 }
 
 fn notice_page(s: State) -> bool {
@@ -23,12 +30,24 @@ fn notice_key(key: PreferenceKey) -> bool {
     key == .Notifications || key == .Sounds || key == .Banners || key is .Tone
 }
 
+fn notice_preference(mut settings: SettingsState, key: PreferenceKey) {
+    if !notice_key(key) || settings.locked || settings.write is .Some || settings.pending { return }
+    if key != .Notifications && !settings.prefs.notifications { return }
+    if key is .Tone && (!tone_selection(settings) || !sound_editable(settings)) { return }
+    if key == .Sounds || key == .Notifications { settings.notices.sounds.choosing = .None }
+    set_preference(mut settings, key)
+}
+
 fn notice_tone(p: GeneralPreferences, action: bool) -> u64 {
     if action { tone_index(p.action_tone) } else { tone_index(p.finished_tone) }
 }
 
 fn notices_enabled(s: State) -> bool {
-    std.os.macos() && !s.demonstration && s.settings.server.connected &&
+    std.os.macos() && notices_allowed(s)
+}
+
+priv fn notices_allowed(s: State) -> bool {
+    !s.demonstration && s.settings.server.connected &&
         !s.settings.prefs.menu_bar && s.settings.prefs.notifications
 }
 
@@ -44,29 +63,58 @@ fn notification_sections(s: State, width: f32, mut v: ui.View<Msg>) {
     let c = s.colors
     let p = s.settings.prefs
     let status = s.settings.notices.status
+    let delivery = p.notifications && p.notice_banners
     v.col("chat-notices", ui.Box { gap: 10.0 }) { mut v =>
         form_title(c, "Chat Notifications", mut v)
         v.col("options", form_box(c, mut v)) { mut v =>
             form_toggle(s, "enabled", "Enable notifications", p.notifications, .Some(.Notifications), mut v)
             form_divider(c, "after-enabled", mut v)
-            form_toggle(s, "banners", "Show alerts when Blood is inactive", p.notice_banners, .Some(.Banners), mut v)
+            form_toggle(s, "banners", "Show alerts when Blood is inactive", p.notice_banners, if p.notifications { .Some(.Banners) } else { .None }, mut v)
             form_divider(c, "after-banners", mut v)
-            form_toggle(s, "sounds", "Play notification sounds", p.notice_sounds, .Some(.Sounds), mut v)
+            form_toggle(s, "sounds", "Play notification sounds", p.notice_sounds, if p.notifications { .Some(.Sounds) } else { .None }, mut v)
         }
         let note = if p.menu_bar { "Chat notifications are paused in menu bar mode." }
-            else { "Get alerts for finished chats and requests for input. Open Bots to include new bot messages. Alerts show only the workspace or bot name." }
+            else { "Get alerts for finished chats and requests for input. Bot messages are included even in Code. Alerts show only the workspace or bot name." }
         form_note(c, note, width, mut v)
     }
     v.col("authorization", ui.Box { gap: 8.0 }) { mut v =>
         form_title(c, "On This Mac", mut v)
         form_note(c, notice_status_text(status), width, mut v)
-        if status == 1 {
-            form_button(c, "allow", "Allow Notifications…", 168.0, .Notice { command: .Authorize }, mut v)
-        } else {
-            form_button(c, "test", "Send Test Notification", 176.0, .Notice { command: .Test }, mut v, status == 3)
+        if s.settings.notices.failure {
+            form_note(c, "macOS couldn’t schedule a recent alert. Check Notification Settings.", width, mut v)
+        }
+        v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if status == 1 {
+                form_button(c, "allow", "Allow Notifications…", 162.0, .Notice { command: .Authorize }, mut v, delivery)
+            } else {
+                form_button(c, "permission", "Notification Settings…", 162.0, .Permission { index: 4 }, mut v, delivery)
+            }
+            let ready = status == 3 && !s.settings.notices.testing
+            form_button(c, "test", "Send Test Notification", 166.0, .Notice { command: .Test }, mut v, ready)
+        }
+        if !s.settings.notices.result.is_empty() {
+            form_note(c, s.settings.notices.result, width, mut v)
+            announce_change(mut v)
         }
     }
     sound_options(s, width, mut v)
+}
+
+fn notice_feedback(mut settings: SettingsState, result: u64) {
+    if result == 0 || result > 5 { return }
+    if result == 4 {
+        if !settings.notices.failure { settings.revision += 1 }
+        settings.notices.failure = true
+        return
+    }
+    if result == 1 && settings.notices.testing { return }
+    settings.notices.testing = result == 1
+    if result == 2 { settings.notices.failure = false }
+    settings.notices.result = if result == 1 { "Sending test notification…" }
+        else if result == 2 { "Test notification sent to macOS." }
+        else if result == 5 { "Couldn’t confirm the test notification." }
+        else { "macOS couldn’t schedule the test notification. Check Notification Settings." }
+    settings.revision += 1
 }
 
 priv fn notification_settings_tick(mut s: State, now: u64) needs { SettingsHost } {
@@ -80,13 +128,23 @@ priv fn notification_settings_tick(mut s: State, now: u64) needs { SettingsHost 
         s.settings.notices.status = status
         s.settings.revision += 1
     }
-    s.settings.notices.check = now + if status == 4 { 200u64 } else { 1000u64 }
+    notice_feedback(mut s.settings, SettingsHost.notice_result())
+    s.settings.notices.check = now + if status == 4 || s.settings.notices.testing { 200u64 } else { 1000u64 }
     match command {
-        .Authorize => if status == 1 { SettingsHost.notice_authorize() }
-        .Preview { action } => { let _ = SettingsHost.notice_preview(notice_tone(s.settings.prefs, action)) }
-        .Test => if status == 3 {
+        .Authorize => if status == 1 && s.settings.prefs.notifications && s.settings.prefs.notice_banners {
+            SettingsHost.notice_authorize()
+        }
+        .Preview { action } => if tone_selection(s.settings) {
+            let index = notice_tone(s.settings.prefs, action)
+            if SettingsHost.notice_preview(index) != 1 {
+                s.settings.notices.sounds.message = "Couldn’t play this sound."
+                s.settings.revision += 1
+            }
+        }
+        .Test => if !s.settings.notices.testing {
             let sound = if s.settings.prefs.notice_sounds { notice_tone(s.settings.prefs, false) } else { 0u64 }
-            let _ = SettingsHost.notice_test(sound)
+            let sent = status == 3 && SettingsHost.notice_test(sound) == 1
+            notice_feedback(mut s.settings, if sent { 1u64 } else { 3u64 })
         }
         .None => {}
         _ => sound_command(mut s.settings, command)
@@ -138,39 +196,69 @@ fn notice_target(nav: Navigation, key: str) -> Option<NoticeTarget> {
     move target
 }
 
-priv fn notify_chat(s: State, item: ChatNotice) needs { SettingsHost } {
-    let key = std.bytes.of_str(item.chat)
-    if item.clear { SettingsHost.notice_clear(key); return }
-    if !notices_enabled(s) { return }
-    let .Some(target) = if item.chat.starts_with("bot:") { bot_notice_target(s, item.chat) }
-        else { notice_target(s.navigation, item.chat) } else { return }
-    if target.owner != item.workspace { return }
+enum NoticeDelivery { Skip, Clear, Post { title: str, sound: u64 }, Preview { sound: u64 } }
+
+fn notice_delivery(s: State, item: ChatNotice, window_focused: bool) -> NoticeDelivery {
+    if item.clear { return .Clear }
+    if !notices_allowed(s) { return .Skip }
+    let .Some(target) = current_notice(s, item.chat) else { return .Skip }
+    if target.owner != item.workspace { return .Skip }
+    if window_focused && s.pulse.active && viewing_notice_chat(s, item) { return .Skip }
+
     let p = s.settings.prefs
     let sound = if p.notice_sounds { notice_tone(p, item.action) } else { 0u64 }
-    if p.notice_banners {
-        let _ = SettingsHost.notice_post(key, std.bytes.of_str(target.title), if item.action { 1 } else { 0 }, sound)
-    } else if sound > 0 {
-        let _ = SettingsHost.notice_preview(sound)
+    if p.notice_banners { return .Post { title: target.title.clone(), sound } }
+    if sound > 0 { return .Preview { sound } }
+    .Skip
+}
+
+priv fn viewing_notice_chat(s: State, item: ChatNotice) -> bool {
+    if s.bots || item.chat.starts_with("bot:") || choosing_tab(s) { return false }
+    if s.reader.wanted != item.chat { return false }
+    let .Some(i) = s.workspace else { return false }
+    if i >= s.navigation.workspaces.len() { return false }
+    let w = s.navigation.workspaces[i]
+    if w.archived || w.id != item.workspace { return false }
+    let .Some(tab) = split_tab(w, Stop { tab: s.tab }) else { return false }
+    tab.kind == "chat" && !tab.unsupported && tab.id == item.chat
+}
+
+priv fn notify_chat(s: State, item: ChatNotice, window_focused: bool) needs { SettingsHost } {
+    let key = std.bytes.of_str(item.chat)
+    match notice_delivery(s, item, window_focused) {
+        .Skip => {}
+        .Clear => SettingsHost.notice_clear(key)
+        .Post { title, sound } => {
+            let _ = SettingsHost.notice_post(key, std.bytes.of_str(title), if item.action { 1 } else { 0 }, sound)
+        }
+        .Preview { sound } => { let _ = SettingsHost.notice_preview(sound) }
     }
 }
 
 fn notices_tick(mut s: State, mut scene: ui.Scene<Msg>, now: u64,
-    requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, host: u64) needs { SettingsHost } {
+    requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, host: u64) needs { SettingsHost, SystemAppearance } {
     if !std.os.macos() || s.demonstration { return }
     notification_settings_tick(mut s, now)
     if !s.settings.notices.queued.is_empty() {
         let queue = std.mem.replace(mut s.settings.notices.queued, [])
-        for item in queue { notify_chat(s, item) }
+        let window_focused = SystemAppearance.chat_focused(host) == 1
+        for item in queue { notify_chat(s, item, window_focused) }
     }
-    if !notices_enabled(s) { s.settings.notices.selected = .None; return }
+    if !notices_enabled(s) {
+        s.settings.notices.background = .None
+        s.settings.notices.pending_bot = .None
+        s.settings.notices.selected = .None
+        return
+    }
     if now < s.settings.notices.clicks { return }
     s.settings.notices.clicks = now + 300
+    if retry_bot_click(mut s, now) { SettingsHost.reopen(host) }
     if s.settings.notices.selected is .None {
         let buffer = std.buf.filled<u8>(1024, 0u8)
         let out = std.buf.slice_mut<u8>(mut buffer, 0, 1024)
         let count = SettingsHost.notice_click(mut out)
         if count == 0 || count > 1024 { return }
-        if !select_notice(mut s, std.bytes.to_str(out[0..count]) ?? "") { return }
+        if !offer_notice(mut s, std.bytes.to_str(out[0..count]) ?? "", now) { return }
         SettingsHost.reopen(host)
     }
     let key = take_notice(mut s, scene)
