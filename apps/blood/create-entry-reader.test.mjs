@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { hash } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { PassThrough, Readable } from "node:stream"
 import { describe, test } from "node:test"
@@ -14,7 +14,9 @@ const query = (path) => "?" + new URLSearchParams({ path })
 
 async function exchange(client, ...requests) {
   const input = Readable.from(
-    requests.map((request) => route + ":" + JSON.stringify(request) + "\n")
+    requests.map(
+      (request) => (request.id ? "@rename-entry" : route) + ":" + JSON.stringify(request) + "\n"
+    )
   )
   const outgoing = new PassThrough()
   const parts = []
@@ -105,8 +107,60 @@ describe(
       assert.equal(input.key, undefined)
       const [denied] = await exchange(client, { ...input, key: "forged" })
       assert.deepEqual(denied, { route, ok: false })
+      const [move] = await exchange(client, {
+        ticket: 2,
+        root: input.root,
+        parent: input.root,
+        id: "preview:1",
+        name: "Other",
+        key: "forged"
+      })
+      assert.deepEqual(move, { route: "@rename-entry", ok: false })
       assert.equal(existsSync(join(root, input.name)), false)
       assert.deepEqual(writes(), [])
+    })
+
+    test("the created item can be renamed twice without reloading or reusing old grants", async (t) => {
+      const { root, client, routes, input, writes } = await fixture(t)
+      const first = join(root, input.name)
+      const second = join(root, "Palette 🌿")
+      routes["POST /v1/fs/mkdir"] = () => {
+        mkdirSync(first)
+        writeFileSync(join(first, "draft"), "keep")
+        return { status: 201, body: { path: first } }
+      }
+      routes["POST /v1/fs/move"] = ({ from, to }) => {
+        if (![first, second].includes(from) || ![first, second].includes(to)) return { status: 400 }
+        renameSync(from, to)
+        return { status: 200, body: { path: to } }
+      }
+      const [created] = await exchange(client, input)
+      assert.ok(created.create_key)
+      assert.notEqual(created.create_key, input.key)
+      const rename = {
+        ticket: 2,
+        root: input.root,
+        parent: input.root,
+        id: created.entries[0].id,
+        name: "Palette 🌿",
+        key: created.create_key
+      }
+      const [moved, stale] = await exchange(client, rename, { ...rename, ticket: 3 })
+      assert.equal(moved.route, "@rename-entry")
+      assert.equal(moved.create_ticket, 2)
+      assert.equal(moved.create_status, "renamed")
+      assert.equal(moved.entries[0].title, rename.name)
+      assert.equal(stale.create_status, "changed")
+      const [back] = await exchange(client, {
+        ...rename,
+        ticket: 4,
+        id: moved.entries[0].id,
+        key: moved.create_key,
+        name: input.name
+      })
+      assert.equal(back.create_status, "renamed")
+      assert.equal(readFileSync(join(first, "draft"), "utf8"), "keep")
+      assert.deepEqual(writes(), ["POST /v1/fs/mkdir", "POST /v1/fs/move", "POST /v1/fs/move"])
     })
 
     test("a concurrent create surfaces a name conflict without retrying or replacing the other file", async (t) => {

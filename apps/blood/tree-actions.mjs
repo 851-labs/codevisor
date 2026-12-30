@@ -9,18 +9,21 @@ export function treeActions({ inspector, info, routes }, get, write, verifyTab) 
     return listing
   }
 
-  async function create(id) {
-    const route = "@create-entry"
+  async function edit(id) {
+    const rename = id.startsWith("@rename-entry:")
+    const route = rename ? "@rename-entry" : "@create-entry"
     const failure = { route, ok: false }
     if (!edits || Buffer.byteLength(id) > 8192 || !id.startsWith(route + ":")) return failure
     try {
       const input = JSON.parse(id.slice(route.length + 1))
-      const result = await edits.create(input)
+      const operation = rename ? edits.rename : edits.create
+      const result = await operation(input)
       return {
         route,
         ok: result.ok,
         create_ticket: result.ticket,
         create_status: result.status,
+        create_key: result.ok ? edits.grant(result) : undefined,
         entries: result.entry ? [result.entry] : []
       }
     } catch {
@@ -28,5 +31,5 @@ export function treeActions({ inspector, info, routes }, get, write, verifyTab) 
     }
   }
 
-  return { reply, create }
+  return { reply, edit }
 }

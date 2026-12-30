@@ -1,14 +1,20 @@
 import { hash, randomBytes } from "node:crypto"
-import { lstatSync, realpathSync } from "node:fs"
-import { dirname } from "node:path"
+import { lstatSync } from "node:fs"
+import { dirname, isAbsolute, resolve, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
 import { projectDetails } from "./details.mjs"
 import { validId } from "./records.mjs"
+import { entryIdentity, listedChildren, renameEntry } from "./rename-entry.mjs"
 import { workspaceFileOwner } from "./workspaces.mjs"
 
-const route = "@create-entry"
-const fields = ["ticket", "root", "parent", "key", "name", "folder"]
+const createEntry = {
+  route: "@create-entry",
+  status: "created",
+  fields: ["ticket", "root", "parent", "key", "name", "folder"],
+  valid: ({ folder }) => typeof folder === "boolean",
+  prepare: creation
+}
 const tree = /^tree:\d{1,4}$/
 const limit = 4096
 const maxNameBytes = 255
@@ -18,6 +24,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
   const offered = new Map()
   const dispatched = new Set()
   const active = new Set()
+  const receipts = new WeakMap()
 
   function offer(id, reply) {
     try {
@@ -28,9 +35,10 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
       const parent = inspector.creationParent(id, reply, routes)
       if (!parent || !current(parent)) return
 
+      const children = listedChildren(parent, reply.entries)
       const key = randomBytes(18).toString("base64url")
       reply.create_key = key
-      offered.set(id, { ...parent, key })
+      offered.set(id, { ...parent, key, children })
       if (offered.size > limit) offered.delete(offered.keys().next().value)
     } catch {}
   }
@@ -43,18 +51,23 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
     return parent.current()
   }
 
-  function owner(request, parent, path, navigation) {
+  function owner(request, parent, operation, navigation) {
     try {
       if (offered.get(request.parent) !== parent) return undefined
       const { source } = parent
-      const result = workspaceFileOwner({ info, verifyTab }, navigation, source, path)
+      const result = workspaceFileOwner(
+        { info, verifyTab },
+        navigation,
+        source,
+        operation.target.path
+      )
       const scope = inspector.owner(request.root, routes)
       if (!source.path) {
         scope.session = source.id
         scope.sessionCreated = source.createdAt
       }
       projectDetails(scope, navigation)
-      const identity = ownership(navigation, result, source, path)
+      const identity = ownership(navigation, result, source, operation.paths)
       if (!current(parent)) return undefined
       return identity
     } catch {
@@ -62,69 +75,109 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
     }
   }
 
-  async function create(input) {
+  async function edit(input, action) {
+    const { route } = action
     let ticket = 0
     const failure = (status) => ({ route, ticket, ok: false, status })
     try {
-      const request = readRequest(input)
+      const request = readRequest(input, action.fields)
       ticket = request.ticket
-      if (!validRequest(request) || dispatched.has(ticket)) return failure("blocked")
+      if (!validRequest(request) || !action.valid(request) || dispatched.has(ticket))
+        return failure("blocked")
       if (!validName(request.name)) return failure("invalid")
 
       const parent = offered.get(request.parent)
       if (!parent || parent.key !== request.key || parent.root !== request.root)
         return failure("changed")
-      const target = parent.target(request.name, request.folder)
-      if (!target) return failure("invalid")
+      const operation = action.prepare(parent, request)
+      if (operation.error) return failure(operation.error)
 
       const navigation = await get("navigation")
-      const before = owner(request, parent, target.path, navigation)
+      const before = owner(request, parent, operation, navigation)
       if (!before) return failure("changed")
-      if (active.has(target.path) || dispatched.has(ticket)) return failure("blocked")
-      if (lstatSync(target.path, { throwIfNoEntry: false })) return failure("conflict")
+      const busy = [...active].some((path) => overlaps(path, operation.paths))
+      if (dispatched.has(ticket) || busy) return failure("blocked")
+      if (operation.ready?.() === false) return failure("changed")
+      if (lstatSync(operation.target.path, { throwIfNoEntry: false })) return failure("conflict")
 
-      active.add(target.path)
+      for (const path of operation.paths) active.add(path)
       dispatched.add(ticket)
       if (dispatched.size > limit) dispatched.delete(dispatched.values().next().value)
       try {
-        return await publish(request, parent, target, before, failure)
+        const result = await publish(request, parent, operation, before)
+        if (result.error) return failure(result.error)
+        const receipt = { route, ticket, ok: true, entry: result.entry, status: action.status }
+        receipts.set(receipt, { parent, request, identity: result.identity })
+        return receipt
       } finally {
-        active.delete(target.path)
+        for (const path of operation.paths) active.delete(path)
       }
     } catch {
       return failure("blocked")
     }
   }
 
-  async function publish(request, parent, target, before, failure) {
-    const { path } = target
-    const operation = creation(path, request.folder)
+  async function publish(request, parent, operation, before) {
     let result
     try {
       result = await write("POST", operation.path, operation.body)
     } catch (error) {
-      return failure(writeFailure(error))
+      return { error: writeFailure(error, operation.path) }
     }
 
+    const uncertain = { error: "unconfirmed" }
     try {
-      const confirmed = operation.confirmed(result) && current(parent)
-      const created = confirmed && createdIdentity(path, request.folder)
-      const after = owner(request, parent, path, await get("navigation"))
-      if (!created || !isDeepStrictEqual(before, after)) return failure("unconfirmed")
-      if (!isDeepStrictEqual(created, createdIdentity(path, request.folder)))
-        return failure("unconfirmed")
-      const entry = target.entry()
-      if (!entry) return failure("unconfirmed")
-      return { route, ticket: request.ticket, ok: true, entry, status: "created" }
+      if (!operation.confirmed(result) || !current(parent)) return uncertain
+      const identity = operation.identity()
+      if (!identity) return uncertain
+      const after = owner(request, parent, operation, await get("navigation"))
+      if (!isDeepStrictEqual(before, after)) return uncertain
+      if (!isDeepStrictEqual(identity, operation.identity())) return uncertain
+      if (operation.move) {
+        const commit = operation.move()
+        if (!commit) return uncertain
+        commit()
+      }
+      const entry = operation.target.entry()
+      if (!entry) return uncertain
+      return { entry, identity }
     } catch {
-      return failure("unconfirmed")
+      return uncertain
     }
   }
 
-  return { offer, create }
+  return {
+    offer,
+    grant(result) {
+      const saved = receipts.get(result)
+      if (!saved) return undefined
+      receipts.delete(result)
+      const { parent, request, identity } = saved
+      if (parent !== offered.get(request.parent) || parent.key !== request.key || !current(parent))
+        return undefined
+      const { id, title } = result.entry
+      const next = listedChildren(parent, [result.entry]).byId.get(id)
+      if (!next || !isDeepStrictEqual(identity, next.identity)) return undefined
+      const { byId, names } = parent.children
+      if (request.id) {
+        names.delete(byId.get(request.id)?.name)
+        byId.delete(request.id)
+      }
+      names.add(title)
+      byId.set(id, next)
+      parent.key = randomBytes(18).toString("base64url")
+      return parent.key
+    },
+    async create(input) {
+      return edit(input, createEntry)
+    },
+    async rename(input) {
+      return edit(input, renameEntry)
+    }
+  }
 }
 
-function readRequest(input) {
+function readRequest(input, fields) {
   const prototype = Object.getPrototypeOf(input)
   if (prototype !== Object.prototype && prototype !== null) return { ticket: 0 }
   const values = Object.getOwnPropertyDescriptors(input)
@@ -143,8 +196,7 @@ function validRequest(input) {
     typeof input.parent === "string" &&
     tree.test(input.parent) &&
     typeof input.key === "string" &&
-    typeof input.name === "string" &&
-    typeof input.folder === "boolean"
+    typeof input.name === "string"
   )
 }
 
@@ -172,18 +224,41 @@ function validSource(info, source) {
   return source.id === "file:" + source.pane
 }
 
-function ownership(navigation, { workspace, checkout }, source, path) {
+function pathKey(path) {
+  if (process.platform === "darwin") return path.normalize("NFC").toLowerCase()
+  return path
+}
+
+function overlaps(root, paths) {
+  const key = pathKey(root)
+  return paths.some((path) => {
+    const other = pathKey(path)
+    return other === key || other.startsWith(key + sep) || key.startsWith(other + sep)
+  })
+}
+
+function nestedOwner(navigation, source, paths) {
+  const prefix = pathKey(source.root) + sep
+  function claims(row, path) {
+    if (row.serverId !== source.serverId || typeof path !== "string" || !isAbsolute(path))
+      return false
+    const root = resolve(path)
+    return pathKey(root).startsWith(prefix) && overlaps(root, paths)
+  }
+
+  return (
+    navigation.checkouts.some((row) => row.retiredAt == null && claims(row, row.path)) ||
+    navigation.workspaces.some((row) => row.isArchived !== true && claims(row, row.rootDirectory))
+  )
+}
+
+function ownership(navigation, { workspace, checkout }, source, paths) {
   const project = navigation.projects.find((row) => row.id === source.projectId)
   const pane = navigation.panes.find((row) => row.id === source.pane)
   const rows = [project, workspace, checkout, pane]
   if (!source.path) rows.push(navigation.sessions.find((row) => row.id === source.id))
   if (!rows.every((row) => activeOwner(row, source))) return undefined
-  if (
-    navigation.checkouts.some(
-      (row) => row.serverId === source.serverId && row.retiredAt == null && row.path === path
-    )
-  )
-    return undefined
+  if (nestedOwner(navigation, source, paths)) return undefined
   return {
     projectCreated: project.createdAt,
     worktreeId: checkout.worktreeId,
@@ -214,7 +289,19 @@ function activeOwner(row, source) {
   )
 }
 
-function creation(path, folder) {
+function creation(parent, { name, folder }) {
+  const target = parent.target(name, folder)
+  if (!target) return { error: "invalid" }
+  const { path } = target
+  return {
+    target,
+    paths: [path],
+    identity: () => entryIdentity(path, folder, folder ? undefined : 0n),
+    ...createOperation(path, folder)
+  }
+}
+
+function createOperation(path, folder) {
   if (folder) {
     return {
       path: "fs/mkdir",
@@ -253,17 +340,8 @@ function emptyDocument(reply, path) {
   )
 }
 
-function createdIdentity(path, folder) {
-  const item = lstatSync(path, { bigint: true, throwIfNoEntry: false })
-  if (!item) return undefined
-  if (folder) {
-    if (!item.isDirectory()) return undefined
-  } else if (!item.isFile() || item.nlink !== 1n || item.size !== 0n) return undefined
-  if (realpathSync.native(path) !== path) return undefined
-  return [item.dev, item.ino, item.birthtimeNs]
-}
-
-function writeFailure(error) {
+function writeFailure(error, path) {
+  if (path === "fs/move" && error?.status === 404) return "changed"
   if (error?.status === 409 || error?.code === "EEXIST") return "conflict"
   if (error?.status === 408) return "unconfirmed"
   if (error?.status >= 400 && error.status < 500) return "blocked"

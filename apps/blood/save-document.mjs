@@ -241,5 +241,5 @@ export function workspaceDocuments({ info, record, read, signal, verifyTab, link
       active.delete(key)
     }
   }
-  return { observe, saveDocument }
+  return { observe, saveDocument, forget: (id) => opened.delete(id) }
 }

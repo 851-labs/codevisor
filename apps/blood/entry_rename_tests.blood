@@ -1,0 +1,129 @@
+namespace codevisor
+
+priv fn rename_files() -> State {
+    let s = inspecting()
+    let entries: Vec<Tab> = [
+        Tab { id: "tree:2", kind: "folder", title: "Sources" },
+        Tab { id: "preview:3", kind: "file", title: "小花.green.md", format: "md" }
+    ]
+    s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, create_key: "grant", entries: move entries })
+    finish_files(mut s.files_panel)
+    select_file(mut s.files_panel.selection, "preview:3")
+    move s
+}
+
+priv fn test_entry_rename_dialog(mut s: State) {
+    let target = rename_entry_target(s, false)
+    let _ = on(mut s, .Entry { action: .Rename { target: move target } }, ui.Cmds.new<Msg>())
+}
+
+test "entry rename via Return selects the file stem at Unicode boundaries and Escape preserves the selection" {
+    let s = rename_files()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let row = tree_port("tree:1", false).child("preview:3")
+    scene.input_with(mut s, .Focus { id: row }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.menu == .NewEntry && scene.focused() == entry_field()
+    assert s.entry_editor.input.selected() == "小花.green" && !entry_allowed(s)
+    scene.input_with(mut s, .Commit { text: "Garden" }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.entry_editor.input.value == "Garden.md" && entry_allowed(s)
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.focused() == row && s.menu == .Closed && !entry_queued(s)
+    assert s.files_panel.rows[1].tab.title == "小花.green.md"
+}
+
+test "entry rename ignores multi selection, stale clicks, and read only browsing" {
+    let s = rename_files()
+    let target = rename_entry_target(s, false)
+    select_all_files(mut s.files_panel.selection, s.files_panel.rows)
+    assert !entry_ready(s, true)
+    select_file(mut s.files_panel.selection, "tree:2")
+    let cmds = ui.Cmds.new<Msg>()
+    begin_entry_rename(mut s, move target, mut cmds)
+    assert s.menu == .Closed
+    s.navigation.connection = "read-only"
+    test_entry_rename_dialog(mut s)
+    assert s.menu == .Closed && !entry_ready(s, true)
+}
+
+test "entry rename sends once to the direct parent and adopts the rotated grant on matching receipt" {
+    let s = rename_files()
+    s.files_panel.rows[0].expanded = true
+    s.files_panel.rows[0].create_key = "nested"
+    s.files_panel.rows[1].depth = 1
+    test_entry_rename_dialog(mut s)
+    s.entry_editor.input.set("New.md")
+    let cmds = ui.Cmds.new<Msg>()
+    entry_action(mut s, .Create, mut cmds)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    entry_tick(mut s, requests, replies, false, mut cmds)
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    assert line.starts_with("@rename-entry:")
+    let .Ok(input) = try std.json.decode<RenameEntryRequest>(line[14..line.len()]) else { assert false; return }
+    assert input.root == "tree:1" && input.parent == "tree:2" && input.key == "nested"
+    assert input.ticket == 1 && input.id == "preview:3" && input.name == "New.md"
+    entry_action(mut s, .Create, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    let tab = Tab { id: input.id.clone(), kind: "file", title: "New.md", format: "md" }
+    assert replies.try_send(Reply {
+        route: "@rename-entry", ok: true, create_ticket: input.ticket, entries: [move tab]
+        create_status: "renamed", create_key: "fresh"
+    }) is .Ok
+    entry_tick(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && !entry_queued(s)
+    assert s.files_panel.rows.len() == 2 && s.files_panel.rows[1].tab.title == "New.md"
+    assert s.files_panel.rows[0].create_key == "fresh" && s.files_panel.create_key == "grant"
+    assert s.files_panel.selection.cursor == input.id
+}
+
+test "entry rename of an open editor preserves the draft, selection and undo through the next read" {
+    let s = rename_files()
+    pick_entry(mut s, 1, "preview:3", false)
+    let reply = versioned_reply("draft")
+    reply.route = "preview:3"
+    reply.document_save = true
+    s.reader.reply = .Some(reply.clone())
+    accept_source(mut s)
+    edit_source(mut s, "edited ")
+    test_entry_rename_dialog(mut s)
+    s.entry_editor.input.set("New.png")
+    assert !entry_allowed(s)
+    s.entry_editor.input.set("New.md")
+    assert entry_allowed(s)
+    let tab = Tab { id: "preview:3", kind: "file", title: "New.md", format: "md" }
+    let cmds = ui.Cmds.new<Msg>()
+    assert renamed_entry(mut s, tab, mut cmds)
+    assert s.navigation.workspaces[0].tabs[1].title == "New.md"
+    assert s.reader.wanted == "preview:3" && s.reader.reply is .None
+    assert !s.sources.docs[0].can_save && s.sources.docs[0].name == "New.md"
+    s.reader.reply = .Some(move reply)
+    accept_source(mut s)
+    assert source_text(s, "draft") == "edited draft" && s.sources.docs[0].can_save
+    assert s.sources.docs[0].buffer.selection.caret == 7 && s.sources.docs[0].buffer.doc.undo_len() == 1
+}
+
+test "entry rename uses the folder parent, reopens a renamed branch and rejects foreign receipts" {
+    let s = rename_files()
+    s.files_panel.rows[0].expanded = true
+    s.files_panel.rows[1].depth = 1
+    select_file(mut s.files_panel.selection, "tree:2")
+    test_entry_rename_dialog(mut s)
+    assert s.entry_editor.target.parent == "tree:1" && s.entry_editor.input.selected() == "Sources"
+    s.entry_editor.input.set("Code")
+    let cmds = ui.Cmds.new<Msg>()
+    let item = Tab { id: "tree:99", kind: "folder", title: "Code" }
+    assert !renamed_entry(mut s, item, mut cmds)
+    assert s.files_panel.rows.len() == 2
+    item.id = "tree:2"
+    assert renamed_entry(mut s, item, mut cmds)
+    assert s.files_panel.rows.len() == 1 && s.files_panel.read.wanted == item.id
+    assert s.files_panel.rows[0].tab.title == "Code" && s.files_panel.selection.cursor == item.id
+}

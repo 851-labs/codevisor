@@ -1,0 +1,117 @@
+namespace codevisor
+
+@derive(std.Json) struct RenameEntryRequest {
+    ticket: u64
+    root: str
+    parent: str
+    key: str
+    id: str
+    name: str
+}
+
+fn rename_row(p: FilesPanel) -> Option<u64> {
+    if p.selection.selected.len() != 1 || !file_selected(p.selection, p.selection.cursor) { return .None }
+    for i in 0..p.rows.len() {
+        let row = p.rows[i].tab
+        if row.id != p.selection.cursor || row.title.is_empty() { continue }
+        if row.kind == "folder" && row.id.starts_with("tree:") && row.id != p.root { return .Some(i) }
+        if row.kind == "file" && row.id.starts_with("preview:") { return .Some(i) }
+    }
+    .None
+}
+
+priv fn stem_length(name: str) -> u64 {
+    let i = name.len()
+    while i > 1 {
+        i -= 1
+        if name.byte(i) == 46u8 { return i }
+    }
+    name.len()
+}
+
+fn changing_dirty_extension(s: State, name: str) -> bool {
+    let editor = s.entry_editor
+    if editor.target.item.is_empty() || editor.folder { return false }
+    let original = editor.target.original
+    if original[stem_length(original)..original.len()] == name[stem_length(name)..name.len()] { return false }
+    let .Some(w) = s.workspace else { return true }
+    for doc in s.sources.docs {
+        if doc.changed && doc.uses(s.navigation.workspaces[w].id, editor.target.item) { return true }
+    }
+    false
+}
+
+fn begin_entry_rename(mut s: State, move target: EntryTarget, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || entry_queued(s) || !entry_ready(s, true) || target != rename_entry_target(s, target.compact) { return }
+    let .Some(i) = rename_row(s.files_panel) else { return }
+    let folder = s.files_panel.rows[i].tab.kind == "folder"
+    let input = ui.TextField {}
+    input.set(target.original)
+    input.select(0, if folder { target.original.len() } else { stem_length(target.original) })
+    s.entry_editor = EntryEditor { target: move target, folder, input: move input }
+    s.menu = .NewEntry
+    focus_edit(mut cmds, entry_field())
+}
+
+fn entry_rename_line(request: EntryRequest, id: str) -> str {
+    let rename = RenameEntryRequest {
+        ticket: request.ticket, root: request.root.clone(), parent: request.parent.clone()
+        key: request.key.clone(), id: id.clone(), name: request.name.clone()
+    }
+    "@rename-entry:${std.json.encode<RenameEntryRequest>(rename)}"
+}
+
+priv fn refresh_renamed(mut s: State, w: u64, tab: Tab, root: str) {
+    let folder = tab.kind == "folder"
+    for j in 0..s.navigation.workspaces[w].tabs.len() {
+        let open = s.navigation.workspaces[w].tabs[j]
+        if open.folder != root || open.kind != "file" || open.id != tab.id { continue }
+        let current = tab.clone()
+        current.folder = root.clone()
+        current.temporary = open.temporary
+        current.preview = open.preview && (current.format == "md" || current.format == "mdx" || current.format == "markdown")
+        current.previous = open.previous.clone()
+        current.return_to = open.return_to.clone()
+        s.navigation.workspaces[w].tabs[j] = move current
+    }
+    for i in 0..s.sources.docs.len() {
+        let doc = s.sources.docs[i]
+        if doc.folder != root || doc.workspace != s.navigation.workspaces[w].id { continue }
+        if !folder && doc.uses(s.navigation.workspaces[w].id, tab.id) {
+            s.sources.docs[i].name = tab.title.clone()
+            s.sources.docs[i].syntax = SourceSyntax {}
+            s.sources.docs[i].can_save = false
+        }
+    }
+    if s.reader.wanted == tab.id || (folder && s.reader.wanted.starts_with("preview:")) {
+        request(mut s)
+    } else if s.split is .Some(pair) && (pair.peer.wanted == tab.id || (folder && pair.peer.wanted.starts_with("preview:"))) {
+        leave_split(mut s)
+        reopen_split(mut s)
+    }
+}
+
+fn renamed_entry(mut s: State, tab: Tab, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(w) = s.workspace else { return false }
+    let .Some(i) = rename_row(s.files_panel) else { return false }
+    let target = s.entry_editor.target.clone()
+    if tab.id != target.item || tab.kind != s.files_panel.rows[i].tab.kind ||
+       tab.title != std.text.trim(s.entry_editor.input.value) || !tab.folder.is_empty() { return false }
+    let depth = s.files_panel.rows[i].depth
+    let expand = s.files_panel.rows[i].expanded
+    let end = i + 1
+    while end < s.files_panel.rows.len() && s.files_panel.rows[end].depth > depth { end += 1 }
+    let rows = Vec.new<FileRow>()
+    for j in 0..i { rows.push(s.files_panel.rows[j].clone()) }
+    rows.push(FileRow { tab: tab.clone(), depth })
+    for j in end..s.files_panel.rows.len() { rows.push(s.files_panel.rows[j].clone()) }
+    s.files_panel.rows = move rows
+    s.files_panel.motion.closing = []
+    s.entry_editor = EntryEditor {}
+    s.menu = .Closed
+    refresh_renamed(mut s, w, tab, target.root)
+    if expand { want(mut s.files_panel, tab.id) }
+    select_file(mut s.files_panel.selection, tab.id)
+    focus_file(mut s.files_panel, tree_port(target.root, target.compact), mut cmds)
+    true
+}

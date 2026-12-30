@@ -2,6 +2,7 @@ namespace codevisor
 
 enum EntryAction {
     Begin { target: EntryTarget, folder: bool }
+    Rename { target: EntryTarget }
     Refresh { root: str, generation: u64 }
     Edit { change: ui.FieldChange }
     Create
@@ -10,6 +11,8 @@ enum EntryAction {
 @derive(Eq) struct EntryTarget {
     root: str = ""
     parent: str = ""
+    item: str = ""
+    original: str = ""
     generation: u64 = 0
     compact: bool = false
 }
@@ -46,13 +49,13 @@ fn entry_visible(s: State) -> bool {
     active_section(p) == .Files && p.root.starts_with("tree:") && !p.create_key.is_empty()
 }
 
-priv fn entry_parent(p: FilesPanel) -> view str from { p } {
+priv fn entry_parent(p: FilesPanel, renaming: bool = false) -> view str from { p } {
     if p.selection.selected.len() > 1 { return "" }
     if p.selection.selected.is_empty() { return p.root }
     for i in 0..p.rows.len() {
         let row = p.rows[i]
         if row.tab.id != p.selection.cursor || !file_selected(p.selection, row.tab.id) { continue }
-        if row.tab.kind == "folder" { return row.tab.id }
+        if !renaming && row.tab.kind == "folder" { return row.tab.id }
         if row.depth == 0 { return p.root }
         let j = i
         while j > 0 {
@@ -66,6 +69,15 @@ priv fn entry_parent(p: FilesPanel) -> view str from { p } {
     ""
 }
 
+fn rename_entry_target(s: State, compact: bool) -> EntryTarget {
+    let .Some(i) = rename_row(s.files_panel) else { return EntryTarget {} }
+    let tab = s.files_panel.rows[i].tab
+    EntryTarget {
+        root: s.files_panel.root.clone(), parent: entry_parent(s.files_panel, true).to_owned()
+        item: tab.id.clone(), original: tab.title.clone(), generation: s.generation, compact
+    }
+}
+
 fn entry_target(s: State, compact: bool) -> EntryTarget {
     EntryTarget {
         root: s.files_panel.root.clone(), parent: entry_parent(s.files_panel).to_owned()
@@ -73,9 +85,13 @@ fn entry_target(s: State, compact: bool) -> EntryTarget {
     }
 }
 
-fn entry_ready(s: State) -> bool {
+fn entry_ready(s: State, renaming: bool = false) -> bool {
     let p = s.files_panel
-    entry_visible(s) && !p.failed && !p.read.pending && p.read.wanted.is_empty() &&
+    if !entry_visible(s) || p.failed || p.read.pending || !p.read.wanted.is_empty() { return false }
+    if renaming {
+        if rename_row(p) is .None || s.sources.save is .Some { return false }
+        return !entry_key(p, entry_parent(p, true)).is_empty()
+    }
     p.rows.len() < INSPECTOR_ROW_LIMIT && !entry_parent(p).is_empty()
 }
 
@@ -89,8 +105,9 @@ priv fn entry_key(p: FilesPanel, parent: str) -> view str from { p } {
 
 fn entry_current(s: State) -> bool {
     let target = s.entry_editor.target
-    s.menu == .NewEntry && entry_visible(s) && target.generation == s.generation &&
-    target.root == s.files_panel.root && target.parent == entry_parent(s.files_panel) && !target.parent.is_empty()
+    if s.menu != .NewEntry || !entry_visible(s) || target.parent.is_empty() { return false }
+    if !target.item.is_empty() { return target == rename_entry_target(s, target.compact) }
+    target == entry_target(s, target.compact)
 }
 
 fn valid_entry_name(value: str) -> bool {
@@ -104,8 +121,11 @@ fn valid_entry_name(value: str) -> bool {
 
 fn entry_allowed(s: State) -> bool {
     let editor = s.entry_editor
-    if !entry_current(s) || !entry_ready(s) || !editor.status.is_empty() || !editor.input.marked_line.is_empty() { return false }
-    !entry_key(s.files_panel, editor.target.parent).is_empty() && valid_entry_name(std.text.trim(editor.input.value))
+    if !entry_current(s) || !entry_ready(s, !editor.target.item.is_empty()) || !editor.status.is_empty() ||
+       !editor.input.marked_line.is_empty() { return false }
+    let name = std.text.trim(editor.input.value)
+    !entry_key(s.files_panel, editor.target.parent).is_empty() && valid_entry_name(name) &&
+    name != editor.target.original && !changing_dirty_extension(s, name)
 }
 
 fn entry_action(mut s: State, move action: EntryAction, mut cmds: ui.Cmds<Msg>) {
@@ -118,6 +138,7 @@ fn entry_action(mut s: State, move action: EntryAction, mut cmds: ui.Cmds<Msg>) 
             s.menu = .NewEntry
             cmds.focus(entry_field())
         }
+        .Rename { target } => begin_entry_rename(mut s, move target, mut cmds)
         .Refresh { root, generation } => {
             if s.menu != .Closed || s.generation != generation || s.files_panel.root != root { return }
             reload_files(mut s.files_panel)
@@ -154,7 +175,8 @@ fn dismiss_entry(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !same { return }
     if refresh { reload_files(mut s.files_panel) }
     let port = tree_port(target.root, target.compact)
-    cmds.focus(port.child(if refresh || target.parent == target.root { "blank" } else { target.parent }))
+    if !refresh && !target.item.is_empty() { cmds.focus(port.child(target.item)) }
+    else { cmds.focus(port.child(if refresh || target.parent == target.root { "blank" } else { target.parent })) }
 }
 
 priv fn entry_matches(s: State, request: EntryRequest) -> bool {
@@ -178,8 +200,10 @@ priv fn entry_failed(mut s: State, status: str, mut cmds: ui.Cmds<Msg>) {
 fn entry_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
     if s.entry_editor.phase == .Queued {
         if s.entry_editor.request is .Some(request) && entry_matches(s, request) {
-            let payload = std.json.encode<EntryRequest>(request)
-            if requests.try_send("@create-entry:${payload}") is .Ok {
+            let item = s.entry_editor.target.item
+            let line = if item.is_empty() { "@create-entry:${std.json.encode<EntryRequest>(request)}" }
+                else { entry_rename_line(request, item) }
+            if requests.try_send(move line) is .Ok {
                 s.entry_editor.phase = .Saving
                 cmds.after(std.time.millis(32), .Poll)
                 return
@@ -192,16 +216,35 @@ fn entry_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             return
         }
         s.pulse.due = 0
+        let rename = !s.entry_editor.target.item.is_empty()
+        let route = if rename { "@rename-entry" } else { "@create-entry" }
         if s.entry_editor.request is .Some(request) && entry_matches(s, request) &&
-            reply.route == "@create-entry" && reply.create_ticket == request.ticket {
+            reply.route == route && reply.create_ticket == request.ticket {
             if !reply.ok && !reply.create_status.is_empty() {
                 entry_failed(mut s, reply.create_status, mut cmds)
                 return
             }
-            if reply.ok && reply.create_status == "created" && reply.entries.len() == 1 &&
-                created_entry(mut s, reply.entries[0], mut cmds) { return }
+            if reply.ok && reply.entries.len() == 1 {
+                let parent = request.parent.clone()
+                let applied = if rename {
+                    reply.create_status == "renamed" && renamed_entry(mut s, reply.entries[0], mut cmds)
+                } else {
+                    reply.create_status == "created" && created_entry(mut s, reply.entries[0], mut cmds)
+                }
+                if applied {
+                    if !reply.create_key.is_empty() { replace_entry_key(mut s.files_panel, parent, reply.create_key) }
+                    return
+                }
+            }
         }
         entry_failed(mut s, "unconfirmed", mut cmds)
+    }
+}
+
+priv fn replace_entry_key(mut p: FilesPanel, parent: str, key: str) {
+    if parent == p.root { p.create_key = key.clone(); return }
+    for i in 0..p.rows.len() {
+        if p.rows[i].tab.id == parent { p.rows[i].create_key = key.clone(); return }
     }
 }
 

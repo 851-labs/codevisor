@@ -93,7 +93,7 @@ async function openClient(
         verifyTab
       })
     : undefined
-  const inspector = new Inspector(view.workspaces, routes, documents?.observe)
+  const inspector = new Inspector(view.workspaces, routes, documents?.observe, documents?.forget)
   if (frame?.["open-image"]) installImageTab(frame, inspector, view.workspaces, routes)
   const images = inspectorImages({
     inspector,
@@ -363,7 +363,7 @@ async function openClient(
       if (!expected) throw new Error("Archived tab unavailable")
       return readArchive(expected, after, checkedRead)
     }
-    if (id.startsWith("@create-entry:")) return tree.create(id)
+    if (id.startsWith("@create-entry:") || id.startsWith("@rename-entry:")) return tree.edit(id)
     if (terminal && id.startsWith("@terminal")) return terminal(id)
     if (changes && id.startsWith("review:")) return changes(id)
     if (id === "@bot-choices") return bots.choices()
