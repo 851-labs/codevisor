@@ -80,7 +80,11 @@ function canonicalPutTarget(input, url, prefix) {
   const route = url.pathname.slice("/v1/".length)
   const pane =
     /^workspaces\/[a-zA-Z0-9_-]{1,128}\/panes\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
-  if (input === prefix + route && (settingsPutPath(route) || pane.test(route))) return true
+  if (
+    input === prefix + route &&
+    (route === "sync/bot-sections" || settingsPutPath(route) || pane.test(route))
+  )
+    return true
   const path = url.searchParams.get("path")
   if (!path?.startsWith("/")) return false
 

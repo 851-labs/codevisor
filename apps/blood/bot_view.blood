@@ -104,7 +104,7 @@ priv struct BotTools {
 
 priv fn bot_tools(s: State, viewport: f32) -> BotTools {
     let connection = connection_caption(s)
-    let failed = s.directory.phase == .Failed || (s.reader.reply is .Some(reply) && !reply.ok)
+    let failed = s.directory.section_error || s.directory.phase == .Failed || (s.reader.reply is .Some(reply) && !reply.ok)
     let refresh = failed && can_refresh_bots(s)
     let edit = !refresh && can_edit_bot(s)
     let panel_gap: f32 = if refresh || edit || connection.is_empty() { 11.0 } else { 6.0 }

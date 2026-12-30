@@ -1,0 +1,118 @@
+namespace codevisor
+
+priv fn section_bots() -> State {
+    let s = slim_test_state()
+    s.navigation.connection = "interactive"
+    s.navigation.bot_edit = true
+    s.directory.identity = "garden"
+    s.directory.images.dirty = false
+    s.drafts[0].field.insert("Draft for Garden")
+    let rows = Vec.new<SectionRow>()
+    for i in 0..s.directory.rows.len() {
+        let row = s.directory.rows[i]
+        rows.push(SectionRow { id: row.id.clone(), section: row.section.clone() })
+        s.directory.images.figures.push(ui.ImageId { raw: (i + 1).to_u32() })
+    }
+    s.directory.layout = .Some(SectionLayout {
+        revision: "initial", rows: move rows
+        sections: [SidebarSection { key: "desk", title: "Work" }, SidebarSection { key: "book", title: "Reading" }]
+    })
+    move s
+}
+
+priv fn group_root() -> BotMenu {
+    BotMenu { x: 10.0, y: 50.0, list: "garden", id: "b", generation: section_bots().generation }
+}
+
+priv fn reading_reply(s: State) -> Reply {
+    let .Some(data) = s.directory.layout else { return Reply { ok: false, route: "" } }
+    let layout = data.clone()
+    layout.revision = "next"
+    layout.rows[1].section = "book"
+    layout.rows.swap(1, 2)
+    Reply { ok: true, route: "@bot-form", bot_list: "garden", key: "book", layout: .Some(move layout) }
+}
+
+test "bot menu offers saved and empty sections with only the current section checked" {
+    let s = section_bots()
+    let root = group_root()
+    let choices = bot_menu_choices(s, root)
+    assert choices.len() == 8 && choices[2] == .Move && choices[3] == .Archive
+    assert choices[4] is .Ungroup { checked: false }
+    assert choices[5] is .Group { index: 0, checked: true }
+    assert choices[6] is .Group { index: 1, checked: false } && choices[7] == .NewGroup
+    let menu = native_bot_menu(choices, s.directory.layout)
+    assert menu.contains("Move to Section") && menu.contains("No Section") && menu.contains("Reading") && menu.contains("New Section…")
+    let cmds = ui.Cmds.new<Msg>()
+    select_bot_choice(mut s, root, 5, mut cmds)
+    assert s.menu == .Closed && s.section.write is .None && s.directory.selected == "a"
+    select_bot_choice(mut s, root, 4, mut cmds)
+    assert s.section.write is .Some(w) && w.key.is_empty() && w.action == "assign" && s.section.bot == "b"
+}
+
+test "bot section move preserves the current draft and permutes existing mascot textures by identity" {
+    let s = section_bots()
+    s.directory.collapsed.push("book")
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    select_bot_choice(mut s, group_root(), 6, mut cmds)
+    assert s.section.write is .Some(w) && w.key == "book"
+    read_views(mut s, requests, replies, false, mut cmds)
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    assert line.starts_with("@bot-form:") && line.contains("initial") && line.contains("garden") && line.contains("book")
+    assert s.directory.rows[1].id == "b" && s.section.phase == .Saving
+    assert replies.try_send(reading_reply(s)) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !s.directory.section_error && s.menu == .Closed && s.section.write is .None
+    assert s.directory.rows[1].id == "c" && s.directory.rows[1].heading == "Work"
+    assert s.directory.rows[2].id == "b" && s.directory.rows[2].heading == "Reading"
+    assert s.directory.rows[3].heading == "Archived" && bot_expanded(s.directory, "book")
+    assert !s.directory.images.dirty && s.directory.images.figure(1).raw == 3u32 && s.directory.images.figure(2).raw == 2u32
+    assert s.directory.selected == "a" && s.reader.wanted == "bot:a" && s.reader.reply is .Some(page) && page.ticket == "ticket"
+    assert s.drafts[0].field.value() == "Draft for Garden" && requests.try_recv() is .Err
+}
+
+test "new bot section trims the name and honors cancel and marked text" {
+    let s = section_bots()
+    let cmds = ui.Cmds.new<Msg>()
+    select_bot_choice(mut s, group_root(), 7, mut cmds)
+    assert s.section.prompt && s.menu == .SidebarOptions && !section_name_valid(s)
+    s.section.input.set("  New ideas  ")
+    s.section.input.marked_line = "序"
+    assert !section_name_valid(s)
+    s.section.input.marked_line = ""
+    assert section_name_valid(s)
+    dismiss_sidebar_menu(mut s, mut cmds)
+    assert s.menu == .Closed && s.section.write is .None
+    select_bot_choice(mut s, group_root(), 7, mut cmds)
+    let serial = s.section.serial
+    s.section.input.set("  New ideas  ")
+    sidebar_action(mut s, .SaveName { serial }, mut cmds)
+    assert s.section.write is .Some(w) && w.title == "New ideas" && w.action == "create"
+}
+
+test "bot section moves ignore lost receipts, changed grouping, repeated rows and obsolete rosters" {
+    for fault in 0..7 {
+        let s = section_bots()
+        let cmds = ui.Cmds.new<Msg>()
+        select_bot_choice(mut s, group_root(), 6, mut cmds)
+        let reply = reading_reply(s)
+        if fault == 0 { reply.ok = false }
+        if fault == 1 { reply.bot_list = "other" }
+        if fault == 2 { s.navigation.connection = "read-only" }
+        if fault == 3 { s.generation += 1 }
+        if reply.layout is .Some(data) {
+            let changed = data.clone()
+            if fault == 4 { changed.rows[2].section = "" }
+            if fault == 5 { changed.rows[2] = changed.rows[1].clone() }
+            if fault == 6 { changed.sections[1].title = "Other" }
+            reply.layout = .Some(move changed)
+        }
+        let .Some(change) = s.section.write.clone() else { assert false; return }
+        assert !apply_bot_section(mut s, change, reply)
+        assert s.directory.rows[1].id == "b" && s.directory.images.figure(1).raw == 2u32
+    }
+}

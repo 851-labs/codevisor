@@ -8,6 +8,7 @@ import { botMarks } from "./bot-marks.mjs"
 import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
 import { botReadHandler, offerBotRead } from "./bot-read.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
+import { botSections } from "./bot-sections.mjs"
 import { readThread } from "./bot-thread.mjs"
 import { galleryPage } from "./gallery.mjs"
 import { verifiedDetails } from "./info-panel.mjs"
@@ -28,6 +29,10 @@ export function botDirectory(info, get, delivery, readPost) {
   let choiceGeneration = 0
   let offer
 
+  const groups = botSections(
+    () => list(true),
+    () => roster
+  )
   const marks = botMarks(readPost, verifyEditor, (editor) => {
     const key = roster
     revision++
@@ -65,7 +70,7 @@ export function botDirectory(info, get, delivery, readPost) {
     )
       throw new Error("Invalid bot list")
     const directory = projectBots(info, navigation, bots, sections)
-    return { ...directory, bots, navigation }
+    return { ...directory, bots, navigation, sections }
   }
 
   async function load() {
@@ -140,6 +145,7 @@ export function botDirectory(info, get, delivery, readPost) {
     routes = next.routes
     roster = randomUUID()
     next.reply.bot_list = roster
+    if (readPost) next.reply.layout = groups.offer(roster, next)
     marks.project(next.reply.bots, editors, next.navigation, true)
     rosterDesigns = next.designs
     currentHome = undefined
@@ -422,6 +428,7 @@ export function botDirectory(info, get, delivery, readPost) {
     earlier,
     idleHome,
     editTarget,
+    section: readPost ? groups.change : undefined,
     read: receipt ? read : undefined
   }
 }
@@ -435,6 +442,8 @@ async function prepareDirectory(directory, expected) {
     .map(({ id, name, symbol }) => ({ id, name, symbol, mascot: icons.get(id) }))
   return {
     routes: directory.routes,
+    sections: directory.sections,
+    rows: directory.rows,
     navigation: directory.navigation,
     designs,
     reply: { ok: true, bots: directory.rows, ...art }

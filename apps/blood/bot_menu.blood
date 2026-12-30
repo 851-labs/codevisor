@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum BotChoice { Edit, Fork, Archive, Restore, Read, Unread }
+@derive(Copy, Eq) enum BotChoice { Edit, Fork, Archive, Restore, Read, Unread, Move, Ungroup { checked: bool }, Group { index: u64, checked: bool }, NewGroup }
 
 struct BotMenu {
     x: f32
@@ -28,8 +28,15 @@ fn bot_menu_choices(s: State, menu: BotMenu) -> Vec<BotChoice> {
     let .Some(i) = bot_index(s.directory, menu.id) else { return [] }
     if !bot_visible(s.directory, i) { return [] }
     if s.directory.rows[i].archived { return [.Restore] }
-    if bot_mark_choice(s, s.directory.rows[i]) is .Some(mark) { return [mark, .Edit, .Fork, .Archive] }
-    [.Edit, .Fork, .Archive]
+    let choices = Vec.new<BotChoice>()
+    if bot_mark_choice(s, s.directory.rows[i]) is .Some(mark) { choices.push(mark) }
+    choices.push(.Edit)
+    choices.push(.Fork)
+    let groups = bot_group_choices(s, i)
+    if !groups.is_empty() { choices.push(.Move) }
+    choices.push(.Archive)
+    for group in groups { choices.push(group) }
+    move choices
 }
 
 fn select_bot_choice(mut s: State, menu: BotMenu, index: u64, mut cmds: ui.Cmds<Msg>) {
@@ -40,6 +47,7 @@ fn select_bot_choice(mut s: State, menu: BotMenu, index: u64, mut cmds: ui.Cmds<
         mark_bot(mut s, i, choices[index])
         return
     }
+    if handle_bot_group(mut s, i, choices[index], mut cmds) { return }
     choose_bot_home(mut s, i)
     s.directory.intent = .Some(BotIntent {
         generation: s.generation, list: menu.list.clone(), id: menu.id.clone(), choice: choices[index]
@@ -71,11 +79,11 @@ fn finish_bot_choice(mut s: State, mut cmds: ui.Cmds<Msg>) {
 fn present_bot_menu(mut s: State, mut scene: ui.Scene<Msg>, host: u64, scale: f32,
     requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) needs { SettingsHost } {
     let .Some(menu) = std.mem.replace(mut s.directory.context, .None) else { return }
-    let data = native_bot_menu(bot_menu_choices(s, menu))
+    let data = native_bot_menu(bot_menu_choices(s, menu), s.directory.layout)
     if data.is_empty() { return }
     let selection = SettingsHost.sidebar(host, menu.x * scale, menu.y * scale, std.bytes.of_str(data))
     if selection > 0 { scene.input_with(mut s, .Cancel, draw, on) }
-    if selection < 2 { return }
+    if selection < 2 || data != native_bot_menu(bot_menu_choices(s, menu), s.directory.layout) { return }
     ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
         select_bot_choice(mut state, menu, selection - 2, mut cmds)
         read_views(mut state, requests, replies, false, mut cmds)

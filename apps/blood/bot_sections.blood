@@ -1,0 +1,128 @@
+namespace codevisor
+
+@derive(std.Json) struct BotSectionFields {
+    id: str
+    revision: str
+    action: str
+    key: str
+    title: str
+}
+
+@derive(std.Json) struct BotSectionRequest {
+    op: str
+    key: str
+    request: BotSectionFields
+}
+
+priv fn available_bot_sections(s: State, i: u64) -> bool {
+    if s.navigation.connection != "interactive" || !s.bots || s.demonstration ||
+        !s.navigation.bot_edit || !can_open_bot_form(s) || s.directory.phase != .Ready ||
+        s.directory.identity.is_empty() || i >= s.directory.rows.len() || s.directory.rows[i].archived { return false }
+    let .Some(layout) = s.directory.layout else { return false }
+    if layout.revision.is_empty() || layout.sections.len() > 128 || layout.rows.len() != s.directory.rows.len() { return false }
+    let row = s.directory.rows[i]
+    if layout.rows[i].id != row.id || layout.rows[i].section != row.section { return false }
+    row.section.is_empty() || custom_index(layout.sections, row.section) is .Some
+}
+
+fn bot_group_choices(s: State, i: u64) -> Vec<BotChoice> {
+    if !available_bot_sections(s, i) || s.section.write is .Some { return [] }
+    let .Some(layout) = s.directory.layout else { return [] }
+    let key = s.directory.rows[i].section
+    let choices = Vec.new<BotChoice>()
+    choices.push(.Ungroup { checked: key.is_empty() })
+    for j in 0..layout.sections.len() {
+        choices.push(.Group { index: j, checked: layout.sections[j].key == key })
+    }
+    if layout.sections.len() < 128 { choices.push(.NewGroup) }
+    move choices
+}
+
+fn current_bot_section(s: State) -> bool {
+    if s.menu != .SidebarOptions || s.section.generation != s.generation || s.section.roster != s.directory.identity {
+        return false
+    }
+    let .Some(i) = bot_index(s.directory, s.section.bot) else { return false }
+    available_bot_sections(s, i) && s.directory.layout is .Some(data) && data.revision == s.section.revision
+}
+
+fn handle_bot_group(mut s: State, i: u64, choice: BotChoice, mut cmds: ui.Cmds<Msg>) -> bool {
+    if choice == .Move { return true }
+    if !(choice is .Group) && !(choice is .Ungroup) && choice != .NewGroup { return false }
+    if !available_bot_sections(s, i) || !bot_menu_allowed(s) || s.section.write is .Some { return true }
+    let .Some(layout) = s.directory.layout else { return true }
+    let key = ""
+    if choice is .Group { index, .. } {
+        if index >= layout.sections.len() { return true }
+        key = layout.sections[index].key.clone()
+    }
+    if choice != .NewGroup && key == s.directory.rows[i].section { return true }
+    s.section = SectionMenu {
+        serial: s.section.serial + 1, generation: s.generation, revision: layout.revision.clone()
+        bot: s.directory.rows[i].id.clone(), roster: s.directory.identity.clone()
+    }
+    s.menu = .SidebarOptions
+    s.picker = Picker {}
+    if choice == .NewGroup { edit_section(mut s, mut cmds) }
+    else { queue_section(mut s, "assign", key, "", mut cmds) }
+    true
+}
+
+fn bot_section_line(s: State, change: SectionChange) -> str {
+    let request = BotSectionFields {
+        id: s.section.bot.clone(), revision: change.revision.clone(), action: change.action.clone()
+        key: change.key.clone(), title: change.title.clone()
+    }
+    let data = BotSectionRequest { op: "section", key: s.section.roster.clone(), request: move request }
+    let json = std.json.encode<BotSectionRequest>(data)
+    "@bot-form:${json}"
+}
+
+priv fn saved_bot_groups(before: SectionLayout, after: SectionLayout, change: SectionChange, key: str) -> bool {
+    if after.revision.is_empty() || after.revision == before.revision { return false }
+    let count = before.sections.len()
+    if change.action == "create" {
+        if count >= 128 || after.sections.len() != count + 1 || !key.starts_with("section:") ||
+            custom_index(after.sections, key) != .Some(count) || after.sections[count].title != change.title { return false }
+    } else if change.action != "assign" || key != change.key || after.sections.len() != count { return false }
+    for i in 0..count {
+        if before.sections[i].key != after.sections[i].key || before.sections[i].title != after.sections[i].title { return false }
+    }
+    true
+}
+
+fn apply_bot_section(mut s: State, change: SectionChange, reply: Reply) -> bool {
+    if !current_bot_section(s) || !reply.ok || reply.route != "@bot-form" || reply.bot_list != s.section.roster { return false }
+    let .Some(old) = s.directory.layout else { return false }
+    let .Some(layout) = reply.layout else { return false }
+    if !saved_bot_groups(old, layout, change, reply.key) || layout.rows.len() != s.directory.rows.len() { return false }
+    let rows = Vec.new<BotRow>()
+    let images = Vec.new<ui.ImageId>()
+    let reorder = !s.directory.images.dirty && !s.directory.images.figures.is_empty()
+    if reorder && s.directory.images.figures.len() != layout.rows.len() { return false }
+    let last = ""
+    for entry in layout.rows {
+        let .Some(i) = bot_index(s.directory, entry.id) else { return false }
+        if reorder { images.push(s.directory.images.figures[i]) }
+        let row = s.directory.rows[i].clone()
+        let expected = if row.id == s.section.bot { reply.key.clone() } else { row.section.clone() }
+        if expected != entry.section { return false }
+        row.section = entry.section.clone()
+        row.heading = ""
+        if row.section != last && !row.section.is_empty() {
+            if row.archived { row.heading = "Archived" }
+            else {
+                let .Some(j) = custom_index(layout.sections, row.section) else { return false }
+                row.heading = layout.sections[j].title.clone()
+            }
+        }
+        last = row.section.clone()
+        rows.push(move row)
+    }
+    if !valid_bot_rows(rows) { return false }
+    if reorder { s.directory.images.figures = move images }
+    s.directory.rows = move rows
+    s.directory.layout = reply.layout.clone()
+    forget_section_row(mut s.directory.collapsed, reply.key)
+    true
+}
