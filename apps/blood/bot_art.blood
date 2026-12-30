@@ -59,7 +59,8 @@ priv fn replace_list(mut list: BotList, mut window: ui.Window, style: BotArtwork
 }
 
 fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
-    if !s.bots && (!s.directory.images.figures.is_empty() || !s.directory.images.crew.is_none()) {
+    let keep = s.directory.phase == .Ready && !s.directory.identity.is_empty() && !s.directory.rows.is_empty()
+    if !s.bots && !keep && (!s.directory.images.figures.is_empty() || !s.directory.images.crew.is_none()) {
         release_list(mut s.directory, mut window)
     }
     let compact = s.density <= 1.0
