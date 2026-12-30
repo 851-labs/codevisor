@@ -48,12 +48,12 @@ export async function chatPage(
   const current = !delivery || delivery.currentSnapshot(route, page)
   if (current && delivery) {
     Object.assign(fields, actions.queue.offer(route, listing, page, queue, prompts))
-    Object.assign(fields, actions.goals?.offer(route, listing, page, queue))
     Object.assign(fields, actions.stops.offer(route, listing, page, queue))
     Object.assign(fields, actions.config.offer(route, listing, page, queue))
     if (queue && queue.length < queueLimit && queue.length === (prompts.prompts?.length ?? 0)) {
       Object.assign(fields, delivery.offers(route, listing, page, queue))
     }
+    Object.assign(fields, actions.goals?.offer(route, listing, page, queue, fields.ticket))
     const receipts = delivery.receipts(route, page)
     if (receipts.length) prompts.receipts = receipts
   }

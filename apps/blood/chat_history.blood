@@ -90,6 +90,7 @@ priv fn keep_history_link(lines: Vec<Line>, first: u64, until: u64, href: str) -
 }
 
 fn replace_chat_page(mut r: Reader, move page: Reply) {
+    if can_start_goal(page) { append_goal_command(mut page.skills) }
     r.history_cursor = 0
     if !page.history_key.is_empty() && std.mem.replace(mut r.reply, .None) is .Some(old) &&
         same_history(old, page) && old.history_first < page.history_first && page.history_first <= old.history_last {

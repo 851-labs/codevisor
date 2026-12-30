@@ -321,6 +321,8 @@ In a connected chat with changes allowed, click the model or the settings beside
 
 Blood checks the chat, active turn, queue and available choices again before applying a setting. Another client can still make a change between the last check and the server processing the request. Blood checks the result against a fresh copy of the chat and never repeats a change automatically. If a change is unconfirmed, check the current selection before trying again.
 
+In an idle interactive chat with an established agent, choose **Set Chat Goal…** in the command palette or select `/goal` in an empty composer. Enter an objective and choose **Start Goal**. Blood checks the current agent, account and goal support before starting work. The command palette preserves any unsent chat draft.
+
 For an existing chat goal, Blood shows its current objective, status, usage and elapsed time below the conversation. Read-Only connections can view this card. In interactive mode use **Pause**, **Resume**, **Edit** or **Clear**. Editing keeps the chat draft intact, and clearing requires confirmation. Blood verifies the current goal before sending a change and checks it again afterward. It never retries an uncertain change. Goal controls require an identified local agent, a current conversation and an empty queue. Only public plain text objectives up to 4 KiB are displayed.
 
 When the agent advertises compaction, type `/compact` in an empty draft without attachments. Select the command and choose Send. A **Context compacted** marker appears when the server confirms completion.

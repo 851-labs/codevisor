@@ -4,6 +4,7 @@ priv fn goal_status(goal: ChatGoal) -> str {
     if goal.activity == "planning" { return "Planning" }
     if goal.activity == "verifying" { return "Verifying" }
     match goal.status {
+        "new" => "New"
         "active" => "Active"
         "paused" => "Paused"
         "blocked" => "Blocked"
@@ -43,6 +44,11 @@ fn goal_card(s: State, route: str, g: ChatGoal, width: f32, mut v: ui.View<Msg>)
             let ticket = g.ticket.clone()
             v.text_field("objective", "Goal objective", field, ui.FieldSpec { h: .Fixed(27.0), style },
                 |move change| .Goal { generation, ticket: ticket.clone(), action: .Change { change: move change } })
+            if g.status == "new" {
+                let hint = if s.goal_form.unsupported { "Couldn’t confirm goal support for this agent, mode and account. Check the agent before trying again." }
+                    else { "The agent will work toward this goal using the current chat’s permissions." }
+                question_text(mut v, "support", hint, inside, 12.0, ui.FACE_REGULAR, c.secondary)
+            }
             if s.goal_form.failed {
                 question_text(mut v, "invalid", "Use a plain text objective without private information or markup.", inside, 12.0, ui.FACE_REGULAR, c.failure)
             }
@@ -64,7 +70,8 @@ fn goal_card(s: State, route: str, g: ChatGoal, width: f32, mut v: ui.View<Msg>)
                 if editing {
                     let text = std.text.trim(s.goal_form.objective.value)
                     let valid = !text.is_empty() && text.len() <= 4096 && text != g.objective
-                    goal_button(s, g, "save", "Save Goal", 86.0, .Save, mut v, .Primary, valid)
+                    let title = if g.status == "new" { "Start Goal" } else { "Save Goal" }
+                    goal_button(s, g, "save", title, 86.0, .Save, mut v, .Primary, valid)
                 } else { goal_button(s, g, "confirm", "Clear Goal", 88.0, .Confirm, mut v, .Destructive) }
             } else {
                 if g.status == "active" { goal_button(s, g, "pause", "Pause", 60.0, .Pause, mut v) }

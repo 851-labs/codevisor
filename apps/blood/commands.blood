@@ -202,6 +202,7 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
         .Rename => begin_rename(mut s, item.owner, origin, mut cmds)
         .Archive { archived } => begin_archive(mut s, item.owner, archived, origin, mut cmds)
         .Pin { pinned } => change_pin(mut s, item.owner, pinned)
+        .StartGoal => goal_action(mut s, s.generation, item.owner, .Edit, mut cmds)
         .NewChat => show_composer(mut s, mut cmds)
         .NewBot => begin_bot_form(mut s, mut cmds)
         .NewProject => begin_project_form(mut s, origin, mut cmds)

@@ -125,6 +125,10 @@ fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds
             for j in menu.matches {
                 if page.skills[j].invocation == invocation {
                     if page.skills[j].command {
+                        if invocation == "/goal" {
+                            choose_goal_command(mut s, i, key.caret, mut cmds)
+                            return
+                        }
                         if invocation != "/compact" { return }
                         let selection = ui.doc.Selection { anchor: 0, caret: key.caret }
                         if s.drafts[i].field.value() != invocation {

@@ -28,6 +28,7 @@ struct GoalForm {
     clearing: bool = false
     objective: ui.TextField = ui.TextField {}
     failed: bool = false
+    unsupported: bool = false
 }
 
 enum GoalAction {
@@ -48,26 +49,31 @@ priv fn can_change_goal(s: State, ticket: str, generation: u64) -> bool {
     if s.config_job is .Some || s.queue_job is .Some || s.stop_job is .Some || s.answer is .Some { return false }
     let .Some(page) = s.reader.reply else { return false }
     page.ok && page.route == s.reader.wanted && !page.archived && page.question is .None && !page.stopping &&
-        page.goal is .Some(goal) && goal.ticket == ticket
+        ((page.goal is .Some(goal) && goal.ticket == ticket) || (page.goal_ticket == ticket && can_start_goal(page)))
 }
 
 fn goal_action(mut s: State, generation: u64, ticket: str, move action: GoalAction, mut cmds: ui.Cmds<Msg>) {
     if s.goal_job is .Some || !can_change_goal(s, ticket, generation) { return }
     let .Some(page) = s.reader.reply else { return }
-    let .Some(goal) = page.goal else { return }
+    let creating = can_start_goal(page)
+    let original = if page.goal is .Some(goal) { goal.objective.clone() } else { "" }
+    if creating && !(action is .Edit || action is .Save || action is .Change || action is .Cancel) { return }
     let form = s.goal_form.ticket == ticket
     let command = ""
     let objective = ""
     match move action {
         .Edit => {
+            if form { return }
+            s.jump_requested = true
             cmds.focus(history_id(page.route).child("goal").child("objective"))
-            s.goal_form = GoalForm { ticket: ticket.clone(), objective: ui.TextField { value: goal.objective.clone() } }
+            s.goal_form = GoalForm { ticket: ticket.clone(), objective: ui.TextField { value: move original } }
             return
         }
         .Change { change } => {
             if form && !s.goal_form.clearing {
                 let _ = s.goal_form.objective.apply_change(change)
                 s.goal_form.failed = false
+                s.goal_form.unsupported = false
             }
             return
         }
@@ -78,8 +84,11 @@ fn goal_action(mut s: State, generation: u64, ticket: str, move action: GoalActi
         }
         .Cancel => {
             if form {
-                let key = if s.goal_form.clearing { "clear" } else { "edit" }
-                cmds.focus(history_id(page.route).child("goal").child("actions").child(key))
+                if creating { focus_edit(mut cmds, draft_id(s.active_draft)) }
+                else {
+                    let key = if s.goal_form.clearing { "clear" } else { "edit" }
+                    cmds.focus(history_id(page.route).child("goal").child("actions").child(key))
+                }
                 s.goal_form = GoalForm {}
             }
             return
@@ -91,15 +100,17 @@ fn goal_action(mut s: State, generation: u64, ticket: str, move action: GoalActi
         .Save => {
             if !form || s.goal_form.clearing || s.preediting || !s.goal_form.objective.marked_line.is_empty() { return }
             let text = std.text.trim(s.goal_form.objective.value)
-            if text.is_empty() || text.len() > 4096 || text == goal.objective { return }
-            command = "edit"
+            if text.is_empty() || text.len() > 4096 || text == original { return }
+            command = if creating { "create" } else { "edit" }
             objective = text.clone()
         }
         .Pause => {
+            let .Some(goal) = page.goal else { return }
             if form || goal.status != "active" { return }
             command = "pause"
         }
         .Resume => {
+            let .Some(goal) = page.goal else { return }
             if form || goal.status == "active" || goal.status == "complete" { return }
             command = "resume"
         }
@@ -132,6 +143,10 @@ fn drain_goal(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cm
     let .Some(job) = std.mem.replace(mut s.goal_job, .None) else { return false }
     if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
     let ok = reply.ok && reply.route == "@goal" && reply.ticket == job.request.ticket
+    if !ok && reply.route == "@goal" && reply.reason == "unsupported" {
+        s.goal_form.unsupported = true
+        return false
+    }
     if !ok && reply.route == "@goal" && reply.reason == "invalid" {
         s.goal_form.failed = true
         return false
@@ -144,6 +159,7 @@ fn drain_goal(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cm
     }
     if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
         page.goal = .None
+        page.goal_ticket = ""
         page.ticket = ""
         page.stop_ticket = ""
         s.reader.reply = .Some(move page)

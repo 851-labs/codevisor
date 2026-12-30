@@ -96,3 +96,92 @@ test "goal updates serialize a single change and refresh the chat after an unkno
     assert !start_goal(mut app.state, requests, mut cmds)
     assert !(requests.try_recv() is .Ok)
 }
+
+priv fn new_goal_state() -> State {
+    let skills = Vec.new<ComposerSkill>()
+    append_goal_command(mut skills)
+    let state = find_fixture(Reply {
+        route: "chat", ok: true, ticket: "send", goal_ticket: "start", skills: move skills
+        lines: [Line { text: "Ready.", user: false }]
+    })
+    state.settings.server.connected = true
+    state.navigation.connection = "interactive"
+    move state
+}
+
+test "goal command opens a separate editor without sending a chat prompt" {
+    let app = draft_scene(new_goal_state())
+    app.step()
+    app.input(.Commit { text: "/goal" })
+    app.step()
+    assert !ready_prompt(app.state, 0)
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.goal_form.ticket == "start"
+    assert app.state.drafts[0].field.value().is_empty()
+    assert app.state.flight is .None && app.state.goal_job is .None
+    assert app.scene.focused() == goal_id().child("objective")
+}
+
+test "goal palette action preserves the draft and sends only an explicitly confirmed objective" {
+    let state = new_goal_state()
+    state.drafts[0].field.insert("Keep these notes")
+    filtered_menu(mut state, "Set Chat Goal")
+    assert state.commands.visible.len() == 1
+    let action = CommandAction.Run { version: state.commands.version, index: 0 }
+    let _ = on(mut state, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert state.goal_form.ticket == "start" && state.goal_job is .None
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(1024.0, 740.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    app.goal_click("save")
+    assert app.state.goal_job is .None
+    app.input(.Focus { id: goal_id().child("objective") })
+    app.input(.Commit { text: "  Check both appearances  " })
+    app.goal_click("save")
+    assert app.state.goal_job is .Some(job) && job.request.action == "create" && job.request.ticket == "start" &&
+        job.request.objective == "Check both appearances"
+    assert app.state.drafts[0].field.value() == "Keep these notes" && app.state.flight is .None
+}
+
+test "goal creation refuses a stale chat or a read-only connection" {
+    let state = new_goal_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = state.generation
+    state.navigation.connection = "read-only"
+    let items = Vec.new<CommandChoice>()
+    goal_command(state, mut items)
+    assert items.is_empty()
+    goal_action(mut state, generation, "start", .Edit, mut cmds)
+    assert state.goal_form.ticket.is_empty()
+    state.navigation.connection = "interactive"
+    goal_action(mut state, generation + 1, "start", .Edit, mut cmds)
+    goal_action(mut state, generation, "send", .Edit, mut cmds)
+    assert state.goal_form.ticket.is_empty()
+    goal_action(mut state, generation, "start", .Edit, mut cmds)
+    state.goal_form.objective.value = "Check both appearances"
+    state.reader.wanted = "another"
+    goal_action(mut state, generation, "start", .Save, mut cmds)
+    assert state.goal_job is .None
+}
+
+test "unsupported goal action leaves the typed objective and allows cancellation" {
+    let state = new_goal_state()
+    let generation = state.generation
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    goal_action(mut state, generation, "start", .Edit, mut cmds)
+    state.goal_form.objective.value = "Check both appearances"
+    goal_action(mut state, generation, "start", .Save, mut cmds)
+    assert start_goal(mut state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(q) && q.starts_with("@goal:") && q.contains("create")
+    assert replies.try_send(Reply { route: "@goal", ok: false, reason: "unsupported" }) is .Ok
+    assert !drain_goal(mut state, replies, true, mut cmds)
+    assert state.goal_form.unsupported && state.goal_form.objective.value == "Check both appearances"
+    assert state.goal_job is .None && !state.reader.refresh
+    goal_action(mut state, generation, "start", .Cancel, mut cmds)
+    assert state.goal_form.ticket.is_empty() && !(requests.try_recv() is .Ok)
+}

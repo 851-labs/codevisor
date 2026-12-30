@@ -361,7 +361,7 @@ async function sessionActionReply(line, key, apply) {
     const request = JSON.parse(line.slice(key.length + 1))
     if (
       goal &&
-      (!["pause", "resume", "edit", "clear"].includes(request?.action) ||
+      (!["pause", "resume", "edit", "clear", "create"].includes(request?.action) ||
         typeof request.objective !== "string")
     )
       return failure
@@ -376,8 +376,8 @@ async function sessionActionReply(line, key, apply) {
     if (response?.route !== key) return failure
     if (response.ok === true && response.ticket === request.ticket)
       return { route: key, ok: true, ticket: request.ticket }
-    if (goal && response.ok === false && response.reason === "invalid")
-      return { ...failure, reason: "invalid" }
+    if (goal && response.ok === false && ["invalid", "unsupported"].includes(response.reason))
+      return { ...failure, reason: response.reason }
     const reasons = config ? ["changed", "unknown", "rejected"] : ["changed", "unconfirmed"]
     if (response.ok === false && reasons.includes(response.reason))
       return { ...failure, reason: response.reason }
