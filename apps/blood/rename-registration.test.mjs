@@ -26,7 +26,7 @@ async function open(t, { duplicate = false, reply } = {}) {
   if (duplicate) navigation.panes.push({ ...file, id: "another" })
   const panes = navigation.panes.filter((pane) => pane.paneType === "file")
   registerDocument(routes, to, puts)
-  routes["GET /v1/fs/entries?" + new URLSearchParams({ path: root })] = () => ({
+  routes["GET /v1/fs/entries?" + new URLSearchParams({ path: root, showHidden: true })] = () => ({
     status: 200,
     body: {
       path: root,

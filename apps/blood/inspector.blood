@@ -10,6 +10,7 @@ struct FileRow {
 }
 
 struct FilesPanel {
+    clipboard: Option<TreeClipboard> = .None
     spring: Option<ImportHover> = .None
     motion: InspectorReveal = InspectorReveal {}
     root: str = ""
@@ -196,7 +197,9 @@ fn finish_files(mut p: FilesPanel) {
         return
     }
     if p.visible {
-        if overview_query(reply.route) {
+        if reply.route.starts_with("@copy-files:") {
+            receive_tree_copy(mut p)
+        } else if overview_query(reply.route) {
             receive_overview(mut p.overview, reply)
         } else if reply.route.starts_with("@usage:") {
             receive_usage(mut p.usage, reply)

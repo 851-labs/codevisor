@@ -56,7 +56,7 @@ async function sample(t, registered = false) {
       bytes
     }
   }
-  routes["GET /v1/fs/entries?" + new URLSearchParams({ path: root })] = () => ({
+  routes["GET /v1/fs/entries?" + new URLSearchParams({ path: root, showHidden: true })] = () => ({
     status: 200,
     body: { path: root, entries: [{ path, name: filename, isDirectory: false }] }
   })

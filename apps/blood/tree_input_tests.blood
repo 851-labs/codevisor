@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn tree_session() -> State {
+fn tree_session() -> State {
     let home = Tab { id: "chat", title: "Chat", folder: "tree:1" }
     let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(move home) }
     let s = State { navigation: Navigation { workspaces: [move ws] }, workspace: .Some(0) }

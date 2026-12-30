@@ -1,5 +1,9 @@
 namespace codevisor
 
+fn platform_tree_copy() -> bool { false }
+
+fn write_tree_files(_paths: Vec<str>) -> bool needs { ui.desktop.Host } { false }
+
 fn system_web_link(_address: str) -> bool needs { ui.desktop.Host } { false }
 
 fn file_drop_target(_s: State, mut _v: ui.View<Msg>) {}

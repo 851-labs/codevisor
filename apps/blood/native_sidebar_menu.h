@@ -130,6 +130,7 @@ static NSMenuItem *sidebarItem(NSDictionary *row, NSUInteger index, NSString *ke
     item.state = [row[@"checked"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
     item.keyEquivalentModifierMask = key.length ? NSEventModifierFlagCommand : 0;
     if ([key isEqualToString:@"a"]) item.keyEquivalentModifierMask |= NSEventModifierFlagShift;
+    if ([row[@"shortcut"] isEqualToString:@"⌥⌘C"]) item.keyEquivalentModifierMask |= NSEventModifierFlagOption;
     if (target && item.isEnabled) {
         item.target = target;
         item.action = @selector(choose:);
@@ -150,7 +151,7 @@ static NSMenu *sidebarMenu(NSData *data, id target) {
     NSArray<NSDictionary *> *rows = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![rows isKindOfClass:NSArray.class] || !rows.count || rows.count > sidebarRowLimit) return nil;
 
-    NSDictionary *keys = @{@"": @"", @"⌘W": @"w", @"⌘T": @"t", @"⇧⌘A": @"a"};
+    NSDictionary *keys = @{@"": @"", @"⌘W": @"w", @"⌘T": @"t", @"⇧⌘A": @"a", @"⌘C": @"c", @"⌥⌘C": @"c"};
     NSIndexSet *parents = sidebarParents(rows, keys);
     if (!parents) return nil;
 

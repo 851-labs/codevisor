@@ -22,6 +22,7 @@ import { Inspector } from "./inspector.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 
 const route = "@create-entry"
+const nestedName = ".config"
 
 function fixture(t, options = {}) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), "blood-create-")))
@@ -86,17 +87,17 @@ function failure(status, ticket = 1) {
 }
 
 function nested(f) {
-  const path = join(f.root, "docs")
+  const path = join(f.root, nestedName)
   mkdirSync(path)
   const parent = f.list().entries[0].id
   const key = f.list(parent, path).create_key
   return { ...f.input, parent, key }
 }
 
-test("a new folder can immediately list, create and preview a UTF-8 file under its original root", async (t) => {
+test("a new dotfolder can immediately list, create and preview a UTF-8 dotfile under its original root", async (t) => {
   const f = fixture(t)
   assert.match(f.input.key, /^[\w-]{16,64}$/)
-  const name = "Résumé 📎"
+  const name = ".Résumé 📎"
   const directory = join(f.root, name)
   const folder = await f.create({ ...f.input, folder: true, name })
   assert.deepEqual(folder, {
@@ -110,7 +111,7 @@ test("a new folder can immediately list, create and preview a UTF-8 file under i
   const parent = folder.entry.id
   const listing = f.list(parent, directory)
   assert.ok(!JSON.stringify(listing).includes(f.root))
-  const title = "計画 + 100% & #1.md"
+  const title = ".計画 + 100% & #1.md"
   const file = join(directory, title)
   const result = await f.create({
     ...f.input,
@@ -126,6 +127,8 @@ test("a new folder can immediately list, create and preview a UTF-8 file under i
     status: "created",
     entry: { id: "preview:2", kind: "file", title, format: "md" }
   })
+  const renewed = f.grant(result)
+  assert.ok(renewed && renewed !== listing.create_key)
   assert.deepEqual(f.list(parent, directory).entries, [result.entry])
   const path = "fs/document?" + new URLSearchParams({ path: file })
   assert.deepEqual(f.writes, [
@@ -213,7 +216,7 @@ test("the wire shape rejects extra, inherited, mistyped and unsafe values withou
   assert.deepEqual(f.writes, [])
 })
 
-test("invalid and hidden components are rejected before I/O and a 255-byte name is preserved", async (t) => {
+test("reserved and unsafe components are rejected before I/O and a 255-byte name is preserved", async (t) => {
   const f = fixture(t)
   for (const name of [
     "",
@@ -221,6 +224,12 @@ test("invalid and hidden components are rejected before I/O and a 255-byte name 
     ".",
     "..",
     ".git",
+    ".GiT",
+    ".git\u200b",
+    ".g\u200bit",
+    ".\u200b",
+    "\u200b.env",
+    ".git/config",
     " .env",
     "/tmp",
     "a/b",
@@ -236,7 +245,7 @@ test("invalid and hidden components are rejected before I/O and a 255-byte name 
     assert.deepEqual(await f.create({ ...f.input, name }), failure("invalid"))
   assert.deepEqual(f.reads, [])
   assert.deepEqual(f.writes, [])
-  const name = "é".repeat(127) + "x"
+  const name = "." + "é".repeat(127)
   assert.equal((await f.create({ ...f.input, name })).entry.title, name)
 })
 
@@ -244,8 +253,8 @@ test("files, directories and dangling links all conflict before dispatch", async
   const f = fixture(t)
   writeFileSync(join(f.root, "existing"), "keep")
   mkdirSync(join(f.root, "folder"))
-  symlinkSync(join(f.base, "missing"), join(f.root, "link"))
-  for (const name of ["existing", "folder", "link"])
+  symlinkSync(join(f.base, "missing"), join(f.root, ".link"))
+  for (const name of ["existing", "folder", ".link"])
     for (const folder of [true, false])
       assert.deepEqual(await f.create({ ...f.input, name, folder }), failure("conflict"))
   assert.equal(readFileSync(join(f.root, "existing"), "utf8"), "keep")
@@ -273,21 +282,21 @@ test("replacement between request, listing, offer or dispatch never authorizes a
   assert.deepEqual(f.writes, [])
 })
 
-test("nested keys bind both filesystem identities even during the navigation read", async (t) => {
+test("dotfolder keys bind both filesystem identities even during the navigation read", async (t) => {
   for (const change of ["parent", "root", "symlink"]) {
     const f = fixture(t, {
       read() {
-        const docs = join(f.root, "docs")
+        const directory = join(f.root, nestedName)
         const saved = join(f.base, "saved")
         if (change === "root") {
           renameSync(f.root, saved)
           mkdirSync(f.root)
-          renameSync(join(saved, "docs"), docs)
+          renameSync(join(saved, nestedName), directory)
           return
         }
-        renameSync(docs, saved)
-        if (change === "parent") mkdirSync(docs)
-        else symlinkSync(saved, docs)
+        renameSync(directory, saved)
+        if (change === "parent") mkdirSync(directory)
+        else symlinkSync(saved, directory)
       }
     })
     assert.deepEqual(await f.create(nested(f)), failure("changed"))
@@ -323,7 +332,7 @@ test("route and navigation ownership are revalidated against the offered source"
       f.navigation.checkouts.push({
         ...f.navigation.checkouts[0],
         id: "nested",
-        path: join(f.root, "docs")
+        path: join(f.root, nestedName)
       })
   ]) {
     const f = fixture(t)

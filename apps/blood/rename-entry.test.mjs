@@ -134,14 +134,14 @@ test("a file rename preserves contents and returns the inspector's new preview a
   assert.deepEqual(f.list().entries, [result.entry])
 })
 
-test("a renamed directory can list its children and rename within that directory", async (t) => {
+test("a directory renamed to a dotfolder can list and rename its children", async (t) => {
   const f = fixture(t)
-  const request = folderRequest(f)
+  const request = { ...folderRequest(f), name: ".github" }
   const result = await f.rename(request)
   assert.equal(result.status, "renamed")
-  const parent = listed(f.list(), "papers")
-  assert.deepEqual(result.entry, { id: parent, title: "papers", kind: "folder" })
-  const path = join(f.root, "papers")
+  const parent = listed(f.list(), ".github")
+  assert.deepEqual(result.entry, { id: parent, title: ".github", kind: "folder" })
+  const path = join(f.root, ".github")
   const child = f.list(parent, path)
   const input = {
     ...f.input,
@@ -150,7 +150,12 @@ test("a renamed directory can list its children and rename within that directory
     key: child.create_key,
     id: listed(child, "draft.txt")
   }
-  const renamed = await f.rename({ ...input, name: "Picture.PNG" })
+  const dotfile = await f.rename({ ...input, name: ".gitignore" })
+  assert.equal(dotfile.entry.id, input.id)
+  assert.equal(dotfile.entry.title, ".gitignore")
+  const { entries: rows, create_key: key } = f.list(parent, path)
+  assert.deepEqual(rows, [dotfile.entry])
+  const renamed = await f.rename({ ...input, ticket: 3, key, name: "Picture.PNG" })
   assert.equal(renamed.entry.raster, true)
   assert.deepEqual(f.list(parent, path).entries, [renamed.entry])
   assert.equal(readFileSync(join(path, "Picture.PNG"), "utf8"), "nested")
@@ -168,7 +173,7 @@ test("a created folder needs a fresh listing and ticket before it can be renamed
   assert.equal((await f.rename(input)).status, "renamed")
 })
 
-test("the request has exactly six own data fields and a safe visible name", async (t) => {
+test("the request has exactly six own data fields and a safe name", async (t) => {
   const f = fixture(t)
   for (const ticket of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "1", null])
     assert.deepEqual(await f.rename({ ...f.input, ticket }), failure("blocked", 0))
@@ -190,7 +195,7 @@ test("the request has exactly six own data fields and a safe visible name", asyn
   const accessor = Object.defineProperty({ ...f.input }, "id", { get: () => f.input.id })
   assert.deepEqual(await f.rename(accessor), failure("blocked"))
   const invalid = ["", "draft.txt", ".", "..", ".git", " x", "a/b", "a\\b", "a:b", "a\0b"]
-  for (const name of [...invalid, "\u202Etxt", "\uD800", "é".repeat(128)])
+  for (const name of [...invalid, ".GIT", ".gi\u200bt", "\u202Etxt", "\uD800", "é".repeat(128)])
     assert.deepEqual(await f.rename({ ...f.input, name }), failure("invalid"))
   assert.deepEqual(f.reads, [])
   assert.deepEqual(f.writes, [])

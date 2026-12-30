@@ -315,6 +315,8 @@ async function responseParts(route, open, callbacks) {
   ) {
     try {
       const reply = await open(route)
+      if (key === "@copy-files" && reply?.route === key && Buffer.byteLength(route) <= 65536)
+        return jsonReply({ ...reply, route }, failure)
       if (reply?.route === key) return jsonReply(reply, failure)
     } catch {}
     return jsonReply(failure, failure)

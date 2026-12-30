@@ -16,7 +16,7 @@ async function open(t) {
   t.after(() => client.close())
 
   function list(path) {
-    routes["GET /v1/fs/entries?" + new URLSearchParams({ path })] = () => ({
+    routes["GET /v1/fs/entries?" + new URLSearchParams({ path, showHidden: true })] = () => ({
       status: 200,
       body: {
         path,

@@ -291,7 +291,8 @@ async function openClient(
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
   const transfer = interactive && process.platform === "darwin" && { record, stop, checkMachine }
-  const tree = treeActions({ ...context, transfer }, checkedRead, interactive && write, verifyTab)
+  const treeContext = { ...context, transfer, frame }
+  const tree = treeActions(treeContext, checkedRead, interactive && write, verifyTab)
   if (tree.canImport) view.can_import = true
   if (tree.canTrash) view.can_trash = true
   const overview = !frame && inspectorActivity(context, checkedRead, interactive && post, verifyTab)

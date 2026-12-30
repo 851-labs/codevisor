@@ -1,5 +1,5 @@
 const imports = new Set(["@import-entries", "@import-progress", "@cancel-import"])
-const operations = new Set(["@create-entry", "@rename-entry", "@trash-entries"])
+const operations = new Set(["@create-entry", "@rename-entry", "@trash-entries", "@copy-files"])
 
 export function importCommand(route) {
   return imports.has(route)

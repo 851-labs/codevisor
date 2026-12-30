@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { lstatSync, realpathSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, sep } from "node:path"
 
 import { documentReply, documentRequest, documentTab, localCheckout } from "./documents.mjs"
 import { galleryPage } from "./gallery.mjs"
@@ -8,6 +8,7 @@ import { fileLinks } from "./links.mjs"
 import { under } from "./rename-panes.mjs"
 
 const nodeLimit = 4096
+const maxNameBytes = 255
 
 export function chatCheckout(pane, session, workspace, checkouts) {
   const id = pane.checkoutId ?? session.checkoutId ?? workspace.defaultCheckoutId
@@ -17,6 +18,16 @@ export function chatCheckout(pane, session, workspace, checkouts) {
   if (!candidate) return undefined
   if (session.cwd != null && session.cwd !== candidate.path) return undefined
   return { root: candidate.path, checkout: id, checkoutCreated: candidate.createdAt }
+}
+
+export function validEntryName(name) {
+  if (typeof name !== "string" || !name || name.length > maxNameBytes) return false
+  if (!name.isWellFormed() || Buffer.byteLength(name) > maxNameBytes) return false
+  if (name !== name.trim() || /^\p{Default_Ignorable_Code_Point}/u.test(name)) return false
+  if (/[\\/:\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(name)) return false
+
+  const component = name.replaceAll(/\p{Default_Ignorable_Code_Point}/gu, "").trimEnd()
+  return component !== "." && component !== ".." && component.toLowerCase() !== ".git"
 }
 
 function versionedText({ version, writable }) {
@@ -39,19 +50,9 @@ function scope(route) {
   ])
 }
 
-function visibleName(name) {
-  return (
-    typeof name === "string" &&
-    name.length > 0 &&
-    name.length <= 255 &&
-    !name.startsWith(".") &&
-    !/[\\/:\p{Cc}]/u.test(name)
-  )
-}
-
 function visible(entry, parent) {
   return (
-    visibleName(entry?.name) &&
+    validEntryName(entry?.name) &&
     entry.path === join(parent, entry.name) &&
     typeof entry.isDirectory === "boolean" &&
     !entry.isSymbolicLink
@@ -71,6 +72,31 @@ function folderIdentity(node) {
   return root + "/" + verifyFolder(node.path)
 }
 
+function listedIdentity(path, folder) {
+  try {
+    if (folder) return verifyFolder(path)
+    const file = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+    if (!file?.isFile() || file.nlink !== 1n || realpathSync.native(path) !== path) return undefined
+    return [file.dev, file.ino, file.birthtimeNs, file.size, file.mtimeNs, file.ctimeNs].join(":")
+  } catch {
+    return undefined
+  }
+}
+
+function ambiguousNames(rows) {
+  const names = new Map()
+  const conflicts = new Set()
+  for (const { name, path } of rows) {
+    const key = name.normalize("NFC").toLowerCase()
+    if (names.has(key)) {
+      conflicts.add(names.get(key))
+      conflicts.add(path)
+    }
+    names.set(key, path)
+  }
+  return conflicts
+}
+
 export class Inspector {
   #nodes = new Map()
   #sequence = 0
@@ -78,6 +104,8 @@ export class Inspector {
   #documents = new Map()
   #pending = new Map()
   #listings = new WeakMap()
+  #listed = new Map()
+  #fileTabs = new Map()
 
   #observe
   #forget
@@ -96,7 +124,10 @@ export class Inspector {
         const directory = this.#node(route, route.root, true)
         if (!directory) continue
         tab.folder = directory
-        if (route.path) this.#ids.set(this.#key(route, route.path, false), tab.id)
+        if (route.path) {
+          this.#ids.set(this.#key(route, route.path, false), tab.id)
+          this.#fileTabs.set(tab.id, route)
+        }
       }
     }
   }
@@ -210,12 +241,13 @@ export class Inspector {
       return documentRequest(node)
     }
     this.#pending.set(id, folderIdentity(node))
-    return "fs/entries?" + new URLSearchParams({ path: node.path })
+    return "fs/entries?" + new URLSearchParams({ path: node.path, showHidden: true })
   }
 
   reply(id, value) {
     if (id.startsWith("media:") || id.startsWith("links:")) return galleryPage(id, value)
     const node = this.#nodes.get(id)
+    if (node?.folder) this.#clearListing(node)
     if (!node || node.path !== value.path) throw new Error("The target moved")
     if (!node.folder) {
       documentRequest(node)
@@ -224,6 +256,8 @@ export class Inspector {
     const identity = folderIdentity(node)
     const expected = this.#pending.get(id)
     this.#pending.delete(id)
+    const stable = expected === undefined || expected === identity
+    const parent = stable && this.#listedFolder(node, identity)
     const visibleRows = value.entries.filter((entry) => visible(entry, node.path))
     visibleRows.sort((a, b) =>
       a.isDirectory === b.isDirectory
@@ -232,12 +266,16 @@ export class Inspector {
     )
     const entries = []
     const seen = new Set()
+    const ambiguous = ambiguousNames(visibleRows)
     for (const item of visibleRows) {
       if (entries.length >= 256) break
       if (seen.has(item.path)) continue
       seen.add(item.path)
+      const stamp = listedIdentity(item.path, item.isDirectory)
       const entry = this.#entry(node.source, item)
       if (!entry) break
+      if (parent && stamp && !ambiguous.has(item.path))
+        this.#remember(parent, entry.id, item, stamp)
       entries.push(entry)
     }
     const reply = {
@@ -246,8 +284,54 @@ export class Inspector {
       entries,
       truncated: !!value.truncated || entries.length < visibleRows.length
     }
-    if (expected === undefined || expected === identity) this.#listings.set(reply, { id, identity })
+    if (stable) this.#listings.set(reply, { id, identity })
     return reply
+  }
+
+  #clearListing(node) {
+    const root = this.#ids.get(this.#key(node.source, node.root, true))
+    for (const [id, row] of this.#listed) {
+      if (row.root === root && row.path.startsWith(node.path + sep)) this.#listed.delete(id)
+    }
+  }
+
+  #listedFolder(node, identity) {
+    if (node.path !== node.root) return this.#listed.get(node.id)
+
+    const { id, path, source } = node
+    const row = { id, path, root: id, folder: true, identity, source: { ...source } }
+    this.#listed.set(id, row)
+    return row
+  }
+
+  #remember(parent, id, { path, isDirectory: folder }, identity) {
+    const row = { id, path, folder, identity, parent, root: parent.root }
+    if (id.startsWith("file:")) row.tab = { ...this.#fileTabs.get(id) }
+    this.#listed.set(id, row)
+  }
+
+  listedSelection(root, ids) {
+    const directory = this.#listed.get(root)
+    if (directory?.root !== root) return undefined
+    const source = { ...directory.source }
+    const rows = new Set()
+    const entries = []
+    for (const id of ids) {
+      const item = this.#listed.get(id)
+      if (item?.root !== root || item === directory) return undefined
+      for (let row = item; row && !rows.has(row); row = row.parent) rows.add(row)
+      entries.push({ id, path: item.path, folder: item.folder, tab: item.tab })
+    }
+
+    const current = () => {
+      for (const row of rows) {
+        if (this.#listed.get(row.id) !== row || this.#pending.has(row.id)) return false
+        if (this.#ids.get(this.#key(source, row.path, row.folder)) !== row.id) return false
+        if (listedIdentity(row.path, row.folder) !== row.identity) return false
+      }
+      return true
+    }
+    return { source, entries, current }
   }
 
   #entry(source, item) {
@@ -271,7 +355,7 @@ export class Inspector {
       this.#sequence < nodeLimit &&
       folderIdentity(node) === listing.identity
     const target = (name, folder) => {
-      if (!visibleName(name)) return undefined
+      if (!validEntryName(name)) return undefined
       const path = join(node.path, name)
       const entry = () => this.#entry(source, { path, name, isDirectory: folder })
       return { path, entry }

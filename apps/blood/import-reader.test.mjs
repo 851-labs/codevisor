@@ -32,7 +32,7 @@ async function fixture(t, mode = "interactive") {
   const client = await managedClient(home, mode)
   t.after(() => client.close())
   const tree = client.snapshot.workspaces[0].home.folder
-  routes["GET /v1/fs/entries" + query(root)] = () => ({
+  routes["GET /v1/fs/entries" + query(root) + "&showHidden=true"] = () => ({
     status: 200,
     body: { path: root, entries: [] }
   })

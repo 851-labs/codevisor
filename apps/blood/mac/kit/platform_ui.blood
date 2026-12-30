@@ -1,5 +1,12 @@
 namespace codevisor
 
+fn platform_tree_copy() -> bool { true }
+
+fn write_tree_files(paths: Vec<str>) -> bool needs { ui.desktop.Host } {
+    let result = try ui.desktop.clipboard_write_files(paths.view_of())
+    result is .Ok
+}
+
 priv fn open_system_web_link(address: str) -> bool needs { ui.desktop.Host } fails { ui.desktop.Error } {
     ui.desktop.open_url(address)?
     true

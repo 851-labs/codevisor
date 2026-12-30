@@ -1,0 +1,15 @@
+namespace codevisor
+
+test "Files clipboard on Mac writes Finder items in row order through the Giftapfel desktop host" {
+    provide { ui.desktop.Host.Memory } {
+        let files: Vec<str> = ["/Example/.config", "/Example/two words.txt", "/Example/色.png"]
+        assert write_tree_files(files)
+        assert ui.desktop.clipboard_read_files()? == files
+        let writes = ui.desktop.MemoryDesktopCtrl.clipboard_files_history()
+        assert writes.len() == 1 && writes[0] == files
+        let empty: Vec<str> = []
+        assert !write_tree_files(empty)
+        assert ui.desktop.clipboard_read_files()? == files
+        assert ui.desktop.MemoryDesktopCtrl.clipboard_files_history().len() == 1
+    }
+}
