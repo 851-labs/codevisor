@@ -26,14 +26,6 @@ struct BotProjectSheet {
     notice: str = ""
 }
 
-fn can_manage_bot_projects(s: State) -> bool {
-    let b = s.bot_form
-    can_edit_bot(s) && !b.editing.is_empty() && b.editing == s.directory.selected &&
-        b.scope == bot_scope(s) && b.original is .Some && b.live && !b.failed &&
-        !b.saving && !b.uncertain && !b.key.is_empty() && b.name.marked_line.is_empty() &&
-        b.panel is .None && b.picker == .None
-}
-
 priv fn projects_back_button() -> ui.Id {
     ui.key("root").child("bot-projects").child("sheet").child("actions").child("back")
 }
@@ -51,7 +43,7 @@ fn back_from_bot_projects(mut b: BotForm, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn bot_project_action(mut s: State, action: BotFormAction, mut cmds: ui.Cmds<Msg>) {
-    if !can_manage_bot_projects(s) || s.bot_form.projects.loading { return }
+    if !bot_profile_ready(s) || s.bot_form.projects.loading { return }
     if s.bot_form.projects.review is .Some(row) {
         let .ConfirmProject { token } = action else { return }
         if token != row.token || token.is_empty() { return }
@@ -85,7 +77,7 @@ fn finish_bot_projects(mut s: State, kind: BotWork, ok: bool, move reply: Reply,
     let change = kind == .ChangeProject
     s.bot_form.saving = false
     let sheet = BotProjectSheet { open: true }
-    if !ok || !can_manage_bot_projects(s) || reply.bot_projects is .None {
+    if !ok || !bot_profile_ready(s) || reply.bot_projects is .None {
         sheet.notice = if change { "Couldn’t confirm this change. Reload to check the bot’s projects." }
             else { "Couldn’t load projects. Reload or reopen the editor." }
     } else {

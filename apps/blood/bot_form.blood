@@ -13,6 +13,7 @@ enum BotFormAction {
     Accept
     EditLook
     Projects
+    ReloadSession
     StartFork
     TransferAgents { move_agents: bool }
     ConfirmFork { move_agents: bool }
@@ -29,6 +30,9 @@ struct BotForm {
     scope: str = ""
     original: Option<BotProfile> = .None
     projects: BotProjectSheet = BotProjectSheet {}
+    session_ticket: str = ""
+    model_field: str = ""
+    session_note: str = ""
     fork: BotFork = BotFork {}
     generation: u64 = 0
     key: str = ""
@@ -194,7 +198,20 @@ fn bot_form_action(mut s: State, generation: u64, move action: BotFormAction, mu
         return
     }
     if action is .StartFork { begin_bot_fork(mut s); return }
-    if !s.bot_form.editing.is_empty() && !(action is .Name || action is .EditLook || action is .Create) { return }
+    if !s.bot_form.editing.is_empty() {
+        if s.bot_form.picker != .None {
+            bot_picker_action(mut s, move action, mut cmds)
+            return
+        }
+        if action is .ReloadSession { reload_bot_session(mut s); return }
+        if action is .Choose { picker } {
+            if bot_profile_ready(s) && !s.bot_form.session_ticket.is_empty() {
+                open_bot_picker(mut s.bot_form, picker, mut cmds)
+            }
+            return
+        }
+        if !(action is .Name || action is .EditLook || action is .Create) { return }
+    }
     if action is .Poll {
         if s.bot_form.models == .Loading || s.bot_form.models == .Selecting {
             queue_bot_step(mut s, .Poll, "poll")

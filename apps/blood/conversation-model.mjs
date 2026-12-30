@@ -79,6 +79,11 @@ function publicChoice(field, choice) {
   return !group || publicSource(group)
 }
 
+export function offeredConfigChoice({ model, parameters }, id, value) {
+  const field = model?.field === id ? model : parameters.find((option) => option.field === id)
+  return field && field.current !== value && field.options.some((option) => option.id === value)
+}
+
 export function confirmsSelection(update, session, id, value) {
   if (!validConfigUpdate(update, session) || session.unavailableConfigSelections?.[id]) return false
   const [field, duplicate] = update.configOptions.filter((option) => option?.id === id)

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { agentMode, modeActions } from "./agent-modes.mjs"
-import { chatOptions, confirmsSelection } from "./conversation-model.mjs"
+import { chatOptions, confirmsSelection, offeredConfigChoice } from "./conversation-model.mjs"
 import { checkoutIdentity, destination } from "./delivery-rules.mjs"
 import { promptSnapshot } from "./prompt-queue.mjs"
 import { runningTurn } from "./running-turn.mjs"
@@ -37,16 +37,7 @@ function cursor(value) {
 
 function offered(entry, request) {
   if (!entry || entry.ticket !== request.ticket || Object.keys(request).length !== 4) return false
-  const { model, parameters } = entry.snapshot.fields
-  const field =
-    model?.field === request.field
-      ? model
-      : parameters.find((option) => option.field === request.field)
-  return (
-    field &&
-    field.current !== request.value &&
-    field.options.some((option) => option.id === request.value)
-  )
+  return offeredConfigChoice(entry.snapshot.fields, request.field, request.value)
 }
 
 export function configActions({ routes, delivery, check, verify, write, get }) {

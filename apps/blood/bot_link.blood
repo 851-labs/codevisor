@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum BotWork { Open, Reload, Poll, Select, Artwork, Create, Projects, ChangeProject, StartFork, Close }
+@derive(Copy, Eq) enum BotWork { Open, Reload, Poll, Select, Artwork, Create, Projects, ChangeProject, ReloadSession, ChangeSession, StartFork, Close }
 
 struct BotJob {
     kind: BotWork
@@ -92,6 +92,7 @@ fn finish_bot_work(mut s: State, job: BotJob, move reply: Reply, mut cmds: ui.Cm
     let ok = reply.ok && reply.route == "@bot-form" && !reply.key.is_empty() &&
         (job.kind == .Open || job.kind == .StartFork || s.bot_form.key == reply.key)
     match job.kind {
+        .ReloadSession | .ChangeSession => finish_bot_session(mut s, job.kind, ok, move reply, mut cmds)
         .StartFork => finish_bot_fork(mut s, ok, move reply, mut cmds)
         .Projects | .ChangeProject => finish_bot_projects(mut s, job.kind, ok, move reply, mut cmds)
         .Open => {
@@ -168,7 +169,8 @@ fn bot_form_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
     }
     let .Ok(job) = try s.bot_link.jobs.remove(0) else { return false }
     if job.kind == .Close || current_bot_job(s, job) {
-        if requests.try_send("@bot-form:${job.payload}") is .Ok {
+        let session = job.kind == .ChangeSession || job.kind == .ReloadSession
+        if (!session || owns_bot_session(s)) && requests.try_send("@bot-form:${job.payload}") is .Ok {
             job.payload = ""
             s.bot_link.pending = .Some(move job)
             cmds.after(std.time.millis(32), .Poll)

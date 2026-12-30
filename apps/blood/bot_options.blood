@@ -36,7 +36,9 @@ priv fn add_bot_options(mut rows: Vec<BotOption>, options: Vec<OptionItem>, sele
 fn bot_options(b: BotForm, query: str) -> Vec<BotOption> {
     let search = PickerSearch.new(query)
     let rows = Vec.new<BotOption>()
-    if b.picker == .Models {
+    if b.picker == .Models && !b.editing.is_empty() {
+        if b.selected is .Some(p) { add_bot_options(mut rows, p.models, b.model, search, 0, "") }
+    } else if b.picker == .Models {
         for i in 0..b.catalog.len() {
             let p = b.catalog[i]
             if b.harness == p.id {
@@ -131,6 +133,10 @@ priv fn accept_bot_option(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     let row = s.bot_form.options[i].clone()
     close_bot_picker(mut s.bot_form, mut cmds)
     if row.selected { return }
+    if !s.bot_form.editing.is_empty() {
+        change_bot_session(mut s, picker, row.index)
+        return
+    }
     s.bot_form.note = ""
     if picker == .Models {
         if row.owner >= s.bot_form.catalog.len() { return }
