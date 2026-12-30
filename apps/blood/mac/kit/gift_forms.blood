@@ -42,3 +42,12 @@ priv fn saving_switch(id: ui.Id, mut v: ui.View<Msg>) {
         return
     }
 }
+
+fn bot_transfer_switch(s: State, mut v: ui.View<Msg>) {
+    let generation = s.bot_form.generation
+    let checked = s.bot_form.fork.transfer
+    let look = kit.Switch { size: .Mini }
+    kit.switch(mut v, "switch", "Transfer all agents", checked, look, gift_palette(s.colors)) { next =>
+        Msg.BotSetup { generation, action: .TransferAgents { move_agents: next } }
+    }
+}

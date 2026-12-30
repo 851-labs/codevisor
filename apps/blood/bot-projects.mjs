@@ -132,5 +132,40 @@ export function botProjects({ info, bot, readCurrent, unchanged, write }) {
     return present(fresh)
   }
 
-  return { list, change }
+  async function forkSource() {
+    requireCurrent(validName(bot.symbolName))
+    const initial = await snapshot()
+    const projects = forkProjects(initial)
+
+    async function verify() {
+      const latest = await snapshot()
+      requireCurrent(isDeepStrictEqual(projects, forkProjects(latest)))
+    }
+
+    function confirm(copy) {
+      requireCurrent(copy.rootPath !== rootPath)
+      const copies = checkouts(copy.rootPath, copy)
+      requireCurrent(copies.size === projects.size)
+      for (const project of projects.values()) {
+        const checkout = copies.get(project.id.toLowerCase())
+        requireCurrent(
+          checkout?.projectId === project.id && checkout.branch !== project.checkout.branch
+        )
+      }
+    }
+
+    return { id, name: bot.name, symbolName: bot.symbolName, count: projects.size, verify, confirm }
+  }
+
+  return { list, change, forkSource }
+}
+
+function forkProjects({ linked, choices }) {
+  const projects = new Map()
+  for (const row of linked.values()) {
+    const target = choices.get(row.projectId)
+    requireCurrent(target?.checkout === row)
+    projects.set(row.projectId, target)
+  }
+  return projects
 }

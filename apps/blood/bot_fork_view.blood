@@ -1,0 +1,55 @@
+namespace codevisor
+
+fn bot_fork_view(s: State, mut v: ui.View<Msg>) {
+    let b = s.bot_form
+    let c = s.colors
+    let fork = b.fork
+    let destination = std.text.trim(b.name.value)
+    let bounds = sheet_bounds(s.windows_caption, 496.0, mut v)
+    let frame = bounds.frame(366.0, true)
+    let style = setup_sheet_style(c, mut v)
+    let backdrop = sheet_backdrop(c, mut v)
+    let sheet = ui.Box { w: .Fixed(bounds.width), h: .Fixed(frame.h), style, pad: ui.Insets.all(24.0), gap: 16.0 }
+    v.col("fork-review", sheet_container(frame, backdrop)) { mut v =>
+        v.key(.Escape, ui.Mods {}, b.message(.Cancel))
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.message(.Cancel))
+        v.col("sheet", sheet) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, "Fork Bot")
+            label(mut v, "title", "Fork Bot", 15.0, ui.FACE_BOLD, c.primary)
+            section_heading(mut v)
+            v.scroll("review", ui.Box { h: .Fill }) { mut v =>
+                v.col("summary", ui.Box { gap: 12.0 }) { mut v =>
+                    let description = "Create ${destination} on this Mac using a copy of ${fork.name}’s conversation, notes, files and automation subscriptions."
+                    bot_sheet_text(mut v, "copy", description, c.primary)
+                    if fork.projects > 0 {
+                        let text = if fork.projects == 1 { "The fork gets a fresh checkout of one project." }
+                            else { "The fork gets fresh checkouts of ${fork.projects} projects." }
+                        bot_sheet_text(mut v, "projects", "${text} Uncommitted changes won’t be copied.", c.primary)
+                    }
+                    if b.selected is .Some(p) {
+                        let model = bot_option_title(p.models, b.model)
+                        bot_sheet_text(mut v, "model", "${p.name} · ${model}", c.secondary_label)
+                    }
+                    v.row("transfer", ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
+                        label(mut v, "caption", "Transfer all agents", 13.0, ui.FACE_SEMIBOLD, c.primary)
+                        v.decorative()
+                        v.space()
+                        bot_transfer_switch(s, mut v)
+                    }
+                    let detail = if fork.transfer { "All agents belonging to ${fork.name} will move to ${destination}." }
+                        else { "Agents stay with ${fork.name}." }
+                    bot_sheet_text(mut v, "transfer-note", detail, c.secondary_label)
+                    announce_change(mut v)
+                }
+            }
+            v.row("actions", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                sheet_pill(c, "back", "Back", 76.0, .Cancel, true, b.message(.Cancel), mut v)
+                v.space()
+                let confirm = b.message(.ConfirmFork { move_agents: fork.transfer })
+                let title = if fork.transfer { "Fork and Transfer" } else { "Fork Bot" }
+                sheet_pill(c, "confirm", title, if fork.transfer { 148.0 } else { 100.0 }, .Primary, current_bot_fork(s), move confirm, mut v)
+            }
+        }
+    }
+}

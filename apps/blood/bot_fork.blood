@@ -1,0 +1,83 @@
+namespace codevisor
+
+struct BotFork {
+    source: str = ""
+    name: str = ""
+    projects: u64 = 0
+    transfer: bool = false
+    review: bool = false
+}
+
+@derive(std.Json) struct ForkBotRequest {
+    op: str = "fork"
+    key: str
+    request: BotRequest
+    move_agents: bool
+}
+
+fn bot_form_title(b: BotForm) -> str {
+    if !b.fork.source.is_empty() { return "Fork Bot" }
+    if b.editing.is_empty() { "New Bot" } else { "Edit Bot" }
+}
+
+fn clean_bot_profile(b: BotForm) -> bool {
+    let .Some(original) = b.original else { return false }
+    b.live && !b.saving && !b.uncertain && !b.projects.open && b.panel is .None &&
+        b.name.marked_line.is_empty() && b.name.value == original.name && b.look == original.look
+}
+
+fn begin_bot_fork(mut s: State) {
+    if !can_manage_bot_projects(s) || !clean_bot_profile(s.bot_form) { return }
+    s.bot_form.saving = true
+    s.bot_form.name.read_only = true
+    s.bot_form.note = ""
+    queue_bot_step(mut s, .StartFork, "start-fork")
+}
+
+fn finish_bot_fork(mut s: State, ok: bool, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    s.bot_form.saving = false
+    s.bot_form.name.read_only = false
+    s.bot_form.note = "Couldn’t prepare a fork. Reopen the bot editor and try again."
+    if !ok || !can_manage_bot_projects(s) || !clean_bot_profile(s.bot_form) ||
+        s.bot_form.editing != reply.selected_bot || reply.enabled != .Some(true) ||
+        reply.artwork is .None || reply.key == s.bot_form.key || !valid_name(reply.name) { return }
+    let .Some(count) = reply.fork_projects else { return }
+    let fork = BotFork { source: s.bot_form.editing.clone(), name: s.bot_form.name.value.clone(), projects: count }
+    let input = ui.TextField {}
+    input.set(reply.name.clone())
+    s.bot_form = BotForm {
+        name: move input, key: reply.key.clone(), live: true, fork: move fork
+        scope: s.bot_form.scope.clone(), generation: s.bot_form.generation + 1, visit: s.bot_form.visit + 1
+        artwork: move reply.artwork
+    }
+    queue_bot_step(mut s, .Poll, "poll")
+    cmds.focus(bot_name_field())
+}
+
+fn current_bot_fork(s: State) -> bool {
+    let b = s.bot_form
+    can_edit_bot(s) && !b.fork.source.is_empty() && b.fork.source == s.directory.selected &&
+        b.scope == bot_scope(s) && (b.fork.review || b.uncertain)
+}
+
+fn review_bot_fork(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !can_create_bot(s.bot_form) || s.bot_form.uncertain { return }
+    s.bot_form.fork.review = true
+    if !current_bot_fork(s) { s.bot_form.fork.review = false; return }
+    cmds.focus(ui.key("root").child("fork-review").child("sheet").child("actions").child("back"))
+}
+
+fn bot_fork_action(mut s: State, action: BotFormAction) {
+    if !current_bot_fork(s) || s.bot_form.uncertain { return }
+    if action is .TransferAgents { move_agents } { s.bot_form.fork.transfer = move_agents }
+    if action is .ConfirmFork { move_agents } && move_agents == s.bot_form.fork.transfer { submit_bot(mut s) }
+}
+
+fn bot_creation_payload(b: BotForm, move request: BotRequest) -> str {
+    if !b.fork.source.is_empty() {
+        let fork = ForkBotRequest { key: b.key.clone(), request: move request, move_agents: b.fork.transfer }
+        return std.json.encode<ForkBotRequest>(fork)
+    }
+    let submission = CreateBot { op: "create", key: b.key.clone(), request: move request }
+    std.json.encode<CreateBot>(submission)
+}

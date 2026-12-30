@@ -16,6 +16,7 @@ fn bot_form_note(b: BotForm) -> str {
 fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     if browsing(s) { bot_form_unavailable(s, mut v); return }
     if s.bot_form.projects.open { bot_project_view(s, mut v); return }
+    if s.bot_form.fork.review { bot_fork_view(s, mut v); return }
     let b = s.bot_form
     let bounds = sheet_bounds(s.windows_caption, 460.0, mut v)
     let width = bounds.width
@@ -39,7 +40,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
         }
         v.col("sheet", sheet) { mut v =>
             v.describe_dialog()
-            pane_name(mut v, if b.editing.is_empty() { "New Bot" } else { "Edit Bot" })
+            pane_name(mut v, bot_form_title(b))
             bot_form_header(b, s.colors, side, mut v)
             v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
                 v.col("fields", ui.Box { h: .Fixed(fields) }) { mut v =>
@@ -132,7 +133,7 @@ priv fn bot_form_header(b: BotForm, c: Palette, side: f32, mut v: ui.View<Msg>) 
         let title = v.style(ui.Style {
             font: ui.Font.aligned(15.0, ui.FACE_BOLD, .Center), color: .Some(ink(c.primary))
         })
-        v.text_box("title", if b.editing.is_empty() { "New Bot" } else { "Edit Bot" }, .Fill, .Fixed(19.0), title)
+        v.text_box("title", bot_form_title(b), .Fill, .Fixed(19.0), title)
         section_heading(mut v)
     }
 }
@@ -235,7 +236,8 @@ priv fn bot_option_row(b: BotForm, c: Palette, picker: BotPicker, title: str, va
 }
 
 priv fn bot_form_buttons(b: BotForm, c: Palette, mut v: ui.View<Msg>) {
-    let title = if b.uncertain { "Check Again" } else if b.editing.is_empty() { "Create" } else { "Save" }
+    let title = if b.uncertain { "Check Again" } else if !b.fork.source.is_empty() { "Next" }
+        else if b.editing.is_empty() { "Create" } else { "Save" }
     let ready = can_create_bot(b)
     v.row("buttons", ui.Box { h: .Fixed(28.0), align: .Center, justify: .SpaceBetween }) { mut v =>
         sheet_pill(c, "cancel", "Cancel", 70.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
@@ -244,7 +246,11 @@ priv fn bot_form_buttons(b: BotForm, c: Palette, mut v: ui.View<Msg>) {
             announce_change(mut v)
         } else if !b.key.is_empty() && !b.live {
             label(mut v, "draft", "Draft only", 12.0, ui.FACE_REGULAR, c.secondary_label)
+        } else if !b.editing.is_empty() && !b.uncertain && !b.failed {
+            sheet_pill(c, "fork", "Fork Bot…", 94.0, .Cancel, clean_bot_profile(b), b.message(.StartFork), mut v)
         }
-        sheet_pill(c, "create", title, if b.uncertain { 108.0 } else { 69.0 }, .Primary, ready, b.message(.Create), mut v)
+        if b.fork.source.is_empty() || !b.uncertain {
+            sheet_pill(c, "create", title, if b.uncertain { 108.0 } else { 69.0 }, .Primary, ready, b.message(.Create), mut v)
+        }
     }
 }

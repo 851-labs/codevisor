@@ -37,3 +37,16 @@ fn form_button(colors: Palette, key: str, title: str, width: f32, action: Settin
     if !enabled { v.describe(ui.DISABLED, "") }
     if !name.is_empty() { v.describe(0u8, name) }
 }
+
+fn bot_transfer_switch(s: State, mut v: ui.View<Msg>) {
+    let size = FORM_SWITCH_SIZE
+    let checked = s.bot_form.fork.transfer
+    v.stack("switch", ui.Box.fixed(size.w, size.h)) { mut v =>
+        switch_track(s, checked, false, mut v)
+        let clear = ui.Color.clear()
+        let hit = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), clip_children: true, pad: ui.Insets.zero() })
+        let msg = s.bot_form.message(.TransferAgents { move_agents: !checked })
+        v.button_box("control", "Transfer all agents", .Fill, .Fill, hit, move msg)
+        v.describe_switch(checked)
+    }
+}

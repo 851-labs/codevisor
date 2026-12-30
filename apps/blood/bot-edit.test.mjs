@@ -173,6 +173,7 @@ async function projectForm(t) {
   const project = listing.projects[0]
   project.locations[0].isGitRepository = true
   bot.rootPath = f.root + "/bots/fern"
+  bot.symbolName = "leaf"
   bot.projects = []
   const checkout = {
     projectId: "project",
@@ -326,4 +327,153 @@ test("unverifiable checkouts and non-Git folders are omitted without suggesting 
   checkout.path = bot.rootPath + "/other"
   assert.equal((await list()).ok, false)
   assert.deepEqual(writes(), [])
+})
+
+const forkRoute = "POST /v1/bots/fern/fork"
+
+async function forkForm(t) {
+  const f = await projectForm(t)
+  const { bot, checkout, editor, form, pages, listing, routes } = f
+  bot.projects.push(checkout)
+  const harness = {
+    id: "studio",
+    name: "Studio",
+    auth: { activeAccountId: "team" },
+    readiness: { state: "ready" }
+  }
+  const engine = {
+    id: "engine",
+    category: "model",
+    currentValue: "large",
+    options: [{ value: "large" }]
+  }
+  pages.set("/v1/capabilities", { harnesses: [{ harness, configOptions: [engine] }] })
+  const calls = []
+  routes[forkRoute] = (body) => {
+    calls.push(body)
+    const createdAt = bot.createdAt
+    const owner = {
+      serverId: "local",
+      projectId: "new-project",
+      workspaceId: "new-workspace",
+      createdAt
+    }
+    const session = {
+      ...owner,
+      id: "new-session",
+      harnessId: "studio",
+      harnessAccountId: "team",
+      configSelections: body.configSelections
+    }
+    const rootPath = f.root + "/bots/new"
+    const copy = {
+      ...bot,
+      ...owner,
+      id: body.id,
+      name: body.name,
+      sessionId: session.id,
+      mascot: body.mascot,
+      harnessId: "studio",
+      rootPath,
+      configSelections: body.configSelections,
+      projects: [{ ...checkout, path: rootPath + "/site", branch: "codevisor/bot-new" }]
+    }
+    listing.projects.push({ id: owner.projectId, isBot: true, createdAt })
+    listing.workspaces.push({
+      ...owner,
+      id: owner.workspaceId,
+      mainSessionId: session.id,
+      isArchived: false
+    })
+    listing.sessions.push(session)
+    pages.get("/v1/bots").push(copy)
+    return { status: 201, body: copy }
+  }
+  const draft = await form({ op: "start-fork", key: editor.key })
+  assert.equal(draft.name, "Fern (fork)")
+  const { key } = draft
+  const poll = async () => {
+    while (true) {
+      const reply = await form({ op: "poll", key })
+      if (!reply.waiting) {
+        assert.equal(reply.catalog[0].id, "studio")
+        break
+      }
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+  }
+  await poll()
+  assert.equal((await form({ op: "select", key, harness: "studio", model: "large" })).waiting, true)
+  await poll()
+  const request = {
+    name: draft.name,
+    harness: "studio",
+    model: "large",
+    effort: "",
+    parameters: [],
+    look: draft.artwork.look
+  }
+  const fork = (move_agents) => form({ op: "fork", key, move_agents, request })
+  return { ...f, draft, calls, fork, request }
+}
+
+for (const transfer of [false, true])
+  test(
+    "a local fork sends the explicit agent choice " + transfer + " and opens the verified copy",
+    async (t) => {
+      const { draft, calls, fork, request, writes, form, editor } = await forkForm(t)
+      assert.notEqual(draft.key, editor.key)
+      assert.equal(draft.selected_bot, "fern")
+      assert.equal((await form({ op: "create", key: draft.key, request })).ok, false)
+      assert.equal((await fork("true")).ok, false)
+      assert.deepEqual(writes(), [])
+      const result = await fork(transfer)
+      assert.equal(result.selected_bot, draft.key)
+      assert.equal(result.bots.find((row) => row.id === draft.key).name, draft.name)
+      assert.deepEqual(calls, [
+        {
+          id: draft.key,
+          name: draft.name,
+          harnessId: "studio",
+          configSelections: { engine: "large" },
+          mascot: {
+            hat: "none",
+            hatColor: "auto",
+            eyewear: "none",
+            eyewearColor: "auto",
+            color: "sunny"
+          },
+          moveAgents: transfer
+        }
+      ])
+      assert.deepEqual(writes(), [forkRoute])
+    }
+  )
+
+test("a changed checkout between opening a fork and submission requires a fresh review", async (t) => {
+  const { fork, checkout, writes } = await forkForm(t)
+  checkout.branch = "codevisor/other"
+  assert.equal((await fork(true)).ok, false)
+  assert.deepEqual(writes(), [])
+})
+
+test("a pre-existing bot with the requested ID is not confirmation of a transfer", async (t) => {
+  const { fork, routes, writes } = await forkForm(t)
+  const create = routes[forkRoute]
+  routes[forkRoute] = (body) => ({ ...create(body), status: 200 })
+  assert.equal((await fork(true)).reason, "unconfirmed")
+  assert.deepEqual(writes(), [forkRoute])
+})
+
+test("a lost bot fork receipt never changes the agent choice or repeats the handoff", async (t) => {
+  const { fork, routes, writes } = await forkForm(t)
+  const create = routes[forkRoute]
+  routes[forkRoute] = (body) => {
+    create(body)
+    return { disconnect: true }
+  }
+  assert.equal((await fork(false)).reason, "unconfirmed")
+  assert.equal((await fork(true)).ok, false)
+  assert.equal((await fork(false)).ok, false)
+  assert.deepEqual(writes(), [forkRoute])
 })

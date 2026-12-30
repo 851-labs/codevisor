@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum BotWork { Open, Reload, Poll, Select, Artwork, Create, Projects, ChangeProject, Close }
+@derive(Copy, Eq) enum BotWork { Open, Reload, Poll, Select, Artwork, Create, Projects, ChangeProject, StartFork, Close }
 
 struct BotJob {
     kind: BotWork
@@ -57,6 +57,7 @@ fn queue_bot_step(mut s: State, kind: BotWork, op: str) {
 fn submit_bot(mut s: State) {
     if !can_create_bot(s.bot_form) { return }
     if !s.bot_form.editing.is_empty() { submit_bot_edit(mut s); return }
+    if !s.bot_form.fork.source.is_empty() && !current_bot_fork(s) { return }
     let .Some(provider) = s.bot_form.selected else { return }
     let request = BotRequest {
         name: std.text.trim(s.bot_form.name.value).clone()
@@ -66,13 +67,13 @@ fn submit_bot(mut s: State) {
         parameters: s.bot_form.parameters.clone()
         look: s.bot_form.look.clone()
     }
-    let submission = CreateBot { op: "create", key: s.bot_form.key.clone(), request: move request }
-    let payload = std.json.encode<CreateBot>(submission)
+    let payload = bot_creation_payload(s.bot_form, move request)
     if payload.len() > 65500 {
         s.bot_form.note = "Choose a model with fewer options."
         return
     }
     s.bot_form.saving = true
+    s.bot_form.fork.review = false
     s.bot_form.name.read_only = true
     s.bot_form.note = ""
     queue_bot_work(mut s, .Create, move payload)
@@ -89,8 +90,9 @@ priv fn current_bot_job(s: State, job: BotJob) -> bool {
 fn finish_bot_work(mut s: State, job: BotJob, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
     if !current_bot_job(s, job) || job.kind == .Close { return }
     let ok = reply.ok && reply.route == "@bot-form" && !reply.key.is_empty() &&
-        (job.kind == .Open || s.bot_form.key == reply.key)
+        (job.kind == .Open || job.kind == .StartFork || s.bot_form.key == reply.key)
     match job.kind {
+        .StartFork => finish_bot_fork(mut s, ok, move reply, mut cmds)
         .Projects | .ChangeProject => finish_bot_projects(mut s, job.kind, ok, move reply, mut cmds)
         .Open => {
             if !ok || reply.artwork is .None {
@@ -124,6 +126,10 @@ fn finish_bot_work(mut s: State, job: BotJob, move reply: Reply, mut cmds: ui.Cm
             }
             if reply.reason == "unconfirmed" || reply.ok || reply.route != "@bot-form" {
                 s.bot_form.uncertain = true
+                if !s.bot_form.fork.source.is_empty() {
+                    s.bot_form.note = "Couldn’t confirm the fork. Check Bots and agent ownership before trying again."
+                    return
+                }
                 s.bot_form.note = "Couldn’t confirm creation. Check again before creating another bot."
             } else {
                 s.bot_form.note = "Couldn’t create this bot. Check the name and model, then try again."
