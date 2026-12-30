@@ -180,7 +180,7 @@ function validMascot(mascot) {
   return exactFields(mascot, appearance, accessories) && Object.values(mascot).every(choice)
 }
 
-function normalized(mascot) {
+export function normalized(mascot) {
   return { hatColor: "auto", eyewearColor: "auto", ...mascot }
 }
 
@@ -189,7 +189,7 @@ const secret = /\bbearer\s+\S|(?:token|api[_-]?key|password)["']?\s*[:=]/i
 const absolutePath = /(?:^|[\s("'\x60=:])(?:~?\/|[a-z]:\\)\S/i
 const identifier = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i
 
-function validName(value) {
+export function validName(value) {
   if (typeof value !== "string") return false
   if (/[\p{Cc}\p{Cs}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value)) return false
   const name = value.trim()

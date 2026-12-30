@@ -1,0 +1,99 @@
+namespace codevisor
+
+@derive(std.Json) struct EditBot {
+    op: str = "edit"
+    id: str
+    scope: str
+}
+
+@derive(std.Json) struct BotProfile {
+    name: str
+    look: BotLook
+}
+
+@derive(std.Json) struct UpdateBot {
+    op: str = "update"
+    key: str
+    request: BotProfile
+}
+
+fn can_edit_bot(s: State) -> bool {
+    s.navigation.bot_edit && can_open_bot_form(s) && !s.demonstration && s.bots &&
+        !bot_scope(s).is_empty() && s.flight is .None
+}
+
+fn begin_bot_edit(mut s: State, generation: u64, scope: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || generation != s.generation || s.opening is .Some || showing_picture(s) { return }
+    if !can_edit_bot(s) || scope != bot_scope(s) { return }
+    let .Some(i) = bot_index(s.directory, s.directory.selected) else { return }
+    dismiss_drawer(mut s)
+    let input = ui.TextField { read_only: true }
+    input.set(s.directory.rows[i].name.clone())
+    let request = EditBot { id: s.directory.selected.clone(), scope: scope.clone() }
+    s.bot_form = BotForm {
+        generation: s.bot_form.generation + 1, visit: s.bot_form.visit + 1
+        editing: s.directory.selected.clone(), scope: scope.clone(), name: move input
+    }
+    s.menu = .BotEditor
+    queue_bot_work(mut s, .Open, std.json.encode<EditBot>(request))
+    cmds.focus(bot_name_field())
+}
+
+fn load_bot_edit(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(art) = reply.artwork else { return false }
+    if reply.selected_bot != s.bot_form.editing || !valid_name(reply.name) || reply.enabled != .Some(true) ||
+        art.look.color.is_empty() || s.bot_form.scope != bot_scope(s) || !can_edit_bot(s) { return false }
+    s.bot_form.name.set(reply.name.clone())
+    s.bot_form.name.read_only = false
+    s.bot_form.original = .Some(BotProfile { name: reply.name.clone(), look: art.look.clone() })
+    s.bot_form.models = .Ready
+    cmds.focus(bot_name_field())
+    true
+}
+
+fn edited_profile(b: BotForm) -> bool {
+    let .Some(old) = b.original else { return false }
+    let name = std.text.trim(b.name.value)
+    !b.look.color.is_empty() && valid_name(name) && b.name.marked_line.is_empty() &&
+        (name != old.name || b.look != old.look)
+}
+
+fn submit_bot_edit(mut s: State) {
+    let b = s.bot_form
+    if !can_edit_bot(s) || s.directory.selected != b.editing || b.scope != bot_scope(s) { return }
+    let values = BotProfile { name: std.text.trim(b.name.value).clone(), look: b.look.clone() }
+    let update = UpdateBot { key: b.key.clone(), request: move values }
+    s.bot_form.saving = true
+    s.bot_form.name.read_only = true
+    s.bot_form.note = ""
+    queue_bot_work(mut s, .Create, std.json.encode<UpdateBot>(update))
+}
+
+fn finish_bot_edit(mut s: State, reply: Reply, ok: bool, mut cmds: ui.Cmds<Msg>) {
+    let owned = s.directory.selected == s.bot_form.editing && s.bot_form.scope == bot_scope(s)
+    if owned && ok && reply.selected_bot == s.bot_form.editing && open_chosen_bot(mut s, reply, mut cmds) {
+        forget_bot_form(mut s)
+        s.focus_launch = .Some(s.generation)
+        return
+    }
+    if reply.reason == "unconfirmed" || reply.ok || reply.route != "@bot-form" || s.bot_form.uncertain {
+        s.bot_form.uncertain = true
+        s.bot_form.note = "Couldn’t confirm the update. Check Again only reads the saved profile."
+    } else {
+        s.bot_form.note = "Couldn’t save. Reopen the editor to check for changes."
+        s.bot_form.name.read_only = false
+        cmds.focus(bot_name_field())
+    }
+}
+
+fn bot_edit_note(b: BotForm, c: Palette, mut v: ui.View<Msg>) {
+    let text = if b.failed { "Couldn’t load the profile. Close the editor and try again." }
+        else if b.key.is_empty() { "Loading profile…" }
+        else { "Changing the name also renames this bot’s project, workspace and main chat." }
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        color: .Some(ink(if b.failed { c.failure } else { c.secondary_label }))
+    })
+    v.spacer("gap", .Fill, .Fixed(12.0))
+    v.text_box("scope", text, .Fill, .Hug, style)
+}

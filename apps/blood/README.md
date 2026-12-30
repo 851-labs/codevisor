@@ -125,6 +125,8 @@ Press Command-K to search commands, workspaces and active local bots. Type a com
 
 Choose New Bot… in the command palette, or New Bot in Bots, to draft a local bot. The sidebar switches to Bots and restores the most recent available conversation. Cancel leaves you in Bots. Switch back to Code to resume your draft. Enter a name, select a model and adjust the settings it offers. Click the portrait to change the mascot. Done keeps the changes in the draft. Cancel returns to the previous look. With the default read-only connection, Create stays disabled and closing the form discards the draft.
 
+In an interactive session, use **Edit Bot** in the toolbar of an active bot conversation. Rename the bot or click the portrait to change its color, headwear or eyewear. Done previews the new look. Save applies the changes. Renaming also updates the bot’s project, workspace and main chat. If the connection drops during Save, Check Again reads the profile without repeating the update.
+
 Go to Bot works from both Code and Bots, including bots in collapsed sections. From Code, Blood checks the selected bot on the worktree server before switching. In Bots, searching and dismissing the palette keeps your thread open. Browsing bots works without `--live`.
 
 On macOS, right-click or Control-click a workspace, tab or empty area of the sidebar to open the system menu. Press Escape to return to your previous selection.
@@ -234,7 +236,7 @@ When the server reports changes, Blood refreshes names and activity for verified
 
 Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization, bot notifications and full Cloud account management are still missing.
+Image markup, full Markdown and tool rendering, bot model changes, web browsing, terminal input, continuous synchronization, bot notifications and full Cloud account management are still missing.
 
 ## Mac app with local workspaces
 

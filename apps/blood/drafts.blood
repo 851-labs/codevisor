@@ -16,7 +16,7 @@ struct ChatDraft {
     side_model: Option<DraftModel> = .None
 }
 
-priv fn bot_scope(s: State) -> str {
+fn bot_scope(s: State) -> str {
     if !s.bots || s.directory.phase != .Ready || !s.directory.thread.is_empty() || bot_target(s) != s.reader.wanted { return "" }
     let .Some(index) = bot_index(s.directory, s.directory.selected) else { return "" }
     let .Some(page) = s.reader.reply else { return "" }

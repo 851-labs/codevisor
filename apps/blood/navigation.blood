@@ -73,6 +73,7 @@ namespace codevisor
     has_harnesses: bool = false
     has_updates: bool = false
     updates: Option<UpdateReport> = .None
+    bot_edit: bool = false
     bot_access: bool = false
     project_access: bool = false
     can_add_project: bool = false

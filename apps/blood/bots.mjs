@@ -232,7 +232,26 @@ export function botDirectory(info, get, delivery) {
     return home
   }
 
-  return { load, choices, portraits, jump, created, conversation, open, panel, idleHome }
+  async function editTarget(id, scope) {
+    const editor = editors.get(id)
+    if (!editor || editor.token !== scope || !idleHome(id)) throw new Error("No selected bot")
+    const fresh = await verifyEditor(editor)
+    if (!idleHome(id)) throw new Error("Bot selection changed")
+    return { expected: editor.route, bot: fresh.bots.find((row) => row?.id === id) }
+  }
+
+  return {
+    load,
+    choices,
+    portraits,
+    jump,
+    created,
+    conversation,
+    open,
+    panel,
+    idleHome,
+    editTarget
+  }
 }
 
 async function prepareDirectory(directory, expected) {

@@ -13,6 +13,7 @@ enum Msg {
     ProjectSetup { generation: u64, action: ProjectFormAction }
     Repository { generation: u64, visit: u64, action: RepositoryAction }
     NewBot { generation: u64 }
+    EditBot { generation: u64, scope: str }
     BotSetup { generation: u64, action: BotFormAction }
     Customize { generation: u64, action: MascotAction }
     CloseWindow
@@ -211,6 +212,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Inspect { action } => inspect_action(mut s, action, mut cmds)
         .Tree { row, action } => tree_action(mut s, row, move action, mut cmds)
         .ReloadFiles => reload_files(mut s.files_panel)
+        .EditBot { generation, scope } => begin_bot_edit(mut s, generation, scope, mut cmds)
         .NewBot { generation } => { if s.bots && s.generation == generation { begin_bot_form(mut s, mut cmds) } }
         .Repository { generation, visit, action } => repository_action(mut s, generation, visit, move action, mut cmds)
         .ProjectSetup { generation, action } => project_setup(mut s, generation, action, mut cmds)

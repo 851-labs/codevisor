@@ -36,5 +36,5 @@ fn composition_blocks(m: Msg) -> bool {
     if m is .SidebarMenu { action } { return !(action is .EditName) }
     if m is .GoToLine { action, .. } { return !(action is .Edit) }
     m is .OpenConfig || m is .PickConfig || m is .StopTurn || m is .StopPreview || m is .ReopenPane || m is .CloseDocument || m is .Submit || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .Mode || m is .ModeDrag || m is .Bot ||
-    m is .ManageProjects || m is .Settings { action: .Open } || m is .ProjectSetup || m is .NewBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
+    m is .ManageProjects || m is .Settings { action: .Open } || m is .ProjectSetup || m is .NewBot || m is .EditBot || m is .BotSetup { action: .Create, .. } || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

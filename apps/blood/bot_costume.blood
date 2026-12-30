@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(std.Json) struct BotLook {
+@derive(std.Json, Eq) struct BotLook {
     color: str = ""
     hat: str = "none"
     hat_color: str = "auto"

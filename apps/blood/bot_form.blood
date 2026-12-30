@@ -19,6 +19,9 @@ enum BotFormAction {
 }
 
 struct BotForm {
+    editing: str = ""
+    scope: str = ""
+    original: Option<BotProfile> = .None
     generation: u64 = 0
     key: str = ""
     name: ui.TextField = ui.TextField {}
@@ -154,6 +157,7 @@ fn preferred_bot_model(catalog: Vec<Provider>, harness: str, model: str) -> Opti
 
 fn can_create_bot(b: BotForm) -> bool {
     if !b.live || b.key.is_empty() || b.saving || b.failed || b.panel is .Some || b.picker != .None { return false }
+    if !b.editing.is_empty() { return edited_profile(b) }
     b.models == .Ready && b.selected is .Some && !b.look.color.is_empty() && !b.model.is_empty() &&
         valid_name(std.text.trim(b.name.value)) && b.name.marked_line.is_empty()
 }
@@ -162,6 +166,7 @@ fn bot_form_action(mut s: State, generation: u64, move action: BotFormAction, mu
     if s.menu != .BotEditor || generation != s.bot_form.generation || s.bot_form.saving { return }
     if action is .Cancel { dismiss_bot_form(mut s, mut cmds); return }
     if browsing(s) { return }
+    if !s.bot_form.editing.is_empty() && !(action is .Name || action is .EditLook || action is .Create) { return }
     if action is .Poll {
         if s.bot_form.models == .Loading || s.bot_form.models == .Selecting {
             queue_bot_step(mut s, .Poll, "poll")
