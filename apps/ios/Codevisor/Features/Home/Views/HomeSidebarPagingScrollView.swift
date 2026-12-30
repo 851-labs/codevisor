@@ -39,8 +39,12 @@ private final class TouchOrigin: UIGestureRecognizer {
   private func isBackground(_ target: UIView?) -> Bool {
     guard let target else { return false }
     if target is UIControl || target is UICollectionViewCell { return false }
-    if target is UICollectionView { return true }
+    if let list = target as? UICollectionView { return !hasOpenSwipeMenu(list) }
     if target === view { return (view as? UIScrollView)?.isDecelerating == true }
     return isBackground(target.superview)
+  }
+
+  private func hasOpenSwipeMenu(_ list: UICollectionView) -> Bool {
+    list.visibleCells.contains { $0.configurationState.isSwiped }
   }
 }
