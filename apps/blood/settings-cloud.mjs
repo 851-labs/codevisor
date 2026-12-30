@@ -8,6 +8,7 @@ import { accountPanel } from "./settings-account.mjs"
 import { agentAccess } from "./settings-connected-agents.mjs"
 import { machinesPanel } from "./settings-machines.mjs"
 import { pluginsPanel } from "./settings-plugins.mjs"
+import { sandboxConsentPanel } from "./settings-sandbox-consent.mjs"
 
 function scope(userId) {
   if (userId === null) return null
@@ -18,7 +19,7 @@ function scope(userId) {
 }
 
 export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal }, context) {
-  const secure = Boolean(context.write && context.secureFields)
+  const secure = typeof context.write === "function" && context.secureFields === true
   const personal = secure && mode === "interactive" && typeof cloud === "function"
   const queue =
     context.write && storage
@@ -128,5 +129,7 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
 
   const account = () =>
     accountPanel({ ...context, personal: (back) => personalAccount(accountRequest, back) })
-  return { account, plugins, machines: () => machinesPanel({ ...context, cloud: native }) }
+  const machines = () => machinesPanel({ ...context, cloud: native })
+  const sandboxes = () => sandboxConsentPanel(context, native)
+  return { account, plugins, machines, sandboxes }
 }

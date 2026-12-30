@@ -13,7 +13,9 @@ enum {
     ResourceTimeout = 20
 };
 
-typedef enum { CloudGet, CloudPost, CloudExchange, CloudEmptyPost, CloudDevicePatch, CloudAgentDelete } CloudPayload;
+typedef enum {
+    CloudGet, CloudPost, CloudExchange, CloudEmptyPost, CloudDevicePatch, CloudAgentDelete, CloudSandboxPut
+} CloudPayload;
 typedef enum { CloudAnonymous, CloudBearer, CloudIssuesToken } CloudAuth;
 
 typedef struct {
@@ -39,6 +41,8 @@ static const CloudRoute Routes[] = {
     {@"updateMachine", @"/api/machines/", CloudDevicePatch, CloudBearer},
     {@"connectedAgents", @"/api/connected-agents", CloudGet, CloudBearer},
     {@"disconnectAgent", @"/api/connected-agents/", CloudAgentDelete, CloudBearer},
+    {@"sandboxConsent", @"/api/sandbox-consent", CloudGet, CloudBearer},
+    {@"enableSandboxes", @"/api/sandbox-consent", CloudSandboxPut, CloudBearer},
     {@"preferences", @"/api/plugins/preferences", CloudGet, CloudBearer},
     {@"consent", @"/api/plugins/consent", CloudPost, CloudBearer},
     {@"signOut", @"/api/auth/sign-out", CloudEmptyPost, CloudBearer},
@@ -96,6 +100,11 @@ static NSData *EncodedBody(CloudPayload payload, NSDictionary *body) {
     if (payload == CloudEmptyPost) {
         if (body.count) return nil;
         body = @{};
+    } else if (payload == CloudSandboxPut) {
+        NSNumber *version = body[@"statementVersion"];
+        if (body.count != 1 || ![version isKindOfClass:NSNumber.class] ||
+            CFGetTypeID((__bridge CFTypeRef)version) != CFNumberGetTypeID() ||
+            CFNumberIsFloatType((__bridge CFNumberRef)version) || ![version isEqualToNumber:@1]) return nil;
     } else if (payload == CloudExchange) {
         if (body.count != 1 || !ValidToken(body[@"token"])) return nil;
     } else if (!body.count || body[@"token"]) {
@@ -152,7 +161,9 @@ static NSURLRequest *CloudRequest(const CloudRoute *route, NSDictionary *body, N
     } else {
         NSData *data = EncodedBody(route->payload, body);
         if (!data) return nil;
-        request.HTTPMethod = route->payload == CloudDevicePatch ? @"PATCH" : @"POST";
+        if (route->payload == CloudDevicePatch) request.HTTPMethod = @"PATCH";
+        else if (route->payload == CloudSandboxPut) request.HTTPMethod = @"PUT";
+        else request.HTTPMethod = @"POST";
         request.HTTPBody = data;
         [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     }
@@ -260,7 +271,7 @@ static BOOL RemoveCredentials(id json, NSUInteger depth) {
 }
 
 static BOOL ValidReply(const CloudRoute *route, id json, NSUInteger length) {
-    if (!length) return route->payload != CloudGet;
+    if (!length) return route->payload != CloudGet && route->payload != CloudSandboxPut;
     if (json == NSNull.null) return [route->operation isEqual:@"session"];
     if ([route->operation isEqual:@"accounts"]) return [json isKindOfClass:NSArray.class];
     return [json isKindOfClass:NSDictionary.class];

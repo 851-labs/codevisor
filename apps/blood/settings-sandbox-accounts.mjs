@@ -317,7 +317,9 @@ function editor(model, target, fields, back) {
 function guidance(provider, account) {
   const notes = []
   if (!localProviders.has(provider.id))
-    notes.push("Codevisor Cloud keeps your keys and sign-ins. Enable sandboxes in Codevisor first.")
+    notes.push(
+      "Codevisor Cloud keeps your keys and sign-ins. Cloud providers require sandbox consent."
+    )
   if (provider.id === "daytona" && account)
     notes.push(
       "Changing the API URL requires a new API key. Re-enter a custom URL when replacing the key."
