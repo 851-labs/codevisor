@@ -376,3 +376,46 @@ test("notification choices preserve older profiles and accept only supported ton
     preferences_error: false
   })
 })
+
+test("notification sounds persist across launches and removal resets both matching events together", (t) => {
+  const { store, repo } = fixture(t)
+  const key = "custom-673287471928327"
+  for (const event of ["finished_tone", "action_tone"])
+    assert.ok(store.change(request(event, key)).ok)
+  const saved = { ...defaults, action_tone: key, finished_tone: key }
+  assert.deepEqual(generalPreferences(repo).load().preferences, saved)
+  assert.deepEqual(
+    store.change(request("forget_tone", key)),
+    accepted("forget_tone", { ...defaults, finished_tone: "Glass", action_tone: "Ping" })
+  )
+  assert.deepEqual(generalPreferences(repo).load().preferences, {
+    ...defaults,
+    finished_tone: "Glass",
+    action_tone: "Ping"
+  })
+})
+
+test("forgetting a sound leaves a newer choice and unrelated preferences intact", (t) => {
+  const { store, seed } = fixture(t)
+  const sound = "custom-100000000000000"
+  seed(JSON.stringify({ ...customized, finished_tone: sound, action_tone: sound }))
+  assert.ok(store.change(request("action_tone", "Tink")).ok)
+  for (const value of [
+    "Glass",
+    "custom-000000000000000",
+    "custom-10000000000000",
+    sound + "0",
+    sound + "/clip.caf"
+  ]) {
+    assert.deepEqual(store.change(request("forget_tone", value)), rejected)
+    if (value !== "Glass") assert.deepEqual(store.change(request("action_tone", value)), rejected)
+  }
+  assert.deepEqual(
+    store.change(request("forget_tone", sound)),
+    accepted("forget_tone", {
+      ...customized,
+      finished_tone: "Glass",
+      action_tone: "Tink"
+    })
+  )
+})

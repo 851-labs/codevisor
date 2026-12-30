@@ -1,8 +1,12 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum NoticeCommand { None, Authorize, Test, Preview { action: bool } }
+@derive(Copy, Eq) enum NoticeCommand {
+    None, Authorize, Test, Preview { action: bool }
+    Choose { action: bool }, Add, Sample { index: u64 }, Remove { index: u64 }, Confirm { index: u64 }, Cancel
+}
 @derive(std.Json) struct ChatNotice { workspace: str, chat: str, action: bool = false, clear: bool = false }
 struct NoticeState {
+    sounds: NoticeSounds = NoticeSounds {}
     command: NoticeCommand = .None
     status: u64 = 4
     check: u64 = 0
@@ -18,20 +22,7 @@ fn notice_key(key: PreferenceKey) -> bool {
     key == .Notifications || key == .Sounds || key == .Banners || key is .Tone
 }
 
-fn tone_name(index: u64) -> str {
-    if index == 1 { return "Glass" }
-    if index == 2 { return "Ping" }
-    if index == 3 { return "Pop" }
-    if index == 4 { return "Hero" }
-    ""
-}
-
-fn tone_index(name: str) -> u64 {
-    for i in 1..5 { if name == tone_name(i) { return i } }
-    0
-}
-
-priv fn notice_tone(p: GeneralPreferences, action: bool) -> u64 {
+fn notice_tone(p: GeneralPreferences, action: bool) -> u64 {
     if action { tone_index(p.action_tone) } else { tone_index(p.finished_tone) }
 }
 
@@ -52,7 +43,6 @@ fn notification_sections(s: State, width: f32, mut v: ui.View<Msg>) {
     let c = s.colors
     let p = s.settings.prefs
     let status = s.settings.notices.status
-    let enabled = !s.settings.locked && s.settings.write is .None && !s.settings.pending
     v.col("chat-notices", ui.Box { gap: 10.0 }) { mut v =>
         form_title(c, "Chat Notifications", mut v)
         v.col("options", form_box(c, mut v)) { mut v =>
@@ -75,28 +65,14 @@ fn notification_sections(s: State, width: f32, mut v: ui.View<Msg>) {
             form_button(c, "test", "Send Test Notification", 176.0, .Notice { command: .Test }, mut v, status == 3)
         }
     }
-    for i in 0..2 {
-        let action = i == 1
-        let title = if action { "Action Required" } else { "Chat Finished" }
-        let current = notice_tone(p, action)
-        v.col("tone-${i}", ui.Box { gap: 8.0 }) { mut v =>
-            form_title(c, title, mut v)
-            v.row("tones", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                for index in 1..5 {
-                    let name = tone_name(index)
-                    let label = if current == index { "✓ ${name}" } else { name.clone() }
-                    let select = SettingsAction.Set { key: .Tone { action, index } }
-                    form_button(c, "sound-${index}", label, 70.0, select, mut v, enabled, "${title}, ${label}")
-                }
-                form_button(c, "play", "Play", 50.0, .Notice { command: .Preview { action } }, mut v, true, "Play ${title} sound")
-            }
-        }
-    }
+    sound_options(s, width, mut v)
 }
 
 priv fn notification_settings_tick(mut s: State, now: u64) needs { SettingsHost } {
     let command = std.mem.replace(mut s.settings.notices.command, .None)
+    sound_files_tick(mut s.settings)
     if !s.settings.visible || !notice_page(s) { return }
+    if !s.settings.notices.sounds.loaded { load_sounds(mut s.settings) }
     if now < s.settings.notices.check && command == .None { return }
     let status = SettingsHost.notice_status()
     if s.settings.notices.status != status {
@@ -112,6 +88,7 @@ priv fn notification_settings_tick(mut s: State, now: u64) needs { SettingsHost 
             let _ = SettingsHost.notice_test(sound)
         }
         .None => {}
+        _ => sound_command(mut s.settings, command)
     }
 }
 

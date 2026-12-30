@@ -4,6 +4,15 @@ import { join } from "node:path"
 import { compile } from "./build-reader.mjs"
 
 export function testHost(scratch) {
+  const sounds = join(scratch, "SoundsTests")
+  compile(["../notification_sounds.m", "SoundsTests.m"], sounds, [
+    "-framework",
+    "AVFoundation",
+    "-Wall",
+    "-Wextra",
+    "-Werror"
+  ])
+  execFileSync(sounds, [], { stdio: "inherit", timeout: 30000 })
   const fixture = join(scratch, "WorkerFixture")
   execFileSync("/usr/bin/xcrun", [
     "clang",

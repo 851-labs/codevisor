@@ -1,4 +1,4 @@
-#import <Foundation/Foundation.h>
+#import "notification_sounds.h"
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 #include <stdint.h>
@@ -40,6 +40,17 @@ static NSString *noticeKey(const uint8_t *bytes, uint64_t length);
 static NSString *chatTitle(const uint8_t *bytes, uint64_t length);
 static BOOL playSound(uint64_t sound);
 
+uint64_t codevisor_notice_sounds(uint64_t operation, uint64_t index, uint8_t *out, uint64_t length) {
+    @autoreleasepool {
+        if (!bloodBundle()) return 0;
+        return BloodSoundPanel(operation, index, out, length);
+    }
+}
+
+static BOOL soundIndex(uint64_t sound) {
+    return sound <= 14 || (sound >= 100000000000000ULL && sound <= 999999999999999ULL);
+}
+
 uint64_t codevisor_notice_status(void) {
     @autoreleasepool {
         return [noticeCenter() status];
@@ -54,7 +65,7 @@ void codevisor_notice_authorize(void) {
 
 uint64_t codevisor_notice_preview(uint64_t sound) {
     @autoreleasepool {
-        if (!NSThread.isMainThread || !NSApp || sound > 4 || !bloodBundle()) return 0;
+        if (!NSThread.isMainThread || !NSApp || !soundIndex(sound) || !bloodBundle()) return 0;
         return playSound(sound);
     }
 }
@@ -63,7 +74,7 @@ uint64_t codevisor_notice_post(const uint8_t *key, uint64_t key_len,
                                const uint8_t *title, uint64_t title_len,
                                uint64_t actionRequired, uint64_t sound) {
     @autoreleasepool {
-        if (actionRequired > 1 || sound > 4) return 0;
+        if (actionRequired > 1 || !soundIndex(sound)) return 0;
         NSString *route = noticeKey(key, key_len);
         NSString *name = chatTitle(title, title_len);
         if (!route || !name) return 0;
@@ -144,6 +155,16 @@ static NSString *soundFile(uint64_t sound) {
         case 2: return @"Ping.aiff";
         case 3: return @"Pop.aiff";
         case 4: return @"Hero.aiff";
+        case 5: return @"Basso.aiff";
+        case 6: return @"Blow.aiff";
+        case 7: return @"Bottle.aiff";
+        case 8: return @"Frog.aiff";
+        case 9: return @"Funk.aiff";
+        case 10: return @"Morse.aiff";
+        case 11: return @"Purr.aiff";
+        case 12: return @"Sosumi.aiff";
+        case 13: return @"Submarine.aiff";
+        case 14: return @"Tink.aiff";
         default: return nil;
     }
 }
@@ -157,14 +178,21 @@ static BOOL playSound(uint64_t sound) {
     [playing stop];
     playing = nil;
     if (!sound) return YES;
-    playing = [[NSSound alloc] initWithContentsOfURL:systemSound(soundFile(sound)) byReference:YES];
+    NSString *file = soundFile(sound);
+    NSURL *url = file ? systemSound(file) : [BloodSoundLibrary.current file:sound];
+    if (!url) return NO;
+    playing = [[NSSound alloc] initWithContentsOfURL:url byReference:YES];
     if (!playing) NSBeep();
     return [playing play];
 }
 
 static UNNotificationSound *notificationSound(uint64_t sound) {
     NSString *file = soundFile(sound);
-    if (!file) return nil;
+    if (!file) {
+        if (!sound) return nil;
+        NSString *name = [BloodSoundLibrary.current file:sound].lastPathComponent;
+        return name ? [UNNotificationSound soundNamed:name] : UNNotificationSound.defaultSound;
+    }
     NSFileManager *manager = NSFileManager.defaultManager;
     NSURL *library = [manager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *folder = [library URLByAppendingPathComponent:@"Sounds" isDirectory:YES];
@@ -396,7 +424,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 
 uint64_t codevisor_notice_test(uint64_t sound) {
     @autoreleasepool {
-        if (sound > 4 || [noticeCenter() status] != NoticeAllowed) return 0;
+        if (!soundIndex(sound) || [noticeCenter() status] != NoticeAllowed) return 0;
         UNMutableNotificationContent *content = [UNMutableNotificationContent new];
         content.title = @"Codevisor Blood";
         content.body = @"This is a test notification.";

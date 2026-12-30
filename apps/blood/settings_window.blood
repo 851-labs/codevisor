@@ -2,6 +2,7 @@ namespace codevisor
 
 extern service SettingsHost {
     fn voice_preview(command: u64, data: [u8]) -> u64 = "codevisor_voice_preview"
+    fn notice_sounds(operation: u64, index: u64, mut out: [u8]) -> u64 = "codevisor_notice_sounds"
     fn notice_status() -> u64 = "codevisor_notice_status"
     fn notice_authorize() = "codevisor_notice_authorize"
     fn notice_preview(sound: u64) -> u64 = "codevisor_notice_preview"
@@ -190,6 +191,7 @@ fn enter_settings_page(mut s: State) {
 fn leave_settings_window(mut settings: SettingsState) {
     settings.dismiss = false
     settings.visible = false
+    leave_sounds(mut settings.notices)
     settings.copies.active.clear()
     settings.theme_grab = .None
     if !settings.server.flow.writing { retire_server_read(mut settings.server) }

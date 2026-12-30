@@ -144,6 +144,9 @@ priv fn value_matches(p: GeneralPreferences, change: PreferenceWrite) -> bool {
     if change.key == "inspector_width" { return p.inspector_width is .Some(width) && value == "${width}" }
     if change.key == "sidebar_grouping" { return p.sidebar_grouping == value && sidebar_choice(value).value() == value }
     if change.key == "appearance" { return valid_appearance(value) && p.appearance == value }
+    if change.key == "forget_tone" {
+        return custom_tone(tone_index(value)) && p.action_tone != value && p.finished_tone != value
+    }
     if change.key == "action_tone" { return p.action_tone == value && tone_index(value) > 0 }
     if change.key == "finished_tone" { return p.finished_tone == value && tone_index(value) > 0 }
     if value != "true" && value != "false" { return false }
@@ -162,7 +165,12 @@ priv fn value_matches(p: GeneralPreferences, change: PreferenceWrite) -> bool {
 
 fn set_preference(mut settings: SettingsState, key: PreferenceKey) {
     if settings.locked || settings.write is .Some || (key == .MenuBar && !std.os.macos()) { return }
-    if key is .Tone { index, .. } && (index == 0 || index > 4) { return }
+    if key is .Tone { index, .. } {
+        if !available_sound(settings.notices.sounds, index) { return }
+        settings.notices.sounds.choosing = .None
+        settings.notices.sounds.message = ""
+        settings.revision += 1
+    }
     let write = preference_change(settings.prefs, key)
     if settings.override is .Some && write.key == "appearance" { return }
     if value_matches(settings.prefs, write) { return }
@@ -206,6 +214,7 @@ fn preferences_tick(mut settings: SettingsState, requests: std.sync.Channel<str>
         }
         if reply.ok && reply.route == "@preferences" && reply.key == change.key &&
             reply.preferences is .Some(p) && valid_preferences(p) && value_matches(p, change) {
+            if change.key == "forget_tone" { settings.notices.sounds.deleting = tone_index(change.value) }
             settings.prefs = p.clone()
             finish_preference(mut settings, mut cmds)
             return
@@ -317,7 +326,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
             } else if s.settings.history.current == .General { set_preference(mut s.settings, key) }
         }
         .StopSample => if s.settings.voice.playing { s.settings.voice.stop = true }
-        .Notice { command } => if notice_page(s) { s.settings.notices.command = command }
+        .Notice { command } => if notice_page(s) { queue_notice(mut s.settings, command) }
         .Permission { index } => {
             if settings_can_open_permissions(s) && index >= 1 && index <= 4 &&
                 (s.settings.history.current == .General || (s.settings.history.current == .Notifications && index == 4)) {
@@ -333,6 +342,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         _ => {}
     }
     if s.settings.history.current != previous {
+        if previous == .Notifications { leave_sounds(mut s.settings.notices) }
         retire_server_read(mut s.settings.server)
         if s.demonstration { open_demo_settings(mut s.settings) }
     }

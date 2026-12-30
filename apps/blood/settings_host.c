@@ -58,6 +58,10 @@ void codevisor_panel_help(uint64_t host, uint64_t slot, const float *area, uint6
 
 uint64_t codevisor_notice_status(void) { return 0; }
 void codevisor_notice_authorize(void) {}
+uint64_t codevisor_notice_sounds(uint64_t operation, uint64_t index, uint8_t *out, uint64_t length) {
+    (void)operation; (void)index; (void)out; (void)length;
+    return 0;
+}
 uint64_t codevisor_notice_preview(uint64_t sound) { (void)sound; return 0; }
 uint64_t codevisor_notice_test(uint64_t sound) { (void)sound; return 0; }
 uint64_t codevisor_notice_post(const uint8_t *key, uint64_t length, const uint8_t *title,
