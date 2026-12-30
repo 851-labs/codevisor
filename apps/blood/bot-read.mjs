@@ -54,7 +54,7 @@ function confirmed(owner, through, session) {
   )
 }
 
-export function botReadHandler(post, current, verify) {
+export function botReadHandler(post, current, verify, invalidate) {
   if (!post) return undefined
   return async (line) => {
     const home = current()
@@ -75,6 +75,7 @@ export function botReadHandler(post, current, verify) {
         throughSequence: state.through
       })
       if (home !== current() || home.page || !confirmed(owner, state.through, result)) return denied
+      invalidate()
       return { route, ok: true, key }
     } catch {
       return denied

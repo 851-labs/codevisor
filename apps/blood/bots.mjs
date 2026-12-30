@@ -21,6 +21,8 @@ export function botDirectory(info, get, delivery, readPost) {
   let generation = 0
   let rosterDesigns = []
   let currentHome
+  let roster = ""
+  let revision = 0
   let lastHistory
   let choiceGeneration = 0
   let offer
@@ -45,6 +47,7 @@ export function botDirectory(info, get, delivery, readPost) {
   async function load() {
     const current = ++generation
     routes = new Map()
+    roster = ""
     rosterDesigns = []
     currentHome = undefined
     const next = await prepareDirectory(await list(true))
@@ -111,6 +114,8 @@ export function botDirectory(info, get, delivery, readPost) {
     if (current !== generation) throw new Error("Superseded bot list")
     editors = directoryEditors(next.routes, editors)
     routes = next.routes
+    roster = randomUUID()
+    next.reply.bot_list = roster
     rosterDesigns = next.designs
     currentHome = undefined
     if (lastHistory && !isDeepStrictEqual(lastHistory.owner, routes.get(lastHistory.owner.id)))
@@ -143,6 +148,7 @@ export function botDirectory(info, get, delivery, readPost) {
     const prior = currentHome
     const home = { expected, threads: new Set() }
     currentHome = home
+    revision++
     const initial = await verify(expected)
     const path = "sessions/" + expected.session
     const context = await get(path + "/transcript?limit=32").catch(() => undefined)
@@ -357,7 +363,25 @@ export function botDirectory(info, get, delivery, readPost) {
     return { expected: editor.route, bot, navigation: fresh.navigation }
   }
 
+  function watch() {
+    if (!roster || !editors.size) return undefined
+    const key = roster
+    const started = revision
+    return async (navigation) => {
+      const fresh = projectBots(info, navigation, await get("bots"))
+      const bots = fresh.rows.filter(
+        ({ id, archived }) =>
+          !archived && editors.has(id) && isDeepStrictEqual(routes.get(id), fresh.routes.get(id))
+      )
+      return () => {
+        if (key === roster && started === revision && bots.length) return { bot_list: key, bots }
+        return undefined
+      }
+    }
+  }
+
   return {
+    watch,
     load,
     choices,
     portraits,
@@ -370,7 +394,14 @@ export function botDirectory(info, get, delivery, readPost) {
     earlier,
     idleHome,
     editTarget,
-    read: botReadHandler(readPost, () => currentHome, verify)
+    read: botReadHandler(
+      readPost,
+      () => currentHome,
+      verify,
+      () => {
+        revision++
+      }
+    )
   }
 }
 

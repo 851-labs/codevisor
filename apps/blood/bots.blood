@@ -32,6 +32,7 @@ enum BotAction {
 @derive(Copy, Eq) enum BotPhase { Unavailable, Loading, Failed, Ready }
 
 struct BotList {
+    identity: str = ""
     phase: BotPhase = .Unavailable
     rows: Vec<BotRow> = []
     images: BotImages = BotImages {}
@@ -43,6 +44,7 @@ struct BotList {
 
 fn load_bots(mut list: BotList, available: bool) {
     list.thread = ""
+    list.identity = ""
     list.phase = if available { .Loading } else { .Unavailable }
     list.rows.clear()
     list.crew = ""
@@ -79,7 +81,7 @@ fn finish_bots(mut s: State) -> bool {
     if !s.bots || s.directory.phase != .Loading || s.reader.wanted != "@bots" || s.reader.pending { return false }
     let .Some(reply) = s.reader.reply else { return false }
     if reply.ok && reply.route == "@bots" {
-        adopt_bots(mut s.directory, reply.bots)
+        adopt_bots(mut s.directory, reply.bots, reply.bot_list)
         if reply.bots.is_empty() { s.directory.crew = reply.crew.clone() }
         s.directory.images.dirty = true
     } else { s.directory.phase = .Failed }
@@ -105,7 +107,8 @@ fn valid_bot_rows(rows: Vec<BotRow>) -> bool {
     true
 }
 
-fn adopt_bots(mut list: BotList, rows: Vec<BotRow>) {
+fn adopt_bots(mut list: BotList, rows: Vec<BotRow>, identity: str = "") {
+    list.identity = identity.clone()
     list.phase = .Failed
     if !valid_bot_rows(rows) { return }
     list.rows = rows.clone()

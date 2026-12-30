@@ -273,20 +273,24 @@ export function watchSidebar({
     if (notices.length) reply.notices = notices
     return reply
   }
-  async function read(revision) {
+  async function read(revision, observe) {
     const latest = cursor((await get("events/cursor")).cursor)
     if (latest < through) throw new Error("Event cursor moved backwards")
-    if (latest === through && !reload) return { unchanged: true, through }
+    const unchanged = latest === through && !reload
+    if (unchanged && !observe) return { unchanged: true, through }
     const listing = await get("navigation")
     if (cursor(listing.eventCursor) < latest) throw new Error("Stale navigation")
     if (revision !== generation) return undefined
-    return { listing, through: listing.eventCursor }
+    let activity
+    if (observe) activity = await observe(listing).catch(() => undefined)
+    if (unchanged && listing.eventCursor === through) return { unchanged, through, activity }
+    return { listing, through: listing.eventCursor, activity }
   }
-  function poll() {
+  function poll(watch) {
     if (!result) {
       const revision = generation
       result = { route, ok: true, waiting: true }
-      read(revision).then(
+      read(revision, watch?.()).then(
         (reply) => {
           if (revision !== generation) return
           result = { route, ok: true, ...reply, observed_ms: clock() }
@@ -299,7 +303,7 @@ export function watchSidebar({
       )
     }
     if (result.waiting) return result
-    const { listing, ...reply } = result
+    const { listing, activity, ...reply } = result
     result = undefined
     if (!reply.ok) return reply
     try {
@@ -309,6 +313,11 @@ export function watchSidebar({
         if (row.name) known.get(row.id).name = row.name
       }
       through = reply.through
+      const extra = activity?.()
+      if (extra) {
+        const update = { ...reply, ...extra }
+        if (Buffer.byteLength(JSON.stringify(update)) + 1 < 2 ** 20) return update
+      }
       return reply
     } catch {
       reload = true

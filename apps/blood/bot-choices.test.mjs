@@ -60,7 +60,10 @@ test("jump installs the fresh grouped directory and waits for open to read the c
   session.latestBotMessage = { text: "A fresh preview" }
   session.actionRequired = true
   const reply = await directory.jump(token)
+  assert.match(reply.bot_list, /^[0-9a-f-]{36}$/)
+  assert.notEqual(reply.bot_list, token)
   assert.deepEqual(reply, {
+    bot_list: reply.bot_list,
     route: "@bot-jump:" + token,
     ok: true,
     selected_bot: "target",
