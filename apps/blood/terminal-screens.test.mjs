@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { createdAt } from "./delivery-fixture.mjs"
+import { createdAt, sessionId } from "./delivery-fixture.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { managedServer } from "./mac/managed-fixture.mjs"
 import { managedClient, worktree } from "./worktree.mjs"
@@ -48,7 +48,7 @@ async function setup(t, { mode = "interactive", pane = {}, initialize } = {}) {
   t.after(() => client.close())
   const view = client.snapshot.workspaces
     .find((w) => w.id === "workspace")
-    .tabs.find((item) => item.id === "terminal:shell")
+    .tabs.find((item) => item.id === "terminal:" + tab.id)
   const calls = () =>
     server.requests.filter((req) => req.includes("/terminals") || !req.startsWith("GET "))
   return {
@@ -369,5 +369,50 @@ for (const [name, sent] of Object.entries({
     assert.deepEqual(await open(line), { route: input, ok: false, reason: "uncertain" })
     assert.deepEqual(await open(line), changed)
     assert.equal(frames.length, 1)
+  })
+}
+
+const paneId = "cf37c463-b52e-416f-97c4-779837d8e077"
+const swiftKey = sessionId.toUpperCase() + ":" + paneId.toUpperCase()
+const swiftRoute = "@terminal:" + paneId
+
+test("Swift terminal pairs preserve exact runtime key casing while matching canonical pane IDs", async (t) => {
+  const { open, view, writes, root, navigation, calls } = await setup(t, {
+    pane: { id: paneId, resourceId: swiftKey }
+  })
+  assert.ok(view.terminal_access)
+  assert.equal((await open(swiftRoute)).ok, true)
+  assert.deepEqual(writes, [
+    { sessionId: swiftKey, cwd: root, cols: 80, rows: 24, attachOnly: true }
+  ])
+  const before = calls()
+  navigation.sessions[0].createdAt = "2026-10-20T11:00:00.000Z"
+  await assert.rejects(open("@terminal-refresh:" + paneId))
+  assert.deepEqual(calls(), before)
+})
+
+for (const [reason, change] of [
+  ["foreign prefix", (_nav, pane) => (pane.resourceId = paneId + ":" + paneId)],
+  ["foreign suffix", (_nav, pane) => (pane.resourceId = sessionId + ":" + sessionId)],
+  ["background command", (_nav, pane) => (pane.resourceId = sessionId + ":bg:" + paneId)],
+  ["moved checkout", (nav) => (nav.sessions[0].checkoutId = "other")],
+  ["foreign workspace", (nav) => (nav.sessions[0].workspaceId = "other")],
+  [
+    "duplicate owner",
+    (nav) => nav.sessions.push({ ...nav.sessions[0], id: sessionId.toUpperCase() })
+  ],
+  [
+    "duplicate resource",
+    (nav) =>
+      nav.panes.push({ ...nav.panes.at(-1), id: "other", resourceId: swiftKey.toLowerCase() })
+  ]
+]) {
+  test("Swift terminal rejects " + reason, async (t) => {
+    const { open, calls } = await setup(t, {
+      pane: { id: paneId, resourceId: swiftKey },
+      initialize: change
+    })
+    await assert.rejects(open(swiftRoute))
+    assert.deepEqual(calls(), [])
   })
 }
