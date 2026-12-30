@@ -65,3 +65,71 @@ test "browser pane loses its active page on a workspace change and remains inert
     assert app.scene.rect_of(center_id().child("details").child("open")) is .None
     assert app.scene.rect_of(center_id().child("details").child("detail")) is .Some
 }
+
+priv fn new_browser_fixture() -> State {
+    let s = picker_workspace()
+    s.navigation.connection = "interactive"
+    s.navigation.browser_access = true
+    s.html.enabled = true
+    s.settings.server.connected = true
+    s.navigation.workspaces[0].tabs.clear()
+    move s
+}
+
+test "browser pane can start with no saved site through Command T and Return" {
+    let app = SidebarTest { state: new_browser_fixture(), scene: ui.Scene.new<Msg>(1080.0, 680.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let _ = app.scene.eph.focus_to(draft_id(.Some(0)))
+    app.input(.Key { key: .Char { ch: 't' }, mods: ui.Mods { cmd: true } })
+    assert app.scene.focused() == tab_search() && choosing_tab(app.state)
+    app.input(.Commit { text: "new browser" })
+    assert app.state.reader.blank is .Some(page) && page.visible.len() == 1
+    app.input(.Key { key: .Enter })
+    assert browser_open(app.state) && app.scene.surface(BROWSER_SLOT) is .Some
+    assert app.state.drafts[0].field.value() == "Unsent draft" && !choosing_tab(app.state)
+    assert app.state.navigation.workspaces[0].tabs.len() == 1
+    let tab = app.state.navigation.workspaces[0].tabs[0]
+    assert tab.kind == "browser" && tab.id.starts_with("browser:private:") && tab.detail.is_empty()
+    assert app.state.reader.wanted.is_empty() && app.state.active_draft is .None
+}
+
+test "browser pane creation stays local and rechecks capability after the picker opens" {
+    let s = new_browser_fixture()
+    assert add_new_tab(mut s, .Tab)
+    refresh_tab_choices(mut s)
+    s.navigation.browser_access = false
+    pick_visible(mut s, "New Private Browser")
+    assert choosing_tab(s) && !browser_open(s)
+    refresh_tab_choices(mut s)
+    let .Some(page) = s.reader.blank else { assert false; return }
+    for row in page.choices { assert row.stage != .PrivateBrowser }
+    let companion = new_tab_page(s.navigation.workspaces[0], "tree:1", "home", true)
+    for row in companion.choices { assert row.stage != .PrivateBrowser }
+}
+
+test "browser pane created from the picker never consumes a stale or saved destination" {
+    let s = new_browser_fixture()
+    assert add_new_tab(mut s, .Tab)
+    let reserved = Tab { id: "browser:private:${s.generation + 1}", title: "Another", kind: "browser", detail: "https://example.test" }
+    s.navigation.workspaces[0].tabs.push(move reserved)
+    pick_visible(mut s, "New Private Browser")
+    assert choosing_tab(s) && !browser_open(s)
+    assert s.navigation.workspaces[0].tabs.len() == 2
+}
+
+test "browser pane closure returns to the originating chat instead of the adjacent saved browser" {
+    let s = picker_workspace()
+    s.navigation.connection = "interactive"
+    s.navigation.browser_access = true
+    s.html.enabled = true
+    s.settings.server.connected = true
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "New Private Browser")
+    assert browser_open(s)
+    let route = s.browser.opening.clone()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", route, mut cmds)
+    assert s.tab is .None && s.reader.wanted == "home" && !browser_open(s)
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "Unsent draft"
+}

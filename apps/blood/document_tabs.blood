@@ -114,7 +114,7 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
         refresh_tab_choices(mut s)
         return
     }
-    if closed.kind == "new-tab" || closed.kind == "side" {
+    if closed.kind == "new-tab" || closed.kind == "side" || closed.id.starts_with("browser:private:") {
         let key: Option<str> = if closed.return_to.is_empty() { .None } else { .Some(closed.return_to.clone()) }
         if workspace_stop(s.navigation, workspace, key, false) is .Some(stop) {
             show_workspace(mut s, i, stop.tab)
