@@ -1,6 +1,7 @@
 import { commentary, currentPage } from "./activity.mjs"
 import { publicSource } from "./conversation-visibility.mjs"
 import { progressText } from "./conversation.mjs"
+import { safeDraft, unrestricted } from "./provisional-answer.mjs"
 
 const descriptions = new Map([
   ["read", ["Reading a file", "Read a file"]],
@@ -17,7 +18,7 @@ const descriptions = new Map([
 
 export function workingSteps(data, target) {
   if (!currentPage(data, target) || data.eventCursor !== target.cursor) return undefined
-  if (!publicSource(data) || data.entries.length > 64) return undefined
+  if (!publicSource(data) || !unrestricted(data) || data.entries.length > 64) return undefined
   const groups = []
   const entries = orderedEntries(data)
   const seen = new Set()
@@ -99,10 +100,12 @@ function ownsEntry(entry, { id, chat, cursor }) {
   )
 }
 
-function liveRow(entry, { id }) {
+function liveRow(entry, { id, answer }) {
   const { payload, revision, position, key } = entry
   if (
     !publicSource(entry) ||
+    !unrestricted(entry) ||
+    !unrestricted(payload) ||
     payload.statePosition !== position ||
     payload.stateRevision !== revision
   )
@@ -111,16 +114,27 @@ function liveRow(entry, { id }) {
   if (payload.sessionUpdate !== "agent_message_patch" || payload.phase !== "commentary")
     return undefined
   if (typeof payload.messageId !== "string" || !payload.messageId) return undefined
+  if (answer && conflictsWithAnswer(entry, answer)) return undefined
   if (
     key !== "message::" + payload.messageId &&
     !(key === payload.messageId && /^text:\d+$/.test(key))
   )
     return undefined
   if (!Number.isSafeInteger(payload.generation) || payload.generation < 0) return undefined
-  if (!payload.detailResource || !commentary(entry, id)) return undefined
+  if (!unrestricted(payload.detailResource) || !commentary(entry, id)) return undefined
+  if (!unrestricted(payload.detailResource.fields[0]) || !safeDraft(payload.text)) return undefined
   const text = progressText(payload.text)?.trim()
-  if (!text || Buffer.byteLength(text) > 4096) return undefined
+  if (!text || !safeDraft(text) || Buffer.byteLength(text) > 4096) return undefined
   return { kind: "commentary", text }
+}
+
+function conflictsWithAnswer({ payload, position, key }, answer) {
+  return (
+    payload.messageId === answer.messageId ||
+    key === answer.textResource?.entryKey ||
+    position === answer.textPosition ||
+    payload.text === answer.text
+  )
 }
 
 function publicTool(fields) {
@@ -142,7 +156,8 @@ function toolRow(payload, key, id) {
     detailResource != null &&
     (detailResource.itemId !== id ||
       detailResource.entryKey !== key ||
-      !publicSource(detailResource))
+      !publicSource(detailResource) ||
+      !unrestricted(detailResource))
   )
     return undefined
   const active = status === "pending" || status === "in_progress"

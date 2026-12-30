@@ -17,7 +17,7 @@ fn thumbnail_keys(reader: Reader) -> Vec<str> {
     if !page.ok || page.archived || page.route != reader.wanted { return [] }
     for i in 0..page.lines.len() {
         let line = page.lines[page.lines.len() - 1 - i]
-        if !line.user || !picture_key(line.message) { continue }
+        if (!line.user && !answer_files(line)) || !picture_key(line.message) { continue }
         for j in 0..line.files.len() {
             let file = line.files[line.files.len() - 1 - j]
             if !file.image || !picture_key(file.preview) || keys.contains(file.preview) { continue }

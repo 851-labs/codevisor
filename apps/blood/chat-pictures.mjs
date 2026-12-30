@@ -1,17 +1,21 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
-import { conversation } from "./conversation.mjs"
+import { assistantMedia } from "./assistant-media.mjs"
+import { conversation, verifiedSession } from "./conversation.mjs"
+import { rasterType } from "./image-input.mjs"
 import { isMessageUuid } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
 import { decodeThumbnail } from "./staging.mjs"
-import { thumbnailTokens } from "./transcript-thumbnails.mjs"
+import { pictureLine, thumbnailTokens } from "./transcript-thumbnails.mjs"
+import { validAttachments } from "./upload-rules.mjs"
 
 const maxBytes = 32 * 1024 * 1024
 const thumbnailBytes = 4 * 1024 * 1024
 const thumbnailTimeoutMs = 1500
 const historyHandleLimit = 1024
 const types = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
+const displayFields = new Set(["id", "name", "image", "preview"])
 
 export class ChatPictures {
   #views = []
@@ -83,9 +87,7 @@ export class ChatPictures {
     if (locator && !currentCursor(page, view.history.cursor)) throw unavailable()
     try {
       if (locator && !locatedItem(page, locator)) throw unavailable()
-      const reply = conversation(expected, page)
-      const fresh = pictures(expected, uniqueItems(page.items), reply).get(handle.key)
-      if (!isDeepStrictEqual(fresh?.identity, handle.identity)) throw unavailable()
+      if (!samePicture(handle, page)) throw unavailable()
     } catch {
       if (locator) {
         view.handles.delete(handle.token)
@@ -186,8 +188,7 @@ function inRange(sequence, history) {
 }
 
 function pictureView(tab, page, reply, history, previous) {
-  const items = uniqueItems(page.items)
-  const offered = pictures(tab, items, reply, history)
+  const { items, offered } = pictures(tab, page, reply, history)
   const handles = mergeHandles(previous, items, history, offered, page)
   if (!history) return { tab, handles, thumbnails: thumbnailTokens(reply) }
 
@@ -200,7 +201,7 @@ function pictureView(tab, page, reply, history, previous) {
 }
 
 function outsideWindow(handle, item, page) {
-  const { locator, identity, key } = handle
+  const { locator, identity } = handle
   if (!item || item.sequence !== locator.sequence || item.revision !== identity.revision)
     return false
   const copy = { ...page, items: [item] }
@@ -210,9 +211,13 @@ function outsideWindow(handle, item, page) {
     if (page.conversation.filter((row) => row?.id === locator.id).length !== 1) return false
     copy.conversation = [page.conversation[page.items.indexOf(item)]]
   }
-  const reply = conversation(identity.expected, copy)
-  const fresh = pictures(identity.expected, uniqueItems(copy.items), reply).get(key)
-  return isDeepStrictEqual(fresh?.identity, identity)
+  return samePicture(handle, copy)
+}
+
+function samePicture({ key, identity }, page) {
+  const reply = conversation(identity.expected, page)
+  const { offered } = pictures(identity.expected, page, reply)
+  return isDeepStrictEqual(offered.get(key)?.identity, identity)
 }
 
 function mergeHandles(previous, items, history, offered, page) {
@@ -258,13 +263,17 @@ function uniqueItems(items) {
   return result
 }
 
-function pictures(expected, items, reply, history) {
-  const result = new Map()
+function pictures(expected, page, reply, history) {
+  const items = uniqueItems(page.items)
+  const offered = new Map()
   for (const line of reply.lines) {
-    if (!line.user || !line.message || !line.files?.length) continue
+    if (!line?.message || !Array.isArray(line.files) || !line.files.length) continue
+    if (!pictureLine(line, reply)) continue
     const item = items.get(line.message)
     if (item?.id !== line.message) continue
     if (!Number.isSafeInteger(item.revision) || item.revision < 0) continue
+    const refs = pictureReferences(expected, page, item, line)
+    if (!refs) continue
 
     let locator
     if (history) {
@@ -275,27 +284,54 @@ function pictures(expected, items, reply, history) {
     }
 
     for (const [index, file] of line.files.entries()) {
-      const ref = item.attachments?.[index]
+      const ref = refs[index]
       if (!eligible(file, ref)) continue
-      const { fileId, name, mimeType, sizeBytes, kind } = ref
-      const identity = {
-        expected,
-        revision: item.revision,
-        fileId,
-        name,
-        mimeType,
-        sizeBytes,
-        kind
-      }
-      result.set(item.id + ":" + fileId, { identity, file, locator })
+      const identity = pictureIdentity(expected, item, ref)
+      offered.set(item.id + ":" + ref.fileId, { identity, file, locator })
     }
   }
-  return result
+  return { items, offered }
+}
+
+function pictureIdentity(expected, { role, revision }, ref) {
+  const { fileId, name, mimeType, sizeBytes, kind } = ref
+  return { expected, role, revision, fileId, name, mimeType, sizeBytes, kind }
+}
+
+function pictureReferences(expected, page, item, line) {
+  if (line.user === true) {
+    if (item.role !== "user" || !validAttachments(item.attachments)) return undefined
+    return item.attachments
+  }
+  if (!activeSession(expected, page)) return undefined
+
+  const refs = assistantMedia(item, page)
+  if (refs?.length !== line.files.length) return undefined
+  if (!refs.every((ref, index) => displayedFile(line.files[index], ref))) return undefined
+  return refs
+}
+
+function activeSession(expected, page) {
+  try {
+    const session = verifiedSession(expected, page)
+    return !session.isArchived && !session.archivedAt
+  } catch {
+    return false
+  }
+}
+
+function displayedFile(file, ref) {
+  return (
+    file?.id === ref.fileId &&
+    file.name === ref.name &&
+    file.image === (ref.kind === "image") &&
+    Object.keys(file).every((key) => displayFields.has(key))
+  )
 }
 
 function eligible(file, ref) {
   return (
-    file.image === true &&
+    file?.image === true &&
     ref?.kind === "image" &&
     file.id === ref.fileId &&
     file.name === ref.name &&
@@ -343,6 +379,8 @@ export async function originalBytes(response, identity, requireCurrent, deadline
       offset += value.byteLength
     }
     if (offset !== bytes.length) throw unavailable()
+    if (identity.role === "assistant" && rasterType(bytes) !== identity.mimeType)
+      throw unavailable()
     return bytes
   } catch {
     if (deadline) void cancel()

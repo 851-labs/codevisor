@@ -1,14 +1,15 @@
 import { isDeepStrictEqual } from "node:util"
 
+import { assistantReferences } from "./assistant-media.mjs"
 import { completeResource, publicSource } from "./conversation-visibility.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
 export function messageMedia(item, source, mirror) {
-  if (!messageSource(source) || !sameItem(item, source)) return false
+  if (!sameItemSource(item, source)) return false
   if (!settledMessage(item) || !completeText(item)) return false
-  if (!ownsAttachment(item.attachments, source.attachment)) return false
+  if (!ownsAttachment(item, source.attachment)) return false
   return mirror === undefined || sameConversation(item, mirror)
 }
 
@@ -51,13 +52,14 @@ function onlyKeys(row, allowed) {
   )
 }
 
-function messageSource(source) {
+function sameItemSource(item, source) {
   if (!onlyKeys(source, mediaKeys) || source.source !== "message") return false
+  if (!sameItem(item, source)) return false
   if (!validId(source.sessionId) || !validId(source.itemId) || !timestamp(source.createdAt))
     return false
 
   const { attachment, durationSeconds } = source
-  if (!onlyKeys(attachment, fileKeys) || !validAttachments([attachment])) return false
+  if (!onlyKeys(attachment, fileKeys) || !validFiles(item, [attachment])) return false
   if (attachment.sizeBytes <= 0) return false
   if (attachment.kind === "image")
     return attachment.mimeType.startsWith("image/") && durationSeconds === undefined
@@ -164,8 +166,14 @@ function completeField(field) {
   )
 }
 
-function ownsAttachment(refs, attachment) {
-  if (!validAttachments(refs) || !refs.every(publicFile)) return false
+function validFiles(item, refs) {
+  if (item.role === "assistant") return !!assistantReferences(refs)
+  return validAttachments(refs)
+}
+
+function ownsAttachment(item, attachment) {
+  const refs = item.attachments
+  if (!validFiles(item, refs) || !refs.every(publicFile)) return false
   const match = refs.find((ref) => ref.fileId === attachment.fileId)
   return isDeepStrictEqual(match, attachment)
 }

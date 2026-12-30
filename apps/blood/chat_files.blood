@@ -1,5 +1,10 @@
 namespace codevisor
 
+fn answer_files(line: Line) -> bool {
+    line.assistant_files && !line.user && !line.notice && !line.streaming && line.outgoing.is_empty() &&
+        picture_key(line.message) && !line.files.is_empty()
+}
+
 @derive(std.Json) struct ChatFile {
     id: str
     name: str

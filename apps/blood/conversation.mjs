@@ -1,4 +1,6 @@
 import { detailKey } from "./activity.mjs"
+import { answerAttachmentText } from "./answer-attachment-links.mjs"
+import { assistantMedia } from "./assistant-media.mjs"
 import { sessionOptions } from "./conversation-model.mjs"
 import {
   completedCompaction,
@@ -10,6 +12,7 @@ import {
 import { completedPlan } from "./delivery-turn.mjs"
 import { ambiguousLinks, answerLabels, linkLabels } from "./markdown-links.mjs"
 import { maxPromptBytes } from "./prompt-input.mjs"
+import { confirmedAnswer, safeDraft, unrestricted } from "./provisional-answer.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
@@ -33,12 +36,12 @@ const archiveFields = ["archivedAt", "agentSessionId", "harnessId", "harnessAcco
 export function conversation(
   expected,
   page,
-  { streaming = false, reserved = 0, positions = false, bodies } = {}
+  { streaming = false, provisional, reserved = 0, positions = false, bodies } = {}
 ) {
   const session = verifiedSession(expected, page)
   if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
 
-  const answer = streamingAnswer(page, streaming)
+  const answer = streamingAnswer(expected, page, streaming, provisional)
   const { rows, truncated, start } = settledRows(page, "live", {
     answer,
     reserved,
@@ -93,10 +96,12 @@ function sameArchive(expected, session) {
   )
 }
 
-function streamingAnswer(page, enabled) {
+function streamingAnswer(expected, page, enabled, provisional) {
   if (enabled !== true || (page.hasNewer != null && page.hasNewer !== false)) return undefined
   const item = page.items.at(-1)
-  if (!isFinalStream(item)) return undefined
+  if (!generatingAssistant(item) || !publicStream(page, item)) return undefined
+  const asserted = item.phase === "final"
+  if (!asserted && !confirmedAnswer(provisional, expected, page)) return undefined
   const message = item.id.toLowerCase()
   if (
     page.items.some(
@@ -107,19 +112,26 @@ function streamingAnswer(page, enabled) {
     return undefined
 
   const text = displayedMessage(page, page.items.length - 1, "stream", textBudget)?.text
-  if (!text?.trim()) return undefined
+  if (!text?.trim() || (!asserted && !safeDraft(text))) return undefined
 
   const line = { user: false, text, seconds: -1, message, streaming: true }
   return { line, bytes: Math.max(Buffer.byteLength(item.text), Buffer.byteLength(text)) }
 }
 
-function isFinalStream(item) {
-  return (
-    item?.role === "assistant" &&
-    item.isGenerating === true &&
-    item.phase === "final" &&
-    isMessageUuid(item.id)
-  )
+function publicStream(page, item) {
+  const { origin: _origin, ...session } = page.session
+  if (!publicSource(session) || ![page, session, item].every(unrestricted)) return false
+  const copy = Array.isArray(page.conversation) && page.conversation.at(-1)
+  if (copy && !unrestricted(copy)) return false
+  for (const resource of [item.textResource, copy?.textResource]) {
+    if (resource == null) continue
+    if (!unrestricted(resource) || !unrestricted(resource.fields?.[0])) return false
+  }
+  return true
+}
+
+function generatingAssistant(item) {
+  return item?.role === "assistant" && item.isGenerating === true && isMessageUuid(item.id)
 }
 
 function hasHiddenPrefix(text, minimum = 0) {
@@ -210,7 +222,7 @@ function settledRow(page, index, mode, budget, positions, body) {
       if (Buffer.byteLength(combined) <= budget) prompt.text = combined
     }
   }
-  const files = userFiles(item)
+  const files = prompt.media ? displayFiles(prompt.media) : userFiles(item)
   const apps = pluginLabels(item)
   if (!prompt.text.trim() && !files.length && !apps.length) return undefined
 
@@ -225,6 +237,7 @@ function settledRow(page, index, mode, budget, positions, body) {
 
 function addLiveFields(line, item, files) {
   if (files.length) line.files = files
+  if (!line.user && files.length) line.assistant_files = true
   if (isMessageUuid(item.id)) line.message = item.id.toLowerCase()
   if (line.user && isMessageUuid(item.messageId)) line.outgoing = item.messageId.toLowerCase()
   const detail = detailKey(item)
@@ -242,7 +255,13 @@ function displayedMessage(page, index, mode, budget = messageBytes, positions = 
   if (item.role === "user")
     return userPrompt(item.text, mode === "archive", positions && mode === "live")
 
-  return displayedAnswer(text, bytes, mode, budget)
+  const media =
+    mode === "live" && item.attachments?.length && isMessageUuid(item.id)
+      ? assistantMedia(item, page)
+      : undefined
+  const prompt = displayedAnswer(text, bytes, mode, budget, media)
+  if (prompt && media?.length) prompt.media = media
+  return prompt
 }
 
 function completeStream(page, item, bytes) {
@@ -257,14 +276,17 @@ function completeStream(page, item, bytes) {
   )
 }
 
-function displayedAnswer(raw, bytes, mode, budget) {
+function displayedAnswer(raw, bytes, mode, budget, media) {
   const extended = bytes > messageBytes
   const strict = mode !== "live" || extended
-  const labels = publicAnswer(raw, mode, strict)
+  const original = publicAnswer(raw, mode, strict)
+  if (original === undefined) return undefined
+  const rendered = answerAttachmentText(raw, media)
+  const labels = rendered === raw ? original : publicAnswer(rendered, mode, strict)
   if (labels === undefined) return undefined
 
   const inert = mode !== "live" || bytes > inlineBytes || (extended && bytes > budget)
-  const text = inert ? labels : raw
+  const text = inert ? labels : rendered
   const canClip = extended && budget > noticeBytes && text.trim() !== ""
   if (canClip && Buffer.byteLength(text) > budget) return answerPreview(text, budget)
   return { text, quotes: [] }
@@ -327,7 +349,11 @@ function userFiles(item) {
     !item.attachments.every(safeFileName)
   )
     return []
-  return item.attachments.map(({ fileId: id, name, kind }) => ({
+  return displayFiles(item.attachments)
+}
+
+function displayFiles(files) {
+  return files.map(({ fileId: id, name, kind }) => ({
     id,
     name,
     image: kind === "image"

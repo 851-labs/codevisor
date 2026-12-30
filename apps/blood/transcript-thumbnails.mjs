@@ -1,15 +1,31 @@
+import { publicSource } from "./conversation-visibility.mjs"
 import { launchPacket } from "./launch-packet.mjs"
 import { imagePacket, pictureKey, thumbnailPacket } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
 
 const thumbnailLimit = 8
 
+export function pictureLine(line, page) {
+  if (line?.user === true) return true
+  return (
+    line?.user === false &&
+    typeof line.message === "string" &&
+    pictureKey.test(line.message) &&
+    !line.notice &&
+    !line.streaming &&
+    !line.isGenerating &&
+    !line.outgoing &&
+    chatPage(page) &&
+    publicSource(line, "assistant")
+  )
+}
+
 export function thumbnailTokens(page) {
   const tokens = new Set()
   if (!chatPage(page)) return tokens
 
   for (const line of page.lines.toReversed()) {
-    if (line?.user !== true || !Array.isArray(line.files)) continue
+    if (!Array.isArray(line?.files) || !pictureLine(line, page)) continue
     for (const file of line.files.toReversed()) {
       if (!imagePreview(file)) continue
       tokens.add(file.preview)

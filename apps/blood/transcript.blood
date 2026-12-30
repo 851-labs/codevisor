@@ -48,6 +48,14 @@ fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
                 }
                 cached_answer(s, mut v, line, width, route, row)
             }
+            if answer_files(line) {
+                if !line.text.is_empty() || has_work || !line.apps.is_empty() {
+                    v.spacer("before-files", .Fill, .Fixed(12.0))
+                }
+                v.col("files", ui.Box { w: .Fixed(width), align: .Start, gap: 8.0 }) { mut v =>
+                    received_files(s, route, line, width, mut v)
+                }
+            }
         }
         return
     }

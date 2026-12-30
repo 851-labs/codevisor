@@ -1,0 +1,74 @@
+namespace codevisor
+
+priv fn answer_photos() -> Reply {
+    let files: Vec<ChatFile> = [
+        ChatFile { id: "original", name: "Coast.png", image: true, preview: first_picture() },
+        ChatFile { id: "document", name: "Readme.md", image: false },
+        ChatFile { id: "later", name: "Other.png", image: true, preview: "f36530af-18c6-459c-932b-da82011643dd" }
+    ]
+    let line = Line {
+        user: false, assistant_files: true, text: "", message: "3d61e1ee-721c-4a9a-a093-d83f8dd81998", files: move files
+    }
+    Reply { route: "chat", ok: true, lines: [move line] }
+}
+
+test "assistant media renders file-only replies on the answer side and opens the lightbox with Enter" {
+    let s = find_fixture(answer_photos())
+    let scene = ui.Scene.new<Msg>(840.0, 600.0)
+    let host = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut host)
+    let root = history_id("chat").index(0).child("answer").child("files")
+    let photo = root.child("original")
+    let .Some(start) = scene.rect_of(root) else { assert false; return }
+    let .Some(first) = scene.rect_of(photo) else { assert false; return }
+    let .Some(file) = scene.rect_of(root.child("document")) else { assert false; return }
+    assert first.x == start.x && file.x == start.x
+    assert first.w > 0.0 && file.y > first.bottom()
+    scene.input_with(mut s, .Focus { id: photo }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert showing_picture(s) && s.lightbox.items.len() == 2
+    assert s.lightbox.items[0].name == "Coast.png" && s.lightbox.items[0].delivered
+    gallery_event(mut s, .Page { next: true })
+    assert s.lightbox.index == 1 && s.lightbox.items[1].name == "Other.png"
+    gallery_event(mut s, .Close)
+    assert !showing_picture(s)
+}
+
+test "assistant media thumbnails share the most recent preview budget across speakers" {
+    let page = answer_photos()
+    let file = ChatFile { id: "upload", name: "Sent.png", image: true, preview: "b540c70b-bec4-496b-8d9b-25c0e4cad2a6" }
+    page.lines.push(Line { user: true, text: "A second one", message: "2a3b34e6-0924-4cbd-aedf-aa9cba855681", files: [move file] })
+    let s = find_fixture(page)
+    let keys = thumbnail_keys(s.reader)
+    assert keys.len() == 3 && keys[2] == first_picture()
+    assert keys[0] == page.lines[1].files[0].preview
+    assert next_thumbnail(s) == keys[0]
+    gallery_event(mut s, .Open { key: keys[2].clone(), delivered: true })
+    assert showing_picture(s) && s.lightbox.items.len() == 2
+}
+
+test "assistant media never opens from an incomplete or stale reply" {
+    for mode in 0..5u64 {
+        let page = answer_photos()
+        if mode == 0 { page.lines[0].assistant_files = false }
+        if mode == 1 { page.lines[0].message = "" }
+        if mode == 2 { page.lines[0].streaming = true }
+        if mode == 3 { page.lines[0].notice = true }
+        if mode == 4 { page.lines[0].outgoing = first_picture() }
+        let s = find_fixture(page)
+        assert thumbnail_keys(s.reader).is_empty()
+        gallery_event(mut s, .Open { key: first_picture(), delivered: true })
+        assert !showing_picture(s)
+    }
+}
+
+test "assistant media closes an open image when the reader retires the preview" {
+    let s = find_fixture(answer_photos())
+    gallery_event(mut s, .Open { key: first_picture(), delivered: true })
+    assert showing_picture(s)
+    let page = answer_photos()
+    page.lines[0].files[0].preview = ""
+    s.reader.reply = .Some(move page)
+    check_picture(mut s)
+    assert !showing_picture(s) && next_thumbnail(s) != first_picture()
+}

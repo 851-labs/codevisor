@@ -90,7 +90,7 @@ priv fn local_pictures(s: State, files: Vec<str>, key: str) -> Vec<GalleryItem> 
 
 priv fn chat_pictures(s: State, page: Reply, key: str) -> Vec<GalleryItem> {
     for line in page.lines {
-        if !line.user { continue }
+        if !line.user && !answer_files(line) { continue }
         let items = Vec.new<GalleryItem>()
         let found = false
         for file in line.files {
