@@ -2,10 +2,28 @@ import { randomUUID } from "node:crypto"
 
 import { validId } from "./records.mjs"
 
-export function parseTerminalLine(route) {
+const keys = new Map([
+  ["Up", "\u001b[A"],
+  ["Down", "\u001b[B"],
+  ["Left", "\u001b[D"],
+  ["Right", "\u001b[C"],
+  ["Tab", "\t"],
+  ["Esc", "\u001b"],
+  ["Space", " "],
+  ["Backspace", "\u007f"],
+  ["Ctrl-C", "\u0003"],
+  ["Ctrl-D", "\u0004"],
+  ["Return", "\r"]
+])
+
+export function parseTerminalInput(route) {
   if (Buffer.byteLength(route) > 8192) return undefined
   const input = JSON.parse(route.slice("@terminal-input:".length))
   if (!validId(input?.ticket) || Object.keys(input).length !== 2) return undefined
+  if (Object.hasOwn(input, "key")) {
+    const data = keys.get(input.key)
+    return data ? { ticket: input.ticket, keys: true, data } : undefined
+  }
   const { text } = input
   if (
     typeof text !== "string" ||
@@ -15,10 +33,10 @@ export function parseTerminalLine(route) {
   )
     return undefined
   if (/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(text)) return undefined
-  return input
+  return { ticket: input.ticket, keys: false, data: text + "\r" }
 }
 
-export function sendTerminalLine({ port, signal }, runtime, text, verify) {
+export function sendTerminalInput({ port, signal }, runtime, input, verify) {
   const { terminalId, nextOutputSeq } = runtime
   if (
     !validId(terminalId) ||
@@ -59,7 +77,7 @@ export function sendTerminalLine({ port, signal }, runtime, text, verify) {
           clientId: randomUUID(),
           clientSeq: 1,
           claim: false,
-          data: text + "\r"
+          data: input
         })
       )
     }

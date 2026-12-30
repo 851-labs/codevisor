@@ -303,3 +303,72 @@ test "terminal lets a new line outlive an old refresh and rejects cancelled inpu
     t.click(controls.child("cancel"))
     assert t.app.state.terminal.entry.text.is_empty()
 }
+
+priv fn TerminalTest.keys(mut t: TerminalTest) -> ui.Id {
+    t.begin()
+    t.receive("Ready")
+    assert t.tick(10)
+    let view = center_id().child("output")
+    t.click(view.child("footer").child("keys"))
+    assert !t.tick(11)
+    assert t.requests.try_recv() is .Ok(q) && q == "@terminal-keys:sh"
+    assert follow_terminal(mut t.app.state, mut t.app.scene)
+    t.app.redraw()
+    assert t.app.scene.focused() == view.child("key-actions").child("cancel")
+    assert t.app.scene.rect_of(view.child("line")) is .None
+    let screen = TerminalScreen { text: "Ready", input_ticket: "current" }
+    assert t.replies.try_send(Reply { route: "@terminal-keys:sh", ok: true, terminal: .Some(move screen) }) is .Ok
+    assert t.tick(12)
+    view
+}
+
+test "terminal keys send only the chosen key once, then resume output" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    t.app.scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    t.app.scene.prefer(.Instant)
+    t.app.redraw()
+    let view = t.keys()
+    let interrupt = view.child("keys-1").child("Ctrl-C")
+    assert t.app.scene.a11y.speak(interrupt).contains("Ctrl-C")
+    let cancel = t.app.rect(view.child("key-actions").child("cancel"))
+    assert cancel.right() <= t.app.rect(view).right()
+    t.click(interrupt)
+    assert !t.tick(13)
+    assert t.requests.try_recv() is .Ok(q) && q == "@terminal-input:{\"ticket\":\"current\",\"key\":\"Ctrl-C\"}"
+    assert !t.tick(14) && t.requests.try_recv() is .Err
+    assert t.replies.try_send(Reply { route: "@terminal-input", ok: true, reason: "sent" }) is .Ok
+    assert t.tick(15)
+    assert t.app.state.terminal.entry.notice == "Key sent"
+    assert t.app.scene.rect_of(interrupt) is .None
+    assert !t.tick(16) && t.requests.try_recv() is .Ok(refresh) && refresh == "@terminal-refresh:sh"
+}
+
+test "terminal keys validate ownership and reject stale controls, line actions and unrecognized keys" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    let view = t.keys()
+    let draft = t.app.state.terminal.entry.draft
+    let generation = t.app.state.generation
+    terminal_action(mut t.app.state, generation, "terminal:sh", .SendKey { draft, ticket: "old", key: "Ctrl-C" })
+    terminal_action(mut t.app.state, generation, "terminal:sh", .SendKey { draft: draft + 1, ticket: "current", key: "Up" })
+    terminal_action(mut t.app.state, generation, "terminal:sh", .SendKey { draft, ticket: "current", key: "Unknown" })
+    terminal_action(mut t.app.state, generation, "terminal:sh", .Edit { draft, text: "ignored" })
+    terminal_action(mut t.app.state, generation, "terminal:sh", .Send { ticket: "current", revision: 0 })
+    assert !t.tick(13) && t.requests.try_recv() is .Err
+    assert t.app.state.terminal.entry.text.is_empty()
+    t.click(view.child("keys-0").child("Up"))
+    assert t.app.state.terminal.entry.queued
+    t.app.state.navigation.connection = "read-only"
+    assert t.tick(14) && t.requests.try_recv() is .Err
+}
+
+test "terminal key review focuses Cancel and Escape never sends an escape sequence" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    let view = t.keys()
+    t.app.input(.Key { key: .Escape })
+    assert !t.app.state.terminal.entry.active()
+    assert t.app.scene.rect_of(view.child("key-actions")) is .None
+    assert !t.tick(13) && t.requests.try_recv() is .Ok(refresh) && refresh == "@terminal-refresh:sh"
+}

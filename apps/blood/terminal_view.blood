@@ -12,6 +12,8 @@ enum TerminalAction {
     Pause
     Resume
     Compose
+    Keys
+    SendKey { draft: u64, ticket: str, key: str }
     Edit { draft: u64, text: str }
     Cancel { draft: u64 }
     Send { ticket: str, revision: u64 }
@@ -75,7 +77,7 @@ fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
             terminal_line_result(mut s.terminal, reply)
             return true
         }
-        if expected.starts_with("@terminal-compose:") {
+        if expected.starts_with("@terminal-compose:") || expected.starts_with("@terminal-keys:") {
             let checked = std.mem.replace(mut s.terminal.checking, 0)
             if !s.terminal.entry.preparing || s.terminal.entry.draft != checked { return true }
             s.terminal.entry.preparing = false
@@ -113,8 +115,10 @@ fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
 
 fn follow_terminal(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if s.terminal.screen is .None || !s.terminal.open || s.terminal.paused { return false }
+    let output = center_id().child("output")
+    let focus = if s.terminal.entry.keys { output.child("key-actions").child("cancel") } else { output.child("line") }
     if std.mem.replace(mut s.terminal.entry.focus, false) && s.menu == .Closed && s.drawer == .Closed &&
-        s.settings.prompt == .None && !s.preediting && scene.eph.focus_to(center_id().child("output").child("line")) {
+        s.settings.prompt == .None && !s.preediting && scene.eph.focus_to(focus) {
         scene.invalidate()
         let _ = follow_terminal_output(mut s, mut scene)
         return true
