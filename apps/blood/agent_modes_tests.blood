@@ -1,8 +1,8 @@
 namespace codevisor
 
-priv fn mode_state() -> State {
+priv fn mode_state(inspect: bool = false) -> State {
     let model = ModelParameter { field: "model", name: "Model", current: "large", options: [] }
-    let config = ChatConfig { ticket: "config", model: .Some(move model), agent_mode: "agent" }
+    let config = ChatConfig { ticket: "config", model: .Some(move model), agent_mode: if inspect { "" } else { "agent" }, inspect_modes: inspect }
     let page = Reply { ok: true, route: "chat", ticket: "send", config: .Some(move config), lines: [Line { text: "Hi", user: false }] }
     let s = find_fixture(page)
     replace_chat_page(mut s.reader, move page)
@@ -20,8 +20,8 @@ priv fn mode_response() -> Reply {
     Reply { ok: true, route: "@mode", ticket: "config", agent_modes: .Some(move modes) }
 }
 
-priv fn mode_scene() -> SidebarTest {
-    let state = mode_state()
+priv fn mode_scene(inspect: bool = false) -> SidebarTest {
+    let state = mode_state(inspect)
     state.drafts[0].field.insert("Keep these notes")
     let cmds = ui.Cmds.new<Msg>()
     let request = ConfigRequest { ticket: "config", session: "chat", field: "inspect", value: "" }
@@ -114,4 +114,40 @@ test "agent mode controls never accept stale actions or changes from a read-only
     let items = Vec.new<CommandChoice>()
     mode_command(app.state, mut items)
     assert items.is_empty()
+}
+
+test "an unreported mode enables inspection without guessing the current permission" {
+    let app = draft_scene(mode_state(true))
+    app.step()
+    assert app.state.reader.reply is .Some(page) && page.config is .Some(config) && config.agent_mode.is_empty()
+    assert app.state.config_job is .None
+    app.input(.Commit { text: "/plan" })
+    app.step()
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.config_job is .Some(job) && job.mode && job.request.field == "inspect"
+    assert app.state.flight is .None
+}
+
+test "only a separate Apply may switch a mode discovered from the connected agent" {
+    let app = mode_scene(true)
+    assert app.state.reader.reply is .Some(page) && page.agent_modes is .Some(modes) && modes.current == "agent"
+    app.mode_click("plan")
+    assert app.state.config_job is .None && app.state.flight is .None
+    app.mode_click("apply")
+    assert app.state.config_job is .Some(job) && job.mode && job.request.field == "choice" && job.request.value == "plan"
+    assert app.state.drafts[0].field.value() == "Keep these notes"
+}
+
+test "a returned current mode must identify exactly one of the offered choices" {
+    let reply = mode_response()
+    let .Some(form) = reply.agent_modes else { assert false; return }
+    let options = form.options.clone()
+    assert form.has_current()
+    let absent = AgentModes { token: "choice", current: "other", options: options.clone() }
+    assert !absent.has_current()
+    let extra = options[0].clone()
+    options.push(move extra)
+    let duplicate = AgentModes { token: "choice", current: "agent", options: move options }
+    assert !duplicate.has_current()
 }

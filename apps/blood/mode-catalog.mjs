@@ -36,6 +36,40 @@ export function agentMode(page) {
   return known.get(page.session.harnessId)?.has(current) ? current : undefined
 }
 
+export function unreportedMode(page) {
+  const { session, stateUpdates } = page
+  const { origin, ...publicFields } = session
+  return (
+    origin === "codevisor" &&
+    page.goal == null &&
+    known.has(session.harnessId) &&
+    Array.isArray(stateUpdates) &&
+    stateUpdates.every((row) => publicSource(row)) &&
+    !stateUpdates.some((row) => row?.sessionUpdate === "current_mode_update") &&
+    publicSource(page) &&
+    publicSource(publicFields)
+  )
+}
+
+export function goalMode(page) {
+  if (known.has(page.session.harnessId)) {
+    const mode = agentMode(page)
+    if (mode && mode !== "plan") return { mode, lookup: false }
+    return unreportedMode(page) ? { lookup: true } : undefined
+  }
+  const rows = page.stateUpdates.filter((row) => row?.sessionUpdate === "current_mode_update")
+  if (!rows.length) return { lookup: false }
+  const mode = rows[0].currentModeId
+  if (
+    rows.length !== 1 ||
+    !publicSource(rows[0]) ||
+    typeof mode !== "string" ||
+    mode.toLowerCase() === "plan"
+  )
+    return undefined
+  return { mode, lookup: false }
+}
+
 export function modeList(modes, harness, current) {
   const { availableModes: list } = modes
   const supported = known.get(harness)

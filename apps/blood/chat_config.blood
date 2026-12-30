@@ -2,6 +2,7 @@ namespace codevisor
 
 @derive(std.Json) struct ChatConfig {
     agent_mode: str = ""
+    inspect_modes: bool = false
     ticket: str
     model: Option<ModelParameter> = .None
     parameters: Vec<ModelParameter> = []

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util"
 import { agentMode, modeActions } from "./agent-modes.mjs"
 import { chatOptions, confirmsSelection, offeredConfigChoice } from "./conversation-model.mjs"
 import { checkoutIdentity, destination } from "./delivery-rules.mjs"
+import { unreportedMode } from "./mode-catalog.mjs"
 import { promptSnapshot } from "./prompt-queue.mjs"
 import { runningTurn } from "./running-turn.mjs"
 
@@ -28,6 +29,8 @@ function capture(route, navigation, page, queue) {
   if (!fields) return undefined
   const mode = idle && !queue.length && agentMode(page)
   if (mode) fields.agent_mode = mode
+  else if (idle && !queue.length && fields.model && unreportedMode(page))
+    fields.inspect_modes = true
   return { target, owner: owner(route, page), fields, queue: structuredClone(queue) }
 }
 
