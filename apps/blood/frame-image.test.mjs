@@ -70,6 +70,7 @@ async function sample(t, registered = false) {
 async function connect(t, fixture, frame) {
   const client = await worktree(fixture.root, { frame })
   t.after(() => client.close())
+  if (frame) assert.equal(client.video, undefined)
   return client
 }
 

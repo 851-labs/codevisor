@@ -73,7 +73,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         delivery_tick(mut s, requests, replies, tick, mut cmds)
         if s.flight is .Some { return }
     }
-    if showing_picture(s) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending &&
+    if (showing_picture(s) || s.lightbox.movie.cancel) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending &&
         picture_tick(mut s, requests, replies, false, mut cmds) { return }
     if ready_for_files(s.attachments) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
         stage_tick(mut s, requests, replies, false, mut cmds)
@@ -186,6 +186,8 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     defer stop_gestures(window)
     state.html.enabled = live && HtmlHost.available() == 1
     defer stop_html(host)
+    state.lightbox.video_enabled = live && HtmlHost.video_available() == 1
+    defer HtmlHost.video_stop(host)
     state.console.enabled = live && !browsing(state) && HtmlHost.console_available() == 1
     let console_input = std.buf.filled<u8>(349544, 0u8)
     defer HtmlHost.console_stop(host)
@@ -317,7 +319,8 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         begin_send_frame(mut state, mut scene, now / 1000000)
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
         let console_changed = sync_console(mut state, window, scene)
-        if sync_html(mut state, window, scene) || console_changed {
+        let movie_changed = sync_movie(mut state, window, scene)
+        if sync_html(mut state, window, scene) || console_changed || movie_changed {
             scene.invalidate()
             kind = draw_page(mut reading, mut state, mut scene, mut window)
         }

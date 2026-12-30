@@ -314,7 +314,7 @@ async function openClient(
     stop.signal,
     checkMachine,
     (expected, locator) => history.picture(expected, locator, routes),
-    !frame && { context, get: checkedRead }
+    frame ? undefined : { context, get: checkedRead }
   )
   async function verifiedUpdates(report) {
     const latest = await report
@@ -448,6 +448,7 @@ async function openClient(
       await images.verify()
     },
     picture: pictures.load,
+    video: pictures.media?.video,
     thumbnail: pictures.thumbnail,
     original: pictures.original,
     ...(frame ? {} : { workspaceOriginal: images.original }),
@@ -485,6 +486,7 @@ async function openClient(
     addProject: browsing ? undefined : projects.addProject,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {
+      pictures.media?.video.close()
       stop.abort()
       await files.close()
     }

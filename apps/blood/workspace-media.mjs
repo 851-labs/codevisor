@@ -4,9 +4,11 @@ import { isDeepStrictEqual } from "node:util"
 import { mediaEntry } from "./gallery.mjs"
 import { eligibleMedia, mediaBytes } from "./media-bytes.mjs"
 import { locateMedia, sameMediaSession } from "./media-origin.mjs"
+import { videoFormat } from "./media-video.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
 import { decodeMediaTile } from "./staging.mjs"
+import { videoChannel } from "./video-wire.mjs"
 import { gallerySnapshot, publicRow } from "./workspace-gallery.mjs"
 
 const first = /^media:(tree:\d{1,4})$/
@@ -45,6 +47,7 @@ function clean(item) {
 
 function card(source, id) {
   const seconds = source.durationSeconds
+  const format = videoFormat(source.attachment)
   const entry = mediaEntry(source)
   const duration =
     entry.kind === "video" && Number.isFinite(seconds) && seconds >= 0 && seconds <= 604800
@@ -55,7 +58,8 @@ function card(source, id) {
     id,
     media_tile: true,
     media_full: eligibleMedia(source.attachment, false),
-    media_duration: duration
+    media_duration: duration,
+    ...(format ? { video_format: format, video_size: source.attachment.sizeBytes } : {})
   }
 }
 
@@ -135,6 +139,17 @@ export function workspaceMedia(context, get, download) {
   let sheet
   let work
   let ready
+  const video = videoChannel({
+    download,
+    async verify(key) {
+      const list = sheet
+      const handle = list?.keys.get(key)
+      if (!handle || !videoFormat(handle.source.attachment)) throw changed()
+      await verify(list, handle)
+      current(list)
+      return handle.source.attachment
+    }
+  })
 
   function current(list) {
     if (
@@ -221,6 +236,7 @@ export function workspaceMedia(context, get, download) {
     try {
       const root = first.exec(route)?.[1]
       if (root) {
+        video.close()
         const owner = context.inspector.owner(root, context.routes)
         if (!validId(owner.workspace) || owner.server !== context.info.id) return denied
         ready = undefined
@@ -264,5 +280,11 @@ export function workspaceMedia(context, get, download) {
     return result
   }
 
-  return { open, has: (id) => sheet?.keys.has(id), thumbnail, original: (id) => bytes(id, false) }
+  return {
+    open,
+    video,
+    has: (id) => sheet?.keys.has(id),
+    thumbnail,
+    original: (id) => bytes(id, false)
+  }
 }

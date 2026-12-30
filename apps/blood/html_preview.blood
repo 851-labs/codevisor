@@ -1,6 +1,11 @@
 namespace codevisor
 
 extern service HtmlHost {
+    fn video_available() -> u64 = "codevisor_video_available"
+    fn video_begin(host: u64, visit: u64, size: u64, format: u64) -> u64 = "codevisor_video_begin"
+    fn video_feed(host: u64, visit: u64, offset: u64, data: [u8]) -> u64 = "codevisor_video_feed"
+    fn video_place(host: u64, visit: u64, geometry: [f32]) -> u64 = "codevisor_video_place"
+    fn video_stop(host: u64) = "codevisor_video_stop"
     fn console_available() -> u64 = "codevisor_console_available"
     fn console_place(host: u64, visit: u64, geometry: [f32], mode: u64) -> u64 = "codevisor_console_place"
     fn console_take(host: u64, visit: u64, mut out: [u8]) -> u64 = "codevisor_console_take"

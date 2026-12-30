@@ -47,6 +47,7 @@ priv fn valid_media(p: FilesPanel, reply: Reply) -> bool {
     for i in 0..reply.entries.len() {
         let row = reply.entries[i]
         if !row.media_tile || !picture_key(row.id) || row.title.is_empty() || row.title.len() > 1024 { return false }
+        if (row.video_format != 0 || row.video_size != 0) && !movie_entry(row) { return false }
         if row.kind == "image" {
             if !row.detail.starts_with("image/") { return false }
         } else if row.kind != "video" || !row.detail.starts_with("video/") || row.media_full ||

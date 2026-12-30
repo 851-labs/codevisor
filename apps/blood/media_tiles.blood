@@ -20,7 +20,7 @@ fn media_thumbnail(s: State, entry: Tab, side: f32, mut v: ui.View<Msg>) {
         let symbol_name = if video { "video" } else { "photo" }
         symbol(mut v, "placeholder", symbol_name, 16.0, 22.0, s.colors.secondary)
     }
-    if entry.media_full && !video {
+    if can_preview_entry(s, entry) {
         v.decorative()
         button_target(mut v, name, preview_tile_open(s, entry.id))
     } else {

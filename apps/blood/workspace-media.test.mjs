@@ -8,6 +8,7 @@ import { managedServer } from "./mac/managed-fixture.mjs"
 import { pictureResponse } from "./picture-wire.mjs"
 import { openRoute } from "./reader-routes.mjs"
 import { mutations, pipe } from "./settings-transport-fixture.mjs"
+import { videoResponse } from "./video-wire.mjs"
 import { managedClient } from "./worktree.mjs"
 
 const local = { skip: process.platform === "win32" }
@@ -127,6 +128,8 @@ for (const mode of ["interactive", "read-only"]) {
       const [video] = next.entries
       assert.equal(video.kind, "video")
       assert.equal(video.media_duration, 65)
+      assert.equal(video.video_format, 1)
+      assert.equal(video.video_size, movie.sizeBytes)
       assert.equal(video.media_full, false)
       assert.equal((await read(server, "@media-tile:" + video.id)).media_ready, video.id)
       assert.equal((await client.thumbnail(video.id)).height, 1)
@@ -285,3 +288,74 @@ test(
     assert.equal(server.requests.filter((request) => request === url).length, 1)
   }
 )
+
+async function chunk(client, key, offset) {
+  const request = "@media-video:" + key + ":" + offset
+  const signal = AbortSignal.timeout(8000)
+  while (true) {
+    const [size, body] = videoResponse(request, client.video)
+    const length = size.readUInt32BE()
+    if (!length) return undefined
+    if (length !== 0xffffffff) {
+      assert.equal(body.length, length)
+      return body
+    }
+    await setImmediate(undefined, { signal })
+  }
+}
+
+function movieFile(t, server, mode) {
+  const name = "GET /v1/files/" + movie.fileId
+  const videoData = Buffer.alloc(524288 + 57, 127)
+  videoData.writeUInt32BE(20)
+  videoData.write("ftypisom", 4)
+  videoData.writeUInt32BE(0, 12)
+  videoData.write("isom", 16)
+  videoData.writeUInt32BE(videoData.length - 20, 20)
+  videoData.write("mdat", 24)
+  const headers = { "Content-Type": movie.mimeType, "Content-Length": String(videoData.length) }
+  server.routes[name] = () => ({ status: 200, headers, bytes: videoData })
+  const attachment = { ...movie, sizeBytes: videoData.length }
+  server.data.media = [{ ...second, attachment }]
+  server.detail.items[0].attachments = [image, attachment]
+  mirrorTranscript(server.detail)
+  t.after(() =>
+    assert.equal(server.requests.filter((x) => x === name).length, mode === "withdrawn" ? 0 : 1)
+  )
+  return videoData
+}
+
+for (const mode of [
+  "interactive",
+  "read-only",
+  "withdrawn",
+  "removed during playback",
+  "new visit"
+]) {
+  test(
+    "workspace video verifies ownership and releases only sequential chunks in " + mode,
+    local,
+    async (t) => {
+      const server = await gallery(t, mode === "interactive" ? mode : "read-only")
+      const { client } = server
+      const videoData = movieFile(t, server, mode)
+      const [row] = (await read(server, server.route)).entries
+      assert.equal(row.video_format, 1)
+      assert.equal(row.video_size, videoData.length)
+      assert.equal(await chunk(client, movie.fileId, 0), undefined)
+      if (mode === "withdrawn") server.detail.items[0].attachments = []
+      const firstBlock = await chunk(client, row.id, 0)
+      if (mode === "withdrawn") {
+        assert.equal(firstBlock, undefined)
+        return
+      }
+      assert.deepEqual(firstBlock, videoData.subarray(0, 524288))
+      if (mode === "removed during playback") server.detail.items[0].attachments = []
+      if (mode === "new visit") await read(server, server.route)
+      const last = await chunk(client, row.id, 524288)
+      if (mode === "removed during playback" || mode === "new visit") assert.equal(last, undefined)
+      else assert.deepEqual(last, videoData.subarray(524288))
+      assert.equal(await chunk(client, row.id, 524288), undefined)
+    }
+  )
+}

@@ -21,6 +21,7 @@ import { documentResponse } from "./save-document.mjs"
 import { savePicture } from "./save-picture.mjs"
 import { saveSource } from "./save-source.mjs"
 import { selection } from "./staging.mjs"
+import { videoResponse } from "./video-wire.mjs"
 
 export { botJumpRoute, activityRoute } from "./reader-routes.mjs"
 
@@ -322,6 +323,7 @@ async function responseParts(route, open, callbacks) {
     return jsonReply(await savePicture(route, files, original, workspaceOriginal), failure)
   if (key === "@workspace-picture") return workspaceResponse(route, open)
   if (key === "@workspace-original") return originalResponse(route, workspaceOriginal)
+  if (key === "@media-video") return videoResponse(route, callbacks.video)
   if (key === "@picture") return pictureResponse(route, files, picture, thumbnail)
   if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
   if (key === "@stage") return jsonReply(await selection(route, files), failure)

@@ -15,6 +15,8 @@ namespace codevisor
     media_tile: bool = false
     media_full: bool = false
     media_duration: Option<u64> = .None
+    video_format: u64 = 0
+    video_size: u64 = 0
     harness: str = ""
     terminal_access: bool = false
     kind: str = "chat"

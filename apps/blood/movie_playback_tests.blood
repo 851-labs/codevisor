@@ -1,0 +1,184 @@
+namespace codevisor
+
+priv fn movie_scene(browse: bool = false, size: u64 = 3) -> SidebarTest {
+    let app = media_scene(browse)
+    app.state.lightbox.video_enabled = true
+    app.state.files_panel.gallery[1].video_format = 1
+    app.state.files_panel.gallery[1].video_size = size
+    app.scene.invalidate()
+    app.redraw()
+    move app
+}
+
+priv fn started_movie() -> SidebarTest {
+    let app = movie_scene()
+    let target = preview_tile_id(app.state, MEDIA_MOVIE)
+    app.press(target)
+    assert showing_movie(app.state) && app.state.lightbox.index == 1
+    move app
+}
+
+test "workspace movie poster supports keyboard entry, paging and focus restoration in both modes" {
+    for browse in [true, false] {
+        let app = movie_scene(browse)
+        let target = preview_tile_id(app.state, MEDIA_MOVIE)
+        app.input(.Focus { id: target })
+        app.input(.Key { key: .Enter })
+        assert showing_movie(app.state)
+        assert app.state.lightbox.items.len() == 3 && app.state.lightbox.index == 1
+        app.input(.Key { key: .Left })
+        assert showing_picture(app.state) && !showing_movie(app.state) && app.state.lightbox.index == 0
+        app.input(.Key { key: .Right })
+        assert showing_movie(app.state)
+        app.input(.Key { key: .Right })
+        assert showing_picture(app.state) && !showing_movie(app.state) && app.state.lightbox.index == 2
+        app.input(.Key { key: .Escape })
+        assert !showing_picture(app.state) && app.scene.focused() == target
+    }
+}
+
+test "workspace movie requires a supported file format, visible poster and native player" {
+    let app = movie_scene(false, MOVIE_LIMIT)
+    let row = Tab { id: MEDIA_MOVIE, title: "Dunes.mp4", kind: "video", detail: "video/mp4",
+        media_tile: true, video_size: MOVIE_LIMIT, video_format: 1 }
+    assert movie_entry(row) && can_preview_entry(app.state, row)
+    app.state.lightbox.video_enabled = false
+    assert !can_preview_entry(app.state, row)
+    let open = preview_tile_open(app.state, MEDIA_MOVIE)
+    let _ = on(mut app.state, move open, ui.Cmds.new<Msg>())
+    assert !showing_picture(app.state)
+    row.video_size = 0
+    assert !movie_entry(row)
+    row.video_size = MOVIE_LIMIT + 1
+    assert !movie_entry(row)
+    row.video_size = 1
+    row.video_format = 2
+    assert !movie_entry(row)
+    row.detail = "video/quicktime"
+    assert movie_entry(row)
+    row.video_format = 3
+    assert !movie_entry(row)
+    row.detail = "video/x-m4v"
+    assert movie_entry(row)
+    row.media_full = true
+    assert !movie_entry(row)
+    row.media_full = false
+    row.media_tile = false
+    assert !movie_entry(row)
+    row.media_tile = true
+    row.kind = "image"
+    assert !movie_entry(row)
+}
+
+test "workspace movie clears the viewer if the same tile changes type or length" {
+    for which in 0..3u64 {
+        let app = started_movie()
+        let .Some(tile) = app.state.lightbox.tile else { assert false; return }
+        assert tile.unchanged(app.state)
+        if which == 0 { app.state.files_panel.gallery[1].video_size += 1 }
+        if which == 1 {
+            app.state.files_panel.gallery[1].video_format = 2
+            app.state.files_panel.gallery[1].detail = "video/quicktime"
+        }
+        if which == 2 { app.state.files_panel.gallery[1].media_tile = false }
+        assert !tile.unchanged(app.state)
+        check_picture(mut app.state)
+        assert !showing_movie(app.state) && !showing_picture(app.state)
+    }
+}
+
+priv fn movie_part() -> Reply {
+    Reply { route: "@media-video", ok: true, original: [1u8, 2u8, 3u8] }
+}
+
+test "workspace movie waits for reader bytes and exposes a single complete packet for native playback" {
+    let app = started_movie()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let revision = app.state.lightbox.revision
+    assert picture_tick(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line == "@media-video:${MEDIA_MOVIE}:0"
+    assert app.state.lightbox.pending == .Some(revision)
+    assert replies.try_send(Reply { route: "@media-video", ok: true, waiting: true }) is .Ok
+    assert picture_tick(mut app.state, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(again) && again == "@media-video:${MEDIA_MOVIE}:0"
+    assert app.state.lightbox.movie.part.is_empty()
+    assert replies.try_send(movie_part()) is .Ok
+    assert picture_tick(mut app.state, requests, replies, true, mut cmds)
+    assert app.state.lightbox.movie.part == [1u8, 2u8, 3u8] && !app.state.lightbox.movie.receiving
+    assert !app.state.lightbox.failed && app.state.lightbox.pending is .None
+    assert picture_tick(mut app.state, requests, replies, true, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+}
+
+test "workspace movie paging cancels a waiting read before requesting the next picture" {
+    let app = started_movie()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert picture_tick(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    app.input(.Key { key: .Right })
+    assert !showing_movie(app.state) && app.state.lightbox.movie.cancel
+    assert replies.try_send(movie_part()) is .Ok
+    assert picture_tick(mut app.state, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok("@media-video:cancel")
+    assert !app.state.lightbox.failed && app.state.lightbox.pending == .Some(0)
+    assert app.state.lightbox.movie.part.is_empty()
+    assert replies.try_send(Reply { route: "@media-video", ok: false }) is .Ok
+    assert picture_tick(mut app.state, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(next) && next.starts_with("@picture:chat:${MEDIA_DESERT}")
+    assert !app.state.lightbox.failed && !app.state.lightbox.movie.cancel
+}
+
+test "workspace movie rejects malformed chunks and ignores previous replies on retry" {
+    for which in 0..5u64 {
+        let app = started_movie()
+        let revision = app.state.lightbox.revision
+        let reply = movie_part()
+        if which == 0 { reply.ok = false }
+        if which == 1 { reply.original = [0u8] }
+        if which == 2 { reply.waiting = true }
+        if which == 3 { reply.route = "@picture" }
+        if which == 4 { app.state.lightbox.movie.part = [1u8] }
+        receive_movie(mut app.state, revision, move reply)
+        assert app.state.lightbox.failed
+        let cmds = ui.Cmds.new<Msg>()
+        picture_action(mut app.state, .Retry, mut cmds)
+        assert !app.state.lightbox.failed && app.state.lightbox.revision != revision
+        receive_movie(mut app.state, revision, movie_part())
+        assert app.state.lightbox.movie.part.is_empty() && !app.state.lightbox.failed
+    }
+}
+
+test "workspace movie schedules one wake per chunk and leaves native preparation off the reader timer" {
+    let app = started_movie()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    app.state.lightbox.pending = .Some(app.state.lightbox.revision)
+    assert replies.try_send(movie_part()) is .Ok
+    let before = app.scene.later.len()
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move _, move cmds| {
+        read_views(mut s, requests, replies, true, mut cmds)
+        move cmds
+    })
+    assert app.state.lightbox.movie.part.len() == 3
+    assert app.scene.later.len() == before + 1
+    app.state.lightbox.movie.offset = 3
+    app.state.lightbox.movie.part = []
+    for _ in 0..12u64 {
+        ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move _, move cmds| {
+            assert !picture_tick(mut s, requests, replies, true, mut cmds)
+            move cmds
+        })
+    }
+    assert !app.state.lightbox.movie.ready && !app.state.lightbox.failed
+    assert app.scene.later.len() == before + 1
+}

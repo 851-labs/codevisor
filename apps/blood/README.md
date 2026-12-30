@@ -205,7 +205,9 @@ Choose **Harness** to see the saved context count for the current chat. **Load U
 
 Open **Machine** to check CPU and GPU history, memory, disk space, connection latency and uptime. Stats refresh every three seconds while visible, including in Read-Only. Collapse **Stats** to pause. Some machines don’t report GPU or disk usage.
 
-Open **Media** to browse image and video thumbnails from workspace chats. Choose **Load More Media** for older items. Select a supported image to view the original, use the left and right arrow keys to move between images, and press Escape to return. The viewer supports PNG, JPEG, GIF and WebP files up to 32 MB. Blood checks that each attachment is still part of a visible chat before opening it. Some earlier attachments and unsupported formats may be unavailable.
+Open **Media** to browse image and video thumbnails from workspace chats. Choose **Load More Media** for older items. Select an image or video to view it, use the left and right arrow keys to switch items, and press Escape to return. Images include PNG, JPEG, GIF and WebP files up to 32 MB. Blood checks that each attachment still belongs to a visible chat before opening it.
+
+On Mac, select a supported MP4, MOV or M4V video up to 500 MB for playback with native controls. Blood downloads a temporary local copy, checks it again before playing, and removes it when you leave the video. Some earlier attachments, external media references and unsupported formats may be unavailable.
 
 Select Info again to refresh the workspace summary. Active local bot conversations and threads also show summaries and previews of media and link origins. Files is available from regular chats and file tabs.
 

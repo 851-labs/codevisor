@@ -35,11 +35,12 @@ fn PreviewTile.unchanged(tile: PreviewTile, s: State) -> bool {
             if entry.kind != "image" || entry.detail != "image/png" { return false }
         } else {
             if !entry.media_tile { return false }
-            if entry.kind != "image" || !entry.media_full { continue }
+            if !can_preview_entry(s, entry) { continue }
         }
         if i >= s.lightbox.items.len() { return false }
         let photo = s.lightbox.items[i]
-        if entry.id != photo.key || entry.title != photo.name { return false }
+        if entry.id != photo.key || entry.title != photo.name ||
+            entry.video_format != photo.video_format || entry.video_size != photo.video_size { return false }
         i += 1
     }
     i == s.lightbox.items.len()
@@ -56,11 +57,12 @@ fn inspector_pictures(s: State, tile: PreviewTile) -> Vec<GalleryItem> {
                 entry.title != demo_filename(entry.id) { return [] }
         } else {
             if !entry.media_tile || !picture_key(entry.id) { return [] }
-            if entry.kind != "image" || !entry.media_full { continue }
+            if !can_preview_entry(s, entry) { continue }
         }
         for other in photos { if entry.id == other.key { return [] } }
         if entry.id == tile.key { found = true }
-        photos.push(GalleryItem { key: entry.id.clone(), name: entry.title.clone(), delivered: true })
+        photos.push(GalleryItem { key: entry.id.clone(), name: entry.title.clone(), delivered: true,
+            video_format: entry.video_format, video_size: entry.video_size })
     }
     if !found { return [] }
     move photos

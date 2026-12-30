@@ -31,7 +31,7 @@ priv fn media_sunset(key: str, name: str) -> Tab {
     Tab { id: key.clone(), title: name.clone(), kind: "image", detail: "image/png", media_tile: true, media_full: true }
 }
 
-priv fn media_scene(browse: bool = false) -> SidebarTest {
+fn media_scene(browse: bool = false) -> SidebarTest {
     let app = SidebarTest { state: media_fixture(browse), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
     app.scene.prefer(.Instant)
     app.redraw()

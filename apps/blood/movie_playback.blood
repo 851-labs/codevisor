@@ -1,0 +1,172 @@
+namespace codevisor
+
+const MOVIE_SLOT: u32 = 5
+const MOVIE_PART: u64 = 524288
+const MOVIE_LIMIT: u64 = 500 * 1024 * 1024
+
+struct MoviePlayback {
+    offset: u64 = 0
+    active: u64 = 0
+    ready: bool = false
+    receiving: bool = false
+    cancel: bool = false
+    part: Vec<u8> = []
+}
+
+fn movie_entry(row: Tab) -> bool {
+    if row.kind != "video" || row.media_full || !row.media_tile || row.video_size == 0 || row.video_size > MOVIE_LIMIT { return false }
+    match row.video_format {
+        1 => row.detail == "video/mp4"
+        2 => row.detail == "video/quicktime"
+        3 => row.detail == "video/x-m4v"
+        _ => false
+    }
+}
+
+fn can_preview_entry(s: State, row: Tab) -> bool {
+    row.media_tile && ((row.kind == "image" && row.media_full && row.video_format == 0 && row.video_size == 0) ||
+        (s.lightbox.video_enabled && movie_entry(row)))
+}
+
+fn showing_movie(s: State) -> bool {
+    showing_picture(s) && s.lightbox.video_enabled && s.lightbox.items[s.lightbox.index].video_format > 0
+}
+
+fn reset_movie(mut box: Lightbox) {
+    let stop = box.movie.cancel || box.movie.receiving
+    let active = box.movie.active
+    box.movie = MoviePlayback { cancel: stop, active }
+}
+
+fn load_movie_chunk(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("${route}\n"))?
+    let header = picture_bytes(4)?
+    let failed = Reply { route: "@media-video", ok: false }
+    if header.len() != 4 { return move failed }
+    let length = ((header[0].to_u64() * 256 + header[1].to_u64()) * 256 + header[2].to_u64()) * 256 + header[3].to_u64()
+    if length == 4294967295 { return Reply { route: "@media-video", ok: true, waiting: true } }
+    if length == 0 || length > MOVIE_PART { return move failed }
+    let bytes = picture_bytes(length)?
+    if bytes.len() != length { return move failed }
+    Reply { route: "@media-video", ok: true, original: move bytes }
+}
+
+fn receive_movie(mut s: State, revision: u64, move reply: Reply) {
+    if !showing_movie(s) || revision != s.lightbox.revision || revision == 0 || s.lightbox.failed { return }
+    let total = s.lightbox.items[s.lightbox.index].video_size
+    let offset = s.lightbox.movie.offset
+    if reply.route != "@media-video" || !reply.ok || offset >= total || !s.lightbox.movie.part.is_empty() {
+        s.lightbox.failed = true
+        return
+    }
+    if reply.waiting && reply.original.is_empty() { return }
+    if reply.waiting || reply.original.len() != std.num.min(MOVIE_PART, total - offset) {
+        s.lightbox.failed = true
+        return
+    }
+    if offset + reply.original.len() == total { s.lightbox.movie.receiving = false }
+    s.lightbox.movie.part = move reply.original
+}
+
+fn movie_tick(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.lightbox.movie.cancel || (s.lightbox.failed && s.lightbox.movie.receiving) {
+        if requests.try_send("@media-video:cancel") is .Ok {
+            s.lightbox.movie.cancel = false
+            s.lightbox.movie.receiving = false
+            s.lightbox.pending = .Some(0)
+        }
+        cmds.after(std.time.millis(16), .Poll)
+        return true
+    }
+    if !showing_movie(s) || s.lightbox.failed || s.lightbox.movie.ready { return false }
+    let item = s.lightbox.items[s.lightbox.index]
+    let offset = s.lightbox.movie.offset
+    if !picture_key(item.key) || item.video_size == 0 || item.video_size > MOVIE_LIMIT || offset > item.video_size {
+        s.lightbox.failed = true
+        return false
+    }
+    if offset == item.video_size { return false }
+    if s.lightbox.movie.part.is_empty() {
+        if requests.try_send("@media-video:${item.key}:${offset}") is .Ok {
+            s.lightbox.movie.receiving = true
+            s.lightbox.pending = .Some(s.lightbox.revision)
+        }
+    }
+    cmds.after(std.time.millis(16), .Poll)
+    true
+}
+
+fn movie_view(s: State, view: ui.Size, mut v: ui.View<Msg>) {
+    let box = s.lightbox
+    if box.failed {
+        label(mut v, "message", "Couldn’t play this video", 13.0, ui.FACE_REGULAR, s.colors.secondary)
+        sheet_button(s.colors, "retry", "Try Again", 94.0, true, .Picture { action: .Retry }, mut v)
+        return
+    }
+    let total = box.items[box.index].video_size
+    if box.movie.offset < total {
+        let size = std.num.max(20.0, std.num.min(248.0, view.w - 40.0))
+        let ratio = box.movie.offset.to_f32() / total.to_f32()
+        let text = "Loading Video · ${(ratio * 100.0).to_u64()}%"
+        label(mut v, "status", text, 13.0, ui.FACE_REGULAR, s.colors.secondary)
+        usage_meter(mut v, "Loading Video", ratio, size, s.colors.accent)
+        return
+    }
+    v.stack("playback", ui.Box { h: .Fill }) { mut v =>
+        v.surface("screen", MOVIE_SLOT, .Fill, .Fill)
+        if !box.movie.ready {
+            v.col("loading", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                label(mut v, "status", "Preparing Video…", 13.0, ui.FACE_REGULAR, s.colors.secondary)
+            }
+        }
+    }
+}
+
+priv fn play_packet(mut box: Lightbox, host: u64) -> bool needs { HtmlHost } {
+    let item = box.items[box.index]
+    let visit = box.revision
+    if box.movie.active == 0 {
+        if box.movie.offset != 0 || HtmlHost.video_begin(host, visit, item.video_size, item.video_format) != 1 { return false }
+        box.movie.active = visit
+    }
+    let bytes = std.mem.replace(mut box.movie.part, [])
+    if HtmlHost.video_feed(host, visit, box.movie.offset, bytes.view_of()) != 1 { return false }
+    box.movie.offset += bytes.len()
+    true
+}
+
+fn sync_movie(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
+    let visible = showing_movie(s) && !s.lightbox.failed
+    let active = s.lightbox.movie.active
+    if !visible && active == 0 { return false }
+    let host = window.host_handle()
+    if active != 0 && (!visible || active != s.lightbox.revision) {
+        HtmlHost.video_stop(host)
+        s.lightbox.movie.active = 0
+    }
+    if !visible { return false }
+    if !s.lightbox.movie.part.is_empty() {
+        if !play_packet(mut s.lightbox, host) { s.lightbox.failed = true }
+        return true
+    }
+    if s.lightbox.movie.offset < s.lightbox.items[s.lightbox.index].video_size { return false }
+    let .Some(slot) = scene.surface(MOVIE_SLOT) else {
+        s.lightbox.failed = true
+        return true
+    }
+    let r = slot.rect
+    let c = ui.engine.clip_to(slot.clip, r)
+    let k = window.ui_scale()
+    let exposed = slot.visible && s.closing is .None && s.menu == .Closed && s.settings.prompt == .None
+    let width = if exposed { c.w * k } else { 0.0 }
+    let geometry: [f32; 8] = [r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, width, c.h * k]
+    let status = HtmlHost.video_place(host, s.lightbox.revision, geometry)
+    if status == 0 {
+        s.lightbox.failed = true
+        return true
+    }
+    let ready = status == 2
+    if ready == s.lightbox.movie.ready { return false }
+    s.lightbox.movie.ready = ready
+    true
+}
