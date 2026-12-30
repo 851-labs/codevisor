@@ -129,7 +129,7 @@ fn remove_document_tab(mut s: State, workspace: str, route: str, i: u64, j: u64,
         refresh_tab_choices(mut s)
         return
     }
-    if closed.kind == "new-tab" || closed.kind == "side" || closed.id.starts_with("browser:private:") {
+    if closed.kind == "new-tab" || closed.kind == "side" || closed.kind == "review" || closed.id.starts_with("browser:private:") {
         let key: Option<str> = if closed.return_to.is_empty() { .None } else { .Some(closed.return_to.clone()) }
         if workspace_stop(s.navigation, workspace, key, false) is .Some(stop) {
             show_workspace(mut s, i, stop.tab)

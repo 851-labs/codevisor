@@ -1,0 +1,326 @@
+namespace codevisor
+
+priv struct ReviewTest {
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+priv fn end_review_test(move wire: ReviewTest) {
+    std.sync.Channel.release(move wire.requests)
+    std.sync.Channel.release(move wire.replies)
+}
+
+priv fn opened_review() -> State {
+    let s = picker_workspace()
+    s.navigation.git_review = true
+    s.pulse.active = true
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Changes")
+    assert s.reader.wanted.starts_with("changes:") && s.reader.target().is_empty()
+    assert s.drafts.len() == 1 && s.active_draft is .None
+    move s
+}
+
+priv fn ReviewTest.tick(wire: ReviewTest, mut s: State, now: u64, visible: bool = true) -> bool {
+    review_tick(mut s, wire.requests, wire.replies, now, visible)
+}
+
+priv fn ReviewTest.take(wire: ReviewTest) -> str {
+    let .Ok(route) = wire.requests.try_recv() else { assert false; return "" }
+    move route
+}
+
+priv fn tab_comparison(batch: u64) -> GitReview {
+    GitReview {
+        mode: "branch", batch, base: "main", pages: 2
+        bases: [ReviewBase { name: "main", remote: false }, ReviewBase { name: "release", remote: false }]
+        files: [
+            ChangedFile { path: "App.swift", status: "modified", fingerprint: "a..b" }
+            ChangedFile { path: "Guide.md", status: "modified", fingerprint: "a..c" }
+        ]
+        rows: [ChangeLine { after: 2, text: "Updated", kind: "added" }]
+    }
+}
+
+priv fn ReviewTest.answer(wire: ReviewTest, route: str, move r: GitReview) {
+    assert wire.replies.try_send(Reply { route: route.clone(), ok: true, review: .Some(move r) }) is .Ok
+}
+
+priv fn change_in_tab(mut s: State, move action: ChangeAction, slot: u64 = 1) {
+    let cmds = ui.Cmds.new<Msg>()
+    change_action(mut s, s.generation, "tree:1", move action, mut cmds, slot)
+}
+
+priv fn ReviewTest.begin(wire: ReviewTest, mut s: State) {
+    assert wire.tick(mut s, 11)
+    let route = wire.take()
+    assert route == "review:tab:1:branch:tree:1" && !idle_reader(s)
+    wire.answer(route, tab_comparison(7))
+    assert wire.tick(mut s, 14)
+    assert s.reviews.pending is .None && s.reviews.tabs[0].panel.result is .Some(r) && r.batch == 7
+}
+
+test "Changes tabs poll only while visible, hold their selection and refresh only changed revisions" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    wire.begin(mut s)
+    change_in_tab(mut s, .Viewed { batch: 7, index: 0 })
+    assert s.reviews.tabs[0].panel.viewed.len() == 1
+    assert !wire.tick(mut s, 2013)
+    assert wire.requests.try_recv() is .Err
+    s.pulse.active = false
+    assert !wire.tick(mut s, 2014)
+    assert wire.requests.try_recv() is .Err
+    s.pulse.active = true
+    assert !wire.tick(mut s, 2015)
+    let route = wire.take()
+    assert route == "review:tab:1:branch:tree:1:poll:7:0:0"
+    wire.answer(route, GitReview { mode: "branch", batch: 7, unchanged: true })
+    assert !wire.tick(mut s, 2016)
+    assert s.reviews.tabs[0].panel.viewed.len() == 1 && s.reviews.tabs[0].panel.result is .Some(r) && r.rows.len() == 1
+    assert !wire.tick(mut s, 4016)
+    let next = tab_comparison(8)
+    next.files[0].fingerprint = "a..d"
+    wire.answer(wire.take(), move next)
+    assert wire.tick(mut s, 4017)
+    assert s.reviews.tabs[0].panel.viewed.is_empty()
+    let _ = wire.tick(mut s, 6600, false)
+    assert wire.requests.try_recv() is .Err && !s.reviews.tabs[0].visible
+    assert wire.tick(mut s, 6611)
+    assert wire.take() == "review:tab:1:branch:tree:1:poll:8:0:0"
+}
+
+test "a file click during a Changes poll follows the exact path through reordering" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    wire.begin(mut s)
+    let _ = wire.tick(mut s, 2500)
+    let route = wire.take()
+    change_in_tab(mut s, .File { batch: 7, index: 1, page: 0 })
+    let r = tab_comparison(8)
+    r.files.swap(0, 1)
+    r.index = 1
+    wire.answer(route, move r)
+    assert wire.tick(mut s, 2501)
+    assert wire.take() == "review:tab:1:branch:tree:1:8:0:0"
+    wire.answer("review:tab:1:branch:tree:1:8:0:0", tab_comparison(8))
+    assert wire.tick(mut s, 2511)
+    change_in_tab(mut s, .File { batch: 7, index: 1, page: 0 })
+    let _ = wire.tick(mut s, 2521)
+    assert wire.requests.try_recv() is .Err
+}
+
+test "changing modes in Changes ignores a superseded first response without dispatching chat reads" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    assert wire.tick(mut s, 1)
+    let branch = wire.take()
+    change_in_tab(mut s, .Compare { mode: "staged" })
+    wire.answer(branch, tab_comparison(1))
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, wire.requests, wire.replies, true, mut cmds)
+    assert s.reviews.pending is .Some && s.reader.reply is .None
+    let _ = wire.tick(mut s, 2)
+    let staged = wire.take()
+    assert staged == "review:tab:1:staged:tree:1" && s.reviews.tabs[0].panel.result is .None
+    wire.answer(staged, GitReview { mode: "staged", batch: 2 })
+    assert wire.tick(mut s, 3)
+    assert s.reviews.tabs[0].panel.result is .Some(r) && r.mode == "staged"
+    assert s.files_panel.changes.result is .None && s.drafts.len() == 1
+    assert s.drafts[0].field.value() == "Unsent draft"
+}
+
+test "Changes discards hidden or stale reads and requires review access on reopen" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    assert wire.tick(mut s, 1)
+    let branch = wire.take()
+    let route = s.reader.wanted.clone()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", route, mut cmds)
+    wire.answer(branch, tab_comparison(7))
+    let _ = wire.tick(mut s, 2)
+    assert s.reviews.pending is .None && s.reviews.tabs[0].panel.result is .None
+    assert s.reader.wanted == "home" && s.drafts.len() == 1
+    s.navigation.git_review = false
+    assert reopen_target(s).is_empty()
+    s.navigation.git_review = true
+    s.navigation.connection = "read-only"
+    assert reopen_target(s).is_empty()
+    s.navigation.connection = "interactive"
+    assert reopen_target(s) == route
+    reopen_pane(mut s, "workspace", route, mut cmds)
+    let _ = wire.tick(mut s, 3)
+    assert wire.take() == branch && s.drafts.len() == 1
+    s.navigation.workspaces[0].tabs[4].folder = "tree:9"
+    wire.answer(branch, tab_comparison(8))
+    let _ = wire.tick(mut s, 4)
+    assert s.reviews.tabs[0].panel.result is .None && !s.reviews.tabs[0].visible
+    assert wire.requests.try_recv() is .Err
+}
+
+test "Changes in a split gets an independent snapshot without stealing the companion chat" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    wire.begin(mut s)
+    let route = s.reader.wanted.clone()
+    assert add_new_tab(mut s, .Right)
+    pick_visible(mut s, "Changes")
+    assert split_peer(s) is .Some && s.reader.wanted != route
+    let _ = wire.tick(mut s, 21)
+    let branch = wire.take()
+    assert branch == "review:tab:2:branch:tree:1"
+    wire.answer(branch, tab_comparison(8))
+    assert wire.tick(mut s, 22)
+    change_in_tab(mut s, .Compare { mode: "unstaged" })
+    assert s.reviews.tabs[0].panel.mode == "branch"
+    change_in_tab(mut s, .Compare { mode: "staged" }, 2)
+    let _ = wire.tick(mut s, 23)
+    assert wire.take() == "review:tab:2:staged:tree:1"
+    assert focus_other(mut s, true)
+    assert s.reader.wanted == route && !s.reader.refresh
+    assert s.reviews.tabs[0].panel.result is .Some(r) && r.batch == 7
+}
+
+test "a chat read interrupted by Changes drains once before the diff starts" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    s.reader.pending = true
+    s.reader.superseded = true
+    assert wire.tick(mut s, 1)
+    assert s.reviews.pending is .None
+    let cmds = ui.Cmds.new<Msg>()
+    assert wire.replies.try_send(Reply { route: "home", ok: true }) is .Ok
+    pump(mut s.reader, wire.requests, wire.replies, true, mut cmds)
+    assert !s.reader.pending && !s.reader.superseded && s.reader.reply is .None && can_split(s)
+    let _ = wire.tick(mut s, 2)
+    assert wire.take() == "review:tab:1:branch:tree:1"
+}
+
+test "Changes eviction keeps the comparison base and only matching viewed fingerprints" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    let start = s.reader.wanted.clone()
+    let _ = wire.tick(mut s, 1)
+    let first = tab_comparison(1)
+    first.base_override = true
+    first.base = "release"
+    wire.answer(wire.take(), move first)
+    assert wire.tick(mut s, 2)
+    change_in_tab(mut s, .Viewed { batch: 1, index: 0 })
+    for n in 2..10u64 {
+        assert add_new_tab(mut s, .Tab)
+        pick_visible(mut s, "Changes")
+        assert wire.tick(mut s, n * 10)
+        assert wire.take() == "review:tab:${n}:branch:tree:1"
+        wire.answer("review:tab:${n}:branch:tree:1", tab_comparison(n))
+        assert wire.tick(mut s, n * 10 + 1)
+    }
+    assert s.reviews.tabs.len() == 8 && s.reviews.saved.len() == 1
+    select_destination(mut s, "workspace", .Some(start.clone()))
+    assert s.reader.wanted == start && wire.tick(mut s, 101)
+    let fresh = wire.take()
+    assert fresh == "review:tab:10:branch:tree:1"
+    wire.answer(fresh, tab_comparison(10))
+    assert wire.tick(mut s, 102)
+    let base = wire.take()
+    assert base == "review:tab:10:branch:tree:1:base:10:1"
+    let current = tab_comparison(11)
+    current.base = "release"
+    current.base_override = true
+    wire.answer(base, move current)
+    assert wire.tick(mut s, 103)
+    assert s.reviews.tabs[7].panel.result is .Some(r) && r.base == "release" && r.batch == 11
+    assert s.reviews.tabs[7].panel.viewed.len() == 1
+    assert s.drafts.len() == 1 && s.active_draft is .None
+}
+
+test "Changes holds a verified projection through transient polling failures and refuses malformed replacements" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    wire.begin(mut s)
+    let _ = wire.tick(mut s, 2016)
+    wire.answer(wire.take(), GitReview { mode: "branch", batch: 7, unchanged: true, unavailable: true })
+    assert !wire.tick(mut s, 2021)
+    assert s.reviews.tabs[0].panel.result is .Some(r) && r.rows.len() == 1
+    assert !s.reviews.tabs[0].failed
+    let _ = wire.tick(mut s, 4022)
+    wire.answer(wire.take(), GitReview { mode: "branch", batch: 6, unchanged: true })
+    assert wire.tick(mut s, 4023)
+    assert s.reviews.tabs[0].failed
+    change_in_tab(mut s, .Compare { mode: "branch" })
+    let _ = wire.tick(mut s, 4024)
+    assert wire.take() == "review:tab:1:branch:tree:1" && s.reviews.tabs[0].panel.result is .None
+}
+
+test "a restored Changes tab cannot be reopened after a checkout leaves the workspace" {
+    let s = opened_review()
+    let id = s.reader.wanted.clone()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", id, mut cmds)
+    assert reopen_target(s) == id
+    s.navigation.workspaces[0].home = .Some(Tab { id: "home", title: "Main", folder: "tree:9" })
+    for i in 0..s.navigation.workspaces[0].tabs.len() {
+        s.navigation.workspaces[0].tabs[i].folder = "tree:9"
+    }
+    assert reopen_target(s).is_empty()
+    reopen_pane(mut s, "workspace", id, mut cmds)
+    assert s.reader.wanted == "home"
+}
+
+test "Changes preserves an explicit branch across staged reads and follows the project again after resetting" {
+    let wire = ReviewTest {}
+    defer end_review_test(move wire)
+    let s = opened_review()
+    wire.begin(mut s)
+    change_in_tab(mut s, .Bases { open: true })
+    change_in_tab(mut s, .Base { batch: 7, index: 1 })
+    let _ = wire.tick(mut s, 20)
+    let request = wire.take()
+    assert request == "review:tab:1:branch:tree:1:base:7:1"
+    let selection = tab_comparison(8)
+    selection.base = "release"
+    selection.base_override = true
+    wire.answer(request, selection.clone())
+    assert wire.tick(mut s, 21)
+    change_in_tab(mut s, .Viewed { batch: 8, index: 0 })
+    change_in_tab(mut s, .Compare { mode: "staged" })
+    let _ = wire.tick(mut s, 22)
+    wire.answer(wire.take(), GitReview { mode: "staged", batch: 9 })
+    assert wire.tick(mut s, 23)
+    let _ = wire.tick(mut s, 2200)
+    wire.answer(wire.take(), GitReview { mode: "staged", batch: 10 })
+    assert wire.tick(mut s, 2201)
+    change_in_tab(mut s, .Compare { mode: "branch" })
+    let _ = wire.tick(mut s, 2202)
+    let loading = wire.take()
+    assert loading == "review:tab:1:branch:tree:1"
+    wire.answer(loading, tab_comparison(11))
+    assert wire.tick(mut s, 2203)
+    let restored = wire.take()
+    assert restored == "review:tab:1:branch:tree:1:base:11:1"
+    selection.batch = 12
+    wire.answer(restored, move selection)
+    assert wire.tick(mut s, 2204)
+    assert s.reviews.tabs[0].panel.viewed.len() == 1
+    assert s.reviews.tabs[0].panel.requested == "release"
+    change_in_tab(mut s, .Bases { open: true })
+    change_in_tab(mut s, .Base { batch: 12, index: 0 })
+    let _ = wire.tick(mut s, 2205)
+    let reset = wire.take()
+    assert reset == "review:tab:1:branch:tree:1:base:12:0"
+    wire.answer(reset, tab_comparison(13))
+    assert wire.tick(mut s, 2206)
+    assert s.reviews.tabs[0].explicit is .None
+    change_in_tab(mut s, .Compare { mode: "branch" })
+    let _ = wire.tick(mut s, 2207)
+    assert wire.take() == "review:tab:1:branch:tree:1"
+}

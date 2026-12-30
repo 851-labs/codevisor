@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum TabPlacement { Tab, Right, Below }
-@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, NewTerminal, Terminal, Files }
+@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, NewTerminal, Terminal, Files, Review }
 
 enum TabAction {
     Open { placement: TabPlacement }
@@ -40,6 +40,10 @@ struct TabPage {
     version: u64 = 0
 }
 
+fn can_offer_changes(s: State) -> bool {
+    s.navigation.git_review && !s.demonstration && !browsing(s) && !s.bots
+}
+
 fn choosing_tab(s: State) -> bool {
     s.reader.blank is .Some
 }
@@ -58,10 +62,10 @@ fn TabPage.filter(mut page: TabPage, move text: str) {
     }
 }
 
-fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str, browser: bool = false) -> TabPage {
+fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str, browser: bool = false, changes: bool = false) -> TabPage {
     let next = TabPage { folder: page.folder.clone(), stage: page.stage, version: page.version }
     if page.stage == .Options {
-        next.choices = tab_options(w, page.folder, companion, browser)
+        next.choices = tab_options(w, page.folder, companion, browser, changes)
     } else {
         next.choices = tab_targets(w, page.stage, page.folder, companion)
     }
@@ -122,15 +126,15 @@ fn TabPage.step(mut page: TabPage, next: bool) {
     page.reveal = true
 }
 
-fn new_tab_page(w: Workspace, folder: str, companion: str, browser: bool = false) -> TabPage {
+fn new_tab_page(w: Workspace, folder: str, companion: str, browser: bool = false, changes: bool = false) -> TabPage {
     let page = TabPage { folder: folder.clone() }
     if w.archived { return move page }
-    page.choices = tab_options(w, folder, companion, browser)
+    page.choices = tab_options(w, folder, companion, browser, changes)
     page.filter("")
     move page
 }
 
-priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool) -> Vec<TabOption> {
+priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, changes: bool) -> Vec<TabOption> {
     let rows = Vec.new<TabOption>()
     if side_available(w, folder) {
         rows.push(TabOption { stage: .Side, title: "Side Chat", glyph: "text.bubble", alias: "New Chat" })
@@ -151,6 +155,9 @@ priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool) ->
     }
     if !folder.is_empty() {
         rows.push(TabOption { stage: .Files, title: "File", glyph: "doc.text.magnifyingglass", alias: "Open File" })
+    }
+    if changes && folder.starts_with("tree:") {
+        rows.push(TabOption { stage: .Review, title: "Changes", glyph: "plusminus", alias: "Review Changes Git Diff" })
     }
     move rows
 }
@@ -255,7 +262,7 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                 s.reader.superseded = s.reader.pending
             } else if page.stage != .Options {
                 let version = page.version + 1
-                page = new_tab_page(w, page.folder, peer, can_start_browser(s))
+                page = new_tab_page(w, page.folder, peer, can_start_browser(s), can_offer_changes(s))
                 page.version = version
                 s.reader.superseded = s.reader.pending
             }
@@ -276,6 +283,11 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                 } else if row.stage == .Side && side_available(w, page.folder) {
                     selection = .Some(Tab {
                         id: "side-draft:${s.generation + 1}", kind: "side", title: "New Chat"
+                        folder: page.folder.clone(), return_to: w.tabs[j].return_to.clone()
+                    })
+                } else if row.stage == .Review {
+                    selection = .Some(Tab {
+                        id: "changes:${s.generation + 1}", kind: "review", title: "Changes"
                         folder: page.folder.clone(), return_to: w.tabs[j].return_to.clone()
                     })
                 } else if row.stage == .PrivateBrowser {

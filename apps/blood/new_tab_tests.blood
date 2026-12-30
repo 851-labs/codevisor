@@ -17,7 +17,7 @@ fn picker_workspace() -> State {
     move s
 }
 
-priv fn tab_input(mut s: State, move action: TabAction) {
+fn tab_input(mut s: State, move action: TabAction) {
     let event = Msg.NewTab { generation: s.generation, action: move action }
     let _ = on(mut s, move event, ui.Cmds.new<Msg>())
 }

@@ -1,0 +1,73 @@
+namespace codevisor
+
+struct ReviewMemory {
+    seat: ReviewSeat
+    mode: str
+    explicit: Option<ReviewBase>
+    viewed: Vec<ViewedChange>
+}
+
+fn ReviewDeck.save(mut deck: ReviewDeck, move tab: ReviewTab) {
+    if deck.saved.len() >= 128 {
+        let .Ok(_) = try deck.saved.remove(0) else { return }
+    }
+    deck.saved.push(ReviewMemory {
+        seat: move tab.seat, mode: move tab.panel.mode
+        explicit: move tab.explicit, viewed: move tab.panel.viewed
+    })
+}
+
+fn ReviewTab.restore(mut tab: ReviewTab, mut saved: Vec<ReviewMemory>) {
+    for i in 0..saved.len() {
+        if !tab.seat.matches(saved[i].seat) { continue }
+        let .Ok(record) = try saved.remove(i) else { break }
+        tab.panel.viewed = move record.viewed
+        tab.explicit = move record.explicit
+        tab.restoring = tab.explicit is .Some
+        tab.request = tab.panel.compare(record.mode)
+        return
+    }
+    tab.request = tab.panel.compare("branch")
+}
+
+fn ReviewTab.restore_base(mut tab: ReviewTab, r: GitReview) -> bool {
+    if r.mode != "branch" { return false }
+    let restore = std.mem.replace(mut tab.restoring, false)
+    if restore && tab.explicit is .Some(base) {
+        for i in 0..r.bases.len() {
+            if r.bases[i].name != base.name || r.bases[i].remote != base.remote { continue }
+            tab.panel.result = .Some(r.clone())
+            tab.request = tab.panel.request_base(r.batch, i)
+            return true
+        }
+        tab.failed = true
+        tab.panel.result = .None
+        return true
+    }
+    tab.explicit = .None
+    tab.panel.requested = ""
+    if r.base_override {
+        for base in r.bases {
+            if base.name == r.base {
+                tab.panel.requested = base.name.clone()
+                tab.explicit = .Some(base.clone())
+                break
+            }
+        }
+    }
+    false
+}
+
+fn updated_fingerprints(viewed: Vec<ViewedChange>, review: GitReview) -> Vec<ViewedChange> {
+    let kept = Vec.new<ViewedChange>()
+    for item in viewed {
+        let keep = true
+        for file in review.files {
+            if file.path != item.path { continue }
+            keep = file.fingerprint == item.fingerprint
+            break
+        }
+        if keep { kept.push(item.clone()) }
+    }
+    move kept
+}

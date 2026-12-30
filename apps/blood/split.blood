@@ -28,7 +28,7 @@ fn split_index(w: Workspace, route: str) -> Option<Stop> {
         let tab = w.tabs[i]
         if tab.id != route { continue }
         if found is .Some || tab.temporary || tab.unsupported || tab.folder.is_empty() ||
-            (tab.kind != "file" && tab.kind != "chat" && tab.kind != "new-tab" && tab.kind != "side") { return .None }
+            (tab.kind != "file" && tab.kind != "chat" && tab.kind != "new-tab" && tab.kind != "side" && tab.kind != "review") { return .None }
         found = .Some(Stop { tab: .Some(i) })
     }
     found
@@ -86,7 +86,7 @@ priv fn resting(s: State) -> bool {
 
 fn can_split(s: State) -> bool {
     if !resting(s) || s.split is .Some || stable_pane(s) is .None { return false }
-    if side_index(s) is .Some { return true }
+    if side_index(s) is .Some || s.reader.wanted.starts_with("changes:") { return true }
     let .Some(page) = s.reader.reply else { return false }
     page.ok && page.route == s.reader.wanted && !page.archived && page.bot_scope.is_empty() &&
         (!viewing_file(s) || !s.reader.photo.image.is_none() || source_index(s) is .Some)
@@ -96,7 +96,7 @@ priv fn companion(w: Workspace, active: Stop, j: u64) -> bool {
     if j >= w.tabs.len() { return false }
     let tab = w.tabs[j]
     let .Some(current) = split_tab(w, active) else { return false }
-    (tab.kind == "file" || tab.kind == "new-tab") && !tab.temporary && tab.id != current.id && current.folder == tab.folder &&
+    (tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "review") && !tab.temporary && tab.id != current.id && current.folder == tab.folder &&
         split_index(w, tab.id) is .Some
 }
 
@@ -141,7 +141,7 @@ fn focus_other(mut s: State, refresh: bool) -> bool {
     s.reader = std.mem.replace(mut pair.peer, move previous)
     s.activity = std.mem.replace(mut pair.activity, move activity)
     s.reader.scheduled = false
-    if refresh && !viewing_file(s) && side_index(s) is .None { s.reader.refresh = true }
+    if refresh && !viewing_file(s) && side_index(s) is .None && !s.reader.wanted.starts_with("changes:") { s.reader.refresh = true }
     pair.opening = .None
     pair.drag = .None
     pair.second = !pair.second

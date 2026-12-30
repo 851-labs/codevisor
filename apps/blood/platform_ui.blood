@@ -24,6 +24,80 @@ fn usage_meter(mut v: ui.View<Msg>, title: str, ratio: f32, width: f32, color: u
     }
 }
 
+priv const REVIEW_MODES: [str; 5] = ["branch", "uncommitted", "staged", "unstaged", "lastTurn"]
+priv const REVIEW_HEIGHT: f32 = 28.0
+
+priv struct ReviewSelector {
+    generation: u64
+    slot: u64
+    root: str
+    selected: u64 = 0
+}
+
+fn review_selector(s: State, slot: u64, root: str, mode: str, width: f32, mut v: ui.View<Msg>) {
+    let picker = ReviewSelector { generation: s.generation, slot, root: root.clone() }
+    for i in 0..REVIEW_MODES.len() {
+        if REVIEW_MODES[i] == mode { picker.selected = i; break }
+    }
+
+    let c = s.colors
+    let style = v.style(ui.Style { radius: 7.0, bg: .Some(ink(c.segmented)) })
+    v.row("review-modes", ui.Box.fixed(width, REVIEW_HEIGHT).with_style(style)) { mut v =>
+        if width < 475.0 {
+            picker.arrow(c, false, mut v)
+            picker.option(c, "current", picker.selected, mut v)
+            picker.arrow(c, true, mut v)
+            return
+        }
+        for i in 0..REVIEW_MODES.len() { picker.option(c, REVIEW_MODES[i], i, mut v) }
+    }
+}
+
+priv fn ReviewSelector.message(picker: ReviewSelector, i: u64) -> Msg {
+    .Changes {
+        generation: picker.generation, slot: picker.slot, root: picker.root.clone()
+        action: .Compare { mode: REVIEW_MODES[i].clone() }
+    }
+}
+
+priv fn ReviewSelector.neighbor(picker: ReviewSelector, next: bool) -> u64 {
+    let count = REVIEW_MODES.len()
+    if next { (picker.selected + 1) % count } else { (picker.selected + count - 1) % count }
+}
+
+priv fn ReviewSelector.keys(picker: ReviewSelector, mut v: ui.View<Msg>) {
+    v.on_key(.Left, ui.Mods {}, picker.message(picker.neighbor(false)))
+    v.on_key(.Right, ui.Mods {}, picker.message(picker.neighbor(true)))
+}
+
+priv fn ReviewSelector.option(picker: ReviewSelector, c: Palette, key: str, i: u64, mut v: ui.View<Msg>) {
+    let selected = i == picker.selected
+    let face = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, face, .Center), color: .Some(ink(c.primary))
+        bg: .Some(if selected { ink(c.segment) } else { ui.Color.clear() })
+        hover_bg: .Some(ink(c.hover)), radius: 7.0, focus_for: v.scope_id().child(key)
+        pad: ui.Insets { top: 6.0 }, clip_children: true
+    })
+    v.button_box(key, change_title(REVIEW_MODES[i]), .Fill, .Fill, style, picker.message(i))
+    radio_state(mut v, selected)
+    picker.keys(mut v)
+}
+
+priv fn ReviewSelector.arrow(picker: ReviewSelector, c: Palette, next: bool, mut v: ui.View<Msg>) {
+    let i = picker.neighbor(next)
+    let direction = if next { "Next" } else { "Previous" }
+    let title = change_title(REVIEW_MODES[i])
+    let button = IconButton {
+        title: "${direction} review mode, ${title}", glyph: if next { "chevron.right" } else { "chevron.left" }
+        size: REVIEW_HEIGHT, face: 11.0, side: 14.0, weight: 1, color: c.primary, feedback: .Some(c.label)
+    }
+    v.stack(if next { "next" } else { "previous" }, ui.Box.fixed(button.size, button.size)) { mut v =>
+        button.contents(mut v, button.size, picker.message(i))
+        picker.keys(mut v)
+    }
+}
+
 fn titlebar_space(mut v: ui.View<Msg>) { let _ = v.scope_id() }
 
 fn loading_indicator(mut v: ui.View<Msg>, key: str, side: f32, tint: ui.Color) {

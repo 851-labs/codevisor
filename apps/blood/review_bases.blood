@@ -34,6 +34,7 @@ fn mark_viewed(mut panel: ChangePanel, batch: u64, index: u64) {
     if r.batch != batch || index != r.index || index >= r.files.len() { return }
     let file = r.files[index]
     if file.fingerprint.is_empty() { return }
+    if panel.slot != 0 { panel.viewed = retain_viewed(panel.viewed, r) }
     for i in 0..panel.viewed.len() {
         if panel.viewed[i].path == file.path {
             let _ = panel.viewed.remove(i) ?? ViewedChange { path: "", fingerprint: "" }
@@ -43,16 +44,17 @@ fn mark_viewed(mut panel: ChangePanel, batch: u64, index: u64) {
     panel.viewed.push(ViewedChange { path: file.path.clone(), fingerprint: file.fingerprint.clone() })
 }
 
-fn branch_picker(s: State, r: GitReview, width: f32, mut v: ui.View<Msg>) {
+fn branch_picker(s: State, p: ChangePanel, r: GitReview, width: f32, mut v: ui.View<Msg>) {
     let c = s.colors
     let generation = s.generation
-    let root = s.files_panel.root.clone()
-    let query = s.files_panel.changes.filter
+    let root = p.root.clone()
+    let slot = p.slot
+    let query = p.filter
     v.row("filter", ui.Box { h: .Fixed(30.0), gap: 10.0, align: .Center }) { mut v =>
         let style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(c.body)), bg: .Some(ink(c.surface)), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0) })
         let spec = ui.FieldSpec { h: .Fixed(28.0), style }
-        v.field("text", "Search branches", query, spec, |move text| .Changes { root: root.clone(), generation, action: .Filter { query: move text } })
-        sheet_pill(c, "close", "Cancel", 72.0, .Cancel, true, change_message(s, .Bases { open: false }), mut v)
+        v.field("text", "Search branches", query, spec, |move text| .Changes { root: root.clone(), generation, slot, action: .Filter { query: move text } })
+        sheet_pill(c, "close", "Cancel", 72.0, .Cancel, true, p.event(s, .Bases { open: false }), mut v)
     }
     let search = PickerSearch.new(query)
     let count = 0u64
@@ -70,7 +72,7 @@ fn branch_picker(s: State, r: GitReview, width: f32, mut v: ui.View<Msg>) {
                 radius: 7.0, bg: .Some(ink(if selected { c.selected } else { c.surface })), hover_bg: .Some(ink(c.hover))
             })
             v.row("ref-${i}", ui.Box { h: .Fixed(32.0), style, pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
-                v.on_click(change_message(s, .Base { batch: r.batch, index: i }))
+                v.on_click(p.event(s, .Base { batch: r.batch, index: i }))
                 if selected { v.describe(ui.SELECTED, "") }
                 action_name(mut v, "Compare with ${item.name}")
                 middle_label(mut v, "name", item.name, 13.0, ui.FACE_REGULAR, width - 105.0, c.body)

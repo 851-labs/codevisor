@@ -23,6 +23,10 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, sess
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
+    if s.reviews.pending is .Some {
+        cmds.after(std.time.millis(32), .Poll)
+        return
+    }
     if s.draft_store.pending is .Some && !finish_draft(mut s, replies, tick, mut cmds) { return }
     if s.memory.pending && !finish_place_write(mut s, replies, tick, mut cmds) { return }
     if s.defaults.pending && !finish_default(mut s, replies, tick, mut cmds) { return }
@@ -301,6 +305,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             if state.automatic_appearance {
                 apply_appearance(mut state, mut scene, mut window, SystemAppearance.dark() == 1)
             }
+        }
+        if live && review_work(state) && review_tick(mut state, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0) {
+            scene.invalidate()
         }
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
         login_tick(mut state, now / 1000000)

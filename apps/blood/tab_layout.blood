@@ -49,7 +49,7 @@ fn install_tab_page(mut s: State) {
     let tab = w.tabs[j]
     if w.archived || tab.kind != "new-tab" || tab.id != s.reader.wanted { return }
     let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
-    s.reader.blank = .Some(new_tab_page(w, tab.folder, other, can_start_browser(s)))
+    s.reader.blank = .Some(new_tab_page(w, tab.folder, other, can_start_browser(s), can_offer_changes(s)))
 }
 
 fn refresh_tab_choices(mut s: State) {
@@ -57,7 +57,7 @@ fn refresh_tab_choices(mut s: State) {
     let .Some(page) = s.reader.blank else { return }
     if page.stage == .Files || page.stage == .NewTerminal { return }
     let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
-    let next = page.refreshed(s.navigation.workspaces[i], other, can_start_browser(s))
+    let next = page.refreshed(s.navigation.workspaces[i], other, can_start_browser(s), can_offer_changes(s))
     s.reader.blank = .Some(move next)
 }
 
@@ -76,7 +76,7 @@ fn refresh_arriving_chats(mut s: State, workspace: str) {
 
     let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
     if pair.peer.blank is .Some(page) {
-        let next = page.refreshed(s.navigation.workspaces[i], s.reader.wanted)
+        let next = page.refreshed(s.navigation.workspaces[i], s.reader.wanted, false, can_offer_changes(s))
         pair.peer.blank = .Some(move next)
     }
     s.split = .Some(move pair)
@@ -105,7 +105,10 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
         if existing is .Some || !matches_tab_choice(s, tab, target) { return }
         existing = .Some(k)
     }
-    if existing is .None && saved_kind(target.kind) {
+    if target.kind == "review" {
+        if existing is .Some || target.id != "changes:${s.generation + 1}" || !can_offer_changes(s) { return }
+        if target.folder != w.tabs[j].folder || !target.folder.starts_with("tree:") { return }
+    } else if existing is .None && saved_kind(target.kind) {
         let .Some(k) = closed_index(w, target.id) else { return }
         let tab = w.closed[k].tab
         if !matches_tab_choice(s, tab, target) { return }

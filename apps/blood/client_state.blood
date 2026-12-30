@@ -75,6 +75,7 @@ struct State {
     density: f32 = 1.0
     pages: Vec<ui.ImageId> = []
     files_panel: FilesPanel = FilesPanel {}
+    reviews: ReviewDeck = ReviewDeck {}
     workspace: Option<u64> = .None
     tab: Option<u64> = .None
     layouts: Vec<SplitTab> = []

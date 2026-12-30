@@ -13,6 +13,10 @@ fn saved_kind(kind: str) -> bool {
     kind == "chat" || kind == "browser" || kind == "terminal"
 }
 
+priv fn reopenable_kind(kind: str) -> bool {
+    saved_kind(kind) || kind == "file" || kind == "review"
+}
+
 fn closed_index(w: Workspace, route: str) -> Option<u64> {
     if route.is_empty() || w.archived || (w.home is .Some(home) && home.id == route) { return .None }
     let found: Option<u64> = .None
@@ -31,7 +35,7 @@ fn forget_closed(mut w: Workspace, route: str) {
 }
 
 fn remember_pane(mut w: Workspace, tab: Tab, index: u64, move beside: str) {
-    if w.archived || tab.unsupported || tab.id.is_empty() || (!saved_kind(tab.kind) && tab.kind != "file") { return }
+    if w.archived || tab.unsupported || tab.id.is_empty() || !reopenable_kind(tab.kind) { return }
     forget_closed(mut w, tab.id)
     w.closed.push(ClosedPane { tab: tab.clone(), index, beside: move beside })
     let count = w.closed.len()
@@ -58,7 +62,8 @@ fn can_close_tab(s: State, i: u64, j: u64) -> bool {
     if tab.id.is_empty() || (w.home is .Some(home) && home.id == tab.id) { return false }
     if tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side" { return true }
     if tab.kind == "browser" && tab.id.starts_with("browser:private:") { return true }
-    if !saved_kind(tab.kind) || tab.unsupported { return false }
+    if !reopenable_kind(tab.kind) || tab.unsupported { return false }
+    if tab.kind == "review" { return true }
     if w.closed.len() >= 128 + REOPEN_LIMIT { return false }
     if tab.kind != "chat" { return true }
     if s.pulse.failed || tab.mark == "actionRequired" { return false }
@@ -83,6 +88,7 @@ fn reopen_target(s: State) -> str {
     if workspace_stop(s.navigation, w.id, .None, false) is .None { return "" }
     let last = w.closed[w.closed.len() - 1]
     if !last.recent || last.tab.id.is_empty() || last.tab.unsupported { return "" }
+    if last.tab.kind == "review" && (!can_offer_changes(s) || !review_folder(w, last.tab.folder)) { return "" }
     last.tab.id.clone()
 }
 
@@ -102,7 +108,7 @@ fn reopen_pane(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>)
     if w.id != workspace { return }
     let .Some(k) = closed_index(w, route) else { return }
     let last = w.closed[k]
-    if !saved_kind(last.tab.kind) && last.tab.kind != "file" { return }
+    if !reopenable_kind(last.tab.kind) { return }
     let at = std.num.min(last.index, w.tabs.len())
     if !last.beside.is_empty() && w.home is .Some(home) && home.id == last.beside { at = 0 }
     for j in 0..w.tabs.len() {

@@ -3,6 +3,7 @@ namespace codevisor
 fn tab_glyph(tab: Tab) -> str {
     match tab.kind {
         "new-tab" => "square.dashed"
+        "review" => "plusminus"
         "browser" => "globe"
         "terminal" => "terminal"
         "file" => if tab.model_file { "cube" } else { "text.document" }
