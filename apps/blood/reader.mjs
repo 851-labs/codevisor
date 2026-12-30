@@ -333,8 +333,8 @@ async function responseParts(route, open, callbacks) {
   if (key === "@copy-picture") return copyResponse(route, files, original, workspaceOriginal)
   if (key === "@stage") return jsonReply(await selection(route, files), failure)
 
-  if (key === "@stop" || key === "@config") {
-    const apply = key === "@stop" ? callbacks.stop : callbacks.config
+  if (key === "@stop" || key === "@config" || key === "@goal") {
+    const apply = callbacks[key.slice(1)]
     return jsonReply(await sessionActionReply(route, key, apply), failure)
   }
   if (key === "@queue") return jsonReply(await queueReply(route, callbacks.queue), failure)
@@ -354,20 +354,30 @@ async function responseParts(route, open, callbacks) {
 async function sessionActionReply(line, key, apply) {
   const failure = { route: key, ok: false }
   const config = key === "@config"
-  if (!apply || Buffer.byteLength(line) > (config ? 4096 : 1024)) return failure
+  const goal = key === "@goal"
+  const limit = { "@stop": 1024, "@config": 4096, "@goal": 24576 }[key]
+  if (!apply || Buffer.byteLength(line) > limit) return failure
   try {
     const request = JSON.parse(line.slice(key.length + 1))
+    if (
+      goal &&
+      (!["pause", "resume", "edit", "clear"].includes(request?.action) ||
+        typeof request.objective !== "string")
+    )
+      return failure
     if (config && (!fieldId(request?.field) || !parameterText(request?.value))) return failure
     if (
       !validId(request?.ticket) ||
       !validId(request.session) ||
-      Object.keys(request).length !== (config ? 4 : 2)
+      Object.keys(request).length !== (config || goal ? 4 : 2)
     )
       return failure
     const response = await apply(request)
     if (response?.route !== key) return failure
     if (response.ok === true && response.ticket === request.ticket)
       return { route: key, ok: true, ticket: request.ticket }
+    if (goal && response.ok === false && response.reason === "invalid")
+      return { ...failure, reason: "invalid" }
     const reasons = config ? ["changed", "unknown", "rejected"] : ["changed", "unconfirmed"]
     if (response.ok === false && reasons.includes(response.reason))
       return { ...failure, reason: response.reason }

@@ -48,6 +48,7 @@ export function readerSession(
       saveDocument: browsing ? undefined : client.saveDocument,
       answer: client.answer,
       queue: client.queue,
+      goal: browsing ? undefined : client.goal,
       stop: client.stop,
       config: client.config,
       start: client.start,

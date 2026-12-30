@@ -233,7 +233,7 @@ export function unblocked(state) {
   )
 }
 
-function agentStatus(summary, session, sessions) {
+export function agentStatus(summary, session, sessions) {
   const { harnessId, harnessAccountId, agentSessionId } = session
   if (!builtInHarness(harnessId) || summary.harnessId !== harnessId) return undefined
   if (harnessAccountId !== undefined && !validId(harnessAccountId)) return undefined

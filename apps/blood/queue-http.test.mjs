@@ -163,30 +163,35 @@ test("an unavailable queue blocks the final check and the write", posixOnly, asy
   assert.deepEqual(server.writes(), [])
 })
 
-test("only item deletion accepts 204 and Send Now requires 200", posixOnly, async (t) => {
-  const { write, server } = await connect(t)
-  const attempts = []
-  for (const [action, status] of [
-    [edit, 204],
-    [reorder, 204],
-    [send, 201],
-    [send, 202],
-    [send, 204],
-    [remove, 200],
-    [remove, 409]
-  ]) {
-    server.routes[route(action)] = () => ({ status, body: {} })
-    await assert.rejects(
-      write(...action, () => {}),
-      { status }
-    )
-    attempts.push(route(action))
+test(
+  "only queue item deletion accepts 204 among queue operations and Send Now requires 200",
+  posixOnly,
+  async (t) => {
+    const { write, server } = await connect(t)
+    const attempts = []
+    for (const [action, status] of [
+      [edit, 204],
+      [reorder, 204],
+      [send, 201],
+      [send, 202],
+      [send, 204],
+      [remove, 200],
+      [remove, 409]
+    ]) {
+      server.routes[route(action)] = () => ({ status, body: {} })
+      await assert.rejects(
+        write(...action, () => {}),
+        { status }
+      )
+      attempts.push(route(action))
+    }
+    await assert.rejects(write("DELETE", session + "/goal"), /check required/)
+    const unrelated = ["DELETE", session + "/unrelated"]
+    server.routes[route(unrelated)] = () => ({ status: 204 })
+    await assert.rejects(write(...unrelated), { status: 204 })
+    assert.deepEqual(server.writes(), [...attempts, route(unrelated)])
   }
-  const unrelated = ["DELETE", session + "/goal"]
-  server.routes[route(unrelated)] = () => ({ status: 204 })
-  await assert.rejects(write(...unrelated), { status: 204 })
-  assert.deepEqual(server.writes(), [...attempts, route(unrelated)])
-})
+)
 
 test("a 204 from a replaced machine cannot confirm a deletion", posixOnly, async (t) => {
   const { write, server } = await connect(t)

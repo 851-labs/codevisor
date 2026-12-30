@@ -36,6 +36,7 @@ fn Reader.set_target(mut r: Reader, move value: str) {
 fn request(mut s: State) {
     leave_split(mut s)
     s.terminal.dismiss()
+    s.goal_form = GoalForm {}
     s.reader.stream = ReplyMotion {}
     s.reader.blank = .None
     s.reader.raster = false

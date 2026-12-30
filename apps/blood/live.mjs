@@ -4,6 +4,7 @@ import { projectSkills } from "./composer-skills.mjs"
 import { configActions } from "./config-actions.mjs"
 import { verifiedSession } from "./conversation.mjs"
 import { Delivery } from "./delivery.mjs"
+import { goalActions } from "./goal-actions.mjs"
 import { checkSavedConfiguration } from "./launch-config.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { Launcher } from "./launch.mjs"
@@ -174,6 +175,7 @@ export function liveActions({
     questions,
     queue,
     archive: archive?.change,
+    goals: goalActions({ routes, delivery, check, verify, write }),
     config: configActions({ routes, delivery, check, verify, write }),
     stops: stopActions({ routes, delivery, check, verify, write }),
     start: launcher.start.bind(launcher)

@@ -87,7 +87,7 @@ function dataField(value, key) {
   return field?.enumerable === true && Object.hasOwn(field, "value")
 }
 
-function publicStep(content) {
+export function publicStep(content) {
   if (typeof content !== "string" || content.length > maxEntryBytes) return false
   if (Buffer.byteLength(content) > maxEntryBytes) return false
 

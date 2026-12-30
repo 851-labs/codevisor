@@ -227,6 +227,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
             else if reply.progress is .Some(progress) { turn_progress(s, mut v, progress, width, follower) }
             else { working_label(s, mut v, follower) }
         }
+        if !s.bots && reply.goal is .Some(goal) { goal_card(s, reply.route, goal, width, mut v) }
         if !inset.docked_queue && !s.bots { inline_queue(s, reply, width, mut v) }
     }
 }
@@ -243,7 +244,7 @@ fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str, bottom: f32 =
 }
 
 fn has_messages(s: State, reply: Reply) -> bool {
-    !reply.lines.is_empty() || (!reply.before.is_empty() && !reply.history_key.is_empty()) || reply.updating() || (s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()))
+    reply.goal is .Some || !reply.lines.is_empty() || (!reply.before.is_empty() && !reply.history_key.is_empty()) || reply.updating() || (s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()))
 }
 
 fn messages(s: State, reply: Reply, available: f32, mut v: ui.View<Msg>, inset: HistoryInsets = HistoryInsets {}, tight: bool = false) {

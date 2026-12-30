@@ -39,7 +39,7 @@ fn queue_target(s: State, page: Reply, id: str) -> QueueTarget {
 }
 
 fn queue_interactive(s: State, page: Reply) -> bool {
-    s.reader.history_cursor == 0 && !page.stopping && s.config_job is .None && s.stop_job is .None && !page.queue_action.is_empty() && page.ok && page.following && page.route == s.reader.wanted &&
+    s.reader.history_cursor == 0 && !page.stopping && s.config_job is .None && s.goal_job is .None && s.stop_job is .None && !page.queue_action.is_empty() && page.ok && page.following && page.route == s.reader.wanted &&
         page.question is .None && page.question_status.is_empty() && !s.reader.superseded &&
         !s.bots && !browsing(s) && !s.demonstration && s.active_draft is .Some(i) && editable(s, .Some(i), .None)
 }
@@ -70,7 +70,7 @@ priv fn Reply.permutation(page: Reply, order: Vec<str>) -> bool {
 }
 
 fn queue_command(mut s: State, move target: QueueTarget, move operation: QueueOperation, mut cmds: ui.Cmds<Msg>) {
-    if target.generation != s.generation || s.config_job is .Some || s.stop_job is .Some || s.queue_job is .Some || s.flight is .Some || s.answer is .Some { return }
+    if target.generation != s.generation || s.config_job is .Some || s.goal_job is .Some || s.stop_job is .Some || s.queue_job is .Some || s.flight is .Some || s.answer is .Some { return }
     if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || s.preediting || busy_start(s) { return }
     let .Some(i) = s.active_draft else { return }
     if i >= s.drafts.len() || target.session != s.drafts[i].route || s.reader.wanted != target.session { return }

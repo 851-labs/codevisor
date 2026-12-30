@@ -30,7 +30,7 @@ import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { terminalScreens } from "./terminal-screens.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
-import { projectUpdates } from "./updates.mjs"
+import { updateReport } from "./updates.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation } from "./workspaces.mjs"
 import { checkedData, read, readChat, readJson, worktreeWriter } from "./worktree-http.mjs"
@@ -41,15 +41,6 @@ export { hasSandboxChoices, projectCatalog, projectNavigation }
 export function verifyTab(expected, fresh) {
   if (!fresh || Object.keys(expected).some((key) => fresh[key] !== expected[key]))
     throw new Error("Workspace tab no longer available")
-}
-
-async function updateReport(port, signal) {
-  const [catalog, run] = await Promise.all([
-    read(port, "harnesses?include=lifecycle", 2 * 1024 * 1024, signal),
-    read(port, "updates/run", 128 * 1024, signal).catch(() => null)
-  ])
-  signal.throwIfAborted()
-  return projectUpdates(catalog, run)
 }
 
 export async function worktree(repo, options = {}) {
@@ -480,6 +471,7 @@ async function openClient(
     submit: delivery?.submit.bind(delivery),
     answer: actions?.questions.answer,
     queue: actions?.queue.apply,
+    goal: actions?.goals.apply,
     stop: actions?.stops.apply,
     saveDocument: documents?.saveDocument,
     config: actions?.config.apply,
