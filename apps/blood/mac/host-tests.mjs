@@ -43,17 +43,25 @@ export function testHost(scratch) {
     "-o",
     fixture
   ])
-  for (const name of ["Connect", "Trust", "Worker", "Handshake", "Browser"]) {
+  const session = ["address", "prompts", "upload", "download", "session"]
+  for (const [name, sources] of Object.entries({
+    BrowserAddress: ["address"],
+    BrowserPrompts: ["prompts"],
+    BrowserUpload: ["upload"],
+    BrowserDownload: ["address", "download"],
+    BrowserSession: session,
+    Browser: [...session, "pane"]
+  })) {
     const path = join(scratch, name + "Tests")
-    const files = [name === "Browser" ? "../browser_pane.m" : name + ".m", name + "Tests.m"]
+    const files = [...sources.map((item) => "../browser_" + item + ".m"), name + "Tests.m"]
+    compile(files, path, ["-framework", "WebKit", "-Wall", "-Wextra", "-Werror"])
+    execFileSync(path, [], { stdio: "inherit", timeout: 30000 })
+  }
+  for (const name of ["Connect", "Trust", "Worker", "Handshake"]) {
+    const path = join(scratch, name + "Tests")
+    const files = [name + ".m", name + "Tests.m"]
     if (name === "Handshake") files.push("Worker.m")
-    compile(files, path, [
-      "-framework",
-      name === "Browser" ? "WebKit" : "Security",
-      "-Wall",
-      "-Wextra",
-      "-Werror"
-    ])
+    compile(files, path, ["-framework", "Security", "-Wall", "-Wextra", "-Werror"])
     execFileSync(path, name === "Worker" ? [fixture] : [], { stdio: "inherit", timeout: 30000 })
   }
 }

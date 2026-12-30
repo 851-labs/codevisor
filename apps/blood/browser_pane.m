@@ -3,36 +3,14 @@
 #import <objc/runtime.h>
 #include <math.h>
 #import "native_marks.h"
+#import "browser_address.h"
+#import "browser_session.h"
 
 extern void *blood_mac_nswindow(uint64_t host);
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 
 static char browserKey;
 static const NSUInteger browserLimit = 16;
-
-static BOOL webAddress(NSURL *url) {
-    return ([url.scheme.lowercaseString isEqual:@"https"] || [url.scheme.lowercaseString isEqual:@"http"]) &&
-        url.host.length && !url.user && !url.password && url.absoluteString.length <= 16384;
-}
-
-NSURL *CodevisorBrowserURL(NSString *address, BOOL home) {
-    NSString *text = [address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!text.length || text.length > 16384 || [text containsString:@"\\"] ||
-        [text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return nil;
-    if (!home && ![text containsString:@"://"]) text = [@"https://" stringByAppendingString:text];
-    NSURL *url = [NSURL URLWithString:text];
-    if (!webAddress(url)) return nil;
-    if (home && (url.query || url.fragment || (url.path.length && ![url.path isEqual:@"/"]))) return nil;
-    return url;
-}
-
-NSURL *CodevisorBrowserLink(NSString *origin, NSString *link) {
-    if (![origin isKindOfClass:NSString.class] || ![link isKindOfClass:NSString.class] ||
-        !CodevisorBrowserURL(origin, YES) || [origin hasSuffix:@"/"] ||
-        ![link hasPrefix:[origin stringByAppendingString:@"/"]] || link.length > 8192) return nil;
-    NSURL *url = CodevisorBrowserURL(link, NO);
-    return [url.absoluteString isEqualToString:link] ? url : nil;
-}
 
 static NSArray<NSImage *> *browserMarks(NSArray *paths) {
     if (![paths isKindOfClass:NSArray.class] || paths.count != 7) return nil;
@@ -56,22 +34,30 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     return button;
 }
 
-@interface CodevisorBrowserPane : NSView <WKNavigationDelegate, WKUIDelegate, NSSearchFieldDelegate>
+@interface CodevisorBrowserPane : NSView <NSSearchFieldDelegate, CodevisorBrowserLocation>
 @property(nonatomic, readonly) NSString *origin;
 @end
 
 @interface CodevisorBrowserRegistry : NSObject
-@property(nonatomic, strong) NSMutableDictionary<NSNumber *, CodevisorBrowserPane *> *pages;
-@property(nonatomic, strong) NSMutableSet<NSNumber *> *closed;
+@property(nonatomic, readonly) NSMutableDictionary<NSNumber *, CodevisorBrowserPane *> *pages;
+@property(nonatomic, readonly) NSMutableSet<NSNumber *> *closed;
 @property(nonatomic, weak) CodevisorBrowserPane *active;
 @end
 
-@implementation CodevisorBrowserRegistry @end
+@implementation CodevisorBrowserRegistry
+- (instancetype)init {
+    if (!(self = [super init])) return nil;
+    _pages = [NSMutableDictionary dictionary];
+    _closed = [NSMutableSet set];
+    return self;
+}
+@end
 
 @implementation CodevisorBrowserPane {
     uint64_t _host, _visit;
     __weak NSResponder *_previous;
     WKWebView *_web;
+    CodevisorBrowserSession *_session;
     NSView *_bar;
     NSTextField *_address, *_status;
     NSSearchField *_search;
@@ -101,8 +87,10 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     self.clipsToBounds = YES;
     _web = [self.class privateWebView];
     if (!_web) return nil;
-    _web.navigationDelegate = self;
-    _web.UIDelegate = self;
+    _session = [[CodevisorBrowserSession alloc] initWithWebView:_web];
+    _session.location = self;
+    _web.navigationDelegate = _session;
+    _web.UIDelegate = _session;
     _web.allowsLinkPreview = NO;
     _web.allowsBackForwardNavigationGestures = YES;
     _bar = [NSView new];
@@ -113,7 +101,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     _find = icon(marks[4], @"Find on page", self, @selector(toggleFind:));
     _done = icon(marks[5], @"Close private browser", self, @selector(done:));
     _address = [NSTextField textFieldWithString:@""];
-    _address.placeholderString = @"Enter a web address";
+    _address.placeholderString = @"Search Google or enter an address";
     _address.bezelStyle = NSTextFieldRoundedBezel;
     _address.usesSingleLineMode = YES;
     _address.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -138,7 +126,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     _status.alignment = NSTextAlignmentCenter;
     _status.font = [NSFont systemFontOfSize:12];
     _status.lineBreakMode = NSLineBreakByTruncatingTail;
-    for (NSView *view in @[_back, _forward, _reload, _address, _go, _find, _done, _search, _status])
+    for (NSView *view in @[_back, _forward, _reload, _address, _go, _find, _done, _search, _status, _session.transfer])
         [_bar addSubview:view];
     [self addSubview:_web];
     [self addSubview:_bar];
@@ -147,6 +135,11 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
         [_web addObserver:self forKeyPath:key options:0 context:&browserKey];
     [self updateButtons];
     return self;
+}
+
+- (void)updateLocation:(NSString *)status {
+    if (!_address.currentEditor && CodevisorWebAddress(_web.URL)) _address.stringValue = _web.URL.absoluteString;
+    [self status:status];
 }
 
 - (void)status:(NSString *)text {
@@ -161,7 +154,8 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     BOOL compact = w < 380;
     CGFloat b = compact ? 22 : 28, leading = compact ? 4 : 10;
     CGFloat tail = w - leading;
-    CGFloat line = _status.stringValue.length ? 22 : 0;
+    CGFloat transfer = _session.transfer.hidden ? 0 : 28;
+    CGFloat line = transfer + (_status.stringValue.length ? 22 : 0);
     CGFloat height = 40 + line + (_search.hidden ? 0 : 32);
     _bar.frame = NSMakeRect(0, h - height, w, height);
     _web.frame = NSMakeRect(0, 0, w, MAX(0, h - height));
@@ -176,7 +170,9 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     CGFloat x = leading + 3*b + 4;
     _address.frame = NSMakeRect(x, y + 1, MAX(1, tail - (compact ? 2 : 3)*b - x - 4), 22);
     _search.frame = NSMakeRect(leading, line + 6, MAX(1, tail - leading), 22);
-    _status.frame = NSMakeRect(leading, 4, MAX(1, tail - leading), 17);
+    _session.transfer.frame = NSMakeRect(leading, 0, MAX(1, tail - leading), transfer);
+    _status.frame = NSMakeRect(leading, transfer + 4, MAX(1, tail - leading), 17);
+    _status.hidden = _status.stringValue.length == 0;
 }
 
 - (void)updateButtons {
@@ -188,13 +184,13 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
         _reload.toolTip = label;
         [_reload setAccessibilityLabel:label];
     }
-    _reload.enabled = _web.loading || webAddress(_web.URL);
+    _reload.enabled = _web.loading || CodevisorWebAddress(_web.URL);
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context != &browserKey) { [super observeValueForKeyPath:key ofObject:object change:change context:context]; return; }
     if (object != _web) return;
-    if ([key isEqual:@"URL"] && !_address.currentEditor && webAddress(_web.URL))
+    if ([key isEqual:@"URL"] && !_address.currentEditor && CodevisorWebAddress(_web.URL))
         _address.stringValue = _web.URL.absoluteString;
     [self updateButtons];
 }
@@ -205,7 +201,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     dispatch_async(dispatch_get_main_queue(), ^{
         CodevisorBrowserPane *pane = weak;
         if (!pane || !pane->_web || pane->_address.currentEditor || pane->_web.loading) return;
-        if (webAddress(pane->_web.URL)) pane->_address.stringValue = pane->_web.URL.absoluteString;
+        if (CodevisorWebAddress(pane->_web.URL)) pane->_address.stringValue = pane->_web.URL.absoluteString;
     });
 }
 
@@ -222,9 +218,9 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
 }
 
 - (void)go:(id)sender {
-    NSURL *url = CodevisorBrowserURL(_address.stringValue, NO);
-    if (!url) {
-        [self status:@"Use an HTTP or HTTPS address without a username or password."];
+    NSURL *url = CodevisorTypedAddress(_address.stringValue);
+    if (!CodevisorWebAddress(url)) {
+        [self status:@"Enter search terms or a valid HTTP or HTTPS address without credentials."];
         [_address selectText:nil];
         return;
     }
@@ -235,7 +231,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
 - (void)forward:(id)sender { if (_web.canGoForward) [_web goForward]; }
 - (void)reload:(id)sender {
     if (_web.loading) [_web stopLoading];
-    else if (webAddress(_web.URL)) [_web reload];
+    else if (CodevisorWebAddress(_web.URL)) [_web reload];
 }
 - (void)done:(id)sender {
     CodevisorBrowserRegistry *registry = objc_getAssociatedObject(self.window, &browserKey);
@@ -288,7 +284,11 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (mods == NSEventModifierFlagCommand) {
         if ([key isEqual:@"l"]) { [_address selectText:nil]; return YES; }
-        if ([key isEqual:@"f"]) { _search.hidden ? [self toggleFind:nil] : [_search selectText:nil]; return YES; }
+        if ([key isEqual:@"f"]) {
+            if (_search.hidden) [self toggleFind:nil];
+            else [_search selectText:nil];
+            return YES;
+        }
         if ([key isEqual:@"g"] && !_search.hidden) { [self findText:nil]; return YES; }
         if ([key isEqual:@"r"]) { [self reload:nil]; return YES; }
         if (([key isEqual:@"["] || [key isEqual:@"]"]) && ![self ownsFocus]) return NO;
@@ -327,6 +327,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     _monitor = nil;
     [self removeFocus];
     self.hidden = YES;
+    [_session cancel];
 }
 
 - (void)place:(NSRect)clip {
@@ -349,6 +350,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
         [_web removeObserver:self forKeyPath:key context:&browserKey];
     _web.navigationDelegate = nil;
     _web.UIDelegate = nil;
+    [_session stop];
     [_web stopLoading];
     [_web removeFromSuperview];
     _web = nil;
@@ -356,62 +358,6 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
 }
 
 - (void)dealloc { [self stop]; }
-
-- (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
-        decisionHandler:(void (^)(WKNavigationActionPolicy))reply {
-    BOOL allow = web == _web && action.targetFrame && !action.shouldPerformDownload && webAddress(action.request.URL);
-    if (!allow && web == _web && (!action.targetFrame || action.targetFrame.mainFrame))
-        [self status:@"This browser opens HTTP and HTTPS pages in the current tab."];
-    reply(allow ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
-}
-
-- (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
-        decisionHandler:(void (^)(WKNavigationResponsePolicy))reply {
-    BOOL allow = web == _web && webAddress(response.response.URL) && response.canShowMIMEType;
-    if (!allow && response.isForMainFrame) [self status:@"This file can’t be displayed here."];
-    reply(allow ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
-}
-
-- (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
-    [self status:@""];
-    if (!_address.currentEditor) _address.stringValue = web.URL.absoluteString ?: @"";
-}
-
-- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    if (!_address.currentEditor && webAddress(web.URL)) _address.stringValue = web.URL.absoluteString;
-    if (error.code != NSURLErrorCancelled) [self status:@"Couldn’t load this page. Check the address and try again."];
-}
-
-- (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    [self webView:web didFailProvisionalNavigation:navigation withError:error];
-}
-
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
-    [self status:@"The page stopped responding. Reload to try again."];
-}
-
-- (void)webView:(WKWebView *)web didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
-        completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))reply {
-    reply([challenge.protectionSpace.authenticationMethod isEqual:NSURLAuthenticationMethodServerTrust]
-        ? NSURLSessionAuthChallengePerformDefaultHandling : NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
-}
-
-- (void)webView:(WKWebView *)web runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
-        initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))reply {
-    reply(nil);
-}
-
-- (void)webView:(WKWebView *)web requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
-        initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type
-        decisionHandler:(void (^)(WKPermissionDecision))reply {
-    reply(WKPermissionDecisionDeny);
-}
-
-- (void)webView:(WKWebView *)web requestGeolocationPermissionForOrigin:(WKSecurityOrigin *)origin
-        initiatedByFrame:(WKFrameInfo *)frame
-        decisionHandler:(void (^)(WKPermissionDecision))reply API_AVAILABLE(macos(27.0)) {
-    reply(WKPermissionDecisionDeny);
-}
 
 @end
 
@@ -485,8 +431,6 @@ uint64_t codevisor_browser_place(uint64_t host, uint64_t visit, const uint8_t *r
         if (!pane) return 0;
         if (!registry) {
             registry = [CodevisorBrowserRegistry new];
-            registry.pages = [NSMutableDictionary dictionary];
-            registry.closed = [NSMutableSet set];
             objc_setAssociatedObject(window, &browserKey, registry, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         registry.pages[key] = pane;
