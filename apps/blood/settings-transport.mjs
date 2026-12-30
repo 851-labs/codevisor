@@ -11,7 +11,6 @@ import { cloudPanels } from "./settings-cloud.mjs"
 import { developerPanel, featureFlagPaths, voiceEnabled } from "./settings-developer.mjs"
 import { canSwitchHarness, localProfile } from "./settings-harness-accounts.mjs"
 import { harnessesPanel } from "./settings-harnesses.mjs"
-import { machinesPanel } from "./settings-machines.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
 import { sandboxesPanel } from "./settings-sandboxes.mjs"
@@ -183,7 +182,6 @@ export function settingsTransport(options) {
       branches: branchPanel,
       ...cloudPanels(options, context),
       sandboxes: sandboxesPanel,
-      machines: machinesPanel,
       harnesses: () => harnessesPanel(manage),
       updates: () => updatesPanel(manage),
       privacy: async (api) => privacyPanel(api, await voiceEnabled(api.get).catch(() => false)),

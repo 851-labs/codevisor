@@ -1,4 +1,5 @@
 #import "CloudAccount.h"
+#import "CloudDevice.h"
 #import "CloudIdentity.h"
 #import "CloudRequests.h"
 
@@ -234,12 +235,55 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return [self session:record newToken:nil email:nil];
 }
 
+- (NSDictionary *)devices:(NSDictionary *)record {
+    if (!record) return @{@"userId": NSNull.null, @"machines": @[]};
+    if (!SessionToken(record[@"token"])) return Failure();
+    BloodCloudReply *reply = [self send:@"machines" body:nil token:record[@"token"]];
+    if (reply.status != 200 || ![reply.payload isKindOfClass:NSDictionary.class] || ![self unchanged:record])
+        return Failure();
+    NSArray *list = reply.payload[@"machines"];
+    if (![list isKindOfClass:NSArray.class] || list.count > 4096) return Failure();
+    NSMutableArray *verified = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSDictionary *device in list) {
+        if (![device isKindOfClass:NSDictionary.class]) return Failure();
+        if (device[@"ephemeral"]) continue;
+        NSString *key = device[@"deviceId"];
+        if (!BloodDeviceID(key) || [seen containsObject:key] || !Text(device[@"name"], 512) ||
+            !Text(device[@"lastSeenAt"], 128) || ![device[@"online"] isKindOfClass:NSNumber.class] ||
+            CFGetTypeID((__bridge CFTypeRef)device[@"online"]) != CFBooleanGetTypeID()) return Failure();
+        [seen addObject:key];
+        NSMutableDictionary *row = [@{@"deviceId":key, @"name":device[@"name"], @"online":device[@"online"],
+                                       @"lastSeenAt":device[@"lastSeenAt"]} mutableCopy];
+        for (NSString *field in @[@"os", @"appVersion", @"serverId", @"icon"]) {
+            if (!device[field]) continue;
+            if (!Text(device[field], 256)) return Failure();
+            row[field] = device[field];
+        }
+        [verified addObject:row];
+    }
+    return @{@"userId":record[@"userId"], @"machines":verified};
+}
+
+- (NSDictionary *)updateDevice:(NSDictionary *)fields record:(NSDictionary *)record {
+    if (fields.count != 3 || ![record[@"userId"] isEqual:fields[@"userId"]] ||
+        !BloodDeviceID(fields[@"deviceId"]) || !BloodMachinePatch(fields[@"changes"]) ||
+        !SessionToken(record[@"token"])) return Failure();
+    NSDictionary *body = @{@"deviceId":fields[@"deviceId"], @"changes":fields[@"changes"]};
+    BloodCloudReply *reply = [self send:@"updateMachine" body:body token:record[@"token"]];
+    if (reply.status != 200 || ![self unchanged:record] || ![reply.payload isKindOfClass:NSDictionary.class] ||
+        reply.payload[@"ok"] != (__bridge id)kCFBooleanTrue) return Failure();
+    return @{@"ok": @YES};
+}
+
 - (NSDictionary *)perform:(NSString *)operation fields:(NSDictionary *)fields {
     if (!Text(operation, 32) || ![fields isKindOfClass:NSDictionary.class]) return Failure();
     @synchronized (BloodCloudAccount.class) {
         NSError *error = nil;
         NSDictionary *record = [_identity session:&error];
         if (error) return @{@"reason": @"storageFailed"};
+        if ([operation isEqual:@"machines"]) return fields.count ? Failure() : [self devices:record];
+        if ([operation isEqual:@"updateMachine"]) return [self updateDevice:fields record:record];
         if ([operation isEqual:@"loginMethods"] || [operation isEqual:@"beginBrowser"] ||
             [operation isEqual:@"completeBrowser"]) return [self browser:operation fields:fields record:record];
         if ([operation isEqual:@"status"]) {

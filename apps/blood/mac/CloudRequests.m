@@ -1,4 +1,5 @@
 #import "CloudRequests.h"
+#import "CloudDevice.h"
 #import <dispatch/dispatch.h>
 
 enum {
@@ -11,7 +12,7 @@ enum {
     ResourceTimeout = 20
 };
 
-typedef enum { CloudGet, CloudPost, CloudExchange, CloudEmptyPost } CloudPayload;
+typedef enum { CloudGet, CloudPost, CloudExchange, CloudEmptyPost, CloudDevicePatch } CloudPayload;
 typedef enum { CloudAnonymous, CloudBearer, CloudIssuesToken } CloudAuth;
 
 typedef struct {
@@ -33,6 +34,8 @@ static const CloudRoute Routes[] = {
     {@"generateLink", @"/api/auth/one-time-token/generate", CloudGet, CloudBearer},
     {@"session", @"/api/auth/get-session", CloudGet, CloudBearer},
     {@"accounts", @"/api/auth/list-accounts", CloudGet, CloudBearer},
+    {@"machines", @"/api/machines", CloudGet, CloudBearer},
+    {@"updateMachine", @"/api/machines/", CloudDevicePatch, CloudBearer},
     {@"preferences", @"/api/plugins/preferences", CloudGet, CloudBearer},
     {@"consent", @"/api/plugins/consent", CloudPost, CloudBearer},
     {@"signOut", @"/api/auth/sign-out", CloudEmptyPost, CloudBearer},
@@ -113,7 +116,14 @@ static NSURLRequest *CloudRequest(const CloudRoute *route, NSDictionary *body, N
 
     BOOL discovery = [route->operation isEqual:@"discover"];
     NSString *origin = discovery ? @"https://cloud.codevisor.dev" : @"https://api.codevisor.dev";
-    NSURL *url = [NSURL URLWithString:[origin stringByAppendingString:route->path]];
+    NSString *path = route->path;
+    if (route->payload == CloudDevicePatch) {
+        if (![body isKindOfClass:NSDictionary.class] || body.count != 2 ||
+            !BloodDeviceID(body[@"deviceId"]) || !BloodMachinePatch(body[@"changes"])) return nil;
+        path = [path stringByAppendingString:body[@"deviceId"]];
+        body = body[@"changes"];
+    }
+    NSURL *url = [NSURL URLWithString:[origin stringByAppendingString:path]];
     if (![url.scheme isEqual:@"https"] || url.user || url.password) return nil;
 
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
@@ -129,7 +139,7 @@ static NSURLRequest *CloudRequest(const CloudRoute *route, NSDictionary *body, N
     } else {
         NSData *data = EncodedBody(route->payload, body);
         if (!data) return nil;
-        request.HTTPMethod = @"POST";
+        request.HTTPMethod = route->payload == CloudDevicePatch ? @"PATCH" : @"POST";
         request.HTTPBody = data;
         [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     }

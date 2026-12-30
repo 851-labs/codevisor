@@ -5,6 +5,7 @@ import { localProfile } from "./local-profile.mjs"
 import { pluginConsent } from "./plugin-consent.mjs"
 import { identifier } from "./question-fields.mjs"
 import { accountPanel } from "./settings-account.mjs"
+import { machinesPanel } from "./settings-machines.mjs"
 import { pluginsPanel } from "./settings-plugins.mjs"
 
 function scope(userId) {
@@ -25,7 +26,7 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
   const port = secure ? record.port : undefined
   const legacy = () =>
     pluginsPanel({ ...context, signInPort: port, blockedPublishers: () => [], consent: queue })
-  if (!personal) return { account: accountPanel, plugins: legacy }
+  if (!personal) return { account: accountPanel, plugins: legacy, machines: machinesPanel }
 
   async function native(op, fields = {}) {
     signal.throwIfAborted()
@@ -124,5 +125,5 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
 
   const account = () =>
     accountPanel({ ...context, personal: (back) => personalAccount(accountRequest, back) })
-  return { account, plugins }
+  return { account, plugins, machines: () => machinesPanel({ ...context, cloud: native }) }
 }

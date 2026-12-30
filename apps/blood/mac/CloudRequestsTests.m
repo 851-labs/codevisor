@@ -227,6 +227,20 @@ static void CheckRoutes(void) {
     CheckRoute(@"browserToken", @"https://api.codevisor.dev/api/auth/one-time-token/verify",
                @{@"token": @"one-time"}, nil, YES);
     CheckRoute(@"session", @"https://api.codevisor.dev/api/auth/get-session", nil, token, NO);
+    CheckRoute(@"machines", @"https://api.codevisor.dev/api/machines", nil, token, NO);
+    NSDictionary *changes = @{@"name":@"Build Box", @"icon":@"server.rack"};
+    NSDictionary *edit = @{@"deviceId":@"a-b_c", @"changes":changes};
+    CloudResult *result = Start(@"updateMachine", edit, token);
+    NSURLRequest *request = result.session.request;
+    assert([request.HTTPMethod isEqual:@"PATCH"]);
+    assert([request.URL.absoluteString isEqual:@"https://api.codevisor.dev/api/machines/a-b_c"]);
+    assert([[NSJSONSerialization JSONObjectWithData:request.HTTPBody options:0 error:NULL] isEqual:changes]);
+    Respond(result, 200, nil, @"{\"ok\":true}");
+    [result expect:200 json:@{@"ok":@YES} token:nil];
+    Reject(@"updateMachine", edit, nil);
+    for (NSString *bad in @[@"", @".", @"../", @"a?x", @"a%2fb", @"a/b"]) {
+        Reject(@"updateMachine", @{@"deviceId":bad, @"changes":changes}, token);
+    }
     CheckRoute(@"generateLink", @"https://api.codevisor.dev/api/auth/one-time-token/generate", nil, token, NO);
     CheckRoute(@"accounts", @"https://api.codevisor.dev/api/auth/list-accounts", nil, token, NO);
     CheckRoute(@"preferences", @"https://api.codevisor.dev/api/plugins/preferences", nil, token, NO);
