@@ -43,6 +43,7 @@ test "bot menu offers saved and empty sections with only the current section che
     assert choices[6] is .Group { index: 1, checked: false } && choices[7] == .NewGroup
     let menu = native_bot_menu(choices, s.directory.layout)
     assert menu.contains("Move to Section") && menu.contains("No Section") && menu.contains("Reading") && menu.contains("New Section…")
+    assert menu.contains("list.bullet") && !menu.contains("\"symbol\":\"\"")
     let cmds = ui.Cmds.new<Msg>()
     select_bot_choice(mut s, root, 5, mut cmds)
     assert s.menu == .Closed && s.section.write is .None && s.directory.selected == "a"

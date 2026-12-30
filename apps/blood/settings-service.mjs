@@ -117,6 +117,15 @@ function prepare(tab, page, editable, secureFields) {
   if ((tab === "developer" || tab === "privacy") && page.voice_enabled === true)
     panel.voice_enabled = true
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
+  if (
+    (tab === "machines" || tab === "updates") &&
+    !back &&
+    !panel.fields.length &&
+    typeof page.observe === "function"
+  ) {
+    panel.watch_ms = tab === "updates" && page.updating === true ? 2000 : 10000
+    return { panel, commands, observe: page.observe }
+  }
   return { panel, commands }
 }
 
@@ -184,8 +193,35 @@ export function settingsService(factories, context) {
     return { route, ok: true, waiting: true, key: task.key }
   }
 
+  function watch(input) {
+    if (
+      job ||
+      !current?.observe ||
+      Object.keys(input).length !== 1 ||
+      input.watch !== current.panel.token
+    )
+      return no
+    const { observe, panel } = current
+    const task = { key: randomUUID(), writing: false }
+    job = task
+    Promise.resolve()
+      .then(observe)
+      .then((page) => {
+        if (page === undefined) task.unchanged = true
+        else task.result = prepare(panel.tab, page, editable, false)
+      })
+      .catch(() => {
+        task.failed = true
+      })
+    return { route, ok: true, waiting: true, key: task.key }
+  }
+
   function poll(key) {
     if (!job || typeof key !== "string" || job.key !== key) return no
+    if (job.unchanged) {
+      job = undefined
+      return { route, ok: true, unchanged: true, key }
+    }
     if (!job.failed && !job.result) return { route, ok: true, waiting: true, key }
     const task = job
     job = undefined
@@ -214,6 +250,7 @@ export function settingsService(factories, context) {
         if ((job.failed || job.result) && input?.token !== "") return no
         return { ...no, reason: "busy" }
       }
+      if (input?.watch !== undefined) return watch(input)
       return start(input)
     } catch {
       return no

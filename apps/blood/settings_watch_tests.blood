@@ -1,0 +1,81 @@
+namespace codevisor
+
+priv fn watch_fixture() -> State {
+    let s = State {}
+    s.settings.visible = true
+    s.settings.history.current = .Machines
+    s.settings.server.connected = true
+    s.settings.server.target = .Machines
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "machines", title: "Machines", token: "home", watch_ms: 10000
+        actions: [PageButton { id: 1, title: "Details" }]
+    })
+    s.settings.scroll = .None
+    move s
+}
+
+test "settings watch waits for a visible idle overview and coalesces checks" {
+    let s = watch_fixture()
+    watch_settings(mut s, 1, true)
+    watch_settings(mut s, 10000, true)
+    assert !profile_queued(s)
+    watch_settings(mut s, 10001, false)
+    assert !profile_queued(s)
+    s.settings.server.flow.ask = .Some(PageButton { id: 1, title: "Review" })
+    watch_settings(mut s, 10002, true)
+    assert !profile_queued(s)
+    s.settings.server.flow.ask = .None
+    s.reader.pending = true
+    watch_settings(mut s, 10003, true)
+    assert !profile_queued(s)
+    s.reader.pending = false
+    watch_settings(mut s, 10004, true)
+    assert s.settings.server.queued && s.settings.server.dispatch && s.settings.server.flow.watch.running
+    assert !settings_watch_allowed(s.settings)
+    assert s.settings.server.flow.request.contains("home") && s.settings.server.flow.request.contains("watch")
+}
+
+test "settings status change drops stale button intents and keeps scroll position" {
+    let s = watch_fixture()
+    let generation = s.settings.server.flow.generation
+    s.settings.server.flow.watch.running = true
+    s.settings.server.flow.task = "check"
+    run_panel_button(mut s, generation, 1, false)
+    assert s.settings.server.flow.watch.pressed == .Some(1)
+    let cmds = ui.Cmds.new<Msg>()
+    let page = SettingsPanel { tab: "machines", title: "Machines", token: "next", watch_ms: 10000 }
+    panel_result(mut s.settings, Reply { route: "@settings-panel", key: "check", ok: true, panel: .Some(move page) }, mut cmds)
+    assert s.settings.server.flow.generation != generation && s.settings.scroll is .None
+    assert !profile_queued(s) && s.settings.server.flow.watch.pressed is .None
+    leave_settings_window(mut s.settings)
+    assert !settings_watch_allowed(s.settings)
+}
+
+test "settings unchanged status preserves actions and dispatches an intervening click" {
+    let s = watch_fixture()
+    let generation = s.settings.server.flow.generation
+    s.settings.server.flow.watch.running = true
+    s.settings.server.flow.task = "job"
+    run_panel_button(mut s, generation, 1, false)
+    let cmds = ui.Cmds.new<Msg>()
+    panel_result(mut s.settings, Reply { route: "@settings-panel", key: "job", ok: true, unchanged: true }, mut cmds)
+    assert s.settings.server.flow.generation == generation && s.settings.scroll is .None
+    watch_settings(mut s, 10006, true)
+    assert s.settings.server.queued && s.settings.server.flow.watch.pressed is .None
+    assert s.settings.server.flow.request.contains("action")
+}
+
+test "settings update progress watches at two seconds and backs off after failure" {
+    let s = watch_fixture()
+    s.settings.history.current = .Updates
+    s.settings.server.target = .Updates
+    install_settings_panel(mut s.settings, SettingsPanel { tab: "updates", title: "Updates", token: "run", watch_ms: 2000 })
+    watch_settings(mut s, 10, true)
+    assert s.settings.server.flow.watch.due == 2010
+    watch_settings(mut s, 2010, true)
+    s.settings.server.queued = false
+    panel_failure(mut s.settings)
+    assert s.settings.server.flow.page is .Some && !s.settings.server.flow.error.is_empty()
+    watch_settings(mut s, 2100, true)
+    assert s.settings.server.flow.watch.due == 12100
+}

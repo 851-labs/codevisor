@@ -32,7 +32,9 @@ export async function updatesPanel({ get, write, info, refresh }) {
     const status = await readStatus(get, server.id)
     if (!isDeepStrictEqual(identity(info), server)) throw new Error(changed)
 
-    const check = isDeepStrictEqual(result.status, status) ? result.check : undefined
+    const same = isDeepStrictEqual(result.status, status)
+    if (result.observing && same) return undefined
+    const check = same ? result.check : undefined
     const items = harnesses(status, check)
     const model = {
       status,
@@ -42,6 +44,7 @@ export async function updatesPanel({ get, write, info, refresh }) {
         result.check && !check
           ? "Local status changed. Check for updates again when ready."
           : result.notice,
+      observe: () => load({ status, check, observing: true }),
       reload: () => {
         if (current !== model || !canChange(model)) return load()
         return load({ status, check })
@@ -290,6 +293,10 @@ function page(model, offset = 0) {
     actions: pageActions(model, offset, visible, editable)
   }
   if (offset) result.back = () => page(model, offset - pageSize)
+  else {
+    result.observe = model.observe
+    result.updating = !!run && run.state !== "idle"
+  }
   return result
 }
 
@@ -312,7 +319,7 @@ function pageActions(model, offset, visible, editable) {
 
 function guidance({ interactive, items, status }, editable) {
   if (!status.run || !status.report) return "Refresh Status to retry the local connection."
-  if (status.run.state !== "idle") return "Use Refresh Status to follow progress."
+  if (status.run.state !== "idle") return "This page refreshes automatically while updates run."
   if (!interactive) return "Open in interactive mode to check for and install harness updates."
   if (!editable) return "Use Refresh Status to see changes on this Mac."
   if (items.some((item) => item.major)) return "Major updates require individual confirmation."
@@ -353,7 +360,7 @@ function majorWarning(item) {
 async function startOne(write, id) {
   const receipt = await write("POST", `harnesses/${encodeURIComponent(id)}/update`, undefined, 202)
   ensure(receipt?.accepted === true && receipt.lifecycle?.phase === "updating")
-  return { notice: "Harness update accepted. Refresh Status to follow progress." }
+  return { notice: "Harness update accepted. Progress refreshes automatically." }
 }
 
 function batchAction(model, batch) {
@@ -375,5 +382,5 @@ async function startBatch(write, harnessIds) {
       notice: `The server accepted ${run.harnessIds.length} of ${harnessIds.length} updates. Check again when they finish.`
     }
   }
-  return { notice: "Harness updates accepted. Refresh Status to follow progress." }
+  return { notice: "Harness updates accepted. Progress refreshes automatically." }
 }

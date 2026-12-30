@@ -452,3 +452,23 @@ test("More and Back navigate a bounded snapshot without requests or hidden bulk 
     "tool-204"
   ])
 })
+
+test("status observation tracks a run without checking or installing updates", async () => {
+  const state = fixture()
+  const first = await updatesPanel(state)
+  assert.equal(first.updating, false)
+  assert.equal(await first.observe(), undefined)
+  state.run = run("updating", ["claude-code"], { currentHarnessId: "claude-code" })
+  const updating = await first.observe()
+  assert.equal(updating.updating, true)
+  assert.match(row(updating, "Local server").detail, /1 of 1/)
+  assert.equal(await updating.observe(), undefined)
+  state.run = run()
+  const done = await updating.observe()
+  assert.equal(done.updating, false)
+  assert.deepEqual(state.writes, [])
+  assert.equal(state.reads.length, 10)
+  assert.ok(
+    state.reads.every((path) => path === "updates/run" || path === "sync/harness-readiness")
+  )
+})

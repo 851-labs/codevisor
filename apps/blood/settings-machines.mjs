@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+
 import { plainText } from "./question-fields.mjs"
 import { timestamp, validId } from "./records.mjs"
 
@@ -77,6 +79,11 @@ export async function machinesPanel({ get, write, info, refresh }) {
 
     const page = { title: "Machines", groups, actions }
     if (offset) page.back = () => list(snapshot, offset - remotePageSize, networkNote)
+    else
+      page.observe = async () => {
+        const next = await read()
+        return isDeepStrictEqual(snapshot, next) ? undefined : list(next, 0, networkNote)
+      }
     return page
   }
 

@@ -279,3 +279,17 @@ test("More and Back keep every remote within the page row budget without writes"
   assert.equal(row(await second.back(), "Computer 0").value, "Offline")
   assert.deepEqual(state.writes, [])
 })
+
+test("observing machine reachability reads only the roster and leaves drill-ins alone", async () => {
+  const { api, state } = fixture()
+  const page = await machinesPanel(api)
+  assert.equal(await page.observe(), undefined)
+  const details = await action(row(page, "Build Box"), "Details").run({})
+  assert.equal(details.observe, undefined)
+  state.machines = [local, { ...remote, online: true }]
+  const changed = await page.observe()
+  assert.equal(row(changed, "Build Box").value, "Online")
+  assert.equal(await changed.observe(), undefined)
+  assert.deepEqual(state.reads, Array(4).fill("machines"))
+  assert.deepEqual(state.writes, [])
+})

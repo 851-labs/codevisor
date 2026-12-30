@@ -156,11 +156,11 @@ fn native_bot_menu(choices: Vec<BotChoice>, layout: Option<SectionLayout> = .Non
                 parent = menu.rows.len() + 1
                 NativeSidebarRow { title: "Move to Section", symbol: "folder", divider: true, parent: 0 }
             }
-            .Ungroup { checked } => NativeSidebarRow { title: "No Section", symbol: "", checked, parent }
+            .Ungroup { checked } => NativeSidebarRow { title: "No Section", symbol: "list.bullet", checked, parent }
             .Group { index, checked } => {
                 let .Some(data) = layout else { return "" }
                 if index >= data.sections.len() { return "" }
-                NativeSidebarRow { title: data.sections[index].title.clone(), symbol: "", checked, parent, divider: index == 0 }
+                NativeSidebarRow { title: data.sections[index].title.clone(), symbol: "folder", checked, parent, divider: index == 0 }
             }
             .NewGroup => NativeSidebarRow { title: "New Section…", symbol: "folder.badge.plus", divider: true, parent }
             .Read => NativeSidebarRow { title: "Mark as Read", symbol: "message", parent: 0 }
