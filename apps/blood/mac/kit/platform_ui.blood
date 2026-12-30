@@ -87,12 +87,13 @@ fn restore_draft_selection(mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
     scene.eph.select(id, model.anchor.to_u32(), model.caret.to_u32())
 }
 
-fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool) {
+fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool, enabled: bool = true) {
     if source.is_empty() { return }
     v.on_input(|move event| {
         let right = event.kind is .Down { button: .Right, .. }
         let alternate = event.mods.ctrl && event.kind is .Down { button: .Left, .. }
         if !right && !alternate { return .Pass }
+        if !enabled { return .Pass }
         let text = if formatted { message_copy_text(source) } else { source.clone() }
         if text.is_empty() { return .Pass }
         let x = event.rect.x + event.x

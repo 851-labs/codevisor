@@ -82,3 +82,24 @@ test "message copy ignores left clicks and refuses to open through a command ove
     let _ = on(mut app.state, .MessageMenu { x, y, text: "old" }, ui.Cmds.new<Msg>())
     assert app.state.message_menu is .None
 }
+
+test "message copy activates only after a matching answer settles with the same text" {
+    let app = copy_sample(false, "Original")
+    let message = history_id("home").index(1).child("answer").child("body")
+    for pending in [true, false] {
+        app.state.reader.reply = .Some(Reply {
+            route: "home", ok: true, following: pending
+            lines: [Line { user: true, text: "Question" }, Line { user: false, text: "Now **ready**.", streaming: pending }]
+        })
+        app.scene.invalidate()
+        app.redraw()
+        if pending {
+            let rect = app.rect(message)
+            right_click(mut app.state, mut app.scene, (rect.x + 5.0).to_i32(), (rect.y + 6.0).to_i32())
+            app.redraw()
+            assert app.state.message_menu is .None
+        } else {
+            assert app.open_copy(message).text == "Now ready."
+        }
+    }
+}
