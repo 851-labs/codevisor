@@ -1,0 +1,108 @@
+namespace codevisor
+
+struct TerminalReview {
+    ticket: str = ""
+    path: str = ""
+    starting: bool = false
+    started: Option<Tab> = .None
+}
+
+fn can_start_terminal(s: State, w: Workspace) -> bool {
+    !s.bots && !s.demonstration && !browsing(s) && s.settings.server.connected &&
+        s.split is .None && w.new_terminal && !w.archived && !w.id.is_empty()
+}
+
+fn accept_terminal_review(mut page: TabPage, reply: Reply) {
+    let starting = page.terminal.starting
+    page.terminal.starting = false
+    if page.failed { return }
+    if !starting {
+        page.failed = reply.ticket.len() != 36 || reply.name.is_empty()
+        if !page.failed {
+            page.terminal.ticket = reply.ticket.clone()
+            page.terminal.path = reply.name.clone()
+        }
+        return
+    }
+    page.failed = true
+    if reply.entries.len() != 1 || page.terminal.ticket.is_empty() { return }
+    let tab = reply.entries[0]
+    if tab.id != "terminal:${page.terminal.ticket}" || tab.kind != "terminal" || !tab.terminal_access { return }
+    page.terminal.started = .Some(tab.clone())
+    page.failed = false
+}
+
+priv fn valid_terminal_page(s: State) -> bool {
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    if i >= s.navigation.workspaces.len() { return false }
+    let w = s.navigation.workspaces[i]
+    can_start_terminal(s, w) && j < w.tabs.len() && w.tabs[j].kind == "new-tab" && w.tabs[j].id == s.reader.wanted
+}
+
+fn guard_terminal_start(mut s: State) {
+    if s.reader.pending || !(s.reader.blank is .Some) { return }
+    if s.reader.blank is .Some(p) && (p.stage != .NewTerminal || p.loading.is_empty()) { return }
+    if valid_terminal_page(s) { return }
+    if std.mem.replace(mut s.reader.blank, .None) is .Some(p) {
+        p.failed = true
+        p.loading = ""
+        p.terminal.starting = false
+        s.reader.blank = .Some(move p)
+    }
+}
+
+fn finish_terminal_start(mut s: State) -> bool {
+    let .Some(page) = s.reader.blank else { return false }
+    if page.stage != .NewTerminal || page.failed || !valid_terminal_page(s) { return false }
+    let .Some(created) = page.terminal.started else { return false }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    let w = s.navigation.workspaces[i]
+    for tab in w.tabs { if tab.id == created.id { return false } }
+    for item in w.closed { if item.tab.id == created.id { return false } }
+    let tab = created.clone()
+    tab.return_to = w.tabs[j].return_to.clone()
+    forget_split(mut s.layouts, w.id, s.reader.wanted)
+    s.navigation.workspaces[i].tabs[j] = move tab
+    request(mut s)
+    s.terminal.open = true
+    true
+}
+
+fn terminal_review(s: State, page: TabPage, passive: bool, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let generation = s.generation
+    let plan = page.terminal
+    let ready = !page.failed && !plan.starting && !plan.ticket.is_empty() && !passive && valid_terminal_page(s)
+    let area = ui.Box { h: .Fill, pad: ui.Insets.all(15.0), gap: 12.0 }
+    v.col("terminal", area) { mut v =>
+        v.key(.Escape, ui.Mods {}, .NewTab { generation, action: .Back })
+        label(mut v, "title", "New Terminal", 16.0, ui.FACE_SEMIBOLD, c.primary)
+        section_heading(mut v)
+        v.scroll("details", ui.Box { h: .Fill }) { mut v =>
+            v.col("info", ui.Box { gap: 9.0 }) { mut v =>
+                if page.failed {
+                    let message = if plan.ticket.is_empty() { "The workspace folder is unavailable. Reopen the workspace and try again." }
+                        else { "Couldn’t confirm the terminal. Check the workspace before starting another one." }
+                    question_text(mut v, "error", message, width, 13.0, ui.FACE_REGULAR, c.failure)
+                    announce_change(mut v)
+                } else if plan.ticket.is_empty() {
+                    label(mut v, "loading", "Checking workspace folder…", 13.0, ui.FACE_REGULAR, c.secondary_label)
+                } else {
+                    question_text(mut v, "prompt", "Start your default shell in this folder?", width, 13.0, ui.FACE_REGULAR, c.primary)
+                    question_text(mut v, "folder", plan.path, width, 12.0, ui.FACE_MONO, c.primary)
+                    question_text(mut v, "scope", "The terminal is saved to this workspace. Closing the tab in Blood leaves the shell running.", width, 12.0, ui.FACE_REGULAR, c.secondary_label)
+                }
+            }
+        }
+        v.row("actions", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            let back = Msg.NewTab { generation, action: .Back }
+            sheet_pill(c, "back", "Back", 72.0, .Cancel, !plan.starting && !passive, move back, mut v)
+            v.space()
+            let action = TabAction.StartTerminal { ticket: plan.ticket.clone() }
+            let start = Msg.NewTab { generation, action: move action }
+            sheet_pill(c, "start", if plan.starting { "Starting…" } else { "Start Terminal" }, 124.0, .Primary, ready, move start, mut v)
+        }
+    }
+}

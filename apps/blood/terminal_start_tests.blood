@@ -1,0 +1,136 @@
+namespace codevisor
+
+priv const NEW_SHELL: str = "e7f83fcc-af8a-4b66-8897-55dcdb020c4e"
+
+priv fn new_terminal_picker() -> State {
+    let s = picker_workspace()
+    s.settings.server.connected = true
+    s.navigation.connection = "interactive"
+    s.navigation.workspaces[0].new_terminal = true
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "New Terminal…")
+    assert s.reader.blank is .Some(p) && p.loading == "@terminal-plan:workspace"
+    move s
+}
+
+priv fn review_terminal_reply() -> Reply {
+    Reply { route: "@terminal-plan:workspace", ok: true, ticket: NEW_SHELL, name: "/Code/Aurora" }
+}
+
+priv fn started_terminal_reply() -> Reply {
+    let tab = Tab { id: "terminal:${NEW_SHELL}", title: "Terminal", kind: "terminal", terminal_access: true }
+    Reply { route: "@terminal-create:${NEW_SHELL}", ok: true, entries: [move tab] }
+}
+
+priv fn terminal_tab_reply(mut s: State, move reply: Reply) {
+    let .Some(page) = std.mem.replace(mut s.reader.blank, .None) else { assert false; return }
+    page.accept(reply)
+    s.reader.blank = .Some(move page)
+}
+
+priv fn start_terminal_test(mut s: State, ticket: str = NEW_SHELL) {
+    let generation = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    open_tab_action(mut s, generation, .StartTerminal { ticket: ticket.clone() }, mut cmds)
+}
+
+test "new terminal needs a reviewed folder and the current ticket" {
+    let s = new_terminal_picker()
+    start_terminal_test(mut s)
+    assert s.reader.blank is .Some(page) && !page.terminal.starting
+    terminal_tab_reply(mut s, review_terminal_reply())
+    start_terminal_test(mut s, "wrong")
+    assert s.reader.blank is .Some(p) && p.loading.is_empty() && p.terminal.path == "/Code/Aurora"
+    start_terminal_test(mut s)
+    let generation = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    open_tab_action(mut s, generation, .Back, mut cmds)
+    assert s.reader.blank is .Some(ready) && ready.terminal.starting && ready.loading == "@terminal-create:${NEW_SHELL}"
+    terminal_tab_reply(mut s, started_terminal_reply())
+    assert finish_terminal_start(mut s)
+    assert s.terminal.open && !choosing_tab(s) && s.reader.wanted.is_empty()
+    assert s.navigation.workspaces[0].tabs.len() == 5
+    assert s.navigation.workspaces[0].tabs[4].id == "terminal:${NEW_SHELL}"
+    assert s.drafts[0].field.value() == "Unsent draft" && !finish_terminal_start(mut s)
+}
+
+test "new terminal Back returns to the same tab and drops the old action" {
+    let s = new_terminal_picker()
+    terminal_tab_reply(mut s, review_terminal_reply())
+    let generation = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    open_tab_action(mut s, generation, .Back, mut cmds)
+    start_terminal_test(mut s)
+    assert s.reader.blank is .Some(page) && page.stage == .Options && page.loading.is_empty()
+    assert s.generation == generation && !s.terminal.open
+}
+
+test "new terminal receipt cannot open another pane or restart after an unknown response" {
+    for reason in ["wrong pane", "missing access", "stale route", "lost reply"] {
+        let s = new_terminal_picker()
+        terminal_tab_reply(mut s, review_terminal_reply())
+        start_terminal_test(mut s)
+        let result = started_terminal_reply()
+        if reason == "wrong pane" { result.entries[0].id = "terminal:other" }
+        if reason == "missing access" { result.entries[0].terminal_access = false }
+        if reason == "stale route" { result.route = "@terminal-create:old" }
+        if reason == "lost reply" { result.ok = false }
+        terminal_tab_reply(mut s, move result)
+        assert !finish_terminal_start(mut s)
+        start_terminal_test(mut s)
+        assert s.reader.blank is .Some(page) && page.failed && page.loading.is_empty()
+        assert !s.terminal.open
+    }
+}
+
+test "new terminal cancels queued startup when a workspace loses access" {
+    for reason in ["reading", "sample", "disconnected", "archived", "setup", "tab"] {
+        let s = new_terminal_picker()
+        terminal_tab_reply(mut s, review_terminal_reply())
+        start_terminal_test(mut s)
+        if reason == "reading" { s.navigation.connection = "read-only" }
+        if reason == "sample" { s.demonstration = true }
+        if reason == "disconnected" { s.settings.server.connected = false }
+        if reason == "archived" { s.navigation.workspaces[0].archived = true }
+        if reason == "setup" { s.navigation.workspaces[0].new_terminal = false }
+        if reason == "tab" { s.tab = .Some(1) }
+        guard_terminal_start(mut s)
+        assert s.reader.blank is .Some(page) && page.failed && page.loading.is_empty()
+        assert !finish_terminal_start(mut s) && !s.terminal.open
+    }
+}
+
+test "new terminal review keeps Enter inert and requires a separate start action" {
+    let s = new_terminal_picker()
+    terminal_tab_reply(mut s, review_terminal_reply())
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(920.0, 660.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let actions = tab_card().child("terminal").child("actions")
+    assert app.scene.rect_of(actions.child("back")) is .Some
+    app.input(.Key { key: .Enter })
+    assert app.state.reader.blank is .Some(p) && p.loading.is_empty()
+    app.press(actions.child("start"))
+    assert app.state.reader.blank is .Some(next) && next.terminal.starting
+}
+
+test "new terminal wraps the entire directory including the last folder name" {
+    let s = new_terminal_picker()
+    let plan = review_terminal_reply()
+    let path = "/Workspaces/LongNameWithoutAnySpacesBetweenTheLetters/AnotherLongFolderNameThatNeedsWrapping/最後"
+    plan.name = path.clone()
+    terminal_tab_reply(mut s, move plan)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(920.0, 660.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let folder = tab_card().child("terminal").child("details").child("info").child("folder")
+    let result = ""
+    let lines = 0u64
+    for i in 0..16 {
+        let id = folder.child("line-0-${i}")
+        if app.scene.rect_of(id) is .None { break }
+        result.push(declared_text(app.scene, id))
+        lines += 1
+    }
+    assert lines > 1 && result == path
+}

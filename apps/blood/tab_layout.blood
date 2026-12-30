@@ -55,7 +55,7 @@ fn install_tab_page(mut s: State) {
 fn refresh_tab_choices(mut s: State) {
     let .Some(i) = s.workspace else { return }
     let .Some(page) = s.reader.blank else { return }
-    if page.stage == .Files { return }
+    if page.stage == .Files || page.stage == .NewTerminal { return }
     let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
     let next = page.refreshed(s.navigation.workspaces[i], other, can_start_browser(s))
     s.reader.blank = .Some(move next)

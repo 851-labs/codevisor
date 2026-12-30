@@ -253,3 +253,29 @@ test("disconnect interrupts an in-progress event stream without waiting for anot
   await assert.rejects(reading)
   await closed.promise
 })
+
+test("pane PUT accepts only canonical workspace and newly generated pane IDs", async (t) => {
+  const id = "8fc9437f-ad03-4217-b094-e560fbe1aa95"
+  const target = "/v1/workspaces/workspace/panes/" + id
+  const calls = []
+  const origin = await local(t, (req, res) => {
+    calls.push([req.method, req.url])
+    res.end("{}")
+  })
+  const response = await fetch(origin + target, get({ method: "PUT", body: "{}" }))
+  assert.equal(response.status, 200)
+  await response.json()
+  for (const path of [
+    target + "/close",
+    target + "?",
+    target + "?path=/tmp",
+    target + "#fragment",
+    target.replace(id, "pane"),
+    target.replace(id, id.toUpperCase()),
+    target.replace(id, id.replace("4217", "1217")),
+    target.replace("workspace/", "%77orkspace/"),
+    target.replace("workspace/", "other/../workspace/")
+  ])
+    await assertPutRejected(origin + path)
+  assert.deepEqual(calls, [["PUT", target]])
+})

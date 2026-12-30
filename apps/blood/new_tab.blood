@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum TabPlacement { Tab, Right, Below }
-@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, Terminal, Files }
+@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, NewTerminal, Terminal, Files }
 
 enum TabAction {
     Open { placement: TabPlacement }
@@ -10,6 +10,7 @@ enum TabAction {
     Edge { last: bool }
     Hover { version: u64, index: u64 }
     Pick { version: u64, index: u64 }
+    StartTerminal { ticket: str }
     Back
     Retry
 }
@@ -26,6 +27,7 @@ struct TabOption {
 struct TabPage {
     folder: str
     stage: TabStage = .Options
+    terminal: TerminalReview = TerminalReview {}
     choices: Vec<TabOption> = []
     visible: Vec<u64> = []
     folders: Vec<str> = []
@@ -95,6 +97,7 @@ fn TabPage.accept(mut page: TabPage, reply: Reply) {
     if page.loading.is_empty() { return }
     page.failed = !reply.ok || reply.route != page.loading
     page.loading = ""
+    if page.stage == .NewTerminal { accept_terminal_review(mut page, reply); return }
     if page.failed { return }
     page.truncated = reply.truncated
     for entry in reply.entries {
@@ -139,6 +142,9 @@ priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool) ->
     }
     if !tab_targets(w, .Browser, folder, companion).is_empty() {
         rows.push(TabOption { stage: .Browser, title: "Browser", glyph: "globe" })
+    }
+    if w.new_terminal && companion.is_empty() {
+        rows.push(TabOption { stage: .NewTerminal, title: "New Terminal…", glyph: "terminal", alias: "Shell" })
     }
     if !tab_targets(w, .Terminal, folder, companion).is_empty() {
         rows.push(TabOption { stage: .Terminal, title: "Terminal", glyph: "terminal" })
@@ -216,6 +222,10 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
     let peer = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
     let selection: Option<Tab> = .None
     let start_browser = false
+    if page.stage == .NewTerminal && (!(action is .Back || action is .StartTerminal) || page.terminal.starting) {
+        s.reader.blank = .Some(move page)
+        return
+    }
     match move action {
         .Open { .. } => {}
         .Edit { text } => page.filter(move text)
@@ -228,6 +238,13 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
             if version == page.version && index < page.visible.len() {
                 page.cursor = index
                 page.reveal = false
+            }
+        }
+        .StartTerminal { ticket } => {
+            if page.stage == .NewTerminal && can_start_terminal(s, w) && !s.reader.pending &&
+                !page.failed && !ticket.is_empty() && page.terminal.ticket == ticket && page.loading.is_empty() {
+                page.loading = "@terminal-create:${ticket}"
+                page.terminal.starting = true
             }
         }
         .Back => {
@@ -263,6 +280,13 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                     })
                 } else if row.stage == .PrivateBrowser {
                     start_browser = page.stage == .Options
+                } else if row.stage == .NewTerminal {
+                    if page.stage == .Options && can_start_terminal(s, w) {
+                        page.stage = .NewTerminal
+                        page.loading = "@terminal-plan:${w.id}"
+                        page.choices.clear()
+                        page.filter("")
+                    }
                 } else if row.stage == .Files {
                     page.stage = .Files
                     page.folders.push(page.folder.clone())
@@ -272,7 +296,8 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                     page.choices = tab_targets(w, page.stage, page.folder, peer)
                     page.filter("")
                 }
-                focus_edit(mut cmds, tab_search())
+                if page.stage == .NewTerminal { cmds.focus(tab_card().child("terminal").child("actions").child("back")) }
+                else { focus_edit(mut cmds, tab_search()) }
             }
         }
     }

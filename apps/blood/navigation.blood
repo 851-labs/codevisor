@@ -49,6 +49,7 @@ namespace codevisor
     pinnable: bool = false
     rename: bool = false
     archive_control: bool = false
+    new_terminal: bool = false
     heading: str = ""
     section: str = ""
     home: Option<Tab> = .None

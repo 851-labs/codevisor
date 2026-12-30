@@ -68,7 +68,7 @@ fn tab_page(s: State, page: TabPage, room: f32, passive: bool, mut v: ui.View<Ms
     let stage = page.stage != .Options
     let width = std.num.min(if stage { 360.0f32 } else { 220.0f32 }, std.num.max(84.0f32, room - 40.0))
     let available = pane_room(s, v.height(), passive)
-    let ideal = if stage { 335.0f32 } else { 41.0f32 + 24.0f32 * page.choices.len().to_f32() }
+    let ideal = if page.stage == .NewTerminal { 252.0f32 } else if stage { 335.0f32 } else { 41.0f32 + 24.0f32 * page.choices.len().to_f32() }
     let required = if stage { 89.0f32 } else { 65.0f32 }
     let height = std.num.min(ideal, std.num.max(required, available - 40.0))
     let second = s.split is .Some(pair) && pair.second != passive
@@ -94,6 +94,10 @@ fn tab_page(s: State, page: TabPage, room: f32, passive: bool, mut v: ui.View<Ms
             let style = v.style(ui.Style { radius: 18.0, clip_children: true })
             let pad = ui.Insets { top: 5.0, left: 5.0, right: 5.0, bottom: 4.0 }
             v.col("card", ui.Box { h: .Fill, pad, style }) { mut v =>
+                if page.stage == .NewTerminal {
+                    terminal_review(s, page, passive, width - 48.0, mut v)
+                    return
+                }
                 chooser_search(s, page.query, .NewTab { passive }, mut v)
                 v.spacer("gap", .Fill, .Fixed(4.0))
                 if stage {
