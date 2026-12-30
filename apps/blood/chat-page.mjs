@@ -1,4 +1,5 @@
 import { readActivity } from "./activity.mjs"
+import { displayedSequence } from "./attention.mjs"
 import { conversation, verifiedSession } from "./conversation.mjs"
 import { displayedGoal } from "./goal-actions.mjs"
 import { displayedPlan } from "./plan-review.mjs"
@@ -8,7 +9,7 @@ export async function chatPage(
   route,
   listing,
   page,
-  { actions, frame, history, progress, read, checkMachine, positions = false }
+  { actions, frame, history, progress, read, checkMachine, positions = false, focused }
 ) {
   verifiedSession(route, page)
   let bodies
@@ -86,6 +87,10 @@ export async function chatPage(
     positions,
     bodies
   })
+  if (!frame && current && delivery && positions && focused) {
+    const sequence = displayedSequence(route, listing, page, reply)
+    if (sequence !== undefined) reply.read_sequence = sequence
+  }
   if (!frame) history.latest(route, page, reply, bodies)
   return Object.assign(reply, fields, current ? prompts : undefined)
 }

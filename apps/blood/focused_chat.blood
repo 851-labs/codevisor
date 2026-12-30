@@ -1,0 +1,48 @@
+namespace codevisor
+
+fn watching_attention(s: State) -> bool {
+    s.navigation.connection == "interactive" && s.settings.server.connected && !s.demonstration &&
+        !s.bots && s.workspace is .Some(i) && i < s.navigation.workspaces.len() && !s.navigation.workspaces[i].archived &&
+        s.reader.reply is .Some(page) && page.read_sequence is .Some
+}
+
+priv fn unread_target(s: State, scene: ui.Scene<Msg>) -> Option<SidebarTarget> {
+    if !watching_attention(s) || !s.pulse.active || s.pulse.failed || s.reader.history_cursor > 0 { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    let .Some(sequence) = page.read_sequence else { return .None }
+    if s.attention.hold is .Some(hold) && hold.chat == page.route && sequence <= hold.sequence { return .None }
+    let .Some(i) = s.workspace else { return .None }
+    if i >= s.navigation.workspaces.len() { return .None }
+    let row = s.navigation.workspaces[i]
+    if row.archived || row.id.is_empty() { return .None }
+    if s.tab is .Some(j) {
+        if j >= row.tabs.len() || !matches_unread(row.tabs[j], page) { return .None }
+    } else if !(row.home is .Some(home) && matches_unread(home, page)) { return .None }
+    if !background_read_idle(s) || !selected_history(s) || !editable(s, s.active_draft, .None) { return .None }
+    let id = history_id(page.route)
+    let .Some(bounds) = scene.rect_of(id) else { return .None }
+    let .Some(bottom) = scroll_end(scene, id, chat_viewport(s, scene, bounds)) else { return .None }
+    if scene.scroll_of(id) + 1.0 < bottom || scene.eph.scroll_at(id, scene.now_ns).x + 1.0 < bottom { return .None }
+    .Some(sidebar_target(s, i, s.tab))
+}
+
+priv fn matches_unread(tab: Tab, page: Reply) -> bool {
+    if tab.kind != "chat" || tab.unsupported || tab.id != page.route { return false }
+    let .Some(choice) = tab.attention else { return false }
+    choice.unread && choice.sequence == page.read_sequence && !choice.ticket.is_empty()
+}
+
+fn focused_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
+                      replies: std.sync.Channel<Reply>, visible: bool) {
+    if s.attention.hold is .Some(hold) && (s.bots || hold.chat != s.reader.wanted) {
+        s.attention.hold = .None
+    }
+    if !visible { return }
+    let .Some(target) = unread_target(s, scene) else { return }
+    change_attention(mut s, target, .MarkRead)
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
+        if !(msg is .Poll) { return on(mut state, move msg, move cmds) }
+        attention_write_tick(mut state, requests, replies, false, mut cmds)
+        move cmds
+    })
+}
