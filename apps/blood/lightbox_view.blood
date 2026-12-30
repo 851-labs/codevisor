@@ -22,13 +22,15 @@ fn lightbox(s: State, mut v: ui.View<Msg>) {
         bg: .Some(ui.Color.from_rgb(0, black_opacity(ink(s.colors.surface), 0.5)))
         overlay: true, blocks_input: true
     })
-    let pages = s.lightbox.items.len() > 1
+    let editing = s.lightbox.markup.active
+    let pages = s.lightbox.items.len() > 1 && !editing
     v.stack("lightbox", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
-        if !s.lightbox.more { v.key(.Escape, ui.Mods {}, .Picture { action: .Close }) }
-        if !s.demonstration && !showing_movie(s) {
+        if editing { markup_keys(s.lightbox, mut v) }
+        else if !s.lightbox.more { v.key(.Escape, ui.Mods {}, .Picture { action: .Close }) }
+        if !s.demonstration && !showing_movie(s) && !editing {
             v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Picture { action: .Copy { revision: s.lightbox.revision } })
         }
-        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Picture { action: .Close })
+        if !editing { v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Picture { action: .Close }) }
         if pages && !s.lightbox.more {
             v.key(.Left, ui.Mods {}, .Picture { action: .Page { next: false } })
             v.key(.Right, ui.Mods {}, .Picture { action: .Page { next: true } })
@@ -46,10 +48,12 @@ fn lightbox(s: State, mut v: ui.View<Msg>) {
             v.stack("panel", ui.Box { w: .Fixed(width), h: .Fixed(height), style: panel }) { mut v =>
                 v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.describe_dialog()
-                    picture_bar(s, width, mut v)
+                    if editing { markup_bar(s, width, mut v) }
+                    else { picture_bar(s, width, mut v) }
                     let line = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
                     v.rect("divider", ui.Box { h: .Fixed(1.0), w: .Fill, style: line })
-                    picture_view(s, ui.Size { w: width, h: height - 47.0 }, mut v)
+                    if editing { markup_view(s, width, height, mut v) }
+                    else { picture_view(s, ui.Size { w: width, h: height - 47.0 }, mut v) }
                 }
                 let outline = v.style(ui.Style { radius: 14.0, border: .Some(ink(s.colors.border)), border_w: 1.0 })
                 v.rect("outline", ui.Box { w: .Fill, h: .Fill, style: outline })
@@ -85,8 +89,14 @@ priv fn picture_bar(s: State, width: f32, mut v: ui.View<Msg>) {
             symbol(mut v, "type", "photo", 14.0, 16.0, s.colors.subtitle)
         }
         v.spacer("gap", .Fixed(8.0), .Fill)
-        file_title(mut v, name, ui.FACE_SEMIBOLD, width - 154.0, s.colors.primary)
+        let markup = markup_available(s)
+        let reserved: f32 = if markup { 186.0 } else { 154.0 }
+        file_title(mut v, name, ui.FACE_SEMIBOLD, std.num.max(0.0, width - reserved), s.colors.primary)
         v.spacer("space", .Fill, .Fill)
+        if markup {
+            picture_button(s.colors, "markup", "Mark Up", "pencil", .Mark { revision: s.lightbox.revision, command: .Begin }, true, mut v)
+            v.spacer("after-markup", .Fixed(2.0), .Fill)
+        }
         if !s.demonstration && !showing_movie(s) { picture_controls(s, mut v) }
         picture_button(s.colors, "close", "Close", "xmark", .Close, true, mut v)
     }

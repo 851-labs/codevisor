@@ -1,6 +1,7 @@
 namespace codevisor
 
 enum PictureAction {
+    Mark { revision: u64, command: MarkupAction }
     Open { key: str, delivered: bool }
     Inspect { tile: PreviewTile }
     Close
@@ -29,6 +30,7 @@ struct GalleryItem {
 }
 
 struct Lightbox {
+    markup: PhotoMarkup = PhotoMarkup {}
     video_enabled: bool = false
     movie: MoviePlayback = MoviePlayback {}
     items: Vec<GalleryItem> = []
@@ -127,6 +129,7 @@ fn picture_group(s: State, key: str, delivered: bool) -> Vec<GalleryItem> {
 }
 
 fn clear_picture(mut s: State) {
+    s.lightbox.markup = PhotoMarkup {}
     reset_movie(mut s.lightbox)
     if !s.lightbox.image.is_none() {
         let image = s.lightbox.image
@@ -181,7 +184,9 @@ fn check_picture(mut s: State) {
 }
 
 fn picture_action(mut s: State, move event: PictureAction, mut cmds: ui.Cmds<Msg>) {
+    if s.lightbox.markup.active && !(event is .Mark) { return }
     match move event {
+        .Mark { revision, command } => mark_picture(mut s, revision, move command, mut cmds)
         .Inspect { tile } => open_inspector_picture(mut s, move tile, mut cmds)
         .Open { key, delivered } => {
             if showing_picture(s) || s.menu != .Closed || s.drawer != .Closed { return }

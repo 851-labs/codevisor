@@ -287,14 +287,15 @@ export class Selections {
     return this.#stage(name, fileChunks(file, sizeBytes), { sha256 })
   }
 
-  async stagePng(bytes) {
+  async stagePng(bytes, name = pastedImageName()) {
     this.#checkSpace()
+    attachmentName(name)
     const { png, flatten } = pastedPng(bytes, this.#limit)
     let image = png
     if (flatten) image = await clipboardPng(png)
     if (image.length > Math.min(this.#limit, imageByteLimit)) throw new Error("Image is too large")
     const picture = await thumbnail(image)
-    return this.#stage(pastedImageName(), [image], { picture })
+    return this.#stage(name, [image], { picture })
   }
 
   #checkSpace(sizeBytes = 0) {

@@ -70,6 +70,10 @@ export class ChatPictures {
     return this.#read(token, "original")
   }
 
+  markupSource(token) {
+    return this.#read(token, "markup")
+  }
+
   thumbnail(token) {
     return this.#read(token, "thumbnail")
   }
@@ -123,6 +127,7 @@ export class ChatPictures {
       const bytes = await originalBytes(response, handle.identity, requireCurrent, deadline)
       requireCurrent()
       requireCurrent(await this.#verify())
+      if (kind === "markup") return { bytes, name: handle.identity.name }
       if (!thumbnail) return bytes
 
       const picture = await decodeThumbnail(bytes)

@@ -1,0 +1,182 @@
+namespace codevisor
+
+priv const MARKUP_CUBIC_LIMIT: u64 = 16
+priv const MARKUP_QUARTER_CIRCLE: f32 = 0.55228475
+
+fn markup_paint(strokes: Vec<MarkupStroke>, current: Option<MarkupStroke>, fit: ui.Size, mut v: ui.View<Msg>) {
+    if !(fit.w > 0.0 && fit.h > 0.0) { return }
+    let style = v.style(ui.Style { blocks_input: false })
+    v.stack("markup-paint", ui.Box.fixed(fit.w, fit.h).with_style(style)) { mut v =>
+        markup_saved(strokes, fit, mut v)
+        if current is .Some(stroke) { markup_single("current", stroke, fit, mut v) }
+    }
+    v.decorative()
+}
+
+fn markup_ink(ink: str) -> ui.Color {
+    match ink {
+        "red" => markup_srgb(1.0, 0.18, 0.21)
+        "yellow" => markup_srgb(1.0, 0.8, 0.0)
+        "green" => markup_srgb(0.15, 0.81, 0.35)
+        "blue" => markup_srgb(0.0, 0.48, 1.0)
+        "white" => markup_srgb(1.0, 1.0, 1.0)
+        "black" => markup_srgb(0.0, 0.0, 0.0)
+        _ => ui.Color.clear()
+    }
+}
+
+priv fn markup_srgb(r: f32, g: f32, b: f32) -> ui.Color {
+    ui.Color { r: markup_linear(r), g: markup_linear(g), b: markup_linear(b), a: 1.0 }
+}
+
+priv fn markup_linear(channel: f32) -> f32 {
+    if channel <= 0.04045 { return channel / 12.92 }
+    std.f32.pow((channel + 0.055) / 1.055, 2.4)
+}
+
+priv fn markup_saved(strokes: Vec<MarkupStroke>, fit: ui.Size, mut v: ui.View<Msg>) {
+    let first = 0u64
+    while first < strokes.len() {
+        let stop = markup_batch_end(strokes, first)
+        if first == stop {
+            markup_single("pen-${first}", strokes[first], fit, mut v)
+            first += 1
+            continue
+        }
+        v.canvas("batch-${first}", fit, |mut c, _| {
+            for i in first..stop {
+                markup_draw(strokes[i], fit, 0, strokes[i].points.len(), mut c)
+            }
+        })
+        first = stop
+    }
+}
+
+priv fn markup_batch_end(strokes: Vec<MarkupStroke>, first: u64) -> u64 {
+    let remaining = ui.canvas.CTX_STROKES
+    for i in first..strokes.len() {
+        let cost = markup_cost(strokes[i])
+        if cost > remaining { return i }
+        remaining -= cost
+    }
+    strokes.len()
+}
+
+priv fn markup_cost(stroke: MarkupStroke) -> u64 {
+    if stroke.points.len() <= 1 { return 1 }
+    match stroke.tool {
+        "pen" => stroke.points.len() - 1
+        "arrow" => 3
+        "rectangle" => 4
+        "ellipse" => 4 * MARKUP_CUBIC_LIMIT
+        _ => 1
+    }
+}
+
+priv fn markup_single(key: str, stroke: MarkupStroke, fit: ui.Size, mut v: ui.View<Msg>) {
+    let first = 0u64
+    while first < stroke.points.len() {
+        let stop = std.num.min(stroke.points.len(), first + ui.canvas.CTX_STROKES + 1)
+        v.canvas("${key}-${first}", fit, |mut c, _| {
+            markup_draw(stroke, fit, first, stop, mut c)
+        })
+        if stop == stroke.points.len() { return }
+        first = stop - 1
+    }
+}
+
+priv fn markup_position(point: MarkupPoint, fit: ui.Size) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(point.x * fit.w, point.y * fit.h)
+}
+
+priv fn markup_draw(stroke: MarkupStroke, fit: ui.Size, first: u64, stop: u64, mut c: ui.canvas.Ctx) {
+    if first >= stop { return }
+    let style = ui.canvas.StrokeStyle {
+        width: stroke.width * std.num.min(fit.w, fit.h)
+        ink: markup_ink(stroke.ink)
+        caps: ui.CAP_ROUND
+    }
+    if stroke.tool == "pen" {
+        markup_pen(stroke.points, fit, first, stop, style, mut c)
+        return
+    }
+
+    let start = markup_position(stroke.points[first], fit)
+    let tip = markup_position(stroke.points[stop - 1], fit)
+    if start == tip {
+        markup_dot(start, style, mut c)
+        return
+    }
+    if stroke.tool == "arrow" {
+        markup_arrow(start, tip, style, mut c)
+        return
+    }
+    if start.x == tip.x || start.y == tip.y {
+        c.line(start, tip, style)
+        return
+    }
+    match stroke.tool {
+        "rectangle" => markup_rectangle(start, tip, style, mut c)
+        "ellipse" => markup_ellipse(start, tip, style, mut c)
+        _ => {}
+    }
+}
+
+priv fn markup_dot(center: ui.canvas.Pt, style: ui.canvas.StrokeStyle, mut c: ui.canvas.Ctx) {
+    c.arc(center, 0.0, 0.0, 2.0 * std.f32.PI, style)
+}
+
+priv fn markup_pen(points: Vec<MarkupPoint>, fit: ui.Size, first: u64, stop: u64, style: ui.canvas.StrokeStyle, mut c: ui.canvas.Ctx) {
+    let previous = markup_position(points[first], fit)
+    let drawn = false
+    for i in (first + 1)..stop {
+        let next = markup_position(points[i], fit)
+        if previous == next { continue }
+        c.line(previous, next, style)
+        previous = next
+        drawn = true
+    }
+    if first == 0 && !drawn { markup_dot(previous, style, mut c) }
+}
+
+priv fn markup_arrow(start: ui.canvas.Pt, tip: ui.canvas.Pt, style: ui.canvas.StrokeStyle, mut c: ui.canvas.Ctx) {
+    c.line(start, tip, style)
+    let distance = ui.canvas.Pt.dist(start, tip)
+    let length = std.num.min(style.width * 5.0, distance * 0.5)
+    let angle = std.f32.atan2(tip.y - start.y, tip.x - start.x)
+    let spread = std.f32.PI / 6.0
+    for direction in [angle - spread, angle + spread] {
+        let wing = tip.translate(-length * std.f32.cos(direction), -length * std.f32.sin(direction))
+        c.line(tip, wing, style)
+    }
+}
+
+priv fn markup_rectangle(a: ui.canvas.Pt, b: ui.canvas.Pt, style: ui.canvas.StrokeStyle, mut c: ui.canvas.Ctx) {
+    let across = ui.canvas.Pt.new(b.x, a.y)
+    let down = ui.canvas.Pt.new(a.x, b.y)
+    c.line(a, across, style)
+    c.line(across, b, style)
+    c.line(b, down, style)
+    c.line(down, a, style)
+}
+
+priv fn markup_ellipse(a: ui.canvas.Pt, b: ui.canvas.Pt, style: ui.canvas.StrokeStyle, mut c: ui.canvas.Ctx) {
+    let center = ui.canvas.Pt.mid(a, b)
+    let rx = (b.x - a.x).abs() * 0.5
+    let ry = (b.y - a.y).abs() * 0.5
+    if rx == ry {
+        c.arc(center, rx, 0.0, 2.0 * std.f32.PI, style)
+        return
+    }
+
+    let right = center.translate(rx, 0.0)
+    let bottom = center.translate(0.0, ry)
+    let left = center.translate(-rx, 0.0)
+    let top = center.translate(0.0, -ry)
+    let dx = rx * MARKUP_QUARTER_CIRCLE
+    let dy = ry * MARKUP_QUARTER_CIRCLE
+    c.cubic_bezier(right, right.translate(0.0, dy), bottom.translate(dx, 0.0), bottom, style)
+    c.cubic_bezier(bottom, bottom.translate(-dx, 0.0), left.translate(0.0, dy), left, style)
+    c.cubic_bezier(left, left.translate(0.0, -dy), top.translate(-dx, 0.0), top, style)
+    c.cubic_bezier(top, top.translate(dx, 0.0), right.translate(0.0, -dy), right, style)
+}

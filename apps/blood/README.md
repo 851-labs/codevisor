@@ -447,6 +447,10 @@ When you select or capture a local worktree chat, Blood automatically requests t
 
 Open an attached image to view it. Left and Right move through images in that message or draft. Double-click to zoom, then drag or scroll to pan. On macOS you can also pinch to zoom. Escape or ⌘W returns to the composer.
 
+On Mac, open a chat image or draft photo and choose **Mark Up**. Draw freehand or add arrows, rectangles and ovals. Use ⌘Z and ⇧⌘Z to undo and redo. Choose **Add to Chat** to attach a separate PNG to the active draft. The original stays unchanged. The copy remains local until you send the draft or submit a queue edit. Cancel discards the drawing. Markup requires an available attachment slot and a connection that allows changes.
+
+Markup uses the first frame, fits the copy within 16 million pixels and accepts up to 128 strokes with 8,192 points in total. If the PNG exceeds the 32 MiB attachment limit, the drawing stays open.
+
 Blood previews the first frame of a PNG, JPEG, WebP or GIF up to 32 MiB and 48 million pixels. The display copy fits within 2048 pixels per side. Download and **More → Save As…** save the original bytes to a new file with a matching extension. Choose another name if the file already exists. **More → Copy** puts the original frame on the clipboard as an oriented PNG up to 64 MiB.
 
 The composer stays editable while the response is pending. The active conversation refreshes while the server reports ongoing work. A run of 160 failed or stale reads pauses refreshes until you reopen the chat. If delivery is uncertain, Retry checks for the original message and keeps the original identifiers. It can resubmit the message when the chat is unchanged. Restoring a blocked submission places the original text and attachments before any new edits, subject to the draft limits. If a queued message was edited elsewhere, choose Keep edit to use the delivered version or Restore original to put your version back into the draft. Retry information lasts until you close the app. Worktree drafts stay in memory.

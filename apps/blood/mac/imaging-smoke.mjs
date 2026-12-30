@@ -6,6 +6,7 @@ export function checkImaging(imaging) {
   const svg = gradientSquare()
 
   checkRaster(imaging, gif)
+  checkMarkup(imaging, gif)
   checkResize(imaging)
   checkAvatar(imaging, svg)
   checkBuffers(imaging, gif, svg)
@@ -15,6 +16,20 @@ export function checkImaging(imaging) {
   assert.equal(typeof imaging.listImportFolder, "function")
   assert.throws(() => imaging.listImportFolder(-1))
   assert.throws(() => imaging.account({}))
+}
+
+function checkMarkup(imaging, gif) {
+  const stroke = { tool: "pen", ink: "red", width: 1, points: [{ x: 0.25, y: 0.5 }] }
+  const instructions = Buffer.from(JSON.stringify({ strokes: [stroke] }))
+  const png = imaging.markup(gif, instructions)
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a")
+  const picture = imaging.decode(png, 2, 1)
+  assert.deepEqual([picture.width, picture.height], [2, 1])
+  assert.ok(picture.pixels[0] > 0)
+  assert.throws(() => imaging.markup(gif))
+  assert.throws(() => imaging.markup(gif, Buffer.from("{}")))
+  assert.throws(() => imaging.markup(gif, Buffer.alloc(512 * 1024 + 1)))
+  assert.throws(() => imaging.markup(instructions, instructions))
 }
 
 function greenMagentaGif() {

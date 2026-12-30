@@ -130,10 +130,15 @@ fn stage_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             if s.attachments.retiring {
                 s.attachments.pending = false
                 s.attachments.retiring = false
+            } else if s.attachments.batch is .Some(batch) && !batch.markup.is_empty() {
+                finish_markup(mut s, reply, mut cmds)
             } else { staged_result(mut s, reply.clone()) }
         }
     }
     if !s.attachments.pending && s.attachments.release.is_empty() &&
+        s.attachments.batch is .Some(job) && !job.markup.is_empty() {
+        if requests.try_send(job.markup.clone()) is .Ok { s.attachments.pending = true }
+    } else if !s.attachments.pending && s.attachments.release.is_empty() &&
         s.attachments.batch is .Some(batch) && batch.clipboard {
         if requests.try_send(STAGE_PNG.clone()) is .Ok { s.attachments.pending = true }
     } else if stage_command(s.attachments) is .Some(command) {

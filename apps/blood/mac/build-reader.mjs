@@ -41,6 +41,7 @@ export function compile(files, output, options = []) {
 function imageTests(scratch) {
   for (const [file, suite] of [
     ["Avatar.m", "AvatarTests"],
+    ["Markup.m", "MarkupTests"],
     ["Pixels.m", "PixelTests"],
     ["Recycle.m", "RecycleTests"]
   ]) {
@@ -103,6 +104,7 @@ export function compileAddon(addon, headers) {
   compile(
     [
       "Imaging.m",
+      "Markup.m",
       "Pixels.m",
       "Avatar.m",
       "Recycle.m",
