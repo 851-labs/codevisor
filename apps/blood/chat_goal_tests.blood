@@ -1,0 +1,98 @@
+namespace codevisor
+
+priv fn goal_test(status: str = "active", mode: str = "interactive") -> SidebarTest {
+    let goal = ChatGoal { objective: "Check the workspace", status: status.clone(), ticket: "approval", used: 24, budget: 100, seconds: 35 }
+    let state = find_fixture(Reply {
+        ok: true, route: "chat", cursor: 17, goal: .Some(move goal)
+        lines: [Line { text: "Checking the workspace", user: false }]
+    })
+    state.settings.server.connected = true
+    state.navigation.connection = mode.clone()
+    state.drafts[0].field.insert("Hold this draft")
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(1024.0, 740.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn goal_id() -> ui.Id { history_id("chat").child("goal") }
+
+priv fn SidebarTest.goal_click(mut app: SidebarTest, action: str) {
+    let box = app.rect(goal_id().child("actions").child(action))
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    app.input(.Move { x, y })
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+test "goal card keeps the current draft while pausing and resuming a session" {
+    for state in ["active", "paused", "blocked", "budgetLimited", "usageLimited"] {
+        let app = goal_test(state)
+        let key = if state == "active" { "pause" } else { "resume" }
+        app.goal_click(key)
+        assert app.state.goal_job is .Some(job) && job.request.action == key && job.request.session == "chat" &&
+            job.request.objective.is_empty() && job.request.ticket == "approval"
+        assert app.state.drafts[0].field.value() == "Hold this draft"
+        assert !idle_reader(app.state)
+    }
+}
+
+test "goal editing focuses the objective and isolates its text from the composer" {
+    let app = goal_test()
+    app.goal_click("edit")
+    assert app.scene.focused() == goal_id().child("objective")
+    app.input(.Commit { text: "Review a file" })
+    assert app.state.goal_form.objective.value == "Review a file"
+    app.goal_click("save")
+    assert app.state.goal_job is .Some(job) && job.request.action == "edit" && job.request.objective == "Review a file"
+    assert app.state.drafts[0].field.value() == "Hold this draft"
+}
+
+test "goal clearing requires a separate confirmation even for a completed goal" {
+    let app = goal_test("complete")
+    let actions = goal_id().child("actions")
+    assert app.scene.rect_of(actions.child("resume")) is .None
+    app.goal_click("clear")
+    assert app.scene.focused() == actions.child("cancel")
+    assert app.state.goal_job is .None
+    app.goal_click("cancel")
+    assert app.state.goal_job is .None && app.scene.focused() == actions.child("clear")
+    app.goal_click("clear")
+    app.goal_click("confirm")
+    assert app.state.goal_job is .Some(job) && job.request.action == "clear"
+}
+
+test "goal actions never cross tabs or become writable in a read-only window" {
+    let app = goal_test("active", "read-only")
+    assert app.scene.rect_of(goal_id()) is .Some
+    assert app.scene.rect_of(goal_id().child("actions")) is .None
+    let generation = app.state.generation
+    let cmds = ui.Cmds.new<Msg>()
+    goal_action(mut app.state, generation, "approval", .Pause, mut cmds)
+    assert app.state.goal_job is .None
+    app.state.navigation.connection = "interactive"
+    goal_action(mut app.state, generation + 1, "approval", .Pause, mut cmds)
+    goal_action(mut app.state, generation, "wrong", .Pause, mut cmds)
+    goal_action(mut app.state, generation, "approval", .Confirm, mut cmds)
+    assert app.state.goal_job is .None
+}
+
+test "goal updates serialize a single change and refresh the chat after an unknown receipt" {
+    let app = goal_test()
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    app.goal_click("pause")
+    assert start_goal(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(q) && q.starts_with("@goal:") && q.contains("pause") && !q.contains("Hold this draft")
+    assert drain_goal(mut app.state, replies, true, mut cmds)
+    assert replies.try_send(Reply { ok: true, route: "@goal", ticket: "wrong" }) is .Ok
+    assert !drain_goal(mut app.state, replies, true, mut cmds)
+    assert app.state.reader.refresh && app.state.goal_job is .None
+    assert app.state.drafts[0].queue_notice.contains("confirm")
+    assert !start_goal(mut app.state, requests, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+}

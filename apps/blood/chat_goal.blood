@@ -1,0 +1,155 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct ChatGoal {
+    ticket: str = ""
+    objective: str
+    status: str
+    activity: str = ""
+    used: u64 = 0
+    budget: u64 = 0
+    seconds: u64 = 0
+}
+
+@derive(std.Json) struct GoalRequest {
+    session: str
+    ticket: str
+    action: str
+    objective: str = ""
+}
+
+struct GoalJob {
+    generation: u64
+    request: GoalRequest
+    pending: bool = false
+}
+
+struct GoalForm {
+    ticket: str = ""
+    clearing: bool = false
+    objective: ui.TextField = ui.TextField {}
+    failed: bool = false
+}
+
+enum GoalAction {
+    Edit
+    Change { change: ui.FieldChange }
+    Save
+    Pause
+    Resume
+    Clear
+    Confirm
+    Cancel
+}
+
+priv fn can_change_goal(s: State, ticket: str, generation: u64) -> bool {
+    if s.bots || s.demonstration || browsing(s) || !s.settings.server.connected || ticket.is_empty() || generation != s.generation { return false }
+    if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || busy_start(s) || s.flight is .Some { return false }
+    if s.reader.superseded || s.reader.history_cursor > 0 || s.active_draft is .None || !editable(s, s.active_draft, .None) { return false }
+    if s.config_job is .Some || s.queue_job is .Some || s.stop_job is .Some || s.answer is .Some { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    page.ok && page.route == s.reader.wanted && !page.archived && page.question is .None && !page.stopping &&
+        page.goal is .Some(goal) && goal.ticket == ticket
+}
+
+fn goal_action(mut s: State, generation: u64, ticket: str, move action: GoalAction, mut cmds: ui.Cmds<Msg>) {
+    if s.goal_job is .Some || !can_change_goal(s, ticket, generation) { return }
+    let .Some(page) = s.reader.reply else { return }
+    let .Some(goal) = page.goal else { return }
+    let form = s.goal_form.ticket == ticket
+    let command = ""
+    let objective = ""
+    match move action {
+        .Edit => {
+            cmds.focus(history_id(page.route).child("goal").child("objective"))
+            s.goal_form = GoalForm { ticket: ticket.clone(), objective: ui.TextField { value: goal.objective.clone() } }
+            return
+        }
+        .Change { change } => {
+            if form && !s.goal_form.clearing {
+                let _ = s.goal_form.objective.apply_change(change)
+                s.goal_form.failed = false
+            }
+            return
+        }
+        .Clear => {
+            s.goal_form = GoalForm { ticket: ticket.clone(), clearing: true }
+            cmds.focus(history_id(page.route).child("goal").child("actions").child("cancel"))
+            return
+        }
+        .Cancel => {
+            if form {
+                let key = if s.goal_form.clearing { "clear" } else { "edit" }
+                cmds.focus(history_id(page.route).child("goal").child("actions").child(key))
+                s.goal_form = GoalForm {}
+            }
+            return
+        }
+        .Confirm => {
+            if !form || !s.goal_form.clearing { return }
+            command = "clear"
+        }
+        .Save => {
+            if !form || s.goal_form.clearing || s.preediting || !s.goal_form.objective.marked_line.is_empty() { return }
+            let text = std.text.trim(s.goal_form.objective.value)
+            if text.is_empty() || text.len() > 4096 || text == goal.objective { return }
+            command = "edit"
+            objective = text.clone()
+        }
+        .Pause => {
+            if form || goal.status != "active" { return }
+            command = "pause"
+        }
+        .Resume => {
+            if form || goal.status == "active" || goal.status == "complete" { return }
+            command = "resume"
+        }
+    }
+    let request = GoalRequest { session: page.route.clone(), ticket: ticket.clone(), action: move command, objective: move objective }
+    s.goal_job = .Some(GoalJob { generation, request: move request })
+}
+
+fn start_goal(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(job) = std.mem.replace(mut s.goal_job, .None) else { return false }
+    if s.reader.wanted != job.request.session || !can_change_goal(s, job.request.ticket, job.generation) { return false }
+    let json = std.json.encode<GoalRequest>(job.request)
+    if requests.try_send("@goal:${json}") is .Ok {
+        job.pending = true
+        s.goal_job = .Some(move job)
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    if s.active_draft is .Some(i) { s.drafts[i].queue_notice = "Couldn’t request a goal change." }
+    false
+}
+
+fn drain_goal(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !(s.goal_job is .Some(job) && job.pending) { return false }
+    if !tick { return true }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let .Some(job) = std.mem.replace(mut s.goal_job, .None) else { return false }
+    if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
+    let ok = reply.ok && reply.route == "@goal" && reply.ticket == job.request.ticket
+    if !ok && reply.route == "@goal" && reply.reason == "invalid" {
+        s.goal_form.failed = true
+        return false
+    }
+    s.goal_form = GoalForm {}
+    if !ok && s.active_draft is .Some(i) {
+        let stale = reply.route == "@goal" && reply.reason == "changed"
+        s.drafts[i].queue_notice = if stale { "The goal changed. Your update wasn’t sent." }
+            else { "Couldn’t confirm this goal change. Check the current goal before trying again." }
+    }
+    if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
+        page.goal = .None
+        page.ticket = ""
+        page.stop_ticket = ""
+        s.reader.reply = .Some(move page)
+    }
+    s.reader.refresh = true
+    s.reader.scheduled = false
+    s.reader.rechecks = 0
+    false
+}

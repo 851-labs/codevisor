@@ -6,6 +6,8 @@ struct State {
     reduce_transparency: bool = false
     demonstration: bool = false
     config_job: Option<ConfigJob> = .None
+    goal_form: GoalForm = GoalForm {}
+    goal_job: Option<GoalJob> = .None
     stop_job: Option<StopJob> = .None
     preview_stop: Option<PreviewStop> = .None
     queue_drag: Option<QueueDrag> = .None

@@ -1,3 +1,14 @@
+import { read } from "./worktree-http.mjs"
+
+export async function updateReport(port, signal) {
+  const [catalog, run] = await Promise.all([
+    read(port, "harnesses?include=lifecycle", 2 * 1024 * 1024, signal),
+    read(port, "updates/run", 128 * 1024, signal).catch(() => null)
+  ])
+  signal.throwIfAborted()
+  return projectUpdates(catalog, run)
+}
+
 const maxHarnesses = 256
 const maxIdLength = 128
 const maxNameLength = 256

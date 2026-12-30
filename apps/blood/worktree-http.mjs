@@ -1,6 +1,7 @@
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { validId } from "./records.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
+import { publicStep } from "./working-plan.mjs"
 
 export async function checkedData(port, path, stop, bodyDeadline) {
   if (bodyDeadline instanceof AbortSignal) {
@@ -71,7 +72,8 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (requiresSnapshot(path)) {
       if (live !== true) throw new Error("Read-only worktree")
       if (typeof validate !== "function") throw new Error("Queue check required")
-      if (path.endsWith("/config")) mutation = configMutation(method, path, body)
+      if (path.endsWith("/goal")) mutation = goalMutation(method, path, body)
+      else if (path.endsWith("/config")) mutation = configMutation(method, path, body)
       else if (path.endsWith("/cancel")) mutation = cancelMutation(method, path, body)
       else mutation = queueMutation(method, path, body)
     }
@@ -146,11 +148,34 @@ function jsonPayload(body) {
 }
 
 function requiresSnapshot(path) {
-  const prefix = /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config)(?:[/\\?#]|$)/i
+  const prefix = /^\/v1\/sessions\/[^/]*\/(?:queue|cancel|config|goal)(?:[/\\?#]|$)/i
   const route = "/v1/" + path
   if (prefix.test(route)) return true
   const { pathname } = new URL(route, "http://127.0.0.1")
   return prefix.test(pathname.replace(/\/+/g, "/"))
+}
+
+function goalMutation(method, path, body) {
+  const session = /^(sessions\/[a-z0-9_-]{1,128})\/goal$/i.exec(path)?.[1]
+  if (!session) throw new Error("Invalid goal path")
+  if (method === "DELETE" && body === undefined) return { session, status: 204, payload: {} }
+  if (
+    method !== "POST" ||
+    !actionId(body?.clientActionId) ||
+    !Object.hasOwn(body, "clientActionId") ||
+    Object.keys(body).length !== 2
+  )
+    throw new Error("Invalid goal action")
+  const { clientActionId } = body
+  if (Object.hasOwn(body, "status") && ["active", "paused"].includes(body.status))
+    return { session, status: 202, payload: jsonPayload({ clientActionId, status: body.status }) }
+  if (Object.hasOwn(body, "objective") && publicStep(body.objective))
+    return {
+      session,
+      status: 202,
+      payload: jsonPayload({ clientActionId, objective: body.objective })
+    }
+  throw new Error("Invalid goal fields")
 }
 
 function configMutation(method, path, body) {

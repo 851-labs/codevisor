@@ -1,0 +1,77 @@
+namespace codevisor
+
+priv fn goal_status(goal: ChatGoal) -> str {
+    if goal.activity == "planning" { return "Planning" }
+    if goal.activity == "verifying" { return "Verifying" }
+    match goal.status {
+        "active" => "Active"
+        "paused" => "Paused"
+        "blocked" => "Blocked"
+        "usageLimited" => "Usage limit reached"
+        "budgetLimited" => "Budget limit reached"
+        "complete" => "Complete"
+        _ => "Unavailable"
+    }
+}
+
+priv fn goal_button(s: State, g: ChatGoal, key: str, title: str, width: f32, move action: GoalAction, mut v: ui.View<Msg>, role: SheetPill = .Cancel, enabled: bool = true) {
+    let msg = Msg.Goal { generation: s.generation, ticket: g.ticket.clone(), action: move action }
+    sheet_pill(s.colors, key, title, width, role, enabled && s.goal_job is .None, move msg, mut v, 25.0)
+}
+
+fn goal_card(s: State, route: str, g: ChatGoal, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let live = route == s.reader.wanted && !browsing(s) && !s.demonstration && !g.ticket.is_empty()
+    let form = live && s.goal_form.ticket == g.ticket
+    let editing = form && !s.goal_form.clearing
+    let background = v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(ink(c.card)), border: .Some(ink(c.border)), border_w: 1.0 })
+    v.spacer("before-goal", .Fill, .Fixed(16.0))
+    v.col("goal", ui.Box { w: .Fixed(width), gap: 9.0, pad: ui.Insets.all(14.0), style: background }) { mut v =>
+        let status = goal_status(g)
+        let inside = std.num.max(1.0, width - 28.0)
+        v.row("heading", ui.Box { h: .Fixed(18.0), gap: 7.0, align: .Center }) { mut v =>
+            label(mut v, "title", "Goal", 13.0, ui.FACE_SEMIBOLD, c.body)
+            compact(mut v, "status", status, 12.0, ui.FACE_REGULAR, inside - 42.0, c.secondary)
+        }
+        if editing {
+            let field = s.goal_form.objective
+            let style = v.style(ui.Style {
+                font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(7.0, 5.0), radius: 7.0
+                color: .Some(ink(c.body)), caret_ink: .Some(ink(c.action)), bg: .Some(ink(c.surface))
+            })
+            let generation = s.generation
+            let ticket = g.ticket.clone()
+            v.text_field("objective", "Goal objective", field, ui.FieldSpec { h: .Fixed(27.0), style },
+                |move change| .Goal { generation, ticket: ticket.clone(), action: .Change { change: move change } })
+            if s.goal_form.failed {
+                question_text(mut v, "invalid", "Use a plain text objective without private information or markup.", inside, 12.0, ui.FACE_REGULAR, c.failure)
+            }
+        } else {
+            question_text(mut v, "objective", g.objective, inside, 13.0, ui.FACE_REGULAR, c.body)
+        }
+        if !form && (g.used > 0 || g.seconds > 0 || g.budget > 0) {
+            let time = work_duration(g.seconds.to_i64())
+            let tokens = if g.budget > 0 { "${g.used} of ${g.budget} tokens" } else { "${g.used} tokens" }
+            compact(mut v, "usage", "${tokens} · ${time}", 11.0, ui.FACE_REGULAR, inside, c.secondary)
+        }
+        if !live || inside < 178.0 { return }
+        if form && s.goal_form.clearing {
+            question_text(mut v, "confirm", "Clear this goal?", inside, 13.0, ui.FACE_SEMIBOLD, c.body)
+        }
+        v.row("actions", ui.Box { h: .Fixed(26.0), gap: 6.0, align: .Center }) { mut v =>
+            if form {
+                goal_button(s, g, "cancel", "Cancel", 66.0, .Cancel, mut v)
+                if editing {
+                    let text = std.text.trim(s.goal_form.objective.value)
+                    let valid = !text.is_empty() && text.len() <= 4096 && text != g.objective
+                    goal_button(s, g, "save", "Save Goal", 86.0, .Save, mut v, .Primary, valid)
+                } else { goal_button(s, g, "confirm", "Clear Goal", 88.0, .Confirm, mut v, .Destructive) }
+            } else {
+                if g.status == "active" { goal_button(s, g, "pause", "Pause", 60.0, .Pause, mut v) }
+                else if g.status != "complete" { goal_button(s, g, "resume", "Resume", 68.0, .Resume, mut v) }
+                goal_button(s, g, "edit", "Edit", 46.0, .Edit, mut v)
+                goal_button(s, g, "clear", "Clear", 52.0, .Clear, mut v)
+            }
+        }
+    }
+}

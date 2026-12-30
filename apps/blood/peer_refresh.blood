@@ -123,7 +123,7 @@ priv fn PeerRefresh.accepts(watch: PeerRefresh, s: State, page: Reply) -> bool {
     if pair.peer.waiting_for_history() { return true }
     if page.confirmed == watch.confirmed {
         return page.cursor > current.cursor || page.history_key != current.history_key || (current.following && !page.following) ||
-            page.progress != current.progress || page.prompts != current.prompts || page.receipts != current.receipts ||
+            page.goal != current.goal || page.progress != current.progress || page.prompts != current.prompts || page.receipts != current.receipts ||
             page.queue_more != current.queue_more || page.waiting_more != current.waiting_more ||
             (current.question is .Some && (page.question != current.question || page.question_status != current.question_status))
     }
