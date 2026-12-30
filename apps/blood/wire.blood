@@ -71,6 +71,8 @@ namespace codevisor
     preferences: Option<GeneralPreferences> = .None
     key: str = ""
     draft_text: str = ""
+    draft_assets: Vec<SelectedFile> = []
+    draft_missing: Vec<str> = []
     name: str = ""
     main_session_id: str = ""
     archived: bool = false

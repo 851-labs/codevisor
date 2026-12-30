@@ -216,6 +216,8 @@ function prompt(ticket, files) {
 
 async function checkReadOnly(request, chat, selection) {
   assert.equal(chat.ticket, undefined)
+  const saved = await request("@draft", { chat: sessionId, scope: "", key: "", text: "" })
+  assert.deepEqual(saved, { route: "@draft", ok: false })
   const staged = await request("@stage", selection)
   assert.equal(staged.ok, false, "Read-only helper allowed staging")
   assert.deepEqual(staged, { route: "@stage", ok: false })
@@ -226,7 +228,8 @@ async function checkReadOnly(request, chat, selection) {
 async function checkInteractive(request, picture, chat, selection, fixture) {
   const { ticket } = chat
   assert.match(ticket, uuid)
-  const id = await stagePhoto(request, selection)
+  const staged = await stagePhoto(request, selection)
+  const id = await restorePhoto(request, staged)
   await picture("@picture:draft:" + id)
   checkNoWrites(fixture)
 
@@ -238,6 +241,28 @@ async function checkInteractive(request, picture, chat, selection, fixture) {
   const preview = checkEcho(echo, ticket, fixture.files[0].record.id)
   await picture("@picture:thumbnail:" + preview)
   await checkLongAnswer(request, fixture.detail, ticket)
+}
+
+async function restorePhoto(request, staged) {
+  const draft = { chat: sessionId, scope: "", key: "", text: "" }
+  const { key } = await request("@draft", draft)
+  assert.match(key, uuid)
+  const saved = await request("@draft", { ...draft, key, text, files: [staged] })
+  assert.equal(saved.ok, true)
+  const release = await request("@stage", { path: "", release: staged })
+  assert.equal(release.ok, true)
+  const restored = await request("@draft", draft)
+  assert.equal(restored.draft_text, text)
+  assert.equal(restored.draft_missing, undefined)
+  assert.equal(restored.draft_assets.length, 1)
+  const [asset] = restored.draft_assets
+  assert.match(asset.id, uuid)
+  assert.notEqual(asset.id, staged)
+  assert.equal(asset.name, name)
+  assert.equal(asset.rgba, pixels.toString("base64"))
+  const cleared = await request("@draft", { ...draft, key })
+  assert.equal(cleared.ok, true)
+  return asset.id
 }
 
 async function stagePhoto(request, selection) {

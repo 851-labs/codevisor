@@ -1,5 +1,6 @@
 import { hash, randomUUID } from "node:crypto"
 
+import { draftReferences } from "./draft-attachments.mjs"
 import { isProfileRecord } from "./local-profile.mjs"
 import { validId } from "./records.mjs"
 
@@ -25,11 +26,11 @@ export function composerDrafts(profiles, info) {
       const scope = draftScope(serverId, machineId, route)
       if (!scope) return undefined
 
-      const text = draftText(readProfile().profile, scope)
+      const value = draftValue(readProfile().profile, scope)
       const key = keys.get(scope) ?? randomUUID()
       keys.set(scope, key)
-      loaded.set(key, { scope, revision: hash("sha256", text) })
-      return { key, text }
+      loaded.set(key, { scope, revision: fingerprint(value) })
+      return typeof value === "string" ? { key, text: value } : { key, ...value }
     } catch {
       return undefined
     }
@@ -38,30 +39,53 @@ export function composerDrafts(profiles, info) {
   function change(request) {
     try {
       if (!hasDraftFields(request)) return false
-      const { key, text } = request
+      const { key, text, attachments = [] } = request
       const draft = loaded.get(key)
-      if (!draft || !validText(text)) return false
+      if (!draft || !validText(text) || !Array.isArray(attachments)) return false
 
       const { profile, save } = readProfile()
-      const current = draftText(profile, draft.scope)
-      if (hash("sha256", current) !== draft.revision) return false
-      if (text === current) return true
+      const current = draftValue(profile, draft.scope)
+      if (fingerprint(current) !== draft.revision) return false
+      const value = attachments.length ? { text, attachments } : text
+      const revision = fingerprint(value)
+      if (draft.revision === revision) return true
 
-      if (text === "") delete profile[draft.scope]
-      else profile[draft.scope] = text
+      if (value === "") delete profile[draft.scope]
+      else profile[draft.scope] = value
+      if (current.attachments) {
+        const retired = current.attachments.filter(
+          (old) => !attachments.some((ref) => old.key === ref.key)
+        )
+        if (retired.length) profile.retired = [...(profile.retired ?? []), ...retired]
+      }
+      draftValue(profile, draft.scope)
       save()
-      draft.revision = hash("sha256", text)
+      draft.revision = revision
       return true
     } catch {
       return false
     }
   }
 
-  return { load, change }
+  async function cleanup(remove) {
+    try {
+      const { profile, save } = readProfile()
+      if (!profile.retired) return
+      draftValue(profile, "")
+      const batch = profile.retired.slice(-10)
+      const removed = await remove(batch)
+      const pending = profile.retired.filter((ref) => !removed.has(ref.key))
+      if (pending.length) profile.retired = pending
+      else delete profile.retired
+      save()
+    } catch {}
+  }
+
+  return { load, change, cleanup }
 }
 
 function unavailable() {
-  return { load: () => undefined, change: () => false }
+  return { load: () => undefined, change: () => false, cleanup: () => {} }
 }
 
 function draftScope(serverId, machineId, route) {
@@ -115,10 +139,35 @@ function stamp(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 128
 }
 
-function draftText(profile, scope) {
-  for (const [key, text] of Object.entries(profile)) {
-    if (!/^[0-9a-f]{64}$/.test(key) || !text || !validText(text))
+function fingerprint(value) {
+  return hash("sha256", JSON.stringify(value))
+}
+
+function draftValue(profile, scope) {
+  const keys = new Set()
+  for (const [key, value] of Object.entries(profile)) {
+    if (key === "retired") {
+      if (!Array.isArray(value)) throw new Error("Invalid draft cleanup")
+      for (const ref of value) {
+        if (!draftReferences([ref]) || keys.has(ref.key))
+          throw new Error("Invalid draft cleanup file")
+        keys.add(ref.key)
+      }
+      continue
+    }
+    if (!/^[0-9a-f]{64}$/.test(key)) throw new Error("Invalid draft key")
+    if (value && validText(value)) continue
+    if (
+      !isProfileRecord(value) ||
+      Object.keys(value).length !== 2 ||
+      !validText(value.text) ||
+      !draftReferences(value.attachments)
+    )
       throw new Error("Invalid composer draft")
+    for (const ref of value.attachments) {
+      if (keys.has(ref.key)) throw new Error("Duplicate draft file")
+      keys.add(ref.key)
+    }
   }
   return Object.hasOwn(profile, scope) ? profile[scope] : ""
 }

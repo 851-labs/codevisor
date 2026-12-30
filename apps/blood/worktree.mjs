@@ -269,7 +269,10 @@ async function openClient(
   view.has_harnesses = !mode
   const receipt = mode === "interactive" && interactive ? post : undefined
   const bots = botDirectory(after, checkedRead, delivery, receipt)
-  const drafts = mode === "interactive" && interactive && draftService(storage, after, routes, bots)
+  const drafts =
+    mode === "interactive" &&
+    interactive &&
+    draftService(storage, after, routes, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined

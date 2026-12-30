@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
-import { constants } from "node:fs"
-import { lstat, open, unlink } from "node:fs/promises"
+import { constants, fstatSync, lstatSync, unlinkSync } from "node:fs"
+import { lstat, open } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, join } from "node:path"
 
@@ -14,9 +14,11 @@ import {
 import * as raster from "./raster.mjs"
 import { fileType, reference } from "./upload-rules.mjs"
 
-const maximum = 500 * 1024 * 1024
+export const maxAttachmentBytes = 500 * 1024 * 1024
+export const attachmentLimit = 10
+const blockSize = 256 * 1024
 const selectionLimit = 64
-const storageByteLimit = 10 * maximum
+const storageByteLimit = attachmentLimit * maxAttachmentBytes
 export const thumbnailWidth = 640
 export const thumbnailHeight = 560
 
@@ -50,7 +52,18 @@ export function checkedRaster(bytes) {
 function checkedName(path) {
   if (typeof path !== "string" || !path.isWellFormed() || !isAbsolute(path) || path.length > 32768)
     throw new Error("Choose a local file")
-  const name = basename(path)
+  return attachmentName(basename(path))
+}
+
+export function attachmentName(name) {
+  if (
+    typeof name !== "string" ||
+    name.length > 255 ||
+    !name.isWellFormed() ||
+    name === "." ||
+    name === ".."
+  )
+    throw new Error("Choose a readable filename")
   if (!name.trim() || /[\\/\p{Cc}\p{Bidi_Control}]/u.test(name) || Buffer.byteLength(name) > 255)
     throw new Error("Choose a readable filename")
   return name
@@ -85,21 +98,24 @@ function sameFile(a, b) {
 
 async function scratch() {
   const path = join(tmpdir(), "codevisor-blood-" + randomUUID())
-  let file
+  const file = await open(path, "wx+", 0o600)
   try {
-    file = await open(path, "wx+", 0o600)
-    await unlink(path)
+    const opened = fstatSync(file.fd, { bigint: true })
+    const current = lstatSync(path, { bigint: true })
+    if (!sameFile(opened, current) || current.nlink !== 1n) throw new Error("Scratch file changed")
+    unlinkSync(path)
     return file
   } catch (error) {
-    await file?.close()
-    if (file) await unlink(path).catch(() => {})
+    await file.close()
     throw error
   }
 }
 
-async function* fileChunks(input, size) {
+export async function* fileChunks(input, size) {
+  if (!Number.isSafeInteger(size) || size < 0 || size > maxAttachmentBytes)
+    throw new Error("Invalid attachment size")
   let offset = 0
-  const buffer = Buffer.allocUnsafe(Math.min(256 * 1024, size))
+  const buffer = Buffer.allocUnsafe(Math.min(blockSize, size))
   while (offset < size) {
     const { bytesRead } = await input.read(
       buffer,
@@ -120,7 +136,8 @@ async function copy(chunks, staged) {
     hash.update(chunk)
     let written = 0
     while (written < chunk.length) {
-      const result = await staged.write(chunk, written, chunk.length - written, offset + written)
+      const length = Math.min(blockSize, chunk.length - written)
+      const result = await staged.write(chunk, written, length, offset + written)
       if (!result.bytesWritten) throw new Error("Unable to stage the selection")
       written += result.bytesWritten
     }
@@ -132,7 +149,7 @@ async function copy(chunks, staged) {
 async function* contents(file, size) {
   let offset = 0
   while (offset < size) {
-    const chunk = Buffer.allocUnsafe(Math.min(256 * 1024, size - offset))
+    const chunk = Buffer.allocUnsafe(Math.min(blockSize, size - offset))
     const { bytesRead } = await file.read(chunk, 0, chunk.length, offset)
     if (!bytesRead) throw new Error("Lost attachment data")
     offset += bytesRead
@@ -149,7 +166,12 @@ async function imageBytes({ file, imageLength }) {
   const bytes = Buffer.allocUnsafe(imageLength)
   let offset = 0
   while (offset < imageLength) {
-    const { bytesRead } = await file.read(bytes, offset, imageLength - offset, offset)
+    const { bytesRead } = await file.read(
+      bytes,
+      offset,
+      Math.min(blockSize, imageLength - offset),
+      offset
+    )
     if (!bytesRead) throw new Error("Lost attachment data")
     offset += bytesRead
   }
@@ -168,15 +190,19 @@ async function decodeRaster(bytes, maxWidth, maxHeight) {
   return { width, height, pixels }
 }
 
-async function thumbnail(bytes) {
-  const { width, height, pixels } = await decodeRaster(bytes, 320, 280)
+async function thumbnail(bytes, compact = false) {
+  const { width, height, pixels } = await decodeRaster(
+    bytes,
+    compact ? 96 : 320,
+    compact ? 96 : 280
+  )
   return { width, height, rgba: pixels.toString("base64") }
 }
 
-async function preview(item) {
+async function preview(item, compact) {
   if (!item.imageLength) return {}
   try {
-    return await thumbnail(await imageBytes(item))
+    return await thumbnail(await imageBytes(item), compact)
   } catch {
     return {}
   }
@@ -214,9 +240,10 @@ export class Selections {
   #closed = false
   #bytes = 0
 
-  constructor({ send, maxBytes = maximum } = {}) {
+  constructor({ send, maxBytes = maxAttachmentBytes } = {}) {
     this.#send = send
-    this.#limit = Number.isSafeInteger(maxBytes) && maxBytes > 0 ? Math.min(maximum, maxBytes) : 0
+    this.#limit =
+      Number.isSafeInteger(maxBytes) && maxBytes > 0 ? Math.min(maxAttachmentBytes, maxBytes) : 0
   }
 
   async stage(path) {
@@ -228,6 +255,34 @@ export class Selections {
     return this.#stage(name, selectedChunks(path, before))
   }
 
+  draft(id) {
+    const item = this.#items.get(id)
+    if (this.#closed || !item) throw new Error("Unavailable attachment")
+    const { name, file, metadata } = item
+    const { sizeBytes, sha256 } = metadata
+
+    const writeTo = async (destination) => {
+      const saved = await copy(fileChunks(file, sizeBytes), destination)
+      if (saved.sha256 !== sha256 || this.#items.get(id) !== item)
+        throw new Error("Selection changed")
+    }
+    return { name, sizeBytes, sha256, writeTo }
+  }
+
+  async stageDraft({ name, sizeBytes, sha256 }, file) {
+    attachmentName(name)
+    if (
+      typeof sha256 !== "string" ||
+      !this.#limit ||
+      !Number.isSafeInteger(sizeBytes) ||
+      sizeBytes < 0 ||
+      sizeBytes > this.#limit
+    )
+      throw new Error("Invalid draft attachment")
+    this.#checkSpace(sizeBytes)
+    return this.#stage(name, fileChunks(file, sizeBytes), { sha256 })
+  }
+
   async stagePng(bytes) {
     this.#checkSpace()
     const { png, flatten } = pastedPng(bytes, this.#limit)
@@ -235,7 +290,7 @@ export class Selections {
     if (flatten) image = await clipboardPng(png)
     if (image.length > Math.min(this.#limit, imageByteLimit)) throw new Error("Image is too large")
     const picture = await thumbnail(image)
-    return this.#stage(pastedImageName(), [image], picture)
+    return this.#stage(pastedImageName(), [image], { picture })
   }
 
   #checkSpace(sizeBytes = 0) {
@@ -244,12 +299,14 @@ export class Selections {
     if (full) throw new Error("Attachment storage is full")
   }
 
-  async #stage(name, chunks, picture) {
+  async #stage(name, chunks, { picture, sha256 } = {}) {
     this.#checkSpace()
     const file = await scratch()
     try {
       const item = await storedSelection(name, file, chunks)
-      picture ??= await preview(item)
+      if (sha256 !== undefined && item.metadata.sha256 !== sha256)
+        throw new Error("Draft attachment changed")
+      picture ??= await preview(item, sha256 !== undefined)
       this.#checkSpace(item.metadata.sizeBytes)
 
       const id = randomUUID()
@@ -267,7 +324,7 @@ export class Selections {
       !this.#closed &&
       Array.isArray(ids) &&
       ids.length >= 1 &&
-      ids.length <= 10 &&
+      ids.length <= attachmentLimit &&
       new Set(ids).size === ids.length &&
       Array.from(ids).every((id) => this.#items.has(id))
     )

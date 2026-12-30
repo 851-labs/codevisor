@@ -110,7 +110,7 @@ uint64_t codevisor_confirm_exit(uint64_t host, uint64_t reason) {
             [alert addButtonWithTitle:@"Close"];
         } else if (reason == 3) {
             alert.messageText = @"Discard unsaved changes?";
-            alert.informativeText = @"Quitting discards unsaved draft changes, attachments and unsaved file edits.";
+            alert.informativeText = @"Quitting discards unsaved draft changes, quotes and unsaved file edits.";
             [alert addButtonWithTitle:@"Discard and Quit"].keyEquivalent = @"";
         } else if (reason == 2) {
             alert.messageText = @"Discard unsaved file changes?";

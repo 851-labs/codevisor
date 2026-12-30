@@ -114,7 +114,7 @@ test("local Mac releases have a dedicated tag, verified archive, checksums and c
   assert.match(text, /never autosaves file edits/)
   assert.match(
     text,
-    /Interactive mode saves unsent draft text on this Mac\. Read-Only keeps drafts in memory\./
+    /Interactive mode saves unsent draft text and attachment copies on this Mac\. Read-Only keeps drafts in memory\./
   )
   assert.match(text, /server/)
   assert.doesNotMatch(text, /Windows/)
