@@ -100,6 +100,8 @@ test("browsing allows terminal summaries but never resolves, reads or creates sh
   assert.equal(view.terminal_access, undefined)
   await assert.rejects(open(route))
   await assert.rejects(open(refresh))
+  await assert.rejects(open(compose))
+  await assert.rejects(open(inputRequest("unknown")))
   assert.deepEqual(calls(), [])
 })
 
@@ -199,3 +201,173 @@ test("terminal scrollback keeps complete UTF-8 suffixes and a bounded number of 
   screen.screen = "line\r\n\tλ\u001b\u202e\0"
   assert.equal((await open(refresh)).terminal.text, "line\n\tλ���")
 })
+
+const compose = "@terminal-compose:shell"
+const input = "@terminal-input"
+const changed = { route: input, ok: false, reason: "changed" }
+
+function inputRequest(ticket, text = "echo café") {
+  return input + ":" + JSON.stringify({ ticket, text })
+}
+
+function captureSocket(t, respond) {
+  const urls = []
+  const frames = []
+  const closed = []
+  class Socket extends EventTarget {
+    readyState = 1
+    constructor(url) {
+      super()
+      this.url = url
+      urls.push(url)
+      queueMicrotask(() => {
+        this.frame({ type: "ready", seq: 0, protocol: 2 })
+        this.frame({ type: "size", seq: 0, cols: 80, rows: 24 })
+        respond.before?.(this)
+      })
+    }
+    frame(data) {
+      this.dispatchEvent(
+        new MessageEvent("message", {
+          data:
+            typeof data === "object" && !(data instanceof ArrayBuffer) ? JSON.stringify(data) : data
+        })
+      )
+    }
+    send(data) {
+      frames.push(JSON.parse(data))
+      respond.sent?.(this)
+    }
+    close() {
+      closed.push(this.url)
+      this.readyState = 3
+      this.dispatchEvent(new Event("close"))
+    }
+  }
+  t.mock.method(globalThis, "WebSocket", function (url) {
+    return new Socket(url)
+  })
+  return { urls, frames, closed }
+}
+
+async function typing(t) {
+  const fixture = await setup(t)
+  fixture.runtime.nextOutputSeq = 7
+  await fixture.open(route)
+  const { terminal } = await fixture.open(compose)
+  assert.equal(terminal.text, fixture.screen.screen)
+  assert.match(terminal.input_ticket, /^[\da-f-]{36}$/)
+  return { ...fixture, ticket: terminal.input_ticket }
+}
+
+test("terminal input sends a single line over the checked local socket without claiming size", async (t) => {
+  const { open, ticket, writes } = await typing(t)
+  const { urls, frames, closed } = captureSocket(t, {
+    sent(socket) {
+      const bytes = new Uint8Array(10)
+      bytes[0] = 1
+      socket.frame(bytes.buffer)
+      socket.frame({ type: "ack", seq: 0, clientSeq: 1 })
+    }
+  })
+  const line = inputRequest(ticket)
+  const [first, duplicate] = await Promise.all([open(line), open(line)])
+  assert.deepEqual(first, { route: input, ok: true, reason: "sent" })
+  assert.deepEqual(duplicate, changed)
+  assert.equal(urls.length, 1)
+  assert.match(
+    urls[0],
+    /^ws:\/\/127\.0\.0\.1:\d+\/v1\/terminals\/runtime\/socket\?protocol=2&lastOutputSeq=6$/
+  )
+  assert.deepEqual(closed, urls)
+  assert.equal(frames.length, 1)
+  const [{ clientId, ...body }] = frames
+  assert.match(clientId, /^[\da-f-]{36}$/)
+  assert.deepEqual(body, { type: "input", clientSeq: 1, data: "echo café\r", claim: false })
+  assert.ok(writes.every((write) => write.attachOnly === true))
+})
+
+test("terminal input validates one printable UTF-8 line and never includes its contents in failures", async (t) => {
+  const { open, ticket, calls } = await typing(t)
+  const before = calls()
+  for (const text of [
+    "",
+    " ",
+    "a\nb",
+    "a\rb",
+    "a\0b",
+    "a\tb",
+    "a\x1bb",
+    "a\u202eb",
+    "a\u2028b",
+    "a\ud800",
+    "é".repeat(2049),
+    {},
+    null
+  ]) {
+    assert.deepEqual(await open(inputRequest(ticket, text)), changed)
+  }
+  assert.deepEqual(await open(inputRequest("wrong")), changed)
+  assert.deepEqual(await open(input + ":{"), changed)
+  assert.deepEqual(calls(), before)
+})
+
+for (const [name, change] of Object.entries({
+  pane: ({ tab }) => {
+    tab.resourceId = "other"
+  },
+  runtime: ({ runtime }) => {
+    runtime.terminalId = "new"
+    runtime.websocketPath = "/v1/terminals/new/socket"
+  },
+  sequence: ({ runtime }) => {
+    runtime.nextOutputSeq++
+  },
+  output: ({ screen }) => {
+    screen.screen = "different"
+  },
+  refresh: async ({ open }) => {
+    await open(refresh)
+  }
+})) {
+  test("terminal input is invalidated by a change in " + name, async (t) => {
+    const server = await typing(t)
+    const { urls } = captureSocket(t, {})
+    await change(server)
+    assert.deepEqual(await server.open(inputRequest(server.ticket)), changed)
+    assert.deepEqual(urls, [])
+  })
+}
+
+test("output during socket setup invalidates input even after an earlier successful review", async (t) => {
+  const { open, ticket } = await typing(t)
+  const { frames } = captureSocket(t, { before: (socket) => socket.frame(new ArrayBuffer(10)) })
+  assert.deepEqual(await open(inputRequest(ticket)), changed)
+  assert.deepEqual(frames, [])
+})
+
+test("a changed checkout during the socket handshake blocks terminal input", async (t) => {
+  const { open, ticket, navigation } = await typing(t)
+  const { frames } = captureSocket(t, {
+    before() {
+      navigation.checkouts[0].createdAt = "changed"
+    }
+  })
+  assert.deepEqual(await open(inputRequest(ticket)), changed)
+  assert.deepEqual(frames, [])
+})
+
+for (const [name, sent] of Object.entries({
+  disconnect: (socket) => socket.close(),
+  error: (socket) => socket.frame({ type: "error", seq: 0, message: "private" }),
+  mismatch: (socket) => socket.frame({ type: "ack", seq: 0, clientSeq: 2 })
+})) {
+  test("terminal " + name + " after sending is uncertain and never retried", async (t) => {
+    const { open, ticket } = await typing(t)
+    const { frames } = captureSocket(t, { sent })
+    const line = inputRequest(ticket)
+    assert.deepEqual(await open(line), { route: input, ok: false, reason: "uncertain" })
+    assert.deepEqual(await open(line), changed)
+    assert.equal(frames.length, 1)
+  })
+}

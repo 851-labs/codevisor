@@ -173,3 +173,71 @@ test "terminal scroll follows appended output only at the bottom" {
     assert !follow_terminal(mut t.app.state, mut t.app.scene)
     assert t.app.scene.scroll_of(id) == y
 }
+
+priv fn TerminalTest.compose(mut t: TerminalTest) -> ui.Id {
+    t.begin()
+    t.receive("Ready")
+    assert t.tick(10)
+    let view = center_id().child("output")
+    t.click(view.child("footer").child("compose"))
+    assert !t.tick(11)
+    assert t.requests.try_recv() is .Ok(q) && q == "@terminal-compose:sh"
+    let current = TerminalScreen { text: "Ready", input_ticket: "current" }
+    assert t.replies.try_send(Reply { route: "@terminal-compose:sh", ok: true, terminal: .Some(move current) }) is .Ok
+    assert t.tick(12)
+    assert follow_terminal(mut t.app.state, mut t.app.scene)
+    t.app.redraw()
+    assert t.app.scene.focused() == view.child("line")
+    t.app.input(.Commit { text: "echo café" })
+    assert t.app.state.terminal.entry.text == "echo café"
+    view.child("send")
+}
+
+test "terminal line entry pauses updates and requires an explicit send with a matching draft" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    let controls = t.compose()
+    t.app.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert !t.tick(5000) && t.requests.try_recv() is .Err
+    let generation = t.app.state.generation
+    let revision = t.app.state.terminal.entry.revision
+    terminal_action(mut t.app.state, generation, "terminal:sh", .Send { ticket: "current", revision: revision + 1 })
+    terminal_action(mut t.app.state, generation, "terminal:sh", .Send { ticket: "wrong", revision })
+    assert !t.tick(5001) && t.requests.try_recv() is .Err
+    t.click(controls.child("confirm"))
+    assert !t.tick(5002)
+    assert t.requests.try_recv() is .Ok(query) && query == "@terminal-input:{\"ticket\":\"current\",\"text\":\"echo café\"}"
+    assert !idle_reader(t.app.state) && t.app.state.terminal.entry.text.is_empty()
+    assert t.replies.try_send(Reply { route: "@terminal-input", ok: false, reason: "uncertain" }) is .Ok
+    assert t.tick(5003)
+    assert t.app.state.terminal.entry.notice.contains("uncertain")
+    assert !t.tick(5004) && t.requests.try_recv() is .Ok(refresh) && refresh == "@terminal-refresh:sh"
+}
+
+test "terminal line cancellation discards the draft without writing" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    let controls = t.compose()
+    t.click(controls.child("cancel"))
+    assert t.app.state.terminal.entry.text.is_empty()
+    assert !t.tick(14) && t.requests.try_recv() is .Ok(query) && query == "@terminal-refresh:sh"
+}
+
+test "terminal input cannot follow a tab switch or a downgrade to read-only" {
+    for switched in [false, true] {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        let controls = t.compose()
+        t.click(controls.child("confirm"))
+        assert t.app.state.terminal.entry.queued
+        if switched {
+            t.app.state.tab = .None
+            request(mut t.app.state)
+        } else {
+            t.app.state.navigation.connection = "read-only"
+        }
+        let _ = t.tick(20)
+        assert t.requests.try_recv() is .Err
+        assert t.app.state.terminal.entry.text.is_empty()
+    }
+}

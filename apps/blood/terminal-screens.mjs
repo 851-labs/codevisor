@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { localCheckout } from "./documents.mjs"
 import { validId } from "./records.mjs"
+import { parseTerminalLine, sendTerminalLine } from "./terminal-line.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
 function indexed(rows) {
@@ -103,41 +105,89 @@ function runtime(reply) {
     reply.nextOutputSeq < 0
   )
     throw new Error("Invalid terminal")
-  return reply.terminalId
+  return { terminalId: reply.terminalId, nextOutputSeq: reply.nextOutputSeq }
 }
 
-export function terminalScreens(info, navigation, view, get, post) {
+export function terminalScreens(info, navigation, view, get, post, connection) {
   const owners = terminalOwners(info, navigation, view.workspaces)
   for (const workspace of view.workspaces) {
     for (const tab of workspace.tabs) if (owners.has(tab.id)) tab.terminal_access = true
   }
   const attached = new Map()
+  let offer
+  async function verify(id, owner) {
+    const latest = await get("navigation")
+    const visible = projectNavigation(info, latest).workspaces
+    const now = terminalOwners(info, latest, visible, id).get(id)
+    if (!isDeepStrictEqual(now, owner)) throw new Error("Terminal changed")
+  }
+  async function attach({ sessionId, cwd }) {
+    return runtime(
+      await post("terminals", { sessionId, cwd, cols: 80, rows: 24, attachOnly: true })
+    )
+  }
+  const screen = (terminal) =>
+    get("terminals/" + terminal + "/screen?format=text").then(terminalScreen)
+
+  async function input(line) {
+    const route = "@terminal-input"
+    const failure = { route, ok: false, reason: "changed" }
+    const request = parseTerminalLine(line)
+    if (!request || !offer || offer.ticket !== request.ticket) return failure
+    const reviewed = offer
+    offer = undefined
+    const { id, owner, target } = reviewed
+    async function current() {
+      await verify(id, owner)
+      if (
+        !isDeepStrictEqual(await attach(owner), target) ||
+        !isDeepStrictEqual(await screen(target.terminalId), reviewed.screen)
+      )
+        throw new Error("Terminal changed")
+      await verify(id, owner)
+      if (attached.get(id) !== target.terminalId) throw new Error("Terminal closed")
+    }
+    await current()
+    const reason = await sendTerminalLine(connection, target, request.text, current)
+    return { route, ok: reason === "sent", reason }
+  }
   return async (route) => {
-    const refresh = route.startsWith("@terminal-refresh:")
-    const id = refresh ? "terminal:" + route.slice("@terminal-refresh:".length) : route.slice(1)
+    if (route.startsWith("@terminal-input:")) {
+      try {
+        return await input(route)
+      } catch {
+        return { route: "@terminal-input", ok: false, reason: "changed" }
+      }
+    }
+    const match = /^@terminal(-refresh|-compose)?:([a-zA-Z0-9_-]{1,128})$/.exec(route)
+    if (!match) throw new Error("Invalid terminal route")
+    const id = "terminal:" + match[2]
     const owner = owners.get(id)
     if (!owner) throw new Error("Terminal not available")
-    async function verify() {
-      const latest = await get("navigation")
-      const visible = projectNavigation(info, latest).workspaces
-      const now = terminalOwners(info, latest, visible, id).get(id)
-      if (!isDeepStrictEqual(now, owner)) throw new Error("Terminal changed")
-    }
+    offer = undefined
     try {
-      await verify()
+      await verify(id, owner)
       let terminal = attached.get(id)
-      if (!refresh) {
-        const { sessionId, cwd } = owner
-        terminal = runtime(
-          await post("terminals", { sessionId, cwd, cols: 80, rows: 24, attachOnly: true })
-        )
-        await verify()
+      let target
+      if (!match[1]) {
+        terminal = (await attach(owner)).terminalId
+        await verify(id, owner)
       }
       if (!terminal) throw new Error("Attach to the terminal first")
-      const screen = terminalScreen(await get("terminals/" + terminal + "/screen?format=text"))
-      await verify()
+      if (match[1] === "-compose") {
+        target = await attach(owner)
+        if (target.terminalId !== terminal || target.nextOutputSeq < 1)
+          throw new Error("Terminal changed")
+      }
+      const snapshot = await screen(terminal)
+      await verify(id, owner)
       attached.set(id, terminal)
-      return { route, ok: true, terminal: screen }
+      if (target) {
+        const ticket = randomUUID()
+        offer = { ticket, id, owner, target, screen: snapshot }
+        return { route, ok: true, terminal: { ...snapshot, input_ticket: ticket } }
+      }
+      return { route, ok: true, terminal: snapshot }
     } catch (error) {
       attached.delete(id)
       throw error

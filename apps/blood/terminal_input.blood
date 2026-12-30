@@ -1,0 +1,138 @@
+namespace codevisor
+
+@derive(std.Json) priv struct TerminalLine {
+    ticket: str
+    text: str
+}
+
+struct TerminalEntry {
+    focus: bool = false
+    preparing: bool = false
+    ticket: str = ""
+    text: str = ""
+    revision: u64 = 0
+    queued: bool = false
+    notice: str = ""
+}
+
+fn TerminalEntry.active(entry: TerminalEntry) -> bool {
+    entry.preparing || !entry.ticket.is_empty()
+}
+
+fn TerminalEntry.valid(entry: TerminalEntry) -> bool {
+    if entry.ticket.is_empty() || entry.text.len() > 4096 || std.text.trim(entry.text).is_empty() { return false }
+    for i in 0..entry.text.len() {
+        if entry.text.byte(i) < 32 || entry.text.byte(i) == 127 { return false }
+    }
+    true
+}
+
+fn terminal_line_action(mut s: State, move action: TerminalAction) {
+    if s.terminal.visit != .Some(s.generation) || !s.terminal.open || s.terminal.failed || s.terminal.paused ||
+        s.terminal.screen is .None || !s.terminal.pending.is_empty() || s.terminal.entry.queued || s.drawer != .Closed { return }
+    let entry = s.terminal.entry
+    match move action {
+        .Compose => if !entry.active() { s.terminal.entry = TerminalEntry { preparing: true } }
+        .Edit { ticket, text } => {
+            if ticket.is_empty() || entry.ticket != ticket { return }
+            s.terminal.entry.text = move text
+            s.terminal.entry.revision += 1
+        }
+        .Cancel => {
+            s.terminal.entry = TerminalEntry {}
+            s.terminal.due = 0
+        }
+        .Send { ticket, revision } => {
+            if s.preediting || !entry.valid() || entry.ticket != ticket || revision != entry.revision { return }
+            s.terminal.entry.notice = ""
+            s.terminal.entry.queued = true
+        }
+        _ => {}
+    }
+}
+
+fn dispatch_terminal_entry(mut s: State, requests: std.sync.Channel<str>) -> bool {
+    let entry = s.terminal.entry
+    if !entry.preparing && !entry.queued { return false }
+    let id = terminal_id(s)
+    if s.terminal.visit != .Some(s.generation) || id.is_empty() || !s.reader.wanted.is_empty() ||
+        s.menu != .Closed || s.drawer != .Closed || s.settings.prompt != .None || s.terminal.paused || s.preediting {
+        s.terminal.entry = TerminalEntry { notice: "Input cancelled" }
+        return true
+    }
+    if !background_available(s) {
+        if entry.preparing { return false }
+        s.terminal.entry.queued = false
+        s.terminal.entry.notice = "Busy. Check the terminal and try again."
+        return true
+    }
+    let key = if entry.preparing { "@terminal-compose:${id[9..id.len()]}" } else { "@terminal-input" }
+    let line = if entry.preparing { key.clone() } else {
+        let body = TerminalLine { ticket: entry.ticket.clone(), text: entry.text.clone() }
+        let data = std.json.encode<TerminalLine>(body)
+        "${key}:${data}"
+    }
+    if requests.try_send(move line) is .Ok {
+        s.terminal.pending = move key
+        if entry.queued { s.terminal.entry.text = "" }
+    } else {
+        s.terminal.entry = TerminalEntry { notice: "Line not sent. Check the connection." }
+        return true
+    }
+    false
+}
+
+fn terminal_line_result(mut t: TerminalView, reply: Reply) {
+    let sent = reply.route == "@terminal-input" && reply.ok && reply.reason == "sent"
+    let changed = reply.route == "@terminal-input" && !reply.ok && reply.reason == "changed"
+    let notice = if sent { "Line sent" } else if changed { "Terminal changed. Line not sent." }
+        else { "Delivery uncertain. Check output before sending again." }
+    t.entry = TerminalEntry { notice: move notice }
+    t.due = 0
+}
+
+fn terminal_entry_bar(s: State, available: f32, status: str, mut v: ui.View<Msg>) {
+    let entry = s.terminal.entry
+    let c = s.colors
+    if entry.preparing || entry.queued {
+        let pending = if entry.preparing { "Checking terminal…" } else { "Sending line…" }
+        label(mut v, "status", pending, 12.0, ui.FACE_REGULAR, c.secondary)
+        return
+    }
+    if !entry.active() {
+        v.row("footer", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+            let title = if entry.notice.is_empty() { status } else { entry.notice }
+            let space = if s.terminal.paused { 32.0f32 } else { 144.0f32 }
+            compact(mut v, "status", title, 11.0, ui.FACE_REGULAR, std.num.max(1.0, available - space), c.secondary)
+            if !s.terminal.paused {
+                v.space()
+                terminal_button(s, "compose", "Type a Line…", 104.0, .Compose, mut v)
+            }
+        }
+        return
+    }
+    let generation = s.generation
+    let tab = terminal_id(s).to_owned()
+    let ticket = entry.ticket.clone()
+    let revision = entry.revision
+    let hint = if entry.text.len() > 4096 { "Use a line of at most 4 KiB." }
+        else if !entry.notice.is_empty() { entry.notice }
+        else { "Output paused. Send Line adds Return. Don’t enter passwords or secrets." }
+    question_text(mut v, "notice", hint, std.num.max(1.0, available - 32.0), 12.0, ui.FACE_REGULAR, c.secondary)
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(ink(c.body)), caret_ink: .Some(ink(c.action))
+        bg: .Some(ink(c.surface)), border_w: 1.0, border: .Some(ink(c.border)), radius: 7.0
+        pad: ui.Insets.xy(8.0, 6.0), clip_children: true, focus_for: v.scope_id().child("line")
+    })
+    let spec = ui.FieldSpec { h: .Fixed(30.0), style }
+    v.field("line", "Terminal input", entry.text, spec, |move text| .Terminal {
+        generation, tab: tab.clone(), action: .Edit { ticket: ticket.clone(), text: move text }
+    })
+    v.on_key(.Escape, ui.Mods {}, .Terminal { generation, tab: tab.clone(), action: .Cancel })
+    v.row("send", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.space()
+        terminal_button(s, "cancel", "Cancel", 72.0, .Cancel, mut v)
+        let msg = Msg.Terminal { generation, tab: tab.clone(), action: .Send { ticket: ticket.clone(), revision } }
+        sheet_pill(c, "confirm", "Send Line", 90.0, .Primary, entry.valid() && !s.preediting, move msg, mut v, 26.0)
+    }
+}

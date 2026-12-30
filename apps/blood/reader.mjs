@@ -317,7 +317,7 @@ async function responseParts(route, open, callbacks) {
 
   const { files, picture, thumbnail, original, workspaceOriginal } = callbacks
   const failure = { route: key, ok: false }
-  if (key === "@settings-panel") {
+  if (key === "@settings-panel" || key === "@terminal-input") {
     try {
       const reply = await open(route)
       if (reply?.route === key) return jsonReply(reply, failure)
@@ -473,7 +473,7 @@ function openRoute(route) {
   return (
     route === "@sidebar" ||
     reviewRoute(route) ||
-    /^@terminal(?:-refresh)?:[a-zA-Z0-9_-]{1,128}$/.test(route) ||
+    /^@terminal(?:-refresh|-compose)?:[a-zA-Z0-9_-]{1,128}$/.test(route) ||
     /^@skills:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
     idleTarget(route) !== undefined ||
     route === "@bots" ||

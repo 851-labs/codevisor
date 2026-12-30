@@ -291,7 +291,9 @@ async function openClient(
   const bots = botDirectory(after, checkedRead, delivery)
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
-  const terminal = interactive && terminalScreens(after, navigation, view, checkedRead, post)
+  const socket = { port: record.port, signal: stop.signal }
+  const terminal =
+    interactive && terminalScreens(after, navigation, view, checkedRead, post, socket)
   view.bot_access = true
   async function inspectChat(expected) {
     const latest = projectNavigation(after, await checkedRead("navigation"))
