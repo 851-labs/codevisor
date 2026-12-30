@@ -5,8 +5,13 @@ namespace codevisor
     continuation: str = ""
     growing: bool = false
     command: bool = false
+    edits: bool = false
     message: str
     questions: Vec<PromptQuestionItem>
+}
+
+fn PromptQuestion.approval(request: PromptQuestion) -> bool {
+    request.command || request.edits
 }
 
 @derive(std.Json, Eq) struct PromptQuestionItem {
@@ -68,7 +73,7 @@ fn QuestionDraft.sync(mut draft: QuestionDraft, request: PromptQuestion) {
 
 priv fn QuestionDraft.continues_with(draft: QuestionDraft, request: PromptQuestion) -> bool {
     let old = draft.request
-    if old.command || request.command { return false }
+    if old.approval() || request.approval() { return false }
     if old.ticket.is_empty() || request.continuation.is_empty() || request.ticket == old.ticket { return false }
     if old.ticket != request.continuation && old.continuation != request.continuation { return false }
     if old.growing != request.growing { return false }
@@ -165,7 +170,7 @@ fn QuestionDraft.is_submittable(draft: QuestionDraft) -> bool {
 }
 
 fn QuestionDraft.submit(draft: QuestionDraft, ticket: str, page: u64) -> Option<str> {
-    if draft.request.command || !draft.current(ticket, page) { return .None }
+    if draft.request.approval() || !draft.current(ticket, page) { return .None }
     let answers = Vec.new<QuestionAnswer>()
     for i in 0..draft.page_count() {
         let selection = draft.selections[i]
@@ -180,21 +185,21 @@ fn QuestionDraft.submit(draft: QuestionDraft, ticket: str, page: u64) -> Option<
 }
 
 fn QuestionDraft.cancel(draft: QuestionDraft, ticket: str, page: u64) -> Option<str> {
-    if draft.request.command || !draft.current(ticket, page) { return .None }
+    if draft.request.approval() || !draft.current(ticket, page) { return .None }
     let payload = QuestionSubmission { ticket: ticket.clone(), outcome: "cancelled" }
     payload.encoded()
 }
 
-@derive(std.Json) priv struct CommandDecision {
+@derive(std.Json) priv struct ApprovalDecision {
     ticket: str
     decision: str
 }
 
 fn QuestionDraft.decision(draft: QuestionDraft, index: u64) -> Option<str> {
-    if !draft.request.command || !draft.is_selected(0, index) { return .None }
+    if !draft.request.approval() || !draft.is_selected(0, index) { return .None }
     let value = draft.request.questions[0].options[index].label
-    let choice = CommandDecision { ticket: draft.request.ticket.clone(), decision: value.clone() }
-    .Some(std.json.encode<CommandDecision>(choice))
+    let choice = ApprovalDecision { ticket: draft.request.ticket.clone(), decision: value.clone() }
+    .Some(std.json.encode<ApprovalDecision>(choice))
 }
 
 @derive(std.Json) priv struct QuestionSubmission {
@@ -212,14 +217,19 @@ fn QuestionDraft.decision(draft: QuestionDraft, index: u64) -> Option<str> {
 priv fn valid_question_request(request: PromptQuestion) -> bool {
     if request.ticket.is_empty() || request.ticket.len() > 1024 || std.text.trim(request.ticket) != request.ticket { return false }
     if request.questions.is_empty() || request.questions.len() > QUESTION_PAGE_LIMIT { return false }
-    if request.command {
+    if request.approval() {
+        if request.command && request.edits { return false }
         if request.growing || !request.continuation.is_empty() || request.questions.len() != 1 { return false }
         if std.text.trim(request.message).is_empty() || request.message.len() > 512 { return false }
         let item = request.questions[0]
-        if item.multi_select || item.allows_other || item.options.len() != 3 { return false }
-        if item.header != "Command" || item.question != "Allow this command to run?" { return false }
-        let expected: Vec<str> = ["Allow", "Allow for session", "Deny"]
-        for i in 0..3u64 {
+        if item.multi_select || item.allows_other { return false }
+        if request.edits {
+            if item.header != "Edits" || item.question != "Allow these file edits?" { return false }
+            if !request.message.starts_with("Editing ") || request.message.len() <= 8 { return false }
+        } else if item.header != "Command" || item.question != "Allow this command to run?" { return false }
+        let expected: Vec<str> = if request.edits { ["Allow", "Deny"] } else { ["Allow", "Allow for session", "Deny"] }
+        if item.options.len() != expected.len() { return false }
+        for i in 0..expected.len() {
             if item.options[i].label != expected[i] || !item.options[i].hint.is_empty() { return false }
         }
         return true

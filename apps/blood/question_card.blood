@@ -14,7 +14,7 @@ enum QuestionInput {
     Edit { text: str }
     Advance { forward: bool }
     Submit
-    ConfirmCommand { index: u64, revision: u64 }
+    ConfirmApproval { index: u64, revision: u64 }
     Cancel
 }
 
@@ -63,13 +63,19 @@ priv fn question_card_key(draft: QuestionDraft) -> str {
 }
 
 priv fn question_header(c: Palette, draft: QuestionDraft, item: PromptQuestionItem, width: f32, mut v: ui.View<Msg>) {
-    if draft.request.command {
-        question_text(mut v, "caption", "Codex · Command approval", width, 12.0, ui.FACE_MEDIUM, c.secondary)
+    if draft.request.approval() {
+        let caption = if draft.request.edits { "Codex · File edit approval" } else { "Codex · Command approval" }
+        question_text(mut v, "caption", caption, width, 12.0, ui.FACE_MEDIUM, c.secondary)
         question_text(mut v, "title", item.question, width, 14.0, ui.FACE_SEMIBOLD, c.primary, true)
         let style = v.style(ui.Style { radius: 8.0, bg: .Some(ink(c.surface)) })
         let inset = std.num.min(width * 0.1, 10.0)
-        v.col("command", ui.Box { w: .Fixed(width), pad: ui.Insets.all(inset), style }) { mut v =>
+        let key = if draft.request.edits { "edits" } else { "command" }
+        v.col(key, ui.Box { w: .Fixed(width), pad: ui.Insets.all(inset), style }) { mut v =>
             question_text(mut v, "literal", draft.request.message, width - inset * 2.0, 13.0, ui.FACE_TABULAR_MONO, c.primary)
+        }
+        if draft.request.edits {
+            let scope = "Codex supplied a summary without the patch or full paths. Your choice applies to all edits in this request."
+            question_text(mut v, "scope", scope, width, 12.0, ui.FACE_REGULAR, c.secondary)
         }
         return
     }
@@ -132,14 +138,21 @@ priv fn question_footer(c: Palette, draft: QuestionDraft, width: f32, busy: bool
 }
 
 priv fn question_buttons(c: Palette, draft: QuestionDraft, width: f32, busy: bool, can_submit: bool, compact: bool, mut v: ui.View<Msg>) {
-    if draft.request.command {
+    if draft.request.approval() {
         if !compact { v.space() }
-        let index = if draft.is_selected(0, 0) { 0u64 } else if draft.is_selected(0, 1) { 1u64 }
-            else if draft.is_selected(0, 2) { 2u64 } else { 3u64 }
-        let title = if busy { "Sending…" } else if index == 0 { "Allow Once" } else if index == 1 { "Allow for Session" }
-            else if index == 2 { "Deny Command" } else { "Confirm" }
-        let confirm = draft.message(.ConfirmCommand { index, revision: draft.revision })
-        sheet_pill(c, "submit", title, std.num.min(width, 154.0), .Primary, !busy && index < 3, move confirm, mut v)
+        let options = draft.request.questions[0].options
+        let index = options.len()
+        for i in 0..options.len() {
+            if draft.is_selected(0, i) {
+                index = i
+                break
+            }
+        }
+        let title = if busy { "Sending…" } else if index == options.len() { "Confirm" }
+            else if draft.request.edits { if index == 0 { "Allow Edits" } else { "Deny Edits" } }
+            else if index == 0 { "Allow Once" } else if index == 1 { "Allow for Session" } else { "Deny Command" }
+        let confirm = draft.message(.ConfirmApproval { index, revision: draft.revision })
+        sheet_pill(c, "submit", title, std.num.min(width, 154.0), .Primary, !busy && index < options.len(), move confirm, mut v)
         return
     }
     let cancel = draft.message(.Cancel)
