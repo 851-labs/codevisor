@@ -131,6 +131,7 @@ namespace codevisor
     artwork: Option<BotArtworkPage> = .None
     bots: Vec<BotRow> = []
     bot_list: str = ""
+    bot_sections: Vec<SidebarSection> = []
     selected_bot: str = ""
     crew: str = ""
     portrait: str = ""

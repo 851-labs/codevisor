@@ -42,6 +42,10 @@ fn current_bot_section(s: State) -> bool {
     if s.menu != .SidebarOptions || s.section.generation != s.generation || s.section.roster != s.directory.identity {
         return false
     }
+    if s.section.bot.is_empty() {
+        let .Some(data) = s.directory.layout else { return false }
+        return bot_headers_available(s) && data.revision == s.section.revision && custom_index(data.sections, s.section.heading) is .Some
+    }
     let .Some(i) = bot_index(s.directory, s.section.bot) else { return false }
     available_bot_sections(s, i) && s.directory.layout is .Some(data) && data.revision == s.section.revision
 }
@@ -80,6 +84,7 @@ fn bot_section_line(s: State, change: SectionChange) -> str {
 
 priv fn saved_bot_groups(before: SectionLayout, after: SectionLayout, change: SectionChange, key: str) -> bool {
     if after.revision.is_empty() || after.revision == before.revision { return false }
+    if change.action != "assign" && change.action != "create" { return saved_bot_header(before, after, change, key) }
     let count = before.sections.len()
     if change.action == "create" {
         if count >= 128 || after.sections.len() != count + 1 || !key.starts_with("section:") ||
@@ -105,7 +110,9 @@ fn apply_bot_section(mut s: State, change: SectionChange, reply: Reply) -> bool 
         let .Some(i) = bot_index(s.directory, entry.id) else { return false }
         if reorder { images.push(s.directory.images.figures[i]) }
         let row = s.directory.rows[i].clone()
-        let expected = if row.id == s.section.bot { reply.key.clone() } else { row.section.clone() }
+        let expected = if row.id == s.section.bot { reply.key.clone() }
+            else if change.action == "delete" && row.section == change.key { "" }
+            else { row.section.clone() }
         if expected != entry.section { return false }
         row.section = entry.section.clone()
         row.heading = ""
@@ -122,7 +129,8 @@ fn apply_bot_section(mut s: State, change: SectionChange, reply: Reply) -> bool 
     if !valid_bot_rows(rows) { return false }
     if reorder { s.directory.images.figures = move images }
     s.directory.rows = move rows
+    s.directory.headings = layout.sections.clone()
     s.directory.layout = reply.layout.clone()
-    forget_section_row(mut s.directory.collapsed, reply.key)
+    if !s.section.bot.is_empty() || change.action == "delete" { forget_section_row(mut s.directory.collapsed, reply.key) }
     true
 }

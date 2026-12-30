@@ -1,0 +1,102 @@
+namespace codevisor
+
+priv fn grouped_bots() -> State {
+    let s = section_bots()
+    s.sidebar = true
+    s.directory.images.figures.clear()
+    let .Some(layout) = s.directory.layout.clone() else { assert false; return move s }
+    for i in 1..3 {
+        s.directory.rows[i].section = "section:work"
+        layout.rows[i].section = "section:work"
+    }
+    layout.sections[0].key = "section:work"
+    layout.sections[1].key = "section:books"
+    s.directory.headings = layout.sections.clone()
+    s.directory.layout = .Some(move layout)
+    move s
+}
+
+test "bot section menus use the synced ordering and keep empty headings before the archive" {
+    for edit in [true, false] {
+        let app = SidebarTest { state: grouped_bots(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+        if !edit {
+            app.state.navigation.connection = "read-only"
+            app.state.directory.layout = .None
+        }
+        app.scene.prefer(.Instant)
+        app.redraw()
+        let port = workspace_list_id(app.state)
+        let header = app.rect(port.index(129))
+        assert header.y > app.rect(port.child("bot:c")).y && header.y < app.rect(port.index(3)).y
+        right_click(mut app.state, mut app.scene, 125, (header.y + 14.0).to_i32())
+        if !edit {
+            assert app.state.menu == .Closed && app.state.section.write is .None
+            continue
+        }
+        assert app.state.menu == .SidebarOptions && app.state.section.heading == "section:books"
+        let encoded = native_sidebar(app.state)
+        assert encoded.contains("Move Up") && encoded.contains("Rename Section…") && encoded.contains("Delete Section")
+        let options = sidebar_options(app.state, .Root)
+        assert options.len() == 4 && options[1].enabled && !options[2].enabled
+        let serial = app.state.section.serial
+        let cmds = ui.Cmds.new<Msg>()
+        native_sidebar_reply(mut app.state, serial, encoded, 2, mut cmds)
+        assert app.state.section.prompt && app.state.section.input.value == "Reading"
+        assert !section_name_valid(app.state)
+        app.state.section.input.set("Books")
+        assert section_name_valid(app.state)
+        sidebar_action(mut app.state, .SaveName { serial }, mut cmds)
+        assert app.state.section.write is .Some(w) && w.action == "rename" && w.key == "section:books" && w.title == "Books"
+        assert app.state.navigation.sections.is_empty()
+    }
+}
+
+test "bot heading actions are scoped to a current interactive roster" {
+    for fault in 0..4 {
+        let s = grouped_bots()
+        let cmds = ui.Cmds.new<Msg>()
+        open_bot_heading(mut s, 12.0, 15.0, "section:work", mut cmds)
+        let encoded = native_sidebar(s)
+        let serial = s.section.serial
+        assert !encoded.is_empty()
+        if fault == 0 { s.directory.identity = "changed" }
+        if fault == 1 { s.navigation.connection = "read-only" }
+        if fault == 2 { s.bots = false }
+        if fault == 3 { s.generation += 1 }
+        native_sidebar_reply(mut s, serial, encoded, 5, mut cmds)
+        assert s.section.write is .None && !current_bot_section(s)
+    }
+}
+
+test "bot section rename reorder and deletion preserve every bot and the open chat" {
+    for action in ["rename", "down", "delete"] {
+        let s = grouped_bots()
+        let cmds = ui.Cmds.new<Msg>()
+        open_bot_heading(mut s, 25.0, 18.0, "section:work", mut cmds)
+        let serial = s.section.serial
+        sidebar_action(mut s, .Choose { page: .Root, key: action.clone(), serial }, mut cmds)
+        if action == "rename" {
+            s.section.input.set("New name")
+            sidebar_action(mut s, .SaveName { serial }, mut cmds)
+        }
+        let .Some(change) = s.section.write.clone() else { assert false; return }
+        let line = bot_section_line(s, change)
+        assert line.starts_with("@bot-form:") && line.contains("section:work") && !line.contains("Draft")
+        let .Some(layout) = s.directory.layout.clone() else { assert false; return }
+        layout.revision = "new"
+        if action == "rename" { layout.sections[0].title = "New name" }
+        if action == "down" { layout.sections.swap(0, 1) }
+        if action == "delete" {
+            let .Ok(_) = try layout.sections.remove(0) else { assert false; return }
+            layout.rows[1].section = ""
+            layout.rows[2].section = ""
+        }
+        let reply = Reply { route: "@bot-form", ok: true, bot_list: "garden", key: "section:work", layout: .Some(move layout) }
+        assert apply_bot_section(mut s, change, reply)
+        assert s.directory.rows.len() == 4 && s.directory.rows[1].id == "b" && s.directory.rows[2].id == "c"
+        assert s.reader.wanted == "bot:a" && s.drafts[0].field.value() == "Draft for Garden"
+        if action == "delete" { assert s.directory.headings.len() == 1 && s.directory.rows[1].section.is_empty() }
+        if action == "rename" { assert s.directory.rows[1].heading == "New name" }
+        if action == "down" { assert s.directory.headings[1].key == "section:work" }
+    }
+}

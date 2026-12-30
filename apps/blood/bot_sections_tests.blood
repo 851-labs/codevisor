@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn section_bots() -> State {
+fn section_bots() -> State {
     let s = slim_test_state()
     s.navigation.connection = "interactive"
     s.navigation.bot_edit = true

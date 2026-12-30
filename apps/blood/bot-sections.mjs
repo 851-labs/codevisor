@@ -40,29 +40,81 @@ function validTitle(name) {
   )
 }
 
-function layoutOf(directory) {
+export function botSectionLabels(document) {
+  if (document?.namespace !== "bot-sections") return []
   const { sections } = workspaceSections([], {
     namespace: "workspace-sections",
-    entries: directory.sections.entries
+    entries: document.entries
   })
+  return sections.filter((item) => validTitle(item.title))
+}
+
+function layoutOf(directory) {
+  const sections = botSectionLabels(directory.sections)
   const rows = directory.rows.map(({ id, section }) => ({ id, section: section ?? "" }))
   return { revision: randomUUID(), sections, rows }
 }
 
-function after(last, id) {
-  const lower = last ?? "ffffffffffff"
-  const i = lower.match(/^f*/)[0].length
-  const digit = Number.parseInt(lower[i] ?? "0", 16)
-  const middle = Math.floor((digit + 16) / 2).toString(16)
-  const position = lower.slice(0, i) + middle + "8" + id.replaceAll("-", "") + "8"
-  check(position.length <= 256 && (!last || position > last))
-  return position
+function between(lower, upper, id) {
+  if (lower && upper) check(lower < upper)
+  const start = lower ?? upper?.slice(0, 12) ?? "ffffffffffff"
+  let prefix = ""
+  for (let index = 0; index < 980; index++) {
+    const low = Number.parseInt(start[index] ?? "0", 16)
+    const high = upper?.[index] ? Number.parseInt(upper[index], 16) : 16
+    if (high - low > 1) {
+      const middle = Math.floor((low + high) / 2).toString(16)
+      const position = prefix + middle + "8" + id.replaceAll("-", "") + "8"
+      check(position.length <= 256 && (!lower || position > lower) && (!upper || position < upper))
+      return position
+    }
+    prefix += low.toString(16)
+    if (low < high) upper = undefined
+  }
+  throw new Error("No room between sections")
+}
+
+function headerChanges(request, offer) {
+  const { action, key, title } = request
+  const { records, layout } = offer
+  const index = layout.sections.findIndex((section) => section.key === key)
+  check(index >= 0)
+  const value = records.get(key).value
+  const changes = []
+  if (action === "rename") {
+    check(validTitle(title) && title !== value.name)
+    changes.push({ key, value: { ...value, name: title } })
+  } else {
+    check(title === "")
+    if (action === "delete") {
+      for (const item of records.values()) {
+        if (
+          item.key.startsWith("member:") &&
+          !item.deleted &&
+          item.value.section.toLowerCase() === key.slice(8)
+        )
+          changes.push({ key: item.key, value: null, deleted: true })
+      }
+      changes.push({ key, value: null, deleted: true })
+    } else {
+      check(action === "up" || action === "down")
+      const at = index + (action === "up" ? -1 : 1)
+      check(at >= 0 && at < layout.sections.length)
+      const others = layout.sections.filter((section) => section.key !== key)
+      const positionAt = (i) => records.get(others[i]?.key)?.value.position
+      check(/^[a-f0-9-]{36}$/.test(key.slice(8)))
+      const position = between(positionAt(at - 1), positionAt(at), key.slice(8))
+      changes.push({ key, value: { ...value, position } })
+    }
+  }
+  return { changes, target: key }
 }
 
 function additions(request, offer) {
   const { id, action, key, title, revision } = request
   const { layout, records, routes } = offer
   check(Object.keys(request).length === 5 && revision === layout.revision)
+  if (id === "") return headerChanges(request, offer)
   check(validId(id) && routes.get(id)?.state === "active")
   const member = "member:" + id.toLowerCase()
   const changes = []
@@ -72,7 +124,7 @@ function additions(request, offer) {
     const last = layout.sections.at(-1)
     const uuid = randomUUID()
     target = "section:" + uuid
-    const position = after(last && records.get(last.key).value.position, uuid)
+    const position = between(last && records.get(last.key).value.position, undefined, uuid)
     changes.push({ key: target, value: { name: title, position } })
   } else {
     check(action === "assign" && title === "")
@@ -123,6 +175,7 @@ export function botSections(list, roster) {
       item.timestamp = latest
       expected.set(item.key, { deleted: false, ...item })
     }
+    check(Buffer.byteLength(JSON.stringify(changes)) <= 900000)
     current = undefined
     const result = await write("PUT", "sync/bot-sections", { entries: changes })
     verify(expected, result)
@@ -130,7 +183,8 @@ export function botSections(list, roster) {
     check(key === roster() && isDeepStrictEqual(issued.routes, saved.routes))
     verify(expected, saved.sections)
     const layout = offer(key, saved)
-    check(layout?.rows.find((row) => row.id === request.id)?.section === target)
+    check(layout)
+    if (request.id) check(layout.rows.find((row) => row.id === request.id)?.section === target)
     return { bot_list: key, key: target, layout }
   }
   return { offer, change }

@@ -45,6 +45,9 @@ fn native_sidebar_reply(mut s: State, serial: u64, menu: str, selection: u64, mu
 
 priv fn sidebar_snapshot_current(s: State) -> bool {
     if s.menu != .SidebarOptions || s.section.prompt || s.section.dragging { return false }
+    if !s.section.roster.is_empty() {
+        return s.section.bot.is_empty() && s.section.write is .None && sidebar_present(s) && current_bot_section(s)
+    }
     if s.section.generation != s.generation || s.section.revision != s.navigation.section_revision { return false }
     if !sidebar_present(s) || !sidebar_interactive(s) { return false }
     if s.section.row is .Some(target) {

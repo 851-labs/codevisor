@@ -39,12 +39,12 @@ priv fn destinations(nav: Navigation, workspace: str) -> Vec<SidebarOption> {
     move rows
 }
 
-priv fn heading_options(nav: Navigation, heading: str) -> Vec<SidebarOption> {
-    let .Some(i) = custom_index(nav.sections, heading) else { return [] }
+priv fn heading_options(sections: Vec<SidebarSection>, heading: str) -> Vec<SidebarOption> {
+    let .Some(i) = custom_index(sections, heading) else { return [] }
     [
         SidebarOption { key: "rename", title: "Rename Section…", glyph: "pencil", operation: .Rename }
         SidebarOption { key: "up", title: "Move Up", glyph: "arrow.up", operation: .Up, enabled: i > 0 }
-        SidebarOption { key: "down", title: "Move Down", glyph: "arrow.down", operation: .Down, enabled: i + 1 < nav.sections.len() }
+        SidebarOption { key: "down", title: "Move Down", glyph: "arrow.down", operation: .Down, enabled: i + 1 < sections.len() }
         SidebarOption { key: "delete", title: "Delete Section", glyph: "trash", operation: .Delete, divider: true }
     ]
 }
@@ -115,9 +115,14 @@ fn workspace_options(s: State, target: SidebarTarget) -> Vec<SidebarOption> {
 }
 
 fn sidebar_options(s: State, page: SidebarPage) -> Vec<SidebarOption> {
+    if !s.section.roster.is_empty() {
+        if page != .Root || !current_bot_section(s) || !s.section.bot.is_empty() { return [] }
+        let .Some(layout) = s.directory.layout else { return [] }
+        return heading_options(layout.sections, s.section.heading)
+    }
     if page == .Destinations { return destinations(s.navigation, s.section.workspace) }
     if page != .Root { return [] }
-    if !s.section.heading.is_empty() { return heading_options(s.navigation, s.section.heading) }
+    if !s.section.heading.is_empty() { return heading_options(s.navigation.sections, s.section.heading) }
     if s.section.row is .Some(target) { return workspace_options(s, target) }
     let choices = Vec.new<SidebarOption>()
     let create = sections_available(s)
