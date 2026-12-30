@@ -16,6 +16,7 @@ import { stopActions } from "./stop-actions.mjs"
 
 export function liveActions({
   checkedChat,
+  quoteText,
   write,
   supportsSteering,
   folders,
@@ -60,6 +61,7 @@ export function liveActions({
       throw new Error("Chat moved")
   }
   const delivery = new Delivery({
+    quoteText,
     skills: (route) => projectSkills(get, route),
     supportsSteering,
     files,

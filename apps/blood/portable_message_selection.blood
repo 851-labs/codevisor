@@ -17,8 +17,16 @@ fn message_pointer(mut s: State, mut scene: ui.Scene<Msg>, event: ui.engine.Host
     let _ = (s.generation, scene.focused(), event.kind, host)
 }
 
-fn context_excerpt(s: State, mut scene: ui.Scene<Msg>, host: u64, menu: MessageMenu) -> view str from { s, menu } needs { ui.WindowHost } {
-    menu.text
+fn draft_quote_token(s: State) -> Option<u64> { .None }
+
+fn add_draft_quote(mut s: State, stamp: u64, mut cmds: ui.Cmds<Msg>) {
+    let _ = s.generation
+    let _ = cmds
+}
+
+fn context_selected(s: State, mut scene: ui.Scene<Msg>, host: u64, menu: MessageMenu) -> bool needs { ui.WindowHost } {
+    let _ = scene.focused()
+    false
 }
 
 fn selection_frame(mut s: State, mut scene: ui.Scene<Msg>, host: u64, now: u64) needs { ui.WindowHost } {

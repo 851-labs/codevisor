@@ -29,7 +29,7 @@ fn append_goal_command(mut skills: Vec<ComposerSkill>) {
 fn choose_goal_command(mut s: State, index: u64, caret: u64, mut cmds: ui.Cmds<Msg>) {
     let .Some(page) = s.reader.reply else { return }
     if !can_start_goal(page) || showing_new_goal(s, page) || s.active_draft != .Some(index) { return }
-    if s.drafts[index].field.value().len() != caret || !s.drafts[index].field.files.is_empty() { return }
+    if s.drafts[index].field.value().len() != caret || s.drafts[index].field.cards() > 0 { return }
     let ticket = page.goal_ticket.clone()
     let generation = s.generation
     goal_action(mut s, generation, ticket, .Edit, mut cmds)

@@ -12,7 +12,7 @@ fn has_picture(item: Attachment) -> bool {
 }
 
 fn attachment_height(s: State, p: Prompt, target: Option<u64>) -> f32 {
-    if p.files.is_empty() && !preparing_files(s, target) { return 0.0 }
+    if p.cards() == 0 && !preparing_files(s, target) { return 0.0 }
     for id in p.files {
         if card_index(s.attachments, id) is .Some(i) && has_picture(s.attachments.cards[i]) { return 96.0 }
     }
@@ -194,31 +194,49 @@ fn page_button(colors: Palette, next: bool, target: Option<u64>, mut v: ui.View<
     icon_button(mut v, if next { "next" } else { "previous" }, button, .PageFiles { target, next })
 }
 
+fn first_draft_card(field: Prompt, available: f32) -> u64 {
+    if field.cards() == 0 || field.lead == 0 { return 0 }
+    if field.files.is_empty() && 250.0 * field.quotes.len().to_f32() - 10.0 <= available { return 0 }
+    std.num.min(field.lead, field.cards() - 1)
+}
+
 fn attachment_strip(s: State, target: Option<u64>, field: Prompt, content_width: f32, h: f32, mut v: ui.View<Msg>) {
     if h <= 0.0 { return }
     let loading = preparing_files(s, target)
-    let lead = if field.files.is_empty() { 0u64 } else { std.num.min(field.lead, field.files.len() - 1) }
+    let total = field.cards()
     let available = content_width - (if loading { 32.0 } else { 0.0 })
+    let lead = first_draft_card(field, available)
     let room = available - (if lead > 0 { 32.0 } else { 0.0 })
     let cells = Vec.new<(u64, f32)>()
-    for i in lead..field.files.len() {
-        let .Some(index) = card_index(s.attachments, field.files[i]) else { continue }
+    for i in lead..total {
+        let cap = if i + 1 < total { room - 32.0 } else { room }
+        if i < field.quotes.len() {
+            if !cells.is_empty() && cap < 148.0 { break }
+            let w = std.num.clamp(cap, 50.0, 240.0)
+            cells.push((i, w))
+            room -= w + 10.0
+            continue
+        }
+        let .Some(index) = card_index(s.attachments, field.files[i - field.quotes.len()]) else { continue }
         let item = s.attachments.cards[index]
-        let cap = if i + 1 < field.files.len() { room - 32.0 } else { room }
         let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
         let measure = v.measure_text(item.file.name, font)
         let w = if has_picture(item) { std.num.max(52.0, h) } else { std.num.min(200.0, measure + 46.0) }
         if !cells.is_empty() && w > cap { break }
         let actual = std.num.min(w, std.num.max(50.0, cap))
-        cells.push((index, actual))
+        cells.push((i, actual))
         room -= actual + 10.0
     }
-    let next = lead + cells.len() < field.files.len()
+    let next = lead + cells.len() < total
     v.row("attachments", ui.Box { h: .Fixed(h), gap: 10.0, align: .Center }) { mut v =>
         if lead > 0 { page_button(s.colors, false, target, mut v) }
         for pair in cells {
-            let (index, width) = pair
-            file_tile(s, s.attachments.cards[index], width, h, mut v)
+            let (i, width) = pair
+            if i < field.quotes.len() {
+                if target is .Some(index) { draft_quote_tile(s, field, index, i, width, h, mut v) }
+            } else if card_index(s.attachments, field.files[i - field.quotes.len()]) is .Some(index) {
+                file_tile(s, s.attachments.cards[index], width, h, mut v)
+            }
         }
         if next { page_button(s.colors, true, target, mut v) }
         if loading {

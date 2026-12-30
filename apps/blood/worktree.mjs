@@ -239,6 +239,7 @@ async function openClient(
   if (live) {
     const { liveActions } = await import("./live.mjs")
     actions = liveActions({
+      quoteText: (route, page, quotes) => history.quoteText(route, page, quotes),
       checkedChat,
       write,
       supportsSteering: steering.supports,

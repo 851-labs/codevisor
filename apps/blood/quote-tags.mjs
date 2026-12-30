@@ -21,6 +21,13 @@ export function isMessageUuid(value) {
   return typeof value === "string" && messageUuid.test(value)
 }
 
+export function selectedQuote(line, excerpt) {
+  if (!matchesExcerpt(visibleSource(line), excerpt)) throw new Error("Quote text changed")
+  const role = line.user ? "user" : "assistant"
+  const id = line.user && isMessageUuid(line.outgoing) ? line.outgoing : line.message
+  return `${opening} role="${role}" message="${id.toUpperCase()}">${excerpt}${closing}`
+}
+
 export function quotedPrompt(source, display, options = {}) {
   if (!hasHiddenTag(source)) return { text: display(source), quotes: [] }
   if (source.includes(separator)) return undefined

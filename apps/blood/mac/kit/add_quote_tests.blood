@@ -1,0 +1,144 @@
+namespace codevisor
+
+priv fn quote_draft_scene() -> SidebarTest {
+    let s = live_chat()
+    s.drafts[0].field = Prompt.new("")
+    s.reader.reply = .Some(Reply {
+        route: "home", history_key: "history", ok: true, ticket: "ticket", cursor: 88,
+        lines: [
+            Line { position: 1, message: "df30dcb7-b212-4b35-a2bd-51e35d42ed13", user: true, text: "Which file?" },
+            Line { position: 2, message: "c69e31ab-e582-4efb-9b49-fa44d8f96209", user: false, text: "**Green** plants." }
+        ]
+    })
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1060.0, 660.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.select_green(mut app: SidebarTest) needs { ui.WindowHost } {
+    let .Some(page) = app.state.reader.reply else { assert false; return }
+    let scope = history_id("home").index(page.lines[1].slot(1)).child("answer").child("body")
+    let label = app.rect(scope.index(0).child("row").child("run-0"))
+    app.select_span(label.x + 0.2, label.y + 5.0, label.right() - 0.2, label.y + 5.0)
+    assert selected_message(app.state) == "Green"
+}
+
+priv fn quote_action_button() -> ui.Id {
+    kit.touch_id(ui.key("root").child("quote-action").child("add"))
+}
+
+priv fn SidebarTest.add_selected(mut app: SidebarTest) needs { ui.WindowHost } {
+    let action = app.rect(quote_action_button())
+    let x = action.x + action.w * 0.5
+    let y = action.y + action.h * 0.5
+    app.select_event(ui.engine.EV_DOWN, x, y, 1500000000)
+    app.select_event(ui.engine.EV_UP, x, y, 1500000000)
+    assert app.state.drafts[0].field.quotes.len() == 1
+    assert app.scene.rect_of(quote_action_button()) is .None
+}
+
+test "draft quote action adds visible text, preserves the draft and sends a structured reference" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.state.drafts[0].field.insert("How?")
+        app.redraw()
+        let old = send_action(.Some(0), app.state.drafts[0].field, "ticket")
+        app.select_green()
+        app.add_selected()
+        let p = app.state.drafts[0].field
+        assert p.value() == "How?"
+        assert p.quotes[0].excerpt == "Green"
+        assert p.quotes[0].message == "c69e31ab-e582-4efb-9b49-fa44d8f96209"
+        assert p.quotes[0].history == "history" && p.quotes[0].position == 2
+        assert !p.quotes[0].user && p.prompt_bytes() == 110
+        let _ = on(mut app.state, move old, ui.Cmds.new<Msg>())
+        assert app.state.flight is .None
+        assert app.scene.focused() == draft_id(.Some(0))
+        app.input(.Key { key: .Enter })
+        assert app.state.flight is .Some
+        assert app.state.drafts[0].field.quotes.is_empty()
+        let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
+        assert out.request.text == "How?" && out.request.quotes[0].excerpt == "Green"
+        assert quoted_preview(out.request) == "“Green”\n\nHow?"
+    }
+}
+
+test "draft quote action binds a literal user message and its remove button checks the revision" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        let .Some(page) = app.state.reader.reply else { assert false; return }
+        let body = history_id("home").index(page.lines[0].slot(0)).child("bubble").child("body-0-0")
+        let frame = app.rect(body)
+        app.select_span(frame.x + 0.2, frame.y + 6.0, frame.right() - 0.2, frame.y + 6.0)
+        app.add_selected()
+        let p = app.state.drafts[0].field
+        assert p.quotes[0].user && p.quotes[0].excerpt == "Which file?"
+        assert p.prompt_bytes() == 105 && ready_prompt(app.state, 0)
+        assert unsaved_drafts(app.state)
+        let revision = p.revision()
+        let _ = on(mut app.state, .RemoveQuote { index: 0, revision: revision + 1, slot: 0 }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.cards() == 1
+        let _ = on(mut app.state, .RemoveQuote { index: 0, revision, slot: 0 }, ui.Cmds.new<Msg>())
+        assert !unsaved_drafts(app.state)
+        assert !ready_prompt(app.state, 0)
+    }
+}
+
+test "draft quote action refuses stale selection, read-only history" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.select_green()
+        let .Some(stamp) = draft_quote_token(app.state) else { assert false; return }
+        app.state.navigation.connection = "read-only"
+        assert draft_quote_token(app.state) is .None
+        app.state.navigation.connection = "interactive"
+        assert draft_quote_token(app.state) == .Some(stamp)
+        app.state.generation += 1
+        let _ = on(mut app.state, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.quotes.is_empty()
+    }
+}
+
+test "draft quote action keeps the excerpt across a blocked submission and rejects changed history" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.select_green()
+        app.add_selected()
+        let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+        page.history_key = "replacement"
+        app.state.reader.reply = .Some(page.clone())
+        assert !ready_prompt(app.state, 0)
+        page.history_key = "history"
+        app.state.reader.reply = .Some(move page)
+        app.input(.Key { key: .Enter })
+        let .Some(out) = std.mem.replace(mut app.state.drafts[0].delivery, .None) else { assert false; return }
+        out.progress = .Blocked
+        app.state.flight = .None
+        app.state.drafts[0].delivery = .Some(move out)
+        let _ = on(mut app.state, .Recover { index: 0, ticket: "ticket" }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.quotes.len() == 1
+        assert app.state.drafts[0].field.quotes[0].excerpt == "Green"
+        assert app.state.drafts[0].delivery is .None
+    }
+}
+
+test "draft quote cards stay together when both fit and keep the newest visible in compact chats" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.select_green()
+        app.add_selected()
+        let .Some(page) = app.state.reader.reply else { assert false; return }
+        let body = history_id("home").index(page.lines[0].slot(0)).child("bubble").child("body-0-0")
+        let frame = app.rect(body)
+        app.select_span(frame.x, frame.y + 5.0, frame.right(), frame.y + 5.0)
+        app.input(.Activate { id: quote_action_button() })
+        let field = app.state.drafts[0].field
+        assert field.quotes.len() == 2
+        assert first_draft_card(field, 620.0) == 0
+        assert first_draft_card(field, 270.0) == 1
+        assert field.quotes[0].excerpt == "Green"
+        assert field.quotes[1].excerpt == "Which file?"
+        assert field.prompt_bytes() == 210
+    }
+}

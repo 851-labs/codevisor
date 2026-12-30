@@ -32,9 +32,16 @@ fn message_menu_allowed(s: State) -> bool {
 fn present_message_menu(mut s: State, mut scene: ui.Scene<Msg>, host: u64, scale: f32) needs { SettingsHost, ui.WindowHost } {
     let .Some(menu) = std.mem.replace(mut s.message_menu, .None) else { return }
     if s.generation != menu.generation || !message_menu_allowed(s) { return }
-    let payload = context_excerpt(s, mut scene, host, menu).to_owned()
-    let data = native_copy_menu()
+    let selected = context_selected(s, mut scene, host, menu)
+    let action: Option<u64> = if selected { draft_quote_token(s) } else { .None }
+    let payload = if selected { selected_message(s).to_owned() } else { menu.text.clone() }
+    let data = native_copy_menu(action is .Some)
     let selection = SettingsHost.sidebar(host, menu.x * scale, menu.y * scale, std.bytes.of_str(data))
     if selection > 0 { scene.input_with(mut s, .Cancel, draw, on) }
+    if selection == 3 && action is .Some(stamp) && draft_quote_token(s) == action {
+        let _ = on(mut s, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+        let _ = scene.eph.focus_to(draft_id(s.active_draft))
+        scene.invalidate()
+    }
     if selection == 2 { let _ = ui.engine.host_clipboard_write(host, payload) }
 }

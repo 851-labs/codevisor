@@ -141,9 +141,10 @@ priv fn NativeSidebarMenu.properties(mut menu: NativeSidebarMenu, s: State, pare
     }
 }
 
-fn native_copy_menu() -> str {
+fn native_copy_menu(add_quote: bool = false) -> str {
     let copy = NativeSidebarRow { title: "Copy", symbol: "doc.on.doc", parent: 0 }
     let menu = NativeSidebarMenu { rows: [move copy], selection: 0 }
+    if add_quote { menu.rows.push(NativeSidebarRow { title: "Add to Chat", symbol: "text.quote", parent: 0 }) }
     menu.encode()
 }
 

@@ -5,6 +5,7 @@ namespace codevisor
     ticket: str
     text: str
     files: Vec<str> = []
+    @std.Json(omit_empty) quotes: Vec<DraftQuote> = []
     retry: bool
     delivery: str = ""
 }
@@ -45,10 +46,11 @@ fn ready_prompt(s: State, i: u64) -> bool {
         if !s.bots && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
     }
     let draft = s.drafts[i]
-    if draft.editing is .Some || draft.delivery is .Some || draft.field.doc.len() > 8192 || preparing_files(s, .Some(i)) { return false }
+    if draft.editing is .Some || draft.delivery is .Some || draft.field.prompt_bytes() > 8192 || preparing_files(s, .Some(i)) { return false }
+    if !fresh_quotes(draft.field, page) { return false }
     let text = std.text.trim(draft.field.value())
-    if text.starts_with("/") { return !s.bots && !page.follow_up() && leading_skill(page.skills, draft.field) }
-    !text.is_empty() || !draft.field.files.is_empty()
+    if text.starts_with("/") { return draft.field.quotes.is_empty() && !s.bots && !page.follow_up() && leading_skill(page.skills, draft.field) }
+    !text.is_empty() || draft.field.cards() > 0
 }
 
 fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>, queue: bool = false) {
@@ -65,10 +67,11 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
         session: s.drafts[i].route.clone()
         ticket: ticket.clone()
         text: s.drafts[i].field.submission()
+        quotes: s.drafts[i].field.quotes.clone()
         files: s.drafts[i].field.files.clone()
         retry: false
     }
-    if mode != "queue" { stage_send(mut s, ticket, request.text, request.files, false) }
+    if mode != "queue" { stage_send(mut s, ticket, quoted_preview(request), request.files, false) }
     s.drafts[i].delivery = .Some(Outgoing { request: move request })
     s.flight = .Some(Flight { index: i })
     s.drafts[i].field.clear_after_send()
@@ -97,7 +100,14 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
         if s.drafts[i].editing is .Some || !restorable(s.drafts[i].field, out.request.text, out.request.files) || preparing_files(s, .Some(i)) { return }
         let text = out.request.text.clone()
         let files = out.request.files.clone()
+        let quotes = out.request.quotes.clone()
         restore_attachments(mut s.drafts[i].field, text, files)
+        if !quotes.is_empty() {
+            s.drafts[i].field.quotes = move quotes
+            s.drafts[i].field.epoch += 1
+            s.drafts[i].field.recall = .None
+            s.drafts[i].field.lead = 0
+        }
         s.drafts[i].delivery = .None
         s.reader.refresh = true
     } else if out.progress == .Accepted {
@@ -108,6 +118,7 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
             session: out.request.session.clone()
             ticket: ticket.clone()
             text: out.request.text.clone()
+            quotes: out.request.quotes.clone()
             files: out.request.files.clone()
             retry: true
         }
@@ -187,14 +198,15 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
     let colors = s.colors
     let face = send_message_style(s, out.request.ticket, mut v)
     let sending = pending_progress(s, index, out.progress)
-    let share = sending && out.request.files.len() + (if out.request.text.is_empty() { 0u64 } else { 1u64 }) < 2
+    let preview = quoted_preview(out.request)
+    let share = sending && out.request.files.len() + (if preview.is_empty() { 0u64 } else { 1u64 }) < 2
     let gap = if s.bots { 12.0f32 } else if first { 0.0f32 } else { 33.0f32 }
     let style = ui.Box { style: face, align: .End, pad: ui.Insets { top: gap }, gap: if share { 3.0 } else { 8.0 } }
     v.col("outgoing", style) { mut v =>
         message_files(s, out.request.files, width, mut v)
-        if !out.request.text.is_empty() {
-            if s.bots { v.memo2("message", out.request.text, (width, colors.dark), outgoing_bot_text) }
-            else { v.memo2("message", out.request.text, (width, colors.dark), cached_user_bubble) }
+        if !preview.is_empty() {
+            if s.bots { v.memo2("message", preview, (width, colors.dark), outgoing_bot_text) }
+            else { v.memo2("message", preview, (width, colors.dark), cached_user_bubble) }
         }
         if sending { send_bar(s, out.elapsed, mut v); return }
         let note = match out.progress {
@@ -209,9 +221,9 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
         let action = match out.progress {
             .Sending => ""
             .Accepted => "Refresh"
-            .Blocked => if can_restore { "Restore draft" } else if out.request.text.is_empty() { "" } else { "Copy message" }
+            .Blocked => if can_restore { "Restore draft" } else if preview.is_empty() { "" } else { "Copy message" }
             .Edited => if can_restore { "Restore original" } else { "" }
-            .Withdrawn => if can_restore { "Restore draft" } else if out.request.text.is_empty() { "" } else { "Copy message" }
+            .Withdrawn => if can_restore { "Restore draft" } else if preview.is_empty() { "" } else { "Copy message" }
             .Unknown => "Retry"
         }
         v.row("status", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 8.0, align: .Center }) { mut v =>
@@ -225,7 +237,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
             if !browsing(s) && !action.is_empty() {
                 label(mut v, "action", action, 12.0, ui.FACE_MEDIUM, colors.accent)
                 if (out.progress == .Blocked || out.progress == .Withdrawn) && !can_restore {
-                    v.on_click(.CopyCode { text: out.request.text.clone() })
+                    v.on_click(.CopyCode { text: preview.clone() })
                 } else {
                     v.on_click(.Recover { index, ticket: out.request.ticket.clone() })
                 }

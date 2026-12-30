@@ -3,6 +3,7 @@ namespace codevisor
 struct Prompt {
     epoch: u64 = 0
     recall: Option<PromptRecall> = .None
+    quotes: Vec<DraftQuote> = []
     files: Vec<str> = []
     lead: u64 = 0
     doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
@@ -26,7 +27,7 @@ fn Prompt.revision(p: Prompt) -> u64 { p.epoch + p.doc.rev() }
 fn Prompt.value(p: Prompt) -> view str from { p } { p.doc.text() }
 
 fn Prompt.submission(p: Prompt) -> str {
-    if !p.files.is_empty() && std.text.trim(p.value()).is_empty() { return "" }
+    if p.cards() > 0 && std.text.trim(p.value()).is_empty() { return "" }
     p.doc.to_str()
 }
 
@@ -44,6 +45,8 @@ fn Prompt.select(mut p: Prompt, anchor: u64, caret: u64) {
 }
 
 fn Prompt.clear_after_send(mut p: Prompt) {
+    if !p.quotes.is_empty() { p.epoch += 1 }
+    p.quotes = []
     p.files = []
     p.lead = 0
     let length = p.doc.len()

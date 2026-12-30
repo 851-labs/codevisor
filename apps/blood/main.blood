@@ -108,6 +108,8 @@ enum Msg {
     DraftKey { line: DraftLine, key: DraftKey }
     Recall { line: DraftLine, older: bool }
     Skill { key: SkillKey, action: SkillAction }
+    AddQuote { stamp: u64 }
+    RemoveQuote { index: u64, revision: u64, slot: u64 }
     MessageSelection { action: SelectionAction }
     MessageMenu { x: f32, y: f32, text: str }
     CopyCode { text: str }
@@ -184,6 +186,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .PanFence { pan } => remember_fence_pan(mut s.fence_offsets, pan)
         .ClearFenceCopy { generation } => expire_copy(mut s.copies, generation)
+        .AddQuote { stamp } => add_draft_quote(mut s, stamp, mut cmds)
+        .RemoveQuote { index, revision, slot } => remove_draft_quote(mut s, index, revision, slot, mut cmds)
         .MessageSelection { action } => message_selection_action(mut s, action)
         .MessageMenu { x, y, text } => if message_menu_allowed(s) && !text.is_empty() {
             s.message_menu = .Some(MessageMenu { x, y, text: move text, generation: s.generation })

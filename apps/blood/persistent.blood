@@ -59,7 +59,7 @@ fn choose_persistent(mut s: State, i: u64, caret: u64, mut cmds: ui.Cmds<Msg>) {
     let .Some(config) = page.config else { return }
     let .Some(model) = config.model else { return }
     if s.active_draft != .Some(i) || page.ticket.is_empty() || page.follow_up() ||
-       s.drafts[i].field.value().len() != caret || !s.drafts[i].field.files.is_empty() { return }
+       s.drafts[i].field.value().len() != caret || s.drafts[i].field.cards() > 0 { return }
     for field in config.parameters {
         if !field.persistent { continue }
         let value = next_effort(s.drafts[i], page.harness, model.current, field)

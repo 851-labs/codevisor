@@ -3,9 +3,16 @@ import { isDeepStrictEqual } from "node:util"
 
 import { activityTarget } from "./activity.mjs"
 import { answerBodies, transcriptFingerprint, visibleBodies } from "./answer-bodies.mjs"
-import { publicSource } from "./conversation-visibility.mjs"
+import { completeResource, publicSource } from "./conversation-visibility.mjs"
 import { conversation, publicSnapshot, verifiedSession } from "./conversation.mjs"
 import { validHistory } from "./delivery-echo.mjs"
+import {
+  quoteLine,
+  quoteOffers,
+  quoteSelections,
+  serializeQuotes,
+  verifySource
+} from "./quote-source.mjs"
 import { isMessageUuid } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
 
@@ -107,6 +114,7 @@ function record(state, source, reply) {
     if (known && !sameItem(known, item)) throw changed()
   }
   let previous = state.items.get(reply.history_first)?.previous
+  const offers = quoteOffers(source, reply)
   state.first = Math.min(state.first, reply.history_first)
   for (const [index, item] of source.items.entries()) {
     if (item.sequence < reply.history_first) continue
@@ -116,6 +124,7 @@ function record(state, source, reply) {
       role: item.role,
       createdAt: item.createdAt,
       previous,
+      quote: offers.get(item.sequence),
       public: publicSnapshot(source, index),
       content: transcriptFingerprint(item)
     })
@@ -248,6 +257,31 @@ export class ChatHistory {
     const item = page.items[0]
     if (item.sequence !== sequence || !sameItem(known, item)) throw changed()
     return page
+  }
+
+  async quoteText(route, detail, quotes) {
+    const state = this.#sessions.get(route)
+    const selections = quoteSelections(route, detail, state, quotes)
+    const lines = new Map()
+    for (const selection of selections) {
+      if (lines.has(selection.known)) continue
+      lines.set(selection.known, await this.#quoteLine(route, detail, selection))
+    }
+    this.#check(route, detail, state, 0)
+    return serializeQuotes(state, selections, lines)
+  }
+
+  async #quoteLine(route, detail, { locator, known }) {
+    const page = await this.locate(route, detail, locator)
+    if (completeResource(page.items[0])) return quoteLine(route, page, known)
+
+    verifySource(page, known)
+    const bodies = await this.answers(route, page, async () => {
+      const current = await this.locate(route, await this.#inspect(route), locator)
+      verifySource(current, known)
+      return current
+    })
+    return quoteLine(route, page, known, bodies)
   }
 
   async picture(expected, locator, routes) {

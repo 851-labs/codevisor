@@ -53,7 +53,7 @@ fn plan_command(mut s: State, index: u64, caret: u64) {
     let .Some(page) = s.reader.reply else { return }
     let .Some(config) = page.config else { return }
     if s.active_draft != .Some(index) || s.drafts[index].field.value().len() != caret ||
-        !s.drafts[index].field.files.is_empty() || s.config_job is .Some { return }
+        s.drafts[index].field.cards() > 0 || s.config_job is .Some { return }
     let ticket = config.ticket.clone()
     open_agent_modes(mut s, ticket)
     if s.config_job is .None { return }
