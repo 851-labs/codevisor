@@ -96,8 +96,9 @@ priv fn chat_pictures(s: State, page: Reply, key: str) -> Vec<GalleryItem> {
         let items = Vec.new<GalleryItem>()
         let found = false
         for file in line.files {
-            if !file.image || !inline_picture_key(s, file.preview) { continue }
-            items.push(GalleryItem { key: file.preview.clone(), name: file.name.clone(), delivered: true })
+            if !preview_chat_file(s, file) { continue }
+            items.push(GalleryItem { key: file.preview.clone(), name: file.name.clone(), delivered: true,
+                video_format: file.video_format, video_size: file.video_size })
             if file.preview == key { found = true }
         }
         if found { return move items }

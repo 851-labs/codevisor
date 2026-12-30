@@ -26,6 +26,7 @@ export function assistantReferences(attachments) {
 }
 
 const generatedId = /^generated-[a-f\d]{64}$/
+const toolImageId = /^tool-image-[a-f\d]{64}$/
 const imageType = /^image\/[a-z\d][a-z\d!#$&^_.+-]{0,126}$/i
 const fileFields = ["fileId", "name", "mimeType", "sizeBytes", "kind"]
 const messageFields = ["id", "role", "messageId", "text", "createdAt", "isGenerating"]
@@ -138,7 +139,9 @@ function validReference(ref) {
   if (!safeName(ref.name) || typeof ref.fileId !== "string" || typeof ref.mimeType !== "string")
     return false
   if (ref.kind === "image" && !ref.mimeType.startsWith("image/")) return false
-  if (generatedId.test(ref.fileId)) return generatedImage(ref)
+  if (generatedId.test(ref.fileId)) return validImage(ref)
+  if (toolImageId.test(ref.fileId))
+    return validImage(ref) && ref.name === toolImageName(ref.mimeType)
   return validAttachments([ref])
 }
 
@@ -153,7 +156,12 @@ function safeName(name) {
   )
 }
 
-function generatedImage({ kind, mimeType, sizeBytes }) {
+function toolImageName(mimeType) {
+  const subtype = mimeType.slice("image/".length).split("+", 1)[0]
+  return "Tool image." + subtype
+}
+
+function validImage({ kind, mimeType, sizeBytes }) {
   return (
     kind === "image" &&
     imageType.test(mimeType) &&

@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { assistantMedia } from "./assistant-media.mjs"
+import { publicSource } from "./conversation-visibility.mjs"
 import { conversation, verifiedSession } from "./conversation.mjs"
 import { rasterType } from "./image-input.mjs"
+import { videoFormat } from "./media-video.mjs"
 import { isMessageUuid } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
 import { decodeThumbnail } from "./staging.mjs"
@@ -78,6 +80,15 @@ export class ChatPictures {
     return this.#read(token, "thumbnail")
   }
 
+  async video(token) {
+    const { handle, requireCurrent } = this.#lookup(token)
+    if (!videoFormat(handle.identity)) throw unavailable()
+    await this.#revalidate(handle, requireCurrent)
+    requireCurrent()
+    const { fileId, name, mimeType, sizeBytes, kind } = handle.identity
+    return { fileId, name, mimeType, sizeBytes, kind }
+  }
+
   async #revalidate(handle, requireCurrent) {
     const { expected } = handle.identity
     const { locator } = handle
@@ -101,13 +112,10 @@ export class ChatPictures {
     }
   }
 
-  async #read(token, kind) {
+  #lookup(token, thumbnail = false) {
     const current = () => this.#views.find((view) => view.handles.has(token))
     const handle = current()?.handles.get(token)
     if (!handle) throw unavailable()
-    const { fileId, sizeBytes } = handle.identity
-    const thumbnail = kind === "thumbnail"
-    if (thumbnail && sizeBytes > thumbnailBytes) throw unavailable()
 
     const requireCurrent = (verified) => {
       const view = current()
@@ -115,6 +123,15 @@ export class ChatPictures {
       if (thumbnail && !view.thumbnails.has(token)) throw unavailable()
       return view
     }
+    return { handle, requireCurrent }
+  }
+
+  async #read(token, kind) {
+    const thumbnail = kind === "thumbnail"
+    const { handle, requireCurrent } = this.#lookup(token, thumbnail)
+    const { fileId, sizeBytes } = handle.identity
+    if (handle.identity.kind !== "image" || (thumbnail && sizeBytes > thumbnailBytes))
+      throw unavailable()
 
     try {
       requireCurrent()
@@ -242,6 +259,11 @@ function mergeHandles(previous, items, history, offered, page) {
       handle = { key, identity, locator, token: randomUUID() }
     handles.set(handle.token, handle)
     file.preview = handle.token
+    const format = videoFormat(identity)
+    if (format) {
+      file.video_format = format
+      file.video_size = identity.sizeBytes
+    }
   }
   return handles
 }
@@ -253,6 +275,7 @@ function unchanged(handle, identity, locator) {
 
 function historyThumbnails(reply, handles) {
   const files = Array.from(handles.values())
+    .filter(({ identity }) => identity.kind === "image")
     .toSorted((a, b) => a.locator.sequence - b.locator.sequence)
     .map(({ token }) => ({ image: true, preview: token }))
   return thumbnailTokens({ ...reply, lines: [{ user: true, files }] })
@@ -290,7 +313,7 @@ function pictures(expected, page, reply, history) {
 
     for (const [index, file] of line.files.entries()) {
       const ref = refs[index]
-      if (!eligible(file, ref)) continue
+      if (!eligible(file, ref) && !eligibleVideo(expected, page, item, file, ref)) continue
       const identity = pictureIdentity(expected, item, ref)
       offered.set(item.id + ":" + ref.fileId, { identity, file, locator })
     }
@@ -332,6 +355,18 @@ function displayedFile(file, ref) {
     file.image === (ref.kind === "image") &&
     Object.keys(file).every((key) => displayFields.has(key))
   )
+}
+
+function eligibleVideo(expected, page, item, file, ref) {
+  if (!videoFormat(ref) || !displayedFile(file, ref) || !activeSession(expected, page)) return false
+  if (!publicSource(page) || item.sessionId !== expected.id || item.isGenerating !== false)
+    return false
+  const { origin, ...session } = page.session
+  if (origin != null && !["codevisor", "imported", "herdman"].includes(origin)) return false
+  if (!publicSource(session) || session.latestBotMessage != null) return false
+  if (page.conversation === undefined) return true
+  const mirror = page.conversation?.[page.items.indexOf(item)]
+  return isDeepStrictEqual(mirror?.attachments, item.attachments)
 }
 
 function eligible(file, ref) {

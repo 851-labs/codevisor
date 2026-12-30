@@ -11,7 +11,6 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
       signal: AbortSignal.any([signal, deadline])
     })
   }
-  const media = gallery && workspaceMedia(gallery.context, gallery.get, download)
   const pictures = new ChatPictures({
     verify,
     inspect,
@@ -19,6 +18,8 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
       return download(id, false, deadline)
     }
   })
+  const media =
+    gallery && workspaceMedia(gallery.context, gallery.get, download, (key) => pictures.video(key))
   const original = (token) => (media?.has(token) ? media.original(token) : pictures.read(token))
   const thumbnail = (token) =>
     media?.has(token) ? media.thumbnail(token) : pictures.thumbnail(token)

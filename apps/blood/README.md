@@ -215,7 +215,9 @@ Open **Machine** to check CPU and GPU history, memory, disk space, connection la
 
 Open **Media** to browse image and video thumbnails from workspace chats. Choose **Load More Media** for older items. Select an image or video to view it, use the left and right arrow keys to switch items, and press Escape to return. Images include PNG, JPEG, GIF and WebP files up to 32 MB. Blood checks that each attachment still belongs to a visible chat before opening it.
 
-On Mac, select a supported MP4, MOV or M4V video up to 500 MB for playback with native controls. Blood downloads a temporary local copy, checks it again before playing, and removes it when you leave the video. Some earlier attachments, external media references and unsupported formats may be unavailable.
+On Mac, select an MP4, MOV or M4V video up to 500 MB in Media or directly in a workspace conversation. In chat, use the left and right arrow keys to move between the images and videos in that message. Blood downloads a temporary local copy, checks it again before playing, and removes it when you leave the video. Some earlier attachments, external media references and unsupported formats may be unavailable.
+
+The timeline shows when an agent is generating an image. Once the answer is ready, open an attached screenshot or generated image from the message. Verified screenshots returned by a tool also appear in Media.
 
 Select Info again to refresh the workspace summary. Active local bot conversations and threads also show summaries and previews of media and link origins. Files is available from regular chats and file tabs.
 

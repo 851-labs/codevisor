@@ -205,6 +205,7 @@ priv fn kind_marker(kind: str) -> str {
         "execute" => "terminal"
         "fetch" => "globe"
         "agent" => "wand.and.sparkles"
+        "image_generation" => "photo"
         "question" => "questionmark.bubble"
         "integration" => "puzzlepiece.extension"
         _ => "wrench.and.screwdriver"
