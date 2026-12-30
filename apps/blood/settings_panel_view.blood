@@ -29,7 +29,7 @@ fn settings_panel(s: State, width: f32, mut v: ui.View<Msg>) {
         let status = if flow.writing { "Saving changes…" } else { "Loading ${section.title}…" }
         label(mut v, "loading", status, 13.0, ui.FACE_REGULAR, s.colors.secondary)
         announce_change(mut v)
-        return
+        if !general_form(s) { return }
     }
     let .Some(page) = flow.page else { return }
     v.col("panel-${flow.generation}", ui.Box { gap: 22.0 }) { mut v =>

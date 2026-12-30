@@ -20,7 +20,7 @@ const retentionNote =
 const privacyNote =
   "Anonymous, and applies to every computer on your account. Prompts, responses, code, file paths, browser content, and terminal commands are never included."
 
-export async function privacyPanel({ get, write, info, refresh }) {
+export async function privacyPanel({ get, write, info, refresh }, voice = false) {
   const server = { id: info.id, machineId: info.machineId, version: info.version }
   let deviceId
   let saving = false
@@ -37,7 +37,7 @@ export async function privacyPanel({ get, write, info, refresh }) {
     if (!write) return general(snapshot.preferences)
     const targets = snapshot.entries.filter((entry) => keys.has(entry.key))
     const originals = structuredClone(targets)
-    return general(snapshot.preferences, {
+    const page = general(snapshot.preferences, {
       back: load,
       save: (key, value) =>
         save(
@@ -46,6 +46,8 @@ export async function privacyPanel({ get, write, info, refresh }) {
           value
         )
     })
+    if (voice) page.voice_enabled = true
+    return page
   }
 
   async function save(expected, key, value) {

@@ -114,7 +114,8 @@ function prepare(tab, page, editable, secureFields) {
     fields: pageFields(page.fields, secureFields && editable),
     actions: actions(page.actions, 6)
   }
-  if (tab === "developer" && page.voice_enabled === true) panel.voice_enabled = true
+  if ((tab === "developer" || tab === "privacy") && page.voice_enabled === true)
+    panel.voice_enabled = true
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
   return { panel, commands }
 }

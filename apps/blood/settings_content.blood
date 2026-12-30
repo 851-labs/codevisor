@@ -16,7 +16,7 @@ fn settings_content(s: State, width: f32, mut v: ui.View<Msg>) {
                 label(mut v, "error", s.settings.error, 13.0, ui.FACE_MEDIUM, s.colors.failure)
                 announce_change(mut v)
             }
-            if showing_settings_panel(s) {
+            if showing_settings_panel(s) && !general_form(s) {
                 settings_panel(s, inner, mut v)
                 return
             }

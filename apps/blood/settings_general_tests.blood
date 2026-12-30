@@ -1,0 +1,71 @@
+namespace codevisor
+
+priv fn general_preview() -> State {
+    let s = State {}
+    s.settings.visible = true
+    s.settings.server.connected = true
+    s.settings.server.inline_privacy = true
+    s.navigation.settings_write = true
+    let control = PageButton { id: 1, title: "Choose…" }
+    let archive = PageRow { title: "Delete archived chats", value: "After 30 days", symbol: "", actions: [move control] }
+    let change = PageButton { id: 2, title: "Turn On", writing: true, confirm: "Share usage analytics?" }
+    let usage = PageRow { title: "Share usage analytics", symbol: "", checked: .Some(false), actions: [move change] }
+    let page = SettingsPanel {
+        tab: "privacy", title: "General", token: "root", voice_enabled: true
+        groups: [PageGroup { title: "Archived Chats", rows: [move archive] }, PageGroup { title: "Privacy", rows: [move usage] }]
+    }
+    install_settings_panel(mut s.settings, move page)
+    move s
+}
+
+priv fn general_button(scene: ui.Scene<Msg>, name: str) -> ui.Id {
+    for id in scene.slab.v.decl.id {
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        if node.role != .Button { continue }
+        let start = node.label_at.to_u64()
+        let bytes = scene.a11y.curr.name_bytes()
+        if (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == name { return id }
+    }
+    ui.Id.none()
+}
+
+test "General settings offer retention alongside local preferences and preserve voice through the detail" {
+    let s = general_preview()
+    let scene = ui.Scene.new<Msg>(780.0, 940.0)
+    settings_nav_render(s, mut scene)
+    let form = settings_detail().child("scroll").child("form")
+    assert scene.rect_of(form.child("general")) is .Some
+    assert scene.rect_of(form.child("archive")) is .None
+    let choose = general_button(scene, "Choose…")
+    assert !choose.is_none() && settings_available(s, .Voice)
+    settings_nav_input(mut s, mut scene, .Activate { id: choose })
+    assert s.settings.server.flow.request.contains("privacy") && !s.settings.server.flow.writing
+    let page = SettingsPanel { tab: "privacy", title: "Delete archived chats", token: "period", back: true }
+    s.settings.server.queued = false
+    install_settings_panel(mut s.settings, move page)
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    assert scene.rect_of(form.child("general")) is .None && settings_available(s, .Voice)
+    assert general_button(scene, "Choose…").is_none()
+}
+
+test "General settings protect inline reporting changes and tapping Escape restores the form" {
+    let s = general_preview()
+    let scene = ui.Scene.new<Msg>(900.0, 880.0)
+    let id = s.settings.server.flow.generation
+    run_panel_button(mut s, id, 2, false)
+    settings_nav_render(s, mut scene)
+    let form = settings_detail().child("scroll").child("form")
+    assert scene.rect_of(form.child("general")) is .None
+    assert !general_button(scene, "Turn On").is_none() && !profile_queued(s)
+    settings_nav_input(mut s, mut scene, .Key { key: .Escape })
+    assert scene.rect_of(form.child("general")) is .Some && !profile_queued(s)
+    s.navigation.connection = "read-only"
+    run_panel_button(mut s, id, 2, false)
+    assert s.settings.server.flow.ask is .None && !profile_queued(s)
+    s.navigation.connection = "interactive"
+    run_panel_button(mut s, id, 2, false)
+    run_panel_button(mut s, id, 2, true)
+    assert profile_queued(s) && s.settings.server.flow.writing
+    assert s.settings.server.flow.request.contains("root")
+}

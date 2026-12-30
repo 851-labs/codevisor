@@ -54,6 +54,18 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
         let quit = if std.os.macos() { "press ⌘Q" } else { "quit the app" }
         form_note(s.colors, "Shows a confirmation when you ${quit}, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on.", width, mut v)
     }
+    if s.settings.server.inline_privacy {
+        settings_panel(s, width, mut v)
+    } else {
+        archived_settings(s, width, mut v)
+    }
+    if settings_can_open_permissions(s) { permission_section(s, width, false, mut v) }
+    if !s.settings.server.inline_privacy { privacy_section(s, width, mut v) }
+    appearance_section(s, width, mut v)
+}
+
+priv fn archived_settings(s: State, width: f32, mut v: ui.View<Msg>) {
+    let group = ui.Box { gap: 10.0 }
     v.col("archive", group) { mut v =>
         form_title(s.colors, "Archived Chats", mut v)
         let card = form_box(s.colors, mut v)
@@ -64,12 +76,6 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
         }
         form_note(s.colors, retention_note(s.settings.server), width, mut v)
     }
-    if settings_can_open_permissions(s) { permission_section(s, width, false, mut v) }
-    privacy_section(s, width, mut v)
-    if s.settings.server.connected && s.navigation.settings_write && !browsing(s) {
-        form_button(s.colors, "privacy-options", "Manage Privacy and Retention…", 222.0, .ToggleSubpage { tab: .General }, mut v, !s.settings.server.pending)
-    }
-    appearance_section(s, width, mut v)
 }
 
 priv fn permission_section(s: State, width: f32, notifications: bool, mut v: ui.View<Msg>) {

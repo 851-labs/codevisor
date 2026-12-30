@@ -179,6 +179,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     SettingsHost.configure(host, std.bytes.of_str(status_mark))
     defer SettingsHost.release(host)
     state.settings.server.connected = live
+    state.settings.server.inline_privacy = live && state.navigation.settings_write && !browsing(state)
     state.transfers.native = live && SystemAppearance.file_actions() == 1
     let panel = settings_window()
     let caption = CaptionBoundary {}

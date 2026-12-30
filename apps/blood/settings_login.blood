@@ -16,7 +16,7 @@ struct LoginItem {
 
 fn login_page(s: State) -> bool {
     std.os.macos() && !s.demonstration && s.settings.visible && !s.settings.dismiss &&
-        s.settings.history.current == .General && !showing_settings_panel(s)
+        general_form(s)
 }
 
 fn queue_login_item(mut s: State, target: u64) {

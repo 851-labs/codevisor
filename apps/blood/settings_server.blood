@@ -8,6 +8,7 @@ namespace codevisor
 }
 
 struct ServerRead {
+    inline_privacy: bool = false
     voice_enabled: bool = false
     flow: PanelFlow = PanelFlow {}
     connected: bool = false
