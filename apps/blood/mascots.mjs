@@ -40,6 +40,28 @@ export async function choicePortraits(rows, bots) {
   await renderRows(rows, bots, true)
 }
 
+export function conversationArtwork() {
+  let cached
+  return async (look, working) => {
+    if (!look) return {}
+    const library = await import("../../packages/bot-mascot/dist/index.js")
+    const config = drawing(look, library)
+    if (!config) return {}
+    const key = JSON.stringify(config)
+    if (cached?.key !== key) cached = { key }
+    const entry = cached
+    entry.portrait ??= await renderMascot(library, config, 88, true)
+    const reply = { portrait: entry.portrait }
+    if (working) {
+      entry.figure ??= await renderMascot(library, { ...config, mood: "working" }, 52, false).catch(
+        () => undefined
+      )
+      if (entry.figure) reply.working_figure = entry.figure
+    }
+    return reply
+  }
+}
+
 export async function portrait(look) {
   if (!look) return undefined
   const library = await import("../../packages/bot-mascot/dist/index.js")

@@ -97,6 +97,31 @@ fn bot_avatar(row: BotRow, size: f32, mut v: ui.View<Msg>) {
 priv const TYPING_FRAMES: u64 = WORKING_PERIOD_NS * 30 / 1_000_000_000
 priv const TYPING_LAG: f32 = 0.7
 
+fn bot_typing_indicator(s: State, reply: Reply, mut v: ui.View<Msg>) {
+    let images = s.directory.images
+    if !s.directory.thread.is_empty() || reply.route != s.reader.wanted || reply.route != bot_target(s) {
+        typing_bubble(s.colors, mut v, s.pulse.reduced)
+        return
+    }
+    let figure = images.working
+    if images.owner != reply.route || figure.is_none() {
+        let .Some(i) = bot_index(s.directory, s.directory.selected) else { return }
+        figure = images.figure(i)
+    }
+    if figure.is_none() {
+        typing_bubble(s.colors, mut v, s.pulse.reduced)
+        return
+    }
+    let title = if reply.bot_typing { "Typing…" } else { "Thinking…" }
+    v.row("typing", ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
+        v.image("figure", ui.Size { w: 26.0, h: 26.0 }, figure)
+        v.decorative()
+        v.col("activity", ui.Box {}) { mut v =>
+            working_label(s, mut v, 1.0, title)
+        }
+    }
+}
+
 fn typing_bubble(colors: Palette, mut v: ui.View<Msg>, reduced: bool = false) {
     let angle = typing_angle(v, reduced)
     let style = bubble_style(colors, mut v)

@@ -1,3 +1,4 @@
+import { publicSource } from "./conversation-visibility.mjs"
 import { validId } from "./records.mjs"
 
 const voice = "5ca11ed0-0000-4000-8000-000000000001"
@@ -5,16 +6,35 @@ const limit = 32
 const tag = "<codevisor-event "
 const close = "</codevisor-event>"
 
-export function botEvents(owner, context) {
+function verifiedItems(owner, context) {
   const items = context?.items
   if (!validId(owner.session) || !Array.isArray(items) || items.length > limit) return []
-  const events = []
   const ids = new Set()
   const sequences = new Set()
   for (const item of items) {
     if (!validRow(item, owner.session, ids, sequences)) return []
     ids.add(item.id.toLowerCase())
     sequences.add(item.sequence)
+  }
+  return items
+}
+
+export function botTyping(owner, context) {
+  if (context?.hasNewer !== false || !publicSource(context)) return false
+  const items = verifiedItems(owner, context)
+  const tail = items.at(-1)
+  return (
+    tail?.role === "assistant" &&
+    tail.isGenerating === true &&
+    tail.phase === "final" &&
+    publicSource(tail, "assistant") &&
+    items.every((item) => item.sequence <= tail.sequence)
+  )
+}
+
+export function botEvents(owner, context) {
+  const events = []
+  for (const item of verifiedItems(owner, context)) {
     if (item.origin !== "event" || item.role !== "user" || item.isGenerating) continue
     events.push(...markers(item))
     if (events.length > limit * 2) return []

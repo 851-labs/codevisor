@@ -1,18 +1,19 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
-import { botEvents } from "./bot-events.mjs"
+import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
 import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { readThread } from "./bot-thread.mjs"
 import { galleryPage } from "./gallery.mjs"
 import { verifiedDetails } from "./info-panel.mjs"
-import { botArtwork, choicePortraits, portrait } from "./mascots.mjs"
+import { botArtwork, choicePortraits, conversationArtwork } from "./mascots.mjs"
 import { validId } from "./records.mjs"
 import { threadReply } from "./thread-reply.mjs"
 
 export function botDirectory(info, get, delivery) {
+  const artwork = conversationArtwork()
   let editors = new Map()
   let routes = new Map()
   let generation = 0
@@ -139,17 +140,16 @@ export function botDirectory(info, get, delivery) {
     const previous = lastHistory?.history
     const home = { expected, threads: new Set() }
     currentHome = home
-    const fresh = await verify(expected)
-    const look = fresh.bots.find((b) => b?.id === id)?.mascot
+    await verify(expected)
     const path = "sessions/" + expected.session
     const context = await get(path + "/transcript?limit=32").catch(() => undefined)
-    const [page, icon] = await Promise.all([
-      get(path + "/conversation?limit=32"),
-      portrait(look).catch(() => undefined)
-    ])
+    const page = await get(path + "/conversation?limit=32")
     const rows = botRows(expected, page)
-    const reply = {}
     const listing = await verify(expected)
+    const look = listing.bots.find((b) => b?.id === id)?.mascot
+    const reply = await artwork(look, page.working).catch(() => ({}))
+    if (page.working && botTyping(expected, context)) reply.bot_typing = true
+    if (currentHome !== home) throw new Error("Superseded bot conversation")
     const editor = editors.get(id)
     if (editor) {
       reply.bot_scope = editor.token
@@ -164,7 +164,6 @@ export function botDirectory(info, get, delivery) {
       }
     }
     if (currentHome !== home) throw new Error("Superseded bot conversation")
-    if (icon) reply.portrait = icon
     const history = latestBotPage(
       expected,
       rows,

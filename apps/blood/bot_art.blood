@@ -5,6 +5,7 @@ struct BotImages {
     crew: ui.ImageId = ui.ImageId.none()
     figures: Vec<ui.ImageId> = []
     compact: bool = false
+    working: ui.ImageId = ui.ImageId.none()
     portrait: ui.ImageId = ui.ImageId.none()
     peer: ui.ImageId = ui.ImageId.none()
     owner: str = ""
@@ -68,11 +69,16 @@ fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
     let changed = s.directory.images.dirty
     if changed { replace_list(mut s.directory, mut window, .Directory) }
     let update = s.bots && s.reader.reply is .Some(page) && page.ok && page.route == s.reader.wanted &&
-        (!page.portrait.is_empty() || !page.peer_portrait.is_empty())
+        (!page.portrait.is_empty() || !page.peer_portrait.is_empty() || !page.working_figure.is_empty())
     if changed || !s.bots || update || s.directory.images.owner != s.reader.wanted {
         if !s.directory.images.portrait.is_none() {
             window.release_image(s.directory.images.portrait)
             s.directory.images.portrait = ui.ImageId.none()
+            changed = true
+        }
+        if !s.directory.images.working.is_none() {
+            window.release_image(s.directory.images.working)
+            s.directory.images.working = ui.ImageId.none()
             changed = true
         }
         if !s.directory.images.peer.is_none() {
@@ -84,11 +90,15 @@ fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
     if update && s.reader.reply is .Some(loaded) {
         s.directory.images.portrait = bot_texture(mut window, loaded.portrait, 88, 88)
         s.directory.images.peer = bot_texture(mut window, loaded.peer_portrait, 88, 88)
+        if loaded.following && s.directory.thread.is_empty() {
+            s.directory.images.working = bot_texture(mut window, loaded.working_figure, 52, 52)
+        }
         s.directory.images.owner = loaded.route.clone()
         if std.mem.replace(mut s.reader.reply, .None) is .Some(result) {
             let saved = move result
             saved.portrait = ""
             saved.peer_portrait = ""
+            saved.working_figure = ""
             s.reader.reply = .Some(move saved)
         }
         changed = true
